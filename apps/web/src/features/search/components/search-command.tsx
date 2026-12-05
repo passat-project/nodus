@@ -1,16 +1,11 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import type { SearchHit } from '@nodus/contracts';
+import type { SearchHit, SearchMode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { ApiError } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
-import {
-  isAssistantBridgeReady,
-  openAssistantWithQueryViaBridge,
-} from '../../../shared/lib/assistant-bridge.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import {
   searchFacets,
@@ -22,53 +17,28 @@ import {
 import { useOpenSearchHit } from '../lib/open-result.js';
 import { searchQueryReady } from '../lib/search-state.js';
 import { useSearchStore } from '../model/search-store.js';
+import { SMART_SKELETON_DELAY_MS, useDelayedFlag } from '../model/use-smart-search.js';
 import { useRecentSearches } from '../model/use-recent-searches.js';
-import { SearchFilterRail } from './search-filter-rail.js';
+import { SearchFilterBar } from './search-filter-bar.js';
 import { SearchHeader } from './search-header.js';
 import { isConfidentTopHit } from './search-hit-badges.js';
-import { SearchHitOption } from './search-hit-row.js';
-import { buildAssistantPromptFromHit, SearchPreviewPane } from './search-preview-pane.js';
-import {
-  SearchDegradedBanner,
-  SearchEmptyState,
-  SearchErrorState,
-  SearchFooter,
-  SearchSemanticSkeleton,
-  SearchStartState,
-} from './search-states.js';
+import { SearchResultsList } from './search-results-list.js';
+import { SearchDegradedBanner, SearchFooter } from './search-states.js';
 
-/** Задержка ввода в мгновенном и смысловом режимах (#1253). */
+/** Задержка дебаунса обычного быстрого поиска при вводе (#1253). */
 const INSTANT_DEBOUNCE_MS = 200;
-const SEMANTIC_DEBOUNCE_MS = 450;
 
 /**
- * Современное центрированное окно корпоративного поиска `Ctrl+K` (#952, #1253):
- * - геометрия `min(1120px, 92vw)` × `min(84vh, 820px)`, обе темы `nodus-ui-style`;
- * - широкая поисковая строка с «вечным курсором» и переключателем «По смыслу (`Ctrl+Enter`)»;
- * - сворачиваемая левая панель выбора источников и Баз знаний (`spaceIds`);
- * - центральная лента с карточкой «Лучшее совпадение» (Top Hit), числовым коэффициентом
- *   `0.00–0.99` (строго в `mode=semantic`) и метками источников (`[стр. N · скан]`, `[голосовое]`…);
- * - сворачиваемая правая панель быстрого предпросмотра с действиями «Открыть» и «Спросить ИИ».
+ * Современное воздушное окно корпоративного поиска `Ctrl+K` (#952, #1253, #1259):
+ * - цельная геометрия `min(960px, 92vw)` × `min(78vh, 700px)` без тяжёлого сайдбара;
+ * - крупная строка поиска с круглым `×` очистки и кнопкой действия «Умный поиск ✨»;
+ * - одна компактная полоса круглых пилюль источников + поповеры «Фильтры» и «Сортировка»;
+ * - при вводе текста всегда работает предсказуемый быстрый поиск без мерцаний;
+ * - в умном поиске самым правым столбцом идёт строго коэффициент `0.00–0.99`, правее ничего нет.
  */
 export function SearchCommand() {
-  const {
-    open,
-    close: closeSearch,
-    query,
-    setQuery,
-    mode,
-    setMode,
-    toggleMode,
-    types,
-    spaceIds,
-    projectId,
-    period,
-    sort,
-    filtersOpen,
-    previewOpen,
-    toggleFilters,
-    togglePreview,
-  } = useSearchStore();
+  const store = useSearchStore();
+  const { open, close: closeSearch, query, types, projectId, period, sort } = store;
 
   const openHit = useOpenSearchHit();
   const userId = useAuthStore((state) => state.user?.id);
@@ -76,15 +46,18 @@ export function SearchCommand() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [activeIndex, setActiveIndex] = useState(0);
-  // Мгновенный запуск смыслового запроса по `Ctrl+Enter` / кнопке без ожидания 450 мс дебаунса.
   const [immediateQuery, setImmediateQuery] = useState<string | null>(null);
+  /** Запрос, для которого пользователь вручную запустил «Умный поиск». */
+  const [smartQuery, setSmartQuery] = useState<string | null>(null);
 
   const trimmedQuery = query.trim();
-  const debounceMs = mode === 'semantic' ? SEMANTIC_DEBOUNCE_MS : INSTANT_DEBOUNCE_MS;
-  const debounced = useDebouncedValue(trimmedQuery, debounceMs);
+  const debounced = useDebouncedValue(trimmedQuery, INSTANT_DEBOUNCE_MS);
   const effectiveQuery = immediateQuery === trimmedQuery ? trimmedQuery : debounced;
   const queryReady = searchQueryReady(query);
   const canSearch = queryReady && effectiveQuery.length >= 2;
+  const isSmartForCurrent =
+    smartQuery !== null && smartQuery === trimmedQuery && trimmedQuery.length >= 2;
+  const activeMode: SearchMode = isSmartForCurrent ? 'semantic' : 'instant';
 
   const {
     data,
@@ -95,34 +68,54 @@ export function SearchCommand() {
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-  } = useSearchResults({ q: effectiveQuery, mode, types, spaceIds, projectId, period, sort });
+  } = useSearchResults({ q: effectiveQuery, mode: activeMode, types, projectId, period, sort });
 
   const hits = queryReady ? searchHits(data) : [];
   const facets = searchFacets(data);
   const hint = searchHint(data);
   const meta = searchMeta(data);
-  // До первого ответа считаем semantic доступным (если сервер явно вернул false — выключаем).
   const semanticAvailable = meta.semanticAvailable !== false;
-  const showScore = mode === 'semantic' && meta.mode === 'semantic';
-  const showDegraded = mode === 'semantic' && meta.degradedToInstant;
+  const canRunSmart = semanticAvailable && trimmedQuery.length >= 2;
+  const showScore = isSmartForCurrent && meta.mode === 'semantic';
+  const showDegraded = isSmartForCurrent && meta.degradedToInstant;
   const timeout = error instanceof ApiError && error.code === 'SEARCH_TIMEOUT';
   const showTopHit =
     queryReady && sort === 'relevance' && hits.length > 0 && isConfidentTopHit(hits, meta.mode);
-  const showSemanticSkeleton =
-    canSearch && mode === 'semantic' && isFetching && meta.mode !== 'semantic';
+  const hasActiveFilters =
+    types.length > 0 || projectId !== null || period !== 'any' || sort !== 'relevance';
+
+  // Спиннер вместо лупы и скелетон умного поиска показываем только если запрос реально длится > 300 мс.
+  const smartLoading = canSearch && isSmartForCurrent && isFetching && meta.mode !== 'semantic';
+  const showInputSpinner = useDelayedFlag(isFetching && !smartLoading, SMART_SKELETON_DELAY_MS);
+  const showSmartSpinner = useDelayedFlag(smartLoading, SMART_SKELETON_DELAY_MS);
+  const showSemanticSkeleton = showSmartSpinner;
+  const smartButtonActive = showScore || smartLoading;
+
+  // При продолжении ввода keepPreviousData держит прошлый ответ (`data !== undefined`),
+  // поэтому «Ничего не найдено» не пропадает и не мерцает между нажатиями клавиш.
+  const showEmptyState =
+    canSearch &&
+    !isError &&
+    !showSemanticSkeleton &&
+    hits.length === 0 &&
+    (data !== undefined || !isFetching);
+  const suggestSmart = !isSmartForCurrent && semanticAvailable && hint !== 'index_empty';
 
   const safeIndex = hits.length === 0 ? -1 : Math.min(activeIndex, hits.length - 1);
   const activeHit = safeIndex >= 0 ? (hits[safeIndex] ?? null) : null;
   const activeOptionId = activeHit ? `search-opt-${activeHit.type}-${activeHit.id}` : undefined;
-  const filtersActiveCount =
-    types.length + spaceIds.length + (projectId ? 1 : 0) + (period !== 'any' ? 1 : 0);
 
-  // Сбрасываем выделение на верхний хит при смене запроса или режима.
   useEffect(() => {
     setActiveIndex(0);
-  }, [trimmedQuery, mode]);
+  }, [trimmedQuery, activeMode]);
 
-  // Прокручиваем выделенную стрелками строку в видимую область списка.
+  useEffect(() => {
+    if (!open) {
+      setSmartQuery(null);
+      setImmediateQuery(null);
+    }
+  }, [open]);
+
   useEffect(() => {
     if (!activeHit) return;
     optionRefs.current
@@ -130,20 +123,18 @@ export function SearchCommand() {
       ?.scrollIntoView?.({ block: 'nearest' });
   }, [activeHit]);
 
-  function activateSemantic() {
-    if (!semanticAvailable) return;
+  /** Явный запуск умного поиска по текущему введённому запросу (кнопка или `Ctrl+Enter`). */
+  function runSmartSearch() {
+    if (!canRunSmart) return;
+    setSmartQuery(trimmedQuery);
     setImmediateQuery(trimmedQuery);
-    setMode('semantic');
   }
 
-  function handleToggleMode() {
-    if (!semanticAvailable) return;
-    if (mode === 'instant') {
-      activateSemantic();
-    } else {
-      setImmediateQuery(null);
-      toggleMode();
-    }
+  /** Любая правка текста возвращает обычный быстрый поиск. */
+  function handleQueryChange(value: string) {
+    setImmediateQuery(null);
+    setSmartQuery(null);
+    store.setQuery(value);
   }
 
   function pick(hit: SearchHit) {
@@ -151,17 +142,10 @@ export function SearchCommand() {
     openHit(hit);
   }
 
-  function askAssistant(hit: SearchHit) {
-    const prompt = buildAssistantPromptFromHit(query, hit);
-    recent.push(query);
-    closeSearch();
-    openAssistantWithQueryViaBridge(prompt);
-  }
-
   function handleInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault();
-      handleToggleMode();
+      runSmartSearch();
       return;
     }
     if (event.key === 'ArrowDown') {
@@ -182,32 +166,14 @@ export function SearchCommand() {
     }
   }
 
-  const renderHitOption = (hit: SearchHit, index: number, featured: boolean) => {
-    const key = `${hit.type}:${hit.id}`;
-    return (
-      <SearchHitOption
-        key={key}
-        hit={hit}
-        selected={index === safeIndex}
-        showScore={showScore}
-        featured={featured}
-        optionRef={(el) => {
-          if (el) optionRefs.current.set(key, el);
-          else optionRefs.current.delete(key);
-        }}
-        onHover={() => setActiveIndex(index)}
-        onSelect={() => pick(hit)}
-      />
-    );
-  };
-
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : closeSearch())}>
       <DialogContent
         showCloseButton={false}
+        data-smart-active={showScore ? 'true' : undefined}
         className={cn(
-          'frame-shadow flex h-[min(84vh,820px)] min-h-[440px] w-[min(1120px,92vw)] max-w-none flex-col gap-0 overflow-hidden rounded-2xl border bg-popover p-0 text-popover-foreground transition-[border-color,box-shadow] sm:max-w-[min(1120px,92vw)]',
-          mode === 'semantic' ? 'border-primary/50 ring-1 ring-primary/35' : 'border-border',
+          'flex h-[min(78vh,700px)] min-h-[460px] w-[min(1120px,94vw)] max-w-none flex-col gap-0 overflow-hidden rounded-[18px] p-0 text-popover-foreground transition-[box-shadow,border-color] duration-300 sm:max-w-[min(1120px,94vw)]',
+          showScore ? 'search-smart-frame' : 'frame-shadow border border-border bg-popover',
         )}
       >
         <DialogTitle className="sr-only">{ui.search.title}</DialogTitle>
@@ -218,113 +184,49 @@ export function SearchCommand() {
             open={open}
             inputRef={inputRef}
             query={query}
-            mode={mode}
             semanticAvailable={semanticAvailable}
-            isFetching={isFetching}
-            filtersOpen={filtersOpen}
-            filtersActiveCount={filtersActiveCount}
-            previewOpen={previewOpen}
+            smartActive={smartButtonActive}
+            smartLoading={showSmartSpinner}
+            showInputSpinner={showInputSpinner}
             activeOptionId={activeOptionId}
-            onQueryChange={(value) => {
-              setImmediateQuery(null);
-              setQuery(value);
-            }}
+            onQueryChange={handleQueryChange}
             onKeyDown={handleInputKeyDown}
-            onToggleMode={handleToggleMode}
-            onToggleFilters={toggleFilters}
-            onTogglePreview={togglePreview}
-            onClearOrClose={() => (trimmedQuery !== '' ? setQuery('') : closeSearch())}
+            onRunSmartSearch={runSmartSearch}
+            onClearQuery={() => handleQueryChange('')}
           />
+
+          <SearchFilterBar facets={facets} />
 
           {showDegraded ? <SearchDegradedBanner /> : null}
 
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-            {filtersOpen ? <SearchFilterRail facets={facets} /> : null}
-
-            <div
-              id="search-results-listbox"
-              role="listbox"
-              aria-label={ui.search.resultsHeading}
-              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-2"
-            >
-              {trimmedQuery === '' ? (
-                <SearchStartState
-                  recentItems={recent.items}
-                  semanticAvailable={semanticAvailable}
-                  onPickRecent={setQuery}
-                />
-              ) : null}
-
-              {trimmedQuery.length === 1 ? (
-                <p className="px-4 py-10 text-center text-[14px] text-muted-foreground">
-                  {ui.search.emptyHint}
-                </p>
-              ) : null}
-
-              {showSemanticSkeleton ? <SearchSemanticSkeleton /> : null}
-
-              {canSearch && isError ? (
-                <SearchErrorState timeout={timeout} onRetry={() => void refetch()} />
-              ) : null}
-
-              {canSearch && !isError && !isFetching && hits.length === 0 ? (
-                <SearchEmptyState
-                  hint={hint}
-                  canOfferSemantic={mode === 'instant' && semanticAvailable}
-                  onTrySemantic={activateSemantic}
-                />
-              ) : null}
-
-              {!isError && !showSemanticSkeleton && hits.length > 0 ? (
-                <div className="flex flex-col gap-1">
-                  {showTopHit ? (
-                    <div className="mb-2 flex flex-col gap-1.5 px-1 pt-0.5">
-                      <span className="px-1.5 text-[11px] font-semibold tracking-[0.08em] text-primary uppercase">
-                        {ui.search.topHit}
-                      </span>
-                      {renderHitOption(hits[0]!, 0, true)}
-                    </div>
-                  ) : null}
-
-                  {showTopHit && hits.length > 1 ? (
-                    <span className="px-2.5 pt-1 pb-0.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
-                      {ui.search.resultsHeading}
-                    </span>
-                  ) : null}
-
-                  {hits
-                    .slice(showTopHit ? 1 : 0)
-                    .map((hit, idx) => renderHitOption(hit, showTopHit ? idx + 1 : idx, false))}
-
-                  {hasNextPage ? (
-                    <div className="pt-2 pb-1">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="w-full text-[13px] text-muted-foreground hover:text-foreground"
-                        disabled={isFetchingNextPage}
-                        onClick={() => void fetchNextPage()}
-                      >
-                        {ui.search.showMore}
-                      </Button>
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-
-            {previewOpen ? (
-              <SearchPreviewPane
-                hit={activeHit}
-                query={query}
-                showScore={showScore}
-                assistantReady={isAssistantBridgeReady()}
-                onOpen={pick}
-                onAskAssistant={askAssistant}
-              />
-            ) : null}
-          </div>
+          <SearchResultsList
+            trimmedQuery={trimmedQuery}
+            canSearch={canSearch}
+            isError={isError}
+            timeout={timeout}
+            showSemanticSkeleton={showSemanticSkeleton}
+            showEmptyState={showEmptyState}
+            suggestSmart={suggestSmart}
+            hasActiveFilters={hasActiveFilters}
+            showTopHit={showTopHit}
+            showScore={showScore}
+            hits={hits}
+            hint={hint}
+            recentItems={recent.items}
+            safeIndex={safeIndex}
+            hasNextPage={Boolean(hasNextPage)}
+            isFetchingNextPage={isFetchingNextPage}
+            setOptionRef={(key, el) => {
+              if (el) optionRefs.current.set(key, el);
+              else optionRefs.current.delete(key);
+            }}
+            onPickRecent={handleQueryChange}
+            onResetFilters={store.resetFilters}
+            onRetry={() => void refetch()}
+            onHoverIndex={setActiveIndex}
+            onSelectHit={pick}
+            onFetchNextPage={() => void fetchNextPage()}
+          />
 
           <SearchFooter
             semanticAvailable={semanticAvailable}

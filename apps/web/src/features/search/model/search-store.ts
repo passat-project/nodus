@@ -1,12 +1,12 @@
 import { create } from 'zustand';
-import type { SearchMode, SearchSort, SearchSourceType } from '@nodus/contracts';
+import type { SearchSort, SearchSourceType } from '@nodus/contracts';
 
 /**
- * Состояние единого окна поиска Ctrl+K (#952, #1253): крупный центр поиска с
- * двухскоростным режимом (`instant` ↔ `semantic`), сворачиваемой панелью
- * источников и Баз знаний (`spaceIds`) слева и предпросмотром справа.
- * Не персистится: запрос и режим — сессионное намерение; недавние запросы
- * хранятся отдельно в localStorage на пользователя (`search-recent.ts`).
+ * Состояние единого окна поиска Ctrl+K (#952, #1253, #1259): крупный центр поиска
+ * с постоянной панелью фильтров слева. «Умный поиск» — одноразовое действие на
+ * текущий запрос (живёт в `useSmartSearch`, а не в глобальном сторе режимов).
+ * Не персистится: запрос — сессионное намерение; недавние запросы хранятся
+ * отдельно в localStorage на пользователя (`search-recent.ts`).
  */
 export type SearchPeriod = 'any' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 
@@ -21,82 +21,47 @@ export const SEARCH_PERIOD_DAYS: Record<Exclude<SearchPeriod, 'any'>, number> = 
 
 interface SearchState {
   open: boolean;
-  /** Сессионное намерение: закрытие окна очищает строку и возвращает `instant`. */
+  /** Сессионное намерение: закрытие окна очищает строку. */
   query: string;
-  /** Режим выдачи: мгновенный по умолчанию, смысловой по `Ctrl+Enter` / кнопке. */
-  mode: SearchMode;
   /** Пусто — все включённые типы (типы выключенных модулей сервер не отдаёт). */
   types: SearchSourceType[];
-  /** Сужение поиска по конкретным Базам знаний (корпоративным и проектным). */
-  spaceIds: string[];
   projectId: string | null;
   period: SearchPeriod;
   sort: SearchSort;
-  /** Сворачиваемость левой панели фильтров и правой панели предпросмотра. */
-  filtersOpen: boolean;
-  previewOpen: boolean;
   /** Ctrl+K: открыть окно поиска или закрыть его. */
   toggle: () => void;
   openSearch: () => void;
   close: () => void;
   setQuery: (query: string) => void;
-  setMode: (mode: SearchMode) => void;
-  toggleMode: () => void;
   toggleType: (type: SearchSourceType) => void;
   clearTypes: () => void;
-  toggleSpaceId: (spaceId: string) => void;
-  clearSpaceIds: () => void;
   setProjectId: (projectId: string | null) => void;
   setPeriod: (period: SearchPeriod) => void;
   setSort: (sort: SearchSort) => void;
-  toggleFilters: () => void;
-  togglePreview: () => void;
   resetFilters: () => void;
 }
 
 export const useSearchStore = create<SearchState>()((set) => ({
   open: false,
   query: '',
-  mode: 'instant',
   types: [],
-  spaceIds: [],
   projectId: null,
   period: 'any',
   sort: 'relevance',
-  filtersOpen: true,
-  previewOpen: true,
-  // Закрытие сбрасывает строку и смысловой режим: повторный Ctrl+K — чистый
-  // мгновенный старт (фильтры остаются видимыми в панели).
-  toggle: () =>
-    set((state) => (state.open ? { open: false, query: '', mode: 'instant' } : { open: true })),
+  // Закрытие сбрасывает строку: повторный Ctrl+K — чистый старт (фильтры сохраняются).
+  toggle: () => set((state) => (state.open ? { open: false, query: '' } : { open: true })),
   openSearch: () => set({ open: true }),
-  close: () => set({ open: false, query: '', mode: 'instant' }),
+  close: () => set({ open: false, query: '' }),
   setQuery: (query) => set({ query }),
-  setMode: (mode) => set({ mode }),
-  toggleMode: () => set((state) => ({ mode: state.mode === 'semantic' ? 'instant' : 'semantic' })),
   toggleType: (type) =>
-    set((state) => {
-      const nextTypes = state.types.includes(type)
-        ? state.types.filter((item) => item !== type)
-        : [...state.types, type];
-      // При снятии фильтра с `kb_page` (когда выбраны другие типы) сбрасываем `spaceIds`,
-      // чтобы не получить противоречивую комбинацию `types=task&spaceIds=...`.
-      const dropSpaces = nextTypes.length > 0 && !nextTypes.includes('kb_page');
-      return { types: nextTypes, ...(dropSpaces ? { spaceIds: [] } : {}) };
-    }),
-  clearTypes: () => set({ types: [], spaceIds: [] }),
-  toggleSpaceId: (spaceId) =>
     set((state) => ({
-      spaceIds: state.spaceIds.includes(spaceId)
-        ? state.spaceIds.filter((item) => item !== spaceId)
-        : [...state.spaceIds, spaceId],
+      types: state.types.includes(type)
+        ? state.types.filter((item) => item !== type)
+        : [...state.types, type],
     })),
-  clearSpaceIds: () => set({ spaceIds: [] }),
+  clearTypes: () => set({ types: [] }),
   setProjectId: (projectId) => set({ projectId }),
   setPeriod: (period) => set({ period }),
   setSort: (sort) => set({ sort }),
-  toggleFilters: () => set((state) => ({ filtersOpen: !state.filtersOpen })),
-  togglePreview: () => set((state) => ({ previewOpen: !state.previewOpen })),
-  resetFilters: () =>
-    set({ types: [], spaceIds: [], projectId: null, period: 'any', sort: 'relevance' }),
+  resetFilters: () => set({ types: [], projectId: null, period: 'any', sort: 'relevance' }),
 }));

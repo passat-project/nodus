@@ -160,7 +160,7 @@ render: (task) => <PersonCell user={task.assignee} />,   // UserRef | string | n
 
 ### ProjectPicker — комбобокс проекта (`shared/ui/project-picker.tsx`)
 
-Поиск по названию/коду с `ProjectIdentityIcon`, значение — projectId; потребитель — экспресс-форма задачи и фильтры. Сброс запроса при закрытии — рендер-тайм.
+Единый выбор проекта во всех формах и фильтрах (задачи, письма, `Ctrl+K` #1259): масштабный поповер `w-[26rem]` с живым поиском по названию/коду и `ProjectIdentityIcon`, значение — `projectId | undefined`. Опциональные пропы: `placeholder` (по умолчанию «Без проекта»; в фильтрах — «Любой проект»), `showCreate` (по умолчанию `true`; в фильтрах `false`), `triggerClassName`, `onOpenChange`. Сброс запроса при закрытии — рендер-тайм.
 
 ### AccessMatrix / ModuleAccessMatrix — матрица «право × роль» (`shared/access`)
 
@@ -220,6 +220,8 @@ import { ModuleAccessMatrix } from '../../../shared/access/module-access-matrix.
   (1.04:1). Дефолт `bg-primary` остаётся для остальных вызовов и не меняется.
 - `PanelAction` — ghost `size="sm"`, `-ml-2 self-start`, иконка 3.5: «+ Поле»,
   «Посмотреть окно», «+ Добавить переход». Outline-кнопок в панелях нет.
+- **Предпросмотр окна (вердикт владельца 26.10.2026, #432):** само окно по центру
+  экрана, там, где его увидит пользователь, а не копия в панели.
 - `commit-field.tsx` — `CommitInput`/`CommitTextarea`: текст, который
   сохраняется сразу на сервер (настройки типа) или в историю документа
   (название поля формы), правится локально и уходит одним значением по

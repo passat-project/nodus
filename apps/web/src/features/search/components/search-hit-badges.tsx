@@ -4,9 +4,10 @@ import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 /**
- * Вспомогательные метки и индикаторы релевантности выдачи поиска (#1253):
+ * Вспомогательные метки и индикаторы релевантности выдачи поиска (#1253, #1259):
  * - компактные бейджи источника совпадения (`[стр. 14 · скан]`, `[скриншот]`, `[голосовое]`, `[глава БЗ]`);
- * - числовой коэффициент релевантности `0.00–0.99` (строго в `mode=semantic`);
+ * - числовой коэффициент релевантности `0.00–0.99` фиксированной ширины (`w-[46px]`) и высоты (`h-5`),
+ *   чтобы не раздувать высоту строки и выстраиваться в идеально ровный вертикальный столбик;
  * - критерий выделения верхнего результата в карточку «Лучшее совпадение» (Top Hit).
  */
 
@@ -48,7 +49,7 @@ function matchSourceIcon(source: SearchHit['matchSource']) {
   }
 }
 
-/** Компактная метка источника совпадения (`[стр. 14 · скан]`, `[скриншот]`, `[голосовое]`, `[глава БЗ]`). */
+/** Компактная метка источника совпадения (`h-5` — строго в высоту строки заголовка, без прыжка). */
 export function MatchSourceBadge({ hit, className }: { hit: SearchHit; className?: string }) {
   const label = formatMatchSourceLabel(hit);
   if (!label) return null;
@@ -56,7 +57,7 @@ export function MatchSourceBadge({ hit, className }: { hit: SearchHit; className
   return (
     <span
       className={cn(
-        'inline-flex max-w-[200px] shrink-0 items-center gap-1 rounded-md border border-border/80 bg-muted/60 px-1.5 py-0.5 text-[11px] leading-4 text-muted-foreground',
+        'inline-flex h-5 max-w-[200px] shrink-0 items-center gap-1 rounded-md border border-border/80 bg-muted/60 px-1.5 text-[11px] leading-none text-muted-foreground',
         className,
       )}
       title={hit.matchMeta?.fileName ?? label}
@@ -76,7 +77,8 @@ export function relevanceToneClass(score: number): string {
 
 /**
  * Моноширинный числовой бейдж релевантности (`0.95`, `0.78`, `0.54`).
- * Рисуется строго в режиме `mode=semantic` при наличии откалиброванного `relevanceScore`.
+ * Рисуется строго в режиме `mode=semantic` при наличии откалиброванного `relevanceScore`;
+ * фиксированные `h-5 w-[46px]` исключают прыжок высоты строки и держат единую вертикаль столбца.
  */
 export function RelevanceScoreBadge({ score, className }: { score: number; className?: string }) {
   const formatted = Math.max(0, Math.min(0.99, score)).toFixed(2);
@@ -86,7 +88,7 @@ export function RelevanceScoreBadge({ score, className }: { score: number; class
       title={ui.search.scoreTooltip}
       aria-label={`${ui.search.scoreTooltip}: ${formatted}`}
       className={cn(
-        'inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 font-mono text-[11px] leading-4 font-semibold tabular-nums',
+        'inline-flex h-5 w-[46px] shrink-0 items-center justify-center rounded-md border font-mono text-[11px] leading-none font-semibold tabular-nums',
         relevanceToneClass(score),
         className,
       )}

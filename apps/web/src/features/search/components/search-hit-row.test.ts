@@ -12,7 +12,6 @@ import {
   searchHitPrimary,
   searchHitSnippet,
 } from './search-hit-row.js';
-import { buildAssistantPromptFromHit } from './search-preview-pane.js';
 
 const base = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -43,7 +42,7 @@ const employee: SearchHit = {
   meta: { positionName: 'Инженер', departmentName: 'ПТО', email: 'ivanov@example.com' },
 };
 
-describe('строка выдачи и метки релевантности (#952, #1253)', () => {
+describe('строка выдачи и метки релевантности (#952, #1253, #1259)', () => {
   it('сниппет-дубль названия не показывается: второй слой — контекст', () => {
     expect(searchHitSnippet(task)).toBeNull();
     expect(searchHitMeta(task)).toBe('ПП-101 · Альфа');
@@ -125,16 +124,5 @@ describe('строка выдачи и метки релевантности (#9
       ),
     ).toBe(false);
     expect(isConfidentTopHit([task], 'instant')).toBe(true);
-  });
-
-  it('buildAssistantPromptFromHit очищает маркеры сниппета и собирает контекст вопроса', () => {
-    const prompt = buildAssistantPromptFromHit('смета', {
-      ...task,
-      snippet: 'Проверить \u0001смету\u0002 раздела КЖ',
-    });
-    expect(prompt).toContain('«смета»');
-    expect(prompt).toContain('«Согласовать смету»');
-    expect(prompt).toContain('Проверить смету раздела КЖ');
-    expect(prompt).not.toContain('\u0001');
   });
 });

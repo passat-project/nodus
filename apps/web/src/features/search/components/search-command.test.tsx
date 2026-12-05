@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SearchHit } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -9,8 +9,6 @@ const mocks = vi.hoisted(() => ({
   pushRecent: vi.fn(),
   registerComposer: vi.fn(),
   unregisterComposer: vi.fn(),
-  isAssistantBridgeReady: vi.fn(),
-  openAssistantWithQueryViaBridge: vi.fn(),
   useSearchResults: vi.fn(),
   searchHits: vi.fn(),
   searchFacets: vi.fn(),
@@ -33,19 +31,11 @@ vi.mock('../../../shared/chat/composer-focus.js', () => ({
   registerComposer: mocks.registerComposer,
   unregisterComposer: mocks.unregisterComposer,
 }));
-vi.mock('../../../shared/lib/assistant-bridge.js', () => ({
-  isAssistantBridgeReady: mocks.isAssistantBridgeReady,
-  openAssistantWithQueryViaBridge: mocks.openAssistantWithQueryViaBridge,
-}));
 vi.mock('../../../shared/api/projects-available.js', () => ({
   projectsAvailable: () => false,
 }));
 vi.mock('../../../shared/api/projects-list.js', () => ({
   useProjectsList: () => ({ data: { items: [] } }),
-}));
-vi.mock('../../../shared/api/kb-spaces-list.js', () => ({
-  kbAvailable: () => false,
-  useKbSpacesList: () => ({ data: { items: [] } }),
 }));
 vi.mock('../../../shared/lib/use-debounced-value.js', () => ({
   useDebouncedValue: (value: string) => value,
@@ -115,8 +105,6 @@ beforeEach(() => {
   mocks.pushRecent.mockReset();
   mocks.registerComposer.mockReset();
   mocks.unregisterComposer.mockReset();
-  mocks.isAssistantBridgeReady.mockReturnValue(true);
-  mocks.openAssistantWithQueryViaBridge.mockReset();
   mocks.searchHits.mockReturnValue([]);
   mocks.searchFacets.mockReturnValue({});
   mocks.searchHint.mockReturnValue(null);
@@ -133,53 +121,57 @@ beforeEach(() => {
   useSearchStore.setState({
     open: true,
     query: '',
-    mode: 'instant',
     types: [],
-    spaceIds: [],
     projectId: null,
     period: 'any',
     sort: 'relevance',
-    filtersOpen: true,
-    previewOpen: true,
   });
 });
-afterEach(cleanup);
 
-describe('окно поиска Ctrl+K (#952, #1253)', () => {
-  it('пустое поле — подсказка начать ввод, маркер data-slot="command" и «вечный курсор»', () => {
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
+
+describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
+  it('пустое поле: кнопка «Умный поиск» всегда primary (иконка слева, без cursor-not-allowed и kbd), при пустом поле не включает semantic', () => {
     render(<SearchCommand />);
     expect(document.querySelector('[data-slot="command"]')).not.toBeNull();
     expect(screen.getByText(ui.search.startHint)).toBeTruthy();
+    expect(screen.getByRole('toolbar', { name: ui.search.filters.panel })).toBeTruthy();
+    expect(screen.queryByTestId('search-preview-pane')).toBeNull();
+    expect(screen.queryByRole('button', { name: ui.search.clear })).toBeNull();
+
+    const smartBtn = screen.getByTestId('search-smart-button');
+    expect(smartBtn.textContent).toBe(ui.search.mode.semantic);
+    expect(smartBtn.hasAttribute('disabled')).toBe(false);
+    expect(smartBtn.className).not.toContain('cursor-not-allowed');
+    expect(smartBtn.querySelector('kbd')).toBeNull();
+    // Клик на пустом поле не запускает semantic.
+    fireEvent.click(smartBtn);
+    expect(document.querySelector('[data-smart-active="true"]')).toBeNull();
     expect(mocks.registerComposer).toHaveBeenCalledWith(
       'search:portal',
       expect.any(HTMLInputElement),
     );
   });
 
-  it('выдача: клик открывает, стрелки ↓/Enter навигируют и передают контекст в ассистента', () => {
+  it('выдача: клик открывает, стрелки ↓/Enter навигируют, в instant коэффициенты скрыты', () => {
     mocks.searchHits.mockReturnValue([employeeHit, kbHit]);
     render(<SearchCommand />);
     const input = screen.getByPlaceholderText(ui.search.placeholder);
     fireEvent.change(input, { target: { value: 'админ' } });
 
-    // В режиме instant числовой коэффициент НЕ отображается.
     expect(screen.queryByText('0.95')).toBeNull();
+    expect(screen.getByTestId('search-smart-button').hasAttribute('disabled')).toBe(false);
 
-    // Навигация стрелкой ↓ выделяет второй результат, Enter открывает его.
     fireEvent.keyDown(input, { key: 'ArrowDown' });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(mocks.openHit).toHaveBeenCalledWith(kbHit);
     expect(mocks.pushRecent).toHaveBeenCalledWith('админ');
-
-    // Кнопка «Спросить ИИ по найденному» в превью закрывает поиск и вызывает мост ассистента.
-    fireEvent.click(screen.getByRole('button', { name: ui.search.preview.askAssistant }));
-    expect(mocks.openAssistantWithQueryViaBridge).toHaveBeenCalledWith(
-      expect.stringContaining('Пожарная безопасность'),
-    );
-    expect(useSearchStore.getState().open).toBe(false);
   });
 
-  it('переключение instant ↔ semantic по Ctrl+Enter и кнопке, показ коэффициента 0.95 строго в semantic', () => {
+  it('кнопка «Умный поиск» и Ctrl+Enter запускают семантический поиск; правка текста возвращает обычный поиск; справа только коэффициент', () => {
     mocks.searchHits.mockReturnValue([employeeHit, kbHit]);
     mocks.searchMeta.mockReturnValue({
       mode: 'semantic',
@@ -193,30 +185,61 @@ describe('окно поиска Ctrl+K (#952, #1253)', () => {
     const input = screen.getByPlaceholderText(ui.search.placeholder);
     fireEvent.change(input, { target: { value: 'эвакуация' } });
 
-    // Ctrl+Enter включает режим «По смыслу».
-    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
-    expect(useSearchStore.getState().mode).toBe('semantic');
-    expect(screen.getAllByText('0.95').length).toBeGreaterThan(0);
-    expect(screen.getByText('0.78')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('search-smart-button'));
+    expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: 'эвакуация', mode: 'semantic' }),
+    );
+    expect(document.querySelector('[data-smart-active="true"]')).not.toBeNull();
+    const scoreBadge = screen.getByText('0.78');
+    expect(scoreBadge).toBeTruthy();
+    // Правее коэффициента в умном поиске ничего нет (никаких дат справа от коэффициента).
+    expect(scoreBadge.nextElementSibling).toBeNull();
 
-    // Повторный клик по кнопке возвращает в instant и скрывает коэффициенты.
-    fireEvent.click(screen.getByTestId('search-semantic-toggle'));
-    expect(useSearchStore.getState().mode).toBe('instant');
+    // Любое изменение текста возвращает обычный быстрый поиск.
+    fireEvent.change(input, { target: { value: 'эвакуация выход' } });
+    expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: 'эвакуация выход', mode: 'instant' }),
+    );
     expect(screen.queryByText('0.95')).toBeNull();
+
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+    expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: 'эвакуация выход', mode: 'semantic' }),
+    );
   });
 
-  it('0 результатов в instant: показывает карточку-подсказку с кнопкой запуска «По смыслу»', () => {
+  it('0 результатов в instant: НЕ переключается сам на умный поиск и показывает спокойную подсказку (#1259)', () => {
+    vi.useFakeTimers();
     render(<SearchCommand />);
-    fireEvent.change(screen.getByPlaceholderText(ui.search.placeholder), {
-      target: { value: 'ширина прохода' },
+    const input = screen.getByPlaceholderText(ui.search.placeholder);
+    fireEvent.change(input, { target: { value: 'расторжение договора' } });
+
+    const empty = screen.getByTestId('search-empty-state');
+    expect(empty.textContent).toContain(ui.search.emptyInstantHint);
+
+    // Даже после длинной паузы умный поиск сам не включается.
+    act(() => {
+      vi.advanceTimersByTime(1500);
     });
-    expect(screen.getByTestId('search-empty-semantic-cta')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: ui.search.emptySemanticAction }));
-    expect(useSearchStore.getState().mode).toBe('semantic');
+    expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: 'расторжение договора', mode: 'instant' }),
+    );
   });
 
-  it('degradedToInstant и скелетон semantic: показывает плашку отката и скелетон загрузки', () => {
-    useSearchStore.setState({ mode: 'semantic', query: 'ширина' });
+  it('при продолжении ввода поверх 0 результатов (keepPreviousData) «Ничего не найдено» не исчезает и лупа не дёргается на спиннер < 300 мс', () => {
+    vi.useFakeTimers();
+    mocks.useSearchResults.mockReturnValue(results({ data: { pages: [] }, isFetching: true }));
+    render(<SearchCommand />);
+    const input = screen.getByPlaceholderText(ui.search.placeholder);
+    fireEvent.change(input, { target: { value: 'абвгд' } });
+
+    // Пустое состояние держится стабильно (не пропадает во время isFetching) и спиннера нет до 300 мс.
+    expect(screen.getByTestId('search-empty-state')).toBeTruthy();
+    expect(document.querySelector('.animate-spin')).toBeNull();
+  });
+
+  it('скелетон умного поиска не мигает при ответе < 300 мс и появляется после 300 мс, плашка отката работает', () => {
+    vi.useFakeTimers();
     mocks.useSearchResults.mockReturnValue(results({ isFetching: true }));
     mocks.searchMeta.mockReturnValue({
       mode: 'instant',
@@ -227,6 +250,18 @@ describe('окно поиска Ctrl+K (#952, #1253)', () => {
       tookMs: 0,
     });
     const loadingView = render(<SearchCommand />);
+    const input = screen.getByPlaceholderText(ui.search.placeholder);
+    fireEvent.change(input, { target: { value: 'ширина' } });
+    fireEvent.click(screen.getByTestId('search-smart-button'));
+
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(screen.queryByTestId('search-semantic-skeleton')).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(150);
+    });
     expect(screen.getByTestId('search-semantic-skeleton')).toBeTruthy();
     loadingView.unmount();
 
@@ -241,13 +276,16 @@ describe('окно поиска Ctrl+K (#952, #1253)', () => {
     });
     mocks.searchHits.mockReturnValue([employeeHit]);
     render(<SearchCommand />);
+    fireEvent.change(screen.getByPlaceholderText(ui.search.placeholder), {
+      target: { value: 'ширина' },
+    });
+    fireEvent.click(screen.getByTestId('search-smart-button'));
     expect(screen.getByTestId('search-degraded-banner').textContent).toContain(
       ui.search.mode.degradedBanner,
     );
   });
 
-  it('ошибка, таймаут, sort=newest без Top Hit, «Показать ещё» и крестик работают корректно', () => {
-    // При ошибке поверх закэшированных результатов старый список скрывается.
+  it('ошибка, таймаут, sort=newest без Top Hit, «Показать ещё» и раздельные крестики очистки/закрытия', () => {
     mocks.searchHits.mockReturnValue([employeeHit]);
     mocks.useSearchResults.mockReturnValue(results({ isError: true, error: new Error('boom') }));
     const { unmount } = render(<SearchCommand />);
@@ -258,7 +296,6 @@ describe('окно поиска Ctrl+K (#952, #1253)', () => {
     expect(screen.queryAllByRole('option')).toHaveLength(0);
     unmount();
 
-    // При сортировке «Сначала новые» карточка «Лучшее совпадение» не показывается.
     useSearchStore.setState({ sort: 'newest', query: 'админ' });
     mocks.useSearchResults.mockReturnValue(results());
     const newestView = render(<SearchCommand />);
@@ -285,9 +322,9 @@ describe('окно поиска Ctrl+K (#952, #1253)', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.search.showMore }));
     expect(fetchNextPage).toHaveBeenCalled();
 
+    // Круглый крестик очистки сбрасывает строку, не закрывая окно; закрытие — Esc / клик мимо.
     fireEvent.click(screen.getByRole('button', { name: ui.search.clear }));
     expect(useSearchStore.getState().query).toBe('');
-    fireEvent.click(screen.getByRole('button', { name: ui.search.close }));
-    expect(useSearchStore.getState().open).toBe(false);
+    expect(useSearchStore.getState().open).toBe(true);
   });
 });

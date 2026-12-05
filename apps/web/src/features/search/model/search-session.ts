@@ -19,9 +19,7 @@ export function startSearchSession(): void {
     useSearchStore.setState({
       open: false,
       query: '',
-      mode: 'instant',
       types: [],
-      spaceIds: [],
       projectId: null,
       period: 'any',
       sort: 'relevance',

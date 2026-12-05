@@ -64,11 +64,45 @@ export function searchHitSnippet(hit: SearchHit): string | null {
 }
 
 /**
- * Содержимое результата выдачи (#952, #1253):
+ * Правый столбец строки выдачи (#1259):
+ * - в результатах умного поиска (`showScore`) самым правым элементом идёт ТОЛЬКО
+ *   числовой коэффициент (`w-[46px]`) — правее него ничего нет (`Δx = 0px`);
+ * - в обычном мгновенном поиске справа показывается дата источника.
+ */
+function HitTrailingMeta({
+  showScore,
+  score,
+  date,
+}: {
+  showScore: boolean;
+  score: number | null | undefined;
+  date: string | null;
+}) {
+  if (showScore) {
+    return (
+      <span className="ml-auto flex h-5 shrink-0 items-center">
+        {typeof score === 'number' ? (
+          <RelevanceScoreBadge score={score} />
+        ) : (
+          <span aria-hidden className="inline-block h-5 w-[46px] shrink-0" />
+        )}
+      </span>
+    );
+  }
+  if (date === null) return null;
+  return (
+    <span className="ml-auto shrink-0 text-right text-[11px] leading-5 whitespace-nowrap text-muted-foreground tabular-nums">
+      {date}
+    </span>
+  );
+}
+
+/**
+ * Содержимое результата выдачи (#952, #1253, #1259):
  * - в режиме `featured` (карточка Top Hit) — акцентная иконка, крупный заголовок,
- *   до 3 строк сниппета, контекст и числовой бейдж релевантности в `semantic`;
- * - в обычной плотной строке — 2 слоя текста, метка источника (`[стр. N · скан]`,
- *   `[скриншот]`, `[голосовое]`, `[глава БЗ]`), дата и бейдж `0.95` в `semantic`.
+ *   до 3 строк сниппета, контекст и выровненные правые колонки коэффициента и даты;
+ * - в обычной плотной строке — фиксированная первая строка `h-5` (бейджи не меняют
+ *   высоту при включении `semantic`), метка источника и выровненные колонки справа.
  */
 export function SearchHitContent({
   hit,
@@ -85,7 +119,6 @@ export function SearchHitContent({
   const snippet = searchHitSnippet(hit);
   const meta = searchHitMeta(hit);
   const date = searchHitDate(hit);
-  const hasScore = showScore && typeof hit.relevanceScore === 'number';
 
   if (featured) {
     return (
@@ -94,17 +127,15 @@ export function SearchHitContent({
           <Icon className="size-4" aria-hidden />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-[15px] leading-5 font-semibold text-foreground">
+          <div className="flex h-5 min-w-0 items-center gap-2">
+            <span
+              className="truncate text-[15px] leading-5 font-semibold text-foreground"
+              title={searchHitPrimary(hit)}
+            >
               {searchHitPrimary(hit)}
             </span>
             <MatchSourceBadge hit={hit} />
-            <span className="ml-auto flex shrink-0 items-center gap-2">
-              {hasScore ? <RelevanceScoreBadge score={hit.relevanceScore!} /> : null}
-              {date !== null ? (
-                <span className="text-[11px] text-muted-foreground tabular-nums">{date}</span>
-              ) : null}
-            </span>
+            <HitTrailingMeta showScore={showScore} score={hit.relevanceScore} date={date} />
           </div>
           {snippet !== null ? (
             <SnippetText
@@ -119,7 +150,9 @@ export function SearchHitContent({
             {meta ? (
               <>
                 <span aria-hidden>·</span>
-                <span className="truncate">{meta}</span>
+                <span className="truncate" title={meta}>
+                  {meta}
+                </span>
               </>
             ) : null}
           </div>
@@ -132,27 +165,27 @@ export function SearchHitContent({
     <div className="flex w-full min-w-0 items-center gap-2.5">
       <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-[14px] leading-5 font-medium text-foreground">
+        <span className="flex h-5 min-w-0 items-center gap-2">
+          <span
+            className="truncate text-[14px] leading-5 font-medium text-foreground"
+            title={searchHitPrimary(hit)}
+          >
             {searchHitPrimary(hit)}
           </span>
           {hit.match === 'similar' ? (
-            <span className="shrink-0 rounded-md border border-border px-1.5 text-[10px] leading-4 text-muted-foreground">
+            <span className="inline-flex h-5 shrink-0 items-center rounded-md border border-border px-1.5 text-[10px] leading-none text-muted-foreground">
               {ui.search.matchSimilar}
             </span>
           ) : null}
           <MatchSourceBadge hit={hit} />
-          <span className="ml-auto flex shrink-0 items-center gap-2">
-            {hasScore ? <RelevanceScoreBadge score={hit.relevanceScore!} /> : null}
-            {date !== null ? (
-              <span className="text-[11px] text-muted-foreground tabular-nums">{date}</span>
-            ) : null}
-          </span>
+          <HitTrailingMeta showScore={showScore} score={hit.relevanceScore} date={date} />
         </span>
         {snippet !== null ? (
           <SnippetText text={snippet} className={cn(snippetClassName, 'leading-[18px]')} />
         ) : (
-          <span className="truncate text-[12px] leading-[18px] text-muted-foreground">{meta}</span>
+          <span className="truncate text-[12px] leading-[18px] text-muted-foreground" title={meta}>
+            {meta}
+          </span>
         )}
       </span>
     </div>
@@ -186,8 +219,9 @@ export function SearchHitOption({
       onMouseEnter={onHover}
       onClick={onSelect}
       className={cn(
-        'cursor-pointer transition-colors outline-none',
-        featured ? 'rounded-xl border p-3.5' : 'rounded-lg px-2.5 py-2',
+        'cursor-pointer border transition-colors outline-none',
+        // Одинаковые боковые поля `px-2.5` и 1px-бордюр держат правую колонку коэффициентов строго на одной оси.
+        featured ? 'rounded-xl px-2.5 py-3' : 'rounded-lg border-transparent px-2.5 py-2',
         featured && selected
           ? 'border-primary/40 bg-accent/80 text-accent-foreground'
           : featured
