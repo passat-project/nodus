@@ -17,6 +17,10 @@ import {
 import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
 
+import {
+  DRAWER_WIDTH_OPACITY_TRANSITION,
+  usePresenceValue,
+} from '../../../shared/ui/panel/drawer-motion.js';
 import type { WidgetSizePreset } from '../model/use-dashboard-editor.js';
 import { BiMetricInspectorFields, TonePickerField } from './widget-inspector-fields.js';
 import { WidgetInspectorSize } from './widget-inspector-size.js';
@@ -46,18 +50,24 @@ export function WidgetInspectorPanel({
   onClose,
 }: WidgetInspectorPanelProps) {
   const open = widget !== null;
+  // Удерживаем выбранный виджет на время закрытия, чтобы панель схлопывалась
+  // с содержимым, а не пустой рамкой (#1266).
+  const shownWidget = usePresenceValue(widget);
   const metricsCatalog = sources?.metrics ?? DASHBOARD_METRIC_CATALOG;
   const openChannels = sources?.openChannels ?? [];
 
   return (
     <aside
       aria-label={ui.home.dashboard.inspector.title}
+      aria-hidden={!open}
+      inert={!open}
       className={cn(
-        'sticky top-2 z-20 shrink-0 overflow-hidden transition-[width,opacity] duration-200 ease-out',
+        'sticky top-2 z-20 shrink-0 overflow-hidden',
+        DRAWER_WIDTH_OPACITY_TRANSITION,
         open ? 'w-[340px] opacity-100' : 'pointer-events-none w-0 opacity-0',
       )}
     >
-      {widget ? (
+      {shownWidget ? (
         <div className="node-panel flex max-h-[calc(100vh-140px)] w-[340px] flex-col overflow-hidden bg-card">
           <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
             <span className="text-sm font-semibold text-foreground">
@@ -80,9 +90,9 @@ export function WidgetInspectorPanel({
                 {ui.home.dashboard.inspector.fieldTitle}
               </label>
               <Input
-                value={widget.title}
+                value={shownWidget.title}
                 maxLength={80}
-                onChange={(e) => onChange({ ...widget, title: e.target.value })}
+                onChange={(e) => onChange({ ...shownWidget, title: e.target.value })}
               />
             </div>
 
@@ -91,31 +101,35 @@ export function WidgetInspectorPanel({
                 {ui.home.dashboard.inspector.fieldSubtitle}
               </label>
               <Input
-                value={widget.subtitle ?? ''}
+                value={shownWidget.subtitle ?? ''}
                 maxLength={160}
-                onChange={(e) => onChange({ ...widget, subtitle: e.target.value || undefined })}
+                onChange={(e) =>
+                  onChange({ ...shownWidget, subtitle: e.target.value || undefined })
+                }
               />
             </div>
 
-            {widget.kind === 'kpi' || widget.kind === 'chart' || widget.kind === 'leaderboard' ? (
+            {shownWidget.kind === 'kpi' ||
+            shownWidget.kind === 'chart' ||
+            shownWidget.kind === 'leaderboard' ? (
               <BiMetricInspectorFields
-                widget={widget}
+                widget={shownWidget}
                 metricsCatalog={metricsCatalog}
                 onChange={onChange}
               />
             ) : null}
 
-            {widget.kind === 'news_feed' ? (
+            {shownWidget.kind === 'news_feed' ? (
               <>
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-muted-foreground">
                     {ui.home.dashboard.inspector.fieldChannel}
                   </label>
                   <Select
-                    value={widget.channelId ?? AUTO_CHANNEL_VALUE}
+                    value={shownWidget.channelId ?? AUTO_CHANNEL_VALUE}
                     onValueChange={(value) =>
                       onChange({
-                        ...widget,
+                        ...shownWidget,
                         channelId: value === AUTO_CHANNEL_VALUE ? null : value,
                       })
                     }
@@ -146,10 +160,10 @@ export function WidgetInspectorPanel({
                     type="number"
                     min={3}
                     max={15}
-                    value={widget.limit}
+                    value={shownWidget.limit}
                     onChange={(e) =>
                       onChange({
-                        ...widget,
+                        ...shownWidget,
                         limit: Math.max(3, Math.min(15, Number(e.target.value) || 5)),
                       })
                     }
@@ -158,19 +172,19 @@ export function WidgetInspectorPanel({
               </>
             ) : null}
 
-            {widget.kind === 'absences_today' ? (
+            {shownWidget.kind === 'absences_today' ? (
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-muted-foreground">
                   {ui.home.dashboard.inspector.fieldShowUpcoming}
                 </span>
                 <Switch
-                  checked={widget.showUpcoming}
-                  onCheckedChange={(checked) => onChange({ ...widget, showUpcoming: checked })}
+                  checked={shownWidget.showUpcoming}
+                  onCheckedChange={(checked) => onChange({ ...shownWidget, showUpcoming: checked })}
                 />
               </div>
             ) : null}
 
-            {widget.kind === 'birthdays' ? (
+            {shownWidget.kind === 'birthdays' ? (
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-muted-foreground">
                   {ui.home.dashboard.inspector.fieldDaysAhead}
@@ -179,10 +193,10 @@ export function WidgetInspectorPanel({
                   type="number"
                   min={7}
                   max={31}
-                  value={widget.daysAhead}
+                  value={shownWidget.daysAhead}
                   onChange={(e) =>
                     onChange({
-                      ...widget,
+                      ...shownWidget,
                       daysAhead: Math.max(7, Math.min(31, Number(e.target.value) || 14)),
                     })
                   }
@@ -190,7 +204,7 @@ export function WidgetInspectorPanel({
               </div>
             ) : null}
 
-            {widget.kind === 'banner' ? (
+            {shownWidget.kind === 'banner' ? (
               <>
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-muted-foreground">
@@ -199,24 +213,24 @@ export function WidgetInspectorPanel({
                   <textarea
                     rows={4}
                     maxLength={1000}
-                    value={widget.body}
-                    onChange={(e) => onChange({ ...widget, body: e.target.value })}
+                    value={shownWidget.body}
+                    onChange={(e) => onChange({ ...shownWidget, body: e.target.value })}
                     className="w-full rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/30"
                   />
                 </div>
                 <TonePickerField
-                  value={widget.tone}
-                  onPick={(tone) => onChange({ ...widget, tone })}
+                  value={shownWidget.tone}
+                  onPick={(tone) => onChange({ ...shownWidget, tone })}
                 />
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-muted-foreground">
                     {ui.home.dashboard.inspector.fieldActionLabel}
                   </label>
                   <Input
-                    value={widget.actionLabel ?? ''}
+                    value={shownWidget.actionLabel ?? ''}
                     maxLength={48}
                     onChange={(e) =>
-                      onChange({ ...widget, actionLabel: e.target.value || undefined })
+                      onChange({ ...shownWidget, actionLabel: e.target.value || undefined })
                     }
                   />
                 </div>
@@ -225,10 +239,10 @@ export function WidgetInspectorPanel({
                     {ui.home.dashboard.inspector.fieldActionUrl}
                   </label>
                   <Input
-                    value={widget.actionUrl ?? ''}
+                    value={shownWidget.actionUrl ?? ''}
                     placeholder="/projects"
                     onChange={(e) =>
-                      onChange({ ...widget, actionUrl: e.target.value || undefined })
+                      onChange({ ...shownWidget, actionUrl: e.target.value || undefined })
                     }
                   />
                 </div>
@@ -236,7 +250,7 @@ export function WidgetInspectorPanel({
             ) : null}
 
             <WidgetInspectorSize
-              widget={widget}
+              widget={shownWidget}
               onChange={onChange}
               onResizePreset={onResizePreset}
               onMoveStep={onMoveStep}

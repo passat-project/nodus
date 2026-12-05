@@ -8,6 +8,7 @@ import { identityTone } from '../../../../shared/ui/identity-tone.js';
 import { CommitInput } from '../../../../shared/ui/panel/commit-field.js';
 import { PanelDanger, PanelField, SectionLink } from '../../../../shared/ui/panel/panel-kit.js';
 import { SidePanel } from '../../../../shared/ui/panel/side-panel.js';
+import { usePresenceValue } from '../../../../shared/ui/panel/drawer-motion.js';
 import { useArchiveNodeKind, useUpdateNodeKind } from '../api/node-kinds-api.js';
 import type { RenderCreateField } from '../types.js';
 import { NodeKindCapabilitiesSection } from './node-kind-capabilities-section.js';
@@ -55,8 +56,11 @@ export function NodeKindPanel({
     setShownId(kind?.id ?? null);
     setSection('root');
   }
+  // Удерживаем вид папки на время закрытия SidePanel, чтобы панель
+  // схлопывалась с содержимым, а не пустой рамкой (#1266).
+  const shownKind = usePresenceValue(kind);
 
-  if (!kind) {
+  if (!shownKind) {
     return (
       <SidePanel open={false} title={ui.nodeKinds.panel.title} onClose={onClose}>
         {null}
@@ -66,7 +70,7 @@ export function NodeKindPanel({
 
   return (
     <SidePanel
-      open
+      open={kind !== null}
       // Шапка — ПРЕДМЕТ панели, а не имя вида (как «Настройки типа» у типа
       // процесса, #432): имя живёт полем «Название», капсом оно читалось
       // рубрикой. Плитка вида даёт идентичность с первого взгляда.
@@ -77,35 +81,35 @@ export function NodeKindPanel({
             ? ui.nodeKinds.panel.formSection
             : ui.nodeKinds.panel.capabilitiesSection
       }
-      leading={<NodeKindTile icon={kind.icon} color={kind.color} />}
+      leading={<NodeKindTile icon={shownKind.icon} color={shownKind.color} />}
       onClose={onClose}
       onBack={section === 'root' ? onBackToType : () => setSection('root')}
     >
       {section === 'root' ? (
         <KindRoot
-          kind={kind}
+          kind={shownKind}
           canSetup={canSetup}
-          onName={(name) => update.mutate({ id: kind.id, name })}
-          onIcon={(icon) => update.mutate({ id: kind.id, icon })}
-          onColor={(color) => update.mutate({ id: kind.id, color })}
+          onName={(name) => update.mutate({ id: shownKind.id, name })}
+          onIcon={(icon) => update.mutate({ id: shownKind.id, icon })}
+          onColor={(color) => update.mutate({ id: shownKind.id, color })}
           onForm={() => setSection('form')}
           onCapabilities={() => setSection('capabilities')}
-          onArchive={() => archive.mutate({ id: kind.id, archived: true })}
-          onRestore={() => archive.mutate({ id: kind.id, archived: false })}
+          onArchive={() => archive.mutate({ id: shownKind.id, archived: true })}
+          onRestore={() => archive.mutate({ id: shownKind.id, archived: false })}
         />
       ) : section === 'form' ? (
         <NodeKindFormSection
-          kind={kind}
+          kind={shownKind}
           canSetup={canSetup}
           canCreateField={canCreateField}
           renderCreateField={renderCreateField}
-          onSave={(form) => update.mutate({ id: kind.id, form })}
+          onSave={(form) => update.mutate({ id: shownKind.id, form })}
         />
       ) : (
         <NodeKindCapabilitiesSection
-          kind={kind}
+          kind={shownKind}
           canSetup={canSetup}
-          onToggle={(capabilities) => update.mutate({ id: kind.id, capabilities })}
+          onToggle={(capabilities) => update.mutate({ id: shownKind.id, capabilities })}
         />
       )}
     </SidePanel>

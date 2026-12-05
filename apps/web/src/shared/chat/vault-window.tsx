@@ -7,6 +7,7 @@ import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useInfiniteSentinel } from '../views/use-infinite-sentinel.js';
+import { DRAWER_WIDTH_TRANSITION } from '../ui/panel/drawer-motion.js';
 import { useFrameReady } from '../ui/use-frame-ready.js';
 import { DayChip } from './day-chip.js';
 import { formatDayLabel } from './message-groups.js';
@@ -95,7 +96,8 @@ export function VaultWindow({
     >
       <div
         className={cn(
-          'pointer-events-auto flex h-full min-w-0 flex-col overflow-hidden border-l border-border bg-card transition-[width] duration-200 ease-out',
+          'pointer-events-auto flex h-full min-w-0 flex-col overflow-hidden border-l border-border bg-card',
+          DRAWER_WIDTH_TRANSITION,
           type !== null && ready ? 'w-full' : 'w-0',
         )}
       >

@@ -7,6 +7,7 @@ import { ArrowLeft, X } from 'lucide-react';
 
 import { useFrameReady } from '../use-frame-ready.js';
 import { hasOpenPopperLayer } from '../../lib/overlay-layers.js';
+import { DRAWER_WIDTH_TRANSITION } from './drawer-motion.js';
 
 /** Ширина правой панели окна-сплита (общий канон). */
 export const SIDE_PANEL_WIDTH = 384;
@@ -64,7 +65,8 @@ export function SidePanel({
       aria-hidden={!open}
       inert={!open}
       className={cn(
-        'h-full shrink-0 overflow-hidden transition-[width] duration-200 ease-out',
+        'h-full shrink-0 overflow-hidden',
+        DRAWER_WIDTH_TRANSITION,
         open && ready ? 'w-[384px]' : 'w-0',
       )}
     >

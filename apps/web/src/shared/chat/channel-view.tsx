@@ -4,6 +4,7 @@ import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { usePaneWidth } from '../ui/use-pane-width.js';
+import { DRAWER_WIDTH_TRANSITION, usePresenceValue } from '../ui/panel/drawer-motion.js';
 import { hasOpenPopperLayer } from '../lib/overlay-layers.js';
 import {
   isSideBySide,
@@ -120,6 +121,9 @@ export function ChannelView({
   const open = threadRootId !== null;
   const side = open && isSideBySide(containerW);
   const effW = threadWidth(width, containerW || THREAD_MAX_W);
+  // Удерживаем окно треда ровно на время плавного закрытия, затем чисто
+  // размонтируем (чтобы не держать сокет-подписку и читаемость треда, #1266).
+  const shownThreadRootId = usePresenceValue(side ? threadRootId : null);
 
   // Esc закрывает тред (критерий приёмки #42). Radix-меню/поповеры съедают
   // Esc сами (defaultPrevented + popper-обёртка в DOM) — приём SliderPanel.
@@ -201,21 +205,22 @@ export function ChannelView({
           <div
             ref={paneRef}
             aria-hidden={!open}
+            inert={!open}
             className={cn(
               'h-full shrink-0 overflow-hidden',
               // transition — только для toggle открытия/закрытия и drag-
               // коммита; пока контейнер меняет ширину (containerMoving) —
               // окно следует 1:1 (issue #65: с transition — «гармошка»).
-              !dragging && !containerMoving && 'transition-[width] duration-200 ease-out',
+              !dragging && !containerMoving && DRAWER_WIDTH_TRANSITION,
             )}
             style={{ width: open ? effW : 0 }}
           >
             <div className="h-full" style={{ width: dragging ? '100%' : effW }}>
-              {open ? (
+              {shownThreadRootId ? (
                 <ThreadPane
-                  key={threadRootId}
+                  key={shownThreadRootId}
                   conversationId={conversationId}
-                  threadRootId={threadRootId}
+                  threadRootId={shownThreadRootId}
                   variant="side"
                   barClass={threadBarClass}
                   onClose={onCloseThread}

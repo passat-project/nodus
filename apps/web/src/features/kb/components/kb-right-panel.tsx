@@ -14,6 +14,10 @@ import { toast } from 'sonner';
 
 import { formatListTimestamp } from '../../../shared/lib/format.js';
 import { NodeLabel } from '@nodus/ui/components/node-label';
+import {
+  DRAWER_WIDTH_OPACITY_TRANSITION,
+  usePresenceValue,
+} from '../../../shared/ui/panel/drawer-motion.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { useKbPageFiles } from '../api/kb-queries.js';
 import { KbRevisionsPanel } from './kb-revisions-panel.js';
@@ -35,12 +39,16 @@ export interface KbRightPanelProps {
  */
 export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightPanelProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const visible = open && page !== null;
+  // Удерживаем последнюю статью на время схлопывания ширины, чтобы при
+  // закрытии панель не «лысела» пустой рамкой (#1266).
+  const shownPage = usePresenceValue(visible ? page : null);
 
-  const pageId = page?.id ?? null;
+  const pageId = shownPage?.id ?? null;
   const { upload, remove } = useKbPageFiles(pageId ?? '');
 
-  const toc = page ? extractMarkdownToc(page.contentMarkdown) : [];
-  const canEdit = Boolean(page?.access.canEdit && page.status !== 'archived');
+  const toc = shownPage ? extractMarkdownToc(shownPage.contentMarkdown) : [];
+  const canEdit = Boolean(shownPage?.access.canEdit && shownPage.status !== 'archived');
 
   const scrollToHeading = (slug: string) => {
     const el = document.getElementById(slug);
@@ -59,13 +67,15 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
 
   return (
     <aside
-      aria-hidden={!open}
+      aria-hidden={!visible}
+      inert={!visible}
       className={cn(
-        'flex h-full shrink-0 flex-col overflow-hidden border-l border-border bg-card transition-[width,opacity] duration-200 ease-out',
-        open && page ? 'w-56 opacity-100' : 'w-0 border-l-0 opacity-0',
+        'flex h-full shrink-0 flex-col overflow-hidden border-l border-border bg-card',
+        DRAWER_WIDTH_OPACITY_TRANSITION,
+        visible ? 'w-56 opacity-100' : 'w-0 border-l-0 opacity-0',
       )}
     >
-      {open && page ? (
+      {shownPage ? (
         <div className="flex h-full w-56 flex-col">
           <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-2.5">
             <div className="flex items-center gap-1 rounded-lg bg-muted p-0.5 text-xs">
@@ -93,7 +103,7 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
                 )}
               >
                 <History className="size-3.5" />
-                <span className="tabular-nums">v{page.version}</span>
+                <span className="tabular-nums">v{shownPage.version}</span>
               </button>
             </div>
             <Button
@@ -134,24 +144,24 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
 
                 <div className="space-y-2.5 border-t border-border pt-4">
                   <NodeLabel label={t.infoPanel} />
-                  {page.author ? (
+                  {shownPage.author ? (
                     <MetaPerson
                       label={t.author}
-                      name={page.author.displayName}
-                      avatarUrl={page.author.avatarUrl}
+                      name={shownPage.author.displayName}
+                      avatarUrl={shownPage.author.avatarUrl}
                     />
                   ) : null}
-                  {page.updatedBy ? (
+                  {shownPage.updatedBy ? (
                     <MetaPerson
                       label={t.updatedBy}
-                      name={page.updatedBy.displayName}
-                      avatarUrl={page.updatedBy.avatarUrl}
-                      extra={formatListTimestamp(page.updatedAt)}
+                      name={shownPage.updatedBy.displayName}
+                      avatarUrl={shownPage.updatedBy.avatarUrl}
+                      extra={formatListTimestamp(shownPage.updatedAt)}
                     />
                   ) : null}
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-muted-foreground">{t.version}</span>
-                    <span className="font-mono tabular-nums">v{page.version}</span>
+                    <span className="font-mono tabular-nums">v{shownPage.version}</span>
                   </div>
                 </div>
 
@@ -167,9 +177,9 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
                       if (file) void handleFilePicked(file);
                     }}
                   />
-                  {page.attachments.length > 0 ? (
+                  {shownPage.attachments.length > 0 ? (
                     <div className="space-y-1.5">
-                      {page.attachments.map((att) => (
+                      {shownPage.attachments.map((att) => (
                         <div
                           key={att.fileId}
                           className="group flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2 py-1.5 text-xs"
@@ -224,8 +234,8 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
               </div>
             ) : (
               <KbRevisionsPanel
-                page={page}
-                active={open && tab === 'revisions'}
+                page={shownPage}
+                active={visible && tab === 'revisions'}
                 canEdit={canEdit}
               />
             )}

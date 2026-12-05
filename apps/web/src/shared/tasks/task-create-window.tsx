@@ -341,13 +341,12 @@ export function TaskCreateWindow({
             <p className="px-4 pb-3 text-xs text-muted-foreground">{ui.taskCreate.previewNote}</p>
           ) : null}
 
-          {checklistOpen ? (
-            <TaskChecklistSheet
-              items={draft.checklist}
-              onChange={(items) => editDraft(withChecklist(draft, items))}
-              onClose={() => setChecklistOpen(false)}
-            />
-          ) : null}
+          <TaskChecklistSheet
+            open={checklistOpen}
+            items={draft.checklist}
+            onChange={(items) => editDraft(withChecklist(draft, items))}
+            onClose={() => setChecklistOpen(false)}
+          />
         </form>
       </DialogContent>
     </Dialog>

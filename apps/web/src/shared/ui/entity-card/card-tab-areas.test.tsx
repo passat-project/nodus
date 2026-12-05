@@ -159,4 +159,49 @@ describe('CardTabAreas: клик, клавиатура, меню (WCAG 2.5.7)', 
     const left = await screen.findByText('Переместить влево');
     expect(left.closest('[data-disabled]')).not.toBeNull();
   });
+
+  it('одна область занимает 100% ширины без переполнения при анимации боковых панелей (#1266)', () => {
+    render(
+      <CardTabAreas
+        label="Вкладки"
+        tabs={TABS}
+        state={oneGroup()}
+        onStateChange={vi.fn()}
+        renderPanel={(id) => <div>{id}</div>}
+        groupW={[900]}
+      />,
+    );
+    const panels = screen.getAllByRole('tabpanel');
+    expect(panels.length).toBeGreaterThan(0);
+    for (const panel of panels) {
+      expect(panel.style.width).toBe('100%');
+      expect(panel.style.left).toBe('0px');
+    }
+  });
+
+  it('две области пропорционально вписываются в текущую ширину рабочей зоны во время анимации (#1266)', () => {
+    const spy = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(700);
+    try {
+      const { container } = render(
+        <CardTabAreas
+          label="Вкладки"
+          tabs={TABS}
+          state={twoGroups()}
+          onStateChange={vi.fn()}
+          renderPanel={(id) => <div>{id}</div>}
+          // Имитируем кадр закрытия панели: solver уже вернул 1000, но контейнер ещё 700.
+          groupW={[600, 400]}
+        />,
+      );
+      const groups = [...container.querySelectorAll<HTMLElement>('[data-card-tab-group]')];
+      expect(groups).toHaveLength(2);
+      const w0 = Number.parseInt(groups[0]!.style.width, 10);
+      const w1 = Number.parseInt(groups[1]!.style.width, 10);
+      expect(w0).toBe(420);
+      expect(w1).toBe(280);
+      expect(w0 + w1).toBe(700);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

@@ -1,9 +1,12 @@
 import { ListChecks, Plus, X } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
+import { cn } from '@nodus/ui/lib/utils';
+
+import { DRAWER_SURFACE_TRANSITION } from '../ui/panel/drawer-motion.js';
 
 /** Пункт чек-листа черновика экспресс-формы (текст; done — при создании). */
 export interface DraftChecklistItem {
@@ -20,15 +23,28 @@ export interface DraftChecklistItem {
  * (checklistItemSchema плоский), не выдумываем.
  */
 export function TaskChecklistSheet({
+  open = true,
   items,
   onChange,
   onClose,
 }: {
+  /** Открыт ли выдвижной лист чек-листа (обёртка монтирована постоянно для
+   *  плавного GPU-выезда снизу вверх с первого открытия, #1266). */
+  open?: boolean;
   items: DraftChecklistItem[];
   onChange: (items: DraftChecklistItem[]) => void;
   onClose: () => void;
 }) {
   const [text, setText] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    // Фокусируем поле ввода после открытия листа (не autoFocus на маунте,
+    // чтобы закрытый лист не воровал фокус при открытии окна задачи).
+    const raf = requestAnimationFrame(() => inputRef.current?.focus());
+    return () => cancelAnimationFrame(raf);
+  }, [open]);
 
   function add(event?: FormEvent) {
     event?.preventDefault();
@@ -43,6 +59,8 @@ export function TaskChecklistSheet({
     // 15.09.2026): stopPropagation не даёт событию дойти до Radix Dialog
     // (его слушатель — на document, всплытие останавливаем на корне листа).
     <div
+      aria-hidden={!open}
+      inert={!open}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.stopPropagation();
@@ -50,8 +68,13 @@ export function TaskChecklistSheet({
         }
       }}
       // Ширина листа = ширине формы (вердикт владельца 15.09.2026, как в
-      // Битриксе): края прижаты к диалогу, скругление только сверху.
-      className="absolute inset-x-0 top-12 bottom-0 z-10 flex flex-col rounded-t-xl border-t border-border bg-popover shadow-[0_-16px_50px_-20px_rgb(22_35_58/0.35)]"
+      // Битриксе): края прижаты к диалогу, скругление только сверху; выезд
+      // снизу вверх на GPU-композиторе (`translateY` + `opacity`, #1266).
+      className={cn(
+        'absolute inset-x-0 top-12 bottom-0 z-10 flex flex-col rounded-t-xl border-t border-border bg-popover shadow-[0_-16px_50px_-20px_rgb(22_35_58/0.35)]',
+        DRAWER_SURFACE_TRANSITION,
+        open ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-full opacity-0',
+      )}
     >
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
         <ListChecks className="size-4 text-muted-foreground" strokeWidth={1.75} />
@@ -80,6 +103,7 @@ export function TaskChecklistSheet({
             формы невалидны (React hydration error). Enter ловим на поле. */}
         <div className="flex items-center gap-2">
           <Input
+            ref={inputRef}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
@@ -91,7 +115,6 @@ export function TaskChecklistSheet({
             placeholder={ui.tasks.checklistAdd}
             aria-label={ui.tasks.checklistAdd}
             className="h-8 text-sm"
-            autoFocus
           />
           <button
             type="button"
