@@ -223,5 +223,20 @@ describe('SearchSemanticService: деградация, таймауты, AbortSi
       expect.anything(),
       expect.objectContaining({ mode: 'instant' }),
     );
+
+    // Обрыв HTTP-соединения клиентом: ни fallback на repo.search, ни запись в аналитику не выполняются.
+    repo.search.mockClear();
+    analytics.record.mockClear();
+    const aborted = new AbortController();
+    aborted.abort();
+    const cancelled = await service.search(
+      actor,
+      { q: 'фундамент', mode: 'semantic', sort: 'relevance', limit: 20 },
+      aborted.signal,
+    );
+    expect(cancelled.items).toEqual([]);
+    expect(cancelled.degradedToInstant).toBeUndefined();
+    expect(repo.search).not.toHaveBeenCalled();
+    expect(analytics.record).not.toHaveBeenCalled();
   });
 });

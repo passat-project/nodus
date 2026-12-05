@@ -115,6 +115,20 @@ export class SearchService {
     if (requestedMode === 'semantic') {
       if (this.semantic && semanticAvailable) {
         const semanticOutcome = await this.semantic.search(baseSqlParams, signal);
+        // Клиент закрыл соединение: не тратим БД/порты на fallback и не пишем фантомную аналитику.
+        if (signal?.aborted) {
+          return {
+            items: [],
+            nextCursor: null,
+            total: 0,
+            totalCapped: false,
+            facets: { types: {} },
+            tookMs: Math.round(performance.now() - startedAt),
+            hint: null,
+            mode: requestedMode,
+            semanticAvailable,
+          };
+        }
         if (!semanticOutcome.degraded) {
           const rows = semanticOutcome.rows.slice(0, request.limit);
           const items = await this.toHits(actor, rows, request.q);
