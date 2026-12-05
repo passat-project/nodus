@@ -45,20 +45,21 @@ interface SearchHeaderProps {
   canRunSmart: boolean;
   smartActive: boolean;
   smartLoading: boolean;
-  isFetching: boolean;
+  /** Отложенный флаг (> 300 мс), чтобы лупа не дёргалась на спиннер при быстром вводе. */
+  showInputSpinner: boolean;
   activeOptionId: string | undefined;
   onQueryChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
   onRunSmartSearch: () => void;
-  onClearQuery: () => void;
+  onClearOrClose: () => void;
 }
 
 /**
  * Верхняя поисковая строка окна `Ctrl+K` (#1253, #1259):
- * - широкое поле ввода с «вечным курсором» (`data-slot="command-input"`) и единственным
- *   крестиком очистки текста справа внутри поля (появляется только при непустом запросе);
- * - акцентная primary-кнопка действия «Умный поиск» у правого края шапки (без дубля
- *   `Ctrl+Enter` и без второго крестика — закрытие окна по `Esc` или клику мимо).
+ * - широкое поле ввода с «вечным курсором» (`data-slot="command-input"`) и статичной лупой
+ *   (спиннер появляется только если ответ реально задерживается дольше 300 мс);
+ * - акцентная primary-кнопка действия «Умный поиск» (без дубля `Ctrl+Enter`; неактивна до ввода ≥ 2 символов);
+ * - один крестик у правого верхнего угла: очищает непустой запрос либо закрывает пустое окно.
  */
 export function SearchHeader({
   open,
@@ -68,12 +69,12 @@ export function SearchHeader({
   canRunSmart,
   smartActive,
   smartLoading,
-  isFetching,
+  showInputSpinner,
   activeOptionId,
   onQueryChange,
   onKeyDown,
   onRunSmartSearch,
-  onClearQuery,
+  onClearOrClose,
 }: SearchHeaderProps) {
   useSearchComposerFocus(open, inputRef);
   const hasQuery = query.trim() !== '';
@@ -88,9 +89,9 @@ export function SearchHeader({
 
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-border/70 bg-popover px-3.5 py-2.5">
-      {/* Поле запроса + единственный крестик очистки (только при непустом тексте) */}
-      <div className="flex min-w-0 flex-1 items-center gap-2 px-1 py-0.5">
-        {isFetching && !smartLoading ? (
+      {/* Поле запроса со стабильной лупой (спиннер только при задержке > 300 мс) */}
+      <div className="flex min-w-0 flex-1 items-center gap-2.5 px-1 py-0.5">
+        {showInputSpinner ? (
           <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" aria-hidden />
         ) : (
           <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -113,22 +114,9 @@ export function SearchHeader({
           placeholder={ui.search.placeholder}
           className="h-9 w-full min-w-0 bg-transparent text-[15px] leading-6 text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
         />
-        {hasQuery ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={onClearQuery}
-            aria-label={ui.search.clear}
-            title={ui.search.clear}
-            className="size-7 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <X className="size-3.5" />
-          </Button>
-        ) : null}
       </div>
 
-      {/* Главное действие окна — акцентная primary-кнопка «Умный поиск» у правого края */}
+      {/* Кнопка действия «Умный поиск» (primary, без kbd-дубля) */}
       <Button
         type="button"
         size="sm"
@@ -147,6 +135,19 @@ export function SearchHeader({
           <Sparkles className="size-3.5 shrink-0" aria-hidden />
         )}
         <span>{ui.search.mode.semantic}</span>
+      </Button>
+
+      {/* Единственный крестик справа: очищает текст либо закрывает пустое окно */}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        onClick={onClearOrClose}
+        aria-label={hasQuery ? ui.search.clear : ui.search.close}
+        title={hasQuery ? ui.search.clear : ui.search.close}
+        className="shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+      >
+        <X className="size-4" />
       </Button>
     </div>
   );

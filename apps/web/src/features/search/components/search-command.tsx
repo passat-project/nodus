@@ -82,18 +82,21 @@ export function SearchCommand() {
   const showTopHit =
     queryReady && sort === 'relevance' && hits.length > 0 && isConfidentTopHit(hits, meta.mode);
 
-  // Скелетон умного поиска показываем только если ручной запрос реально длится > 300 мс.
+  // Спиннер вместо лупы и скелетон умного поиска показываем только если запрос реально длится > 300 мс.
   const smartLoading = canSearch && isSmartForCurrent && isFetching && meta.mode !== 'semantic';
-  const showSemanticSkeleton = useDelayedFlag(smartLoading, SMART_SKELETON_DELAY_MS);
+  const showInputSpinner = useDelayedFlag(isFetching && !smartLoading, SMART_SKELETON_DELAY_MS);
+  const showSmartSpinner = useDelayedFlag(smartLoading, SMART_SKELETON_DELAY_MS);
+  const showSemanticSkeleton = showSmartSpinner;
   const smartButtonActive = showScore || smartLoading;
 
-  // При продолжении ввода поверх 0 результатов пустое состояние остаётся стабильным без мерцания.
+  // При продолжении ввода keepPreviousData держит прошлый ответ (`data !== undefined`),
+  // поэтому «Ничего не найдено» не пропадает и не мерцает между нажатиями клавиш.
   const showEmptyState =
     canSearch &&
     !isError &&
     !showSemanticSkeleton &&
     hits.length === 0 &&
-    (!isFetching || effectiveQuery !== trimmedQuery);
+    (data !== undefined || !isFetching);
   const suggestSmart = !isSmartForCurrent && semanticAvailable && hint !== 'index_empty';
 
   const safeIndex = hits.length === 0 ? -1 : Math.min(activeIndex, hits.length - 1);
@@ -130,6 +133,12 @@ export function SearchCommand() {
     setImmediateQuery(null);
     setSmartQuery(null);
     store.setQuery(value);
+  }
+
+  /** Крестик справа: очищает непустой запрос либо закрывает пустое окно. */
+  function handleClearOrClose() {
+    if (trimmedQuery !== '') handleQueryChange('');
+    else closeSearch();
   }
 
   function pick(hit: SearchHit) {
@@ -178,13 +187,13 @@ export function SearchCommand() {
             semanticAvailable={semanticAvailable}
             canRunSmart={canRunSmart}
             smartActive={smartButtonActive}
-            smartLoading={smartLoading}
-            isFetching={isFetching}
+            smartLoading={showSmartSpinner}
+            showInputSpinner={showInputSpinner}
             activeOptionId={activeOptionId}
             onQueryChange={handleQueryChange}
             onKeyDown={handleInputKeyDown}
             onRunSmartSearch={runSmartSearch}
-            onClearQuery={() => handleQueryChange('')}
+            onClearOrClose={handleClearOrClose}
           />
 
           {showDegraded ? <SearchDegradedBanner /> : null}

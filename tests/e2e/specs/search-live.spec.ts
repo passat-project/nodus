@@ -66,7 +66,7 @@ test.describe('живой поиск по порталу (#952)', () => {
     await expect(page.locator('[data-card-surface]')).toBeVisible();
   });
 
-  test('крестик очищает запрос, Escape закрывает окно', async ({ page }) => {
+  test('крестик: с текстом очищает запрос, с пустым полем закрывает окно', async ({ page }) => {
     await loginUi(page, ADMIN.email, ADMIN.password);
     await page.keyboard.press('Control+k');
     const dialog = page.getByRole('dialog');
@@ -79,7 +79,7 @@ test.describe('живой поиск по порталу (#952)', () => {
     // Окно осталось открытым — очистка не закрывает поиск.
     await expect(dialog).toBeVisible();
 
-    await page.keyboard.press('Escape');
+    await dialog.getByRole('button', { name: 'Закрыть поиск' }).click();
     await expect(dialog).toBeHidden();
   });
 });
