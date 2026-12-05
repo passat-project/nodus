@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { SearchHit, SearchMode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { ApiError } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
@@ -169,7 +170,11 @@ export function SearchCommand() {
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : closeSearch())}>
       <DialogContent
         showCloseButton={false}
-        className="frame-shadow flex h-[min(78vh,700px)] min-h-[460px] w-[min(960px,92vw)] max-w-none flex-col gap-0 overflow-hidden rounded-[18px] border border-border bg-popover p-0 text-popover-foreground sm:max-w-[min(960px,92vw)]"
+        data-smart-active={showScore ? 'true' : undefined}
+        className={cn(
+          'flex h-[min(78vh,700px)] min-h-[460px] w-[min(1120px,94vw)] max-w-none flex-col gap-0 overflow-hidden rounded-[18px] p-0 text-popover-foreground transition-[box-shadow,border-color] duration-300 sm:max-w-[min(1120px,94vw)]',
+          showScore ? 'search-smart-frame' : 'frame-shadow border border-border bg-popover',
+        )}
       >
         <DialogTitle className="sr-only">{ui.search.title}</DialogTitle>
 
@@ -180,7 +185,6 @@ export function SearchCommand() {
             inputRef={inputRef}
             query={query}
             semanticAvailable={semanticAvailable}
-            canRunSmart={canRunSmart}
             smartActive={smartButtonActive}
             smartLoading={showSmartSpinner}
             showInputSpinner={showInputSpinner}

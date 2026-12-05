@@ -23,7 +23,6 @@ export const searchStrings = {
   mode: {
     semantic: 'Умный поиск',
     semanticTooltip: 'Запустить умный поиск с нейросетевой оценкой релевантности',
-    semanticNeedQuery: 'Введите минимум 2 символа, чтобы запустить умный поиск',
     semanticActiveTooltip: 'Показаны результаты умного поиска по текущему запросу',
     semanticUnavailable: 'Умный поиск сейчас недоступен на сервере',
     semanticLoading: 'Ищем по смыслу и оцениваем совпадения…',

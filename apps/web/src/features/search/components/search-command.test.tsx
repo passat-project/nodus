@@ -134,7 +134,7 @@ afterEach(() => {
 });
 
 describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
-  it('пустое поле: primary-кнопка «Умный поиск» неактивна до ввода, без kbd-дубля, крестик очистки скрыт', () => {
+  it('пустое поле: кнопка «Умный поиск» всегда primary (иконка слева, без cursor-not-allowed и kbd), при пустом поле не включает semantic', () => {
     render(<SearchCommand />);
     expect(document.querySelector('[data-slot="command"]')).not.toBeNull();
     expect(screen.getByText(ui.search.startHint)).toBeTruthy();
@@ -144,8 +144,12 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
 
     const smartBtn = screen.getByTestId('search-smart-button');
     expect(smartBtn.textContent).toBe(ui.search.mode.semantic);
-    expect(smartBtn.hasAttribute('disabled')).toBe(true);
+    expect(smartBtn.hasAttribute('disabled')).toBe(false);
+    expect(smartBtn.className).not.toContain('cursor-not-allowed');
     expect(smartBtn.querySelector('kbd')).toBeNull();
+    // Клик на пустом поле не запускает semantic.
+    fireEvent.click(smartBtn);
+    expect(document.querySelector('[data-smart-active="true"]')).toBeNull();
     expect(mocks.registerComposer).toHaveBeenCalledWith(
       'search:portal',
       expect.any(HTMLInputElement),
@@ -185,6 +189,7 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
       expect.objectContaining({ q: 'эвакуация', mode: 'semantic' }),
     );
+    expect(document.querySelector('[data-smart-active="true"]')).not.toBeNull();
     const scoreBadge = screen.getByText('0.78');
     expect(scoreBadge).toBeTruthy();
     // Правее коэффициента в умном поиске ничего нет (никаких дат справа от коэффициента).

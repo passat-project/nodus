@@ -22,7 +22,7 @@ export function SearchFilterBar({ facets }: { facets: SearchFacetsValue['types']
     <div
       role="toolbar"
       aria-label={ui.search.filters.panel}
-      className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/70 px-5 pb-3"
+      className="flex shrink-0 flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-border/70 px-5 pb-3"
     >
       {SEARCH_TYPE_ORDER.map((type) => {
         const Icon = searchTypeIcon(type);

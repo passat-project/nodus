@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Check, Search } from 'lucide-react';
-import type { ProjectSummary } from '@nodus/contracts';
+import type { ProjectListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
@@ -17,7 +17,7 @@ export function SearchProjectFilterStep({
   selectedId,
   onSelect,
 }: {
-  items: readonly ProjectSummary[];
+  items: readonly ProjectListItem[];
   selectedId: string | null;
   onSelect: (projectId: string | null) => void;
 }) {

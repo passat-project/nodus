@@ -1,6 +1,7 @@
 import { useEffect, type KeyboardEvent, type RefObject } from 'react';
 import { Loader2, Search, Sparkles, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { registerComposer, unregisterComposer } from '../../../shared/chat/composer-focus.js';
@@ -41,7 +42,6 @@ interface SearchHeaderProps {
   inputRef: RefObject<HTMLInputElement | null>;
   query: string;
   semanticAvailable: boolean;
-  canRunSmart: boolean;
   smartActive: boolean;
   smartLoading: boolean;
   /** Отложенный флаг (> 300 мс), чтобы лупа не дёргалась на спиннер при быстром вводе. */
@@ -54,18 +54,17 @@ interface SearchHeaderProps {
 }
 
 /**
- * Воздушная шапка окна `Ctrl+K` в духе ClickUp и токенах `nodus-ui-style` (#1259):
- * - крупный шрифт запроса (`17px`), щедрый воздух сверху и по бокам, статичная лупа;
- * - компактный круглый крестик очистки текста (появляется только при непустом вводе);
- * - фактурная кнопка «Умный поиск ✨» у правого края (без дубля `Ctrl+Enter`; закрытие
- *   окна — по `Esc` или клику мимо).
+ * Воздушная шапка окна `Ctrl+K` в токенах `nodus-ui-style` (#1259):
+ * - крупный шрифт запроса (`17px`), статичная лупа (спиннер только > 300 мс);
+ * - компактный круглый крестик очистки текста (виден только при непустом вводе);
+ * - фирменная всегда фиолетовая (`primary`) кнопка «✨ Умный поиск» с иконкой СЛЕВА,
+ *   живым тактильным откликом на нажатие и без `cursor-not-allowed`.
  */
 export function SearchHeader({
   open,
   inputRef,
   query,
   semanticAvailable,
-  canRunSmart,
   smartActive,
   smartLoading,
   showInputSpinner,
@@ -80,11 +79,18 @@ export function SearchHeader({
 
   const smartTooltip = !semanticAvailable
     ? ui.search.mode.semanticUnavailable
-    : !canRunSmart
-      ? ui.search.mode.semanticNeedQuery
-      : smartActive
-        ? ui.search.mode.semanticActiveTooltip
-        : ui.search.mode.semanticTooltip;
+    : smartActive
+      ? ui.search.mode.semanticActiveTooltip
+      : ui.search.mode.semanticTooltip;
+
+  function handleSmartClick() {
+    if (!semanticAvailable) return;
+    if (query.trim().length < 2) {
+      inputRef.current?.focus();
+      return;
+    }
+    onRunSmartSearch();
+  }
 
   return (
     <div className="flex shrink-0 items-center gap-3 px-5 pt-4 pb-2.5">
@@ -125,35 +131,31 @@ export function SearchHeader({
           onClick={onClearQuery}
           aria-label={ui.search.clear}
           title={ui.search.clear}
-          className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted/85 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-muted/85 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:scale-95"
         >
           <X className="size-3.5" strokeWidth={2} />
         </button>
       ) : null}
 
-      {/* Фактурная кнопка действия «Умный поиск ✨» в правом краю (без kbd-дубля) */}
-      <button
+      {/* Всегда фиолетовая primary-кнопка с иконкой СЛЕВА, тактильным откликом и без cursor-not-allowed */}
+      <Button
         type="button"
+        size="sm"
         data-testid="search-smart-button"
-        disabled={!canRunSmart}
+        disabled={!semanticAvailable}
         title={smartTooltip}
-        onClick={onRunSmartSearch}
+        onClick={handleSmartClick}
         className={cn(
-          'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[10px] border px-3 text-[13px] font-medium whitespace-nowrap transition-colors',
-          !canRunSmart
-            ? 'cursor-not-allowed border-border/70 bg-muted/35 text-muted-foreground/55'
-            : smartActive
-              ? 'border-primary bg-primary text-primary-foreground'
-              : 'border-primary/40 bg-primary/10 text-primary hover:border-primary/65 hover:bg-primary/16',
+          'h-8 shrink-0 cursor-pointer gap-1.5 rounded-[10px] px-3.5 text-[13px] font-medium whitespace-nowrap transition-[background-color,transform,filter] active:scale-[0.97] active:brightness-95 disabled:cursor-default',
         )}
       >
-        <span>{ui.search.mode.semantic}</span>
         {smartLoading ? (
           <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
         ) : (
           <Sparkles className="size-3.5 shrink-0" aria-hidden />
         )}
-      </button>
+        <span>{ui.search.mode.semantic}</span>
+      </Button>
     </div>
   );
 }
