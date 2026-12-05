@@ -134,12 +134,13 @@ afterEach(() => {
 });
 
 describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
-  it('пустое поле: кнопка «Умный поиск» неактивна до ввода, без kbd-дубля, левая панель видна без превью', () => {
+  it('пустое поле: primary-кнопка «Умный поиск» неактивна до ввода, без kbd-дубля, крестик очистки скрыт', () => {
     render(<SearchCommand />);
     expect(document.querySelector('[data-slot="command"]')).not.toBeNull();
     expect(screen.getByText(ui.search.startHint)).toBeTruthy();
     expect(screen.getByLabelText(ui.search.filters.panel)).toBeTruthy();
     expect(screen.queryByTestId('search-preview-pane')).toBeNull();
+    expect(screen.queryByRole('button', { name: ui.search.clear })).toBeNull();
 
     const smartBtn = screen.getByTestId('search-smart-button');
     expect(smartBtn.textContent).toBe(ui.search.mode.semantic);
@@ -166,7 +167,7 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     expect(mocks.pushRecent).toHaveBeenCalledWith('админ');
   });
 
-  it('кнопка «Умный поиск» и Ctrl+Enter запускают семантический поиск по текущему запросу, а правка текста возвращает обычный поиск', () => {
+  it('кнопка «Умный поиск» и Ctrl+Enter запускают семантический поиск; правка текста возвращает обычный поиск; справа только коэффициент', () => {
     mocks.searchHits.mockReturnValue([employeeHit, kbHit]);
     mocks.searchMeta.mockReturnValue({
       mode: 'semantic',
@@ -180,56 +181,43 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     const input = screen.getByPlaceholderText(ui.search.placeholder);
     fireEvent.change(input, { target: { value: 'эвакуация' } });
 
-    // Нажатие «Умный поиск» отправляет mode=semantic и показывает коэффициенты.
     fireEvent.click(screen.getByTestId('search-smart-button'));
     expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
       expect.objectContaining({ q: 'эвакуация', mode: 'semantic' }),
     );
-    expect(screen.getAllByText('0.95').length).toBeGreaterThan(0);
-    expect(screen.getByText('0.78')).toBeTruthy();
+    const scoreBadge = screen.getByText('0.78');
+    expect(scoreBadge).toBeTruthy();
+    // Правее коэффициента в умном поиске ничего нет (никаких дат справа от коэффициента).
+    expect(scoreBadge.nextElementSibling).toBeNull();
 
-    // Любое изменение текста запроса возвращает обычный мгновенный поиск (не залипший режим).
+    // Любое изменение текста возвращает обычный быстрый поиск.
     fireEvent.change(input, { target: { value: 'эвакуация выход' } });
     expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
       expect.objectContaining({ q: 'эвакуация выход', mode: 'instant' }),
     );
     expect(screen.queryByText('0.95')).toBeNull();
 
-    // Ctrl+Enter запускает умный поиск по новому запросу.
     fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
     expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
       expect.objectContaining({ q: 'эвакуация выход', mode: 'semantic' }),
     );
   });
 
-  it('0 результатов в instant: спокойное пустое состояние без мерцания, тихий авто-подхват через 450 мс и отказ на index_empty', () => {
+  it('0 результатов в instant: НЕ переключается сам на умный поиск и показывает спокойную подсказку (#1259)', () => {
     vi.useFakeTimers();
     render(<SearchCommand />);
     const input = screen.getByPlaceholderText(ui.search.placeholder);
     fireEvent.change(input, { target: { value: 'расторжение договора' } });
 
-    expect(screen.getByTestId('search-empty-state')).toBeTruthy();
+    const empty = screen.getByTestId('search-empty-state');
+    expect(empty.textContent).toContain(ui.search.emptyInstantHint);
+
+    // Даже после длинной паузы умный поиск сам не включается.
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
     expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
       expect.objectContaining({ q: 'расторжение договора', mode: 'instant' }),
-    );
-
-    // Через 450 мс тишины авто-подхват отправляет semantic без вспышки скелетона.
-    act(() => {
-      vi.advanceTimersByTime(460);
-    });
-    expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
-      expect.objectContaining({ q: 'расторжение договора', mode: 'semantic' }),
-    );
-    expect(screen.queryByTestId('search-semantic-skeleton')).toBeNull();
-
-    // При пустом индексе авто-подхват не срабатывает.
-    mocks.searchHint.mockReturnValue('index_empty');
-    fireEvent.change(input, { target: { value: 'новый запрос' } });
-    act(() => {
-      vi.advanceTimersByTime(600);
-    });
-    expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
-      expect.objectContaining({ q: 'новый запрос', mode: 'instant' }),
     );
   });
 
@@ -249,13 +237,11 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     fireEvent.change(input, { target: { value: 'ширина' } });
     fireEvent.click(screen.getByTestId('search-smart-button'));
 
-    // До 300 мс скелетон не появляется (защита от однокадровой вспышки).
     act(() => {
       vi.advanceTimersByTime(200);
     });
     expect(screen.queryByTestId('search-semantic-skeleton')).toBeNull();
 
-    // После 300 мс появляется скелетон ожидания.
     act(() => {
       vi.advanceTimersByTime(150);
     });
@@ -282,7 +268,7 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     );
   });
 
-  it('ошибка, таймаут, sort=newest без Top Hit, «Показать ещё» и крестик работают корректно', () => {
+  it('ошибка, таймаут, sort=newest без Top Hit, «Показать ещё» и раздельные крестики очистки/закрытия', () => {
     mocks.searchHits.mockReturnValue([employeeHit]);
     mocks.useSearchResults.mockReturnValue(results({ isError: true, error: new Error('boom') }));
     const { unmount } = render(<SearchCommand />);
@@ -319,9 +305,9 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.search.showMore }));
     expect(fetchNextPage).toHaveBeenCalled();
 
+    // Единственный крестик очистки внутри поля сбрасывает строку, не закрывая окно.
     fireEvent.click(screen.getByRole('button', { name: ui.search.clear }));
     expect(useSearchStore.getState().query).toBe('');
-    fireEvent.click(screen.getByRole('button', { name: ui.search.close }));
-    expect(useSearchStore.getState().open).toBe(false);
+    expect(useSearchStore.getState().open).toBe(true);
   });
 });

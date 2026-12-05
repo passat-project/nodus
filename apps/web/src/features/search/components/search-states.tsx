@@ -84,8 +84,15 @@ export function SearchStartState({
   );
 }
 
-/** Спокойное немерцающее состояние пустой выдачи без дубля кнопки умного поиска (#1259). */
-export function SearchEmptyState({ hint }: { hint: SearchHint | null }) {
+/** Спокойное немерцающее состояние пустой выдачи без прыгающих карточек (#1259). */
+export function SearchEmptyState({
+  hint,
+  suggestSmart = false,
+}: {
+  hint: SearchHint | null;
+  /** В обычном поиске при доступном умном подсказывает нажать кнопку «Умный поиск». */
+  suggestSmart?: boolean;
+}) {
   return (
     <div
       data-testid="search-empty-state"
@@ -95,7 +102,11 @@ export function SearchEmptyState({ hint }: { hint: SearchHint | null }) {
         {hint === 'index_empty' ? ui.search.hintIndexEmpty : ui.search.emptyTitle}
       </p>
       <p className="text-[13px] text-muted-foreground">
-        {hint === 'stopwords' ? ui.search.hintStopwords : ui.search.emptyHint}
+        {hint === 'stopwords'
+          ? ui.search.hintStopwords
+          : suggestSmart
+            ? ui.search.emptyInstantHint
+            : ui.search.emptyHint}
       </p>
     </div>
   );

@@ -17,6 +17,7 @@ interface SearchResultsListProps {
   timeout: boolean;
   showSemanticSkeleton: boolean;
   showEmptyState: boolean;
+  suggestSmart: boolean;
   showTopHit: boolean;
   showScore: boolean;
   hits: readonly SearchHit[];
@@ -45,6 +46,7 @@ export function SearchResultsList({
   timeout,
   showSemanticSkeleton,
   showEmptyState,
+  suggestSmart,
   showTopHit,
   showScore,
   hits,
@@ -97,7 +99,7 @@ export function SearchResultsList({
 
       {canSearch && isError ? <SearchErrorState timeout={timeout} onRetry={onRetry} /> : null}
 
-      {showEmptyState ? <SearchEmptyState hint={hint} /> : null}
+      {showEmptyState ? <SearchEmptyState hint={hint} suggestSmart={suggestSmart} /> : null}
 
       {!isError && !showSemanticSkeleton && hits.length > 0 ? (
         <div className="flex flex-col gap-1">

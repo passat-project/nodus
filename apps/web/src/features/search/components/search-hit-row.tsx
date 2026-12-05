@@ -64,10 +64,10 @@ export function searchHitSnippet(hit: SearchHit): string | null {
 }
 
 /**
- * Правые фиксированные колонки строки выдачи (#1259):
- * - столбец числового коэффициента (`w-[46px]`, только в `semantic`) и
- * - столбец даты (`w-[66px] text-right`, рендерится всегда — даже у сотрудников без даты),
- * благодаря чему все коэффициенты идут строго по одной вертикальной оси (`Δx = 0px`).
+ * Правый столбец строки выдачи (#1259):
+ * - в результатах умного поиска (`showScore`) самым правым элементом идёт ТОЛЬКО
+ *   числовой коэффициент (`w-[46px]`) — правее него ничего нет (`Δx = 0px`);
+ * - в обычном мгновенном поиске справа показывается дата источника.
  */
 function HitTrailingMeta({
   showScore,
@@ -78,18 +78,21 @@ function HitTrailingMeta({
   score: number | null | undefined;
   date: string | null;
 }) {
-  return (
-    <span className="ml-auto flex h-5 shrink-0 items-center gap-2.5">
-      {showScore ? (
-        typeof score === 'number' ? (
+  if (showScore) {
+    return (
+      <span className="ml-auto flex h-5 shrink-0 items-center">
+        {typeof score === 'number' ? (
           <RelevanceScoreBadge score={score} />
         ) : (
           <span aria-hidden className="inline-block h-5 w-[46px] shrink-0" />
-        )
-      ) : null}
-      <span className="inline-block w-[66px] shrink-0 text-right text-[11px] leading-5 whitespace-nowrap text-muted-foreground tabular-nums">
-        {date ?? ''}
+        )}
       </span>
+    );
+  }
+  if (date === null) return null;
+  return (
+    <span className="ml-auto shrink-0 text-right text-[11px] leading-5 whitespace-nowrap text-muted-foreground tabular-nums">
+      {date}
     </span>
   );
 }

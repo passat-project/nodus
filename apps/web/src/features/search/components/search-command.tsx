@@ -16,11 +16,7 @@ import {
 import { useOpenSearchHit } from '../lib/open-result.js';
 import { searchQueryReady } from '../lib/search-state.js';
 import { useSearchStore } from '../model/search-store.js';
-import {
-  SMART_SKELETON_DELAY_MS,
-  useAutoSmartSearch,
-  useDelayedFlag,
-} from '../model/use-smart-search.js';
+import { SMART_SKELETON_DELAY_MS, useDelayedFlag } from '../model/use-smart-search.js';
 import { useRecentSearches } from '../model/use-recent-searches.js';
 import { SearchFilterRail } from './search-filter-rail.js';
 import { SearchHeader } from './search-header.js';
@@ -34,11 +30,11 @@ const INSTANT_DEBOUNCE_MS = 200;
 /**
  * Современное центрированное окно корпоративного поиска `Ctrl+K` (#952, #1253, #1259):
  * - геометрия `min(1120px, 92vw)` × `min(84vh, 820px)`, обе темы `nodus-ui-style`;
- * - спокойная поисковая строка с «вечным курсором» и кнопкой действия «Умный поиск»
- *   (неактивна до ввода запроса, без повторения `Ctrl+Enter` в кнопке);
+ * - при вводе текста всегда работает предсказуемый быстрый поиск — без скрытого авто-переключения;
+ * - акцентная primary-кнопка «Умный поиск» (или `Ctrl+Enter`) запускает семантический поиск
+ *   строго по явному действию пользователя (неактивна до ввода ≥ 2 символов);
  * - постоянная левая панель выбора источников, канонического `ProjectPicker`, периода и сортировки;
- * - мгновенный поиск при наборе + тихий немерцающий авто-подхват умного поиска на 0 хитах;
- * - ровный вертикальный столбец коэффициентов `0.00–0.99` и стабильная высота строк без прыжков.
+ * - в умном поиске самым правым столбцом идёт строго коэффициент `0.00–0.99`, правее него ничего нет.
  */
 export function SearchCommand() {
   const store = useSearchStore();
@@ -51,10 +47,8 @@ export function SearchCommand() {
   const optionRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const [activeIndex, setActiveIndex] = useState(0);
   const [immediateQuery, setImmediateQuery] = useState<string | null>(null);
-  /** Запрос, для которого запущен умный поиск (кнопкой/Ctrl+Enter или тихим авто-подхватом). */
+  /** Запрос, для которого пользователь вручную запустил «Умный поиск». */
   const [smartQuery, setSmartQuery] = useState<string | null>(null);
-  /** Запрос, для которого пользователь нажал «Умный поиск» вручную. */
-  const [manualSmartQuery, setManualSmartQuery] = useState<string | null>(null);
 
   const trimmedQuery = query.trim();
   const debounced = useDebouncedValue(trimmedQuery, INSTANT_DEBOUNCE_MS);
@@ -63,10 +57,7 @@ export function SearchCommand() {
   const canSearch = queryReady && effectiveQuery.length >= 2;
   const isSmartForCurrent =
     smartQuery !== null && smartQuery === trimmedQuery && trimmedQuery.length >= 2;
-  const isManualSmart =
-    manualSmartQuery !== null && manualSmartQuery === trimmedQuery && trimmedQuery.length >= 2;
   const activeMode: SearchMode = isSmartForCurrent ? 'semantic' : 'instant';
-  const currentSearchKey = `${effectiveQuery}|${types.join(',')}|${projectId ?? ''}|${period}|${sort}`;
 
   const {
     data,
@@ -91,37 +82,19 @@ export function SearchCommand() {
   const showTopHit =
     queryReady && sort === 'relevance' && hits.length > 0 && isConfidentTopHit(hits, meta.mode);
 
-  // Скелетон умного поиска показываем только при ручном запуске дольше 300 мс (без однокадровых вспышек).
-  const manualSmartLoading = canSearch && isManualSmart && isFetching && meta.mode !== 'semantic';
-  const showSemanticSkeleton = useDelayedFlag(manualSmartLoading, SMART_SKELETON_DELAY_MS);
-  const smartButtonActive = (showScore && hits.length > 0) || manualSmartLoading;
+  // Скелетон умного поиска показываем только если ручной запрос реально длится > 300 мс.
+  const smartLoading = canSearch && isSmartForCurrent && isFetching && meta.mode !== 'semantic';
+  const showSemanticSkeleton = useDelayedFlag(smartLoading, SMART_SKELETON_DELAY_MS);
+  const smartButtonActive = showScore || smartLoading;
 
-  // При пустой выдаче и фоновой автопроверке (или продолжении ввода) оставляем «Ничего не найдено» без мерцания.
-  const backgroundAutoCheck = isSmartForCurrent && !isManualSmart && isFetching;
+  // При продолжении ввода поверх 0 результатов пустое состояние остаётся стабильным без мерцания.
   const showEmptyState =
     canSearch &&
     !isError &&
     !showSemanticSkeleton &&
     hits.length === 0 &&
-    (!isFetching || backgroundAutoCheck || effectiveQuery !== trimmedQuery);
-
-  const autoSmart = useAutoSmartSearch({
-    open,
-    isSmartForCurrent,
-    trimmedQuery,
-    effectiveQuery,
-    canSearch,
-    semanticAvailable,
-    isFetching,
-    isError,
-    hitsCount: hits.length,
-    hint,
-    currentSearchKey,
-    onAutoTrigger: (q) => {
-      setSmartQuery(q);
-      setImmediateQuery(q);
-    },
-  });
+    (!isFetching || effectiveQuery !== trimmedQuery);
+  const suggestSmart = !isSmartForCurrent && semanticAvailable && hint !== 'index_empty';
 
   const safeIndex = hits.length === 0 ? -1 : Math.min(activeIndex, hits.length - 1);
   const activeHit = safeIndex >= 0 ? (hits[safeIndex] ?? null) : null;
@@ -134,7 +107,6 @@ export function SearchCommand() {
   useEffect(() => {
     if (!open) {
       setSmartQuery(null);
-      setManualSmartQuery(null);
       setImmediateQuery(null);
     }
   }, [open]);
@@ -149,23 +121,15 @@ export function SearchCommand() {
   /** Явный запуск умного поиска по текущему введённому запросу (кнопка или `Ctrl+Enter`). */
   function runSmartSearch() {
     if (!canRunSmart) return;
-    autoSmart.markTried(currentSearchKey);
-    setManualSmartQuery(trimmedQuery);
     setSmartQuery(trimmedQuery);
     setImmediateQuery(trimmedQuery);
   }
 
-  /** Любая правка текста возвращает обычный мгновенный поиск без мигания кнопки. */
+  /** Любая правка текста возвращает обычный быстрый поиск. */
   function handleQueryChange(value: string) {
     setImmediateQuery(null);
     setSmartQuery(null);
-    setManualSmartQuery(null);
     store.setQuery(value);
-  }
-
-  function handleClearOrClose() {
-    if (trimmedQuery !== '') handleQueryChange('');
-    else closeSearch();
   }
 
   function pick(hit: SearchHit) {
@@ -214,13 +178,13 @@ export function SearchCommand() {
             semanticAvailable={semanticAvailable}
             canRunSmart={canRunSmart}
             smartActive={smartButtonActive}
-            smartLoading={manualSmartLoading}
-            isFetching={isFetching && !backgroundAutoCheck}
+            smartLoading={smartLoading}
+            isFetching={isFetching}
             activeOptionId={activeOptionId}
             onQueryChange={handleQueryChange}
             onKeyDown={handleInputKeyDown}
             onRunSmartSearch={runSmartSearch}
-            onClearOrClose={handleClearOrClose}
+            onClearQuery={() => handleQueryChange('')}
           />
 
           {showDegraded ? <SearchDegradedBanner /> : null}
@@ -235,6 +199,7 @@ export function SearchCommand() {
               timeout={timeout}
               showSemanticSkeleton={showSemanticSkeleton}
               showEmptyState={showEmptyState}
+              suggestSmart={suggestSmart}
               showTopHit={showTopHit}
               showScore={showScore}
               hits={hits}
