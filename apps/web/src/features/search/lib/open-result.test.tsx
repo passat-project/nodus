@@ -151,4 +151,29 @@ describe('открытие результата поиска (#952 Р12)', () =>
     });
     expect(useSearchStore.getState()).toMatchObject({ open: false, query: '' });
   });
+
+  it('статья БЗ с matchMeta.headingSlug передаёт hash якоря главы (#1253)', () => {
+    const { result } = renderHook(() => useOpenSearchHit());
+    act(() =>
+      result.current({
+        ...base,
+        type: 'kb_page',
+        id: '66666666-6666-4666-8666-666666666666',
+        title: 'Пожарная безопасность',
+        matchSource: 'kb_section',
+        matchMeta: { headingSlug: 'evakuatsiya', headingTitle: 'Эвакуация' },
+        meta: {
+          spaceId: '77777777-7777-4777-8777-777777777777',
+          spaceName: 'Нормы',
+          spaceKind: 'corporate',
+          pathLabel: 'СНиП',
+        },
+      } as unknown as SearchHit),
+    );
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/company/kb/pages/$pageId',
+      params: { pageId: '66666666-6666-4666-8666-666666666666' },
+      hash: 'evakuatsiya',
+    });
+  });
 });

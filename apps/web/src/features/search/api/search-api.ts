@@ -12,6 +12,7 @@ export {
   searchHint,
   searchHits,
   searchKeys,
+  searchMeta,
   searchPath,
 } from '../../../shared/api/search.js';
 

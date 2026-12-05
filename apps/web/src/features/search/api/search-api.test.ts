@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { InfiniteData } from '@tanstack/react-query';
 import type { SearchHit, SearchResponse } from '@nodus/contracts';
 
-import { searchHits, searchPath, searchRequestOf } from './search-api.js';
+import { searchHits, searchMeta, searchPath, searchRequestOf } from './search-api.js';
 
 describe('запрос поиска: стор → wire (#952)', () => {
   it('period переводится в from по UTC-дню, types — строкой через запятую', () => {
@@ -75,5 +75,41 @@ describe('запрос поиска: стор → wire (#952)', () => {
       pageParams: [null, 'cursor'],
     } as unknown as InfiniteData<SearchResponse>;
     expect(searchHits(data).map((item) => item.id)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('searchMeta извлекает mode, semanticAvailable, degradedToInstant, total и tookMs (#1253)', () => {
+    const data = {
+      pages: [
+        {
+          items: [],
+          nextCursor: null,
+          total: 42,
+          totalCapped: false,
+          facets: { types: {} },
+          tookMs: 310,
+          hint: null,
+          mode: 'semantic',
+          semanticAvailable: true,
+          degradedToInstant: true,
+        },
+      ],
+      pageParams: [null],
+    } as unknown as InfiniteData<SearchResponse>;
+    expect(searchMeta(data)).toEqual({
+      mode: 'semantic',
+      semanticAvailable: true,
+      degradedToInstant: true,
+      total: 42,
+      totalCapped: false,
+      tookMs: 310,
+    });
+    expect(searchMeta(undefined)).toEqual({
+      mode: 'instant',
+      semanticAvailable: undefined,
+      degradedToInstant: false,
+      total: 0,
+      totalCapped: false,
+      tookMs: null,
+    });
   });
 });

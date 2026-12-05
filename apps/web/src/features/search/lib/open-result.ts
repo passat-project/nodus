@@ -38,9 +38,15 @@ export function useOpenSearchHit() {
         case 'employee':
           openCardViaBridge({ kind: 'employee', id: hit.id });
           return;
-        case 'kb_page':
-          void navigate({ to: '/company/kb/pages/$pageId', params: { pageId: hit.id } });
+        case 'kb_page': {
+          const slug = hit.matchMeta?.headingSlug;
+          void navigate({
+            to: '/company/kb/pages/$pageId',
+            params: { pageId: hit.id },
+            ...(slug ? { hash: slug } : {}),
+          });
           return;
+        }
         case 'message': {
           const { conversationId, messageId, threadRootId } = hit.meta;
           stageMessengerConversation(conversationId);
