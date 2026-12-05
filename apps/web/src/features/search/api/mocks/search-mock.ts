@@ -182,10 +182,13 @@ function conversationMatches(doc: MockDocument, request: SearchRequest): boolean
   return doc.type === 'message' && doc.conversation?.id === request.conversationId;
 }
 
-/** Сужение поиска по конкретным Базам знаний (`spaceIds`, паритет с сервером #1250). */
+/** Сужение поиска по конкретным Базам знаний (`spaceIds`, паритет с `restrictToKbSpaces` на сервере #1250). */
 function spaceMatches(doc: MockDocument, request: SearchRequest): boolean {
   if (!request.spaceIds || request.spaceIds.length === 0) return true;
-  return doc.type === 'kb_page' && Boolean(doc.spaceId && request.spaceIds.includes(doc.spaceId));
+  if (doc.type !== 'kb_page') {
+    return Boolean(request.types?.some((t) => t !== 'kb_page'));
+  }
+  return Boolean(doc.spaceId && request.spaceIds.includes(doc.spaceId));
 }
 
 /** Ответ мока: контракт `SearchResponse` (форма и правила — как у сервера). */

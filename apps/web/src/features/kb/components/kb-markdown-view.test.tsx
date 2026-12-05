@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { extractMarkdownToc, KB_FILE_TOKEN_PREFIX } from '@nodus/contracts';
 
 import { KbMarkdownView } from './kb-markdown-view.js';
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', '/');
+});
 
 /**
  * Юнит-тесты безопасности и рендера `KbMarkdownView` (#1208):
@@ -82,5 +87,28 @@ describe('KbMarkdownView', () => {
     const toc = extractMarkdownToc(longMd);
     const { container: longContainer } = render(<KbMarkdownView markdown={longMd} />);
     expect(longContainer.querySelector('h2')?.id).toBe(toc[0]?.id);
+  });
+
+  it('прокручивает к заголовку по window.location.hash после рендера и не падает на битом hash (#1253)', () => {
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0);
+      return 1;
+    });
+    const scrollIntoView = vi.fn();
+    const originalScroll = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      window.history.replaceState(null, '', '#vvedenie');
+      render(<KbMarkdownView markdown={'## Введение\n\nТекст главы'} />);
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+
+      scrollIntoView.mockClear();
+      window.history.replaceState(null, '', '#%E0%A4%A');
+      render(<KbMarkdownView markdown={'## Введение\n\nТекст'} />);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScroll;
+      rafSpy.mockRestore();
+    }
   });
 });

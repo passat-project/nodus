@@ -146,8 +146,9 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('окно поиска Ctrl+K (#952, #1253)', () => {
-  it('пустое поле — подсказка начать ввод и регистрация «вечного курсора»', () => {
+  it('пустое поле — подсказка начать ввод, маркер data-slot="command" и «вечный курсор»', () => {
     render(<SearchCommand />);
+    expect(document.querySelector('[data-slot="command"]')).not.toBeNull();
     expect(screen.getByText(ui.search.startHint)).toBeTruthy();
     expect(mocks.registerComposer).toHaveBeenCalledWith(
       'search:portal',
@@ -245,14 +246,25 @@ describe('окно поиска Ctrl+K (#952, #1253)', () => {
     );
   });
 
-  it('ошибка, таймаут, пустой индекс, «Показать ещё» и крестик работают корректно', () => {
+  it('ошибка, таймаут, sort=newest без Top Hit, «Показать ещё» и крестик работают корректно', () => {
+    // При ошибке поверх закэшированных результатов старый список скрывается.
+    mocks.searchHits.mockReturnValue([employeeHit]);
     mocks.useSearchResults.mockReturnValue(results({ isError: true, error: new Error('boom') }));
     const { unmount } = render(<SearchCommand />);
     fireEvent.change(screen.getByPlaceholderText(ui.search.placeholder), {
       target: { value: 'админ' },
     });
     expect(screen.getByText(ui.search.errorTitle)).toBeTruthy();
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
     unmount();
+
+    // При сортировке «Сначала новые» карточка «Лучшее совпадение» не показывается.
+    useSearchStore.setState({ sort: 'newest', query: 'админ' });
+    mocks.useSearchResults.mockReturnValue(results());
+    const newestView = render(<SearchCommand />);
+    expect(screen.queryByText(ui.search.topHit)).toBeNull();
+    newestView.unmount();
+    useSearchStore.setState({ sort: 'relevance', query: '' });
 
     mocks.useSearchResults.mockReturnValue(
       results({ isError: true, error: new ApiError('SEARCH_TIMEOUT', 'timeout', 504) }),

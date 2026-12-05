@@ -106,7 +106,8 @@ export function SearchCommand() {
   const showScore = mode === 'semantic' && meta.mode === 'semantic';
   const showDegraded = mode === 'semantic' && meta.degradedToInstant;
   const timeout = error instanceof ApiError && error.code === 'SEARCH_TIMEOUT';
-  const showTopHit = queryReady && hits.length > 0 && isConfidentTopHit(hits, meta.mode);
+  const showTopHit =
+    queryReady && sort === 'relevance' && hits.length > 0 && isConfidentTopHit(hits, meta.mode);
   const showSemanticSkeleton =
     canSearch && mode === 'semantic' && isFetching && meta.mode !== 'semantic';
 
@@ -211,125 +212,128 @@ export function SearchCommand() {
       >
         <DialogTitle className="sr-only">{ui.search.title}</DialogTitle>
 
-        <SearchHeader
-          open={open}
-          inputRef={inputRef}
-          query={query}
-          mode={mode}
-          semanticAvailable={semanticAvailable}
-          isFetching={isFetching}
-          filtersOpen={filtersOpen}
-          filtersActiveCount={filtersActiveCount}
-          previewOpen={previewOpen}
-          activeOptionId={activeOptionId}
-          onQueryChange={(value) => {
-            setImmediateQuery(null);
-            setQuery(value);
-          }}
-          onKeyDown={handleInputKeyDown}
-          onToggleMode={handleToggleMode}
-          onToggleFilters={toggleFilters}
-          onTogglePreview={togglePreview}
-          onClearOrClose={() => (trimmedQuery !== '' ? setQuery('') : closeSearch())}
-        />
+        {/* Сохраняем data-slot="command" внутри DialogContent для совместимости с e2e-селекторами (#952). */}
+        <div data-slot="command" className="flex min-h-0 flex-1 flex-col">
+          <SearchHeader
+            open={open}
+            inputRef={inputRef}
+            query={query}
+            mode={mode}
+            semanticAvailable={semanticAvailable}
+            isFetching={isFetching}
+            filtersOpen={filtersOpen}
+            filtersActiveCount={filtersActiveCount}
+            previewOpen={previewOpen}
+            activeOptionId={activeOptionId}
+            onQueryChange={(value) => {
+              setImmediateQuery(null);
+              setQuery(value);
+            }}
+            onKeyDown={handleInputKeyDown}
+            onToggleMode={handleToggleMode}
+            onToggleFilters={toggleFilters}
+            onTogglePreview={togglePreview}
+            onClearOrClose={() => (trimmedQuery !== '' ? setQuery('') : closeSearch())}
+          />
 
-        {showDegraded ? <SearchDegradedBanner /> : null}
+          {showDegraded ? <SearchDegradedBanner /> : null}
 
-        <div className="flex min-h-0 flex-1 overflow-hidden">
-          {filtersOpen ? <SearchFilterRail facets={facets} /> : null}
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            {filtersOpen ? <SearchFilterRail facets={facets} /> : null}
 
-          <div
-            id="search-results-listbox"
-            role="listbox"
-            aria-label={ui.search.resultsHeading}
-            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-2"
-          >
-            {trimmedQuery === '' ? (
-              <SearchStartState
-                recentItems={recent.items}
-                semanticAvailable={semanticAvailable}
-                onPickRecent={setQuery}
-              />
-            ) : null}
+            <div
+              id="search-results-listbox"
+              role="listbox"
+              aria-label={ui.search.resultsHeading}
+              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-2"
+            >
+              {trimmedQuery === '' ? (
+                <SearchStartState
+                  recentItems={recent.items}
+                  semanticAvailable={semanticAvailable}
+                  onPickRecent={setQuery}
+                />
+              ) : null}
 
-            {trimmedQuery.length === 1 ? (
-              <p className="px-4 py-10 text-center text-[14px] text-muted-foreground">
-                {ui.search.emptyHint}
-              </p>
-            ) : null}
+              {trimmedQuery.length === 1 ? (
+                <p className="px-4 py-10 text-center text-[14px] text-muted-foreground">
+                  {ui.search.emptyHint}
+                </p>
+              ) : null}
 
-            {showSemanticSkeleton ? <SearchSemanticSkeleton /> : null}
+              {showSemanticSkeleton ? <SearchSemanticSkeleton /> : null}
 
-            {canSearch && isError ? (
-              <SearchErrorState timeout={timeout} onRetry={() => void refetch()} />
-            ) : null}
+              {canSearch && isError ? (
+                <SearchErrorState timeout={timeout} onRetry={() => void refetch()} />
+              ) : null}
 
-            {canSearch && !isError && !isFetching && hits.length === 0 ? (
-              <SearchEmptyState
-                hint={hint}
-                canOfferSemantic={mode === 'instant' && semanticAvailable}
-                onTrySemantic={activateSemantic}
-              />
-            ) : null}
+              {canSearch && !isError && !isFetching && hits.length === 0 ? (
+                <SearchEmptyState
+                  hint={hint}
+                  canOfferSemantic={mode === 'instant' && semanticAvailable}
+                  onTrySemantic={activateSemantic}
+                />
+              ) : null}
 
-            {!showSemanticSkeleton && hits.length > 0 ? (
-              <div className="flex flex-col gap-1">
-                {showTopHit ? (
-                  <div className="mb-2 flex flex-col gap-1.5 px-1 pt-0.5">
-                    <span className="px-1.5 text-[11px] font-semibold tracking-[0.08em] text-primary uppercase">
-                      {ui.search.topHit}
+              {!isError && !showSemanticSkeleton && hits.length > 0 ? (
+                <div className="flex flex-col gap-1">
+                  {showTopHit ? (
+                    <div className="mb-2 flex flex-col gap-1.5 px-1 pt-0.5">
+                      <span className="px-1.5 text-[11px] font-semibold tracking-[0.08em] text-primary uppercase">
+                        {ui.search.topHit}
+                      </span>
+                      {renderHitOption(hits[0]!, 0, true)}
+                    </div>
+                  ) : null}
+
+                  {showTopHit && hits.length > 1 ? (
+                    <span className="px-2.5 pt-1 pb-0.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+                      {ui.search.resultsHeading}
                     </span>
-                    {renderHitOption(hits[0]!, 0, true)}
-                  </div>
-                ) : null}
+                  ) : null}
 
-                {showTopHit && hits.length > 1 ? (
-                  <span className="px-2.5 pt-1 pb-0.5 text-[11px] font-semibold tracking-[0.08em] text-muted-foreground uppercase">
-                    {ui.search.resultsHeading}
-                  </span>
-                ) : null}
+                  {hits
+                    .slice(showTopHit ? 1 : 0)
+                    .map((hit, idx) => renderHitOption(hit, showTopHit ? idx + 1 : idx, false))}
 
-                {hits
-                  .slice(showTopHit ? 1 : 0)
-                  .map((hit, idx) => renderHitOption(hit, showTopHit ? idx + 1 : idx, false))}
+                  {hasNextPage ? (
+                    <div className="pt-2 pb-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="w-full text-[13px] text-muted-foreground hover:text-foreground"
+                        disabled={isFetchingNextPage}
+                        onClick={() => void fetchNextPage()}
+                      >
+                        {ui.search.showMore}
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
 
-                {hasNextPage ? (
-                  <div className="pt-2 pb-1">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="w-full text-[13px] text-muted-foreground hover:text-foreground"
-                      disabled={isFetchingNextPage}
-                      onClick={() => void fetchNextPage()}
-                    >
-                      {ui.search.showMore}
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
+            {previewOpen ? (
+              <SearchPreviewPane
+                hit={activeHit}
+                query={query}
+                showScore={showScore}
+                assistantReady={isAssistantBridgeReady()}
+                onOpen={pick}
+                onAskAssistant={askAssistant}
+              />
             ) : null}
           </div>
 
-          {previewOpen ? (
-            <SearchPreviewPane
-              hit={activeHit}
-              query={query}
-              showScore={showScore}
-              assistantReady={isAssistantBridgeReady()}
-              onOpen={pick}
-              onAskAssistant={askAssistant}
-            />
-          ) : null}
+          <SearchFooter
+            semanticAvailable={semanticAvailable}
+            total={meta.total}
+            totalCapped={meta.totalCapped}
+            tookMs={meta.tookMs}
+            hasQuery={canSearch && !isError}
+          />
         </div>
-
-        <SearchFooter
-          semanticAvailable={semanticAvailable}
-          total={meta.total}
-          totalCapped={meta.totalCapped}
-          tookMs={meta.tookMs}
-          hasQuery={canSearch && !isError}
-        />
       </DialogContent>
     </Dialog>
   );

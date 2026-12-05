@@ -181,6 +181,19 @@ describe('мок поиска: контракт и правила фильтро
           (item) => item.type === 'kb_page' && item.meta.spaceId === kbHit.meta.spaceId,
         ),
       ).toBe(true);
+
+      // Паритет с сервером (#1250): при явном выборе `types: ['task', 'kb_page']` + `spaceIds`
+      // задачи не пропадают, а сужается только ветка БЗ.
+      const combined = runMockSearch(
+        request({ q: 'разраб', types: ['task', 'kb_page'], spaceIds: [kbHit.meta.spaceId] }),
+        actor,
+      );
+      expect(combined.items.some((item) => item.type === 'task')).toBe(true);
+      expect(
+        combined.items
+          .filter((item) => item.type === 'kb_page')
+          .every((item) => item.meta.spaceId === kbHit.meta.spaceId),
+      ).toBe(true);
     }
   });
 });
