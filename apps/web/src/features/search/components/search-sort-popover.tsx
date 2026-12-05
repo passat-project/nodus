@@ -38,9 +38,9 @@ export function SearchSortPopover() {
           data-testid="search-sort-trigger"
           aria-expanded={open}
           className={cn(
-            'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] whitespace-nowrap transition-colors',
+            'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] font-medium whitespace-nowrap transition-colors',
             isCustom || open
-              ? 'border-primary/45 bg-primary/10 font-medium text-primary'
+              ? 'border-primary/45 bg-primary/10 text-primary'
               : 'border-border/80 bg-transparent text-muted-foreground hover:border-input hover:bg-accent/50 hover:text-foreground',
           )}
         >

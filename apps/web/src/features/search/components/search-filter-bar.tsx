@@ -10,8 +10,9 @@ import { SearchSortPopover } from './search-sort-popover.js';
 /**
  * Горизонтальная полоса круглых пилюль-фильтров под строкой поиска в духе ClickUp (#1259):
  * - пилюли 6 источников (`role="checkbox"`) с иконками и компактными фасетами;
- * - тонкий разделитель `|` + выпадающие пилюли «Фильтры» (Проект + Период) и «Сортировка»;
- * - без тяжёлого сайдбара слева и без единой обрезанной подписи (`whitespace-nowrap`).
+ * - одинаковые `font-medium` и `border` (1px) в обычном и активном состояниях — клик по
+ *   чипу меняет только цвет и никогда не сдвигает соседние кнопки (`Δx = 0px`);
+ * - тонкий разделитель `|` + выпадающие пилюли «Фильтры» (Проект + Период) и «Сортировка».
  */
 export function SearchFilterBar({ facets }: { facets: SearchFacetsValue['types'] }) {
   const types = useSearchStore((state) => state.types);
@@ -37,9 +38,10 @@ export function SearchFilterBar({ facets }: { facets: SearchFacetsValue['types']
             aria-checked={checked}
             onClick={() => toggleType(type)}
             className={cn(
-              'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] whitespace-nowrap transition-colors',
+              // Постоянный font-medium и 1px border исключают сдвиг ряда при переключении чипа.
+              'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] font-medium whitespace-nowrap transition-colors',
               checked
-                ? 'border-primary/45 bg-primary/12 font-medium text-primary'
+                ? 'border-primary/45 bg-primary/12 text-primary'
                 : empty
                   ? 'border-border/60 bg-transparent text-muted-foreground/55 hover:border-input hover:bg-accent/40 hover:text-foreground'
                   : 'border-border/80 bg-transparent text-muted-foreground hover:border-input hover:bg-accent/50 hover:text-foreground',
