@@ -43,4 +43,11 @@ export interface FileAccessContributor {
    * не участник (явный отказ).
    */
   check(fileId: string, userId: string): Promise<FileAccessDecision | null>;
+
+  /**
+   * Системная проверка запрета хранения/извлечения текста для фонового OCR (#1246, ADR-0050):
+   * возвращает `true`, если файл относится к конфиденциальному контексту (например,
+   * конфиденциальному письму), чей текст нельзя сохранять at rest.
+   */
+  isTextDenied?(fileId: string): Promise<boolean>;
 }

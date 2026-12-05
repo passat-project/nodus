@@ -45,7 +45,7 @@
    `UPDATE_ASSISTANT_STANDARD=1 … manifest.test.ts` — документация в том же
    коммите; README модуля обновляется вручную.
 
-## Каталог (88 инструментов)
+## Каталог (90 инструментов)
 
 | Инструмент | Название | Модуль | Вид | Эффект | Класс | Объект | API | Право | Флаг | Полка |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -77,6 +77,8 @@
 | `directory.find_users` | Сотрудники: поиск | directory | чтение | read | search | сотрудник | GET /directory/users | directory.read | — | да |
 | `directory.get_user` | Сотрудники: карточка | directory | чтение | read | get | сотрудник | GET /directory/users/:id | directory.read | — | нет |
 | `files.extract_text` | Вложения: прочитать текст | files | чтение | read | get | файл | GET /files/:id/text | — | assistant | да |
+| `files.read_pages` | Вложения: прочитать страницы | files | чтение | read | get | файл | GET /files/:id/text/pages | — | assistant | нет |
+| `files.search_in_file` | Вложения: поиск внутри файла | files | чтение | read | search | файл | GET /files/:id/text/search | — | assistant | нет |
 | `letters.actions` | Письма: действия | letters | чтение | read | transitions | письмо | GET /letters/:id/actions | — | correspondence | нет |
 | `letters.add_participant` | Письма: пригласить в обсуждение | letters | запись | irreversible | create | участник | POST /letters/:id/participants | correspondence.register | correspondence | нет |
 | `letters.add_relation` | Письма: связать письма | letters | запись | irreversible | create | связь | POST /letters/:id/relations | correspondence.register | correspondence | нет |

@@ -7,11 +7,13 @@ import { FILES_CONFIG, getFilesConfig } from './files.config.js';
 import { FilesController } from './files.controller.js';
 import { DiscoveryModule } from '@nestjs/core';
 import { FILE_OBJECT_READER } from '../../core/ports/file-object-reader.port.js';
+import { FILE_TEXT_READER } from '../../core/ports/file-text-reader.port.js';
 import { FileAccessRegistry } from '../../core/ports/file-access.registry.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { FilesRepository } from './files.repository.js';
 import { FileObjectReaderProvider } from './ports/file-object-reader.provider.js';
+import { FileTextReaderProvider } from './ports/file-text-reader.provider.js';
 import { MinioStorageDriver } from './storage/minio-storage.driver.js';
 import { OFFICE_CONFIG, getOfficeConfig } from './office/office.config.js';
 import { OfficeCallbackService } from './office/office-callback.service.js';
@@ -37,6 +39,14 @@ import {
   LetterDeletedTextHandler,
 } from './events/letter-text-cache.handler.js';
 import { OfficeUserDeactivatedHandler } from './events/office-user-deactivated.handler.js';
+import { FileOcrLetterHandler, FileOcrVersionHandler } from './events/file-ocr.handler.js';
+import { FILE_OCR_CONFIG, getFileOcrConfig } from './ocr/file-ocr.config.js';
+import { FileOcrQueue } from './ocr/file-ocr.queue.js';
+import { FileOcrService } from './ocr/file-ocr.service.js';
+import { FileOcrWorker } from './ocr/file-ocr.worker.js';
+import { FileTextController } from './text/file-text.controller.js';
+import { FileTextPagesRepository } from './text/file-text-pages.repository.js';
+import { FileTextQueryService } from './text/file-text-query.service.js';
 import { FileTextService } from './text/file-text.service.js';
 
 /**
@@ -55,11 +65,12 @@ import { FileTextService } from './text/file-text.service.js';
 @Global()
 @Module({
   imports: [DiscoveryModule],
-  controllers: [FilesController, OfficeController],
+  controllers: [FilesController, FileTextController, OfficeController],
   providers: [
     { provide: FILES_CONFIG, useFactory: getFilesConfig },
     { provide: OFFICE_CONFIG, useFactory: getOfficeConfig },
     { provide: DERIVATIVES_CONFIG, useFactory: getDerivativesConfig },
+    { provide: FILE_OCR_CONFIG, useFactory: () => getFileOcrConfig() },
     MinioStorageDriver,
     FilesRepository,
     FileAccessRegistry,
@@ -75,8 +86,17 @@ import { FileTextService } from './text/file-text.service.js';
     // без межмодульного импорта (I3).
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useExisting: UserProfileProvider },
-    // Текст вложений для ИИ-агента (#922): PDF/DOCX, кэш по версии файла.
+    // Текст вложений для ИИ-агента и локальный OCR (#922, #1246):
+    FileTextPagesRepository,
+    FileTextReaderProvider,
+    { provide: FILE_TEXT_READER, useExisting: FileTextReaderProvider },
     FileTextService,
+    FileTextQueryService,
+    FileOcrQueue,
+    FileOcrService,
+    FileOcrWorker,
+    FileOcrLetterHandler,
+    FileOcrVersionHandler,
     OfficeCallbackService,
     DerivativesRepository,
     DerivativesQueue,
@@ -110,6 +130,7 @@ import { FileTextService } from './text/file-text.service.js';
   exports: [
     FILE_STORAGE,
     FILE_OBJECT_READER,
+    FILE_TEXT_READER,
     FileAccessRegistry,
     AVATAR_PROCESSOR,
     DOCUMENT_CONVERTER,

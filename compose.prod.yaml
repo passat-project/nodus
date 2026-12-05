@@ -97,3 +97,12 @@ services:
       resources:
         limits:
           memory: ${NODUS_STT_MEM_LIMIT:-4g}
+
+  ocr:
+    build: !reset null
+    image: ${NODUS_REGISTRY:-ghcr.io/passat-project}/nodus-ocr:${NODUS_VERSION:?задайте NODUS_VERSION в .env прода}
+    pull_policy: missing
+    deploy:
+      resources:
+        limits:
+          memory: ${NODUS_OCR_MEM_LIMIT:-3g}

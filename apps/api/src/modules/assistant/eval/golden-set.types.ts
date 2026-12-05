@@ -48,9 +48,9 @@ export interface GoldenCase {
   rationale: string;
 }
 
-/** Границы набора: 100–150 запросов (эпик #926); меньше — не статистика. */
+/** Границы набора: 100–160 запросов (эпик #926 + #1246); меньше — не статистика. */
 export const GOLDEN_SET_MIN = 100;
-export const GOLDEN_SET_MAX = 150;
+export const GOLDEN_SET_MAX = 160;
 
 /** Целевой размер текущего набора. */
 export const GOLDEN_SET_SIZE = 150;

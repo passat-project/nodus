@@ -1,0 +1,91 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { CORRESPONDENCE_EVENTS, FILE_EVENTS } from '@nodus/contracts';
+
+import { FileOcrLetterHandler, FileOcrVersionHandler } from './file-ocr.handler.js';
+
+describe('FileOcrLetterHandler и FileOcrVersionHandler', () => {
+  let ocr: { isAvailable: ReturnType<typeof vi.fn> };
+  let files: { findById: ReturnType<typeof vi.fn> };
+  let queue: { enqueueTriage: ReturnType<typeof vi.fn> };
+
+  beforeEach(() => {
+    ocr = { isAvailable: vi.fn(() => true) };
+    files = { findById: vi.fn() };
+    queue = { enqueueTriage: vi.fn(async () => undefined) };
+  });
+
+  it('FileOcrLetterHandler ставит PDF и растровые вложения письма с приоритетом letter и пропускает архивы', async () => {
+    files.findById
+      .mockResolvedValueOnce({ id: 'f-pdf', name: 'scan.pdf', mime: 'application/pdf', version: 1 })
+      .mockResolvedValueOnce({ id: 'f-heic', name: 'photo.HEIC', mime: 'image/heic', version: 1 })
+      .mockResolvedValueOnce({
+        id: 'f-zip',
+        name: 'arch.zip',
+        mime: 'application/zip',
+        version: 1,
+      });
+
+    const handler = new FileOcrLetterHandler(ocr as never, files as never, queue as never);
+    await handler.handle({
+      id: 'e1',
+      type: CORRESPONDENCE_EVENTS.LETTER_RECEIVED,
+      actorId: null,
+      aggregateType: 'letter',
+      aggregateId: 'l1',
+      payload: { fileIds: ['f-pdf', 'f-heic', 'f-zip'] },
+      createdAt: new Date().toISOString(),
+    });
+
+    expect(queue.enqueueTriage).toHaveBeenCalledTimes(2);
+    expect(queue.enqueueTriage).toHaveBeenNthCalledWith(1, 'f-pdf', 'letter', 1);
+    expect(queue.enqueueTriage).toHaveBeenNthCalledWith(2, 'f-heic', 'letter', 1);
+  });
+
+  it('при OCR_ENABLED=false обработчики ничего не ставят в очередь', async () => {
+    ocr.isAvailable.mockReturnValue(false);
+    const letterHandler = new FileOcrLetterHandler(ocr as never, files as never, queue as never);
+    const versionHandler = new FileOcrVersionHandler(ocr as never, files as never, queue as never);
+
+    await letterHandler.handle({
+      id: 'e1',
+      type: CORRESPONDENCE_EVENTS.LETTER_RECEIVED,
+      actorId: null,
+      aggregateType: 'letter',
+      aggregateId: 'l1',
+      payload: { fileIds: ['f-pdf'] },
+      createdAt: new Date().toISOString(),
+    });
+    await versionHandler.handle({
+      id: 'e2',
+      type: FILE_EVENTS.VERSION_CREATED,
+      actorId: null,
+      aggregateType: 'file',
+      aggregateId: 'f-docx',
+      payload: { fileId: 'f-docx', version: 2 },
+      createdAt: new Date().toISOString(),
+    });
+
+    expect(files.findById).not.toHaveBeenCalled();
+    expect(queue.enqueueTriage).not.toHaveBeenCalled();
+  });
+
+  it('FileOcrVersionHandler ставит новую версию документа с приоритетом document', async () => {
+    files.findById.mockResolvedValueOnce({
+      id: 'f-docx',
+      name: 'act.docx',
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      version: 3,
+    });
+    const handler = new FileOcrVersionHandler(ocr as never, files as never, queue as never);
+    await handler.handle({
+      id: 'e2',
+      type: FILE_EVENTS.VERSION_CREATED,
+      actorId: null,
+      aggregateType: 'file',
+      aggregateId: 'f-docx',
+      payload: { fileId: 'f-docx', version: 3 },
+      createdAt: new Date().toISOString(),
+    });
+    expect(queue.enqueueTriage).toHaveBeenCalledWith('f-docx', 'document', 3);
+  });
+});

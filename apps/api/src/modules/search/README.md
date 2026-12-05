@@ -38,7 +38,7 @@ Ctrl+K (без рабочего листа — вердикт владельца
 - `search_documents` — проекция: одна строка = один источник (PK
   `source_type, source_id`), текст (title/body/keywords), контексты
   (`project_id`, `space_id`, `conversation_id`, `counterparty_id`, `author_id`,
-  `participant_ids`), флаги `confidential`/`registered`, `acl_kind` (в т.ч. `kb`),
+  `participant_ids`, `attachment_file_ids`), флаги `confidential`/`registered`, `acl_kind` (в т.ч. `kb`),
   `payload` (номер/рег. номер/шифр/seq или `spaceId`/`spaceKind`/`pathLabel` для БЗ),
   даты источника. Заполняется только провайдерами модулей-источников; модуль search
   не читает чужие таблицы.
@@ -85,8 +85,8 @@ Pre-filter до ранжирования и лимита: `ProjectViewScope`
 ## Индексация (P2)
 
 Обработчики outbox: `task.created/updated/assigned/participants_changed/deleted`,
-`chat.message_sent/edited/deleted/poll_edited/voice_transcribed`, `correspondence.letter_received/registered/
-updated/participants_changed/deleted`, `project.created/updated`,
+`chat.message_sent/edited/deleted/poll_edited/voice_transcribed`, `correspondence.letter_received/registered/updated/participants_changed/deleted`,
+`file.text_extracted` (переиндексация писем после фонового OCR, #1246), `project.created/updated`,
 `directory.user.created/updated/deactivated/activated`,
 `directory.department.updated/archived`, `directory.position.updated/deleted`,
 `kb.page.created/updated/published/moved/archived/restored/deleted`,
@@ -108,5 +108,9 @@ Upsert идемпотентен по `source_updated_at`; tombstone (`deleted: t
   ЭТОГО API (`types=message&conversationId=…`); серверная часть здесь, UI —
   `shared/chat/chat-search-panel.tsx`. «Избранное» сохраняет свой режим
   записей/закладок (без серверного поиска сообщений).
-- Векторы, эмбеддинги, реранк, текст вложений/OCR и реестры — вне v1
-  (#272, #636, #1209).
+- **Поиск по содержимому вложений и OCR (#1246):** `LetterSearchSourceProvider`
+  подмешивает в `body` не-конфиденциальных писем выжимки первых страниц через порт
+  `FILE_TEXT_READER`, а `attachment_file_ids` подключает постраничную ногу
+  `file_pages_leg` по `file_text_pages` (с pre-filter прав `baseFilter` и запретом
+  `doc.confidential = false`) для поиска фраз внутри 100-страничных PDF.
+- Векторы, эмбеддинги, реранк и реестры — вне текущего этапа (#272, #636, #1209).

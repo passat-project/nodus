@@ -1,0 +1,169 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const bullMocks = vi.hoisted(() => {
+  const queueAdd = vi.fn();
+  const queueClose = vi.fn(async () => undefined);
+  const workerClose = vi.fn(async () => undefined);
+  const workerHandlers = new Map<string, (...args: unknown[]) => void>();
+  let workerProcessor: ((job: { data: unknown }) => Promise<void>) | null = null;
+  let workerOpts: Record<string, unknown> | null = null;
+  const redisDisconnect = vi.fn();
+  const createRedisClient = vi.fn(() => ({ disconnect: redisDisconnect }));
+
+  return {
+    queueAdd,
+    queueClose,
+    workerClose,
+    workerHandlers,
+    getWorkerProcessor: () => workerProcessor,
+    setWorkerProcessor: (fn: (job: { data: unknown }) => Promise<void>) => {
+      workerProcessor = fn;
+    },
+    getWorkerOpts: () => workerOpts,
+    setWorkerOpts: (opts: Record<string, unknown>) => {
+      workerOpts = opts;
+    },
+    redisDisconnect,
+    createRedisClient,
+  };
+});
+
+vi.mock('bullmq', () => ({
+  Queue: class MockQueue {
+    add = bullMocks.queueAdd;
+    close = bullMocks.queueClose;
+  },
+  Worker: class MockWorker {
+    close = bullMocks.workerClose;
+    constructor(
+      _name: string,
+      processor: (job: { data: unknown }) => Promise<void>,
+      opts: Record<string, unknown>,
+    ) {
+      bullMocks.setWorkerProcessor(processor);
+      bullMocks.setWorkerOpts(opts);
+    }
+    on(event: string, handler: (...args: unknown[]) => void): void {
+      bullMocks.workerHandlers.set(event, handler);
+    }
+  },
+}));
+
+vi.mock('../../../core/redis/redis-connection.js', () => ({
+  createRedisClient: bullMocks.createRedisClient,
+}));
+
+import { getFileOcrConfig } from './file-ocr.config.js';
+import { FileOcrQueue } from './file-ocr.queue.js';
+import { FileOcrWorker } from './file-ocr.worker.js';
+
+const mockLogger = {
+  setContext: vi.fn(),
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+};
+
+describe('FileOcrQueue и FileOcrWorker', () => {
+  beforeEach(() => {
+    process.env.REDIS_URL = 'redis://localhost:6379';
+    bullMocks.queueAdd.mockReset();
+    bullMocks.queueClose.mockClear();
+    bullMocks.workerClose.mockClear();
+    bullMocks.redisDisconnect.mockClear();
+    bullMocks.createRedisClient.mockClear();
+    bullMocks.workerHandlers.clear();
+  });
+
+  it('ставит triage с настраиваемыми приоритетами (письма=1, документы=5) и jobId без двоеточий', async () => {
+    const config = getFileOcrConfig({
+      OCR_PRIORITY_LETTER: '1',
+      OCR_PRIORITY_DOCUMENT: '5',
+      OCR_PRIORITY_TAIL: '10',
+    });
+    const queue = new FileOcrQueue(config, mockLogger as never);
+
+    await queue.enqueueTriage('file-1', 'letter', 2);
+    await queue.enqueueTriage('file-2', 'document', 1);
+
+    expect(bullMocks.queueAdd).toHaveBeenNthCalledWith(
+      1,
+      'triage',
+      { kind: 'triage', fileId: 'file-1', version: 2, sourceKind: 'letter' },
+      expect.objectContaining({ jobId: 'ocr-triage-file-1-v2', priority: 1 }),
+    );
+    expect(bullMocks.queueAdd).toHaveBeenNthCalledWith(
+      2,
+      'triage',
+      { kind: 'triage', fileId: 'file-2', version: 1, sourceKind: 'document' },
+      expect.objectContaining({ jobId: 'ocr-triage-file-2-v1', priority: 5 }),
+    );
+
+    await queue.enqueueChunk(
+      {
+        fileId: 'file-1',
+        version: 2,
+        fileKind: 'pdf',
+        pages: [3, 4, 5],
+        sourceKind: 'letter',
+        contentSha256: 'abc',
+      },
+      10,
+    );
+    expect(bullMocks.queueAdd).toHaveBeenNthCalledWith(
+      3,
+      'chunk',
+      expect.objectContaining({ kind: 'chunk', pages: [3, 4, 5] }),
+      expect.objectContaining({ jobId: 'ocr-chunk-file-1-v2-p3-5', priority: 10 }),
+    );
+
+    await queue.onModuleDestroy();
+    expect(bullMocks.queueClose).toHaveBeenCalledOnce();
+    expect(bullMocks.redisDisconnect).toHaveBeenCalledOnce();
+  });
+
+  it('воркер отключает heartbeat, маршрутизирует triage/chunk и помечает failed после исчерпания попыток', async () => {
+    const service = {
+      processTriage: vi.fn(async () => undefined),
+      processChunk: vi.fn(async () => undefined),
+      markFailed: vi.fn(async () => undefined),
+    };
+    const config = getFileOcrConfig({ OCR_CONCURRENCY: '2' });
+    const worker = new FileOcrWorker(config, service as never, mockLogger as never);
+    worker.onModuleInit();
+
+    expect(bullMocks.createRedisClient).toHaveBeenCalledWith(
+      'redis://localhost:6379',
+      'api:bull:file-ocr:worker',
+      { maxRetriesPerRequest: null },
+      { heartbeat: false },
+    );
+    expect(bullMocks.getWorkerOpts()).toMatchObject({ concurrency: 2, prefix: 'nodus' });
+
+    const processor = bullMocks.getWorkerProcessor()!;
+    await processor({ data: { kind: 'triage', fileId: 'f1', sourceKind: 'letter' } });
+    await processor({
+      data: {
+        kind: 'chunk',
+        fileId: 'f1',
+        version: 1,
+        fileKind: 'pdf',
+        pages: [1, 2],
+        sourceKind: 'letter',
+        contentSha256: 'sha',
+      },
+    });
+    expect(service.processTriage).toHaveBeenCalledOnce();
+    expect(service.processChunk).toHaveBeenCalledOnce();
+
+    const failedHandler = bullMocks.workerHandlers.get('failed')!;
+    failedHandler(
+      { data: { kind: 'chunk', fileId: 'f1' }, attemptsMade: 3, opts: { attempts: 3 } },
+      new Error('timeout'),
+    );
+    expect(service.markFailed).toHaveBeenCalledWith('f1', 'timeout');
+
+    await worker.onModuleDestroy();
+    expect(bullMocks.workerClose).toHaveBeenCalledOnce();
+  });
+});

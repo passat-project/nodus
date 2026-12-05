@@ -137,6 +137,20 @@ services:
       STT_MODEL: ${STT_MODEL:-gigaam-v3-e2e-ctc}
       STT_TIMEOUT_MS: ${STT_TIMEOUT_MS:-90000}
       STT_MAX_DURATION_MS: ${STT_MAX_DURATION_MS:-900000}
+      # Локальный OCR сканов и вложений (#1246, профиль `ai-ocr`):
+      # env_file у api нет — все ключи схемы проводятся явно (AUD-025).
+      OCR_ENABLED: ${OCR_ENABLED:-false}
+      OCR_BASE_URL: ${OCR_BASE_URL:-http://ocr:9008}
+      OCR_AUTH_TOKEN: ${OCR_AUTH_TOKEN:-}
+      OCR_TIMEOUT_MS: ${OCR_TIMEOUT_MS:-180000}
+      OCR_CONCURRENCY: ${OCR_CONCURRENCY:-1}
+      OCR_MAX_PAGES: ${OCR_MAX_PAGES:-100}
+      OCR_MAX_FILE_BYTES: ${OCR_MAX_FILE_BYTES:-125829120}
+      OCR_CHUNK_SIZE: ${OCR_CHUNK_SIZE:-6}
+      OCR_FAST_TRACK_PAGES: ${OCR_FAST_TRACK_PAGES:-2}
+      OCR_PRIORITY_LETTER: ${OCR_PRIORITY_LETTER:-1}
+      OCR_PRIORITY_DOCUMENT: ${OCR_PRIORITY_DOCUMENT:-5}
+      OCR_PRIORITY_TAIL: ${OCR_PRIORITY_TAIL:-10}
     ports:
       # 127.0.0.1: api/gateway доступны хосту (k6, dev-таргет) и nginx web-контейнера
       # по внутренней сети; в LAN не торчат (аудит #123, вердикт 27.09).
@@ -519,6 +533,45 @@ services:
       nodus_internal:
         aliases: [nodus-stt]
     profiles: [ai-stt]
+
+  # Локальный OCR сканов, фото и PDF-вложений (#1246, RapidOCR PP-OCRv5 ONNX, I11):
+  # работает на CPU (0 ГБ VRAM, вся видеокарта остаётся под STT/LLM), предзагруженные веса
+  # лежат в образе (100% офлайн-старт). Изолирован в `nodus_internal` без выхода в интернет.
+  ocr:
+    build:
+      context: ./infra/ocr
+      dockerfile: Dockerfile
+    container_name: nodus_ocr
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    environment:
+      HOST: '0.0.0.0'
+      PORT: '9008'
+      AUTH_TOKEN: ${OCR_AUTH_TOKEN:-}
+      OCR_DET_MODEL: ${OCR_DET_MODEL:-server}
+      OCR_REC_LANG: ${OCR_REC_LANG:-cyrillic}
+      OCR_PDF_DPI: ${OCR_PDF_DPI:-220}
+      OCR_LIMIT_SIDE_LEN: ${OCR_LIMIT_SIDE_LEN:-2048}
+      OCR_OMP_THREADS: ${OCR_OMP_THREADS:-4}
+      OCR_DEVICE: ${OCR_DEVICE:-cpu}
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'python3',
+          '-c',
+          "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:9008/health', timeout=3); sys.exit(0 if r.status==200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      nodus_internal:
+        aliases: [nodus-ocr]
+    profiles: [ai-ocr]
 
 networks:
   nodus_net:

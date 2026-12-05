@@ -30,6 +30,8 @@ export interface FileTextExtractRow {
   chars: number;
   truncated: boolean;
   scannedPages: unknown;
+  /** Статус фонового OCR (#1246): none | pending | partial | ready | failed. */
+  ocrStatus?: string;
 }
 
 export interface FileVersionRow {
@@ -187,8 +189,11 @@ export class FilesRepository {
    */
   async deleteTextExtracts(fileIds: readonly string[]): Promise<number> {
     if (fileIds.length === 0) return 0;
+    const ids = [...fileIds];
+    // Удаляем и постраничный OCR-индекс, и сводный кэш (ADR-0050, #1246).
+    await this.prisma.fileTextPage.deleteMany({ where: { fileId: { in: ids } } });
     const result = await this.prisma.fileTextExtract.deleteMany({
-      where: { fileId: { in: [...fileIds] } },
+      where: { fileId: { in: ids } },
     });
     return result.count;
   }

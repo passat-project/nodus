@@ -1,0 +1,68 @@
+/**
+ * Конфигурация фонового конвейера OCR (`file-ocr`, #1246).
+ *
+ * Все лимиты и приоритеты очередей BullMQ управляются через `process.env.OCR_*`:
+ * письма всегда идут с высшим приоритетом (`priority: 1`), документы — средним (`5`),
+ * хвост многостраничных сканов — низким (`10`), чтобы свежие письма никогда не стояли
+ * за 100-страничными архивными PDF.
+ */
+
+export type OcrSourceKind = 'letter' | 'document';
+
+export interface FileOcrConfig {
+  /** Параллелизм BullMQ-воркера `file-ocr` (по умолчанию 1). */
+  concurrency: number;
+  /** Макс. число страниц PDF в фоновом конвейере (по умолчанию 100). */
+  maxPages: number;
+  /** Макс. размер файла в байтах (по умолчанию 120 МБ под тяжёлые сканы). */
+  maxFileBytes: number;
+  /** Число страниц в одной пачке хвоста многостраничного PDF (по умолчанию 6). */
+  chunkSize: number;
+  /** Сколько первых страниц скана идут в Fast-Track с высшим приоритетом (по умолчанию 2). */
+  fastTrackPages: number;
+  /** Гибкие приоритеты BullMQ (меньшее число = выше приоритет). */
+  priorities: {
+    letter: number;
+    document: number;
+    tail: number;
+  };
+}
+
+export const FILE_OCR_CONFIG = Symbol('FILE_OCR_CONFIG');
+
+function parseIntClamped(
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const num = Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.trunc(num)));
+}
+
+/** Читает параметры конвейера `file-ocr` из окружения с безопасными дефолтами. */
+export function getFileOcrConfig(env: NodeJS.ProcessEnv = process.env): FileOcrConfig {
+  return {
+    concurrency: parseIntClamped(env.OCR_CONCURRENCY, 1, 1, 4),
+    maxPages: parseIntClamped(env.OCR_MAX_PAGES, 100, 1, 500),
+    maxFileBytes: parseIntClamped(
+      env.OCR_MAX_FILE_BYTES,
+      120 * 1024 * 1024,
+      1_048_576,
+      250 * 1024 * 1024,
+    ),
+    chunkSize: parseIntClamped(env.OCR_CHUNK_SIZE, 6, 1, 20),
+    fastTrackPages: parseIntClamped(env.OCR_FAST_TRACK_PAGES, 2, 1, 10),
+    priorities: {
+      letter: parseIntClamped(env.OCR_PRIORITY_LETTER, 1, 1, 100),
+      document: parseIntClamped(env.OCR_PRIORITY_DOCUMENT, 5, 1, 100),
+      tail: parseIntClamped(env.OCR_PRIORITY_TAIL, 10, 1, 100),
+    },
+  };
+}
+
+/** Вычисляет приоритет BullMQ по типу сущности-источника. */
+export function priorityForSource(config: FileOcrConfig, sourceKind: OcrSourceKind): number {
+  return sourceKind === 'letter' ? config.priorities.letter : config.priorities.document;
+}

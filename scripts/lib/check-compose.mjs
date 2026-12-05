@@ -36,6 +36,7 @@ export const REQUIRED_COMPOSE_PROFILES = [
   ['office', 'caddy'],
   ['office', 'tunnel'],
   ['office', 'tunnel', 'ai-stt'],
+  ['office', 'tunnel', 'ai-stt', 'ai-ocr'],
 ];
 
 /** Контейнеры core-смока, наличие которых на хосте запрещает запуск деструктивного `--smoke`. */
@@ -80,6 +81,8 @@ export function buildSyntheticComposeEnv(repoRoot) {
     NODUS_DOMAIN: 'nodus.ci.local',
     STT_ENABLED: 'true',
     STT_AUTH_TOKEN: 'ci-compose-check-stt-auth-token-32',
+    OCR_ENABLED: 'true',
+    OCR_AUTH_TOKEN: 'ci-compose-check-ocr-auth-token-32',
   };
 }
 

@@ -3,11 +3,16 @@ import {
   magicMatches,
   type AttachmentTextKind,
   type ExtractedAttachmentText,
+  type ParseAttachmentOptions,
 } from './file-text.parse.js';
 import { runExtractionInWorker } from './file-text.runner.js';
 
 export { FILE_TEXT_LIMITS, FileTextError } from './file-text.config.js';
-export type { AttachmentTextKind, ExtractedAttachmentText } from './file-text.parse.js';
+export type {
+  AttachmentTextKind,
+  ExtractedAttachmentText,
+  ParseAttachmentOptions,
+} from './file-text.parse.js';
 export { magicMatches } from './file-text.parse.js';
 
 /**
@@ -34,7 +39,10 @@ export async function extractAttachmentText(
   buffer: Buffer,
   kind: AttachmentTextKind,
   signal?: AbortSignal,
+  options?: ParseAttachmentOptions,
 ): Promise<ExtractedAttachmentText> {
   if (!magicMatches(buffer, kind)) throw new FileTextError('FILE_TEXT_INVALID');
-  return runExtractionInWorker(buffer, kind, signal);
+  return options
+    ? runExtractionInWorker(buffer, kind, signal, options)
+    : runExtractionInWorker(buffer, kind, signal);
 }

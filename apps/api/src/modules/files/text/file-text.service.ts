@@ -1,15 +1,10 @@
-import type { Readable } from 'node:stream';
-
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
-import { ErrorCode, type FileTextPage, type FileTextResponse } from '@nodus/contracts';
+import { ErrorCode, type FileTextResponse } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import {
-  FilesRepository,
-  type FileObjectRow,
-  type FileTextExtractRow,
-} from '../files.repository.js';
+import { OCR_PROVIDER, type OcrProvider } from '../../../core/ports/ocr-provider.port.js';
+import { FilesRepository, type FileObjectRow } from '../files.repository.js';
 import { OfficeSessionService } from '../office/office-session.service.js';
 import { MinioStorageDriver } from '../storage/minio-storage.driver.js';
 import {
@@ -18,15 +13,15 @@ import {
   detectAttachmentKind,
   extractAttachmentText,
 } from './file-text.extractors.js';
-
-/** HTTP-статус ошибки извлечения по коду контракта. */
-const STATUS_BY_CODE: Record<string, number> = {
-  FILE_TEXT_TOO_LARGE: 413,
-  FILE_TEXT_UNSUPPORTED: 415,
-  FILE_TEXT_INVALID: 422,
-  FILE_TEXT_TIMEOUT: 504,
-  FILE_TEXT_FORBIDDEN: 403,
-};
+import {
+  abortable,
+  buildImageOcrData,
+  extractRowToResponse,
+  mapExtractError,
+  readLimitedBuffer,
+} from './file-text.helpers.js';
+import { FileTextPagesRepository } from './file-text-pages.repository.js';
+import { detectOcrFileKind, magicMatchesImage } from './file-text.triage.js';
 
 /**
  * Текст вложения для ИИ-агента (#922): права → кэш по версии → извлечение.
@@ -58,6 +53,8 @@ export class FileTextService {
     private readonly driver: MinioStorageDriver,
     private readonly office: OfficeSessionService,
     private readonly logger: PinoLogger,
+    @Optional() private readonly pagesRepo?: FileTextPagesRepository,
+    @Optional() @Inject(OCR_PROVIDER) private readonly ocr?: OcrProvider,
   ) {
     this.logger.setContext(FileTextService.name);
   }
@@ -79,7 +76,7 @@ export class FileTextService {
       throw new DomainException(ErrorCode.FILE_QUARANTINED, 'File is quarantined', undefined, 410);
     }
     const cached = await this.repo.findTextExtract(file.id);
-    if (cached && cached.version === file.version) return toResponse(file, cached);
+    if (cached && cached.version === file.version) return extractRowToResponse(file, cached);
     if (file.size > FILE_TEXT_LIMITS.maxBytes) {
       throw new DomainException(
         ErrorCode.FILE_TEXT_TOO_LARGE,
@@ -184,13 +181,25 @@ export class FileTextService {
     userId: string,
     signal: AbortSignal,
   ): Promise<FileTextResponse> {
-    const kind = detectAttachmentKind(file.name, file.mime);
-    if (!kind) {
+    const attachmentKind = detectAttachmentKind(file.name, file.mime);
+    const isImage =
+      !attachmentKind &&
+      Boolean(this.ocr?.isAvailable()) &&
+      detectOcrFileKind(file.name, file.mime) === 'image';
+    if (!attachmentKind && !isImage) {
       throw new FileTextError('FILE_TEXT_UNSUPPORTED');
     }
     const startedAt = Date.now();
-    const buffer = await readLimited(await this.driver.get(file.key), FILE_TEXT_LIMITS.maxBytes);
-    const extracted = await extractAttachmentText(buffer, kind, signal);
+    const buffer = await readLimitedBuffer(
+      await this.driver.get(file.key),
+      FILE_TEXT_LIMITS.maxBytes,
+    );
+
+    if (isImage) {
+      return this.extractImageOnDemand(file, userId, buffer, startedAt);
+    }
+
+    const extracted = await extractAttachmentText(buffer, attachmentKind!, signal);
     // Пока разбирали, письмо могли пометить конфиденциальным: событие снимет
     // кэш, но запись после него вернула бы текст at rest. Перепроверяем.
     const after = await this.office.resolveAccess(file.id, userId);
@@ -212,6 +221,20 @@ export class FileTextService {
       truncated: extracted.truncated,
       scannedPages: extracted.scannedPages,
     });
+    if (this.pagesRepo) {
+      const scannedSet = new Set(extracted.scannedPages);
+      await this.pagesRepo.upsertPages(
+        file.id,
+        file.version,
+        extracted.pages.map((p) => ({
+          page: p.page,
+          text: p.text,
+          source: 'native' as const,
+          confidence: null,
+          ocrStatus: scannedSet.has(p.page) ? ('skipped' as const) : ('ready' as const),
+        })),
+      );
+    }
     // Аудит чтения: журнал вызова инструмента пишет ассистент, здесь — файл,
     // объём и время; текст в лог не попадает.
     this.logger.info(
@@ -239,6 +262,62 @@ export class FileTextService {
       scannedPages: extracted.scannedPages,
     };
   }
+
+  /** Распознавание растрового изображения по запросу через локальный OCR (#1246). */
+  private async extractImageOnDemand(
+    file: FileObjectRow,
+    userId: string,
+    buffer: Buffer,
+    startedAt: number,
+  ): Promise<FileTextResponse> {
+    if (!this.ocr?.isAvailable()) {
+      throw new FileTextError('FILE_TEXT_UNSUPPORTED');
+    }
+    if (!magicMatchesImage(buffer)) {
+      throw new FileTextError('FILE_TEXT_INVALID');
+    }
+    const result = await this.ocr.recognizeImage({
+      buffer,
+      filename: file.name,
+      mime: file.mime,
+    });
+    const after = await this.office.resolveAccess(file.id, userId);
+    if (after.textDenied) {
+      throw new DomainException(
+        ErrorCode.FILE_TEXT_FORBIDDEN,
+        'Text of confidential attachment is not available to AI',
+        undefined,
+        403,
+      );
+    }
+    const { response, pageInputs, ocrStatus } = buildImageOcrData(file, result);
+    if (this.pagesRepo) {
+      await this.pagesRepo.upsertPages(file.id, file.version, pageInputs);
+      await this.pagesRepo.saveExtractSummary({
+        fileId: file.id,
+        version: file.version,
+        kind: 'image',
+        pages: response.pages,
+        totalPages: response.totalPages,
+        chars: response.chars,
+        truncated: false,
+        scannedPages: response.scannedPages,
+        ocrStatus,
+      });
+    }
+    this.logger.info(
+      {
+        fileId: file.id,
+        version: file.version,
+        kind: 'image',
+        pages: response.pagesRead,
+        chars: response.chars,
+        durationMs: Date.now() - startedAt,
+      },
+      'Image text extracted via OCR',
+    );
+    return response;
+  }
 }
 
 /** Общее извлечение одного файла и версии: разбор делится между запросами. */
@@ -247,72 +326,4 @@ interface InflightExtraction {
   controller: AbortController;
   /** Сколько запросов ещё ждут результат (последний ушедший убивает worker). */
   waiters: number;
-}
-
-/** Ожидание с обрывом: локальный отказ, разбор продолжается для остальных. */
-function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(new FileTextError('FILE_TEXT_TIMEOUT'));
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => {
-      reject(new FileTextError('FILE_TEXT_TIMEOUT'));
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
-  });
-}
-
-/** Строка кэша → ответ контракта (JSONB терпим к старым записям). */
-function toResponse(file: FileObjectRow, row: FileTextExtractRow): FileTextResponse {
-  const pages = Array.isArray(row.pages) ? row.pages.flatMap((entry) => parsePage(entry)) : [];
-  const scannedPages = Array.isArray(row.scannedPages)
-    ? row.scannedPages.filter((page): page is number => typeof page === 'number')
-    : [];
-  return {
-    fileId: file.id,
-    name: file.name,
-    kind: row.kind === 'docx' ? 'docx' : 'pdf',
-    totalPages: row.totalPages,
-    pagesRead: pages.length,
-    pages,
-    chars: row.chars,
-    truncated: row.truncated,
-    scannedPages,
-  };
-}
-
-function parsePage(entry: unknown): FileTextPage[] {
-  if (!entry || typeof entry !== 'object') return [];
-  const record = entry as { page?: unknown; text?: unknown };
-  if (typeof record.page !== 'number' || typeof record.text !== 'string') return [];
-  return [{ page: record.page, text: record.text }];
-}
-
-/** Поток → буфер с жёстким потолком: лишний байт — ошибка, а не память. */
-async function readLimited(stream: Readable, maxBytes: number): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  try {
-    for await (const chunk of stream) {
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
-      total += buffer.length;
-      if (total > maxBytes) throw new FileTextError('FILE_TEXT_TOO_LARGE');
-      chunks.push(buffer);
-    }
-  } finally {
-    stream.destroy();
-  }
-  return Buffer.concat(chunks);
-}
-
-/** Ошибка извлечения → доменная ошибка с кодом и HTTP-статусом. */
-function mapExtractError(error: unknown): Error {
-  if (error instanceof FileTextError) {
-    return new DomainException(
-      error.code as ErrorCode,
-      `File text extraction failed: ${error.code}`,
-      undefined,
-      STATUS_BY_CODE[error.code] ?? 422,
-    );
-  }
-  return error instanceof Error ? error : new Error('File text extraction failed');
 }

@@ -74,3 +74,7 @@ docs/product/interviews/*
 
 # Временная папка аудита: сырые отчёты субагентов в git не кладутся (docs/audit/README.md)
 .tmp-audit/
+
+# Python bytecode (infra/ocr)
+**/__pycache__/
+*.py[cod]
