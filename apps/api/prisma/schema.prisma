@@ -980,7 +980,7 @@ model FileTextExtract {
   truncated     Boolean  @default(false)
   /// Номера страниц без распознанного текста (скан в очереди, ошибка OCR или OCR выключен).
   scannedPages  Json     @default("[]") @map("scanned_pages")
-  /// Статус фонового OCR (#1246): none | pending | partial | ready | failed.
+  /// Статус фонового OCR (#1246, #1250): none | pending | partial | ready | failed | skipped.
   ocrStatus     String   @default("none") @map("ocr_status")
   /// SHA-256 содержимого файла для дедупликации повторного OCR одинаковых сканов.
   contentSha256 String?  @map("content_sha256")

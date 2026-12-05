@@ -2,6 +2,14 @@ import type { SearchSort, SearchSourceType } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { SEARCH_SNIPPET_END, SEARCH_SNIPPET_START } from '@nodus/contracts';
+import {
+  attachmentHeadlineSql,
+  attachmentTrgmLegCteSql,
+  attachmentTrgmMatchPredicateSql,
+  filePagesFtsExistsSql,
+  filePagesLegSql,
+  type AttachmentTrgmCandidate,
+} from './search-query-attachments.sql.js';
 
 /**
  * SQL трёхноги запроса поиска (#952, Р7/Р14). Отдельно от репозитория: текст
@@ -43,6 +51,10 @@ export interface SearchSqlParams {
   /** Поиск внутри одной беседы (#956): фильтр строк проекции по
    *  `conversation_id`; у остальных источников колонка null — они отсекаются. */
   conversationId?: string;
+  /** Если `spaceIds` переданы без других типов — ограничиваем выборку только `kb_page` (#1250). */
+  restrictToKbSpaces?: boolean;
+  /** Предвычисленные кандидаты мягкого `pg_trgm` fallback по `file_text_pages` (#1250). */
+  attachmentTrgmHits?: readonly AttachmentTrgmCandidate[];
   from?: Date;
   /** Верхняя граница периода не включается (`to` + 1 день). */
   toExclusive?: Date;
@@ -54,13 +66,14 @@ export interface SearchSqlParams {
 
 const HEADLINE_OPTIONS = `StartSel=${SEARCH_SNIPPET_START},StopSel=${SEARCH_SNIPPET_END},MaxWords=24,MinWords=8,MaxFragments=2`;
 
-/** Фильтры строки до ног: типы модулей, проект, беседа, период, видимость. */
-function baseFilter(p: SearchSqlParams): Prisma.Sql {
+/** Фильтры строки до ног: типы модулей, проект, беседа, базы знаний, период, видимость. */
+export function baseFilter(p: SearchSqlParams): Prisma.Sql {
   const dates = p.from !== undefined || p.toExclusive !== undefined;
   return Prisma.sql`
     doc.source_type = ANY(${[...p.enabledTypes]}::text[])
     ${p.projectId ? Prisma.sql`AND doc.project_id = ${p.projectId}::uuid` : Prisma.empty}
     ${p.conversationId ? Prisma.sql`AND doc.conversation_id = ${p.conversationId}::uuid` : Prisma.empty}
+    ${p.restrictToKbSpaces ? Prisma.sql`AND doc.source_type = 'kb_page'` : Prisma.empty}
     ${p.from ? Prisma.sql`AND doc.source_created_at >= ${p.from}` : Prisma.empty}
     ${p.toExclusive ? Prisma.sql`AND doc.source_created_at < ${p.toExclusive}` : Prisma.empty}
     ${dates ? Prisma.sql`AND doc.source_type <> 'employee'` : Prisma.empty}
@@ -89,6 +102,11 @@ export function exactCondition(
 
 /** CTE ног и слияние по (source_type, source_id). */
 function ctePrefix(p: SearchSqlParams): Prisma.Sql {
+  const base = baseFilter(p);
+  const attTrgmHits = p.attachmentTrgmHits ?? [];
+  const attTrgmLeg = attachmentTrgmLegCteSql(attTrgmHits);
+  const attTrgmUnion =
+    attTrgmHits.length === 0 ? Prisma.empty : Prisma.sql`UNION ALL SELECT * FROM att_trgm_leg`;
   const counterpartyLeg =
     p.counterpartyIds.length === 0
       ? Prisma.empty
@@ -96,7 +114,7 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
         cp_leg AS (
           SELECT doc.source_type, doc.source_id, 0.8::float8 AS score_base, 'cp'::text AS leg
           FROM search_documents doc
-          WHERE ${baseFilter(p)}
+          WHERE ${base}
             AND doc.counterparty_id = ANY(${[...p.counterpartyIds]}::uuid[])
           LIMIT 300
         )`;
@@ -107,7 +125,7 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
     exact_leg AS (
       SELECT doc.source_type, doc.source_id, 1.0::float8 AS score_base, 'exact'::text AS leg
       FROM search_documents doc
-      WHERE ${baseFilter(p)}
+      WHERE ${base}
         AND ${exactCondition(p)}
       ORDER BY doc.source_created_at DESC
       LIMIT 1000
@@ -119,50 +137,30 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
         SELECT doc.source_type, doc.source_id,
                ts_rank_cd(search_tsv(doc.title, doc.body, doc.keywords), tsq.q, 32) AS r
         FROM search_documents doc, tsq
-        WHERE ${baseFilter(p)}
+        WHERE ${base}
           AND search_tsv(doc.title, doc.body, doc.keywords) @@ tsq.q
         ORDER BY r DESC
         LIMIT 300
       ) ranked
     ),
-    -- Постраничная нога поиска по объёмным вложениям (100+ стр., #1246):
-    -- конфиденциальные письма исключены (doc.confidential = false), права
-    -- проверяются baseFilter(p) ДО ранжирования.
-    file_pages_leg AS (
-      SELECT ranked.source_type, ranked.source_id,
-             (ranked.r / (ranked.r + 1.0))::float8 AS score_base, 'fts'::text AS leg
-      FROM (
-        SELECT doc.source_type, doc.source_id,
-               max(ts_rank_cd(to_tsvector('russian', coalesce(ftp.text, '')), tsq.q, 32)) AS r
-        FROM search_documents doc
-        CROSS JOIN tsq
-        JOIN file_text_pages ftp ON ftp.file_id = ANY(doc.attachment_file_ids)
-        WHERE ${baseFilter(p)}
-          AND doc.confidential = false
-          AND cardinality(doc.attachment_file_ids) > 0
-          AND ftp.ocr_status = 'ready'
-          AND to_tsvector('russian', coalesce(ftp.text, '')) @@ tsq.q
-        GROUP BY doc.source_type, doc.source_id
-        ORDER BY r DESC
-        LIMIT 300
-      ) ranked
-    ),
+    ${filePagesLegSql(base)},
     trgm_leg AS (
       SELECT doc.source_type, doc.source_id,
              (word_similarity(${p.q}, doc.title) * 0.5)::float8 AS score_base,
              'trgm'::text AS leg
       FROM search_documents doc
-      WHERE ${baseFilter(p)}
+      WHERE ${base}
         AND (SELECT count(*) FROM fts_leg) + (SELECT count(*) FROM file_pages_leg) < 5
         AND doc.title <% ${p.q}
       ORDER BY word_similarity(${p.q}, doc.title) DESC
       LIMIT 100
-    )${counterpartyLeg},
+    )${attTrgmLeg}${counterpartyLeg},
     legs AS (
       SELECT * FROM exact_leg
       UNION ALL SELECT * FROM fts_leg
       UNION ALL SELECT * FROM file_pages_leg
       UNION ALL SELECT * FROM trgm_leg
+      ${attTrgmUnion}
       ${counterpartyUnion}
     ),
     merged AS (
@@ -182,46 +180,33 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
  *  `total` упирался бы в окно FTS-ноги (300), а не в кап 1000 (Р14,
  *  замечание code-reviewer #952). `includeTrigram` — вторая фаза: триграммы
  *  участвуют только когда FTS дал < 5 строк, как и в выдаче. `fts_cnt` —
- *  сколько из совпадений подтверждает FTS (по нему решается вторая фаза). */
+ *  сколько из совпадений подтверждает FTS; `att_fts_cnt` — совпадения FTS по
+ *  вложениям (`file_text_pages`), решающие запуск мягкого OCR-триграмм fallback (#1250). */
 export function buildCountsSql(p: SearchSqlParams, includeTrigram: boolean): Prisma.Sql {
   const trigram = includeTrigram ? Prisma.sql`OR doc.title <% ${p.q}` : Prisma.empty;
+  const attTrgm = attachmentTrgmMatchPredicateSql(p.attachmentTrgmHits ?? []);
   const counterparty =
     p.counterpartyIds.length === 0
       ? Prisma.empty
       : Prisma.sql`OR doc.counterparty_id = ANY(${[...p.counterpartyIds]}::uuid[])`;
+  const filePagesFts = filePagesFtsExistsSql();
   return Prisma.sql`
     WITH tsq AS (SELECT websearch_to_tsquery('russian', ${p.q}) AS q)
     SELECT doc.source_type,
            count(*)::int AS cnt,
            count(*) FILTER (
              WHERE search_tsv(doc.title, doc.body, doc.keywords) @@ tsq.q
-                OR (
-                  doc.confidential = false
-                  AND cardinality(doc.attachment_file_ids) > 0
-                  AND EXISTS (
-                    SELECT 1 FROM file_text_pages ftp
-                    WHERE ftp.file_id = ANY(doc.attachment_file_ids)
-                      AND ftp.ocr_status = 'ready'
-                      AND to_tsvector('russian', coalesce(ftp.text, '')) @@ tsq.q
-                  )
-                )
-           )::int AS fts_cnt
+                OR ${filePagesFts}
+           )::int AS fts_cnt,
+           count(*) FILTER (WHERE ${filePagesFts})::int AS att_fts_cnt
     FROM search_documents doc, tsq
     WHERE ${baseFilter(p)}
       AND (
         ${exactCondition(p)}
         OR search_tsv(doc.title, doc.body, doc.keywords) @@ tsq.q
-        OR (
-          doc.confidential = false
-          AND cardinality(doc.attachment_file_ids) > 0
-          AND EXISTS (
-            SELECT 1 FROM file_text_pages ftp
-            WHERE ftp.file_id = ANY(doc.attachment_file_ids)
-              AND ftp.ocr_status = 'ready'
-              AND to_tsvector('russian', coalesce(ftp.text, '')) @@ tsq.q
-          )
-        )
+        OR ${filePagesFts}
         ${trigram}
+        ${attTrgm}
         ${counterparty}
       )
     GROUP BY doc.source_type
@@ -291,25 +276,17 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
                END
            ) AS recent_hit,
            CASE
+             WHEN s.confidential = false AND cardinality(s.attachment_file_ids) > 0
+             THEN COALESCE(
+               NULLIF(${attachmentHeadlineSql(HEADLINE_OPTIONS)}, ''),
+               CASE
+                 WHEN to_tsvector('russian', s.body) @@ tsq.q
+                 THEN ts_headline('russian', s.body, tsq.q, ${HEADLINE_OPTIONS})
+                 ELSE ''
+               END
+             )
              WHEN to_tsvector('russian', s.body) @@ tsq.q
              THEN ts_headline('russian', s.body, tsq.q, ${HEADLINE_OPTIONS})
-             WHEN s.confidential = false AND cardinality(s.attachment_file_ids) > 0
-             THEN COALESCE((
-               SELECT '[стр. ' || ftp.page::text || '] '
-                      || ts_headline(
-                        'russian',
-                        regexp_replace(ftp.text, E'[\\x01-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]', '', 'g'),
-                        tsq.q,
-                        ${HEADLINE_OPTIONS}
-                      )
-               FROM file_text_pages ftp
-               WHERE ftp.file_id = ANY(s.attachment_file_ids)
-                 AND ftp.ocr_status = 'ready'
-                 AND to_tsvector('russian', coalesce(ftp.text, '')) @@ tsq.q
-               ORDER BY ts_rank_cd(to_tsvector('russian', coalesce(ftp.text, '')), tsq.q, 32) DESC,
-                        ftp.page ASC
-               LIMIT 1
-             ), '')
              ELSE ''
            END AS body_headline
     FROM scored s, tsq

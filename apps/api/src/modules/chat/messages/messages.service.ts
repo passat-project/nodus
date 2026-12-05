@@ -31,6 +31,10 @@ import {
   PROJECT_CHAT_READER,
   type ProjectChatReader,
 } from '../../projects/ports/project-reader.port.js';
+import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../../correspondence/ports/letter-chat-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { MessageDtoMapper, readEverMentionedUserIds } from './message-dto.mapper.js';
 import { readMentionedUserIds } from './message-mentioned.js';
@@ -44,6 +48,8 @@ import { MessagesReadStateRepository } from './messages-read-state.repository.js
 import {
   applyRootPostAuthorWatch,
   applyThreadReplyEffects,
+  emitAttachmentsOcrRequested,
+  isConfidentialLetterConversation,
   loadReplyQuote,
   resolveSendSticker,
 } from './messages-send-prepare.js';
@@ -53,7 +59,7 @@ import { warmMissingPreviews } from './preview-warmup.js';
 import { ThreadParticipantsRepository } from './thread-participants.repository.js';
 import { ThreadReadsRepository } from './thread-reads.repository.js';
 import { VaultWriteRepository } from '../vault/vault-write.repository.js';
-import { syncEditAttachments } from './messages-edit-attachments.js';
+import { emitMessageEditedEvent, syncEditAttachments } from './messages-edit-attachments.js';
 import { StickersRepository, type StickerAttachmentRow } from '../stickers/stickers.repository.js';
 import { buildPollBlock, buildPollDraft } from '../polls/poll-draft.js';
 import { PollsRepository } from '../polls/polls.repository.js';
@@ -106,6 +112,8 @@ export class MessagesService {
     @Optional() private readonly polls?: PollsRepository,
     // #1241: авто-транскрибация голосовых при отправке (опционально для старых юнит-тестов).
     @Optional() private readonly voiceTranscribe?: VoiceTranscribeService,
+    // #1250 (ADR-0050): запрет OCR вложений в беседах конфиденциальных писем.
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
   ) {}
 
   // ===== Чтение =====
@@ -269,6 +277,15 @@ export class MessagesService {
     const mentionMatches = body.poll
       ? []
       : await this.resolveMentions(conversationId, body.text, userId);
+    // ADR-0050 (#1250): в чате конфиденциального письма OCR вложений запрещён (проверка ДО tx).
+    const skipOcr =
+      body.poll || (body.attachmentIds?.length ?? 0) === 0
+        ? false
+        : await isConfidentialLetterConversation(
+            this.conversations,
+            this.letterChat,
+            conversationId,
+          );
     return this.txRunner.run(async (tx) => {
       const membership = await this.conversations.findMembership(conversationId, userId, tx);
       if (!membership) throw DomainException.notFound('Conversation not found');
@@ -409,6 +426,19 @@ export class MessagesService {
               tx,
             )
           : claimedAttachments;
+      // Вложения чата (PDF/DOCX и скриншоты) ставятся в фоновый OCR в той же tx (I9, #1250).
+      if (
+        !skipOcr &&
+        pollDraft === null &&
+        stickerHit === null &&
+        attachmentsForMessage.length > 0
+      ) {
+        await emitAttachmentsOcrRequested(
+          this.eventBus,
+          attachmentsForMessage as ClaimedAttachmentRow[],
+          tx,
+        );
+      }
       // Витрина #211: проекция ссылок + Δ денормализованных счётчиков (та же
       // tx; стикеры видом 'sticker' в счётчиках не участвуют). Вопрос опроса
       // не даёт превью ссылок — текст для витрины пуст.
@@ -505,6 +535,14 @@ export class MessagesService {
   ): Promise<{ message: MessageRow; members: MemberRow[] }> {
     // Упоминания по итоговому тексту — ДО tx (как в send).
     const mentionMatches = await this.resolveMentions(conversationId, body.text, userId);
+    const skipOcr =
+      body.attachmentIds === undefined
+        ? false
+        : await isConfidentialLetterConversation(
+            this.conversations,
+            this.letterChat,
+            conversationId,
+          );
     return this.txRunner.run(async (tx) => {
       if (!(await this.conversations.findMembership(conversationId, userId, tx)))
         throw DomainException.notFound('Conversation not found');
@@ -527,7 +565,11 @@ export class MessagesService {
       }
       // Состав вложений правки — messages-edit-attachments.ts (#188, I5).
       const attachmentsChanged = await syncEditAttachments(
-        { repo: this.repo, attachmentsRepo: this.attachmentsRepo },
+        {
+          repo: this.repo,
+          attachmentsRepo: this.attachmentsRepo,
+          eventBus: skipOcr ? undefined : this.eventBus,
+        },
         messageId,
         userId,
         body,
@@ -568,31 +610,16 @@ export class MessagesService {
           );
         }
         // readAt сбрасывается выводно (editedAt > last_read_at читателей) —
-        // «повторный пуш прочитавшим» (решение #41); состав вложений в
-        // событии не разносится — подписчики дочитывают через API.
-        // Дифф упоминаний (#239): payload несёт множества для notifications —
-        // expanded новой версии (кому адресовано), ЛИЧНЫЕ тэги за историю,
-        // флаг broadcast-«Все» в истории и личные тэги новой версии.
-        await this.eventBus.emit(
-          tx,
-          CHAT_EVENTS.MESSAGE_EDITED,
-          {
-            conversationId,
-            messageId,
-            editedAt: updated.editedAt!.toISOString(),
-            authorId: userId,
-            text: updated.text,
-            seq: Number(updated.seq),
-            // #974: правка ответа в обсуждении — уведомление только
-            // наблюдателям треда и с якорем треда (клик открывает обсуждение).
-            threadRootId: updated.threadRootId,
-            mentionedUserIds: nextMentioned,
-            previousMentionedUserIds: previousEver.filter((id) => id !== MENTION_ALL_ID),
-            previousMentionedAll: previousEver.includes(MENTION_ALL_ID),
-            directMentionedUserIds: directNewMentioned,
-          },
-          { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
-        );
+        // «повторный пуш прочитавшим» (#41); дифф упоминаний (#239) и якорь треда (#974).
+        await emitMessageEditedEvent(this.eventBus, tx, {
+          conversationId,
+          messageId,
+          userId,
+          updated,
+          nextMentioned,
+          previousEver,
+          directNewMentioned,
+        });
       }
       return {
         message: updated,

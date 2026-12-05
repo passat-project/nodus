@@ -46,6 +46,7 @@ class PageOcrPayload(BaseModel):
     confidence: float
     rotation: int
     error: str | None = None
+    skipped: bool = False
 
 
 class OcrResponse(BaseModel):
@@ -54,6 +55,7 @@ class OcrResponse(BaseModel):
     totalPages: int
     pages: list[PageOcrPayload]
     elapsedMs: int
+    skipped: bool = False
 
 
 def verify_auth_header(
@@ -110,6 +112,7 @@ def _to_payload(item: OcrPageResult) -> PageOcrPayload:
         confidence=item.confidence,
         rotation=item.rotation,
         error=item.error,
+        skipped=item.skipped,
     )
 
 
@@ -147,8 +150,16 @@ async def health() -> dict[str, object]:
 
 
 @app.post("/v1/ocr/image", response_model=OcrResponse, dependencies=[Depends(_verify_auth)])
-async def ocr_image(file: UploadFile = File(...)) -> OcrResponse:
-    """Потоково распознаёт одно изображение или многостраничный TIFF/HEIC."""
+async def ocr_image(
+    file: UploadFile = File(...),
+    prefilter: bool = Form(default=False),
+    text_presence_only: bool = Form(default=False),
+) -> OcrResponse:
+    """Потоково распознаёт одно изображение или многостраничный TIFF/HEIC.
+
+    Флаги `prefilter` / `text_presence_only` (#1250) запускают быстрый det-only проход
+    на 640px-копии и сразу возвращают `skipped=True`, если найдено < 2 текстовых боксов.
+    """
     started = time.perf_counter()
     async with ocr_semaphore:
         data = await _read_bounded_upload(file, config.max_upload_bytes)
@@ -162,7 +173,13 @@ async def ocr_image(file: UploadFile = File(...)) -> OcrResponse:
                 max_pixels=config.max_image_pixels,
             ):
                 try:
-                    results.append(engine.recognize_page(prepared))
+                    results.append(
+                        engine.recognize_page(
+                            prepared,
+                            prefilter=prefilter,
+                            text_presence_only=text_presence_only,
+                        )
+                    )
                 except Exception as exc:
                     results.append(
                         OcrPageResult(
@@ -185,10 +202,12 @@ async def ocr_image(file: UploadFile = File(...)) -> OcrResponse:
             raise HTTPException(status_code=422, detail=f"Не удалось прочитать изображение: {type(exc).__name__}") from exc
 
     elapsed_ms = max(0, int(round((time.perf_counter() - started) * 1000)))
+    all_skipped = bool(results) and all(item.skipped for item in results)
     return OcrResponse(
         totalPages=len(results),
         pages=[_to_payload(item) for item in results],
         elapsedMs=elapsed_ms,
+        skipped=all_skipped,
     )
 
 

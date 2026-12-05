@@ -50,9 +50,24 @@ export class LetterParticipantsChatHandler extends handlerFor(
   CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
 ) {}
 @Injectable()
-export class LetterDeletedChatHandler extends handlerFor(CORRESPONDENCE_EVENTS.LETTER_DELETED) {}
+export class LetterDeletedChatHandler {
+  static readonly eventType = CORRESPONDENCE_EVENTS.LETTER_DELETED;
+  constructor(
+    private readonly runner: LetterChatSyncRunner,
+    private readonly chat: LetterChatService,
+  ) {}
 
-/** Правка темы — строки «Чатов задач и писем» у участников обновляются. */
+  async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    await this.runner.run(event);
+    const letterId = event.payload.letterId;
+    if (typeof letterId === 'string') {
+      // ADR-0050 (#1250): при удалении письма чистим кэш OCR вложений его чата.
+      await this.chat.purgeAttachmentTexts(letterId);
+    }
+  }
+}
+
+/** Правка темы и смена флага конфиденциальности письма (#55, #1250 ADR-0050). */
 @Injectable()
 export class LetterUpdatedChatHandler {
   static readonly eventType = CORRESPONDENCE_EVENTS.LETTER_UPDATED;
@@ -62,8 +77,12 @@ export class LetterUpdatedChatHandler {
   ) {}
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    const payload = event.payload as unknown as LetterUpdatedPayload & { confidential?: unknown };
+    if (payload.confidential === true && typeof payload.letterId === 'string') {
+      // Независимо от флага `chat` сносим OCR-кэш вложений беседы ставшего конфиденциальным письма.
+      await this.chat.purgeAttachmentTexts(payload.letterId);
+    }
     if (!(await this.featureFlags.isEnabled('chat'))) return;
-    const payload = event.payload as unknown as LetterUpdatedPayload;
     if (payload.changes?.some((change) => change.field === 'subject')) {
       await this.chat.touch(payload.letterId, event.actorId);
     }

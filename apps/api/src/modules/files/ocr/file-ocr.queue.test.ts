@@ -75,16 +75,20 @@ describe('FileOcrQueue и FileOcrWorker', () => {
     bullMocks.workerHandlers.clear();
   });
 
-  it('ставит triage с настраиваемыми приоритетами (письма=1, документы=5) и jobId без двоеточий', async () => {
+  it('ставит triage с настраиваемыми приоритетами (письма=1, БЗ=5, chat_doc=8, chat_image=20) и jobId без двоеточий', async () => {
     const config = getFileOcrConfig({
       OCR_PRIORITY_LETTER: '1',
       OCR_PRIORITY_DOCUMENT: '5',
+      OCR_PRIORITY_CHAT_DOC: '8',
       OCR_PRIORITY_TAIL: '10',
+      OCR_PRIORITY_CHAT_IMAGE: '20',
     });
     const queue = new FileOcrQueue(config, mockLogger as never);
 
     await queue.enqueueTriage('file-1', 'letter', 2);
     await queue.enqueueTriage('file-2', 'document', 1);
+    await queue.enqueueTriage('file-3', 'chat_doc', 1);
+    await queue.enqueueTriage('file-4', 'chat_image', 1);
 
     expect(bullMocks.queueAdd).toHaveBeenNthCalledWith(
       1,
@@ -97,6 +101,18 @@ describe('FileOcrQueue и FileOcrWorker', () => {
       'triage',
       { kind: 'triage', fileId: 'file-2', version: 1, sourceKind: 'document' },
       expect.objectContaining({ jobId: 'ocr-triage-file-2-v1', priority: 5 }),
+    );
+    expect(bullMocks.queueAdd).toHaveBeenNthCalledWith(
+      3,
+      'triage',
+      { kind: 'triage', fileId: 'file-3', version: 1, sourceKind: 'chat_doc' },
+      expect.objectContaining({ jobId: 'ocr-triage-file-3-v1', priority: 8 }),
+    );
+    expect(bullMocks.queueAdd).toHaveBeenNthCalledWith(
+      4,
+      'triage',
+      { kind: 'triage', fileId: 'file-4', version: 1, sourceKind: 'chat_image' },
+      expect.objectContaining({ jobId: 'ocr-triage-file-4-v1', priority: 20 }),
     );
 
     await queue.enqueueChunk(
@@ -111,7 +127,7 @@ describe('FileOcrQueue и FileOcrWorker', () => {
       10,
     );
     expect(bullMocks.queueAdd).toHaveBeenNthCalledWith(
-      3,
+      5,
       'chunk',
       expect.objectContaining({ kind: 'chunk', pages: [3, 4, 5] }),
       expect.objectContaining({ jobId: 'ocr-chunk-file-1-v2-p3-5', priority: 10 }),

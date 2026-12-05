@@ -15,6 +15,7 @@ import {
 } from '../text/file-text-pages.repository.js';
 import { detectOcrFileKind, magicMatchesImage } from '../text/file-text.triage.js';
 import { FILE_OCR_CONFIG, priorityForSource, type FileOcrConfig } from './file-ocr.config.js';
+import { applyChatImageQualityGate, prefilterChatImage } from './file-ocr-chat-filter.js';
 import {
   buildExtractSummaryFromPages,
   classifyPdfPages,
@@ -73,12 +74,34 @@ export class FileOcrService {
     const stream = await this.driver.get(file.key);
     const { buffer, sha256 } = await readStreamWithSha256(stream, this.config.maxFileBytes);
 
+    // Ступень 1 для картинок из чатов (#1250): отсекаем мелкие/GIF/полоски ДО дедупа и OCR.
+    if (kind === 'image' && job.sourceKind === 'chat_image') {
+      if (!magicMatchesImage(buffer) || (await this.abortIfDenied(file.id))) return;
+      const pre = await prefilterChatImage(buffer, file.name, file.mime, buffer.length);
+      if (!pre.pass) {
+        const skipped: UpsertFileTextPageInput[] = [
+          { page: 1, text: '', source: 'ocr', confidence: null, ocrStatus: 'skipped' },
+        ];
+        await this.persistPages(file, 'image', 1, skipped, sha256, false);
+        this.logger.info(
+          { fileId: file.id, version: file.version, reason: pre.reason },
+          'Картинка чата отсечена префильтром OCR',
+        );
+        return;
+      }
+    }
+
     // Дедупликация по SHA-256: если такой же файл уже распознан, копируем без OCR.
     const dup = await this.pagesRepo.findReadyDuplicateBySha256(sha256, file.id);
     if (dup) {
       if (await this.abortIfDenied(file.id)) return;
-      const copied = cloneDuplicatePages(dup.pages);
-      await this.persistPages(file, kind, dup.totalPages, copied, sha256, true);
+      const rawCopied = cloneDuplicatePages(dup.pages);
+      const copied =
+        job.sourceKind === 'chat_image' && kind === 'image'
+          ? applyChatImageQualityGate(rawCopied)
+          : rawCopied;
+      const hasReady = copied.some((p) => p.ocrStatus === 'ready');
+      await this.persistPages(file, kind, dup.totalPages, copied, sha256, hasReady);
       this.logger.info(
         { fileId: file.id, version: file.version, reusedFrom: dup.fileId, pages: copied.length },
         'OCR дедуплицирован по SHA-256',
@@ -171,13 +194,23 @@ export class FileOcrService {
 
     const result =
       job.fileKind === 'image'
-        ? await this.ocr.recognizeImage({ buffer, filename: file.name, mime: file.mime })
+        ? await this.ocr.recognizeImage({
+            buffer,
+            filename: file.name,
+            mime: file.mime,
+            prefilter: job.sourceKind === 'chat_image',
+          })
         : await this.ocr.recognizePdfPages({ buffer, filename: file.name, pages: job.pages });
 
     // Перепроверка приватности ПОСЛЕ долгого OCR: письмо могло стать конфиденциальным.
     if (await this.abortIfDenied(file.id)) return;
 
-    const recognized = mapOcrResultPages(job.fileKind, job.pages, result.pages);
+    const rawRecognized = mapOcrResultPages(job.fileKind, job.pages, result.pages);
+    // Ступень 2 для картинок из чатов (#1250): структурный Quality Gate отсекает мусор в `skipped`.
+    const recognized =
+      job.sourceKind === 'chat_image' && job.fileKind === 'image'
+        ? applyChatImageQualityGate(rawRecognized)
+        : rawRecognized;
     const totalPages = result.totalPages > 0 ? result.totalPages : null;
     await this.txRunner.run(async (tx) => {
       await this.pagesRepo.lockFile(file.id, tx);
@@ -193,7 +226,9 @@ export class FileOcrService {
         ocrError: null,
       });
       await this.pagesRepo.saveExtractSummary(summary, tx);
-      await this.emitExtracted(tx, file.id, file.version, job.fileKind, summary, allPages);
+      if (summary.ocrStatus !== 'skipped') {
+        await this.emitExtracted(tx, file.id, file.version, job.fileKind, summary, allPages);
+      }
     });
 
     this.logger.info(

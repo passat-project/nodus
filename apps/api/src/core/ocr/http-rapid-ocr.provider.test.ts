@@ -147,4 +147,34 @@ describe('HttpRapidOcrProvider', () => {
       provider2.recognizeImage({ buffer: Buffer.from('x'), filename: 'a.png', mime: 'image/png' }),
     ).rejects.toThrow('exceeds');
   });
+
+  it('передаёт prefilter=true в FormData и разбирает флаг skipped ответа (#1250)', async () => {
+    let capturedForm: FormData | undefined;
+    const fetchFn = vi.fn<typeof fetch>(async (_url, init) => {
+      capturedForm = init?.body as FormData;
+      return new Response(
+        JSON.stringify({
+          totalPages: 1,
+          elapsedMs: 95,
+          skipped: true,
+          pages: [{ page: 1, text: '', confidence: 0, rotation: 0, skipped: true }],
+        }),
+        { status: 200 },
+      );
+    });
+    const provider = new HttpRapidOcrProvider(
+      { baseUrl: 'http://ocr:9008', timeoutMs: 5_000 },
+      fetchFn,
+    );
+
+    const res = await provider.recognizeImage({
+      buffer: Buffer.from('img'),
+      filename: 'photo.jpg',
+      mime: 'image/jpeg',
+      prefilter: true,
+    });
+    expect(capturedForm?.get('prefilter')).toBe('true');
+    expect(res.skipped).toBe(true);
+    expect(res.pages[0]?.skipped).toBe(true);
+  });
 });

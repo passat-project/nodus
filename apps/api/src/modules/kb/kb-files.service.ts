@@ -3,6 +3,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   FILE_EVENTS,
+  KB_EVENTS,
   KB_FILE_TOKEN_PREFIX,
   KB_LIMITS,
   type KbPageAttachment,
@@ -97,6 +98,15 @@ export class KbFilesService {
           { fileId: saved.fileId, sourceKind: 'document' },
           { aggregateType: 'file', aggregateId: saved.fileId },
         );
+        // Для опубликованной статьи обновляем `search_documents.attachment_file_ids` сразу (#1250).
+        if (page.status === 'published') {
+          await this.eventBus?.emit(
+            tx,
+            KB_EVENTS.PAGE_UPDATED,
+            { pageId, spaceId: page.spaceId },
+            { actorId: actor.id, aggregateType: 'kb_page', aggregateId: pageId },
+          );
+        }
         return row;
       });
 
@@ -122,11 +132,20 @@ export class KbFilesService {
    * Это предотвращает возврат доступа бывшему автору через owner-фолбэк `OfficeSessionService`.
    */
   async deleteFile(actor: KbActor, pageId: string, fileId: string): Promise<void> {
-    await this.loadWritablePage(actor, pageId);
+    const page = await this.loadWritablePage(actor, pageId);
 
     const shouldRemoveObject = await this.txRunner.run(async (tx) => {
       const deleted = await this.repository.detachFile(tx, pageId, fileId);
       if (deleted === 0) return false;
+      // Снимаем отвязанный файл из `search_documents.attachment_file_ids` опубликованной статьи (#1250).
+      if (page.status === 'published') {
+        await this.eventBus?.emit(
+          tx,
+          KB_EVENTS.PAGE_UPDATED,
+          { pageId, spaceId: page.spaceId },
+          { actorId: actor.id, aggregateType: 'kb_page', aggregateId: pageId },
+        );
+      }
       const remaining = await this.repository.countFileBindings(tx, fileId);
       return remaining === 0;
     });

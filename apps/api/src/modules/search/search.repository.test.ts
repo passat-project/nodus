@@ -66,4 +66,64 @@ describe('репозиторий поиска: счётчики и таймау�
 
     await expect(repo.search(params())).rejects.toBeInstanceOf(DomainException);
   });
+
+  it('при 0 FTS-совпадений по вложениям и слове ≥ 5 букв запускает мягкий pg_trgm fallback с порогом 0.55 (#1250)', async () => {
+    const { repo, tx } = repositoryWith();
+    const msgId = '22222222-2222-4222-8222-222222222222';
+    tx.$queryRaw
+      // Фаза 1: FTS по вложениям = 0
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 0, fts_cnt: 0, att_fts_cnt: 0 }])
+      // Мягкий pg_trgm fallback по file_text_pages
+      .mockResolvedValueOnce([
+        {
+          source_type: 'message',
+          source_id: msgId,
+          sim: 0.72,
+          page: 1,
+          file_kind: 'image',
+          page_text: 'Схема реконструции кровли корпуса 2',
+        },
+      ])
+      // Фаза 2: пересчёт счётчиков с найденным триграммным кандидатом
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 1, fts_cnt: 0, att_fts_cnt: 0 }])
+      // Страница выдачи
+      .mockResolvedValueOnce([
+        {
+          source_type: 'message',
+          source_id: msgId,
+          title: '',
+          body: 'screen.png',
+          payload: {},
+          source_created_at: new Date(),
+          author_id: null,
+          participant_ids: [],
+          score_int: 35000,
+          exact_leg: false,
+          fts_leg: false,
+          trgm_leg: true,
+          cp_leg: false,
+          title_hit: false,
+          body_hit: false,
+          number_hit: false,
+          recent_hit: false,
+          body_headline: '',
+        },
+      ]);
+
+    const result = await repo.search({
+      ...params(),
+      q: 'реконструкция',
+      enabledTypes: ['message'],
+      types: ['message'],
+    });
+
+    expect(tx.$executeRawUnsafe).toHaveBeenCalledWith(
+      'SET LOCAL pg_trgm.word_similarity_threshold = 0.55',
+    );
+    expect(tx.$executeRawUnsafe).toHaveBeenLastCalledWith(
+      'SET LOCAL pg_trgm.word_similarity_threshold = 0.4',
+    );
+    expect(result.rows[0]?.body_headline).toContain('[скриншот]');
+    expect(result.rows[0]?.body_hit).toBe(true);
+  });
 });

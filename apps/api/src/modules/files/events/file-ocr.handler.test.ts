@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CORRESPONDENCE_EVENTS, FILE_EVENTS } from '@nodus/contracts';
 
+import { getFileOcrConfig } from '../ocr/file-ocr.config.js';
 import {
   FileOcrLetterHandler,
   FileOcrRequestedHandler,
@@ -111,5 +112,58 @@ describe('FileOcrLetterHandler и FileOcrVersionHandler', () => {
       createdAt: new Date().toISOString(),
     });
     expect(queue.enqueueTriage).toHaveBeenCalledWith('f-body', 'letter', 1);
+  });
+
+  it('FileOcrRequestedHandler пропускает chat_doc и chat_image при OCR_CHAT_ENABLED=false и ставит при true (#1250)', async () => {
+    files.findById
+      .mockResolvedValueOnce({ id: 'f-doc', name: 'spec.pdf', mime: 'application/pdf', version: 1 })
+      .mockResolvedValueOnce({ id: 'f-img', name: 'shot.png', mime: 'image/png', version: 1 });
+
+    const enabledHandler = new FileOcrRequestedHandler(
+      ocr as never,
+      files as never,
+      queue as never,
+      getFileOcrConfig({ OCR_CHAT_ENABLED: 'true' }),
+    );
+    await enabledHandler.handle({
+      id: 'e4',
+      type: FILE_EVENTS.OCR_REQUESTED,
+      actorId: null,
+      aggregateType: 'file',
+      aggregateId: 'f-doc',
+      payload: { fileId: 'f-doc', sourceKind: 'chat_doc' },
+      createdAt: new Date().toISOString(),
+    });
+    await enabledHandler.handle({
+      id: 'e5',
+      type: FILE_EVENTS.OCR_REQUESTED,
+      actorId: null,
+      aggregateType: 'file',
+      aggregateId: 'f-img',
+      payload: { fileId: 'f-img', sourceKind: 'chat_image' },
+      createdAt: new Date().toISOString(),
+    });
+    expect(queue.enqueueTriage).toHaveBeenNthCalledWith(1, 'f-doc', 'chat_doc', 1);
+    expect(queue.enqueueTriage).toHaveBeenNthCalledWith(2, 'f-img', 'chat_image', 1);
+
+    queue.enqueueTriage.mockClear();
+    files.findById.mockClear();
+    const disabledHandler = new FileOcrRequestedHandler(
+      ocr as never,
+      files as never,
+      queue as never,
+      getFileOcrConfig({ OCR_CHAT_ENABLED: 'false' }),
+    );
+    await disabledHandler.handle({
+      id: 'e6',
+      type: FILE_EVENTS.OCR_REQUESTED,
+      actorId: null,
+      aggregateType: 'file',
+      aggregateId: 'f-img',
+      payload: { fileId: 'f-img', sourceKind: 'chat_image' },
+      createdAt: new Date().toISOString(),
+    });
+    expect(files.findById).not.toHaveBeenCalled();
+    expect(queue.enqueueTriage).not.toHaveBeenCalled();
   });
 });

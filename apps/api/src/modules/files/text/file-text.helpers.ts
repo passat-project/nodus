@@ -13,11 +13,11 @@ import type { OcrResult } from '../../../core/ports/ocr-provider.port.js';
 import type { FileObjectRow, FileTextExtractRow } from '../files.repository.js';
 import type { UpsertFileTextPageInput } from './file-text-pages.repository.js';
 import { FILE_TEXT_LIMITS, FileTextError } from './file-text.extractors.js';
+import { normalizeOcrText, stripControlChars } from './file-text.normalize.js';
 
 /** Вырезает C0-управляющие символы (включая NUL `\u0000` и маркеры сниппета `\u0001`/`\u0002`). */
 export function sanitizePageText(text: string): string {
-  // eslint-disable-next-line no-control-regex -- целенаправленная очистка C0 (security #1246, поиск Р8)
-  return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+  return stripControlChars(text);
 }
 
 /** Преобразует результат OCR изображения в ответ контракта (с лимитом `maxChars`) и записи `file_text_pages`. */
@@ -38,7 +38,7 @@ export function buildImageOcrData(
       scannedPages.push(p.page);
       continue;
     }
-    const clean = sanitizePageText(p.text);
+    const clean = normalizeOcrText(p.text);
     if (clean.trim().length === 0) scannedPages.push(p.page);
     const remaining = FILE_TEXT_LIMITS.maxChars - chars;
     if (remaining <= 0) {
@@ -54,7 +54,7 @@ export function buildImageOcrData(
   const totalPages = result.totalPages || pages.length || 1;
   const pageInputs: UpsertFileTextPageInput[] = result.pages.map((p) => ({
     page: p.page,
-    text: p.error ? '' : sanitizePageText(p.text),
+    text: p.error ? '' : normalizeOcrText(p.text),
     source: 'ocr',
     confidence: p.error ? null : p.confidence,
     ocrStatus: p.error ? 'failed' : 'ready',
@@ -116,7 +116,8 @@ export function extractRowToResponse(
     rawOcr === 'pending' ||
     rawOcr === 'partial' ||
     rawOcr === 'ready' ||
-    rawOcr === 'failed'
+    rawOcr === 'failed' ||
+    rawOcr === 'skipped'
       ? rawOcr
       : undefined;
   return {

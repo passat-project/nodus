@@ -16,15 +16,20 @@ Ctrl+K (без рабочего листа — вердикт владельца
 
 ## API
 
-| Метод | Путь             | Назначение                                                                                              |
-| ----- | ---------------- | ------------------------------------------------------------------------------------------------------- |
-| GET   | `/api/v1/search` | Поиск по проекции: `q`, `types`, `projectId`, `conversationId`, `from`, `to`, `sort`, `cursor`, `limit` |
+| Метод | Путь             | Назначение                                                                                                          |
+| ----- | ---------------- | ------------------------------------------------------------------------------------------------------------------- |
+| GET   | `/api/v1/search` | Поиск по проекции: `q`, `types`, `projectId`, `conversationId`, `spaceIds`, `from`, `to`, `sort`, `cursor`, `limit` |
 
 - `conversationId` (#956) — поиск по сообщениям одной беседы (панель внутри
   открытого чата): pre-filter `doc.conversation_id` во всех ногах/фасетах;
   строки других типов без `conversation_id` в такую выдачу не попадают.
   Видимость по-прежнему pre-filter членства — чужая беседа даёт пустую
   выдачу, а не 403.
+- `spaceIds` (#1250) — фильтр по конкретным базам знаний (CSV/массив UUID):
+  пересекается с `KB_VISIBILITY_READER.readableSpaceIds` строго в `pre-filter`
+  (чужой UUID не раскрывается и даёт пустую выдачу по БЗ). При передаче без
+  прочих типов сужает выдачу до `kb_page`, при передаче вместе с другими типами —
+  сужает ветку `kb_page`.
 
 - Маршрут без `@RequirePermissions` осознанно: доступ фильтруется видимостью
   каждого источника в сервисе (pre-filter портами), причина — в
@@ -86,7 +91,7 @@ Pre-filter до ранжирования и лимита: `ProjectViewScope`
 
 Обработчики outbox: `task.created/updated/assigned/participants_changed/deleted`,
 `chat.message_sent/edited/deleted/poll_edited/voice_transcribed`, `correspondence.letter_received/registered/updated/participants_changed/deleted`,
-`file.text_extracted` (переиндексация писем после фонового OCR, #1246), `project.created/updated`,
+`file.text_extracted` (переиндексация писем, сообщений чата и статей БЗ после фонового OCR, #1246, #1250), `project.created/updated`,
 `directory.user.created/updated/deactivated/activated`,
 `directory.department.updated/archived`, `directory.position.updated/deleted`,
 `kb.page.created/updated/published/moved/archived/restored/deleted`,
@@ -108,9 +113,10 @@ Upsert идемпотентен по `source_updated_at`; tombstone (`deleted: t
   ЭТОГО API (`types=message&conversationId=…`); серверная часть здесь, UI —
   `shared/chat/chat-search-panel.tsx`. «Избранное» сохраняет свой режим
   записей/закладок (без серверного поиска сообщений).
-- **Поиск по содержимому вложений и OCR (#1246):** `LetterSearchSourceProvider`
-  подмешивает в `body` не-конфиденциальных писем выжимки первых страниц через порт
-  `FILE_TEXT_READER`, а `attachment_file_ids` подключает постраничную ногу
-  `file_pages_leg` по `file_text_pages` (с pre-filter прав `baseFilter` и запретом
-  `doc.confidential = false`) для поиска фраз внутри 100-страничных PDF.
+- **Поиск по содержимому вложений и OCR (#1246, #1250):** `LetterSearchSourceProvider`,
+  `MessageSearchSourceProvider` и `KbSearchSourceProvider` подмешивают выжимки первых
+  страниц через порт `FILE_TEXT_READER`, а `attachment_file_ids` подключает постраничную
+  ногу `file_pages_leg` по `file_text_pages` (с pre-filter прав `baseFilter`, запретом
+  `doc.confidential = false`, мягким `pg_trgm`-fallback по порогу `0.55` при опечатках OCR
+  и пометками сниппета `[стр. N]` / `[скриншот]`).
 - Векторы, эмбеддинги, реранк и реестры — вне текущего этапа (#272, #636, #1209).

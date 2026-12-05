@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { buildSubstringSnippet, escapeLike, sanitizePageText } from './file-text.helpers.js';
+import { normalizeOcrText } from './file-text.normalize.js';
 
 /** Одна страница текста для записи в `file_text_pages`. */
 export interface UpsertFileTextPageInput {
@@ -40,7 +41,7 @@ export interface SaveFileTextExtractInput {
   chars: number;
   truncated: boolean;
   scannedPages: number[];
-  ocrStatus: 'none' | 'pending' | 'partial' | 'ready' | 'failed';
+  ocrStatus: 'none' | 'pending' | 'partial' | 'ready' | 'failed' | 'skipped';
   contentSha256?: string | null;
   ocrError?: string | null;
 }
@@ -161,7 +162,8 @@ export class FileTextPagesRepository {
     for (const item of pages) {
       const fields = {
         version,
-        text: sanitizePageText(item.text),
+        // Для OCR-страниц дополнительно склеиваем переносы строк и нормализуем омоглифы (#1250).
+        text: item.source === 'ocr' ? normalizeOcrText(item.text) : sanitizePageText(item.text),
         source: item.source,
         confidence: item.confidence,
         ocrStatus: item.ocrStatus,

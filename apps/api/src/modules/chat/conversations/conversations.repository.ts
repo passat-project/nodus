@@ -195,6 +195,15 @@ export class ConversationsRepository {
     return row?.taskId ?? null;
   }
 
+  /** Письмо беседы `type='letter'` (ADR-0050, #1250): проверка запрета OCR ДО транзакции. */
+  async findLetterId(conversationId: string): Promise<string | null> {
+    const row = await this.prisma.conversation.findUnique({
+      where: { id: conversationId },
+      select: { type: true, letterId: true },
+    });
+    return row?.type === 'letter' ? row.letterId : null;
+  }
+
   async findTypeAndPermissions(
     conversationId: string,
     tx?: TransactionClient,

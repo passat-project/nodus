@@ -73,4 +73,129 @@ describe('MessageSearchSourceProvider (#1241)', () => {
       { type: 'message', id: 'msg-2', deleted: true, sourceUpdatedAt: deletedAt },
     ]);
   });
+
+  it('заполняет attachmentFileIds, подмешивает OCR-выдержку через FILE_TEXT_READER и поддерживает loadByFile (#1250)', async () => {
+    const now = new Date('2026-12-05T10:00:00.000Z');
+    const pdfId = '11111111-1111-4111-8111-111111111111';
+    const pngId = '22222222-2222-4222-8222-222222222222';
+    const stickerId = '33333333-3333-4333-8333-333333333333';
+    const prisma = {
+      message: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'msg-3',
+            conversationId: 'conv-1',
+            seq: 15n,
+            authorId: 'user-1',
+            text: '',
+            threadRootId: null,
+            createdAt: now,
+            editedAt: null,
+            deletedAt: null,
+            obliterated: false,
+            attachments: [
+              {
+                fileId: pdfId,
+                name: 'схема.pdf',
+                kind: 'file',
+                mime: 'application/pdf',
+                transcriptText: null,
+              },
+              {
+                fileId: pngId,
+                name: 'штамп.png',
+                kind: 'image',
+                mime: 'image/png',
+                transcriptText: null,
+              },
+              {
+                fileId: stickerId,
+                name: 'sticker.webp',
+                kind: 'sticker',
+                mime: 'image/webp',
+                transcriptText: null,
+              },
+            ],
+          },
+        ]),
+      },
+    };
+    const fileTexts = {
+      excerpts: vi.fn(async () => [
+        { fileId: pdfId, excerpt: 'Ведомость рабочих чертежей марки КЖ' },
+        { fileId: pngId, excerpt: 'Шифр 72-18П-ПТ согласован' },
+      ]),
+    };
+
+    const provider = new MessageSearchSourceProvider(prisma as never, fileTexts as never);
+    const docs = await provider.loadByFile(pdfId);
+
+    expect(fileTexts.excerpts).toHaveBeenCalledWith([pdfId, pngId], 1_500);
+    expect(docs).toHaveLength(1);
+    const doc = docs[0]!;
+    expect('deleted' in doc).toBe(false);
+    if (!('deleted' in doc)) {
+      expect(doc.attachmentFileIds).toEqual([pdfId, pngId]);
+      expect(doc.attachmentFileIds).not.toContain(stickerId);
+      expect(doc.body).toContain('Ведомость рабочих чертежей марки КЖ');
+      expect(doc.body).toContain('Шифр 72-18П-ПТ согласован');
+    }
+  });
+
+  it('исключает OCR-текст и attachmentFileIds и ставит confidential=true для чата конфиденциального письма (ADR-0050)', async () => {
+    const now = new Date('2026-12-05T11:00:00.000Z');
+    const letterId = '44444444-4444-4444-8444-444444444444';
+    const secretFileId = '55555555-5555-4555-8555-555555555555';
+    const prisma = {
+      message: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'msg-secret',
+            conversationId: 'conv-letter',
+            seq: 1n,
+            authorId: 'user-1',
+            text: 'Прикрепил конфиденциальный скан',
+            threadRootId: null,
+            createdAt: now,
+            editedAt: null,
+            deletedAt: null,
+            obliterated: false,
+            conversation: { type: 'letter', letterId },
+            attachments: [
+              {
+                fileId: secretFileId,
+                name: 'secret.pdf',
+                kind: 'file',
+                mime: 'application/pdf',
+                transcriptText: null,
+              },
+            ],
+          },
+        ]),
+      },
+    };
+    const fileTexts = {
+      excerpts: vi.fn(async () => [{ fileId: secretFileId, excerpt: 'Секретная сумма' }]),
+    };
+    const letterChat = {
+      textDeniedLetterIds: vi.fn(async () => new Set([letterId])),
+    };
+
+    const provider = new MessageSearchSourceProvider(
+      prisma as never,
+      fileTexts as never,
+      letterChat as never,
+    );
+    const docs = await provider.loadByLetter(letterId);
+
+    expect(letterChat.textDeniedLetterIds).toHaveBeenCalledWith([letterId]);
+    expect(fileTexts.excerpts).not.toHaveBeenCalled();
+    expect(docs).toHaveLength(1);
+    const doc = docs[0]!;
+    if (!('deleted' in doc)) {
+      expect(doc.confidential).toBe(true);
+      expect(doc.attachmentFileIds).toEqual([]);
+      expect(doc.body).not.toContain('Секретная сумма');
+    }
+  });
 });

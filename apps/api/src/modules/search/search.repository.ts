@@ -4,7 +4,19 @@ import { ErrorCode, type SearchSourceType } from '@nodus/contracts';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
-import { buildCountsSql, buildPageSql, type SearchSqlParams } from './search-query.sql.js';
+import {
+  attachmentTrgmCandidatesSql,
+  hasLongWordForAttachmentTrgm,
+  mapAttachmentTrgmRows,
+  type AttachmentTrgmCandidate,
+  type AttachmentTrgmRawRow,
+} from './search-query-attachments.sql.js';
+import {
+  baseFilter,
+  buildCountsSql,
+  buildPageSql,
+  type SearchSqlParams,
+} from './search-query.sql.js';
 
 /** Строка выдачи из SQL (до сборки DTO: имена резолвит сервис портами). */
 export interface SearchResultRow {
@@ -32,6 +44,7 @@ export interface SearchCountRow {
   source_type: SearchSourceType;
   cnt: number;
   fts_cnt: number;
+  att_fts_cnt?: number;
 }
 
 export interface SearchResultPage {
@@ -46,6 +59,13 @@ export interface SearchSourceRefRow {
   source_id: string;
   payload: Record<string, unknown>;
 }
+
+/** Источники проекции, поддерживающие постраничный индекс вложений (`file_text_pages`). */
+const ATTACHMENT_SEARCH_SOURCES: ReadonlySet<SearchSourceType> = new Set([
+  'letter',
+  'message',
+  'kb_page',
+]);
 
 /**
  * Единственная точка доступа модуля search к `search_documents`/`search_queries`
@@ -87,10 +107,47 @@ export class SearchRepository {
         // (как в выдаче), поэтому при редком/опечатанном запросе — фаза 2.
         let counts = await tx.$queryRaw<SearchCountRow[]>(buildCountsSql(params, false));
         const ftsMatches = counts.reduce((sum, row) => sum + row.fts_cnt, 0);
-        if (ftsMatches < 5) {
-          counts = await tx.$queryRaw<SearchCountRow[]>(buildCountsSql(params, true));
+        const attFtsMatches = counts.reduce((sum, row) => sum + (row.att_fts_cnt ?? 0), 0);
+
+        // Мягкий `pg_trgm` fallback по `file_text_pages` при опечатках OCR (#1250):
+        // запускается только когда среди источников есть носители вложений, запрос
+        // содержит длинное слово (≥ 5 букв) и FTS по вложениям дал 0, с отдельным
+        // локальным порогом `0.55` (не нарушает порог `0.4` для `doc.title`).
+        const hasAttachmentSources = params.enabledTypes.some((t) =>
+          ATTACHMENT_SEARCH_SOURCES.has(t),
+        );
+        let attachmentTrgmHits: AttachmentTrgmCandidate[] = [];
+        if (hasAttachmentSources && attFtsMatches === 0 && hasLongWordForAttachmentTrgm(params.q)) {
+          await tx.$executeRawUnsafe(`SET LOCAL pg_trgm.word_similarity_threshold = 0.55`);
+          const rawAttTrgm = await tx.$queryRaw<AttachmentTrgmRawRow[]>(
+            attachmentTrgmCandidatesSql(params.q, baseFilter(params)),
+          );
+          await tx.$executeRawUnsafe(`SET LOCAL pg_trgm.word_similarity_threshold = 0.4`);
+          attachmentTrgmHits = mapAttachmentTrgmRows(rawAttTrgm, params.q);
         }
-        const rows = await tx.$queryRaw<SearchResultRow[]>(buildPageSql(params));
+
+        const effectiveParams: SearchSqlParams =
+          attachmentTrgmHits.length > 0 ? { ...params, attachmentTrgmHits } : params;
+
+        if (ftsMatches < 5 || attachmentTrgmHits.length > 0) {
+          counts = await tx.$queryRaw<SearchCountRow[]>(
+            buildCountsSql(effectiveParams, ftsMatches < 5),
+          );
+        }
+        const rows = await tx.$queryRaw<SearchResultRow[]>(buildPageSql(effectiveParams));
+        if (attachmentTrgmHits.length > 0) {
+          const snippetByKey = new Map(
+            attachmentTrgmHits.map((hit) => [`${hit.sourceType}:${hit.sourceId}`, hit.snippet]),
+          );
+          for (const row of rows) {
+            if (row.body_headline.trim() !== '') continue;
+            const fallbackSnippet = snippetByKey.get(`${row.source_type}:${row.source_id}`);
+            if (fallbackSnippet) {
+              row.body_headline = fallbackSnippet;
+              row.body_hit = true;
+            }
+          }
+        }
         return { rows, counts };
       });
     } catch (error) {

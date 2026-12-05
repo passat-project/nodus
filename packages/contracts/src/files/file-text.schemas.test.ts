@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { fileTextResponseSchema } from './file-text.schemas.js';
+import {
+  detectOcrFileKind,
+  fileTextOcrStatusSchema,
+  fileTextResponseSchema,
+} from './file-text.schemas.js';
 
 /**
  * Текст вложения (#922): контракт ответа `GET /files/:id/text`. Клиент и
@@ -48,5 +52,19 @@ describe('fileTextResponseSchema (#922)', () => {
     expect(
       fileTextResponseSchema.safeParse({ ...response, pages: [{ page: 0, text: '' }] }).success,
     ).toBe(false);
+  });
+
+  it('поддерживает статус skipped и корректно определяет OCR-форматы (#1250)', () => {
+    expect(fileTextOcrStatusSchema.parse('skipped')).toBe('skipped');
+    expect(detectOcrFileKind('scan.pdf', 'application/pdf')).toBe('pdf');
+    expect(
+      detectOcrFileKind(
+        'contract.docx',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      ),
+    ).toBe('docx');
+    expect(detectOcrFileKind('stamp.png', 'image/png')).toBe('image');
+    expect(detectOcrFileKind('meme.gif', 'image/gif')).toBeNull();
+    expect(detectOcrFileKind('archive.zip', 'application/zip')).toBeNull();
   });
 });

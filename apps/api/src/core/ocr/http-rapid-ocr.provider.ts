@@ -27,12 +27,14 @@ interface RawOcrPage {
   confidence?: unknown;
   rotation?: unknown;
   error?: unknown;
+  skipped?: unknown;
 }
 
 interface RawOcrResponse {
   totalPages?: unknown;
   pages?: unknown;
   elapsedMs?: unknown;
+  skipped?: unknown;
 }
 
 /**
@@ -99,7 +101,15 @@ function parseOcrPayload(raw: RawOcrResponse, fallbackElapsedMs: number): OcrRes
         ? entry.rotation
         : 0;
     const error = typeof entry.error === 'string' && entry.error.length > 0 ? entry.error : null;
-    pages.push({ page: entry.page, text, confidence, rotation, error });
+    const skipped = entry.skipped === true;
+    pages.push({
+      page: entry.page,
+      text,
+      confidence,
+      rotation,
+      error,
+      ...(skipped ? { skipped } : {}),
+    });
   }
   const totalPages =
     typeof raw.totalPages === 'number' && Number.isInteger(raw.totalPages) && raw.totalPages >= 0
@@ -109,7 +119,8 @@ function parseOcrPayload(raw: RawOcrResponse, fallbackElapsedMs: number): OcrRes
     typeof raw.elapsedMs === 'number' && Number.isFinite(raw.elapsedMs) && raw.elapsedMs >= 0
       ? Math.round(raw.elapsedMs)
       : fallbackElapsedMs;
-  return { totalPages, pages, elapsedMs };
+  const skipped = raw.skipped === true;
+  return { totalPages, pages, elapsedMs, ...(skipped ? { skipped } : {}) };
 }
 
 /**
@@ -140,6 +151,9 @@ export class HttpRapidOcrProvider implements OcrProvider {
     const bytes = new Uint8Array(input.buffer.byteLength);
     bytes.set(input.buffer);
     form.append('file', new Blob([bytes], { type: input.mime }), input.filename);
+    if (input.prefilter) {
+      form.append('prefilter', 'true');
+    }
     return this.postForm(`${this.baseUrl}/v1/ocr/image`, form, input.signal);
   }
 

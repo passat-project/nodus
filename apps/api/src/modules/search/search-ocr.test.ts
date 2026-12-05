@@ -4,15 +4,24 @@ import { FILE_EVENTS } from '@nodus/contracts';
 import { SearchIndexRunner } from './search-index.handlers.js';
 import { SearchIndexService } from './search-index.service.js';
 
-describe('Search OCR: SearchIndexRunner и SearchIndexService.indexByFile (#1246)', () => {
-  it('переиндексирует связанные письма по событию file.text_extracted и пропускает при pagesReady=0', async () => {
+describe('Search OCR: SearchIndexRunner и SearchIndexService.indexByFile (#1246, #1250)', () => {
+  it('переиндексирует письма, сообщения чата и статьи БЗ по file.text_extracted и пропускает при pagesReady=0', async () => {
     const repo = { apply: vi.fn(async () => undefined), remove: vi.fn(async () => undefined) };
     const letterProvider = {
       searchSourceType: 'letter' as const,
       loadByFile: vi.fn(async () => []),
     };
+    const messageProvider = {
+      searchSourceType: 'message' as const,
+      loadByFile: vi.fn(async () => []),
+    };
+    const kbProvider = {
+      searchSourceType: 'kb_page' as const,
+      loadByFile: vi.fn(async () => []),
+    };
+    const taskProvider = { searchSourceType: 'task' as const };
     const registry = {
-      get: vi.fn((type: string) => (type === 'letter' ? letterProvider : undefined)),
+      all: vi.fn(() => [letterProvider, messageProvider, kbProvider, taskProvider]),
     };
     const logger = { setContext: vi.fn(), info: vi.fn() };
 
@@ -29,8 +38,12 @@ describe('Search OCR: SearchIndexRunner и SearchIndexService.indexByFile (#1246
       createdAt: new Date().toISOString(),
     });
     expect(letterProvider.loadByFile).toHaveBeenCalledWith('f1');
+    expect(messageProvider.loadByFile).toHaveBeenCalledWith('f1');
+    expect(kbProvider.loadByFile).toHaveBeenCalledWith('f1');
 
     letterProvider.loadByFile.mockClear();
+    messageProvider.loadByFile.mockClear();
+    kbProvider.loadByFile.mockClear();
     await runner.run({
       id: 'e2',
       type: FILE_EVENTS.TEXT_EXTRACTED,
@@ -41,5 +54,7 @@ describe('Search OCR: SearchIndexRunner и SearchIndexService.indexByFile (#1246
       createdAt: new Date().toISOString(),
     });
     expect(letterProvider.loadByFile).not.toHaveBeenCalled();
+    expect(messageProvider.loadByFile).not.toHaveBeenCalled();
+    expect(kbProvider.loadByFile).not.toHaveBeenCalled();
   });
 });

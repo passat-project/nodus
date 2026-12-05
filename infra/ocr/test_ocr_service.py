@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import io
+from types import SimpleNamespace
 import unittest
 
 import numpy as np
@@ -14,7 +15,9 @@ from fastapi import HTTPException
 from PIL import Image
 
 from app import verify_auth_header
-from tiling import clamp_image_size, iter_image_pages, parse_pages_spec, run_tiled_ocr
+from config import load_config
+from engine import OcrEngine
+from tiling import PreparedPage, clamp_image_size, iter_image_pages, parse_pages_spec, run_tiled_ocr
 
 
 class TilingAndSecurityTests(unittest.TestCase):
@@ -104,6 +107,144 @@ class TilingAndSecurityTests(unittest.TestCase):
 
         # Валидный токен проходит.
         verify_auth_header("Bearer secret-token", "secret-token", allow_unauthenticated=False)
+
+
+class _StatefulFakeRapidOcr:
+    """Stateful-имитация `RapidOCR.__call__` (rapidocr==3.10.0 `update_params`).
+
+    Запоминает переданные не-None флаги `use_det`/`use_cls`/`use_rec` прямо на
+    экземпляре — как реальный синглтон RapidOCR. Если последующий полный OCR не
+    передаст `use_rec=True` явно, распознавание (`txts`) останется отключённым.
+    """
+
+    def __init__(
+        self,
+        boxes_by_call: list[list[list[list[float]]]],
+        txts: list[str] | None = None,
+        scores: list[float] | None = None,
+    ) -> None:
+        self.use_det = True
+        self.use_cls = False
+        self.use_rec = True
+        self.calls: list[tuple[tuple[int, ...], dict[str, object]]] = []
+        self._boxes_by_call = boxes_by_call
+        self._txts = txts or ["Договор подряда № 12-45"]
+        self._scores = scores or [0.94]
+
+    def __call__(
+        self,
+        arr: np.ndarray,
+        *,
+        use_det: bool | None = None,
+        use_cls: bool | None = None,
+        use_rec: bool | None = None,
+    ) -> SimpleNamespace:
+        kwargs: dict[str, object] = {}
+        if use_det is not None:
+            self.use_det = use_det
+            kwargs["use_det"] = use_det
+        if use_cls is not None:
+            self.use_cls = use_cls
+            kwargs["use_cls"] = use_cls
+        if use_rec is not None:
+            self.use_rec = use_rec
+            kwargs["use_rec"] = use_rec
+        idx = len(self.calls)
+        self.calls.append((arr.shape, kwargs))
+        boxes = self._boxes_by_call[min(idx, len(self._boxes_by_call) - 1)]
+        if not self.use_rec:
+            return SimpleNamespace(boxes=boxes, txts=None, scores=None)
+        return SimpleNamespace(boxes=boxes, txts=self._txts, scores=self._scores)
+
+
+class PrefilterDetOnlyTests(unittest.TestCase):
+    """Тесты быстрого det-only префильтра картинок из чатов (#1250)."""
+
+    def _build_engine(self, fake_ocr: object) -> OcrEngine:
+        """Создаёт готовый OcrEngine с подменённым детектором без загрузки ONNX."""
+        cfg = load_config()
+        eng = OcrEngine(cfg)
+        eng._ocr = fake_ocr  # type: ignore[assignment]
+        eng._ori = None
+        eng._ready = True
+        return eng
+
+    def test_prefilter_skips_image_with_less_than_two_text_boxes(self) -> None:
+        """Фото стройки / мем с < 2 боксами отсекаются на det-only без запуска rec."""
+        one_box = [[[10.0, 10.0], [50.0, 10.0], [50.0, 30.0], [10.0, 30.0]]]
+        fake = _StatefulFakeRapidOcr([one_box])
+        eng = self._build_engine(fake)
+        img = Image.new("RGB", (1920, 1080), color="gray")
+        result = eng.recognize_page(PreparedPage(page=1, image=img), prefilter=True)
+
+        self.assertTrue(result.skipped)
+        self.assertEqual(result.text, "")
+        self.assertEqual(result.confidence, 0.0)
+        self.assertIsNone(result.error)
+        # Ровно один вызов: det-only на уменьшенной копии <= 640px, rec не вызывался.
+        self.assertEqual(len(fake.calls), 1)
+        shape, kwargs = fake.calls[0]
+        self.assertLessEqual(max(shape[0], shape[1]), 640)
+        self.assertEqual(kwargs, {"use_det": True, "use_cls": False, "use_rec": False})
+
+    def test_prefilter_runs_full_ocr_when_two_or_more_boxes_found(self) -> None:
+        """Скриншот документа с >= 2 текстовыми боксами проходит на полный OCR (use_rec восстановлен)."""
+        two_boxes = [
+            [[10.0, 10.0], [100.0, 10.0], [100.0, 30.0], [10.0, 30.0]],
+            [[10.0, 40.0], [120.0, 40.0], [120.0, 60.0], [10.0, 60.0]],
+        ]
+        fake = _StatefulFakeRapidOcr([two_boxes, two_boxes])
+        eng = self._build_engine(fake)
+        img = Image.new("RGB", (1200, 800), color="white")
+        result = eng.recognize_page(PreparedPage(page=1, image=img), prefilter=True)
+
+        self.assertFalse(result.skipped)
+        self.assertEqual(result.text, "Договор подряда № 12-45")
+        self.assertAlmostEqual(result.confidence, 0.94)
+        self.assertEqual(len(fake.calls), 2)
+        self.assertEqual(fake.calls[0][1], {"use_det": True, "use_cls": False, "use_rec": False})
+        self.assertEqual(
+            fake.calls[1][1],
+            {"use_det": True, "use_cls": eng.config.use_line_cls, "use_rec": True},
+        )
+        self.assertTrue(fake.use_rec)
+
+    def test_subsequent_normal_ocr_recovers_after_skipped_prefilter(self) -> None:
+        """После отсечённой картинки (use_rec=False) обычный OCR писем/БЗ продолжает работать."""
+        one_box = [[[10.0, 10.0], [50.0, 10.0], [50.0, 30.0], [10.0, 30.0]]]
+        fake = _StatefulFakeRapidOcr(
+            [one_box, one_box],
+            txts=["Входящее письмо № 412"],
+            scores=[0.96],
+        )
+        eng = self._build_engine(fake)
+        img = Image.new("RGB", (1000, 800), color="white")
+
+        skipped_res = eng.recognize_page(PreparedPage(page=1, image=img), prefilter=True)
+        self.assertTrue(skipped_res.skipped)
+        self.assertFalse(fake.use_rec)
+
+        letter_res = eng.recognize_page(PreparedPage(page=1, image=img), prefilter=False)
+        self.assertFalse(letter_res.skipped)
+        self.assertEqual(letter_res.text, "Входящее письмо № 412")
+        self.assertAlmostEqual(letter_res.confidence, 0.96)
+        self.assertTrue(fake.use_rec)
+
+    def test_text_presence_only_never_runs_rec(self) -> None:
+        """Флаг text_presence_only проверяет только наличие боксов и не запускает rec."""
+        two_boxes = [
+            [[0.0, 0.0], [50.0, 0.0], [50.0, 20.0], [0.0, 20.0]],
+            [[0.0, 30.0], [50.0, 30.0], [50.0, 50.0], [0.0, 50.0]],
+        ]
+        fake = _StatefulFakeRapidOcr([two_boxes])
+        eng = self._build_engine(fake)
+        img = Image.new("RGB", (800, 600), color="white")
+        result = eng.recognize_page(PreparedPage(page=1, image=img), text_presence_only=True)
+
+        self.assertFalse(result.skipped)
+        self.assertEqual(result.text, "")
+        self.assertEqual(len(fake.calls), 1)
+        self.assertEqual(fake.calls[0][1], {"use_det": True, "use_cls": False, "use_rec": False})
 
 
 if __name__ == "__main__":

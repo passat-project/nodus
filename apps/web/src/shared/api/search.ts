@@ -16,6 +16,9 @@ export function searchPath(request: SearchRequest): string {
   if (request.types && request.types.length > 0) search.set('types', request.types.join(','));
   if (request.projectId) search.set('projectId', request.projectId);
   if (request.conversationId) search.set('conversationId', request.conversationId);
+  if (request.spaceIds && request.spaceIds.length > 0) {
+    search.set('spaceIds', request.spaceIds.join(','));
+  }
   if (request.from) search.set('from', request.from);
   if (request.to) search.set('to', request.to);
   search.set('sort', request.sort);

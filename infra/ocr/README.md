@@ -11,7 +11,7 @@
 ## Эндпоинты
 
 - `GET /health` — статус готовности моделей (`200 OK`), без авторизации (для Docker healthcheck в `nodus_internal`).
-- `POST /v1/ocr/image` — `Authorization: Bearer <AUTH_TOKEN>`, `multipart/form-data` (`file`).
+- `POST /v1/ocr/image` — `Authorization: Bearer <AUTH_TOKEN>`, `multipart/form-data` (`file`, опционально `prefilter=true` и `text_presence_only=true` для быстрого `det`-only отсева картинок без текста на 640px, #1250).
 - `POST /v1/ocr/pdf-pages` — `Authorization: Bearer <AUTH_TOKEN>`, `multipart/form-data` (`file`, `pages="1,2"`, опционально `dpi`).
 
 ## Переменные окружения
