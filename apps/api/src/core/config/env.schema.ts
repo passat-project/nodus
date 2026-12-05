@@ -313,10 +313,12 @@ const envSchema = z
       .default(
         'Instruct: Given a corporate portal search query in Russian or English, retrieve relevant documents, tasks, correspondence, knowledge base articles and messages\\nQuery: ',
       ),
-    /** Таймаут одного батч-запроса эмбеддингов (мс). */
-    EMBEDDING_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(15_000),
-    /** Максимальное число чанков в одном HTTP-вызове `/v1/embeddings`. */
-    EMBEDDING_BATCH_SIZE: z.coerce.number().int().min(1).max(128).default(32),
+    /** Таймаут одного фонового батч-запроса эмбеддингов (мс; запас под длинные чанки на одной GPU, #1262). */
+    EMBEDDING_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(45_000),
+    /** Размер микро-батча чанков в одном HTTP-вызове `/v1/embeddings` (1–2 чанка освобождают GPU под Ctrl+K, #1262). */
+    EMBEDDING_BATCH_SIZE: z.coerce.number().int().min(1).max(128).default(2),
+    /** Интерактивный таймаут эмбеддинга запроса в горячем пути Умного поиска `Ctrl+K` (мс, #1262). */
+    SEARCH_SEMANTIC_EMBED_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(5_000),
     /** Базовый URL локального кросс-энкодера реранкера (`nodus-rerank` в `nodus_internal`). */
     RERANKER_BASE_URL: z
       .preprocess(
@@ -330,8 +332,8 @@ const envSchema = z
     RERANKER_MODEL: z
       .preprocess(emptyToUndefined, z.string().min(1).max(160).optional())
       .default('bge-reranker-v2-m3-Q8_0'),
-    /** Таймаут реранкера в горячем пути `Ctrl+K` (мс; с graceful fallback). */
-    RERANKER_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(3_000),
+    /** Таймаут реранкера в горячем пути `Ctrl+K` (мс; с graceful fallback, #1262). */
+    RERANKER_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(6_000),
   })
   .refine((env) => !env.OFFICE_ENABLED || Boolean(env.OFFICE_JWT_SECRET), {
     message: 'OFFICE_JWT_SECRET обязателен при OFFICE_ENABLED',

@@ -1,10 +1,23 @@
 import type { SearchSort, SearchSourceType } from '@nodus/contracts';
 
 import type { SearchCursor } from './search-query.sql.js';
-import type { VectorCandidateChunk } from './search-rrf.js';
+import {
+  calibrateRelevanceScore,
+  resolveMatchSourceAndMeta,
+  type RerankedCandidate,
+  type RrfFusedCandidate,
+  type VectorCandidateChunk,
+} from './search-rrf.js';
 import type { SemanticDocRawRow } from './search-semantic.sql.js';
 import type { SearchCountRow, SearchResultRow } from './search.repository.js';
 import { snippetAround } from './search-text.js';
+
+/** Слитый кандидат с загруженной строкой документа и опциональным векторным чанком. */
+export interface ResolvedSemanticCandidate {
+  entry: RrfFusedCandidate;
+  row: SearchResultRow;
+  vecChunk: VectorCandidateChunk | undefined;
+}
 
 /**
  * Чистые вспомогательные функции гибридного поиска `mode=semantic` (#1252):
@@ -89,4 +102,43 @@ export function buildSemanticFacetCounts(
       selectedSet.has(type) ? (gatedByType.get(type) ?? 0) : (lexByType.get(type) ?? 0),
     ]),
   );
+}
+
+/** Обогащает кандидатов калиброванным `relevanceScore`, метаданными совпадения и сниппетом. */
+export function buildScoredSemanticEntries(
+  resolved: readonly ResolvedSemanticCandidate[],
+  rawScores: readonly number[],
+  fileNames: ReadonlyMap<string, string>,
+  query: string,
+): RerankedCandidate<SearchResultRow>[] {
+  return resolved.map((item, idx) => {
+    const relevanceScore = calibrateRelevanceScore(rawScores[idx] ?? 0);
+    const { matchSource, matchMeta } = resolveMatchSourceAndMeta(item.row, {
+      vecChunk: item.vecChunk,
+      rankLex: item.entry.rankLex,
+      fileNames,
+    });
+    const enrichedRow: SearchResultRow = {
+      ...item.row,
+      score_int: Math.round(relevanceScore * 100_000),
+      relevance_score: relevanceScore,
+      ...(matchSource ? { match_source: matchSource } : {}),
+      ...(matchMeta ? { match_meta: matchMeta } : {}),
+      body_headline:
+        item.row.body_headline.trim() !== ''
+          ? item.row.body_headline
+          : item.vecChunk
+            ? snippetAround(item.vecChunk.content, query)
+            : item.row.body_headline,
+    };
+    return {
+      item: enrichedRow,
+      sourceType: item.row.source_type,
+      sourceId: item.row.source_id,
+      sourceCreatedAt: item.row.source_created_at,
+      rankLex: item.entry.rankLex,
+      rrfScore: item.entry.rrfScore,
+      relevanceScore,
+    };
+  });
 }

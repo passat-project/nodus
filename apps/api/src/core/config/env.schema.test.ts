@@ -190,9 +190,12 @@ describe('validateEnv', () => {
       expect(env.EMBEDDING_API_KEY).toBeUndefined();
       expect(env.EMBEDDING_MODEL).toBe('Qwen3-Embedding-4B-Q4_K_M');
       expect(env.EMBEDDING_DIM).toBe(1024);
+      expect(env.EMBEDDING_TIMEOUT_MS).toBe(45_000);
+      expect(env.EMBEDDING_BATCH_SIZE).toBe(2);
+      expect(env.SEARCH_SEMANTIC_EMBED_TIMEOUT_MS).toBe(5_000);
       expect(env.RERANKER_BASE_URL).toBe('http://nodus-rerank:8082');
       expect(env.RERANKER_MODEL).toBe('bge-reranker-v2-m3-Q8_0');
-      expect(env.RERANKER_TIMEOUT_MS).toBe(3_000);
+      expect(env.RERANKER_TIMEOUT_MS).toBe(6_000);
     });
 
     it('отклоняет небезопасные схемы URL и слишком короткие ключи (< 16) для ai-search', () => {

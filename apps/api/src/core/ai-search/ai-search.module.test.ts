@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { createEmbeddingProvider, createRerankerProvider } from './ai-search.module.js';
+import {
+  createAiSearchTimeouts,
+  createEmbeddingProvider,
+  createRerankerProvider,
+} from './ai-search.module.js';
 
 describe('AiSearchModule фабрики (#1251)', () => {
   it('при SEARCH_SEMANTIC_ENABLED=false возвращает Noop-провайдеры (graceful degradation)', async () => {
@@ -57,5 +61,31 @@ describe('AiSearchModule фабрики (#1251)', () => {
         logger,
       ),
     ).toThrow(/http:\/\/ или https:\/\//);
+  });
+
+  it('читает настраиваемые интерактивные таймауты и подставляет безопасные дефолты (#1262)', () => {
+    expect(createAiSearchTimeouts({})).toEqual({
+      embedQueryTimeoutMs: 5_000,
+      rerankTimeoutMs: 6_000,
+    });
+    expect(
+      createAiSearchTimeouts({
+        SEARCH_SEMANTIC_EMBED_TIMEOUT_MS: '7500',
+        RERANKER_TIMEOUT_MS: '9000',
+      }),
+    ).toEqual({
+      embedQueryTimeoutMs: 7_500,
+      rerankTimeoutMs: 9_000,
+    });
+    // Выходящие за пределы [500, 30000] значения безопасно откатываются на дефолт.
+    expect(
+      createAiSearchTimeouts({
+        SEARCH_SEMANTIC_EMBED_TIMEOUT_MS: '10',
+        RERANKER_TIMEOUT_MS: '999999',
+      }),
+    ).toEqual({
+      embedQueryTimeoutMs: 5_000,
+      rerankTimeoutMs: 6_000,
+    });
   });
 });

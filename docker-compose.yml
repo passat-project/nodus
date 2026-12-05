@@ -162,12 +162,13 @@ services:
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-Qwen3-Embedding-4B-Q4_K_M}
       EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
       EMBEDDING_QUERY_INSTRUCTION: '${EMBEDDING_QUERY_INSTRUCTION:-Instruct: Given a corporate portal search query in Russian or English, retrieve relevant documents, tasks, correspondence, knowledge base articles and messages\nQuery: }'
-      EMBEDDING_TIMEOUT_MS: ${EMBEDDING_TIMEOUT_MS:-15000}
-      EMBEDDING_BATCH_SIZE: ${EMBEDDING_BATCH_SIZE:-32}
+      EMBEDDING_TIMEOUT_MS: ${EMBEDDING_TIMEOUT_MS:-45000}
+      EMBEDDING_BATCH_SIZE: ${EMBEDDING_BATCH_SIZE:-2}
+      SEARCH_SEMANTIC_EMBED_TIMEOUT_MS: ${SEARCH_SEMANTIC_EMBED_TIMEOUT_MS:-5000}
       RERANKER_BASE_URL: ${RERANKER_BASE_URL:-http://nodus-rerank:8082}
       RERANKER_API_KEY: ${RERANKER_API_KEY:-}
       RERANKER_MODEL: ${RERANKER_MODEL:-bge-reranker-v2-m3-Q8_0}
-      RERANKER_TIMEOUT_MS: ${RERANKER_TIMEOUT_MS:-3000}
+      RERANKER_TIMEOUT_MS: ${RERANKER_TIMEOUT_MS:-6000}
     ports:
       # 127.0.0.1: api/gateway доступны хосту (k6, dev-таргет) и nginx web-контейнера
       # по внутренней сети; в LAN не торчат (аудит #123, вердикт 27.09).

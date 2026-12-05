@@ -1,7 +1,14 @@
 import { Global, Logger, Module } from '@nestjs/common';
 
+import {
+  AI_SEARCH_PRIORITY_GATE,
+  AI_SEARCH_TIMEOUTS,
+  type AiSearchPriorityGatePort,
+  type AiSearchTimeouts,
+} from '../ports/ai-search-priority-gate.port.js';
 import { EMBEDDING_PROVIDER, type EmbeddingProvider } from '../ports/embedding-provider.port.js';
 import { RERANKER_PROVIDER, type RerankerProvider } from '../ports/reranker-provider.port.js';
+import { AiSearchPriorityGate } from './ai-search-priority.gate.js';
 import { HttpLlamaRerankerProvider } from './http-llama-reranker.provider.js';
 import { HttpOpenAiEmbeddingProvider } from './http-openai-embedding.provider.js';
 import { NoopEmbeddingProvider } from './noop-embedding.provider.js';
@@ -12,12 +19,17 @@ const DEFAULT_EMBEDDING_MODEL = 'Qwen3-Embedding-4B-Q4_K_M';
 const DEFAULT_EMBEDDING_DIM = 1024;
 const DEFAULT_EMBEDDING_INSTRUCTION =
   'Instruct: Given a corporate portal search query in Russian or English, retrieve relevant documents, tasks, correspondence, knowledge base articles and messages\nQuery: ';
-const DEFAULT_EMBEDDING_TIMEOUT_MS = 15_000;
-const DEFAULT_EMBEDDING_BATCH_SIZE = 32;
+/** Таймаут фонового батча эмбеддингов (мс): запас под длинные чанки на одной GPU (#1262). */
+const DEFAULT_EMBEDDING_TIMEOUT_MS = 45_000;
+/** Размер микро-батча фоновой векторизации (1–2 чанка освобождают слот GPU каждые ~1–2 с, #1262). */
+const DEFAULT_EMBEDDING_BATCH_SIZE = 2;
+/** Интерактивный таймаут эмбеддинга запроса в горячем пути `Ctrl+K` (мс, #1262). */
+const DEFAULT_SEMANTIC_EMBED_TIMEOUT_MS = 5_000;
 
 const DEFAULT_RERANKER_URL = 'http://nodus-rerank:8082';
 const DEFAULT_RERANKER_MODEL = 'bge-reranker-v2-m3-Q8_0';
-const DEFAULT_RERANKER_TIMEOUT_MS = 3_000;
+/** Таймаут кросс-энкодера реранкера в горячем пути `Ctrl+K` (мс, #1262). */
+const DEFAULT_RERANKER_TIMEOUT_MS = 6_000;
 
 /** Разбирает булевый env-флаг с поддержкой 1/true/yes/on. */
 function parseBoolEnv(raw: string | undefined): boolean {
@@ -60,6 +72,7 @@ function safeOrigin(rawUrl: string): string {
 export function createEmbeddingProvider(
   env: NodeJS.ProcessEnv = process.env,
   logger: Pick<Logger, 'log'> = new Logger('AiSearchModule'),
+  priorityGate?: AiSearchPriorityGatePort,
 ): EmbeddingProvider {
   const model = env.EMBEDDING_MODEL?.trim() || DEFAULT_EMBEDDING_MODEL;
   const dimensions = parseIntEnv(env.EMBEDDING_DIM, DEFAULT_EMBEDDING_DIM, 64, 4096);
@@ -85,15 +98,32 @@ export function createEmbeddingProvider(
   logger.log(
     `Локальные эмбеддинги включены: ${safeOrigin(baseUrl)} (model=${model}, dim=${dimensions}, batch=${batchSize})`,
   );
-  return new HttpOpenAiEmbeddingProvider({
-    baseUrl,
-    apiKey,
-    model,
-    dimensions,
-    queryInstruction,
-    timeoutMs,
-    batchSize,
-  });
+  return new HttpOpenAiEmbeddingProvider(
+    {
+      baseUrl,
+      apiKey,
+      model,
+      dimensions,
+      queryInstruction,
+      timeoutMs,
+      batchSize,
+    },
+    fetch,
+    priorityGate,
+  );
+}
+
+/** Фабрика интерактивных таймаутов конвейера Умного поиска (`Ctrl+K`, #1262). */
+export function createAiSearchTimeouts(env: NodeJS.ProcessEnv = process.env): AiSearchTimeouts {
+  return {
+    embedQueryTimeoutMs: parseIntEnv(
+      env.SEARCH_SEMANTIC_EMBED_TIMEOUT_MS,
+      DEFAULT_SEMANTIC_EMBED_TIMEOUT_MS,
+      500,
+      30_000,
+    ),
+    rerankTimeoutMs: parseIntEnv(env.RERANKER_TIMEOUT_MS, DEFAULT_RERANKER_TIMEOUT_MS, 500, 30_000),
+  };
 }
 
 /** Фабрика `RERANKER_PROVIDER`: при `SEARCH_SEMANTIC_ENABLED=false` возвращает `NoopRerankerProvider`. */
@@ -123,15 +153,23 @@ export function createRerankerProvider(
 }
 
 /**
- * Глобальный core-модуль провайдеров семантического поиска (#1251, ADR-0062, I11/I13):
- * экспортирует `EMBEDDING_PROVIDER` и `RERANKER_PROVIDER` для `search`, `kb` и `assistant`.
+ * Глобальный core-модуль провайдеров семантического поиска (#1251, #1262, ADR-0062, I11/I13):
+ * экспортирует `EMBEDDING_PROVIDER`, `RERANKER_PROVIDER`, координатор приоритета GPU
+ * (`AI_SEARCH_PRIORITY_GATE`) и настраиваемые таймауты (`AI_SEARCH_TIMEOUTS`).
  */
 @Global()
 @Module({
   providers: [
-    { provide: EMBEDDING_PROVIDER, useFactory: () => createEmbeddingProvider() },
+    { provide: AI_SEARCH_PRIORITY_GATE, useFactory: () => new AiSearchPriorityGate() },
+    { provide: AI_SEARCH_TIMEOUTS, useFactory: () => createAiSearchTimeouts() },
+    {
+      provide: EMBEDDING_PROVIDER,
+      inject: [AI_SEARCH_PRIORITY_GATE],
+      useFactory: (priorityGate: AiSearchPriorityGatePort) =>
+        createEmbeddingProvider(process.env, new Logger('AiSearchModule'), priorityGate),
+    },
     { provide: RERANKER_PROVIDER, useFactory: () => createRerankerProvider() },
   ],
-  exports: [EMBEDDING_PROVIDER, RERANKER_PROVIDER],
+  exports: [AI_SEARCH_PRIORITY_GATE, AI_SEARCH_TIMEOUTS, EMBEDDING_PROVIDER, RERANKER_PROVIDER],
 })
 export class AiSearchModule {}

@@ -2,6 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PinoLogger } from 'nestjs-pino';
 
 import { Prisma } from '../../generated/prisma/client.js';
+import type {
+  AiSearchPriorityGatePort,
+  AiSearchTimeouts,
+} from '../../core/ports/ai-search-priority-gate.port.js';
 import type { EmbeddingProvider } from '../../core/ports/embedding-provider.port.js';
 import type { RerankerProvider } from '../../core/ports/reranker-provider.port.js';
 import type { SearchSqlParams } from './search-query.sql.js';
@@ -198,5 +202,89 @@ describe('SearchSemanticService (#1252)', () => {
       expect.any(Array),
       expect.any(AbortSignal),
     );
+  });
+
+  it('оборачивает весь пайплайн в priorityGate.runInteractive и уважает настраиваемые таймауты (#1262)', async () => {
+    const order: string[] = [];
+    const repo = {
+      search: vi.fn(async () => ({
+        rows: [baseRow({ source_type: 'task', source_id: TASK_ID })],
+        counts: [{ source_type: 'task', cnt: 1, fts_cnt: 1 }],
+      })),
+      findVectorCandidates: vi.fn(async () => []),
+      findSemanticDocsByKeys: vi.fn(async () => []),
+    };
+    const embeddings: EmbeddingProvider = {
+      isAvailable: () => true,
+      modelName: () => 'Qwen3-Embedding-4B-Q4_K_M',
+      dimensions: () => 1024,
+      embedDocuments: vi.fn(),
+      embedQuery: vi.fn(async () => {
+        order.push('embedQuery');
+        return [1, 0];
+      }),
+    };
+    const reranker: RerankerProvider = {
+      isAvailable: () => true,
+      modelName: () => 'bge-reranker-v2-m3-Q8_0',
+      rerank: vi.fn(async () => {
+        order.push('rerank');
+        return [0.91];
+      }),
+    };
+    const priorityGate: AiSearchPriorityGatePort = {
+      isInteractiveBusy: () => false,
+      waitForBackgroundTurn: vi.fn(async () => undefined),
+      runInteractive: vi.fn(async (work) => {
+        order.push('gate:enter');
+        try {
+          return await work();
+        } finally {
+          order.push('gate:exit');
+        }
+      }),
+    };
+    const timeouts: AiSearchTimeouts = {
+      embedQueryTimeoutMs: 4_500,
+      rerankTimeoutMs: 5_500,
+    };
+    const logger = { setContext: vi.fn(), warn: vi.fn() } as unknown as PinoLogger;
+
+    const service = new SearchSemanticService(
+      repo as never,
+      embeddings,
+      reranker,
+      logger,
+      undefined,
+      priorityGate,
+      timeouts,
+    );
+
+    const out = await service.search(baseSqlParams());
+    expect(out.degraded).toBe(false);
+    expect(priorityGate.runInteractive).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['gate:enter', 'embedQuery', 'rerank', 'gate:exit']);
+
+    // Проверяем, что настраиваемый короткий таймаут embedQuery реально прерывает зависший эмбеддер.
+    const slowEmbed: EmbeddingProvider = {
+      ...embeddings,
+      embedQuery: vi.fn(
+        (_q, signal) =>
+          new Promise<number[]>((_resolve, reject) => {
+            signal?.addEventListener('abort', () => reject(signal.reason ?? new Error('aborted')));
+          }),
+      ),
+    };
+    const tightService = new SearchSemanticService(
+      repo as never,
+      slowEmbed,
+      reranker,
+      logger,
+      undefined,
+      priorityGate,
+      { embedQueryTimeoutMs: 30, rerankTimeoutMs: 500 },
+    );
+    const degraded = await tightService.search(baseSqlParams());
+    expect(degraded).toEqual({ degraded: true });
   });
 });

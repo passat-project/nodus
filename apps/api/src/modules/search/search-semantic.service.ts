@@ -2,6 +2,12 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 
 import {
+  AI_SEARCH_PRIORITY_GATE,
+  AI_SEARCH_TIMEOUTS,
+  type AiSearchPriorityGatePort,
+  type AiSearchTimeouts,
+} from '../../core/ports/ai-search-priority-gate.port.js';
+import {
   EMBEDDING_PROVIDER,
   type EmbeddingProvider,
 } from '../../core/ports/embedding-provider.port.js';
@@ -16,10 +22,8 @@ import {
 import {
   applyConfidenceGate,
   buildRerankPassage,
-  calibrateRelevanceScore,
   docKeyOf,
   fuseCandidatesRrf,
-  resolveMatchSourceAndMeta,
   SEMANTIC_LEX_TOP_K,
   SEMANTIC_RERANK_TOP_N,
   SEMANTIC_VEC_TOP_K,
@@ -29,6 +33,7 @@ import {
 import type { SearchSqlParams } from './search-query.sql.js';
 import {
   applySemanticCursor,
+  buildScoredSemanticEntries,
   buildSemanticFacetCounts,
   semanticDocToResultRow,
 } from './search-semantic-helpers.js';
@@ -38,12 +43,11 @@ import {
   type SearchCountRow,
   type SearchResultRow,
 } from './search.repository.js';
-import { snippetAround } from './search-text.js';
 
-/** Короткий интерактивный таймаут эмбеддинга запроса (мс; отдельно от 15 с батч-индексации). */
-const SEMANTIC_EMBED_QUERY_TIMEOUT_MS = 2_500;
-/** Короткий интерактивный таймаут кросс-энкодера в горячем пути Ctrl+K (мс). */
-const SEMANTIC_RERANK_TIMEOUT_MS = 3_000;
+/** Дефолтный интерактивный таймаут эмбеддинга запроса (мс; переопределяется через `SEARCH_SEMANTIC_EMBED_TIMEOUT_MS`, #1262). */
+const DEFAULT_SEMANTIC_EMBED_QUERY_TIMEOUT_MS = 5_000;
+/** Дефолтный интерактивный таймаут кросс-энкодера в горячем пути Ctrl+K (мс; переопределяется через `RERANKER_TIMEOUT_MS`, #1262). */
+const DEFAULT_SEMANTIC_RERANK_TIMEOUT_MS = 6_000;
 /** Максимум одновременных семантических запросов на процесс (защита GPU GTX 1660 Ti от DoS). */
 const MAX_CONCURRENT_SEMANTIC = 6;
 /** Максимум одновременных семантических запросов от одного пользователя. */
@@ -80,6 +84,10 @@ export class SearchSemanticService {
     @Inject(RERANKER_PROVIDER) private readonly reranker: RerankerProvider,
     private readonly logger: PinoLogger,
     @Optional() @Inject(FILE_OBJECT_READER) private readonly files?: FileObjectReader,
+    @Optional()
+    @Inject(AI_SEARCH_PRIORITY_GATE)
+    private readonly priorityGate?: AiSearchPriorityGatePort,
+    @Optional() @Inject(AI_SEARCH_TIMEOUTS) private readonly timeouts?: AiSearchTimeouts,
   ) {
     this.logger.setContext(SearchSemanticService.name);
   }
@@ -108,7 +116,10 @@ export class SearchSemanticService {
     externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
     try {
-      return await this.runPipeline(params, controller);
+      // Удерживаем приоритет GPU на всём интерактивном пайплайне (embedQuery + rerank) + cooldown (#1262).
+      return this.priorityGate
+        ? await this.priorityGate.runInteractive(() => this.runPipeline(params, controller))
+        : await this.runPipeline(params, controller);
     } finally {
       controller.abort();
       externalSignal?.removeEventListener('abort', onExternalAbort);
@@ -255,9 +266,10 @@ export class SearchSemanticService {
     try {
       if (controller.signal.aborted) throw new Error('Semantic search aborted');
       const passages = resolved.map((item) => buildRerankPassage(item.row, item.vecChunk));
+      const rerankTimeoutMs = this.timeouts?.rerankTimeoutMs ?? DEFAULT_SEMANTIC_RERANK_TIMEOUT_MS;
       const rerankSignal = AbortSignal.any([
         controller.signal,
-        AbortSignal.timeout(SEMANTIC_RERANK_TIMEOUT_MS),
+        AbortSignal.timeout(rerankTimeoutMs),
       ]);
       rawScores = await this.reranker.rerank(params.q, passages, rerankSignal);
       if (rawScores.length !== resolved.length) {
@@ -273,37 +285,7 @@ export class SearchSemanticService {
       return { degraded: true };
     }
 
-    const scored = resolved.map((item, idx) => {
-      const relevanceScore = calibrateRelevanceScore(rawScores[idx] ?? 0);
-      const { matchSource, matchMeta } = resolveMatchSourceAndMeta(item.row, {
-        vecChunk: item.vecChunk,
-        rankLex: item.entry.rankLex,
-        fileNames,
-      });
-      const enrichedRow: SearchResultRow = {
-        ...item.row,
-        score_int: Math.round(relevanceScore * 100_000),
-        relevance_score: relevanceScore,
-        ...(matchSource ? { match_source: matchSource } : {}),
-        ...(matchMeta ? { match_meta: matchMeta } : {}),
-        body_headline:
-          item.row.body_headline.trim() !== ''
-            ? item.row.body_headline
-            : item.vecChunk
-              ? snippetAround(item.vecChunk.content, params.q)
-              : item.row.body_headline,
-      };
-      return {
-        item: enrichedRow,
-        sourceType: item.row.source_type,
-        sourceId: item.row.source_id,
-        sourceCreatedAt: item.row.source_created_at,
-        rankLex: item.entry.rankLex,
-        rrfScore: item.entry.rrfScore,
-        relevanceScore,
-      };
-    });
-
+    const scored = buildScoredSemanticEntries(resolved, rawScores, fileNames, params.q);
     const gatedItems = applyConfidenceGate(scored, params.sort).map((entry) => entry.item);
     return {
       degraded: false,
@@ -318,15 +300,14 @@ export class SearchSemanticService {
     };
   }
 
-  /** Считает эмбеддинг запроса (с коротким интерактивным таймаутом) и выполняет HNSW-поиск. */
+  /** Считает эмбеддинг запроса (с настраиваемым интерактивным таймаутом) и выполняет HNSW-поиск. */
   private async runVectorLeg(
     params: SearchSqlParams,
     signal: AbortSignal,
   ): Promise<VectorCandidateChunk[]> {
-    const embedSignal = AbortSignal.any([
-      signal,
-      AbortSignal.timeout(SEMANTIC_EMBED_QUERY_TIMEOUT_MS),
-    ]);
+    const embedQueryTimeoutMs =
+      this.timeouts?.embedQueryTimeoutMs ?? DEFAULT_SEMANTIC_EMBED_QUERY_TIMEOUT_MS;
+    const embedSignal = AbortSignal.any([signal, AbortSignal.timeout(embedQueryTimeoutMs)]);
     const queryVector = await this.embeddings.embedQuery(params.q, embedSignal);
     if (signal.aborted) throw new Error('Semantic search aborted');
     return this.repo.findVectorCandidates(params, {

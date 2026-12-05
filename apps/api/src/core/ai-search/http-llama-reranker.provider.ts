@@ -12,7 +12,7 @@ export interface HttpLlamaRerankerConfig {
   apiKey?: string;
   /** Имя модели (`bge-reranker-v2-m3-Q8_0`). */
   model: string;
-  /** Таймаут HTTP-вызова (мс; дефолт 3000 мс). */
+  /** Таймаут HTTP-вызова (мс; дефолт 6000 мс, #1262). */
   timeoutMs: number;
   /** Формат сырой оценки бэкенда (`logit` по умолчанию для `llama-server` → `sigmoid`). */
   rawScoreMode?: 'logit' | 'probability';
