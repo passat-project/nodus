@@ -123,7 +123,7 @@ export class SearchService {
             total: 0,
             totalCapped: false,
             facets: { types: {} },
-            tookMs: Math.round(performance.now() - startedAt),
+            tookMs: Math.max(0, Date.now() - startedAt),
             hint: null,
             mode: requestedMode,
             semanticAvailable,

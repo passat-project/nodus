@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PinoLogger } from 'nestjs-pino';
+import { searchResponseSchema } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import type { EmbeddingProvider } from '../../core/ports/embedding-provider.port.js';
@@ -236,6 +237,8 @@ describe('SearchSemanticService: деградация, таймауты, AbortSi
     );
     expect(cancelled.items).toEqual([]);
     expect(cancelled.degradedToInstant).toBeUndefined();
+    expect(cancelled.tookMs).toBeGreaterThanOrEqual(0);
+    expect(searchResponseSchema.safeParse(cancelled).success).toBe(true);
     expect(repo.search).not.toHaveBeenCalled();
     expect(analytics.record).not.toHaveBeenCalled();
   });
