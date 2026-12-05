@@ -23,6 +23,7 @@ interface Fakes {
   };
   converter: { available: boolean; htmlToPdf: ReturnType<typeof vi.fn> };
   events: { letterId: string; changes: unknown[] }[];
+  ocrRequests: { fileId: string; sourceKind: string }[];
   saved: { name: string; derivedFrom?: string }[];
   serviceRef: LetterBodyPdfService;
 }
@@ -44,6 +45,7 @@ function makeFakes(
   } = {},
 ): Fakes {
   const events: { letterId: string; changes: unknown[] }[] = [];
+  const ocrRequests: { fileId: string; sourceKind: string }[] = [];
   const saved: { name: string; derivedFrom?: string }[] = [];
   const rows = [
     {
@@ -119,6 +121,7 @@ function makeFakes(
       htmlToPdf: vi.fn(async () => Buffer.from('%PDF-mock')),
     },
     events,
+    ocrRequests,
     saved,
   };
   const service = new LetterBodyPdfService(
@@ -126,8 +129,16 @@ function makeFakes(
     { run: async (fn: (tx: unknown) => Promise<void>) => fn({}) } as never,
     {
       emit: vi.fn(
-        async (_tx: unknown, _name: string, payload: { letterId: string; changes: unknown[] }) => {
-          events.push({ letterId: payload.letterId, changes: payload.changes });
+        async (
+          _tx: unknown,
+          name: string,
+          payload: { letterId?: string; changes?: unknown[]; fileId?: string; sourceKind?: string },
+        ) => {
+          if (name === 'correspondence.letter_updated') {
+            events.push({ letterId: payload.letterId!, changes: payload.changes! });
+          } else if (name === 'file.ocr_requested') {
+            ocrRequests.push({ fileId: payload.fileId!, sourceKind: payload.sourceKind! });
+          }
         },
       ),
     } as never,
@@ -179,6 +190,7 @@ describe('PDF-копия тела письма («Основной докуме�
     expect(fakes.events[0]!.changes).toEqual([
       { field: 'mainDocument', from: null, to: BODY_PDF_NAME },
     ]);
+    expect(fakes.ocrRequests).toEqual([{ fileId: 'file-new-pdf', sourceKind: 'letter' }]);
   });
 
   it('копия уже есть — идемпотентный пропуск без конвертации', async () => {
@@ -197,10 +209,11 @@ describe('PDF-копия тела письма («Основной докуме�
     expect(assets).toHaveLength(0);
   });
 
-  it('main уже выбран — событие «главный де-факто» не эмитится', async () => {
+  it('main уже выбран — событие «главный де-факто» не эмитится, но body_pdf ставится в OCR', async () => {
     const fakes = makeFakes({ withMain: true });
     await fakes.serviceRef.convert(UUID);
     expect(fakes.events).toHaveLength(0);
+    expect(fakes.ocrRequests).toEqual([{ fileId: 'file-new-pdf', sourceKind: 'letter' }]);
   });
 
   it('гонка постановок: роль занята — файл компенсируется, тихий skipped', async () => {

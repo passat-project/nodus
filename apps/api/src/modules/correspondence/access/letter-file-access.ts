@@ -51,4 +51,17 @@ export class LetterFileAccess implements FileAccessContributor {
     if (!visible) return { canView: false, canEdit: false, deny: true, textDenied };
     return { canView: true, canEdit: false, immutable: true, textDenied };
   }
+
+  /**
+   * Фоновая проверка приватности файла письма (#1246, ADR-0050):
+   * запрещает фоновый OCR и кэш текста, если файл принадлежит конфиденциальному
+   * или уже удалённому письму.
+   */
+  async isTextDenied(fileId: string): Promise<boolean> {
+    const letters = await this.letters.visibilityByFile(fileId);
+    if (letters.length === 0) return false;
+    const alive = letters.filter((letter) => letter.deletedAt === null);
+    if (alive.length === 0) return true;
+    return alive.some((letter) => letter.confidential);
+  }
 }

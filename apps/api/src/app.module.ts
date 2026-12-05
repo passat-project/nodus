@@ -11,6 +11,7 @@ import { PermissionGuard } from './core/guards/permission.guard.js';
 import { AuditInterceptor } from './core/interceptors/audit.interceptor.js';
 import { IdempotencyInterceptor } from './core/interceptors/idempotency.interceptor.js';
 import { LoggingModule } from './core/logging/logging.module.js';
+import { OcrModule } from './core/ocr/ocr.module.js';
 import { RedisModule } from './core/redis/redis.module.js';
 import { SttModule } from './core/stt/stt.module.js';
 import { HealthModule } from './health/health.module.js';
@@ -44,6 +45,7 @@ import { WorkflowsModule } from './modules/workflows/workflows.module.js';
     DatabaseModule,
     RedisModule,
     SttModule,
+    OcrModule,
     CryptoModule,
     EventsModule,
     FeatureFlagsModule,

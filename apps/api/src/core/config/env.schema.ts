@@ -219,6 +219,55 @@ const envSchema = z
     STT_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(90_000),
     /** Максимальная длительность голосового на авто-расшифровку (мс; вердикт: 15 мин). */
     STT_MAX_DURATION_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(900_000),
+
+    /** Локальный OCR сканов и вложений (#1246, профиль `ai-ocr`):
+     *  выключен по умолчанию, портал полностью работает без OCR-контейнера (I10). */
+    OCR_ENABLED: z.stringbool().optional(),
+    /** Внутренний адрес локального OCR-сервиса (`ocr` в `nodus_internal`). */
+    OCR_BASE_URL: z
+      .preprocess(
+        (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+        z
+          .url()
+          .refine((url) => {
+            try {
+              const { protocol } = new URL(url);
+              return protocol === 'http:' || protocol === 'https:';
+            } catch {
+              return false;
+            }
+          }, 'Допустимы только схемы http:// или https://')
+          .optional(),
+      )
+      .default('http://ocr:9008'),
+    /** Bearer-токен доступа к локальному OCR-серверу (≥ 16 символов, обязателен при OCR_ENABLED). */
+    OCR_AUTH_TOKEN: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+      z.string().min(16).optional(),
+    ),
+    /** Таймаут одного HTTP-запроса пачки OCR (мс). */
+    OCR_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(600_000).default(180_000),
+    /** Параллелизм BullMQ-воркера `file-ocr` (по умолчанию 1 — не перегружаем CPU/RAM). */
+    OCR_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
+    /** Макс. число страниц PDF для фонового OCR (остальные не перегружают очередь). */
+    OCR_MAX_PAGES: z.coerce.number().int().min(1).max(500).default(100),
+    /** Макс. размер файла в байтах для фонового OCR (по умолчанию 120 МБ под тяжёлые сканы). */
+    OCR_MAX_FILE_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1_048_576)
+      .max(250 * 1024 * 1024)
+      .default(120 * 1024 * 1024),
+    /** Размер пачки страниц хвоста многостраничного PDF. */
+    OCR_CHUNK_SIZE: z.coerce.number().int().min(1).max(20).default(6),
+    /** Сколько первых страниц скана идут в Fast-Track с высшим приоритетом (шапка/реквизиты). */
+    OCR_FAST_TRACK_PAGES: z.coerce.number().int().min(1).max(10).default(2),
+    /** Настраиваемый приоритет BullMQ для вложений писем (меньше = выше приоритет). */
+    OCR_PRIORITY_LETTER: z.coerce.number().int().min(1).max(100).default(1),
+    /** Настраиваемый приоритет BullMQ для документов задач/проектов/БЗ. */
+    OCR_PRIORITY_DOCUMENT: z.coerce.number().int().min(1).max(100).default(5),
+    /** Настраиваемый приоритет BullMQ для хвоста многостраничных документов (стр. 3..N). */
+    OCR_PRIORITY_TAIL: z.coerce.number().int().min(1).max(100).default(10),
   })
   .refine((env) => !env.OFFICE_ENABLED || Boolean(env.OFFICE_JWT_SECRET), {
     message: 'OFFICE_JWT_SECRET обязателен при OFFICE_ENABLED',
@@ -227,6 +276,10 @@ const envSchema = z
   .refine((env) => !env.STT_ENABLED || Boolean(env.STT_AUTH_TOKEN), {
     message: 'STT_AUTH_TOKEN (≥ 16 символов) обязателен при STT_ENABLED',
     path: ['STT_AUTH_TOKEN'],
+  })
+  .refine((env) => !env.OCR_ENABLED || Boolean(env.OCR_AUTH_TOKEN), {
+    message: 'OCR_AUTH_TOKEN (≥ 16 символов) обязателен при OCR_ENABLED',
+    path: ['OCR_AUTH_TOKEN'],
   });
 
 export type Env = z.infer<typeof envSchema>;

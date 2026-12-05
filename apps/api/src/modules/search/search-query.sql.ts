@@ -125,13 +125,35 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
         LIMIT 300
       ) ranked
     ),
+    -- Постраничная нога поиска по объёмным вложениям (100+ стр., #1246):
+    -- конфиденциальные письма исключены (doc.confidential = false), права
+    -- проверяются baseFilter(p) ДО ранжирования.
+    file_pages_leg AS (
+      SELECT ranked.source_type, ranked.source_id,
+             (ranked.r / (ranked.r + 1.0))::float8 AS score_base, 'fts'::text AS leg
+      FROM (
+        SELECT doc.source_type, doc.source_id,
+               max(ts_rank_cd(to_tsvector('russian', coalesce(ftp.text, '')), tsq.q, 32)) AS r
+        FROM search_documents doc
+        CROSS JOIN tsq
+        JOIN file_text_pages ftp ON ftp.file_id = ANY(doc.attachment_file_ids)
+        WHERE ${baseFilter(p)}
+          AND doc.confidential = false
+          AND cardinality(doc.attachment_file_ids) > 0
+          AND ftp.ocr_status = 'ready'
+          AND to_tsvector('russian', coalesce(ftp.text, '')) @@ tsq.q
+        GROUP BY doc.source_type, doc.source_id
+        ORDER BY r DESC
+        LIMIT 300
+      ) ranked
+    ),
     trgm_leg AS (
       SELECT doc.source_type, doc.source_id,
              (word_similarity(${p.q}, doc.title) * 0.5)::float8 AS score_base,
              'trgm'::text AS leg
       FROM search_documents doc
       WHERE ${baseFilter(p)}
-        AND (SELECT count(*) FROM fts_leg) < 5
+        AND (SELECT count(*) FROM fts_leg) + (SELECT count(*) FROM file_pages_leg) < 5
         AND doc.title <% ${p.q}
       ORDER BY word_similarity(${p.q}, doc.title) DESC
       LIMIT 100
@@ -139,6 +161,7 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
     legs AS (
       SELECT * FROM exact_leg
       UNION ALL SELECT * FROM fts_leg
+      UNION ALL SELECT * FROM file_pages_leg
       UNION ALL SELECT * FROM trgm_leg
       ${counterpartyUnion}
     ),
@@ -172,12 +195,32 @@ export function buildCountsSql(p: SearchSqlParams, includeTrigram: boolean): Pri
            count(*)::int AS cnt,
            count(*) FILTER (
              WHERE search_tsv(doc.title, doc.body, doc.keywords) @@ tsq.q
+                OR (
+                  doc.confidential = false
+                  AND cardinality(doc.attachment_file_ids) > 0
+                  AND EXISTS (
+                    SELECT 1 FROM file_text_pages ftp
+                    WHERE ftp.file_id = ANY(doc.attachment_file_ids)
+                      AND ftp.ocr_status = 'ready'
+                      AND to_tsvector('russian', coalesce(ftp.text, '')) @@ tsq.q
+                  )
+                )
            )::int AS fts_cnt
     FROM search_documents doc, tsq
     WHERE ${baseFilter(p)}
       AND (
         ${exactCondition(p)}
         OR search_tsv(doc.title, doc.body, doc.keywords) @@ tsq.q
+        OR (
+          doc.confidential = false
+          AND cardinality(doc.attachment_file_ids) > 0
+          AND EXISTS (
+            SELECT 1 FROM file_text_pages ftp
+            WHERE ftp.file_id = ANY(doc.attachment_file_ids)
+              AND ftp.ocr_status = 'ready'
+              AND to_tsvector('russian', coalesce(ftp.text, '')) @@ tsq.q
+          )
+        )
         ${trigram}
         ${counterparty}
       )
@@ -198,6 +241,7 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
     , scored AS (
       SELECT doc.source_type, doc.source_id, doc.title, doc.body, doc.payload,
              doc.source_created_at, doc.author_id, doc.participant_ids,
+             doc.confidential, doc.attachment_file_ids,
              m.exact_leg, m.fts_leg, m.trgm_leg, m.cp_leg,
              LEAST(100000, GREATEST(0, round(
                m.base
@@ -249,6 +293,23 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
            CASE
              WHEN to_tsvector('russian', s.body) @@ tsq.q
              THEN ts_headline('russian', s.body, tsq.q, ${HEADLINE_OPTIONS})
+             WHEN s.confidential = false AND cardinality(s.attachment_file_ids) > 0
+             THEN COALESCE((
+               SELECT '[стр. ' || ftp.page::text || '] '
+                      || ts_headline(
+                        'russian',
+                        regexp_replace(ftp.text, E'[\\x01-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]', '', 'g'),
+                        tsq.q,
+                        ${HEADLINE_OPTIONS}
+                      )
+               FROM file_text_pages ftp
+               WHERE ftp.file_id = ANY(s.attachment_file_ids)
+                 AND ftp.ocr_status = 'ready'
+                 AND to_tsvector('russian', coalesce(ftp.text, '')) @@ tsq.q
+               ORDER BY ts_rank_cd(to_tsvector('russian', coalesce(ftp.text, '')), tsq.q, 32) DESC,
+                        ftp.page ASC
+               LIMIT 1
+             ), '')
              ELSE ''
            END AS body_headline
     FROM scored s, tsq

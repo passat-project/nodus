@@ -3,6 +3,7 @@ import {
   CHAT_EVENTS,
   CORRESPONDENCE_EVENTS,
   DIRECTORY_EVENTS,
+  FILE_EVENTS,
   KB_EVENTS,
   PROJECT_EVENTS,
   TASK_EVENTS,
@@ -54,6 +55,14 @@ export class SearchIndexRunner {
       case CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED:
       case CORRESPONDENCE_EVENTS.LETTER_DELETED:
         return this.one('letter', text(payload['letterId']));
+
+      // Готовый текст/OCR вложения (#1246) обновляет поисковую проекцию связанных писем.
+      case FILE_EVENTS.TEXT_EXTRACTED: {
+        const fileId = text(payload['fileId']);
+        const pagesReady = typeof payload['pagesReady'] === 'number' ? payload['pagesReady'] : 0;
+        if (fileId && pagesReady > 0) await this.index.indexByFile(fileId);
+        return;
+      }
 
       case PROJECT_EVENTS.CREATED:
       case PROJECT_EVENTS.UPDATED:
@@ -214,6 +223,7 @@ export const SearchIndexLetterHandler = handlerFor('SearchIndexLetterHandler', [
   // обязана переиндексировать источник (code-reviewer #952).
   CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
   CORRESPONDENCE_EVENTS.LETTER_DELETED,
+  FILE_EVENTS.TEXT_EXTRACTED,
 ]);
 
 export const SearchIndexProjectHandler = handlerFor('SearchIndexProjectHandler', [

@@ -55,6 +55,8 @@ export const searchSourceRowSchema = z.object({
   counterpartyId: z.uuid().nullable(),
   authorId: z.uuid().nullable(),
   participantIds: z.array(z.uuid()),
+  /** ID вложений для постраничной ноги FTS по `file_text_pages` (#1246); у конфиденциальных пуст. */
+  attachmentFileIds: z.array(z.uuid()).optional(),
   confidential: z.boolean(),
   registered: z.boolean(),
   aclKind: searchAclKindSchema,
@@ -113,4 +115,6 @@ export interface SearchSourceProvider {
   loadByPosition?(positionId: string): Promise<SearchSourceDocument[]>;
   /** Все страницы базы знаний `spaceId` (обновление/восстановление БЗ, #1208). */
   loadBySpace?(spaceId: string): Promise<SearchSourceDocument[]>;
+  /** Источники, привязанные к файлу `fileId` (переиндексация после фонового OCR, #1246). */
+  loadByFile?(fileId: string): Promise<SearchSourceDocument[]>;
 }

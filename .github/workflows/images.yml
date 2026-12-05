@@ -31,7 +31,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        svc: [web, api, gateway]
+        include:
+          - svc: web
+            context: .
+            dockerfile: apps/web/Dockerfile
+          - svc: api
+            context: .
+            dockerfile: apps/api/Dockerfile
+          - svc: gateway
+            context: .
+            dockerfile: apps/gateway/Dockerfile
+          - svc: ocr
+            context: ./infra/ocr
+            dockerfile: ./infra/ocr/Dockerfile
     steps:
       # Пины actions/* — полный SHA + комментарий версии (supply-chain, #412).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -104,8 +116,8 @@ jobs:
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: .
-          file: apps/${{ matrix.svc }}/Dockerfile
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
           push: true
           tags: |
             ghcr.io/passat-project/nodus-${{ matrix.svc }}:${{ steps.meta.outputs.version }}

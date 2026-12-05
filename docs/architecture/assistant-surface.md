@@ -8,7 +8,7 @@
 
 Обновить: `UPDATE_ASSISTANT_SURFACE=1 pnpm --filter @nodus/api exec vitest run src/modules/assistant/tools/surface.test.ts`
 
-Всего инструментов: **88** (запись: 45).
+Всего инструментов: **90** (запись: 45).
 
 | Инструмент | Название | Вид | Модуль | API | Право | Флаг | Горячая |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -40,6 +40,8 @@
 | `directory.find_users` | Сотрудники: поиск | чтение | directory | GET /directory/users | directory.read | — | да |
 | `directory.get_user` | Сотрудники: карточка | чтение | directory | GET /directory/users/:id | directory.read | — | нет |
 | `files.extract_text` | Вложения: прочитать текст | чтение | files | GET /files/:id/text | — | assistant | да |
+| `files.read_pages` | Вложения: прочитать страницы | чтение | files | GET /files/:id/text/pages | — | assistant | нет |
+| `files.search_in_file` | Вложения: поиск внутри файла | чтение | files | GET /files/:id/text/search | — | assistant | нет |
 | `letters.actions` | Письма: действия | чтение | letters | GET /letters/:id/actions | — | correspondence | нет |
 | `letters.add_participant` | Письма: пригласить в обсуждение | запись | letters | POST /letters/:id/participants | correspondence.register | correspondence | нет |
 | `letters.add_relation` | Письма: связать письма | запись | letters | POST /letters/:id/relations | correspondence.register | correspondence | нет |

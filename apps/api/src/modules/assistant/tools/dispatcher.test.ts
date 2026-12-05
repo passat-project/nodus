@@ -24,9 +24,11 @@ describe('buildRouterMessages: каталог данными, ответ стр�
 
   it('длинный запрос обрезается, данные портала не подставляются', () => {
     const messages = buildRouterMessages('я'.repeat(5_000), SCREEN, ALL_TOOLS);
-    // Каталог + ключевые слова (#917) — в пределах контекста диспетчера;
-    // запрос 5 000 знаков не попадает целиком.
-    expect(String(messages[1]!.content).length).toBeLessThan(16_000);
+    // Каталог + ключевые слова (#917, #1246) — в пределах контекста диспетчера;
+    // запрос 5 000 знаков обрезается до 2 000 и не попадает целиком.
+    const content = String(messages[1]!.content);
+    expect(content.length).toBeLessThan(18_000);
+    expect(content).not.toContain('я'.repeat(2_500));
   });
 
   it('каталог диспетчера несёт ключевые слова инструмента (#917)', () => {

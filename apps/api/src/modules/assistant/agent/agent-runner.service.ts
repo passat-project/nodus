@@ -50,8 +50,12 @@ import { buildSystemPrompt, companyToday } from './system-prompt.js';
 export { SEARCH_TOOL_ID, continuationPrompt, initialActiveToolIds } from './run-routing.js';
 
 /** Результаты этих инструментов содержат персональные данные документа:
- *  в журнал прогона идёт только шапка, не текст (#922, ADR-0050). */
-const PRIVATE_PREVIEW_TOOLS: ReadonlySet<string> = new Set(['files.extract_text']);
+ *  в журнал прогона идёт только шапка, не текст (#922, #1246, ADR-0050). */
+const PRIVATE_PREVIEW_TOOLS: ReadonlySet<string> = new Set([
+  'files.extract_text',
+  'files.search_in_file',
+  'files.read_pages',
+]);
 
 /** Параметры прогона: всё, что нужно циклу, передаётся явно. */
 export interface RunParams {

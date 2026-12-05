@@ -953,6 +953,7 @@ model FileObject {
   versions    FileVersion[]
   derivatives FileDerivative[]
   textExtract FileTextExtract?
+  textPages   FileTextPage[]
 
   @@index([ownerId])
   @@map("file_objects")
@@ -967,24 +968,60 @@ model FileTextExtract {
   fileId       String   @unique @map("file_id") @db.Uuid
   /// Версия файла, для которой извлечён текст (file_objects.version).
   version      Int
-  /// pdf | docx
-  kind         String
-  /// Текст по страницам: [{ page, text }] (DOCX — одна «страница»).
-  pages        Json
+  /// pdf | docx | image
+  kind          String
+  /// Текст по страницам: [{ page, text, source?, confidence? }] (DOCX — одна «страница»).
+  pages         Json
   /// Всего страниц в документе; null — формат без страниц (DOCX).
-  totalPages   Int?     @map("total_pages")
+  totalPages    Int?     @map("total_pages")
   /// Сколько знаков сохранено (после лимита).
-  chars        Int
+  chars         Int
   /// Текст обрезан лимитом знаков/страниц.
-  truncated    Boolean  @default(false)
-  /// Номера страниц без текстового слоя (скан): содержимое не читается.
-  scannedPages Json     @default("[]") @map("scanned_pages")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+  truncated     Boolean  @default(false)
+  /// Номера страниц без распознанного текста (скан в очереди, ошибка OCR или OCR выключен).
+  scannedPages  Json     @default("[]") @map("scanned_pages")
+  /// Статус фонового OCR (#1246): none | pending | partial | ready | failed.
+  ocrStatus     String   @default("none") @map("ocr_status")
+  /// SHA-256 содержимого файла для дедупликации повторного OCR одинаковых сканов.
+  contentSha256 String?  @map("content_sha256")
+  /// Краткая техническая причина ошибки OCR (без текста документа).
+  ocrError      String?  @map("ocr_error")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz()
 
   file FileObject @relation(fields: [fileId], references: [id], onDelete: Cascade)
 
+  @@index([contentSha256], map: "file_text_extracts_content_sha256_idx")
+  @@index([ocrStatus], map: "file_text_extracts_ocr_status_idx")
   @@map("file_text_extracts")
+}
+
+/// Постраничный индекс извлечённого и распознанного (OCR) текста вложений (#1246).
+/// Используется для: (1) постраничного FTS-поиска в `Ctrl+K` по объёмным PDF
+/// (через раскрытый expression-GIN `file_text_pages_tsv_expr_idx`), (2) точечного
+/// поиска внутри 100-страничного файла (`files.search_in_file`) и чтения диапазона
+/// страниц (`files.read_pages`) для ИИ-агента.
+model FileTextPage {
+  id         String   @id @default(uuid()) @db.Uuid
+  fileId     String   @map("file_id") @db.Uuid
+  version    Int
+  /// Номер страницы с 1.
+  page       Int
+  text       String   @db.Text
+  /// Источник текста: native (текстовый слой) | ocr (локальный RapidOCR).
+  source     String   @default("native")
+  /// Средняя уверенность OCR по странице (0..1); null для нативного текста.
+  confidence Float?
+  /// Статус страницы: pending | ready | failed | skipped.
+  ocrStatus  String   @default("ready") @map("ocr_status")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  file FileObject @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([fileId, page], map: "file_text_pages_file_id_page_key")
+  @@index([fileId, version], map: "file_text_pages_file_id_version_idx")
+  @@map("file_text_pages")
 }
 
 /// Производная версия файла из конвейера #139: PDF-копия офисного документа
@@ -2842,7 +2879,10 @@ model SearchDocument {
   authorId       String? @map("author_id") @db.Uuid
   /// Постановщик + ответственный + участники (задача) / участники + адресат +
   /// регистратор (письмо); у сообщений доступ по беседе, массив пуст.
-  participantIds String[] @default([]) @map("participant_ids") @db.Uuid
+  participantIds    String[] @default([]) @map("participant_ids") @db.Uuid
+  /// ID вложений источника для постраничной ноги поиска по `file_text_pages` (#1246).
+  /// Для конфиденциальных писем всегда пуст (ADR-0050: приватность at rest).
+  attachmentFileIds String[] @default([]) @map("attachment_file_ids") @db.Uuid
   /// Конфиденциальная задача/письмо: вне прямого участия не видна (#461).
   confidential Boolean @default(false)
   /// Письмо зарегистрировано (Новые видят только регистраторы).
@@ -2865,6 +2905,7 @@ model SearchDocument {
   @@index([conversationId], map: "search_documents_conversation_id_idx")
   @@index([counterpartyId], map: "search_documents_counterparty_id_idx")
   @@index([participantIds], type: Gin, map: "search_documents_participant_ids_gin")
+  @@index([attachmentFileIds], type: Gin, map: "search_documents_attachment_file_ids_gin")
   /// Триграммы — только по title (короткое поле; на body индекс неэффективен).
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "search_documents_title_trgm")
   @@map("search_documents")

@@ -1,0 +1,70 @@
+/**
+ * Порт локального провайдера распознавания текста (OCR, #1246, I10/I13).
+ *
+ * Реализация (`HttpRapidOcrProvider` поверх локального `nodus_ocr` или
+ * `NoopOcrProvider` при `OCR_ENABLED=false`) подставляется через `OcrModule`.
+ * Смена движка (например на GPU/VLM-сервис при апгрейде видеокарты) не затрагивает
+ * очередь `file-ocr`, хранение `file_text_pages`, поиск и инструменты ИИ-агента.
+ */
+
+export const OCR_PROVIDER = Symbol('OCR_PROVIDER');
+
+/** Вход для распознавания растрового изображения (включая многостраничный TIFF/HEIC). */
+export interface OcrImageInput {
+  /** Сырые байты файла в памяти (без временных файлов на диске). */
+  buffer: Buffer;
+  /** Имя файла с расширением для multipart/form-data. */
+  filename: string;
+  /** MIME-тип изображения. */
+  mime: string;
+  /** Сигнал отмены (например при обрыве HTTP-запроса клиента или коротком таймауте). */
+  signal?: AbortSignal;
+}
+
+/** Вход для распознавания выбранных страниц PDF-документа. */
+export interface OcrPdfPagesInput {
+  /** Сырые байты PDF-файла. */
+  buffer: Buffer;
+  /** Имя файла. */
+  filename: string;
+  /** Номера страниц (1-based) для рендера и OCR в текущей пачке. */
+  pages: readonly number[];
+  /** Опциональное переопределение DPI рендера. */
+  dpi?: number;
+  /** Сигнал отмены запроса. */
+  signal?: AbortSignal;
+}
+
+/** Результат OCR одной страницы. */
+export interface OcrRecognizedPage {
+  /** Номер страницы (1-based). */
+  page: number;
+  /** Распознанный текст страницы. */
+  text: string;
+  /** Средняя уверенность распознавания (0..1). */
+  confidence: number;
+  /** Применённый автоповорот в градусах (0 | 90 | 180 | 270). */
+  rotation: number;
+  /** Причина сбоя на конкретной странице, если её не удалось распознать. */
+  error?: string | null;
+}
+
+/** Итог одного вызова OCR-сервиса. */
+export interface OcrResult {
+  /** Общее число страниц в документе/изображении. */
+  totalPages: number;
+  /** Распознанные страницы в пачке. */
+  pages: OcrRecognizedPage[];
+  /** Время обработки на стороне OCR-сервиса (мс). */
+  elapsedMs: number;
+}
+
+/** Абстракция локального OCR-движка (I13). */
+export interface OcrProvider {
+  /** Возвращает `true`, если локальный OCR включён и готов принимать запросы. */
+  isAvailable(): boolean;
+  /** Распознаёт растровое изображение (JPG/PNG/WEBP/BMP/TIFF/HEIC). */
+  recognizeImage(input: OcrImageInput): Promise<OcrResult>;
+  /** Распознаёт указанные страницы PDF-документа. */
+  recognizePdfPages(input: OcrPdfPagesInput): Promise<OcrResult>;
+}

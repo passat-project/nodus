@@ -1,7 +1,8 @@
 import type { Readable } from 'node:stream';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
+  FILE_EVENTS,
   KB_FILE_TOKEN_PREFIX,
   KB_LIMITS,
   type KbPageAttachment,
@@ -10,6 +11,7 @@ import {
 import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { EventBus } from '../../core/events/event-bus.js';
 import { FILE_STORAGE, type FileStorage } from '../../core/ports/file-storage.port.js';
 import { KbAccessService, type KbActor } from './kb-access.service.js';
 import { KbPagesRepository } from './kb-pages.repository.js';
@@ -35,6 +37,7 @@ export class KbFilesService {
     private readonly txRunner: TransactionRunner,
     private readonly signedUrls: SignedUrlService,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
+    @Optional() private readonly eventBus?: EventBus,
   ) {}
 
   /** Загружает файл в `FILE_STORAGE` и привязывает его к статье в `kb_page_files`. */
@@ -86,7 +89,15 @@ export class KbFilesService {
         if (count >= KB_LIMITS.pageMaxFiles) {
           throw new DomainException(ErrorCode.KB_FILE_LIMIT, 'Page reached maximum files limit');
         }
-        return this.repository.attachFile(tx, pageId, saved.fileId, actor.id);
+        const row = await this.repository.attachFile(tx, pageId, saved.fileId, actor.id);
+        // Вложения БЗ (PDF/сканы) ставятся в фоновый OCR со средним приоритетом (I3/I9, #1246).
+        await this.eventBus?.emit(
+          tx,
+          FILE_EVENTS.OCR_REQUESTED,
+          { fileId: saved.fileId, sourceKind: 'document' },
+          { aggregateType: 'file', aggregateId: saved.fileId },
+        );
+        return row;
       });
 
       return {

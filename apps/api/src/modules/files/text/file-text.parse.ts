@@ -39,16 +39,28 @@ export function magicMatches(buffer: Buffer, kind: AttachmentTextKind): boolean 
   return ZIP_MAGIC.every((byte, index) => buffer[index] === byte);
 }
 
+/** Опциональные потолки разбора (для фонового OCR-конвейера без обрезки на 60К знаках). */
+export interface ParseAttachmentOptions {
+  maxPages?: number;
+  maxChars?: number;
+}
+
 export async function parseAttachmentText(
   buffer: Buffer,
   kind: AttachmentTextKind,
+  options?: ParseAttachmentOptions,
 ): Promise<ExtractedAttachmentText> {
   if (!magicMatches(buffer, kind)) throw new FileTextError('FILE_TEXT_INVALID');
-  return kind === 'pdf' ? extractPdf(buffer) : extractDocx(buffer);
+  return kind === 'pdf' ? extractPdf(buffer, options) : extractDocx(buffer, options);
 }
 
-async function extractPdf(buffer: Buffer): Promise<ExtractedAttachmentText> {
+async function extractPdf(
+  buffer: Buffer,
+  options?: ParseAttachmentOptions,
+): Promise<ExtractedAttachmentText> {
   let pdf: Awaited<ReturnType<typeof getDocumentProxy>> | null = null;
+  const maxPages = options?.maxPages ?? FILE_TEXT_LIMITS.maxPages;
+  const maxChars = options?.maxChars ?? FILE_TEXT_LIMITS.maxChars;
   try {
     // PDF.js забирает буфер себе: копия, чтобы исходный оставался целым.
     // `isEvalSupported` в PDF.js 6 больше нет: eval в движке отсутствует
@@ -56,7 +68,7 @@ async function extractPdf(buffer: Buffer): Promise<ExtractedAttachmentText> {
     // закрыт версией 4.2.67+, у нас 6.4.299 (security-ревью 18.11.2026).
     pdf = await getDocumentProxy(new Uint8Array(buffer));
     const totalPages = pdf.numPages;
-    const limit = Math.min(totalPages, FILE_TEXT_LIMITS.maxPages);
+    const limit = Math.min(totalPages, maxPages);
     const pages: { page: number; text: string }[] = [];
     const scannedPages: number[] = [];
     let chars = 0;
@@ -67,7 +79,7 @@ async function extractPdf(buffer: Buffer): Promise<ExtractedAttachmentText> {
       // «Скан» — страница БЕЗ слоя вообще; страница с парой знаков (штамп,
       // колонтитул) остаётся текстом и не противоречит пометке «не читается».
       if (pageText.length === 0) scannedPages.push(number);
-      const remaining = FILE_TEXT_LIMITS.maxChars - chars;
+      const remaining = maxChars - chars;
       if (remaining <= 0) {
         truncated = true;
         break;
@@ -167,14 +179,22 @@ function itemText(item: unknown): string {
 }
 
 function normalizePage(text: string): string {
-  return text
-    .slice(0, FILE_TEXT_LIMITS.maxPageChars)
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  return (
+    text
+      .slice(0, FILE_TEXT_LIMITS.maxPageChars)
+      // eslint-disable-next-line no-control-regex -- защита PostgreSQL UTF-8 от \u0000 и поиска от маркеров \u0001/\u0002
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+  );
 }
 
-async function extractDocx(buffer: Buffer): Promise<ExtractedAttachmentText> {
+async function extractDocx(
+  buffer: Buffer,
+  options?: ParseAttachmentOptions,
+): Promise<ExtractedAttachmentText> {
+  const maxChars = options?.maxChars ?? FILE_TEXT_LIMITS.maxChars;
   try {
     assertZipBudget(buffer);
     const { value } = await mammoth.extractRawText({ buffer });
@@ -182,7 +202,7 @@ async function extractDocx(buffer: Buffer): Promise<ExtractedAttachmentText> {
       .replace(/[ \t]+\n/g, '\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
-    const text = norm.slice(0, FILE_TEXT_LIMITS.maxChars);
+    const text = norm.slice(0, maxChars);
     return {
       kind: 'docx',
       // У DOCX нет страниц: одна запись, в ответе это помечается totalPages=null.

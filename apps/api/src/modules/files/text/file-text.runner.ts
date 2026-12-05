@@ -1,7 +1,11 @@
 import { Worker } from 'node:worker_threads';
 
 import { FILE_TEXT_LIMITS, FileTextError } from './file-text.config.js';
-import type { AttachmentTextKind, ExtractedAttachmentText } from './file-text.parse.js';
+import type {
+  AttachmentTextKind,
+  ExtractedAttachmentText,
+  ParseAttachmentOptions,
+} from './file-text.parse.js';
 
 /**
  * Разбор вложения в отдельном потоке (#922, ADR-0050 п. 7).
@@ -28,10 +32,11 @@ export async function runExtractionInWorker(
   buffer: Buffer,
   kind: AttachmentTextKind,
   signal?: AbortSignal,
+  options?: ParseAttachmentOptions,
 ): Promise<ExtractedAttachmentText> {
   if (signal?.aborted) throw new FileTextError('FILE_TEXT_TIMEOUT');
   const worker = new Worker(new URL('./file-text.worker.js', import.meta.url), {
-    workerData: { kind, bytes: new Uint8Array(buffer) },
+    workerData: { kind, bytes: new Uint8Array(buffer), ...(options ? { options } : {}) },
     // Потолок кучи воркера: PDF.js распаковывает потоки без своего лимита, и
     // без resourceLimits OOM воркера мог уронить весь процесс API. При
     // превышении поток получает ERR_WORKER_OUT_OF_MEMORY и уничтожается.

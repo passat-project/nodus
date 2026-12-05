@@ -59,6 +59,13 @@ export class SearchIndexService {
     await this.apply(await provider.loadBySpace(spaceId));
   }
 
+  /** Завершение OCR вложения: переиндексировать связанные источники (письма, #1246). */
+  async indexByFile(fileId: string): Promise<void> {
+    const provider = this.registry.get('letter');
+    if (!provider?.loadByFile) return;
+    await this.apply(await provider.loadByFile(fileId));
+  }
+
   /** Архивация базы знаний: синхронно убрать все её статьи из поисковой выдачи (#1208). */
   async removeBySpace(spaceId: string): Promise<void> {
     await this.repository.removeBySpace(spaceId);

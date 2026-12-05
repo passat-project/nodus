@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
@@ -6,6 +6,10 @@ import {
   FILE_OBJECT_READER,
   type FileObjectReader,
 } from '../../../core/ports/file-object-reader.port.js';
+import {
+  FILE_TEXT_READER,
+  type FileTextReader,
+} from '../../../core/ports/file-text-reader.port.js';
 import type {
   SearchScanCursor,
   SearchScanPage,
@@ -53,7 +57,17 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(FILE_OBJECT_READER) private readonly files: FileObjectReader,
+    @Optional() @Inject(FILE_TEXT_READER) private readonly fileTexts?: FileTextReader,
   ) {}
+
+  /** Переиндексация писем, к которым прикреплён файл после завершения OCR (#1246). */
+  async loadByFile(fileId: string): Promise<SearchSourceDocument[]> {
+    const rows = await this.prisma.letter.findMany({
+      where: { attachments: { some: { fileId } } },
+      select: letterSelect,
+    });
+    return this.toDocuments(rows);
+  }
 
   async load(ids: string[]): Promise<SearchSourceDocument[]> {
     const rows = await this.prisma.letter.findMany({
@@ -84,23 +98,50 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
     };
   }
 
-  /** Имена файлов — одним батчем на пачку (порт files, не таблица). */
+  /** Имена и текстовые выжимки файлов — батчами через порты `files` (I3/I6). */
   private async toDocuments(rows: readonly LetterRow[]): Promise<SearchSourceDocument[]> {
     const fileIds = [...new Set(rows.flatMap((row) => row.attachments.map((a) => a.fileId)))];
-    const names = new Map<string, string>(
-      (await this.files.refs(fileIds)).map((file) => [file.id, file.name]),
-    );
-    return rows.map((row) => this.toDocument(row, names));
+    // Конфиденциальные письма не индексируют текст вложений at rest (ADR-0050).
+    const readableFileIds = [
+      ...new Set(
+        rows
+          .filter((row) => row.deletedAt === null && !row.confidential)
+          .flatMap((row) => row.attachments.map((a) => a.fileId)),
+      ),
+    ];
+    const [refs, excerptRows] = await Promise.all([
+      this.files.refs(fileIds),
+      this.fileTexts && readableFileIds.length > 0
+        ? this.fileTexts.excerpts(readableFileIds, 1_500)
+        : Promise.resolve([]),
+    ]);
+    const names = new Map<string, string>(refs.map((file) => [file.id, file.name]));
+    const excerpts = new Map<string, string>(excerptRows.map((e) => [e.fileId, e.excerpt]));
+    return rows.map((row) => this.toDocument(row, names, excerpts));
   }
 
-  private toDocument(row: LetterRow, names: ReadonlyMap<string, string>): SearchSourceDocument {
+  private toDocument(
+    row: LetterRow,
+    names: ReadonlyMap<string, string>,
+    excerpts: ReadonlyMap<string, string>,
+  ): SearchSourceDocument {
     if (row.deletedAt !== null) {
       return { type: 'letter', id: row.id, deleted: true, sourceUpdatedAt: row.deletedAt };
     }
     const fileNames = row.attachments
       .map((attachment) => names.get(attachment.fileId))
       .filter((name): name is string => Boolean(name));
-    const body = [row.theirNumber, ...row.attachedRefs.map((ref) => ref.number), ...fileNames]
+    const attachmentTexts = row.confidential
+      ? []
+      : row.attachments
+          .map((attachment) => excerpts.get(attachment.fileId))
+          .filter((text): text is string => Boolean(text));
+    const body = [
+      row.theirNumber,
+      ...row.attachedRefs.map((ref) => ref.number),
+      ...fileNames,
+      ...attachmentTexts,
+    ]
       .filter((part): part is string => Boolean(part))
       .join(' · ');
     return {
@@ -120,6 +161,7 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
           ),
         ),
       ],
+      attachmentFileIds: row.confidential ? [] : row.attachments.map((a) => a.fileId),
       confidential: row.confidential,
       registered: row.registeredAt !== null,
       aclKind: 'letter',

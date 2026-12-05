@@ -31,6 +31,19 @@ export class FileAccessRegistry implements OnModuleInit {
   contributors(): readonly FileAccessContributor[] {
     return this.items;
   }
+
+  /**
+   * Системная проверка приватности для фонового OCR (#1246, ADR-0050):
+   * возвращает `true`, если хотя бы один контекст-владелец запрещает хранение
+   * текста файла at rest (например, конфиденциальное или удалённое письмо).
+   */
+  async isTextDenied(fileId: string): Promise<boolean> {
+    for (const contributor of this.items) {
+      if (typeof contributor.isTextDenied !== 'function') continue;
+      if (await contributor.isTextDenied(fileId)) return true;
+    }
+    return false;
+  }
 }
 
 /** Провайдер похож на контрибьютора: маркер контекста + метод проверки. */
