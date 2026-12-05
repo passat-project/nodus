@@ -31,7 +31,7 @@ export function SearchProjectFilterStep({
 
   return (
     <div className="flex flex-col">
-      <div className="px-1.5 pb-2">
+      <div className="px-1.5 pt-0.5 pb-2">
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -52,7 +52,7 @@ export function SearchProjectFilterStep({
             type="button"
             onClick={() => onSelect(null)}
             className={cn(
-              'flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[13px] transition-colors hover:bg-accent',
+              'flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors hover:bg-accent',
               selectedId === null && 'bg-accent/70 font-medium',
             )}
           >
@@ -67,7 +67,7 @@ export function SearchProjectFilterStep({
             type="button"
             onClick={() => onSelect(project.id)}
             className={cn(
-              'flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-[13px] transition-colors hover:bg-accent',
+              'flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors hover:bg-accent',
               project.id === selectedId && 'bg-accent/70',
             )}
           >

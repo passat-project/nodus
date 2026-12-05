@@ -10,7 +10,7 @@ afterEach(() => {
 });
 
 describe('AnimatedPopoverBody (#1259)', () => {
-  it('измеряет высоту содержимого и включает transition-[height] со следующего кадра при смене шага', () => {
+  it('измеряет высоту содержимого и включает плавный transition-[height] + fade-in без сдвигов вбок', () => {
     const rafCallbacks: FrameRequestCallback[] = [];
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
       rafCallbacks.push(cb);
@@ -30,7 +30,7 @@ describe('AnimatedPopoverBody (#1259)', () => {
     });
 
     const { rerender } = render(
-      <AnimatedPopoverBody viewKey="root" direction="back">
+      <AnimatedPopoverBody viewKey="root">
         <div>Корень</div>
       </AnimatedPopoverBody>,
     );
@@ -41,12 +41,13 @@ describe('AnimatedPopoverBody (#1259)', () => {
     });
 
     rerender(
-      <AnimatedPopoverBody viewKey="period" direction="forward">
+      <AnimatedPopoverBody viewKey="period">
         <div>Период</div>
       </AnimatedPopoverBody>,
     );
     const content = screen.getByText('Период').parentElement;
-    expect(content?.className).toContain('slide-in-from-right-1');
+    expect(content?.className).toContain('fade-in-0');
+    expect(content?.className).not.toContain('slide-in');
     expect(content?.parentElement?.style.height).toBe('120px');
     expect(content?.parentElement?.className).toContain('transition-[height]');
   });

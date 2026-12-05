@@ -4,18 +4,14 @@ import { cn } from '@nodus/ui/lib/utils';
 /**
  * Плавный контейнер высоты для drill-down поповеров (best practice `nodus-ui-style`, #1259):
  * на первом кадре фиксирует начальную высоту без рывка, а при смене шага (`viewKey`)
- * плавно анимирует `height` за 200 мс и мягко проявляет содержимое нового шага
- * без резкого мерцания окна.
+ * мягко анимирует только `height` (200 мс) с деликатным `fade-in` содержимого —
+ * без лишних горизонтальных сдвигов текста.
  */
 export function AnimatedPopoverBody({
   viewKey,
-  direction = 'forward',
   children,
 }: {
-  /** Ключ текущего шага поповера (`'root' | 'project' | 'period'`). */
   viewKey: string;
-  /** Направление перехода для мягкого сдвига содержимого (`forward` — вглубь, `back` — назад). */
-  direction?: 'forward' | 'back';
   children: ReactNode;
 }) {
   const innerRef = useRef<HTMLDivElement | null>(null);
@@ -51,10 +47,7 @@ export function AnimatedPopoverBody({
       <div
         ref={innerRef}
         key={viewKey}
-        className={cn(
-          animate && 'animate-in duration-150 fade-in-0',
-          animate && (direction === 'back' ? 'slide-in-from-left-1' : 'slide-in-from-right-1'),
-        )}
+        className={cn(animate && 'animate-in duration-150 fade-in-0')}
       >
         {children}
       </div>

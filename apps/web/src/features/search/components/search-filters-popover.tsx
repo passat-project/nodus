@@ -31,28 +31,12 @@ const PERIOD_OPTIONS: readonly [SearchPeriod, string][] = [
   ['year', ui.search.filters.year],
 ];
 
-/** Шапка вложенного шага поповера со стрелкой возврата (`onBack`). */
-function FilterSubHeader({ title, onBack }: { title: string; onBack: () => void }) {
-  return (
-    <div className="flex items-center gap-1.5 px-1.5 pt-0.5 pb-1.5">
-      <button
-        type="button"
-        onClick={onBack}
-        aria-label={ui.search.filters.back}
-        className="flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-      >
-        <ArrowLeft className="size-3.5" />
-      </button>
-      <span className="text-[13px] font-medium text-foreground">{title}</span>
-    </div>
-  );
-}
-
 /**
- * Поповер дополнительных фильтров «Фильтры» в духе ClickUp + канона Nodus `SectionLink/onBack` (#1259):
- * - корень: строки «Проект ›» и «Период ›» со сводкой выбранного значения;
- * - плавное расширение ширины и высоты (`transition-[width]` + `AnimatedPopoverBody`) для КАЖДОГО
- *   вложенного шага («Проект» и «Период») без резкого мерцания.
+ * Поповер дополнительных фильтров «Фильтры» в духе ClickUp + канона Nodus (#1259):
+ * - единая стабильная шапка `h-8 text-[13px] font-medium` с фиксированным `size-4` слотом иконки
+ *   (`SlidersHorizontal` ↔ `ArrowLeft` по opacity): заголовок не прыгает ни по шрифту, ни по X (`Δx = 0px`);
+ * - минимальное движение интерфейса: для «Период» ширина не меняется (`w-[280px]`, плавно растёт
+ *   только высота), а расширение до `w-[420px]` включается только для длинных названий «Проект».
  */
 export function SearchFiltersPopover() {
   const projectId = useSearchStore((state) => state.projectId);
@@ -79,8 +63,12 @@ export function SearchFiltersPopover() {
     }
   }
 
-  const popoverWidth =
-    view === 'project' ? 'w-[380px]' : view === 'period' ? 'w-[300px]' : 'w-[280px]';
+  const headerTitle =
+    view === 'project'
+      ? ui.search.filters.project
+      : view === 'period'
+        ? ui.search.filters.period
+        : ui.search.filters.button;
 
   return (
     <Popover open={open} onOpenChange={handleOpenChange}>
@@ -115,17 +103,48 @@ export function SearchFiltersPopover() {
           }
         }}
         className={cn(
+          // Ширина меняется только для длинных названий проектов; для «Период» остаётся 280px.
           'rounded-[14px] p-1.5 transition-[width] duration-200 ease-out',
-          popoverWidth,
+          view === 'project' ? 'w-[420px] max-w-[90vw]' : 'w-[280px]',
         )}
       >
-        <AnimatedPopoverBody viewKey={view} direction={view === 'root' ? 'back' : 'forward'}>
+        {/* Единая стабильная шапка: фиксированный слот `size-4` перетекает между иконкой и стрелкой
+            по opacity, так что текст заголовка не прыгает ни по шрифту, ни по X (`Δx = 0px`). */}
+        <div className="mb-1 border-b border-border/50 pb-1">
+          <div className="relative flex h-8 items-center">
+            {view !== 'root' ? (
+              <button
+                type="button"
+                onClick={() => setView('root')}
+                aria-label={ui.search.filters.back}
+                className="absolute inset-0 cursor-pointer rounded-lg transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              />
+            ) : null}
+            <div className="pointer-events-none relative flex items-center gap-2.5 px-2.5 text-[13px] font-medium text-foreground">
+              <span className="relative inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                <SlidersHorizontal
+                  aria-hidden
+                  className={cn(
+                    'absolute size-3.5 transition-opacity duration-150',
+                    view === 'root' ? 'opacity-100' : 'opacity-0',
+                  )}
+                />
+                <ArrowLeft
+                  aria-hidden
+                  className={cn(
+                    'absolute size-3.5 transition-opacity duration-150',
+                    view !== 'root' ? 'opacity-100' : 'opacity-0',
+                  )}
+                />
+              </span>
+              <span>{headerTitle}</span>
+            </div>
+          </div>
+        </div>
+
+        <AnimatedPopoverBody viewKey={view}>
           {view === 'root' ? (
             <div className="flex flex-col gap-0.5">
-              <div className="px-2.5 py-1.5 text-[11px] font-semibold tracking-[0.06em] text-muted-foreground uppercase">
-                {ui.search.filters.button}
-              </div>
-
               {hasProjects ? (
                 <button
                   type="button"
@@ -190,22 +209,18 @@ export function SearchFiltersPopover() {
           ) : null}
 
           {view === 'project' ? (
-            <div className="flex flex-col">
-              <FilterSubHeader title={ui.search.filters.project} onBack={() => setView('root')} />
-              <SearchProjectFilterStep
-                items={projectItems}
-                selectedId={projectId}
-                onSelect={(id) => {
-                  setProjectId(id);
-                  setView('root');
-                }}
-              />
-            </div>
+            <SearchProjectFilterStep
+              items={projectItems}
+              selectedId={projectId}
+              onSelect={(id) => {
+                setProjectId(id);
+                setView('root');
+              }}
+            />
           ) : null}
 
           {view === 'period' ? (
             <div className="flex flex-col gap-0.5">
-              <FilterSubHeader title={ui.search.filters.period} onBack={() => setView('root')} />
               {PERIOD_OPTIONS.map(([value, label]) => (
                 <button
                   key={value}
