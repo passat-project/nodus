@@ -154,7 +154,7 @@ describe('ci-changes (#1218)', () => {
     }
   });
 
-  it('push в main с кодом всегда запускает полный прогон даже для web-only коммита', () => {
+  it('push в main с кодом всегда запускает полный прогон, но пропускает compose-check без compose-правок (#1245)', () => {
     const res = classifyCiChanges(['apps/web/src/features/kb/pages/kb-page.tsx'], {
       eventName: 'push',
     });
@@ -164,6 +164,10 @@ describe('ci-changes (#1218)', () => {
     assert.equal(res.gateway, true);
     assert.equal(res.packages, true);
     assert.equal(res.prettier_full, true);
+    assert.equal(res.compose, false);
+
+    const resCompose = classifyCiChanges(['docker-compose.yml'], { eventName: 'push' });
+    assert.equal(resCompose.compose, true);
   });
 
   it('push в main только с релизным JSON остаётся на быстрой полосе data (#412)', () => {
@@ -236,18 +240,21 @@ describe('ci-changes (#1218)', () => {
     }
   });
 
-  it('правка Dockerfile внутри приложения включает и слой приложения, и compose (#1245)', () => {
-    const res = classifyCiChanges(['apps/api/Dockerfile']);
-    assert.equal(res.api, true);
-    assert.equal(res.compose, true);
-    assert.equal(res.web, false);
+  it('правка Dockerfile* внутри приложения включает и слой приложения, и compose (#1245)', () => {
+    for (const file of ['apps/api/Dockerfile', 'apps/api/Dockerfile-dev']) {
+      const res = classifyCiChanges([file]);
+      assert.equal(res.api, true);
+      assert.equal(res.compose, true);
+      assert.equal(res.web, false);
+    }
   });
 
-  it('правка scripts/check-compose.mjs и scripts/prod-deploy.mjs включает compose (#1245)', () => {
+  it('правка scripts/check-compose.mjs и scripts/prod-deploy*.mjs включает compose (#1245)', () => {
     for (const file of [
       'scripts/check-compose.mjs',
       'scripts/lib/check-compose.mjs',
       'scripts/prod-deploy.mjs',
+      'scripts/prod-deploy-rollback.mjs',
     ]) {
       const res = classifyCiChanges([file]);
       assert.equal(res.scripts, true, `${file}: scripts`);

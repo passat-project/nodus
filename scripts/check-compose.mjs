@@ -4,17 +4,18 @@
  *
  * Что проверяет:
  * 1. `docker compose config --format json` для dev и prod во всех профилях
- *    (базовый, `office,caddy`, `office,tunnel`, `office,tunnel,ai-stt` и любые новые).
- * 2. Существование всех указанных `Dockerfile`.
+ *    (автообнаружение профилей и в dev, и в `compose.prod.yaml`).
+ * 2. Существование всех указанных `Dockerfile` строго внутри корня репозитория.
  * 3. Реальное существование всех сторонних образов в registry через
- *    `docker manifest inspect` (мгновенно ловит битые `@sha256:...` и теги
+ *    `docker manifest inspect -- <image>` (ловит битые `@sha256:...` и теги
  *    без скачивания гигабайт — урок PR #1243/#1244).
- * 4. При `--smoke` — реальный подъём core-инфраструктуры (`postgres`, `redis`,
- *    `minio`, `gotenberg`) с `--wait` (проверка сетей, томов и `healthcheck`)
- *    и гарантированная очистка `down -v`.
+ * 4. При `--smoke` (только в `CI=true` или `--allow-destructive-smoke` на чистом
+ *    хосте без существующих контейнеров/томов Nodus) — подъём core-инфраструктуры
+ *    (`postgres`, `redis`, `minio`, `gotenberg`) с `--wait` + one-shot `minio-init`
+ *    и очистка `down -v`.
  *
  * Запуск:
- *   node scripts/check-compose.mjs [--smoke] [--skip-manifest]
+ *   node scripts/check-compose.mjs [--smoke] [--allow-destructive-smoke] [--skip-manifest]
  */
 
 import { execFileSync } from 'node:child_process';
@@ -24,9 +25,11 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  assertSmokeEnvironmentClean,
   buildProfileMatrix,
   buildSyntheticComposeEnv,
   extractComposeSpecs,
+  sanitizeDockerEnv,
   serializeEnvFile,
   validateDockerfilesExist,
 } from './lib/check-compose.mjs';
@@ -34,19 +37,34 @@ import {
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const cliArgs = new Set(process.argv.slice(2));
 const runSmoke = cliArgs.has('--smoke');
+const allowDestructiveSmoke = cliArgs.has('--allow-destructive-smoke');
 const skipManifest = cliArgs.has('--skip-manifest');
+const isCi = process.env.CI === 'true';
 
-/** Базовые инфраструктурные сервисы для быстрого смок-подъёма в CI (без GPU и сборки образов). */
-const SMOKE_SERVICES = ['postgres', 'redis', 'minio', 'gotenberg'];
+/** Базовые долгоживущие сервисы для быстрого смок-подъёма в CI (без GPU и сборки образов). */
+const SMOKE_CORE_SERVICES = ['postgres', 'redis', 'minio', 'gotenberg'];
 
-/** Запускает `docker` с нужными аргументами и возвращает stdout (или бросает понятную ошибку). */
+/** Очищенное окружение для всех вызовов `docker` CLI (без секретов и override `--env-file`). */
+const cleanDockerEnv = sanitizeDockerEnv(process.env);
+
+/** Запускает `docker` с очищенным окружением и возвращает stdout (или бросает ошибку). */
 function runDocker(args, { capture = true } = {}) {
   return execFileSync('docker', args, {
     cwd: repoRoot,
+    env: cleanDockerEnv,
     encoding: 'utf8',
     stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
     maxBuffer: 20 * 1024 * 1024,
   });
+}
+
+/** Возвращает список строк из stdout `docker` (пустые строки отбрасываются). */
+function listDockerNames(args) {
+  const out = runDocker(args, { capture: true });
+  return out
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
 }
 
 /** Выполняет `docker compose config --format json` для указанных файлов и профилей. */
@@ -68,7 +86,8 @@ function verifyImageManifest(image) {
   let lastError = null;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
-      runDocker(['manifest', 'inspect', image], { capture: true });
+      // Разделитель `--` защищает от CLI option injection при некорректных значениях image.
+      runDocker(['manifest', 'inspect', '--', image], { capture: true });
       return;
     } catch (error) {
       lastError = error;
@@ -78,29 +97,50 @@ function verifyImageManifest(image) {
   throw new Error(`Образ «${image}» не найден в registry (docker manifest inspect): ${stderr}`);
 }
 
-/** Выполняет смок-подъём базовых сервисов из `docker-compose.yml` и гарантированно чистит окружение. */
+/** Выполняет смок-подъём базовых сервисов + `minio-init` на чистом хосте и удаляет их после. */
 function runInfraSmoke(envFile) {
+  const existingContainers = listDockerNames(['ps', '-a', '--format', '{{.Names}}']);
+  const existingVolumes = listDockerNames(['volume', 'ls', '--format', '{{.Name}}']);
+  assertSmokeEnvironmentClean({
+    isCi,
+    allowDestructive: allowDestructiveSmoke,
+    existingContainers,
+    existingVolumes,
+  });
+
   const baseArgs = ['compose', '--env-file', envFile, '-f', 'docker-compose.yml'];
-  console.log(`\n[4/4] Смок-подъём core-сервисов (${SMOKE_SERVICES.join(', ')})...`);
+  console.log(
+    `\n[4/4] Смок-подъём core-сервисов (${SMOKE_CORE_SERVICES.join(', ')}) + minio-init...`,
+  );
+
+  let smokeStarted = false;
   try {
-    runDocker([...baseArgs, 'up', '-d', '--wait', '--wait-timeout', '90', ...SMOKE_SERVICES], {
+    smokeStarted = true;
+    runDocker([...baseArgs, 'up', '-d', '--wait', '--wait-timeout', '90', ...SMOKE_CORE_SERVICES], {
       capture: false,
     });
-    console.log('  ✓ Все core-сервисы вышли в статус healthy/running');
+    runDocker([...baseArgs, 'up', '--no-deps', '--exit-code-from', 'minio-init', 'minio-init'], {
+      capture: false,
+    });
+    console.log('  ✓ Core-сервисы healthy и minio-init завершился с кодом 0');
   } catch (error) {
     console.error('\n--- Диагностика смок-подъёма (docker compose ps / logs) ---');
     try {
       runDocker([...baseArgs, 'ps', '-a'], { capture: false });
-      runDocker([...baseArgs, 'logs', '--tail', '40', ...SMOKE_SERVICES], { capture: false });
+      runDocker([...baseArgs, 'logs', '--tail', '40', ...SMOKE_CORE_SERVICES, 'minio-init'], {
+        capture: false,
+      });
     } catch {
       // Игнорируем вторичные ошибки при выводе диагностики.
     }
     throw error;
   } finally {
-    try {
-      runDocker([...baseArgs, 'down', '-v', '--remove-orphans'], { capture: true });
-    } catch {
-      // Игнорируем ошибку очистки, если контейнеры не успели создаться.
+    if (smokeStarted) {
+      try {
+        runDocker([...baseArgs, 'down', '-v', '--remove-orphans'], { capture: true });
+      } catch {
+        // Игнорируем ошибку очистки, если контейнеры не успели создаться.
+      }
     }
   }
 }
@@ -111,33 +151,44 @@ function main() {
 
   try {
     const syntheticEnv = buildSyntheticComposeEnv(repoRoot);
-    writeFileSync(envFile, serializeEnvFile(syntheticEnv), 'utf8');
-
-    console.log(
-      '[1/4] Проверка конфигурации docker-compose.yml и compose.prod.yaml по профилям...',
-    );
-    const baseJson = loadComposeConfig({
-      envFile,
-      files: ['docker-compose.yml'],
-      profiles: ['*'],
-    });
-    const baseSpecs = extractComposeSpecs(baseJson, { registry: syntheticEnv.NODUS_REGISTRY });
-    const profileMatrix = buildProfileMatrix(baseSpecs.profiles);
-
-    const allExternalImages = new Set(baseSpecs.externalImages);
-    const allDockerfiles = new Set(baseSpecs.dockerfiles);
-    const allErrors = [...baseSpecs.errors];
+    writeFileSync(envFile, serializeEnvFile(syntheticEnv), { encoding: 'utf8', mode: 0o600 });
 
     const fileSets = [
       { label: 'dev', files: ['docker-compose.yml'] },
       { label: 'prod', files: ['docker-compose.yml', 'compose.prod.yaml'] },
     ];
 
+    console.log(
+      '[1/4] Проверка конфигурации docker-compose.yml и compose.prod.yaml по профилям...',
+    );
+    const discoveredProfiles = new Set();
+    const allExternalImages = new Set();
+    const allDockerfiles = new Set();
+    const allErrors = [];
+
+    // Собираем профили из обоих файлов (dev и prod), чтобы новый профиль в prod-оверлее не ускользнул.
+    for (const fileSet of fileSets) {
+      const fullJson = loadComposeConfig({ envFile, files: fileSet.files, profiles: ['*'] });
+      const specs = extractComposeSpecs(fullJson, {
+        registry: syntheticEnv.NODUS_REGISTRY,
+        repoRoot,
+      });
+      for (const profile of specs.profiles) discoveredProfiles.add(profile);
+      for (const image of specs.externalImages) allExternalImages.add(image);
+      for (const df of specs.dockerfiles) allDockerfiles.add(df);
+      allErrors.push(...specs.errors);
+    }
+
+    const profileMatrix = buildProfileMatrix([...discoveredProfiles]);
+
     for (const fileSet of fileSets) {
       for (const profiles of profileMatrix) {
         const profileLabel = profiles.length === 0 ? 'base' : profiles.join(',');
         const parsed = loadComposeConfig({ envFile, files: fileSet.files, profiles });
-        const specs = extractComposeSpecs(parsed, { registry: syntheticEnv.NODUS_REGISTRY });
+        const specs = extractComposeSpecs(parsed, {
+          registry: syntheticEnv.NODUS_REGISTRY,
+          repoRoot,
+        });
         for (const image of specs.externalImages) allExternalImages.add(image);
         for (const df of specs.dockerfiles) allDockerfiles.add(df);
         allErrors.push(...specs.errors);
@@ -146,7 +197,7 @@ function main() {
     }
 
     if (allErrors.length > 0) {
-      throw new Error(`Ошибки валидации образов:\n  - ${allErrors.join('\n  - ')}`);
+      throw new Error(`Ошибки валидации образов/путей:\n  - ${allErrors.join('\n  - ')}`);
     }
 
     console.log('\n[2/4] Проверка существования Dockerfile...');
@@ -172,7 +223,7 @@ function main() {
     if (runSmoke) {
       runInfraSmoke(envFile);
     } else {
-      console.log('\n[4/4] Смок-подъём пропущен (передайте --smoke для запуска контейнеров).');
+      console.log('\n[4/4] Смок-подъём пропущен (передайте --smoke в CI для запуска контейнеров).');
     }
 
     console.log('\ncheck-compose: все проверки пройдены успешно.');
