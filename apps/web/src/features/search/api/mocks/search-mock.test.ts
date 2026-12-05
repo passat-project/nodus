@@ -9,6 +9,7 @@ import { digitSimilar, mockSnippet, runMockSearch } from './search-mock.js';
 
 const request = (overrides: Partial<SearchRequest> = {}): SearchRequest => ({
   q: 'труба',
+  mode: 'instant',
   sort: 'relevance',
   limit: 20,
   ...overrides,

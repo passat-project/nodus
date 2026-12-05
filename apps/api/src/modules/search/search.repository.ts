@@ -1,9 +1,16 @@
 import { Injectable } from '@nestjs/common';
-import { ErrorCode, type SearchSourceType } from '@nodus/contracts';
+import {
+  ErrorCode,
+  type SearchMatchMeta,
+  type SearchMatchSource,
+  type SearchSourceType,
+} from '@nodus/contracts';
 
+import { toPgVectorLiteral } from '../../core/ai-search/vector-math.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { DEFAULT_HNSW_EF_SEARCH } from './chunks/search-chunks.repository.js';
 import {
   attachmentTrgmCandidatesSql,
   hasLongWordForAttachmentTrgm,
@@ -17,6 +24,14 @@ import {
   buildPageSql,
   type SearchSqlParams,
 } from './search-query.sql.js';
+import type { SearchDocKey, VectorCandidateChunk } from './search-rrf.js';
+import {
+  buildSemanticDocsByKeysSql,
+  buildVectorCandidatesSql,
+  mapVectorCandidateRows,
+  type SemanticDocRawRow,
+  type VectorCandidateRawRow,
+} from './search-semantic.sql.js';
 
 /** Строка выдачи из SQL (до сборки DTO: имена резолвит сервис портами). */
 export interface SearchResultRow {
@@ -38,6 +53,12 @@ export interface SearchResultRow {
   number_hit: boolean;
   recent_hit: boolean;
   body_headline: string;
+  /** Откалиброванная оценка кросс-энкодера (`0.00–0.99`), присутствует только в `mode=semantic` (#1252). */
+  relevance_score?: number;
+  /** Тип совпадения для UI-меток (`title`, `body`, `attachment_pdf`, `kb_section` и др., #1252). */
+  match_source?: SearchMatchSource;
+  /** Метаданные точки совпадения (`page`, `fileName`, `headingSlug`, `headingTitle`, #1252). */
+  match_meta?: SearchMatchMeta;
 }
 
 export interface SearchCountRow {
@@ -166,6 +187,44 @@ export class SearchRepository {
       FROM search_documents
       WHERE source_type = ${type} AND source_id = ANY(${[...new Set(ids)]}::uuid[])
     `);
+  }
+
+  /**
+   * Векторная HNSW-нога гибридного поиска `mode=semantic` (#1252, ADR-0052):
+   * запускает в транзакции `set_config` (`statement_timeout = 4000ms`, `hnsw.iterative_scan = relaxed_order`,
+   * `hnsw.ef_search = 100`) и возвращает до `docLimit` уникальных документов с их лучшим чанком.
+   */
+  async findVectorCandidates(
+    params: SearchSqlParams,
+    opts: { queryVector: readonly number[]; embeddingModel: string; docLimit: number },
+  ): Promise<VectorCandidateChunk[]> {
+    const vectorLiteral = toPgVectorLiteral(opts.queryVector);
+    const rows = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw(Prisma.sql`SELECT set_config('statement_timeout', '4000ms', true)`);
+      await tx.$executeRaw(
+        Prisma.sql`SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)`,
+      );
+      await tx.$executeRaw(
+        Prisma.sql`SELECT set_config('hnsw.ef_search', ${String(DEFAULT_HNSW_EF_SEARCH)}, true)`,
+      );
+      return tx.$queryRaw<VectorCandidateRawRow[]>(
+        buildVectorCandidatesSql(params, {
+          vectorLiteral,
+          embeddingModel: opts.embeddingModel,
+          docLimit: opts.docLimit,
+        }),
+      );
+    });
+    return mapVectorCandidateRows(rows);
+  }
+
+  /** Догружает строки `search_documents` по ключам векторных кандидатов с `baseFilter` и `confidential = false`. */
+  async findSemanticDocsByKeys(
+    params: SearchSqlParams,
+    keys: readonly SearchDocKey[],
+  ): Promise<SemanticDocRawRow[]> {
+    if (keys.length === 0) return [];
+    return this.prisma.$queryRaw<SemanticDocRawRow[]>(buildSemanticDocsByKeysSql(params, keys));
   }
 }
 

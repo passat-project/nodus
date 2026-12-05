@@ -1,8 +1,8 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   SEARCH_LIMITS,
   type AuthUser,
-  type SearchHint,
+  type SearchMode,
   type SearchRequest,
   type SearchResponse,
 } from '@nodus/contracts';
@@ -27,6 +27,8 @@ import { decodeSearchCursor, encodeSearchCursor } from './search-cursor.js';
 import { toSearchHit, type SearchHitContext } from './search-hit.mapper.js';
 import type { SearchResultRow } from './search.repository.js';
 import { SearchRepository } from './search.repository.js';
+import { SearchSemanticService } from './search-semantic.service.js';
+import type { SearchSqlParams } from './search-query.sql.js';
 import { likePrefixPattern, digitsOf } from './search-text.js';
 import { SearchVisibilityService } from './search-visibility.service.js';
 
@@ -52,10 +54,13 @@ export class SearchService {
     @Inject(USER_PROFILE_READER) private readonly users: UserProfileReader,
     @Inject(CHAT_MEMBERSHIP_READER) private readonly chat: ChatMembershipReader,
     @Inject(KB_VISIBILITY_READER) private readonly kb: KbVisibilityReader,
+    @Optional() private readonly semantic?: SearchSemanticService,
   ) {}
 
   async search(actor: AuthUser, request: SearchRequest): Promise<SearchResponse> {
     const startedAt = Date.now();
+    const semanticAvailable = this.semantic?.isAvailable() ?? false;
+    const requestedMode: SearchMode = request.mode ?? 'instant';
     const { enabledTypes, sql: visibilitySql } = await this.visibility.build(actor, {
       spaceIds: request.spaceIds,
     });
@@ -67,25 +72,23 @@ export class SearchService {
       (!request.types || request.types.every((type) => type === 'kb_page')),
     );
 
-    // Подсказки вместо пустоты: пустая проекция важнее стоп-слов (это сигнал
-    // эксплуатации — бэкфилл не прогнан).
     const indexEmpty = await this.isIndexEmpty();
-    const hasTerms = indexEmpty ? true : await this.repo.hasSearchTerms(request.q);
-    const hint: SearchHint | null = indexEmpty ? 'index_empty' : hasTerms ? null : 'stopwords';
-
-    if (hint !== null || types.length === 0) {
+    if (indexEmpty || types.length === 0) {
       return this.finish(actor, request, startedAt, {
         items: [],
         nextCursor: null,
         total: 0,
         totalCapped: false,
         facets: { types: {} },
-        hint,
+        hint: indexEmpty ? 'index_empty' : null,
+        mode: requestedMode === 'semantic' && semanticAvailable ? 'semantic' : 'instant',
+        semanticAvailable,
+        ...(requestedMode === 'semantic' && !semanticAvailable ? { degradedToInstant: true } : {}),
       });
     }
 
     const counterpartyIds = await this.counterparties.searchIds(request.q, 20);
-    const page = await this.repo.search({
+    const baseSqlParams: SearchSqlParams = {
       q: request.q,
       likePrefix: likePrefixPattern(request.q),
       digits: digitsOf(request.q),
@@ -102,8 +105,50 @@ export class SearchService {
       sort: request.sort,
       cursor: decodeSearchCursor(request.cursor, request.sort),
       limit: request.limit,
-    });
+    };
 
+    let degradedToInstant = false;
+    if (requestedMode === 'semantic') {
+      if (this.semantic && semanticAvailable) {
+        const semanticOutcome = await this.semantic.search(baseSqlParams);
+        if (!semanticOutcome.degraded) {
+          const rows = semanticOutcome.rows.slice(0, request.limit);
+          const items = await this.toHits(actor, rows, request.q);
+          return this.finish(actor, request, startedAt, {
+            items,
+            nextCursor:
+              semanticOutcome.rows.length > request.limit && rows.length > 0
+                ? encodeSearchCursor(rows[rows.length - 1]!, request.sort)
+                : null,
+            total: Math.min(semanticOutcome.total, SEARCH_LIMITS.totalCap),
+            totalCapped: semanticOutcome.total > SEARCH_LIMITS.totalCap,
+            facets: { types: semanticOutcome.facetCounts },
+            hint: null,
+            mode: 'semantic',
+            semanticAvailable,
+          });
+        }
+      }
+      degradedToInstant = true;
+    }
+
+    // В `mode=instant` (и при fallback на него) стоп-словный запрос даёт подсказку вместо пустоты.
+    const hasTerms = await this.repo.hasSearchTerms(request.q);
+    if (!hasTerms) {
+      return this.finish(actor, request, startedAt, {
+        items: [],
+        nextCursor: null,
+        total: 0,
+        totalCapped: false,
+        facets: { types: {} },
+        hint: 'stopwords',
+        mode: 'instant',
+        semanticAvailable,
+        ...(degradedToInstant ? { degradedToInstant: true } : {}),
+      });
+    }
+
+    const page = await this.repo.search(baseSqlParams);
     const counts = new Map(page.counts.map((row) => [row.source_type, row.cnt]));
     const matched = types.reduce((sum, type) => sum + (counts.get(type) ?? 0), 0);
     const rows = page.rows.slice(0, request.limit);
@@ -117,14 +162,13 @@ export class SearchService {
           : null,
       total: Math.min(matched, SEARCH_LIMITS.totalCap),
       totalCapped: matched > SEARCH_LIMITS.totalCap,
-      // Фасеты — по всем включённым типам, КРОМЕ выбранного фильтра:
-      // панель показывает, что ещё доступно (мок-инвариант §6 #952).
-      // Количества — по полному предикату совпадения (SearchRepository),
-      // а не по окнам ног: «найдено» не упирается в окно FTS.
       facets: {
         types: Object.fromEntries(enabledTypes.map((type) => [type, counts.get(type) ?? 0])),
       },
       hint: null,
+      mode: 'instant',
+      semanticAvailable,
+      ...(degradedToInstant ? { degradedToInstant: true } : {}),
     });
   }
 
@@ -140,6 +184,7 @@ export class SearchService {
       total: result.total,
       tookMs: result.tookMs,
       hint: result.hint,
+      mode: result.mode,
     });
     return result;
   }

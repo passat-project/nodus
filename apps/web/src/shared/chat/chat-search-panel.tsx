@@ -102,6 +102,7 @@ export function ChatSearchPanel({
   const messageSearchRequest = useMemo<SearchRequest>(
     () => ({
       q: debounced,
+      mode: 'instant',
       types: ['message'],
       conversationId,
       sort: 'newest',

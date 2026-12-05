@@ -28,6 +28,7 @@ import {
 import { SearchIndexService } from './search-index.service.js';
 import { SearchIndexRepository } from './search-index.repository.js';
 import { SearchRepository } from './search.repository.js';
+import { SearchSemanticService } from './search-semantic.service.js';
 import { SearchService } from './search.service.js';
 import { SearchVisibilityService } from './search-visibility.service.js';
 
@@ -54,6 +55,7 @@ import { SearchVisibilityService } from './search-visibility.service.js';
   controllers: [SearchController],
   providers: [
     SearchRepository,
+    SearchSemanticService,
     SearchService,
     SearchVisibilityService,
     SearchAnalyticsRepository,

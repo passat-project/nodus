@@ -171,6 +171,7 @@ export function runMockSearch(request: SearchRequest, actor: MockActor): SearchR
   const started = Date.now();
   const q = normalizeSearchText(request.q);
   const tokens = tokensOf(request.q).filter((token) => !STOPWORDS.has(token));
+  const mode = request.mode ?? 'instant';
   if (tokens.length === 0) {
     return {
       items: [],
@@ -179,6 +180,8 @@ export function runMockSearch(request: SearchRequest, actor: MockActor): SearchR
       totalCapped: false,
       facets: { types: {} },
       hint: 'stopwords',
+      mode,
+      semanticAvailable: true,
       tookMs: Date.now() - started,
     };
   }
@@ -231,6 +234,8 @@ export function runMockSearch(request: SearchRequest, actor: MockActor): SearchR
     totalCapped: hits.length > SEARCH_LIMITS.totalCap,
     facets: { types: facets },
     hint: null,
+    mode,
+    semanticAvailable: true,
     tookMs: Date.now() - started,
   };
 }
