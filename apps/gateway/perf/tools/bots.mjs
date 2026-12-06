@@ -137,9 +137,9 @@ if (BOT_PASSWORD) {
   if (!botHash.startsWith('$argon2')) throw new Error(`unexpected hash: ${botHash.slice(0, 20)}`);
 }
 
-// Реальные карточки задач и писем для чтения в бизнес-сценарии k6 (#473).
+// Реальные неконфиденциальные карточки задач (не из секретных проектов) и писем для чтения в k6 (#473).
 const sampleTaskIds = psql(
-  `SELECT id FROM tasks WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 10`,
+  `SELECT id FROM tasks WHERE deleted_at IS NULL AND confidential = false AND (project_id IS NULL OR project_id IN (SELECT id FROM projects WHERE visibility = 'open')) ORDER BY created_at DESC LIMIT 10`,
 )
   .split(/\r?\n/)
   .filter(Boolean);

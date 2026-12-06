@@ -120,6 +120,7 @@ export const options = {
     ...(SEMANTIC_MIX
       ? {
           search_semantic_failures: ['count==0'],
+          search_semantic_degraded: ['count==0'],
         }
       : {}),
   },
