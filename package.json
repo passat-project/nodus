@@ -32,7 +32,8 @@
     "prepare": "node scripts/install-hooks.mjs",
     "compose:check": "node scripts/check-compose.mjs",
     "plan:check": "node scripts/check-plan.mjs",
-    "incubator:check": "node scripts/check-incubator.mjs"
+    "incubator:check": "node scripts/check-incubator.mjs",
+    "gotchas:check": "node scripts/check-gotchas.mjs"
   },
   "devDependencies": {
     "@nodus/config": "workspace:*",

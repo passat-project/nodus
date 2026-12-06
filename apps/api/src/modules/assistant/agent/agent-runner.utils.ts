@@ -8,7 +8,7 @@
 /** Паузы перед повтором провайдера: две попытки после первой (всего три). */
 export const PROVIDER_RETRY_DELAYS_MS: readonly number[] = [400, 1200];
 
-/** Причина сокетного сбоя строкой для лога: pino не сериализует `cause`. */
+/** Причина сокетного сбоя строкой для лога: дефолтный `stdSerializers.err` pino отбрасывает `cause.code`. */
 export function describeCause(error: unknown): string | undefined {
   const cause = error instanceof Error ? error.cause : undefined;
   if (!(cause instanceof Error)) return undefined;

@@ -105,3 +105,48 @@ describe('NotificationsRepository.archiveStaleLow', () => {
     expect($executeRaw).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('NotificationsRepository: пакетные методы (#1278)', () => {
+  const U1 = '00000000-0000-4000-8000-000000000011';
+  const U2 = '00000000-0000-4000-8000-000000000012';
+  const N1 = '00000000-0000-4000-8000-000000000021';
+  const N2 = '00000000-0000-4000-8000-000000000022';
+
+  it('readSettingsBatch дедупит userIds, пропускает пустой список и маппит строки', async () => {
+    const $queryRaw = vi.fn(async () => [
+      { user_id: U1, dnd_enabled: true, dnd_start: '22:00', dnd_end: '08:00' },
+    ]);
+    const repo = makeRepo({ $queryRaw });
+
+    expect((await repo.readSettingsBatch([])).size).toBe(0);
+    expect($queryRaw).not.toHaveBeenCalled();
+
+    const map = await repo.readSettingsBatch([U1, U2, U1]);
+    expect($queryRaw).toHaveBeenCalledTimes(1);
+    const query = ($queryRaw.mock.calls[0] as unknown as [Prisma.Sql])[0];
+    expect(query.values).toEqual([[U1, U2]]);
+    expect(map.get(U1)).toEqual({ dndEnabled: true, dndStart: '22:00', dndEnd: '08:00' });
+    expect(map.has(U2)).toBe(false);
+  });
+
+  it('recordDeliveriesBatch пишет через UNNEST (3 bind-параметра) и пропускает пустой батч', async () => {
+    const $executeRaw = vi.fn(async () => 2);
+    const repo = makeRepo({ $executeRaw });
+
+    await repo.recordDeliveriesBatch([]);
+    expect($executeRaw).not.toHaveBeenCalled();
+
+    await repo.recordDeliveriesBatch([
+      { notificationId: N1, channel: 'ws', attempt: 0 },
+      { notificationId: N2, channel: 'ws', attempt: 0 },
+    ]);
+    expect($executeRaw).toHaveBeenCalledTimes(1);
+    const query = ($executeRaw.mock.calls[0] as unknown as [Prisma.Sql])[0];
+    expect(sqlText(query)).toMatch(/FROM UNNEST/);
+    expect(query.values).toEqual([
+      [N1, N2],
+      ['ws', 'ws'],
+      [0, 0],
+    ]);
+  });
+});

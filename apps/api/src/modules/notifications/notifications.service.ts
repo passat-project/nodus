@@ -124,16 +124,47 @@ export class NotificationsService {
   }
 
   /**
-   * Гейт серверной доставки (#1142): в окне «Не беспокоить» тост/попап
-   * не уходит — строка журнала уже создана и остаётся (пользователь увидит
-   * её в колокольчике). Срочное (`urgent`) пробивает DND — канон F6.
-   * Настройки кэшируются на 30 с, PATCH инвалидирует; окно считается по
-   * поясу компании, а не по UTC сервера.
+   * Гейт серверной доставки (#1142): в окне «Не беспокоить» тост не уходит,
+   * но строка журнала остаётся; срочное (`urgent`) пробивает DND (F6).
    */
   async shouldDeliver(userId: string, priority: string, at: Date = new Date()): Promise<boolean> {
     if (priority === 'urgent') return true;
-    const settings = await this.settingsForDelivery(userId);
-    return !isDndActive(settings, at);
+    return !isDndActive(await this.settingsForDelivery(userId), at);
+  }
+
+  /** Пакетный гейт DND (#1278): кэш-хиты и промахи фиксируются в локальной Map до `await`. */
+  async shouldDeliverBatch(
+    items: ReadonlyArray<{ userId: string; priority: string }>,
+    at: Date = new Date(),
+  ): Promise<boolean[]> {
+    const now = Date.now();
+    const resolved = new Map<string, NotificationSettings>();
+    const missSet = new Set<string>();
+    for (const item of items) {
+      if (item.priority === 'urgent' || resolved.has(item.userId)) continue;
+      const cached = this.settingsCache.get(item.userId);
+      if (cached && cached.until > now) resolved.set(item.userId, cached.settings);
+      else missSet.add(item.userId);
+    }
+    if (missSet.size > 0) {
+      const uniqueMisses = [...missSet];
+      const loaded = await this.repo.readSettingsBatch(uniqueMisses);
+      if (this.settingsCache.size + uniqueMisses.length > SETTINGS_CACHE_MAX) {
+        this.settingsCache.clear();
+      }
+      for (const uid of uniqueMisses) {
+        const settings = loaded.get(uid) ?? DEFAULT_SETTINGS;
+        resolved.set(uid, settings);
+        if (this.settingsCache.size < SETTINGS_CACHE_MAX) {
+          this.settingsCache.set(uid, { until: now + SETTINGS_TTL_MS, settings });
+        }
+      }
+    }
+    return items.map((item) =>
+      item.priority === 'urgent'
+        ? true
+        : !isDndActive(resolved.get(item.userId) ?? DEFAULT_SETTINGS, at),
+    );
   }
 
   private async settingsForDelivery(userId: string): Promise<NotificationSettings> {
@@ -176,39 +207,25 @@ export class NotificationsService {
     await this.repo.stopRepeats(userId, { messageId });
   }
 
-  /** Чистка по удалённому сообщению (#267, обработчик chat.message_deleted):
-   *  удалённое до прочтения сообщение физически не прочитывается
-   *  (obliterated-строки нет во вьюпорте — watermark не накроет source_seq),
-   *  строки журнала об этом сообщении удаляются у всех получателей; каждому
-   *  затронутому — notification.read (бейдж/лента — штатный конвейер, как при
-   *  гашении прочтением). Идемпотентно: 0 строк — 0 эмитов. */
+  /** Чистка по удалённому сообщению (#267): удаляем строки у всех получателей и эмитим `notification.read`. */
   async purgeByMessage(conversationId: string, messageId: string): Promise<number> {
     return this.txRunner.run(async (tx) => {
-      // Дедуп: у одного пользователя может быть несколько строк на сообщение
-      // (sent + edited) — notification.read достаточно один на пользователя.
       const affected = [...new Set(await this.repo.deleteByMessage(messageId, tx))];
-      for (const userId of affected) {
-        await this.emitRead(tx, userId, conversationId, null);
-      }
+      for (const userId of affected) await this.emitRead(tx, userId, conversationId, null);
       return affected.length;
     });
   }
 
-  /** Чистка по удалённой задаче (#252, обработчик task.deleted): строки
-   *  журнала удаляются у всех, каждому затронутому — notification.read
-   *  (бейдж/лента/тосты синхронизируются штатным конвейером). Идемпотентно. */
+  /** Чистка по удалённой сущности (#252): удаляем строки у всех получателей и эмитим `notification.read`. */
   async purgeBySource(sourceType: string, sourceId: string): Promise<number> {
     return this.txRunner.run(async (tx) => {
       const affected = [...new Set(await this.repo.deleteBySource(sourceType, sourceId, tx))];
-      for (const userId of affected) {
-        await this.emitRead(tx, userId, sourceId, null);
-      }
+      for (const userId of affected) await this.emitRead(tx, userId, sourceId, null);
       return affected.length;
     });
   }
 
-  /** Чистка по потере участия (#311, обработчик снятия с задачи): только
-   *  у перечисленных пользователей; каждому затронутому — notification.read. */
+  /** Чистка при потере участия (#311): удаляем строки у снятых пользователей и эмитим `notification.read`. */
   async purgeBySourceForUsers(
     sourceType: string,
     sourceId: string,
@@ -219,9 +236,7 @@ export class NotificationsService {
       const affected = [
         ...new Set(await this.repo.deleteBySourceForUsers(sourceType, sourceId, userIds, tx)),
       ];
-      for (const userId of affected) {
-        await this.emitRead(tx, userId, sourceId, null);
-      }
+      for (const userId of affected) await this.emitRead(tx, userId, sourceId, null);
       return affected.length;
     });
   }

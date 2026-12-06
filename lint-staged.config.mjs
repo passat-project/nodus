@@ -1,8 +1,8 @@
 const quote = (file) => `"${file}"`;
 
 // Фикстуры тестов линтера заведомо нарушают правила — их нельзя отдавать
-// в eslint/prettier даже когда они попадают в staged (ESLint 10 линтует
-// явно переданные файлы вопреки ignore-паттернам).
+// в eslint/prettier (ESLint 10 ищет конфиг вверх от файла и подхватывает
+// вложенный tests/lint/fixtures/eslint.config.mjs без ignores).
 const isLintable = (file) => !file.replaceAll('\\', '/').includes('tests/lint/fixtures/');
 
 const runOn = (commands) => (files) => {
@@ -19,4 +19,7 @@ export default {
   // проверяются до коммита, чтобы файл не разрастался незаметно.
   'docs/product/{incubator.md,incubator-archive.md,incubator/*.md}': () =>
     'node scripts/check-incubator.mjs',
+  // Каталог ловушек: бюджет размера файлов, длина записей, индекс и ссылки
+  // проверяются до коммита, чтобы gotchas не превращались обратно в свалку.
+  'docs/gotchas/*.md': () => 'node scripts/check-gotchas.mjs',
 };

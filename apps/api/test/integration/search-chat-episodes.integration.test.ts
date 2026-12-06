@@ -292,6 +292,15 @@ describe('Эпизоды и треды чата в search_chunks на PG 18 (#12
     expect(await chunksRepo.findMainFeedTextSignatures(convId)).toEqual([]);
 
     const missingMsgId = randomUUID();
+    // #1278: `findDocIndexStatus` на реальной БД разделяет `ready`, `confidential` и отсутствующий id.
+    const docStatus = await chunksRepo.findDocIndexStatus('message', [
+      msgRoot,
+      msgFollow,
+      missingMsgId,
+    ]);
+    expect([...docStatus.confidential]).toEqual([msgRoot]);
+    expect([...docStatus.ready]).toEqual([msgFollow]);
+
     await expect(
       chunksRepo.syncSourceChunks(
         [

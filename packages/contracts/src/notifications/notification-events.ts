@@ -13,11 +13,20 @@ import {
  * модели «важного» 05.10: подтверждение выпилено, повторы гасит прочтение).
  */
 export const NOTIFICATION_EVENTS = {
-  /** Единая точка входа диспетчера каналов: уведомление создано/повторено. */
+  /** Единая точка входа диспетчера каналов: одиночное уведомление или повтор срочного. */
   DISPATCH_REQUESTED: 'notification.dispatch_requested',
+  /**
+   * Пакетная доставка первичных уведомлений (#1278, #1281): предотвращает 1:N раздувание
+   * outbox `events` в групповых чатах. WS-gateway разворачивает компактный `{ shared, recipients }`
+   * (и legacy `{ items }`) в штатные клиентские `notification.dispatch_requested` по комнатам `user:{userId}`.
+   */
+  DISPATCH_BATCH: 'notification.dispatch_batch',
   /** Прочтение/гашение (вход в источник, прочтение одного, авто-архивация фона). */
   READ: 'notification.read',
 } as const;
+
+/** Максимум получателей в одном пакетном событии `notification.dispatch_batch` (#1278). */
+export const NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS = 200;
 
 /** Снимок для тоста/бейджа: минимум полей, полный список — рефеч журнала. */
 export const notificationSnapshotSchema = z.object({
@@ -56,6 +65,65 @@ export const notificationDispatchPayloadSchema = z.object({
   seq: z.number().int().positive(),
 });
 export type NotificationDispatchPayload = z.infer<typeof notificationDispatchPayloadSchema>;
+
+/** Общие поля источника/сообщения для компактного пакета `notification.dispatch_batch` (#1281). */
+export const notificationBatchSharedSnapshotSchema = z.object({
+  sourceId: z.uuid(),
+  sourceType: notificationSourceSchema.optional(),
+  conversationId: z.uuid().nullable(),
+  conversationTitle: z.string().nullable(),
+  messageId: z.uuid().nullable(),
+  threadRootId: z.uuid().nullable(),
+  preview: z.string().nullable(),
+  actorName: z.string().nullable(),
+});
+export type NotificationBatchSharedSnapshot = z.infer<typeof notificationBatchSharedSnapshotSchema>;
+
+/** Индивидуальные поля получателя в компактном пакете `notification.dispatch_batch` (#1281). */
+export const notificationBatchRecipientSchema = z.object({
+  notificationId: z.uuid(),
+  userId: z.uuid(),
+  priority: notificationPrioritySchema,
+  kind: notificationKindSchema,
+  /** seq строки журнала (курсор дельты клиента). */
+  seq: z.number().int().positive(),
+  /** Номер попытки доставки (по умолчанию 0). */
+  attempt: z.number().int().min(0).optional(),
+  /** Тихая доставка в окне «Не беспокоить» (опускается при false). */
+  silent: z.boolean().optional(),
+});
+export type NotificationBatchRecipient = z.infer<typeof notificationBatchRecipientSchema>;
+
+/** Компактный формат пакета первичных уведомлений: общие поля вынесены в `shared` (#1281). */
+export const notificationDispatchBatchCompactSchema = z.object({
+  shared: notificationBatchSharedSnapshotSchema,
+  recipients: z
+    .array(notificationBatchRecipientSchema)
+    .min(1)
+    .max(NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS),
+});
+export type NotificationDispatchBatchCompactPayload = z.infer<
+  typeof notificationDispatchBatchCompactSchema
+>;
+
+/**
+ * Пакет первичных уведомлений (#1278, #1281): одна строка в outbox `events` и Redis Stream
+ * на пачку до `NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS` получателей; `gateway`
+ * разворачивает каждый элемент в одиночный `notification.dispatch_requested`.
+ * Поддерживает компактный формат (`shared` + `recipients`) и legacy (`items`) для плавного обновления.
+ */
+export const notificationDispatchBatchPayloadSchema = z.union([
+  notificationDispatchBatchCompactSchema,
+  z.object({
+    items: z
+      .array(notificationDispatchPayloadSchema)
+      .min(1)
+      .max(NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS),
+  }),
+]);
+export type NotificationDispatchBatchPayload = z.infer<
+  typeof notificationDispatchBatchPayloadSchema
+>;
 
 /** Гашение уведомлений пользователя (свои устройства: вкладки синхронны, D2). */
 export const notificationReadPayloadSchema = z.object({

@@ -70,7 +70,7 @@ chmod 600 /srv/nodus/.env
 Заполнить `/srv/nodus/.env` (строго ASCII-пароли, секреты `openssl rand -hex 32`):
 
 - `COMPOSE_PROFILES=office,caddy` (на Docker Compose v5+ временно оставить `NODUS_TUNNEL_TOKEN=unused-caddy-profile`, т.к. Compose проверяет `:?` даже у неактивного профиля `tunnel`)
-- `NODUS_WEB_BIND=127.0.0.1`, `NODUS_WEB_MOCK=false`
+- `NODUS_WEB_BIND=127.0.0.1`
 - `NODUS_DESKTOP_DIR=/srv/nodus/desktop`
 - `NODUS_CADDYFILE=/srv/nodus/caddy/Caddyfile`, `NODUS_DOMAIN=<portal-domain>`, `NODUS_PUBLIC_URL=https://<portal-domain>`
 - Для 32 ГБ ОЗУ: `NODUS_POSTGRES_SHARED_BUFFERS=4GB`, `NODUS_POSTGRES_EFFECTIVE_CACHE_SIZE=12GB` (лимиты памяти в `compose.prod.yaml` уже рассчитаны на 32 ГБ; для 16 ГБ уменьшить `NODUS_OFFICE_MEM_LIMIT=3g` и `NODUS_POSTGRES_MEM_LIMIT=3g`).
