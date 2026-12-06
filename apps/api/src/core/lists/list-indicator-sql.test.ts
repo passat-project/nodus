@@ -16,6 +16,7 @@ import {
 const IND_NUM = '10000000-0000-4000-8000-000000000001';
 const IND_TEXT = '10000000-0000-4000-8000-000000000002';
 const IND_BOOL = '10000000-0000-4000-8000-000000000003';
+const IND_MONEY = '10000000-0000-4000-8000-000000000004';
 const IND_HIDDEN = '10000000-0000-4000-8000-000000000099';
 
 function makeCtx(): ListSqlContext {
@@ -29,6 +30,7 @@ function makeCtx(): ListSqlContext {
       [IND_NUM, { id: IND_NUM, valueKind: 'numeric' }],
       [IND_TEXT, { id: IND_TEXT, valueKind: 'text' }],
       [IND_BOOL, { id: IND_BOOL, valueKind: 'boolean' }],
+      [IND_MONEY, { id: IND_MONEY, valueKind: 'money' }],
     ]),
     idExpr: Prisma.sql`n.id`,
     systemPredicates: {},
@@ -63,14 +65,29 @@ describe('list-ext-sql + list-indicator-sql (#865)', () => {
     const filter = filterSql(
       [
         { kind: 'field', field: `ind.${IND_NUM}`, op: 'gte', value: 5 },
+        { kind: 'field', field: `ind.${IND_NUM}`, op: 'lte', value: 10 },
+        { kind: 'field', field: `ind.${IND_NUM}`, op: 'gt', value: 1 },
+        { kind: 'field', field: `ind.${IND_NUM}`, op: 'lt', value: 20 },
         { kind: 'field', field: `ind.${IND_BOOL}`, op: 'eq', value: true },
         { kind: 'field', field: `ind.${IND_TEXT}`, op: 'in_any', value: ['a', 'b'] },
+        { kind: 'field', field: `ind.${IND_TEXT}`, op: 'contains', value: 'этап' },
+        { kind: 'field', field: `ind.${IND_TEXT}`, op: 'neq', value: 'отменено' },
+        { kind: 'field', field: `ind.${IND_TEXT}`, op: 'filled' },
+        { kind: 'field', field: `ind.${IND_TEXT}`, op: 'empty' },
+        {
+          kind: 'field',
+          field: `ind.${IND_MONEY}`,
+          op: 'gte',
+          value: { amount: 100, currencyId: IND_NUM },
+        },
       ],
       ctx,
       stages,
     );
     expect(filter.sql).toContain('@>');
     expect(filter.sql).toContain('>=');
+    expect(filter.sql).toContain('ILIKE');
+    expect(fieldSql(`ind.${IND_MONEY}`, ctx).cast).toBe('numeric');
   });
 
   it('скрытый показатель в сохранённом фильтре сворачивается в false (без утечки)', () => {
