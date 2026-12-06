@@ -1,25 +1,22 @@
-import { ErrorCode } from '@nodus/contracts';
 import { describe, expect, it } from 'vitest';
 
 import { assertLetterCatalogEditable, isLetterCatalogLocked } from './letter-lock.js';
 
-describe('замок каталога писем (#55, Р4/O4)', () => {
-  it('оба направления писем заперты до #463/#464', () => {
-    expect(isLetterCatalogLocked('incoming')).toBe(true);
-    expect(isLetterCatalogLocked('outgoing')).toBe(true);
+describe('замок каталога писем (#55, #463, #464)', () => {
+  it('входящие (#463) и исходящие (#464) открыты для редактирования', () => {
+    expect(isLetterCatalogLocked('incoming')).toBe(false);
+    expect(isLetterCatalogLocked('outgoing')).toBe(false);
     expect(isLetterCatalogLocked(null)).toBe(false);
     expect(isLetterCatalogLocked('task')).toBe(false);
   });
 
-  it('правка типа письма — 409 PROCESS_TYPE_SYSTEM_LOCKED с причиной', () => {
+  it('правка входящего и исходящего писем разрешена', () => {
     expect(() =>
       assertLetterCatalogEditable({ category: 'letter', direction: 'incoming' }),
-    ).toThrowError(
-      expect.objectContaining({
-        code: ErrorCode.PROCESS_TYPE_SYSTEM_LOCKED,
-        details: expect.objectContaining({ reason: 'letter_catalog' }),
-      }),
-    );
+    ).not.toThrow();
+    expect(() =>
+      assertLetterCatalogEditable({ category: 'letter', direction: 'outgoing' }),
+    ).not.toThrow();
   });
 
   it('задачи не задеты замком', () => {

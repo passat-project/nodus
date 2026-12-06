@@ -33,6 +33,7 @@ directory.role.permissions_changed  # {roleId, permission, granted} — любо
 directory.role.members_changed  # {roleId, kind: 'user'|'department', targetId, added} — реальное изменение состава роли (#379); без audience, gateway пока не маршрутизирует (подписчики — #382)
 directory.role.access_changed  # {roleId, reason: 'membership'|'permissions', userIds} — у этих сотрудников изменился набор действующих прав роли (#866, AUD-002): auth отзывает их access-токены; gateway пока не маршрутизирует
 workflow.type_created / type_updated / type_archived / published / layout_changed  # «Процессы» (ADR-0024, реализованы #428): каталог типов и маршрутов, без audience — всем; заменяют task.type_* / task.workflow_*
+workflow.rule_disabled  # правило процесса отключилось само после серии сбоев (#448): {workflowId, ruleId, ruleName, ownerId} — уведомление владельцу пишет модуль уведомлений (kind = rule_disabled)
 task.created / updated / status_changed / stage_changed / personal_stage_changed / assigned / completed / overdue
 task.time_logged
 task.participants_changed / checklist_changed / result_set / relation_changed / deleted / timer_started / timer_stopped / timer_paused / timer_resumed  # timer_* — личные события владельца таймера (audience=[userId]), в историю задачи не идут; paused/resumed (#1049): {taskId, number, audience, entryId, userId}; повторная пауза/продолжение — семантический no-op без события и аудита
@@ -71,6 +72,7 @@ project.roster_synced  # автоматический пересчёт сост�
 project.node_created / node_updated / node_moved / node_deleted  # дерево проекта (#467, ADR-0030 «Дополнение»): папки, события — аудит-след структуры; node_created {projectId, nodeId, parentId, kindId, name} (пакет — по событию на папку), node_updated {projectId, nodeId, fields[], name?, code?, kindId?, customFieldChanges?[{fieldId, from, to}]} — fields несёт ключи `cf.<id>` изменённых атрибутов (#556), node_moved {projectId, nodeId, parentId, previousParentId}, node_deleted {projectId, nodeId, parentId}; gateway их не маршрутизирует (реалтайма структуры до пилота нет)
 project.node_kind_changed  # каталог видов папок (#556, ADR-0030 «Реализация»): {kindId, change: created|updated|archived|restored, fields[]} — каталожное, gateway рассылает в presence (О6); узлы по-прежнему без реалтайма
 project.type_changed       # каталог типов проектов (#631, Р10): {typeId, change: created|updated|archived|restored, fields[]} — форма типа и привязки атрибутов перечитываются у всех
+project.type_copied        # тип проекта создан копией (#857): {typeId, sourceTypeId} — rides рядом с type_changed(created); подписчик «Процессов» повторяет для копии исключения «где создаётся» основы (#665); каталожное, без audience
 project.archived / roles_changed / schema_published  # ADR-0030, имена зарезервированы (не эмитятся)
 crm.counterparty_created / counterparty_updated / counterparty_archived / counterparty_restored / counterparty_deleted / contact_changed  # ADR-0033, реализованы #460
 correspondence.letter_received / letter_registered / letter_closed_unregistered / letter_stage_changed / letter_updated / letter_sent  # ADR-0027
@@ -131,13 +133,16 @@ INTERNAL_ERROR      # непредвиденное (без деталей нар
 422 PROCESS_TYPE_PRESET_INVALID  {typeId, fields: CreationFieldKey[]}  # пресет ссылается на уволенного
 422 CUSTOM_FIELD_VALUE_INVALID   {issues: [{fieldId, reason: 'not_in_type' | ...}]}
 422 CUSTOM_FIELD_BINDING_INVALID {targetKind, targetId}             # привязка к архиву/глобальной переменной; неизвестная цель — 404
+422 PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT {typeId, projectId, projectTypeId}  # «где создаётся» (#665)
+422 PROCESS_TYPE_PROJECT_REQUIRED       {typeId}                    # тип только в проекте
+422 PROCESS_TYPE_FOLDER_KIND_REQUIRED   {typeId, nodeId, kindId}    # только в папке своего вида
 ```
 
 - **`clear`** приходит из трёх мест: `PATCH /tasks/:id` (срок, описание, атрибут), окно перехода (тот же писатель полей) и снятие последнего участника обязательной роли (`DELETE /tasks/:id/participants/:userId`).
 - **403, а не 409, на скрытый тип** (О7): клиент различает «нет доступа» (`view`) и «нельзя создавать» (`not_creatable`) — веб показывает разные подсказки. Внутренние вызовы без актора сохраняют 409.
 - **Смена типа** (`POST /tasks/:id/type`) требует доступа «создаёт» к целевому типу; обязательных полей не требует (О9).
 - **`GET /workflows/types`** отдаёт `config`, `creationForm` (эффективная форма опубликованного маршрута) и `viewer`; без `workflow.manage` — только видимые типы (О11). Мутации типов отвечают DTO типа.
-- **`PATCH /workflows/types/:id/config`** — разделы заменяются целиком (без `.default()`: gotcha Zod 4), событие `workflow.type_updated` с полями `config.card` / `config.access`.
+- **`PATCH /workflows/types/:id/config`** — разделы заменяются целиком (без `.default()`: gotcha Zod 4), событие `workflow.type_updated` с полями `config.card` / `config.access` / `config.creation`. `creation` (#665) — одна связь «где создаётся»: `excludedProjectTypeIds`, `folderKindId`, `withoutProject`; её правка не ставит `customizedAt` (каталог продолжает получать ревизии), а системным письмам разрешена только эта секция.
 - **`GET /tasks/:id` → `layout`** = `{hiddenBlocks, roleLabels, requiredKeys}` — собирает сервер из типа (работает и для невидимого зрителю типа).
 - **Привязки атрибутов** — `PUT`/`DELETE /custom-fields/definitions/:id/bindings/:kind/:targetId` (`kind`: `process-type|project-type|node-kind`), идемпотентны, аудит `custom_field.bind` / `custom_field.unbind`, событие `custom_field.definition_changed {fields: ['bindings']}`; снятие разрешено всегда (значения не стираются, опубликованные маршруты толерантны), bind к архивному типу процесса — 422. Полный набор привязок — `PATCH /custom-fields/definitions/:id {bindings}`.
 - **Каталог стадий** (`GET /tasks/stages`) не раскрывает типы, невидимые смотрящему (О11).

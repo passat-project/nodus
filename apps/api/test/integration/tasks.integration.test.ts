@@ -4,6 +4,7 @@ import {
   executeTransitionResultSchema,
   ErrorCode,
   Permission,
+  taskCountersSchema,
   taskDetailSchema,
   taskListItemSchema,
   taskBranchSchema,
@@ -81,7 +82,7 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks (integration)', () => {
     await fx?.cleanup();
   });
 
-  it('создание без проекта и колонки: контракт, outbox с audience, «Мой план»', async () => {
+  it('создание без проекта и колонки: контракт, outbox с audience и «Мои действия» (#438)', async () => {
     const key = `it-task-${fx.runId}`;
     const body = { title: `Принести справку ${fx.runId}`, assigneeId: bob.id };
     const res = await fx.api(alice, 'POST', '/tasks', { body, key });
@@ -101,10 +102,19 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks (integration)', () => {
     expect((event?.payload as { audience: string[] }).audience.sort()).toEqual(
       [alice.id, bob.id].sort(),
     );
-    const placements = await fx.prisma.taskPersonalPlacement.findMany({
-      where: { taskId: task.id },
-    });
-    expect(placements.map((p) => p.userId).sort()).toEqual([alice.id, bob.id].sort());
+    // Новая задача в «Ожидании» ждёт исполнителя в проекции «Мои действия» и счётчике.
+    const bobCounters = taskCountersSchema.parse(
+      await (await fx.api(bob, 'GET', '/tasks/counters')).json(),
+    );
+    expect(bobCounters.actionRequired).toBeGreaterThanOrEqual(1);
+    const bobActions = (await (
+      await fx.api(bob, 'GET', '/tasks?mode=my_actions&includePrimaryAction=true')
+    ).json()) as { items: unknown[] };
+    const found = bobActions.items
+      .map((item) => taskListItemSchema.parse(item))
+      .find((item) => item.id === task.id);
+    expect(found).toBeDefined();
+    expect(found?.primaryAction?.name).toBe('Взять в работу');
   });
 
   it('видимость: не участник получает 404', async () => {
@@ -134,11 +144,6 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks (integration)', () => {
     expect(startedBody.task.stage.systemState).toBe('active');
     // Новые кнопки нажавшего — в том же ответе (панель процесса без второго GET).
     expect(startedBody.transitions.map((t) => t.name)).toContain('Завершить');
-    const bobPlacement = await fx.prisma.taskPersonalPlacement.findUniqueOrThrow({
-      where: { taskId_userId: { taskId: parentId, userId: bob.id } },
-      include: { stage: true },
-    });
-    expect(bobPlacement.stage.systemState).toBe('active');
 
     const after = z
       .array(workflowTransitionSchema)
@@ -257,11 +262,11 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks (integration)', () => {
     expect(created.status).toBe(201);
     const task = taskListItemSchema.parse(await created.json());
     taskIds.push(task.id);
-    const closed = (await personalStages(alice)).find(
+    const closed = (await stagesOf(alice, task.type.id)).find(
       (s) => s.systemState === 'closed' && s.outcome === 'success',
     )!;
     const moved = await fx.api(alice, 'PATCH', `/tasks/${task.id}`, {
-      body: { personalStageId: closed.id, index: 0 },
+      body: { stageId: closed.id, index: 0 },
     });
     expect(moved.status).toBe(409);
     expect(apiErrorResponseSchema.parse(await moved.json()).code).toBe(
@@ -281,7 +286,8 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks (integration)', () => {
       key: `it-402-gate-${fx.runId}`,
     });
     expect(created.status).toBe(201);
-    const taskId = taskListItemSchema.parse(await created.json()).id;
+    const task = taskListItemSchema.parse(await created.json());
+    const taskId = task.id;
     taskIds.push(taskId);
     await press(alice, taskId, 'Взять в работу', 'it-402-gate-start');
     const sub = await fx.api(alice, 'POST', `/tasks/${taskId}/subtasks`, {
@@ -290,11 +296,11 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks (integration)', () => {
     });
     expect(sub.status).toBe(201);
     taskIds.push(taskListItemSchema.parse(await sub.json()).id);
-    const closed = (await personalStages(alice)).find(
+    const closed = (await stagesOf(alice, task.type.id)).find(
       (s) => s.systemState === 'closed' && s.outcome === 'success',
     )!;
     const moved = await fx.api(alice, 'PATCH', `/tasks/${taskId}`, {
-      body: { personalStageId: closed.id, index: 0 },
+      body: { stageId: closed.id, index: 0 },
     });
     expect(moved.status).toBe(409);
     const error = apiErrorResponseSchema.parse(await moved.json());
@@ -308,12 +314,15 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks (integration)', () => {
 
   it('постановщик не может утащить чужую задачу в «Завершённые» (#402)', async () => {
     const taskId = await createTask('Чужая работа', 'it-402-foreign');
+    const detail = taskDetailSchema.parse(
+      await (await fx.api(alice, 'GET', `/tasks/${taskId}`)).json(),
+    );
     await press(bob, taskId, 'Взять в работу', 'it-402-foreign-start');
-    const closed = (await personalStages(alice)).find(
+    const closed = (await stagesOf(alice, detail.type.id)).find(
       (s) => s.systemState === 'closed' && s.outcome === 'success',
     )!;
     const moved = await fx.api(alice, 'PATCH', `/tasks/${taskId}`, {
-      body: { personalStageId: closed.id, index: 0 },
+      body: { stageId: closed.id, index: 0 },
     });
     expect(moved.status).toBe(409);
     expect(apiErrorResponseSchema.parse(await moved.json()).code).toBe(
@@ -344,35 +353,33 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks (integration)', () => {
     });
     expect(cancelled.status).toBe(200);
     const afterCancel = executeTransitionResultSchema.parse(await cancelled.json()).task;
-    const closed = afterCancel.personalStageId!;
     // Перестановка внутри той же колонки — не переход и не 409.
     const moved = await fx.api(alice, 'PATCH', `/tasks/${task.id}`, {
-      body: { personalStageId: closed, index: 0 },
+      body: { stageId: afterCancel.stage.id, index: 0 },
     });
     expect(moved.status).toBe(200);
-    expect(taskListItemSchema.parse(await moved.json()).personalStageId).toBe(closed);
+    expect(taskListItemSchema.parse(await moved.json()).stage.id).toBe(afterCancel.stage.id);
   });
 
   it('создание в колонке «В работе» проходит переход, а не обходит условия (#402)', async () => {
-    const active = (await personalStages(bob)).find((s) => s.systemState === 'active')!;
+    const allStages = await stagesOf(bob);
+    const active = allStages.find((s) => s.systemState === 'active')!;
     const created = await fx.api(bob, 'POST', '/tasks', {
-      body: { title: `Сразу в работе ${fx.runId}`, assigneeId: bob.id, personalStageId: active.id },
+      body: { title: `Сразу в работе ${fx.runId}`, assigneeId: bob.id, stageId: active.id },
       key: `it-402-create-${fx.runId}`,
     });
     expect(created.status).toBe(201);
     const task = taskListItemSchema.parse(await created.json());
     taskIds.push(task.id);
     expect(task.stage.systemState).toBe('active');
-    expect(task.personalStageId).toBe(active.id);
 
     // Постановщик не исполнитель: «Взять в работу» ему не видна — отказ,
     // а не тихая стадия «В работе».
-    const ownActive = (await personalStages(alice)).find((s) => s.systemState === 'active')!;
     const denied = await fx.api(alice, 'POST', '/tasks', {
       body: {
         title: `Чужая работа ${fx.runId}`,
         assigneeId: bob.id,
-        personalStageId: ownActive.id,
+        stageId: active.id,
       },
       key: `it-402-denied-${fx.runId}`,
     });
@@ -382,9 +389,11 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks (integration)', () => {
     );
   });
 
-  async function personalStages(user: ChatUser) {
+  /** Стадии маршрута через GET /tasks/stages (замена снятого /tasks/personal-stages, #438). */
+  async function stagesOf(user: ChatUser, typeId?: string) {
+    const qs = typeId ? `?typeId=${typeId}` : '';
     return z
       .array(taskStageWithCountSchema)
-      .parse(await (await fx.api(user, 'GET', '/tasks/personal-stages')).json());
+      .parse(await (await fx.api(user, 'GET', `/tasks/stages${qs}`)).json());
   }
 });

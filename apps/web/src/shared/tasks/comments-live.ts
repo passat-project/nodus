@@ -11,6 +11,9 @@ import { create } from 'zustand';
 interface CommentsLiveState {
   exact: Record<string, number>;
   delta: Record<string, number>;
+  /** Время последнего живого сообщения в чате задачи (мс): поднимает
+   *  карточку наверх колонки канбана без лишнего сетевого рефеча (#438). */
+  touchedAt: Record<string, number>;
   setExact: (taskId: string, count: number) => void;
   bump: (taskId: string, by: number) => void;
 }
@@ -22,6 +25,7 @@ const SEEN_MAX = 1000;
 export const useCommentsLive = create<CommentsLiveState>((set) => ({
   exact: {},
   delta: {},
+  touchedAt: {},
   setExact: (taskId, count) =>
     set((s) => {
       const delta = { ...s.delta };
@@ -29,11 +33,12 @@ export const useCommentsLive = create<CommentsLiveState>((set) => ({
       return { exact: { ...s.exact, [taskId]: count }, delta };
     }),
   bump: (taskId, by) =>
-    set((s) =>
-      s.exact[taskId] !== undefined
-        ? { exact: { ...s.exact, [taskId]: Math.max(0, (s.exact[taskId] ?? 0) + by) } }
-        : { delta: { ...s.delta, [taskId]: (s.delta[taskId] ?? 0) + by } },
-    ),
+    set((s) => {
+      const touchedAt = by > 0 ? { ...s.touchedAt, [taskId]: Date.now() } : s.touchedAt;
+      return s.exact[taskId] !== undefined
+        ? { exact: { ...s.exact, [taskId]: Math.max(0, (s.exact[taskId] ?? 0) + by) }, touchedAt }
+        : { delta: { ...s.delta, [taskId]: (s.delta[taskId] ?? 0) + by }, touchedAt };
+    }),
 }));
 
 /** Учесть сообщение один раз (ключ — событие + id сообщения). */
@@ -56,4 +61,9 @@ export function displayedComments(
  *  кэша: живая дельта живёт секунду до серверного значения). */
 export function useCommentsCount(task: { id: string; commentsCount: number }): number {
   return useCommentsLive((s) => displayedComments(s, task));
+}
+
+/** Время последнего живого сообщения по taskId (для подъёма карточки наверх). */
+export function useCommentsTouchedAt(): Readonly<Record<string, number>> {
+  return useCommentsLive((s) => s.touchedAt);
 }

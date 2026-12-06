@@ -9,11 +9,18 @@ import {
   takeMessengerConversation,
   takeMessengerThread,
 } from '../../../shared/chat/messenger-nav.js';
-import { openSourceCard } from './open-notification.js';
+import { router } from '../../../app/router.js';
+import {
+  openSourceCard,
+  openSourceSection,
+  sourceCardOf,
+  sourceSectionOf,
+} from './open-notification.js';
 
 const CONV = '00000000-0000-4000-8000-0000000000e1';
 const TASK = '00000000-0000-4000-8000-0000000000e2';
 const THREAD = '00000000-0000-4000-8000-0000000000e3';
+const WF = '00000000-0000-4000-8000-0000000000e4';
 
 describe('openSourceCard (#719)', () => {
   it('мессенджер-источник пристаивает беседу и тред, карточка открывается', () => {
@@ -39,5 +46,21 @@ describe('openSourceCard (#719)', () => {
 
     expect(openCard).toHaveBeenCalledWith({ kind: 'task', id: TASK }, undefined);
     expect(takeMessengerConversation(TASK)).toBe(false);
+  });
+});
+
+describe('источник-маршрут: правило отключилось (#448)', () => {
+  it('карточки у маршрута нет — ссылка ведёт в «Автоматизацию»', () => {
+    const item = { sourceId: WF, sourceType: 'workflow' as const, conversationId: null };
+    expect(sourceCardOf(item)).toBeNull();
+    expect(sourceSectionOf(item)).toBe('/automation');
+
+    openSourceSection(item);
+    expect(vi.mocked(router.navigate)).toHaveBeenCalledWith({ to: '/automation' });
+  });
+
+  it('у записей с карточкой раздела нет — они открываются карточкой', () => {
+    expect(sourceSectionOf({ sourceType: 'task' })).toBeNull();
+    expect(sourceSectionOf({ sourceType: 'letter' })).toBeNull();
   });
 });

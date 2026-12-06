@@ -1,3 +1,5 @@
+/* eslint-disable nodus-internal/max-lines-warn -- репозиторий типов процессов: каталог и workflowIdOf выборки (#635) */
+import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client.js';
 
@@ -74,11 +76,22 @@ export class ProcessTypesRepository {
     await tx.processType.update({ where: { id }, data });
   }
 
-  /** Конфигурация типа целиком (#432): разделы заменяются, не сливаются. */
-  async updateConfig(tx: TransactionClient, id: string, config: unknown): Promise<void> {
+  /** Конфигурация типа целиком (#432): разделы заменяются, не сливаются.
+   *  `markCustomized=false` — правка только «где создаётся» (#665): это не
+   *  настройка маршрута, и системный каталог не должен считаться
+   *  настроенным вручную (иначе его ревизии замирают навсегда). */
+  async updateConfig(
+    tx: TransactionClient,
+    id: string,
+    config: unknown,
+    opts: { markCustomized?: boolean } = {},
+  ): Promise<void> {
     await tx.processType.update({
       where: { id },
-      data: { config: config as Prisma.InputJsonValue, customizedAt: new Date() },
+      data: {
+        config: config as Prisma.InputJsonValue,
+        ...(opts.markCustomized === false ? {} : { customizedAt: new Date() }),
+      },
     });
   }
 
@@ -87,6 +100,19 @@ export class ProcessTypesRepository {
       where: { name, archivedAt: null, ...(exceptId ? { id: { not: exceptId } } : {}) },
       select: { id: true },
     });
+  }
+
+  /** Типы записей, исключившие тип проекта из мест создания (#665): копия
+   *  типа проекта наследует исключения основы (#857). Обе категории — задача
+   *  и письмо; конфиг нормализует подписчик. */
+  async listExcludingProjectType(
+    projectTypeId: string,
+  ): Promise<{ id: string; config: unknown }[]> {
+    return this.prisma.$queryRaw<{ id: string; config: unknown }[]>(Prisma.sql`
+      SELECT id, config FROM process_types
+      WHERE config->'creation'->'excludedProjectTypeIds'
+        @> jsonb_build_array(${projectTypeId}::text)
+    `);
   }
 
   async maxSortOrder(): Promise<number> {
@@ -168,6 +194,8 @@ export class ProcessTypesRepository {
           sortOrder: stage.sortOrder,
           systemState: stage.systemState,
           outcome: stage.outcome,
+          // «Результат выдан» (#635): копия типа работает как оригинал.
+          resultIssued: stage.resultIssued,
           isInitial: stage.isInitial,
         },
       });
@@ -175,7 +203,7 @@ export class ProcessTypesRepository {
     }
     for (const transition of source.transitions) {
       const rules = parseRules(transition.rules);
-      const postFunctions = rules.postFunctions.map((pf) =>
+      const steps = rules.steps.map((pf) =>
         pf.kind === 'route_if' ? { ...pf, toStageId: idMap.get(pf.toStageId) ?? pf.toStageId } : pf,
       );
       await tx.workflowTransition.create({
@@ -188,7 +216,7 @@ export class ProcessTypesRepository {
           display: transition.display,
           intent: transition.intent,
           sortOrder: transition.sortOrder,
-          rules: { ...rules, postFunctions } as Prisma.InputJsonValue,
+          rules: { ...rules, steps } as Prisma.InputJsonValue,
           // Окно при нажатии — часть документа маршрута (#380): копия типа
           // несёт его вместе с правилами; коллективная кнопка (#434) — тоже,
           // иначе копия молча теряет сбор отметок.
@@ -208,20 +236,33 @@ export class ProcessTypesRepository {
           name: action.name,
           stageId: action.stageId ? (idMap.get(action.stageId) ?? null) : null,
           display: action.display,
+          intent: action.intent ?? 'service',
           sortOrder: action.sortOrder,
           rules: action.rules as Prisma.InputJsonValue,
           form: action.form as Prisma.InputJsonValue,
-          steps: (action.steps ?? []) as Prisma.InputJsonValue,
         },
       });
+    }
+    // BIZ-10: копируем правила автоматизации (`workflows.rules`) с перемапливанием id стадий
+    // и генерацией новых id правил, чтобы копия типа сохраняла всю автоматизацию оригинала.
+    if (source.id && source.id !== 'simple' && tx.workflow?.findUnique) {
+      const sourceRow = await tx.workflow.findUnique({
+        where: { id: source.id },
+        select: { rules: true },
+      });
+      if (Array.isArray(sourceRow?.rules) && sourceRow.rules.length > 0) {
+        const remapped = remapRulesStageIds(sourceRow.rules, idMap);
+        await tx.workflow.update({
+          where: { id: created.id },
+          data: { rules: remapped as Prisma.InputJsonValue },
+        });
+      }
     }
     return created.id;
   }
 
-  /** Привязки атрибутов основы → новому типу (#432; #631 — field_bindings):
-   *  копия типа работает как оригинал — окна скопированного маршрута
-   *  ссылаются на те же атрибуты, и без привязок публикация копии падала бы
-   *  `custom_field_not_in_type`. */
+  /** Привязки атрибутов основы → новому типу (#432; #631 — field_bindings; BIZ-10 —
+   *  включая `defaultFormula` и `numberOnCreate`): копия типа сохраняет формулы колонок. */
   async copyTypeBindings(
     tx: TransactionClient,
     fromTypeId: string,
@@ -229,7 +270,7 @@ export class ProcessTypesRepository {
   ): Promise<void> {
     const rows = await tx.fieldBinding.findMany({
       where: { targetKind: 'process_type', targetId: fromTypeId },
-      select: { definitionId: true },
+      select: { definitionId: true, defaultFormula: true, numberOnCreate: true },
     });
     if (rows.length === 0) return;
     await tx.fieldBinding.createMany({
@@ -237,6 +278,10 @@ export class ProcessTypesRepository {
         definitionId: row.definitionId,
         targetKind: 'process_type',
         targetId: toTypeId,
+        ...(row.defaultFormula !== null && row.defaultFormula !== undefined
+          ? { defaultFormula: row.defaultFormula as Prisma.InputJsonValue }
+          : {}),
+        numberOnCreate: row.numberOnCreate ?? false,
       })),
       skipDuplicates: true,
     });
@@ -276,6 +321,7 @@ const SIMPLE_WORKFLOW: LoadedWorkflow = {
       sortOrder: 0,
       isInitial: true,
       outcome: null,
+      resultIssued: false,
     },
     {
       id: 's-wip',
@@ -288,6 +334,7 @@ const SIMPLE_WORKFLOW: LoadedWorkflow = {
       sortOrder: 1,
       isInitial: false,
       outcome: null,
+      resultIssued: false,
     },
     {
       id: 's-done',
@@ -300,6 +347,7 @@ const SIMPLE_WORKFLOW: LoadedWorkflow = {
       sortOrder: 2,
       isInitial: false,
       outcome: 'success',
+      resultIssued: false,
     },
   ],
   transitions: [
@@ -330,3 +378,34 @@ const SIMPLE_WORKFLOW: LoadedWorkflow = {
     },
   ],
 };
+
+/**
+ * Перемапливает `stageId`/`toStageId` внутри JSONB-правил маршрута при копировании
+ * типа процесса и назначает новым правилам свежие UUID (BIZ-10).
+ */
+function remapRulesStageIds(
+  rules: readonly unknown[],
+  stageIdMap: ReadonlyMap<string, string>,
+): unknown[] {
+  const remapNode = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(remapNode);
+    if (!value || typeof value !== 'object') return value;
+    const obj = value as Record<string, unknown>;
+    const copy: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if ((k === 'stageId' || k === 'toStageId') && typeof v === 'string') {
+        copy[k] = stageIdMap.get(v) ?? v;
+      } else {
+        copy[k] = remapNode(v);
+      }
+    }
+    return copy;
+  };
+  return rules.map((raw) => {
+    const remapped = remapNode(raw);
+    if (remapped && typeof remapped === 'object' && !Array.isArray(remapped)) {
+      return { ...(remapped as Record<string, unknown>), id: randomUUID() };
+    }
+    return remapped;
+  });
+}

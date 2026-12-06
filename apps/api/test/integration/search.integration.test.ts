@@ -2,7 +2,7 @@
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   Permission,
   SEARCH_LIMITS,
@@ -14,7 +14,6 @@ import {
 
 import { AppModule } from '../../src/app.module.js';
 import { PrismaService } from '../../src/core/database/prisma.service.js';
-import { Prisma } from '../../src/generated/prisma/client.js';
 import { FeatureFlagService } from '../../src/core/feature-flags/feature-flag.service.js';
 import { SearchIndexService } from '../../src/modules/search/search-index.service.js';
 import { SearchService } from '../../src/modules/search/search.service.js';
@@ -25,7 +24,11 @@ import {
   type TaskViewerReader,
 } from '../../src/modules/tasks/ports/task-viewer.port.js';
 import { ensureTestDatabase } from './test-db.js';
-import { runSearchAttachmentsScenario } from './search-attachments.integration.helper.js';
+import {
+  assertSearchAnalyticsRecorded,
+  assertSearchUsesTsvGinIndex,
+  runSearchAttachmentsScenario,
+} from './search-attachments.integration.helper.js';
 
 /**
  * Интеграционный контур поиска (#952, P2): реальные PostgreSQL и граф
@@ -355,6 +358,7 @@ describe('Поиск по порталу (#952, P2)', () => {
       hiddenProjectIds: scope.hiddenProjectIds,
       deciderTaskIds: scope.deciderTaskIds,
       pressTaskIds: scope.pressTaskIds,
+      restrictedTypeIds: scope.restrictedTypeIds,
     };
     const rows = await prisma.task.findMany({
       where: {
@@ -415,6 +419,8 @@ describe('Поиск по порталу (#952, P2)', () => {
         confidential: true,
         registrarId: alice.id as string | null,
         addresseeId: bob.id as string | null,
+        executorId: null as string | null,
+        resolverId: null as string | null,
       },
       {
         id: letterIds.unregistered,
@@ -422,6 +428,8 @@ describe('Поиск по порталу (#952, P2)', () => {
         confidential: false,
         registrarId: null as string | null,
         addresseeId: null as string | null,
+        executorId: null as string | null,
+        resolverId: null as string | null,
       },
     ];
     const participants = new Set([carol.id]);
@@ -436,6 +444,8 @@ describe('Поиск по порталу (#952, P2)', () => {
               confidential: row.confidential,
               registrarId: row.registrarId,
               addresseeId: row.addresseeId,
+              executorId: row.executorId,
+              resolverId: row.resolverId,
             },
             participants,
           ),
@@ -501,8 +511,6 @@ describe('Поиск по порталу (#952, P2)', () => {
   });
 
   it('курсор листает без потерь и повторов', async () => {
-    // У Carol две видимые задачи (участие + видимый проект) — страница из
-    // одной строки оставляет `nextCursor`.
     const first = await run(carol, { q: WORD, types: ['task'], limit: 1 });
     expect(first.items).toHaveLength(1);
     expect(first.nextCursor).not.toBeNull();
@@ -516,31 +524,11 @@ describe('Поиск по порталу (#952, P2)', () => {
     expect(idsOf(second).some((id) => firstIds.has(id))).toBe(false);
   });
 
-  it('FTS-нога использует GIN-индекс (SQL-функция инлайнится — индекс по раскрытому выражению)', async () => {
-    const plan = await prisma.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off');
-      return tx.$queryRaw<{ 'QUERY PLAN': unknown }[]>(Prisma.sql`
-        EXPLAIN (FORMAT JSON)
-        SELECT 1 FROM search_documents
-        WHERE search_tsv(title, body, keywords) @@ websearch_to_tsquery('russian', ${WORD})
-      `);
-    });
-    expect(JSON.stringify(plan)).toContain('search_documents_tsv_expr_idx');
-  });
+  it('FTS-нога использует GIN-индекс (SQL-функция инлайнится — индекс по раскрытому выражению)', () =>
+    assertSearchUsesTsvGinIndex(prisma, WORD));
 
-  it('аналитика записывается, сбой журнала не ломает выдачу', async () => {
-    const before = await prisma.searchQuery.count({ where: { actorId: alice.id } });
-    await run(alice, { q: WORD });
-    // Запись аналитики fire-and-forget: фиксированных 150 мс под нагрузкой CI
-    // не хватало (#1106) — ждём роста счётчика поллингом, как аудит (#520).
-    await vi.waitFor(
-      async () => {
-        const after = await prisma.searchQuery.count({ where: { actorId: alice.id } });
-        expect(after).toBeGreaterThan(before);
-      },
-      { timeout: 5_000, interval: 50 },
-    );
-  });
+  it('аналитика записывается, сбой журнала не ломает выдачу', () =>
+    assertSearchAnalyticsRecorded({ prisma, actor: alice, word: WORD, run }));
 
   it('вложения чатов (PDF/скриншот), вложения БЗ, spaceIds, изоляция прав и OCR-опечатка (#1250)', () =>
     runSearchAttachmentsScenario({ prisma, index, alice, bob, runTag: RUN, run, idsOf }));

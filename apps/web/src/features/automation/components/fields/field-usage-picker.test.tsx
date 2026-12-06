@@ -59,6 +59,7 @@ const EMPTY: CustomFieldBindings = {
   processTypeIds: [],
   projectTypeIds: [],
   nodeKindIds: [],
+  registryIds: [],
   employeeCard: false,
 };
 
@@ -134,6 +135,7 @@ describe('пикер «Где используется» (#631)', () => {
       processTypeIds: [TASK_A],
       projectTypeIds: [],
       nodeKindIds: [],
+      registryIds: [],
       employeeCard: false,
     });
   });
@@ -177,12 +179,13 @@ describe('пикер «Где используется» (#631)', () => {
       processTypeIds: [TASK_A, LETTER_A],
       projectTypeIds: [],
       nodeKindIds: [],
+      registryIds: [],
       employeeCard: false,
     });
   });
 
   it('виды папок выбираются своим списком; пустая группа не кликается', () => {
-    const onChange = renderPicker({ ...EMPTY, nodeKindIds: [NODE_A] });
+    const onChange = renderPicker({ ...EMPTY, nodeKindIds: [NODE_A], registryIds: [] });
 
     expect(screen.getByText('1/1')).toBeTruthy();
     const kinds = screen.getByRole('checkbox', { name: ui.customFields.bind.groupNodeKinds });

@@ -1,11 +1,20 @@
-import { Inject, Injectable } from '@nestjs/common';
-import type { NumberContainer, NumberContainerHit, NumberContainerRef } from '@nodus/contracts';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
+import {
+  ui,
+  type NumberContainer,
+  type NumberContainerHit,
+  type NumberContainerRef,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import {
   FIELD_BINDING_TARGET_READER,
   type FieldBindingTargetReader,
 } from '../../projects/ports/field-binding-targets.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
@@ -29,6 +38,9 @@ export class NumberRefService {
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(NUMBER_HOST_REGISTRY) private readonly hosts: NumberHostRegistry,
     private readonly hydrator: CustomFieldRefsHydrator,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {}
 
   /** Строки условий счёта в порядке правила. */
@@ -38,13 +50,15 @@ export class NumberRefService {
     containers: readonly NumberContainer[],
     actor: NumberActor,
   ): Promise<NumberContainerRef[]> {
-    const [nodeKinds, projectTypes, definitions] = await Promise.all([
+    const [nodeKinds, projectTypes, definitions, registryRefs] = await Promise.all([
       this.targets.nodeKinds(),
       this.targets.projectTypes(),
       this.definitions.list(tx),
+      this.registries ? this.registries.listRefs(undefined, tx) : Promise.resolve([]),
     ]);
     const kindById = new Map(nodeKinds.map((kind) => [kind.id, kind.name]));
     const typeById = new Map(projectTypes.map((type) => [type.id, type.name]));
+    const registryById = new Map(registryRefs.map((reg) => [reg.id, reg.name]));
     const definitionByNumber = new Map(definitions.map((row) => [row.number, row]));
     const out: NumberContainerRef[] = [];
     for (const [index, hit] of hits.entries()) {
@@ -70,14 +84,44 @@ export class NumberRefService {
           break;
         case 'type': {
           const [type] = await this.catalog.typeRefs([hit.id]);
-          out.push({
-            entity: hit.entity,
-            id: hit.id,
-            name: type?.name ?? kindById.get(hit.id) ?? typeById.get(hit.id) ?? 'Тип записи',
-            path: [],
-            hidden: false,
-            deleted: !type && !kindById.has(hit.id) && !typeById.has(hit.id),
-          });
+          const baseName = type?.name ?? kindById.get(hit.id) ?? typeById.get(hit.id);
+          if (baseName) {
+            out.push({
+              entity: hit.entity,
+              id: hit.id,
+              name: baseName,
+              path: [],
+              hidden: false,
+              deleted: false,
+            });
+            break;
+          }
+          // Реестр: проверяем право просмотра актора, чтобы не раскрывать название скрытого (#636, SEC-5).
+          if (registryById.has(hit.id)) {
+            const visible = this.registries
+              ? await this.registries.canViewRegistry(hit.id, actor)
+              : false;
+            out.push({
+              entity: hit.entity,
+              id: hit.id,
+              name: visible ? registryById.get(hit.id)! : ui.registries.hiddenRegistryName,
+              path: [],
+              hidden: !visible,
+              deleted: false,
+            });
+            break;
+          }
+          const hostRef = await this.hosts.resolveRef(tx, hit, actor);
+          out.push(
+            hostRef ?? {
+              entity: hit.entity,
+              id: hit.id,
+              name: 'Тип записи',
+              path: [],
+              hidden: false,
+              deleted: true,
+            },
+          );
           break;
         }
         case 'value': {

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import type {
   AuthUser,
@@ -20,9 +20,13 @@ import {
   WORKFLOW_ENGINE,
   type WorkflowEnginePort,
 } from '../../workflows/ports/workflow-engine.port.js';
+import {
+  WORKFLOW_STEP_INPUTS,
+  type WorkflowStepInputsReader,
+} from '../../workflows/ports/workflow-step-inputs.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
-import { actorRoles, audienceIds, planHolderIds, taskAccess } from '../access/task-access.js';
-import { Placements } from '../personal/placements.js';
+import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
+import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksService } from '../tasks/tasks.service.js';
 
@@ -61,13 +65,14 @@ export class TaskTransitionsService {
   constructor(
     private readonly txRunner: TransactionRunner,
     private readonly query: TasksQueryService,
-    private readonly placements: Placements,
     private readonly taskService: TasksService,
     @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
+    @Inject(WORKFLOW_STEP_INPUTS) private readonly stepInputs: WorkflowStepInputsReader,
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     private readonly events: EventBus,
     private readonly logger: PinoLogger,
+    @Optional() private readonly holders?: TaskHoldersService,
   ) {
     this.logger.setContext(TaskTransitionsService.name);
   }
@@ -77,10 +82,9 @@ export class TaskTransitionsService {
    *  человек может поправить, в тело уйдёт значением. */
   async listFor(user: AuthUser, taskId: string): Promise<WorkflowTransition[]> {
     await this.query.visibleRow(user, taskId);
-    return this.txRunner.run(async (tx) => {
-      const transitions = await this.engine.available(tx, taskId, 'task', user);
-      return this.withPrefill(transitions, taskId, user, tx);
-    });
+    return this.txRunner.run(async (tx) =>
+      this.buttonsFor(tx, taskId, user, await this.engine.available(tx, taskId, 'task', user)),
+    );
   }
 
   /** GET /tasks/:id/actions — действия без смены статуса (#633), видимые
@@ -88,10 +92,46 @@ export class TaskTransitionsService {
    *  Формульные слоты окна получают префилл — как у кнопки-перехода. */
   async listActionsFor(user: AuthUser, taskId: string): Promise<WorkflowAction[]> {
     await this.query.visibleRow(user, taskId);
-    return this.txRunner.run(async (tx) => {
-      const actions = await this.engine.availableActions(tx, taskId, 'task', user);
-      return this.withActionPrefill(actions, taskId, user, tx);
+    return this.txRunner.run(async (tx) =>
+      this.actionsFor(
+        tx,
+        taskId,
+        user,
+        await this.engine.availableActions(tx, taskId, 'task', user),
+      ),
+    );
+  }
+
+  /** Кнопки карточки для клиента: префилл формульных слотов окна (#632) и
+   *  окно дозаполнения шагов создания задач (#436) — одна точка, чтобы
+   *  кэш веба не разошёлся с первым открытием панели. */
+  private async buttonsFor(
+    tx: TransactionClient,
+    taskId: string,
+    user: AuthUser,
+    transitions: readonly WorkflowTransition[],
+  ): Promise<WorkflowTransition[]> {
+    const prefilled = await this.withPrefill(transitions, taskId, user, tx);
+    const decorated = await this.stepInputs.decorate(tx, { kind: 'task', id: taskId }, user, {
+      transitions: prefilled,
+      actions: [],
     });
+    return decorated.transitions;
+  }
+
+  /** То же для действий (#633): окно действия — тот же конструктор полей. */
+  private async actionsFor(
+    tx: TransactionClient,
+    taskId: string,
+    user: AuthUser,
+    actions: readonly WorkflowAction[],
+  ): Promise<WorkflowAction[]> {
+    const prefilled = await this.withActionPrefill(actions, taskId, user, tx);
+    const decorated = await this.stepInputs.decorate(tx, { kind: 'task', id: taskId }, user, {
+      transitions: [],
+      actions: prefilled,
+    });
+    return decorated.actions;
   }
 
   /** Префилл формульных слотов: ошибка/пусто — слот остаётся пустым (Р13).
@@ -178,11 +218,6 @@ export class TaskTransitionsService {
     const access = taskAccess(actorRoles(row, user.id), user.permissions);
     const assigneeId = access.canEdit ? body.form?.fields?.assigneeId : undefined;
     if (assigneeId) await this.taskService.assertActiveUsers([assigneeId]);
-    // Личные маршруты держателей готовятся ДО транзакции (ensurePersonal);
-    // новый ответственный из окна — тоже держатель плана (как в PATCH).
-    await this.placements.prepare(
-      planHolderIds({ ...row, assigneeId: assigneeId ?? row.assigneeId }),
-    );
     let assignedNumbers: { fieldId: string; display: string }[] | undefined;
     const transitions = await this.txRunner.run(async (tx) => {
       // Единый порядок блокировок (#541): проект → задача. Иначе переход
@@ -193,13 +228,16 @@ export class TaskTransitionsService {
       // при открытом раунде обычный переход отклоняется (ADR-0025 п.5).
       const execution = await this.engine.execute(tx, taskId, 'task', user, { transitionId }, body);
       assignedNumbers = execution.assignedNumbers;
+      // Синхронный пересчёт «Моих действий» в той же транзакции (#438):
+      // сразу после нажатия кнопки задача уходит/приходит в счётчик и доску.
+      if (this.holders) await this.holders.recompute(tx, taskId);
       // Кнопки после действия уезжают в кэш веба — с тем же префиллом, что
       // и в listFor: иначе следующее окно откроется с пустыми слотами.
-      return this.withPrefill(
-        await this.engine.available(tx, taskId, 'task', user),
+      return this.buttonsFor(
+        tx,
         taskId,
         user,
-        tx,
+        await this.engine.available(tx, taskId, 'task', user),
       );
     });
     return {
@@ -223,6 +261,9 @@ export class TaskTransitionsService {
         form: body.form,
         ...(body.override !== undefined ? { override: body.override } : {}),
         ...(body.reason !== undefined ? { reason: body.reason } : {}),
+        ...(body.confirmEmptyNumberParts !== undefined
+          ? { confirmEmptyNumberParts: body.confirmEmptyNumberParts }
+          : {}),
       });
       // Журнал и лента задачи видят нажатие как событие (I3): статус тот же,
       // поэтому отдельное событие, а не stage_changed.
@@ -243,11 +284,12 @@ export class TaskTransitionsService {
         },
         { actorId: user.id, aggregateType: 'task', aggregateId: taskId },
       );
-      return this.withPrefill(
-        await this.engine.available(tx, taskId, 'task', user),
+      if (this.holders) await this.holders.recompute(tx, taskId);
+      return this.buttonsFor(
+        tx,
         taskId,
         user,
-        tx,
+        await this.engine.available(tx, taskId, 'task', user),
       );
     });
     return { task: await this.taskService.listItem(user, taskId), transitions };

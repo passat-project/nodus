@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { RealtimeEnvelope } from '@nodus/contracts';
+import { TASK_EVENTS, type RealtimeEnvelope } from '@nodus/contracts';
 
 import { resetRecentInvalidations } from '../api/task-invalidate.js';
 import { useAuthStore } from '../auth-store.js';
@@ -256,9 +256,25 @@ describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () =>
     expect(keys).toContain(JSON.stringify(['tasks', 'transitions', 't-1']));
     // Досок в кэше нет — колонки не рефечатся; стадия сменилась → счётчики.
     expect(keys).not.toContain(JSON.stringify(['tasks', 'kanban']));
-    expect(keys).toContain(JSON.stringify(['tasks', 'personal-stages']));
+    expect(keys).toContain(JSON.stringify(['tasks', 'counters']));
+    expect(keys).toContain(JSON.stringify(['tasks', 'stages']));
     expect(keys).toContain(JSON.stringify(['tasks', 'list-pages']));
     expect(new Set(keys).size).toBe(keys.length);
+    invalidator.dispose();
+    vi.useRealTimers();
+  });
+
+  it('task.holders_changed (#438): инвалидирует счётчики, стадии, доски и журнал', () => {
+    vi.useFakeTimers();
+    const { client, invalidateQueries } = fakeQueryClient();
+    const invalidator = createRealtimeInvalidator(client as never);
+    invalidator.handle(envelope(TASK_EVENTS.HOLDERS_CHANGED, { taskId: 't-1' }));
+    flushWindows();
+    const keys = invalidateQueries.mock.calls.map((c) => JSON.stringify(c[0].queryKey));
+    expect(keys).toContain(JSON.stringify(['tasks', 'counters']));
+    expect(keys).toContain(JSON.stringify(['tasks', 'stages']));
+    expect(keys).toContain(JSON.stringify(['tasks', 'kanban']));
+    expect(keys).toContain(JSON.stringify(['tasks', 'list-pages']));
     invalidator.dispose();
     vi.useRealTimers();
   });

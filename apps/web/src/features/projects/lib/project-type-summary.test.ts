@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { NodeKind, ProjectType } from '@nodus/contracts';
+import type { NodeKind, ProcessType, ProjectType } from '@nodus/contracts';
+import { normalizeTypeConfig, ui } from '@nodus/contracts';
 
 import {
+  creationSummary,
   kindsSummary,
   kindIdsAfterToggle,
   typeMeta,
@@ -38,6 +40,43 @@ function type(overrides: Partial<ProjectType> = {}): ProjectType {
   };
 }
 
+function processType(id: string, excluded: string[] = []): ProcessType {
+  return {
+    id,
+    code: id,
+    name: id,
+    category: 'task',
+    direction: null,
+    icon: 'square-check',
+    color: 'neutral',
+    description: '',
+    creatable: true,
+    isSystem: false,
+    sortOrder: 0,
+    archivedAt: null,
+    workflowId: '42000000-0000-4000-8000-000000000001',
+    config: normalizeTypeConfig({
+      creation: { excludedProjectTypeIds: excluded, folderKindId: null, withoutProject: true },
+    }),
+    creationForm: { fields: [], chips: [] },
+    viewer: { canView: true, canCreate: true },
+    numbering: null,
+  } as ProcessType;
+}
+
+describe('creationSummary (#665)', () => {
+  it('пусто, всё разрешено и «N из M»', () => {
+    const projectType = type();
+    expect(creationSummary(projectType, [])).toBe(ui.automation.creationScope.projectSummaryNone);
+    expect(creationSummary(projectType, [processType('a')])).toBe(
+      ui.automation.creationScope.projectSummaryAll,
+    );
+    expect(
+      creationSummary(projectType, [processType('a'), processType('b', [projectType.id])]),
+    ).toBe('Разрешены 1 из 2');
+  });
+});
+
 describe('visibleTypeKinds', () => {
   it('живые виды + уже привязанные архивные, чужие архивные не показываются', () => {
     const kinds = [
@@ -53,18 +92,18 @@ describe('visibleTypeKinds', () => {
 });
 
 describe('typeMeta', () => {
-  it('счётчик видов — как мета строки «Процессов»', () => {
+  it('счётчик типов папок — как мета строки «Процессов»', () => {
     const kinds = [kind(), kind({ id: OTHER_KIND, name: 'Раздел' })];
-    expect(typeMeta(type({ kindIds: null }), kinds)).toBe('2 вида');
-    expect(typeMeta(type({ kindIds: [KIND] }), kinds)).toBe('1 вид');
-    expect(typeMeta(type({ kindIds: [] }), kinds)).toBe('0 видов');
+    expect(typeMeta(type({ kindIds: null }), kinds)).toBe('2 типа');
+    expect(typeMeta(type({ kindIds: [KIND] }), kinds)).toBe('1 тип');
+    expect(typeMeta(type({ kindIds: [] }), kinds)).toBe('0 типов');
   });
 });
 
 describe('kindsSummary', () => {
-  it('null — «Все виды · N», явный список — «K из N»', () => {
+  it('null — «Все типы · N», явный список — «K из N»', () => {
     const kinds = [kind(), kind({ id: OTHER_KIND, name: 'Раздел' })];
-    expect(kindsSummary(type({ kindIds: null }), kinds)).toBe('Все виды · 2');
+    expect(kindsSummary(type({ kindIds: null }), kinds)).toBe('Все типы · 2');
     expect(kindsSummary(type({ kindIds: [KIND] }), kinds)).toBe('1 из 2');
     expect(kindsSummary(type({ kindIds: [] }), kinds)).toBe('0 из 2');
   });

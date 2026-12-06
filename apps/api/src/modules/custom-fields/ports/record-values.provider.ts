@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import type {
   FormulaHostKind,
   FormulaRelationDirection,
@@ -15,6 +15,10 @@ import {
   type ProjectFormulaValues,
 } from '../../projects/ports/project-formula-values.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
+  REGISTRY_FORMULA_VALUES,
+  type RegistryFormulaValues,
+} from '../../registries/ports/registry-formula-values.port.js';
 import {
   TASK_FORMULA_VALUES,
   type TaskFormulaValues,
@@ -37,6 +41,9 @@ export class RecordValuesProvider implements RecordValuesReader {
     @Inject(PROJECT_FORMULA_VALUES) private readonly projects: ProjectFormulaValues,
     @Inject(LETTER_FORMULA_VALUES) private readonly letters: LetterFormulaValues,
     @Inject(PROJECT_READER) private readonly projectsReader: ProjectReader,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_FORMULA_VALUES))
+    private readonly registries?: RegistryFormulaValues,
   ) {}
 
   async record(
@@ -50,6 +57,14 @@ export class RecordValuesProvider implements RecordValuesReader {
         return this.tasks.record(id, opts, tx);
       case 'letter':
         return this.letters.record(id, opts, tx);
+      case 'registry_row': {
+        if (!this.registries) return null;
+        // Чтение самой строки-хоста в системном контексте (материализация default_formula,
+        // lockedFieldIds, правила) разрешено для любого неархивного реестра; внешние
+        // ссылки (`ref_field`, без `asHost`) сохраняют строгий SEC-1.
+        const regOpts = !opts?.actor && opts?.asHost ? { unrestricted: true } : opts;
+        return this.registries.record(id, regOpts, tx);
+      }
       case 'project': {
         // Секретный проект не виден актору — 404 без оракула (Р7).
         if (opts?.actor) {

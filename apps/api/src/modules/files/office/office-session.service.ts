@@ -2,7 +2,10 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { AuthUser, OfficeMode, OfficeSession, OfficeVersionList } from '@nodus/contracts';
 import { ErrorCode, fileExtension, isOfficeTextFormat, officeFormat } from '@nodus/contracts';
 
-import { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
+import {
+  DOCUMENT_URL_TTL_SECONDS,
+  SignedUrlService,
+} from '../../../core/crypto/signed-url.service.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FileAccessRegistry } from '../../../core/ports/file-access.registry.js';
 import type { FileObjectRow } from '../files.repository.js';
@@ -128,8 +131,12 @@ export class OfficeSessionService {
       // Текстовые форматы — c office=1: контент-эндпоинт отдаст UTF-8+BOM,
       // иначе DS повисает на невидимом диалоге выбора кодировки (29.09).
       // Флаг входит в подпись ссылки (#1007): к обычной ссылке его не добавить.
+      // SEC-03 / SEC-07: закрепляем конкретную версию `?v=` и короткий TTL (30 мин),
+      // чтобы конфиг сессии не открывал будущие версии и не жил сутки после отзыва.
       url: `${this.config.apiInternalUrl}${this.signedUrls.fileContentUrl(file.id, {
         office: isOfficeTextFormat(file.name),
+        version: file.version,
+        ttlSeconds: DOCUMENT_URL_TTL_SECONDS,
       })}`,
       permissions: { edit: effectiveMode === 'edit', download: true, print: true },
     };

@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- стор документа маршрута: история (undo), выделение и операции всех разделов документа (статусы, кнопки, действия, правила) — одна точка коммита */
 import { create } from 'zustand';
 import type {
   CreationForm,
@@ -24,6 +25,7 @@ import {
   removeAction as removeActionOp,
   type RouteDocActionOps,
 } from './route-doc-actions.js';
+import { createRuleOps, type RouteDocRuleOps } from './route-doc-rules.js';
 import { freezeLayout, settleLabels, settleLoops } from './route-doc-layout.js';
 import { adoptedLayoutState, loadedState } from './route-doc-load.js';
 
@@ -38,7 +40,7 @@ import type { CanvasConnection, SelectionRef } from './route-doc-types.js';
 
 export type { CanvasConnection, SelectionRef } from './route-doc-types.js';
 
-interface RouteDocState extends RouteDocActionOps {
+interface RouteDocState extends RouteDocActionOps, RouteDocRuleOps {
   workflowId: string;
   baseVersion: number;
   document: WorkflowDraftDocument;
@@ -155,7 +157,7 @@ export function createRouteDocStore(workflowId: string) {
     };
     const dropSelectionOf = (ids: ReadonlySet<string>) => {
       const selection = get().selection;
-      return selection && selection.kind !== 'creation' && ids.has(selection.id) ? null : selection;
+      return selection && ids.has(selection.id) ? null : selection;
     };
 
     return {
@@ -197,6 +199,7 @@ export function createRouteDocStore(workflowId: string) {
           color: 'neutral',
           systemState: band,
           outcome: band === 'closed' ? 'success' : null,
+          resultIssued: false,
           isInitial: doc.stages.every((st) => !st.isInitial) && band === 'backlog',
           sortOrder: 0,
         };
@@ -278,6 +281,12 @@ export function createRouteDocStore(workflowId: string) {
       },
 
       setTransitionPrimary: (id) => commit(ops.setTransitionPrimary(get().document, id)),
+
+      ...createRuleOps({
+        getDocument: () => get().document,
+        commitDoc: (doc, coalesce) => commit(doc, {}, coalesce),
+        newName: ui.automation.rulesUi.newName,
+      }),
 
       ...createActionOps({
         getDocument: () => get().document,

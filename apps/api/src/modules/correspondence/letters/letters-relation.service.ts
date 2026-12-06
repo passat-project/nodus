@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
@@ -16,7 +16,8 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
-import { canRegisterLetters, canViewLetter } from '../access/letter-access.js';
+import { canManageRelations, canRegisterLetters, canViewLetter } from '../access/letter-access.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LetterRelationsRepository } from './letter-relations.repository.js';
 import { LettersQueryService } from './letters-query.service.js';
 import { LettersRepository } from './letters.repository.js';
@@ -50,6 +51,7 @@ export class LettersRelationService {
     private readonly tree: LettersTreeService,
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   treeOf(user: AuthUser, letterId: string): Promise<LetterTreeResponse> {
@@ -61,9 +63,9 @@ export class LettersRelationService {
     letterId: string,
     body: LetterRelationCreateBody,
   ): Promise<LetterDetail> {
-    await this.query.visibleRow(user, letterId);
-    if (!canRegisterLetters(user)) {
-      throw DomainException.forbidden('Letter registration permission required');
+    const letter = await this.query.visibleRow(user, letterId);
+    if (!canManageRelations(user, letter)) {
+      throw DomainException.forbidden('Letter relation management is forbidden');
     }
     const target = await this.targetOf(user, body.relatedLetterId);
     if (target.id === letterId) relationFail('cycle');
@@ -72,6 +74,15 @@ export class LettersRelationService {
       // Порядок блокировок — по id (deadlock-free): встречные связи A→B и
       // B→A сериализуются, вторая транзакция видит свежую цепочку.
       await this.relations.lockLetters(tx, [letterId, target.id]);
+      // Повторная проверка права под замком (TOCTOU, #464): пока запрос шёл,
+      // черновик исходящего мог выйти на согласование.
+      const fresh = await this.repo.findDetailById(letterId, tx);
+      if (!fresh || fresh.deletedAt !== null) {
+        throw DomainException.notFound('Letter not found');
+      }
+      if (!canManageRelations(user, fresh)) {
+        throw DomainException.forbidden('Letter relation management is forbidden');
+      }
       if (await this.reaches(tx, target.id, letterId)) relationFail('cycle');
       const existing = await this.relations.relationOf(tx, letterId, body.kind);
       if (existing?.relatedLetterId === target.id) return;
@@ -92,28 +103,77 @@ export class LettersRelationService {
           source: 'manual',
         });
       }
+      // Монотонность грифа: исходящий ответ (`direction === 'outgoing'`, `reply_to`)
+      // на конфиденциальное письмо обязан автоматически унаследовать `confidential: true`.
+      // Открытое входящее по канону #461 Р4 остаётся видимым с маскировкой поля `replyTo`.
+      const freshTarget =
+        body.kind === 'reply_to' && fresh.direction === 'outgoing'
+          ? await this.repo.findDetailById(target.id, tx)
+          : null;
+      if (freshTarget?.confidential && !fresh.confidential) {
+        await this.repo.update(tx, letterId, { confidential: true });
+        const fileIds = await this.repo.fileIds(letterId, tx);
+        const updRouting = this.audience
+          ? await this.audience.routingFor({ ...fresh, confidential: true }, tx)
+          : {};
+        await this.eventBus.emit(
+          tx,
+          CORRESPONDENCE_EVENTS.LETTER_UPDATED,
+          {
+            letterId,
+            changes: [{ field: 'confidential', from: 'false', to: 'true' }],
+            confidential: true,
+            ...(fileIds.length > 0 ? { fileIds } : {}),
+            ...updRouting,
+          },
+          { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
+        );
+      }
+      const routing = this.audience
+        ? await this.audience.routingFor(
+            freshTarget?.confidential ? { ...fresh, confidential: true } : fresh,
+            tx,
+          )
+        : {};
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
-        { letterId, relatedLetterId: target.id, kind: body.kind, action },
+        { letterId, relatedLetterId: target.id, kind: body.kind, action, ...routing },
         { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
       );
     });
     return this.query.detail(user, letterId);
   }
 
-  /** Снятие связи: канцелярия, в том числе авто-связь (обещание #56 —
-   *  ошибочную склейку можно убрать); несуществующая связь — тоже 204. */
+  /** Снятие связи: канцелярия всегда, автор — в черновике исходящего (#464);
+   *  несуществующая связь — тоже 204. */
   async unlink(user: AuthUser, letterId: string, relationId: string): Promise<void> {
-    await this.query.visibleRow(user, letterId);
-    if (!canRegisterLetters(user)) {
-      throw DomainException.forbidden('Letter registration permission required');
+    const letter = await this.query.visibleRow(user, letterId);
+    if (!canManageRelations(user, letter)) {
+      throw DomainException.forbidden('Letter relation management is forbidden');
     }
     await this.txRunner.run(async (tx) => {
       await this.relations.lockLetters(tx, [letterId]);
+      // Повторная проверка права под замком (TOCTOU, #464).
+      const fresh = await this.repo.findDetailById(letterId, tx);
+      if (!fresh || fresh.deletedAt !== null) {
+        throw DomainException.notFound('Letter not found');
+      }
+      if (!canManageRelations(user, fresh)) {
+        throw DomainException.forbidden('Letter relation management is forbidden');
+      }
       const link = await this.relations.relationById(tx, letterId, relationId);
       if (!link) return;
+      // Монотонность грифа: автор черновика исходящего без права регистрации не может
+      // отвязать `reply_to` от конфиденциального письма (иначе потом снимет гриф).
+      if (link.kind === 'reply_to' && fresh.direction === 'outgoing' && !canRegisterLetters(user)) {
+        const related = await this.repo.findDetailById(link.relatedLetterId, tx);
+        if (related?.confidential) {
+          throw DomainException.forbidden('Only registrar can unlink reply to confidential letter');
+        }
+      }
       await this.relations.unlinkRelation(tx, relationId);
+      const routing = this.audience ? await this.audience.routingFor(fresh, tx) : {};
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
@@ -122,17 +182,19 @@ export class LettersRelationService {
           relatedLetterId: link.relatedLetterId,
           kind: link.kind as LetterRelationKind,
           action: 'unlinked',
+          ...routing,
         },
         { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
       );
     });
   }
 
-  /** Видимо ли письмо актору (конфиденциальные — по участникам). */
+  /** Видимо ли письмо актору (конфиденциальные и черновики исходящих — по участникам). */
   private async visibleToActor(user: AuthUser, id: string): Promise<boolean> {
     const row = await this.repo.findDetailById(id);
     if (!row || row.deletedAt !== null) return false;
-    const members = row.confidential
+    const needMembers = row.confidential || row.direction === 'outgoing';
+    const members = needMembers
       ? new Set((await this.repo.participants(id)).map((participant) => participant.userId))
       : undefined;
     return canViewLetter(user, row, members);
@@ -143,7 +205,8 @@ export class LettersRelationService {
   private async targetOf(user: AuthUser, id: string) {
     const row = await this.repo.findDetailById(id);
     if (!row || row.deletedAt !== null) relationFail('not_found');
-    const participants = row.confidential
+    const needMembers = row.confidential || row.direction === 'outgoing';
+    const participants = needMembers
       ? new Set((await this.repo.participants(id)).map((participant) => participant.userId))
       : undefined;
     if (!canViewLetter(user, row, participants)) relationFail('not_found');

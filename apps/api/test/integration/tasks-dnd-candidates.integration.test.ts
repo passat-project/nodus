@@ -23,12 +23,12 @@ import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fi
 const assigneeOnly = {
   conditions: [{ kind: 'role_in', roles: ['assignee'] }],
   validators: [],
-  postFunctions: [],
+  steps: [],
 };
 const failsResultGate = {
   conditions: [{ kind: 'role_in', roles: ['assignee'] }],
   validators: [{ kind: 'result_present' }],
-  postFunctions: [],
+  steps: [],
 };
 const pauseForm = {
   enabled: true,

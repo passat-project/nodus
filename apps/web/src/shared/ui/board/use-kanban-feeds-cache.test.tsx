@@ -141,4 +141,27 @@ describe('доска из кэша — сразу, свежая страница
     expect(titles(result.current.items)).toEqual(['из кэша']);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('ошибка загрузки одной из колонок не вешает synced и показывает задачи остальных колонок', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('stage=b')) {
+        return new Response(JSON.stringify({ message: 'Internal error' }), {
+          status: 500,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return jsonResponse({
+        items: [task('t1', A, 'успешная колонка')],
+        nextCursor: null,
+      } satisfies Paginated<TaskListItem>);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const client = newClient();
+
+    const { result } = renderHook(useTestBoard, { wrapper: makeWrapper(client) });
+
+    await waitFor(() => expect(result.current.synced).toBe(true));
+    expect(result.current.ready).toBe(true);
+    expect(titles(result.current.items)).toEqual(['успешная колонка']);
+  });
 });

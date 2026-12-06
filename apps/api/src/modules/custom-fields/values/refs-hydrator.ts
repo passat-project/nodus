@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import type { CustomFieldDefinition, CustomFieldRef, CustomFieldValues } from '@nodus/contracts';
 import { isCustomFieldValueFilled } from '@nodus/contracts';
 
@@ -30,6 +30,10 @@ import {
   type LetterRefReader,
 } from '../../correspondence/ports/letter-ref-reader.port.js';
 import { NODE_REF_READER, type NodeRefReader } from '../../projects/ports/node-ref-reader.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
 
 /**
  * Ссылки для показа значений (#431 Р6; #631 Р5 — задачи/письма/папки):
@@ -53,6 +57,9 @@ export class CustomFieldRefsHydrator {
     @Inject(TASK_REF_READER) private readonly tasks: TaskRefReader,
     @Inject(LETTER_REF_READER) private readonly letters: LetterRefReader,
     @Inject(NODE_REF_READER) private readonly nodes: NodeRefReader,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {}
 
   async hydrate(
@@ -83,6 +90,7 @@ export class CustomFieldRefsHydrator {
     const taskIds = new Set<string>();
     const letterIds = new Set<string>();
     const nodeIds = new Set<string>();
+    const registryRowIds = new Set<string>();
 
     const scalarIds = (value: unknown): string[] =>
       Array.isArray(value) ? (value as string[]) : [String(value)];
@@ -121,6 +129,9 @@ export class CustomFieldRefsHydrator {
           case 'node':
             nodeIds.add(String(value));
             break;
+          case 'registry_row':
+            registryRowIds.add(String(value));
+            break;
           default:
             break;
         }
@@ -141,6 +152,7 @@ export class CustomFieldRefsHydrator {
       visibleTasks,
       visibleLetters,
       visibleNodes,
+      registryRowRefs,
     ] = await Promise.all([
       this.users.findRefs([...userIds], tx),
       this.users.filterActiveUserIds([...userIds], tx),
@@ -152,10 +164,6 @@ export class CustomFieldRefsHydrator {
       this.tasks.refs([...taskIds]),
       this.letters.refs([...letterIds]),
       this.nodes.refs([...nodeIds]),
-      // Батч-видимость (#641): один запрос на вид ссылки. `includeDeleted` —
-      // «была видима до удаления»: удалённая цель даёт «запись удалена»
-      // (name null + archived) только тому, кто её видел; остальным —
-      // «нет доступа» без оракула (#631 Р5).
       actor
         ? this.tasks.visibleForMany([...taskIds], actor, { includeDeleted: true })
         : Promise.resolve(new Set<string>()),
@@ -163,6 +171,9 @@ export class CustomFieldRefsHydrator {
         ? this.letters.visibleForMany([...letterIds], actor, { includeDeleted: true })
         : Promise.resolve(new Set<string>()),
       actor ? this.nodes.visibleForMany([...nodeIds], actor) : Promise.resolve(new Set<string>()),
+      actor && this.registries && registryRowIds.size > 0
+        ? this.registries.rowRefsFor(actor, [...registryRowIds], tx)
+        : Promise.resolve([]),
     ]);
 
     const refs = new Map<string, CustomFieldRef>();
@@ -267,6 +278,17 @@ export class CustomFieldRefsHydrator {
         // Узел удалён физически — проекта/видимости уже нет, поэтому факт
         // удаления не показываем (иначе оракул для папки секретного проекта).
         archived: false,
+      });
+    }
+    const registryRowById = new Map(registryRowRefs.map((ref) => [ref.id, ref]));
+    for (const id of registryRowIds) {
+      const regRow = registryRowById.get(id);
+      add({
+        kind: 'registry_row',
+        id,
+        name: regRow ? regRow.name : null,
+        avatarUrl: null,
+        archived: !regRow,
       });
     }
 

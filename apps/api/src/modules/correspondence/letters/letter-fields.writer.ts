@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   CUSTOM_FIELD_LIMITS,
@@ -15,25 +15,27 @@ import {
   type RegistryFieldChange,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 import type { LetterDetailRow } from './letter-row.js';
 import { LettersRepository } from './letters.repository.js';
 
 /**
- * Кто видит письмо — адресаты адресного события формулы (#632, O4).
- * Круг тот же, что у `canViewLetter`: участники обсуждения, регистратор,
- * адресат и автор; каталожный broadcast раскрывал бы hostId конфиденциального
- * письма всем сокетам, поэтому событие уходит только им.
+ * Кто видит письмо — адресаты адресного события формулы (#632, O4, SEC-20).
+ * Для конфиденциального входящего `createdBy` (почтовый робот или создатель черновика
+ * вне круга) не включается в аудиторию.
  */
 export function letterAudience(
-  row: Pick<LetterDetailRow, 'registrarId' | 'addresseeId' | 'createdBy'>,
+  row: Pick<LetterDetailRow, 'registrarId' | 'addresseeId' | 'createdBy'> &
+    Partial<Pick<LetterDetailRow, 'direction' | 'confidential'>>,
   participants: readonly string[],
 ): string[] {
+  const includeCreator = !(row.direction === 'incoming' && row.confidential === true);
   return [
     ...new Set([
       ...participants,
       ...(row.registrarId ? [row.registrarId] : []),
       ...(row.addresseeId ? [row.addresseeId] : []),
-      row.createdBy,
+      ...(includeCreator ? [row.createdBy] : []),
     ]),
   ];
 }
@@ -67,6 +69,7 @@ export class LetterFieldsWriter {
     private readonly eventBus: EventBus,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly registry: CustomFieldRegistry,
     @Inject(FORMULA_CELLS) private readonly formulaCells: FormulaCells,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   /** Ключи формульно-заблокированных атрибутов письма (#660): значение
@@ -113,6 +116,7 @@ export class LetterFieldsWriter {
     await this.repo.update(tx, args.letterId, {
       customFields: prepared.next as Prisma.InputJsonValue,
     });
+    const routing = this.audience ? await this.audience.routingFor(fresh, tx) : {};
     await this.eventBus.emit(
       tx,
       CORRESPONDENCE_EVENTS.LETTER_UPDATED,
@@ -123,6 +127,7 @@ export class LetterFieldsWriter {
           from: eventSafeValue(change.from),
           to: eventSafeValue(change.to),
         })),
+        ...routing,
       },
       {
         actorId: args.actorId ?? undefined,

@@ -1,6 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { customFieldIdOfKey, type DeciderSource, type ProjectRole } from '@nodus/contracts';
+import {
+  customFieldIdOfKey,
+  isFinalState,
+  type DeciderSource,
+  type ProjectRole,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import {
@@ -60,6 +65,9 @@ export class TaskDeciderRecipients {
     const transitions = (await this.rules.deciderTransitions('task')).filter(
       (transition) =>
         transition.workflowId === task.workflowId &&
+        // «Ждёт вашего решения» — про вход в новый статус: решающий действия
+        // ждёт нажатия, а не статуса (видимость — TaskDeciders.taskIdsFor).
+        transition.kind === 'transition' &&
         transition.intent === 'action' &&
         applicable(transition, stage.id, stage.systemState),
     );
@@ -78,6 +86,31 @@ export class TaskDeciderRecipients {
         for (const id of await this.resolveIds(tx, task, source, managers, userFieldIds)) {
           ids.add(id);
         }
+      }
+    }
+    const alive = await this.profiles.filterActiveUserIds([...ids], tx);
+    return this.filterVisibleRecipients(tx, task, alive);
+  }
+
+  /** Живые и видящие задачу решающие для заданного списка источников (#438):
+   *  используется движком `awaitingOf` для проекции `task_action_holders`. */
+  async idsForSources(
+    tx: TransactionClient | undefined,
+    task: DeciderTaskRow,
+    sources: readonly DeciderSource[],
+  ): Promise<string[]> {
+    if (sources.length === 0) return [];
+    const managers = await this.org.managersOf([task.creatorId, task.assigneeId], tx);
+    const definitions = await this.customFields.definitions({}, tx);
+    const userFieldIds = new Set(
+      definitions
+        .filter((definition) => definition.type === 'user' || definition.type === 'users')
+        .map((definition) => definition.id),
+    );
+    const ids = new Set<string>();
+    for (const source of sources) {
+      for (const id of await this.resolveIds(tx, task, source, managers, userFieldIds)) {
+        ids.add(id);
       }
     }
     const alive = await this.profiles.filterActiveUserIds([...ids], tx);
@@ -153,14 +186,19 @@ export class TaskDeciderRecipients {
   }
 }
 
-/** Переход актуален для стадии: «из любого» — кроме self-loop и перехода
- *  между двумя «Итогами» (правило движка, transition-rules.ts). */
+/** Кнопка актуальна для стадии: «из любого» — кроме self-loop и перехода
+ *  между двумя «Итогами» (правило движка, transition-rules.ts). У действия
+ *  цели нет: «в любом статусе» — во всех, кроме завершённых и отменённых
+ *  (как `actionOptions`, решение 16.11), явная стадия — только своя. */
 export function applicable(
   transition: WorkflowDeciderTransition,
   stageId: string,
   systemState: string,
 ): boolean {
   if (transition.fromStageId !== null && transition.fromStageId !== stageId) return false;
+  if (transition.kind === 'action') {
+    return transition.fromStageId !== null || !isFinalState(systemState);
+  }
   if (transition.toStageId === stageId) return false;
   if (
     transition.fromStageId === null &&

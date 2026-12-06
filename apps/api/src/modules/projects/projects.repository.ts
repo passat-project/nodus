@@ -7,90 +7,17 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { escapeLikePattern as escapeLike } from '../../core/database/like-pattern.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
+import {
+  projectSelect,
+  type ProjectFieldsPatch,
+  type ProjectListCursor,
+  type ProjectListFilter,
+  type ProjectRefRow,
+  type ProjectRow,
+  type ProjectWriteData,
+} from './projects.repository.types.js';
 
-/** Строка проекта для DTO и прав; участники — отдельно (mapper). */
-export const projectSelect = {
-  id: true,
-  name: true,
-  description: true,
-  color: true,
-  typeId: true,
-  portfolioId: true,
-  managerId: true,
-  assistantIds: true,
-  visibility: true,
-  status: true,
-  completedAt: true,
-  archivedAt: true,
-  startedAt: true,
-  endsAt: true,
-  customFields: true,
-  creatorId: true,
-  createdAt: true,
-  updatedAt: true,
-  type: { select: { id: true, name: true, form: true } },
-  portfolio: { select: { id: true, name: true } },
-} as const;
-
-export type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof projectSelect }>;
-
-/** Строка ссылки проекта: имя/цвет + СЫРЫЕ значения атрибутов (эффективный
- *  шифр, включая формулу типа, выводит порт ссылок — #657). */
-export interface ProjectRefRow {
-  id: string;
-  typeId: string;
-  values: Prisma.JsonValue;
-  name: string;
-  color: ProjectRef['color'];
-}
-
-/** Позиция keyset-курсора журнала: порядок (updated_at DESC, id DESC). */
-export interface ProjectListCursor {
-  at: string;
-  id: string;
-}
-
-export interface ProjectListFilter {
-  /** Проекты, где актёр участвует (любой источник); null — весь видимый срез. */
-  participantOf: string | null;
-  /** Роль для scope mine/role: источник участия (participant = task|member). */
-  roleSource: string[] | null;
-  myProjectIds: string[];
-  seeAll: boolean;
-  search?: string;
-  visibility?: 'open' | 'secret';
-  status?: 'active' | 'completed' | 'archived';
-  portfolioId?: string;
-  clientId?: string;
-  memberId?: string;
-}
-
-export interface ProjectWriteData {
-  name: string;
-  description: string;
-  color: string;
-  typeId: string;
-  portfolioId: string | null;
-  managerId: string;
-  assistantIds: Prisma.InputJsonValue;
-  visibility: string;
-  creatorId: string;
-  startedAt: Date | null;
-  endsAt: Date | null;
-  customFields: Prisma.InputJsonValue;
-}
-
-export type ProjectFieldsPatch = Partial<Omit<ProjectWriteData, 'creatorId'>> & {
-  status?: string;
-  completedAt?: Date | null;
-  archivedAt?: Date | null;
-};
-
-/** Данные управления (руководитель + помощники) для синка участников. */
-export interface ProjectManagement {
-  managerId: string;
-  assistantIds: string[];
-}
+export * from './projects.repository.types.js';
 
 /**
  * Единственная точка доступа модуля к таблице `projects` (patterns.md);
@@ -255,8 +182,8 @@ export class ProjectsRepository {
   }
 
   /** Id проектов, где актёр участвует (любой источник). */
-  async participantProjectIds(userId: string): Promise<string[]> {
-    const rows = await this.prisma.projectParticipant.findMany({
+  async participantProjectIds(userId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).projectParticipant.findMany({
       select: { projectId: true },
       where: { userId },
       distinct: ['projectId'],
@@ -265,8 +192,8 @@ export class ProjectsRepository {
   }
 
   /** Все id открытых проектов (ветка видимости задач Р3). */
-  async openProjectIds(): Promise<string[]> {
-    const rows = await this.prisma.project.findMany({
+  async openProjectIds(tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).project.findMany({
       select: { id: true },
       where: { visibility: 'open' },
     });
@@ -274,8 +201,8 @@ export class ProjectsRepository {
   }
 
   /** Все id секретных проектов (ветка hidden Р3). */
-  async secretProjectIds(): Promise<string[]> {
-    const rows = await this.prisma.project.findMany({
+  async secretProjectIds(tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).project.findMany({
       select: { id: true },
       where: { visibility: 'secret' },
     });
@@ -361,6 +288,15 @@ export class ProjectsRepository {
       where: { typeId: { in: [...new Set(typeIds)] } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
+  }
+
+  /** Id всех проектов указанного портфеля (#465). */
+  async idsByPortfolio(portfolioId: string): Promise<string[]> {
+    const rows = await this.prisma.project.findMany({
+      where: { portfolioId },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
   }
 
   /**

@@ -10,8 +10,9 @@ import type { NumberIssuer } from '@nodus/contracts';
  * (I3) — модуль атрибутов читает их только через порт.
  *
  * Места поиска (Р8 #631): окно перехода, валидатор «Заполнены поля»,
- * условие решающего `decider_in` (источник «поле») и форма создания узла
- * «Создание» (отдельным методом — для usage-агрегата).
+ * условие решающего `decider_in` (источник «поле»), правила процесса (#448 —
+ * событие `field_changed`, условия правила и условия/записи его шагов) и форма
+ * создания узла «Создание» (отдельным методом — для usage-агрегата).
  */
 export const WORKFLOW_FIELD_USAGE_READER: InjectionToken = 'WORKFLOW_FIELD_USAGE_READER';
 
@@ -31,8 +32,9 @@ export interface WorkflowCreationFormUsage {
 }
 
 export interface WorkflowFieldUsageReader {
-  /** Опубликованные маршруты с `cf.<id>` в окне, валидаторе или условии
-   *  решающего. `typeId` — только маршруты этого типа (публикация). */
+  /** Опубликованные маршруты с `cf.<id>` в окне, валидаторе, условии
+   *  решающего, условиях/шагах правила. `typeId` — только маршруты этого типа
+   *  (публикация). */
   workflowsUsingField(fieldId: string, opts?: { typeId?: string }): Promise<WorkflowFieldUsage[]>;
 
   /** Формы создания типов с атрибутом-слотом (окно последствий, Р8). */

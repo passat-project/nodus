@@ -14,14 +14,17 @@ import { FileOcrQueue } from '../ocr/file-ocr.queue.js';
 import { detectOcrFileKind } from '../text/file-text.triage.js';
 
 /**
- * Подписка на `correspondence.letter_received` (#1246):
- * вложения писем (PDF, DOCX, растровые сканы/фото) уходят в очередь `file-ocr`
+ * Подписка на `correspondence.letter_received` и `correspondence.letter_attachment_uploaded` (#1246, #464):
+ * вложения входящих и исходящих писем (PDF, DOCX, растровые сканы/фото) уходят в очередь `file-ocr`
  * с высшим приоритетом (`OCR_PRIORITY_LETTER`, по умолчанию 1).
  * Конфиденциальные письма отсекаются внутри `FileOcrService` через `FileAccessRegistry`.
  */
 @Injectable()
 export class FileOcrLetterHandler implements DomainEventHandler<Record<string, unknown>> {
-  static readonly eventType = CORRESPONDENCE_EVENTS.LETTER_RECEIVED;
+  static readonly eventTypes = [
+    CORRESPONDENCE_EVENTS.LETTER_RECEIVED,
+    CORRESPONDENCE_EVENTS.LETTER_ATTACHMENT_UPLOADED,
+  ] as const;
 
   constructor(
     @Inject(OCR_PROVIDER) private readonly ocr: OcrProvider,

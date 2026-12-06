@@ -28,6 +28,19 @@ export interface CatalogStageWithType extends CatalogStage {
   typeName: string;
 }
 
+/** Минимальные флаги живой стадии (#435): перевод предикатов списков
+ * (outcome / «результат выдан» / живость stage_id) в множества stage_id. */
+export interface CatalogStageFlag {
+  id: string;
+  workflowId: string;
+  /** Системный код стадии (например, `on_registration`, `ready_to_send`, `awaiting_close`, #465). */
+  code?: string | null;
+  sortOrder: number;
+  systemState: string;
+  outcome: string | null;
+  resultIssued: boolean;
+}
+
 export interface ProcessCatalogReader {
   /** Тип по id (по умолчанию — системный «Стандартный») с маршрутом и
    *  опубликованной формой создания. `category` — ожидаемая категория
@@ -72,4 +85,32 @@ export interface ProcessCatalogReader {
     category: ProcessCategory;
     viewerId?: string;
   }): Promise<CatalogStageWithType[]>;
+
+  /** Живые стадии всех живых типов категории одним набором (#435):
+   *  предикаты списков (outcome / result_issued / stage_is) переводятся в
+   *  множества stage_id по этим флагам. Имена/цвета не нужны — только
+   *  системные флаги, один запрос на категорию. */
+  liveStageFlags(category: ProcessCategory): Promise<CatalogStageFlag[]>;
+
+  /** Наборы типов задач с ограниченной видимостью для смотрящего (#437,
+   *  ADR-0042 п.11): `restrictedTypeIds` — типы в режиме `restricted`, где у
+   *  пользователя нет выбранной роли и он не администратор (ветки открытого
+   *  проекта и `task.view_all` закрыты); `allowedRestrictedTypeIds` — типы в
+   *  режиме `restricted`, где у пользователя есть выбранная роль или права
+   *  администратора (видит все неконфиденциальные задачи типа). */
+  taskVisibilityScope?(userId: string): Promise<TaskTypeVisibilityScope>;
+
+  /** Все типы задач (включая архивные) с `taskVisibility: 'restricted'` (#437):
+   *  используется фоновыми агрегатами формул без актора, чтобы приватные задачи
+   *  не утекали в общие хранимые ячейки открытых проектов. */
+  restrictedTaskTypeIds?(): Promise<string[]>;
+
+  /** Виден ли тип процесса пользователю по настройке `config.access.view` (#432/#437). */
+  isTypeVisibleFor?(typeId: string, userId: string): Promise<boolean>;
+}
+
+/** Срез видимости задач по типам для конкретного пользователя (#437). */
+export interface TaskTypeVisibilityScope {
+  restrictedTypeIds: string[];
+  allowedRestrictedTypeIds: string[];
 }

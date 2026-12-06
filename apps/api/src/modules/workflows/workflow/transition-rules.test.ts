@@ -164,7 +164,7 @@ describe('цель перехода (route_if, #378)', () => {
   it('постановщик = исполнитель — route_if ведёт в свою цель; мёртвая цель игнорируется', () => {
     const complete = transition({
       rules: parseRules({
-        postFunctions: [
+        steps: [
           {
             kind: 'route_if',
             when: 'creator_is_assignee',
@@ -183,7 +183,7 @@ describe('цель перехода (route_if, #378)', () => {
     const toControl = transition({
       toStageId: '00000000-0000-4000-8000-000000000002',
       rules: parseRules({
-        postFunctions: [
+        steps: [
           {
             kind: 'route_if',
             when: 'creator_is_assignee',
@@ -202,7 +202,7 @@ describe('цель перехода (route_if, #378)', () => {
     const dead = transition({
       toStageId: '00000000-0000-4000-8000-000000000002',
       rules: parseRules({
-        postFunctions: [
+        steps: [
           {
             kind: 'route_if',
             when: 'creator_is_assignee',
@@ -220,7 +220,7 @@ describe('цель перехода (route_if, #378)', () => {
     const legacy = transition({
       toStageId: '00000000-0000-4000-8000-000000000003',
       rules: parseRules({
-        postFunctions: [{ kind: 'route_if_accept_required', stageCode: 'on_control' }],
+        steps: [{ kind: 'route_if_accept_required', stageCode: 'on_control' }],
       }),
     });
     expect(

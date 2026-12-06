@@ -34,6 +34,7 @@ export function SlotControl({
   value,
   invalid,
   label,
+  minDate,
   onChange,
 }: {
   slot: CreationFieldSlot;
@@ -41,6 +42,8 @@ export function SlotControl({
   value: unknown;
   invalid: boolean;
   label: string;
+  /** Нижняя граница выбора дня (`YYYY-MM-DD`) для слотов с `minDate: 'today'` (#437). */
+  minDate?: string;
   onChange: (value: unknown) => void;
 }) {
   if (definition) {
@@ -51,6 +54,7 @@ export function SlotControl({
           value={value as never}
           refs={[]}
           variant="form"
+          minDate={minDate}
           onCommit={(next) => onChange(next)}
         />
       </div>
@@ -79,11 +83,14 @@ export function SlotControl({
       return <PeopleField value={value} invalid={invalid} label={label} onChange={onChange} />;
     case 'deadline':
       return (
-        <DateTimePicker
-          value={typeof value === 'string' ? new Date(value) : null}
-          onChange={(date) => onChange(date ? date.toISOString() : null)}
-          ariaLabel={label}
-        />
+        <div className={cn('min-w-0', invalid && 'rounded-lg ring-1 ring-danger')}>
+          <DateTimePicker
+            value={typeof value === 'string' ? new Date(value) : null}
+            onChange={(date) => onChange(date ? date.toISOString() : null)}
+            ariaLabel={label}
+            minDate={minDate}
+          />
+        </div>
       );
     case 'priority':
       return (

@@ -62,7 +62,11 @@ Ctrl+K (без рабочего листа — вердикт владельца
 
 Pre-filter до ранжирования и лимита: `ProjectViewScope`
 (`PROJECT_READER`), наборы задач (`TASK_VIEWER_READER` — те же ветви, что
-`visibleTasksWhere`), беседы (`CHAT_MEMBERSHIP_READER.readableConversationIds` =
+`visibleTasksWhere`, включая фильтрацию ограниченных типов задач #437 по
+`payload.typeId`: `restrictedTypeIds` закрывает ветки открытого проекта и
+`task.view_all`, а `typeRoleAllowedTypeIds` открывает неконфиденциальные
+задачи типа выбранным ролям; `NULL` у `payload->>'typeId'` не режется),
+беседы (`CHAT_MEMBERSHIP_READER.readableConversationIds` =
 членство без hidden ∪ чаты задач, где пользователь — решающий; гейтованный
 `TASK_CHAT_READER.deciderTaskIds`), письма — формулой по полям проекции
 (регистратор/адресат/участники/конфиденциальность/«Новые»), сотрудники —
@@ -86,8 +90,10 @@ Pre-filter до ранжирования и лимита: `ProjectViewScope`
 
 ## Индексация (P2)
 
-Обработчики outbox: `task.created/updated/assigned/participants_changed/deleted`,
-`chat.message_sent/edited/deleted/poll_edited/voice_transcribed`, `correspondence.letter_received/registered/updated/participants_changed/deleted`,
+Обработчики outbox: `task.created/updated/assigned/participants_changed/type_changed/deleted`
+(`task.type_changed` обновляет `payload.typeId` для фильтрации ограниченных типов, #437),
+`chat.message_sent/edited/deleted/poll_edited/voice_transcribed`,
+`correspondence.letter_received/registered/stage_changed/sent/updated/participants_changed/relations_changed/deleted`,
 `file.text_extracted` (переиндексация писем, сообщений чата и статей БЗ после фонового OCR, #1246, #1250),
 `file.text_purged` (синхронное удаление векторных чанков `search_chunks` по `fileIds` и переиндексация связанных сообщений при очистке кэша текста конфиденциальных вложений, ADR-0050, #1264), `project.created/updated`,
 `directory.user.created/updated/deactivated/activated`,

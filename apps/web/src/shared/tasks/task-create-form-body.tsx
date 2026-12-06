@@ -45,6 +45,7 @@ export function TaskCreateFormBody({
   onChange,
   definitions,
   invalidKeys,
+  companyToday,
 }: {
   type: ProcessType | null;
   form: CreationForm;
@@ -52,6 +53,8 @@ export function TaskCreateFormBody({
   onChange: (key: CreationFieldKey, value: unknown) => void;
   definitions: readonly CustomFieldDefinition[];
   invalidKeys?: ReadonlySet<string>;
+  /** «Сегодня» в часовом поясе компании (`YYYY-MM-DD`) для слотов с `minDate: 'today'` (#437). */
+  companyToday?: string;
 }) {
   const roleLabels: RoleLabels = type ? typeConfigOf(type).card.roleLabels : {};
   const byId = useMemo(
@@ -93,6 +96,7 @@ export function TaskCreateFormBody({
               value={values[element.key]}
               invalid={invalidKeys?.has(element.key) ?? false}
               label={label}
+              minDate={element.minDate === 'today' ? companyToday : undefined}
               onChange={(value) => onChange(element.key, value)}
             />
           </FormFieldShell>

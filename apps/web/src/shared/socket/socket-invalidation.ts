@@ -32,14 +32,11 @@ import {
 } from '../chat/voice/ws-apply-voice.js';
 import { useVoicePlayerStore } from '../chat/voice/voice-player-store.js';
 import { bumpCommentsOnce, useCommentsLive } from '../tasks/comments-live.js';
-import { pushAbsenceKeys } from './absences-invalidation.js';
-import { pushCustomFieldKeys } from './custom-fields-invalidation.js';
 import { createEchoBatcher, isOwnEvent, type EchoAwareBatcher } from './echo-batcher.js';
-import { pushHomeKeys } from './home-invalidation.js';
-import { pushNodeKindKeys } from './node-kinds-invalidation.js';
-import { pushProjectKeys } from './project-invalidation.js';
-import { pushTaskKeys } from './task-invalidation.js';
-import { pushWorkflowKeys } from './workflow-invalidation.js';
+import {
+  dispatchDomainInvalidation,
+  handleAboutMeMembership,
+} from './socket-domain-invalidation.js';
 
 /**
  * Роутер WS-событий → инвалидации (#104: сервер — единственная истина).
@@ -50,6 +47,8 @@ import { pushWorkflowKeys } from './workflow-invalidation.js';
  * пересортировки). Префикс messages(id) покрывает и трэд-ключи.
  * notification.* (#100): журнал/сводка — быстрый ярус; тосты — через мост
  * notification-bridge (фича регистрирует синк, shared не знает features).
+ * Письма (#463): событие несёт только `letterId` — карточка перечитывается,
+ * списки помечаются устаревшими без перезапроса (`letter-invalidation.ts`).
  *
  * Одна правка — один раунд (#1051): эхо собственной мутации не повторяет
  * перезапрос ключей, уже обновлённых по ответу (батчер помнит автора события,
@@ -95,9 +94,14 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
     else batcher.push(chatKeys.pins(conversationId), 'feed');
   }
 
-  /** Одиночные строки этой беседы в кэше (вкладка чата карточки задачи,
-   *  письма, проекта; личка) — по событию своей беседы: значок непрочитанного
-   *  и состав участников живые (`conversation-rows.ts`). */
+  /** Точечная инвалидация витрины только для затронутой беседы (PERF-14). */
+  function pushVault(batcher: EchoAwareBatcher, conversationId: string | null): void {
+    if (!conversationId) return;
+    batcher.push(vaultKeys.counts(conversationId), 'feed');
+    batcher.push([...vaultKeys.all, 'list', conversationId], 'feed');
+  }
+
+  /** Одиночные строки этой беседы в кэше (карточки/личка) — живые счётчики. */
   function pushRows(
     batcher: EchoAwareBatcher,
     conversationId: string | null,
@@ -107,43 +111,13 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
     for (const key of conversationRowKeys(queryClient, conversationId)) batcher.push(key, tier);
   }
 
-  /** Кэш самой беседы: лента (с трэдами), закрепы, состояния трэдов, участники. */
-  const conversationKeys = (conversationId: string) => [
-    chatKeys.messages(conversationId),
-    chatKeys.pins(conversationId),
-    chatKeys.threadStates(conversationId),
-    chatKeys.members(conversationId),
-  ];
-
-  /** Событие адресовано МНЕ (исключили, сменили мою роль): куст бесед —
-   *  целиком и без гашения, даже если это эхо моего же выхода, и кэш самой
-   *  беседы — тоже. Исключённому кэш к тому же СБРАСЫВАЕТСЯ до перезапроса:
-   *  не участнику сервер ответит отказом, а после неудачного перезапроса
-   *  библиотека держит прежние данные — переписка оставалась бы и на экране,
-   *  и в памяти, пока кэш жив. */
-  function aboutMe(
+  /** Событие адресовано МНЕ (исключили, сменили мою роль). */
+  const aboutMe = (
     batcher: EchoAwareBatcher,
     payload: Record<string, unknown>,
     conversationId: string | null,
     removed: boolean,
-  ): boolean {
-    const userId = typeof payload.userId === 'string' ? payload.userId : null;
-    if (userId === null || userId !== useAuthStore.getState().user?.id) return false;
-    batcher.push(chatKeys.conversations(), 'feed', { wide: true, force: true });
-    if (conversationId) {
-      if (removed) {
-        // Исключённому сразу гасим глобальный голосовой плеер и очередь этой беседы (security #1172).
-        useVoicePlayerStore.getState().stopIfConversation(conversationId);
-        void queryClient.resetQueries({ queryKey: chatKeys.conversations() });
-        for (const key of conversationKeys(conversationId)) {
-          void queryClient.resetQueries({ queryKey: key });
-        }
-      }
-      for (const key of conversationKeys(conversationId))
-        batcher.push(key, 'feed', { force: true });
-    }
-    return true;
-  }
+  ) => handleAboutMeMembership(queryClient, batcher, payload, conversationId, removed);
 
   /** Сообщение беседы задачи → живой счётчик комментариев (#252): задача
    *  беседы — из кэшей списка (строка беседы несёт ссылку на задачу). */
@@ -172,23 +146,32 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           // не считается).
           push(batcher, conversationId, 'states');
           if (!isOwnEvent(envelope.actorId ?? null)) pushRows(batcher, conversationId);
-          // Витрина #211: новое сообщение могло принести вложения/ссылки.
-          if (conversationId) batcher.push(vaultKeys.all, 'feed');
+          // Витрина #211 (PERF-14): инвалидируем точечно по беседе.
+          pushVault(batcher, conversationId);
           if (conversationId) batcher.push(chatKeys.conversations(), 'list');
+          // Индикатор «Новое в чате» в журнале писем (#465): при чужом сообщении
+          // в беседе письма обновляем активный список (счётчик раздела не меняется).
+          if (
+            conversationId &&
+            !isOwnEvent(envelope.actorId ?? null) &&
+            cachedConversation(queryClient, conversationId)?.letter?.id
+          ) {
+            batcher.push(lettersKeys.lists(), 'list');
+          }
           return;
         }
         case 'chat.link_preview_ready': {
           // Превью дозрело (#212): патч сообщения на месте (скелетон →
           // карточка без рефетча); витрина «Ссылки» — по окну.
           applyLinkPreviewEvent(queryClient, payload as never);
-          if (conversationId) batcher.push(vaultKeys.all, 'feed');
+          pushVault(batcher, conversationId);
           return;
         }
         case 'chat.attachment_preview_ready': {
           // Фоновая миниатюра готова (#221): патч вложения на месте
           // (заглушка → превью без рефетча); витрина «Картинки» — по окну.
           applyAttachmentPreviewEvent(queryClient, payload as never);
-          if (conversationId) batcher.push(vaultKeys.all, 'feed');
+          pushVault(batcher, conversationId);
           return;
         }
         case 'chat.voice_listened': {
@@ -226,8 +209,8 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
             }
           }
           push(batcher, conversationId, 'messages');
-          // Витрина #211: правка меняет состав/ссылки, удаление гасит.
-          if (conversationId) batcher.push(vaultKeys.all, 'feed');
+          // Витрина #211 (PERF-14): правка меняет состав/ссылки, удаление гасит.
+          pushVault(batcher, conversationId);
           // Карточки избранного — живые ссылки на оригинал (#171): правка
           // отражается в карточке, удаление гасит её в надгробие.
           batcher.push(favoriteKeys.all, 'feed');
@@ -251,6 +234,15 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           if (!applied) {
             push(batcher, conversationId, 'messages');
             push(batcher, conversationId, 'states');
+          }
+          // Своё прочтение беседы письма гасит индикатор «Новое в чате» в журнале (#465).
+          if (
+            conversationId &&
+            typeof payload.userId === 'string' &&
+            payload.userId === useAuthStore.getState().user?.id &&
+            cachedConversation(queryClient, conversationId)?.letter?.id
+          ) {
+            batcher.push(lettersKeys.lists(), 'list');
           }
           return;
         }
@@ -371,20 +363,8 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           batcher.push(notificationsKeys.all, 'feed');
           return;
         default:
-          // Живые задачи (#311): коллега сменил стадию/срок/состав — у
-          // аудитории задачи деталь и переходы догоняют быстро, доски,
-          // журнал и счётчики — по медленному ярусу (одна пересборка на пачку).
-          // Каталог «Процессов» (#428): типы/маршруты/стадии — своим роутером.
-          // Каталог «Полей» и справочников (#431) — тоже.
-          // Отсутствия (#1097): значки «в отпуске» и график — у всех без F5.
-          if (envelope.type.startsWith('task.'))
-            pushTaskKeys(batcher, queryClient, envelope.type, payload);
-          else if (pushCustomFieldKeys(batcher, queryClient, envelope.type, payload)) return;
-          else if (pushNodeKindKeys(batcher, queryClient, envelope.type)) return;
-          else if (pushProjectKeys(batcher, envelope.type, payload)) return;
-          else if (pushAbsenceKeys(batcher, envelope.type)) return;
-          else if (pushHomeKeys(batcher, envelope.type)) return;
-          else pushWorkflowKeys(batcher, queryClient, envelope.type, payload);
+          // Доменные события задач, писем, каталогов, реестров и процессов (I5).
+          dispatchDomainInvalidation(batcher, queryClient, envelope, payload);
           return;
       }
     },

@@ -22,6 +22,7 @@ import {
   type LetterActor,
 } from '../../../../shared/mocks/data/letters.js';
 import { userRef } from '../../../../shared/mocks/data/users.js';
+import { stripValidatorOverride } from '../../../../shared/workflow/transition-window/validator-dto.js';
 import { actorUserRef, getMockActor } from '../../../../shared/mocks/mock-actor.js';
 import {
   apiError,
@@ -65,6 +66,12 @@ function passes(condition: WorkflowCondition, letter: DemoLetter, actor: LetterA
     // запрещает, в демо-маршрутах их нет.
     case 'decider_in':
       return false;
+    // Общая выборка/формула (#635): демо-моки их не считают — сервер
+    // считает по живым данным; в демо-маршрутах таких условий нет.
+    case 'records':
+    case 'formula':
+    case 'press_participant':
+      return false;
   }
 }
 
@@ -90,7 +97,7 @@ export function letterTransitionsOf(letter: DemoLetter, actor: LetterActor): Wor
         blockedBy: [],
         canOverride: false,
         form: t.form.enabled ? t.form : null,
-        validators: t.rules.validators,
+        validators: t.rules.validators.map(stripValidatorOverride),
       };
     });
 }
@@ -233,7 +240,7 @@ export const lettersTransitionHandlers = [
     if (registration) {
       const assigns = letterDocumentOf(letter.typeId)
         .transitions.find((t) => t.id === transition.id)
-        ?.rules.postFunctions.some((p) => p.kind === 'assign_number');
+        ?.rules.steps.some((p) => p.kind === 'assign_number');
       Object.assign(letter, {
         counterparty: counterpartyRefById(registration.counterpartyId) ?? letter.counterparty,
         signer: contactRefOf(registration.counterpartyId, registration.signerId),

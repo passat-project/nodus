@@ -15,11 +15,15 @@ import type { FormulaRecord, FormulaResolver, FormulaSingleSource, FormulaValue 
 /** Агрегаты выборок (#632): СКОЛЬКО/СУММА/ПОСЛЕДНЯЯ/УНИКАЛЬНЫЕ/МИН/МАКС/
  *  СРЗНАЧ и условия ВСЕ/ХОТЯ БЫ ОДНА; пустая выборка — нейтральное значение. */
 
+/** Подменяет источник `self` на текущую запись выборки, сохраняя доступ к реестрам (BIZ-11). */
 function withSelf(resolver: FormulaResolver, record: FormulaRecord): FormulaResolver {
   return {
     single: (source: FormulaSingleSource) =>
       source.kind === 'self' ? record : resolver.single(source),
     select: (from) => resolver.select(from),
+    ...(resolver.selectRegistry
+      ? { selectRegistry: (registryId, scope) => resolver.selectRegistry!(registryId, scope) }
+      : {}),
   };
 }
 

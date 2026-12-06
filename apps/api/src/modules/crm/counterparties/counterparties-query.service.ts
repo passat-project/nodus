@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import type {
   CounterpartyCard,
@@ -17,6 +17,7 @@ import {
   type LetterVisibilityReader,
   type LetterVisibilityViewer,
 } from '../../correspondence/ports/letter-visibility.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { ContactsRepository } from '../contacts/contacts.repository.js';
 import { SIMILAR_LIMIT, SIMILAR_NAME_THRESHOLD, similarNameQuery } from './counterparty-match.js';
 import { toCounterpartyCard, toCounterpartyListItem } from './counterparty-dto.mapper.js';
@@ -39,6 +40,7 @@ export class CounterpartiesQueryService {
     private readonly counterparties: CounterpartiesRepository,
     private readonly contacts: ContactsRepository,
     @Inject(LETTER_VISIBILITY_READER) private readonly letters: LetterVisibilityReader,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
   ) {}
 
   async list(
@@ -95,24 +97,45 @@ export class CounterpartiesQueryService {
     return toCounterpartyCard(row, contacts, counts);
   }
 
-  /** Счётчики связей с правилом видимости писем (#461, Р4): без зрителя
-   *  (внутренние ответы мутаций) — полные числа, со зрителем — минус
-   *  невидимые ему конфиденциальные. */
+  /** Счётчики связей с правилами видимости писем (#461, Р4) и секретных проектов (SEC-20):
+   *  без зрителя (внутренние ответы мутаций) — полные числа, со зрителем — минус
+   *  невидимые ему конфиденциальные письма и секретные проекты. */
   private async countsOf(
     ids: readonly string[],
     viewer?: LetterVisibilityViewer,
   ): Promise<Map<string, Omit<CounterpartyCounts, 'contactsCount'>>> {
     const counts = await this.counterparties.countsByIds(ids);
     if (!viewer) return counts;
-    const usages = await this.counterparties.letterUsages(ids);
-    const visible = await this.letters.visibleLetterIds(
-      usages.map((usage) => usage.sourceId),
-      viewer,
-    );
-    for (const usage of usages) {
-      if (visible.has(usage.sourceId)) continue;
-      const current = counts.get(usage.counterpartyId);
-      if (current) current.lettersCount = Math.max(0, current.lettersCount - 1);
+    const [letterUsages, projectUsages] = await Promise.all([
+      this.counterparties.letterUsages(ids),
+      this.projects && typeof this.counterparties.projectUsages === 'function'
+        ? this.counterparties.projectUsages(ids)
+        : Promise.resolve([]),
+    ]);
+    if (letterUsages.length > 0) {
+      const visible = await this.letters.visibleLetterIds(
+        letterUsages.map((usage) => usage.sourceId),
+        viewer,
+      );
+      for (const usage of letterUsages) {
+        if (visible.has(usage.sourceId)) continue;
+        const current = counts.get(usage.counterpartyId);
+        if (current) current.lettersCount = Math.max(0, current.lettersCount - 1);
+      }
+    }
+    if (projectUsages.length > 0 && this.projects) {
+      const scope = await this.projects.viewScopeFor({
+        id: viewer.id,
+        permissions: viewer.permissions,
+      });
+      if (scope.hiddenProjectIds.length > 0) {
+        const hidden = new Set(scope.hiddenProjectIds);
+        for (const usage of projectUsages) {
+          if (!hidden.has(usage.sourceId)) continue;
+          const current = counts.get(usage.counterpartyId);
+          if (current) current.projectsCount = Math.max(0, current.projectsCount - 1);
+        }
+      }
     }
     return counts;
   }

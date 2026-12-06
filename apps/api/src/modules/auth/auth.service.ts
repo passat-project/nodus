@@ -1,14 +1,18 @@
-import { Inject, Injectable } from '@nestjs/common';
-import { ErrorCode, type AuthUser } from '@nodus/contracts';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { DIRECTORY_EVENTS, ErrorCode, type AuthUser } from '@nodus/contracts';
 
 import { AuditRepository } from '../../core/audit/audit.repository.js';
+import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { EventBus } from '../../core/events/event-bus.js';
 import { FeatureFlagService } from '../../core/feature-flags/feature-flag.service.js';
+import { companyTimeZone } from '../../core/time/company-time.js';
 import { AUTH_PROVIDER, type AuthProvider } from './auth-provider.js';
 import { AuthRepository, type SessionRow } from './auth.repository.js';
 import { IdentityLoader } from './identity.loader.js';
 import { LoginThrottleService } from './login-throttle.service.js';
 import { PasswordService } from '../../core/crypto/password.service.js';
+import { RevokedUsersStore } from './revoked-users.store.js';
 import { TokenService } from './token.service.js';
 
 /** Окно «гонки» для предыдущего refresh-токена (мультитаб/ретрай — не взлом). */
@@ -56,6 +60,9 @@ export class AuthService {
     private readonly audit: AuditRepository,
     private readonly loginThrottle: LoginThrottleService,
     private readonly featureFlags: FeatureFlagService,
+    @Optional() private readonly revokedUsers?: RevokedUsersStore,
+    @Optional() private readonly eventBus?: EventBus,
+    @Optional() private readonly txRunner?: TransactionRunner,
   ) {}
 
   async login(
@@ -245,6 +252,20 @@ export class AuthService {
 
   async logoutAll(userId: string): Promise<void> {
     await this.authRepository.revokeAllSessions(userId);
+    // SEC-06: немедленный отзыв действующих access-токенов и разрыв активных WS-сокетов.
+    if (this.revokedUsers) {
+      await this.revokedUsers.revoke(userId);
+    }
+    if (this.eventBus && this.txRunner) {
+      await this.txRunner.run((tx) =>
+        this.eventBus!.emit(
+          tx,
+          DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
+          { userId },
+          { actorId: userId, aggregateType: 'user', aggregateId: userId },
+        ),
+      );
+    }
   }
 
   async listSessions(userId: string, currentSessionId: string | null) {
@@ -300,6 +321,22 @@ export class AuthService {
     const hash = await this.passwordService.hash(newPassword);
     await this.authRepository.updatePassword(userId, hash);
     await this.authRepository.revokeAllSessions(userId, currentSessionId ?? undefined);
+    // SEC-06: отзываем ранее выданные access-токены (учитывая 5 с запас в RevokedUsersStore,
+    // чтобы текущая живая сессия могла сразу перевыпустить свежий токен через refresh) и
+    // просим gateway переавторизовать сокеты — чужие устройства вылетят на логин сразу.
+    if (this.revokedUsers) {
+      await this.revokedUsers.revoke(userId, new Date(Date.now() - 6_000));
+    }
+    if (this.eventBus && this.txRunner) {
+      await this.txRunner.run((tx) =>
+        this.eventBus!.emit(
+          tx,
+          DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
+          { userId, allowReauth: Boolean(currentSessionId) },
+          { actorId: userId, aggregateType: 'user', aggregateId: userId },
+        ),
+      );
+    }
   }
 
   /** Карточка текущего пользователя: свежие права + включённые модули
@@ -309,7 +346,12 @@ export class AuthService {
     if (!identity || identity.status !== 'active') {
       throw DomainException.unauthenticated();
     }
-    return { ...toAuthUser(identity), modules: await this.featureFlags.enabledModules() };
+    return {
+      ...toAuthUser(identity),
+      modules: await this.featureFlags.enabledModules(),
+      companyTimezone: companyTimeZone(),
+      departmentId: identity.departmentId ?? null,
+    };
   }
 
   private refreshExpiresAt(): Date {

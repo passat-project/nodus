@@ -1,6 +1,7 @@
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
 import type { SearchResponse } from '@nodus/contracts';
 
+import { Prisma } from '../../src/generated/prisma/client.js';
 import type { PrismaService } from '../../src/core/database/prisma.service.js';
 import type { SearchIndexService } from '../../src/modules/search/search-index.service.js';
 import {
@@ -91,4 +92,42 @@ export async function runSearchAttachmentsScenario(ctx: {
   } finally {
     await cleanupSearchAttachmentsFixtures(prisma, ids);
   }
+}
+
+/**
+ * Проверяет использование GIN-индекса по раскрытому FTS-выражению (SQL-функция инлайнится).
+ */
+export async function assertSearchUsesTsvGinIndex(
+  prisma: PrismaService,
+  word: string,
+): Promise<void> {
+  const plan = await prisma.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off');
+    return tx.$queryRaw<{ 'QUERY PLAN': unknown }[]>(Prisma.sql`
+      EXPLAIN (FORMAT JSON)
+      SELECT 1 FROM search_documents
+      WHERE search_tsv(title, body, keywords) @@ websearch_to_tsquery('russian', ${word})
+    `);
+  });
+  expect(JSON.stringify(plan)).toContain('search_documents_tsv_expr_idx');
+}
+
+/**
+ * Проверяет асинхронную запись поисковой аналитики (fire-and-forget, поллинг против нагрузки CI #1106).
+ */
+export async function assertSearchAnalyticsRecorded(ctx: {
+  prisma: PrismaService;
+  actor: SearchTestActor;
+  word: string;
+  run: (user: SearchTestActor, query: Record<string, unknown>) => Promise<SearchResponse>;
+}): Promise<void> {
+  const before = await ctx.prisma.searchQuery.count({ where: { actorId: ctx.actor.id } });
+  await ctx.run(ctx.actor, { q: ctx.word });
+  await vi.waitFor(
+    async () => {
+      const after = await ctx.prisma.searchQuery.count({ where: { actorId: ctx.actor.id } });
+      expect(after).toBeGreaterThan(before);
+    },
+    { timeout: 5_000, interval: 50 },
+  );
 }

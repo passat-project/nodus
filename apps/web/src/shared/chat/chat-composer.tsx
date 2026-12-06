@@ -1,4 +1,4 @@
-import { Mic, Paperclip, Smile } from 'lucide-react';
+import { Paperclip } from 'lucide-react';
 import type { Editor } from '@tiptap/react';
 import {
   useCallback,
@@ -22,14 +22,14 @@ import { RichChatField, type RichChatFieldHandle } from './rich-chat-field.js';
 import { useComposerInputActions, useGrown } from './composer-input-utils.js';
 import { useSelectionPhase } from './selection-phase.js';
 import { EMPTY_DRAFT, useChatDrafts } from './chat-drafts.js';
-import { MediaPickerButton } from './media-picker.js';
 import { ComposerUrgentButton } from './composer-urgent.js';
 import { useComposerSendError } from './composer-errors.js';
 import { ComposerBanner } from './composer-banner.js';
 import { ComposerClipMenu } from './composer-clip-menu.js';
-import { ComposerSendButton } from './composer-send-button.js';
+import { ComposerMediaSlot, ComposerSendButton } from './composer-send-button.js';
 import { ComposerStatusLine } from './composer-status-line.js';
 import { ComposerTextField } from './composer-text-field.js';
+import { MentionInviteBanner } from './mention-invite-banner.js';
 import { flushDraftSync } from './draft-sync.js';
 import { ForwardBanner } from './forward-banner.js';
 import { useForwardPending } from './forward-pending.js';
@@ -456,6 +456,7 @@ export function ChatComposer({
                 текст остаётся в поле/черновике (серверный 422 не наступает).
                 Рядом — инлайн-ошибка 409 политики важных (#177). */}
             <ComposerStatusLine limit={limit} sendError={sendError} />
+            <MentionInviteBanner scope={focusId} conversationId={conversationId} />
             {formattingEnabled && toolbarOpen && !voice.isRecording ? (
               <RichTextToolbar editor={richEditor} profile="chat" />
             ) : null}
@@ -585,45 +586,18 @@ export function ChatComposer({
                     disabled={draft.edit !== null || pending !== null || selPhase !== 'normal'}
                   />
                 ) : null}
-                {/* Медиа-пикер (#130 → #143): вкладки «Эмодзи | Стикеры»,
-                  вставка эмодзи в каретку, стикер — мгновенная отправка;
-                  попап не крадёт «вечный курсор». Стикеры недоступны в
-                  режиме селекта/пересылки и без права поста. */}
-                {emojiPicker ? (
-                  <MediaPickerButton
-                    onPickEmoji={handleEmojiPick}
-                    onPickSticker={pickSticker}
-                    closeOnStickerPick /* #288: стикер ушёл — панель закрыта, каретка в поле */
-                    finalFocusRef={formattingEnabled ? richDomRef : inputRef}
-                    stickersDisabled={stickersDisabled}
-                    onOpenChange={setMediaPickerOpen}
-                  >
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className={cn('shrink-0 text-muted-foreground', align)}
-                      aria-label={ui.chat.emoji}
-                      title={ui.chat.emoji}
-                    >
-                      <Smile strokeWidth={1.75} />
-                    </Button>
-                  </MediaPickerButton>
-                ) : (
-                  /* Голос вместо смайлов (вердикт владельца 17.11.2026, #1172). */
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    disabled={!voiceAllowed}
-                    className={cn('shrink-0 text-muted-foreground hover:text-info', align)}
-                    aria-label={ui.chat.voiceRecordStart}
-                    title={ui.chat.voiceRecordStart}
-                    onClick={() => void voice.start()}
-                  >
-                    <Mic strokeWidth={1.75} />
-                  </Button>
-                )}
+                {/* Медиа-пикер (#130 → #143) или кнопка голоса (#1172). */}
+                <ComposerMediaSlot
+                  emojiPicker={emojiPicker}
+                  align={align}
+                  onPickEmoji={handleEmojiPick}
+                  onPickSticker={pickSticker}
+                  finalFocusRef={formattingEnabled ? richDomRef : inputRef}
+                  stickersDisabled={stickersDisabled}
+                  onOpenChange={setMediaPickerOpen}
+                  voiceAllowed={voiceAllowed}
+                  onStartVoice={() => void voice.start()}
+                />
                 <ComposerSendButton
                   sendVisible={sendVisible || (voice.hasDraft && !limit.over)}
                   editing={draft.edit !== null}

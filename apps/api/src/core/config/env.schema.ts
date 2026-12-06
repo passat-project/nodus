@@ -46,6 +46,14 @@ function isValidTimeZone(value: string): boolean {
   }
 }
 
+/** Признаки незаменённых шаблонных секретов из `.env.example` (OPS-02). */
+const PLACEHOLDER_SECRET_RE = /замените-на-|сгенерируйте-случайную-строку|change-?me|placeholder/i;
+
+/** Проверяет, не содержит ли секрет незаменённый плейсхолдер из шаблона. */
+function looksLikePlaceholder(value: string | undefined): boolean {
+  return typeof value === 'string' && PLACEHOLDER_SECRET_RE.test(value);
+}
+
 /** Пустая строка из compose (`${VAR:-}`) трактуется как undefined (#580). */
 const emptyToUndefined = (value: unknown) =>
   typeof value === 'string' && value.trim() === '' ? undefined : value;
@@ -346,6 +354,41 @@ const envSchema = z
   .refine((env) => !env.OCR_ENABLED || Boolean(env.OCR_AUTH_TOKEN), {
     message: 'OCR_AUTH_TOKEN (≥ 16 символов) обязателен при OCR_ENABLED',
     path: ['OCR_AUTH_TOKEN'],
+  })
+  .superRefine((env, ctx) => {
+    // OPS-02: в production запрещаем запуск с незаменёнными плейсхолдерами из `.env.example`
+    // и с совпадающими секретами JWT и подписи файловых ссылок.
+    if (env.NODE_ENV !== 'production') return;
+    const secretFields = [
+      'DATABASE_URL',
+      'REDIS_URL',
+      'JWT_SECRET',
+      'SECRETS_ENCRYPTION_KEY',
+      'STORAGE_SECRET_KEY',
+      'STORAGE_URL_SECRET',
+      'OFFICE_JWT_SECRET',
+      'STT_AUTH_TOKEN',
+      'OCR_AUTH_TOKEN',
+      'EMBEDDING_API_KEY',
+      'RERANKER_API_KEY',
+    ] as const;
+    for (const key of secretFields) {
+      const value = env[key];
+      if (value && looksLikePlaceholder(value)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message: 'в production нельзя использовать шаблонный плейсхолдер из .env.example',
+        });
+      }
+    }
+    if (env.JWT_SECRET === env.STORAGE_URL_SECRET) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['STORAGE_URL_SECRET'],
+        message: 'в production STORAGE_URL_SECRET должен отличаться от JWT_SECRET',
+      });
+    }
   });
 
 export type Env = z.infer<typeof envSchema>;

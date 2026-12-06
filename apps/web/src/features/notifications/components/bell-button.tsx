@@ -33,7 +33,7 @@ export function NotificationsBellButton() {
     >
       <Bell className="size-4" strokeWidth={1.75} />
       {attentionCount > 0 ? (
-        <span className="absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-4xl bg-danger px-1 font-mono text-[10px] leading-none font-semibold text-danger-foreground tabular-nums">
+        <span className="absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-4xl bg-danger px-1 pt-px font-mono text-[10px] leading-none font-semibold text-danger-foreground tabular-nums">
           {formatCount(attentionCount)}
         </span>
       ) : null}

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { useUiPrefsStore } from '../../shared/preferences/ui-prefs-store.js';
-import { prefetchPersonalBoard } from '../../features/tasks/api/tasks-board-prefetch.js';
+import { prefetchTasksBoard } from '../../features/tasks/api/tasks-board-prefetch.js';
 import { queryClient } from '../../shared/lib/query-client.js';
 import { PAGE_IMPORTS } from '../page-imports.js';
 import {
@@ -19,7 +19,7 @@ import {
 vi.mock('../../shared/files/pdf-viewer.js', () => ({ PdfViewer: () => null }));
 // Данные «Задач» в кэш — импорт подменён: проверяем вызов, не сеть.
 vi.mock('../../features/tasks/api/tasks-board-prefetch.js', () => ({
-  prefetchPersonalBoard: vi.fn(async () => undefined),
+  prefetchTasksBoard: vi.fn(async () => undefined),
 }));
 
 /** Свободные моменты браузера под ручным управлением: колбэк зовёт тест. */
@@ -110,6 +110,8 @@ describe('module-warmup: план и ход прогрева (#1051)', () => {
       'automation',
       'pdf',
     ]);
+    // Выключенный фичефлагом модуль (например, tasks) не попадает в план прогрева.
+    expect(warmupPlan(undefined, undefined, ['home', 'projects'])).not.toContain('tasks');
   });
 
   it('чанк грузится только в свободный момент и строго за предыдущим', async () => {
@@ -297,10 +299,10 @@ describe('прогрев данных раздела (#1051)', () => {
   });
 
   it('в браузере данные «Задач» — это доска в кэш; у остальных разделов данных нет', async () => {
-    vi.mocked(prefetchPersonalBoard).mockClear();
+    vi.mocked(prefetchTasksBoard).mockClear();
     await browserEnv().data?.('tasks');
     await browserEnv().data?.('pdf');
-    expect(prefetchPersonalBoard).toHaveBeenCalledTimes(1);
-    expect(prefetchPersonalBoard).toHaveBeenCalledWith(queryClient);
+    expect(prefetchTasksBoard).toHaveBeenCalledTimes(1);
+    expect(prefetchTasksBoard).toHaveBeenCalledWith(queryClient);
   });
 });

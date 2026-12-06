@@ -87,6 +87,14 @@ describe('CorrespondenceDashboardProvider (#1201)', () => {
     expect(forRegular.data).toMatchObject({ kind: 'kpi', value: 0 });
     expect(forRegistrar.data).toMatchObject({ kind: 'kpi', value: 9 });
     expect(count).toHaveBeenCalledTimes(1);
+    expect(count).toHaveBeenCalledWith({
+      where: {
+        deletedAt: null,
+        direction: 'incoming',
+        registeredAt: null,
+        systemState: { not: 'closed' },
+      },
+    });
   });
 
   it('фильтрует конфиденциальные письма для обычного сотрудника и считает дельту по входящим/исходящим', async () => {

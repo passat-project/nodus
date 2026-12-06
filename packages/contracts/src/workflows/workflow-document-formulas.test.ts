@@ -30,6 +30,7 @@ const mkStage = (
   color: 'neutral',
   systemState,
   outcome: systemState === 'closed' ? 'success' : null,
+  resultIssued: false,
   isInitial: false,
   sortOrder: 0,
   ...extra,
@@ -38,7 +39,7 @@ const mkStage = (
 const roles = (...list: WorkflowActorRole[]): WorkflowTransitionRules => ({
   conditions: [{ kind: 'role_in', roles: [...list] }],
   validators: [],
-  postFunctions: [],
+  steps: [],
 });
 
 const mkTransition = (

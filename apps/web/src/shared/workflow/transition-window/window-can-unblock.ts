@@ -24,7 +24,8 @@ export function routeTransition(
   transition: WorkflowTransition,
   access: Pick<TaskAccess, 'canEdit' | 'canLogTime' | 'canCheck'>,
 ): TransitionRoute {
-  if (transition.form !== null) return 'window';
+  // Окно дозаполнения шагов создания задач (#436) — тоже окно.
+  if (transition.form !== null || (transition.stepInputs?.length ?? 0) > 0) return 'window';
   if (transition.blockedBy.length === 0) return 'execute';
   return windowCanUnblock(transition, access) ? 'window' : 'dialog';
 }

@@ -1,5 +1,5 @@
 import type { InfiniteData } from '@tanstack/react-query';
-import type { Paginated, TaskListItem } from '@nodus/contracts';
+import type { Paginated, TaskListItem, TaskListMode } from '@nodus/contracts';
 
 import { taskStagesKey } from './task-stages.js';
 
@@ -9,6 +9,8 @@ import { taskStagesKey } from './task-stages.js';
  *  не пишутся (patterns.md) — только эта фабрика. */
 export const tasksKeys = {
   all: ['tasks'] as const,
+  /** Счётчик задач, требующих действия пользователя (значок «Задачи» в рейке, #438). */
+  counters: () => [...tasksKeys.all, 'counters'] as const,
   /** Журнал задач — бесконечные страницы (useTasksPages, useProjectTaskPages).
    *  `search` (#956) — серверный поиск: своя ветка кэша под общим префиксом,
    *  чтобы инвалидации журнала доставали и её. */
@@ -16,23 +18,24 @@ export const tasksKeys = {
     projectId?: string;
     assigneeId?: string;
     scope?: 'all';
-    role?: 'decider';
+    mode?: TaskListMode;
+    role?: 'assignee' | 'creator' | 'coexecutor' | 'observer' | 'decider';
+    typeId?: string;
     search?: string;
   }) =>
     params
       ? ([...tasksKeys.all, 'list-pages', params] as const)
       : ([...tasksKeys.all, 'list-pages'] as const),
-  /** Доски-канбаны (первые страницы колонок): scope — 'personal' | 'project:<id>';
+  /** Доски-канбаны (первые страницы колонок): scope — 'board:<mode>' | 'project:<id>';
    *  `search` (#956) — серверный поиск по колонкам. */
   kanban: (scope: string, search?: string) =>
     search
       ? ([...tasksKeys.all, 'kanban', scope, { search }] as const)
       : ([...tasksKeys.all, 'kanban', scope] as const),
-  /** Префикс всех досок — инвалидация мутациями (перенос по степперу, CRUD стадий). */
+  /** Префикс всех досок — инвалидация мутациями (перенос, переходы, фильтры). */
   kanbanAll: () => [...tasksKeys.all, 'kanban'] as const,
   /** Общий каталог стадий — ключ из shared (потребители: задачи, проекты). */
   stages: () => taskStagesKey,
-  personalStages: () => [...tasksKeys.all, 'personal-stages'] as const,
   /** Серверный поиск задач (палитра Ctrl+K). */
   search: (q: string) => [...tasksKeys.all, 'search', q] as const,
   /** Контекст ИИ-ассистента (первая страница журнала): ВЫДЕЛЕННЫЙ ключ —

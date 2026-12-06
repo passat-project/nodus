@@ -33,4 +33,6 @@ EXPOSE 3001
 # Миграции — при старте контейнера (prisma-migrations: demo/prod forward-only);
 # приложение поднимается только после успешных миграций.
 # pnpm в runner-стадии нет — prisma CLI вызывается из node_modules пакета.
-CMD ["sh", "-c", "cd apps/api && ./node_modules/.bin/prisma migrate deploy && node dist/main.js"]
+# exec передаёт PID 1 процессу node, чтобы SIGTERM от Docker доходил до
+# NestJS shutdown hooks вместо убийства контейнера через SIGKILL спустя 10 с.
+CMD ["sh", "-c", "cd apps/api && ./node_modules/.bin/prisma migrate deploy && exec node dist/main.js"]

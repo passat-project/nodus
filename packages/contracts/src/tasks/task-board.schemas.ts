@@ -1,0 +1,118 @@
+import { z } from 'zod';
+
+import {
+  stageColorSchema,
+  stageOutcomeSchema,
+  taskSystemStateSchema,
+  type StageColor,
+  type TaskSystemState,
+} from '../workflows/workflow-primitives.schemas.js';
+
+/**
+ * Схемы доски, стадий, счётчиков и режимов раздела «Задачи» (#378, #438).
+ */
+
+/** Стадия маршрута процесса = колонка канбана (#378, #438; ADR-0024). */
+export const taskStageSchema = z.object({
+  id: z.uuid(),
+  name: z.string().min(1),
+  order: z.number().int().min(0),
+  systemState: taskSystemStateSchema,
+  color: stageColorSchema,
+  /** Итог этапа «Итог» (closed): выполнена/отменена — чип закрытой задачи
+   *  (#378); у открытых стадий отсутствует. */
+  outcome: stageOutcomeSchema.nullable().optional(),
+  /** Тип-владелец стадии: межтиповой каталог GET /tasks/stages без typeId
+   *  (#378); у запроса одного типа отсутствует. */
+  typeId: z.uuid().optional(),
+  typeName: z.string().min(1).optional(),
+});
+
+export type TaskStage = z.infer<typeof taskStageSchema>;
+
+/** Стадия + счётчики колонки канбана (шапки и сводка страницы; totals в
+ *  list-ответах запрещены каноном api-conventions — счётчики живут в каталоге). */
+export const taskStageWithCountSchema = taskStageSchema.extend({
+  count: z.number().int().min(0),
+  overdueCount: z.number().int().min(0),
+});
+
+export type TaskStageWithCount = z.infer<typeof taskStageWithCountSchema>;
+
+/** Счётчики раздела «Задачи» для бейджа в левой рейке (#438). */
+export const taskCountersSchema = z.object({
+  /** Количество видимых пользователю задач, требующих его действия сейчас. */
+  actionRequired: z.number().int().min(0),
+});
+export type TaskCounters = z.infer<typeof taskCountersSchema>;
+
+/** Режим экрана «Задачи» (#438): единый переключатель для канбана и списка. */
+export const taskListModeSchema = z.enum(['my_actions', 'all_mine', 'all']);
+export type TaskListMode = z.infer<typeof taskListModeSchema>;
+
+/** Главная кнопка-действие на карточке канбана (#438): батч-расчёт сервером без N+1. */
+export const taskPrimaryActionSchema = z.object({
+  kind: z.enum(['transition', 'action', 'press']),
+  id: z.uuid(),
+  name: z.string().min(1),
+  /** Требует открытия окна перед выполнением (форма кнопки, шаги или отметка сбора). */
+  needsForm: z.boolean(),
+  /** Кнопка видна, но заблокирована гейтами — карточка показывает тултип с причиной. */
+  blocked: z.boolean(),
+  blockedReason: z.string().nullable().optional(),
+  /** Есть ещё доступные переходы или действия, кроме главной кнопки —
+   *  карточка канбана показывает стрелочку split-кнопки с выпадающим меню. */
+  hasMore: z.boolean().optional(),
+  /** Системное состояние и итог целевой стадии перехода — для единой
+   *  смысловой иконки главной кнопки (как в карточке и выпадающем меню). */
+  toStageState: taskSystemStateSchema.optional(),
+  toStageOutcome: stageOutcomeSchema.nullable().optional(),
+});
+export type TaskPrimaryAction = z.infer<typeof taskPrimaryActionSchema>;
+
+/** Query-параметры каталога стадий `GET /tasks/stages` (#438). */
+export const taskStagesQuerySchema = z.object({
+  scope: z.enum(['mine', 'all']).default('mine'),
+  /** Режим экрана: при передаче имеет приоритет над `scope`. */
+  mode: taskListModeSchema.optional(),
+  role: z.enum(['assignee', 'creator', 'coexecutor', 'observer', 'decider']).optional(),
+  typeId: z.uuid().optional(),
+  projectId: z.uuid().optional(),
+  /** Срез колонки этапа «Итог» (дней с момента завершения, #438). */
+  recentClosedDays: z.coerce.number().int().min(1).max(365).optional(),
+});
+export type TaskStagesQuery = z.infer<typeof taskStagesQuerySchema>;
+
+/** Ветка задачи для панели-навигатора: дерево от корневого предка,
+ *  вложенность любой глубины; текущая задача резолвится на клиенте по id.
+ *  Узел, который зрителю не виден (`hidden`), раскрывает только номер:
+ *  ни названия, ни стадии (#343, канон владельца 19.10: не участник —
+ *  задачу не видит). */
+export interface TaskBranchNode {
+  id: string;
+  number: number;
+  title: string;
+  hidden: boolean;
+  stageName: string | null;
+  stageColor: StageColor | null;
+  systemState: TaskSystemState | null;
+  children: TaskBranchNode[];
+}
+
+/** Zod-схема узла ветки задачи (рекурсивная). */
+export const taskBranchNodeSchema: z.ZodType<TaskBranchNode> = z.lazy(() =>
+  z.object({
+    id: z.uuid(),
+    number: z.number().int().min(1),
+    title: z.string().min(1),
+    hidden: z.boolean(),
+    stageName: z.string().min(1).nullable(),
+    stageColor: stageColorSchema.nullable(),
+    systemState: taskSystemStateSchema.nullable(),
+    children: z.array(taskBranchNodeSchema),
+  }),
+);
+
+/** Корневая обёртка дерева ветки задачи. */
+export const taskBranchSchema = z.object({ root: taskBranchNodeSchema });
+export type TaskBranch = z.infer<typeof taskBranchSchema>;

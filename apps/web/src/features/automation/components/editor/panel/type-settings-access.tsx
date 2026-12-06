@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import type { ProcessType, ProcessTypeAccess, Role } from '@nodus/contracts';
-import { isDefaultProcessType, typeConfigOf, ui } from '@nodus/contracts';
+import type { ProcessType, ProcessTypeAccess, Role, TaskVisibilityMode } from '@nodus/contracts';
+import { isDefaultProcessType, taskVisibilityOf, typeConfigOf, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
@@ -39,12 +39,19 @@ export function TypeAccessSection({ type, readOnly }: { type: ProcessType; readO
     : access.create === null
       ? 'all'
       : 'roles';
+  const taskVis = taskVisibilityOf(access);
 
   const save = (next: Partial<ProcessTypeAccess>) =>
     updateConfig.mutate({
       access: {
         view: next.view !== undefined ? next.view : access.view,
         create: next.create !== undefined ? next.create : access.create,
+        taskVisibility:
+          next.taskVisibility !== undefined ? next.taskVisibility : access.taskVisibility,
+        taskVisibilityRoles:
+          next.taskVisibilityRoles !== undefined
+            ? next.taskVisibilityRoles
+            : access.taskVisibilityRoles,
       },
     });
 
@@ -65,7 +72,23 @@ export function TypeAccessSection({ type, readOnly }: { type: ProcessType; readO
     if (create !== access.create) save({ create });
   }
 
-  function toggleRole(kind: 'view' | 'create', roleId: string) {
+  function setTaskVisibilityMode(mode: TaskVisibilityMode) {
+    if (mode === taskVis.mode) return;
+    save({
+      taskVisibility: mode,
+      taskVisibilityRoles: mode === 'restricted' ? [...taskVis.roleIds] : [],
+    });
+  }
+
+  function toggleRole(kind: 'view' | 'create' | 'taskVisibility', roleId: string) {
+    if (kind === 'taskVisibility') {
+      const current = taskVis.roleIds;
+      const next = current.includes(roleId)
+        ? current.filter((id) => id !== roleId)
+        : [...current, roleId];
+      save({ taskVisibility: 'restricted', taskVisibilityRoles: next });
+      return;
+    }
     const current = kind === 'view' ? access.view : access.create;
     if (current === null) return;
     const next = current.includes(roleId)
@@ -74,7 +97,7 @@ export function TypeAccessSection({ type, readOnly }: { type: ProcessType; readO
     save(kind === 'view' ? { view: next } : { create: next });
   }
 
-  const roleChips = (kind: 'view' | 'create', ids: readonly string[]) => (
+  const roleChips = (kind: 'view' | 'create' | 'taskVisibility', ids: readonly string[]) => (
     <RoleChips
       roleIds={ids}
       roles={roles}
@@ -124,6 +147,38 @@ export function TypeAccessSection({ type, readOnly }: { type: ProcessType; readO
           <span className="text-xs text-warning">{t.noCreateWarning}</span>
         ) : null}
       </PanelField>
+
+      {type.category === 'task' ? (
+        <PanelField label={t.taskVisibility}>
+          <ModeChoices
+            value={taskVis.mode}
+            disabled={locked}
+            ariaLabel={t.taskVisibility}
+            options={[
+              {
+                value: 'project',
+                label: t.taskVisibilityProject,
+                hint: t.taskVisibilityProjectHint,
+              },
+              {
+                value: 'restricted',
+                label: t.taskVisibilityRestricted,
+                hint: t.taskVisibilityRestrictedHint,
+              },
+            ]}
+            onChange={setTaskVisibilityMode}
+          />
+          {taskVis.mode === 'restricted' ? (
+            <div className="flex flex-col gap-1.5 pt-1">
+              <span className="text-xs font-medium text-muted-foreground">
+                {t.taskVisibilityRolesLabel}
+              </span>
+              {roleChips('taskVisibility', taskVis.roleIds)}
+              <span className="text-xs text-muted-foreground">{t.taskVisibilityRolesHint}</span>
+            </div>
+          ) : null}
+        </PanelField>
+      ) : null}
 
       <p className="text-xs text-muted-foreground">{t.adminHint}</p>
     </>

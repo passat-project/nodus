@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { AssistantAction, AssistantToolCall } from '@nodus/contracts';
 
+import { safeLocalGet } from '../../../shared/lib/safe-storage.js';
 import { uiPx } from '../../../shared/ui/ui-scale.js';
 
 /** Ширины окна ассистента (дизайн-px, масштаб --ui-scale): узкое окно чата
@@ -94,7 +95,7 @@ export function assistantLiveBounds(frameW: number): { min: number; max: number 
 }
 
 function readWidth(): number {
-  return clampStoredWidth(localStorage.getItem(ASSISTANT_W_KEY));
+  return clampStoredWidth(safeLocalGet(ASSISTANT_W_KEY));
 }
 
 /** Стор окна ассистента: геометрия (ширина/открытость) и буфер живого

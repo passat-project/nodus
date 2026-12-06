@@ -1,11 +1,19 @@
-import { Inject, Injectable } from '@nestjs/common';
-import type { FormulaAggregateFrom, FormulaHostKind, FormulaNode } from '@nodus/contracts';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
+import type { FormulaHostKind, FormulaNode } from '@nodus/contracts';
 import { FORMULA_LIMITS } from '@nodus/contracts';
-import type { FormulaRecord, FormulaResolver, FormulaSingleSource } from '@nodus/formula-engine';
+import type { FormulaRecord, FormulaResolver } from '@nodus/formula-engine';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { DictionaryItemRef } from '../../dictionaries/ports/dictionary-reader.port.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
+import {
+  REGISTRY_FORMULA_VALUES,
+  type RegistryFormulaValues,
+} from '../../registries/ports/registry-formula-values.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
 import {
   RECORD_VALUES_READER,
   type FormulaRecordData,
@@ -15,7 +23,22 @@ import {
 import type { FormulaPreviewOverride } from '../ports/formula-cells.port.js';
 import { FORMULA_ENGINE, type FormulaEngine } from '../ports/formula-engine.port.js';
 import { buildDepKeys, type FormulaDepKey } from './formula-dep-keys.js';
-import { companyRecord, neededSources, resolveRefSource } from './formula-context.helpers.js';
+import {
+  collectContextRecords,
+  companyRecord,
+  createFormulaResolver,
+  filterVisibleParent,
+  neededSources,
+  resolveRefSource,
+} from './formula-context.helpers.js';
+import {
+  folderChainOf,
+  isSyntheticHostVisible,
+  nearestFolderOf,
+  preloadRegistryLookups,
+  resolveNodeTasksAt,
+  withOverride,
+} from './formula-context.registries.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
 import { FormulaValuesService } from './formula-values.service.js';
 
@@ -27,20 +50,32 @@ export interface FormulaContext {
   depKeys: FormulaDepKey[];
   /** Выборка агрегата превысила лимит записей (Р13 `selection_limit`). */
   overflowed: boolean;
+  /** Конкретные источники выборки, превысившие лимит (BIZ-12: изоляция per-slot). */
+  overflowedSources?: ReadonlySet<string>;
   /** Формула места хоста для атрибута (Р6): null — у привязки формулы нет. */
   placeFormula(fieldId: string): FormulaNode | null;
 }
 
-/** Кэш источников на одну операцию (#632, Р6): список из N записей одного
- *  проекта читает проект/срез папок/компанию один раз, а не N раз. */
+/** Кэш источников на одну операцию (#632, Р6 + PERF-02): список из N записей
+ *  читает проект/срез папок/справочники/ВПР/активность пользователей один раз. */
 export interface FormulaContextCache {
   records: Map<string, Promise<FormulaRecordData | null>>;
   nodes: Map<string, Promise<FormulaRecordData[]>>;
   items: Map<string, DictionaryItemRef>;
+  registryLookups?: Map<string, Promise<{ rows: FormulaRecordData[]; overflowed: boolean }>>;
+  dictionaryItems?: Map<string, Promise<DictionaryItemRef[]>>;
+  activeUsers?: Map<string, boolean>;
 }
 
 export function createFormulaCache(): FormulaContextCache {
-  return { records: new Map(), nodes: new Map(), items: new Map() };
+  return {
+    records: new Map(),
+    nodes: new Map(),
+    items: new Map(),
+    registryLookups: new Map(),
+    dictionaryItems: new Map(),
+    activeUsers: new Map(),
+  };
 }
 
 export interface FormulaContextArgs {
@@ -50,6 +85,10 @@ export interface FormulaContextArgs {
   snapshot: FormulaRegistrySnapshot;
   /** Пользовательский путь (evaluate): невидимый хост = null (Р7). */
   actor?: ProjectActor;
+  /** Доверенный системный хост (правила автоматизации #448, вложенные шаги `for_each`):
+   *  сама запись-хозяин читается без фильтра прав на хост, а все внешние источники
+   *  (родитель, связи, ссылки, ВПР) остаются под строгой фоновой изоляцией. */
+  trustHost?: boolean;
   /** Dry-run переноса (move-preview): подмена места без записи в БД. */
   override?: FormulaPreviewOverride;
   /** Синтетический хост (префилл создания, Р12): записи ещё нет — контекст
@@ -70,6 +109,12 @@ export class FormulaContextService {
     @Inject(RECORD_VALUES_READER) private readonly reader: RecordValuesReader,
     @Inject(FORMULA_ENGINE) private readonly engine: FormulaEngine,
     private readonly values: FormulaValuesService,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_FORMULA_VALUES))
+    private readonly registries?: RegistryFormulaValues,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registryReader?: RegistryReader,
   ) {}
 
   /** Контекст хоста; null — записи нет или она не видна актору (404). */
@@ -78,12 +123,29 @@ export class FormulaContextService {
     tx?: TransactionClient,
     cache: FormulaContextCache = createFormulaCache(),
   ): Promise<FormulaContext | null> {
-    const { hostKind, hostId, asts, snapshot, actor, override } = args;
+    const { hostKind, hostId, asts, snapshot, actor, trustHost, override } = args;
+    // При `trustHost: true` (правила автоматизации, `for_each`) вычисление идёт в
+    // фоновом системном контексте: сама запись-хост доступна, а связанные/внешние
+    // источники строго изолируются по проекту, `!confidential`, `!restricted` и SEC-1.
+    const effectiveActor = trustHost ? undefined : actor;
     // Опции выборок агрегатов (A7-1): актор нужен порту — у безпроектного
     // (личного) хоста выборка сужается до его зоны видимости.
-    const selection: RecordReadOptions | undefined = actor ? { actor } : undefined;
-    const loaded = args.hostData ?? (await this.record(hostKind, hostId, actor, tx, cache));
+    const selection: RecordReadOptions | undefined = effectiveActor
+      ? { actor: effectiveActor }
+      : undefined;
+    const loaded =
+      args.hostData ?? (await this.record(hostKind, hostId, effectiveActor, tx, cache, true));
     if (!loaded) return null;
+    if (args.hostData && effectiveActor) {
+      const visible = await isSyntheticHostVisible(
+        loaded,
+        effectiveActor,
+        { record: this.record.bind(this), registryReader: this.registryReader },
+        tx,
+        cache,
+      );
+      if (!visible) return null;
+    }
     const host = withOverride(loaded, override);
 
     const deps = asts.flatMap((ast) => this.engine.extractDeps(ast));
@@ -107,16 +169,17 @@ export class FormulaContextService {
           )
         : new Map<string, FormulaRecordData>();
 
+    // SEC-08: передаём effectiveActor, чтобы задачи ограниченных типов проверялись через visibleTasksWhere.
     const parent =
       needed.parent && host.parentId
-        ? await this.record('task', host.parentId, undefined, tx, cache)
+        ? await this.record('task', host.parentId, effectiveActor, tx, cache)
         : null;
 
-    let overflowed = false;
+    const overflowedSources = new Set<string>();
     const related = new Map<string, FormulaRecordData[]>();
     if (needed.subtasks) {
       const rows = await this.reader.subtasks(host.id, selection, tx);
-      if (rows.length > FORMULA_LIMITS.selection) overflowed = true;
+      if (rows.length > FORMULA_LIMITS.selection) overflowedSources.add('subtasks');
       related.set('subtasks', rows);
     }
     if (needed.nodeTasks) {
@@ -127,8 +190,15 @@ export class FormulaContextService {
       if (nodeId && folder) {
         // Задачи папки фильтруются проектом самой папки (A7-2): узел и его
         // задачи обязаны жить в одном проекте.
-        const rows = await this.nodeTasksAt(nodeId, folder.projectId, override, tx, cache);
-        if (rows.length > FORMULA_LIMITS.selection) overflowed = true;
+        const rows = await resolveNodeTasksAt(
+          nodeId,
+          folder.projectId,
+          override,
+          { nodeTasks: this.reader.nodeTasks.bind(this.reader), record: this.record.bind(this) },
+          tx,
+          cache,
+        );
+        if (rows.length > FORMULA_LIMITS.selection) overflowedSources.add('node_tasks');
         related.set('node_tasks', rows);
       }
     }
@@ -146,29 +216,25 @@ export class FormulaContextService {
         selection,
         tx,
       );
-      if (rows.length > FORMULA_LIMITS.selection) overflowed = true;
+      if (rows.length > FORMULA_LIMITS.selection) overflowedSources.add(key);
       related.set(key, rows);
     }
 
-    const company = companyRecord(snapshot);
-
-    // Справочники — одной пачкой по всем записям, которые увидят формулы.
-    const records: Pick<FormulaRecordData, 'values'>[] = [
-      host,
-      ...(project ? [project] : []),
-      ...(parent ? [parent] : []),
-    ];
-    records.push(...nodes.values());
-    for (const rows of related.values()) records.push(...rows);
-    records.push(company);
-    const items = await this.values.loadItems(records, snapshot.byId, tx, cache.items);
-
-    // Цели атрибутов-ссылок — лениво (по номеру), с кэшем на контекст.
+    // Цели атрибутов-ссылок — предзагружаем ДО пачки справочников (иначе
+    // enum/multienum у целевой записи не попадут в items и отдадутся UUID).
     const refCache = new Map<number, FormulaRecordData | null>();
     const refRecord = async (number: number): Promise<FormulaRecordData | null> => {
       const cached = refCache.get(number);
       if (cached !== undefined) return cached;
-      const target = await resolveRefSource(host, number, snapshot, tx, cache, this, actor);
+      const target = await resolveRefSource(
+        host,
+        number,
+        snapshot,
+        tx,
+        cache,
+        this,
+        effectiveActor,
+      );
       refCache.set(number, target);
       return target;
     };
@@ -182,85 +248,59 @@ export class FormulaContextService {
       }
     }
 
+    // Строки реестров для узлов ВПР (`registry_lookup`, #636) — предзагружаем
+    // ДО `loadItems`, переиспользуя общий `cache` страницы (PERF-02).
+    const { cache: registryLookupCache, overflowedKeys } = await preloadRegistryLookups(
+      this.registries,
+      deps,
+      hostKind,
+      host,
+      effectiveActor,
+      tx,
+      cache,
+    );
+    for (const key of overflowedKeys) overflowedSources.add(key);
+    const overflowed = overflowedSources.size > 0;
+
+    const company = companyRecord(snapshot);
+
+    // Фильтруем родителя один раз ДО загрузки справочников, чтобы скрытые
+    // справочные значения не попадали в общий `cache.items` (Р7 + SEC-08).
+    const visibleParentRow = filterVisibleParent(parent, host, Boolean(effectiveActor));
+
+    // Справочники — одной пачкой по всем записям, которые увидят формулы
+    // (включая предзагруженные цели атрибутов-ссылок и строки реестров ВПР).
+    const records = collectContextRecords({
+      host,
+      project,
+      parent: visibleParentRow,
+      nodes,
+      related,
+      registryLookupCache,
+      refCache,
+      company,
+    });
+    const items = await this.values.loadItems(records, snapshot.byId, tx, cache.items);
+
     const toRecord = (data: FormulaRecordData | null): FormulaRecord | null =>
       data ? this.values.toRecord(data, snapshot.byNumber, items) : null;
     const hostRecord = this.values.toRecord(host, snapshot.byNumber, items);
 
-    const chainOf = (kindId: string): FormulaRecordData[] => {
-      // Цепочка — ПРЕДКИ (сама запись — `self`, Р2/Р6): у папки-хоста
-      // начинается с родителя, у задачи — с её узла.
-      const chain: FormulaRecordData[] = [];
-      let currentId: string | null = hostKind === 'node' ? host.parentId : host.nodeId;
-      const guard = new Set<string>();
-      while (currentId && !guard.has(currentId)) {
-        guard.add(currentId);
-        const node = nodes.get(currentId);
-        if (!node) break;
-        if (node.placeId === kindId) chain.push(node);
-        currentId = node.parentId;
-      }
-      return chain.reverse();
-    };
+    const chainOf = (kindId: string) => folderChainOf(hostKind, host, nodes, kindId);
+    const nearestFolder = (kindId: string) => nearestFolderOf(hostKind, host, nodes, kindId);
 
-    const nearestFolder = (kindId: string): FormulaRecordData | null => {
-      let currentId: string | null = hostKind === 'node' ? host.id : host.nodeId;
-      const guard = new Set<string>();
-      while (currentId && !guard.has(currentId)) {
-        guard.add(currentId);
-        const node = nodes.get(currentId);
-        if (!node) return null;
-        if (node.placeId === kindId) return node;
-        currentId = node.parentId;
-      }
-      return null;
-    };
-
-    const visibleParent = (): FormulaRecordData | null => {
-      // Р7 (в): родитель — только тот же проект и не конфиденциальный.
-      // Без проекта «своё дерево» не определено: личная задача не должна
-      // читать чужого родителя (участническая видимость безпроектных задач).
-      if (!parent || parent.confidential || host.projectId === null) return null;
-      if ((parent.projectId ?? null) !== host.projectId) return null;
-      return parent;
-    };
-
-    const resolver: FormulaResolver = {
-      single: (source: FormulaSingleSource) => {
-        switch (source.kind) {
-          case 'self':
-            return hostRecord;
-          case 'parent_task':
-            return toRecord(visibleParent());
-          case 'folder_nearest':
-            return toRecord(nearestFolder(source.kindId));
-          case 'project':
-            return toRecord(project);
-          case 'company':
-            return this.values.toRecord(company, snapshot.byNumber, items);
-          case 'ref_field':
-            return toRecord(refCache.get(source.field) ?? null);
-          default:
-            return null;
-        }
-      },
-      select: (from: FormulaAggregateFrom) => {
-        if (from.kind === 'folder_chain') {
-          return chainOf(from.kindId)
-            .map((node) => this.values.toRecord(node, snapshot.byNumber, items))
-            .filter((record): record is FormulaRecord => record !== null);
-        }
-        const selector = from.selector;
-        const rows =
-          selector.kind === 'subtasks'
-            ? (related.get('subtasks') ?? [])
-            : selector.kind === 'node_tasks'
-              ? (related.get('node_tasks') ?? [])
-              : (related.get(`relations:${selector.relation}:${selector.direction}`) ?? []);
-        return rows
-          .map((row) => this.values.toRecord(row, snapshot.byNumber, items))
-          .filter((record): record is FormulaRecord => record !== null);
-      },
-    };
+    const resolver = createFormulaResolver({
+      hostRecord,
+      visibleParent: () => visibleParentRow,
+      nearestFolder,
+      chainOf,
+      project,
+      company: this.values.toRecord(company, snapshot.byNumber, items),
+      refCache,
+      related,
+      registryLookupCache,
+      toRecord,
+    });
 
     return {
       resolver,
@@ -270,13 +310,14 @@ export class FormulaContextService {
         hostKind,
         project,
         nodes,
-        parent: visibleParent(),
+        parent: visibleParentRow,
         related,
         asts,
         deps,
         snapshot,
       }),
       overflowed,
+      overflowedSources,
       placeFormula: (fieldId: string) =>
         host.placeId
           ? (snapshot.bindingFormulas
@@ -286,18 +327,24 @@ export class FormulaContextService {
     };
   }
 
-  /** Запись-источник с кэшем операции: один проект/родитель на страницу. */
+  /** Запись-источник с кэшем операции: один проект/родитель на страницу.
+   *  Флаг `asHost` разделяет кэш чтения самого хоста и внешнего `ref_field`. */
   async record(
     kind: FormulaHostKind,
     id: string,
     actor: ProjectActor | undefined,
     tx: TransactionClient | undefined,
     cache: FormulaContextCache,
+    asHost = false,
   ): Promise<FormulaRecordData | null> {
-    const key = `${kind}:${id}:${actor?.id ?? '-'}`;
+    const key = `${kind}:${id}:${actor?.id ?? '-'}:${asHost ? 'h' : 's'}`;
     const cached = cache.records.get(key);
     if (cached) return cached;
-    const promise = this.reader.record(kind, id, actor ? { actor } : undefined, tx);
+    const opts: RecordReadOptions | undefined =
+      actor || asHost
+        ? { ...(actor ? { actor } : {}), ...(asHost ? { asHost: true } : {}) }
+        : undefined;
+    const promise = this.reader.record(kind, id, opts, tx);
     cache.records.set(key, promise);
     return promise;
   }
@@ -313,59 +360,4 @@ export class FormulaContextService {
     cache.nodes.set(projectId, promise);
     return promise;
   }
-
-  /**
-   * Состав «задач папки» с подменой места (move-preview, Р10): задача,
-   * которую переносят, ещё лежит в старой папке БД. Без этой подмены дифф
-   * показывал бы старую папку с ушедшей задачей и новую — без неё, то есть
-   * обещал бы не то, что пересчитает перенос.
-   */
-  private async nodeTasksAt(
-    nodeId: string,
-    projectId: string | null,
-    override: FormulaPreviewOverride | undefined,
-    tx: TransactionClient | undefined,
-    cache: FormulaContextCache,
-  ): Promise<FormulaRecordData[]> {
-    const rows = await this.reader.nodeTasks(nodeId, projectId, tx);
-    const moved = override?.taskNode;
-    if (!moved) return rows;
-    const movedOut = new Set<string>();
-    const movedIn: string[] = [];
-    for (const [taskId, target] of Object.entries(moved)) {
-      if (target === nodeId) movedIn.push(taskId);
-      else movedOut.add(taskId);
-    }
-    if (movedOut.size === 0 && movedIn.length === 0) return rows;
-    const kept = rows.filter((row) => !movedOut.has(row.id));
-    const present = new Set(kept.map((row) => row.id));
-    for (const taskId of movedIn) {
-      if (present.has(taskId)) continue;
-      // Видимость выборки — та же, что у `nodeTasks` (В1, A7-2):
-      // конфиденциальные задачи и задачи чужого проекта в агрегат не
-      // попадают ни у кого.
-      const record = await this.record('task', taskId, undefined, tx, cache);
-      if (!record || record.confidential) continue;
-      if ((record.projectId ?? null) !== projectId) continue;
-      kept.push(withOverride(record, override));
-      present.add(taskId);
-    }
-    return kept;
-  }
-}
-
-/** Подмена места (move-preview): дерево/узел задачи как после переноса. */
-function withOverride(
-  record: FormulaRecordData,
-  override: FormulaPreviewOverride | undefined,
-): FormulaRecordData {
-  if (!override) return record;
-  const nodeId = override.taskNode?.[record.id];
-  const parentId = override.nodeParent?.[record.id];
-  if (nodeId === undefined && parentId === undefined) return record;
-  return {
-    ...record,
-    ...(nodeId === undefined ? {} : { nodeId }),
-    ...(parentId === undefined ? {} : { parentId }),
-  };
 }

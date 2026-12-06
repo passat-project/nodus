@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import type {
   FileAccessContributor,
   FileAccessDecision,
@@ -25,11 +26,25 @@ export class ChatFileAccess implements FileAccessContributor {
   static readonly fileAccessContext = 'chat';
   readonly fileAccessContext = ChatFileAccess.fileAccessContext;
 
-  constructor(private readonly repository: ChatFileAccessRepository) {}
+  constructor(
+    private readonly repository: ChatFileAccessRepository,
+    @Optional() private readonly featureFlags?: FeatureFlagService,
+  ) {}
 
   async check(fileId: string, userId: string): Promise<FileAccessDecision | null> {
     const conversationIds = await this.repository.conversationIdsByFileId(fileId);
-    if (conversationIds.length === 0) return null;
+    if (conversationIds.length === 0) {
+      // SEC-19: если файл уже был привязан к сообщению (пусть и удалённому),
+      // контекст чата закрывает возврат доступа по ownerId.
+      if (await this.repository.hasAnyClaimedAttachment?.(fileId)) {
+        return { canView: false, canEdit: false, deny: true };
+      }
+      return null;
+    }
+    // SEC-14 (I10): при отключённом модуле чата доступ к вложениям чата закрывается (fail-closed).
+    if (this.featureFlags && !(await this.featureFlags.isEnabled('chat'))) {
+      return { canView: false, canEdit: false, deny: true };
+    }
     for (const conversationId of conversationIds) {
       const role = await this.repository.membershipRole(conversationId, userId);
       if (role) return { canView: true, canEdit: true };

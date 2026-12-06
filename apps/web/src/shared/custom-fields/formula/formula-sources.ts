@@ -11,7 +11,14 @@ import { FORMULA_SYSTEM_FIELDS, isEmployeeOnlyCard, ui } from '@nodus/contracts'
 import type { FormulaHost } from './formula-api.js';
 
 /** Тип «запись по ссылке»: по нему открывается второй шаг — атрибуты цели. */
-const REF_FIELD_TYPES = new Set(['project', 'counterparty', 'task', 'letter', 'node']);
+const REF_FIELD_TYPES = new Set([
+  'project',
+  'counterparty',
+  'task',
+  'letter',
+  'node',
+  'registry_row',
+]);
 
 /** Дерево источников редактора формул (#632, Р2/Р7): свои поля, родитель,
  *  папки, проект, компания, ссылки, связанные выборки — по матрице носителя. */
@@ -147,7 +154,7 @@ export function formulaSourceGroups({
     });
   }
 
-  if (hostKind === 'task' || hostKind === 'node') {
+  if (hostKind === 'task' || hostKind === 'node' || hostKind === 'registry_row') {
     const folderItems: SourceNode[] = kinds.map((kind) => ({
       key: `folder:${kind.id}`,
       label: kind.name,
@@ -183,7 +190,7 @@ export function formulaSourceGroups({
     });
   }
 
-  if (hostKind === 'task' || hostKind === 'node') {
+  if (hostKind === 'task' || hostKind === 'node' || hostKind === 'registry_row') {
     groups.push({
       key: 'project',
       label: ui.formulas.sourceGroups.project,

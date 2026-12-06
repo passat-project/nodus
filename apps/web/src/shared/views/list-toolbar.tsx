@@ -4,9 +4,29 @@ import { ui } from '@nodus/contracts';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { FilterPanel } from './filter-panel.js';
+import { FilterPanel, type FilterPanelExt } from './filter-panel.js';
 import { filterValueLabel, isActiveFilter, type FilterFieldDef } from './list-filters.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
+
+/**
+ * Тихая сводка состояния списка в правом слоте строки инструментов
+ * («Включено: 3 из 7», «Все типы · 9»; ревизия UI v3, #857): данные —
+ * приглушённым текстом с табличными цифрами, без плашек; массовые команды
+ * списков без выделения строк стоят рядом с ней тихими ghost-кнопками.
+ * Кегль — метки 13px (`text-xs`), а не тело 15px: сводка — служебная строка
+ * рядом с действиями и не должна спорить с текстом поиска (раньше была
+ * крупнее заголовков колонок).
+ */
+export function ListToolbarSummary({ children }: { children: ReactNode }) {
+  // В тесной зоне (контейнер `@container` — обёртка списка, уже 620px) сводка
+  // уходит: главная кнопка, поиск и шестерёнка вида важнее, а сводку не
+  // выталкивала шестерёнку за край рамы на 1280 с развёрнутым меню.
+  return (
+    <span className="shrink-0 text-xs text-muted-foreground tabular-nums @max-[620px]:hidden">
+      {children}
+    </span>
+  );
+}
 
 /**
  * Строка инструментов списка — ЕДИНЫЙ стандарт всех журналов и вкладок-списков
@@ -34,6 +54,7 @@ export function ListToolbar<T>({
   className,
   hiddenChips = [],
   searchPlaceholder = ui.common.searchPlaceholder,
+  ext,
 }: {
   toolbar: ListToolbarState;
   defs: FilterFieldDef<T>[];
@@ -46,6 +67,9 @@ export function ListToolbar<T>({
   hiddenChips?: readonly string[];
   /** Подсказка поиска — по полям серверного поиска сущности (I15: строка из i18n). */
   searchPlaceholder?: string;
+  /** Расширение панели #435 (группировка/итоги/виды/CSV); без него — прежняя
+   *  панель, журналы без расширения не меняются. */
+  ext?: FilterPanelExt;
 }) {
   const [panelOpen, setPanelOpen] = useState(false);
   // Gotcha (docs/gotchas/frontend.md «Radix Popover из фокуса»): открывать панель
@@ -67,8 +91,12 @@ export function ListToolbar<T>({
   // Панель фильтра открывается, только когда фильтровать есть чем: у списка
   // без полей и пресетов (справочник контрагентов — поиск и архивные
   // серверные, #460) пустая панель была бы мусором под строкой поиска.
+  // #435: расширение (группировка/итоги/виды/CSV) — тоже причина панели.
   const hasPanel =
-    defs.some((d) => !d.hidden) || builtinPresets.length > 0 || toolbar.presets.length > 0;
+    defs.some((d) => !d.hidden) ||
+    builtinPresets.length > 0 ||
+    toolbar.presets.length > 0 ||
+    ext !== undefined;
 
   return (
     <div className={cn('flex h-10 shrink-0 items-center gap-2 px-4', className)}>
@@ -82,9 +110,9 @@ export function ListToolbar<T>({
           <div
             ref={anchorRef}
             className={cn(
-              // Сжимается (до min-w-56), а не выталкивает слот `right` за край
-              // рамы, когда шапка тесная (переключатель сущности, #431).
-              'relative min-w-56 shrink transition-[width] duration-200',
+              // Сжимается (до min-w-28 в узких боковых вкладках карточек #637), а не
+              // выталкивает слот `right` (шестерёнку вида) за край рамы.
+              'relative min-w-28 shrink transition-[width] duration-200',
               panelOpen ? 'w-[min(36rem,calc(100vw-3rem))]' : 'w-[28rem]',
             )}
           >
@@ -162,7 +190,7 @@ export function ListToolbar<T>({
             if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
           }}
         >
-          <FilterPanel toolbar={toolbar} defs={defs} builtinPresets={builtinPresets} />
+          <FilterPanel toolbar={toolbar} defs={defs} builtinPresets={builtinPresets} ext={ext} />
         </PopoverContent>
       </Popover>
       {right ? <div className="ml-auto flex shrink-0 items-center gap-1">{right}</div> : null}

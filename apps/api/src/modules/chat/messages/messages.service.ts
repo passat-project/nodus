@@ -7,6 +7,7 @@ import {
   type ChatMessage,
   type EditMessageBody,
   type ListMessagesQuery,
+  type MessageMentionInvite,
   type Paginated,
   type ReadConversationResult,
   type SendMessageBody,
@@ -30,19 +31,23 @@ import {
 } from '../conversations/conversations.repository.js';
 import { ConversationMembersRepository } from '../conversations/conversation-members.repository.js';
 import { ConversationDraftsRepository } from '../conversations/conversation-drafts.repository.js';
-import { can, parsePermissions } from '../permissions.js';
-import {
-  PROJECT_CHAT_READER,
-  type ProjectChatReader,
-} from '../../projects/ports/project-reader.port.js';
 import {
   LETTER_CHAT_READER,
   type LetterChatReader,
 } from '../../correspondence/ports/letter-chat-reader.port.js';
+import {
+  PROJECT_CHAT_READER,
+  type ProjectChatReader,
+} from '../../projects/ports/project-reader.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { MessageDtoMapper, readEverMentionedUserIds } from './message-dto.mapper.js';
 import { readMentionedUserIds } from './message-mentioned.js';
-import { addMentionWatchers, mentionTokenIds, resolveMentionTargets } from './mentions.js';
+import {
+  addMentionWatchers,
+  everMentionedFromMatches,
+  resolveEntityMentionInvite,
+  resolveMentionTargets,
+} from './mentions.js';
 import { assertUrgentSendAllowedBy } from './send-urgent.policy.js';
 import type { MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
@@ -50,10 +55,17 @@ import { MessagesWriteRepository } from './messages-write.repository.js';
 import { MessagesLifecycleRepository } from './messages-lifecycle.repository.js';
 import { MessagesReadStateRepository } from './messages-read-state.repository.js';
 import {
+  applyMessageEditMutation,
+  assertCanPostRoot,
+  assertReplaySameConversation,
+  loadValidatedThreadRoot,
+} from './messages-send-guards.js';
+import {
   applyRootPostAuthorWatch,
   applyThreadReplyEffects,
   isConfidentialConversation,
   loadReplyQuote,
+  resolveConversationEntityRef,
   resolveSendSticker,
 } from './messages-send-prepare.js';
 import { AttachmentsRepository } from './attachments.repository.js';
@@ -63,8 +75,8 @@ import { ThreadParticipantsRepository } from './thread-participants.repository.j
 import { ThreadReadsRepository } from './thread-reads.repository.js';
 import { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import {
+  assertMessageEditable,
   attachSendFiles,
-  emitMessageEditedEvent,
   emitMessageSentEvent,
   purgeOrphanAttachmentsAfterEdit,
   syncEditAttachments,
@@ -80,6 +92,8 @@ export interface SendResult {
   message: MessageRow;
   members: MemberRow[];
   replayed: boolean;
+  /** Подсказка приглашения не-участников после @упоминания в чате задачи/письма (#440). */
+  mentionInvite?: MessageMentionInvite;
 }
 
 // >300 строк — обоснование (I5): транзакция отправки (идемпотентность+seq+вложения+побочные+события)
@@ -113,16 +127,15 @@ export class MessagesService {
     private readonly vault: VaultWriteRepository,
     private readonly thumbnailQueue: ThumbnailQueue,
     @Inject(PROJECT_CHAT_READER) private readonly projectChat: ProjectChatReader,
-    // #433: необязателен для юнит-тестов сообщений; в приложении ChatModule
-    // импортирует TasksPortsModule и токен есть.
+    // #433, #1250 (ADR-0050): необязательны для юнит-тестов сообщений; в приложении ChatModule
+    // импортирует TasksPortsModule и CorrespondencePortsModule (также запрет OCR конфиденциальных бесед).
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
+    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
     // #1121: опросы — необязательны для старых юнит-тестов отправки; в
     // приложении ChatModule всегда предоставляет репозиторий.
     @Optional() private readonly polls?: PollsRepository,
     // #1241: авто-транскрибация голосовых при отправке (опционально для старых юнит-тестов).
     @Optional() private readonly voiceTranscribe?: VoiceTranscribeService,
-    // #1250 (ADR-0050): запрет OCR вложений в беседах конфиденциальных писем и задач.
-    @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
     // #1264 (ADR-0050): очистка OCR-текста при отвязке вложения при правке сообщения.
     @Optional() @Inject(FILE_TEXT_PURGER) private readonly fileTextPurger?: FileTextPurger,
   ) {}
@@ -287,7 +300,16 @@ export class MessagesService {
     // Опрос (#1121) — не текст с упоминаниями: разбор не нужен.
     const mentionMatches = body.poll
       ? []
-      : await this.resolveMentions(conversationId, body.text, userId);
+      : await resolveMentionTargets(
+          this.userProfiles,
+          this.conversations,
+          conversationId,
+          body.text,
+          userId,
+        );
+    const everMentioned = body.poll
+      ? []
+      : everMentionedFromMatches(body.text, userId, mentionMatches);
     // ADR-0050 (#1250, #1264): в чате конфиденциального письма или задачи OCR вложений запрещён (ДО tx).
     const skipOcr =
       body.poll || (body.attachmentIds?.length ?? 0) === 0
@@ -298,16 +320,15 @@ export class MessagesService {
             this.taskChat,
             conversationId,
           );
-    return this.txRunner.run(async (tx) => {
+    let entityRef: { type: 'task' | 'letter'; id: string } | null = null;
+    const txResult = await this.txRunner.run(async (tx) => {
       const membership = await this.conversations.findMembership(conversationId, userId, tx);
       if (!membership) throw DomainException.notFound('Conversation not found');
 
       // Быстрый replay: тот же ключ уже зафиксирован — побочные эффекты сделаны.
       const existing = await this.writes.findExisting(userId, clientMessageId, tx);
       if (existing) {
-        if (existing.conversationId !== conversationId) {
-          throw DomainException.conflict('Idempotency-Key already used for another message');
-        }
+        assertReplaySameConversation(existing.conversationId, conversationId);
         return {
           message: existing,
           members: await this.conversations.listMembers([conversationId], tx),
@@ -317,7 +338,7 @@ export class MessagesService {
 
       const conversation = await this.conversations.findTypeAndPermissions(conversationId, tx);
       if (!conversation) throw DomainException.notFound('Conversation not found');
-      const permissions = parsePermissions(conversation.permissions);
+      entityRef = resolveConversationEntityRef(conversation);
       // Опрос (#1121): черновик собирается после типа беседы (в личной
       // анонимность принудительно выключается). Опрос — корневой пост.
       const pollDraft = body.poll ? buildPollDraft(body.poll, conversation.type) : null;
@@ -327,8 +348,6 @@ export class MessagesService {
       // на бэкенде (I8); политика — чистая функция send-urgent.policy.ts.
       const urgent = pollDraft === null ? (body.urgent ?? false) : false;
       if (urgent) {
-        // Лок лимита автора ДО подсчёта (#177): гонка параллельных отправок
-        // на границе лимита закрыта (паттерн advisory/FOR UPDATE #195).
         await this.writes.lockUrgentLimit(userId, tx);
         await assertUrgentSendAllowedBy({
           conversationType: conversation.type,
@@ -338,28 +357,11 @@ export class MessagesService {
         });
       }
 
-      // Право постить — только на корневые сообщения ленты; треды открыты
-      // всем участникам (модель канала новостей: постят избранные, обсуждают все).
-      // Канал проекта (#52 Р8): корневые посты — руководство проекта и
-      // держатели project.channel.post (матрица беседы не знает этих ролей).
       if (threadRootId === null) {
-        const allowed =
-          conversation.type === 'project_channel' && conversation.projectId
-            ? await this.projectChat.canPost(conversation.projectId, actor)
-            : can(membership.role as 'owner' | 'admin' | 'member', permissions, 'post');
-        if (!allowed) {
-          throw DomainException.forbidden('Posting in this conversation requires permission');
-        }
+        await assertCanPostRoot(this.projectChat, actor, membership, conversation);
       }
 
-      // Валидация треда: ровно один уровень, корень — этой беседы.
-      let threadRoot: MessageRow | null = null;
-      if (threadRootId !== null) {
-        threadRoot = await this.repo.findByIdInConversation(conversationId, threadRootId, tx);
-        if (!threadRoot || threadRoot.threadRootId !== null) {
-          throw DomainException.notFound('Thread root not found');
-        }
-      }
+      const threadRoot = await loadValidatedThreadRoot(this.repo, conversationId, threadRootId, tx);
 
       // Стикер (#143) и снапшот цитаты — messages-send-prepare.ts (I5).
       // Опрос — самостоятельный корневой пост: ни стикера, ни цитаты.
@@ -386,7 +388,7 @@ export class MessagesService {
           fwd: null,
           urgent,
           mentionedUserIds: mentionMatches,
-          everMentionedUserIds: pollDraft === null ? mentionTokenIds(body.text, userId) : [],
+          everMentionedUserIds: pollDraft === null ? everMentioned : [],
           createdAt: new Date(),
           kind: pollDraft === null ? 'text' : 'poll',
           payload: pollDraft === null ? null : buildPollBlock(pollDraft),
@@ -502,22 +504,41 @@ export class MessagesService {
       });
       return { message: inserted, members, replayed: false };
     });
+
+    if (!txResult.replayed && entityRef && !body.poll) {
+      const mentionInvite = await resolveEntityMentionInvite(
+        {
+          userProfiles: this.userProfiles,
+          conversations: this.conversations,
+          taskChat: this.taskChat,
+          letterChat: this.letterChat,
+        },
+        actor,
+        conversationId,
+        entityRef,
+        body.text,
+      );
+      if (mentionInvite) return { ...txResult, mentionInvite };
+    }
+    return txResult;
   }
 
   // ===== Правка =====
 
-  /** Правка (#188): текст + опционально полный состав вложений. Только
-   *  автор, без давности; editedAt — только при реальной смене (текст,
-   *  состав или имена файлов). Упоминания пересчитываются по итоговому
-   *  тексту (#176): токен — источник истины, правка меняет снапшот. */
+  /** Правка (#188): текст + опционально полный состав вложений. Только автор, без давности. */
   async edit(
     userId: string,
     conversationId: string,
     messageId: string,
     body: EditMessageBody,
   ): Promise<{ message: MessageRow; members: MemberRow[] }> {
-    // Упоминания по итоговому тексту — ДО tx (как в send).
-    const mentionMatches = await this.resolveMentions(conversationId, body.text, userId);
+    const mentionMatches = await resolveMentionTargets(
+      this.userProfiles,
+      this.conversations,
+      conversationId,
+      body.text,
+      userId,
+    );
     const skipOcr =
       body.attachmentIds === undefined
         ? false
@@ -531,23 +552,10 @@ export class MessagesService {
     const result = await this.txRunner.run(async (tx) => {
       if (!(await this.conversations.findMembership(conversationId, userId, tx)))
         throw DomainException.notFound('Conversation not found');
-      const message = await this.repo.findByIdInConversation(conversationId, messageId, tx);
-      if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
-      // Блок перехода (#380) — запись журнала, а не текст: правка разошлась
-      // бы с transition_records. Удаление — по общим правилам чата.
-      if (message.kind !== 'text') {
-        throw DomainException.forbidden('Only text messages can be edited');
-      }
-      if (message.authorId !== userId) {
-        throw DomainException.forbidden('Only author can modify this message');
-      }
-      // Пересланную копию правит только владелец исходного текста (#1072,
-      // ревизия #111): копия ЧУЖИХ слов неизменна — правка позволила бы
-      // исказить чужие под атрибуцией «Переслано от»; СВОЙ текст автор
-      // пересылки вправе поправить (оригинал при этом не меняется).
-      if (message.fwdMessageId && message.fwdAuthorId !== userId) {
-        throw DomainException.forbidden('Forwarded messages cannot be edited');
-      }
+      const message = assertMessageEditable(
+        await this.repo.findByIdInConversation(conversationId, messageId, tx),
+        userId,
+      );
       // Состав вложений правки — messages-edit-attachments.ts (#188, I5).
       const attachmentsChanged = await syncEditAttachments(
         {
@@ -566,8 +574,9 @@ export class MessagesService {
       // только ПЕРВЫЕ личные тэги; broadcast в истории личный тэг не глушит
       // (вердикт владельца 10.10: «@Все → @Анна — Анне высший»).
       const previousEver = readEverMentionedUserIds(message);
-      // Токены НОВОЙ версии: личные id + сентинел «Все».
-      const tokenIds = mentionTokenIds(body.text, userId);
+      // Токены НОВОЙ версии: сентинел «Все» + только реально уведомлённые личные
+      // адресаты (#239, #440: не-участники в ever не попадают).
+      const tokenIds = everMentionedFromMatches(body.text, userId, mentionMatches);
       const directNewMentioned = tokenIds.filter((id) => id !== MENTION_ALL_ID);
       let updated = message;
       const formatChanged =
@@ -577,41 +586,28 @@ export class MessagesService {
         const nextMentioned =
           message.text !== body.text ? mentionMatches : readMentionedUserIds(message);
         const everMentioned = Array.from(new Set([...previousEver, ...tokenIds]));
-        await this.vault.applyMessageEdited(tx, message, body, attachmentsChanged);
-        const editArgs = [
-          conversationId,
-          messageId,
-          userId,
-          body.text,
-          nextMentioned,
-          everMentioned,
+        updated = await applyMessageEditMutation(
+          {
+            vault: this.vault,
+            lifecycle: this.lifecycle,
+            threadParticipants: this.threadParticipants,
+            eventBus: this.eventBus,
+          },
           tx,
-        ] as const;
-        updated =
-          body.textFormat !== undefined
-            ? await this.lifecycle.updateEditText(...editArgs, body.textFormat)
-            : await this.lifecycle.updateEditText(...editArgs);
-        // Новые упомянутые — наблюдатели трэда (#176), как отправка.
-        if (message.text !== body.text) {
-          await addMentionWatchers(
-            this.threadParticipants,
-            tx,
-            message.threadRootId ?? messageId,
-            mentionMatches,
+          {
+            conversationId,
+            messageId,
             userId,
-          );
-        }
-        // readAt сбрасывается выводно (editedAt > last_read_at читателей) —
-        // «повторный пуш прочитавшим» (#41); дифф упоминаний (#239) и якорь треда (#974).
-        await emitMessageEditedEvent(this.eventBus, tx, {
-          conversationId,
-          messageId,
-          userId,
-          updated,
-          nextMentioned,
-          previousEver,
-          directNewMentioned,
-        });
+            message,
+            body,
+            attachmentsChanged,
+            mentionMatches,
+            nextMentioned,
+            previousEver,
+            everMentioned,
+            directNewMentioned,
+          },
+        );
       }
       return {
         message: updated,
@@ -625,16 +621,5 @@ export class MessagesService {
       removedFileIds,
     );
     return result;
-  }
-
-  /** Упоминания send/edit (#176): токены → активные участники, ДО tx. */
-  private resolveMentions(conversationId: string, text: string, authorId: string) {
-    return resolveMentionTargets(
-      this.userProfiles,
-      this.conversations,
-      conversationId,
-      text,
-      authorId,
-    );
   }
 }

@@ -38,4 +38,24 @@ describe('видимость писем для CRM-счётчика (#461, Р4)'
     });
     expect([...stranger]).toEqual([OPEN]);
   });
+
+  it('корректно сопоставляет участников при нескольких конфиденциальных письмах (PERF-03)', async () => {
+    const SECRET_2 = '00000000-0000-4000-8000-000000000604';
+    const letters = {
+      visibilityRows: vi.fn(async () => [
+        row(SECRET, { confidential: true }),
+        row(SECRET_2, { confidential: true }),
+      ]),
+      participantsOf: vi.fn(async () => [
+        { letterId: SECRET, userId: 'u1' },
+        { letterId: SECRET_2, userId: 'u2' },
+      ]),
+    };
+    const provider = new LetterVisibilityProvider(letters as never);
+    const visibleForU2 = await provider.visibleLetterIds([SECRET, SECRET_2], {
+      id: 'u2',
+      permissions: [],
+    });
+    expect([...visibleForU2]).toEqual([SECRET_2]);
+  });
 });

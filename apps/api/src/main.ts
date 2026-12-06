@@ -53,6 +53,9 @@ async function bootstrap(): Promise<void> {
       timeWindow: '1 minute',
       keyGenerator: (request) => request.ip,
       errorResponseBuilder: (request, context) => ({
+        // Обязателен числовой statusCode: DomainExceptionFilter.isFastifyError
+        // маппит ошибку в 429 RATE_LIMITED только по нему, без него уходит 500.
+        statusCode: context.statusCode,
         code: 'RATE_LIMITED',
         message: `Too many requests, retry after ${context.after}`,
         traceId: String(request.id),

@@ -1,17 +1,22 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Permission, type AuthUser } from '@nodus/contracts';
 
-import type { Prisma } from '../../../generated/prisma/client.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 import {
   ORG_STRUCTURE_READER,
   type OrgStructureReader,
 } from '../../../core/ports/org-structure.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
 import { TaskDeciders } from './task-deciders.service.js';
-import { PressRepository } from '../press/press.repository.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 
 /** Кто смотрит: id + права (из JWT) + подчинённые по оргструктуре +
- *  множества проектов (Р3: видимые — задачи открытых и моих секретных). */
+ *  множества проектов (Р3: видимые — задачи открытых и моих секретных) +
+ *  наборы типов задач с ограниченной видимостью (#437, ADR-0042 п.11). */
 export interface Viewer {
   id: string;
   permissions: readonly string[];
@@ -24,6 +29,14 @@ export interface Viewer {
   /** Задачи с ожидающей/возвращённой отметкой сбора (#434): сотрудник не
    *  участник задачи, но обязан видеть карточку, чтобы нажать кнопку. */
   pressTaskIds?: readonly string[];
+  /** Типы задач в режиме `restricted`, к которым у смотрящего нет выбранной
+   *  роли и прав администратора (#437): закрывают ветки открытого проекта
+   *  и `task.view_all`, но не участие, руководителей, решающих и сбор. */
+  restrictedTypeIds?: readonly string[];
+  /** Типы задач в режиме `restricted`, где у смотрящего ЕСТЬ выбранная роль
+   *  или он администратор (#437): открывают все неконфиденциальные задачи
+   *  этого типа (вне чужих секретных проектов). */
+  typeRoleAllowedTypeIds?: readonly string[];
 }
 
 function involves(userIds: readonly string[]): Prisma.TaskWhereInput[] {
@@ -40,6 +53,15 @@ function involves(userIds: readonly string[]): Prisma.TaskWhereInput[] {
 function notHiddenProjectIds(hidden: readonly string[]): Prisma.TaskWhereInput | null {
   if (hidden.length === 0) return null;
   return { OR: [{ projectId: null }, { projectId: { notIn: [...hidden] } }] };
+}
+
+/** Гейт «не ограниченный для смотрящего тип задачи» (#437, ADR-0042 п.11):
+ *  закрывает ветки открытого проекта и `task.view_all` для приватных типов. */
+function notRestrictedTypeIds(
+  restricted: readonly string[] | undefined,
+): Prisma.TaskWhereInput | null {
+  if (!restricted || restricted.length === 0) return null;
+  return { typeId: { notIn: [...restricted] } };
 }
 
 /**
@@ -97,6 +119,12 @@ export function visibleTasksWhere(
     deciderIds.length > 0
       ? { AND: [{ id: { in: [...deciderIds] } }, openOnly, ...(gate ? [gate] : [])] }
       : null;
+  const restrictedGate = notRestrictedTypeIds(viewer.restrictedTypeIds);
+  const typeAllowed = viewer.typeRoleAllowedTypeIds ?? [];
+  const typeRoleBranch: Prisma.TaskWhereInput | null =
+    typeAllowed.length > 0
+      ? { AND: [{ typeId: { in: [...typeAllowed] } }, openOnly, ...(gate ? [gate] : [])] }
+      : null;
   if (viewer.subordinateIds.length > 0) {
     const subordinateTasks: Prisma.TaskWhereInput = { OR: involves(viewer.subordinateIds) };
     // Подчинённый — участник секретного проекта не раскрывает его задачи
@@ -104,21 +132,40 @@ export function visibleTasksWhere(
     or.push({ AND: [subordinateTasks, openOnly, ...(gate ? [gate] : [])] });
   }
   if (viewer.visibleProjectIds.length > 0) {
-    or.push({ AND: [{ projectId: { in: [...viewer.visibleProjectIds] } }, openOnly] });
+    or.push({
+      AND: [
+        { projectId: { in: [...viewer.visibleProjectIds] } },
+        openOnly,
+        ...(restrictedGate ? [restrictedGate] : []),
+      ],
+    });
   }
+  if (typeRoleBranch) or.push(typeRoleBranch);
   if (deciderBranch) or.push(deciderBranch);
   if (pressBranch) or.push(pressBranch);
   if (viewer.permissions.includes(Permission.TASK_VIEW_ALL)) {
     // Не ранний return: task.view_all не открывает чужие секретные проекты
-    // (Т1) и конфиденциальные задачи (#461) — гейты остаются и у админа.
-    // СВОЁ участие сохраняется отдельной веткой: участник конфиденциальной
-    // задачи видит её и с task.view_all (иначе деталь/чат отдают 404).
-    const rest = gate ? { AND: [gate, openOnly] } : openOnly;
+    // (Т1), конфиденциальные задачи (#461) и ограниченные типы (#437, кроме
+    // администратора — для него restrictedGate пуст).
+    const restParts: Prisma.TaskWhereInput[] = [];
+    if (gate) restParts.push(gate);
+    restParts.push(openOnly);
+    if (restrictedGate) restParts.push(restrictedGate);
+    const rest: Prisma.TaskWhereInput = restParts.length === 1 ? openOnly : { AND: restParts };
+    // При наличии restrictedGate ветка подчинённых и выбранных ролей нужна и
+    // при task.view_all: начальник с view_all всё равно видит заявки своих
+    // подчинённых, а не-админ с выбранной ролью — заявки разрешённого типа.
+    const subBranch: Prisma.TaskWhereInput | null =
+      restrictedGate && viewer.subordinateIds.length > 0
+        ? { AND: [{ OR: involves(viewer.subordinateIds) }, openOnly, ...(gate ? [gate] : [])] }
+        : null;
     return {
       ...alive,
       OR: [
         mineGated,
         rest,
+        ...(subBranch ? [subBranch] : []),
+        ...(typeRoleBranch ? [typeRoleBranch] : []),
         ...(deciderBranch ? [deciderBranch] : []),
         ...(pressBranch ? [pressBranch] : []),
       ],
@@ -127,21 +174,115 @@ export function visibleTasksWhere(
   return { ...alive, OR: or };
 }
 
+// ===== SQL-эквивалент той же видимости (#435) =====
+//
+// Ext-списки (фильтр/сортировка/группировка/итоги) считают на сервере по
+// всей выборке — Prisma orderBy по JSONB-атрибутам не умеет (research
+// 27.11), поэтому строки/группы/итоги идут сырым SQL. Видимость ОДНА:
+// этот эмиттер — построчный перевод visibleTasksWhere над тем же Viewer;
+// меняешь where — правь sql в ТОМ ЖЕ коммите (эквивалентность держат
+// тесты task-visibility.test.ts на живой БД).
+
+function involvesSql(t: string, userIds: readonly string[]): Prisma.Sql {
+  const ids = [...new Set(userIds)];
+  return Prisma.sql`(
+    ${Prisma.raw(t)}.creator_id = ANY(${uuidArray(ids)})
+    OR ${Prisma.raw(t)}.assignee_id = ANY(${uuidArray(ids)})
+    OR EXISTS (
+      SELECT 1 FROM task_participants tp
+      WHERE tp.task_id = ${Prisma.raw(t)}.id AND tp.user_id = ANY(${uuidArray(ids)})
+    )
+  )`;
+}
+
+/** Один bind-параметр `uuid[]` вместо N параметров `ARRAY[$1, ..., $N]` (PERF-06). */
+function uuidArray(ids: readonly string[]): Prisma.Sql {
+  return Prisma.sql`${[...ids]}::uuid[]`;
+}
+
+function notHiddenSql(t: string, hidden: readonly string[]): Prisma.Sql | null {
+  if (hidden.length === 0) return null;
+  // Ветка IS NULL обязательна: SQL `NULL <> ALL(...)` ложен (ловушка Р3).
+  return Prisma.sql`(${Prisma.raw(t)}.project_id IS NULL OR ${Prisma.raw(t)}.project_id <> ALL(${uuidArray(hidden)}))`;
+}
+
+/**
+ * SQL-WHERE видимости задач — эквивалент visibleTasksWhere(viewer, scope)
+ * для запросов ext-списков (#435). `t` — алиас таблицы tasks в запросе.
+ */
+export function visibleTasksSql(viewer: Viewer, scope: 'mine' | 'all', t = 't'): Prisma.Sql {
+  const tbl = Prisma.raw(t);
+  const alive = Prisma.sql`${tbl}.deleted_at IS NULL`;
+  const gate = notHiddenSql(t, viewer.hiddenProjectIds);
+  const mine = involvesSql(t, [viewer.id]);
+  const mineGated = gate ? Prisma.sql`(${mine} AND ${gate})` : Prisma.sql`(${mine})`;
+  const pressIds = viewer.pressTaskIds ?? [];
+  const pressBranch =
+    pressIds.length > 0
+      ? Prisma.sql`(${tbl}.id = ANY(${uuidArray(pressIds)}) AND ${tbl}.confidential = false${gate ? Prisma.sql` AND ${gate}` : Prisma.empty})`
+      : null;
+  if (scope === 'mine') {
+    return pressBranch
+      ? Prisma.sql`(${alive} AND (${mineGated} OR ${pressBranch}))`
+      : Prisma.sql`(${alive} AND ${mineGated})`;
+  }
+  const restricted = viewer.restrictedTypeIds ?? [];
+  const restrictedSql =
+    restricted.length > 0
+      ? Prisma.sql` AND ${tbl}.type_id <> ALL(${uuidArray(restricted)})`
+      : Prisma.empty;
+  const or: Prisma.Sql[] = [mineGated];
+  if (viewer.subordinateIds.length > 0) {
+    const sub = involvesSql(t, viewer.subordinateIds);
+    or.push(
+      Prisma.sql`(${sub} AND ${tbl}.confidential = false${gate ? Prisma.sql` AND ${gate}` : Prisma.empty})`,
+    );
+  }
+  if (viewer.visibleProjectIds.length > 0) {
+    or.push(
+      Prisma.sql`(${tbl}.project_id = ANY(${uuidArray(viewer.visibleProjectIds)}) AND ${tbl}.confidential = false${restrictedSql})`,
+    );
+  }
+  const typeAllowed = viewer.typeRoleAllowedTypeIds ?? [];
+  if (typeAllowed.length > 0) {
+    or.push(
+      Prisma.sql`(${tbl}.type_id = ANY(${uuidArray(typeAllowed)}) AND ${tbl}.confidential = false${gate ? Prisma.sql` AND ${gate}` : Prisma.empty})`,
+    );
+  }
+  const deciderIds = viewer.deciderTaskIds ?? [];
+  if (deciderIds.length > 0) {
+    or.push(
+      Prisma.sql`(${tbl}.id = ANY(${uuidArray(deciderIds)}) AND ${tbl}.confidential = false${gate ? Prisma.sql` AND ${gate}` : Prisma.empty})`,
+    );
+  }
+  if (pressBranch) or.push(pressBranch);
+  if (viewer.permissions.includes(Permission.TASK_VIEW_ALL)) {
+    or.push(
+      Prisma.sql`(${tbl}.confidential = false${gate ? Prisma.sql` AND ${gate}` : Prisma.empty}${restrictedSql})`,
+    );
+  }
+  return Prisma.sql`(${alive} AND (${Prisma.join(or, ' OR ')}))`;
+}
+
 @Injectable()
 export class ViewerResolver {
   constructor(
     @Inject(ORG_STRUCTURE_READER) private readonly org: OrgStructureReader,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     private readonly deciders: TaskDeciders,
-    private readonly press: PressRepository,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   async resolve(user: { id: AuthUser['id']; permissions: readonly string[] }): Promise<Viewer> {
-    const [subordinateIds, scope, deciderTaskIds, pressTaskIds] = await Promise.all([
+    const [subordinateIds, scope, deciderTaskIds, pressTaskIds, typeVis] = await Promise.all([
       this.org.subordinateIds(user.id),
       this.projects.viewScopeFor(user),
       this.deciders.taskIdsFor(user.id),
-      this.press.waitingTaskIds(user.id),
+      this.press.waitingRecordIds('task', user.id),
+      this.catalog?.taskVisibilityScope
+        ? this.catalog.taskVisibilityScope(user.id)
+        : Promise.resolve({ restrictedTypeIds: [], allowedRestrictedTypeIds: [] }),
     ]);
     return {
       id: user.id,
@@ -151,6 +292,8 @@ export class ViewerResolver {
       hiddenProjectIds: scope.hiddenProjectIds,
       deciderTaskIds,
       pressTaskIds,
+      restrictedTypeIds: typeVis.restrictedTypeIds,
+      typeRoleAllowedTypeIds: typeVis.allowedRestrictedTypeIds,
     };
   }
 }

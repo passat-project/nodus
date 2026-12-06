@@ -8,6 +8,7 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
 import {
   authTokensSchema,
   authUserSchema,
@@ -176,7 +177,7 @@ export class AuthController {
   @ApiIdempotencyKey()
   revokeSession(
     @GetUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param('id', new ZodValidationPipe(z.uuid())) id: string,
     @Req() request: FastifyRequest,
   ): Promise<void> {
     return this.authService.revokeSession(user.id, id, this.currentSessionId(request));

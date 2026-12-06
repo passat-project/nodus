@@ -125,10 +125,33 @@ export class TaskFormulaDefinitionHandler {
     const parsed = customFieldDefinitionChangedPayloadSchema.safeParse(event.payload);
     if (!parsed.success) return;
     const payload = parsed.data;
+    const defaultFormulaChanged = payload.fields?.includes('defaultFormula') === true;
     const companyChanged = payload.fields?.includes('companyValue') === true;
     const bindingsChanged = payload.fields?.includes('bindings') === true;
     const deleted = payload.change === 'deleted';
-    if (!companyChanged && !bindingsChanged && !deleted) return;
+    if (!defaultFormulaChanged && !companyChanged && !bindingsChanged && !deleted) return;
+
+    // BIZ-08: при изменении формулы привязки, переменной компании, привязок или удалении
+    // атрибута пересчитываем и материализуем формулы привязки затронутых типов задач.
+    const attrNumber =
+      companyChanged || deleted
+        ? (payload.number ?? (await this.cells.numberByDefinitionId(payload.definitionId)))
+        : null;
+    if (this.cells.bindingTargetsForChange) {
+      const targets = await this.cells.bindingTargetsForChange({
+        targetKind: 'process_type',
+        ...(defaultFormulaChanged || bindingsChanged ? { definitionId: payload.definitionId } : {}),
+        ...(attrNumber !== null ? { attrNumber } : {}),
+      });
+      if (targets.length > 0) {
+        await this.materializeTasksByTypes(
+          targets.map((t) => t.targetId),
+          event.actorId ?? null,
+        );
+      }
+    }
+    if (defaultFormulaChanged && !companyChanged && !bindingsChanged && !deleted) return;
+
     // Привязки сменились: ячейки атрибута пересчитываются все — часть
     // хостов осталась без привязки (`attribute_unavailable`), часть
     // получила её обратно. Номер атрибута здесь не нужен.
@@ -148,11 +171,13 @@ export class TaskFormulaDefinitionHandler {
       return;
     }
     // Удаление: строки определения уже нет — номер едет в payload (#632).
-    const number = payload.number ?? (await this.cells.numberByDefinitionId(payload.definitionId));
-    if (number === null) return;
-    const cells = await this.cells.dependentCellsByAttrNumber(number);
+    if (attrNumber === null) return;
+    const cells = await this.cells.dependentCellsByAttrNumber(attrNumber);
     if (cells.length === 0) return;
-    this.logger.debug({ number, cells: cells.length }, 'Массовый пересчёт формул задач');
+    this.logger.debug(
+      { number: attrNumber, cells: cells.length },
+      'Массовый пересчёт формул задач',
+    );
     const hosts = [
       ...new Set(cells.filter((cell) => cell.hostKind === 'task').map((c) => c.hostId)),
     ];
@@ -162,9 +187,40 @@ export class TaskFormulaDefinitionHandler {
       const batch = hosts.slice(index, index + 100);
       await this.txRunner.run(async (tx) => {
         for (const hostId of batch) {
-          await this.formulas.recalcCells(tx, event.actorId ?? null, hostId, [number], 1);
+          await this.formulas.recalcCells(tx, event.actorId ?? null, hostId, [attrNumber], 1);
         }
       });
+    }
+  }
+
+  /** Партионная материализация формул привязки для живых задач указанных типов (BIZ-08). */
+  private async materializeTasksByTypes(
+    typeIds: readonly string[],
+    actorId: string | null,
+  ): Promise<void> {
+    if (typeIds.length === 0 || typeof this.txRunner.read !== 'function') return;
+    let afterId: string | undefined;
+    while (true) {
+      const batch = await this.txRunner.read((tx) =>
+        tx.task.findMany({
+          where: {
+            deletedAt: null,
+            typeId: { in: [...typeIds] },
+            ...(afterId ? { id: { gt: afterId } } : {}),
+          },
+          select: { id: true, typeId: true },
+          orderBy: { id: 'asc' },
+          take: 100,
+        }),
+      );
+      if (batch.length === 0) break;
+      await this.txRunner.run(async (tx) => {
+        for (const row of batch) {
+          await this.formulas.materializeBindings(tx, actorId, row.id, { placeId: row.typeId });
+        }
+      });
+      if (batch.length < 100) break;
+      afterId = batch[batch.length - 1]!.id;
     }
   }
 }

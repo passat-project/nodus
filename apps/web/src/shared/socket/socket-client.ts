@@ -1,22 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { io, type Socket } from 'socket.io-client';
 import {
-  ABSENCE_BROADCAST_EVENTS,
+  CHAT_EVENTS,
   REALTIME_EVENTS,
+  chatMessageSentPayloadSchema,
   presenceStatusSchema,
   realtimeEnvelopeSchema,
   type PresenceStatus,
   type RealtimeEnvelope,
-  CHAT_EVENTS,
-  TASK_EVENTS,
-  chatMessageSentPayloadSchema,
-  CUSTOM_FIELD_CATALOG_EVENTS,
-  CUSTOM_FIELD_EVENTS,
-  DICTIONARY_CATALOG_EVENTS,
-  HOME_BROADCAST_EVENTS,
-  PROJECT_AUDIENCE_EVENTS,
-  PROJECT_CATALOG_EVENTS,
-  WORKFLOW_CATALOG_EVENTS,
 } from '@nodus/contracts';
 
 import { isDomainMocked } from '../api/api-mock-config.js';
@@ -24,11 +15,13 @@ import { absencesKeys } from '../absences/absences-keys.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from '../chat/chat-keys.js';
+import { invalidateConversationLists } from '../chat/conversation-list-invalidation.js';
 import { createPresenceReporter, type PresenceReporter } from './presence-reporter.js';
 import { usePresenceStore, type PresenceSnapshotItem } from './presence-store.js';
 import { notifyDesktopMessage } from '../desktop/desktop-notify.js';
 import { notificationDispatched, notificationRead } from './notification-bridge.js';
 import { createRealtimeInvalidator, type RealtimeInvalidator } from './socket-invalidation.js';
+import { DOMAIN_EVENTS } from './socket-domain-events.js';
 import { notifySocketReconnect } from './socket-reconnect.js';
 import { useSocketStatusStore } from './socket-status-store.js';
 import { useTypingStore } from './typing-store.js';
@@ -43,80 +36,7 @@ import { wsDebugLog } from './ws-debug.js';
  * (точка-индикатор + console-журнал, раунд 2 #104).
  */
 
-export const DOMAIN_EVENTS = [
-  'chat.message_sent',
-  'chat.message_edited',
-  'chat.message_deleted',
-  'chat.message_read',
-  'chat.message_pinned',
-  'chat.message_unpinned',
-  'chat.reaction_added',
-  'chat.reaction_removed',
-  // Опросы (#1121): голос/закрытие/правка — рефеч ленты без нового сообщения.
-  CHAT_EVENTS.POLL_VOTE,
-  CHAT_EVENTS.POLL_CLOSED,
-  CHAT_EVENTS.POLL_EDITED,
-  'chat.thread_created',
-  'chat.conversation_created',
-  // #186/#252: название/состав беседы — список и панель участников у всех
-  // (снятый участник задачи теряет её чат без F5). Были в роутере
-  // инвалидаций, но без подписки — событие до него не доходило (#311).
-  'chat.conversation_updated',
-  'chat.member_added',
-  'chat.member_removed',
-  'chat.member_role_changed',
-  // Новая версия вложения (сохранение ONLYOFFICE, #182): лента + файловые
-  // запросы рефечатся — версия подхватывается без F5.
-  'chat.attachment_updated',
-  // Избранное (#171): личные события владельца (user-комната) — витрины и
-  // звёзды-индикаторы обновляются с другого устройства без F5.
-  'chat.favorite_added',
-  'chat.favorite_removed',
-  'chat.favorite_updated',
-  // Превью ссылки дозрело (#212): карточка патчится в кэше на месте.
-  'chat.link_preview_ready',
-  // Фоновая миниатюра вложения готова (#221): плитка патчится на месте.
-  'chat.attachment_preview_ready',
-  // Стикеры (#318): корпоративные паки — всем, личные — владельцу и
-  // установившим, установка/снятие — своим устройствам (роутинг gateway).
-  CHAT_EVENTS.STICKER_PACK_CREATED,
-  CHAT_EVENTS.STICKER_PACK_UPDATED,
-  CHAT_EVENTS.STICKER_PACK_DELETED,
-  CHAT_EVENTS.STICKER_ADDED,
-  CHAT_EVENTS.STICKER_REMOVED,
-  CHAT_EVENTS.STICKER_PACK_INSTALLED,
-  CHAT_EVENTS.STICKER_PACK_UNINSTALLED,
-  // Голосовое прослушано (#1172): user-комната — точка «не прослушано» гаснет
-  // синхронно на всех вкладках/устройствах пользователя.
-  CHAT_EVENTS.VOICE_LISTENED,
-  // Расшифровка голосового обновилась (#1241): комната беседы — кнопка текста
-  // и расшифровка доезжают в пузырь без рефетча.
-  CHAT_EVENTS.VOICE_TRANSCRIBED,
-  // Живые уведомления (#100): user-комната получает весь журнал-будил.
-  'notification.dispatch_requested',
-  'notification.read',
-  // Живые задачи (#311): весь каталог task.* (fanout в user-комнаты
-  // аудитории задачи) — доски/карточки/счётчик комментариев без F5.
-  ...Object.values(TASK_EVENTS),
-  // Каталоги «Полей», справочников, процессов и видов папок (#431/#428/#556):
-  // gateway рассылает их всем в presence, но без строки здесь событие до
-  // роутера инвалидаций не доходит и молча теряется (F6, gotcha #311).
-  ...CUSTOM_FIELD_CATALOG_EVENTS,
-  ...DICTIONARY_CATALOG_EVENTS,
-  ...WORKFLOW_CATALOG_EVENTS,
-  ...PROJECT_CATALOG_EVENTS,
-  ...PROJECT_AUDIENCE_EVENTS,
-  // Формула ячейки поставлена/снята (#632, O4): АДРЕСНОЕ событие (аудитория
-  // хоста), в каталожный список не входит — без строки здесь оно доезжало до
-  // сокета и молча терялось, обработчик `pushFormulaChangedKeys` был мёртв
-  // (A6-1). Ловушка на весь набор — `socket-client.test.ts`.
-  CUSTOM_FIELD_EVENTS.FORMULA_CHANGED,
-  // Отсутствия (#1097): gateway рассылает всем в presence — значки «в
-  // отпуске / на больничном» и график обновляются без перезагрузки.
-  ...ABSENCE_BROADCAST_EVENTS,
-  // Главная (#1201): обновление корпоративного дашборда у всех сотрудников.
-  ...HOME_BROADCAST_EVENTS,
-] as const;
+export { DOMAIN_EVENTS };
 
 let socket: Socket | null = null;
 /** Инвалидатор доменных событий (батчер + локальное применение, раунд 3). */
@@ -133,6 +53,16 @@ const conversationRoomRefs = new Map<string, number>();
 
 /** Транспортный фолбэк уже включался (revert делаем один раз за сессию). */
 let revertedToClassicUpgrade = false;
+/** Был ли хотя бы один успешный `connect` в текущей сессии (PERF-14). */
+let hasConnectedOnce = false;
+/** Таймер случайного джиттера реконнект-инвалидаций (против шторма 170 клиентов). */
+let reconnectSyncTimer: ReturnType<typeof setTimeout> | null = null;
+const RECONNECT_JITTER_MAX_MS = 1_500;
+
+function clearReconnectSync(): void {
+  if (reconnectSyncTimer !== null) clearTimeout(reconnectSyncTimer);
+  reconnectSyncTimer = null;
+}
 
 /** Повтор хендшейка, когда refresh не удался, а сессия жива (сервер
  *  недоступен / 429): экспонента 1 → 30 с, сброс на успешном connect. */
@@ -179,34 +109,60 @@ export function connectChatSocket(queryClient: QueryClient): void {
     client.io.engine.once('upgrade', () => {
       wsDebugLog('upgrade →', client.io.engine.transport.name);
     });
-    // Reconnect: догон состояния ТОЧЕЧНО (#100, закрывает «дельта-догрузку»
-    // #119): список бесед + открытые ленты (сервер — истина), полный рефеч
-    // чат-дерева не нужен — ленты применяют события по seq, дыры закрывает
-    // точечная инвалидация только ПОДПИСАННЫХ бесед; прочие кэши свежат
-    // по требованию. Пропущенные уведомления добираются дельтой журнала
-    // (мост получит событие повторной сводки — сводка рефечится в 'feed').
+    // Reconnect (PERF-14): при первом старте SPA кэш и так грузится сам —
+    // делаем только join бесед; при реальном переподключении после обрыва
+    // сглаживаем рефечи случайным джиттером (0–1.5 с) и точечным списком бесед.
+    const isReconnect = hasConnectedOnce;
+    hasConnectedOnce = true;
     invalidator?.flush();
-    void queryClient.invalidateQueries({ queryKey: chatKeys.conversations() });
     for (const conversationId of joinedConversations) {
-      void queryClient.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
       emitJoin(conversationId);
     }
-    void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-    // Таймер учёта времени (#1049): за обрыв его могли поставить на паузу
-    // или продолжить с другого устройства (события личные и пропущены) —
-    // табло и чип перечитывают состояние, не ждут staleTime.
-    void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
-    // Статусы отсутствий (#1097): догоняем пропущенные за обрыв `absence.*` события.
-    void queryClient.invalidateQueries({ queryKey: absencesKeys.current() });
-    void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
-    // Реконнект = сервер жив и, возможно, уже обновлён: подписчики реестра
-    // (#1038, детект версии портала) сверяют /version.json со сборкой.
-    notifySocketReconnect();
+    if (isReconnect) {
+      clearReconnectSync();
+      const delay = Math.floor(Math.random() * RECONNECT_JITTER_MAX_MS);
+      reconnectSyncTimer = setTimeout(() => {
+        reconnectSyncTimer = null;
+        if (socket !== client) return;
+        invalidateConversationLists(queryClient);
+        for (const conversationId of joinedConversations) {
+          void queryClient.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
+        }
+        void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+        void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
+        void queryClient.invalidateQueries({ queryKey: absencesKeys.current() });
+        void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
+        notifySocketReconnect();
+      }, delay);
+    }
+  });
+  let pendingReauth = false;
+  // SEC-06 / SEC-18: сервер уведомил о смене прав или ротации пароля перед разрывом —
+  // пробуем прозрачный refresh и переподключение (отозванные сессии уйдут на экран входа).
+  client.on('auth:reauth', () => {
+    pendingReauth = true;
   });
   client.on('disconnect', (reason) => {
+    clearReconnectSync();
     status.setConnected(false);
     presenceReporter?.onDisconnect();
     wsDebugLog('disconnect:', reason);
+    if (reason === 'io server disconnect' && pendingReauth) {
+      pendingReauth = false;
+      void useAuthStore
+        .getState()
+        .tryRefresh()
+        .then((refreshed) => {
+          if (socket !== client) return;
+          if (refreshed) {
+            authRetryAttempt = 0;
+            client.connect();
+          } else if (useAuthStore.getState().status === 'authenticated') {
+            scheduleRetry();
+          }
+        })
+        .catch(() => undefined);
+    }
   });
   /** Повтор хендшейка с экспонентой (один таймер на клиент). */
   const scheduleRetry = () => {
@@ -364,6 +320,8 @@ export function disconnectChatSocket(): void {
   socket.disconnect();
   socket = null;
   clearAuthRetry();
+  clearReconnectSync();
+  hasConnectedOnce = false;
   authRetryAttempt = 0;
   presenceReporter?.dispose();
   presenceReporter = null;
@@ -399,9 +357,11 @@ export function leaveConversation(conversationId: string): void {
 }
 
 function emitJoin(conversationId: string): void {
-  socket?.emit('conv:join', { conversationId }, (ack: { ok?: boolean } | null) => {
-    if (!ack?.ok) {
-      // Отказ (не член / лимит) — не держим в карте пере-join.
+  socket?.emit('conv:join', { conversationId }, (ack: { ok?: boolean; error?: string } | null) => {
+    // При временной недоступности шлюза/БД (`unavailable`) оставляем беседу в
+    // наборе переподписки, чтобы после восстановления связи join повторился (OPS-06).
+    if (!ack?.ok && ack?.error !== 'unavailable') {
+      // Постоянный отказ (не член / лимит) — не держим в карте пере-join.
       joinedConversations.delete(conversationId);
     }
   });

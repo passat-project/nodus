@@ -23,6 +23,7 @@ function taskDoc(
         color: 'neutral',
         systemState: 'backlog',
         outcome: null,
+        resultIssued: false,
         isInitial: true,
         sortOrder: 0,
       },
@@ -33,6 +34,7 @@ function taskDoc(
         color: 'info',
         systemState: 'active',
         outcome: null,
+        resultIssued: false,
         isInitial: false,
         sortOrder: 1,
       },
@@ -43,6 +45,7 @@ function taskDoc(
         color: 'success',
         systemState: 'closed',
         outcome: 'success',
+        resultIssued: false,
         isInitial: false,
         sortOrder: 2,
       },
@@ -60,7 +63,7 @@ function taskDoc(
         rules: {
           conditions: [{ kind: 'decider_in', source: decider }],
           validators: [],
-          postFunctions: [],
+          steps: [],
         },
         form: EMPTY_FORM,
         ...patch,
@@ -77,7 +80,7 @@ function taskDoc(
         rules: {
           conditions: [{ kind: 'role_in', roles: ['assignee'] }],
           validators: [],
-          postFunctions: [],
+          steps: [],
         },
         form: EMPTY_FORM,
       },
@@ -122,7 +125,7 @@ describe('checkDeciderRules (#433)', () => {
         rules: {
           conditions: [{ kind: 'decider_in', source: { kind: 'employees', userIds: [FIELD] } }],
           validators: [{ kind: 'fields_required', fields: ['description'] }],
-          postFunctions: [],
+          steps: [],
         },
       },
     );
@@ -139,7 +142,7 @@ describe('checkDeciderRules (#433)', () => {
             { kind: 'decider_in', source: { kind: 'employees', userIds: [FIELD] } },
           ],
           validators: [{ kind: 'fields_required', fields: ['description'] }],
-          postFunctions: [],
+          steps: [],
         },
       },
     );
@@ -150,5 +153,53 @@ describe('checkDeciderRules (#433)', () => {
     const doc = taskDoc({ kind: 'employees', userIds: [FIELD] });
     const problems = checkWorkflowDocument(doc, { category: 'letter' });
     expect(problems.map((p) => p.code)).toContain('decider_not_in_category');
+  });
+
+  it('действие с пустым источником решающих — ошибка на действии (#634)', () => {
+    const doc = taskDoc({ kind: 'employees', userIds: [FIELD] });
+    doc.actions = [
+      {
+        id: 'a:clarify',
+        code: 'clarify',
+        name: 'Запросить уточнение',
+        stageId: 's:work',
+        display: 'button',
+        sortOrder: 0,
+        rules: {
+          conditions: [{ kind: 'decider_in', source: { kind: 'employees', userIds: [] } }],
+          validators: [],
+          steps: [],
+        },
+        form: EMPTY_FORM,
+      },
+    ];
+    const problems = checkWorkflowDocument(doc, { category: 'task' });
+    expect(problems).toContainEqual(
+      expect.objectContaining({ code: 'decider_source_empty', actionId: 'a:clarify' }),
+    );
+  });
+
+  it('письмо: действие с decider_in — ошибка категории на действии', () => {
+    const doc = taskDoc({ kind: 'employees', userIds: [FIELD] });
+    doc.actions = [
+      {
+        id: 'a:clarify',
+        code: 'clarify',
+        name: 'Запросить уточнение',
+        stageId: 's:work',
+        display: 'button',
+        sortOrder: 0,
+        rules: {
+          conditions: [{ kind: 'decider_in', source: { kind: 'employees', userIds: [FIELD] } }],
+          validators: [],
+          steps: [],
+        },
+        form: EMPTY_FORM,
+      },
+    ];
+    const problems = checkWorkflowDocument(doc, { category: 'letter' });
+    expect(problems).toContainEqual(
+      expect.objectContaining({ code: 'decider_not_in_category', actionId: 'a:clarify' }),
+    );
   });
 });

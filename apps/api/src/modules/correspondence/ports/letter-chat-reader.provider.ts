@@ -1,8 +1,12 @@
-import { Injectable } from '@nestjs/common';
-import type { LetterRef } from '@nodus/contracts';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Permission, type LetterRef } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import { canViewLetter } from '../access/letter-access.js';
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../../core/ports/role-membership.port.js';
+import { canInviteLetterParticipants, canViewLetter } from '../access/letter-access.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 import type {
   LetterChatReader,
@@ -12,41 +16,84 @@ import type {
 
 /**
  * Реализация порта письма для чата (#55, Р10): состав беседы (адресат —
- * владелец, участники — члены), ссылки для превью и видимость той же
- * функцией, что у карточки (Р7). Незарегистрированное письмо получает
- * беседу с первым участником-владельцем, когда обсуждение начато
- * (редизайн #56); состав переживает регистрацию — sync после неё делает
- * владельцем адресата, прежний владелец остаётся участником (осознанно).
+ * владелец, члены — исполнитель письма, расписавший и участники любых ролей,
+ * #463), ссылки для превью и видимость той же функцией, что у карточки (Р7).
+ * Незарегистрированное письмо получает беседу с первым участником-владельцем,
+ * когда обсуждение начато (редизайн #56); состав переживает регистрацию — sync
+ * после неё делает владельцем адресата, прежний владелец остаётся участником
+ * (осознанно).
  */
 @Injectable()
 export class LetterChatReaderProvider implements LetterChatReader {
-  constructor(private readonly letters: LettersRepository) {}
+  constructor(
+    private readonly letters: LettersRepository,
+    @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly roles?: RoleMembershipReader,
+  ) {}
 
   async roster(letterId: string): Promise<LetterChatRoster | null> {
     const row = await this.letters.chatRoster(letterId);
     if (!row || row.deletedAt !== null) return null;
+    const participants = await this.letters.participants(letterId);
+    if (row.direction === 'outgoing') {
+      // Исходящее (#464): владелец беседы — автор; члены — участники обсуждения,
+      // согласующие, подписанты (`round`), наблюдатели и подписавший; канцелярия не входит.
+      return {
+        ownerId: row.createdBy,
+        members: this.buildMembers([row.createdBy, row.signedById], participants),
+      };
+    }
     if (row.registeredAt !== null) {
-      // Зарегистрированное: владелец — адресат (без адресата беседы нет).
+      // Зарегистрированное входящее: владелец — адресат (без адресата беседы нет).
       if (!row.addresseeId) return null;
       return {
         ownerId: row.addresseeId,
-        members: (await this.letters.participants(letterId)).map((participant) => ({
-          userId: participant.userId,
-          muted: false,
-        })),
+        members: this.buildMembers([row.executorId, row.resolverId], participants),
       };
     }
-    // Незарегистрированное: обсуждение существует, только если канцелярия
-    // его начала (есть участники); создатель — первый по времени участник.
-    const participants = await this.letters.participants(letterId);
+    // Незарегистрированное входящее: обсуждение существует, только если
+    // канцелярия его начала (есть участники); создатель — первый по времени участник.
+    // SEC-18: перепроверяем право `correspondence.register`, чтобы сотрудник,
+    // лишённый роли канцелярии, терял доступ к чату незарегистрированного письма.
     if (participants.length === 0) return null;
+    let eligible = participants;
+    if (this.roles) {
+      const registrars = new Set(
+        (await this.roles.holdersOf(Permission.CORRESPONDENCE_REGISTER)).map((h) => h.id),
+      );
+      eligible = participants.filter((item) => registrars.has(item.userId));
+      if (eligible.length === 0) return null;
+    }
+    const eligibleIds = new Set(eligible.map((item) => item.userId));
     return {
-      ownerId: participants[0]!.userId,
-      members: participants.map((participant) => ({
-        userId: participant.userId,
-        muted: false,
-      })),
+      ownerId: eligible[0]!.userId,
+      members: this.buildMembers(
+        [
+          row.executorId && eligibleIds.has(row.executorId) ? row.executorId : null,
+          row.resolverId && eligibleIds.has(row.resolverId) ? row.resolverId : null,
+        ],
+        eligible,
+      ),
     };
+  }
+
+  /** Члены беседы письма (#463, #440): без дублей (у человека может быть
+   *  несколько ролей). Чистые наблюдатели (`observer` без других активных
+   *  ролей) входят без звука (`muted: true`), как в задачах. */
+  private buildMembers(
+    activeIds: readonly (string | null | undefined)[],
+    participants: readonly { userId: string; role: string }[],
+  ): { userId: string; muted: boolean }[] {
+    const members = new Map<string, boolean>();
+    for (const userId of activeIds) {
+      if (userId) members.set(userId, false);
+    }
+    for (const item of participants) {
+      const prev = members.get(item.userId);
+      const isObserver = item.role === 'observer';
+      if (prev === undefined) members.set(item.userId, isObserver);
+      else if (!isObserver) members.set(item.userId, false);
+    }
+    return [...members].map(([userId, muted]) => ({ userId, muted }));
   }
 
   refs(ids: readonly string[]): Promise<LetterRef[]> {
@@ -63,12 +110,42 @@ export class LetterChatReaderProvider implements LetterChatReader {
     const row = await this.letters.findDetailById(letterId);
     // Надгробие спама невидимо никому — карточка уже 404 (Р13, #461).
     if (!row || row.deletedAt !== null) return false;
-    // Конфиденциальное (#461): участник обсуждения видит чат так же, как
-    // карточку, — состав читается ДО проверки (техплан Р4).
-    const participants = row.confidential
+    // Конфиденциальное (#461) и незарегистрированное исходящее (#464):
+    // участник обсуждения/маршрута видит чат так же, как карточку.
+    const needParticipants =
+      row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
+    const participants = needParticipants
       ? new Set((await this.letters.participants(letterId)).map((item) => item.userId))
       : undefined;
     return canViewLetter(viewer, row, participants);
+  }
+
+  /** projectId живого письма (#634): канал проекта записи у шага «Написать
+   *  в чат» — модуль chat не читает `letters` (I3/I6). */
+  projectIdOf(letterId: string): Promise<string | null> {
+    return this.letters.projectIdOf(letterId);
+  }
+
+  /** projectId для общего канала проекта (SEC-11): конфиденциальное письмо
+   *  не публикуется в общий канал проекта (возвращает null). */
+  async publicProjectIdOf(letterId: string): Promise<string | null> {
+    const row = await this.letters.findDetailById(letterId);
+    if (!row || row.deletedAt !== null || row.confidential) return null;
+    return row.projectId;
+  }
+
+  /** Вправе ли сотрудник добавлять наблюдателей в письмо (#440): видимость
+   *  письма + единая матрица прав приглашения. */
+  async canInviteObservers(letterId: string, viewer: LetterViewer): Promise<boolean> {
+    const row = await this.letters.findDetailById(letterId);
+    if (!row || row.deletedAt !== null) return false;
+    const needParticipants =
+      row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
+    const participants = needParticipants
+      ? new Set((await this.letters.participants(letterId)).map((item) => item.userId))
+      : undefined;
+    if (!canViewLetter(viewer, row, participants)) return false;
+    return canInviteLetterParticipants(viewer, row, 'observer');
   }
 
   /** Возвращает id конфиденциальных, удалённых или отсутствующих писем (ADR-0050, #1250). */

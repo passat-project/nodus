@@ -43,8 +43,8 @@ describe('инфраструктура корпоративного хоста (
     );
     assert.ok(caddyfile.includes('header_up -CF-Visitor'), 'Caddy обязан сбрасывать CF-Visitor');
     assert.ok(
-      caddyfile.includes('header_up X-Real-IP {remote_host}'),
-      'Caddy обязан выставлять X-Real-IP',
+      caddyfile.includes('header_up X-Real-IP {client_ip}'),
+      'Caddy обязан выставлять X-Real-IP из {client_ip}',
     );
 
     const dockerfile = read('infra/caddy/Dockerfile.cloudflare');

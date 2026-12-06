@@ -24,8 +24,10 @@ import {
   Segmented,
   SwitchRow,
 } from '../../../../../shared/ui/panel/panel-kit.js';
-import { stageButtonsSummary } from './stage-buttons-section.js';
-import { stageActionsSummary } from './stage-actions-section.js';
+import { NodeLabel } from '@nodus/ui/components/node-label';
+
+import { StageButtonsSection } from './stage-buttons-section.js';
+import { StageActionsSection } from './stage-actions-section.js';
 import { StageNameField } from './stage-name-field.js';
 
 const GROUPS: readonly TaskSystemState[] = ['backlog', 'active', 'paused', 'done', 'closed'];
@@ -40,10 +42,10 @@ function groupHint(group: TaskSystemState): string {
 /**
  * Панель статуса (#378 ред. 2) — та же грамматика, что у панели кнопки:
  * поля самого статуса (имя, группа с пояснением, цвет, итог у «Итога»,
- * начальный, «из любого статуса»), дальше строки «›» — кнопка «из любого
- * статуса» (её настройки — в панели кнопки, здесь не дублируются) и раздел
- * «Кнопки из статуса» (список, порядок, добавление, вид в карточке), внизу —
- * удаление.
+ * начальный, «из любого статуса»), дальше строка кнопки «из любого
+ * статуса» (её настройки — в панели кнопки) и списки «Кнопки из статуса» и
+ * «Действия» прямо в панели (#1076: клик — переход, порядок, добавление,
+ * вид в карточке), внизу — удаление.
  */
 export function StagePanel({
   stage,
@@ -51,8 +53,6 @@ export function StagePanel({
   taskCount,
   readOnly,
   autoFocusName,
-  onOpenButtons,
-  onOpenActions,
   stageNameSuggestions = [],
   stageNameLoading = false,
 }: {
@@ -61,8 +61,6 @@ export function StagePanel({
   taskCount: number;
   readOnly: boolean;
   autoFocusName: boolean;
-  onOpenButtons: () => void;
-  onOpenActions: () => void;
   stageNameSuggestions?: readonly WorkflowStageName[];
   stageNameLoading?: boolean;
 }) {
@@ -150,6 +148,18 @@ export function StagePanel({
         </PanelField>
       ) : null}
 
+      {/* «Результат выдан» (#635, §11): отметка статуса — с него результат
+          считается выданным, хотя работа ещё не закрыта (у комплекта —
+          «Выдано в печать» и всё после него). Без отметок в маршруте
+          «выдана» значит «закрыта успешно». */}
+      <SwitchRow
+        title={ui.automation.resultIssued}
+        hint={ui.automation.resultIssuedHint}
+        checked={stage.resultIssued}
+        disabled={readOnly}
+        onChange={(checked) => patch({ resultIssued: checked })}
+      />
+
       <SwitchRow
         title={ui.automation.isInitial}
         hint={ui.automation.isInitialHint}
@@ -166,24 +176,25 @@ export function StagePanel({
         onChange={(checked) => store().toggleAny(stage.id, checked)}
       />
 
-      <div className="flex min-w-0 flex-col">
-        {anyButton ? (
-          <SectionLink
-            title={anyButton.name}
-            summary={`${ui.automation.panel.anyButtonSummary} · ${ui.automation.panel.displaySegments[anyButton.display]}`}
-            onClick={() => store().select({ kind: 'transition', id: anyButton.id })}
-          />
-        ) : null}
+      {anyButton ? (
         <SectionLink
-          title={ui.automation.panel.sectionActions}
-          summary={stageActionsSummary(doc, stage.id)}
-          onClick={onOpenActions}
+          title={anyButton.name}
+          summary={`${ui.automation.panel.anyButtonSummary} · ${ui.automation.panel.displaySegments[anyButton.display]}`}
+          onClick={() => store().select({ kind: 'transition', id: anyButton.id })}
         />
-        <SectionLink
-          title={ui.automation.panel.sectionButtons}
-          summary={stageButtonsSummary(doc, stage.id)}
-          onClick={onOpenButtons}
-        />
+      ) : null}
+
+      {/* Кнопки и действия статуса — списком прямо в панели (#1076, панель =
+          навигация): клик — переход к элементу, стрелки — порядок, «+» —
+          добавление; страниц «Кнопки из статуса ›»/«Действия ›» больше нет. */}
+      <div className="flex min-w-0 flex-col gap-1">
+        <NodeLabel label={ui.automation.panel.sectionButtons} />
+        <StageButtonsSection stage={stage} document={doc} readOnly={readOnly} />
+      </div>
+
+      <div className="flex min-w-0 flex-col gap-1">
+        <NodeLabel label={ui.automation.panel.sectionActions} />
+        <StageActionsSection stage={stage} document={doc} readOnly={readOnly} />
       </div>
 
       {!readOnly ? (

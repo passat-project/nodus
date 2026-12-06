@@ -1,5 +1,10 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 
+import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
+
+import { FOLDER_LIST_EXPORT_SOURCE } from '../views/list-export-source.port.js';
+import { FolderListExportSource } from './ports/folder-list-export-source.provider.js';
+import { ProjectFoldersRepository } from './project-folders.repository.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { ProjectGroupsRepository } from './project-groups.repository.js';
 import { ProjectParticipantsRepository } from './project-participants.repository.js';
@@ -21,6 +26,8 @@ import { PROJECT_FORMULA_VALUES } from './ports/project-formula-values.port.js';
 import { FieldBindingTargetsProvider } from './ports/field-binding-targets.provider.js';
 import { FIELD_BINDING_TARGET_READER } from './ports/field-binding-targets.port.js';
 import {
+  DirectoryRoleAccessScopeHandler,
+  DirectoryUserUpdatedScopeHandler,
   ProjectCreatedScopeHandler,
   ProjectParticipantsScopeHandler,
   ProjectRosterSyncedScopeHandler,
@@ -35,6 +42,9 @@ import {
  * импорта; доменные сервисы и контроллеры наружу не экспортируются.
  */
 @Module({
+  // Реестр атрибутов (источники выгрузки папок, #435): цикл с custom-fields
+  // разорван forwardRef (там — ProjectsPortsModule).
+  imports: [forwardRef(() => CustomFieldsPortsModule)],
   providers: [
     ProjectsRepository,
     ProjectGroupsRepository,
@@ -42,6 +52,10 @@ import {
     ProjectNodesRepository,
     NodeKindsRepository,
     ProjectTypesRepository,
+    // Ext-список и выгрузка папок проекта (#435).
+    ProjectFoldersRepository,
+    FolderListExportSource,
+    { provide: FOLDER_LIST_EXPORT_SOURCE, useExisting: FolderListExportSource },
     ProjectReaderProvider,
     { provide: PROJECT_READER, useExisting: ProjectReaderProvider },
     // Источник поисковой проекции «проект» (#952): маркер searchSourceType,
@@ -66,14 +80,17 @@ import {
     // Снятие слота формы места при unbind атрибута (#646).
     FieldBindingFormCleanerProvider,
     { provide: FIELD_BINDING_FORM_CLEANER, useExisting: FieldBindingFormCleanerProvider },
-    // Сброс кэша множеств видимости по событиям проектов (Р3).
+    // Сброс кэша множеств видимости по событиям проектов и прав сотрудников (Р3, SEC-18).
     ProjectScopeInvalidateRunner,
     ProjectCreatedScopeHandler,
     ProjectUpdatedScopeHandler,
     ProjectParticipantsScopeHandler,
     ProjectRosterSyncedScopeHandler,
+    DirectoryRoleAccessScopeHandler,
+    DirectoryUserUpdatedScopeHandler,
   ],
   exports: [
+    FOLDER_LIST_EXPORT_SOURCE,
     PROJECT_READER,
     PROJECT_CHAT_READER,
     PROJECT_FIELD_USAGE_READER,

@@ -28,6 +28,7 @@ const BATCH = 200;
 export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
   private readonly connection: Redis;
   private readonly queue: Queue<Record<string, never>>;
+  private workerConnection?: Redis;
   private worker?: Worker<Record<string, never>>;
 
   constructor(
@@ -52,11 +53,12 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
       { every: 5 * 60_000 },
       { name: 'scan', data: {}, opts: { removeOnComplete: 10, removeOnFail: 50 } },
     );
+    this.workerConnection = duplicateRedisClient(this.connection, 'api:bull:task-overdue:worker');
     this.worker = new Worker<Record<string, never>>(
       OVERDUE_QUEUE,
       async () => void (await this.runOnce()),
       {
-        connection: duplicateRedisClient(this.connection, 'api:bull:task-overdue:worker'),
+        connection: this.workerConnection,
         prefix: PREFIX,
         concurrency: 1,
       },
@@ -64,6 +66,9 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
     this.worker.on('failed', (_job, error) =>
       this.logger.warn({ err: error }, 'Сканер просрочки упал (повтор по расписанию)'),
     );
+    this.worker.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка воркера сканера просрочки');
+    });
   }
 
   /** Один проход (public для тестов): число уведомлённых задач. */
@@ -93,6 +98,7 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
+    this.workerConnection?.disconnect();
     await this.queue.close();
     this.connection.disconnect();
   }

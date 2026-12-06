@@ -102,4 +102,61 @@ describe('ProjectFormulaDefinitionHandler (#632, Р13)', () => {
     expect(orphan.formulas.recalcNodeCells).not.toHaveBeenCalled();
     expect(orphan.formulas.recalcProjectCells).not.toHaveBeenCalled();
   });
+
+  it('BIZ-08: смена defaultFormula партионно материализует проекты и папки затронутых типов', async () => {
+    const formulas = {
+      recalcProjectCells: vi.fn(async () => undefined),
+      recalcNodeCells: vi.fn(async () => undefined),
+      materializeBindings: vi.fn(async () => undefined),
+    };
+    const cells = {
+      dependentCellsByField: vi.fn(async () => []),
+      dependentCellsByAttrNumber: vi.fn(async () => []),
+      numberByDefinitionId: vi.fn(async () => null),
+      bindingTargetsForChange: vi.fn(async (q: { targetKind: string }) =>
+        q.targetKind === 'project_type'
+          ? [{ targetKind: 'project_type', targetId: 'pt-1' }]
+          : [{ targetKind: 'node_kind', targetId: 'nk-1' }],
+      ),
+    };
+    const tx = {
+      project: { findMany: vi.fn(async () => [{ id: PROJECT, typeId: 'pt-1' }]) },
+      projectNode: {
+        findMany: vi.fn(async () => [{ id: NODE, projectId: PROJECT, kindId: 'nk-1' }]),
+      },
+    };
+    const txRunner = {
+      run: (fn: (c: unknown) => unknown) => fn(tx),
+      read: (fn: (c: unknown) => unknown) => fn(tx),
+    };
+    const handler = new ProjectFormulaDefinitionHandler(
+      txRunner as never,
+      formulas as never,
+      { listByIds: vi.fn(async () => []) } as never,
+      cells as never,
+      logger() as never,
+    );
+
+    await handler.handle(
+      event({ definitionId: DEF, change: 'updated', fields: ['defaultFormula'] }, 'user-1'),
+    );
+
+    expect(formulas.materializeBindings).toHaveBeenCalledWith(
+      tx,
+      'user-1',
+      'project',
+      PROJECT,
+      PROJECT,
+      'pt-1',
+    );
+    expect(formulas.materializeBindings).toHaveBeenCalledWith(
+      tx,
+      'user-1',
+      'node',
+      PROJECT,
+      NODE,
+      'nk-1',
+    );
+    expect(cells.dependentCellsByField).not.toHaveBeenCalled();
+  });
 });

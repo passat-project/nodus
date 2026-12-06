@@ -5,6 +5,7 @@ import { Button } from '@nodus/ui/components/button';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { SectionErrorBoundary } from '../../../shared/ui/section-error-boundary.js';
 import { useWidgetQuery } from '../api/home-dashboard-api.js';
 import { resolveWidgetFilters, type ActiveCrossFilter } from '../model/cross-filter.js';
 import { ChartWidget } from './chart-widget.js';
@@ -100,6 +101,15 @@ export const WidgetFrame = memo(function WidgetFrame({
       return (
         <p className="flex h-full items-center text-body-xs text-muted-foreground">
           {ui.home.dashboard.channelUnavailable}
+        </p>
+      );
+    }
+    // Изоляция прав на уровне виджета (ADR-0058, S1A-10): дашборд открывается,
+    // а недоступный источник мягко сообщает об отсутствии прав без утечки данных.
+    if (result.status === 'no_access') {
+      return (
+        <p className="flex h-full items-center text-body-xs text-muted-foreground">
+          {ui.home.dashboard.noAccess}
         </p>
       );
     }
@@ -257,8 +267,10 @@ export const WidgetFrame = memo(function WidgetFrame({
         ) : null}
       </header>
 
-      {/* Тело виджета */}
-      <div className="min-h-0 flex-1 overflow-hidden">{renderContent()}</div>
+      {/* Тело виджета изолировано границей ошибок (OPS-06) */}
+      <div className="min-h-0 flex-1 overflow-hidden">
+        <SectionErrorBoundary resetKey={widget.id}>{renderContent()}</SectionErrorBoundary>
+      </div>
     </article>
   );
 });

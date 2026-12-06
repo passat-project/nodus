@@ -13,8 +13,8 @@ import { z } from 'zod';
  * же лимиты, матрицу источников и каталог функций.
  */
 
-/** Вид записи-носителя формулы. Ячейка живёт у одной из четырёх сущностей. */
-export const formulaHostKindSchema = z.enum(['task', 'letter', 'node', 'project']);
+/** Вид записи-носителя формулы (задача, письмо, папка, проект или строка реестра). */
+export const formulaHostKindSchema = z.enum(['task', 'letter', 'node', 'project', 'registry_row']);
 export type FormulaHostKind = z.infer<typeof formulaHostKindSchema>;
 
 /** Сущность, у которой читается системное поле (#632): задача, письмо,
@@ -134,15 +134,27 @@ export const formulaFunctionIdSchema = z.enum([
 ]);
 export type FormulaFunctionId = z.infer<typeof formulaFunctionIdSchema>;
 
-/** Узел AST. `registry_lookup` (#636) — зарезервирован: добавится
- *  расширением union, когда появятся реестры (расширение не ломающее). */
+/** Узел AST: литерал, поле, системное поле, операция, функция, агрегат или ВПР по реестру (#636). */
 export type FormulaNode =
   | FormulaLiteral
   | FormulaFieldRef
   | FormulaSystemField
   | FormulaOperation
   | FormulaCall
-  | FormulaAggregate;
+  | FormulaAggregate
+  | FormulaRegistryLookup;
+
+/** Поиск строки реестра по значению или интервалу (аналог ВПР, #636). */
+export interface FormulaRegistryLookup {
+  kind: 'registry_lookup';
+  registryId: string;
+  mode: 'exact' | 'interval';
+  lookup: FormulaNode;
+  matchAttr: number;
+  upperAttr?: number;
+  returnAttr: number;
+  scope?: 'all' | 'project' | 'folder';
+}
 
 export interface FormulaLiteral {
   kind: 'literal';
@@ -252,6 +264,19 @@ const aggregateSchema = z
   })
   .strict();
 
+const registryLookupSchema = z
+  .object({
+    kind: z.literal('registry_lookup'),
+    registryId: z.uuid(),
+    mode: z.enum(['exact', 'interval']),
+    lookup: z.lazy(() => nodeSchema),
+    matchAttr: z.number().int().min(1),
+    upperAttr: z.number().int().min(1).optional(),
+    returnAttr: z.number().int().min(1),
+    scope: z.enum(['all', 'project', 'folder']).optional(),
+  })
+  .strict();
+
 /** Внутренняя рекурсивная схема узла. Наружу отдаётся `formulaNodeSchema`
  *  с дешёвым предварительным потолком глубины: zod-рекурсия без него падает
  *  `RangeError` на depth-bomb ещё до проверки лимитов (DoS). */
@@ -263,6 +288,7 @@ const nodeSchema: z.ZodType<FormulaNode> = z.lazy(() =>
     operationSchema,
     callSchema,
     aggregateSchema,
+    registryLookupSchema,
   ]),
 );
 

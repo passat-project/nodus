@@ -110,4 +110,40 @@ describe('VoiceRecorderEngine (#1172)', () => {
     await expect(engine.finish()).rejects.toThrow('too-short');
     perfSpy.mockRestore();
   });
+
+  it('discard() во время ожидания getUserMedia немедленно останавливает треки и не запускает запись (PERF-08)', async () => {
+    const stopTrack = vi.fn();
+    const fakeStream = { getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream;
+    let resolveMedia!: (stream: MediaStream) => void;
+    const getUserMedia = vi.fn(
+      () =>
+        new Promise<MediaStream>((resolve) => {
+          resolveMedia = resolve;
+        }),
+    );
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
+
+    const recorderStart = vi.fn();
+    class SpyRecorder {
+      static isTypeSupported = () => true;
+      state: RecordingState = 'inactive';
+      mimeType = 'audio/webm';
+      start = recorderStart;
+    }
+    vi.stubGlobal('MediaRecorder', SpyRecorder);
+
+    const engine = new VoiceRecorderEngine();
+    const startPromise = engine.start({
+      onTick: vi.fn(),
+      onMaxDurationReached: vi.fn(),
+      onError: vi.fn(),
+    });
+    // Пользователь отменил запись до того, как браузер выдал поток микрофона.
+    engine.discard();
+    resolveMedia(fakeStream);
+    await startPromise;
+
+    expect(stopTrack).toHaveBeenCalledTimes(1);
+    expect(recorderStart).not.toHaveBeenCalled();
+  });
 });

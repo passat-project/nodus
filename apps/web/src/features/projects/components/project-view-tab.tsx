@@ -1,0 +1,381 @@
+/* eslint-disable nodus-internal/max-lines-warn -- вкладка-список проекта #435: применение вида, несохранённые правки, сохранение и права — один поток состояния панели; таблицы сущностей вынесены в project-view-tables.tsx (#1076) */
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ListViewColumn, SavedView, ViewSort } from '@nodus/contracts';
+import { listsStrings } from '@nodus/contracts';
+import { toast } from 'sonner';
+import { Button } from '@nodus/ui/components/button';
+
+import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
+import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
+import { CardTabToolbar } from '../../../shared/ui/entity-card/card-tab-toolbar.js';
+import { FilterPanelExtSections } from '../../../shared/views/filter-panel-ext.js';
+import { useFolderTableFields } from '../../../shared/views/folder-table-fields.js';
+import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
+import {
+  listFieldOfColumn,
+  type ListExtParams,
+} from '../../../shared/views/list-ext/list-ext-query.js';
+import {
+  persistablePredicates,
+  sanitizeSavedViewExt,
+  splitAttributeFilter,
+  splitViewFilter,
+} from '../../../shared/views/list-ext/list-ext-predicates.js';
+import { predicatesToFilterState } from '../../../shared/views/list-ext/predicates-to-filter-state.js';
+import {
+  groupFieldOptions,
+  numericFieldOptions,
+} from '../../../shared/views/list-ext/list-field-options.js';
+import { useListExt } from '../../../shared/views/list-ext/use-list-ext.js';
+import { useListExportAction } from '../../../shared/views/list-ext/use-list-export-action.js';
+import {
+  useCreateSavedView,
+  useDeleteSavedView,
+  useUpdateSavedView,
+} from '../../../shared/views/list-ext/saved-views-api.js';
+import { useLetterTableFields } from '../../../shared/views/letter-table-fields.js';
+import { ListToolbar } from '../../../shared/views/list-toolbar.js';
+import { taskBuiltinPresets } from '../../../shared/views/task-filter-fields.js';
+import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
+import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
+import { ViewSettings } from '../../../shared/views/view-settings.js';
+import { useViewStore } from '../../../shared/views/view-store.js';
+import { ProjectViewTabMenu } from './project-view-tab-menu.js';
+import {
+  ProjectViewFoldersTable,
+  ProjectViewLettersTable,
+  ProjectViewTasksTable,
+} from './project-view-tables.js';
+import { ProjectAddListTabDialog } from './project-add-list-tab-dialog.js';
+import { startColumnsOf } from '../lib/view-tab-columns.js';
+import { useFilterDefsOfEntity } from '../lib/view-tab-filter-defs.js';
+
+/**
+ * Вкладка-список карточки проекта (#435): сохранённая настройка рамки проекта
+ * (общая проектная / личная / список типа по умолчанию) в виде строки
+ * инструментов + канонической таблицы. Рамка проекта НЕ снимается: запрос
+ * всегда идёт с projectId (условий projectId в панели нет), базовые предикаты
+ * вида (например type_is «переработки») остаются поверх панельных правок —
+ * панель только ДОБАВЛЯЕТ условия. Все три сущности — целиком сервер:
+ * ext-конвейер с рамкой projectId держит строки, группы и итоги по всей
+ * выборке (у писем — `?projectId=` в ext-списке).
+ */
+export function ProjectViewTab({
+  projectId,
+  view,
+  canManage,
+}: {
+  projectId: string;
+  view: SavedView;
+  /** Руководство проекта: правит и удаляет ОБЩИЕ списки (права решает сервер). */
+  canManage: boolean;
+}) {
+  // Кто правит этот список (#1076): личный — его автор (чужих личных сервер
+  // не отдаёт), общий — руководство проекта; списки типов (#665) правятся в
+  // «Процессах». Остальным — фильтр сессии и скрытие вкладки у себя («+»).
+  const canEdit = view.level === 'personal' || (view.level === 'project' && canManage);
+  const viewKey = `projects.view.${view.id}`;
+  const { data: definitions } = useCustomFieldDefinitions(
+    view.entity === 'folder' ? 'node' : view.entity === 'registry_row' ? 'registry' : view.entity,
+  );
+  const definitionList = useMemo(() => definitions ?? [], [definitions]);
+  const saved = useMemo(() => sanitizeSavedViewExt(view, definitionList), [view, definitionList]);
+  const toolbar = useListToolbar(viewKey, view.entity === 'task' ? taskBuiltinPresets : []);
+  const ext = useListExt();
+  const search = useDebouncedValue(toolbar.query.trim(), 250);
+
+  // Применение сохранённой настройки — на монтирование вкладки и приход
+  // реестра атрибутов (до него предикаты cf.* не собрать); правки панели
+  // живут в сессии, refetch вида их не сбрасывает (ключ — состав реестра);
+  // правка настроек в окне (PATCH) применяется сразу — её содержание входит
+  // в ключ, refetch без изменений тот же ключ даёт.
+  const savedRef = useRef(saved);
+  savedRef.current = saved;
+  // Панель открывается только из того, что она выражает без потерь
+  // (`splitViewFilter`); остальное — база вида (#1076, ревью).
+  const viewFilterRef = useRef(splitViewFilter(saved.filter, definitionList));
+  viewFilterRef.current = splitViewFilter(saved.filter, definitionList);
+  const savedSettingsKey = JSON.stringify([
+    saved.filter,
+    saved.sort,
+    saved.group,
+    saved.totals,
+    saved.columns.map((column) => column.field),
+  ]);
+  const applyKey = `${view.id}|${savedSettingsKey}|${definitionList.map((d) => d.id).join(',')}`;
+  const fields = useFieldsOf(view.entity === 'registry_row' ? 'task' : view.entity);
+  const fieldsRef = useRef(fields);
+  fieldsRef.current = fields;
+  useEffect(() => {
+    toolbar.setFilters(predicatesToFilterState(viewFilterRef.current.panel));
+    ext.applyViewExt(savedRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- применение вида
+  }, [applyKey]);
+
+  // Колонки вида — стартовый состав (правки — шестерёнкой, в сессии); вид
+  // без колонок — колонки по умолчанию (`startColumnsOf`, #1076). Сброс, а не
+  // «не трогать»: хранилище видов переживает перезагрузку, и у списка,
+  // открытого прежней версией, там осталось «все колонки скрыты».
+  useEffect(() => {
+    const order = startColumnsOf(savedRef.current.columns, fieldsRef.current);
+    const store = useViewStore.getState();
+    if (order) store.applyOrder(viewKey, order);
+    else store.resetView(viewKey);
+  }, [applyKey, viewKey]);
+
+  const defs = useFilterDefsOfEntity(view.entity);
+  const split = useMemo(
+    () => splitAttributeFilter(toolbar.filters, definitionList),
+    [toolbar.filters, definitionList],
+  );
+  // База вида (type_is и др., непереводимые панелью) + панельные предикаты
+  // (потолок конъюнкции — 10, как у выборки #635).
+  // Без дублей (#1076): панель открыта из сохранённого вида, поэтому
+  // представимое панелью (атрибуты, стадия, состояние) берётся из НЕЁ, а из
+  // вида — только база, которой в панели нет (тип записи и т.п.).
+  const viewFilter = useMemo(
+    () => splitViewFilter(saved.filter, definitionList),
+    [saved.filter, definitionList],
+  );
+  const basePredicates = viewFilter.base;
+  // Что сохранится в вид И что уходит в серверную выборку — один набор:
+  // база + атрибуты + стадия + состояние панели. Иначе стадия и состояние
+  // фильтровались бы только на клиенте, а итоги, группы, страницы и CSV
+  // считались бы по нефильтрованной выборке (#1076, ревью).
+  const persistedFilter = useMemo(
+    () =>
+      [...basePredicates, ...persistablePredicates(toolbar.filters, definitionList)].slice(0, 10),
+    [basePredicates, toolbar.filters, definitionList],
+  );
+  const filterPredicates = persistedFilter;
+  const dirty =
+    settingsKeyOf(persistedFilter, ext.sort, ext.group, ext.totals) !==
+    settingsKeyOf(saved.filter, saved.sort, saved.group, saved.totals);
+  const resetChanges = () => {
+    toolbar.setFilters(predicatesToFilterState(viewFilter.panel));
+    ext.applyViewExt(saved);
+  };
+  const clientDefs = useMemo(
+    () => defs.filter((def) => !split.serverFieldIds.has(def.id)),
+    [defs, split.serverFieldIds],
+  );
+
+  const extParams = useMemo<ListExtParams>(
+    () => ({ ...ext.params, filter: filterPredicates }),
+    [ext.params, filterPredicates],
+  );
+
+  const groupFields = useMemo(
+    () => groupFieldOptions(view.entity, definitionList),
+    [view.entity, definitionList],
+  );
+  const numericFields = useMemo(
+    () => numericFieldOptions(view.entity, definitionList),
+    [view.entity, definitionList],
+  );
+  const exportCsv = useListExportAction();
+  // Удаление списка — в его же панели (в меню «+» только видимость вкладок):
+  // настройка живёт там, где настраивается.
+  const deleteView = useDeleteSavedView();
+  const restoreView = useCreateSavedView();
+  // Удаление — после подтверждения, и всё равно с «Вернуть» в тосте: список
+  // пересоздаётся тем же содержимым (новая вкладка у всех, кому доступен).
+  const removeView = () =>
+    deleteView.mutate(view.id, {
+      onSuccess: () =>
+        toast.success(listsStrings.tabs.deleted, {
+          description: view.name,
+          action: {
+            label: listsStrings.tabs.restore,
+            onClick: () =>
+              restoreView.mutate(
+                {
+                  name: view.name,
+                  entity: view.entity,
+                  scope: { kind: 'project', projectId },
+                  level: view.level === 'project' ? 'project' : 'personal',
+                  filter: view.filter,
+                  sort: view.sort,
+                  ...(view.group ? { group: view.group } : {}),
+                  totals: view.totals,
+                  columns: view.columns,
+                },
+                { onError: () => toast.error(listsStrings.tabs.restoreError) },
+              ),
+          },
+        }),
+      onError: () => toast.error(listsStrings.tabs.deleteError),
+    });
+  // Окно правки настроек (карандаш тулбара): те же разделы, что при создании.
+  const [editOpen, setEditOpen] = useState(false);
+  // Правка настроек созданного списка: текущее состояние панели (условия
+  // базовые+панельные, сортировка, группировка, итоги) записывается в вид —
+  // личную правит владелец, общую руководство (права решает сервер).
+  const updateView = useUpdateSavedView();
+  const saveChanges = () =>
+    updateView.mutate(
+      {
+        id: view.id,
+        body: {
+          filter: persistedFilter,
+          sort: ext.sort,
+          // null — снять группировку: пропуск ключа означал бы «не трогать»,
+          // и снятая группировка молча возвращалась при повторном открытии.
+          group: ext.group ?? null,
+          totals: ext.totals,
+        },
+      },
+      {
+        onSuccess: () => toast.success(listsStrings.tabs.changesSaved, { description: view.name }),
+        onError: () => toast.error(listsStrings.tabs.saveChangesError),
+      },
+    );
+
+  const visibleColumns = useMemo(
+    () =>
+      fields.flatMap((field) => {
+        const listField = listFieldOfColumn(field.id, view.entity);
+        return listField === null ? [] : [{ field: listField as ListViewColumn['field'] }];
+      }),
+    [fields, view.entity],
+  );
+
+  const serverSort: ViewSort | null = ext.sort[0]
+    ? { field: ext.sort[0].field, dir: ext.sort[0].dir }
+    : null;
+
+  return (
+    <div className="flex h-full flex-col">
+      <CardTabToolbar>
+        <ListToolbar
+          className="min-w-0 flex-1 px-0"
+          toolbar={toolbar}
+          defs={defs as FilterFieldDef<never>[]}
+          builtinPresets={view.entity === 'task' ? taskBuiltinPresets : []}
+          ext={{
+            sections: (
+              <FilterPanelExtSections
+                state={ext}
+                groupFields={groupFields}
+                numericFields={numericFields}
+              />
+            ),
+            onExportCsv: () =>
+              void exportCsv({
+                entity: view.entity,
+                scope: { kind: 'project', projectId },
+                filter: filterPredicates,
+                sort: ext.sort,
+                columns: visibleColumns,
+              }),
+            removedFieldIds: [...split.removedFieldIds],
+            onReset: () => ext.reset(),
+          }}
+          right={
+            <>
+              {dirty && canEdit ? (
+                <>
+                  <Button type="button" variant="ghost" size="sm" onClick={resetChanges}>
+                    {listsStrings.tabs.resetChanges}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={updateView.isPending}
+                    title={listsStrings.tabs.saveChanges}
+                    onClick={saveChanges}
+                  >
+                    {listsStrings.tabs.saveChangesShort}
+                  </Button>
+                </>
+              ) : null}
+              {dirty && !canEdit ? (
+                <Button type="button" variant="ghost" size="sm" onClick={resetChanges}>
+                  {listsStrings.tabs.resetChanges}
+                </Button>
+              ) : null}
+              {canEdit ? (
+                <ProjectViewTabMenu
+                  view={view}
+                  deleting={deleteView.isPending}
+                  onEdit={() => setEditOpen(true)}
+                  onDelete={removeView}
+                />
+              ) : null}
+              <ViewSettings viewKey={viewKey} defs={fields} />
+            </>
+          }
+        />
+      </CardTabToolbar>
+      <div className="min-h-0 flex-1">
+        {view.entity === 'task' ? (
+          <ProjectViewTasksTable
+            projectId={projectId}
+            search={search}
+            extParams={extParams}
+            viewKey={viewKey}
+            serverSort={serverSort}
+            ext={ext}
+            clientDefs={clientDefs}
+            filterState={toolbar.filters}
+          />
+        ) : view.entity === 'letter' ? (
+          <ProjectViewLettersTable
+            projectId={projectId}
+            search={search}
+            extParams={extParams}
+            viewKey={viewKey}
+            serverSort={serverSort}
+            ext={ext}
+            clientDefs={clientDefs}
+            filterState={toolbar.filters}
+          />
+        ) : (
+          <ProjectViewFoldersTable
+            projectId={projectId}
+            extParams={extParams}
+            viewKey={viewKey}
+            serverSort={serverSort}
+            ext={ext}
+            clientDefs={clientDefs}
+            filterState={toolbar.filters}
+          />
+        )}
+      </div>
+      {/* Правка настроек списка: то же окно, что создание, с подставленными
+          значениями; после PATCH рамка вкладок перечитается сама. */}
+      <ProjectAddListTabDialog
+        projectId={projectId}
+        canManage={false}
+        editView={view}
+        open={editOpen}
+        onOpenChange={setEditOpen}
+        onSaved={() => undefined}
+      />
+    </div>
+  );
+}
+
+/** Реестры колонок по сущности вкладки. */
+function useFieldsOf(entity: 'task' | 'letter' | 'folder') {
+  const taskFields = useTaskTableFields({ projectVisible: false });
+  const letterFields = useLetterTableFields({});
+  const folderFields = useFolderTableFields();
+  return entity === 'task' ? taskFields : entity === 'letter' ? letterFields : folderFields;
+}
+
+/** Ключ сравнения настроек вида (#1076): порядок условий не важен — иначе
+ *  открытый без правок список считался бы изменённым. */
+function settingsKeyOf(
+  filter: readonly unknown[],
+  sort: readonly unknown[],
+  group: unknown,
+  totals: readonly unknown[],
+): string {
+  return JSON.stringify([
+    filter.map((predicate) => JSON.stringify(predicate)).sort(),
+    sort,
+    group ?? null,
+    totals,
+  ]);
+}

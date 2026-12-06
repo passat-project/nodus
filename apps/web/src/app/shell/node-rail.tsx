@@ -17,6 +17,8 @@ import {
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useLetterCounters } from '../../shared/api/letters-counters.js';
+import { useTaskCounters } from '../../shared/api/tasks-counters.js';
 import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { CIRCUIT_REMEASURE } from './circuit-geometry.js';
@@ -63,6 +65,8 @@ export function NodeRail() {
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { data: unreadSummary } = useChatUnreadSummary();
+  const { data: letterCounters } = useLetterCounters();
+  const { data: taskCounters } = useTaskCounters();
 
   const personal = useUiPrefsStore((s) => s.personal);
   const applyNav = useUiPrefsStore((s) => s.applyNav);
@@ -103,10 +107,16 @@ export function NodeRail() {
   }
 
   const badges = (m: NavModuleDef): number | undefined => {
-    // Бейджи задач/писем временно без источника: агрегат Главной похудел до
-    // витрины (#100), а живых модулей задач/писем в бэке ещё нет — счётчики
-    // вернутся с их собственными API.
-    if (m.badge === 'tasks' || m.badge === 'letters') return undefined;
+    // Задачи (#438): задачи, требующие моего действия прямо сейчас (1:1 с «Моими действиями»).
+    if (m.badge === 'tasks') {
+      const n = taskCounters?.actionRequired ?? 0;
+      return n || undefined;
+    }
+    // Корреспонденция (#465): письма, требующие моего действия (единый SQL с пресетом).
+    if (m.badge === 'letters') {
+      const n = letterCounters?.actionRequired ?? 0;
+      return n || undefined;
+    }
     if (m.badge === 'chat') {
       // Точная сумма по всем беседам (#409), не по первой странице списка.
       const n = unreadSummary?.total ?? 0;
@@ -244,7 +254,7 @@ export function NodeRail() {
                     settingsActive
                       ? 'bg-sidebar-accent text-sidebar-foreground'
                       : 'text-sidebar-foreground/65 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground',
-                    collapsed ? 'mx-3 justify-center' : 'mr-3 ml-[3.25rem] gap-3 pl-2',
+                    collapsed ? 'mx-3 justify-center' : 'mr-2.5 ml-[3.25rem] gap-2.5 pl-2',
                   )}
                 >
                   <Settings2 className="size-[1.125rem] shrink-0" strokeWidth={1.75} />
@@ -252,8 +262,7 @@ export function NodeRail() {
                 </button>
               </DropdownMenuTrigger>
               {/* #132: ширина ПО ВНУТРЕННОСТЬ рейки (w-48 при отступе кнопки
-                  ml-[3.25rem] ≈ до края w-60) — раньше w-64 нависал над
-                  рамой; длинные подписи не рвём. */}
+                  ml-[3.25rem] ≈ до края w-60) — длинные подписи не рвём. */}
               <DropdownMenuContent side="bottom" align="start" className="w-48">
                 {canOpenSettings ? (
                   <DropdownMenuItem onSelect={() => void navigate({ to: '/settings' })}>

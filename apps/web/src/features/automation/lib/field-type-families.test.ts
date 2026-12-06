@@ -10,8 +10,9 @@ import {
 } from './field-type-families.js';
 
 describe('семейства типов полей (#431)', () => {
-  it('17 плиток «Нового поля», 20 типов сводятся в семейства (Р5 #631, счётчик — #630)', () => {
-    expect(FIELD_FAMILIES).toHaveLength(17);
+  it('18 плиток «Нового поля», 21 тип сводится в семейства (Р5 #631, счётчик #630, реестр #636)', () => {
+    expect(FIELD_FAMILIES).toHaveLength(18);
+    expect(familyOf('registry_row')).toBe('registry_row');
     expect(familyOf('text')).toBe('text');
     expect(familyOf('long_text')).toBe('text');
     expect(familyOf('enum')).toBe('list');

@@ -5,6 +5,7 @@ import type {
   ExecuteLetterTransitionResult,
   ExecuteTransitionBody,
   LetterDetail,
+  PressSubmitBody,
   UpdateLetterBody,
   WorkflowAction,
   WorkflowTransition,
@@ -17,6 +18,11 @@ import { lettersKeys } from '../../../shared/api/letters-keys.js';
 import type { LettersPages } from '../../../shared/api/letters-list.js';
 import { letterWithMainDocument } from '../lib/letter-main-document.js';
 import { chatKeys } from '../../../shared/chat/chat-keys.js';
+import {
+  isNumberConfirmCancelled,
+  withEmptyNumberConfirm,
+} from '../../../shared/custom-fields/number-confirm.js';
+import { toastStepFailure } from '../../../shared/workflow/step-failure.js';
 import {
   alreadyRegisteredNumber,
   applyLetter,
@@ -36,8 +42,16 @@ import {
  * удаление спама из «Новых» — с откатом снапшотом.
  */
 
-const listsStale = (queryClient: ReturnType<typeof useQueryClient>) =>
+const listsStale = (queryClient: ReturnType<typeof useQueryClient>) => {
   void queryClient.invalidateQueries({ queryKey: lettersKeys.lists(), refetchType: 'none' });
+  void queryClient.invalidateQueries({ queryKey: lettersKeys.counters() });
+};
+
+/** Тост ошибки нажатия кнопки письма: отказ шага (#634) — заголовком и
+ *  описанием, прочее — текстом по коду. */
+function letterPressErrorToast(error: unknown): void {
+  if (!toastStepFailure(error)) toast.error(letterErrorText(error));
+}
 
 /** Переход письма из окна/конвейера: письмо и НОВЫЕ кнопки одним ответом.
  *  Ключ идемпотентности — на попытку (письмо + кнопка): повтор после обрыва
@@ -46,30 +60,42 @@ export function useExecuteLetterTransition() {
   const queryClient = useQueryClient();
   const attempts = useRef(new Map<string, string>());
   return useMutation({
+    // Пустое поле в номере (CTR-04): окно «Выдать так / Вернуться» и повтор с новым ключом.
     mutationFn: (vars: {
       letterId: string;
       transition: WorkflowTransition;
       body: ExecuteTransitionBody;
-    }) => {
-      const slot = `${vars.letterId}:${vars.transition.id}`;
-      const idempotencyKey = attempts.current.get(slot) ?? crypto.randomUUID();
-      attempts.current.set(slot, idempotencyKey);
-      return api<ExecuteLetterTransitionResult>(
-        `/letters/${vars.letterId}/transitions/${vars.transition.id}`,
-        { method: 'POST', body: vars.body, idempotencyKey },
-      );
-    },
+    }) =>
+      withEmptyNumberConfirm((confirmed) => {
+        const slot = `${vars.letterId}:${vars.transition.id}`;
+        if (confirmed) attempts.current.set(slot, crypto.randomUUID());
+        const idempotencyKey = attempts.current.get(slot) ?? crypto.randomUUID();
+        attempts.current.set(slot, idempotencyKey);
+        return api<ExecuteLetterTransitionResult>(
+          `/letters/${vars.letterId}/transitions/${vars.transition.id}`,
+          {
+            method: 'POST',
+            body: confirmed ? { ...vars.body, confirmEmptyNumberParts: true } : vars.body,
+            idempotencyKey,
+          },
+        );
+      }),
     onSuccess: (result, vars) => {
       attempts.current.delete(`${vars.letterId}:${vars.transition.id}`);
       applyLetter(queryClient, result.letter);
       queryClient.setQueryData(lettersKeys.transitions(result.letter.id), result.transitions);
+      // Действия статуса (#633) и поручения (#463) зависят от новой стадии и
+      // ролей: «+ Поручение» появляется сразу после «На исполнение».
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(result.letter.id) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.assignments(result.letter.id) });
       void queryClient.invalidateQueries({ queryKey: lettersKeys.history(result.letter.id) });
       void queryClient.invalidateQueries({ queryKey: chatKeys.byLetter(result.letter.id) });
       listsStale(queryClient);
     },
     onError: (error) => {
+      if (isNumberConfirmCancelled(error)) return;
       if (registrationIssueOf(error) || alreadyRegisteredNumber(error) !== null) return;
-      toast.error(letterErrorText(error));
+      letterPressErrorToast(error);
     },
   });
 }
@@ -80,26 +106,65 @@ export function usePressLetterAction() {
   const queryClient = useQueryClient();
   const attempts = useRef(new Map<string, string>());
   return useMutation({
-    mutationFn: (vars: { letterId: string; action: WorkflowAction; body: ExecuteActionBody }) => {
-      const slot = `${vars.letterId}:${vars.action.id}`;
-      const idempotencyKey = attempts.current.get(slot) ?? crypto.randomUUID();
-      attempts.current.set(slot, idempotencyKey);
-      return api<ExecuteLetterTransitionResult>(
-        `/letters/${vars.letterId}/actions/${vars.action.id}/press`,
-        { method: 'POST', body: vars.body, idempotencyKey },
-      );
-    },
+    // Пустое поле в номере (CTR-04): окно «Выдать так / Вернуться» и повтор с новым ключом.
+    mutationFn: (vars: { letterId: string; action: WorkflowAction; body: ExecuteActionBody }) =>
+      withEmptyNumberConfirm((confirmed) => {
+        const slot = `${vars.letterId}:${vars.action.id}`;
+        if (confirmed) attempts.current.set(slot, crypto.randomUUID());
+        const idempotencyKey = attempts.current.get(slot) ?? crypto.randomUUID();
+        attempts.current.set(slot, idempotencyKey);
+        return api<ExecuteLetterTransitionResult>(
+          `/letters/${vars.letterId}/actions/${vars.action.id}/press`,
+          {
+            method: 'POST',
+            body: confirmed ? { ...vars.body, confirmEmptyNumberParts: true } : vars.body,
+            idempotencyKey,
+          },
+        );
+      }),
     onSuccess: (result, vars) => {
       attempts.current.delete(`${vars.letterId}:${vars.action.id}`);
       applyLetter(queryClient, result.letter);
       queryClient.setQueryData(lettersKeys.transitions(result.letter.id), result.transitions);
       void queryClient.invalidateQueries({ queryKey: lettersKeys.actions(result.letter.id) });
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.assignments(result.letter.id) });
       void queryClient.invalidateQueries({ queryKey: lettersKeys.history(result.letter.id) });
       void queryClient.invalidateQueries({ queryKey: chatKeys.byLetter(result.letter.id) });
       listsStale(queryClient);
     },
     onError: (error) => {
-      toast.error(letterErrorText(error));
+      if (isNumberConfirmCancelled(error)) return;
+      letterPressErrorToast(error);
+    },
+  });
+}
+
+/** Отметка коллективной кнопки письма (#463, «Ознакомлен»; #464, «Согласовать» / «Подписать»):
+ *  своя отметка в сборе (опционально с данными окна — комментарий, подтверждение подписи);
+ *  при кворуме сервер переводит письмо. Ответ — письмо и кнопки. */
+export function useSubmitLetterPress() {
+  const queryClient = useQueryClient();
+  const attempts = useRef(new Map<string, string>());
+  return useMutation({
+    mutationFn: (vars: { letterId: string; body?: PressSubmitBody }) => {
+      const idempotencyKey = attempts.current.get(vars.letterId) ?? crypto.randomUUID();
+      attempts.current.set(vars.letterId, idempotencyKey);
+      return api<ExecuteLetterTransitionResult>(`/letters/${vars.letterId}/press/submit`, {
+        method: 'POST',
+        body: vars.body ?? {},
+        idempotencyKey,
+      });
+    },
+    onSuccess: (result, vars) => {
+      attempts.current.delete(vars.letterId);
+      applyLetter(queryClient, result.letter);
+      queryClient.setQueryData(lettersKeys.transitions(result.letter.id), result.transitions);
+      void queryClient.invalidateQueries({ queryKey: lettersKeys.history(result.letter.id) });
+      listsStale(queryClient);
+    },
+    onError: (error) => {
+      if (isNumberConfirmCancelled(error)) return;
+      letterPressErrorToast(error);
     },
   });
 }

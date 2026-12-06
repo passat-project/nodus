@@ -47,8 +47,7 @@ export class HomeController {
   @ApiOkResponse({ standardSchema: homeSummarySchema })
   @ApiErrors(401)
   getSummary(@GetUser() user: AuthUser): Promise<HomeSummary> {
-    void user;
-    return this.home.getSummary();
+    return this.home.getSummary(user);
   }
 
   @Get('dashboard')

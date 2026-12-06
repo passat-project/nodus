@@ -54,4 +54,47 @@ describe('socket-client: комната беседы со счётчиком х�
     joinConversation('c2');
     expect(emitted('conv:join')).toBe(2);
   });
+
+  it('временный отказ unavailable не выкидывает беседу из списка переподписки, постоянный — выкидывает (OPS-06)', () => {
+    // Имитируем ответ шлюза с временной ошибкой unavailable на первый join.
+    fakeSocket.emit.mockImplementationOnce(
+      (
+        _event: string,
+        _payload: unknown,
+        ack?: (res: { ok?: boolean; error?: string }) => void,
+      ) => {
+        ack?.({ ok: false, error: 'unavailable' });
+      },
+    );
+    joinConversation('c-temp');
+    // Эмулируем событие connect — клиент должен повторить join для c-temp.
+    const connectHandler = fakeSocket.on.mock.calls.find(([ev]) => ev === 'connect')?.[1] as
+      (() => void) | undefined;
+    connectHandler?.();
+    expect(
+      fakeSocket.emit.mock.calls.filter(
+        ([e, p]) =>
+          e === 'conv:join' && (p as { conversationId?: string })?.conversationId === 'c-temp',
+      ).length,
+    ).toBe(2);
+
+    // Постоянный отказ (forbidden) — беседа удаляется и на connect больше не переподписывается.
+    fakeSocket.emit.mockImplementationOnce(
+      (
+        _event: string,
+        _payload: unknown,
+        ack?: (res: { ok?: boolean; error?: string }) => void,
+      ) => {
+        ack?.({ ok: false, error: 'forbidden' });
+      },
+    );
+    joinConversation('c-denied');
+    connectHandler?.();
+    expect(
+      fakeSocket.emit.mock.calls.filter(
+        ([e, p]) =>
+          e === 'conv:join' && (p as { conversationId?: string })?.conversationId === 'c-denied',
+      ).length,
+    ).toBe(1);
+  });
 });

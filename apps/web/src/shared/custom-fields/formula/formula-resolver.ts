@@ -250,6 +250,8 @@ function hostRecord(host: DemoFormulaHost): FormulaRecord {
         ? valuesRecord(row.customFields, nodeSystem(row))
         : valuesRecord(host.customFields);
     }
+    case 'registry_row':
+      return valuesRecord(host.customFields);
   }
 }
 

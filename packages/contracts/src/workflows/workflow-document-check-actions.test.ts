@@ -1,99 +1,23 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-  workflowDraftDocumentSchema,
-  type WorkflowDraftAction,
-  type WorkflowDraftDocument,
-  type WorkflowDraftStage,
-  type WorkflowDraftTransition,
-} from './workflow-document.schemas.js';
+import { workflowDraftDocumentSchema } from './workflow-document.schemas.js';
 import { checkWorkflowDocument } from './workflow-document-check.js';
-import type { WorkflowActorRole, WorkflowTransitionRules } from './workflow.schemas.js';
+import {
+  baseDocument,
+  codes,
+  mkAction,
+  mkTransition,
+  roles,
+} from './workflow-document-check-actions-fixtures.js';
 
 /** #633: действия — кнопки без смены статуса. Каркас совпадает с основным
  *  тестом проверки (#430), добавляем только `actions`. */
-const mkStage = (
-  id: string,
-  name: string,
-  systemState: WorkflowDraftStage['systemState'],
-  extra: Partial<WorkflowDraftStage> = {},
-): WorkflowDraftStage => ({
-  id,
-  code: null,
-  name,
-  color: 'neutral',
-  systemState,
-  outcome: systemState === 'closed' ? 'success' : null,
-  isInitial: false,
-  sortOrder: 0,
-  ...extra,
-});
-
-const roles = (...list: WorkflowActorRole[]): WorkflowTransitionRules => ({
-  conditions: [{ kind: 'role_in', roles: [...list] }],
-  validators: [],
-  postFunctions: [],
-});
-
-const mkTransition = (
-  id: string,
-  name: string,
-  from: string | null,
-  to: string,
-  extra: Partial<WorkflowDraftTransition> = {},
-): WorkflowDraftTransition => ({
-  id,
-  code: null,
-  name,
-  fromStageId: from,
-  toStageId: to,
-  display: 'button',
-  intent: 'action',
-  sortOrder: 0,
-  rules: roles('assignee'),
-  form: { enabled: false, sections: [] },
-  ...extra,
-});
-
-const mkAction = (id: string, name: string, extra: Partial<WorkflowDraftAction> = {}) => ({
-  id,
-  code: null,
-  name,
-  stageId: 's2',
-  display: 'button' as const,
-  sortOrder: 0,
-  rules: roles('assignee'),
-  form: {
-    enabled: true,
-    sections: [{ kind: 'comment' as const, label: 'Что уточнить', required: false }],
-  },
-  steps: [],
-  ...extra,
-});
-
-function baseDocument(actions: WorkflowDraftDocument['actions'] = []): WorkflowDraftDocument {
-  return {
-    stages: [
-      mkStage('s1', 'Ожидает', 'backlog', { isInitial: true }),
-      mkStage('s2', 'В работе', 'active'),
-      mkStage('s5', 'Завершена', 'closed', { outcome: 'success' }),
-    ],
-    transitions: [
-      mkTransition('t-start', 'Взять в работу', 's1', 's2', { display: 'primary' }),
-      mkTransition('t-complete', 'Завершить', 's2', 's5', { display: 'primary' }),
-    ],
-    actions,
-  };
-}
-
-const codes = (doc: WorkflowDraftDocument) => checkWorkflowDocument(doc).map((p) => p.code);
 
 describe('действия маршрута (#633)', () => {
   it('действие без окна и без шагов — ошибка публикации', () => {
     const doc = baseDocument([
       mkAction('a-empty', 'Добавить замечание', {
         form: { enabled: false, sections: [] },
-        steps: [],
       }),
     ]);
     const problem = checkWorkflowDocument(doc).find(
@@ -137,7 +61,7 @@ describe('действия маршрута (#633)', () => {
     const doc = baseDocument([
       mkAction('a-steps', 'Взять номер', {
         form: { enabled: false, sections: [] },
-        steps: [{ kind: 'assign_number' }],
+        rules: { ...roles('assignee'), steps: [{ kind: 'assign_number' }] },
       }),
     ]);
     expect(codes(doc)).not.toContain('action_without_form_and_steps');
@@ -161,26 +85,42 @@ describe('действия маршрута (#633)', () => {
 
   it('действие без условий «кто видит» — ошибка no_roles', () => {
     const doc = baseDocument([
-      mkAction('a1', 'Замечание', { rules: { conditions: [], validators: [], postFunctions: [] } }),
+      mkAction('a1', 'Замечание', { rules: { conditions: [], validators: [], steps: [] } }),
     ]);
     expect(codes(doc)).toContain('no_roles');
   });
 
-  it('действие только с правом — предупреждение, не ошибка', () => {
-    const doc = baseDocument([
+  it('действие «ждёт нажатия» только с правом — предупреждение; служебное — без предупреждения', () => {
+    const docAction = baseDocument([
       mkAction('a1', 'Замечание', {
+        intent: 'action',
         rules: {
           conditions: [{ kind: 'permission', permission: 'workflow.manage' }],
           validators: [],
-          postFunctions: [],
+          steps: [],
         },
       }),
     ]);
-    const problem = checkWorkflowDocument(doc, { category: 'task' }).find(
+    const problem = checkWorkflowDocument(docAction, { category: 'task' }).find(
       (p) => p.code === 'action_without_visibility',
     );
     expect(problem?.severity).toBe('warning');
     expect(problem?.actionId).toBe('a1');
+
+    const docService = baseDocument([
+      mkAction('a2', 'Служебное', {
+        rules: {
+          conditions: [{ kind: 'permission', permission: 'workflow.manage' }],
+          validators: [],
+          steps: [],
+        },
+      }),
+    ]);
+    expect(
+      checkWorkflowDocument(docService, { category: 'task' }).some(
+        (p) => p.code === 'action_without_visibility',
+      ),
+    ).toBe(false);
   });
 
   it('действия не ломают запрет self_loop: петля-переход по-прежнему ошибка', () => {
@@ -256,7 +196,6 @@ describe('действия маршрута (#633)', () => {
           sortOrder: 0,
           rules,
           form: { enabled: true, sections: [] },
-          steps: [],
         },
       ],
     };

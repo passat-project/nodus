@@ -79,6 +79,9 @@ export class VoiceTranscribeWorker implements OnModuleInit, OnModuleDestroy {
         });
       }
     });
+    this.worker.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка воркера транскрибации голосовых');
+    });
   }
 
   async onModuleDestroy(): Promise<void> {

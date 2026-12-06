@@ -1,0 +1,136 @@
+import { toast } from 'sonner';
+import {
+  ui,
+  type ExecuteTransitionResult,
+  type TaskDetail,
+  type TaskListItem,
+  type WorkflowAction,
+  type WorkflowTransition,
+} from '@nodus/contracts';
+
+import { api } from '../../../shared/api-client.js';
+import { toastApiError } from '../../../shared/api/error-toast.js';
+import { gateReasonsText } from '../../../shared/tasks/transition-error.js';
+import { routeTransition } from '../../../shared/workflow/transition-window/window-can-unblock.js';
+import type {
+  BlockedDialogState,
+  MoveCallbacks,
+  PendingWindowState,
+} from '../components/kanban-action-overlays.js';
+
+/** Зависимости для выполнения перехода или действия карточки канбана (#438). */
+export interface KanbanExecContext {
+  loadDetail: (taskId: string) => Promise<TaskDetail>;
+  openWindow: (state: PendingWindowState) => void;
+  openBlockedDialog: (state: BlockedDialogState) => void;
+  refresh: (taskId: string) => void;
+}
+
+/** Перенос карточки канбана (DnD) в конкретную стадию маршрута (#438). */
+export async function runKanbanStageMove(
+  task: TaskListItem,
+  targetStageId: string,
+  index: number,
+  dnd: MoveCallbacks,
+  ctx: KanbanExecContext,
+): Promise<void> {
+  // Перестановка внутри той же стадии — обычный PATCH stageOrder.
+  if (task.stage.id === targetStageId) {
+    try {
+      await api(`/tasks/${task.id}`, { method: 'PATCH', body: { stageId: targetStageId, index } });
+      ctx.refresh(task.id);
+    } catch (error) {
+      toastApiError(error);
+      dnd.onError();
+    } finally {
+      dnd.onSettled();
+    }
+    return;
+  }
+
+  try {
+    const transitions = await api<WorkflowTransition[]>(`/tasks/${task.id}/transitions`);
+    const match =
+      transitions.find((t) => t.toStageId === targetStageId && t.blockedBy.length === 0) ??
+      transitions.find((t) => t.toStageId === targetStageId);
+    if (!match) {
+      toast.error(ui.tasks.dropNotAllowed);
+      dnd.onError();
+      dnd.onSettled();
+      return;
+    }
+    const detail = await ctx.loadDetail(task.id);
+    const route = routeTransition(match, detail.access);
+    const pressReturn = Boolean(
+      detail.press?.completed &&
+      detail.press.entries.length > 0 &&
+      match.toStageId === detail.press.stageId,
+    );
+    if (route === 'window' || pressReturn) {
+      ctx.openWindow({ kind: 'transition', task: detail, transition: match, dnd });
+      return;
+    }
+    if (match.blockedBy.length > 0) {
+      ctx.openBlockedDialog({ task: detail, transition: match, dnd });
+      return;
+    }
+    await api<ExecuteTransitionResult>(`/tasks/${task.id}/transitions/${match.id}`, {
+      method: 'POST',
+      body: {},
+    });
+    ctx.refresh(task.id);
+    dnd.onSettled();
+  } catch (error) {
+    toastApiError(error);
+    dnd.onError();
+    dnd.onSettled();
+  }
+}
+
+/** Выполняет переход карточки: открывает окно при необходимости, диалог причин/обхода при блокировке без формы, иначе шлёт POST. */
+export async function runKanbanTransition(
+  taskId: string,
+  transition: WorkflowTransition,
+  ctx: KanbanExecContext,
+): Promise<void> {
+  const detail = await ctx.loadDetail(taskId);
+  const route = routeTransition(transition, detail.access);
+  const needsWindow =
+    route === 'window' ||
+    Boolean(transition.form?.enabled) ||
+    (transition.stepInputs?.length ?? 0) > 0;
+  if (needsWindow) {
+    ctx.openWindow({ kind: 'transition', task: detail, transition });
+    return;
+  }
+  if (transition.blockedBy.length > 0) {
+    ctx.openBlockedDialog({ task: detail, transition });
+    return;
+  }
+  await api<ExecuteTransitionResult>(`/tasks/${taskId}/transitions/${transition.id}`, {
+    method: 'POST',
+    body: {},
+  });
+  ctx.refresh(taskId);
+}
+
+/** Выполняет действие без смены статуса на карточке канбана: открывает окно, шлёт POST или показывает блокировку. */
+export async function runKanbanAction(
+  taskId: string,
+  action: WorkflowAction,
+  ctx: KanbanExecContext,
+): Promise<void> {
+  const needsWindow = Boolean(action.form?.enabled) || (action.stepInputs?.length ?? 0) > 0;
+  if (needsWindow) {
+    const detail = await ctx.loadDetail(taskId);
+    ctx.openWindow({ kind: 'action', task: detail, action });
+    return;
+  }
+  if (action.blockedBy.length > 0) {
+    toast.error(`${ui.tasks.processBlockedMissing} ${gateReasonsText(action.blockedBy)}`);
+    return;
+  }
+  await api(`/tasks/${taskId}/actions/${action.id}/press`, { method: 'POST', body: {} });
+  toast.success(ui.tasks.actionDone);
+  ctx.refresh(taskId);
+}

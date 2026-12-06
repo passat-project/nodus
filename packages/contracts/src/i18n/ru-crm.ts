@@ -44,7 +44,7 @@ export const counterpartiesStrings = {
   contactUpdated: 'Контактное лицо изменено',
   contactArchivedDone: 'Контактное лицо в архиве',
   contactRestoredDone: 'Контактное лицо возвращено',
-  searchPlaceholder: 'Поиск по названию или УНП…',
+  searchPlaceholder: 'Поиск по названию или УНП',
   empty: 'Контрагентов пока нет',
   emptySearch: 'Ничего не найдено — измените запрос или создайте контрагента',
   noLetters: 'Писем с контрагентом пока нет',

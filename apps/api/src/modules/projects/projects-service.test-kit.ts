@@ -24,7 +24,7 @@ export function user(id: string, permissions: string[] = []): AuthUser {
 }
 
 export function typeRow(form: { fields: { fieldId: string; state: string }[] } = { fields: [] }) {
-  return { id: TYPE, name: 'Договор', form };
+  return { id: TYPE, name: 'Договор', form, defaultTabsJson: [] };
 }
 
 export function row(overrides: Record<string, unknown> = {}): ProjectRow {

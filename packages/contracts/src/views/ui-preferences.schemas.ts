@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { pinnedCardTabsSchema } from './card-tabs.schemas.js';
+
 /** Виды карточек, у которых есть личные области вкладок (#744). */
 export const cardKindSchema = z.enum(['project', 'task', 'letter']);
 export type CardKind = z.infer<typeof cardKindSchema>;
@@ -45,6 +47,8 @@ export const cardTabsPrefSchema = z
       .optional(),
     /** Скрытые вкладки (`files` скрывать нельзя — проверяет движок). */
     hidden: z.array(tabIdSchema).max(CARD_TABS_MAX_TABS).optional(),
+    /** Личные вкладки-источники, добавленные пользователем через «+» (#637). */
+    customTabs: pinnedCardTabsSchema.optional(),
     /** Панель беседы открыта пользователем (рендер может временно скрыть). */
     panelOpen: z.boolean().optional(),
   })

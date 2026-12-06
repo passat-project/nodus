@@ -19,6 +19,7 @@ import {
 import { absencesAvailable } from '../../shared/api/absences-available.js';
 import { assistantAvailable } from '../../shared/api/assistant-available.js';
 import { kbAvailable } from '../../shared/api/kb-available.js';
+import { isModuleEnabledFor } from '../../shared/api/module-available.js';
 import { registriesAvailable } from '../../shared/api/registries-available.js';
 import type { NavModuleDef, NavTabDef } from './nav-registry.types.js';
 
@@ -53,6 +54,7 @@ export const NAV_MODULES: NavModuleDef[] = [
     label: ui.nav.tasks,
     icon: ListTodo,
     badge: 'tasks',
+    enabled: (modules) => isModuleEnabledFor('tasks', 'tasks', modules),
     tabs: [
       {
         id: 'kanban',
@@ -75,6 +77,7 @@ export const NAV_MODULES: NavModuleDef[] = [
     label: ui.nav.letters,
     icon: Mail,
     badge: 'letters',
+    enabled: (modules) => isModuleEnabledFor('correspondence', 'letters', modules),
     // Корреспонденция на движке «Процессы» (#55): «Новые» — очередь
     // регистрации канцелярии (по праву), «Входящие»/«Исходящие» — журналы
     // зарегистрированных, «Права доступа» — матрица раздела.
@@ -107,6 +110,7 @@ export const NAV_MODULES: NavModuleDef[] = [
     to: '/crm',
     label: ui.nav.crm,
     icon: BriefcaseBusiness,
+    enabled: (modules) => isModuleEnabledFor('crm', 'crm', modules),
     // Дом master-данных внешних организаций (#83, вердикт владельца 23.09):
     // рейка без зоопарка — сегодня одна вкладка, договоры и тендеры нарастут
     // вкладками по вхождению тендерно-договорного контура в план (V2).
@@ -125,6 +129,7 @@ export const NAV_MODULES: NavModuleDef[] = [
     to: '/projects',
     label: ui.nav.projects,
     icon: FolderOpen,
+    enabled: (modules) => isModuleEnabledFor('projects', 'projects', modules),
     tabs: [{ id: 'list', label: ui.tasks.viewList, search: {}, isActive: () => true }],
   },
   {
@@ -135,6 +140,7 @@ export const NAV_MODULES: NavModuleDef[] = [
     icon: MessageSquare,
     badge: 'chat',
     splitWindow: true,
+    enabled: (modules) => isModuleEnabledFor('chat', 'chat', modules),
     tabs: [
       {
         id: 'chats',
@@ -209,9 +215,9 @@ export const NAV_MODULES: NavModuleDef[] = [
     // Окно-сплит: колонка типов + холст, ось — верхняя граница окна.
     splitWindow: true,
     // Единый дом настройки (#377): вкладки сверху, не модули в меню;
+    // «Процессы» — единый вход типов проектов, задач, писем и папок (#857),
     // «Атрибуты» — реестр кастомных полей (#431), «Права доступа» — матрица
-    // прав раздела (#379, ADR-0034) — последняя, появляется по каталогу,
-    // «Схемы проектов» — #38 (V2).
+    // прав раздела (#379, ADR-0034) — последняя, появляется по каталогу.
     tabs: [
       {
         id: 'processes',
@@ -226,17 +232,9 @@ export const NAV_MODULES: NavModuleDef[] = [
         isActive: (s) => s.get('tab') === 'fields',
       },
       {
-        id: 'project-schemas',
-        label: ui.projects.schemasTitle,
-        search: { tab: 'project-schemas' },
-        permission: Permission.PROJECT_SETUP_MANAGE,
-        isActive: (s) => s.get('tab') === 'project-schemas',
-      },
-      {
         id: 'registries',
-        label: ui.forms.registries.tab,
+        label: ui.registries.tab,
         search: { tab: 'registries' },
-        permission: Permission.WORKFLOW_MANAGE,
         enabled: registriesAvailable,
         isActive: (s) => s.get('tab') === 'registries',
       },

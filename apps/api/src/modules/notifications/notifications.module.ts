@@ -5,6 +5,7 @@ import { RoleMembershipProvider } from '../../core/ports/role-membership.provide
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { ChatPortsModule } from '../chat/chat-ports.module.js';
+import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { DispatchHandler } from './events/dispatch.handler.js';
 import { ChatMemberRemovedNotifyHandler } from './events/chat-member-removed.handler.js';
@@ -20,6 +21,10 @@ import { MessageEditedHandler } from './events/message-edited.handler.js';
 import { MessageReadHandler } from './events/message-read.handler.js';
 import { MessageSentHandler } from './events/message-sent.handler.js';
 import { ReactionAddedHandler } from './events/reaction-added.handler.js';
+import {
+  LetterLifecycleNotifyHandler,
+  LetterNotificationWriter,
+} from './events/letter-events.handler.js';
 import {
   LetterArrivedNotifyHandler,
   LetterSendFailedNotifyHandler,
@@ -38,6 +43,8 @@ import {
   TaskStageNotifyHandler,
   TaskUpdatedNotifyHandler,
 } from './events/task-events.handler.js';
+import { WorkflowStepNoticeHandler } from './events/workflow-step-notice.handler.js';
+import { WorkflowRuleDisabledHandler } from './events/workflow-rule-disabled.handler.js';
 import { NotificationsController } from './notifications.controller.js';
 import { NotificationsRepository } from './notifications.repository.js';
 import { NotificationsService } from './notifications.service.js';
@@ -56,7 +63,7 @@ import { UrgentRepeatWorker } from './urgent-repeat.worker.js';
  * чат жив.
  */
 @Module({
-  imports: [ChatPortsModule, TasksPortsModule],
+  imports: [ChatPortsModule, TasksPortsModule, CorrespondencePortsModule],
   controllers: [NotificationsController],
   providers: [
     // Профили сотрудников: read-порт ADR-0012 (users — core-shared); провайдер
@@ -77,6 +84,8 @@ import { UrgentRepeatWorker } from './urgent-repeat.worker.js';
     // Письмо удалено (AUD-011): уведомления письма удаляются у всех получателей.
     LetterDeletedNotifyHandler,
     MailNotificationWriter,
+    LetterNotificationWriter,
+    LetterLifecycleNotifyHandler,
     LetterArrivedNotifyHandler,
     MailSyncFailedNotifyHandler,
     LetterSendFailedNotifyHandler,
@@ -95,6 +104,12 @@ import { UrgentRepeatWorker } from './urgent-repeat.worker.js';
     TaskPressRequestedNotifyHandler,
     TaskPressReturnedNotifyHandler,
     TaskPressBlockedNotifyHandler,
+    // Шаг «Уведомить» кнопки или правила (#634): workflow.step_notice →
+    // журнал уведомлений по записи (kind='step_notice').
+    WorkflowStepNoticeHandler,
+    // Автоотключение правила (#448): workflow.rule_disabled → уведомление
+    // владельцу правила (kind='rule_disabled', источник — маршрут).
+    WorkflowRuleDisabledHandler,
     // Снят с задачи — её уведомления уходят (#311; состав — read-порт задач).
     TaskAccessLostWriter,
     TaskParticipantsAccessLostHandler,

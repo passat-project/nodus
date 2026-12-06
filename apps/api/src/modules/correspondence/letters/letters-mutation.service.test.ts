@@ -41,7 +41,7 @@ const row = (registeredAt: Date | null): LetterDetailRow =>
 function setup(letter: LetterDetailRow) {
   const repo = {
     lock: vi.fn(async () => void 0),
-    findDetailById: vi.fn(async () => letter),
+    findDetailById: vi.fn<(id?: string) => Promise<LetterDetailRow>>(async () => letter),
     participants: vi.fn(async () => []),
     addParticipant: vi.fn(async () => true),
     markViewed: vi.fn(async () => void 0),
@@ -59,6 +59,9 @@ function setup(letter: LetterDetailRow) {
       > => [],
     ),
     setMainRoles: vi.fn(async () => void 0),
+    fileIds: vi.fn(async () => [] as string[]),
+    tombstone: vi.fn(async () => void 0),
+    replyTo: vi.fn(async (): Promise<{ id: string } | null> => null),
   };
   const query = {
     visibleRow: vi.fn(async () => letter),
@@ -195,11 +198,21 @@ describe('обсуждение незарегистрированного пис
   it('приглашение коллеги: активный — участник + событие, повтор — без события', async () => {
     const { service, repo, eventBus } = setup(row(null));
     await service.addParticipants(REGISTRAR, LETTER, [COLLEAGUE]);
-    expect(repo.addParticipant).toHaveBeenCalledWith(expect.anything(), LETTER, COLLEAGUE);
+    expect(repo.addParticipant).toHaveBeenCalledWith(
+      expect.anything(),
+      LETTER,
+      COLLEAGUE,
+      'participant',
+    );
     expect(eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       'correspondence.letter_participants_changed',
-      { letterId: LETTER, added: [COLLEAGUE], removed: [] },
+      expect.objectContaining({
+        letterId: LETTER,
+        added: [COLLEAGUE],
+        removed: [],
+        role: 'participant',
+      }),
       expect.anything(),
     );
     repo.addParticipant.mockResolvedValue(false);
@@ -239,6 +252,67 @@ describe('PATCH письма: синхронный пересчёт формул
       REGISTRAR.id,
       LETTER,
       [fieldId],
+    );
+  });
+});
+
+describe('deleteSpam: защита от TOCTOU с одновременной регистрацией', () => {
+  it('если письмо успели зарегистрировать до захвата FOR UPDATE → отказ LETTER_NOT_DELETABLE', async () => {
+    const freshRegistered = row(new Date());
+    const kit = setup(row(null));
+    kit.repo.findDetailById.mockResolvedValueOnce(freshRegistered);
+
+    await expect(kit.service.deleteSpam(REGISTRAR, LETTER)).rejects.toMatchObject({
+      code: 'LETTER_NOT_DELETABLE',
+    });
+    expect(kit.repo.lock).toHaveBeenCalledWith(expect.anything(), LETTER);
+    expect(kit.repo.tombstone).not.toHaveBeenCalled();
+    expect(kit.eventBus.emit).not.toHaveBeenCalled();
+  });
+});
+
+describe('монотонность грифа confidential (#377 audit)', () => {
+  const PARENT_IN = '00000000-0000-4000-8000-000000000450';
+
+  it('запрещает снимать confidential=false у ответа на конфиденциальное входящее письмо', async () => {
+    const outgoingReply = {
+      ...row(new Date()),
+      direction: 'outgoing',
+      systemState: 'active',
+      confidential: true,
+    } as unknown as LetterDetailRow;
+    const parentIn = {
+      ...row(new Date()),
+      id: PARENT_IN,
+      direction: 'incoming',
+      confidential: true,
+    } as unknown as LetterDetailRow;
+    const kit = setup(outgoingReply);
+    kit.repo.replyTo.mockResolvedValueOnce({ id: PARENT_IN });
+    kit.repo.findDetailById.mockImplementation(async (id?: string) =>
+      id === PARENT_IN ? parentIn : outgoingReply,
+    );
+
+    await expect(
+      kit.service.update(REGISTRAR, LETTER, { confidential: false }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(kit.repo.update).not.toHaveBeenCalled();
+  });
+
+  it('разрешает канцелярии снять confidential=false у письма без конфиденциального родителя', async () => {
+    const incomingConf = {
+      ...row(new Date()),
+      direction: 'incoming',
+      confidential: true,
+    } as unknown as LetterDetailRow;
+    const kit = setup(incomingConf);
+    kit.repo.replyTo.mockResolvedValueOnce(null);
+    kit.repo.findDetailById.mockResolvedValue(incomingConf);
+    await kit.service.update(REGISTRAR, LETTER, { confidential: false });
+    expect(kit.repo.update).toHaveBeenCalledWith(
+      expect.anything(),
+      LETTER,
+      expect.objectContaining({ confidential: false }),
     );
   });
 });

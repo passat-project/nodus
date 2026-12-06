@@ -28,6 +28,7 @@ export function WindowSection({
   readOnly,
   category = 'task',
   kind = 'transition',
+  onOpenBuilder,
 }: {
   transition: RuleFormOwner;
   scope: CustomFieldModule;
@@ -38,6 +39,10 @@ export function WindowSection({
   category?: ProcessCategory;
   /** Окно действия (#633) правится методом стора `patchAction`. */
   kind?: 'transition' | 'action';
+  /** Хост открывает редактор окна сам (окно настроек элемента, #1076):
+   *  настройки закрываются на время редактора — два модальных окна друг на
+   *  друге не стоят. Без хоста раздел держит редактор у себя. */
+  onOpenBuilder?: () => void;
 }) {
   const form = transition.form;
   const [builderOpen, setBuilderOpen] = useState(false);
@@ -90,10 +95,10 @@ export function WindowSection({
           <SectionLink
             title={readOnly ? ui.forms.builder.view : ui.forms.builder.edit}
             summary={summary}
-            onClick={() => setBuilderOpen(true)}
+            onClick={() => (onOpenBuilder ? onOpenBuilder() : setBuilderOpen(true))}
           />
           <TransitionWindowBuilder
-            open={builderOpen}
+            open={builderOpen && !onOpenBuilder}
             transition={transition}
             kind={kind}
             scope={scope}

@@ -9,11 +9,13 @@ import {
   type TransitionBlockReason,
   type TransitionDisplay,
   type TransitionForm,
+  type WorkflowCondition,
   type WorkflowDeciderFacts,
   type WorkflowFieldKey,
   type WorkflowRequirableField,
   type WorkflowTransitionIntent,
   type WorkflowTransitionRules,
+  type WorkflowValidator,
 } from '@nodus/contracts';
 import type {
   WorkflowActorSubject,
@@ -23,7 +25,7 @@ import type {
 /**
  * Движок правил перехода (ADR-0020, редактор #378, «Процессы» — ADR-0024) —
  * чистые функции: условия «кто» (conditions), гейты DoR/DoD (validators),
- * показ кнопки (display) и выбор фактической цели (postFunctions route_if).
+ * показ кнопки (display) и выбор фактической цели (steps route_if).
  * Архивные переходы отфильтровываются репозиторием ДО parseRules — правила
  * мёртвых кнопок не исполняются. Сервис кормит функции субъектом актора и
  * фактами сущности (их собирает адаптер категории) и исполняет результат в
@@ -69,15 +71,32 @@ export function parsePress(raw: unknown): PressConfig | null {
   return pressConfigSchema.parse(raw);
 }
 
+/** Условия records/formula (#635) асинхронны: движок вычисляет их ДО окна и
+ *  подает сюда готовые ответы; чистые вызовы без коллбэка считают их ложными
+ *  (кнопка без вычисленного условия не показывается — fail-closed). */
+export type AsyncConditionPass = (
+  condition: Extract<WorkflowCondition, { kind: 'records' | 'formula' }>,
+) => boolean;
+
+/** Причины records/formula-валидаторов (#635): вычислены движком по живым
+ *  данным; null — проверка пройдена. */
+export type AsyncValidatorReason = (
+  validator: Extract<WorkflowValidator, { kind: 'records' | 'formula' }>,
+) => TransitionBlockReason | null | undefined;
+
 /** Может ли актор нажать кнопку (условия «кто»). Флаги «проходит всегда» и
- *  «пустые условия = постановщик/ответственный» даёт адаптер сущности —
- *  движок прав и ролей категории не знает (ADR-0024). */
+ * «пустые условия = постановщик/ответственный» даёт адаптер сущности —
+ * движок прав и ролей категории не знает (ADR-0024). */
 export function passesConditions(
   rules: WorkflowTransitionRules,
-  subject: Pick<WorkflowActorSubject, 'roles' | 'bypassConditions' | 'actsWithoutConditions'> & {
+  subject: Pick<
+    WorkflowActorSubject,
+    'roles' | 'bypassConditions' | 'actsWithoutConditions' | 'inOpenPress'
+  > & {
     permissions: readonly string[];
     deciderFacts?: WorkflowDeciderFacts;
   },
+  asyncPass?: AsyncConditionPass,
 ): boolean {
   if (subject.bypassConditions) return true;
   if (rules.conditions.length === 0) return subject.actsWithoutConditions;
@@ -91,17 +110,31 @@ export function passesConditions(
       // письма и старые вызовы ведут себя как раньше.
       case 'decider_in':
         return subject.deciderFacts ? matchesDecider(c.source, subject.deciderFacts) : false;
+      // Общая выборка и формула (#635): ответ вычислен заранее (асинхронно).
+      case 'records':
+      case 'formula':
+        return asyncPass?.(c) ?? false;
+      // Участник открытого сбора отметок текущей стадии (#464).
+      case 'press_participant':
+        return Boolean(subject.inOpenPress);
     }
   });
 }
 
 function missingFields(fields: WorkflowFieldKey[], facts: WorkflowGateFacts): WorkflowFieldKey[] {
+  // Поля письма (#463) приходят готовой заполненностью от адаптера категории.
+  const extra = facts.filledFields ?? {};
   const filled: Record<WorkflowRequirableField, boolean> = {
     description: facts.description.trim().length > 0,
     deadline: facts.deadline !== null,
     assignee: facts.assigneeId !== null,
     plannedMinutes: facts.plannedMinutes !== null,
     result: facts.hasResult,
+    resolution: extra.resolution ?? false,
+    executor: extra.executor ?? false,
+    project: extra.project ?? false,
+    readers: extra.readers ?? false,
+    addressee: extra.addressee ?? false,
   };
   return fields.filter((f) => {
     const fieldId = customFieldIdOfKey(f);
@@ -118,10 +151,14 @@ function missingFields(fields: WorkflowFieldKey[], facts: WorkflowGateFacts): Wo
   });
 }
 
-/** Гейты DoR/DoD: список невыполненных (пусто — переход разрешён). */
+/** Гейты DoR/DoD: список невыполненных (пусто — переход разрешён).
+ *  Причины records/formula (#635) вычисляет движок асинхронно и подаёт
+ *  через `asyncReason`; без коллбэка такие проверки не блокируют (чистые
+ *  вызовы без новых видов). */
 export function evaluateValidators(
   rules: WorkflowTransitionRules,
   facts: WorkflowGateFacts,
+  asyncReason?: AsyncValidatorReason,
 ): TransitionBlockReason[] {
   const reasons: TransitionBlockReason[] = [];
   for (const v of rules.validators) {
@@ -149,6 +186,13 @@ export function evaluateValidators(
         if (facts.resultFileCount < v.min)
           reasons.push({ kind: v.kind, count: facts.resultFileCount, min: v.min });
         break;
+      // Общая выборка и формула (#635): причина — из вычисления движка.
+      case 'records':
+      case 'formula': {
+        const reason = asyncReason?.(v);
+        if (reason) reasons.push(reason);
+        break;
+      }
     }
   }
   return reasons;
@@ -171,7 +215,7 @@ export function effectiveTargetId(
   stages: readonly StageDef[],
   ctx?: TargetContext,
 ): string {
-  for (const pf of transition.rules.postFunctions) {
+  for (const pf of transition.rules.steps) {
     if (pf.kind === 'route_if') {
       // #430: по актору — пропуск, только если нажавший сам утверждающий
       // обычной цели перехода (статуса утверждения). Старое правило — по
@@ -199,7 +243,7 @@ export function potentialTargetId(
   facts: Pick<WorkflowGateFacts, 'acceptRequired' | 'creatorIsAssignee'>,
   stages: readonly StageDef[],
 ): string {
-  for (const pf of transition.rules.postFunctions) {
+  for (const pf of transition.rules.steps) {
     if (pf.kind === 'route_if') {
       if (pf.when === 'creator_is_assignee' && !facts.creatorIsAssignee) continue;
       const target = stages.find((s) => s.id === pf.toStageId && !s.archivedAt);

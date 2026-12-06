@@ -225,4 +225,57 @@ describe('поля процесса в условиях окна (#431, Р7)', (
     });
     expect(onlyKnown[0]?.ok).toBe(true);
   });
+
+  it('fields_required проверяет системные поля резолюции письма (#465)', () => {
+    const letterCtx: TransitionWindowContext = {
+      ...context,
+      fields: {
+        ...context.fields,
+        letter: {
+          resolution: '',
+          executorId: null,
+          addresseeId: null,
+          projectId: null,
+          observerIds: [],
+          readerIds: [],
+        },
+      },
+    };
+    const t = transition({
+      validators: [
+        {
+          kind: 'fields_required',
+          fields: ['resolution', 'executor', 'addressee', 'project', 'readers'],
+        },
+      ],
+    });
+    const empty = windowConditionLines({
+      transition: t,
+      context: letterCtx,
+      draft: emptyDraft(letterCtx),
+      attachmentCount: 0,
+    });
+    expect(empty[0]?.ok).toBe(false);
+
+    const filled = windowConditionLines({
+      transition: t,
+      context: letterCtx,
+      draft: {
+        ...emptyDraft(letterCtx),
+        fields: {
+          ...letterCtx.fields,
+          letter: {
+            resolution: 'Проработать с конструкторами',
+            executorId: 'u1',
+            addresseeId: 'u2',
+            projectId: 'p1',
+            observerIds: ['u3'],
+            readerIds: ['u4'],
+          },
+        },
+      },
+      attachmentCount: 0,
+    });
+    expect(filled[0]?.ok).toBe(true);
+  });
 });

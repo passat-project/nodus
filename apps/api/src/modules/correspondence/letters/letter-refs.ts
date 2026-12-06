@@ -17,6 +17,8 @@ export interface LetterRefs {
   contacts: Map<string, ContactRef>;
   users: Map<string, UserRef>;
   receipts: Map<string, ReceiptMethodRef>;
+  /** Способы отправки исходящего из справочника `delivery-method` (#464). */
+  deliveryMethods: Map<string, ReceiptMethodRef>;
   projects: Map<string, ProjectRef>;
 }
 
@@ -27,6 +29,7 @@ export const EMPTY_REFS = (): LetterRefs => ({
   contacts: new Map(),
   users: new Map(),
   receipts: new Map(),
+  deliveryMethods: new Map(),
   projects: new Map(),
 });
 

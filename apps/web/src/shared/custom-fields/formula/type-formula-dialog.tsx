@@ -17,6 +17,7 @@ import {
 import { FormulaAggregateDialog } from './formula-aggregate-dialog.js';
 import { FormulaFunctionsPanel } from './formula-functions-panel.js';
 import { FormulaLine } from './formula-line.js';
+import { FormulaLookupDialog } from './formula-lookup-dialog.js';
 import { FormulaPalette } from './formula-palette.js';
 import { useTypeFormulaEditor } from './use-type-formula-editor.js';
 
@@ -61,12 +62,17 @@ export function TypeFormulaDialog({
     empty,
     issues,
     aggregateDialog,
-    setAggregateDialog,
+    openNewAggregate,
+    closeAggregateDialog,
+    applyAggregate,
+    lookupDialog,
+    openNewLookup,
+    closeLookupDialog,
+    applyLookup,
     closeAutocomplete,
     autocomplete,
     insertText,
     insertField,
-    insertAggregate,
     applyAutocomplete,
     handleInput,
     handleKeyDown,
@@ -129,14 +135,13 @@ export function TypeFormulaDialog({
                 <FormulaPalette
                   groups={groups}
                   onInsertField={insertField}
-                  onInsertAggregate={(aggregate) =>
-                    setAggregateDialog({ open: true, initial: aggregate, key: null })
-                  }
+                  onInsertAggregate={openNewAggregate}
                 />
               </aside>
               <FormulaFunctionsPanel
                 onInsertText={insertText}
-                onOpenAggregate={() => setAggregateDialog({ open: true, initial: null, key: null })}
+                onOpenAggregate={() => openNewAggregate(null)}
+                onOpenLookup={openNewLookup}
               />
             </div>
           </div>
@@ -166,9 +171,19 @@ export function TypeFormulaDialog({
         hostKind={hostKind}
         definitions={definitions.data ?? []}
         kinds={kinds.data ?? []}
-        onClose={() => setAggregateDialog({ open: false, initial: null, key: null })}
-        onApply={insertAggregate}
+        onClose={closeAggregateDialog}
+        onApply={applyAggregate}
       />
+      {lookupDialog.open ? (
+        <FormulaLookupDialog
+          open
+          initial={lookupDialog.initial}
+          ownDefinitions={ownDefinitions}
+          allDefinitions={definitions.data ?? []}
+          onClose={closeLookupDialog}
+          onApply={applyLookup}
+        />
+      ) : null}
     </>
   );
 }

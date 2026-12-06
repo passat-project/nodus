@@ -57,6 +57,27 @@ describe('окно перехода на сервере (#380)', () => {
     ]);
   });
 
+  it('поля письма (#463): ключи ввода окна резолюции сверяются с полями окна', () => {
+    const sections = sectionsOf({
+      enabled: true,
+      sections: [{ kind: 'fields', fields: ['resolution', 'executor', 'project', 'readers'] }],
+    });
+    const input = {
+      fields: {
+        resolution: 'Подготовить ответ',
+        executorId: '00000000-0000-4000-8000-000000000001',
+        projectId: null,
+        readerIds: [],
+      },
+    };
+    expect(checkFormInput(sections, input as never).unexpected).toEqual([]);
+    expect(
+      checkFormInput(sections, {
+        fields: { addresseeId: '00000000-0000-4000-8000-000000000002' },
+      } as never).unexpected,
+    ).toEqual(['fields.addresseeId']);
+  });
+
   it('обязательная причина отсутствует — missing', () => {
     const sections = sectionsOf({
       enabled: true,
@@ -118,5 +139,40 @@ describe('окно перехода на сервере (#380)', () => {
   it('гейт result_files даёт раздел без настройки окна', () => {
     const sections = sectionsOf({}, [{ kind: 'result_files', min: 1 }]);
     expect(sections.map((s) => s.kind)).toEqual(['result_files']);
+  });
+
+  it('разделы исходящего письма (#464): delivery_mail, delivery_other, confirm_actor', () => {
+    const mailSections = sectionsOf({
+      enabled: true,
+      sections: [{ kind: 'delivery_mail' }],
+    });
+    expect(checkFormInput(mailSections, {}).missing).toEqual(['delivery_mail']);
+    expect(
+      checkFormInput(mailSections, {
+        deliveryMail: { to: ['a@b.by'], subject: 'S', body: 'B', attachmentIds: [] },
+      }),
+    ).toEqual({ missing: [], unexpected: [] });
+
+    const otherSections = sectionsOf({
+      enabled: true,
+      sections: [{ kind: 'delivery_other' }],
+    });
+    expect(checkFormInput(otherSections, {}).missing).toEqual(['delivery_other']);
+    expect(
+      checkFormInput(otherSections, {
+        deliveryOther: { sendMethodId: crypto.randomUUID(), sentAt: '2026-12-01' },
+      }),
+    ).toEqual({ missing: [], unexpected: [] });
+
+    const confirmSections = sectionsOf({
+      enabled: true,
+      sections: [{ kind: 'confirm_actor' }],
+    });
+    expect(checkFormInput(confirmSections, {}).missing).toEqual(['confirm_actor']);
+    expect(
+      checkFormInput(confirmSections, {
+        confirmActor: { method: 'paper' },
+      }),
+    ).toEqual({ missing: [], unexpected: [] });
   });
 });

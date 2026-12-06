@@ -36,6 +36,7 @@ export function DateEditor(props: EditorProps) {
       onChange={commit}
       ariaLabel={props.definition.name}
       withTime={withTime}
+      minDate={props.minDate}
       clearLabel={ui.filters.reset}
       placeholder={ui.customFields.value.empty}
     >

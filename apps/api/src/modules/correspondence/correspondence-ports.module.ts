@@ -1,12 +1,25 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 
+import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
+import { DictionariesPortsModule } from '../dictionaries/dictionaries-ports.module.js';
+import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
+import { CrmPortsModule } from '../crm/crm-ports.module.js';
+
+import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js';
+import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
+import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
+import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
+import { LETTER_LIST_EXPORT_SOURCE } from '../views/list-export-source.port.js';
 
 import { LettersRepository } from './letters/letters.repository.js';
+import { LettersExtRepository } from './letters/letters-ext.repository.js';
+import { LetterListExportSource } from './ports/letter-list-export-source.provider.js';
 import { LetterChatReaderProvider } from './ports/letter-chat-reader.provider.js';
 import { LETTER_CHAT_READER } from './ports/letter-chat-reader.port.js';
 import { LetterFieldValuesProvider } from './ports/letter-field-values.provider.js';
 import { LETTER_FIELD_VALUES_READER } from './ports/letter-field-values.port.js';
+import { LetterRelationsRepository } from './letters/letter-relations.repository.js';
 import { LetterFormulaValuesProvider } from './ports/letter-formula-values.provider.js';
 import { LETTER_FORMULA_VALUES } from './ports/letter-formula-values.port.js';
 import { LetterRefReaderProvider } from './ports/letter-ref-reader.provider.js';
@@ -25,9 +38,25 @@ import { LETTER_VISIBILITY_READER } from './ports/letter-visibility.port.js';
  * импорта; доменные сервисы наружу не экспортируются.
  */
 @Module({
-  imports: [ProjectsPortsModule],
+  imports: [
+    forwardRef(() => ProjectsPortsModule),
+    forwardRef(() => CustomFieldsPortsModule),
+    forwardRef(() => WorkflowsPortsModule),
+    DictionariesPortsModule,
+    CrmPortsModule,
+  ],
   providers: [
+    UserProfileProvider,
+    { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
+    RoleMembershipProvider,
+    { provide: ROLE_MEMBERSHIP_READER, useExisting: RoleMembershipProvider },
     LettersRepository,
+    // Ответы на письмо для выборки `replies` (#463).
+    LetterRelationsRepository,
+    // Ext-выгрузка писем (#435): строки CSV — тот же ext-конвейер списков.
+    LettersExtRepository,
+    LetterListExportSource,
+    { provide: LETTER_LIST_EXPORT_SOURCE, useExisting: LetterListExportSource },
     LetterChatReaderProvider,
     { provide: LETTER_CHAT_READER, useExisting: LetterChatReaderProvider },
     LetterFieldValuesProvider,
@@ -44,6 +73,7 @@ import { LETTER_VISIBILITY_READER } from './ports/letter-visibility.port.js';
     { provide: LETTER_FORMULA_VALUES, useExisting: LetterFormulaValuesProvider },
   ],
   exports: [
+    LETTER_LIST_EXPORT_SOURCE,
     LETTER_CHAT_READER,
     LETTER_FIELD_VALUES_READER,
     LETTER_VISIBILITY_READER,

@@ -1,10 +1,17 @@
+import { creationScopeStrings } from './ru-automation-creation-scope.js';
+import { entryStrings } from './ru-automation-entry.js';
 import { creationStrings, typeSettingsStrings } from './ru-automation-forms.js';
+import { conditionStrings } from './ru-automation-condition.js';
 import { deciderStrings } from './ru-automation-deciders.js';
 import { problemStrings } from './ru-automation-problems.js';
 import { intentStrings } from './ru-automation-intent.js';
 import { outcomeStrings } from './ru-automation-outcome.js';
 import { pressStrings } from './ru-press.js';
 import { publishPreviewStrings } from './ru-automation-publish.js';
+import { settingsStrings } from './ru-automation-settings.js';
+import { stepsStrings } from './ru-automation-steps.js';
+import { templateStrings } from './ru-automation-templates.js';
+import { rulesUiStrings } from './ru-automation-rules-ui.js';
 
 /** UI-строки раздела «Автоматизация» (#378, эпик #377; «Процессы» — #428,
  *  ADR-0024): библиотека типов процессов, редактор маршрутов на холсте,
@@ -12,23 +19,22 @@ import { publishPreviewStrings } from './ru-automation-publish.js';
 export const automationStrings = {
   ...outcomeStrings,
   ...publishPreviewStrings,
+  ...conditionStrings,
+  ...settingsStrings,
   /** Вкладки раздела; «Права доступа» — общая матрица прав (#379, ADR-0034). */
   tabProcesses: 'Процессы',
   /** Реестр атрибутов — кастомных полей сущностей (#431, ADR-0029). */
   tabFields: 'Атрибуты',
-  /** Заголовки групп списка типов по категории: показываются, только когда
-   *  категорий в списке две и больше (решение владельца 25.10). */
-  categoryGroups: { task: 'Задачи', letter: 'Письма' },
-  /** Список типов слева (грамматика списка бесед: шапка с поиском). */
-  searchTypes: 'Поиск типа…',
+  /** Кнопка «+» группы «Задачи» единой колонки (#857). */
   newType: 'Новый тип',
   badgeSystem: 'Системный',
   badgeHidden: 'Скрыт',
   archiveGroup: 'Архив',
-  restoreFromArchive: 'Вернуть из архива',
   statStages: ['статус', 'статуса', 'статусов'],
-  statTasks: ['задача', 'задачи', 'задач'],
   statButtons: ['кнопка', 'кнопки', 'кнопок'],
+  /** Единый вход «Процессы» (#857): четыре группы колонки, страница
+   *  «Без проекта», дорожка типа, метки строк о местах создания (#665). */
+  entry: entryStrings,
   /** Диалог создания типа. */
   createTitle: 'Новый процесс',
   fieldName: 'Название',
@@ -36,6 +42,14 @@ export const automationStrings = {
   fieldIcon: 'Значок',
   fieldColor: 'Цвет',
   fieldDescription: 'Описание для сотрудников',
+  fieldCategory: 'Что это',
+  categoryTask: 'Задача',
+  categoryLetter: 'Письмо',
+  fieldDirection: 'Направление',
+  directionIncoming: 'Входящее',
+  directionOutgoing: 'Исходящее',
+  directionOutgoingLocked: 'Исходящие откроются вместе с исходящей корреспонденцией',
+  letterBaseHint: 'Новый тип письма начнётся с копии маршрута выбранного типа',
   fieldBase: 'Основа маршрута',
   baseCopy: 'Копия типа',
   baseSimple: 'Простой: Ожидает → В работе → Завершена',
@@ -48,7 +62,7 @@ export const automationStrings = {
   chipDraft: 'Есть неопубликованные изменения',
   creatableToggle: 'Доступен при создании',
   menuCopyType: 'Копировать тип',
-  menuArchive: 'В архив',
+  menuSettingsType: 'Настройки типа…',
   archiveSystemLocked: 'Системный тип нельзя убрать в архив',
   /** Настройки типа (#432, В6): «Основное», «Доступ», «Карточка», «Пульс». */
   typeSettings: typeSettingsStrings,
@@ -98,9 +112,7 @@ export const automationStrings = {
   moveUp: 'Выше',
   moveDown: 'Ниже',
   publish: 'Опубликовать',
-  discard: 'Отменить изменения',
-  /** Строка инструментов: сброс черновика к опубликованной версии. */
-  discardShort: 'Сбросить',
+  discard: 'Уйти',
   /** Строка инструментов: «Добавить переход» (поповер «Откуда / Куда»). */
   addTransitionLabel: 'Добавить переход',
   problemsChip: 'Проблемы',
@@ -109,6 +121,9 @@ export const automationStrings = {
   /** Инспектор статуса. */
   isInitial: 'Начальный статус',
   isInitialHint: 'Новая карточка создаётся в этом статусе',
+  /** «Результат выдан» (#635, §11): отметка статуса в редакторе. */
+  resultIssued: 'Результат выдан',
+  resultIssuedHint: 'С этого статуса результат считается выданным, хотя работа ещё не закрыта',
   addTransitionTitle: 'Новая кнопка перехода',
   addTransitionSubmit: 'Добавить',
   deleteStage: 'Удалить статус',
@@ -132,15 +147,17 @@ export const automationStrings = {
     executor: 'Исполнитель письма',
     resolver: 'Расписавший',
     author: 'Автор',
-    participant: 'Участники',
+    participant: 'Участники обсуждения',
+    reader: 'Получатели ознакомления',
   },
   /** Решающие (#433): строки вынесены в ru-automation-deciders.ts. */
   ...deciderStrings,
-  /** Пост-действия кнопки (#55, O8; задачи — #630 Р4). */
-  postFunctions: {
-    assign_number: 'Присвоить номер',
-    assignNumberHint: 'Номер из серии типа выдаётся при нажатии — без пропусков',
-  },
+  /** Шаблоны задач и шаг «Создать задачи по шаблону» (#436). */
+  templates: templateStrings,
+  /** Вкладка «Правила» (#448): интерфейс. */
+  rulesUi: rulesUiStrings,
+  /** Шаги кнопок и правил (#634): строки — ru-automation-steps.ts. */
+  ...stepsStrings,
   /** Типы и маршруты писем до #463/#464 — только просмотр (В4, Р4). */
   letterCatalogLocked: 'Маршрут письма настраивает система — правка откроется позже',
   letterCatalogLockedShort: 'Настраивает система',
@@ -154,12 +171,21 @@ export const automationStrings = {
     result_present: 'Есть итог',
     fields_required: 'Заполнены поля',
     result_files: 'Приложены файлы итога',
+    records: 'Проверка по записям',
+    formula: 'Формула-проверка',
   },
   requirableFields: {
     description: 'Описание',
     deadline: 'Срок',
     assignee: 'Исполнитель',
     plannedMinutes: 'Плановое время',
+    // Поля письма (#463).
+    resolution: 'Текст резолюции',
+    executor: 'Исполнитель письма',
+    project: 'Проект',
+    observers: 'Наблюдатели',
+    readers: 'Получатели ознакомления',
+    addressee: 'Адресат',
   },
   /** Раздел «Окно перехода» инспектора кнопки (#380). */
   window: {
@@ -175,6 +201,9 @@ export const automationStrings = {
       result_files: 'Файлы итога',
       result_messages: 'Сообщения из чата как итог',
       comment: 'Причина / комментарий',
+      delivery_mail: 'Отправка по электронной почте',
+      delivery_other: 'Отправка иным способом',
+      confirm_actor: 'Подтверждение подписавшего',
     },
     registrationHint:
       'Корреспондент, подписант, их № и дата, тема, способ поступления, проект, адресат, срок ответа и атрибуты типа',
@@ -208,6 +237,9 @@ export const automationStrings = {
   deleteTransition: 'Удалить кнопку',
   press: pressStrings.automation,
   creation: creationStrings,
+  /** «Где создаётся» (#665): одна связь «тип процесса × место создания»,
+   *  показанная с двух сторон — в типе проекта и в типе задачи/письма. */
+  creationScope: creationScopeStrings,
   /** Правая панель редактора (#378 ред. 2): разделы с переходом внутрь. */
   panel: {
     assignNumberHint:
@@ -240,6 +272,9 @@ export const automationStrings = {
     },
     sectionWhoSees: 'Кто видит',
     sectionConditions: 'Условия перехода',
+    /** Тот же раздел у действия (#633 + #635): статус не меняется — не
+     *  «переход», а условия и проверки самой кнопки. */
+    sectionActionConditions: 'Условия действия',
     sectionRules: 'Особые правила',
     sectionWindow: 'Окно перехода',
     nobody: 'Никто',
@@ -278,9 +313,9 @@ export const automationStrings = {
     routeIfHint: 'Кнопка сразу перейдёт в выбранный статус, когда условие выполнено',
     routeIfCondition: 'Условие пропуска',
     routeIfConditionCreator: 'Постановщик сам исполнитель',
-    routeIfConditionApprover: 'Утверждающий сам сдал работу',
+    routeIfConditionApprover: 'Утверждающий сам сдал задачу',
     routeIfConditionHints: {
-      approver_is_actor: 'Работу сдал тот, кто должен утверждать, — шаг утверждения пропускается',
+      approver_is_actor: 'Задачу сдал тот, кто должен утверждать, — шаг утверждения пропускается',
       creator_is_assignee: 'Постановщик и исполнитель — один сотрудник',
     },
     routeIfTarget: 'Сразу перейти в',

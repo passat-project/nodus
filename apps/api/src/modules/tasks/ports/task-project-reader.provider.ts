@@ -1,9 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { statesOfPhase } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
+import { ViewerResolver, visibleTasksSql, visibleTasksWhere } from '../access/task-visibility.js';
 import { ProjectStaffingProvider } from './project-staffing.provider.js';
 import type {
   ProjectTaskStaffing,
@@ -32,10 +37,12 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
   constructor(
     private readonly prisma: PrismaService,
     private readonly staffing: ProjectStaffingProvider,
+    @Optional() private readonly viewers?: ViewerResolver,
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
   ) {}
 
-  async membersOf(projectId: string): Promise<string[]> {
-    const rows = await this.prisma.$queryRaw<{ user_id: string }[]>`
+  async membersOf(projectId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).$queryRaw<{ user_id: string }[]>`
       SELECT DISTINCT u.user_id FROM (
         SELECT creator_id AS user_id FROM tasks
         WHERE project_id = ${projectId}::uuid AND deleted_at IS NULL
@@ -71,7 +78,7 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
 
   async staffingOf(
     projectId: string,
-    opts: { viewerId?: string; tx?: TransactionClient } = {},
+    opts: { viewer?: { id: string; permissions: readonly string[] }; tx?: TransactionClient } = {},
   ): Promise<ProjectTaskStaffing> {
     return this.staffing.staffingOf(projectId, opts);
   }
@@ -87,8 +94,9 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
   async roleTasksOf(
     projectId: string,
     userId: string,
+    actor?: { id: string; permissions: readonly string[] },
   ): Promise<{ id: string; number: number; title: string }[]> {
-    return this.prisma.task.findMany({
+    const rows = await this.prisma.task.findMany({
       where: {
         projectId,
         deletedAt: null,
@@ -97,6 +105,21 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
       select: { id: true, number: true, title: true },
       orderBy: { number: 'asc' },
     });
+    if (!actor || !this.viewers || rows.length === 0) return rows;
+    // Security (#437): блокировку снятия участника сохраняем, но заголовки
+    // невидимых инициатору задач (приватных типов / конфиденциальных) маскируем.
+    const viewer = await this.viewers.resolve(actor);
+    const visible = await this.prisma.task.findMany({
+      where: {
+        id: { in: rows.map((row) => row.id) },
+        AND: [visibleTasksWhere(viewer, 'all')],
+      },
+      select: { id: true },
+    });
+    const visibleIds = new Set(visible.map((row) => row.id));
+    return rows.map((row) =>
+      visibleIds.has(row.id) ? row : { id: row.id, number: row.number, title: `#${row.number}` },
+    );
   }
 
   async projectIdOf(taskId: string): Promise<string | null> {
@@ -108,12 +131,36 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
     return rows[0]?.project_id ?? null;
   }
 
-  async nodeRollups(projectId: string): Promise<TaskNodeRollup[]> {
-    // Прямые задачи узлов проекта одним GROUP BY (#467). Завершённость —
-    // канон isCompletedState: закрытая стадия && outcome не cancelled/rejected
-    // (#430); исход стадии — в workflow_stages (tasks денормализуют только state).
-    // nearest — MIN(deadline) фазы open (backlog/active/paused — канон
-    // statesOfPhase('open')), latest — MAX(deadline) всех задач узла.
+  /** projectId для общего канала проекта (SEC-11): скрывает конфиденциальные
+   *  задачи и задачи ограниченных типов, чтобы их поля не утекли в общий чат. */
+  async publicProjectIdOf(taskId: string): Promise<string | null> {
+    const rows = await this.prisma.$queryRaw<
+      { project_id: string | null; confidential: boolean; type_id: string | null }[]
+    >`
+      SELECT project_id, confidential, type_id FROM tasks
+      WHERE id = ${taskId}::uuid AND deleted_at IS NULL
+      LIMIT 1
+    `;
+    const row = rows[0];
+    if (!row?.project_id || row.confidential) return null;
+    if (row.type_id && this.catalog?.restrictedTaskTypeIds) {
+      const restricted = await this.catalog.restrictedTaskTypeIds();
+      if (restricted.includes(row.type_id)) return null;
+    }
+    return row.project_id;
+  }
+
+  async nodeRollups(
+    projectId: string,
+    actor?: { id: string; permissions: readonly string[] },
+  ): Promise<TaskNodeRollup[]> {
+    // Прямые задачи узлов проекта одним GROUP BY (#467). При переданном `actor`
+    // (#437) учитываем единую видимость `visibleTasksSql`, чтобы приватные
+    // задачи не раскрывали даже счётчик на узле дерева постороннему.
+    const visibilityJoin =
+      actor && this.viewers
+        ? Prisma.sql` AND ${visibleTasksSql(await this.viewers.resolve(actor), 'all', 't')}`
+        : Prisma.empty;
     const rows = await this.prisma.$queryRaw<RollupRow[]>`
       SELECT n.id AS node_id,
              COUNT(t.id)::int AS task_count,
@@ -129,7 +176,7 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
              ) AS nearest_deadline,
              MAX(t.deadline) AS latest_deadline
       FROM project_nodes n
-      LEFT JOIN tasks t ON t.node_id = n.id AND t.deleted_at IS NULL
+      LEFT JOIN tasks t ON t.node_id = n.id AND t.deleted_at IS NULL${visibilityJoin}
       LEFT JOIN workflow_stages ws ON ws.id = t.stage_id
       WHERE n.project_id = ${projectId}::uuid
       GROUP BY n.id
@@ -159,27 +206,31 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
   async taskIdsInNodes(
     projectId: string,
     nodeIds: readonly string[],
-    actorId?: string,
+    actor?: { id: string; permissions: readonly string[] },
   ): Promise<string[]> {
     if (nodeIds.length === 0) return [];
+    // Единая видимость (#437): конфиденциальные задачи и задачи ограниченных
+    // типов не раскрываются в move-preview формул даже руководителю проекта.
+    const visibilityFilter =
+      actor && this.viewers
+        ? Prisma.sql`AND ${visibleTasksSql(await this.viewers.resolve(actor), 'all', 'tasks')}`
+        : actor
+          ? Prisma.sql`AND (
+              confidential = false
+              OR creator_id = ${actor.id}::uuid
+              OR assignee_id = ${actor.id}::uuid
+              OR EXISTS (
+                SELECT 1 FROM task_participants tp
+                WHERE tp.task_id = tasks.id AND tp.user_id = ${actor.id}::uuid
+              )
+            )`
+          : Prisma.empty;
     const rows = await this.prisma.$queryRaw<{ id: string }[]>`
       SELECT id FROM tasks
       WHERE project_id = ${projectId}::uuid
         AND deleted_at IS NULL
         AND node_id IN (${Prisma.join(nodeIds.map((id) => Prisma.sql`${id}::uuid`))})
-        ${
-          actorId
-            ? Prisma.sql`AND (
-                confidential = false
-                OR creator_id = ${actorId}::uuid
-                OR assignee_id = ${actorId}::uuid
-                OR EXISTS (
-                  SELECT 1 FROM task_participants tp
-                  WHERE tp.task_id = tasks.id AND tp.user_id = ${actorId}::uuid
-                )
-              )`
-            : Prisma.empty
-        }
+        ${visibilityFilter}
     `;
     return rows.map((row) => row.id);
   }

@@ -2,6 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { TASK_EVENTS, type Paginated, type TaskListItem } from '@nodus/contracts';
 
 import { projectsKeys } from '../api/projects-list.js';
+import { lettersKeys } from '../api/letters-keys.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { userRelationsKeys } from '../api/user-relations.js';
 import { stageIdOfColumnKey } from '../lib/board/kanban-column-key.js';
@@ -15,18 +16,24 @@ const NEW_ON_BOARD_EVENTS = new Set<string>([
   TASK_EVENTS.CREATED,
   TASK_EVENTS.ASSIGNED,
   TASK_EVENTS.PARTICIPANTS_CHANGED,
+  TASK_EVENTS.HOLDERS_CHANGED,
+  TASK_EVENTS.TYPE_CHANGED,
 ]);
 
-/** События, меняющие раскладку по колонкам или «просрочено» — счётчики
- *  шапок «n из m» и каталоги стадий; правки содержимого карточки их не трогают. */
+/** События, меняющие раскладку по колонкам, «Мои действия» или «просрочено» —
+ *  счётчики шапок, каталоги стадий и бейдж «Задачи» в рейке (#438). */
 const COUNT_EVENTS = new Set<string>([
   ...NEW_ON_BOARD_EVENTS,
   TASK_EVENTS.DELETED,
   TASK_EVENTS.STAGE_CHANGED,
   TASK_EVENTS.STATUS_CHANGED,
-  TASK_EVENTS.PERSONAL_STAGE_CHANGED,
+  TASK_EVENTS.ACTION_PRESSED,
   TASK_EVENTS.COMPLETED,
   TASK_EVENTS.OVERDUE,
+  TASK_EVENTS.PRESS_REQUESTED,
+  TASK_EVENTS.PRESS_SUBMITTED,
+  TASK_EVENTS.PRESS_RETURNED,
+  TASK_EVENTS.PRESS_BLOCKED,
 ]);
 
 /** События, меняющие агрегаты узлов дерева проекта (#467): счётчики и
@@ -41,6 +48,19 @@ const STRUCTURE_EVENTS = new Set<string>([
   TASK_EVENTS.DELETED,
   TASK_EVENTS.TIME_LOGGED,
   TASK_EVENTS.TIMER_STOPPED,
+]);
+
+/** События задачи, меняющие блок «Поручения» открытой карточки письма (#463):
+ *  из события не видно, из какого письма создана задача, — перечитываются все
+ *  открытые блоки разом (активных запросов мало — дёшево). */
+const LETTER_ASSIGNMENT_EVENTS = new Set<string>([
+  TASK_EVENTS.CREATED,
+  TASK_EVENTS.UPDATED,
+  TASK_EVENTS.STAGE_CHANGED,
+  TASK_EVENTS.ASSIGNED,
+  TASK_EVENTS.PARTICIPANTS_CHANGED,
+  TASK_EVENTS.TIME_LOGGED,
+  TASK_EVENTS.DELETED,
 ]);
 
 const stringsOf = (...values: unknown[]): string[] =>
@@ -121,9 +141,13 @@ export function pushTaskKeys(
   payload: Record<string, unknown>,
 ): void {
   const taskId = typeof payload.taskId === 'string' ? payload.taskId : null;
-  if (type.startsWith('task.personal_stage_') && type !== TASK_EVENTS.PERSONAL_STAGE_CHANGED) {
-    batcher.push(tasksKeys.personalStages(), 'list');
+  // Изменение набора держателей «Моих действий» (#438): обновляем бейдж рейки,
+  // счётчики колонок, доску и список — без лишнего перечитывания деталей.
+  if (type === TASK_EVENTS.HOLDERS_CHANGED) {
+    batcher.push(tasksKeys.counters(), 'list', { force: true });
+    batcher.push(tasksKeys.stages(), 'list');
     batcher.push(tasksKeys.kanbanAll(), 'list');
+    batcher.push(tasksKeys.listPages(), 'list');
     return;
   }
   // Формульная запись: пересчёт зависимых ячеек идёт ПОСЛЕ ответа мутации,
@@ -174,7 +198,7 @@ export function pushTaskKeys(
   if (STRUCTURE_EVENTS.has(type) && touchesStructure)
     batcher.push(projectsKeys.structures(), 'list');
   if (COUNT_EVENTS.has(type) || (type === TASK_EVENTS.UPDATED && fields.includes('deadline'))) {
-    batcher.push(tasksKeys.personalStages(), 'list');
+    batcher.push(tasksKeys.counters(), 'list');
     batcher.push(tasksKeys.stages(), 'list');
   }
   // Журнал и навигатор веток рефечатся, только если смонтированы (active).
@@ -184,4 +208,7 @@ export function pushTaskKeys(
   // обновляют её строки и счётчик тем же событием, без перезахода.
   batcher.push(userRelationsKeys.tasksAll(), 'list');
   batcher.push(tasksKeys.branchAll(), 'list');
+  // Блок «Поручения» открытых карточек писем (#463): задача — это поручение,
+  // созданное из письма; письмо-источник событие не называет.
+  if (LETTER_ASSIGNMENT_EVENTS.has(type)) batcher.push(lettersKeys.assignmentsAll(), 'feed');
 }

@@ -212,6 +212,8 @@ export class ConversationsRepository {
     type: string;
     permissions: Prisma.JsonValue;
     projectId: string | null;
+    taskId: string | null;
+    letterId: string | null;
   } | null> {
     const client = this.client(tx);
     const rows = await client.$queryRaw<
@@ -220,13 +222,24 @@ export class ConversationsRepository {
         type: string;
         permissions: Prisma.JsonValue;
         project_id: string | null;
+        task_id: string | null;
+        letter_id: string | null;
       }[]
     >(Prisma.sql`
-      SELECT id, type, permissions, project_id FROM conversations
+      SELECT id, type, permissions, project_id, task_id, letter_id FROM conversations
       WHERE id = ${conversationId}::uuid LIMIT 1
     `);
     const row = rows[0];
-    return row ? { ...row, projectId: row.project_id } : null;
+    return row
+      ? {
+          id: row.id,
+          type: row.type,
+          permissions: row.permissions,
+          projectId: row.project_id,
+          taskId: row.task_id,
+          letterId: row.letter_id,
+        }
+      : null;
   }
 
   /** Признак беседы «Избранное» пользователя (direct с собой: user_min =

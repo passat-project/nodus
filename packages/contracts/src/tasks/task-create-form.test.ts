@@ -6,6 +6,7 @@ import {
   clearedRequiredKeys,
   createBodyValue,
   missingCreateFields,
+  pastDateCreateFields,
   requiredCreateKeys,
   withCreateBodyValue,
 } from './task-create-form.js';
@@ -106,5 +107,47 @@ describe('clearedRequiredKeys', () => {
       }),
     ).toEqual(['description']);
     expect(clearedRequiredKeys(['description'], { deadline: null })).toEqual([]);
+  });
+});
+
+describe('pastDateCreateFields (#437)', () => {
+  const dateFieldId = '11111111-1111-4111-8111-111111111111';
+  const form: CreationForm = {
+    fields: [
+      slot(`cf.${dateFieldId}`, { minDate: 'today' }),
+      slot('deadline', { minDate: 'today' }),
+      slot('description'),
+    ],
+    chips: [],
+  };
+
+  it('ловит даты раньше «сегодня компании» на границе суток Минска', () => {
+    // 2026-11-17T21:30:00Z — в Минске уже 2026-11-18
+    const now = new Date('2026-11-17T21:30:00.000Z');
+    expect(
+      pastDateCreateFields(
+        form,
+        {
+          title: 'Переработка',
+          customFields: { [dateFieldId]: '2026-11-17' },
+          deadline: '2026-11-18T12:00:00.000Z',
+        },
+        now,
+        'Europe/Minsk',
+      ),
+    ).toEqual([`cf.${dateFieldId}`]);
+    // В UTC в этот же момент ещё 17 ноября — нарушений нет
+    expect(
+      pastDateCreateFields(
+        form,
+        {
+          title: 'Переработка',
+          customFields: { [dateFieldId]: '2026-11-17' },
+          deadline: '2026-11-18T12:00:00.000Z',
+        },
+        now,
+        'UTC',
+      ),
+    ).toEqual([]);
   });
 });

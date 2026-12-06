@@ -113,6 +113,18 @@ export class LetterChatService {
     });
   }
 
+  /**
+   * Пересинхронизация чатов писем, в которых состоят указанные сотрудники (SEC-18):
+   * при отзыве `correspondence.register` бывшие сотрудники канцелярии удаляются из
+   * бесед незарегистрированных входящих писем.
+   */
+  async syncForUsers(userIds: readonly string[], actorId: string | null): Promise<void> {
+    if (userIds.length === 0) return;
+    const letterIds = await this.txRunner.read((db) => this.repo.letterIdsForUsers(db, userIds));
+    for (const letterId of letterIds) {
+      await this.sync(letterId, actorId);
+    }
+  }
   /** Беседа письма для карточки: письмо видно И пользователь — участник
    *  (адресат или присоединившийся). Остальным — 404 без оракула. */
   async openForUser(

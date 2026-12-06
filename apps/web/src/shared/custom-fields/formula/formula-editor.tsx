@@ -1,6 +1,6 @@
 import { Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { CustomFieldDefinition } from '@nodus/contracts';
+import type { CustomFieldDefinition, CustomFieldValue } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -15,6 +15,7 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 import { FormulaAggregateDialog } from './formula-aggregate-dialog.js';
 import { FormulaFunctionsPanel } from './formula-functions-panel.js';
 import { FormulaLine } from './formula-line.js';
+import { FormulaLookupDialog } from './formula-lookup-dialog.js';
 import { FormulaPalette } from './formula-palette.js';
 import { previewText } from './formula-preview.js';
 import { FormulaRemoveDialog } from './formula-remove-dialog.js';
@@ -49,6 +50,8 @@ export function FormulaEditor({
   definition,
   ownDefinitions,
   hostContext,
+  initialValue = null,
+  initialError = null,
   readOnly = false,
   onClose,
 }: {
@@ -59,6 +62,10 @@ export function FormulaEditor({
   /** Атрибуты места хоста — группа «Свои поля». */
   ownDefinitions: readonly CustomFieldDefinition[];
   hostContext: FormulaHostContext;
+  /** Уже вычисленное значение ячейки с карточки — показывается сразу без мигания «Пусто». */
+  initialValue?: CustomFieldValue | null;
+  /** Текущая ошибка формулы ячейки с карточки (если есть). */
+  initialError?: string | null;
   /** Нет права правки: формула открывается на просмотр (fx кликабелен у
    *  зрителя), строка и футер не дают сохранить/снять. */
   readOnly?: boolean;
@@ -83,6 +90,10 @@ export function FormulaEditor({
     openNewAggregate,
     closeAggregateDialog,
     applyAggregate,
+    lookupDialog,
+    openNewLookup,
+    closeLookupDialog,
+    applyLookup,
     closeAutocomplete,
     autocomplete,
     insertText,
@@ -93,7 +104,16 @@ export function FormulaEditor({
     handleSave,
     handleRemove,
     resetToCell,
-  } = useFormulaEditor({ open, host, fieldId, ownDefinitions, hostContext, onClose });
+  } = useFormulaEditor({
+    open,
+    host,
+    fieldId,
+    ownDefinitions,
+    hostContext,
+    initialValue,
+    initialError,
+    onClose,
+  });
   const [removeOpen, setRemoveOpen] = useState(false);
   // Формула типа/вида наследуется из настроек атрибута: в записи она
   // просматривается (правка «для всех» из записи запрещена, решение владельца
@@ -240,6 +260,7 @@ export function FormulaEditor({
                   <FormulaFunctionsPanel
                     onInsertText={insertText}
                     onOpenAggregate={() => openNewAggregate(null)}
+                    onOpenLookup={openNewLookup}
                   />
                 </div>
               )}
@@ -279,6 +300,16 @@ export function FormulaEditor({
         onClose={closeAggregateDialog}
         onApply={applyAggregate}
       />
+      {lookupDialog.open ? (
+        <FormulaLookupDialog
+          open
+          initial={lookupDialog.initial}
+          ownDefinitions={ownDefinitions}
+          allDefinitions={definitions.data ?? []}
+          onClose={closeLookupDialog}
+          onApply={applyLookup}
+        />
+      ) : null}
       <FormulaRemoveDialog
         open={removeOpen}
         pending={remove.isPending}

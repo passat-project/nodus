@@ -7,6 +7,7 @@ import type {
   TaskListItem,
 } from '@nodus/contracts';
 import {
+  isTitleHidden,
   missingCreateFields,
   slotLabel,
   withCreateBodyValue,
@@ -226,7 +227,13 @@ export function buildCreateBody(
   const visibleValues = Object.fromEntries(
     Object.entries(draft.values).filter(([key]) => allowed.has(key as CreationFieldKey)),
   );
-  const body = draftBody({ ...draft, values: visibleValues });
+  const body = draftBody({
+    ...draft,
+    // При скрытом названии (#437) не уносим случайный текст от прежнего типа —
+    // сервер гарантированно соберёт заголовок по формуле (или «Тип №номер»).
+    title: isTitleHidden(form) ? '' : draft.title,
+    values: visibleValues,
+  });
   // Ссылка-связка из окна «Создать задачу»: в поле описания её нет (длинный
   // URL занимал весь textarea), но в сохранённую задачу она попадает — иначе
   // связка с сообщением пропала бы из карточки (#863).
@@ -249,8 +256,12 @@ export function buildCreateBody(
     // Узел структуры: выбор в окне создания (если у проекта есть узлы) или
     // пресет «+ задача» на узле; подзадача наследует узел родителя сервером.
     ...((draft.nodeId ?? prefill.nodeId) ? { nodeId: draft.nodeId ?? prefill.nodeId } : {}),
-    // Проект и ответственный из входа — если форма их не показала.
-    ...(!body.projectId && prefill.projectId ? { projectId: prefill.projectId } : {}),
+    // Проект и ответственный из входа — если форма их не показала. Проект,
+    // подставленный системой (единственный у типа, #665), живёт в значениях
+    // черновика — без этого он терялся в формах без слота «Проект».
+    ...(!body.projectId && (draft.values.project ?? prefill.projectId)
+      ? { projectId: (draft.values.project ?? prefill.projectId) as string }
+      : {}),
     ...(!body.assigneeId && prefill.assigneeId ? { assigneeId: prefill.assigneeId } : {}),
     ...(form.chips.includes('checklist') && draft.checklist.length > 0
       ? { checklist: draft.checklist.map((item) => item.text) }

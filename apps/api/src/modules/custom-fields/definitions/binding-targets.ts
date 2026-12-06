@@ -2,40 +2,41 @@ import { ErrorCode } from '@nodus/contracts';
 
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { FieldBindingTargetReader } from '../../projects/ports/field-binding-targets.port.js';
+import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 
 /** Вид цели привязки из пути API (`PUT/DELETE .../bindings/:kind/:targetId`). */
-export type BindingTargetKind = 'process-type' | 'project-type' | 'node-kind';
+export type BindingTargetKind = 'process-type' | 'project-type' | 'node-kind' | 'registry-kind';
 
 /** Вид цели в таблице `field_bindings`. */
-export type BindingRowKind = 'process_type' | 'project_type' | 'node_kind';
+export type BindingRowKind = 'process_type' | 'project_type' | 'node_kind' | 'registry_kind';
 
 export function bindingRowKind(kind: BindingTargetKind): BindingRowKind {
   if (kind === 'process-type') return 'process_type';
   if (kind === 'project-type') return 'project_type';
+  if (kind === 'registry-kind') return 'registry_kind';
   return 'node_kind';
 }
 
-/**
- * Цели привязки «Где используется» (Р3 #631) — одна проверка на все пути
- * записи (создание/правка с `bindings`, точечные PUT/DELETE, формы мест):
- * цель существует, тип процесса — живой (не архивный). Атрибут задачи и
- * письма привязывается к типам обеих категорий — ограничений по категории
- * больше нет (одно определение на портал). Критерии по видам: тип проекта —
- * существует; вид папки — включая архивные (формы архивных видов живут).
- *
- * Неизвестная цель — 404 (не раскрываем существование чужих справочников),
- * архивный тип процесса — 422 `CUSTOM_FIELD_BINDING_INVALID`.
- */
 export async function assertTargetsBindable(
   catalog: ProcessCatalogReader,
   targets: FieldBindingTargetReader,
   kind: BindingTargetKind,
   targetIds: readonly string[],
-  opts: { allowArchived?: ReadonlySet<string> } = {},
+  opts: { allowArchived?: ReadonlySet<string>; registries?: RegistryReader } = {},
 ): Promise<void> {
   const unique = [...new Set(targetIds)];
   if (unique.length === 0) return;
+
+  if (kind === 'registry-kind') {
+    const refs = opts.registries ? await opts.registries.listRefs(unique) : [];
+    const known = new Set(refs.map((r) => r.id));
+    const missing = unique.filter((id) => !known.has(id));
+    if (missing.length > 0) {
+      throw DomainException.notFound('Registry not found', { targetIds: missing });
+    }
+    return;
+  }
 
   if (kind === 'process-type') {
     const refs = await catalog.typeRefs(unique);

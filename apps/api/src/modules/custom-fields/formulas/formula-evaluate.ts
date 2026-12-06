@@ -11,6 +11,7 @@ import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type { FormulaComputation } from '../ports/formula-cells.port.js';
 import type { FormulaEngine } from '../ports/formula-engine.port.js';
+import type { FormulaRecordData } from '../ports/record-values.port.js';
 import type { FormulaContextService } from './formula-context.service.js';
 import type { FormulaMetaService } from './formula-meta.service.js';
 import type { FormulaValuesService } from './formula-values.service.js';
@@ -23,13 +24,17 @@ export interface FormulaEvaluateDeps {
   engine: FormulaEngine;
 }
 
-/** Параметры вычисления: `actor` — видимость хоста (Р7), `fieldId`/`fieldType`
- *  — материализация результата под тип слота. */
+/** Параметры вычисления: `actor` — видимость хоста (Р7), `trustHost` — доверенный
+ *  системный хост (правила автоматизации/`for_each` без утечки внешних источников),
+ *  `fieldId`/`fieldType` — материализация результата под тип слота, `hostData` — снимок хоста
+ *  (например, удалённой строки реестра в `registry_row_deleted`, #636). */
 export interface FormulaEvaluateOptions {
   actor?: ProjectActor;
+  trustHost?: boolean;
   fieldId?: string;
   fieldType?: CustomFieldType;
   tx?: TransactionClient;
+  hostData?: FormulaRecordData;
 }
 
 /**
@@ -51,6 +56,8 @@ export async function evaluateFormula(
       asts: [ast],
       snapshot,
       ...(opts.actor ? { actor: opts.actor } : {}),
+      ...(opts.trustHost ? { trustHost: true } : {}),
+      ...(opts.hostData ? { hostData: opts.hostData } : {}),
     },
     opts.tx,
   );
@@ -74,6 +81,7 @@ export async function evaluateFormula(
   const materialized = await deps.values.materialize(
     { type, settings: (definition?.settings ?? {}) as never },
     evaluation.value,
+    opts.tx,
   );
   if (materialized === null && evaluation.value !== null) {
     return {

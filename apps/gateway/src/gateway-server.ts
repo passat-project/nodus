@@ -117,7 +117,9 @@ export function createGatewayServer(deps: GatewayDeps): GatewayServer {
       await presence.connect(socket);
     })().catch((error: unknown) => {
       console.error('[gateway] connection setup failed:', error);
-      socket.disconnect(true);
+      // Закрываем только транспорт, а не шлём server disconnect: на `io server disconnect`
+      // клиент Socket.IO отключает автореконнект, тогда как сбой БД при подключении — транзиентный.
+      socket.conn.close();
     });
   });
 

@@ -5,6 +5,7 @@ import {
   type FormulaFunctionId,
   type FormulaNode,
   type FormulaOperator,
+  type FormulaRegistryLookup,
   type FormulaSource,
 } from '@nodus/contracts';
 
@@ -40,7 +41,15 @@ export interface FormulaAggregateChip {
   aggregate: FormulaAggregate;
 }
 
-export type FormulaChip = FormulaFieldChip | FormulaSystemChip | FormulaAggregateChip;
+/** Плашка ВПР по реестру (#636) с полным AST-узлом для точного round-trip. */
+export interface FormulaRegistryLookupChip {
+  type: 'registry_lookup';
+  key: string;
+  lookup: FormulaRegistryLookup;
+}
+
+export type FormulaChip =
+  FormulaFieldChip | FormulaSystemChip | FormulaAggregateChip | FormulaRegistryLookupChip;
 export type FormulaToken = FormulaChip | { type: 'text'; text: string };
 
 let chipSeq = 0;
@@ -127,6 +136,15 @@ function printNode(node: FormulaNode, tokens: FormulaToken[], parentPrecedence: 
         type: 'aggregate',
         key: nextChipKey(),
         aggregate: node,
+      };
+      tokens.push(chip);
+      return `\uE000${tokens.length - 1}\uE001`;
+    }
+    case 'registry_lookup': {
+      const chip: FormulaRegistryLookupChip = {
+        type: 'registry_lookup',
+        key: nextChipKey(),
+        lookup: node,
       };
       tokens.push(chip);
       return `\uE000${tokens.length - 1}\uE001`;
@@ -241,4 +259,10 @@ export function aggregateChipLabel(chip: FormulaAggregateChip): string {
           : ui.formulas.sources.relations;
   const fn = ui.formulas.aggregates[aggregate.fn];
   return `${fn} · ${from}`;
+}
+
+/** Подпись плашки ВПР по реестру (#636): «ВПР · #12 → #15». */
+export function registryLookupChipLabel(chip: FormulaRegistryLookupChip): string {
+  const { matchAttr, returnAttr } = chip.lookup;
+  return `${ui.registries.formula.lookupChipPrefix} · #${matchAttr} → #${returnAttr}`;
 }

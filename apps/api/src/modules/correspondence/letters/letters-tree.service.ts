@@ -146,11 +146,16 @@ export class LettersTreeService {
     return children;
   }
 
-  /** Множество писем, видимых зрителю (конфиденциальные — по участникам). */
+  /** Множество писем, видимых зрителю (конфиденциальные и незарегистрированные
+   *  исходящие — по участникам, #464). */
   private async visibleRows(user: AuthUser, ids: readonly string[]): Promise<Set<string>> {
     const rows = await this.repo.nodesByIds(ids);
-    const confidentialIds = rows.filter((row) => row.confidential).map((row) => row.id);
-    const participants = await this.repo.participantsOf(confidentialIds);
+    const needParticipantsIds = rows
+      .filter(
+        (row) => row.confidential || (row.direction === 'outgoing' && row.registeredAt === null),
+      )
+      .map((row) => row.id);
+    const participants = await this.repo.participantsOf(needParticipantsIds);
     const visible = new Set<string>();
     for (const row of rows) {
       if (row.deletedAt !== null) continue;

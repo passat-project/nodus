@@ -1,16 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  createLetterFieldsSchema,
   letterBodySchema,
   letterDetailSchema,
-  letterHistoryEntrySchema,
   letterRefSchema,
-  letterRelationCreateBodySchema,
   letterTreeResponseSchema,
+} from './letter.schemas.js';
+import {
+  createLetterFieldsSchema,
+  letterHistoryEntrySchema,
+  letterRelationCreateBodySchema,
   listLettersQuerySchema,
   updateLetterBodySchema,
-} from './letter.schemas.js';
+} from './letter-requests.schemas.js';
 
 const id = () => crypto.randomUUID();
 
@@ -33,6 +35,8 @@ const listItem = {
   receiptMethod: null,
   project: null,
   addressee: null,
+  executor: null,
+  resolver: null,
   responseDeadline: null,
   replyTo: null,
   attachmentCount: 1,
@@ -79,6 +83,13 @@ describe('письмо v3 (#55)', () => {
       customFieldRefs: [],
       attachedRefs: [],
       canManageRelations: false,
+      resolution: null,
+      resolvedAt: null,
+      observers: [],
+      readers: [],
+      awaiting: [],
+      press: null,
+      projectLocked: false,
       access: { canEdit: false, canDeleteSpam: true, canJoin: true, isParticipant: false },
     });
     expect(detail.subject).toBeNull();
@@ -168,6 +179,13 @@ describe('письмо v3 (#55)', () => {
       customFieldRefs: [],
       attachedRefs: [],
       canManageRelations: false,
+      resolution: null,
+      resolvedAt: null,
+      observers: [],
+      readers: [],
+      awaiting: [],
+      press: null,
+      projectLocked: false,
       access: { canEdit: false, canDeleteSpam: true, canJoin: true, isParticipant: false },
     });
     expect(detail.mail?.messageId).toBe('<abc@silium.by>');
@@ -264,5 +282,11 @@ describe('письмо v3 (#55)', () => {
     expect(updateLetterBodySchema.parse({ attachedRefs: [ref] }).attachedRefs).toEqual([ref]);
     expect(updateLetterBodySchema.parse({ confidential: true }).confidential).toBe(true);
     expect(updateLetterBodySchema.safeParse({ attachedRefs: [] }).success).toBe(true);
+  });
+
+  it('query-фильтр confidential корректно парсит строковые true и false', () => {
+    expect(listLettersQuerySchema.parse({ confidential: 'false' }).confidential).toBe(false);
+    expect(listLettersQuerySchema.parse({ confidential: 'true' }).confidential).toBe(true);
+    expect(listLettersQuerySchema.safeParse({ confidential: 'yes' }).success).toBe(false);
   });
 });

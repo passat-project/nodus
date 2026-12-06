@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CORRESPONDENCE_EVENTS, type NumberHostKind } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
@@ -13,6 +13,7 @@ import type {
   NumberTarget,
 } from '../../custom-fields/ports/number-host.port.js';
 import { LETTER_VISIBILITY_READER, type LetterVisibilityReader } from './letter-visibility.port.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
 
 /**
  * Носитель номеров «письмо» (#630): место — проект письма, значения —
@@ -29,6 +30,7 @@ export class LetterNumberHostProvider implements NumberHostProvider {
     @Inject(LETTER_VISIBILITY_READER) private readonly visibility: LetterVisibilityReader,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     private readonly events: EventBus,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   async listHosts(
@@ -71,17 +73,32 @@ export class LetterNumberHostProvider implements NumberHostProvider {
     if (kind !== 'letter') return;
     const letter = await tx.letter.findUnique({
       where: { id },
-      select: { id: true, customFields: true },
+      select: {
+        id: true,
+        direction: true,
+        systemState: true,
+        createdBy: true,
+        registeredAt: true,
+        confidential: true,
+        registrarId: true,
+        addresseeId: true,
+        executorId: true,
+        resolverId: true,
+        signedById: true,
+        customFields: true,
+      },
     });
     if (!letter) return;
     const next = { ...asValues(letter.customFields), [fieldId]: display };
     await tx.letter.update({ where: { id }, data: { customFields: next as never } });
+    const routing = this.audience ? await this.audience.routingFor(letter, tx) : {};
     await this.events.emit(
       tx,
       CORRESPONDENCE_EVENTS.LETTER_UPDATED,
       {
         letterId: id,
         changes: [{ field: `cf.${fieldId}`, from: null, to: display }],
+        ...routing,
       },
       { aggregateType: 'letter', aggregateId: id },
     );
@@ -138,10 +155,19 @@ export class LetterNumberHostProvider implements NumberHostProvider {
       actor,
     );
     const projectIds = rows.flatMap((row) => (row.projectId ? [row.projectId] : []));
-    const contexts = await this.projects.numberContext(projectIds, [], tx);
+    const [contexts, projectScope] = await Promise.all([
+      this.projects.numberContext(projectIds, [], tx),
+      projectIds.length > 0 && typeof this.projects.viewScopeFor === 'function'
+        ? this.projects.viewScopeFor(actor)
+        : Promise.resolve({ visibleProjectIds: [], hiddenProjectIds: [] }),
+    ]);
+    // SEC-09: скрытые от актора секретные проекты не должны раскрывать свои
+    // атрибуты в предпросмотре нумерации (`POST /custom-fields/numbering/preview`).
+    const hiddenProjects = new Set(projectScope.hiddenProjectIds);
     const projectById = new Map(contexts.projects.map((project) => [project.id, project]));
     return rows.map((row) => {
       const project = row.projectId ? projectById.get(row.projectId) : undefined;
+      const projectHidden = Boolean(row.projectId && hiddenProjects.has(row.projectId));
       const target: NumberTarget = {
         host: 'letter',
         typeId: row.typeId,
@@ -150,7 +176,10 @@ export class LetterNumberHostProvider implements NumberHostProvider {
         portfolioId: project?.portfolioId ?? null,
         projectTypeId: project?.typeId ?? null,
         parentTaskId: null,
-        sources: { self: asValues(row.customFields), project: project?.values ?? null },
+        sources: {
+          self: asValues(row.customFields),
+          project: projectHidden ? null : (project?.values ?? null),
+        },
       };
       return {
         kind: 'letter',

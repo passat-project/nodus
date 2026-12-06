@@ -57,6 +57,9 @@ export const TASK_EVENTS = {
   /** Все сдали, но проверки кнопки не прошли (#434, В1): отметка последнего
    *  сохранена, ответственному нужно устранить причину и нажать самому. */
   PRESS_BLOCKED: 'task.press_blocked',
+  /** Изменился набор держателей «требует моего действия» задачи (#438):
+   *  адресное событие для мгновенного обновления счётчика на значке «Задачи». */
+  HOLDERS_CHANGED: 'task.holders_changed',
 } as const;
 
 export type TaskEventType = (typeof TASK_EVENTS)[keyof typeof TASK_EVENTS];
@@ -222,6 +225,8 @@ export const taskParticipantsChangedPayloadSchema = taskEventBaseSchema.extend({
   projectId: z.uuid().nullable(),
   /** Причина правки закреплённых участников (#496, Р4). */
   lockReason: z.string().max(500).optional(),
+  /** Без уведомления добавленным (например, авто-наблюдение решающего после решения, #440). */
+  silent: z.boolean().optional(),
 });
 export type TaskParticipantsChangedPayload = z.infer<typeof taskParticipantsChangedPayloadSchema>;
 
@@ -335,3 +340,10 @@ export const taskPressBlockedPayloadSchema = taskEventBaseSchema.extend({
   reasons: z.array(z.string().max(200)).max(20),
 });
 export type TaskPressBlockedPayload = z.infer<typeof taskPressBlockedPayloadSchema>;
+
+/** Пересчитаны держатели «Моих действий» задачи (#438): audience = added ∪ removed. */
+export const taskHoldersChangedPayloadSchema = z.object({
+  taskId: z.uuid(),
+  audience: z.array(z.uuid()),
+});
+export type TaskHoldersChangedPayload = z.infer<typeof taskHoldersChangedPayloadSchema>;

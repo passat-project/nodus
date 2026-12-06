@@ -289,3 +289,18 @@ export async function isConfidentialLetterConversation(
 ): Promise<boolean> {
   return isConfidentialConversation(conversations, letterChat, undefined, conversationId, tx);
 }
+
+/** Извлекает ссылку на задачу или письмо из типа беседы для подсказки @упоминаний (#440). */
+export function resolveConversationEntityRef(conversation: {
+  type: string;
+  taskId: string | null;
+  letterId: string | null;
+}): { type: 'task' | 'letter'; id: string } | null {
+  if (conversation.type === 'task' && conversation.taskId) {
+    return { type: 'task', id: conversation.taskId };
+  }
+  if (conversation.type === 'letter' && conversation.letterId) {
+    return { type: 'letter', id: conversation.letterId };
+  }
+  return null;
+}

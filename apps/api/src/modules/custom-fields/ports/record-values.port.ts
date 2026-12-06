@@ -43,16 +43,24 @@ export interface FormulaRecordData {
   parentId: string | null;
   /** Узел структуры задачи (task) — источник «папка». */
   nodeId: string | null;
+  /** Письмо-источник контекста (для строки реестра `registry_row`, #636). */
+  letterId?: string | null;
   /** Место записи: тип процесса (task/letter), тип проекта, вид папки. */
   placeId: string | null;
   /** Конфиденциальность (task/letter): в выборки агрегатов не попадает (В1). */
   confidential: boolean;
+  /** Признак задачи типа с ограниченной видимостью (`taskVisibility: 'restricted'`, SEC-08). */
+  restricted?: boolean;
 }
 
 export interface RecordReadOptions {
   /** Актёр пользовательского пути: невидимая запись = null (Р7), а выборки
    *  безпроектных записей — только его зона видимости (A7-1). */
   actor?: ProjectActor;
+  /** Чтение самой записи-хоста в системном контексте (материализация собственных
+   *  формул, `lockedFieldIds`, правила автоматизации): разрешает читать живую
+   *  строку ограниченного реестра как хост, не ослабляя SEC-1 для внешних `ref_field`. */
+  asHost?: boolean;
 }
 
 export interface RecordValuesReader {

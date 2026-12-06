@@ -1,4 +1,5 @@
-import { Download, Star } from 'lucide-react';
+import { useRef } from 'react';
+import { Download, Paperclip, Star, Trash2, Upload } from 'lucide-react';
 import type { LetterDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import {
@@ -12,12 +13,17 @@ import {
   AttachmentTitle,
   AttachmentTrigger,
 } from '@nodus/ui/components/attachment';
+import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { FileTypeIcon } from '../../../../shared/files/file-type-icon.js';
 import { formatBytes } from '../../../../shared/lib/format.js';
 import { useSetMainDocument } from '../../api/letters-mutations.js';
+import {
+  useDeleteLetterAttachment,
+  useUploadLetterAttachments,
+} from '../../api/letters-outgoing-mutations.js';
 import { mainDocumentCandidates, mainDocumentOf } from '../../lib/letter-main-document.js';
 
 /** Файлы письма для показа: текст письма (`.txt`/`.html`) чипом НЕ
@@ -32,16 +38,13 @@ export function visibleLetterFiles(letter: LetterDetail) {
 }
 
 /**
- * Блок «Файлы» карточки письма (#55): главный документ, PDF-копия текста и
- * приложения плитками. Клик — файл во вкладке правой панели, открытый сейчас
- * — с контуром порта; скачивание — кнопкой
- * плитки. Метки особых вложений почты (#56) — чипом в описании. Нет
- * файлов — блока нет (пустых заделов не держим).
- *
- * «Основной документ письма» (#56): у кандидатов (когда их больше одного и
- * письмо ещё не зарегистрировано) — звезда: золотая = документ открывает
- * вкладку «Письмо» и получит номер; клик по другой звезде меняет выбор
- * мгновенно (оптимистично, I4).
+ * Блок «Файлы» карточки письма (#55; #464 — исходящие):
+ * - показывает главный документ, PDF-копию текста, скан подписи (`signed_scan`)
+ *   и приложения;
+ * - в черновике исходящего (`access.canEditFiles`) позволяет загрузить/заменить
+ *   основной документ, добавить приложения и удалить файл;
+ * - после регистрации бумажной подписи (`access.canUploadSignedScan`) позволяет
+ *   канцелярии загрузить/заменить скан подписанного письма.
  */
 export function LetterFilesBlock({
   letter,
@@ -55,88 +58,196 @@ export function LetterFilesBlock({
 }) {
   const files = visibleLetterFiles(letter);
   const setMain = useSetMainDocument(letter.id);
+  const upload = useUploadLetterAttachments(letter.id);
+  const remove = useDeleteLetterAttachment(letter.id);
+  const mainInputRef = useRef<HTMLInputElement>(null);
+  const attInputRef = useRef<HTMLInputElement>(null);
+  const scanInputRef = useRef<HTMLInputElement>(null);
+
   const main = mainDocumentOf(letter);
+  const hasMain = letter.attachments.some((f) => f.role === 'main');
+  const hasScan = letter.attachments.some((f) => f.role === 'signed_scan');
   const candidates = mainDocumentCandidates(letter);
-  // Звезда нужна только для выбора: один кандидат — выбирать не из чего,
-  // после регистрации выбор заморожен.
-  const canStar = candidates.length > 1 && letter.access.canEdit && letter.registeredAt === null;
-  if (files.length === 0) return null;
+  const canEditFiles = Boolean(letter.access.canEditFiles);
+  const canUploadScan = Boolean(letter.access.canUploadSignedScan);
+  const canStar =
+    letter.direction === 'incoming' &&
+    candidates.length > 1 &&
+    letter.access.canEdit &&
+    letter.registeredAt === null;
+
+  if (files.length === 0 && !canEditFiles && !canUploadScan) return null;
+  const out = ui.letters.outgoing;
 
   return (
     <section className="mt-7">
       <NodeLabel label={ui.letters.card.files} count={files.length} />
-      <AttachmentGroup className="mt-2 flex-wrap overflow-visible">
-        {files.map((file) => {
-          // Подпись под файлом — только размер (приёмка 28.10: метки ролей
-          // и особых вложений из чипа убраны; «Текст письма» отличает PDF-копию
-          // только звезда и состав, «Электронная подпись» — имя .p7s).
-          const isMain = main?.id === file.id;
-          return (
-            <Attachment
-              key={file.id}
-              size="sm"
-              className={cn('w-64', activeId === file.id && 'border-port/60')}
-            >
-              <AttachmentMedia>
-                <FileTypeIcon mime={file.mime} />
-              </AttachmentMedia>
-              <AttachmentContent>
-                <AttachmentTitle title={file.name}>{file.name}</AttachmentTitle>
-                <AttachmentDescription>
-                  <span className="font-mono tabular-nums">{formatBytes(file.size)}</span>
-                </AttachmentDescription>
-              </AttachmentContent>
-              <AttachmentTrigger
-                aria-label={`${ui.letters.card.openFile}: ${file.name}`}
-                title={ui.letters.card.openFile}
-                onClick={() => onOpen(file.id)}
+
+      {canEditFiles || canUploadScan ? (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {canEditFiles ? (
+            <>
+              <input
+                ref={mainInputRef}
+                type="file"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) upload.mutate({ role: 'main', files: [file] });
+                  e.target.value = '';
+                }}
               />
-              <AttachmentActions>
-                {canStar ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={upload.isPending}
+                onClick={() => mainInputRef.current?.click()}
+              >
+                <Upload className="size-3.5" data-icon="inline-start" />
+                {hasMain ? out.replaceDocument : out.uploadDocument}
+              </Button>
+              <input
+                ref={attInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const list = Array.from(e.target.files ?? []);
+                  if (list.length > 0) upload.mutate({ role: 'attachment', files: list });
+                  e.target.value = '';
+                }}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={upload.isPending}
+                onClick={() => attInputRef.current?.click()}
+              >
+                <Paperclip className="size-3.5" data-icon="inline-start" />
+                {out.addAttachment}
+              </Button>
+            </>
+          ) : null}
+          {canUploadScan ? (
+            <>
+              <input
+                ref={scanInputRef}
+                type="file"
+                accept=".pdf,image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) upload.mutate({ role: 'signed_scan', files: [file] });
+                  e.target.value = '';
+                }}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={upload.isPending}
+                onClick={() => scanInputRef.current?.click()}
+              >
+                <Upload className="size-3.5" data-icon="inline-start" />
+                {hasScan ? out.replaceSignedScan : out.uploadSignedScan}
+              </Button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+
+      {files.length > 0 ? (
+        <AttachmentGroup className="mt-2 flex-wrap overflow-visible">
+          {files.map((file) => {
+            const isMain = main?.id === file.id;
+            const canRemove =
+              (file.role === 'signed_scan' && canUploadScan) ||
+              ((file.role === 'main' || file.role === 'attachment') && canEditFiles);
+            return (
+              <Attachment
+                key={file.id}
+                size="sm"
+                className={cn('w-64', activeId === file.id && 'border-port/60')}
+              >
+                <AttachmentMedia>
+                  <FileTypeIcon mime={file.mime} />
+                </AttachmentMedia>
+                <AttachmentContent>
+                  <AttachmentTitle title={file.name}>{file.name}</AttachmentTitle>
+                  <AttachmentDescription>
+                    <span className="font-mono tabular-nums">{formatBytes(file.size)}</span>
+                    {file.role === 'signed_scan' ? (
+                      <span className="ml-1.5 text-primary">{out.signedScanRole}</span>
+                    ) : null}
+                  </AttachmentDescription>
+                </AttachmentContent>
+                <AttachmentTrigger
+                  aria-label={`${ui.letters.card.openFile}: ${file.name}`}
+                  title={ui.letters.card.openFile}
+                  onClick={() => onOpen(file.id)}
+                />
+                <AttachmentActions>
+                  {canStar ? (
+                    <AttachmentAction asChild>
+                      <button
+                        type="button"
+                        aria-pressed={isMain}
+                        aria-label={
+                          isMain
+                            ? ui.letters.card.mainDocument.starActive
+                            : `${ui.letters.card.mainDocument.star}: ${file.name}`
+                        }
+                        title={
+                          isMain
+                            ? ui.letters.card.mainDocument.starActive
+                            : ui.letters.card.mainDocument.star
+                        }
+                        disabled={setMain.isPending}
+                        onClick={() => {
+                          if (!isMain) setMain.mutate(file.id);
+                        }}
+                      >
+                        <Star
+                          className={cn(
+                            'size-4 transition-colors',
+                            isMain ? 'fill-warning text-warning' : 'text-muted-foreground',
+                          )}
+                          strokeWidth={1.75}
+                        />
+                      </button>
+                    </AttachmentAction>
+                  ) : null}
                   <AttachmentAction asChild>
-                    <button
-                      type="button"
-                      aria-pressed={isMain}
-                      aria-label={
-                        isMain
-                          ? ui.letters.card.mainDocument.starActive
-                          : `${ui.letters.card.mainDocument.star}: ${file.name}`
-                      }
-                      title={
-                        isMain
-                          ? ui.letters.card.mainDocument.starActive
-                          : ui.letters.card.mainDocument.star
-                      }
-                      disabled={setMain.isPending}
-                      onClick={() => {
-                        if (!isMain) setMain.mutate(file.id);
-                      }}
+                    <a
+                      href={file.url}
+                      download={file.name}
+                      aria-label={`${ui.letters.body.download}: ${file.name}`}
+                      title={ui.letters.body.download}
                     >
-                      <Star
-                        className={cn(
-                          'size-4 transition-colors',
-                          isMain ? 'fill-warning text-warning' : 'text-muted-foreground',
-                        )}
-                        strokeWidth={1.75}
-                      />
-                    </button>
+                      <Download />
+                    </a>
                   </AttachmentAction>
-                ) : null}
-                <AttachmentAction asChild>
-                  <a
-                    href={file.url}
-                    download={file.name}
-                    aria-label={`${ui.letters.body.download}: ${file.name}`}
-                    title={ui.letters.body.download}
-                  >
-                    <Download />
-                  </a>
-                </AttachmentAction>
-              </AttachmentActions>
-            </Attachment>
-          );
-        })}
-      </AttachmentGroup>
+                  {canRemove ? (
+                    <AttachmentAction asChild>
+                      <button
+                        type="button"
+                        disabled={remove.isPending}
+                        aria-label={`${out.removeAttachment}: ${file.name}`}
+                        title={out.removeAttachment}
+                        onClick={() => remove.mutate(file.id)}
+                      >
+                        <Trash2 />
+                      </button>
+                    </AttachmentAction>
+                  ) : null}
+                </AttachmentActions>
+              </Attachment>
+            );
+          })}
+        </AttachmentGroup>
+      ) : null}
     </section>
   );
 }

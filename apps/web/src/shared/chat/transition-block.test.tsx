@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 
 import { buildMessageItems } from './message-menu-items.js';
 import { TransitionBlock } from './transition-block.js';
 
-afterEach(cleanup);
+const cardOpen = vi.hoisted(() => vi.fn());
+vi.mock('../lib/card-bridge.js', () => ({ openCardViaBridge: cardOpen }));
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
 
 const message: ChatMessage = {
   id: 'm1',
@@ -77,6 +84,61 @@ describe('блок перехода в ленте (#380)', () => {
     ).toBeTruthy();
     expect(screen.getByText('Причина:')).toBeTruthy();
     expect(screen.queryByText(/Итог обновлён/)).toBeNull();
+  });
+
+  it('сообщение шага с итогом записи события (#463): задача, стадия, текст итога и клик в карточку', () => {
+    const stepMessage: ChatMessage = {
+      ...message,
+      text: 'Поручение закрыто — итог в задаче',
+      kind: 'step_message',
+      block: {
+        kind: 'step_message',
+        text: 'Поручение закрыто — итог в задаче',
+        buttonName: 'Выдано в печать',
+        sourceKind: 'letter',
+        sourceId: '00000000-0000-4000-8000-000000000005',
+        eventResult: {
+          taskId: '00000000-0000-4000-8000-000000000006',
+          number: 42,
+          title: 'Подготовить ответ заказчику',
+          stageName: 'Выполнена',
+          outcome: 'success',
+          text: 'Комплект собран и отправлен заказчику',
+        },
+      },
+    };
+    render(<TransitionBlock message={stepMessage} mine={false} showName avatarSlot="avatar" />);
+
+    const link = screen.getByRole('button', { name: ui.chat.openTask });
+    expect(link.textContent).toBe('Задача №42 «Подготовить ответ заказчику»');
+    expect(screen.getByText('Выполнена')).toBeTruthy();
+    expect(screen.getByText('Комплект собран и отправлен заказчику')).toBeTruthy();
+
+    fireEvent.click(link);
+    expect(cardOpen).toHaveBeenCalledWith({
+      kind: 'task',
+      id: '00000000-0000-4000-8000-000000000006',
+    });
+  });
+
+  it('сообщение шага без итога записи события — как раньше, без цитаты задачи', () => {
+    const stepMessage: ChatMessage = {
+      ...message,
+      text: 'Просто сообщение шага',
+      kind: 'step_message',
+      block: {
+        kind: 'step_message',
+        text: 'Просто сообщение шага',
+        buttonName: 'Выдано в печать',
+        sourceKind: 'task',
+        sourceId: '00000000-0000-4000-8000-000000000007',
+      },
+    };
+    render(<TransitionBlock message={stepMessage} mine={false} showName avatarSlot="avatar" />);
+
+    expect(screen.getByText('Просто сообщение шага')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: ui.chat.openTask })).toBeNull();
+    expect(screen.queryByText(/^Задача /)).toBeNull();
   });
 
   it('в меню сообщения нет «Редактировать» у блока перехода', () => {

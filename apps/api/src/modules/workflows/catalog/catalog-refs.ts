@@ -1,0 +1,151 @@
+/**
+ * Ссылки по кодам в системном каталоге «Процессов» (#463). id стадий, кнопок,
+ * шаблонов задач и типов неизвестны до засева, поэтому данные каталога
+ * адресуют их плейсхолдерами строк:
+ *
+ * - `@stage:<code>` — стадия своего маршрута;
+ * - `@transition:<workflowCode>/<code>` (или `@transition:<code>` — кнопка
+ *   своего маршрута);
+ * - `@template:<typeCode>/<templateCode>` — шаблон задачи типа (#436);
+ * - `@type:<typeCode>` — тип процесса.
+ *
+ * Засев подменяет их на id рекурсивно по JSON шагов, условий, проверок и
+ * событий. Неизвестный код — ошибка засева: тихая ссылка «в никуда» всплыла бы
+ * только на публикации или, хуже, в рантайме нажатия.
+ */
+
+/** Резолвер ссылок каталога: id по коду или исключение. */
+export interface CatalogRefs {
+  stage(code: string): string | Promise<string>;
+  /** `workflowCode` — null: кнопка своего маршрута. */
+  transition(workflowCode: string | null, code: string): string | Promise<string>;
+  template(typeCode: string, code: string): string | Promise<string>;
+  type(code: string): string | Promise<string>;
+}
+
+/** Неизвестный/неразобранный код ссылки каталога — старт не поднимается. */
+export class CatalogPlaceholderError extends Error {
+  constructor(
+    readonly placeholder: string,
+    reason: string,
+  ) {
+    super(`Системный каталог: ${placeholder} — ${reason}`);
+    this.name = 'CatalogPlaceholderError';
+  }
+}
+
+export interface CatalogRefsSource {
+  /** Код своего маршрута: `@transition:<code>` без префикса — про него. */
+  workflowCode: string;
+  /** Код стадии → id (стадии маршрута уже засеяны). */
+  stages: ReadonlyMap<string, string>;
+  /** Код кнопки → id (id новых кнопок каталог вычисляет до записи). */
+  transitions: ReadonlyMap<string, string>;
+  /** Ключ — `<typeCode>/<templateCode>` (шаблон задачи типа, #436). */
+  templates: ReadonlyMap<string, string>;
+  types: ReadonlyMap<string, string>;
+  /** Кнопка чужого маршрута: id или null — маршрут/кнопка не найдены. */
+  foreignTransition: (workflowCode: string, code: string) => Promise<string | null>;
+}
+
+export function createCatalogRefs(source: CatalogRefsSource): CatalogRefs {
+  return {
+    stage: (code) =>
+      found(source.stages.get(code), `@stage:${code}`, 'стадия не найдена в маршруте'),
+    transition: (workflowCode, code) => {
+      if (workflowCode === null || workflowCode === source.workflowCode) {
+        return found(
+          source.transitions.get(code),
+          `@transition:${code}`,
+          'кнопка не найдена в маршруте',
+        );
+      }
+      return source
+        .foreignTransition(workflowCode, code)
+        .then((id) =>
+          found(id, `@transition:${workflowCode}/${code}`, 'кнопка не найдена или в архиве'),
+        );
+    },
+    template: (typeCode, code) =>
+      found(
+        source.templates.get(`${typeCode}/${code}`),
+        `@template:${typeCode}/${code}`,
+        'шаблон задачи не засеян у типа',
+      ),
+    type: (code) => found(source.types.get(code), `@type:${code}`, 'тип процесса не засеян'),
+  };
+}
+
+function found(id: string | null | undefined, placeholder: string, reason: string): string {
+  if (!id) throw new CatalogPlaceholderError(placeholder, reason);
+  return id;
+}
+
+const PLACEHOLDER = /^@(stage|transition|template|type):([^/\s]+)(?:\/([^/\s]+))?$/;
+const PLACEHOLDER_HEAD = /^@(stage|transition|template|type):/;
+
+/** Рекурсивная подмена ссылок в JSON каталога (шаги, условия, проверки, события). */
+export async function resolveCatalogRefs<T>(value: T, refs: CatalogRefs): Promise<T> {
+  return (await resolveValue(value, refs)) as T;
+}
+
+async function resolveValue(value: unknown, refs: CatalogRefs): Promise<unknown> {
+  if (typeof value === 'string') return resolveString(value, refs);
+  if (Array.isArray(value)) {
+    return Promise.all(value.map((item) => resolveValue(item, refs)));
+  }
+  if (isPlainObject(value)) {
+    const entries = await Promise.all(
+      Object.entries(value).map(
+        async ([key, item]) => [key, await resolveValue(item, refs)] as const,
+      ),
+    );
+    return Object.fromEntries(entries);
+  }
+  return value;
+}
+
+/** Только данные JSON: Date/классы/буферы не обходим и не пересобираем. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+async function resolveString(value: string, refs: CatalogRefs): Promise<string> {
+  if (!value.startsWith('@')) return value;
+  const match = PLACEHOLDER.exec(value);
+  if (!match) {
+    if (PLACEHOLDER_HEAD.test(value)) {
+      throw new CatalogPlaceholderError(value, 'ссылка не разобрана');
+    }
+    return value;
+  }
+  const kind = match[1];
+  const head = match[2]!;
+  const tail = match[3];
+  switch (kind) {
+    case 'stage':
+      if (tail !== undefined) {
+        throw new CatalogPlaceholderError(value, 'лишний код: у стадии его нет');
+      }
+      return refs.stage(head);
+    case 'type':
+      if (tail !== undefined) {
+        throw new CatalogPlaceholderError(value, 'лишний код: у типа его нет');
+      }
+      return refs.type(head);
+    case 'transition':
+      return tail === undefined ? refs.transition(null, head) : refs.transition(head, tail);
+    case 'template':
+      if (tail === undefined) {
+        throw new CatalogPlaceholderError(
+          value,
+          'нужен код типа: @template:<typeCode>/<templateCode>',
+        );
+      }
+      return refs.template(head, tail);
+    default:
+      throw new CatalogPlaceholderError(value, 'неизвестный вид ссылки');
+  }
+}

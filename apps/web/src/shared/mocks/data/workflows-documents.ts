@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- демо-документы маршрутов (#635): канон мок-мира целиком */
 import type { WorkflowCondition, WorkflowDocument, WorkflowValidator } from '@nodus/contracts';
 
 import {
@@ -34,13 +35,55 @@ const noOpenSubtasks: WorkflowValidator = { kind: 'no_open_subtasks' };
  *  «из любого», в меню, у постановщика (решения владельца 4–6). */
 export const standardDocument: WorkflowDocument = {
   stages: [
-    { ...stageNew, code: 'new', outcome: null, isInitial: true, sortOrder: 0 },
-    { ...stageInProgress, code: 'in_progress', outcome: null, isInitial: false, sortOrder: 0 },
-    { ...stagePaused, code: 'paused', outcome: null, isInitial: false, sortOrder: 0 },
-    { ...stagePostponed, code: 'postponed', outcome: null, isInitial: false, sortOrder: 1 },
-    { ...stageOnControl, code: 'on_control', outcome: null, isInitial: false, sortOrder: 0 },
-    { ...stageDone, code: 'done', outcome: 'success', isInitial: false, sortOrder: 0 },
-    { ...stageCancelled, code: 'cancelled', outcome: 'cancelled', isInitial: false, sortOrder: 1 },
+    { ...stageNew, code: 'new', outcome: null, isInitial: true, resultIssued: false, sortOrder: 0 },
+    {
+      ...stageInProgress,
+      code: 'in_progress',
+      outcome: null,
+      isInitial: false,
+      resultIssued: false,
+      sortOrder: 0,
+    },
+    {
+      ...stagePaused,
+      code: 'paused',
+      outcome: null,
+      isInitial: false,
+      resultIssued: false,
+      sortOrder: 0,
+    },
+    {
+      ...stagePostponed,
+      code: 'postponed',
+      outcome: null,
+      isInitial: false,
+      resultIssued: false,
+      sortOrder: 1,
+    },
+    {
+      ...stageOnControl,
+      code: 'on_control',
+      outcome: null,
+      isInitial: false,
+      resultIssued: false,
+      sortOrder: 0,
+    },
+    {
+      ...stageDone,
+      code: 'done',
+      outcome: 'success',
+      isInitial: false,
+      resultIssued: false,
+      sortOrder: 0,
+    },
+    {
+      ...stageCancelled,
+      code: 'cancelled',
+      outcome: 'cancelled',
+      isInitial: false,
+      resultIssued: false,
+      sortOrder: 1,
+    },
   ],
   /** Действие без смены статуса (#633): демо на мок-контуре и в веб-тестах. */
   actions: [
@@ -51,13 +94,12 @@ export const standardDocument: WorkflowDocument = {
       stageId: stageInProgress.id,
       display: 'button',
       sortOrder: 0,
-      rules: { conditions: [doers], validators: [], postFunctions: [] },
+      rules: { conditions: [doers], validators: [], steps: [] },
       form: {
         enabled: true,
         title: 'Уточнение по задаче',
         sections: [{ kind: 'comment', label: 'Что уточнить', required: true }],
       },
-      steps: [],
     },
   ],
   transitions: [
@@ -70,7 +112,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [doers], validators: [], postFunctions: [] },
+      rules: { conditions: [doers], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -85,7 +127,7 @@ export const standardDocument: WorkflowDocument = {
       rules: {
         conditions: [executor],
         validators: [noOpenSubtasks],
-        postFunctions: [{ kind: 'route_if', when: 'approver_is_actor', toStageId: stageDone.id }],
+        steps: [{ kind: 'route_if', when: 'approver_is_actor', toStageId: stageDone.id }],
       },
       // Окно «Завершение»: участник сдаёт результат; реквизиты карточки
       // (описание, № накладной) здесь не спрашиваются — их правят в карточке.
@@ -117,7 +159,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'button',
       intent: 'service',
       sortOrder: 1,
-      rules: { conditions: [doers], validators: [], postFunctions: [] },
+      rules: { conditions: [doers], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -129,7 +171,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [doers], validators: [], postFunctions: [] },
+      rules: { conditions: [doers], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -141,7 +183,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'button',
       intent: 'service',
       sortOrder: 1,
-      rules: { conditions: [owners], validators: [], postFunctions: [] },
+      rules: { conditions: [owners], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -153,7 +195,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [allHands], validators: [], postFunctions: [] },
+      rules: { conditions: [allHands], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -165,7 +207,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [creator], validators: [noOpenSubtasks], postFunctions: [] },
+      rules: { conditions: [creator], validators: [noOpenSubtasks], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -177,7 +219,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'button',
       intent: 'action',
       sortOrder: 1,
-      rules: { conditions: [creator], validators: [], postFunctions: [] },
+      rules: { conditions: [creator], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -189,7 +231,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'button',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [owners], validators: [], postFunctions: [] },
+      rules: { conditions: [owners], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -201,7 +243,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'menu',
       intent: 'service',
       sortOrder: 0,
-      rules: { conditions: [creator], validators: [], postFunctions: [] },
+      rules: { conditions: [creator], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -213,7 +255,7 @@ export const standardDocument: WorkflowDocument = {
       display: 'button',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [creator], validators: [], postFunctions: [] },
+      rules: { conditions: [creator], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
   ],
@@ -234,7 +276,7 @@ export const quickDocument: WorkflowDocument = {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [executor], validators: [noOpenSubtasks], postFunctions: [] },
+      rules: { conditions: [executor], validators: [noOpenSubtasks], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -246,7 +288,7 @@ export const quickDocument: WorkflowDocument = {
       display: 'button',
       intent: 'action',
       sortOrder: 1,
-      rules: { conditions: [executor], validators: [noOpenSubtasks], postFunctions: [] },
+      rules: { conditions: [executor], validators: [noOpenSubtasks], steps: [] },
       form: { enabled: false, sections: [] },
     },
     ...(
@@ -258,9 +300,23 @@ export const quickDocument: WorkflowDocument = {
 /** Простой документ архивного демо-типа: Ожидает → В работе → Завершена. */
 export const simpleDocument: WorkflowDocument = {
   stages: [
-    { ...stageNew, code: 'new', outcome: null, isInitial: true, sortOrder: 0 },
-    { ...stageInProgress, code: 'in_progress', outcome: null, isInitial: false, sortOrder: 0 },
-    { ...stageDone, code: 'done', outcome: 'success', isInitial: false, sortOrder: 0 },
+    { ...stageNew, code: 'new', outcome: null, isInitial: true, resultIssued: false, sortOrder: 0 },
+    {
+      ...stageInProgress,
+      code: 'in_progress',
+      outcome: null,
+      isInitial: false,
+      resultIssued: false,
+      sortOrder: 0,
+    },
+    {
+      ...stageDone,
+      code: 'done',
+      outcome: 'success',
+      isInitial: false,
+      resultIssued: false,
+      sortOrder: 0,
+    },
   ],
   transitions: [
     {
@@ -272,7 +328,7 @@ export const simpleDocument: WorkflowDocument = {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [executor], validators: [], postFunctions: [] },
+      rules: { conditions: [executor], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
     {
@@ -284,7 +340,7 @@ export const simpleDocument: WorkflowDocument = {
       display: 'primary',
       intent: 'action',
       sortOrder: 0,
-      rules: { conditions: [executor], validators: [], postFunctions: [] },
+      rules: { conditions: [executor], validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     },
   ],

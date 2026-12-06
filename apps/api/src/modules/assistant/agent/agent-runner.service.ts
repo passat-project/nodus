@@ -136,11 +136,24 @@ export class AgentRunnerService {
     return true;
   }
 
+  /** Немедленно прерывает все активные прогоны, SSE и внешние MCP пользователя (SEC-16). */
+  cancelByUser(userId: string): number {
+    let cancelled = 0;
+    for (const run of this.active.values()) {
+      if (run.userId !== userId) continue;
+      run.reason = 'user';
+      run.controller.abort();
+      cancelled += 1;
+    }
+    return cancelled;
+  }
+
   private async execute(params: RunParams): Promise<void> {
     const active: ActiveRun = {
       controller: new AbortController(),
       reason: null,
       sessionId: params.sessionId,
+      userId: params.userId,
     };
     this.active.set(params.runId, active);
     const timer = setTimeout(() => {

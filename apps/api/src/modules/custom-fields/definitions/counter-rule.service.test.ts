@@ -73,6 +73,7 @@ describe('CounterRuleService (#630)', () => {
         processTypeIds: [TYPE],
         projectTypeIds: [],
         nodeKindIds: [],
+        registryIds: [],
         employeeCard: false,
       }),
     ).rejects.toMatchObject({ code: ErrorCode.NUMBER_CONTAINER_UNREACHABLE });
@@ -82,6 +83,7 @@ describe('CounterRuleService (#630)', () => {
         processTypeIds: [],
         projectTypeIds: [PROJECT_TYPE],
         nodeKindIds: [],
+        registryIds: [],
         employeeCard: false,
       }),
     ).rejects.toMatchObject({ code: ErrorCode.NUMBER_CONTAINER_UNREACHABLE });
@@ -91,6 +93,7 @@ describe('CounterRuleService (#630)', () => {
         processTypeIds: [],
         projectTypeIds: [],
         nodeKindIds: [NODE_KIND],
+        registryIds: [],
         employeeCard: false,
       }),
     ).resolves.toBeUndefined();
@@ -103,6 +106,7 @@ describe('CounterRuleService (#630)', () => {
         processTypeIds: [],
         projectTypeIds: [],
         nodeKindIds: [],
+        registryIds: [],
         employeeCard: false,
       }),
     ).rejects.toMatchObject({ code: ErrorCode.NUMBER_TRIGGER_INVALID });
@@ -111,6 +115,7 @@ describe('CounterRuleService (#630)', () => {
         processTypeIds: [],
         projectTypeIds: [],
         nodeKindIds: [NODE_KIND],
+        registryIds: [],
         employeeCard: false,
       }),
     ).resolves.toBeUndefined();
@@ -119,6 +124,7 @@ describe('CounterRuleService (#630)', () => {
         processTypeIds: [],
         projectTypeIds: [],
         nodeKindIds: [NODE_KIND],
+        registryIds: [],
         employeeCard: false,
       }),
     ).rejects.toMatchObject({ code: ErrorCode.NUMBER_TRIGGER_INVALID });

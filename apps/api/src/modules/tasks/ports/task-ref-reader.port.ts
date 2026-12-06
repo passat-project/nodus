@@ -19,8 +19,12 @@ export interface TaskRefViewer {
  *  доступе; `deleted` — мягко удалённая цель («запись удалена»). */
 export interface TaskRefInfo {
   id: string;
+  number?: number;
   name: string;
   deleted: boolean;
+  /** Проект и папка задачи (для проверки согласованности контекста реестров #636). */
+  projectId?: string | null;
+  nodeId?: string | null;
 }
 
 export interface TaskRefReader {
@@ -40,4 +44,8 @@ export interface TaskRefReader {
     viewer: TaskRefViewer,
     opts?: { includeDeleted?: boolean },
   ): Promise<ReadonlySet<string>>;
+
+  /** Список id конфиденциальных и скрытых по типу задач, НЕ видимых актору (#636):
+   *  используется для invoker-rights SQL-фильтрации строк реестров без доступа к таблице tasks. */
+  hiddenTaskIdsFor?(viewer: TaskRefViewer): Promise<string[]>;
 }

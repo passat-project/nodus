@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   effectiveCreationForm,
   ErrorCode,
@@ -20,12 +20,12 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
-import { actorRoles, audienceIds, planHolderIds, taskAccess } from '../access/task-access.js';
-import { Placements } from '../personal/placements.js';
+import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TasksService } from '../tasks/tasks.service.js';
-import { PressRosterService } from '../press/press-roster.service.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import { TaskHoldersService } from '../holders/task-holders.service.js';
 import { ParticipantsRepository } from './participants.repository.js';
 import {
   PROCESS_CATALOG_READER,
@@ -46,14 +46,14 @@ export class ParticipantsService {
   constructor(
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
-    private readonly placements: Placements,
     private readonly query: TasksQueryService,
     private readonly tasks: TasksService,
     private readonly tasksRepo: TasksRepository,
     private readonly repo: ParticipantsRepository,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
-    private readonly press: PressRosterService,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
+    @Optional() private readonly holders?: TaskHoldersService,
   ) {}
 
   async add(user: AuthUser, taskId: string, body: TaskParticipantAddBody): Promise<TaskDetail> {
@@ -73,7 +73,6 @@ export class ParticipantsService {
     if (row.projectId) {
       await this.projects.assertMembersAllowed(row.projectId, [body.userId]);
     }
-    await this.placements.prepare([body.userId]);
     await this.txRunner.run(async (tx) => {
       // Единый порядок блокировок (#541, security): проект → задача.
       // Обратный порядок с правкой задачи давал deadlock 40P01.
@@ -92,18 +91,20 @@ export class ParticipantsService {
       }
       // Смена роли участника при открытом раунде — это снятие/добавление:
       // состав раунда синхронизируется с составом задачи, а не блокирует
-      // изменение карточки (#965).
+      // изменение карточки (#965). Повторное добавление в ту же роль — no-op
+      // без лишней записи истории и повторного уведомления (#440, security).
       const currentRole = fresh.participants.find((p) => p.userId === body.userId)?.role;
+      if (currentRole === body.role) return;
       // Замок записи (#496, Р4): закреплённые «Соисполнители»/«Наблюдатели»
       // меняет только постановщик (или task.edit_locked) с причиной.
       await this.assertParticipantLocked(tx, fresh, body.role, user, body.lockReason);
       await this.repo.assignRole(tx, taskId, body.userId, body.role);
       if (currentRole && currentRole !== body.role) {
-        await this.press.syncRemoved(tx, taskId, [body.userId], user);
+        await this.press.syncRemoved(tx, 'task', taskId, [body.userId], user);
       }
       // Открытый раунд сбора (#434): добавленный участник входит в снимок
       // отметкой «ждём», если источник кнопки его теперь включает.
-      await this.press.syncAdded(tx, taskId, body.userId);
+      await this.press.syncAdded(tx, 'task', taskId, body.userId);
       await this.afterChange(
         tx,
         user.id,
@@ -162,7 +163,7 @@ export class ParticipantsService {
       await this.assertRequiredKept(tx, row.typeId, taskId, role);
       // Открытый раунд: снятый уходит из кворума, не сохраняя доступ к
       // карточке через участие в сборе (#965).
-      await this.press.syncRemoved(tx, taskId, [userId], user);
+      await this.press.syncRemoved(tx, 'task', taskId, [userId], user);
       await this.afterChange(tx, user.id, taskId, [], [userId], lockReason);
     });
     // Снявший себя наблюдатель может потерять видимость — тогда ответ пустой.
@@ -174,12 +175,15 @@ export class ParticipantsService {
    * меняет только постановщик (или `task.edit_locked`) с причиной 3..500;
    * успешная правка пишет `lastChange`. Роль неизвестна (снимают не
    * участника) — замка нет, ответит 404.
+   *
+   * Публичный: им же пользуется шаг кнопки (#634) — системная запись не
+   * обходит замок состава, хотя права нажавшего не наследует.
    */
-  private async assertParticipantLocked(
+  async assertParticipantLocked(
     tx: TransactionClient,
     task: { id: string; creatorId: string; fieldLocks: unknown },
     role: string | undefined,
-    user: AuthUser,
+    user: { id: string; permissions: readonly string[] },
     reason?: string,
   ): Promise<void> {
     if (role !== 'coexecutor' && role !== 'observer') return;
@@ -228,8 +232,8 @@ export class ParticipantsService {
     lockReason?: string,
   ): Promise<void> {
     const task = await this.tasksRepo.findWithParticipants(taskId, tx);
-    await this.placements.sync(tx, task, planHolderIds(task), actorId);
     await this.tasksRepo.touch(tx, taskId);
+    if (this.holders) await this.holders.recompute(tx, taskId);
     await this.eventBus.emit(
       tx,
       TASK_EVENTS.PARTICIPANTS_CHANGED,

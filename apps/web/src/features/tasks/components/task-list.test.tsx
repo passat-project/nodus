@@ -106,6 +106,8 @@ beforeEach(() => {
       const url = String(input);
       // Атрибутные колонки (#632): реестр пуст — строки только системные.
       if (url.includes('/custom-fields/definitions')) return jsonResponse([]);
+      // Каталог стадий (островок массовых действий).
+      if (url.includes('/tasks/stages')) return jsonResponse([STAGE]);
       // Поиск сотрудников (островок массовых действий, пикеры) — пусто.
       if (url.includes('/directory/users')) return jsonResponse({ items: [], nextCursor: null });
       const page: Paginated<TaskListItem> = { items: TASKS, nextCursor: null };

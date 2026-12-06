@@ -23,7 +23,7 @@
     "assistant:surface": "node scripts/assistant-docs.mjs surface",
     "assistant:standard": "node scripts/assistant-docs.mjs standard",
     "diff-coverage": "node scripts/diff-coverage.mjs --base origin/main --threshold 80",
-    "lint": "node --max-old-space-size=6144 ./node_modules/eslint/bin/eslint.js . --max-warnings 39",
+    "lint": "node scripts/lint-monorepo.mjs --max-warnings 39",
     "live-stack": "node scripts/live-stack.mjs",
     "search:reindex": "node apps/api/dist/modules/search/cli/reindex.js",
     "search:perf": "node apps/api/dist/modules/search/perf/measure.js",

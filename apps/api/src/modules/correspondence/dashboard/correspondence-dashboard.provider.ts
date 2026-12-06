@@ -174,8 +174,15 @@ export class CorrespondenceDashboardProvider implements DashboardSourceProvider 
             data: { kind: 'kpi', value: 0, previousValue: null, deltaPercent: null },
           };
         }
+        // Очередь новых писем к регистрации: только открытые входящие без номера —
+        // черновики чужих исходящих (включая конфиденциальные) и закрытые сюда не входят (SEC-17).
         const value = await this.prisma.letter.count({
-          where: { deletedAt: null, registeredAt: null },
+          where: {
+            deletedAt: null,
+            direction: 'incoming',
+            registeredAt: null,
+            systemState: { not: 'closed' },
+          },
         });
         return {
           status: 'ok',

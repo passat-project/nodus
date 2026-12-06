@@ -161,6 +161,7 @@ export function customFieldValueSchemaOf(
     case 'task':
     case 'letter':
     case 'node':
+    case 'registry_row':
       return z.uuid();
     case 'multienum':
     case 'users':

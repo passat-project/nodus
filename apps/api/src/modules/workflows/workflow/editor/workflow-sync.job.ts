@@ -40,6 +40,7 @@ export class WorkflowSyncJob implements OnModuleInit, OnModuleDestroy {
   // конструируют задание без Redis, прод — валидирует env на старте.
   private connection?: Redis;
   private queue?: Queue<SyncJobData>;
+  private workerConnection?: Redis;
   private worker?: Worker<SyncJobData>;
 
   constructor(
@@ -61,11 +62,12 @@ export class WorkflowSyncJob implements OnModuleInit, OnModuleDestroy {
       connection: this.connection,
       prefix: PREFIX,
     });
+    this.workerConnection = duplicateRedisClient(this.connection, 'api:bull:workflow-sync:worker');
     this.worker = new Worker<SyncJobData>(
       WORKFLOW_SYNC_QUEUE,
       async (job) => void (await this.run(job.data)),
       {
-        connection: duplicateRedisClient(this.connection, 'api:bull:workflow-sync:worker'),
+        connection: this.workerConnection,
         prefix: PREFIX,
         concurrency: 1,
       },
@@ -76,6 +78,9 @@ export class WorkflowSyncJob implements OnModuleInit, OnModuleDestroy {
         'Перенос сущностей маршрута упал (повтор с backoff)',
       ),
     );
+    this.worker.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка воркера переноса сущностей маршрута');
+    });
   }
 
   /** Постановка задания (вызывает outbox-обработчик; jobId — дедуп версии). */
@@ -113,6 +118,7 @@ export class WorkflowSyncJob implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
+    this.workerConnection?.disconnect();
     await this.queue?.close();
     this.connection?.disconnect();
   }

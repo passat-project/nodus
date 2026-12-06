@@ -12,6 +12,7 @@ import type {
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
+import type { FormulaRecordData } from './record-values.port.js';
 
 /**
  * Порт формул ячеек атрибутов (#632, Р4/Р10/Р11). Мутации формулы живут у
@@ -88,6 +89,29 @@ export interface FormulaPreviewEntry {
   to: CustomFieldValue | null;
 }
 
+/** Итог материализации формул привязки (`default_formula`) для хоста (BIZ-08). */
+export interface BindingValuesComputation {
+  /** Изменившиеся значения (`null` очищает устаревший/ошибочный результат). */
+  values: Record<string, CustomFieldValue | null>;
+  /** Идентификаторы определений, чьи значения реально изменились. */
+  changedFields: string[];
+}
+
+/** Цель привязки (`process_type`/`project_type`/`node_kind`/`registry_kind`), затронутая событием. */
+export interface BindingFormulaTarget {
+  targetKind: string;
+  targetId: string;
+}
+
+/** Запрос поиска целей привязок, чьи формулы зависят от изменения (BIZ-08). */
+export interface BindingTargetsChangeQuery {
+  targetKind?: string;
+  definitionId?: string;
+  attrNumber?: number;
+  registryId?: string;
+  sourceKind?: 'project' | 'folder' | 'parent' | 'ref' | 'system';
+}
+
 export interface FormulaCells {
   /** Формульное состояние страницы хостов (деталь/списки, Р9): own-ячейки
    *  + формулы типа/вида (Р6). Хосты без формул в результат не попадают.
@@ -98,6 +122,7 @@ export interface FormulaCells {
     hostIds: readonly string[],
     tx?: TransactionClient,
     places?: ReadonlyMap<string, string | null>,
+    actor?: ProjectActor,
   ): Promise<FormulaStateMap>;
 
   /** Эффективная формула ячейки для редактора (GET): своя, иначе формула
@@ -197,19 +222,43 @@ export interface FormulaCells {
 
   /** Вычисление произвольной формулы в контексте хоста без записи (префилл
    *  окна/создания, Р12). `actor` — проверка видимости хоста (Р7);
-   *  `fieldId`/`fieldType` — материализация результата под тип слота. */
+   *  `fieldId`/`fieldType` — материализация результата под тип слота;
+   *  `hostData` — синтетический/удалённый снимок хоста (например `registry_row_deleted`, #636). */
   evaluate(
     hostKind: FormulaHostKind,
     hostId: string,
     ast: FormulaNode,
     opts?: {
       actor?: ProjectActor;
+      trustHost?: boolean;
       fieldId?: string;
       fieldType?: CustomFieldType;
       tx?: TransactionClient;
+      hostData?: FormulaRecordData;
     },
   ): Promise<FormulaComputation>;
 
   /** Уборка ячеек удалённого/архивного хоста (Р4, «смерть связей»). */
   cleanupHost(tx: TransactionClient, hostKind: FormulaHostKind, hostId: string): Promise<void>;
+
+  /**
+   * Материализация формул привязки (`field_bindings.default_formula`) хоста
+   * в системном контексте (BIZ-08): возвращает только изменившиеся значения,
+   * чтобы SQL-фильтры, сортировка, итоги, ВПР и CSV видели актуальные данные.
+   */
+  computeBindingValues?(
+    tx: TransactionClient,
+    hostKind: FormulaHostKind,
+    hostId: string,
+    opts?: { placeId?: string | null },
+  ): Promise<BindingValuesComputation>;
+
+  /**
+   * Поиск целей привязки (`process_type`/`project_type`/`node_kind`/`registry_kind`),
+   * чьи формулы привязки зависят от изменённого определения/атрибута/источника (BIZ-08).
+   */
+  bindingTargetsForChange?(
+    query: BindingTargetsChangeQuery,
+    tx?: TransactionClient,
+  ): Promise<BindingFormulaTarget[]>;
 }

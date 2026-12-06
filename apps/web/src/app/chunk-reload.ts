@@ -11,11 +11,13 @@
  * общий флаг делает их идемпотентными — кто первый заметил, тот и
  * перезагружает, второй вызов цикла не создаёт.
  */
+import { safeSessionGet, safeSessionRemove, safeSessionSet } from '../shared/lib/safe-storage.js';
+
 const CHUNK_RELOAD_KEY = 'nodus-chunk-reload';
 
 /** Успешная загрузка чанка: цепочка «ошибка → reload → успех» завершена. */
 export function markChunkLoaded(): void {
-  sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+  safeSessionRemove(CHUNK_RELOAD_KEY);
 }
 
 /**
@@ -32,12 +34,12 @@ export function markChunkLoaded(): void {
 export function reloadOnceOnChunkError(
   reload: () => void = () => window.location.reload(),
 ): boolean {
-  if (!sessionStorage.getItem(CHUNK_RELOAD_KEY)) {
-    sessionStorage.setItem(CHUNK_RELOAD_KEY, '1');
+  if (!safeSessionGet(CHUNK_RELOAD_KEY)) {
+    safeSessionSet(CHUNK_RELOAD_KEY, '1');
     reload();
     return true;
   }
-  sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+  safeSessionRemove(CHUNK_RELOAD_KEY);
   return false;
 }
 

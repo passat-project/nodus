@@ -2,13 +2,26 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { WorkflowRulesReaderProvider } from './workflow-rules-reader.provider.js';
 
-const row = (rules: unknown, intent = 'action') => ({
+const row = (rules: unknown, intent = 'action', kind = 'transition') => ({
   workflowId: 'wf-1',
+  kind,
   transitionId: 'tr-1',
   fromStageId: null,
   toStageId: 'stage-1',
   toStageSystemState: 'closed',
   intent,
+  rules,
+});
+
+/** Строка действия (#633): цели и статуса цели нет, intent — action. */
+const actionRow = (rules: unknown) => ({
+  workflowId: 'wf-1',
+  kind: 'action',
+  transitionId: 'act-1',
+  fromStageId: 'stage-1',
+  toStageId: null,
+  toStageSystemState: null,
+  intent: 'action',
   rules,
 });
 
@@ -20,7 +33,7 @@ const deciderRules = {
     },
   ],
   validators: [],
-  postFunctions: [],
+  steps: [],
 };
 
 describe('WorkflowRulesReaderProvider (#433)', () => {
@@ -30,10 +43,28 @@ describe('WorkflowRulesReaderProvider (#433)', () => {
     await expect(provider.deciderTransitions('task')).resolves.toEqual([
       {
         workflowId: 'wf-1',
+        kind: 'transition',
         transitionId: 'tr-1',
         fromStageId: null,
         toStageId: 'stage-1',
         toStageSystemState: 'closed',
+        intent: 'action',
+        sources: deciderRules.conditions.map((condition) => condition.source),
+      },
+    ]);
+  });
+
+  it('действие с decider_in попадает в выдачу без цели перехода (#634)', async () => {
+    const prisma = { $queryRaw: vi.fn(async () => [actionRow(deciderRules)]) };
+    const provider = new WorkflowRulesReaderProvider(prisma as never);
+    await expect(provider.deciderTransitions('task')).resolves.toEqual([
+      {
+        workflowId: 'wf-1',
+        kind: 'action',
+        transitionId: 'act-1',
+        fromStageId: 'stage-1',
+        toStageId: null,
+        toStageSystemState: null,
         intent: 'action',
         sources: deciderRules.conditions.map((condition) => condition.source),
       },

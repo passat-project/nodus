@@ -35,9 +35,9 @@ export class ProjectSecretPreviewService {
     if (!isManagement(rows, user)) {
       throw DomainException.forbidden('Only project management can manage members');
     }
-    // viewerId фильтрует конфиденциальные задачи (#461): чужую задачу
-    // руководитель не видит даже в списках; конвертация идёт без фильтра.
-    const staffing = await this.tasks.staffingOf(projectId, { viewerId: user.id });
+    // viewer фильтрует конфиденциальные задачи и ограниченные типы (#461, #437):
+    // чужую задачу руководитель не видит даже в сводках; конвертация идёт без фильтра.
+    const staffing = await this.tasks.staffingOf(projectId, { viewer: user });
     const byUser = new Map<string, { roles: Set<ProjectSecretPreviewRole>; taskCount: number }>();
     for (const holder of staffing.holders) {
       byUser.set(holder.userId, { roles: new Set(holder.roles), taskCount: holder.taskCount });

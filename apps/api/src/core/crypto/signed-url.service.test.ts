@@ -80,4 +80,20 @@ describe('SignedUrlService (#57, ADR-0013)', () => {
     expect(service.verify('file-1:office', officeExp, officeSig)).toBe(true);
     expect(service.verify('file-1', officeExp, officeSig)).toBe(false);
   });
+
+  it('version и короткий ttlSeconds закрепляют ?v= и не раздувают exp до часа (SEC-07)', () => {
+    const service = new SignedUrlService(ENV);
+    const url = service.fileContentUrl('file-1', { version: 3, ttlSeconds: 1_800 });
+    const parsed = new URL(url, 'http://portal');
+    expect(parsed.searchParams.get('v')).toBe('3');
+    const exp = Number(parsed.searchParams.get('exp'));
+    const sig = parsed.searchParams.get('sig') ?? '';
+    expect(exp % 300).toBe(0);
+    const remaining = exp - Math.floor(Date.now() / 1000);
+    expect(remaining).toBeGreaterThanOrEqual(1_800);
+    expect(remaining).toBeLessThanOrEqual(2_100);
+    expect(service.verify('file-1:v3', exp, sig)).toBe(true);
+    expect(service.verify('file-1:v4', exp, sig)).toBe(false);
+    expect(service.verify('file-1', exp, sig)).toBe(false);
+  });
 });

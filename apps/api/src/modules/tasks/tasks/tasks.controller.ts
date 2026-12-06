@@ -23,17 +23,20 @@ import {
   changeTaskTypeBodySchema,
   createSubtaskBodySchema,
   createTaskBodySchema,
+  hasListExt,
   lockReasonQuerySchema,
   taskFormulaBodySchema,
   formulaMovePreviewResponseSchema,
   formulaResponseSchema,
+  listResultSchema,
   listTasksQuerySchema,
-  paginatedSchema,
   taskBranchSchema,
   taskBulkBodySchema,
   taskBulkResultSchema,
+  taskCountersSchema,
   taskDetailSchema,
   taskListItemSchema,
+  taskStagesQuerySchema,
   taskStageWithCountSchema,
   taskUpdateBodySchema,
   type AuthUser,
@@ -43,14 +46,16 @@ import {
   type TaskFormulaBody,
   type FormulaMovePreviewResponse,
   type FormulaResponse,
+  type ListResult,
   type ListTasksQuery,
   type LockReasonQuery,
-  type Paginated,
   type TaskBranch,
   type TaskBulkBody,
   type TaskBulkResult,
+  type TaskCounters,
   type TaskDetail,
   type TaskListItem,
+  type TaskStagesQuery,
   type TaskStageWithCount,
   type TaskUpdateBody,
 } from '@nodus/contracts';
@@ -63,10 +68,12 @@ import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
 import { BulkService } from '../bulk/bulk.service.js';
+import { TaskCountersService } from '../holders/task-counters.service.js';
 import { TaskTypeChangeService } from '../types/task-type-change.service.js';
 import { TaskEditService } from './task-edit.service.js';
 import { TaskFormulaService } from './task-formula.service.js';
 import { TasksQueryService } from './tasks-query.service.js';
+import { TasksExtService } from './tasks-ext.service.js';
 import { TasksService } from './tasks.service.js';
 
 const uuid = new ZodValidationPipe(z.uuid());
@@ -74,13 +81,9 @@ const uuid = new ZodValidationPipe(z.uuid());
  *  папки. Схема локальная — тело живёт только у dry-run маршрута. */
 const taskMovePreviewBodySchema = z.object({ nodeId: z.uuid().nullable() }).strict();
 type TaskMovePreviewBody = z.infer<typeof taskMovePreviewBodySchema>;
-const scopeQuery = z.object({
-  scope: z.enum(['mine', 'all']).default('mine'),
-  typeId: z.uuid().optional(),
-});
 
 /**
- * Задачи (`/api/v1/tasks`, #37): фиды обеих осей, каталоги, CRUD, ветка,
+ * Задачи (`/api/v1/tasks`, #37): фиды, счётчики, каталоги стадий, CRUD, ветка,
  * подзадачи, массовые операции. Модуль за флагом `tasks` (I10).
  */
 @ApiTags('tasks')
@@ -92,21 +95,38 @@ export class TasksController {
     private readonly tasks: TasksService,
     private readonly edit: TaskEditService,
     private readonly query: TasksQueryService,
+    private readonly ext: TasksExtService,
+    private readonly countersService: TaskCountersService,
     private readonly bulk: BulkService,
     private readonly typeChange: TaskTypeChangeService,
     private readonly formulas: TaskFormulaService,
   ) {}
 
   @Get()
-  @ApiOperation({ summary: 'Список/фид колонки задач (курсор, видимость, фильтры)' })
-  @ApiOkResponse({ standardSchema: paginatedSchema(taskListItemSchema) })
-  @ApiErrors(400, 401)
+  @ApiOperation({
+    summary:
+      'Список/фид задач (курсор, видимость, фильтры); ?filter/&sort/&group/&totals (#435) — ext-конвейер: серверная сортировка по любой колонке, группы и итоги по всей выборке',
+  })
+  @ApiOkResponse({ standardSchema: listResultSchema(taskListItemSchema) })
+  @ApiErrors(400, 401, 422)
   list(
     @GetUser() user: AuthUser,
     @Query({ schema: listTasksQuerySchema, pipes: [new ZodValidationPipe(listTasksQuerySchema)] })
     q: ListTasksQuery,
-  ): Promise<Paginated<TaskListItem>> {
-    return this.query.list(user, q);
+  ): Promise<ListResult<TaskListItem>> {
+    // Расширение (#435): любой из filter/sort/group/totals переключает список
+    // на ext-конвейер; без них — прежний путь (структурно совместим).
+    return hasListExt(q) ? this.ext.list(user, q) : this.query.list(user, q);
+  }
+
+  @Get('counters')
+  @ApiOperation({
+    summary: 'Счётчик задач, требующих действия пользователя прямо сейчас (бейдж рейки, #438)',
+  })
+  @ApiOkResponse({ standardSchema: taskCountersSchema })
+  @ApiErrors(401)
+  counters(@GetUser() user: AuthUser): Promise<TaskCounters> {
+    return this.countersService.counters(user);
   }
 
   @Get('stages')
@@ -117,10 +137,10 @@ export class TasksController {
   @ApiErrors(400, 401)
   stages(
     @GetUser() user: AuthUser,
-    @Query({ schema: scopeQuery, pipes: [new ZodValidationPipe(scopeQuery)] })
-    q: z.infer<typeof scopeQuery>,
+    @Query({ schema: taskStagesQuerySchema, pipes: [new ZodValidationPipe(taskStagesQuerySchema)] })
+    q: TaskStagesQuery,
   ): Promise<TaskStageWithCount[]> {
-    return this.query.stages(user, q.scope, q.typeId);
+    return this.query.stages(user, q);
   }
 
   @Post(':id/type')
@@ -231,10 +251,7 @@ export class TasksController {
     @GetUser() user: AuthUser,
     @Param('id', uuid) id: string,
     @Param('fieldId', uuid) fieldId: string,
-    @Body({
-      schema: taskFormulaBodySchema,
-      pipes: [new ZodValidationPipe(taskFormulaBodySchema)],
-    })
+    @Body({ schema: taskFormulaBodySchema, pipes: [new ZodValidationPipe(taskFormulaBodySchema)] })
     body: TaskFormulaBody,
   ): Promise<FormulaResponse> {
     return this.formulas.save(user, id, fieldId, body.ast, body.lockReason);
@@ -252,10 +269,7 @@ export class TasksController {
     @GetUser() user: AuthUser,
     @Param('id', uuid) id: string,
     @Param('fieldId', uuid) fieldId: string,
-    @Query({
-      schema: lockReasonQuerySchema,
-      pipes: [new ZodValidationPipe(lockReasonQuerySchema)],
-    })
+    @Query({ schema: lockReasonQuerySchema, pipes: [new ZodValidationPipe(lockReasonQuerySchema)] })
     q: LockReasonQuery,
   ): Promise<void> {
     return this.formulas.remove(user, id, fieldId, q.lockReason);

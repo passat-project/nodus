@@ -129,7 +129,16 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
       );
     }
 
-    const issues = await this.validator.validate(definitions, input, tx, args.actor);
+    const validateOpts =
+      args.trusted || args.trustedFieldIds
+        ? {
+            ...(args.trusted ? { trusted: true } : {}),
+            ...(args.trustedFieldIds ? { trustedFieldIds: args.trustedFieldIds } : {}),
+          }
+        : undefined;
+    const issues = validateOpts
+      ? await this.validator.validate(definitions, input, tx, args.actor, validateOpts)
+      : await this.validator.validate(definitions, input, tx, args.actor);
     if (issues.length > 0) throw invalidValues(issues);
     return { ...cleanDefaults, ...input };
   }
@@ -167,12 +176,16 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     // снятие привязки не должно блокировать уборку старого значения (Р8).
     const unbound = unboundIssues(all, definitions, changed);
     if (unbound.length > 0) throw invalidValues(unbound);
-    const issues = await this.validator.validate(
-      definitions,
-      changed,
-      tx,
-      args.trusted ? undefined : args.actor,
-    );
+    const validateOpts =
+      args.trusted || args.trustedFieldIds
+        ? {
+            ...(args.trusted ? { trusted: true } : {}),
+            ...(args.trustedFieldIds ? { trustedFieldIds: args.trustedFieldIds } : {}),
+          }
+        : undefined;
+    const issues = validateOpts
+      ? await this.validator.validate(definitions, changed, tx, args.actor, validateOpts)
+      : await this.validator.validate(definitions, changed, tx, args.actor);
     if (issues.length > 0) throw invalidValues(issues);
 
     const next: CustomFieldValues = { ...args.current };
@@ -226,6 +239,33 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     }
     await this.repository.syncTargets(target.kind, target.id, fieldIds, removedFieldIds, tx);
   }
+
+  /** Идемпотентная допривязка системных атрибутов (в т.ч. к `process_type`, #464). */
+  async ensureBindings(
+    target: RegistryTarget,
+    fieldIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<void> {
+    if (target.kind === 'employee') {
+      throw new Error('employee card has no place bindings');
+    }
+    await this.repository.ensureBindings(target.kind, target.id, fieldIds, tx);
+  }
+
+  /** Копирует привязки места (включая `defaultFormula` и `numberOnCreate`) при копировании типа. */
+  async copyPlaceBindings(
+    from: PlaceTarget,
+    to: PlaceTarget,
+    tx?: TransactionClient,
+  ): Promise<void> {
+    if ((from as { kind: string }).kind === 'employee' || from.kind !== to.kind) {
+      throw new Error('incompatible place binding copy targets');
+    }
+    if (from.kind === 'process_type') {
+      throw new Error('process_type uses copyTypeBindings');
+    }
+    await this.repository.copyBindings(from.kind, from.id, to.id, tx);
+  }
 }
 
 /** Привязано ли определение к месту (Р3): строка field_bindings. */
@@ -238,6 +278,8 @@ function boundTo(target: RegistryTarget): (definition: CustomFieldDefinition) =>
         return definition.bindings.projectTypeIds.includes(target.id);
       case 'node_kind':
         return definition.bindings.nodeKindIds.includes(target.id);
+      case 'registry_kind':
+        return definition.bindings.registryIds.includes(target.id);
       case 'employee':
         return definition.bindings.employeeCard;
     }

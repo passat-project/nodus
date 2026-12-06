@@ -33,6 +33,7 @@ import {
 import { placeOfTask, segmentReaderOfTask } from '../../../../shared/mocks/data/numbering-store.js';
 import { planNumbers } from '../../../../shared/mocks/data/numbering-create.js';
 import { numberingFailureResponse } from '../../../../shared/custom-fields/mocks/numbering-responses.js';
+import { stripValidatorOverride } from '../../../../shared/workflow/transition-window/validator-dto.js';
 import {
   applyForm,
   blockedByOf,
@@ -80,7 +81,7 @@ export function transitionsOf(task: TaskListItem): WorkflowTransition[] {
     if (t.fromStageId === null && closed) continue; // «итог → итог» скрыт
     // Само-петля без пост-действий — шум; с пост-действием («Выдать в
     // печать» #630) кнопка меняет запись, не меняя статус — показываем.
-    if (t.toStageId === task.stage.id && t.rules.postFunctions.length === 0) continue;
+    if (t.toStageId === task.stage.id && t.rules.steps.length === 0) continue;
     // Коллективная кнопка (#434): уже нажавшему/не-участнику она не видна;
     // после кворума перехода в списке уже нет — задачу двигает движок.
     if (press && t.id === press.transitionId && !press.canSubmit) continue;
@@ -99,7 +100,7 @@ export function transitionsOf(task: TaskListItem): WorkflowTransition[] {
       blockedBy: blockedByOf(task, route, t.id),
       canOverride: true,
       form: t.form.enabled ? t.form : null,
-      validators: t.rules.validators,
+      validators: t.rules.validators.map(stripValidatorOverride),
     };
     (t.fromStageId === null ? anyFrom : own).push(item);
   }
@@ -125,7 +126,7 @@ export function resolveTarget(
 ): TaskStage {
   const route = documentOfTask(task);
   const doc = route.transitions.find((t) => t.id === transition.id);
-  const routeIf = doc?.rules.postFunctions.find((p) => p.kind === 'route_if');
+  const routeIf = doc?.rules.steps.find((p) => p.kind === 'route_if');
   if (routeIf?.kind === 'route_if' && route.stages.some((s) => s.id === routeIf.toStageId)) {
     const skip =
       routeIf.when === 'creator_is_assignee'
@@ -210,7 +211,7 @@ export const tasksTransitionsHandlers = [
     // тратится (как откат транзакции сервера). Поле, где номер уже есть,
     // кнопка не трогает: кто первым заполнил — тот выдал.
     const docTransition = documentOfTask(task).transitions.find((t) => t.id === transition.id);
-    const assignFieldIds = (docTransition?.rules.postFunctions ?? [])
+    const assignFieldIds = (docTransition?.rules.steps ?? [])
       .filter(
         (pf): pf is { kind: 'assign_number'; fieldId?: string } => pf.kind === 'assign_number',
       )

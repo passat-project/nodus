@@ -46,13 +46,16 @@ export class UrgentRepeatWorker implements OnModuleInit, OnModuleDestroy {
     if (isWorkersDisabled()) return;
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = createRedisClient(url, 'api:bull:notification-repeat:worker', {
-      maxRetriesPerRequest: null,
-    });
-    this.worker = new Worker<{ notificationId: string }>(
+    this.connection = createRedisClient(
+      url,
+      'api:bull:notification-repeat:worker',
+      { maxRetriesPerRequest: null },
+      { heartbeat: false },
+    );
+    this.worker = new Worker<{ notificationId: string; attempt?: number }>(
       URGENT_REPEAT_QUEUE,
       async (job) => {
-        await this.remind(job.data.notificationId);
+        await this.remind(job.data.notificationId, job.data.attempt ?? 1);
       },
       { connection: this.connection, concurrency: 4, prefix: URGENT_QUEUE_PREFIX },
     );
@@ -65,7 +68,7 @@ export class UrgentRepeatWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Один такт повтора — public для интеграционных тестов. */
-  async remind(notificationId: string): Promise<'stop' | 'sent' | 'expired'> {
+  async remind(notificationId: string, currentAttempt = 1): Promise<'stop' | 'sent' | 'expired'> {
     const row = await this.repo.findRaw(notificationId);
     if (!row || row.priority !== 'urgent') return 'stop';
     if (row.ack_at || row.repeats_stopped_at || row.read_at) return 'stop';
@@ -76,7 +79,10 @@ export class UrgentRepeatWorker implements OnModuleInit, OnModuleDestroy {
       return 'expired';
     }
 
-    const nextAttempt = Math.max(1, Math.floor(elapsedSec / urgentRepeatSec()));
+    // Номер попытки монотонно растёт даже при раннем срабатывании таймера BullMQ,
+    // чтобы следующий jobId никогда не совпал с текущей/предыдущей задачей.
+    const attempt = Math.max(currentAttempt, Math.floor(elapsedSec / urgentRepeatSec()), 1);
+    const nextAttempt = attempt + 1;
     await this.txRunner.run(async (tx) => {
       await this.eventBus.emit(
         tx,
@@ -95,7 +101,7 @@ export class UrgentRepeatWorker implements OnModuleInit, OnModuleDestroy {
             preview: row.preview,
             actorName: null,
           },
-          attempt: nextAttempt,
+          attempt,
           seq: Number(row.seq),
         },
         { actorId: null, aggregateType: 'notification', aggregateId: row.id },

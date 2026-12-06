@@ -21,6 +21,7 @@ describe('Закалка OCR, FileText и FileStorage (#1264)', () => {
     const provider = new FileStorageProvider(
       driver as never,
       repository as never,
+      {} as never,
       {
         bucket: 'nodus-files',
       } as never,
