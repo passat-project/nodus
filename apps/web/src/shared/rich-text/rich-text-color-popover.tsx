@@ -69,7 +69,8 @@ export function RichTextColorPopover({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        sideOffset={6}
+        sideOffset={8}
+        onPointerDown={(event) => event.stopPropagation()}
         onOpenAutoFocus={(event) => event.preventDefault()}
         onCloseAutoFocus={(event) => event.preventDefault()}
         onFocusOutside={(event) => {
@@ -77,14 +78,14 @@ export function RichTextColorPopover({
             event.preventDefault();
           }
         }}
-        className="z-70 w-56 rounded-xl border border-border bg-popover p-2.5 shadow-md"
+        className="pointer-events-auto z-[90] w-56 rounded-xl border border-border bg-popover p-2.5 shadow-md"
       >
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           <div>
-            <div className="mb-1.5 text-label-xs font-medium text-muted-foreground">
+            <div className="mb-2 text-label-xs font-medium text-muted-foreground">
               {t.textColorHeading}
             </div>
-            <div className="grid grid-cols-8 gap-1">
+            <div className="grid grid-cols-8 place-items-center gap-1">
               <button
                 type="button"
                 title={t.colorDefault}
@@ -92,11 +93,11 @@ export function RichTextColorPopover({
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => pickColor(null)}
                 className={cn(
-                  'flex size-6 items-center justify-center rounded-md border border-border text-xs font-semibold text-foreground transition-colors hover:bg-accent',
-                  activeColor === null && 'ring-1 ring-primary',
+                  'flex size-5 items-center justify-center rounded-full bg-foreground text-background transition-transform hover:scale-110',
+                  activeColor === null && 'ring-2 ring-primary ring-offset-1 ring-offset-popover',
                 )}
               >
-                {activeColor === null ? <Check className="size-3" /> : 'A'}
+                {activeColor === null ? <Check className="size-3" strokeWidth={2.5} /> : null}
               </button>
               {RICH_TEXT_COLORS.map((tone) => (
                 <button
@@ -104,24 +105,25 @@ export function RichTextColorPopover({
                   type="button"
                   title={t.colors[tone]}
                   aria-label={`${t.textColorHeading}: ${t.colors[tone]}`}
+                  data-rt-swatch={tone}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => pickColor(tone)}
                   className={cn(
-                    'flex size-6 items-center justify-center rounded-md border border-border text-xs font-semibold transition-colors hover:bg-accent',
-                    activeColor === tone && 'ring-1 ring-primary',
+                    'flex size-5 items-center justify-center rounded-full text-white transition-transform hover:scale-110',
+                    activeColor === tone && 'ring-2 ring-primary ring-offset-1 ring-offset-popover',
                   )}
                 >
-                  <span data-rt-color={tone}>A</span>
+                  {activeColor === tone ? <Check className="size-3" strokeWidth={2.5} /> : null}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="border-t border-border pt-2">
-            <div className="mb-1.5 text-label-xs font-medium text-muted-foreground">
+          <div className="border-t border-border pt-2.5">
+            <div className="mb-2 text-label-xs font-medium text-muted-foreground">
               {t.highlightHeading}
             </div>
-            <div className="grid grid-cols-8 gap-1">
+            <div className="grid grid-cols-8 place-items-center gap-1">
               <button
                 type="button"
                 title={t.highlightNone}
@@ -129,11 +131,11 @@ export function RichTextColorPopover({
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => pickHighlight(null)}
                 className={cn(
-                  'flex size-6 items-center justify-center rounded-md border border-border text-xs text-muted-foreground transition-colors hover:bg-accent',
-                  activeBg === null && 'ring-1 ring-primary',
+                  'relative flex size-5.5 items-center justify-center overflow-hidden rounded-md border border-border bg-card transition-transform hover:scale-110',
+                  activeBg === null && 'ring-2 ring-primary ring-offset-1 ring-offset-popover',
                 )}
               >
-                {activeBg === null ? <Check className="size-3 text-foreground" /> : '∅'}
+                <span aria-hidden className="h-[1.5px] w-5 -rotate-45 bg-destructive/75" />
               </button>
               {RICH_TEXT_COLORS.map((tone) => (
                 <button
@@ -141,19 +143,15 @@ export function RichTextColorPopover({
                   type="button"
                   title={t.colors[tone]}
                   aria-label={`${t.highlightHeading}: ${t.colors[tone]}`}
+                  data-rt-bg-swatch={tone}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => pickHighlight(tone)}
                   className={cn(
-                    'flex size-6 items-center justify-center rounded-md border border-border transition-colors hover:opacity-90',
-                    activeBg === tone && 'ring-1 ring-primary',
+                    'flex size-5.5 items-center justify-center rounded-md border border-border/70 text-foreground transition-transform hover:scale-110',
+                    activeBg === tone && 'ring-2 ring-primary ring-offset-1 ring-offset-popover',
                   )}
                 >
-                  <span
-                    data-rt-bg={tone}
-                    className="flex size-4 items-center justify-center rounded text-[11px] font-medium text-foreground"
-                  >
-                    A
-                  </span>
+                  {activeBg === tone ? <Check className="size-3" strokeWidth={2.5} /> : null}
                 </button>
               ))}
             </div>

@@ -183,129 +183,123 @@ function endsWithSpace(piece: InlinePiece | undefined): boolean {
   return /\s$/.test(piece.node.value ?? '');
 }
 
-/** Собирает вложенные узлы цвета, маркера и подчёркивания из потока InlinePiece. */
-function parseInlineFormatting(children: MdastNode[]): MdastNode[] {
-  const pieces = tokenizeChildren(children);
-  return resolveRange(pieces, 0, pieces.length);
+/** Максимальная глубина вложенных форматирующих тегов (защита от stack/DOM DoS). */
+const MAX_NESTING_DEPTH = 8;
+
+/** Оборачивает разобранный фрагмент в MDAST-узел цвета, маркера или подчёркивания. */
+function wrapFormattedNode(piece: InlinePiece, children: MdastNode[]): MdastNode {
+  if (piece.kind === 'open') {
+    return piece.tag === 'c'
+      ? {
+          type: 'nodusColor',
+          data: { hName: 'span', hProperties: { dataRtColor: piece.tone } },
+          children,
+        }
+      : {
+          type: 'nodusHighlight',
+          data: { hName: 'mark', hProperties: { dataRtBg: piece.tone } },
+          children,
+        };
+  }
+  return piece.kind === 'delim' && piece.delim === '++'
+    ? {
+        type: 'nodusUnderline',
+        data: { hName: 'u', hProperties: { dataRtU: '' } },
+        children,
+      }
+    : {
+        type: 'nodusHighlight',
+        data: { hName: 'mark', hProperties: { dataRtBg: 'yellow' } },
+        children,
+      };
 }
 
-/** Разбирает диапазон `[from, to)` в массив MDAST-узлов (линейно с ограничением глубины). */
-function resolveRange(pieces: InlinePiece[], from: number, to: number): MdastNode[] {
-  const out: MdastNode[] = [];
-  let i = from;
+/**
+ * За один линейный проход O(N) находит пары (open → close) для `{c:}`, `{bg:}`, `++`, `==`.
+ * Делимитеры `++`/`==` не пересекают перенос строки и проверяют отсутствие пробела у границ.
+ */
+function computeMatchMap(pieces: InlinePiece[]): Int32Array {
+  const matchClose = new Int32Array(pieces.length).fill(-1);
+  const openC: number[] = [];
+  const openBg: number[] = [];
+  let openPlus = -1;
+  let openEq = -1;
 
-  while (i < to) {
+  for (let i = 0; i < pieces.length; i += 1) {
     const piece = pieces[i]!;
     if (piece.kind === 'node') {
-      out.push(piece.node);
-      i += 1;
+      if (piece.node.type === 'text' && piece.node.value?.includes('\n')) {
+        openPlus = -1;
+        openEq = -1;
+      }
       continue;
     }
-
     if (piece.kind === 'open') {
-      const closeIdx = findMatchingCloseTag(pieces, i + 1, to, piece.tag);
-      if (closeIdx !== -1) {
-        const inner = resolveRange(pieces, i + 1, closeIdx);
-        out.push(
-          piece.tag === 'c'
-            ? {
-                type: 'nodusColor',
-                data: {
-                  hName: 'span',
-                  hProperties: { dataRtColor: piece.tone },
-                },
-                children: inner,
-              }
-            : {
-                type: 'nodusHighlight',
-                data: {
-                  hName: 'mark',
-                  hProperties: { dataRtBg: piece.tone },
-                },
-                children: inner,
-              },
-        );
-        i = closeIdx + 1;
-        continue;
-      }
-      out.push({ type: 'text', value: piece.raw });
-      i += 1;
+      (piece.tag === 'c' ? openC : openBg).push(i);
+      continue;
+    }
+    if (piece.kind === 'close') {
+      const stack = piece.tag === 'c' ? openC : openBg;
+      if (stack.length > 0) matchClose[stack.pop()!] = i;
+      continue;
+    }
+    // Делимитеры `++` / `==`: закрываем активный слот, если внутри есть контент без пробела у края.
+    const isPlus = piece.delim === '++';
+    const opened = isPlus ? openPlus : openEq;
+    if (opened !== -1 && i > opened + 1 && !endsWithSpace(pieces[i - 1])) {
+      matchClose[opened] = i;
+      if (isPlus) openPlus = -1;
+      else openEq = -1;
+    } else if (i + 1 < pieces.length && !startsWithSpace(pieces[i + 1])) {
+      if (isPlus) openPlus = i;
+      else openEq = i;
+    }
+  }
+  return matchClose;
+}
+
+/**
+ * Собирает вложенные узлы цвета, маркера и подчёркивания из потока `InlinePiece`
+ * итеративным стековым проходом O(N) без рекурсии и с жёстким потолком глубины `MAX_NESTING_DEPTH`.
+ */
+function parseInlineFormatting(children: MdastNode[]): MdastNode[] {
+  const pieces = tokenizeChildren(children);
+  const matchClose = computeMatchMap(pieces);
+
+  const frames: Array<{ closeIdx: number; piece: InlinePiece | null; children: MdastNode[] }> = [
+    { closeIdx: pieces.length, piece: null, children: [] },
+  ];
+
+  for (let i = 0; i < pieces.length; i += 1) {
+    const top = frames[frames.length - 1]!;
+    if (frames.length > 1 && i === top.closeIdx) {
+      frames.pop();
+      frames[frames.length - 1]!.children.push(wrapFormattedNode(top.piece!, top.children));
       continue;
     }
 
-    if (piece.kind === 'delim') {
-      const closeIdx = findMatchingDelim(pieces, i + 1, to, piece.delim);
-      if (
-        closeIdx !== -1 &&
-        !startsWithSpace(pieces[i + 1]) &&
-        !endsWithSpace(pieces[closeIdx - 1])
-      ) {
-        const inner = resolveRange(pieces, i + 1, closeIdx);
-        out.push(
-          piece.delim === '++'
-            ? {
-                type: 'nodusUnderline',
-                data: { hName: 'u', hProperties: { dataRtU: '' } },
-                children: inner,
-              }
-            : {
-                type: 'nodusHighlight',
-                data: { hName: 'mark', hProperties: { dataRtBg: 'yellow' } },
-                children: inner,
-              },
-        );
-        i = closeIdx + 1;
-        continue;
-      }
-      out.push({ type: 'text', value: piece.raw });
-      i += 1;
+    const piece = pieces[i]!;
+    if (piece.kind === 'node') {
+      top.children.push(piece.node);
       continue;
     }
 
-    // Непарный закрывающий тег остаётся обычным текстом.
-    out.push({ type: 'text', value: piece.raw });
-    i += 1;
+    const closeIdx = matchClose[i]!;
+    if (
+      (piece.kind === 'open' || piece.kind === 'delim') &&
+      closeIdx !== -1 &&
+      closeIdx < top.closeIdx &&
+      frames.length <= MAX_NESTING_DEPTH
+    ) {
+      frames.push({ closeIdx, piece, children: [] });
+      continue;
+    }
+
+    // Непарный, перехлёстнувшийся или превысивший лимит глубины тег остаётся текстом.
+    top.children.push({ type: 'text', value: piece.raw });
   }
 
-  return out;
-}
-
-/** Находит парный закрывающий `{/c}` или `{/bg}` с учётом вложенности того же тега. */
-function findMatchingCloseTag(
-  pieces: InlinePiece[],
-  from: number,
-  to: number,
-  tag: 'c' | 'bg',
-): number {
-  let depth = 1;
-  for (let i = from; i < to; i += 1) {
-    const p = pieces[i]!;
-    if (p.kind === 'open' && p.tag === tag) depth += 1;
-    else if (p.kind === 'close' && p.tag === tag) {
-      depth -= 1;
-      if (depth === 0) return i;
-    }
-  }
-  return -1;
-}
-
-/** Находит парный делимитер `++` или `==` в пределах одной строки (без `\n`). */
-function findMatchingDelim(
-  pieces: InlinePiece[],
-  from: number,
-  to: number,
-  delim: '++' | '==',
-): number {
-  for (let i = from; i < to; i += 1) {
-    const p = pieces[i]!;
-    if (p.kind === 'node' && p.node.type === 'text' && p.node.value?.includes('\n')) {
-      return -1;
-    }
-    if (p.kind === 'delim' && p.delim === delim && i > from) {
-      return i;
-    }
-  }
-  return -1;
+  return frames[0]!.children;
 }
 
 /** Преобразует одиночные `\n` в текстовых узлах в `break`-узлы (`<br>`). */

@@ -1,4 +1,5 @@
 import type { Editor } from '@tiptap/react';
+import { createPortal } from 'react-dom';
 import { Bold, Code, Heading2, Heading3, Italic, Strikethrough, Underline } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -11,9 +12,15 @@ const t = ui.richText;
 interface BubblePos {
   top: number;
   left: number;
+  placement: 'top' | 'bottom';
 }
 
-/** Вычисляет позицию плавающей панели над активным текстовым выделением. */
+/**
+ * Вычисляет позицию плавающей панели над активным текстовым выделением (#720):
+ * - при `placement='top'` верхняя кромка привязывается через `translateY(-100%)`
+ *   на 12px выше выделения — реальный масштаб UI (×1.25) не сдвигает панель на буквы;
+ * - рендерится в `document.body` порталом, чтобы `transform` модального окна не ломал `fixed`.
+ */
 function computeBubblePos(editor: Editor, widthPx: number): BubblePos | null {
   if (!editor.isFocused) return null;
   const { selection } = editor.state;
@@ -28,11 +35,12 @@ function computeBubblePos(editor: Editor, widthPx: number): BubblePos | null {
     const minLeft = 12;
     const maxLeft =
       typeof window !== 'undefined' ? Math.max(minLeft, window.innerWidth - widthPx - 12) : 600;
-    const rawTop = Math.min(start.top, end.top) - 42;
-    const top = rawTop < 12 ? Math.max(start.bottom, end.bottom) + 8 : rawTop;
+    const topAnchor = Math.min(start.top, end.top) - 12;
+    const fitsAbove = topAnchor >= 56;
     return {
-      top,
+      top: fitsAbove ? topAnchor : Math.max(start.bottom, end.bottom) + 12,
       left: Math.min(maxLeft, Math.max(minLeft, centerX - widthPx / 2)),
+      placement: fitsAbove ? 'top' : 'bottom',
     };
   } catch {
     return null;
@@ -89,13 +97,22 @@ export function RichTextBubbleMenu({
     },
   ];
 
-  return (
+  const panel = (
     <div
       role="toolbar"
       aria-label={t.bubbleLabel}
       data-testid="rt-bubble-menu"
-      style={{ top: pos.top, left: pos.left }}
-      className="fixed z-60 flex items-center gap-0.5 rounded-xl border border-border bg-popover p-1 shadow-md"
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      style={{
+        top: pos.top,
+        left: pos.left,
+        transform: pos.placement === 'top' ? 'translateY(-100%)' : undefined,
+      }}
+      className="pointer-events-auto fixed z-[80] flex items-center gap-0.5 rounded-xl border border-border bg-popover p-1 shadow-md"
     >
       {actions.map((action) => {
         const Icon = action.icon;
@@ -151,4 +168,6 @@ export function RichTextBubbleMenu({
       ) : null}
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(panel, document.body) : panel;
 }

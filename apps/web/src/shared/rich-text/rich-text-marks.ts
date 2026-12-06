@@ -1,5 +1,15 @@
 import { Mark, markInputRule, mergeAttributes } from '@tiptap/react';
-import { isRichTextColor, RICH_TEXT_COLORS, type RichTextColor } from '@nodus/contracts';
+import { isRichTextColor, type RichTextColor } from '@nodus/contracts';
+
+import {
+  BG_OPEN_START_RE,
+  COLOR_OPEN_START_RE,
+  findInlineDelimClose,
+  findPairedCloseIndex,
+  hasValidDelimCloser,
+  isMarkDepthExceeded,
+  tokenizeInnerBounded,
+} from './rich-text-mark-tokenizer.js';
 
 declare module '@tiptap/react' {
   interface Commands<ReturnType> {
@@ -18,35 +28,6 @@ declare module '@tiptap/react' {
       unsetHighlight: () => ReturnType;
     };
   }
-}
-
-const TONE_ALT = RICH_TEXT_COLORS.join('|');
-const COLOR_OPEN_START_RE = new RegExp(`^\\{c:(${TONE_ALT})\\}`);
-const BG_OPEN_START_RE = new RegExp(`^\\{bg:(${TONE_ALT})\\}`);
-
-/** Находит парный закрывающий тег `{/c}` или `{/bg}` с учётом вложенности. */
-function findPairedCloseIndex(
-  src: string,
-  openPrefix: string,
-  closeTag: string,
-  from: number,
-): number {
-  let depth = 1;
-  let pos = from;
-  while (pos < src.length) {
-    const nextOpen = src.indexOf(openPrefix, pos);
-    const nextClose = src.indexOf(closeTag, pos);
-    if (nextClose === -1) return -1;
-    if (nextOpen !== -1 && nextOpen < nextClose) {
-      depth += 1;
-      pos = nextOpen + openPrefix.length;
-    } else {
-      depth -= 1;
-      if (depth === 0) return nextClose;
-      pos = nextClose + closeTag.length;
-    }
-  }
-  return -1;
 }
 
 /**
@@ -108,15 +89,21 @@ export const NodusUnderline = Mark.create({
   markdownTokenizer: {
     name: 'underline',
     level: 'inline',
-    start: (src) => src.indexOf('++'),
+    start: (src) => {
+      if (isMarkDepthExceeded()) return -1;
+      const idx = src.indexOf('++');
+      if (idx === -1 || !hasValidDelimCloser(src, '++', idx + 3)) return -1;
+      return idx;
+    },
     tokenize: (src, _tokens, lexer) => {
-      const match = /^\+\+([^\s+\n](?:[^\n]*?[^\s+\n])?)\+\+/.exec(src);
-      if (!match) return undefined;
+      const closeIdx = findInlineDelimClose(src, '++');
+      if (closeIdx === -1) return undefined;
+      const inner = src.slice(2, closeIdx);
       return {
         type: 'underline',
-        raw: match[0],
-        text: match[1]!,
-        tokens: lexer.inlineTokens(match[1]!),
+        raw: src.slice(0, closeIdx + 2),
+        text: inner,
+        tokens: tokenizeInnerBounded(() => lexer.inlineTokens(inner)),
       };
     },
   },
@@ -180,7 +167,12 @@ export const NodusTextColor = Mark.create({
   markdownTokenizer: {
     name: 'nodusTextColor',
     level: 'inline',
-    start: (src) => src.indexOf('{c:'),
+    start: (src) => {
+      if (isMarkDepthExceeded()) return -1;
+      const idx = src.indexOf('{c:');
+      if (idx === -1 || src.indexOf('{/c}', idx + 4) === -1) return -1;
+      return idx;
+    },
     tokenize: (src, _tokens, lexer) => {
       const openMatch = COLOR_OPEN_START_RE.exec(src);
       if (!openMatch) return undefined;
@@ -194,7 +186,7 @@ export const NodusTextColor = Mark.create({
         raw: src.slice(0, closeIdx + 4),
         tone,
         text: inner,
-        tokens: lexer.inlineTokens(inner),
+        tokens: tokenizeInnerBounded(() => lexer.inlineTokens(inner)),
       };
     },
   },
@@ -278,8 +270,11 @@ export const NodusHighlight = Mark.create({
     name: 'nodusHighlight',
     level: 'inline',
     start: (src) => {
-      const a = src.indexOf('{bg:');
-      const b = src.indexOf('==');
+      if (isMarkDepthExceeded()) return -1;
+      const rawA = src.indexOf('{bg:');
+      const a = rawA !== -1 && src.indexOf('{/bg}', rawA + 5) !== -1 ? rawA : -1;
+      const rawB = src.indexOf('==');
+      const b = rawB !== -1 && hasValidDelimCloser(src, '==', rawB + 3) ? rawB : -1;
       if (a === -1) return b;
       if (b === -1) return a;
       return Math.min(a, b);
@@ -297,17 +292,18 @@ export const NodusHighlight = Mark.create({
           raw: src.slice(0, closeIdx + 5),
           tone,
           text: inner,
-          tokens: lexer.inlineTokens(inner),
+          tokens: tokenizeInnerBounded(() => lexer.inlineTokens(inner)),
         };
       }
-      const eqMatch = /^==([^\s=\n](?:[^\n]*?[^\s=\n])?)==/.exec(src);
-      if (!eqMatch) return undefined;
+      const closeIdx = findInlineDelimClose(src, '==');
+      if (closeIdx === -1) return undefined;
+      const inner = src.slice(2, closeIdx);
       return {
         type: 'nodusHighlight',
-        raw: eqMatch[0],
+        raw: src.slice(0, closeIdx + 2),
         tone: 'yellow',
-        text: eqMatch[1]!,
-        tokens: lexer.inlineTokens(eqMatch[1]!),
+        text: inner,
+        tokens: tokenizeInnerBounded(() => lexer.inlineTokens(inner)),
       };
     },
   },

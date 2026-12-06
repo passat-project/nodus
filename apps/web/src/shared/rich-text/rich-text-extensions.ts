@@ -4,6 +4,7 @@ import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table
 import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
+import { buildMentionToken } from '@nodus/contracts';
 
 import { NodusHighlight, NodusTextColor, NodusUnderline } from './rich-text-marks.js';
 
@@ -19,6 +20,14 @@ declare module '@tiptap/react' {
 
 const MENTION_START_RE =
   /^@\[([^\]\n]*)\]\(user:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|all)\)/i;
+/** Строгий белый список id упоминания (UUID или сентинел all) — защита от инъекции через HTML-paste. */
+const VALID_MENTION_ID_RE =
+  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|all)$/i;
+
+/** Очищает подпись чипа упоминания от закрывающей скобки и переводов строк. */
+function sanitizeMentionLabel(raw: string): string {
+  return raw.replace(/[\]\r\n]+/g, ' ').trim();
+}
 
 /**
  * Атомарный inline-узел `@упоминания` для чат-композера (`@[label](user:uuid|all)`).
@@ -49,7 +58,19 @@ export const NodusMention = Node.create({
   },
 
   parseHTML() {
-    return [{ tag: 'span[data-rt-mention-id]' }];
+    return [
+      {
+        tag: 'span[data-rt-mention-id]',
+        // Отсекаем поддельные data-rt-mention-id при HTML-вставке (security-ревью #720).
+        getAttrs: (el) => {
+          if (!(el instanceof HTMLElement)) return false;
+          const rawId = el.getAttribute('data-rt-mention-id')?.trim().toLowerCase() ?? '';
+          if (!VALID_MENTION_ID_RE.test(rawId)) return false;
+          const rawLabel = el.getAttribute('data-rt-mention-label') ?? el.textContent ?? '';
+          return { id: rawId, label: sanitizeMentionLabel(rawLabel) || '@' };
+        },
+      },
+    ];
   },
 
   renderHTML({ node, HTMLAttributes }) {
@@ -99,10 +120,11 @@ export const NodusMention = Node.create({
   }),
 
   renderMarkdown: (node) => {
-    const id = typeof node.attrs?.id === 'string' ? node.attrs.id : '';
-    const label = typeof node.attrs?.label === 'string' ? node.attrs.label : '';
-    if (!id) return label;
-    return `@[${label}](user:${id})`;
+    const id = typeof node.attrs?.id === 'string' ? node.attrs.id.trim().toLowerCase() : '';
+    const rawLabel = typeof node.attrs?.label === 'string' ? node.attrs.label : '';
+    const label = sanitizeMentionLabel(rawLabel);
+    if (!id || !VALID_MENTION_ID_RE.test(id)) return label;
+    return buildMentionToken(label, id);
   },
 });
 

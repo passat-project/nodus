@@ -81,4 +81,30 @@ describe('stripCodeFromMarkdown', () => {
     expect(stripped).not.toContain('https://inline.example.com');
     expect(stripped).not.toContain('https://block.example.com');
   });
+
+  it('вырезает fenced-блоки кода на тильдах ~~~ без обратных кавычек', () => {
+    const input = 'Видимая https://ok.example.com\n~~~\nhttps://tilde.example.com\n~~~';
+    const stripped = stripCodeFromMarkdown(input);
+    expect(stripped).toContain('https://ok.example.com');
+    expect(stripped).not.toContain('https://tilde.example.com');
+  });
+});
+
+describe('stripRichTextToPlain — безопасность и линейная сложность (#720)', () => {
+  it('не пропускает синтетический токен упоминания, склеенный после снятия тегов', () => {
+    expect(stripRichTextToPlain('@{c:red}[](user:all){/c}')).toBe('@');
+    expect(stripRichTextToPlain('@++[]++(user:all)')).toBe('@');
+    expect(
+      stripRichTextToPlain('@{bg:yellow}[](user:550e8400-e29b-41d4-a716-446655440000){/bg}'),
+    ).toBe('@');
+  });
+
+  it('линейно O(N) обрабатывает 100 КБ незакрытых ++ и == без деградации CPU', () => {
+    const payload = '++a '.repeat(25_000);
+    const start = performance.now();
+    const out = stripRichTextToPlain(payload);
+    const elapsedMs = performance.now() - start;
+    expect(out.length).toBeGreaterThan(0);
+    expect(elapsedMs).toBeLessThan(300);
+  });
 });

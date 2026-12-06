@@ -1,4 +1,5 @@
 import { KB_FILE_TOKEN_PREFIX } from './kb-primitives.schemas.js';
+import { stripRichTextExtensions } from '../rich-text/rich-text-strip-ext.js';
 
 /**
  * Детерминированный линейный (`O(N)`) разбор Markdown по главам и очистка текста (#1208, ADR-0059).
@@ -351,7 +352,7 @@ export function extractMarkdownToc(markdown: string): KbTocItem[] {
  * убирает маркеры разметки, `nodus-file://`-ссылки и служебные теги выносок.
  */
 export function extractPlainTextFromMarkdown(markdown: string, maxLength?: number): string {
-  const lines = markdown.replace(/\r\n/gu, '\n').split('\n');
+  const lines = stripRichTextExtensions(markdown).replace(/\r\n/gu, '\n').split('\n');
   const parts: string[] = [];
 
   for (const rawLine of lines) {

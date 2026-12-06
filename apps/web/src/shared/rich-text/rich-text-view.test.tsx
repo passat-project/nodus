@@ -123,4 +123,22 @@ describe('RichTextView (расширенный безопасный Markdown + X
     expect(extLink.getAttribute('target')).toBe('_blank');
     expect(screen.queryByRole('link', { name: 'Плохая' })).toBeNull();
   });
+
+  it('отсекает irc/xmpp/protocol-relative схемы и не падает на глубокой вложенности (security #720)', () => {
+    const badSchemes = '[a](irc://evil.com/ch) [b](xmpp:u@evil.com) [c](/\\evil.com)';
+    const { container } = render(<RichTextView markdown={badSchemes} density="chat" />);
+    expect(container.querySelectorAll('a')).toHaveLength(0);
+
+    // Глубоко вложенные и незакрытые теги разбираются итеративно O(N) без RangeError.
+    const deep = '{c:red}'.repeat(15_000) + 'ok' + '{/c}'.repeat(15_000);
+    const t0 = performance.now();
+    const { container: deepRoot } = render(<RichTextView markdown={deep} density="article" />);
+    expect(deepRoot.textContent).toContain('ok');
+    expect(performance.now() - t0).toBeLessThan(1500);
+
+    const unclosed = '{c:red}'.repeat(20_000);
+    const t1 = performance.now();
+    render(<RichTextView markdown={unclosed} density="article" />);
+    expect(performance.now() - t1).toBeLessThan(1500);
+  });
 });

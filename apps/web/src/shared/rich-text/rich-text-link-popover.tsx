@@ -8,7 +8,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/po
 import { cn } from '@nodus/ui/lib/utils';
 
 const t = ui.richText;
-const ALLOWED_LINK_RE = /^(https?:\/\/|mailto:|\/(?!\/)|\?cards=|#)/i;
+/** Строгий белый список схем и внутренних ссылок; `/\` и `//` заблокированы (security-ревью #720). */
+const ALLOWED_LINK_RE = /^(https?:\/\/|mailto:|tel:|\/(?![/\\])|\?cards=|#)/i;
 
 /**
  * Поповер вставки/правки ссылки в rich-text редакторе (#720):
@@ -79,13 +80,14 @@ export function RichTextLinkPopover({
       <PopoverContent
         align="start"
         sideOffset={6}
+        onPointerDown={(event) => event.stopPropagation()}
         onCloseAutoFocus={(event) => event.preventDefault()}
         onFocusOutside={(event) => {
           if (event.target instanceof HTMLElement && event.target.closest('.ProseMirror')) {
             event.preventDefault();
           }
         }}
-        className="z-70 w-72 rounded-xl border border-border bg-popover p-2.5 shadow-md"
+        className="pointer-events-auto z-[90] w-72 rounded-xl border border-border bg-popover p-2.5 shadow-md"
       >
         <div className="space-y-2">
           <Input

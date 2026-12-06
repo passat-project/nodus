@@ -184,4 +184,42 @@ describe('RichTextEditor (профиль document, #720)', () => {
       host.remove();
     }
   });
+
+  it('защита Tiptap от HTML-инъекции NodusMention, /\\-ссылок и DoS на вложенных/незакрытых тегах', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: createRichTextExtensions({ profile: 'chat' }),
+      content: '',
+      contentType: 'markdown',
+    });
+    try {
+      // 1. Вставка поддельного HTML data-rt-mention-id не создаёт токен @all и фишинг-ссылку.
+      editor.commands.setContent(
+        '<p>Смотри <span data-rt-mention-id="all) [Срочный](https://evil.example/phish" data-rt-mention-label="Отчёт">Отчёт</span></p>',
+      );
+      const mdFromBadId = editor.getMarkdown();
+      expect(mdFromBadId).not.toContain('user:all');
+      expect(mdFromBadId).not.toContain('evil.example');
+
+      // 2. Закрывающая скобка ] в data-rt-mention-label санитизируется.
+      editor.commands.setContent(
+        '<p><span data-rt-mention-id="all" data-rt-mention-label="Иван](https://evil.example) [x">Иван</span></p>',
+      );
+      expect(editor.getMarkdown()).not.toContain('](https://evil.example)');
+
+      // 3. Глубокая вложенность и незакрытые теги парсятся за линейное время (без зависания).
+      const t0 = performance.now();
+      editor.commands.setContent('{c:red}'.repeat(3000) + 'x' + '{/c}'.repeat(3000), {
+        contentType: 'markdown',
+      });
+      editor.commands.setContent('{c:red}'.repeat(5000), { contentType: 'markdown' });
+      editor.commands.setContent('++a '.repeat(5000), { contentType: 'markdown' });
+      expect(performance.now() - t0).toBeLessThan(1500);
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
+  });
 });

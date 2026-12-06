@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { RichTextBubbleMenu } from './rich-text-bubble-menu.js';
 import { createRichTextExtensions } from './rich-text-extensions.js';
 import { RichTextToolbar } from './rich-text-toolbar.js';
 import './rich-text.css';
@@ -119,7 +118,6 @@ export function RichTextEditor({
       <div className="max-h-[40vh] overflow-y-auto">
         <EditorContent editor={editor} />
       </div>
-      <RichTextBubbleMenu editor={editor} showHeadings />
       {nearLimit && maxLength !== undefined ? (
         <div
           className={cn(

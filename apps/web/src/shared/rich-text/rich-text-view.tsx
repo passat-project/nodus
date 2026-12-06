@@ -1,5 +1,5 @@
 import { Children, memo, useCallback, useMemo, type ReactNode } from 'react';
-import Markdown, { defaultUrlTransform } from 'react-markdown';
+import Markdown from 'react-markdown';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import { isRichTextColor, RICH_TEXT_COLORS, type RichTextColor } from '@nodus/contracts';
@@ -46,14 +46,14 @@ export interface RichTextViewProps {
   className?: string;
 }
 
-/** Безопасная проверка и нормализация URL (белый список протоколов + внутренние карточки). */
+/** Строгий белый список допустимых URL-схем и внутренних ссылок Nodus (security-ревью #720). */
+const SAFE_URL_RE = /^(?:https?:\/\/|mailto:|tel:|\/(?![/\\]|%5c|%2f)|\?cards=|#)/i;
+
+/** Безопасная проверка и нормализация URL (отсекает irc/xmpp/javascript/data/file/tauri/protocol-relative). */
 function safeUrlTransform(rawUrl: string): string {
   const trimmed = rawUrl.trim();
-  if (!trimmed || trimmed.startsWith('//')) return '';
-  if (trimmed.startsWith('?cards=') || trimmed.startsWith('/') || trimmed.startsWith('#')) {
-    return trimmed;
-  }
-  return defaultUrlTransform(trimmed);
+  if (!trimmed || !SAFE_URL_RE.test(trimmed)) return '';
+  return trimmed;
 }
 
 /**

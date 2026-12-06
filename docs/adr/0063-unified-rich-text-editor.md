@@ -44,7 +44,7 @@
    - Подключается во все потребители: поиск FTS/векторные чанки (`chat`, `tasks`, `projects`), уведомления (`notification-builders`, `desktop-notify`), превью бесед/пинов/цитат, серверную валидацию частичного цитирования (`canonicalQuote` в `reply-snapshot.ts`) и извлечение ссылок (`link-extractor.ts` игнорирует URL внутри кода).
 
 5. **Просмотр `.md`/`.markdown` вложений.**
-   - `viewer-registry.ts` маршрутизирует `.md`/`.markdown`/`text/markdown` в `kind: 'markdown'` (`MarkdownViewer` на том же `RichTextView` с переключателем «Документ / Исходник»).
+   - `viewer-registry.ts` маршрутизирует `.md`/`.markdown`/`text/markdown` в текстовую читалку (`kind: 'text'`), а `TextViewer` для расширений `.md`/`.markdown` открывает файл через `RichTextView` (`density="article"`) с переключателем «Документ / Исходник».
 
 ## Альтернативы
 

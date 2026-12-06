@@ -35,6 +35,50 @@
 }
 
 /* Семантические маркеры-подсветки (мягкая полупрозрачная подложка). */
+/* Цветные кружки-свотчи палитры текста (цвет считывается сразу без букв, #720). */
+[data-rt-swatch='gray'] {
+  background-color: var(--rt-text-gray);
+}
+[data-rt-swatch='red'] {
+  background-color: var(--rt-text-red);
+}
+[data-rt-swatch='orange'] {
+  background-color: var(--rt-text-orange);
+}
+[data-rt-swatch='yellow'] {
+  background-color: var(--rt-text-yellow);
+}
+[data-rt-swatch='green'] {
+  background-color: var(--rt-text-green);
+}
+[data-rt-swatch='blue'] {
+  background-color: var(--rt-text-blue);
+}
+[data-rt-swatch='purple'] {
+  background-color: var(--rt-text-purple);
+}
+[data-rt-bg-swatch='gray'] {
+  background-color: var(--rt-bg-gray);
+}
+[data-rt-bg-swatch='red'] {
+  background-color: var(--rt-bg-red);
+}
+[data-rt-bg-swatch='orange'] {
+  background-color: var(--rt-bg-orange);
+}
+[data-rt-bg-swatch='yellow'] {
+  background-color: var(--rt-bg-yellow);
+}
+[data-rt-bg-swatch='green'] {
+  background-color: var(--rt-bg-green);
+}
+[data-rt-bg-swatch='blue'] {
+  background-color: var(--rt-bg-blue);
+}
+[data-rt-bg-swatch='purple'] {
+  background-color: var(--rt-bg-purple);
+}
+
 .rt-bg-gray,
 [data-rt-bg='gray'],
 .rt-bg-red,
