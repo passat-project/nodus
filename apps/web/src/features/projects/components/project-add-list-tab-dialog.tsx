@@ -15,6 +15,7 @@ import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useNodeKinds } from '../../../shared/api/node-kinds.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { ModeChoices } from '../../../shared/ui/panel/panel-kit.js';
 import { FilterFieldControl } from '../../../shared/views/filter-field-control.js';
@@ -118,13 +119,18 @@ export function ProjectAddListTabDialog({
     entity === 'folder' ? 'node' : entity === 'registry_row' ? 'registry' : entity,
   );
   const definitionList = useMemo(() => definitions ?? [], [definitions]);
+  const { data: nodeKinds } = useNodeKinds();
+  const folderIndicators = useMemo(
+    () => (entity === 'folder' ? (nodeKinds ?? []).flatMap((k) => k.indicators ?? []) : undefined),
+    [entity, nodeKinds],
+  );
   const groupFields = useMemo(
-    () => groupFieldOptions(entity, definitionList),
-    [entity, definitionList],
+    () => groupFieldOptions(entity, definitionList, folderIndicators),
+    [entity, definitionList, folderIndicators],
   );
   const numericFields = useMemo(
-    () => numericFieldOptions(entity, definitionList),
-    [entity, definitionList],
+    () => numericFieldOptions(entity, definitionList, folderIndicators),
+    [entity, definitionList, folderIndicators],
   );
   const createView = useCreateSavedView();
   const updateView = useUpdateSavedView();

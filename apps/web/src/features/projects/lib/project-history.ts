@@ -26,6 +26,15 @@ export function projectHistoryTitle(
       return entry.fields.length > 0
         ? `${ui.projects.history.updated}: ${entry.fields.map(fieldLabel).join(', ')}`
         : ui.projects.history.updated;
+    case 'node_action': {
+      const template = entry.adminBypass
+        ? ui.nodeKinds.actions.historyActionAdmin
+        : ui.nodeKinds.actions.historyAction;
+      const base = template
+        .replace('{action}', entry.actionName ?? '')
+        .replace('{node}', entry.nodeName ?? '');
+      return entry.comment ? `${base} — ${entry.comment}` : base;
+    }
   }
 }
 

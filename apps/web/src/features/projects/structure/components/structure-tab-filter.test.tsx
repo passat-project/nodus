@@ -210,7 +210,19 @@ vi.mock('../../../../shared/auth-store.js', () => {
 vi.mock('../../../../shared/api/projects-list.js', () => ({
   // Ключи кэша нужны соседним модулям (node-kinds, формулы #632) — мок
   // обязан отдавать их наравне с хуками.
-  projectsKeys: { all: ['projects'], types: () => ['projects'], detail: (id: string) => [id] },
+  projectsKeys: {
+    all: ['projects'],
+    types: () => ['projects'],
+    detail: (id: string) => [id],
+    nodeActions: (projectId: string, nodeId: string) => [
+      'projects',
+      projectId,
+      'nodes',
+      nodeId,
+      'actions',
+    ],
+    nodeActionsAll: (projectId: string) => ['projects', projectId, 'nodes'],
+  },
   useProjectTypes: () => ({ data: TYPES, isLoading: false }),
   useProjectsList: () => ({ data: { items: [], nextCursor: null } }),
   useProjectGroups: () => ({ data: [] }),

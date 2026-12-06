@@ -41,6 +41,7 @@ import { StructureBulkIsland } from './structure-bulk-island.js';
 import { StructureDragPlate } from './structure-drag-plate.js';
 import { StructureDialogHost, type StructureDialog } from './structure-dialog-host.js';
 import { NodePropertiesPanel } from './node-properties-panel.js';
+import { useFolderActionRunner } from './folder-action-runner.js';
 import { StructureRowList } from './structure-row-list.js';
 import type { StructureMenuActions } from './structure-menus.js';
 import { StructureEmpty, StructureSearchEmpty, StructureToolbar } from './structure-toolbar.js';
@@ -225,6 +226,13 @@ export function StructureTab({
     });
   }
 
+  const folderActionRunner = useFolderActionRunner({
+    projectId,
+    definitions: definitions.data ?? [],
+    refs: model.customFieldRefs,
+    canEdit,
+  });
+
   const actions: StructureMenuActions = {
     createInside: (node) => setDialog({ kind: 'create', parent: node }),
     addTask: addTaskToNode,
@@ -314,6 +322,8 @@ export function StructureTab({
                     }
                     onMoveTasks={(ids) => setDialog({ kind: 'moveTasks', taskIds: ids })}
                     onRemoveFromStructure={(id) => moveTasks([id], null)}
+                    projectId={projectId}
+                    onRunFolderAction={folderActionRunner.run}
                   />
                 </>
               )}
@@ -352,6 +362,7 @@ export function StructureTab({
         ) : null}
         {/* Подтверждение переноса DnD: дифф формул — до мутации. */}
         <FormulaMovePreviewDialog {...gate.dialogProps} />
+        {folderActionRunner.dialog}
       </div>
       <NodePropertiesPanel
         projectId={projectId}
@@ -361,6 +372,7 @@ export function StructureTab({
         refs={model.customFieldRefs}
         canEdit={canEdit}
         onClose={() => setPropertiesId(null)}
+        onOpenTask={(id) => openCard({ kind: 'task', id })}
       />
     </div>
   );

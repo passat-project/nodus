@@ -20,6 +20,8 @@ const KIND: NodeKind = {
   archivedAt: null,
   form: { fields: [] },
   capabilities: [],
+  indicators: [],
+  actions: [],
 };
 const MARK = '35560000-0000-4000-8000-000000000001';
 
@@ -106,7 +108,7 @@ describe('NodeKindsService (#556 Р7, #631)', () => {
     const base: NodeKind = {
       ...KIND,
       form: { fields: [{ fieldId: MARK, state: 'required' }] },
-      capabilities: ['pulse_row', 'document_changes'],
+      capabilities: ['pulse_row', 'schema_row'],
     };
     kinds.findById.mockResolvedValue(base);
     await service.create(
@@ -122,7 +124,9 @@ describe('NodeKindsService (#556 Р7, #631)', () => {
         color: 'green',
         config: {
           form: { fields: [{ fieldId: MARK, state: 'required' }] },
-          capabilities: ['pulse_row', 'document_changes'],
+          capabilities: ['pulse_row', 'schema_row'],
+          indicators: [],
+          actions: [],
         },
       }),
     );
@@ -142,7 +146,7 @@ describe('NodeKindsService (#556 Р7, #631)', () => {
       {
         kindId: 'kind-new',
         change: 'created',
-        fields: ['name', 'icon', 'color', 'form', 'capabilities'],
+        fields: ['name', 'icon', 'color', 'form', 'capabilities', 'indicators', 'actions'],
       },
       { actorId: 'user-1', aggregateType: 'node_kind', aggregateId: 'kind-new' },
     );
@@ -208,6 +212,8 @@ describe('NodeKindsService (#556 Р7, #631)', () => {
         config: {
           form: { fields: [{ fieldId: MARK, state: 'required' }] },
           capabilities: KIND.capabilities,
+          indicators: [],
+          actions: [],
         },
       }),
     );
@@ -221,11 +227,13 @@ describe('NodeKindsService (#556 Р7, #631)', () => {
 
   it('возможности нормализуются к порядку enum перед записью', async () => {
     const { service, kinds } = makeService();
-    await service.update('kind-1', { capabilities: ['schema_row', 'document_changes'] }, 'user-1');
+    await service.update('kind-1', { capabilities: ['schema_row', 'pulse_row'] }, 'user-1');
     expect(kinds.update).toHaveBeenCalledWith({}, 'kind-1', {
       config: {
         form: KIND.form,
-        capabilities: ['document_changes', 'schema_row'],
+        capabilities: ['pulse_row', 'schema_row'],
+        indicators: [],
+        actions: [],
       },
     });
   });

@@ -1,6 +1,11 @@
 import { Module, forwardRef } from '@nestjs/common';
 
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
+import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
+import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
+import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
+import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
+import { FolderIndicatorHydratorService } from './indicators/folder-indicator-hydrator.service.js';
 
 import { FOLDER_LIST_EXPORT_SOURCE } from '../views/list-export-source.port.js';
 import { FolderListExportSource } from './ports/folder-list-export-source.provider.js';
@@ -44,8 +49,15 @@ import {
 @Module({
   // Реестр атрибутов (источники выгрузки папок, #435): цикл с custom-fields
   // разорван forwardRef (там — ProjectsPortsModule).
-  imports: [forwardRef(() => CustomFieldsPortsModule)],
+  imports: [
+    forwardRef(() => CustomFieldsPortsModule),
+    forwardRef(() => RegistriesPortsModule),
+    forwardRef(() => WorkflowsPortsModule),
+  ],
   providers: [
+    UserProfileProvider,
+    { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
+    FolderIndicatorHydratorService,
     ProjectsRepository,
     ProjectGroupsRepository,
     ProjectParticipantsRepository,

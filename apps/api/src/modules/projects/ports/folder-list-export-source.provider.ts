@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   listsStrings,
   type AuthUser,
@@ -24,6 +24,11 @@ import type {
   ListExportRow,
   ListExportSource,
 } from '../../views/list-export-source.port.js';
+import {
+  buildFolderIndicatorSqlDefs,
+  formatIndicatorForCsv,
+} from '../indicators/folder-indicator-defs.js';
+import { FolderIndicatorHydratorService } from '../indicators/folder-indicator-hydrator.service.js';
 import { NodeKindsRepository } from '../project-node-kinds.repository.js';
 import { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import { assertProjectVisible } from '../project-members.access.js';
@@ -46,6 +51,7 @@ export class FolderListExportSource implements ListExportSource {
     private readonly projects: ProjectsRepository,
     private readonly participants: ProjectParticipantsRepository,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
+    @Optional() private readonly indicatorHydrator?: FolderIndicatorHydratorService,
   ) {}
 
   supports(entity: ListEntity): boolean {
@@ -55,7 +61,7 @@ export class FolderListExportSource implements ListExportSource {
   async count(actor: AuthUser, query: ListExportQuery): Promise<number> {
     if (query.scope.kind !== 'project') return 0;
     await assertProjectVisible(actor, query.scope.projectId, this.projects, this.participants);
-    const { filter } = await this.context(query);
+    const { filter } = await this.context(actor, query);
     return this.repo.count(query.scope.projectId, filter);
   }
 
@@ -67,7 +73,7 @@ export class FolderListExportSource implements ListExportSource {
     if (query.scope.kind !== 'project') return;
     await assertProjectVisible(actor, query.scope.projectId, this.projects, this.participants);
     const sorts: ListSort[] = query.sort.length > 0 ? query.sort : [{ field: 'name', dir: 'asc' }];
-    const { filter, ctx, defOf } = await this.context(query);
+    const { filter, ctx, defOf } = await this.context(actor, query);
     let cursor: ListExtCursor | undefined;
     do {
       const page = await this.repo.exportPage(
@@ -84,14 +90,21 @@ export class FolderListExportSource implements ListExportSource {
     } while (cursor);
   }
 
-  private async context(query: ListExportQuery): Promise<{
+  private async context(
+    actor: AuthUser,
+    query: ListExportQuery,
+  ): Promise<{
     filter: Prisma.Sql;
     ctx: ListSqlContext;
     defOf: Map<string, CustomFieldDefinition>;
   }> {
-    const defs = await this.customFields.definitions();
+    const [defs, kinds] = await Promise.all([this.customFields.definitions(), this.kinds.list()]);
     const defOf = new Map(defs.map((d) => [d.id, d]));
-    const ctx = folderListSqlContext(defOf);
+    const hidden = this.indicatorHydrator
+      ? await this.indicatorHydrator.hiddenIndicatorIds(actor, kinds)
+      : new Set<string>();
+    const indicatorDefs = buildFolderIndicatorSqlDefs(kinds, defOf, hidden);
+    const ctx = folderListSqlContext(defOf, indicatorDefs);
     // Предикаты этапа/типа/состояния у папок ложны (индекс стадий пуст).
     const filter = filterSql(query.filter, ctx, buildStageFlagIndex([]));
     return { filter, ctx, defOf };
@@ -109,6 +122,9 @@ export class FolderListExportSource implements ListExportSource {
         actor,
       ),
     ]);
+    const indicatorsByNode = this.indicatorHydrator
+      ? await this.indicatorHydrator.hydrateMany(actor, rows, kinds)
+      : undefined;
     const kindNames = new Map(kinds.map((k) => [k.id, k.name]));
     const refNames = new Map<string, string | null>(cfRefs.map((ref) => [ref.id, ref.name]));
 
@@ -121,6 +137,10 @@ export class FolderListExportSource implements ListExportSource {
       const raw = (row.customFields ?? {}) as Record<string, unknown>;
       for (const [fieldId, def] of defOf) {
         values[`cf.${fieldId}`] = formatCfValue(def, raw[fieldId], refNames, BOOL_LABELS);
+      }
+      const indValues = indicatorsByNode?.get(row.id) ?? {};
+      for (const [indId, indVal] of Object.entries(indValues)) {
+        values[`ind.${indId}`] = formatIndicatorForCsv(indVal, BOOL_LABELS);
       }
       yield { id: row.id, values };
     }

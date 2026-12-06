@@ -354,10 +354,22 @@ describe('TaskStepCreator.lockSource (#436)', () => {
     expect(f.tasks.lock).not.toHaveBeenCalled();
   });
 
-  it('папка и проект — не задачи, лок не берётся', async () => {
+  it('папка — строка project_nodes под FOR UPDATE (#865)', async () => {
+    const execute = vi.fn(async () => 1);
     const f = setup();
 
-    await f.creator.lockSource(TX, { kind: 'node', id: 'n1' });
+    await f.creator.lockSource({ $executeRaw: execute } as never, { kind: 'node', id: 'n1' });
+
+    const [chunks, id] = execute.mock.calls[0] as unknown as [string[], string];
+    expect(chunks.join('?')).toContain('FROM project_nodes');
+    expect(chunks.join('?')).toContain('FOR UPDATE');
+    expect(id).toBe('n1');
+    expect(f.tasks.lock).not.toHaveBeenCalled();
+  });
+
+  it('проект — лок не берётся', async () => {
+    const f = setup();
+
     await f.creator.lockSource(TX, { kind: 'project', id: 'p1' });
 
     expect(f.tasks.lock).not.toHaveBeenCalled();

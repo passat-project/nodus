@@ -32,6 +32,13 @@ export const projectsKeys = {
   structure: (id: string) => [...projectsKeys.all, 'structure', id] as const,
   /** Префикс всех деревьев: агрегаты узлов зависят от задач проекта (#467). */
   structures: () => [...projectsKeys.all, 'structure'] as const,
+  /** Префикс списка папок проекта (#435, #865). */
+  folders: (id: string) => [...projectsKeys.all, id, 'folders'] as const,
+  /** Доступные действия конкретной папки (#865). */
+  nodeActions: (projectId: string, nodeId: string) =>
+    [...projectsKeys.all, 'node-actions', projectId, nodeId] as const,
+  /** Префикс всех кэшей действий папок проекта (#865). */
+  nodeActionsAll: (projectId: string) => [...projectsKeys.all, 'node-actions', projectId] as const,
 };
 
 /** Предохранитель добора: 10 × 100 = 1000 проектов — выше штата портала. */

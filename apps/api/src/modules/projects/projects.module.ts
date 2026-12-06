@@ -1,5 +1,7 @@
 import { Module, forwardRef } from '@nestjs/common';
 
+import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js';
+import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { CrmPortsModule } from '../crm/crm-ports.module.js';
@@ -7,6 +9,25 @@ import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.mo
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
 import { ViewsPortsModule } from '../views/views-ports.module.js';
+import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
+import { FolderActionsService } from './actions/folder-actions.service.js';
+import { ProjectNodeActionsController } from './actions/project-node-actions.controller.js';
+import {
+  FolderIndicatorsEventRunner,
+  NodeKindChangedFolderIndicatorsHandler,
+  RegistryRowCreatedFolderIndicatorsHandler,
+  RegistryRowDeletedFolderIndicatorsHandler,
+  RegistryRowUpdatedFolderIndicatorsHandler,
+  TaskAssignedFolderIndicatorsHandler,
+  TaskCreatedFolderIndicatorsHandler,
+  TaskDeletedFolderIndicatorsHandler,
+  TaskStageChangedFolderIndicatorsHandler,
+  TaskUpdatedFolderIndicatorsHandler,
+  WorkflowPublishedFolderIndicatorsHandler,
+} from './events/folder-indicators.handler.js';
+import { FolderIndicatorHydratorService } from './indicators/folder-indicator-hydrator.service.js';
+import { FolderIndicatorRecalcService } from './indicators/folder-indicator-recalc.service.js';
+import { FolderIndicatorsRecalcWorker } from './indicators/folder-indicators-recalc.worker.js';
 import { ProjectCatalogsController } from './project-catalogs.controller.js';
 import { ProjectGroupsRepository } from './project-groups.repository.js';
 import { ProjectHistoryRepository } from './project-history.repository.js';
@@ -86,6 +107,7 @@ import {
     TasksPortsModule,
     forwardRef(() => RegistriesPortsModule),
     forwardRef(() => ViewsPortsModule),
+    forwardRef(() => WorkflowsPortsModule),
   ],
   controllers: [
     ProjectsController,
@@ -94,10 +116,13 @@ import {
     ProjectNodeKindsController,
     ProjectStructureController,
     ProjectFoldersController,
+    ProjectNodeActionsController,
   ],
   providers: [
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
+    RoleMembershipProvider,
+    { provide: ROLE_MEMBERSHIP_READER, useClass: RoleMembershipProvider },
     ProjectsRepository,
     ProjectParticipantsRepository,
     ProjectTypesRepository,
@@ -160,6 +185,22 @@ import {
     TaskAssignedProjectHandler,
     TaskParticipantsProjectHandler,
     TaskDeletedProjectHandler,
+    // Умные папки (#865, ADR-0042): показатели, массовый воркер, события и действия папки.
+    FolderIndicatorRecalcService,
+    FolderIndicatorHydratorService,
+    FolderIndicatorsRecalcWorker,
+    FolderIndicatorsEventRunner,
+    TaskCreatedFolderIndicatorsHandler,
+    TaskUpdatedFolderIndicatorsHandler,
+    TaskAssignedFolderIndicatorsHandler,
+    TaskStageChangedFolderIndicatorsHandler,
+    TaskDeletedFolderIndicatorsHandler,
+    RegistryRowCreatedFolderIndicatorsHandler,
+    RegistryRowUpdatedFolderIndicatorsHandler,
+    RegistryRowDeletedFolderIndicatorsHandler,
+    NodeKindChangedFolderIndicatorsHandler,
+    WorkflowPublishedFolderIndicatorsHandler,
+    FolderActionsService,
   ],
 })
 export class ProjectsModule {}

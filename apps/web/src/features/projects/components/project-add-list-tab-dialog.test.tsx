@@ -18,6 +18,9 @@ vi.mock('../lib/view-tab-filter-defs.js', () => ({
 vi.mock('../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({ data: [] }),
 }));
+vi.mock('../../../shared/api/node-kinds.js', () => ({
+  useNodeKinds: () => ({ data: [] }),
+}));
 
 const created = { current: null as Record<string, unknown> | null };
 const makeSavedView = (): SavedView => ({

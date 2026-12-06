@@ -20,6 +20,7 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
+import { assertFolderActionsValid } from './folder-action-config.validator.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
 
 /**
@@ -62,13 +63,15 @@ export class NodeKindsService {
         name: dto.name,
         icon: dto.icon,
         color: dto.color,
-        // Копия работает как оригинал: форма и возможности едут вместе
-        // (#857); возможности уже нормализованы чтением DTO.
+        // Копия работает как оригинал: форма, возможности, показатели и действия
+        // едут вместе (#857, #865); возможности уже нормализованы чтением DTO.
         ...(source
           ? {
               config: {
                 form: structuredClone(source.form),
                 capabilities: [...source.capabilities],
+                indicators: structuredClone(source.indicators ?? []),
+                actions: structuredClone(source.actions ?? []),
               },
             }
           : {}),
@@ -87,7 +90,9 @@ export class NodeKindsService {
         tx,
         created.id,
         'created',
-        source ? ['name', 'icon', 'color', 'form', 'capabilities'] : ['name', 'icon', 'color'],
+        source
+          ? ['name', 'icon', 'color', 'form', 'capabilities', 'indicators', 'actions']
+          : ['name', 'icon', 'color'],
         actorId,
       );
       return created;
@@ -119,11 +124,21 @@ export class NodeKindsService {
         );
       }
 
+      if (dto.actions !== undefined) {
+        assertFolderActionsValid(dto.actions);
+      }
+
+      const configChanged =
+        dto.form !== undefined ||
+        dto.capabilities !== undefined ||
+        dto.indicators !== undefined ||
+        dto.actions !== undefined;
+
       const updated = await this.kinds.update(tx, id, {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
         ...(dto.icon !== undefined ? { icon: dto.icon } : {}),
         ...(dto.color !== undefined ? { color: dto.color } : {}),
-        ...(dto.form !== undefined || dto.capabilities !== undefined
+        ...(configChanged
           ? {
               config: {
                 form: dto.form ?? current.form,
@@ -131,6 +146,8 @@ export class NodeKindsService {
                   dto.capabilities !== undefined
                     ? normalizeNodeKindCapabilities(dto.capabilities)
                     : current.capabilities,
+                indicators: dto.indicators ?? current.indicators ?? [],
+                actions: dto.actions ?? current.actions ?? [],
               },
             }
           : {}),

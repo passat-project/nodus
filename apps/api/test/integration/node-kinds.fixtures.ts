@@ -192,7 +192,7 @@ export async function setupNodeKindsFixture(): Promise<NodeKindsFixture> {
         { fieldId: fixture.userField, state: 'optional' },
       ],
     },
-    capabilities: ['schema_row', 'document_changes'],
+    capabilities: ['schema_row', 'pulse_row'],
   });
   return fixture;
 }

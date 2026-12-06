@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { Button } from '@nodus/ui/components/button';
 
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
+import { useNodeKinds } from '../../../shared/api/node-kinds.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { CardTabToolbar } from '../../../shared/ui/entity-card/card-tab-toolbar.js';
 import { FilterPanelExtSections } from '../../../shared/views/filter-panel-ext.js';
@@ -165,13 +166,19 @@ export function ProjectViewTab({
     [ext.params, filterPredicates],
   );
 
+  const { data: nodeKinds } = useNodeKinds();
+  const folderIndicators = useMemo(
+    () =>
+      view.entity === 'folder' ? (nodeKinds ?? []).flatMap((k) => k.indicators ?? []) : undefined,
+    [view.entity, nodeKinds],
+  );
   const groupFields = useMemo(
-    () => groupFieldOptions(view.entity, definitionList),
-    [view.entity, definitionList],
+    () => groupFieldOptions(view.entity, definitionList, folderIndicators),
+    [view.entity, definitionList, folderIndicators],
   );
   const numericFields = useMemo(
-    () => numericFieldOptions(view.entity, definitionList),
-    [view.entity, definitionList],
+    () => numericFieldOptions(view.entity, definitionList, folderIndicators),
+    [view.entity, definitionList, folderIndicators],
   );
   const exportCsv = useListExportAction();
   // Удаление списка — в его же панели (в меню «+» только видимость вкладок):

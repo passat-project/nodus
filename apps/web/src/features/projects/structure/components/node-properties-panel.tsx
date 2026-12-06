@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { X, Zap } from 'lucide-react';
 import type {
   CustomFieldDefinition,
   CustomFieldRef,
@@ -28,7 +28,10 @@ import { useNodePanelEscape } from '../lib/use-node-panel-escape.js';
 import { CommitInput } from '../../../../shared/ui/panel/commit-field.js';
 import { PanelField } from '../../../../shared/ui/panel/panel-kit.js';
 import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
+import { FolderIndicatorCell } from '../../../../shared/views/folder-indicator-cell.js';
+import { useFolderActions } from '../api/folder-actions-api.js';
 import { useUpdateNode } from '../api/structure-api.js';
+import { useFolderActionRunner } from './folder-action-runner.js';
 import { NodeKindChangeStep } from './node-kind-change-step.js';
 import { NodePanelFields } from './node-form-fields.js';
 
@@ -50,6 +53,7 @@ export function NodePropertiesPanel({
   refs,
   canEdit,
   onClose,
+  onOpenTask,
 }: {
   projectId: string;
   node: ProjectNode | null;
@@ -58,6 +62,7 @@ export function NodePropertiesPanel({
   refs: readonly CustomFieldRef[];
   canEdit: boolean;
   onClose: () => void;
+  onOpenTask?: (taskId: string) => void;
 }) {
   const ready = useFrameReady();
   // Удерживаем папку на время схлопывания ширины — панель уезжает с
@@ -77,6 +82,10 @@ export function NodePropertiesPanel({
 
   const kind = shownNode ? kinds.find((entry) => entry.id === shownNode.kindId) : undefined;
   const targetKind = pendingKindId ? kinds.find((entry) => entry.id === pendingKindId) : undefined;
+  const indicators = kind?.indicators ?? [];
+  const hasActions = (kind?.actions?.length ?? 0) > 0;
+  const folderActions = useFolderActions(projectId, shownNode?.id, Boolean(node && hasActions));
+  const actionRunner = useFolderActionRunner({ projectId, definitions, refs, canEdit });
 
   function patchValue(fieldId: string, value: CustomFieldValue | null, picked?: CustomFieldRef[]) {
     if (!node) return;
@@ -197,29 +206,73 @@ export function NodePropertiesPanel({
                 шагу, который спрашивает обязательные НОВОГО (замечание вкуса:
                 два ответа на один вопрос в одной панели). */}
             {targetKind ? null : (
-              <section className="flex flex-col gap-1">
-                <NodeLabel label={ui.structure.propertiesAttributes} />
-                {kind ? (
-                  <NodePanelFields
-                    kind={kind}
-                    definitions={definitions}
-                    disabled={!canEdit}
-                    values={shownNode.customFields}
-                    refs={refs}
-                    onChange={patchValue}
-                    host={{ kind: 'node', id: shownNode.id, projectId }}
-                    hostContext={{
-                      parentId: shownNode.parentId,
-                      projectId,
-                      nodeId: shownNode.id,
-                    }}
-                    formulas={shownNode.customFieldFormulas}
-                  />
+              <>
+                {indicators.length > 0 ? (
+                  <section className="flex flex-col gap-2">
+                    <NodeLabel label={ui.nodeKinds.indicators.sectionTitle} />
+                    <div className="flex flex-col gap-2">
+                      {indicators.map((ind) => (
+                        <div
+                          key={ind.id}
+                          className="flex flex-col gap-1 rounded-lg border border-border/70 bg-background/60 px-2.5 py-2"
+                        >
+                          <span className="text-xs text-muted-foreground">{ind.name}</span>
+                          <FolderIndicatorCell
+                            value={shownNode.indicatorValues?.[ind.id]}
+                            variant="panel"
+                            onOpenTask={onOpenTask}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </section>
                 ) : null}
-              </section>
+
+                {(folderActions.data?.length ?? 0) > 0 ? (
+                  <section className="flex flex-col gap-2">
+                    <NodeLabel label={ui.nodeKinds.actions.sectionTitle} />
+                    <div className="flex flex-wrap gap-1.5">
+                      {folderActions.data!.map((action) => (
+                        <Button
+                          key={action.id}
+                          size="sm"
+                          variant={action.display === 'primary' ? 'default' : 'outline'}
+                          disabled={actionRunner.isPending}
+                          onClick={() => actionRunner.run(shownNode, action)}
+                        >
+                          <Zap className="size-3.5" />
+                          {action.name}
+                        </Button>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+
+                <section className="flex flex-col gap-1">
+                  <NodeLabel label={ui.structure.propertiesAttributes} />
+                  {kind ? (
+                    <NodePanelFields
+                      kind={kind}
+                      definitions={definitions}
+                      disabled={!canEdit}
+                      values={shownNode.customFields}
+                      refs={refs}
+                      onChange={patchValue}
+                      host={{ kind: 'node', id: shownNode.id, projectId }}
+                      hostContext={{
+                        parentId: shownNode.parentId,
+                        projectId,
+                        nodeId: shownNode.id,
+                      }}
+                      formulas={shownNode.customFieldFormulas}
+                    />
+                  ) : null}
+                </section>
+              </>
             )}
           </div>
         ) : null}
+        {actionRunner.dialog}
       </aside>
     </div>
   );

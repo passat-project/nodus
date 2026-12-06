@@ -12,6 +12,16 @@ import {
   isFieldFormSlot,
 } from '../custom-fields/field-form.schemas.js';
 import { attributeFormSchema } from '../forms/attribute-form.js';
+import {
+  FOLDER_ACTION_LIMITS,
+  folderActionListSchema,
+  type FolderActionDef,
+} from './folder-action.schemas.js';
+import {
+  FOLDER_INDICATOR_LIMITS,
+  folderIndicatorListSchema,
+  type FolderIndicatorDef,
+} from './folder-indicator.schemas.js';
 import { projectColorSchema } from './project.schemas.js';
 
 /**
@@ -55,11 +65,16 @@ export type NodeKindIcon = z.infer<typeof nodeKindIconSchema>;
 export const NODE_KIND_LIMITS = {
   /** Атрибутов в форме вида (слоты всех состояний). */
   fields: 30,
+  /** Показателей на один тип папки (#865). */
+  indicators: FOLDER_INDICATOR_LIMITS.perKind,
+  /** Действий без смены статуса на один тип папки (#865). */
+  actions: FOLDER_ACTION_LIMITS.perKind,
 } as const;
 
 /** Возможности вида — закрытый список (порядок = порядок показа). Поведение
- *  включают только они: кода под конкретный вид нет. */
-export const nodeKindCapabilitySchema = z.enum(['document_changes', 'pulse_row', 'schema_row']);
+ *  включают только они: кода под конкретный вид нет. Переключатель
+ *  `document_changes` снят в #865 (ADR-0042): его заменяют показатели и действия. */
+export const nodeKindCapabilitySchema = z.enum(['pulse_row', 'schema_row']);
 export type NodeKindCapability = z.infer<typeof nodeKindCapabilitySchema>;
 
 /** Порядок переключателей и чипов возможностей. */
@@ -90,16 +105,20 @@ export const nodeKindConfigSchema = z
   .object({
     form: nodeKindFormSchema,
     capabilities: nodeKindCapabilitiesSchema,
+    indicators: folderIndicatorListSchema.default([]),
+    actions: folderActionListSchema.default([]),
   })
   .strict();
 export type NodeKindConfig = z.infer<typeof nodeKindConfigSchema>;
 
-/** Умолчание: атрибутов нет, возможностей нет. */
+/** Умолчание: атрибутов, возможностей, показателей и действий нет. */
 export const DEFAULT_NODE_KIND_FORM: NodeKindForm = { fields: [] };
 
 export const DEFAULT_NODE_KIND_CONFIG: NodeKindConfig = {
   form: DEFAULT_NODE_KIND_FORM,
   capabilities: [],
+  indicators: [],
+  actions: [],
 };
 
 function parseOr<T>(schema: z.ZodType<T>, raw: unknown, fallback: T): T {
@@ -123,12 +142,14 @@ export function normalizeNodeKindConfig(raw: unknown): NodeKindConfig {
   return {
     form: parseOr(nodeKindFormSchema, source.form, DEFAULT_NODE_KIND_CONFIG.form),
     capabilities: normalizeNodeKindCapabilities(source.capabilities),
+    indicators: parseOr(folderIndicatorListSchema, source.indicators, []),
+    actions: parseOr(folderActionListSchema, source.actions, []),
   };
 }
 
-/** Вид папки — DTO плоский: конфигурация развёрнута в `form` и `capabilities`
- *  (веб не знает про JSONB). Справочник «Автоматизации»; удаление = архивация
- *  (папки архивного вида создавать нельзя, существующие живут). */
+/** Вид папки — DTO плоский: конфигурация развёрнута в `form`, `capabilities`,
+ *  `indicators` и `actions` (веб не знает про JSONB). Справочник «Автоматизации»;
+ *  удаление = архивация (папки архивного вида создавать нельзя, существующие живут). */
 export const nodeKindSchema = z.object({
   id: z.uuid(),
   name: z.string().min(1).max(120),
@@ -137,6 +158,8 @@ export const nodeKindSchema = z.object({
   archivedAt: z.iso.datetime().nullable(),
   form: nodeKindFormSchema,
   capabilities: nodeKindCapabilitiesSchema,
+  indicators: folderIndicatorListSchema.optional(),
+  actions: folderActionListSchema.optional(),
 });
 export type NodeKind = z.infer<typeof nodeKindSchema>;
 
@@ -161,8 +184,8 @@ export const nodeKindCreateBodySchema = z.object({
 });
 export type NodeKindCreateBody = z.infer<typeof nodeKindCreateBodySchema>;
 
-/** Правка: разделы `form`/`capabilities` заменяются ЦЕЛИКОМ; отсутствующий
- *  раздел не трогается. Без `.default()` (gotcha Zod 4 `.partial()`:
+/** Правка: разделы `form`/`capabilities`/`indicators`/`actions` заменяются ЦЕЛИКОМ;
+ *  отсутствующий раздел не трогается. Без `.default()` (gotcha Zod 4 `.partial()`:
  *  умолчания подставляются в чужой раздел). */
 export const nodeKindUpdateBodySchema = z
   .object({
@@ -171,19 +194,29 @@ export const nodeKindUpdateBodySchema = z
     color: projectColorSchema.optional(),
     form: nodeKindFormSchema.optional(),
     capabilities: nodeKindCapabilitiesSchema.optional(),
+    indicators: folderIndicatorListSchema.optional(),
+    actions: folderActionListSchema.optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
 export type NodeKindUpdateBody = z.infer<typeof nodeKindUpdateBodySchema>;
 
 /** Терпимое чтение DTO со старого API (:5173 без бэкенд-пакета #556):
- *  `form`/`capabilities` приходят позже — веб живёт на умолчаниях. */
+ *  `form`/`capabilities`/`indicators`/`actions` приходят позже — веб живёт на умолчаниях. */
 export function nodeKindFormOf(kind: { form?: unknown }): NodeKindForm {
   return parseOr(nodeKindFormSchema, kind.form, DEFAULT_NODE_KIND_FORM);
 }
 
 export function nodeKindCapabilitiesOf(kind: { capabilities?: unknown }): NodeKindCapability[] {
   return normalizeNodeKindCapabilities(kind.capabilities);
+}
+
+export function nodeKindIndicatorsOf(kind: { indicators?: unknown }): FolderIndicatorDef[] {
+  return parseOr(folderIndicatorListSchema, kind.indicators, []);
+}
+
+export function nodeKindActionsOf(kind: { actions?: unknown }): FolderActionDef[] {
+  return parseOr(folderActionListSchema, kind.actions, []);
 }
 
 /** Есть ли у вида возможность (потребители #557/#469/#38 читают только это). */

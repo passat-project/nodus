@@ -1,4 +1,4 @@
-import { Activity, FolderPlus, Pencil, Users } from 'lucide-react';
+import { Activity, FolderPlus, Pencil, Users, Zap } from 'lucide-react';
 import { useMemo, useRef } from 'react';
 import { ui } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
@@ -31,6 +31,7 @@ const ICONS = {
   updated: Pencil,
   status_changed: Activity,
   participants_changed: Users,
+  node_action: Zap,
 } as const;
 
 /**

@@ -1,12 +1,13 @@
 import { useMemo } from 'react';
-import type { CustomFieldDefinition, FolderListItem } from '@nodus/contracts';
-import { listSystemFieldLabel, ui } from '@nodus/contracts';
+import type { CustomFieldDefinition, FolderListItem, NodeKind } from '@nodus/contracts';
+import { indicatorFieldKey, listSystemFieldLabel, ui } from '@nodus/contracts';
 
 import { useNodeKinds } from '../api/node-kinds.js';
 import { formatDateTime } from '../lib/format.js';
 import { monoCell } from '../ui/person-cell.js';
 import { attributeColumnFields } from './attribute-fields.js';
 import type { DataTableField } from './data-table.js';
+import { FolderIndicatorCell } from './folder-indicator-cell.js';
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
 
 /**
@@ -19,8 +20,31 @@ export function makeFolderTableFields({
   kinds,
 }: {
   definitions?: readonly CustomFieldDefinition[];
-  kinds?: readonly { id: string; name: string }[];
+  kinds?: readonly Pick<NodeKind, 'id' | 'name' | 'indicators'>[];
 } = {}): DataTableField<FolderListItem>[] {
+  const indicatorColumns: DataTableField<FolderListItem>[] = [];
+  const seenIndicators = new Set<string>();
+  for (const kind of kinds ?? []) {
+    for (const ind of kind.indicators ?? []) {
+      if (seenIndicators.has(ind.id)) continue;
+      seenIndicators.add(ind.id);
+      indicatorColumns.push({
+        id: indicatorFieldKey(ind.id),
+        label: ind.name,
+        defaultVisible: true,
+        defaultWidth: ind.kind === 'pointer' ? 220 : 130,
+        minWidth: 100,
+        render: (folder) => <FolderIndicatorCell value={folder.indicatorValues?.[ind.id]} />,
+        sortValue: (folder) => {
+          const val = folder.indicatorValues?.[ind.id]?.v;
+          if (val === null || val === undefined) return null;
+          if (typeof val === 'number' || typeof val === 'string') return val;
+          return String(val);
+        },
+      });
+    }
+  }
+
   return [
     {
       id: 'name',
@@ -63,6 +87,7 @@ export function makeFolderTableFields({
       render: (folder) => <span className={monoCell}>{formatDateTime(folder.createdAt)}</span>,
       sortValue: (folder) => folder.createdAt,
     },
+    ...indicatorColumns,
     ...attributeColumnFields<FolderListItem>({ definitions, module: 'node' }),
   ];
 }

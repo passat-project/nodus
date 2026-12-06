@@ -34,6 +34,8 @@ describe('экран типа папки — рама с вкладками (#85
     expect(screen.getByTestId('kind-form-tab')).toBeTruthy();
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent?.trim())).toEqual([
       ui.automation.entry.formTab,
+      ui.nodeKinds.screen.metrics,
+      ui.nodeKinds.screen.actions,
       ui.nodeKinds.screen.works,
       ui.nodeKinds.screen.usage,
     ]);

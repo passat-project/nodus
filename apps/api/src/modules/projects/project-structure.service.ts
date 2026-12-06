@@ -1,5 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- дерево проекта (#630): создание пачки и смена вида с номерами — одна транзакция */
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   NODE_LIMITS,
@@ -42,6 +42,8 @@ import {
 } from '../custom-fields/ports/number-issue.port.js';
 import type { NumberTarget } from '../custom-fields/ports/number-host.port.js';
 import { ProjectFormulaRecalcService } from './project-formula-recalc.service.js';
+import { FolderIndicatorHydratorService } from './indicators/folder-indicator-hydrator.service.js';
+import { FolderIndicatorRecalcService } from './indicators/folder-indicator-recalc.service.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { ProjectNodesRepository, type ProjectNodeRow } from './project-nodes.repository.js';
 import { ProjectTypesRepository } from './project-types.repository.js';
@@ -84,6 +86,8 @@ export class ProjectStructureService {
     private readonly formulaRecalc: ProjectFormulaRecalcService,
     private readonly formulaEvents: ProjectFormulaEvents,
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
+    @Optional() private readonly indicatorHydrator?: FolderIndicatorHydratorService,
+    @Optional() private readonly indicatorRecalc?: FolderIndicatorRecalcService,
   ) {}
 
   /** GET /projects/:id/structure: папки (плоско, по order) + rollups + виды +
@@ -110,8 +114,18 @@ export class ProjectStructureService {
       rows.map((row) => ({ ...valuesOf(row), ...(formulas.get(row.id)?.values ?? {}) })),
       user,
     );
+    const indicatorsByNode = this.indicatorHydrator
+      ? await this.indicatorHydrator.hydrateMany(user, rows, kinds)
+      : undefined;
     return {
-      nodes: rows.map((row) => nodeToDto(row, byNode.get(row.id) ?? null, formulas.get(row.id))),
+      nodes: rows.map((row) =>
+        nodeToDto(
+          row,
+          byNode.get(row.id) ?? null,
+          formulas.get(row.id),
+          indicatorsByNode?.get(row.id),
+        ),
+      ),
       kinds,
       customFieldRefs,
     };
@@ -212,7 +226,7 @@ export class ProjectStructureService {
           });
           node.customFields = withNumbers as never;
         }
-        // BIZ-08: материализуем формулы привязки вида сразу при создании папки.
+        // BIZ-08: материализуем формулы привязки вида и показатели (#865) сразу при создании папки.
         await this.formulaRecalc.materializeBindings?.(
           tx,
           user.id,
@@ -221,6 +235,12 @@ export class ProjectStructureService {
           node.id,
           node.kindId,
         );
+        if ((kind.indicators?.length ?? 0) > 0 && this.indicatorRecalc) {
+          const res = await this.indicatorRecalc.recalcNode(tx, projectId, node.id, user.id, {
+            emitEvent: false,
+          });
+          node.indicatorValues = res.values as unknown as Prisma.JsonValue;
+        }
         created.push(node);
         await this.eventBus.emit(
           tx,
@@ -368,6 +388,13 @@ export class ProjectStructureService {
           patch.kindId,
         );
       }
+      let updatedIndicators: Record<string, unknown> | undefined;
+      if (patch.kindId !== undefined && patch.kindId !== node.kindId && this.indicatorRecalc) {
+        const res = await this.indicatorRecalc.recalcNode(tx, projectId, node.id, user.id, {
+          emitEvent: false,
+        });
+        updatedIndicators = res.values as Record<string, unknown>;
+      }
       await this.eventBus.emit(
         tx,
         PROJECT_EVENTS.NODE_UPDATED,
@@ -407,7 +434,10 @@ export class ProjectStructureService {
           user,
         )
       ).get(node.id);
-      return nodeToDto({ ...node, ...patch } as ProjectNodeRow, null, formulas);
+      const nextRow = updatedIndicators
+        ? ({ ...node, ...patch, indicatorValues: updatedIndicators } as ProjectNodeRow)
+        : ({ ...node, ...patch } as ProjectNodeRow);
+      return nodeToDto(nextRow, null, formulas);
     });
   }
 

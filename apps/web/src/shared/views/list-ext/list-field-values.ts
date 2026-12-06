@@ -118,8 +118,17 @@ export const folderRowValue: ListRowValueExtractor<FolderListItem> = (folder, fi
       return folder.kindId;
     case 'createdAt':
       return folder.createdAt;
-    default:
+    default: {
+      if (field.startsWith('ind.')) {
+        const indId = field.slice(4);
+        const v = folder.indicatorValues?.[indId]?.v;
+        if (v === null || v === undefined) return null;
+        if (typeof v === 'number' || typeof v === 'string') return v;
+        if (typeof v === 'boolean') return v ? 'true' : 'false';
+        return null;
+      }
       return attributeRaw(folder.customFields, field);
+    }
   }
 };
 

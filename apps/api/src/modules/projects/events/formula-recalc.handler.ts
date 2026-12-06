@@ -296,6 +296,13 @@ export class ProjectNodeKindFormulaHandler {
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = projectNodeKindChangedPayloadSchema.safeParse(event.payload);
     if (!parsed.success || parsed.data.change === 'created') return;
+    if (
+      parsed.data.change === 'updated' &&
+      !parsed.data.fields.includes('form') &&
+      !parsed.data.fields.includes('name')
+    ) {
+      return;
+    }
     const rows = await this.nodes.listByKind(parsed.data.kindId);
     if (rows.length === 0) return;
     const byProject = new Map<string, string[]>();

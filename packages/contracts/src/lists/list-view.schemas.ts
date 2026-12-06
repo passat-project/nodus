@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { letterJournalExportParamsSchema } from '../correspondence/outgoing-constants.js';
 import { customFieldKeySchema } from '../custom-fields/custom-field-key.js';
 import { customFieldValuesSchema } from '../custom-fields/custom-field-values.js';
+import { folderIndicatorValuesSchema } from '../projects/folder-indicator.schemas.js';
+import { indicatorFieldKeySchema } from '../projects/indicator-field-key.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 import { CONDITION_LIMITS, conditionPredicateSchema } from '../workflows/condition-query.js';
 
@@ -121,9 +123,13 @@ export const LIST_SYSTEM_FIELDS_BY_ENTITY = {
   registry_row: ['createdAt', 'author', 'project', 'folder', 'task'],
 } as const satisfies Record<ListEntity, readonly ListSystemField[]>;
 
-/** Поле списка — системный ключ или атрибут `cf.<uuid>`; сортировка,
- *  группировка, итоги и колонки адресуют поля ОДИНАКОВО. */
-export const listFieldSchema = z.union([listSystemFieldSchema, customFieldKeySchema]);
+/** Поле списка — системный ключ, атрибут `cf.<uuid>` или показатель папки `ind.<uuid>`;
+ *  сортировка, группировка, итоги и колонки адресуют поля ОДИНАКОВО. */
+export const listFieldSchema = z.union([
+  listSystemFieldSchema,
+  customFieldKeySchema,
+  indicatorFieldKeySchema,
+]);
 export type ListField = z.infer<typeof listFieldSchema>;
 
 /** Фильтр списка: конъюнкция предикатов общей выборки по самой записи. */
@@ -323,6 +329,8 @@ export const folderListItemSchema = z.object({
   name: z.string(),
   code: z.string().nullable(),
   customFields: customFieldValuesSchema,
+  /** Материализованные показатели папки (#865, ADR-0042): только чтение. */
+  indicatorValues: folderIndicatorValuesSchema.optional(),
   createdAt: z.iso.datetime(),
 });
 export type FolderListItem = z.infer<typeof folderListItemSchema>;

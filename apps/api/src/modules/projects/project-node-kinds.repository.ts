@@ -65,6 +65,8 @@ export class NodeKindsRepository {
       archivedAt: row.archivedAt?.toISOString() ?? null,
       form: config.form,
       capabilities: config.capabilities,
+      indicators: config.indicators,
+      actions: config.actions,
     };
   }
 

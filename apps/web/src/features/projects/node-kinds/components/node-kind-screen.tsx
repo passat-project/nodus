@@ -3,7 +3,7 @@ import { Permission, ui } from '@nodus/contracts';
 import type { NodeKind } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { Skeleton } from '@nodus/ui/components/skeleton';
-import { FilePenLine, ListChecks, Share2 } from 'lucide-react';
+import { FilePenLine, Gauge, ListChecks, Share2, Zap } from 'lucide-react';
 
 import { useNodeKinds } from '../../../../shared/api/node-kinds.js';
 import { useCanManageWorkflows } from '../../../../shared/api/use-can-manage-workflows.js';
@@ -18,11 +18,13 @@ import {
 import { useTypeSettingsStore } from '../../../../shared/ui/type-settings-store.js';
 import { FormSaveState } from '../../../../shared/forms/builder/form-autosave.js';
 import type { RenderCreateField } from '../types.js';
+import { NodeKindActionsTab } from './node-kind-actions-tab.js';
 import { NodeKindFormTab, useNodeKindForm } from './node-kind-form-tab.js';
+import { NodeKindIndicatorsTab } from './node-kind-indicators-tab.js';
 import { NodeKindUsageSection } from './node-kind-usage-section.js';
 import { NodeKindWorksSection } from './node-kind-works-section.js';
 
-type ScreenSection = 'form' | 'works' | 'usage';
+type ScreenSection = 'form' | 'indicators' | 'actions' | 'works' | 'usage';
 
 /** Окно создания типа (слот app, I6) — из списочных вкладок. */
 interface TypeCreateSlot {
@@ -140,6 +142,16 @@ function NodeKindFrame({
       icon: <FilePenLine className="size-3.5" strokeWidth={1.75} />,
     },
     {
+      id: 'indicators',
+      label: ui.nodeKinds.screen.metrics,
+      icon: <Gauge className="size-3.5" strokeWidth={1.75} />,
+    },
+    {
+      id: 'actions',
+      label: ui.nodeKinds.screen.actions,
+      icon: <Zap className="size-3.5" strokeWidth={1.75} />,
+    },
+    {
       id: 'works',
       label: ui.nodeKinds.screen.works,
       icon: <ListChecks className="size-3.5" strokeWidth={1.75} />,
@@ -175,6 +187,18 @@ function NodeKindFrame({
             renderCreateField={renderCreateField}
             form={form}
           />
+        </TypeCardPanel>
+      ) : null}
+
+      {section === 'indicators' ? (
+        <TypeCardPanel idPrefix={idPrefix} tab="indicators">
+          <NodeKindIndicatorsTab kind={kind} canSetup={canSetup} />
+        </TypeCardPanel>
+      ) : null}
+
+      {section === 'actions' ? (
+        <TypeCardPanel idPrefix={idPrefix} tab="actions">
+          <NodeKindActionsTab kind={kind} canSetup={canSetup} />
         </TypeCardPanel>
       ) : null}
 

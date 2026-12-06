@@ -124,8 +124,10 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
 - **Вид папки** (`node_kinds`, #556) — настраиваемый тип: ярлык (значок +
   цвет) и `config` — форма создания (слоты атрибутов в состояниях
   hidden/optional/required; системного ключа `code` больше нет — «Код»
-  посевной атрибут, Р9 #631) и закрытый список `capabilities`
-  (`document_changes`, `pulse_row`, `schema_row`). Слот формы вида и
+  посевной атрибут, Р9 #631), закрытый список `capabilities` (`pulse_row`,
+  `schema_row`; переключатель `document_changes` снят в #865, ADR-0042 — его
+  заменяют показатели и действия), `indicators` (≤ 15 показателей-указателей и
+  сводок) и `actions` (≤ 15 действий без смены статуса). Слот формы вида и
   привязка «Где используется» (`field_bindings`, kind `node_kind`) пишут
   одну таблицу: добавленный слот привязывает, снятый снимает; привязка без
   слота законна (посев системных полей, точечный пикер) и не сносится.
@@ -161,14 +163,30 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
   суммы поддерева клиент собирает по дереву (узлов ≤1000). Карточка проекта
   несёт `structureSummary {nodeCount, hasTaskNodes}` — сводку дерева для
   карточки; первичная вкладка всегда «Структура» (вердикт 04.11.2026).
-- События (outbox в той же tx, I9; gateway не маршрутизирует узлы — реалтайма
-  структуры до пилота нет): `project.node_created / node_updated /
-node_moved / node_deleted`; `node_updated` несёт `customFieldChanges` и
-  ключи `cf.<id>`; каталоги — `project.node_kind_changed` и
-  `project.type_changed` (presence: формы мест и привязки атрибутов).
-  Мутации — аудит (`project.node_*`) и `Idempotency-Key`. Негодный узел
-  (не найден/чужой проект) — 422
-  `PROJECT_NODE_INVALID` без оракула.
+- **Показатели и действия типа папки** (`#865`, ADR-0042, `unified-model.md` §11):
+  у папки нет собственных статусов и маршрута. Материализованные значения
+  показателей хранятся в `project_nodes.indicator_values` (JSONB + GIN
+  `project_nodes_indicator_values_gin`, индекс `project_nodes(kind_id)`),
+  вычисляются только системой (`FolderIndicatorRecalcService` по событиям задач,
+  реестров, смены вида и публикации маршрута + BullMQ-очередь
+  `folder-indicators-recalc` при правке настроек типа папки; руками и шагами не
+  пишутся). Конфиденциальные задачи и задачи типов `restricted` в показатели не
+  попадают; реестры с ограниченным доступом маскируются на чтении и в SQL
+  (`ind.<uuid>` в `list-ext-sql.ts` / `ProjectFoldersService` / CSV-выгрузке).
+  Действия папки (`GET /projects/:projectId/nodes/:nodeId/actions`,
+  `POST /projects/:projectId/nodes/:nodeId/actions/:actionId/execute`) проверяют
+  видимость проекта, решающих (`deciders`), условия, валидаторы и окно (`fields`
+  - `comment`, без `time`), выполняют шаги каталога через `FOLDER_WORKFLOW_BRIDGE`
+    и `NodeStepTarget.resolvePeople`, пересчитывают показатели в той же транзакции
+    и пишут `project.node_action_executed` в историю проекта (`aggregateType: 'project'`).
+- События (outbox в той же tx, I9; `node_updated`, `node_indicators_updated` и
+  `node_action_executed` маршрутизируются gateway адресно участникам проекта):
+  `project.node_created / node_updated / node_indicators_updated / node_action_executed /`
+  node_moved / node_deleted`; `node_updated`несёт`customFieldChanges`и
+ключи`cf.<id>`; каталоги — `project.node_kind_changed`и`project.type_changed` (presence: формы мест и привязки атрибутов).
+Мутации — аудит (`project.node_*`) и `Idempotency-Key`. Негодный узел
+(не найден/чужой проект) — 422
+`PROJECT_NODE_INVALID` без оракула.
 
 ## API (`/api/v1/projects`, `@RequireFeature('projects')`)
 

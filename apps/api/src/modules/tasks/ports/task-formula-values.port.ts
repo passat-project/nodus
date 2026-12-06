@@ -24,6 +24,21 @@ import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
  */
 export const TASK_FORMULA_VALUES: InjectionToken = 'TASK_FORMULA_VALUES';
 
+export interface FolderIndicatorTaskSource {
+  id: string;
+  number: number;
+  title: string;
+  typeId: string;
+  stageId: string;
+  systemState: string;
+  assigneeId: string | null;
+  deadline: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  stateChangedAt: Date;
+  customFields: Record<string, unknown>;
+}
+
 export interface TaskFormulaValues {
   /** Задача-источник; actor — проверка видимости (evaluate), null — нет. */
   record(
@@ -96,6 +111,14 @@ export interface TaskFormulaValues {
     taskId: string,
     tx?: TransactionClient,
   ): Promise<{ kind: FormulaHostKind; id: string } | null>;
+
+  /** Открытые задачи папки для материализации показателей (#865): без
+   *  удалённых, конфиденциальных и типов с ограниченной видимостью (`restricted`). */
+  folderIndicatorTasks?(
+    nodeId: string,
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<FolderIndicatorTaskSource[]>;
 
   /** Видимые актору задачи из ids (#635, «видимость одна») — та же функция,
    *  что у списка задач. */

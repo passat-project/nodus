@@ -43,12 +43,12 @@ describe('normalizeNodeKindConfig', () => {
     ).toEqual(DEFAULT_NODE_KIND_CONFIG.form);
   });
 
-  it('возможности нормализуются: без дублей, в порядке enum', () => {
+  it('возможности нормализуются: без дублей, в порядке enum, legacy document_changes отбрасывается', () => {
     expect(
       normalizeNodeKindConfig({
-        capabilities: ['schema_row', 'document_changes', 'schema_row', 'unknown'],
+        capabilities: ['schema_row', 'document_changes', 'pulse_row', 'schema_row', 'unknown'],
       }).capabilities,
-    ).toEqual(['document_changes', 'schema_row']);
+    ).toEqual(['pulse_row', 'schema_row']);
   });
 
   it('лишние ключи конфигурации отбрасываются', () => {

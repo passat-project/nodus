@@ -52,6 +52,8 @@ import { WorkflowPressProvider } from './press/workflow-press.provider.js';
 import { WorkflowRecordWriterProvider } from './ports/workflow-record-writer.provider.js';
 import { WORKFLOW_RECORD_WRITER } from './ports/workflow-record-writer.port.js';
 import { ProcessTypesRepository } from './types/process-types.repository.js';
+import { FOLDER_WORKFLOW_BRIDGE } from './ports/folder-workflow-bridge.port.js';
+import { FolderWorkflowBridgeProvider } from './ports/folder-workflow-bridge.provider.js';
 
 /**
  * Порты «Процессов» для модулей-владельцев сущностей (ADR-0012, ADR-0024):
@@ -141,6 +143,8 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
     { provide: WORKFLOW_PRESS, useExisting: WorkflowPressProvider },
     WorkflowRecordWriterProvider,
     { provide: WORKFLOW_RECORD_WRITER, useExisting: WorkflowRecordWriterProvider },
+    FolderWorkflowBridgeProvider,
+    { provide: FOLDER_WORKFLOW_BRIDGE, useExisting: FolderWorkflowBridgeProvider },
   ],
   exports: [
     WORKFLOW_ENGINE,
@@ -149,6 +153,7 @@ import { ProcessTypesRepository } from './types/process-types.repository.js';
     WORKFLOW_RULES_READER,
     WORKFLOW_PRESS_READER,
     WORKFLOW_RECORD_WRITER,
+    FOLDER_WORKFLOW_BRIDGE,
     // Сбор отметок (#434, #463): порт цикла для владельцев записей и реестр
     // хостов категорий (WorkflowsModule — свои обработчики публикации и
     // деактивации; задачи — WORKFLOW_PRESS_ROUNDS_READER).

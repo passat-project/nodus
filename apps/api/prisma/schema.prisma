@@ -2266,9 +2266,12 @@ model ProjectNode {
   /// Кастомные атрибуты папки (#556, ADR-0029; #631 — без областей): значения
   /// по id определения. Хранятся ВСЕ значения, включая скрытые сменой вида;
   /// форма фильтрует помощником nodeFormValues. GIN — в миграции.
-  customFields Json     @default("{}") @map("custom_fields")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+  customFields    Json     @default("{}") @map("custom_fields")
+  /// Материализованные показатели папки (#865, ADR-0042): карта
+  /// indicatorId → FolderIndicatorValue. Вычисляется системой, руками не пишется.
+  indicatorValues Json     @default("{}") @map("indicator_values")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz()
 
   project  Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
   parent   ProjectNode?  @relation("NodeTree", fields: [parentId], references: [id], onDelete: Restrict)
@@ -2277,7 +2280,9 @@ model ProjectNode {
 
   @@index([projectId, parentId])
   @@index([projectId, order])
+  @@index([kindId])
   @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "project_nodes_custom_fields_gin")
+  @@index([indicatorValues(ops: JsonbPathOps)], type: Gin, map: "project_nodes_indicator_values_gin")
   @@map("project_nodes")
 }
 

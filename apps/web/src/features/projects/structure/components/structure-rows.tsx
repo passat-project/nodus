@@ -56,6 +56,8 @@ function StructureNodeRowInner({
   grid,
   showSelection,
   readOnly,
+  projectId,
+  onRunFolderAction,
 }: StructureNodeRowProps) {
   const drag = useDraggable({
     id: `node:${row.node.id}`,
@@ -66,7 +68,13 @@ function StructureNodeRowInner({
   const style: CSSProperties = { gridTemplateColumns: grid.templateColumns };
 
   return (
-    <StructureContextMenu items={items}>
+    <StructureContextMenu
+      items={items}
+      projectId={projectId}
+      node={row.node}
+      hasFolderActions={(kind?.actions?.length ?? 0) > 0}
+      onRunFolderAction={onRunFolderAction}
+    >
       <div
         ref={combineRefs(drag.setNodeRef, drop.setNodeRef)}
         {...(readOnly ? {} : drag.attributes)}
