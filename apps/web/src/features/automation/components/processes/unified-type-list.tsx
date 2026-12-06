@@ -1,14 +1,17 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import type { NodeKind, ProcessType, ProjectType } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { Input } from '@nodus/ui/components/input';
-import { Archive, Search, X } from 'lucide-react';
+import { Archive } from 'lucide-react';
 
 import { useArchiveProcessType } from '../../api/automation-api.js';
 import { ProcessTypeCreateDialog } from '../types/type-create-dialog.js';
 import { KindRow, NoProjectRow, ProcessTypeRow, ProjectTypeRow } from './unified-type-rows.js';
 import { UnifiedCreateMenu } from './unified-create-menu.js';
-import { UnifiedGroupEmpty, UnifiedGroupHeader } from './unified-type-row.js';
+import {
+  UnifiedGroupEmpty,
+  UnifiedGroupHeader,
+  UnifiedTypeSearchInput,
+} from './unified-type-row.js';
 
 /**
  * Левая колонка единого входа «Процессов» (#857, единая модель §5): четыре
@@ -248,26 +251,7 @@ export function UnifiedTypeList(props: UnifiedTypeListProps) {
   return (
     <aside className="flex w-80 shrink-0 flex-col border-r border-border bg-card">
       <div className="flex h-14 shrink-0 items-center gap-1 border-b border-border px-2">
-        <div className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={ui.common.search}
-            aria-label={ui.common.search}
-            className="h-8 pr-7 pl-8 text-sm"
-          />
-          {query ? (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              aria-label={ui.filters.reset}
-              className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-            >
-              <X className="size-3.5" strokeWidth={1.75} />
-            </button>
-          ) : null}
-        </div>
+        <UnifiedTypeSearchInput value={query} onChange={setQuery} />
         <UnifiedCreateMenu
           canSetup={canSetup}
           canManage={canManage}

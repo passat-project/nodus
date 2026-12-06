@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
+import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, Search, X } from 'lucide-react';
 
 /**
  * Строка единой колонки «Процессов» (#857) — та же грамматика, что у
@@ -131,6 +132,38 @@ export function UnifiedGroupEmpty() {
   return (
     <div className="px-2.5 pt-1 pb-2 text-xs text-muted-foreground">
       {ui.automation.entry.emptyGroup}
+    </div>
+  );
+}
+
+/** Поле поиска в шапке левой колонки «Процессов» с кнопкой быстрой очистки. */
+export function UnifiedTypeSearchInput({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  return (
+    <div className="relative min-w-0 flex-1">
+      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+      <Input
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={ui.common.search}
+        aria-label={ui.common.search}
+        className="h-8 pr-7 pl-8 text-sm"
+      />
+      {value ? (
+        <button
+          type="button"
+          onClick={() => onChange('')}
+          aria-label={ui.filters.reset}
+          className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+        >
+          <X className="size-3.5" strokeWidth={1.75} />
+        </button>
+      ) : null}
     </div>
   );
 }
