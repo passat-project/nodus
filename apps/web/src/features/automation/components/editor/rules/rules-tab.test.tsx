@@ -92,9 +92,8 @@ function renderTab(patch: { readOnly?: boolean } = {}) {
   });
 }
 
-/** Строки списка правил: у каждой подпись события «Запись создана». */
-const ruleRows = () =>
-  screen.queryAllByRole('button', { name: new RegExp(r.events.record_created) });
+/** Карточки списка правил: каждая — `role="listitem"`. */
+const ruleRows = () => screen.queryAllByRole('listitem');
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 beforeEach(() => {
@@ -102,6 +101,7 @@ beforeEach(() => {
   states = [];
   server.use(
     http.get('/api/v1/workflows/:workflowId/rules/states', () => HttpResponse.json(states)),
+    http.get('/api/v1/registries', () => HttpResponse.json([])),
   );
   useRouteDocStore.setState({
     document: doc([rule(R1, 'Напомнить о сроке')]),
@@ -128,20 +128,21 @@ describe('вкладка «Правила» типа процесса (#448)', (
     expect(screen.getByRole('button', { name: r.add })).toBeTruthy();
   });
 
-  it('«Добавить правило» создаёт правило в документе и выбирает его', () => {
+  it('«Добавить правило» создаёт правило в документе и открывает его в центральном окне', () => {
     renderTab();
     expect(ruleRows()).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: r.add }));
 
-    expect(ruleRows()).toHaveLength(2);
-    // Новое правило выбрано: справа — его настройка, а не первое в списке.
-    expect(screen.getByRole('region', { name: r.newName })).toBeTruthy();
+    expect(screen.getByRole('dialog')).toBeTruthy();
     expect(useRouteDocStore.getState().document.rules).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: ui.common.close }));
+    expect(ruleRows()).toHaveLength(2);
   });
 
   it('смена события на «Статус достигнут» показывает выбор статуса документа', () => {
     renderTab();
+    fireEvent.click(screen.getByText('Напомнить о сроке'));
 
     fireEvent.click(screen.getByRole('combobox', { name: r.rowEvent }));
     fireEvent.click(screen.getByRole('option', { name: r.events.stage_reached }));
@@ -157,6 +158,8 @@ describe('вкладка «Правила» типа процесса (#448)', (
 
   it('журнал показывает запуски из MSW: сработало по записи и не сработало по условию', async () => {
     renderTab();
+    fireEvent.click(screen.getByText('Напомнить о сроке'));
+    fireEvent.click(screen.getByRole('tab', { name: r.sectionJournal }));
 
     expect(
       await screen.findByText(new RegExp(`${r.runStatus.done} · Согласовать узел В-12`)),
@@ -170,7 +173,7 @@ describe('вкладка «Правила» типа процесса (#448)', (
     expect(screen.getByText(/Проверить смету/)).toBeTruthy();
   });
 
-  it('автоотключённое правило: плашка и «Включить снова» вызывает enable', async () => {
+  it('автоотключённое правило: бейдж на карточке и «Включить снова» в окне вызывает enable', async () => {
     states = [{ ruleId: R1, failures: 5, disabledAt: '2026-11-24T10:00:00.000Z' }];
     const enable = vi.fn();
     server.use(
@@ -181,14 +184,15 @@ describe('вкладка «Правила» типа процесса (#448)', (
     );
     renderTab();
 
-    expect(await screen.findByText(r.enableAgainHint)).toBeTruthy();
-    expect(screen.getByLabelText(r.disabledByFailures)).toBeTruthy();
+    expect(await screen.findByLabelText(r.disabledByFailures)).toBeTruthy();
+    fireEvent.click(screen.getByText('Напомнить о сроке'));
+    expect(screen.getByText(r.enableAgainHint)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: r.enableAgain }));
     await waitFor(() => expect(enable).toHaveBeenCalledWith(R1));
   });
 
-  it('только просмотр: настройка правила открыта, добавления и удаления нет', () => {
+  it('только просмотр: список виден, добавления и удаления нет', () => {
     useRouteDocStore.setState({ document: doc([rule(R1, 'Напомнить'), rule(R2, 'Смета')]) });
     renderTab({ readOnly: true });
 

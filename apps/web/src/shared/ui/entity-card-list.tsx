@@ -60,7 +60,12 @@ export function EntityCardList<T>({
 }) {
   if (items.length === 0) {
     return (
-      <div className={cn('flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-6', className)}>
+      <div
+        className={cn(
+          'flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-y-auto px-6 pb-6',
+          className,
+        )}
+      >
         <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-border p-8">
           <Empty>
             {emptyTitle ? <EmptyTitle>{emptyTitle}</EmptyTitle> : null}
@@ -72,8 +77,13 @@ export function EntityCardList<T>({
   }
 
   return (
-    <div className={cn('flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-6', className)}>
-      <ul role="list" aria-label={label} className="flex flex-col gap-2">
+    <div
+      className={cn(
+        'flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-y-auto px-6 pb-6',
+        className,
+      )}
+    >
+      <ul role="list" aria-label={label} className="flex w-full min-w-0 flex-col gap-2">
         {items.map((item, index) => {
           const id = itemKey(item);
           const selected = selection?.selected.has(id) ?? false;
