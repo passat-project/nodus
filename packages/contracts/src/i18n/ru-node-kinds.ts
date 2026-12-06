@@ -260,5 +260,7 @@ export const nodeKindsStrings = {
     subtitle: 'Изменения вступят в силу после нажатия «Сохранить»',
     conditionsSummary: 'условий: {count}',
     validatorsSummary: 'проверок: {count}',
+    moreActionsLabel: 'Все действия папки',
+    actionUnavailable: 'Действие недоступно для вашей роли или текущих условий',
   },
 } as const;

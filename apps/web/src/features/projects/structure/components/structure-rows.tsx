@@ -22,6 +22,7 @@ import {
   type StructureTaskRowProps,
 } from './structure-row-props.js';
 import { StructureContextMenu } from './structure-menus.js';
+import { FolderRowActionSplit } from './folder-row-action-split.js';
 
 /** Строки таблицы структуры: узел-папка, задача-лист и секция «Без узла».
  *  Вложенность — отступами в ячейке названия (как в проводнике), без
@@ -141,6 +142,14 @@ function StructureNodeRowInner({
                   <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
                     +{row.descendantCount}
                   </span>
+                ) : null}
+                {!readOnly && projectId && onRunFolderAction && (kind?.actions?.length ?? 0) > 0 ? (
+                  <FolderRowActionSplit
+                    projectId={projectId}
+                    node={row.node}
+                    kindActions={kind!.actions ?? []}
+                    onRunFolderAction={onRunFolderAction}
+                  />
                 ) : null}
               </>
             ) : (

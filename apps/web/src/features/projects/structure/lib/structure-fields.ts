@@ -19,9 +19,9 @@ export const structureFields: FieldDef[] = [
     id: 'name',
     label: ui.structure.columnName,
     defaultVisible: true,
-    defaultWidth: 260,
+    defaultWidth: 360,
     minWidth: 220,
-    maxWidth: 640,
+    maxWidth: 760,
     locked: true,
   },
   {

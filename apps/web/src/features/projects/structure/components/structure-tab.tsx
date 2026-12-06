@@ -291,6 +291,7 @@ export function StructureTab({
                     hasActions={false}
                     showSelection={canEdit}
                     style={{ gridTemplateColumns }}
+                    headerPaddingLeft={{ name: uiPx(28) }}
                     onToggleAll={model.selection.toggleAll}
                     onResize={model.setWidth}
                     onAutoFit={autoFitColumn}
