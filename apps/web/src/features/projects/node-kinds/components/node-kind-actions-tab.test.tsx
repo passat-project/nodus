@@ -83,14 +83,16 @@ describe('NodeKindActionsTab (#865)', () => {
       target: { value: 'Отправить' },
     });
 
-    // Раздел «Кто может нажать»: добавляем решающего «Все участники проекта» и «Роль портала».
+    // Раздел «Кто может нажать»: добавляем решающего через AddRuleMenu.
     fireEvent.click(
       screen.getByRole('tab', { name: new RegExp(ui.nodeKinds.actions.sectionDeciders) }),
     );
+    const addDeciderBtn = screen.getByRole('button', { name: ui.nodeKinds.actions.addDecider });
+    fireEvent.pointerDown(addDeciderBtn, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(addDeciderBtn);
     fireEvent.click(
-      screen.getByRole('button', { name: ui.nodeKinds.actions.deciderProjectViewers }),
+      await screen.findByRole('menuitem', { name: ui.nodeKinds.actions.deciderProjectViewers }),
     );
-    fireEvent.click(screen.getByRole('button', { name: ui.nodeKinds.actions.deciderPortalRole }));
 
     // Разделы «Условия показа» и «Проверки» доступны в центральном диалоге.
     fireEvent.click(screen.getByRole('tab', { name: ui.nodeKinds.actions.sectionConditions }));
@@ -103,13 +105,20 @@ describe('NodeKindActionsTab (#865)', () => {
     fireEvent.click(screen.getByRole('switch'));
     fireEvent.click(screen.getByRole('button', { name: 'Номер' }));
 
-    // Раздел «Шаги»: добавляем шаги создать задачу и записать в реестр.
+    // Раздел «Шаги»: добавляем шаги создать задачу и записать в реестр через AddRuleMenu.
     fireEvent.click(screen.getByRole('tab', { name: ui.nodeKinds.actions.sectionSteps }));
-    fireEvent.click(screen.getByRole('button', { name: ui.nodeKinds.actions.addStepCreateTask }));
-    const addRegBtn = await screen.findByRole('button', {
-      name: ui.nodeKinds.actions.addStepAddRegistryRow,
-    });
-    fireEvent.click(addRegBtn);
+    const addStepBtn = screen.getByRole('button', { name: ui.automation.steps.add });
+    fireEvent.pointerDown(addStepBtn, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(addStepBtn);
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: ui.nodeKinds.actions.addStepCreateTask }),
+    );
+    const addStepBtn2 = screen.getByRole('button', { name: ui.automation.steps.add });
+    fireEvent.pointerDown(addStepBtn2, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(addStepBtn2);
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: ui.nodeKinds.actions.addStepAddRegistryRow }),
+    );
 
     fireEvent.click(screen.getByRole('button', { name: ui.nodeKinds.actions.save }));
 

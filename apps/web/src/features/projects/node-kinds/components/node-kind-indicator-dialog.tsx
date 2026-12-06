@@ -211,10 +211,10 @@ export function NodeKindIndicatorDialog({
                       disabled={!canSetup}
                       onClick={() => toggleTaskType(t.id)}
                       className={cn(
-                        'inline-flex h-7 items-center rounded-md border px-2.5 text-xs leading-none pt-px transition-colors',
+                        'inline-flex h-7 items-center rounded-md border px-2.5 pt-px text-xs leading-none transition-colors',
                         selected
                           ? 'border-primary bg-primary/10 text-primary'
-                          : 'border-border bg-card text-muted-foreground hover:bg-accent',
+                          : 'border-border bg-transparent text-muted-foreground hover:bg-accent',
                       )}
                     >
                       {t.name}
@@ -290,11 +290,11 @@ export function NodeKindIndicatorDialog({
             onChange={(showInTree) => setDraft({ ...draft, showInTree })}
           />
           <PanelField label={s.treePreviewLabel}>
-            <div className="flex h-10 items-center gap-2.5 rounded-xl bg-muted/40 px-3.5">
+            <div className="flex h-10 items-center gap-2.5 rounded-xl bg-muted/50 px-3.5">
               <Folder className="size-4 shrink-0 text-primary" strokeWidth={1.75} />
               <span className="text-sm font-medium text-foreground">{s.treePreviewFolder}</span>
               {draft.showInTree ? (
-                <span className="inline-flex h-5 items-center gap-1.5 rounded-full border border-border bg-card px-2 text-xs leading-none pt-px text-foreground">
+                <span className="inline-flex h-5 items-center gap-1.5 rounded-full bg-background/80 px-2 pt-px text-xs leading-none text-foreground">
                   {draft.kind === 'pointer' ? (
                     <span className="size-1.5 rounded-full bg-primary" aria-hidden />
                   ) : null}

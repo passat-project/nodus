@@ -116,7 +116,7 @@ export function FolderQueryRows({
             <SelectContent position="popper">
               {FOLDER_SUBJECTS.map((kind) => (
                 <SelectItem key={kind} value={kind}>
-                  {t.subjects[kind]}
+                  {kind === 'folder_tasks' ? ui.nodeKinds.indicators.sourceTasks : t.subjects[kind]}
                 </SelectItem>
               ))}
             </SelectContent>

@@ -100,10 +100,10 @@ export function NodeKindActionWindowSection({
                           })
                         }
                         className={cn(
-                          'inline-flex h-7 items-center border px-2.5 text-xs leading-none pt-px transition-colors',
+                          'inline-flex h-7 items-center border px-2.5 pt-px text-xs leading-none transition-colors',
                           entry
                             ? 'rounded-l-md border-primary bg-primary/10 text-primary'
-                            : 'rounded-md border-border bg-card text-muted-foreground hover:bg-accent',
+                            : 'rounded-md border-border bg-transparent text-muted-foreground hover:bg-accent',
                         )}
                       >
                         {f.name}
@@ -123,10 +123,10 @@ export function NodeKindActionWindowSection({
                             })
                           }
                           className={cn(
-                            'inline-flex h-7 items-center rounded-r-md border border-l-0 px-2 text-xs leading-none pt-px transition-colors',
+                            'inline-flex h-7 items-center rounded-r-md border border-l-0 px-2 pt-px text-xs leading-none transition-colors',
                             entry.required
                               ? 'border-primary bg-primary text-primary-foreground'
-                              : 'border-primary bg-card text-muted-foreground hover:bg-accent',
+                              : 'border-primary bg-transparent text-muted-foreground hover:bg-accent',
                           )}
                         >
                           *

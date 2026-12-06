@@ -166,6 +166,7 @@ export function NodeKindActionDialog({
           deciders={draft.rules.deciders}
           canSetup={canSetup}
           roles={roles}
+          nodeFields={nodeFields}
           onChange={(deciders) => patchRules({ deciders })}
         />
       ) : null}

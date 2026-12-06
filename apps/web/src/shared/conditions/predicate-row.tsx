@@ -51,7 +51,7 @@ export function PredicateRow({
     : [...allowedKinds, predicate.kind];
 
   return (
-    <div className="flex w-full min-w-0 items-start gap-1.5 rounded-lg bg-muted/40 p-2">
+    <div className="flex w-full min-w-0 items-start gap-1">
       <div className="flex min-w-0 flex-1 flex-wrap items-start gap-2">
         <Select
           value={predicate.kind}

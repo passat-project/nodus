@@ -114,7 +114,7 @@ export const nodeKindsStrings = {
     sourceTasks: 'Задачи папки',
     sourceRegistry: 'Строки реестра папки',
     fieldTaskTypes: 'Типы задач',
-    allTaskTypes: 'Любые открытые задачи папки',
+    allTaskTypes: 'Любые типы задач папки',
     restrictedTypeHint:
       'Задачи с ограниченной видимостью и конфиденциальные в показатели не попадают',
     fieldRegistry: 'Реестр',
