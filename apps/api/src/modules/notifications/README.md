@@ -38,8 +38,9 @@ NotificationPriority>` не даст собрать код без строки.
   `notificationSummarySchema` (число+точка), `listNotificationsQuerySchema`
   (фильтры пилюль + q + afterSeq-дельта), `urgentPolicySchema` (остаток
   дневного лимита важных — заряды молнии), `notificationSettingsSchema` (DND).
-- События: `notification.dispatch_requested` (создание/повтор; snapshot для
-  тоста), `notification.read` (гашение — синхронизация вкладок D2).
+- События: `notification.dispatch_requested` (одиночная доставка/повтор; snapshot для
+  тоста), `notification.dispatch_batch` (пакет до 200 получателей при групповом fan-out, #1278),
+  `notification.read` (гашение — синхронизация вкладок D2).
 - Коды ошибок: `CHAT_URGENT_LIMIT_EXCEEDED`, `CHAT_URGENT_GROUP_TOO_LARGE`
   (проверяются в chat при отправке, I8).
 
@@ -106,9 +107,7 @@ NotificationPriority>` не даст собрать код без строки.
   (`correspondence.letter_deleted`) убирает уведомления письма у всех
   получателей (источник — `letter`). Каждому затронутому эмитится
   `notification.read`, счётчик «Требуют внимания» пересчитывается штатно.
-- **Доставка**: `notification.dispatch_requested` → outbox → RedisStreamPublisher
-  (все доменные события) → gateway → комната `user:{id}`. Хендлер dispatch
-  пишет deliveries и для urgent планирует повторы.
+- **Доставка**: для 1 получателя и повторов срочных — `notification.dispatch_requested` → outbox → RedisStreamPublisher → gateway → комната `user:{id}` (хендлер `DispatchHandler` пишет `deliveries` и планирует повторы). Для > 1 получателя (#1278) — пакетная проверка DND (`shouldDeliverBatch`), один multi-row `recordDeliveriesBatch` в той же транзакции и `notification.dispatch_batch` (пачками по 200) → `RedisStreamPublisher` → `gateway` разворачивает элементы в штатные `notification.dispatch_requested` по комнатам `user:{id}` (без 1:N нагрузки на `EventDispatcher`). Для `urgent` из пакетного пути повторы ставятся в `UrgentRepeatQueue` после коммита транзакции.
 - **Повторы важного (#177, ревизия 05.10)**: BullMQ `notification-repeat`,
   интервал `NOTIFY_URGENT_REPEAT_SEC` (300) × потолок `NOTIFY_URGENT_MAX_SEC`
   (3600 = пуш каждые 5 минут в течение часа, максимум 12 повторов); повтор —

@@ -13,11 +13,20 @@ import {
  * модели «важного» 05.10: подтверждение выпилено, повторы гасит прочтение).
  */
 export const NOTIFICATION_EVENTS = {
-  /** Единая точка входа диспетчера каналов: уведомление создано/повторено. */
+  /** Единая точка входа диспетчера каналов: одиночное уведомление или повтор срочного. */
   DISPATCH_REQUESTED: 'notification.dispatch_requested',
+  /**
+   * Пакетная доставка первичных уведомлений (#1278): предотвращает 1:N раздувание
+   * outbox `events` в групповых чатах. WS-gateway разворачивает `items` в штатные
+   * клиентские `notification.dispatch_requested` по комнатам `user:{userId}`.
+   */
+  DISPATCH_BATCH: 'notification.dispatch_batch',
   /** Прочтение/гашение (вход в источник, прочтение одного, авто-архивация фона). */
   READ: 'notification.read',
 } as const;
+
+/** Максимум получателей в одном пакетном событии `notification.dispatch_batch` (#1278). */
+export const NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS = 200;
 
 /** Снимок для тоста/бейджа: минимум полей, полный список — рефеч журнала. */
 export const notificationSnapshotSchema = z.object({
@@ -56,6 +65,21 @@ export const notificationDispatchPayloadSchema = z.object({
   seq: z.number().int().positive(),
 });
 export type NotificationDispatchPayload = z.infer<typeof notificationDispatchPayloadSchema>;
+
+/**
+ * Пакет первичных уведомлений (#1278): одна строка в outbox `events` и Redis Stream
+ * на пачку до `NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS` получателей; `gateway`
+ * разворачивает каждый элемент в одиночный `notification.dispatch_requested`.
+ */
+export const notificationDispatchBatchPayloadSchema = z.object({
+  items: z
+    .array(notificationDispatchPayloadSchema)
+    .min(1)
+    .max(NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS),
+});
+export type NotificationDispatchBatchPayload = z.infer<
+  typeof notificationDispatchBatchPayloadSchema
+>;
 
 /** Гашение уведомлений пользователя (свои устройства: вкладки синхронны, D2). */
 export const notificationReadPayloadSchema = z.object({

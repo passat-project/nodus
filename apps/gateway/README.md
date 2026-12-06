@@ -92,7 +92,7 @@ user-рассылки исключён (свои вкладки свою печ�
 показывается и на клиенте. Печать с `threadRootId` (раунд 3) идёт ТОЛЬКО в
 conv-комнату (троттл-ключ включает root): индикатор — шапка окна треда, в
 список бесед и шапки каналов не попадает.
-`task.*` → user-комнаты из `payload.audience`; `notification.*` → `user:{userId}`.
+`task.*` → user-комнаты из `payload.audience`; `notification.*` → `user:{userId}` (`notification.dispatch_batch` (#1278) разворачивается по элементам `payload.items` в штатные клиентские `notification.dispatch_requested` строго в комнату `user:{snapshot.userId}`).
 `workflow.*` (#428, ADR-0024) — только каталожные события (`WORKFLOW_CATALOG_EVENTS`:
 `type_created / type_updated / type_archived / published / layout_changed`) → комната
 `presence` (схемы видят все); список явный, а не префикс: у ADR-0025 будут

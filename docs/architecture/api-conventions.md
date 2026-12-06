@@ -57,7 +57,7 @@ chat.attachment_preview_ready  # серверная миниатюра влож�
 chat.sticker_pack_created / updated / deleted · chat.sticker_added / removed · chat.sticker_pack_installed / uninstalled  # стикер-сообщение rides на message_sent (вложение kind='sticker' со снапшотом пака, #143); payload пака несёт scope+audience: корпоративный — всем, личный — владелец+установившие (#318)
 chat.attachment_updated  # мост file.version_created → беседы с этим вложением (#182)
 file.version_created     # новая версия файла (колбэк ONLYOFFICE, #138)
-notification.dispatch_requested / read  # dispatch — снимок для тоста; read — синхронизация вкладок
+notification.dispatch_requested / dispatch_batch / read  # dispatch(_batch) — снимок(пакет до 200) для тоста; read — синхронизация вкладок
 home.dashboard_updated  # Главная (#1201, ADR-0058): {scope, scopeId, revision}, широковещательно в presence — клиенты обновляют корпоративный дашборд без F5
 kb.space.created / updated / access_changed / archived / restored / linked / unlinked  # База знаний (#1208, ADR-0059): {spaceId, projectId?}; archived/restored переиндексируют статьи базы в `search_documents`
 kb.page.created / updated / published / moved / archived / restored / deleted  # База знаний (#1208, ADR-0059): {pageId, spaceId, affectedPageIds}; `SearchIndexKbHandler` обновляет проекцию поиска по `affectedPageIds` (задел под индексатор RAG #1209)

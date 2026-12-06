@@ -68,7 +68,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       }
     }
 
-    /** Найти в стриме первый envelope заданного notification-типа для user. */
+    /** Найти в стриме первый envelope заданного notification-типа для user (включая разворот `dispatch_batch`, #1278). */
     async function findNotificationEnvelope(
       type: string,
       userId: string,
@@ -85,6 +85,21 @@ describe.skipIf(!process.env.DATABASE_URL)(
           const raw = fields[fields.indexOf('envelope') + 1];
           if (!raw) continue;
           const envelope = realtimeEnvelopeSchema.parse(JSON.parse(raw));
+          if (
+            type === 'notification.dispatch_requested' &&
+            envelope.type === 'notification.dispatch_batch'
+          ) {
+            const items = ((envelope.payload as { items?: unknown[] }).items ?? []) as Array<
+              Record<string, unknown>
+            >;
+            for (const entry of items) {
+              const snap = entry.snapshot as Record<string, unknown> | undefined;
+              if (snap?.userId !== userId) continue;
+              if (attempt !== undefined && entry.attempt !== attempt) continue;
+              return { id, envelope: { ...envelope, type, payload: entry } };
+            }
+            continue;
+          }
           if (envelope.type !== type) continue;
           const payload = envelope.payload as Record<string, unknown>;
           const snapshot = payload.snapshot as Record<string, unknown> | undefined;
@@ -140,6 +155,13 @@ describe.skipIf(!process.env.DATABASE_URL)(
       const envelope = await findNotificationEnvelope('notification.dispatch_requested', bob.id);
       expect(envelope).not.toBeNull();
       publishedIds.push(envelope!.id);
+
+      // #1278: 2 получателя (Bob + Carol) ушли одним пакетным событием `notification.dispatch_batch`,
+      // а в `notification_deliveries` (D6/C11) первичная ws-доставка записана обоим.
+      const batchEvents = await prisma.event.count({
+        where: { type: 'notification.dispatch_batch', actorId: alice.id },
+      });
+      expect(batchEvents).toBeGreaterThanOrEqual(1);
 
       // D6/C11: журнал доставок фиксирует канал ws.
       const notifId = (envelope!.envelope.payload as { snapshot: { notificationId: string } })

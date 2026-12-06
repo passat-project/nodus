@@ -1,97 +1,37 @@
 import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { DiscoveryService } from '@nestjs/core';
 import { PinoLogger } from 'nestjs-pino';
-import { DIRECTORY_EVENTS, type DomainEvent, type DomainEventHandler } from '@nodus/contracts';
+import type { DomainEvent } from '@nodus/contracts';
 
 import { PrismaService } from '../database/prisma.service.js';
 import { isWorkersDisabled } from '../redis/bullmq-helpers.js';
-
-/** Размер батча и период опроса outbox. */
-const BATCH_SIZE = 50;
-const POLL_INTERVAL_MS = 1_000;
-
-/** Бэкофф упорно падающего события: первые попытки — каждый опрос (сбой
- *  обычно транзиентный: блокировка, рестарт Redis), затем экспонента до
- *  потолка. Событие НЕ выбрасывается — повтор идёт, пока не отработают все
- *  обработчики, но не забивает голову батча и не спамит лог каждую секунду
- *  (ядовитое FK-событие #267). */
-const FREE_RETRIES = 2;
-const BACKOFF_BASE_MS = 2_000;
-const BACKOFF_MAX_MS = 5 * 60_000;
-/** С этой попытки упавший обработчик снимается с повторов этого события:
- *  error-запись с id события и именем обработчика — сигнал оператору, а
- *  доставка фиксируется в `event_deliveries`, чтобы событие завершилось. */
-const POISON_ATTEMPTS = 8;
-
-/** События отзыва доступа: упавший обработчик НЕ снимается с повторов после
- *  `POISON_ATTEMPTS` — отзыв прав не должен теряться молча. Бэкофф (до
- *  5 минут) уже изолирует событие от головы батча (AUD-012); повтор идёт,
- *  пока Redis не восстановится (#866, замечание валидатора). */
-const ACCESS_REVOCATION_EVENTS: ReadonlySet<string> = new Set([
-  DIRECTORY_EVENTS.USER_DEACTIVATED,
-  DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED,
-  DIRECTORY_EVENTS.USER_UPDATED,
-  DIRECTORY_EVENTS.USER_PASSWORD_RESET_ISSUED,
-  DIRECTORY_EVENTS.USER_PASSWORD_CHANGED,
-]);
-
-type HandlerInstance = DomainEventHandler & {
-  constructor: {
-    eventType?: string;
-    /** Несколько типов одним обработчиком (#952, O1): например, индексатор
-     *  поиска слушает пять `task.*` — пятнадцать классов-обёрток были бы
-     *  шумом. Оба поля сливаются с дедупом. */
-    eventTypes?: readonly string[];
-    name: string;
-  };
-};
-
-interface RetryState {
-  attempts: number;
-  retryAt: number;
-}
+import {
+  ACCESS_REVOCATION_EVENTS,
+  computeDispatcherRetryDelayMs,
+  DISPATCHER_BATCH_SIZE,
+  DISPATCHER_MAX_DRAIN_BATCHES,
+  DISPATCHER_POISON_ATTEMPTS,
+  DISPATCHER_POLL_INTERVAL_MS,
+  type DispatcherHandlerInstance,
+  type DispatcherRetryState,
+} from './event-dispatcher.config.js';
 
 /**
- * Диспетчер outbox: поллер читает неопубликованные события из `events`
- * и вызывает подписанные обработчики (регистрация при bootstrap по
- * `static readonly eventType`, декораторы подписки запрещены — patterns.md).
+ * Диспетчер outbox: поллер читает неопубликованные события из `events` по `seq ASC` (I7)
+ * и вызывает подписанные обработчики (`static readonly eventType` / `eventTypes`, #952).
  *
- * Доставка at-least-once, прогресс — ПО ОБРАБОТЧИКУ: успешный обработчик
- * сразу фиксирует доставку в `event_deliveries` (event_id, handler), и при
- * падении соседа не перевызывается; событие помечается published, когда все
- * обработчики отметились. Ошибка одного обработчика не прерывает цикл —
- * остальные получают событие в том же проходе (AUD-012), а упавший
- * повторяется бэкоффом один; после `POISON_ATTEMPTS` он снимается с
- * повторов (error-запись с id события и именем обработчика), и событие
- * завершается. Исключение — события отзыва доступа (`USER_DEACTIVATED`,
- * `USER_PASSWORD_RESET_ISSUED`, `USER_PASSWORD_CHANGED`, `USER_UPDATED`,
- * `ROLE_ACCESS_CHANGED`): их упавший обработчик не снимается
- * с повторов никогда — отзыв прав не теряется молча, повтор идёт до
- * восстановления Redis. Обработчик исполняется ВНЕ транзакции диспетчера:
- * у него свои транзакции (TransactionRunner), а обёртка лишь держала бы
- * второе соединение пула и убивала медленный обработчик tx-таймаутом.
- * Обработчик обязан быть идемпотентным (крэш между его коммитом и записью
- * доставки → повторный вызов).
- *
- * Порядок выборки — `seq` (глобальная последовательность БД, парциальный
- * индекс `events_dispatch_pending_idx`). Событие с неотработанным
- * обработчиком уходит в бэкофф (in-memory, сбрасывается рестартом) и
- * исключается из выборки, чтобы пачка ядовитых событий не заблокировала
- * голову очереди для остальных.
- *
- * Монолит single-process (I1): конкуренции поллеров нет, SKIP LOCKED не нужен.
- * При выносе диспетчера в отдельный воркер — добавить claim через
- * `FOR UPDATE SKIP LOCKED` (см. README core).
+ * Доставка at-least-once с прогрессом ПО ОБРАБОТЧИКУ (`event_deliveries`, AUD-012):
+ * успешный обработчик не перевызывается при падении соседа; после `POISON_ATTEMPTS`
+ * падающий обработчик снимается с повторов (кроме `ACCESS_REVOCATION_EVENTS`, #866).
+ * Обработчики исполняются вне транзакции диспетчера и обязаны быть идемпотентными.
+ * В drain-цикле (#1278) выгребаются пачки до 100 событий с пакетным дедупом и `updateMany`.
  */
 @Injectable()
 export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
-  private readonly handlers = new Map<string, HandlerInstance[]>();
-  private readonly retries = new Map<string, RetryState>();
+  private readonly handlers = new Map<string, DispatcherHandlerInstance[]>();
+  private readonly retries = new Map<string, DispatcherRetryState>();
   private timer: NodeJS.Timeout | null = null;
-  /** In-flight проход диспетчеризации (null — прохода нет). Параллельный вызов
-   *  ЖДЁТ чужой проход и делает свой — а не молча уходит no-op'ом:
-   *  ручной прогон конвейера поверх фонового тикера читал «пусто» до
-   *  записи хендлеров (гонка интеграционных CI, #212). */
+  /** In-flight проход: конкурентный вызов ждёт чужой проход и стартует свой (#212). */
   private pass: Promise<void> | null = null;
 
   constructor(
@@ -108,10 +48,9 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
     // не вступать в гонку с основным API-процессом (#1264).
     if (isWorkersDisabled()) return;
     this.timer = setInterval(() => {
-      // Фоновый тик при живом проходе — пропуск, не очередь (медленный
-      // обработчик не копит ожидающие тики); ждёт только ручной вход.
+      // Фоновый тик при живом проходе — пропуск, не очередь.
       if (!this.pass) void this.dispatchPending();
-    }, POLL_INTERVAL_MS);
+    }, DISPATCHER_POLL_INTERVAL_MS);
     this.timer.unref();
   }
 
@@ -125,7 +64,7 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
    *  и/или `static readonly eventTypes` (несколько типов, #952). */
   private registerHandlers(): void {
     for (const wrapper of this.discovery.getProviders()) {
-      const instance = wrapper.instance as HandlerInstance | undefined;
+      const instance = wrapper.instance as DispatcherHandlerInstance | undefined;
       if (!instance || typeof instance.handle !== 'function') continue;
       const types = new Set<string>();
       if (typeof instance.constructor?.eventType === 'string') {
@@ -158,17 +97,82 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * Проход диспетчеризации с drain-циклом (#1278): пока приходят полные страницы
+   * (и есть прогресс), выгребает до `MAX_DRAIN_BATCHES_PER_PASS` батчей подряд с
+   * `setImmediate`-уступкой event loop между страницами, пакетным чтением дедупа
+   * `event_deliveries` и пакетной пометкой `publishedAt`.
+   */
   private async runPass(): Promise<void> {
-    const deferred = this.deferredIds(Date.now());
-    const pending = await this.prisma.event.findMany({
-      where: { publishedAt: null, ...(deferred.length > 0 ? { id: { notIn: deferred } } : {}) },
-      // Детерминированный порядок (I7): глобальная последовательность БД.
-      orderBy: { seq: 'asc' },
-      take: BATCH_SIZE,
-    });
-    for (const row of pending) {
-      await this.dispatchOne(row as unknown as DomainEvent);
+    // События, упавшие в текущем проходе, не повторяем мгновенно внутри drain-цикла —
+    // их FREE_RETRIES отработают на следующих тиках поллера (250 мс), не сгорая за 1 мс (#1278).
+    const failedInPass = new Set<string>();
+    for (let batchIndex = 0; batchIndex < DISPATCHER_MAX_DRAIN_BATCHES; batchIndex += 1) {
+      const excluded = [...new Set([...this.deferredIds(Date.now()), ...failedInPass])];
+      const pending = await this.prisma.event.findMany({
+        where: { publishedAt: null, ...(excluded.length > 0 ? { id: { notIn: excluded } } : {}) },
+        // Детерминированный порядок (I7): глобальная последовательность БД.
+        orderBy: { seq: 'asc' },
+        take: DISPATCHER_BATCH_SIZE,
+      });
+      if (pending.length === 0) break;
+
+      const deliveredByEvent = await this.loadDeliveredMap(pending);
+      const completedIds: string[] = [];
+
+      for (const row of pending) {
+        const event = row as unknown as DomainEvent;
+        const handlers = this.handlers.get(event.type) ?? [];
+        if (handlers.length === 0) {
+          completedIds.push(event.id);
+          this.retries.delete(event.id);
+          continue;
+        }
+        const done = await this.dispatchOne(
+          event,
+          handlers,
+          deliveredByEvent?.get(event.id) ?? null,
+        );
+        if (done) completedIds.push(event.id);
+        else failedInPass.add(event.id);
+      }
+
+      await this.markPublished(completedIds);
+
+      // Стоп drain-цикла при неполной странице или нулевом прогрессе (все события ушли в ретрай).
+      if (pending.length < DISPATCHER_BATCH_SIZE || completedIds.length === 0) break;
+      if (batchIndex + 1 < DISPATCHER_MAX_DRAIN_BATCHES) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
     }
+  }
+
+  /** Пакетное чтение уже выполненных доставок `event_deliveries` для батча (1 SQL вместо N×M). */
+  private async loadDeliveredMap(
+    pending: ReadonlyArray<{ id: string; type: string }>,
+  ): Promise<Map<string, Set<string>> | null> {
+    if (typeof this.prisma.eventDelivery.findMany !== 'function') return null;
+    const ids = pending
+      .filter((row) => (this.handlers.get(row.type)?.length ?? 0) > 0)
+      .map((r) => r.id);
+    const byEvent = new Map<string, Set<string>>();
+    if (ids.length === 0) return byEvent;
+    for (const id of ids) byEvent.set(id, new Set());
+    const rows = await this.prisma.eventDelivery.findMany({
+      where: { eventId: { in: ids } },
+      select: { eventId: true, handler: true },
+    });
+    for (const row of rows) byEvent.get(row.eventId)?.add(row.handler);
+    return byEvent;
+  }
+
+  /** Помечает завершённые события батча опубликованными одним `updateMany` (идемпотентно при удалении). */
+  private async markPublished(ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) return;
+    await this.prisma.event.updateMany({
+      where: { id: ids.length === 1 ? ids[0]! : { in: [...ids] }, publishedAt: null },
+      data: { publishedAt: new Date() },
+    });
   }
 
   /** Id событий, чей бэкофф ещё не истёк (исключаются из выборки). */
@@ -180,27 +184,29 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
     return ids;
   }
 
-  private async dispatchOne(event: DomainEvent): Promise<void> {
-    const handlers = this.handlers.get(event.type) ?? [];
+  private async dispatchOne(
+    event: DomainEvent,
+    handlers: readonly DispatcherHandlerInstance[],
+    deliveredSet: Set<string> | null,
+  ): Promise<boolean> {
     const attempts = (this.retries.get(event.id)?.attempts ?? 0) + 1;
     let retryNeeded = false;
 
     for (const handler of handlers) {
       const handlerId = handler.constructor.name;
       try {
-        await this.deliver(event, handler);
+        await this.deliver(event, handler, deliveredSet);
       } catch (error) {
         if ((error as { code?: string }).code === 'P2003') {
-          // Строка события удалена конкурентно — FK доставки не на что
-          // ссылаться: повторять нечего, пропускаем тихо.
+          // Строка события удалена конкурентно — FK доставки не на что ссылаться: пропускаем тихо.
           this.logger.debug(
             { eventId: event.id, type: event.type, handler: handlerId },
             'Event row deleted concurrently, skip dispatch',
           );
           this.retries.delete(event.id);
-          return;
+          return false;
         }
-        if (attempts < POISON_ATTEMPTS || ACCESS_REVOCATION_EVENTS.has(event.type)) {
+        if (attempts < DISPATCHER_POISON_ATTEMPTS || ACCESS_REVOCATION_EVENTS.has(event.type)) {
           retryNeeded = true;
           this.logger.error(
             { eventId: event.id, type: event.type, handler: handlerId, attempts, err: error },
@@ -208,8 +214,7 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
           );
           continue;
         }
-        // Потолок попыток (AUD-012): упавший обработчик снимается с повторов
-        // этого события, остальные уже отработали или повторятся сами.
+        // Потолок попыток (AUD-012): упавший обработчик снимается с повторов этого события.
         if (!(await this.settlePoisoned(event, handlerId, attempts, error))) {
           retryNeeded = true;
         }
@@ -218,31 +223,33 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
 
     if (retryNeeded) {
       this.scheduleRetry(event, attempts);
-      return;
+      return false;
     }
-    // updateMany: строку события могли удалить конкурентно (очистка
-    // тестов/retention) — тогда помечать нечего, это не ошибка.
-    await this.prisma.event.updateMany({
-      where: { id: event.id, publishedAt: null },
-      data: { publishedAt: new Date() },
-    });
     this.retries.delete(event.id);
+    return true;
   }
 
   /** Доставка одному обработчику с дедупом по (event_id, handler). */
-  private async deliver(event: DomainEvent, handler: HandlerInstance): Promise<void> {
+  private async deliver(
+    event: DomainEvent,
+    handler: DispatcherHandlerInstance,
+    deliveredSet: Set<string> | null,
+  ): Promise<void> {
     const handlerId = handler.constructor.name;
-    const delivered = await this.prisma.eventDelivery.findUnique({
-      where: { eventId_handler: { eventId: event.id, handler: handlerId } },
-    });
-    if (delivered) {
-      return; // дедуп по event id (patterns.md)
+    if (deliveredSet !== null) {
+      if (deliveredSet.has(handlerId)) return; // пакетный дедуп по event id
+    } else {
+      const delivered = await this.prisma.eventDelivery.findUnique({
+        where: { eventId_handler: { eventId: event.id, handler: handlerId } },
+      });
+      if (delivered) return;
     }
     await handler.handle(event);
     await this.prisma.eventDelivery.createMany({
       data: [{ eventId: event.id, handler: handlerId }],
       skipDuplicates: true,
     });
+    deliveredSet?.add(handlerId);
   }
 
   /** Потолок попыток обработчика (AUD-012): error-запись для разбора и
@@ -279,10 +286,9 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
 
   /** Событие остаётся неопубликованным — повтор позже (с бэкоффом). */
   private scheduleRetry(event: DomainEvent, attempts: number): void {
-    const delay =
-      attempts <= FREE_RETRIES
-        ? 0
-        : Math.min(BACKOFF_BASE_MS * 2 ** (attempts - FREE_RETRIES - 1), BACKOFF_MAX_MS);
-    this.retries.set(event.id, { attempts, retryAt: Date.now() + delay });
+    this.retries.set(event.id, {
+      attempts,
+      retryAt: Date.now() + computeDispatcherRetryDelayMs(attempts),
+    });
   }
 }

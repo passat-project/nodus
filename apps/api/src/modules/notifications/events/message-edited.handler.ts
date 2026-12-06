@@ -1,6 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import type { DomainEvent, DomainEventHandler } from '@nodus/contracts';
-import { NOTIFICATION_EVENTS } from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
@@ -8,6 +7,8 @@ import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.ser
 import { PinoLogger } from 'nestjs-pino';
 import { NotificationsRepository } from '../notifications.repository.js';
 import { NotificationsService } from '../notifications.service.js';
+import { UrgentRepeatQueue } from '../urgent-repeat.queue.js';
+import { dispatchCreatedNotifications } from './dispatch-batch.helper.js';
 
 interface MessageEditedPayload {
   conversationId?: string;
@@ -43,6 +44,7 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
     private readonly eventBus: EventBus,
     private readonly featureFlags: FeatureFlagService,
     private readonly logger: PinoLogger,
+    @Optional() private readonly repeats?: UrgentRepeatQueue,
   ) {
     this.logger.setContext(MessageEditedHandler.name);
   }
@@ -85,38 +87,25 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
     if (inserts.length === 0) return;
     const actorName = await this.service.actorName(payload.authorId);
 
-    await this.txRunner.run(async (tx) => {
+    const urgentIds = await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(inserts, tx);
-      for (const row of created) {
-        // #1142: DND — журнал пишется, живой тост не уходит.
-        const silent = !(await this.service.shouldDeliver(row.user_id, row.priority));
-        await this.eventBus.emit(
-          tx,
-          NOTIFICATION_EVENTS.DISPATCH_REQUESTED,
-          {
-            snapshot: {
-              notificationId: row.id,
-              userId: row.user_id,
-              priority: row.priority,
-              kind: row.kind,
-              sourceId: row.source_id,
-              conversationId: row.conversation_id,
-              conversationTitle: row.conversation_title,
-              messageId: row.message_id,
-              threadRootId: row.thread_root_id,
-              preview: row.preview,
-              actorName,
-              silent,
-            },
-            attempt: 0,
-            seq: Number(row.seq),
-          },
-          { actorId: payload.authorId, aggregateType: 'notification', aggregateId: row.id },
-        );
-      }
       if (created.length === 0) {
         this.logger.debug({ eventId: event.id }, 'message_edited: all duplicates skipped');
+        return [];
       }
+      return dispatchCreatedNotifications({
+        tx,
+        created,
+        service: this.service,
+        repo: this.repo,
+        eventBus: this.eventBus,
+        actorId: payload.authorId!,
+        actorName,
+        aggregateId: payload.messageId!,
+      });
     });
+    for (const notificationId of urgentIds) {
+      await this.repeats?.enqueue(notificationId);
+    }
   }
 }

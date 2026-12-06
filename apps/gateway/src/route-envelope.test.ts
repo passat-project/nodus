@@ -264,6 +264,68 @@ describe('routeEnvelope', () => {
     expect(calls[0]!.type).toBe('notification.dispatch_requested');
   });
 
+  it('notification.dispatch_batch (#1278): разворачивает пакет в dispatch_requested по user-комнатам без утечки соседей', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    await routeEnvelope(
+      io,
+      store,
+      envelope('notification.dispatch_batch', {
+        items: [
+          {
+            snapshot: { notificationId: 'n1', userId: USER_A, priority: 'high' },
+            attempt: 0,
+            seq: 10,
+          },
+          { invalid: true },
+          {
+            snapshot: { notificationId: 'n2', userId: USER_B, priority: 'low' },
+            attempt: 0,
+            seq: 11,
+          },
+        ],
+      }),
+    );
+    expect(calls.map((c) => [c.room, c.type])).toEqual([
+      [`user:${USER_A}`, 'notification.dispatch_requested'],
+      [`user:${USER_B}`, 'notification.dispatch_requested'],
+    ]);
+    // Каждый получатель видит только свой snapshot, не массив соседних получателей.
+    expect(calls[0]!.envelope.payload).toEqual({
+      snapshot: { notificationId: 'n1', userId: USER_A, priority: 'high' },
+      attempt: 0,
+      seq: 10,
+    });
+    expect(calls[1]!.envelope.payload).toEqual({
+      snapshot: { notificationId: 'n2', userId: USER_B, priority: 'low' },
+      attempt: 0,
+      seq: 11,
+    });
+  });
+
+  it('notification.dispatch_batch (#1278): ограничивает обход 200 элементами и отбрасывает массивы', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const items = [
+      [],
+      { snapshot: [], attempt: 0, seq: 1 },
+      ...Array.from({ length: 205 }, (_, i) => ({
+        snapshot: { notificationId: `n-${i}`, userId: USER_A, priority: 'low' },
+        attempt: 0,
+        seq: i + 10,
+      })),
+    ];
+    try {
+      await routeEnvelope(io, store, envelope('notification.dispatch_batch', { items }));
+      // Первые 2 элемента из 200 невалидны (массивы) → доставлены строго оставшиеся 198, лишние >200 обрезаны.
+      expect(calls).toHaveLength(198);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   it('notification.read/acked: user-комната из payload.userId', async () => {
     const { io, calls } = fakeIo();
     const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
