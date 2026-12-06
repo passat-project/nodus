@@ -484,6 +484,8 @@ export const transitionFormInputSchema = z
               .min(1)
               .max(30)
               .optional(),
+            /** Значения колонок формы реестра для шага `add_registry_row` с `form: true` (#557). */
+            registryFields: customFieldValuesInputSchema.optional(),
           })
           .strict(),
       )

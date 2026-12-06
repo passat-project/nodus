@@ -197,5 +197,7 @@ export const conditionRecordRefSchema = z.object({
   entityKind: z.enum(['task', 'letter', 'project', 'node', 'registry_row']),
   /** Человекочитаемое имя на момент проверки. */
   name: z.string().min(1).max(300),
+  /** Проект папки (для перехода в карточку проекта к конкретной папке, #557). */
+  projectId: z.uuid().nullable().optional(),
 });
 export type ConditionRecordRef = z.infer<typeof conditionRecordRefSchema>;

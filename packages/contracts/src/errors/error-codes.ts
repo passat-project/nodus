@@ -418,6 +418,16 @@ export const ErrorCode = {
   REGISTRY_FIELDS_REQUIRED: 'REGISTRY_FIELDS_REQUIRED',
   /** Рамка контекста строки недоступна пользователю или некорректна (404/422; #636/#637). */
   REGISTRY_SCOPE_FORBIDDEN: 'REGISTRY_SCOPE_FORBIDDEN',
+  /** Реестр работает в режиме «только добавление»: удаление строк запрещено (409; #557). */
+  REGISTRY_APPEND_ONLY: 'REGISTRY_APPEND_ONLY',
+  /** Строка реестра аннулирована и закрыта от изменений (409; #557). */
+  REGISTRY_ROW_ANNULLED: 'REGISTRY_ROW_ANNULLED',
+  /** Нельзя добавить подзадачу к закрытой задаче (409; #557). */
+  TASK_PARENT_CLOSED: 'TASK_PARENT_CLOSED',
+  /** Нельзя сменить тип закрытой задачи (409; #557). */
+  TASK_CLOSED_TYPE_CHANGE: 'TASK_CLOSED_TYPE_CHANGE',
+  /** Поле закрыто от редактирования на текущем статусе маршрута (422; #557). */
+  STAGE_FIELD_READ_ONLY: 'STAGE_FIELD_READ_ONLY',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

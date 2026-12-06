@@ -116,6 +116,8 @@ export interface WorkflowEntityStage {
   name: string;
   systemState: string;
   outcome: string | null;
+  /** Признак зоны «результат выдан» целевой стадии по правилам маршрута (#557). */
+  isResultIssued?: boolean;
 }
 
 /** Почему меняется стадия (поле `cause` событий сущности). */

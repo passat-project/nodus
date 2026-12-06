@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
+import { customFieldValuesInputSchema } from '../custom-fields/custom-field-values.js';
 import { formulaNodeSchema } from '../custom-fields/formula.js';
+import { attributeFormSchema } from '../forms/attribute-form.js';
 import { creationFormSchema } from './creation-form.js';
 import { stepTaskInputSchema } from './transition-form.schemas.js';
 import {
@@ -141,5 +143,16 @@ export const stepInputDescriptorSchema = z.object({
       defaults: stepTaskInputSchema,
     })
     .nullable(),
+  /** Форма добавления строки реестра в окне нажатия (`add_registry_row` с `form: true`, #557). */
+  registryForm: z
+    .object({
+      registryId: z.uuid(),
+      registryName: z.string(),
+      form: attributeFormSchema,
+      lockedFieldIds: z.array(z.uuid()),
+      defaults: customFieldValuesInputSchema.optional(),
+    })
+    .nullable()
+    .optional(),
 });
 export type StepInputDescriptor = z.infer<typeof stepInputDescriptorSchema>;

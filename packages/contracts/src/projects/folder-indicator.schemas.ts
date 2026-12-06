@@ -85,6 +85,8 @@ export const folderIndicatorPointerSourceSchema = z.discriminatedUnion('kind', [
     typeIds: z.array(z.uuid()).max(FOLDER_INDICATOR_LIMITS.typeIds).default([]),
     mode: folderIndicatorPointerModeSchema.default('active_or_issued'),
     order: folderIndicatorTaskOrderSchema.default('newest'),
+    /** Порядок отбора во второй корзине (выданных) для режима `active_or_issued` (#557). */
+    issuedOrder: folderIndicatorTaskOrderSchema.optional(),
     extract: folderIndicatorTaskExtractSchema.default({ kind: 'stage' }),
   }),
   z.object({
@@ -109,6 +111,13 @@ export const folderIndicatorSummarySourceSchema = z.discriminatedUnion('kind', [
 ]);
 export type FolderIndicatorSummarySource = z.infer<typeof folderIndicatorSummarySourceSchema>;
 
+/** Числовое поле агрегата сводки: атрибут `cf.<uuid>` или системные минуты задач (`spentMinutes` / `plannedMinutes`). */
+export const folderIndicatorNumericFieldSchema = z.union([
+  customFieldKeySchema,
+  z.enum(['spentMinutes', 'plannedMinutes']),
+]);
+export type FolderIndicatorNumericField = z.infer<typeof folderIndicatorNumericFieldSchema>;
+
 /** Агрегат сводки (общая выборка #635; при пустой базе `all` → `null`). */
 export const folderIndicatorAggregateSchema = z.discriminatedUnion('fn', [
   z.object({ fn: z.literal('count') }),
@@ -121,9 +130,9 @@ export const folderIndicatorAggregateSchema = z.discriminatedUnion('fn', [
     match: z.array(conditionPredicateSchema).max(FOLDER_INDICATOR_LIMITS.matchPredicates),
   }),
   z.object({ fn: z.literal('any') }),
-  z.object({ fn: z.literal('sum'), field: customFieldKeySchema }),
-  z.object({ fn: z.literal('min'), field: customFieldKeySchema }),
-  z.object({ fn: z.literal('max'), field: customFieldKeySchema }),
+  z.object({ fn: z.literal('sum'), field: folderIndicatorNumericFieldSchema }),
+  z.object({ fn: z.literal('min'), field: folderIndicatorNumericFieldSchema }),
+  z.object({ fn: z.literal('max'), field: folderIndicatorNumericFieldSchema }),
 ]);
 export type FolderIndicatorAggregate = z.infer<typeof folderIndicatorAggregateSchema>;
 

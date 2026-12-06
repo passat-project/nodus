@@ -41,13 +41,15 @@ export const registryAccessRuleSchema = z
   .strict();
 export type RegistryAccessRule = z.infer<typeof registryAccessRuleSchema>;
 
-/** Матрица прав конкретного реестра (#636): просмотр, добавление, правка, удаление. */
+/** Матрица прав конкретного реестра (#636, #557): просмотр, добавление, правка, удаление, аннулирование. */
 export const registryAccessSchema = z
   .object({
     view: registryAccessRuleSchema,
     create: registryAccessRuleSchema,
     edit: registryAccessRuleSchema,
     delete: registryAccessRuleSchema,
+    /** Кто вправе аннулировать строки (опционально — по умолчанию закрыто, fail-closed). */
+    annul: registryAccessRuleSchema.optional(),
   })
   .strict();
 export type RegistryAccess = z.infer<typeof registryAccessSchema>;
@@ -83,6 +85,8 @@ export const registryViewerAccessSchema = z
     canCreate: z.boolean(),
     canEdit: z.boolean(),
     canDelete: z.boolean(),
+    /** Право аннулировать строки (отдельно от удаления, работает и при `appendOnly`). */
+    canAnnul: z.boolean().optional(),
     canManage: z.boolean(),
   })
   .strict();
@@ -101,6 +105,8 @@ export const registrySchema = z
     form: attributeFormSchema,
     /** Атрибут-заголовок для подписи строки в ссылках и пикерах (опционально). */
     titleFieldId: z.uuid().nullable(),
+    /** Режим «только добавление»: физическое удаление строк запрещено всем (#557). */
+    appendOnly: z.boolean().optional(),
     archivedAt: z.iso.datetime().nullable(),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),
@@ -131,6 +137,7 @@ export const createRegistryBodySchema = z
     access: registryAccessSchema.optional(),
     form: attributeFormSchema.optional(),
     titleFieldId: z.uuid().nullable().optional(),
+    appendOnly: z.boolean().optional(),
   })
   .strict();
 export type CreateRegistryBody = z.infer<typeof createRegistryBodySchema>;
@@ -145,6 +152,7 @@ export const updateRegistryBodySchema = z
     access: registryAccessSchema.optional(),
     form: attributeFormSchema.optional(),
     titleFieldId: z.uuid().nullable().optional(),
+    appendOnly: z.boolean().optional(),
   })
   .strict();
 export type UpdateRegistryBody = z.infer<typeof updateRegistryBodySchema>;
@@ -181,6 +189,10 @@ export const registryRowSchema = z
     customFieldFormulas: customFieldFormulasSchema.optional(),
     /** Подпись строки (номер/заголовок) для ссылок, пикеров и поиска. */
     displayTitle: z.string(),
+    /** Момент, автор и причина аннулирования строки (`null`/отсутствуют — строка активна, #557). */
+    annulledAt: z.iso.datetime().nullable().optional(),
+    annulledBy: userRefSchema.nullable().optional(),
+    annulReason: z.string().nullable().optional(),
     createdBy: userRefSchema,
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),
@@ -238,6 +250,14 @@ export const updateRegistryRowBodySchema = z
   })
   .strict();
 export type UpdateRegistryRowBody = z.infer<typeof updateRegistryRowBodySchema>;
+
+/** Аннулирование строки реестра с обязательной причиной (`POST /registries/:id/rows/:rowId/annul`, #557). */
+export const annulRegistryRowBodySchema = z
+  .object({
+    reason: z.string().trim().min(3).max(500),
+  })
+  .strict();
+export type AnnulRegistryRowBody = z.infer<typeof annulRegistryRowBodySchema>;
 
 /** Поиск строк реестра для выпадающего списка поля-ссылки (`GET /registries/:id/rows/lookup`). */
 export const registryRowLookupQuerySchema = z

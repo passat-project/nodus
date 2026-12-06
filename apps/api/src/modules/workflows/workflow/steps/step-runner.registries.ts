@@ -1,175 +1,22 @@
 import {
-  ErrorCode,
   customFieldIdOfKey,
   type AutomationVia,
   type CatalogStep,
   type CustomFieldValue,
-  type RegistryRowFilter,
-  type StepFieldWrite,
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
-import { DomainException } from '../../../../core/errors/domain-exception.js';
 import type { ConditionRuntime } from '../conditions/evaluator.service.js';
-import type {
-  RegistryStepWriter,
-  StepRegistryRowContext,
-  StepRegistryRowFilter,
-} from '../../../registries/ports/registry-step-writer.port.js';
+import type { RegistryStepWriter } from '../../../registries/ports/registry-step-writer.port.js';
 import type { WorkflowStepTargetRegistry } from './step-target.registry.js';
 import type { StepReportEntry, StepRunContext, StepRunner } from './step-runner.service.js';
-import { entry, reasonOf } from './step-runner.helpers.js';
-
-/** Собирает контекст записи-хоста и её текущие значения полей для шагов работы с реестрами (#636). */
-async function buildRowContext(
-  ctx: StepRunContext,
-  runtime: ConditionRuntime,
-  via: AutomationVia,
-): Promise<{
-  context: StepRegistryRowContext;
-  hostValues: Readonly<Record<string, unknown>>;
-}> {
-  const hostSelection = await runtime.matching({ subject: { kind: 'self' }, where: [] });
-  const hostRecord = hostSelection.records[0];
-  const hostKind = ctx.host.kind === 'registry_row' ? 'task' : ctx.host.kind;
-  const taskId =
-    ctx.host.kind === 'task'
-      ? ctx.host.id
-      : ctx.host.kind === 'registry_row'
-        ? (hostRecord?.taskId ?? hostRecord?.parentId ?? null)
-        : null;
-  const letterId =
-    ctx.host.kind === 'letter'
-      ? ctx.host.id
-      : ctx.host.kind === 'registry_row'
-        ? (hostRecord?.letterId ?? null)
-        : null;
-  return {
-    context: {
-      hostKind,
-      hostId: ctx.host.id,
-      projectId: hostRecord?.projectId ?? null,
-      nodeId: ctx.host.kind === 'node' ? ctx.host.id : (hostRecord?.nodeId ?? null),
-      taskId,
-      letterId,
-      actorId: ctx.actor.id,
-      actorPermissions: ctx.actor.permissions,
-      via,
-    },
-    hostValues: hostRecord?.values ?? {},
-  };
-}
-
-/** Собирает UUID атрибутов, вычисленных формулой шага: для них разрешена
- *  системная проверка существования ссылки; статические значения (`kind === 'value'`)
- *  проверяются строго по видимости актора (#636). */
-function formulaFieldIds(writes: readonly StepFieldWrite[]): string[] {
-  const ids: string[] = [];
-  for (const write of writes) {
-    if (write.value.kind !== 'formula') continue;
-    const id = customFieldIdOfKey(write.field);
-    if (id) ids.push(id);
-  }
-  return ids;
-}
-
-/** Вычисляет динамические значения условий поиска строк реестра (константа / формула / кто нажал). */
-async function resolveRowFilters(
-  runner: StepRunner,
-  tx: TransactionClient,
-  filters: readonly RegistryRowFilter[],
-  path: string,
-  kind: string,
-  ctx: StepRunContext,
-): Promise<StepRegistryRowFilter[]> {
-  // Группируем фильтры в батчи с уникальными `field`: два условия на одну колонку
-  // (например `>=` и `<=` для диапазона) считаются в разных батчах и не затирают друг друга.
-  const batches: Array<Array<{ idx: number; write: StepFieldWrite }>> = [];
-  filters.forEach((filter, idx) => {
-    if (filter.op === 'filled' || filter.op === 'not_filled' || !filter.value) return;
-    let targetBatch = batches.find((b) => b.every((item) => item.write.field !== filter.field));
-    if (!targetBatch) {
-      targetBatch = [];
-      batches.push(targetBatch);
-    }
-    targetBatch.push({ idx, write: { field: filter.field, value: filter.value } });
-  });
-
-  const computedByIdx = new Map<number, CustomFieldValue | null>();
-  for (const batch of batches) {
-    const computed = await runner.values(
-      tx,
-      batch.map((b) => b.write),
-      path,
-      kind,
-      ctx,
-    );
-    for (const item of batch) {
-      const fieldId = customFieldIdOfKey(item.write.field);
-      if (!fieldId) continue;
-      computedByIdx.set(
-        item.idx,
-        (computed.customFields?.[fieldId] ?? null) as CustomFieldValue | null,
-      );
-    }
-  }
-
-  const resolved: StepRegistryRowFilter[] = [];
-  for (const [idx, filter] of filters.entries()) {
-    const fieldId = customFieldIdOfKey(filter.field);
-    if (!fieldId) continue;
-    if (filter.op === 'filled' || filter.op === 'not_filled') {
-      resolved.push({ fieldId, op: filter.op });
-      continue;
-    }
-    resolved.push({
-      fieldId,
-      op: filter.op,
-      value: computedByIdx.get(idx) ?? null,
-    });
-  }
-  return resolved;
-}
-
-/** Извлекает UUID строки реестра из поля-ссылки текущей записи при `scope === 'ref_field'`. */
-function extractRefRowId(
-  hostValues: Readonly<Record<string, unknown>>,
-  refField: string | null | undefined,
-): string | null {
-  if (!refField) return null;
-  const fieldId = customFieldIdOfKey(refField);
-  if (!fieldId) return null;
-  const raw = hostValues[fieldId];
-  return typeof raw === 'string' && raw.length > 0 ? raw : null;
-}
-
-/** Перехватывает доменную ошибку записи реестра и превращает её в `WORKFLOW_STEP_FAILED`. */
-async function guardRegistryWrite<T>(
-  runner: StepRunner,
-  tx: TransactionClient,
-  ctx: StepRunContext,
-  path: string,
-  kind: string,
-  fn: () => Promise<T>,
-): Promise<T> {
-  try {
-    return await fn();
-  } catch (error) {
-    if (error instanceof DomainException) {
-      if (error.code === ErrorCode.WORKFLOW_STEP_FAILED) throw error;
-      throw await runner.failure(
-        tx,
-        ctx,
-        path,
-        kind,
-        reasonOf(error, 'field_invalid'),
-        null,
-        error,
-      );
-    }
-    throw error;
-  }
-}
+import { entry } from './step-runner.helpers.js';
+import {
+  buildRowContext,
+  formulaFieldIds,
+  guardRegistryWrite,
+  resolveRegistryStepLookup,
+} from './step-runner.registries-helpers.js';
 
 /**
  * Шаг «Добавить строку в реестр» (#636):
@@ -193,6 +40,17 @@ export async function runAddRegistryRowStep(
   }
   const computed = await runner.values(tx, step.writes, path, step.kind, ctx);
   const customValues: Record<string, CustomFieldValue> = {};
+  // Пользовательский ввод формы реестра в окне нажатия (`form: true`, #557):
+  // системные `step.writes` приоритетны поверх ручного ввода.
+  const userInputFields =
+    step.form === true && step.id ? ctx.inputs?.[step.id]?.registryFields : undefined;
+  if (userInputFields) {
+    for (const [fieldId, value] of Object.entries(userInputFields)) {
+      if (value !== null && value !== undefined) {
+        customValues[fieldId] = value as CustomFieldValue;
+      }
+    }
+  }
   for (const [fieldId, value] of Object.entries(computed.customFields ?? {})) {
     if (value !== null && value !== undefined) {
       customValues[fieldId] = value as CustomFieldValue;
@@ -209,15 +67,18 @@ export async function runAddRegistryRowStep(
     }),
   );
 
-  // Сохранение ссылки на созданную строку в атрибут текущей задачи/письма (решение боли ID).
-  if (step.saveToField && (ctx.host.kind === 'task' || ctx.host.kind === 'letter')) {
+  // Сохранение ссылки на созданную строку в атрибут хоста или созданной задачи (#636, #557).
+  if (step.saveToField) {
     const saveFieldId = customFieldIdOfKey(step.saveToField);
-    const hostTarget = targets.find(ctx.host.kind);
-    if (saveFieldId && hostTarget) {
+    const saveKind = step.saveTarget === 'last_created_task' ? 'task' : ctx.host.kind;
+    const saveRecordId =
+      step.saveTarget === 'last_created_task' ? ctx.state?.lastCreatedTask?.id : ctx.host.id;
+    const saveTarget = targets.find(saveKind);
+    if (saveFieldId && saveRecordId && saveTarget) {
       await guardRegistryWrite(runner, tx, ctx, path, step.kind, () =>
-        hostTarget.writeFields(
+        saveTarget.writeFields(
           tx,
-          ctx.host.id,
+          saveRecordId,
           { customFields: { [saveFieldId]: created.id }, trustedFieldIds: [saveFieldId] },
           { actorId: ctx.actor.id },
         ),
@@ -258,12 +119,15 @@ export async function runUpdateRegistryRowStep(
       patchValues[fieldId] = value as CustomFieldValue | null;
     }
   }
-  const { context, hostValues } = await buildRowContext(ctx, runtime, via);
-  const resolvedWhere =
-    step.scope === 'ref_field'
-      ? []
-      : await resolveRowFilters(runner, tx, step.where, path, step.kind, ctx);
-  const refRowId = step.scope === 'ref_field' ? extractRefRowId(hostValues, step.refField) : null;
+  const { context, resolvedWhere, refRowId } = await resolveRegistryStepLookup(
+    runner,
+    tx,
+    step,
+    path,
+    ctx,
+    runtime,
+    via,
+  );
   const trustedFieldIds = formulaFieldIds(step.writes);
 
   const updated = await guardRegistryWrite(runner, tx, ctx, path, step.kind, () =>
@@ -305,13 +169,15 @@ export async function runDeleteRegistryRowStep(
   if (!writer) {
     throw await runner.failure(tx, ctx, path, step.kind, 'record_unsupported', null);
   }
-  const { context, hostValues } = await buildRowContext(ctx, runtime, via);
-  const resolvedWhere =
-    step.scope === 'ref_field'
-      ? []
-      : await resolveRowFilters(runner, tx, step.where, path, step.kind, ctx);
-  const refRowId = step.scope === 'ref_field' ? extractRefRowId(hostValues, step.refField) : null;
-
+  const { context, resolvedWhere, refRowId } = await resolveRegistryStepLookup(
+    runner,
+    tx,
+    step,
+    path,
+    ctx,
+    runtime,
+    via,
+  );
   const deleted = await guardRegistryWrite(runner, tx, ctx, path, step.kind, () =>
     writer.deleteMatchingRowsFromStep(tx, {
       registryId: step.registryId,

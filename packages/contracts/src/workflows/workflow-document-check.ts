@@ -1,6 +1,7 @@
 /* eslint-disable nodus-internal/max-lines-warn -- базовые проверки документа маршрута (#635): один набор для редактора и публикации */
 import { customFieldIdOfKey } from '../custom-fields/custom-field-key.js';
 import type { CustomFieldDefinition } from '../custom-fields/custom-field.schemas.js';
+import { isLockableKey } from '../forms/field-lock.js';
 import { checkCreationForm } from './creation-form.js';
 import type { ProcessCategory } from './process-type.schemas.js';
 import { checkActionProblems } from './workflow-document-actions-check.js';
@@ -80,6 +81,8 @@ export interface WorkflowCheckOptions {
   conditionStageFacts?: ReadonlyMap<string, ReadonlySet<string>>;
   /** Живые виды папок (#635): folderTypeId на удалённый/архивный вид — ошибка. */
   conditionNodeKindFacts?: ReadonlySet<string>;
+  /** Живые id показателей видов папок (#865, #557): проверка предикатов `ind.<uuid>`. */
+  conditionIndicatorFacts?: ReadonlySet<string>;
   /** Шаги (#634): живые кнопки опубликованных маршрутов по типу — цель шага
    *  «Перевести по кнопке». */
   stepTransitionFacts?: WorkflowStepFacts['transitionsByType'];
@@ -258,6 +261,22 @@ export function checkWorkflowDocument(
   // --- Конструктор окна: оформление и замки (#496, Р8) --------------------
 
   problems.push(...checkWindowLayoutAndLocks(doc, opts.customFields));
+
+  // --- Поля «только чтение» на статусах маршрута (#557, ADR-0037 п.4) -----
+  for (const stage of doc.stages) {
+    for (const key of stage.readOnlyFields ?? []) {
+      const cfId = customFieldIdOfKey(key);
+      const invalid =
+        !isLockableKey(key) ||
+        (cfId !== null &&
+          opts.customFields !== undefined &&
+          (!opts.customFields.active.has(cfId) ||
+            (opts.customFields.inType !== undefined && !opts.customFields.inType.has(cfId))));
+      if (invalid) {
+        problems.push(error('stage_read_only_field_invalid', { stageId: stage.id }));
+      }
+    }
+  }
 
   // --- Коллективная кнопка (#434) -----------------------------------------
 

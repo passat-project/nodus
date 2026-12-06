@@ -1,13 +1,14 @@
-import type { StepInputDescriptor, StepTaskInput } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import type { CustomFieldValue, StepInputDescriptor, StepTaskInput } from '@nodus/contracts';
+import { isCustomFieldValueFilled, ui } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { cn } from '@nodus/ui/lib/utils';
 import { FileStack } from 'lucide-react';
 
 import { TaskCreateStructure, useTaskCreateStructure } from '../../tasks/task-create-structure.js';
 import { PeopleField } from '../../ui/people-field.js';
+import { isRegistryFormComplete, StepRegistryForm } from './step-registry-form.js';
 import { StepRowsInput, filledRows, type StepRow } from './step-rows-input.js';
-import { StepTaskForm, stepTaskValue } from './step-task-form.js';
+import { isStepTaskFormComplete, StepTaskForm, stepTaskValue } from './step-task-form.js';
 
 /** Ввод окна по шагу: `TransitionFormInput.steps[stepId]`. Исполнитель —
  *  у каждой создаваемой задачи свой: ключ — отмеченное значение, у одиночной
@@ -20,6 +21,8 @@ export interface StepInputValue {
   task?: StepTaskInput;
   /** Строки поручений (#463, режим «строки в окне»). */
   rows?: StepRow[];
+  /** Поля формы строки реестра (`add_registry_row` с `form: true`, #557). */
+  registryFields?: Record<string, CustomFieldValue>;
 }
 export type StepInputsValue = Readonly<Record<string, StepInputValue>>;
 
@@ -43,7 +46,10 @@ export function stepInputsComplete(
   return descriptors.every((descriptor) => {
     const input = value[descriptor.stepId] ?? {};
     if (descriptor.folder && !input.nodeId) return false;
-    if (descriptor.form) return Boolean(stepTaskValue(descriptor.form, input.task).title?.trim());
+    if (descriptor.registryForm) {
+      return isRegistryFormComplete(descriptor.registryForm, input.registryFields);
+    }
+    if (descriptor.form) return isStepTaskFormComplete(descriptor.form, input.task);
     if (descriptor.rows) return filledRows(input.rows).length > 0;
     if (descriptor.picks) {
       const picked = new Set(input.picks ?? []);
@@ -101,18 +107,26 @@ export function StepInputsBlock({
             className={cn(
               'flex min-w-0 flex-col gap-2',
               // Форма создания — поля окна как есть, без вложенной подложки.
-              !(descriptor.form || descriptor.rows) && 'rounded-xl bg-muted/50 p-3',
+              !(descriptor.form || descriptor.rows || descriptor.registryForm) &&
+                'rounded-xl bg-muted/50 p-3',
             )}
           >
-            {/* Форма и строки создания (#463): окно само называется действием —
+            {/* Форма и строки создания (#463, #557): окно само называется действием —
                 служебная шапка «Следующая задача: …» там лишняя. */}
-            {descriptor.form || descriptor.rows ? null : (
+            {descriptor.form || descriptor.rows || descriptor.registryForm ? null : (
               <p className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium">
                 <FileStack className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                 <span className="truncate">{`${w.title}: ${descriptor.templateName}`}</span>
               </p>
             )}
-            {descriptor.rows ? (
+            {descriptor.registryForm ? (
+              <StepRegistryForm
+                registryForm={descriptor.registryForm}
+                values={input.registryFields}
+                disabled={disabled}
+                onChange={(registryFields) => patch(descriptor.stepId, { registryFields })}
+              />
+            ) : descriptor.rows ? (
               <StepRowsInput
                 descriptor={descriptor}
                 rows={input.rows ?? []}
@@ -256,6 +270,17 @@ export function stepInputsBody(
 ): StepInputsValue {
   const out: Record<string, StepInputValue> = { ...value };
   for (const descriptor of descriptors) {
+    if (descriptor.registryForm) {
+      const merged = {
+        ...(descriptor.registryForm.defaults ?? {}),
+        ...(value[descriptor.stepId]?.registryFields ?? {}),
+      };
+      const cleaned = Object.fromEntries(
+        Object.entries(merged).filter(([, v]) => isCustomFieldValueFilled(v)),
+      ) as Record<string, CustomFieldValue>;
+      out[descriptor.stepId] = { ...value[descriptor.stepId], registryFields: cleaned };
+      continue;
+    }
     if (descriptor.rows) {
       out[descriptor.stepId] = {
         ...value[descriptor.stepId],
@@ -273,8 +298,20 @@ export function stepInputsBody(
 
 /** Пустые строки и списки не отправляются: схема ввода их не принимает. */
 function cleanTask(task: StepTaskInput): StepTaskInput {
-  const entries = Object.entries(task).filter(([, v]) =>
-    Array.isArray(v) ? v.length > 0 : typeof v === 'string' ? v.trim().length > 0 : v != null,
-  );
+  const entries = Object.entries(task)
+    .map(([k, v]) => {
+      if (k === 'customFields' && v && typeof v === 'object' && !Array.isArray(v)) {
+        const cleaned = Object.fromEntries(
+          Object.entries(v as Record<string, CustomFieldValue>).filter(([, val]) =>
+            isCustomFieldValueFilled(val),
+          ),
+        );
+        return [k, Object.keys(cleaned).length > 0 ? cleaned : undefined] as const;
+      }
+      return [k, v] as const;
+    })
+    .filter(([, v]) =>
+      Array.isArray(v) ? v.length > 0 : typeof v === 'string' ? v.trim().length > 0 : v != null,
+    );
   return Object.fromEntries(entries) as StepTaskInput;
 }

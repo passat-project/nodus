@@ -163,6 +163,7 @@ export function checkStepProblems(
     })),
   ];
   for (const owner of owners) {
+    const ownerHost = 'host' in owner ? owner.host : hostOf(category);
     const ctx: StepCheckContext = {
       category,
       opts,
@@ -170,8 +171,8 @@ export function checkStepProblems(
       problems,
       ref: owner.ref,
       eventRecord: 'eventRecord' in owner && owner.eventRecord === true,
+      rootHost: ownerHost,
     };
-    const ownerHost = 'host' in owner ? owner.host : hostOf(category);
     owner.steps.forEach((step, index) => {
       // Путь шага — с номером правила у правил (#448). Окна у правила нет:
       // его шаги, как вложенные в цикл, не могут спрашивать ввод (#436).
@@ -196,6 +197,8 @@ interface StepCheckContext {
   ref: OwnerRef;
   /** У владельца есть «запись события» (правило на созданную задачу). */
   eventRecord: boolean;
+  /** Исходный вид записи-триггера/кнопки (для формул с `source: 'trigger'` внутри `for_each`). */
+  rootHost: FormulaHostKind;
 }
 
 /** Хозяин записей выборки: определяет вид записей, над которыми выполняется
@@ -324,6 +327,8 @@ function checkStep(
         }
       }
       checkWrites(step.kind, step.writes, host, targetKind, path, ctx);
+      if (typeof step.comment === 'object') checkText(step.comment, host, path, ctx);
+      if (step.result) checkText(step.result, host, path, ctx);
       return;
     }
     case 'for_each':
@@ -438,7 +443,10 @@ function registryDeps(ctx: StepCheckContext): RegistryStepCheckDeps {
 
 function checkWrites(
   kind: WorkflowStepKind,
-  writes: readonly { field: string; value: { kind: string; formula?: unknown } }[],
+  writes: readonly {
+    field: string;
+    value: { kind: string; formula?: unknown; source?: 'host' | 'trigger' };
+  }[],
   host: FormulaHostKind,
   targetKind: FormulaHostKind,
   path: string,
@@ -447,9 +455,6 @@ function checkWrites(
   for (const write of writes) {
     const id = customFieldIdOfKey(write.field);
     if (id === null) {
-      // Системные поля (срок, приоритет) есть только у задачи — у записей
-      // цели шага, а не у кнопки; окно перевода приоритет не несёт: перевод
-      // задаёт цель, а не разметку записи.
       // Системные поля — словарь категории записи-цели (#463, #856).
       // У строк реестров и папок системных полей шагов нет — только `cf.<uuid>`.
       const own: readonly string[] =
@@ -457,8 +462,6 @@ function checkWrites(
           ? []
           : STEP_SYSTEM_FIELDS_BY_CATEGORY[targetKind];
       if (targetKind === 'letter') {
-        // Окно перевода письма полей шага не несёт — о нём говорит проблема
-        // шага `step_window_fields_letter`, поштучно поля не повторяем.
         if (kind !== 'transition' && !own.includes(write.field)) {
           push(ctx, 'step_field_unsupported', path);
         }
@@ -470,9 +473,10 @@ function checkWrites(
     } else if (ctx.opts.customFields && !ctx.opts.customFields.active.has(id)) {
       push(ctx, 'custom_field_unknown', path);
     }
-    if (write.value.kind === 'formula') checkFormula(write.value.formula, host, path, ctx);
-    // «Нажавший» (#463) пишется только в поле-человека: системное поле людей
-    // письма или атрибут «Сотрудник».
+    if (write.value.kind === 'formula') {
+      const formulaHost = write.value.source === 'trigger' ? ctx.rootHost : host;
+      checkFormula(write.value.formula, formulaHost, path, ctx);
+    }
     if (write.value.kind === 'actor' && !actorWritable(write.field, ctx)) {
       push(ctx, 'step_value_actor_invalid', path);
     }
@@ -527,7 +531,8 @@ function checkText(text: StepText, host: FormulaHostKind, path: string, ctx: Ste
     if (text.text.trim().length === 0) push(ctx, 'step_empty', path);
     return;
   }
-  checkFormula(text.formula, host, path, ctx);
+  const formulaHost = text.source === 'trigger' ? ctx.rootHost : host;
+  checkFormula(text.formula, formulaHost, path, ctx);
 }
 
 function checkFormula(ast: unknown, host: FormulaHostKind, path: string, ctx: StepCheckContext) {

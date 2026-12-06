@@ -79,6 +79,9 @@ export const tasksStrings = {
   participants: 'Соисполнители',
   subtasks: 'Подзадачи',
   subtaskPlaceholder: 'Новая подзадача — Enter, чтобы создать',
+  closedFolderLinkHint: 'Задача закрыта — продолжить работу можно в папке',
+  openFolderLink: 'Открыть папку',
+  stageReadOnlyBadge: 'Только чтение на этом статусе',
   /** Вкладки правой зоны карточки (редизайн 04.11.2026): «Чат» — постоянная. */
   tabsLabel: 'Содержимое задачи',
   tabChat: 'Чат',

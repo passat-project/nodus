@@ -1378,9 +1378,11 @@ model WorkflowStage {
   /// «Результат выдан» (#635, §11): с этого статуса результат работы считается
   /// выданным, хотя работа ещё не закрыта. Ни одной отметки в маршруте —
   /// «выдана» значит «закрыта успешно».
-  resultIssued Boolean  @default(false) @map("result_issued")
+  resultIssued   Boolean   @default(false) @map("result_issued")
+  /// Поля «только чтение» на этой стадии (#557, ADR-0037 п.4): список ключей полей (`deadline`, `cf.<uuid>`, ...).
+  readOnlyFields Json      @default("[]") @map("read_only_fields")
   /// Начальная стадия маршрута (новые задачи без колонки).
-  isInitial   Boolean   @default(false) @map("is_initial")
+  isInitial      Boolean   @default(false) @map("is_initial")
   archivedAt  DateTime? @map("archived_at") @db.Timestamptz()
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
@@ -1620,6 +1622,8 @@ model Task {
   /// Момент входа в «Итог» (closed: выполнена/отменена); снимается выходом.
   /// «Утверждение» (done) — не завершение (ADR-0020, дополнение 2).
   completedAt       DateTime? @map("completed_at") @db.Timestamptz()
+  /// Момент первого входа в зону «результат выдан» (сбрасывается выходом в невыданную стадию, #557).
+  resultIssuedAt    DateTime? @map("result_issued_at") @db.Timestamptz()
   /// Однократное уведомление о просрочке; сбрасывается сменой срока.
   overdueNotifiedAt DateTime? @map("overdue_notified_at") @db.Timestamptz()
   deletedAt         DateTime? @map("deleted_at") @db.Timestamptz()
@@ -1650,6 +1654,8 @@ model Task {
   @@index([projectId])
   /// Срез задач узла дерева (#467): rollup-агрегаты и перенос задач.
   @@index([nodeId])
+  /// Последняя выданная работа в папке (показатели папки, #557).
+  @@index([nodeId, resultIssuedAt(sort: Desc)], map: "tasks_node_result_issued_idx")
   /// Фильтр по типу и маршруту (FK между модулями нет — ADR-0024).
   @@index([typeId])
   @@index([workflowId])
@@ -2251,20 +2257,26 @@ model ProjectParticipant {
 /// регистра и краёв — lower(btrim(name)) индексом в миграции (Prisma это
 /// не выражает). Посев 6 видов — миграцией (ТКП 45-1.02-295).
 model NodeKind {
-  id         String    @id @default(uuid()) @db.Uuid
-  name       String
+  id              String    @id @default(uuid()) @db.Uuid
+  /// Системный код вида папки для идемпотентного «засева один раз» (ADR-0021).
+  code            String?   @unique
+  name            String
   /// Ключ закрытого реестра contracts (nodeKindIconSchema, I15).
-  icon       String
+  icon            String
   /// Тон ярлыка (projectColorSchema).
-  color      String
+  color           String
   /// Конфигурация вида (#556, Р2; ревизия #631):
   /// {form:{fields:[{fieldId,state}]}, capabilities:[…]}. Закрытая zod-схема,
   /// толерантное чтение (normalizeNodeKindConfig); `{}` — умолчания.
   /// Слот задаёт видимость; привязка «атрибут × вид» — `field_bindings`.
-  config     Json      @default("{}")
-  archivedAt DateTime? @map("archived_at") @db.Timestamptz()
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  config          Json      @default("{}")
+  /// Правился руками в редакторе: повторный посев не перезаписывает (ADR-0021).
+  customizedAt    DateTime? @map("customized_at") @db.Timestamptz()
+  /// Ревизия системного посева вида папки (ADR-0021).
+  catalogRevision Int       @default(0) @map("catalog_revision")
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
   nodes ProjectNode[]
 
@@ -3583,18 +3595,26 @@ model KbPageFile {
 
 /// Реестр: метаданные, права доступа и форма строки.
 model Registry {
-  id           String    @id @default(uuid()) @db.Uuid
-  name         String
-  description  String?
-  icon         String?
-  color        String?
-  accessJson   Json      @default("{\"view\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"create\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"edit\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"delete\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]}}") @map("access_json")
-  formJson     Json      @default("{\"fields\":[]}") @map("form_json")
-  titleFieldId String?   @map("title_field_id") @db.Uuid
-  archivedAt   DateTime? @map("archived_at") @db.Timestamptz()
-  createdBy    String    @map("created_by") @db.Uuid
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  id              String    @id @default(uuid()) @db.Uuid
+  /// Системный код реестра для идемпотентного «засева один раз» (ADR-0021).
+  code            String?   @unique
+  name            String
+  description     String?
+  icon            String?
+  color           String?
+  accessJson      Json      @default("{\"view\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"create\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"edit\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"delete\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]}}") @map("access_json")
+  formJson        Json      @default("{\"fields\":[]}") @map("form_json")
+  titleFieldId    String?   @map("title_field_id") @db.Uuid
+  /// Режим «только добавление»: физическое удаление строк запрещено всем (409), доступно только аннулирование (#557).
+  appendOnly      Boolean   @default(false) @map("append_only")
+  /// Правился руками в редакторе: повторный посев не перезаписывает (ADR-0021).
+  customizedAt    DateTime? @map("customized_at") @db.Timestamptz()
+  /// Ревизия системного посева реестра (ADR-0021).
+  catalogRevision Int       @default(0) @map("catalog_revision")
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz()
+  createdBy       String    @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
   rows RegistryRow[]
 
@@ -3604,20 +3624,27 @@ model Registry {
 
 /// Строка реестра: значения колонок в JSONB и контекст создания (plain UUID, I3).
 model RegistryRow {
-  id           String   @id @default(uuid()) @db.Uuid
-  registryId   String   @map("registry_id") @db.Uuid
-  projectId    String?  @map("project_id") @db.Uuid
-  nodeId       String?  @map("node_id") @db.Uuid
-  taskId       String?  @map("task_id") @db.Uuid
-  letterId     String?  @map("letter_id") @db.Uuid
-  customFields Json     @default("{}") @map("custom_fields")
-  createdBy    String   @map("created_by") @db.Uuid
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+  id           String    @id @default(uuid()) @db.Uuid
+  registryId   String    @map("registry_id") @db.Uuid
+  projectId    String?   @map("project_id") @db.Uuid
+  nodeId       String?   @map("node_id") @db.Uuid
+  taskId       String?   @map("task_id") @db.Uuid
+  letterId     String?   @map("letter_id") @db.Uuid
+  customFields Json      @default("{}") @map("custom_fields")
+  /// Момент аннулирования строки без удаления и освобождения номера (#557).
+  annulledAt   DateTime? @map("annulled_at") @db.Timestamptz()
+  /// Кто аннулировал строку (plain UUID, I3).
+  annulledBy   String?   @map("annulled_by") @db.Uuid
+  /// Обязательная причина аннулирования.
+  annulReason  String?   @map("annul_reason")
+  createdBy    String    @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
   registry Registry @relation(fields: [registryId], references: [id], onDelete: Cascade)
 
   @@index([registryId, createdAt(sort: Desc), id(sort: Desc)], map: "registry_rows_registry_created_idx")
+  @@index([registryId, annulledAt], map: "registry_rows_registry_annulled_idx")
   @@index([registryId, projectId], map: "registry_rows_registry_project_idx")
   @@index([registryId, nodeId], map: "registry_rows_registry_node_idx")
   @@index([registryId, taskId], map: "registry_rows_registry_task_idx")

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   effectiveCreationForm,
   type StepInputDescriptor,
@@ -26,6 +26,10 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../ports/process-catalog-reader.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../../registries/ports/registry-reader.port.js';
 import type {
   WorkflowButtons,
   WorkflowStepInputsReader,
@@ -38,6 +42,11 @@ import { StepPickOptions, type PickOption } from './step-pick-options.service.js
 import { StepRunner } from './step-runner.service.js';
 import { WorkflowStepTargetRegistry } from './step-target.registry.js';
 import { runnerTemplateValues } from './step-template-values.js';
+import {
+  assigneeAskOf,
+  buildRegistryFormDescriptor,
+  resolveAssigneeNames,
+} from './step-inputs.helpers.js';
 
 type CreateTasksStep = Extract<WorkflowStep, { kind: 'create_tasks' }>;
 
@@ -67,6 +76,9 @@ export class StepInputs implements WorkflowStepInputsReader {
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     private readonly runner: StepRunner,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {}
 
   /** Дописать `stepInputs` кнопкам записи: маршрут типа записи читается
@@ -102,14 +114,17 @@ export class StepInputs implements WorkflowStepInputsReader {
     };
   }
 
-  /** Дескрипторы шагов создания задач для папки (`host.kind === 'node'`, #865). */
+  /** Дескрипторы шагов создания задач и ввода строк реестров для папки (`host.kind === 'node'`, #865, #557). */
   async inputsForHost(
     tx: TransactionClient,
     host: { kind: 'node'; id: string },
     actor: WorkflowActor,
     steps: readonly WorkflowStep[],
   ): Promise<StepInputDescriptor[]> {
-    if (!steps.some((step) => step.kind === 'create_tasks')) return [];
+    const hasInteractive = steps.some(
+      (step) => step.kind === 'create_tasks' || (step.kind === 'add_registry_row' && step.form === true),
+    );
+    if (!hasInteractive) return [];
     const source = await this.sourceOf(tx, host, actor);
     if (!source) return [];
     return this.stepInputsFor(tx, steps, source, actor, host);
@@ -138,6 +153,16 @@ export class StepInputs implements WorkflowStepInputsReader {
   ): Promise<StepInputDescriptor[]> {
     const descriptors: StepInputDescriptor[] = [];
     for (const step of steps) {
+      if (step.kind === 'add_registry_row') {
+        const regDesc = await buildRegistryFormDescriptor(
+          this.registries,
+          step,
+          source.projectId,
+          tx,
+        );
+        if (regDesc) descriptors.push(regDesc);
+        continue;
+      }
       if (step.kind !== 'create_tasks') continue;
       const template = step.templateId ? await this.templates.findById(step.templateId, tx) : null;
       if (!template || template.archivedAt !== null) continue;
@@ -262,11 +287,11 @@ export class StepInputs implements WorkflowStepInputsReader {
     // пропускает) — пустой ключ не превращаем в запрос по id.
     const values = keys.filter((key) => key !== '');
     if (rule.kind === 'picked') {
-      const names = await this.namesOf(values, tx);
+      const names = await resolveAssigneeNames(this.profiles, values, tx);
       return new Map(values.map((key) => [key, names.get(key) ?? null] as const));
     }
     const heads = await this.picks.headsOf(values, tx);
-    const names = await this.namesOf([...heads.values()], tx);
+    const names = await resolveAssigneeNames(this.profiles, [...heads.values()], tx);
     return new Map(
       values.map((key) => {
         const head = heads.get(key);
@@ -284,18 +309,7 @@ export class StepInputs implements WorkflowStepInputsReader {
   ): Promise<StepDefaultAssignee> {
     const resolved = await this.targets.find(source.kind)?.resolvePeople?.(tx, source.id, people);
     const [id] = resolved ?? [];
-    return id ? ((await this.namesOf([id], tx)).get(id) ?? null) : null;
-  }
-
-  /** Исполнители по умолчанию с именами — `{id, name}` для окна. */
-  private async namesOf(
-    userIds: readonly string[],
-    tx: TransactionClient,
-  ): Promise<ReadonlyMap<string, StepDefaultAssignee>> {
-    const ids = [...new Set(userIds)];
-    if (ids.length === 0) return new Map();
-    const refs = await this.profiles.findRefs(ids, tx);
-    return new Map(refs.map((ref) => [ref.id, { id: ref.id, name: ref.displayName }] as const));
+    return id ? ((await resolveAssigneeNames(this.profiles, [id], tx)).get(id) ?? null) : null;
   }
 
   /** Варианты галочек с отметкой «уже выдано» и исполнителем по умолчанию:
@@ -352,13 +366,4 @@ export class StepInputs implements WorkflowStepInputsReader {
       ]),
     );
   }
-}
-
-/** Вопрос исполнителя окну по правилу шаблона (#436): `ask` — правила нет,
- *  выбрать обязательно; `editable` — правило подставляет своего, нажавший
- *  может заменить; иначе окно исполнителя не спрашивает. */
-function assigneeAskOf(rule: TaskTemplate['assignee']): StepInputDescriptor['assignee'] {
-  if (rule === null) return null;
-  if (rule.kind === 'ask') return 'required';
-  return rule.editable ? 'editable' : null;
 }

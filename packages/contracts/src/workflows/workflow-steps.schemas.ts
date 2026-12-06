@@ -68,14 +68,22 @@ export const stepConditionSchema = z.discriminatedUnion('kind', [
 ]);
 export type StepCondition = z.infer<typeof stepConditionSchema>;
 
-/** Значение, которое пишет шаг: готовое значение (null — очистить) или
- *  формула, посчитанная по записи-хозяину шага (#632). */
+/** Значение, которое пишет шаг: готовое значение (null — очистить), формула,
+ *  нажавший, ссылка на текущую запись или на задачу из предыдущего шага `create_tasks`. */
 export const stepValueSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('value'), value: customFieldValueSchema.nullable() }),
-  z.object({ kind: z.literal('formula'), formula: formulaNodeSchema }),
-  /** Нажавший кнопку (у правила — его владелец), #463: «Расписавший =
-   *  нажавший». Только для полей-людей — проверяет публикация. */
+  z.object({
+    kind: z.literal('formula'),
+    formula: formulaNodeSchema,
+    /** Запись-источник формулы: текущая (`host`, по умолчанию) или запись-триггер (`trigger`, полезно внутри `for_each`). */
+    source: z.enum(['host', 'trigger']).optional(),
+  }),
+  /** Нажавший кнопку (у правила — его владелец), #463. Только для полей-людей. */
   z.object({ kind: z.literal('actor') }),
+  /** UUID записи-хоста шага (папки, задачи, письма, проекта) — для полей-ссылок (#557). */
+  z.object({ kind: z.literal('self_ref') }),
+  /** UUID задачи, созданной предыдущим шагом `create_tasks` в этой же цепочке (#557). */
+  z.object({ kind: z.literal('previous_step_record') }),
 ]);
 export type StepValue = z.infer<typeof stepValueSchema>;
 
@@ -137,10 +145,15 @@ export const stepPeopleSchema = z.discriminatedUnion('kind', [
 ]);
 export type StepPeople = z.infer<typeof stepPeopleSchema>;
 
-/** Текст уведомления или сообщения: готовый текст или формула (#632). */
+/** Текст уведомления, сообщения, комментария или итога: готовый текст или формула (#632, #557). */
 export const stepTextSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), text: z.string().max(STEP_LIMITS.text) }),
-  z.object({ kind: z.literal('formula'), formula: formulaNodeSchema }),
+  z.object({
+    kind: z.literal('formula'),
+    formula: formulaNodeSchema,
+    /** Запись-источник формулы: текущая (`host`, по умолчанию) или исходная запись-триггер (`trigger`). */
+    source: z.enum(['host', 'trigger']).optional(),
+  }),
 ]);
 export type StepText = z.infer<typeof stepTextSchema>;
 
@@ -203,8 +216,10 @@ const transitionStep = z.object({
   to: stepTransitionTargetSchema,
   /** Поля окна кнопки цели. */
   writes: z.array(stepFieldWriteSchema).max(STEP_LIMITS.writes).default([]),
-  /** Комментарий окна (если окно его просит). */
-  comment: z.string().max(2000).default(''),
+  /** Комментарий окна (строка для обратной совместимости или `StepText` с формулой). */
+  comment: z.union([z.string().max(2000), stepTextSchema]).default(''),
+  /** Текст итога перевода задачи (заполняет `form.result.text`, #557). */
+  result: stepTextSchema.optional(),
   /** Защита от каскада: по умолчанию перевод НЕ запускает шаги кнопки цели
    *  и правила по этому изменению; «запускать» — явная отметка. */
   runTargetSteps: z.boolean().default(false),
@@ -364,6 +379,10 @@ const addRegistryRowStep = z.object({
   registryId: z.union([z.uuid(), z.literal('')]),
   writes: z.array(stepFieldWriteSchema).max(STEP_LIMITS.writes).default([]),
   saveToField: customFieldKeySchema.nullable().optional(),
+  /** Куда писать ссылку `saveToField`: в запись-хост (`host`, по умолчанию) или в задачу предыдущего шага `create_tasks` (#557). */
+  saveTarget: z.enum(['host', 'last_created_task']).optional(),
+  /** Показать редактируемые колонки формы реестра в окне нажатия (`TransitionFormInput.steps[stepId].registryFields`, #557). */
+  form: z.boolean().optional(),
 });
 
 /** Изменить найденную строку реестра (#636): поиск по ссылке из поля записи или

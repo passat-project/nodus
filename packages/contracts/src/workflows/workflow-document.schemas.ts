@@ -48,6 +48,8 @@ export const workflowDraftStageSchema = z.object({
    *  выданным, хотя работа ещё не закрыта. Без единой отметки в маршруте
    *  «выдана» значит «закрыта успешно». */
   resultIssued: z.boolean().default(false),
+  /** Поля «только чтение» на этом статусе (#557, ADR-0037 п.4): системные ключи и `cf.<uuid>`. */
+  readOnlyFields: z.array(z.string().min(1).max(64)).max(60).optional(),
   isInitial: z.boolean(),
   sortOrder: z.number().int().min(0),
 });
@@ -336,6 +338,8 @@ export const workflowProblemCodeSchema = z.enum([
   'form_decor_empty',
   'form_lock_key_invalid',
   'form_lock_field_not_in_type',
+  /** Поле «только чтение» на статусе не является допустимым или привязанным к типу (#557). */
+  'stage_read_only_field_invalid',
   /** Общая выборка (#635): субъект не имеет смысла у категории маршрута;
    *  предикат type_is на удалённый тип; stage_is без type_is или на статус
    *  вне активного маршрута типа; folderTypeId на удалённый/архивный вид;

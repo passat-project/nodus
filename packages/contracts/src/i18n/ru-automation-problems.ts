@@ -103,6 +103,8 @@ export const problemStrings = {
   rule_overlap:
     'Два включённых правила срабатывают на одно событие, и условия одного входят в условия другого — при таком событии выполнятся оба',
   rule_registry_missing: 'Выберите реестр для события правила',
+  stage_read_only_field_invalid:
+    'В списке полей «только чтение» статуса указано недопустимое или отвязанное от типа поле',
   // Решающие (#433): тексты — ru-automation-deciders.ts.
   ...deciderProblemStrings,
   ...stepProblemStrings,
