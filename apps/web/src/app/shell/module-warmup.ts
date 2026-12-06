@@ -1,4 +1,5 @@
 import { prefetchTasksBoard } from '../../features/tasks/api/tasks-board-prefetch.js';
+import { useAuthStore } from '../../shared/auth-store.js';
 import { queryClient } from '../../shared/lib/query-client.js';
 import { PAGE_IMPORTS, type PageImportKey } from '../page-imports.js';
 import { useUiPrefsStore } from '../../shared/preferences/ui-prefs-store.js';
@@ -42,12 +43,17 @@ export interface WarmupEnv {
   data?: (key: WarmupKey) => Promise<unknown>;
 }
 
-/** Что грузить: страницы видимых модулей в личном порядке, последним — PDF. */
-export function warmupPlan(navOrder?: string[], navHidden?: string[]): WarmupKey[] {
-  const ids = RAIL_MODULES.map((m: NavModuleDef) => m.id);
+/** Что грузить: страницы видимых и включённых модулей в личном порядке, последним — PDF. */
+export function warmupPlan(
+  navOrder?: string[],
+  navHidden?: string[],
+  activeModules?: readonly string[],
+): WarmupKey[] {
+  const enabledModules = RAIL_MODULES.filter((m) => !m.enabled || m.enabled(activeModules));
+  const ids = enabledModules.map((m: NavModuleDef) => m.id);
   const pages = resolveOrder(ids, navOrder)
     .filter((id) => !resolveHidden(ids, navHidden).includes(id))
-    .map((id) => RAIL_MODULES.find((m) => m.id === id)?.page)
+    .map((id) => enabledModules.find((m) => m.id === id)?.page)
     .filter((page): page is PageImportKey => Boolean(page));
   return [...new Set<WarmupKey>([...pages, 'pdf'])];
 }
@@ -56,7 +62,8 @@ export function warmupPlan(navOrder?: string[], navHidden?: string[]): WarmupKey
 export async function runModuleWarmup(env: WarmupEnv): Promise<void> {
   if (!env.allowed()) return;
   const { navOrder, navHidden } = useUiPrefsStore.getState().personal;
-  for (const key of warmupPlan(navOrder, navHidden)) {
+  const activeModules = useAuthStore.getState().user?.modules;
+  for (const key of warmupPlan(navOrder, navHidden, activeModules)) {
     await env.idle();
     try {
       await env.load(key);

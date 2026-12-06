@@ -241,12 +241,23 @@ export class LettersMutationService {
     return this.query.detail(user, id);
   }
 
-  /** Личное присоединение — одиночная вставка (join). */
+  /** Личное присоединение — одиночная вставка (join) с перепроверкой под FOR UPDATE. */
   private async addOneParticipant(user: AuthUser, id: string, userId: string): Promise<void> {
     await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, id);
+      const fresh = await this.repo.findDetailById(id, tx);
+      if (!fresh || fresh.deletedAt !== null) {
+        throw DomainException.notFound('Letter not found');
+      }
+      const participants = await this.repo.participants(id, tx);
+      const isParticipant =
+        participants.some((participant) => participant.userId === user.id) ||
+        fresh.addresseeId === user.id;
+      // Повторная проверка под замком строки: защита от гонки с включением `confidential` или удалением.
+      if (!letterAccessOf(user, fresh, isParticipant).canJoin) {
+        throw DomainException.notFound('Letter is not joinable');
+      }
       if (await this.repo.addParticipant(tx, id, userId)) {
-        const fresh = await this.repo.findDetailById(id, tx);
         await emitLetterParticipantsAdded(
           { eventBus: this.eventBus, audience: this.audience },
           tx,

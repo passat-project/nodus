@@ -14,6 +14,7 @@ import { RAIL_MODULES } from './shell/nav-registry.js';
 import { NotFoundScreen, RouterErrorScreen } from './shell/system-screens.js';
 import { resolveHidden, resolveOrder } from './shell/ui-prefs.js';
 import { useUiPrefsStore } from '../shared/preferences/ui-prefs-store.js';
+import { isModuleEnabledFor } from '../shared/api/module-available.js';
 import { useAuthStore } from '../shared/auth-store.js';
 import { useRemoveBootSplash } from './boot-splash.js';
 import { prefetchTasksBoard } from '../features/tasks/api/tasks-board-prefetch.js';
@@ -164,7 +165,10 @@ const tasksRoute = createRoute({
   // на раздел (defaultPreload: 'intent'), и при входе. Переход не блокирует:
   // страница монтируется сразу, её запросы примыкают к начатым.
   loader: () => {
-    if (browserAllowsWarmup()) void prefetchTasksBoard(queryClient).catch(() => undefined);
+    const activeModules = useAuthStore.getState().user?.modules;
+    if (browserAllowsWarmup() && isModuleEnabledFor('tasks', 'tasks', activeModules)) {
+      void prefetchTasksBoard(queryClient).catch(() => undefined);
+    }
   },
   component: TasksPage,
 });

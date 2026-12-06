@@ -198,7 +198,7 @@ export class ProjectFormulaRecalcService {
     await this.recalcNodes(tx, actorId, projectId, [...affected], depth);
   }
 
-  /** Пересчёт ячеек набора папок (смена вида, удаление атрибута). */
+  /** Пересчёт ячеек и материализации формул привязок набора папок (смена вида, задачи, структура). */
   async recalcNodes(
     tx: TransactionClient,
     actorId: string | null,
@@ -210,6 +210,8 @@ export class ProjectFormulaRecalcService {
       await this.writer.lockNode(tx, projectId, nodeId);
       const cells = await this.cells.cellsForHost('node', nodeId, tx);
       for (const cell of cells) await this.recalcCell(tx, actorId, projectId, cell, depth);
+      // BIZ-08: материализуем формулы привязки вида папки в JSONB (как в recalcNodeCells).
+      await this.materializeBindings(tx, actorId, 'node', projectId, nodeId);
     }
   }
 

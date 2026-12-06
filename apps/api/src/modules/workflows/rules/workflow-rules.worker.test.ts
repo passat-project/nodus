@@ -396,4 +396,17 @@ describe('WorkflowRulesWorker (#448)', () => {
       status: 'done',
     });
   });
+
+  it('шаг кнопки цели (via.kind=step) с унаследованным chain >= RULE_LIMITS.chain останавливает цикл правил', async () => {
+    const made = makeWorker({
+      rule: rule({ onAutomation: true }),
+      payload: { via: { kind: 'step', chain: RULE_LIMITS.chain } },
+    });
+    expect(await statuses(made.worker)).toEqual(['skipped']);
+    expect(made.steps.run).not.toHaveBeenCalled();
+    expect(made.inserted[0]).toMatchObject({
+      status: 'skipped',
+      reason: { kind: 'chain' },
+    });
+  });
 });

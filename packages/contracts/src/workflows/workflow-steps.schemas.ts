@@ -513,6 +513,9 @@ export const automationViaSchema = z.discriminatedUnion('kind', [
     actorId: z.uuid(),
     /** Запускать шаги кнопки цели (отметка «запускать» перехода). */
     cascade: z.boolean(),
+    /** Наследованная глубина цепочки правил (если кнопка цели запущена шагом
+     *  правила с `runTargetSteps: true` — не даёт обнулить лимит `RULE_LIMITS.chain`). */
+    chain: z.number().int().min(1).max(10).optional(),
   }),
   z.object({
     kind: z.literal('rule'),

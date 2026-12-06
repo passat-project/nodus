@@ -54,8 +54,9 @@ export async function isSyntheticHostVisible(
 }
 
 /**
- * Строит ключ общего кэша ВПР на страницу (PERF-02): для `scope: 'all'` выборка
- * едина для всей страницы зрителя, для `project` — на проект, для `folder` — на папку.
+ * Строит ключ общего кэша ВПР на страницу (PERF-02): для `scope: 'all'` с актором
+ * выборка едина на всю страницу зрителя; в фоновом режиме (`!actor`) строки
+ * изолируются по проекту хоста, поэтому проект обязательно входит в ключ.
  */
 function registryLookupGlobalKey(
   registryId: string,
@@ -65,7 +66,13 @@ function registryLookupGlobalKey(
   actor: ProjectActor | undefined,
 ): string {
   const actorKey = actor?.id ?? '-';
-  if (scope === 'all') return `${registryId}:all:${actorKey}`;
+  if (scope === 'all') {
+    if (!actor) {
+      const projectId = hostKind === 'project' ? host.id : (host.projectId ?? '-');
+      return `${registryId}:all:-:${projectId}`;
+    }
+    return `${registryId}:all:${actorKey}`;
+  }
   if (scope === 'project') {
     const projectId = hostKind === 'project' ? host.id : (host.projectId ?? '-');
     return `${registryId}:project:${projectId}:${actorKey}`;

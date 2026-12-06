@@ -53,6 +53,9 @@ export class ViewsExportWorker implements OnModuleInit, OnModuleDestroy {
         void this.service.markFailed(job.data.exportId);
       }
     });
+    this.worker.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка воркера выгрузки списков');
+    });
   }
 
   async onModuleDestroy(): Promise<void> {

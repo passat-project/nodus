@@ -24,9 +24,10 @@ import { DomainException } from '../../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../../core/events/event-bus.js';
 import type { WorkflowActor } from '../../../../core/ports/workflow-entity.port.js';
 import type { StepFieldValues } from '../../../../core/ports/workflow-step-target.port.js';
-import type {
-  ConditionHost,
-  ConditionRecordData,
+import {
+  formulaHostFromSnapshot,
+  type ConditionHost,
+  type ConditionRecordData,
 } from '../../../custom-fields/ports/condition-records.port.js';
 import {
   CUSTOM_FIELD_REGISTRY,
@@ -45,7 +46,7 @@ import { ConditionEvaluator, type ConditionRuntime } from '../conditions/evaluat
 import { formOf } from './step-field-values.js';
 import { WorkflowStepTargetRegistry } from './step-target.registry.js';
 import { stepWriteValues } from './step-write-values.js';
-import { detailOf, entry, reasonOf } from './step-runner.helpers.js';
+import { buildStepVia, detailOf, entry, reasonOf } from './step-runner.helpers.js';
 import {
   createTasksStep,
   type CreateTasksInput,
@@ -73,7 +74,7 @@ export type StepTransitionFn = (
   tx: TransactionClient,
   record: { kind: 'task' | 'letter'; id: string },
   choice: TransitionChoice,
-  opts: { form?: TransitionFormInput; depth: number; runSteps: boolean },
+  opts: { form?: TransitionFormInput; depth: number; runSteps: boolean; chain?: number },
 ) => Promise<void>;
 
 /** Кнопка-хозяин шагов (или правило #448). */
@@ -174,7 +175,7 @@ export class StepRunner {
     if (step.condition && !(await runtime.conditionPasses(step.condition))) {
       return [{ step: path, kind: step.kind, skipped: true, records: [] }];
     }
-    const via = this.viaOf(ctx, step.kind === 'transition' ? step.runTargetSteps : false);
+    const via = buildStepVia(ctx, step.kind === 'transition' ? step.runTargetSteps : false);
     return AutomationContext.run(via, async () => {
       switch (step.kind) {
         case 'set_fields':
@@ -235,31 +236,6 @@ export class StepRunner {
           ];
       }
     });
-  }
-
-  private viaOf(ctx: StepRunContext, cascade: boolean): AutomationVia {
-    if (ctx.owner.kind === 'rule') {
-      return {
-        kind: 'rule',
-        ruleId: ctx.owner.id,
-        ruleName: ctx.owner.name,
-        sourceKind: ctx.host.kind,
-        sourceId: ctx.host.id,
-        cascade,
-        // Цепочка правил: следующее правило увидит глубину на единицу больше.
-        chain: ctx.chain ?? 1,
-      };
-    }
-    return {
-      kind: 'step',
-      buttonKind: ctx.owner.buttonKind,
-      buttonId: ctx.owner.id,
-      buttonName: ctx.owner.name,
-      sourceKind: ctx.host.kind,
-      sourceId: ctx.host.id,
-      actorId: ctx.actor.id,
-      cascade,
-    };
   }
 
   // --- Шаги ------------------------------------------------------------------
@@ -372,11 +348,13 @@ export class StepRunner {
         throw await this.failure(tx, ctx, path, step.kind, 'record_unsupported', record);
       }
       const kind = record.kind;
+      const inheritedChain = ctx.chain ?? AutomationContext.current()?.chain;
       await this.guard(tx, ctx, path, step.kind, record, 'blocked', () =>
         ctx.transition(tx, { kind, id: record.id }, choice, {
           ...(form ? { form } : {}),
           depth: ctx.depth + 1,
           runSteps: step.runTargetSteps,
+          ...(inheritedChain !== undefined ? { chain: inheritedChain } : {}),
         }),
       );
     }
@@ -486,9 +464,11 @@ export class StepRunner {
     limit: number = STEP_LIMITS.text,
   ): Promise<string> {
     if (text.kind === 'text') return text.text.trim();
+    const hostData = formulaHostFromSnapshot(ctx.host);
     const computed = await this.cells.evaluate(ctx.host.kind, ctx.host.id, text.formula, {
       actor: ctx.actor,
       tx,
+      ...(hostData ? { hostData } : {}),
     });
     if (computed.error !== null) {
       throw await this.failure(tx, ctx, path, kind, 'formula_error', null);

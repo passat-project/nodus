@@ -125,13 +125,16 @@ export class TaskFormulaRecalcService {
       const actor = { id: actorId ?? row.creatorId, permissions: [] as string[] };
       if (outcome.changed) {
         try {
-          await this.writer.apply(
-            tx,
-            actor,
-            row,
-            { customFields: { [cell.fieldId]: outcome.value } },
-            ['customFields'],
-            { formulaWrite: true, foreignWrite: true },
+          // DATA-16: SAVEPOINT не даёт сбою БД одной ячейки перевести батч в 25P02.
+          await withSavepoint(tx, `tf_for_${cell.fieldId.slice(0, 8)}`, () =>
+            this.writer.apply(
+              tx,
+              actor,
+              row,
+              { customFields: { [cell.fieldId]: outcome.value } },
+              ['customFields'],
+              { formulaWrite: true, foreignWrite: true },
+            ),
           );
         } catch (error) {
           this.log.warn(

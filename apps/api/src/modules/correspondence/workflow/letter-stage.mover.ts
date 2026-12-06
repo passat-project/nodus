@@ -158,19 +158,25 @@ export class LetterStageMover {
       aggregateId: letter.id,
     });
 
-    // Окно регистрации могло включить «Конфиденциально» (#461): PATCH-путь
-    // эмитит letter_updated сам, а регистрация — нет. Без этого события files
-    // не снимет кэш текста вложений (ADR-0050, приватность at rest).
+    // Окно перехода могло переключить «Конфиденциально» (#461): PATCH-путь
+    // эмитит letter_updated сам, а переход — нет. При включении files чистит
+    // кэш текста вложений (ADR-0050), при снятии — search переиндексирует чат письма.
     const confidential = meta.fieldChanges?.confidential;
-    if (confidential?.to === true && confidential.from !== true) {
+    if (
+      confidential &&
+      typeof confidential.to === 'boolean' &&
+      confidential.to !== Boolean(confidential.from)
+    ) {
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_UPDATED,
         {
           letterId: letter.id,
-          changes: [{ field: 'confidential', from: confidential.from ?? false, to: true }],
-          confidential: true,
-          fileIds: await this.letters.fileIds(letter.id, tx),
+          changes: [
+            { field: 'confidential', from: Boolean(confidential.from), to: confidential.to },
+          ],
+          confidential: confidential.to,
+          ...(confidential.to ? { fileIds: await this.letters.fileIds(letter.id, tx) } : {}),
           ...routing,
         },
         { actorId, aggregateType: 'letter', aggregateId: letter.id },

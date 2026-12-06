@@ -120,7 +120,8 @@ export class LettersAttachmentsService {
             sortOrder: role === 'main' ? 0 : nextOrder++,
           });
         }
-        const routing = this.audience ? await this.audience.routingFor(row, tx) : {};
+        // Считаем маршрутизацию по актуальному `fresh` под FOR UPDATE (защита от TOCTOU).
+        const routing = this.audience ? await this.audience.routingFor(fresh, tx) : {};
         await this.eventBus.emit(
           tx,
           CORRESPONDENCE_EVENTS.LETTER_ATTACHMENT_UPLOADED,

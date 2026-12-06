@@ -110,6 +110,8 @@ describe('module-warmup: план и ход прогрева (#1051)', () => {
       'automation',
       'pdf',
     ]);
+    // Выключенный фичефлагом модуль (например, tasks) не попадает в план прогрева.
+    expect(warmupPlan(undefined, undefined, ['home', 'projects'])).not.toContain('tasks');
   });
 
   it('чанк грузится только в свободный момент и строго за предыдущим', async () => {

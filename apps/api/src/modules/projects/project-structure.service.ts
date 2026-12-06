@@ -357,6 +357,16 @@ export class ProjectStructureService {
           node.id,
           changes.map((change) => change.fieldId),
         );
+      } else if (patch.kindId !== undefined && patch.kindId !== node.kindId) {
+        // Смена вида без правки значений: материализуем формулы привязки нового вида.
+        await this.formulaRecalc.materializeBindings(
+          tx,
+          user.id,
+          'node',
+          projectId,
+          node.id,
+          patch.kindId,
+        );
       }
       await this.eventBus.emit(
         tx,
@@ -386,9 +396,16 @@ export class ProjectStructureService {
         },
         { actorId: user.id, aggregateType: 'project_node', aggregateId: node.id },
       );
-      // Формульное состояние папки для DTO (значок fx и бейдж ошибки, Р9).
+      // Формульное состояние папки для DTO по актуальному виду (значок fx и бейдж ошибки, Р9).
+      const effectiveKindId = patch.kindId ?? node.kindId;
       const formulas = (
-        await this.formulas.stateFor('node', [node.id], tx, new Map([[node.id, node.kindId]]), user)
+        await this.formulas.stateFor(
+          'node',
+          [node.id],
+          tx,
+          new Map([[node.id, effectiveKindId]]),
+          user,
+        )
       ).get(node.id);
       return nodeToDto({ ...node, ...patch } as ProjectNodeRow, null, formulas);
     });

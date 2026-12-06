@@ -3,7 +3,6 @@ import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 import {
-  ErrorCode,
   RULE_LIMITS,
   WORKFLOW_EVENTS,
   type WorkflowRule,
@@ -12,7 +11,6 @@ import {
 } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
-import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import type { WorkflowActor } from '../../../core/ports/workflow-entity.port.js';
 import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
@@ -27,6 +25,9 @@ import {
   type RuleJobData,
 } from './workflow-rules.queue.js';
 import { RuleRunDuplicateError, WorkflowRulesRepository } from './workflow-rules.repository.js';
+import { eventChainOf, failureReasonOf } from './workflow-rules.worker.helpers.js';
+
+export { failureReasonOf };
 
 /** Системный актор правила без владельца: прав нет, авторство — система
  *  (канон системных действий модуля, `project-values.writer`). */
@@ -109,6 +110,9 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
         { jobId: job?.id, ruleIds: job?.data.ruleIds, err: error },
         'Запуск правил события упал',
       );
+    });
+    this.worker.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка воркера правил автоматизации');
     });
   }
 
@@ -220,7 +224,11 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
             transition: async (innerTx, record, choice, opts) => {
               await this.engine.execute(innerTx, record.id, record.kind, actor, choice, {
                 ...(opts.form ? { form: opts.form } : {}),
-                automation: { depth: opts.depth, runSteps: opts.runSteps },
+                automation: {
+                  depth: opts.depth,
+                  runSteps: opts.runSteps,
+                  ...(opts.chain !== undefined ? { chain: opts.chain } : {}),
+                },
               });
             },
           });
@@ -350,29 +358,4 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     await this.worker?.close();
     this.connection?.disconnect();
   }
-}
-
-/** Причина отказа в журнале: отказ шага — его детали (номер шага и причина),
- *  отказ домена — наша формулировка (настройщику её можно показать), прочие
- *  ошибки — нейтральный текст: подробности исключения (SQL, пути, тексты
- *  драйверов) остаются только в логе воркера. */
-export function failureReasonOf(error: unknown): WorkflowRuleRunReason {
-  if (error instanceof DomainException) {
-    if (error.code === ErrorCode.WORKFLOW_STEP_FAILED) {
-      return { kind: 'step', details: error.details ?? {} };
-    }
-    return { kind: 'error', message: error.message.slice(0, 500) };
-  }
-  return { kind: 'error', message: 'internal error' };
-}
-
-/** Глубина цепочки правил события (#448): изменение сделано правилом —
- *  сколько правил подряд привело к нему (старое событие без `chain` — 1);
- *  изменение кнопкой цепочку не растит — у кнопок свой каскад. */
-function eventChainOf(payload: Record<string, unknown>): number {
-  const via = payload['via'];
-  if (typeof via !== 'object' || via === null) return 0;
-  const mark = via as { kind?: unknown; chain?: unknown };
-  if (mark.kind !== 'rule') return 0;
-  return typeof mark.chain === 'number' ? mark.chain : 1;
 }

@@ -132,8 +132,9 @@ export class WorkflowEngine implements WorkflowEnginePort {
       pressCompletion?: boolean;
       /** Перевод шагом кнопки или правилом (#634): от имени системы —
        *  условия «кто» и сбор отметок не действуют, проверки (гейты)
-       *  действуют; шаги кнопки цели — только с отметкой «запускать». */
-      automation?: { depth: number; runSteps: boolean };
+       *  действуют; шаги кнопки цели — только с отметкой «запускать».
+       *  `chain` — наследованная глубина цепочки правил (защита от цикла). */
+      automation?: { depth: number; runSteps: boolean; chain?: number };
     } = {},
   ): Promise<TransitionExecution> {
     const adapter = this.adapters.get(category);
@@ -356,6 +357,7 @@ export class WorkflowEngine implements WorkflowEnginePort {
         },
         opts.automation?.depth ?? 0,
         opts.automation ? undefined : opts.form?.steps,
+        opts.automation?.chain,
       );
     }
     return {

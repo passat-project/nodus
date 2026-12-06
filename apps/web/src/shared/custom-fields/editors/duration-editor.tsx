@@ -57,6 +57,9 @@ export function DurationEditor(props: EditorProps) {
       ariaLabel={props.definition.name}
       placeholder={ui.customFields.value.durationPlaceholder}
       errorPlacement="inline"
+      // Локальный Escape внутри диалогов (например TaskCreateWindow), чтобы
+      // отмена ввода длительности не закрывала всё окно создания (#1265).
+      dataEscLocal
       onCommit={commit}
       onCancel={() => {
         if (props.variant === 'inline') setEditing(false);
