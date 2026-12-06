@@ -2,30 +2,33 @@ import { ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { parseDuration } from '../lib/minutes.js';
+import { durationErrorMessage } from '../lib/duration-analysis.js';
+import { MAX_TIME_ENTRY_MINUTES, parseDurationDetailed } from '../lib/minutes.js';
+import { DurationDraftInput } from '../ui/duration-draft-input.js';
 
 /** Черновик ручной записи времени (окно перехода и «Внести время»). */
 export interface TimeEntryDraft {
-  /** Ввод длительности в деловой форме: «1ч 30м», «45м», «1:30». */
+  /** Ввод длительности в деловой форме: «1ч 30м», «45м», «1:30», «1,5ч». */
   amount: string;
   comment: string;
   /** 0 — сегодня, 1 — вчера (канон ручного учёта, #311). */
   daysAgo: number;
 }
 
+/** Пустой черновик ручной записи времени. */
 export const EMPTY_TIME_ENTRY: TimeEntryDraft = { amount: '', comment: '', daysAgo: 0 };
 
 /** Тело записи времени из черновика: минуты 1..1440 и дата ISO. */
 export function timeEntryBody(
   draft: TimeEntryDraft,
 ): { minutes: number; date: string; comment?: string } | null {
-  const minutes = parseDuration(draft.amount);
-  if (minutes === null || minutes > 1440) return null;
+  const parsed = parseDurationDetailed(draft.amount, { maxMinutes: MAX_TIME_ENTRY_MINUTES });
+  if (!parsed.ok) return null;
   const d = new Date();
   d.setDate(d.getDate() - draft.daysAgo);
   const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   return {
-    minutes,
+    minutes: parsed.minutes,
     date,
     ...(draft.comment.trim() ? { comment: draft.comment.trim() } : {}),
   };
@@ -38,17 +41,26 @@ export function timeEntryBody(
  */
 export function timeEntryError(draft: TimeEntryDraft): 'format' | 'limit' | null {
   if (!draft.amount.trim()) return null;
-  const minutes = parseDuration(draft.amount);
-  if (minutes === null) return 'format';
-  if (minutes > 1440) return 'limit';
-  return null;
+  const parsed = parseDurationDetailed(draft.amount, { maxMinutes: MAX_TIME_ENTRY_MINUTES });
+  if (parsed.ok) return null;
+  return parsed.reason === 'over_limit' ? 'limit' : 'format';
 }
 
 /**
- * Поля ручной записи времени (#380): сумма «1ч 30м», сегодня/вчера,
- * комментарий. Вынесены из учёта времени карточки — окно перехода и
- * поповер «Затрачено» показывают одну форму. Отправку делает вызывающий
- * (`timeEntryBody`).
+ * Возвращает точное пользовательское сообщение об ошибке для непустого ввода
+ * ручной записи времени или `null`, если строка пуста либо валидна (#1265).
+ */
+export function timeEntryErrorMessage(draft: TimeEntryDraft): string | null {
+  if (!draft.amount.trim()) return null;
+  const parsed = parseDurationDetailed(draft.amount, { maxMinutes: MAX_TIME_ENTRY_MINUTES });
+  if (parsed.ok || parsed.reason === 'empty') return null;
+  return durationErrorMessage(parsed.reason, MAX_TIME_ENTRY_MINUTES);
+}
+
+/**
+ * Поля ручной записи времени (#380, #1265): умное поле суммы «1ч 30м» с подсказками
+ * и пресетами, выбор дня «Сегодня/Вчера», комментарий. Вынесены из учёта времени
+ * карточки — окно перехода и поповер «Затрачено» показывают одну форму.
  */
 export function TimeEntryFields({
   value,
@@ -70,15 +82,16 @@ export function TimeEntryFields({
     <div className="flex flex-col gap-2">
       <div className="flex flex-col gap-1">
         <div className="flex items-center gap-2">
-          <Input
+          <DurationDraftInput
             autoFocus={autoFocus}
             value={value.amount}
             disabled={disabled}
-            onChange={(e) => onChange({ ...value, amount: e.target.value })}
+            maxMinutes={MAX_TIME_ENTRY_MINUTES}
+            onChange={(amount) => onChange({ ...value, amount })}
             placeholder={ui.tasks.timeMinutesPlaceholder}
-            aria-label={amountAriaLabel}
-            aria-invalid={error ? true : undefined}
-            className="h-8 w-28 font-mono text-sm"
+            ariaLabel={amountAriaLabel}
+            invalid={Boolean(error)}
+            className="h-8 w-28"
           />
           {[ui.tasks.timeToday, ui.tasks.timeYesterday].map((label, i) => (
             <button

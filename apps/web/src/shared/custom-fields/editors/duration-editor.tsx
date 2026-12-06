@@ -1,54 +1,31 @@
-import { useEffect, useRef, useState } from 'react';
-import { ui } from '@nodus/contracts';
-import { Input } from '@nodus/ui/components/input';
+import { useState } from 'react';
+import { CUSTOM_FIELD_LIMITS, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { formatDuration, parseDurationInput } from '../value-format.js';
+import { DurationInput } from '../../ui/duration-input.js';
+import { formatDuration } from '../value-format.js';
 import { CustomFieldValueView, refsById } from '../value-view.js';
-import { EditorError, EditorTrigger, editorInputClass, type EditorProps } from './editor-kit.js';
+import { EditorTrigger, editorInputClass, type EditorProps } from './editor-kit.js';
 
 /**
- * Продолжительность: минуты хранятся целыми (1..100000), показ и ввод —
- * «ч:мм» (Р1). Пустое — очистить поле; неверный формат — подсказка под полем,
- * на сервер не уходит.
+ * Продолжительность (кастомное поле, #431, #1265): минуты хранятся целыми (1..100 000),
+ * показ — «ч:мм», ввод — единый умный `DurationInput` («2ч 45м», «45м», «1,5ч», «2:30», «1д»).
+ * Пустое — очистить поле; неверный формат — подсказка под полем, на сервер не уходит.
  */
 export function DurationEditor(props: EditorProps) {
-  const current = typeof props.value === 'number' ? props.value : undefined;
-  const initial = current === undefined ? '' : formatDuration(current);
+  const current = typeof props.value === 'number' ? props.value : null;
   const [editing, setEditing] = useState(props.variant === 'form');
-  const [text, setText] = useState(initial);
-  const [error, setError] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const errorId = `cf-error-${props.definition.id}`;
 
-  useEffect(() => {
-    if (props.variant === 'form') setText(initial);
-  }, [initial, props.variant]);
-
-  useEffect(() => {
-    if (editing) inputRef.current?.focus();
-  }, [editing]);
-
-  function commit() {
-    if (text.trim() === '') {
-      setError(false);
-      // Пусто и было пусто — формулу ячейки не снимаем.
-      if (current !== undefined) props.onCommit(null);
-      if (props.variant === 'inline') setEditing(false);
-      return;
-    }
-    const minutes = parseDurationInput(text);
+  /** Сохраняет новое значение в минутах, не трогая формулу при Enter без правки (#632). */
+  function commit(minutes: number | null) {
     if (minutes === null) {
-      setError(true);
-      return;
-    }
-    setError(false);
-    // Enter без правки не должен считаться ручной записью (Р5 #632).
-    if (minutes === current) {
+      if (current !== null) props.onCommit(null);
       if (props.variant === 'inline') setEditing(false);
       return;
     }
-    props.onCommit(minutes);
+    if (minutes !== current) {
+      props.onCommit(minutes);
+    }
     if (props.variant === 'inline') setEditing(false);
   }
 
@@ -70,33 +47,21 @@ export function DurationEditor(props: EditorProps) {
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <Input
-        ref={inputRef}
-        value={text}
-        disabled={props.disabled}
-        maxLength={10}
-        aria-label={props.definition.name}
-        aria-invalid={error || undefined}
-        aria-describedby={error ? errorId : undefined}
-        placeholder={ui.customFields.value.durationPlaceholder}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            setText(initial);
-            setError(false);
-            setEditing(false);
-          }
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            commit();
-          }
-        }}
-        className={cn(editorInputClass(props.variant), 'w-32 text-sm tabular-nums')}
-      />
-      {error ? <EditorError id={errorId} text={ui.customFields.value.invalidDuration} /> : null}
-    </div>
+    <DurationInput
+      autoFocus={props.variant === 'inline'}
+      value={current}
+      disabled={props.disabled}
+      maxMinutes={CUSTOM_FIELD_LIMITS.duration}
+      bareNumberMode="hours"
+      formatValue={formatDuration}
+      ariaLabel={props.definition.name}
+      placeholder={ui.customFields.value.durationPlaceholder}
+      errorPlacement="inline"
+      onCommit={commit}
+      onCancel={() => {
+        if (props.variant === 'inline') setEditing(false);
+      }}
+      className={cn(editorInputClass(props.variant), 'w-36 text-sm')}
+    />
   );
 }

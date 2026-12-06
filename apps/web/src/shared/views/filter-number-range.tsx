@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 
+import { formatDurationClock, parseDuration } from '../lib/minutes.js';
 import type { FilterFieldDef, FilterValue, NumberRangeValue } from './list-filters.js';
 
 /** Диапазон чисел (кастомные «Число», «Деньги», «Продолжительность», #431):
@@ -96,15 +97,21 @@ export function NumberRangeControl<T>({
   );
 }
 
-/** «ч:мм» → минуты; минуты только 0…59 («1:75» — не продолжительность). */
+/**
+ * Разбор продолжительности в фильтре диапазона (#843, #1265):
+ * поддерживает «ч:мм», «2ч 30м», «45м», «1,5ч», «1д», «0:00» и голое число как часы.
+ */
 export function parseDurationFilter(text: string): number | undefined {
-  const match = /^(\d{1,5})(?::(\d{1,2}))?$/.exec(text.trim());
-  if (!match) return undefined;
-  const minutes = match[2] ? Number(match[2]) : 0;
-  if (minutes > 59) return undefined;
-  return Number(match[1]) * 60 + minutes;
+  return (
+    parseDuration(text, {
+      maxMinutes: null,
+      allowZero: true,
+      bareNumberMode: 'hours',
+    }) ?? undefined
+  );
 }
 
+/** Форматирование границы фильтра продолжительности в «ч:мм». */
 function formatDurationFilter(minutes: number): string {
-  return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
+  return formatDurationClock(minutes);
 }

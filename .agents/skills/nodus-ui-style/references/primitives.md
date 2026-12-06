@@ -158,6 +158,10 @@ render: (task) => <PersonCell user={task.assignee} />,   // UserRef | string | n
 
 Компактный дедлайн-пикер (месяц-грид `date-time-grid.ts` — чистая логика с тестом, быстрые варианты «Сегодня/Завтра/Конец недели…», время HH:mm). Потребитель — экспресс-форма задачи; сброс состояния при открытии — рендер-тайм (канон, patterns.md).
 
+### DurationInput / DurationDraftInput — умный ввод длительности (`shared/ui/duration-input.tsx`, `shared/ui/duration-draft-input.tsx`)
+
+Единое поле ввода планового времени, трудозатрат и кастомных полей типа `duration` (#1265) поверх общего парсера `shared/lib/minutes.ts` и анализатора `shared/lib/duration-analysis.ts`. Поповер на `PopoverAnchor` (не крадёт фокус, не двигает вёрстку): при пустом поле — быстрые пресеты и шпаргалка форматов; при вводе — живой предпросмотр (`= 2 ч 45 м`), выбор единиц для голого числа и альтернативы `как 1:30` для `1.30` мышью или `↑`/`↓` + `Enter`; при ошибке — сохранение текста и точная причина (`aria-invalid` + `role="alert"`). Потребители: `TaskPlannedField`, `TaskCreateChips`, `MinutesField`, `TimeEntryFields`, `DurationEditor`.
+
 ### ProjectPicker — комбобокс проекта (`shared/ui/project-picker.tsx`)
 
 Единый выбор проекта во всех формах и фильтрах (задачи, письма, `Ctrl+K` #1259): масштабный поповер `w-[26rem]` с живым поиском по названию/коду и `ProjectIdentityIcon`, значение — `projectId | undefined`. Опциональные пропы: `placeholder` (по умолчанию «Без проекта»; в фильтрах — «Любой проект»), `showCreate` (по умолчанию `true`; в фильтрах `false`), `triggerClassName`, `onOpenChange`. Сброс запроса при закрытии — рендер-тайм.
