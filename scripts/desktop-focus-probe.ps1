@@ -1,4 +1,4 @@
-﻿# External keyboard-focus probe for the Nodus shell (#820, from #709).
+# External keyboard-focus probe for the Nodus shell (#820, from #709).
 #
 # The shell has no focus diagnostics we can read from a script, so we measure
 # from another process via GetGUIThreadInfo: which window REALLY receives keys
