@@ -74,8 +74,15 @@ describe('FileTextPagesRepository, FileTextReaderProvider и FileTextController'
       where: { fileId: 'f1', version: 2, page: { in: [3, 4] }, ocrStatus: 'pending' },
       data: { ocrStatus: 'failed' },
     });
-    await repo.lockFile('f1', prisma as never);
-    expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
+    prisma.$queryRaw
+      .mockResolvedValueOnce([{ version: 2, deleted_at: null, scan_status: 'clean' }])
+      .mockResolvedValueOnce([]);
+    expect(await repo.lockFile('f1', prisma as never)).toEqual({
+      version: 2,
+      deletedAt: null,
+      scanStatus: 'clean',
+    });
+    expect(await repo.lockFile('missing', prisma as never)).toBeNull();
 
     await repo.saveExtractSummary({
       fileId: 'f1',

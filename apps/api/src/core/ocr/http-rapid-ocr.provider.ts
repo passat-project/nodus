@@ -2,6 +2,7 @@ import { performance } from 'node:perf_hooks';
 
 import type {
   OcrImageInput,
+  OcrPdfInfoInput,
   OcrPdfPagesInput,
   OcrProvider,
   OcrRecognizedPage,
@@ -20,6 +21,16 @@ export interface HttpRapidOcrConfig {
 
 /** Потолок размера JSON-ответа от OCR-сервера (4 МБ на пачку страниц — защита от OOM). */
 export const MAX_OCR_RESPONSE_BYTES = 4 * 1024 * 1024;
+/** Максимальный таймаут лёгкого запроса `/v1/ocr/pdf-info` (мс): быстрый подсчёт страниц без рендера. */
+export const PDF_INFO_MAX_TIMEOUT_MS = 30_000;
+
+/** HTTP-ошибка сервиса `nodus_ocr` со статус-кодом для различения 4xx (терминальных) и 5xx (ретраемых). */
+export class OcrHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`OCR server responded with HTTP ${status}`);
+    this.name = 'OcrHttpError';
+  }
+}
 
 interface RawOcrPage {
   page?: unknown;
@@ -35,6 +46,16 @@ interface RawOcrResponse {
   pages?: unknown;
   elapsedMs?: unknown;
   skipped?: unknown;
+}
+
+/**
+ * Создаёт `Blob` поверх `Uint8Array`-view без предварительного промежуточного копирования
+ * исходного `Buffer` (сам конструктор `Blob` выполняет одно копирование байтов).
+ */
+function bufferToBlob(buffer: Buffer, mime: string): Blob {
+  // Buffer в Node.js живёт на ArrayBuffer (не SharedArrayBuffer); передаём view без лишней промежуточной копии.
+  const view = new Uint8Array(buffer.buffer as ArrayBuffer, buffer.byteOffset, buffer.byteLength);
+  return new Blob([view], { type: mime });
 }
 
 /**
@@ -150,9 +171,7 @@ export class HttpRapidOcrProvider implements OcrProvider {
 
   async recognizeImage(input: OcrImageInput): Promise<OcrResult> {
     const form = new FormData();
-    const bytes = new Uint8Array(input.buffer.byteLength);
-    bytes.set(input.buffer);
-    form.append('file', new Blob([bytes], { type: input.mime }), input.filename);
+    form.append('file', bufferToBlob(input.buffer, input.mime), input.filename);
     if (input.prefilter) {
       form.append('prefilter', 'true');
     }
@@ -164,9 +183,7 @@ export class HttpRapidOcrProvider implements OcrProvider {
       return { totalPages: 0, pages: [], elapsedMs: 0 };
     }
     const form = new FormData();
-    const bytes = new Uint8Array(input.buffer.byteLength);
-    bytes.set(input.buffer);
-    form.append('file', new Blob([bytes], { type: 'application/pdf' }), input.filename);
+    form.append('file', bufferToBlob(input.buffer, 'application/pdf'), input.filename);
     form.append('pages', input.pages.join(','));
     if (input.dpi !== undefined) {
       form.append('dpi', String(input.dpi));
@@ -174,19 +191,47 @@ export class HttpRapidOcrProvider implements OcrProvider {
     return this.postForm(`${this.baseUrl}/v1/ocr/pdf-pages`, form, input.signal);
   }
 
-  /** Выполняет авторизованный POST-запрос и безопасно разбирает JSON-ответ. */
+  /** Быстро запрашивает общее число страниц PDF через `/v1/ocr/pdf-info` (`pypdfium2`). */
+  async inspectPdfPages(input: OcrPdfInfoInput): Promise<number> {
+    const form = new FormData();
+    form.append('file', bufferToBlob(input.buffer, 'application/pdf'), input.fileName);
+    const { parsed } = await this.postFormJson(
+      `${this.baseUrl}/v1/ocr/pdf-info`,
+      form,
+      input.signal,
+      Math.min(this.timeoutMs, PDF_INFO_MAX_TIMEOUT_MS),
+    );
+    const totalPages = parsed.totalPages;
+    if (typeof totalPages !== 'number' || !Number.isInteger(totalPages) || totalPages < 0) {
+      throw new Error('OCR server returned invalid pdf-info payload (missing totalPages)');
+    }
+    return totalPages;
+  }
+
+  /** Выполняет авторизованный POST-запрос и разбирает JSON-ответ распознавания страниц. */
   private async postForm(
     url: string,
     form: FormData,
     externalSignal?: AbortSignal,
   ): Promise<OcrResult> {
+    const { parsed, elapsedMs } = await this.postFormJson(url, form, externalSignal);
+    return parseOcrPayload(parsed, elapsedMs);
+  }
+
+  /** Выполняет авторизованный POST-запрос с FormData и безопасно парсит ограниченный JSON. */
+  private async postFormJson(
+    url: string,
+    form: FormData,
+    externalSignal?: AbortSignal,
+    timeoutMs: number = this.timeoutMs,
+  ): Promise<{ parsed: RawOcrResponse; elapsedMs: number }> {
     const started = performance.now();
     const headers: Record<string, string> = {};
     if (this.authToken) {
       headers.Authorization = `Bearer ${this.authToken}`;
     }
 
-    const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signal = externalSignal
       ? AbortSignal.any([externalSignal, timeoutSignal])
       : timeoutSignal;
@@ -201,7 +246,7 @@ export class HttpRapidOcrProvider implements OcrProvider {
     if (!response.ok) {
       // Отменяем поток ответа для возврата сокета в пул undici, не раскрывая тело в ошибке (#1264).
       await response.body?.cancel().catch(() => undefined);
-      throw new Error(`OCR server responded with HTTP ${response.status}`);
+      throw new OcrHttpError(response.status);
     }
 
     const rawBody = await readBoundedResponseText(response, MAX_OCR_RESPONSE_BYTES);
@@ -211,7 +256,7 @@ export class HttpRapidOcrProvider implements OcrProvider {
     } catch {
       throw new Error('OCR server returned invalid JSON payload');
     }
-    const fallbackElapsed = Math.max(0, Math.round(performance.now() - started));
-    return parseOcrPayload(parsed, fallbackElapsed);
+    const elapsedMs = Math.max(0, Math.round(performance.now() - started));
+    return { parsed, elapsedMs };
   }
 }

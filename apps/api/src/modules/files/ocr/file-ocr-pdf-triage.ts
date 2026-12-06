@@ -1,0 +1,148 @@
+import type { PinoLogger } from 'nestjs-pino';
+
+import { OcrHttpError } from '../../../core/ocr/http-rapid-ocr.provider.js';
+import type { OcrProvider } from '../../../core/ports/ocr-provider.port.js';
+import type { FileObjectRow } from '../files.repository.js';
+import { FILE_TEXT_LIMITS, FileTextError } from '../text/file-text.config.js';
+import { extractAttachmentText } from '../text/file-text.extractors.js';
+import type { UpsertFileTextPageInput } from '../text/file-text-pages.repository.js';
+import { hasPdfHeader } from '../text/file-text.parse.js';
+import { classifyPdfPages } from './file-ocr.helpers.js';
+
+/** Потолок знаков нативного разбора PDF в фоновом конвейере (без обрезки 60К). */
+const BG_PDF_EXTRACT_MAX_CHARS = 2_000_000;
+/** HTTP-статусы `nodus_ocr`, при которых повторные попытки BullMQ бессмысленны (битый/запароленный/слишком большой файл). */
+const TERMINAL_OCR_STATUSES = new Set([400, 413, 422]);
+/** Коды `FileTextError`, при которых повторные попытки BullMQ бессмысленны (битый файл, ZIP-бомба, неподдерживаемое сжатие DOCX). */
+const TERMINAL_FILE_TEXT_CODES = new Set([
+  'FILE_TEXT_INVALID',
+  'FILE_TEXT_TOO_LARGE',
+  'FILE_TEXT_UNSUPPORTED',
+]);
+
+/** Результат первичного разбора PDF (нативного или через fallback `pdf-info`). */
+export interface PdfTriageResult {
+  initialPages: UpsertFileTextPageInput[];
+  ocrNeeded: number[];
+  totalPages: number;
+  /** `true`, если файл стал конфиденциальным во время долгого разбора PDF.js (ADR-0050). */
+  aborted?: boolean;
+  /** Причина терминальной ошибки формата/клиента — фиксируется `failed` без ретраев BullMQ. */
+  terminalError?: string;
+}
+
+/**
+ * Определяет терминальную ошибку OCR или нативного разбора, при которой повторные попытки
+ * BullMQ бессмысленны: `OcrHttpError` со статусом 400/413/422 либо `FileTextError` с кодом
+ * `FILE_TEXT_INVALID`, `FILE_TEXT_TOO_LARGE` или `FILE_TEXT_UNSUPPORTED`. Системные 5xx,
+ * сетевые сбои и таймауты возвращают `false`.
+ */
+export function isTerminalOcrError(error: unknown): boolean {
+  if (error instanceof OcrHttpError) {
+    return TERMINAL_OCR_STATUSES.has(error.status);
+  }
+  if (error instanceof FileTextError) {
+    return TERMINAL_FILE_TEXT_CODES.has(error.code);
+  }
+  if (typeof error === 'object' && error !== null) {
+    if ('status' in error) {
+      const status = (error as { status?: unknown }).status;
+      if (typeof status === 'number' && TERMINAL_OCR_STATUSES.has(status)) return true;
+    }
+    if ('code' in error) {
+      const code = (error as { code?: unknown }).code;
+      if (typeof code === 'string' && TERMINAL_FILE_TEXT_CODES.has(code)) return true;
+    }
+  }
+  return error instanceof Error && /\bHTTP\s+(400|413|422)\b/.test(error.message);
+}
+
+/**
+ * Извлекает нативный текстовый слой PDF в worker-потоке с расширенным таймаутом (90 с).
+ * 1. Проверяет сигнатуру `%PDF-` в первых 1024 байтах (ISO 32000-1) — без неё сразу `terminalError`.
+ * 2. Если разбор PDF.js падает по таймауту/OOM/ошибке структуры на тяжёлых сканах (до 84 МБ):
+ *    - перепроверяет приватность `abortIfDenied` ДО отправки байтов в `nodus_ocr` (ADR-0050);
+ *    - запрашивает число страниц через `OcrProvider.inspectPdfPages` (`pypdfium2`);
+ *    - при терминальной 400/413/422 или `totalPages <= 0` возвращает `terminalError` без ретраев;
+ *    - при транзиентных 5xx/сетевых ошибках пробрасывает исключение для ретрая BullMQ;
+ *    - при успехе направляет страницы `1..cappedPages` в очередь OCR.
+ */
+export async function triagePdfDocument(deps: {
+  file: Pick<FileObjectRow, 'id' | 'version' | 'name'>;
+  buffer: Buffer;
+  maxPages: number;
+  ocr: Pick<OcrProvider, 'isAvailable' | 'inspectPdfPages'>;
+  abortIfDenied: (fileId: string) => Promise<boolean>;
+  logger: Pick<PinoLogger, 'warn'>;
+}): Promise<PdfTriageResult> {
+  const { file, buffer, maxPages, ocr, abortIfDenied, logger } = deps;
+  if (!hasPdfHeader(buffer)) {
+    logger.warn(
+      { fileId: file.id, version: file.version },
+      'PDF не содержит сигнатуру %PDF- — помечен failed без ретраев',
+    );
+    return { initialPages: [], ocrNeeded: [], totalPages: 0, terminalError: 'FILE_TEXT_INVALID' };
+  }
+  try {
+    const extracted = await extractAttachmentText(buffer, 'pdf', undefined, {
+      maxPages,
+      maxChars: BG_PDF_EXTRACT_MAX_CHARS,
+      timeoutMs: FILE_TEXT_LIMITS.backgroundTimeoutMs,
+    });
+    const { initialPages, ocrNeeded } = classifyPdfPages(extracted.pages);
+    return {
+      initialPages,
+      ocrNeeded,
+      totalPages: extracted.totalPages ?? initialPages.length,
+    };
+  } catch (error) {
+    if (!ocr.isAvailable() || typeof ocr.inspectPdfPages !== 'function') {
+      if (isTerminalOcrError(error)) {
+        const reason = error instanceof Error ? error.message : 'FILE_TEXT_INVALID';
+        return { initialPages: [], ocrNeeded: [], totalPages: 0, terminalError: reason };
+      }
+      throw error;
+    }
+    // Закрывает окно ADR-0050 после 90-с таймаута PDF.js: не отправляем конфиденциальный файл в OCR.
+    if (await abortIfDenied(file.id)) {
+      return { initialPages: [], ocrNeeded: [], totalPages: 0, aborted: true };
+    }
+    let totalPages: number;
+    try {
+      totalPages = await ocr.inspectPdfPages({ buffer, fileName: file.name });
+    } catch (inspectError) {
+      if (isTerminalOcrError(inspectError)) {
+        const reason =
+          inspectError instanceof Error ? inspectError.message : 'Unreadable PDF (client error)';
+        logger.warn(
+          { fileId: file.id, version: file.version, err: inspectError },
+          'PDF отклонён сервисом pdf-info как нечитаемый — помечен failed без ретраев',
+        );
+        return { initialPages: [], ocrNeeded: [], totalPages: 0, terminalError: reason };
+      }
+      throw inspectError;
+    }
+    if (totalPages <= 0) {
+      const reason = error instanceof Error ? error.message : 'PDF contains 0 pages';
+      logger.warn(
+        { fileId: file.id, version: file.version, totalPages },
+        'PDF не содержит страниц по данным pdf-info — помечен failed без ретраев',
+      );
+      return { initialPages: [], ocrNeeded: [], totalPages: 0, terminalError: reason };
+    }
+    const cappedPages = Math.min(totalPages, maxPages);
+    const ocrNeeded = Array.from({ length: cappedPages }, (_, index) => index + 1);
+    const initialPages: UpsertFileTextPageInput[] = ocrNeeded.map((page) => ({
+      page,
+      text: '',
+      source: 'ocr',
+      confidence: null,
+      ocrStatus: 'pending',
+    }));
+    logger.warn(
+      { fileId: file.id, version: file.version, totalPages, cappedPages, err: error },
+      'Нативный разбор PDF не удался — все страницы направлены в OCR через pdf-info',
+    );
+    return { initialPages, ocrNeeded, totalPages };
+  }
+}

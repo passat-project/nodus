@@ -33,7 +33,7 @@ RUN pip install --upgrade pip \
        fi \
     && pip install -r /app/requirements.txt
 
-COPY config.py tiling.py engine.py app.py /app/
+COPY config.py tiling.py engine.py http_helpers.py app.py /app/
 
 # Предзагружаем все ONNX-веса (det server + mobile, rec cyrillic + eslav, doc_ori),
 # чтобы переключение OCR_DET_MODEL / OCR_REC_LANG через env работало 100% офлайн.

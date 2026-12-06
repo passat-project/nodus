@@ -242,7 +242,11 @@ describe('FileTextService.extract (#922)', () => {
 
   it('под lockFile сохраняет native-текст и не затирает уже готовый фоновый OCR (#1264)', async () => {
     const pagesRepo = {
-      lockFile: vi.fn(async () => undefined),
+      lockFile: vi.fn(async () => ({
+        version: FILE.version,
+        deletedAt: null,
+        scanStatus: 'clean',
+      })),
       findByFileVersion: vi
         .fn()
         .mockResolvedValueOnce([])

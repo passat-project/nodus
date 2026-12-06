@@ -31,18 +31,30 @@ export interface ExtractedAttachmentText {
 }
 
 const PDF_MAGIC = '%PDF-';
+/** Окно поиска заголовка `%PDF-` по спецификации ISO 32000-1 (первые 1024 байта). */
+const PDF_HEADER_WINDOW_BYTES = 1024;
 const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04] as const;
+
+/** Проверяет наличие сигнатуры `%PDF-` в первых 1024 байтах файла (ISO 32000-1). */
+export function hasPdfHeader(buffer: Buffer): boolean {
+  const windowLength = Math.min(buffer.length, PDF_HEADER_WINDOW_BYTES);
+  return buffer.subarray(0, windowLength).includes(PDF_MAGIC, 0, 'latin1');
+}
 
 /** Содержимое соответствует заявленному виду (защита от переименования). */
 export function magicMatches(buffer: Buffer, kind: AttachmentTextKind): boolean {
-  if (kind === 'pdf') return buffer.subarray(0, 5).toString('latin1') === PDF_MAGIC;
+  if (kind === 'pdf') return hasPdfHeader(buffer);
   return ZIP_MAGIC.every((byte, index) => buffer[index] === byte);
 }
 
-/** Опциональные потолки разбора (для фонового OCR-конвейера без обрезки на 60К знаках). */
+/** Опциональные потолки разбора (для фонового OCR-конвейера без обрезки на 60К знаках и с расширенным таймаутом). */
 export interface ParseAttachmentOptions {
+  /** Макс. число разбираемых страниц PDF. */
   maxPages?: number;
+  /** Макс. суммарное число символов текста. */
   maxChars?: number;
+  /** Переопределение таймаута разбора в worker-потоке (мс); по умолчанию `FILE_TEXT_LIMITS.timeoutMs`. */
+  timeoutMs?: number;
 }
 
 export async function parseAttachmentText(
@@ -62,11 +74,14 @@ async function extractPdf(
   const maxPages = options?.maxPages ?? FILE_TEXT_LIMITS.maxPages;
   const maxChars = options?.maxChars ?? FILE_TEXT_LIMITS.maxChars;
   try {
-    // PDF.js забирает буфер себе: копия, чтобы исходный оставался целым.
+    // Zero-copy представление поверх буфера воркера: родитель уже передал
+    // отдельную отчуждённую копию через `transferList`, поэтому повторно
+    // копировать до 84 МБ перед PDF.js не нужно.
     // `isEvalSupported` в PDF.js 6 больше нет: eval в движке отсутствует
     // (удалён в v5 вместе с PostScript-компилятором, Exa/PR #21005) — CVE-2024-4367
     // закрыт версией 4.2.67+, у нас 6.4.299 (security-ревью 18.11.2026).
-    pdf = await getDocumentProxy(new Uint8Array(buffer));
+    const pdfBytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    pdf = await getDocumentProxy(pdfBytes);
     const totalPages = pdf.numPages;
     const limit = Math.min(totalPages, maxPages);
     const pages: { page: number; text: string }[] = [];
@@ -75,7 +90,13 @@ async function extractPdf(
     let truncated = totalPages > limit;
     for (let number = 1; number <= limit; number += 1) {
       const page = (await pdf.getPage(number)) as unknown as PdfTextPage;
-      const pageText = await pageTextOfPage(page);
+      let pageText: string;
+      try {
+        pageText = await pageTextOfPage(page);
+      } finally {
+        // Освобождаем кэш XObject/шрифтов страницы, чтобы 86 МБ PDF не приводил к OOM 448 МБ воркера.
+        page.cleanup?.();
+      }
       // «Скан» — страница БЕЗ слоя вообще; страница с парой знаков (штамп,
       // колонтитул) остаётся текстом и не противоречит пометке «не читается».
       if (pageText.length === 0) scannedPages.push(number);
@@ -103,6 +124,8 @@ async function extractPdf(
 interface PdfTextPage {
   streamTextContent?: (options?: { includeMarkedContent?: boolean }) => unknown;
   getTextContent?: () => Promise<{ items?: readonly unknown[] }>;
+  /** Освобождает внутренний кэш XObject и шрифтов страницы после чтения текста. */
+  cleanup?: () => boolean | void;
 }
 
 interface TextChunkReader {

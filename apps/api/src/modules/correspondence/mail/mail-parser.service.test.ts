@@ -2,9 +2,14 @@ import { createReadStream } from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { MailParserService } from './mail-parser.service.js';
+import { appendBounded } from './mail-parser.helpers.js';
+import {
+  MAX_MAIL_BODY_CHARS,
+  MailParserService,
+  computeMailParseTimeoutMs,
+} from './mail-parser.service.js';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
 const parse = (name: string) => {
@@ -108,5 +113,102 @@ describe('MailParserService: битый вход не держит разбор 
     const outcome = await service.parse(stalled, async () => true, 50);
     expect(outcome.skipped).toBe(false);
     expect(outcome.mail!.parseIssue).toBe(true);
+  });
+
+  it('computeMailParseTimeoutMs масштабирует таймаут от 30 с (мелкие) до 300 с (114 МБ .eml)', () => {
+    expect(computeMailParseTimeoutMs(undefined)).toBe(30_000);
+    expect(computeMailParseTimeoutMs(0)).toBe(30_000);
+    expect(computeMailParseTimeoutMs(100_000)).toBe(30_000);
+    expect(computeMailParseTimeoutMs(25_000_000)).toBe(100_000);
+    expect(computeMailParseTimeoutMs(114_000_000)).toBe(300_000);
+  });
+
+  it('при ошибке onHeaders отклоняет parse() (не глотает сбой БД) и ставит raw на паузу до решения', async () => {
+    const service = new MailParserService();
+    const raw = createReadStream(join(FIXTURES, 'win1251.eml'));
+    const pauseSpy = vi.spyOn(raw, 'pause');
+    const resumeSpy = vi.spyOn(raw, 'resume');
+    const okOutcome = await service.parse(raw, async () => true);
+    expect(okOutcome.skipped).toBe(false);
+    expect(pauseSpy).toHaveBeenCalled();
+    expect(resumeSpy).toHaveBeenCalled();
+
+    await expect(
+      service.parse(createReadStream(join(FIXTURES, 'win1251.eml')), async () => {
+        throw new Error('DB connection lost');
+      }),
+    ).rejects.toThrow('DB connection lost');
+  });
+
+  it('0-байтное письмо и end без события headers завершаются сразу (без 30-с ожидания)', async () => {
+    const service = new MailParserService();
+    const started = Date.now();
+    const emptyOutcome = await service.parse(Readable.from([]), async () => true, 30_000);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(emptyOutcome.skipped).toBe(false);
+    expect(emptyOutcome.mail!.subject).toBeNull();
+
+    // Имитируем событие `end` без `headers` (например, битый поток, где mailparser не выдал headers).
+    const { MailParser } = await import('mailparser');
+    const origEmit = MailParser.prototype.emit;
+    const emitSpy = vi.spyOn(MailParser.prototype, 'emit').mockImplementation(function (
+      this: InstanceType<typeof MailParser>,
+      event: string | symbol,
+      ...args: unknown[]
+    ) {
+      if (event === 'headers') return false;
+      return origEmit.call(this, event, ...args);
+    });
+    try {
+      const noHeadersStarted = Date.now();
+      const noHeaders = await service.parse(
+        Readable.from([]),
+        () => new Promise<boolean>(() => undefined),
+        30_000,
+      );
+      expect(Date.now() - noHeadersStarted).toBeLessThan(2_000);
+      expect(noHeaders.skipped).toBe(false);
+      expect(noHeaders.mail!.parseIssue).toBe(true);
+    } finally {
+      emitSpy.mockRestore();
+    }
+  });
+
+  it('ограничивает буферизацию тела потолком MAX_MAIL_BODY_CHARS (16M) с флагом parseIssue', () => {
+    expect(MAX_MAIL_BODY_CHARS).toBe(16 * 1024 * 1024);
+    const fit = appendBounded('ab', 'cd', 5);
+    expect(fit).toEqual({ value: 'abcd', truncated: false });
+    const cut = appendBounded('abcd', 'efg', 5);
+    expect(cut).toEqual({ value: 'abcde', truncated: true });
+    const full = appendBounded('abcde', 'x', 5);
+    expect(full).toEqual({ value: 'abcde', truncated: true });
+  });
+
+  it('нормализует пустой Content-ID: <> в null (не пустую строку)', async () => {
+    const eml = [
+      'From: a@b.c',
+      'Subject: Пустой CID',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/related; boundary="REL"',
+      '',
+      '--REL',
+      'Content-Type: text/html; charset="utf-8"',
+      '',
+      '<p>Привет</p>',
+      '--REL',
+      'Content-Type: image/png; name="dot.png"',
+      'Content-ID: <>',
+      'Content-Disposition: inline; filename="dot.png"',
+      'Content-Transfer-Encoding: base64',
+      '',
+      Buffer.from('png').toString('base64'),
+      '--REL--',
+      '',
+    ].join('\r\n');
+    const service = new MailParserService();
+    const outcome = await service.parse(Readable.from([Buffer.from(eml)]), async () => true);
+    expect(outcome.skipped).toBe(false);
+    expect(outcome.mail!.attachments).toHaveLength(1);
+    expect(outcome.mail!.attachments[0]!.contentId).toBeNull();
   });
 });

@@ -76,7 +76,16 @@ resume). Секреты — только `.env` владельца/песочн�
   внутреннюю сеть `nodus_converter_internal` (`internal: true`, без выхода наружу
   и без доступа к ИИ-сервисам `nodus_internal`), в Chromium включён
   `--chromium-disable-javascript=true` и единый allow-list `^(about:|blob:|data:|file:///tmp/)`,
-  HTML тела письма дополнительно санитизируется линейным сканером `sanitizeMailHtmlForPdf`.
+  HTML тела письма дополнительно санитизируется через WHATWG HTML5-парсер `parse5`
+  (`sanitizeMailHtmlForPdf`, `scriptingEnabled: false`, итеративный обход AST с лимитами
+  сложности `MailHtmlTooComplexError` против AFE-амплификации): вырезаются опасные теги
+  (вкл. `xmp`, `plaintext`), `srcset`/`imagesrcset`, CSS в `<style>` и `style="..."`
+  очищается fail-closed (`sanitizeCss` с раскрытием backslash-escapes и удалением
+  комментариев), ресурсные URL (`src`/`poster`/`background`/`data`/`xlink:href`)
+  ограничены локальными растровыми ассетами `img-N.<ext>` и растровым `data:image/*;base64`
+  (внешние `http:`/`https:` и SVG/CSS запрещены, для inline `cid:`-ассетов действует
+  строгий растровый MIME allow-list), а печатный `<style>` с `background-image:none!important`
+  вставляется последним узлом `<head>`.
 
 ## Как устроено
 

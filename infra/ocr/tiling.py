@@ -9,8 +9,12 @@ from __future__ import annotations
 
 import io
 import math
+import threading
 from dataclasses import dataclass
-from typing import Callable, Iterable, Iterator, Sequence
+from pathlib import Path
+from typing import Callable, Generator, Iterable, Iterator, Sequence
+
+BinarySource = bytes | bytearray | memoryview | str | Path
 
 import numpy as np
 from PIL import Image, ImageOps, ImageSequence
@@ -42,6 +46,14 @@ class PreparedPage:
     image: Image.Image
     width_pt: float | None = None
     height_pt: float | None = None
+
+
+def is_system_error(exc: BaseException) -> bool:
+    """Определяет системные сбои (OOM, TimeoutError, OSError с системным errno вроде ENOSPC/EIO),
+    которые нельзя сворачивать в локальную ошибку страницы HTTP 200 — они должны уходить в HTTP 500."""
+    if isinstance(exc, (MemoryError, TimeoutError)):
+        return True
+    return isinstance(exc, OSError) and exc.errno is not None
 
 
 def parse_pages_spec(raw: str, max_pages: int) -> list[int]:
@@ -92,23 +104,31 @@ def clamp_image_size(img: Image.Image, max_side: int) -> Image.Image:
 
 
 def iter_image_pages(
-    data: bytes,
+    data: BinarySource,
     max_pages: int,
     max_side: int,
     max_pixels: int,
+    cancel_event: threading.Event | None = None,
 ) -> Iterator[PreparedPage]:
     """Потоково выдаёт по одному кадру изображения (включая TIFF/HEIC) и освобождает память.
 
-    Проверяет `frame.size[0] * frame.size[1] > max_pixels` ДО вызова `exif_transpose`/`convert`,
+    Принимает как путь ко временному файлу (`str`/`Path`, без удержания файла в RAM),
+    так и байтовый буфер (`bytes`/`bytearray`/`memoryview`). Проверяет
+    `frame.size[0] * frame.size[1] > max_pixels` ДО вызова `exif_transpose`/`convert`,
     что защищает от декомпрессионных бомб и для нативных декодеров (включая `libheif`).
+    При срабатывании `cancel_event` прерывает итерацию кооперативно без исключения.
     """
     yielded = 0
-    with Image.open(io.BytesIO(data)) as img:
+    # Путь на диске открываем напрямую без копирования в BytesIO; буферы оборачиваем потоком.
+    image_input = data if isinstance(data, (str, Path)) else io.BytesIO(data)
+    with Image.open(image_input) as img:
         # Многокадровую обработку допускаем только для многостраничных сканов TIFF/HEIC (#1264);
         # анимированные WebP/GIF/PNG отдают только первый кадр.
         fmt = (img.format or "").upper()
         frame_limit = max_pages if fmt in ("TIFF", "HEIF", "HEIC") else 1
         for idx, frame in enumerate(ImageSequence.Iterator(img), start=1):
+            if cancel_event is not None and cancel_event.is_set():
+                return
             if idx > frame_limit:
                 break
             w, h = frame.size
@@ -134,83 +154,140 @@ def iter_image_pages(
                     rgb.close()
                 if transposed is not None and transposed is not frame and transposed is not rgb:
                     transposed.close()
-    if yielded == 0:
+    if yielded == 0 and not (cancel_event is not None and cancel_event.is_set()):
         raise ValueError("Файл изображения не содержит кадров")
 
 
+def count_pdf_pages(data: BinarySource) -> int:
+    """Возвращает число страниц PDF через pypdfium2 без рендера и копирования буфера в RAM."""
+    if pdfium is None:
+        raise RuntimeError("Пакет pypdfium2 не установлен в текущем окружении")
+    doc = pdfium.PdfDocument(data)
+    try:
+        return len(doc)
+    finally:
+        doc.close()
+
+
+class _PdfPageIterator:
+    """Итератор страниц PDF, гарантированно закрывающий `PdfDocument` при любом завершении.
+
+    Решает ловушку Python-генераторов: `gen.close()` до первого `next()` не выполняет
+    блок `finally` внутри тела генератора. Обёртка хранит ссылку на `doc` и закрывает
+    его идемпотентно при `close()`, `StopIteration` или любом исключении.
+    """
+
+    def __init__(
+        self,
+        doc: object,
+        gen: Generator[tuple[int, PreparedPage | None, str | None], None, None],
+    ) -> None:
+        self._doc = doc
+        self._gen = gen
+        self._closed = False
+
+    def __iter__(self) -> _PdfPageIterator:
+        return self
+
+    def __next__(self) -> tuple[int, PreparedPage | None, str | None]:
+        if self._closed:
+            raise StopIteration
+        try:
+            return next(self._gen)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        """Закрывает внутренний генератор и нативный `PdfDocument` ровно один раз."""
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._gen.close()
+        finally:
+            self._doc.close()  # type: ignore[attr-defined]
+
+
 def iter_pdf_pages(
-    data: bytes,
+    data: BinarySource,
     page_numbers: Sequence[int],
     dpi: int,
     max_render_side: int,
+    cancel_event: threading.Event | None = None,
 ) -> tuple[int, Iterator[tuple[int, PreparedPage | None, str | None]]]:
     """Потоково рендерит запрошенные страницы PDF по одной штуке (защита от OOM).
 
     Возвращает `(total_pages, iterator)`. Каждый `PIL.Image` закрывается сразу после
-    шага итерации; `doc.close()` гарантированно вызывается в `finally` генератора.
+    шага итерации; `doc.close()` гарантированно вызывается при `close()` итератора
+    (включая закрытие до первого `next()`), завершении итерации или исключении.
+    При срабатывании `cancel_event` цикл прерывается до рендера следующей страницы.
     """
     if pdfium is None:
         raise RuntimeError("Пакет pypdfium2 не установлен в текущем окружении")
     doc = pdfium.PdfDocument(data)
     try:
         total_pages = len(doc)
-    except Exception:
+    except BaseException:
         doc.close()
         raise
 
-    def _gen() -> Iterator[tuple[int, PreparedPage | None, str | None]]:
-        try:
-            for page_num in page_numbers:
-                if page_num < 1 or page_num > total_pages:
-                    yield (page_num, None, f"Страница {page_num} вне диапазона 1..{total_pages}")
+    def _gen() -> Generator[tuple[int, PreparedPage | None, str | None], None, None]:
+        for page_num in page_numbers:
+            if cancel_event is not None and cancel_event.is_set():
+                break
+            if page_num < 1 or page_num > total_pages:
+                yield (page_num, None, f"Страница {page_num} вне диапазона 1..{total_pages}")
+                continue
+            page_obj = None
+            bitmap = None
+            raw_pil = None
+            pil_img = None
+            try:
+                page_obj = doc[page_num - 1]
+                w_pt = float(page_obj.get_width())
+                h_pt = float(page_obj.get_height())
+                if not (math.isfinite(w_pt) and math.isfinite(h_pt) and w_pt > 0 and h_pt > 0):
+                    yield (page_num, None, "Некорректные размеры страницы PDF")
                     continue
-                page_obj = None
-                bitmap = None
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                scale = dpi / 72.0
+                max_dim = max(w_pt, h_pt) * scale
+                if max_dim > max_render_side:
+                    scale = max_render_side / max(w_pt, h_pt)
+                bitmap = page_obj.render(scale=scale)
+                raw_pil = bitmap.to_pil()
+                pil_img = raw_pil.convert("RGB")
+                if raw_pil is not pil_img:
+                    raw_pil.close()
                 raw_pil = None
-                pil_img = None
-                try:
-                    page_obj = doc[page_num - 1]
-                    w_pt = float(page_obj.get_width())
-                    h_pt = float(page_obj.get_height())
-                    if not (math.isfinite(w_pt) and math.isfinite(h_pt) and w_pt > 0 and h_pt > 0):
-                        yield (page_num, None, "Некорректные размеры страницы PDF")
-                        continue
-                    scale = dpi / 72.0
-                    max_dim = max(w_pt, h_pt) * scale
-                    if max_dim > max_render_side:
-                        scale = max_render_side / max(w_pt, h_pt)
-                    bitmap = page_obj.render(scale=scale)
-                    raw_pil = bitmap.to_pil()
-                    pil_img = raw_pil.convert("RGB")
-                    if raw_pil is not pil_img:
-                        raw_pil.close()
-                    raw_pil = None
-                    # Освобождаем нативный RGBA-буфер pypdfium2 (~70 МБ на A4) и page_obj ДО yield,
-                    # чтобы они не держали RAM на время ONNX-инференса (#1264).
+                # Освобождаем нативный RGBA-буфер pypdfium2 (~70 МБ на A4) и page_obj ДО yield,
+                # чтобы они не держали RAM на время ONNX-инференса (#1264).
+                bitmap.close()
+                bitmap = None
+                page_obj.close()
+                page_obj = None
+                yield (
+                    page_num,
+                    PreparedPage(page=page_num, image=pil_img, width_pt=w_pt, height_pt=h_pt),
+                    None,
+                )
+            except Exception as exc:
+                if is_system_error(exc):
+                    raise
+                yield (page_num, None, f"Ошибка рендера страницы: {type(exc).__name__}")
+            finally:
+                if pil_img is not None:
+                    pil_img.close()
+                if raw_pil is not None:
+                    raw_pil.close()
+                if bitmap is not None:
                     bitmap.close()
-                    bitmap = None
+                if page_obj is not None:
                     page_obj.close()
-                    page_obj = None
-                    yield (
-                        page_num,
-                        PreparedPage(page=page_num, image=pil_img, width_pt=w_pt, height_pt=h_pt),
-                        None,
-                    )
-                except Exception as exc:
-                    yield (page_num, None, f"Ошибка рендера страницы: {type(exc).__name__}")
-                finally:
-                    if pil_img is not None:
-                        pil_img.close()
-                    if raw_pil is not None:
-                        raw_pil.close()
-                    if bitmap is not None:
-                        bitmap.close()
-                    if page_obj is not None:
-                        page_obj.close()
-        finally:
-            doc.close()
 
-    return total_pages, _gen()
+    return total_pages, _PdfPageIterator(doc, _gen())
 
 
 def run_tiled_ocr(
@@ -219,8 +296,15 @@ def run_tiled_ocr(
     tile_threshold: int,
     tile_size: int,
     overlap: int,
+    cancel_event: threading.Event | None = None,
 ) -> tuple[list[str], list[float]]:
-    """Выполняет OCR по сетке перекрывающихся тайлов для сверхбольших изображений."""
+    """Выполняет OCR по сетке перекрывающихся тайлов для сверхбольших изображений.
+
+    При установленном `cancel_event` кооперативно прерывает обработку до запуска
+    следующего тайла, чтобы поток быстро освободил семафор и временный файл.
+    """
+    if cancel_event is not None and cancel_event.is_set():
+        return [], []
     w, h = img.size
     if max(w, h) <= tile_threshold:
         _, texts, scores = ocr_fn(np.array(img))
@@ -234,6 +318,8 @@ def run_tiled_ocr(
     items: list[tuple[float, float, str, float]] = []
     for r in range(rows):
         for c in range(cols):
+            if cancel_event is not None and cancel_event.is_set():
+                return [], []
             x0 = int(round(c * step_x))
             y0 = int(round(r * step_y))
             x1 = min(w, x0 + tile_size)

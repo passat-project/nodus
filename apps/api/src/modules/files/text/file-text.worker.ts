@@ -21,8 +21,11 @@ interface WorkerInput {
 }
 
 const input = workerData as WorkerInput;
+// Zero-copy обёртка поверх ArrayBuffer, полученного через `transferList`:
+// исключает лишнее копирование тяжёлого (до 84 МБ) файла внутри воркера.
+const buffer = Buffer.from(input.bytes.buffer, input.bytes.byteOffset, input.bytes.byteLength);
 
-parseAttachmentText(Buffer.from(input.bytes), input.kind, input.options).then(
+parseAttachmentText(buffer, input.kind, input.options).then(
   (value) => parentPort?.postMessage({ ok: true, value }),
   (error: unknown) => {
     const code = error instanceof FileTextError ? error.code : 'FILE_TEXT_INVALID';

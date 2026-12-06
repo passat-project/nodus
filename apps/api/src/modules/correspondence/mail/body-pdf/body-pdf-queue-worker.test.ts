@@ -48,8 +48,12 @@ vi.mock('../../../core/redis/redis-connection.js', () => ({
 }));
 
 import { MailPollJob } from '../mail-poll.job.js';
-import { LetterBodyPdfQueue } from './letter-body-pdf.queue.js';
-import { LetterBodyPdfService } from './letter-body-pdf.service.js';
+import { BODY_PDF_QUEUE, LetterBodyPdfQueue } from './letter-body-pdf.queue.js';
+import {
+  BODY_PDF_SOURCE_CAP_BYTES,
+  LetterBodyPdfService,
+  replaceCidReferences,
+} from './letter-body-pdf.service.js';
 import { LetterBodyPdfWorker } from './letter-body-pdf.worker.js';
 
 describe('Очередь и воркеры почты: prepareJobIdForEnqueue и NODUS_WORKERS_DISABLED (#1264)', () => {
@@ -105,14 +109,19 @@ describe('Очередь и воркеры почты: prepareJobIdForEnqueue и
     );
 
     process.env.NODUS_WORKERS_DISABLED = '1';
-    await worker.onModuleInit();
+    worker.onModuleInit();
     await poll.onModuleInit();
     expect(bullMocks.workerCtor).not.toHaveBeenCalled();
 
     delete process.env.NODUS_WORKERS_DISABLED;
-    await worker.onModuleInit();
+    worker.onModuleInit();
     await poll.onModuleInit();
     expect(bullMocks.workerCtor).toHaveBeenCalledTimes(2);
+    expect(bullMocks.workerCtor).toHaveBeenCalledWith(
+      BODY_PDF_QUEUE,
+      expect.any(Function),
+      expect.objectContaining({ concurrency: 1, lockDuration: 90_000 }),
+    );
     expect(bullMocks.workerOn).toHaveBeenCalledWith('error', expect.any(Function));
     await worker.onModuleDestroy();
     await poll.onModuleDestroy();
@@ -129,7 +138,7 @@ describe('Очередь и воркеры почты: prepareJobIdForEnqueue и
       { enqueue: vi.fn() } as never,
       logger as never,
     );
-    await disabledWorker.onModuleInit();
+    disabledWorker.onModuleInit();
     expect(bullMocks.workerCtor).not.toHaveBeenCalled();
   });
 
@@ -182,5 +191,105 @@ describe('Очередь и воркеры почты: prepareJobIdForEnqueue и
     expect(await service.convert('l1')).toBe('skipped');
     expect(repo.addBodyPdf).not.toHaveBeenCalled();
     expect(remove).toHaveBeenCalledWith(['f-pdf']);
+  });
+
+  it('LetterBodyPdfWorker запускает backfill асинхронно и прерывает цикл при onModuleDestroy', async () => {
+    let resolveBacklog!: (ids: string[]) => void;
+    const backlogPromise = new Promise<string[]>((resolve) => {
+      resolveBacklog = resolve;
+    });
+    const enqueued: string[] = [];
+    let releaseFirstEnqueue!: () => void;
+    const enqueue = vi.fn(async (letterId: string) => {
+      enqueued.push(letterId);
+      if (enqueued.length === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirstEnqueue = resolve;
+        });
+      }
+    });
+    const worker = new LetterBodyPdfWorker(
+      {
+        isAvailable: true,
+        convert: vi.fn(),
+        markIssue: vi.fn(),
+        backlogLetterIds: vi.fn(() => backlogPromise),
+      } as never,
+      { enqueue } as never,
+      { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() } as never,
+    );
+
+    // onModuleInit завершается мгновенно, не ожидая backlogPromise.
+    worker.onModuleInit();
+    expect(enqueue).not.toHaveBeenCalled();
+
+    // После ответа backlog ставится первое письмо; onModuleDestroy ставит closing=true и прерывает цикл.
+    resolveBacklog(['l-1', 'l-2', 'l-3']);
+    await vi.waitFor(() => expect(enqueued).toEqual(['l-1']));
+    const destroyPromise = worker.onModuleDestroy();
+    releaseFirstEnqueue();
+    await destroyPromise;
+    await Promise.resolve();
+    expect(enqueued).toEqual(['l-1']);
+  });
+
+  it('replaceCidReferences заменяет cid:/CID:/Cid: за один O(N)-проход с точной границей токена', () => {
+    const map = new Map([
+      ['img1', 'img-0.png'],
+      ['logo@x', 'img-2.png'],
+    ]);
+    // cid:img10 отсутствует в карте — префикс img1 НЕ должен его портить!
+    const input =
+      '<img src="CID:logo@x"><img src="cid:img10"><img src="Cid:img1"><div style="background:url(cid:logo@x)">';
+    expect(replaceCidReferences(input, map)).toBe(
+      '<img src="img-2.png"><img src="cid:img10"><img src="img-0.png"><div style="background:url(img-2.png)">',
+    );
+    // При пустой карте или отсутствии совпадений возвращает исходную строку.
+    expect(replaceCidReferences('<p>plain</p>', map)).toBe('<p>plain</p>');
+    expect(replaceCidReferences('<img src="cid:img1">', new Map())).toBe('<img src="cid:img1">');
+  });
+
+  it('backlogLetterIds фильтрует файлы > BODY_PDF_SOURCE_CAP_BYTES батчами через порт files.refs (I3)', async () => {
+    const candidates = [
+      { letterId: 'l-ok', bodyFileId: 'f-ok' },
+      { letterId: 'l-huge', bodyFileId: 'f-huge' },
+      { letterId: 'l-missing-meta', bodyFileId: 'f-missing' },
+      ...Array.from({ length: 205 }, (_, i) => ({
+        letterId: `l-extra-${i}`,
+        bodyFileId: `f-extra-${i}`,
+      })),
+    ];
+    const bodyPdfBacklog = vi.fn(async () => candidates);
+    const refs = vi.fn(async (ids: readonly string[]) =>
+      ids
+        .filter((id) => id !== 'f-missing')
+        .map((id) => ({
+          id,
+          name: 'body.html',
+          mime: 'text/html',
+          size: id === 'f-huge' ? BODY_PDF_SOURCE_CAP_BYTES + 1 : 1024,
+        })),
+    );
+    const update = vi.fn(async () => undefined);
+    const lock = vi.fn(async () => undefined);
+    const hasBodyPdf = vi.fn(async () => false);
+    const service = new LetterBodyPdfService(
+      { bodyPdfBacklog, update, lock, hasBodyPdf } as never,
+      { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) } as never,
+      { emit: vi.fn() } as never,
+      {} as never,
+      { refs } as never,
+      { available: true } as never,
+      { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() } as never,
+    );
+    const ids = await service.backlogLetterIds();
+    expect(bodyPdfBacklog).toHaveBeenCalledWith();
+    // 208 кандидатов → 2 батча по 200 (200 + 8) в порт FileObjectReader; слишком крупное письмо помечается `mailBodyPdfIssue: true`.
+    expect(refs).toHaveBeenCalledTimes(2);
+    expect(update).toHaveBeenCalledWith({}, 'l-huge', { mailBodyPdfIssue: true });
+    expect(ids).toContain('l-ok');
+    expect(ids).toContain('l-missing-meta');
+    expect(ids).not.toContain('l-huge');
+    expect(ids).toHaveLength(207);
   });
 });

@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { OcrProvider } from '../ports/ocr-provider.port.js';
-import { HttpRapidOcrProvider, MAX_OCR_RESPONSE_BYTES } from './http-rapid-ocr.provider.js';
+import {
+  HttpRapidOcrProvider,
+  MAX_OCR_RESPONSE_BYTES,
+  OcrHttpError,
+  PDF_INFO_MAX_TIMEOUT_MS,
+} from './http-rapid-ocr.provider.js';
 import { NoopOcrProvider } from './noop-ocr.provider.js';
 
 describe('NoopOcrProvider', () => {
@@ -176,5 +181,50 @@ describe('HttpRapidOcrProvider', () => {
     expect(capturedForm?.get('prefilter')).toBe('true');
     expect(res.skipped).toBe(true);
     expect(res.pages[0]?.skipped).toBe(true);
+  });
+
+  it('inspectPdfPages запрашивает /v1/ocr/pdf-info и валидирует totalPages', async () => {
+    const fetchFn = vi.fn<typeof fetch>(async (url, init) => {
+      expect(url).toBe('http://ocr:9008/v1/ocr/pdf-info');
+      expect(init?.method).toBe('POST');
+      expect((init?.headers as Record<string, string>)?.Authorization).toBe('Bearer tok');
+      const form = init?.body as FormData;
+      const uploaded = form.get('file') as File;
+      expect(uploaded.name).toBe('heavy-scan.pdf');
+      return new Response(JSON.stringify({ totalPages: 48 }), { status: 200 });
+    });
+    const provider = new HttpRapidOcrProvider(
+      { baseUrl: 'http://ocr:9008/', authToken: 'tok', timeoutMs: 5_000 },
+      fetchFn,
+    );
+
+    const totalPages = await provider.inspectPdfPages({
+      buffer: Buffer.from('%PDF-1.7'),
+      fileName: 'heavy-scan.pdf',
+    });
+    expect(totalPages).toBe(48);
+
+    const badProvider = new HttpRapidOcrProvider(
+      { baseUrl: 'http://ocr:9008', timeoutMs: 5_000 },
+      vi.fn<typeof fetch>(async () => new Response(JSON.stringify({}), { status: 200 })),
+    );
+    await expect(
+      badProvider.inspectPdfPages({ buffer: Buffer.from('%PDF-1.7'), fileName: 'broken.pdf' }),
+    ).rejects.toThrow('invalid pdf-info payload');
+
+    // inspectPdfPages ограничивает таймаут сверху PDF_INFO_MAX_TIMEOUT_MS (30 с) и бросает OcrHttpError со статусом.
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const slowCfgProvider = new HttpRapidOcrProvider(
+        { baseUrl: 'http://ocr:9008', timeoutMs: 180_000 },
+        vi.fn<typeof fetch>(async () => new Response('corrupt', { status: 422 })),
+      );
+      await expect(
+        slowCfgProvider.inspectPdfPages({ buffer: Buffer.from('%PDF-1.7'), fileName: 'bad.pdf' }),
+      ).rejects.toBeInstanceOf(OcrHttpError);
+      expect(timeoutSpy).toHaveBeenCalledWith(PDF_INFO_MAX_TIMEOUT_MS);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
   });
 });

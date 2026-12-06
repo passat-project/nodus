@@ -24,6 +24,8 @@ import { LetterBodyPdfService } from './letter-body-pdf.service.js';
 export class LetterBodyPdfWorker implements OnModuleInit, OnModuleDestroy {
   private connection?: Redis;
   private worker?: Worker<{ letterId: string }>;
+  /** Флаг остановки модуля: прерывает цикл фонового backfill при shutdown. */
+  private closing = false;
 
   constructor(
     private readonly service: LetterBodyPdfService,
@@ -33,9 +35,10 @@ export class LetterBodyPdfWorker implements OnModuleInit, OnModuleDestroy {
     this.logger.setContext(LetterBodyPdfWorker.name);
   }
 
-  async onModuleInit(): Promise<void> {
+  onModuleInit(): void {
     // Без Gotenberg (или в CLI-процессе) воркер не поднимаем: иначе он впустую выедает очередь (#1264).
     if (isWorkersDisabled() || !this.service.isAvailable) return;
+    this.closing = false;
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
     this.connection = createRedisClient(
@@ -49,7 +52,14 @@ export class LetterBodyPdfWorker implements OnModuleInit, OnModuleDestroy {
       async (job) => {
         await this.service.convert(job.data.letterId);
       },
-      { connection: this.connection, concurrency: 1, prefix: BODY_PDF_QUEUE_PREFIX },
+      {
+        connection: this.connection,
+        concurrency: 1,
+        prefix: BODY_PDF_QUEUE_PREFIX,
+        // Рендер HTML→PDF в Gotenberg может длиться до 60 с — увеличиваем lockDuration,
+        // чтобы BullMQ не помечал активную задачу stalled и не запускал дубль.
+        lockDuration: 90_000,
+      },
     );
     this.worker.on('error', (error) => {
       this.logger.warn({ err: error }, 'Ошибка соединения воркера PDF-копий тела');
@@ -63,7 +73,8 @@ export class LetterBodyPdfWorker implements OnModuleInit, OnModuleDestroy {
         void this.service.markIssue(job.data.letterId, error);
       }
     });
-    await this.backfill();
+    // Backfill запускаем асинхронно, чтобы не блокировать старт NestJS и `/health`.
+    void this.backfill();
   }
 
   /** Стартовый прогон backlog: конвертер мог отсутствовать при приёме этих
@@ -71,16 +82,24 @@ export class LetterBodyPdfWorker implements OnModuleInit, OnModuleDestroy {
   private async backfill(): Promise<void> {
     try {
       const letterIds = await this.service.backlogLetterIds();
-      for (const letterId of letterIds) await this.queue.enqueue(letterId);
-      if (letterIds.length > 0) {
-        this.logger.info({ count: letterIds.length }, 'Backfill PDF-копий тела');
+      let enqueued = 0;
+      for (const letterId of letterIds) {
+        if (this.closing) break;
+        await this.queue.enqueue(letterId);
+        enqueued += 1;
+      }
+      if (enqueued > 0) {
+        this.logger.info({ count: enqueued }, 'Backfill PDF-копий тела');
       }
     } catch (error) {
-      this.logger.warn({ err: error }, 'Backfill PDF-копий тела не удался (не критично)');
+      if (!this.closing) {
+        this.logger.warn({ err: error }, 'Backfill PDF-копий тела не удался (не критично)');
+      }
     }
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.closing = true;
     await this.worker?.close();
     this.connection?.disconnect();
   }

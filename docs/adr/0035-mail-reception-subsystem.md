@@ -50,3 +50,12 @@
 - imapflow: IDLE-события `exists`/`close`, `download` с `maxBytes`, readonly-lock (imapflow.com/docs, Context7).
 - Kerio Connect: лимит входящих по умолчанию 10 МБ на письмо (поддержка Kerio).
 - Хранение копий писем у себя — канон деловых систем: Битрикс24 хранит копии бессрочно, JEMH/Atlassian кладёт вложения в задачи (helpdesk.bitrix24.com, документация Atlassian).
+
+## Дополнение: HTML5 AST-санитайзер на `parse5` для Gotenberg (2026-12)
+
+- **Контекст:** при рендере HTML-писем в PDF-копию тела (`role=body_pdf`) через Gotenberg/Chromium (`--chromium-disable-javascript=true`, изолированная сеть `nodus_converter_internal`) прежний regex-санитайзер оказался уязвим к parser differentials / mXSS с движком HTML5 Chromium (рекомпозиция тегов через комментарии, `<noscript>` при выключенном JS, foreign content SVG/MathML, RAWTEXT-элементы и не-HTML5 пробелы), а также к CSS-утечкам (`@import`, `url()`, backslash-escapes) и O(N²) клонированию Active Formatting Elements.
+- **Решение:** добавлена зависимость `parse5@^8.1.1` в `@nodus/api` (лицензия MIT, единственная транзитивная зависимость `entities` BSD-2-Clause, 0 postinstall-скриптов, 0 high/critical уязвимостей в `pnpm audit --prod`). Санитизация выполняется поверх полноценного WHATWG HTML5 AST с `scriptingEnabled: false` (1-в-1 соответствует режиму Chromium в Gotenberg): итеративный обход AST с жёсткими лимитами сложности (`MailHtmlTooComplexError`), вырезание опасных тегов (вкл. `xmp`, `plaintext`), `srcset`/`imagesrcset`, разделение навигационных и ресурсных URL-атрибутов, растровый MIME allow-list для inline `cid:`-ассетов и fail-closed санитизация CSS (`sanitizeCss`).
+- **Отклонённые альтернативы:**
+  - *Regex-санитайзер* — структурно неспособен воспроизводить алгоритм токенизации и tree-construction WHATWG HTML5, что порождает parser differentials / mXSS с Chromium.
+  - *`DOMPurify` в Node.js* — требует тяжёлую DOM-эмуляцию (`jsdom` с десятками транзитивных пакетов, значительным расходом RAM и собственной поверхностью риска в серверном рантайме).
+  - *`sanitize-html`* — построен на `htmlparser2`, который не является строгим WHATWG HTML5-парсером (расхождения в foreign content, Active Formatting Elements и foster parenting относительно Chromium).

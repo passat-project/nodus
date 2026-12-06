@@ -11,6 +11,28 @@ import type {
   UpsertFileTextPageInput,
 } from './file-text-pages.repository.js';
 
+/** Метаданные сводной записи `file_text_extracts` для текущей версии файла. */
+export interface FileTextExtractMeta {
+  kind: 'pdf' | 'docx' | 'image';
+  totalPages: number | null;
+  contentSha256: string | null;
+}
+
+/** Возвращает `kind`, `totalPages` и `contentSha256` сводки `file_text_extracts` для указанной версии. */
+export async function findExtractMetaInDb(
+  db: Pick<Prisma.TransactionClient, 'fileTextExtract'>,
+  fileId: string,
+  version: number,
+): Promise<FileTextExtractMeta | null> {
+  const row = await db.fileTextExtract.findUnique({
+    where: { fileId },
+    select: { version: true, kind: true, totalPages: true, contentSha256: true },
+  });
+  if (!row || row.version !== version) return null;
+  const kind = row.kind === 'docx' || row.kind === 'image' ? row.kind : 'pdf';
+  return { kind, totalPages: row.totalPages, contentSha256: row.contentSha256 };
+}
+
 /**
  * Фиксирует ошибку OCR в `file_text_extracts` через upsert в переданном `db`/`tx` (#1264):
  * определяет реальный `kind` файла и сбрасывает поля прошлой версии при обновлении ONLYOFFICE.
@@ -53,7 +75,40 @@ export async function markExtractFailedInDb(
 }
 
 /**
- * Сохраняет нативный текст PDF/DOCX под `lockFile` с перепроверкой приватности ADR-0050 (#1264),
+ * Результат проверки заблокированной строки `file_objects` внутри транзакции:
+ * - `'ok'` — можно писать;
+ * - `'skip'` — файл отсутствует, сменил версию, удалён или заражён (при удалении/карантине кэш уже очищен);
+ * - `'denied'` — вето приватности ADR-0050 (кэш очищен в `tx`, ошибку бросаем после коммита `tx`).
+ */
+type LockedFileVerdict = 'ok' | 'skip' | 'denied';
+
+/**
+ * Берёт `FOR UPDATE` на `file_objects` и сверяет версию, статус удаления/карантина и приватность ADR-0050.
+ */
+async function checkLockedFileForPersist(
+  deps: {
+    pagesRepo: FileTextPagesRepository;
+    accessRegistry?: FileAccessRegistry;
+  },
+  file: Pick<FileObjectRow, 'id' | 'version'>,
+  tx: Prisma.TransactionClient,
+): Promise<LockedFileVerdict> {
+  const locked = await deps.pagesRepo.lockFile(file.id, tx);
+  if (!locked) return 'skip';
+  if (locked.deletedAt !== null || locked.scanStatus === 'infected') {
+    await deps.pagesRepo.deleteAllByFileIds([file.id], tx);
+    return 'skip';
+  }
+  if (locked.version !== file.version) return 'skip';
+  if (deps.accessRegistry && (await deps.accessRegistry.isTextDenied(file.id, tx))) {
+    await deps.pagesRepo.deleteAllByFileIds([file.id], tx);
+    return 'denied';
+  }
+  return 'ok';
+}
+
+/**
+ * Сохраняет нативный текст PDF/DOCX под `lockFile` с проверкой версии, статуса и приватности ADR-0050 (#1264),
  * не затирая уже готовые или выполняющиеся фоновые OCR-страницы текущей версии.
  */
 export async function persistNativeTextExtract(
@@ -69,12 +124,18 @@ export async function persistNativeTextExtract(
   nativePages: readonly UpsertFileTextPageInput[],
 ): Promise<void> {
   if (deps.pagesRepo && deps.txRunner) {
+    let denied = false;
     await deps.txRunner.run(async (tx) => {
-      await deps.pagesRepo!.lockFile(file.id, tx);
-      if (deps.accessRegistry && (await deps.accessRegistry.isTextDenied(file.id, tx))) {
-        await deps.pagesRepo!.deleteAllByFileIds([file.id], tx);
-        throw deps.onDenied();
+      const verdict = await checkLockedFileForPersist(
+        { pagesRepo: deps.pagesRepo!, accessRegistry: deps.accessRegistry },
+        file,
+        tx,
+      );
+      if (verdict === 'denied') {
+        denied = true;
+        return;
       }
+      if (verdict === 'skip') return;
       const existingPages = await deps.pagesRepo!.findByFileVersion(file.id, file.version, tx);
       const hasBackgroundOcr = existingPages.some(
         (p) => p.source === 'ocr' && (p.ocrStatus === 'ready' || p.ocrStatus === 'pending'),
@@ -96,6 +157,7 @@ export async function persistNativeTextExtract(
         tx,
       );
     });
+    if (denied) throw deps.onDenied();
     return;
   }
   await deps.repo.saveTextExtract({
@@ -114,7 +176,7 @@ export async function persistNativeTextExtract(
 }
 
 /**
- * Сохраняет on-demand OCR-текст изображения под `lockFile` с перепроверкой ADR-0050 (#1264).
+ * Сохраняет on-demand OCR-текст изображения под `lockFile` с проверкой версии, статуса и приватности ADR-0050 (#1264).
  */
 export async function persistImageTextExtract(
   deps: {
@@ -143,15 +205,22 @@ export async function persistImageTextExtract(
     ocrStatus: data.ocrStatus,
   };
   if (deps.txRunner) {
+    let denied = false;
     await deps.txRunner.run(async (tx) => {
-      await deps.pagesRepo!.lockFile(file.id, tx);
-      if (deps.accessRegistry && (await deps.accessRegistry.isTextDenied(file.id, tx))) {
-        await deps.pagesRepo!.deleteAllByFileIds([file.id], tx);
-        throw deps.onDenied();
+      const verdict = await checkLockedFileForPersist(
+        { pagesRepo: deps.pagesRepo!, accessRegistry: deps.accessRegistry },
+        file,
+        tx,
+      );
+      if (verdict === 'denied') {
+        denied = true;
+        return;
       }
+      if (verdict === 'skip') return;
       await deps.pagesRepo!.upsertPages(file.id, file.version, data.pageInputs, tx);
       await deps.pagesRepo!.saveExtractSummary(summary, tx);
     });
+    if (denied) throw deps.onDenied();
     return;
   }
   await deps.pagesRepo.upsertPages(file.id, file.version, data.pageInputs);
