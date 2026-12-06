@@ -163,17 +163,28 @@ emit для ВСЕХ событий (#328); доменные составы со
   - `perf/churn-storm.js` — волны массовых connect/disconnect (presence-
     snapshot под нагрузкой, утренний вход офиса);
   - `perf/login-storm.js` — честный argon2-логин с постоянной интенсивностью;
-  - `perf/hour-soak.js` — часовой профиль НФТ: 300 сокетов, ~500 сообщ/мин,
-    p95 < 200 мс, саморазрывы сокетов + внешний рестарт gateway на 30-й
-    минуте (массовый реконнект, #119); оркестрация `perf/tools/run-soak.sh`.
+  - `perf/hour-soak.js` — часовой профиль НФТ (#119, #473): 300 сокетов, ~500 сообщ/мин
+    с реалистичным русским строительным текстом (`REALISTIC_TEXT=1`, запускает FTS и
+    векторизацию эпизодов чата на GPU), `chat_delivery_ms p95 < 200 мс`, саморазрывы
+    сокетов + внешний рестарт gateway на 30-й минуте (`RESTART_AT=1800`, массовый реконнект),
+    а также параллельные сценарии бизнес-API (`portal_api`, 180 req/min, `p95 < 200 мс`),
+    мгновенного поиска (`search_instant`, 30 req/min, `p95 < 250 мс`) и гибридного
+    семантического поиска (`search_semantic`, 10 req/min, 0 деградаций); оркестрация
+    `perf/tools/run-soak.sh` (поддерживает `DOCKER_NET=host`, `ENV_FILE`, `LOG_TAG`, `RESTART_AT=0`).
 - Мир нагрузки: `perf/tools/bots.mjs` генерирует ботов-сотрудников и беседы в БД
-  напрямую (SQL для psql) и HS256-токены ботов (payload как у token.service,
-  permissions копией реального админа) в `perf/run/world.json` (git-ignored).
-  Вычистка: `perf/run/cleanup.sql`. Общий движок бота — `perf/lib/bot-engine.js`
-  (engine.io-фрейминг, join по ack, pending-матчинг доставки — событие может
-  прийти раньше HTTP-ответа отправки).
-- Мониторинг прогонов: `perf/tools/monitor.sh` (CPU/RAM контейнеров, активные
-  PG-сессии, события/мин, длина стрима и pending consumer-группы).
+  напрямую (SQL для psql) и HS256-токены ботов (payload как у token.service) в
+  `perf/run/world.json` (git-ignored). Поддерживает два режима (#473): локальный dev
+  (по паролю админа) и автономный Linux-прод (`ENV_FILE=/srv/nodus/.env`,
+  `BOT_PASSWORD=…` — права читаются из `role_permissions`, `argon2id`-хэш считается
+  внутри `nodus_api`, собираются `sampleTaskIds`/`sampleLetterIds`). Вычистка:
+  `perf/run/cleanup.sql` (полная, включая `search_chunks`, `search_documents`,
+  `search_chat_backfill_state`, `search_queries`, `events`, `event_deliveries`,
+  `audit_logs`, `notifications`, `sessions`, `user_roles`). Общий движок бота —
+  `perf/lib/bot-engine.js` (engine.io-фрейминг, join по ack, pending-матчинг доставки,
+  опция `realisticText`).
+- Мониторинг прогонов: `perf/tools/monitor.sh` (CPU/RAM ядра и AI-контейнеров
+  `embed`/`rerank`/`ocr`/`stt`, `nvidia-smi`, активные PG-сессии, события/мин,
+  `search_chunks`, длина стрима, pending consumer-группы и очереди BullMQ `nodus:search-embed:*`).
 
 ### Известная ловушка: два consumer'а в группе `nodus:gateway`
 
