@@ -100,12 +100,23 @@ export async function cascadeSubtasksNodeMove(
   ctx?: CascadeNodeMoveContext,
 ): Promise<string[]> {
   if (typeof repo.findLiveDescendants !== 'function') return [];
-  const descendants = (await repo.findLiveDescendants(tx, rootTaskId)).filter(
+  const initial = (await repo.findLiveDescendants(tx, rootTaskId)).filter(
     (d) => d.projectId === targetProjectId,
   );
-  if (descendants.length === 0) return [];
+  if (initial.length === 0) return [];
+  let descendants = initial;
+  if (typeof repo.lockMany === 'function') {
+    await repo.lockMany(
+      tx,
+      initial.map((d) => d.id),
+    );
+    // Перечитываем потомков ПОСЛЕ захвата `FOR UPDATE` (защита от TOCTOU со сменой стадии/замков).
+    descendants = (await repo.findLiveDescendants(tx, rootTaskId)).filter(
+      (d) => d.projectId === targetProjectId,
+    );
+    if (descendants.length === 0) return [];
+  }
   const ids = descendants.map((d) => d.id);
-  if (typeof repo.lockMany === 'function') await repo.lockMany(tx, ids);
 
   const stageIds = [
     ...new Set(descendants.map((d) => d.stageId).filter((s): s is string => Boolean(s))),
@@ -128,18 +139,19 @@ export async function cascadeSubtasksNodeMove(
       if (!canEditChild) {
         throw DomainException.forbidden('Cannot move subtasks without edit permission');
       }
-      if (child.stageId && stages.get(child.stageId)?.readOnlyFields?.includes('nodeId')) {
+      // В `LOCKABLE_SYSTEM_KEYS` перенос `projectId`/`nodeId` контролируется единым ключом `'project'`.
+      if (child.stageId && stages.get(child.stageId)?.readOnlyFields?.includes('project')) {
         throw new DomainException(
           ErrorCode.STAGE_FIELD_READ_ONLY,
           'Field is read-only on the current stage',
-          { fields: ['nodeId'] },
+          { fields: ['project'] },
         );
       }
       const locks = fieldLocksOf(child.fieldLocks);
-      if (locks.nodeId) {
+      if (locks.project) {
         const denial = lockDenialOf(
           locks,
-          ['nodeId'],
+          ['project'],
           lockActorOf(ctx.actor, child.creatorId ?? ''),
           undefined,
         );

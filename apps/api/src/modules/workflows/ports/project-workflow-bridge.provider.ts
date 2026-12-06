@@ -14,6 +14,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { WorkflowRepository } from '../workflow/workflow.repository.js';
 import {
+  remapBridgeJsonIds,
   remapBridgeLayout,
   remapBridgeRules,
   toBridgeStageDto,
@@ -154,7 +155,7 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
     }
 
     const remappedLayout = remapBridgeLayout(meta.layout, stageIdMap, transitionIdMap);
-    const remappedRules = remapBridgeRules(meta.rules, stageIdMap);
+    const remappedRules = remapBridgeRules(meta.rules, stageIdMap, transitionIdMap);
 
     await tx.workflow.create({
       data: {
@@ -183,6 +184,7 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
         systemState: stage.systemState,
         outcome: stage.outcome,
         resultIssued: stage.resultIssued,
+        readOnlyFields: stage.readOnlyFields as unknown as Prisma.InputJsonValue,
         isInitial: stage.isInitial,
       })),
     });
@@ -202,7 +204,11 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
           display: transition.display,
           intent: transition.intent,
           sortOrder: transition.sortOrder,
-          rules: transition.rules as unknown as Prisma.InputJsonValue,
+          rules: remapBridgeJsonIds(
+            transition.rules,
+            stageIdMap,
+            transitionIdMap,
+          ) as Prisma.InputJsonValue,
           form: transition.form as unknown as Prisma.InputJsonValue,
           press: Prisma.DbNull,
         })),
@@ -220,7 +226,11 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
           display: action.display,
           intent: action.intent ?? 'service',
           sortOrder: action.sortOrder,
-          rules: action.rules as unknown as Prisma.InputJsonValue,
+          rules: remapBridgeJsonIds(
+            action.rules,
+            stageIdMap,
+            transitionIdMap,
+          ) as Prisma.InputJsonValue,
           form: action.form as unknown as Prisma.InputJsonValue,
         })),
       });

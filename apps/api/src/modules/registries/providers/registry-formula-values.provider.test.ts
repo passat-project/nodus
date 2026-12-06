@@ -141,8 +141,25 @@ function makeProvider(
 describe('RegistryFormulaValuesProvider (#636)', () => {
   it('record: проверяет права/видимость с актором, fail-closed в фоновом режиме (секретные проекты/папки) и фичефлаг', async () => {
     const { provider } = makeProvider();
-    // По умолчанию row имеет taskId — в фоновом режиме без актора fail-closed (null).
+    // По умолчанию row имеет taskId — в фоновом режиме без refHost fail-closed (null).
     expect(await provider.record(ROW_ID)).toBeNull();
+    // С refHost своей задачи (материализация формулы «Номер в книге» на «Изменении», #557) — разрешено,
+    // но для чужой задачи по-прежнему null (SEC-1).
+    expect(
+      await provider.record(ROW_ID, {
+        refHost: { kind: 'task', id: TASK_ID, projectId: PROJ_A, nodeId: NODE_ID },
+      }),
+    ).toMatchObject({ kind: 'registry_row', id: ROW_ID });
+    expect(
+      await provider.record(ROW_ID, {
+        refHost: {
+          kind: 'task',
+          id: '00000000-0000-4000-8000-000000000999',
+          projectId: PROJ_A,
+          nodeId: NODE_ID,
+        },
+      }),
+    ).toBeNull();
     // Без taskId/letterId/nodeId в открытом проекте и открытом реестре фоновый режим разрешён.
     const { provider: openRow } = makeProvider({
       rowById: makeRow({ taskId: null, letterId: null, nodeId: null }),

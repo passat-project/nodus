@@ -73,6 +73,7 @@ describe('ProjectWorkflowBridgeProvider и helpers (#856)', () => {
             systemState: 'backlog',
             outcome: null,
             resultIssued: false,
+            readOnlyFields: ['title'],
             isInitial: true,
           },
           {
@@ -96,7 +97,7 @@ describe('ProjectWorkflowBridgeProvider и helpers (#856)', () => {
             display: 'primary',
             intent: 'action',
             sortOrder: 0,
-            rules: {},
+            rules: { steps: [{ kind: 'transition', to: { kind: 'button', transitionId: 't1' } }] },
             form: {},
           },
         ],
@@ -108,7 +109,7 @@ describe('ProjectWorkflowBridgeProvider и helpers (#856)', () => {
             display: 'button',
             intent: 'service',
             sortOrder: 0,
-            rules: {},
+            rules: { conditions: [{ kind: 'stage', stageId: 's2' }] },
             form: {},
           },
         ],
@@ -126,6 +127,12 @@ describe('ProjectWorkflowBridgeProvider и helpers (#856)', () => {
     expect(createdWf.rules[0].id).not.toBe('r1');
     expect(tx.workflowTransition.createMany).toHaveBeenCalledTimes(1);
     expect(tx.workflowAction.createMany).toHaveBeenCalledTimes(1);
+    const copiedStages = tx.workflowStage.createMany.mock.calls[0]![0].data;
+    expect(copiedStages[0].readOnlyFields).toEqual(['title']);
+    const copiedTr = tx.workflowTransition.createMany.mock.calls[0]![0].data[0];
+    expect(copiedTr.rules.steps[0].to.transitionId).toBe(copiedTr.id);
+    const copiedAct = tx.workflowAction.createMany.mock.calls[0]![0].data[0];
+    expect(copiedAct.rules.conditions[0].stageId).toBe(copiedStages[1].id);
   });
 
   it('copyProjectWorkflow падает на простой маршрут, если исходный пуст', async () => {

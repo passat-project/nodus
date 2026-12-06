@@ -237,6 +237,9 @@ export async function runForEachStep(
       triggerHost: ctx.triggerHost ?? ctx.host,
       trustHost: true,
       inputs: undefined,
+      // Изолируем состояние цепочки (`lastCreatedTask`) на каждую итерацию `for_each`,
+      // чтобы задача из итерации 1 не протекала в шаги итерации 2.
+      state: {},
     };
     for (const [index, child] of step.steps.entries()) {
       report.push(...(await host.runOne(tx, child, `${path}.${index + 1}`, nested)));

@@ -8,7 +8,7 @@ import {
   type RegistryAccess,
   type RegistryRow,
 } from '@nodus/contracts';
-import type { Prisma } from '../../generated/prisma/client.js';
+import { Prisma } from '../../generated/prisma/client.js';
 
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
@@ -140,11 +140,55 @@ export async function requireActiveRegistry(
   return registry;
 }
 
+/**
+ * Перепроверяет внутри транзакции, что реестр не архивирован (`FOR SHARE` на `registries`
+ * до блокировки строки, чтобы исключить TOCTOU-гонку с `POST /registries/:id/archive`).
+ */
+export async function assertFreshRegistryActive(
+  tx: TransactionClient,
+  registry: RegistryRecord,
+): Promise<void> {
+  if (typeof tx.$queryRaw === 'function') {
+    const rows = await tx.$queryRaw<{ archived_at: Date | null }[]>(
+      Prisma.sql`SELECT archived_at FROM registries WHERE id = ${registry.id}::uuid FOR SHARE`,
+    );
+    if (rows[0]?.archived_at) {
+      throw new DomainException(
+        ErrorCode.REGISTRY_ARCHIVED,
+        'Registry is archived',
+        undefined,
+        409,
+      );
+    }
+    return;
+  }
+  const freshMeta =
+    tx.registry && typeof tx.registry.findUnique === 'function'
+      ? await tx.registry.findUnique({ where: { id: registry.id }, select: { archivedAt: true } })
+      : null;
+  if (freshMeta?.archivedAt) {
+    throw new DomainException(ErrorCode.REGISTRY_ARCHIVED, 'Registry is archived', undefined, 409);
+  }
+}
+
 /** Перепроверяет `appendOnly` и архивность реестра внутри транзакции (защита от TOCTOU). */
 export async function assertFreshRegistryAllowsDelete(
   tx: TransactionClient,
   registry: RegistryRecord,
 ): Promise<void> {
+  if (typeof tx.$queryRaw === 'function') {
+    const rows = await tx.$queryRaw<{ append_only: boolean; archived_at: Date | null }[]>(
+      Prisma.sql`SELECT append_only, archived_at FROM registries WHERE id = ${registry.id}::uuid FOR SHARE`,
+    );
+    if (rows[0]) {
+      assertRegistryAllowsDelete({
+        ...registry,
+        appendOnly: rows[0].append_only,
+        archivedAt: rows[0].archived_at,
+      });
+    }
+    return;
+  }
   const freshMeta =
     tx.registry && typeof tx.registry.findUnique === 'function'
       ? await tx.registry.findUnique({

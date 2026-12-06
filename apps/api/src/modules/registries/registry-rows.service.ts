@@ -6,13 +6,17 @@ import {
   type AnnulRegistryRowBody,
   type AuthUser,
   type CreateRegistryRowBody,
+  type CustomFieldDefinition,
   type CustomFieldValue,
   type RegistryRow,
   type UpdateRegistryRowBody,
 } from '@nodus/contracts';
 import type { Prisma } from '../../generated/prisma/client.js';
 
-import { TransactionRunner } from '../../core/database/transaction-runner.js';
+import {
+  TransactionRunner,
+  type TransactionClient,
+} from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
 import {
@@ -45,7 +49,10 @@ import {
   stripReadOnlyOnCreate,
 } from './registry-row.helpers.js';
 import { RegistryRowsHydrator } from './registry-rows-hydrator.js';
+import { executeAnnulRegistryRow } from './registry-row-annul.helper.js';
+import type { RegistryRecord } from './registries.repository.js';
 import {
+  assertFreshRegistryActive,
   assertFreshRegistryAllowsDelete,
   assertRegistryAllowsDelete,
   assertRegistryPatchMutable,
@@ -54,7 +61,7 @@ import {
   lockVisibleRegistryRow,
 } from './registry-rows-guards.js';
 import { RegistryRowsQueryService } from './registry-rows-query.service.js';
-import { RegistryRowsRepository } from './registry-rows.repository.js';
+import { RegistryRowsRepository, type RegistryRowRecord } from './registry-rows.repository.js';
 
 /**
  * Сервис строк реестра (#636):
@@ -109,6 +116,7 @@ export class RegistryRowsService {
     const sanitizedInput = stripReadOnlyOnCreate(defs, body.customFields ?? {}, registry.id);
 
     return this.txRunner.run(async (tx) => {
+      await assertFreshRegistryActive(tx, registry);
       const prepared = await this.cfRegistry.prepareCreate(
         {
           target: { kind: 'registry_kind', id: registry.id },
@@ -156,22 +164,14 @@ export class RegistryRowsService {
         tx,
       );
 
-      return finalizeRegistryRowMutation(
-        {
-          rows: this.rows,
-          formulaCells: this.formulaCells,
-          eventBus: this.eventBus,
-          hydrator: this.hydrator,
-        },
-        {
-          tx,
-          user,
-          registry,
-          defs,
-          row: created,
-          fields: finalFields,
-          eventType: REGISTRY_EVENTS.ROW_CREATED,
-        },
+      return this.finalizeRow(
+        tx,
+        user,
+        registry,
+        defs,
+        created,
+        finalFields,
+        REGISTRY_EVENTS.ROW_CREATED,
       );
     });
   }
@@ -192,15 +192,9 @@ export class RegistryRowsService {
     assertRegistryPatchMutable(registry.id, defs, Object.keys(body.customFields));
 
     return this.txRunner.run(async (tx) => {
+      await assertFreshRegistryActive(tx, registry);
       // DATA-03: блокируем строку реестра `FOR UPDATE` до чтения JSONB.
-      const current = await lockVisibleRegistryRow(
-        this.rows,
-        this.access,
-        tx,
-        registry,
-        rowId,
-        user,
-      );
+      const current = await this.lockRow(tx, registry, rowId, user);
       assertRegistryRowNotAnnulled(current, 'Annulled registry row cannot be edited');
 
       const locked = await this.formulaCells.lockedFieldIds(
@@ -238,23 +232,15 @@ export class RegistryRowsService {
         if ((error as { code?: string }).code === 'P2025') throw registryRowNotFound();
         throw error;
       }
-      return finalizeRegistryRowMutation(
-        {
-          rows: this.rows,
-          formulaCells: this.formulaCells,
-          eventBus: this.eventBus,
-          hydrator: this.hydrator,
-        },
-        {
-          tx,
-          user,
-          registry,
-          defs,
-          row: updated,
-          fields: next,
-          eventType: REGISTRY_EVENTS.ROW_UPDATED,
-          changedFieldIds: changes.map((c) => c.fieldId),
-        },
+      return this.finalizeRow(
+        tx,
+        user,
+        registry,
+        defs,
+        updated,
+        next,
+        REGISTRY_EVENTS.ROW_UPDATED,
+        changes.map((c) => c.fieldId),
       );
     });
   }
@@ -267,14 +253,7 @@ export class RegistryRowsService {
 
     await this.txRunner.run(async (tx) => {
       await assertFreshRegistryAllowsDelete(tx, registry);
-      const current = await lockVisibleRegistryRow(
-        this.rows,
-        this.access,
-        tx,
-        registry,
-        rowId,
-        user,
-      );
+      const current = await this.lockRow(tx, registry, rowId, user);
       assertRegistryRowNotAnnulled(current, 'Annulled registry row cannot be deleted');
       await this.formulaCells.cleanupHost(tx, 'registry_row', rowId);
       await this.rows.deleteById(rowId, tx);
@@ -290,48 +269,60 @@ export class RegistryRowsService {
   }
 
   /** Аннулирование строки реестра с обязательной причиной (#557): строка остаётся в журнале. */
-  async annulRow(
+  annulRow(
     user: AuthUser,
     registryId: string,
     rowId: string,
     body: AnnulRegistryRowBody,
   ): Promise<RegistryRow> {
-    const { registry, viewer } = await this.query.requireRegistryAccess(user, registryId, 'view');
-    assertRegistryRowActionAllowed(
-      registry,
-      Boolean(viewer.canAnnul),
-      'No annul access to registry',
+    return executeAnnulRegistryRow(
+      {
+        query: this.query,
+        rows: this.rows,
+        access: this.access,
+        hydrator: this.hydrator,
+        txRunner: this.txRunner,
+        eventBus: this.eventBus,
+        cfRegistry: this.cfRegistry,
+      },
+      user,
+      registryId,
+      rowId,
+      body,
     );
-    const defs = await this.cfRegistry.definitions({
-      target: { kind: 'registry_kind', id: registry.id },
-    });
+  }
 
-    return this.txRunner.run(async (tx) => {
-      const current = await lockVisibleRegistryRow(
-        this.rows,
-        this.access,
+  private lockRow(tx: TransactionClient, registry: RegistryRecord, rowId: string, user: AuthUser) {
+    return lockVisibleRegistryRow(this.rows, this.access, tx, registry, rowId, user);
+  }
+
+  private finalizeRow(
+    tx: TransactionClient,
+    user: AuthUser,
+    registry: RegistryRecord,
+    defs: CustomFieldDefinition[],
+    row: RegistryRowRecord,
+    fields: Record<string, CustomFieldValue>,
+    eventType: typeof REGISTRY_EVENTS.ROW_CREATED | typeof REGISTRY_EVENTS.ROW_UPDATED,
+    changedFieldIds?: string[],
+  ) {
+    return finalizeRegistryRowMutation(
+      {
+        rows: this.rows,
+        formulaCells: this.formulaCells,
+        eventBus: this.eventBus,
+        hydrator: this.hydrator,
+      },
+      {
         tx,
-        registry,
-        rowId,
         user,
-      );
-      assertRegistryRowNotAnnulled(current, 'Registry row is already annulled');
-      const updated = await this.rows.annul(
-        rowId,
-        { annulledAt: new Date(), annulledBy: user.id, annulReason: body.reason },
-        tx,
-      );
-      await emitRegistryRowEvent(
-        this.eventBus,
-        tx,
-        REGISTRY_EVENTS.ROW_ANNULLED,
         registry,
-        updated,
-        user.id,
-        { reason: body.reason },
-      );
-      const [dto] = await this.hydrator.hydrateMany(user, registry, [updated], defs, tx);
-      return dto!;
-    });
+        defs,
+        row,
+        fields,
+        eventType,
+        ...(changedFieldIds ? { changedFieldIds } : {}),
+      },
+    );
   }
 }

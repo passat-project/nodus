@@ -84,7 +84,7 @@ describe('cascadeSubtasksNodeMove (#557, #665)', () => {
     expect(repo.updateNodesBulk).not.toHaveBeenCalled();
   });
 
-  it('блокирует каскадный перенос при readOnlyFields=["nodeId"] на стадии потомка (422)', async () => {
+  it('блокирует каскадный перенос при readOnlyFields=["project"] на стадии потомка (422)', async () => {
     const repo = {
       findLiveDescendants: vi.fn(async () => [childRow('c1')]),
       updateNodesBulk: vi.fn(async () => undefined),
@@ -96,7 +96,7 @@ describe('cascadeSubtasksNodeMove (#557, #665)', () => {
         actor: ACTOR,
         isProjectManagement: false,
         catalog: {
-          stagesByIds: vi.fn(async () => [{ id: 'st-1', readOnlyFields: ['nodeId'] }]),
+          stagesByIds: vi.fn(async () => [{ id: 'st-1', readOnlyFields: ['project'] }]),
         } as never,
       }),
     ).rejects.toMatchObject({ code: ErrorCode.STAGE_FIELD_READ_ONLY });

@@ -50,16 +50,49 @@ export function remapBridgeLayout(
   return { stages, transitions };
 }
 
-/** Перемаппинг ссылок правил `stage_reached` при копировании маршрута проекта (#856). */
-export function remapBridgeRules(raw: unknown, stageIdMap: ReadonlyMap<string, string>): unknown[] {
+/**
+ * Рекурсивно перемаппивает ссылки `stageId`, `stageIds` и `transitionId` внутри
+ * JSON-структур правил, шагов и условий при копировании маршрута проекта (#856).
+ */
+export function remapBridgeJsonIds(
+  raw: unknown,
+  stageIdMap: ReadonlyMap<string, string>,
+  transitionIdMap: ReadonlyMap<string, string>,
+): unknown {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => remapBridgeJsonIds(item, stageIdMap, transitionIdMap));
+  }
+  if (!raw || typeof raw !== 'object') return raw;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (key === 'stageId' && typeof value === 'string') {
+      out[key] = stageIdMap.get(value) ?? value;
+    } else if (key === 'transitionId' && typeof value === 'string') {
+      out[key] = transitionIdMap.get(value) ?? value;
+    } else if (key === 'stageIds' && Array.isArray(value)) {
+      out[key] = value.map((item) =>
+        typeof item === 'string' ? (stageIdMap.get(item) ?? item) : item,
+      );
+    } else {
+      out[key] = remapBridgeJsonIds(value, stageIdMap, transitionIdMap);
+    }
+  }
+  return out;
+}
+
+/** Перемаппинг правил (`id`, `event.stageId`, `conditions`, `steps`) при копировании маршрута проекта (#856). */
+export function remapBridgeRules(
+  raw: unknown,
+  stageIdMap: ReadonlyMap<string, string>,
+  transitionIdMap: ReadonlyMap<string, string> = new Map(),
+): unknown[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((item) => {
     if (!item || typeof item !== 'object') return item;
-    const rule = item as { id?: string; event?: { kind?: string; stageId?: string } };
-    const nextEvent =
-      rule.event?.kind === 'stage_reached' && rule.event.stageId
-        ? { ...rule.event, stageId: stageIdMap.get(rule.event.stageId) ?? rule.event.stageId }
-        : rule.event;
-    return { ...rule, id: randomUUID(), ...(nextEvent ? { event: nextEvent } : {}) };
+    const remapped = remapBridgeJsonIds(item, stageIdMap, transitionIdMap) as Record<
+      string,
+      unknown
+    >;
+    return { ...remapped, id: randomUUID() };
   });
 }

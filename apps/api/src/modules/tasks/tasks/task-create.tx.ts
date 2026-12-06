@@ -164,6 +164,23 @@ export async function createTaskInTx(
       ...plan.participants.map((p) => p.userId),
     ]);
   }
+  // Запрет добавления подзадач к закрытой задаче перепроверяем под FOR UPDATE родителя
+  // (защита от TOCTOU-гонки с закрытием родительской задачи, порядок: project → lockTree → task).
+  if (body.parentId && typeof deps.repo.lock === 'function') {
+    if (typeof deps.repo.lockTree === 'function') await deps.repo.lockTree(tx);
+    await deps.repo.lock(tx, body.parentId);
+    if (typeof deps.repo.findWithParticipants === 'function') {
+      const parent = await deps.repo.findWithParticipants(body.parentId, tx);
+      if (parent.systemState === 'closed') {
+        throw new DomainException(
+          ErrorCode.TASK_PARENT_CLOSED,
+          'Parent task is closed',
+          { parentId: body.parentId },
+          409,
+        );
+      }
+    }
+  }
   const form = effectiveCreationForm(type.creationForm, type.category);
   // Для пользовательской двери (`assertProjectVisible === true`) скрытое название
   // всегда собирается сервером поверх присланного `title` (как скрытые пресеты Р4,

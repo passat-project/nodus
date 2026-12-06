@@ -61,6 +61,15 @@ export interface RecordReadOptions {
    *  формул, `lockedFieldIds`, правила автоматизации): разрешает читать живую
    *  строку ограниченного реестра как хост, не ослабляя SEC-1 для внешних `ref_field`. */
   asHost?: boolean;
+  /** Контекст записи-хоста при фоновом `ref_field` на строку реестра (#557):
+   *  позволяет материализовать формулу по собственной строке реестра задачи/папки
+   *  открытого реестра и открытого проекта, сохраняя SEC-1 для чужих задач и писем. */
+  refHost?: {
+    kind: FormulaHostKind;
+    id: string;
+    projectId: string | null;
+    nodeId: string | null;
+  };
 }
 
 export interface RecordValuesReader {

@@ -6,7 +6,20 @@
 -- 4) привязка «Инв. №» и проверка «Все комплекты выданы» на кнопках «Сдать заказчику» маршрута «Договор»;
 -- 5) системный код `kit` на виде папки «Комплект» (показатели, подпись и действия досевает CatalogBootstrap).
 
--- 1. Справочник кодов причин изменений (ГОСТ 21.1101 / СТБ 2255), НЕ системный (правится админом).
+-- 1. Несистемная роль «Нормоконтроль» (#557): управляется админом как обычная роль.
+INSERT INTO "roles" ("id", "code", "name", "description", "is_system", "created_at", "updated_at")
+VALUES (
+  '55700000-0000-4000-8600-000000000001',
+  'normocontrol',
+  'Нормоконтроль',
+  'Контроль комплектов, правка и аннулирование записей в книге изменений',
+  false,
+  CURRENT_TIMESTAMP,
+  CURRENT_TIMESTAMP
+)
+ON CONFLICT ("code") DO NOTHING;
+
+-- 1.1. Справочник кодов причин изменений (ГОСТ 21.1101 / СТБ 2255), НЕ системный (правится админом).
 INSERT INTO "dictionaries" ("id", "code", "name", "hierarchical", "is_system", "created_at", "updated_at")
 VALUES ('55700000-0000-4000-8400-000000000001', 'change-reason', 'Причины изменений', false, false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
 ON CONFLICT ("code") DO NOTHING;

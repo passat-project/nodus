@@ -263,10 +263,14 @@ export function checkWorkflowDocument(
   problems.push(...checkWindowLayoutAndLocks(doc, opts.customFields));
 
   // --- Поля «только чтение» на статусах маршрута (#557, ADR-0037 п.4) -----
+  // Серверная защита `STAGE_FIELD_READ_ONLY` действует для задач; в других категориях
+  // непустой `readOnlyFields` отклоняется на публикации, чтобы не создавать мёртвых настроек.
+  const readOnlyCategoryAllowed = opts.category === undefined || opts.category === 'task';
   for (const stage of doc.stages) {
     for (const key of stage.readOnlyFields ?? []) {
       const cfId = customFieldIdOfKey(key);
       const invalid =
+        !readOnlyCategoryAllowed ||
         !isLockableKey(key) ||
         (cfId !== null &&
           opts.customFields !== undefined &&

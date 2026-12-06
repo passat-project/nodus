@@ -159,10 +159,31 @@ export class TaskEditService {
       // DATA-01: advisory-лок дерева задач берём ДО построчного лока задачи (единый
       // порядок с TaskFieldsWriter — исключает AB-BA deadlock 40P01).
       if (body.parentId !== undefined) await this.repo.lockTree(tx);
-      // Смена ответственного при открытом раунде (#434, security): проверка
-      // идёт под FOR UPDATE и по свежей строке — иначе параллельный старт
-      // раунда оставит старого ответственного в сборе.
-      await this.repo.lock(tx, id);
+      // При привязке к родителю блокируем текущую задачу и родителя в порядке `id ASC`
+      // и перепроверяем `parent.systemState === 'closed'` под замком (защита от TOCTOU).
+      if (
+        body.parentId &&
+        body.parentId !== row.parentId &&
+        typeof this.repo.lockMany === 'function'
+      ) {
+        await this.repo.lockMany(tx, [id, body.parentId]);
+        if (typeof this.repo.findWithParticipants === 'function') {
+          const freshParent = await this.repo.findWithParticipants(body.parentId, tx);
+          if (freshParent.systemState === 'closed') {
+            throw new DomainException(
+              ErrorCode.TASK_PARENT_CLOSED,
+              'Parent task is closed',
+              { parentId: body.parentId },
+              409,
+            );
+          }
+        }
+      } else {
+        // Смена ответственного при открытом раунде (#434, security): проверка
+        // идёт под FOR UPDATE и по свежей строке — иначе параллельный старт
+        // раунда оставит старого ответственного в сборе.
+        await this.repo.lock(tx, id);
+      }
       const fresh = await this.query.visibleRow(user, id);
       // «Где создаётся» (#665): перенос в проект/папку проверяется по
       // итоговому месту — до записи; смена проекта узел обнуляет.

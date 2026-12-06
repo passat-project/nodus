@@ -214,6 +214,20 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks: где создаётся (#6
     };
   }
 
+  async function setScope(
+    where: { code: string } | { id: string },
+    creation: {
+      excludedProjectTypeIds: string[];
+      folderKindId: string | null;
+      withoutProject: boolean;
+    },
+  ) {
+    await fx.prisma.processType.update({
+      where,
+      data: { config: normalizeTypeConfig({ creation }) },
+    });
+  }
+
   it('тип проекта в исключениях: создать нельзя с понятной причиной', async () => {
     const result = await createTask({ title: 'В чужом типе', projectId: excludedProjectId });
     expect(result.status).toBe(422);
@@ -228,18 +242,10 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks: где создаётся (#6
   });
 
   it('«без проекта» запрещён — 422, а в проекте по-прежнему можно', async () => {
-    await fx.prisma.processType.update({
-      where: { code: 'task' },
-      data: {
-        config: normalizeTypeConfig({
-          creation: {
-            excludedProjectTypeIds: [excludedTypeId],
-            folderKindId: null,
-            withoutProject: false,
-          },
-        }),
-      },
-    });
+    await setScope(
+      { code: 'task' },
+      { excludedProjectTypeIds: [excludedTypeId], folderKindId: null, withoutProject: false },
+    );
     const without = await createTask({ title: 'Нельзя без проекта' });
     expect(without.status).toBe(422);
     expect(without.error?.code).toBe(ErrorCode.PROCESS_TYPE_PROJECT_REQUIRED);
@@ -261,30 +267,22 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks: где создаётся (#6
   });
 
   it('привязка к виду папки: без папки и в чужой — 422, в нужной — создаётся', async () => {
-    await fx.prisma.processType.update({
-      where: { code: 'task' },
-      data: {
-        config: normalizeTypeConfig({
-          creation: {
-            excludedProjectTypeIds: [excludedTypeId],
-            folderKindId,
-            withoutProject: true,
-          },
-        }),
-      },
-    });
+    await setScope(
+      { code: 'task' },
+      { excludedProjectTypeIds: [excludedTypeId], folderKindId, withoutProject: true },
+    );
     const noFolder = await createTask({ title: 'Без папки', projectId: allowedProjectId });
     expect(noFolder.status).toBe(422);
     expect(noFolder.error?.code).toBe(ErrorCode.PROCESS_TYPE_FOLDER_KIND_REQUIRED);
     const wrongFolder = await createTask({
-      title: 'В чужой папке',
+      title: 'В чужой',
       projectId: allowedProjectId,
       nodeId: otherNodeId,
     });
     expect(wrongFolder.status).toBe(422);
     expect(wrongFolder.error?.code).toBe(ErrorCode.PROCESS_TYPE_FOLDER_KIND_REQUIRED);
     const rightFolder = await createTask({
-      title: 'В нужной папке',
+      title: 'В нужной',
       projectId: allowedProjectId,
       nodeId: folderNodeId,
     });
@@ -294,18 +292,10 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks: где создаётся (#6
 
   it('смена типа на запрещённый в проекте — 422, тип не меняется', async () => {
     if (!kitTypeId || !kitStageId) return;
-    await fx.prisma.processType.update({
-      where: { id: kitTypeId },
-      data: {
-        config: normalizeTypeConfig({
-          creation: {
-            excludedProjectTypeIds: [allowedTypeId],
-            folderKindId: null,
-            withoutProject: true,
-          },
-        }),
-      },
-    });
+    await setScope(
+      { id: kitTypeId },
+      { excludedProjectTypeIds: [allowedTypeId], folderKindId: null, withoutProject: true },
+    );
     const created = await createTask({
       title: 'Смена типа',
       projectId: allowedProjectId,
@@ -316,8 +306,9 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks: где создаётся (#6
       body: { typeId: kitTypeId, stageId: kitStageId },
     });
     expect(res.status).toBe(422);
-    const error = apiErrorResponseSchema.parse(await res.json());
-    expect(error.code).toBe(ErrorCode.PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT);
+    expect(apiErrorResponseSchema.parse(await res.json()).code).toBe(
+      ErrorCode.PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT,
+    );
     const fresh = await fx.prisma.task.findUnique({ where: { id: created.task!.id } });
     expect(fresh?.typeId).not.toBe(kitTypeId);
   });

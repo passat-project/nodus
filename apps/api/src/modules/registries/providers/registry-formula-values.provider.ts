@@ -106,10 +106,21 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
       return toFormulaRecord(row);
     }
 
-    // Фоновый режим (без актора): только открытый неархивный реестр, без task/letter/node
-    // и без секретного проекта (SEC-1).
+    // Фоновый режим (без актора): только открытый неархивный реестр, без писем
+    // и без секретного проекта (SEC-1). Привязка к задаче/папке разрешена лишь
+    // если строка принадлежит самому хосту (своя задача или папка без чужой задачи, #557).
     if (reg.archivedAt || parseRegistryAccess(reg.accessJson).view.mode !== 'all') return null;
-    if (row.taskId !== null || row.letterId !== null || row.nodeId !== null) return null;
+    if (row.letterId !== null) return null;
+    if (row.taskId !== null || row.nodeId !== null) {
+      const refHost = opts?.refHost;
+      const ownTaskRow = refHost?.kind === 'task' && row.taskId === refHost.id;
+      const ownFolderRow =
+        row.taskId === null &&
+        row.nodeId !== null &&
+        refHost !== undefined &&
+        (refHost.kind === 'node' ? row.nodeId === refHost.id : row.nodeId === refHost.nodeId);
+      if (!ownTaskRow && !ownFolderRow) return null;
+    }
     if (row.projectId !== null) {
       const secrets = await this.secretProjectIds();
       if (!secrets || secrets.has(row.projectId)) return null;
