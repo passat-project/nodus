@@ -6,6 +6,7 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { DOMAIN_EVENTS_STREAM, type RealtimeEnvelope } from '@nodus/contracts';
 
 import { PrismaService } from '../database/prisma.service.js';
+import { isWorkersDisabled } from '../redis/bullmq-helpers.js';
 import { REDIS_CLIENT } from '../redis/redis.module.js';
 
 /** Период опроса outbox: бюджет p95 доставки <200 мс (НФТ #104); раунд 2 —
@@ -68,6 +69,9 @@ export class RedisStreamPublisher implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
+    // В обслуживающих CLI (`search:reindex`, `NODUS_WORKERS_DISABLED=1`) запрещено
+    // запускать bootstrap UPDATE fanout_at = now() — иначе пропадут живые WS-события прода (#1264).
+    if (isWorkersDisabled()) return;
     // DATA-09: помечаем опубликованной только старую историю старше 5 минут —
     // свежие события (вкл. `user.deactivated`, `member_removed`, произошедшие
     // прямо перед рестартом API) не теряются и уедут в Redis Stream на первом тике.

@@ -7,8 +7,10 @@
 # ломается молча (#560 — кнопка десктопа, #561 — конвертер). Здесь на хосте
 # ничего не собирается: тег версии собрал CI один раз, хост забирает готовое.
 # `!reset null` убирает build-секцию базового compose (Compose ≥ 2.24).
-# Лимиты памяти по умолчанию рассчитаны на 32 ГБ ОЗУ (~21 ГБ потолок, запас под
-# page cache ОС) и настраиваются переменными NODUS_*_MEM_LIMIT в .env.
+# Лимиты памяти по умолчанию рассчитаны на корпоративный хост 32 ГБ ОЗУ со всеми
+# активными профилями (office, caddy, ai-stt, ai-ocr, ai-search — ~29 ГБ суммарный
+# потолок, реальное потребление ~12–16 ГБ, запас под ОС и page cache) и настраиваются
+# переменными NODUS_*_MEM_LIMIT в .env (#1264).
 services:
   web:
     build: !reset null
@@ -46,16 +48,20 @@ services:
           memory: ${NODUS_GATEWAY_MEM_LIMIT:-1g}
 
   postgres:
+    build: !reset null
+    image: ${NODUS_REGISTRY:-ghcr.io/passat-project}/nodus-postgres:${NODUS_VERSION:?задайте NODUS_VERSION в .env прода}
+    pull_policy: missing
     # Дефолт Docker /dev/shm = 64 МБ режет параллельные запросы и индексы PG.
     shm_size: ${NODUS_POSTGRES_SHM_SIZE:-1g}
-    # На хосте 32 ГБ рекомендуется задать в .env: SHARED_BUFFERS=4GB, EFFECTIVE_CACHE_SIZE=12GB.
+    # Дефолты выровнены под лимит контейнера postgres=6g (хост 32 ГБ, #1264):
+    # shared_buffers=1536MB (~25% от 6g), effective_cache_size=4GB (~66% от 6g).
     command:
       [
         'postgres',
         '-c',
-        'shared_buffers=${NODUS_POSTGRES_SHARED_BUFFERS:-512MB}',
+        'shared_buffers=${NODUS_POSTGRES_SHARED_BUFFERS:-1536MB}',
         '-c',
-        'effective_cache_size=${NODUS_POSTGRES_EFFECTIVE_CACHE_SIZE:-2GB}',
+        'effective_cache_size=${NODUS_POSTGRES_EFFECTIVE_CACHE_SIZE:-4GB}',
       ]
     deploy:
       resources:
@@ -91,3 +97,30 @@ services:
       resources:
         limits:
           memory: ${NODUS_CADDY_MEM_LIMIT:-512m}
+
+  stt:
+    deploy:
+      resources:
+        limits:
+          memory: ${NODUS_STT_MEM_LIMIT:-3g}
+
+  ocr:
+    build: !reset null
+    image: ${NODUS_REGISTRY:-ghcr.io/passat-project}/nodus-ocr:${NODUS_VERSION:?задайте NODUS_VERSION в .env прода}
+    pull_policy: missing
+    deploy:
+      resources:
+        limits:
+          memory: ${NODUS_OCR_MEM_LIMIT:-2560m}
+
+  embed:
+    deploy:
+      resources:
+        limits:
+          memory: ${NODUS_EMBED_MEM_LIMIT:-2g}
+
+  rerank:
+    deploy:
+      resources:
+        limits:
+          memory: ${NODUS_RERANK_MEM_LIMIT:-1g}

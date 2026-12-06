@@ -26,13 +26,14 @@ export class SearchIndexRepository {
         await tx.$executeRaw(Prisma.sql`
           INSERT INTO search_documents (
             source_type, source_id, title, body, keywords, project_id, space_id, conversation_id,
-            counterparty_id, author_id, participant_ids, confidential, registered, acl_kind,
+            counterparty_id, author_id, participant_ids, attachment_file_ids, confidential, registered, acl_kind,
             payload, source_created_at, source_updated_at, indexed_at
           ) VALUES (
             ${doc.type}, ${doc.id}::uuid, ${doc.title}, ${doc.body}, ${doc.keywords},
             ${doc.projectId}::uuid, ${doc.spaceId ?? null}::uuid, ${doc.conversationId}::uuid,
             ${doc.counterpartyId}::uuid,
             ${doc.authorId}::uuid, ${this.uuidArray(doc.participantIds)},
+            ${this.uuidArray(doc.attachmentFileIds ?? [])},
             ${doc.confidential}, ${doc.registered}, ${doc.aclKind},
             ${JSON.stringify(doc.payload)}::jsonb, ${doc.sourceCreatedAt}, ${doc.sourceUpdatedAt},
             CURRENT_TIMESTAMP
@@ -47,6 +48,7 @@ export class SearchIndexRepository {
             counterparty_id = EXCLUDED.counterparty_id,
             author_id = EXCLUDED.author_id,
             participant_ids = EXCLUDED.participant_ids,
+            attachment_file_ids = EXCLUDED.attachment_file_ids,
             confidential = EXCLUDED.confidential,
             registered = EXCLUDED.registered,
             acl_kind = EXCLUDED.acl_kind,
@@ -71,13 +73,6 @@ export class SearchIndexRepository {
     `);
   }
 
-  /** `--rebuild`: окно неполной выдачи допустимо (только обслуживание). */
-  async clearType(type: SearchSourceType): Promise<void> {
-    await this.prisma.$executeRaw`
-      DELETE FROM search_documents WHERE source_type = ${type}
-    `;
-  }
-
   /** Удаляет все индексированные статьи указанной базы знаний (при архивации БЗ, #1208). */
   async removeBySpace(spaceId: string): Promise<void> {
     await this.prisma.$executeRaw(Prisma.sql`
@@ -90,10 +85,9 @@ export class SearchIndexRepository {
     return this.prisma.searchDocument.count();
   }
 
-  /** Пустой массив — `ARRAY[]::uuid[]` (Prisma.join на пустом списке дал бы
-   *  невалидный SQL). */
+  /** Единый array-параметр `$1::uuid[]` (#1264). */
   private uuidArray(ids: readonly string[]): Prisma.Sql {
     if (ids.length === 0) return Prisma.sql`ARRAY[]::uuid[]`;
-    return Prisma.sql`ARRAY[${Prisma.join(ids)}]::uuid[]`;
+    return Prisma.sql`${[...ids]}::uuid[]`;
   }
 }

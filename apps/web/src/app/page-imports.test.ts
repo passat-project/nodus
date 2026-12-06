@@ -48,8 +48,8 @@ describe('page-imports: адрес раздела → его чанк (#1051)', 
     // Страховка от пустого перебора: страниц в дереве больше пяти.
     expect(pages.length).toBeGreaterThan(5);
     for (const route of pages) {
-      // Дочерние маршруты под layout-маршрутом раздела (например, `/kb/spaces/$spaceId`
-      // под `/kb`, #1219) не имеют собственного component — их чанк предзагружает родитель.
+      // Дочерние маршруты под layout-маршрутом раздела (например, `/company/kb/spaces/$spaceId`
+      // под `/company`, #1219, #1239) не имеют собственного component — их чанк предзагружает родитель.
       const own = route.options.component as PreloadablePage | undefined;
       const parent = (route.parentRoute?.options as { component?: PreloadablePage } | undefined)
         ?.component;

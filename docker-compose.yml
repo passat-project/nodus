@@ -131,6 +131,46 @@ services:
       ASSISTANT_CONTEXT_WINDOW_TOKENS: ${ASSISTANT_CONTEXT_WINDOW_TOKENS:-128000}
       # Собственные домены портала для предпросмотра ссылок в чате (OPS-03).
       LINK_PREVIEW_SELF_HOSTS: ${LINK_PREVIEW_SELF_HOSTS:-nodus.by}
+      # Локальная транскрибация голосовых (STT, #1241, профиль `ai-stt`):
+      # env_file у api нет — все ключи схемы проводятся явно (AUD-025).
+      STT_ENABLED: ${STT_ENABLED:-false}
+      STT_BASE_URL: ${STT_BASE_URL:-http://stt:9007}
+      STT_AUTH_TOKEN: ${STT_AUTH_TOKEN:-}
+      STT_MODEL: ${STT_MODEL:-gigaam-v3-e2e-ctc}
+      STT_TIMEOUT_MS: ${STT_TIMEOUT_MS:-90000}
+      STT_MAX_DURATION_MS: ${STT_MAX_DURATION_MS:-900000}
+      # Локальный OCR сканов и вложений (#1246, профиль `ai-ocr`):
+      # env_file у api нет — все ключи схемы проводятся явно (AUD-025).
+      OCR_ENABLED: ${OCR_ENABLED:-false}
+      OCR_BASE_URL: ${OCR_BASE_URL:-http://ocr:9008}
+      OCR_AUTH_TOKEN: ${OCR_AUTH_TOKEN:-}
+      OCR_TIMEOUT_MS: ${OCR_TIMEOUT_MS:-180000}
+      OCR_CONCURRENCY: ${OCR_CONCURRENCY:-1}
+      OCR_MAX_PAGES: ${OCR_MAX_PAGES:-100}
+      OCR_MAX_FILE_BYTES: ${OCR_MAX_FILE_BYTES:-125829120}
+      OCR_CHUNK_SIZE: ${OCR_CHUNK_SIZE:-6}
+      OCR_FAST_TRACK_PAGES: ${OCR_FAST_TRACK_PAGES:-2}
+      OCR_PRIORITY_LETTER: ${OCR_PRIORITY_LETTER:-1}
+      OCR_PRIORITY_DOCUMENT: ${OCR_PRIORITY_DOCUMENT:-5}
+      OCR_PRIORITY_CHAT_DOC: ${OCR_PRIORITY_CHAT_DOC:-8}
+      OCR_PRIORITY_TAIL: ${OCR_PRIORITY_TAIL:-10}
+      OCR_PRIORITY_CHAT_IMAGE: ${OCR_PRIORITY_CHAT_IMAGE:-20}
+      OCR_CHAT_ENABLED: ${OCR_CHAT_ENABLED:-true}
+      # Локальный семантический поиск (эмбеддинги Qwen3-Embedding-4B + bge-reranker-v2-m3, #1251, профиль `ai-search`):
+      # env_file у api нет — все ключи схемы проводятся явно (AUD-025).
+      SEARCH_SEMANTIC_ENABLED: ${SEARCH_SEMANTIC_ENABLED:-false}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-http://nodus-embed:8081}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-Qwen3-Embedding-4B-Q4_K_M}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
+      EMBEDDING_QUERY_INSTRUCTION: '${EMBEDDING_QUERY_INSTRUCTION:-Instruct: Given a corporate portal search query in Russian or English, retrieve relevant documents, tasks, correspondence, knowledge base articles and messages\nQuery: }'
+      EMBEDDING_TIMEOUT_MS: ${EMBEDDING_TIMEOUT_MS:-45000}
+      EMBEDDING_BATCH_SIZE: ${EMBEDDING_BATCH_SIZE:-2}
+      SEARCH_SEMANTIC_EMBED_TIMEOUT_MS: ${SEARCH_SEMANTIC_EMBED_TIMEOUT_MS:-5000}
+      RERANKER_BASE_URL: ${RERANKER_BASE_URL:-http://nodus-rerank:8082}
+      RERANKER_API_KEY: ${RERANKER_API_KEY:-}
+      RERANKER_MODEL: ${RERANKER_MODEL:-bge-reranker-v2-m3-Q8_0}
+      RERANKER_TIMEOUT_MS: ${RERANKER_TIMEOUT_MS:-6000}
     ports:
       # 127.0.0.1: api/gateway доступны хосту (k6, dev-таргет) и nginx web-контейнера
       # по внутренней сети; в LAN не торчат (аудит #123, вердикт 27.09).
@@ -155,9 +195,11 @@ services:
     networks:
       nodus_net:
         aliases: [nodus-api]
-      # Egress-изоляция конвертера (#56, Р10): api ходит в Gotenberg только
-      # по внутренней сети без выхода наружу.
+      # Внутренний контур локальных ИИ-сервисов (OCR/STT/embed/rerank) без выхода наружу.
       nodus_internal:
+      # Выделенный egress-изолированный контур конвертера (#1264): Gotenberg рендерит
+      # внешний HTML писем и не имеет сетевого доступа к ИИ-сервисам на nodus_internal.
+      nodus_converter_internal:
 
   gateway:
     build:
@@ -190,7 +232,9 @@ services:
     networks: [nodus_net]
 
   postgres:
-    image: postgres:18-alpine
+    build:
+      context: ./infra/postgres
+      dockerfile: Dockerfile
     container_name: nodus_postgres
     restart: unless-stopped
     logging: *default-logging
@@ -384,27 +428,34 @@ services:
     networks: [nodus_net]
 
   gotenberg:
-    image: gotenberg/gotenberg:8
+    # Закреплённый digest Gotenberg 8 (совпадает с кэшем прода, #1264).
+    image: gotenberg/gotenberg:8@sha256:53073e798c8ef39ea2187e44cb67bab77894ea2509100b94c4fe3b461f7b2996
     container_name: nodus_gotenberg
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     logging: *default-logging
-    # Вторая линия обороны конвертера (security #56, аудит SEC-02): в Gotenberg 8
-    # allow-list — это регулярное выражение Go (RE2), а не glob через `;`.
-    # Разрешаем только рабочую папку /tmp/ и встроенные локальные схемы,
-    # полностью отключаем JS и блокируем приватные IP для Chromium и LibreOffice.
+    # Вторая линия обороны конвертера (security #56, аудит SEC-02, #1264): Gotenberg 8
+    # принимает единый регекс (dlclark/regexp2, через `|`, не `;`). Разрешаем только
+    # локальные схемы и рабочую папку /tmp/, отключаем JS и блокируем приватные IP.
     command:
       - gotenberg
-      - --chromium-allow-list=^file:///tmp/.*|^data:.*|^about:.*|^blob:.*
+      - --chromium-allow-list=^(about:|blob:|data:|file:///tmp/)
       - --chromium-disable-javascript=true
       - --chromium-deny-private-ips=true
       - --libreoffice-deny-private-ips=true
+    healthcheck:
+      test: ['CMD', 'curl', '-sf', 'http://127.0.0.1:3000/health']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     # Конвейер производных #139; офисные вложения ВНЕШНИХ отправителей
     # приходят почтой (#56) — SSRF-поверхность конвертера закрыта
-    # egress-изоляцией: ТОЛЬКО внутренняя сеть без выхода наружу и без
-    # опубликованных портов (Р10, долг security-ревью #55; Docker на
-    # internal-сети не публикует порты и не пускает хост — проба #56).
+    # egress-изоляцией: ТОЛЬКО выделенная внутренняя сеть без выхода наружу,
+    # без доступа к ИИ-сервисам (`nodus_internal`) и без опубликованных портов.
     # Прод-api ходит по ней: GOTENBERG_URL=http://gotenberg:3000.
-    networks: [nodus_internal]
+    networks: [nodus_converter_internal]
 
   # Эфемерный конвертер песочницы live-stack (план-Б #56, Р10): api песочницы
   # живёт на хосте, до internal-сети не достучаться — отдельный экземпляр с
@@ -412,14 +463,16 @@ services:
   # (scripts/live-stack.mjs), живёт только пока песочница. Изоляция прода
   # не ослабляется: прод-конвертер остаётся без egress и без портов.
   gotenberg-sandbox:
-    image: gotenberg/gotenberg:8
+    image: gotenberg/gotenberg:8@sha256:53073e798c8ef39ea2187e44cb67bab77894ea2509100b94c4fe3b461f7b2996
     container_name: nodus_gotenberg_sandbox
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     logging: *default-logging
-    # Тот же строгий allow-list и запрет JS/приватных IP, что у прода (security #56, SEC-02).
+    # Тот же строгий allow-list и запрет JS/приватных IP, что у прода (security #56, SEC-02, #1264).
     command:
       - gotenberg
-      - --chromium-allow-list=^file:///tmp/.*|^data:.*|^about:.*|^blob:.*
+      - --chromium-allow-list=^(about:|blob:|data:|file:///tmp/)
       - --chromium-disable-javascript=true
       - --chromium-deny-private-ips=true
       - --libreoffice-deny-private-ips=true
@@ -474,13 +527,209 @@ services:
     networks: [nodus_net]
     profiles: [caddy]
 
+  # Локальный GPU-движок транскрибации голосовых (#1241, GigaAM v3 ONNX CUDA, I11):
+  # OpenAI-совместимый `POST /v1/audio/transcriptions` (и `WS /v1/realtime` для #898).
+  # По умолчанию выгружает модель из VRAM после 10 мин простоя (`MODEL_IDLE_TIMEOUT=600`),
+  # освобождая память для других локальных моделей. Изолирован в `nodus_internal` без
+  # портов наружу; для первичной загрузки весов в том `nodus_stt_cache` см. README chat.
+  stt:
+    image: ${STT_IMAGE:-vvpreo/up-and-run-stt:cuda12@sha256:f51c77fcd8be686d5645fd5c56d2f110739228e5a9180b1323313d239dcca80e}
+    container_name: nodus_stt
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    environment:
+      HOST: '0.0.0.0'
+      PORT: '9007'
+      GIGAAM_MODELS: ${STT_GIGAAM_MODELS:-v3_e2e_ctc}
+      DEFAULT_LANGUAGE: ru
+      DEVICE: ${STT_DEVICE:-cuda}
+      CUDA_MEM_LIMIT_MB: ${STT_CUDA_MEM_LIMIT_MB:-2048}
+      MODEL_IDLE_TIMEOUT: ${STT_MODEL_IDLE_TIMEOUT:-600}
+      VAD_CHUNKING: ${STT_VAD_CHUNKING:-true}
+      AUTH_TOKEN: ${STT_AUTH_TOKEN:-}
+    volumes:
+      - nodus_stt_cache:/app/data
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'python3',
+          '-c',
+          "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:9007/health', timeout=3); sys.exit(0 if r.status==200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      nodus_internal:
+        aliases: [nodus-stt]
+    profiles: [ai-stt]
+
+  # Локальный OCR сканов, фото и PDF-вложений (#1246, RapidOCR PP-OCRv5 ONNX, I11):
+  # работает на CPU (0 ГБ VRAM, вся видеокарта остаётся под STT/LLM), предзагруженные веса
+  # лежат в образе (100% офлайн-старт). Изолирован в `nodus_internal` без выхода в интернет.
+  ocr:
+    build:
+      context: ./infra/ocr
+      dockerfile: Dockerfile
+    container_name: nodus_ocr
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    environment:
+      HOST: '0.0.0.0'
+      PORT: '9008'
+      AUTH_TOKEN: ${OCR_AUTH_TOKEN:-}
+      OCR_DET_MODEL: ${OCR_DET_MODEL:-server}
+      OCR_REC_LANG: ${OCR_REC_LANG:-cyrillic}
+      OCR_PDF_DPI: ${OCR_PDF_DPI:-220}
+      OCR_LIMIT_SIDE_LEN: ${OCR_LIMIT_SIDE_LEN:-2048}
+      OCR_OMP_THREADS: ${OCR_OMP_THREADS:-4}
+      OCR_DEVICE: ${OCR_DEVICE:-cpu}
+      # Потолок загружаемого PDF/изображения в OCR-сервис (#1264): синхронизирован с OCR_MAX_FILE_BYTES (120 МБ + запас).
+      OCR_MAX_UPLOAD_BYTES: ${OCR_MAX_UPLOAD_BYTES:-157286400}
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'python3',
+          '-c',
+          "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:9008/health', timeout=3); sys.exit(0 if r.status==200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      nodus_internal:
+        aliases: [nodus-ocr]
+    profiles: [ai-ocr]
+
+  # Локальные эмбеддинги для Поиска 2.0 и БЗ (#1251, ADR-0062, профиль `ai-search`):
+  # Qwen3-Embedding-4B Q4_K_M (Matryoshka 1024d, Apache 2.0, ~2,8 ГБ VRAM; резерв — 0.6B Q8_0).
+  # ОБЯЗАТЕЛЬНЫЕ флаги: `--embedding --pooling last --ctx-size 2048 --ubatch-size 2048`.
+  embed:
+    image: ${AI_SEARCH_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:17fc3f82732424c3c12f015838fdfa1ddf3b61340e11c15872a8685364362df8}
+    container_name: nodus_embed
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    environment:
+      LLAMA_API_KEY: ${EMBEDDING_API_KEY:-}
+    command:
+      - --host
+      - '0.0.0.0'
+      - --port
+      - '8081'
+      - --model
+      - '/models/${EMBEDDING_GGUF_FILE:-Qwen3-Embedding-4B-Q4_K_M.gguf}'
+      - --embedding
+      - --pooling
+      - last
+      - --ctx-size
+      - '${EMBEDDING_CTX_SIZE:-2048}'
+      - --ubatch-size
+      - '${EMBEDDING_UBATCH_SIZE:-2048}'
+      - --batch-size
+      - '${EMBEDDING_LLAMA_BATCH_SIZE:-2048}'
+      - --n-gpu-layers
+      - '${EMBEDDING_GPU_LAYERS:-99}'
+      - --parallel
+      - '1'
+    volumes:
+      - nodus_ai_models:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ['CMD', 'curl', '-sf', 'http://127.0.0.1:8081/health']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+    networks:
+      nodus_internal:
+        aliases: [nodus-embed]
+    profiles: [ai-search]
+
+  # Локальный encoder-only кросс-энкодер реранкер (#1251, ADR-0062, профиль `ai-search`):
+  # BAAI/bge-reranker-v2-m3 Q8_0 (Apache 2.0, ~0,85 ГБ VRAM, /v1/rerank).
+  rerank:
+    image: ${AI_SEARCH_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:17fc3f82732424c3c12f015838fdfa1ddf3b61340e11c15872a8685364362df8}
+    container_name: nodus_rerank
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    environment:
+      LLAMA_API_KEY: ${RERANKER_API_KEY:-}
+    command:
+      - --host
+      - '0.0.0.0'
+      - --port
+      - '8082'
+      - --model
+      - '/models/${RERANKER_GGUF_FILE:-bge-reranker-v2-m3-Q8_0.gguf}'
+      - --reranking
+      - --pooling
+      - rank
+      - --ctx-size
+      - '${RERANKER_CTX_SIZE:-2048}'
+      - --ubatch-size
+      - '${RERANKER_UBATCH_SIZE:-2048}'
+      - --batch-size
+      - '${RERANKER_LLAMA_BATCH_SIZE:-2048}'
+      - --n-gpu-layers
+      - '${RERANKER_GPU_LAYERS:-99}'
+      - --parallel
+      - '1'
+    volumes:
+      - nodus_ai_models:/models:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    healthcheck:
+      test: ['CMD', 'curl', '-sf', 'http://127.0.0.1:8082/health']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      nodus_internal:
+        aliases: [nodus-rerank]
+    profiles: [ai-search]
+
 networks:
   nodus_net:
     name: nodus_net
-  # Внутренний контур без выхода в интернет (#56, Р10): конвертер чужих
-  # документов не может ходить наружу; входящие извне недоступны.
+  # Внутренний контур локальных ИИ-сервисов (OCR/STT/embed/rerank) без выхода в интернет.
   nodus_internal:
     name: nodus_internal
+    internal: true
+  # Отдельный изолированный контур Gotenberg (#1264): отсекает недоверенный рендер HTML
+  # и от интернета, и от локальных ИИ-сервисов на nodus_internal.
+  nodus_converter_internal:
+    name: nodus_converter_internal
     internal: true
 
 volumes:
@@ -500,3 +749,7 @@ volumes:
     name: nodus_caddy_data
   nodus_caddy_config:
     name: nodus_caddy_config
+  nodus_stt_cache:
+    name: nodus_stt_cache
+  nodus_ai_models:
+    name: nodus_ai_models

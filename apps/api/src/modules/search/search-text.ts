@@ -11,16 +11,32 @@ import { escapeLikePattern } from '../../core/database/like-pattern.js';
  * - LIKE-шаблоны экранируют `%`/`_`/`\` (F1): поиск «%» — литерал.
  */
 
-/** C0 без перевода строки и табуляции (U+0009/U+000A). */
+/** C0 без перевода строки и табуляции (U+0009/U+000A): линейный fast-path без лишних аллокаций. */
 export function sanitizeSearchText(value: string): string {
-  let result = '';
-  for (const char of value) {
-    const code = char.charCodeAt(0);
-    // C0-управляющие, кроме \t (0x09) и \n (0x0A). Регулярка с явными
-    // control-символами запрещена линтером (no-control-regex) — обход по коду.
-    result += code < 0x20 && code !== 0x09 && code !== 0x0a ? ' ' : char;
+  // Регулярка с явными control-символами запрещена линтером (no-control-regex):
+  // проверяем по charCodeAt; при отсутствии C0 (99.9% строк) возвращаем исходную строку.
+  let firstBad = -1;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 && code !== 0x09 && code !== 0x0a) {
+      firstBad = i;
+      break;
+    }
   }
-  return result;
+  if (firstBad < 0) return value;
+
+  const chunks: string[] = [value.slice(0, firstBad), ' '];
+  let sliceStart = firstBad + 1;
+  for (let i = firstBad + 1; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 && code !== 0x09 && code !== 0x0a) {
+      if (i > sliceStart) chunks.push(value.slice(sliceStart, i));
+      chunks.push(' ');
+      sliceStart = i + 1;
+    }
+  }
+  if (sliceStart < value.length) chunks.push(value.slice(sliceStart));
+  return chunks.join('');
 }
 
 /** Убирает управляющие символы и ограничивает длину (многоточие — знак обрезки). */

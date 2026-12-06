@@ -58,4 +58,21 @@ describe('фильтр беседы (#956)', () => {
     expect(sql.sql.match(/doc\.conversation_id/g)?.length).toBeGreaterThanOrEqual(3);
     expect(sql.values).toContain(conversationId);
   });
+
+  it('очистка C0 перед ts_headline не использует запрещённый в PostgreSQL UTF-8 escape \\x00 (#1246)', () => {
+    const sql = buildPageSql(params()).sql;
+    expect(sql).not.toContain('\\x00');
+    expect(sql).toContain("E'[\\x01-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]'");
+  });
+
+  it('масштабирует score_int на 10000 и применяет baseFilter и lower(doc.title) LIKE в ногах (#1264)', () => {
+    const sql = buildPageSql({
+      ...params(),
+      types: ['letter'],
+      counterpartyIds: ['22222222-2222-4222-8222-222222222222'],
+    }).sql;
+    expect(sql).toContain('10000.0');
+    expect(sql).toContain('lower(doc.title) LIKE lower(');
+    expect(sql).toContain('GREATEST(0, EXTRACT(EPOCH');
+  });
 });

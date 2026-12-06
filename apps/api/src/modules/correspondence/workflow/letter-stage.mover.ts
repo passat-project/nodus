@@ -170,7 +170,7 @@ export class LetterStageMover {
           letterId: letter.id,
           changes: [{ field: 'confidential', from: confidential.from ?? false, to: true }],
           confidential: true,
-          fileIds: await this.letters.fileIds(letter.id),
+          fileIds: await this.letters.fileIds(letter.id, tx),
           ...routing,
         },
         { actorId, aggregateType: 'letter', aggregateId: letter.id },

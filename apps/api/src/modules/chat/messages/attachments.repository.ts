@@ -212,4 +212,23 @@ export class AttachmentsRepository {
       WHERE ma.id = r.id AND ma.message_id = ${messageId}::uuid
     `);
   }
+
+  /**
+   * Возвращает подмножество `fileIds`, на которые в чате больше не ссылается ни одно
+   * живое сообщение и ни один черновой слот трея (`message_id IS NULL`). Используется
+   * после удаления/правки сообщения для очистки осиротевших `file_text_*` (#1264, ADR-0050).
+   */
+  async findUnusedFileIds(fileIds: readonly string[]): Promise<string[]> {
+    const unique = [...new Set(fileIds)];
+    if (unique.length === 0) return [];
+    const active = await this.prisma.$queryRaw<{ file_id: string }[]>(Prisma.sql`
+      SELECT DISTINCT ma.file_id
+      FROM message_attachments ma
+      LEFT JOIN messages m ON m.id = ma.message_id
+      WHERE ma.file_id = ANY(${unique}::uuid[])
+        AND (ma.message_id IS NULL OR (m.id IS NOT NULL AND m.deleted_at IS NULL))
+    `);
+    const activeSet = new Set(active.map((row) => row.file_id));
+    return unique.filter((id) => !activeSet.has(id));
+  }
 }

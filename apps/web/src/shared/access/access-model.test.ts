@@ -47,6 +47,15 @@ describe('access-model (#379)', () => {
     ]);
   });
 
+  it('catalogRows("company", hiddenPermissions): скрывает права выключенных модулей (#1239)', () => {
+    const hidden = new Set<Permission>([Permission.KB_SPACE_CREATE, Permission.KB_MANAGE_ALL]);
+    const ids = catalogRows('company', hidden).map((row) => row.id);
+    expect(ids).toContain(Permission.DIRECTORY_READ);
+    expect(ids).toContain(Permission.ABSENCE_MANAGE);
+    expect(ids).not.toContain(Permission.KB_SPACE_CREATE);
+    expect(ids).not.toContain(Permission.KB_MANAGE_ALL);
+  });
+
   describe('roleCell: приоритет причин недоступности', () => {
     const base = {
       permission: Permission.WORKFLOW_MANAGE,

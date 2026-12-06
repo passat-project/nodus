@@ -10,12 +10,11 @@ import { useAssistantHotkey } from '../../features/assistant/components/assistan
 import { AssistantPanel } from '../../features/assistant/components/assistant-panel.js';
 import { useTabsController } from '../../features/portal-tabs/model/use-tabs-controller.js';
 import { SearchCommand } from '../../features/search/components/search-command.js';
-import { useSearchStore } from '../../features/search/model/search-store.js';
 import { registerCardBridge, registerReplaceTopMessenger } from '../../shared/lib/card-bridge.js';
 import { SurfaceVisibilityProvider } from '../../shared/lib/surface-visibility.js';
 import { startAttentionTracking } from '../../shared/attention/attention-store.js';
 import { startModalLayerTracking } from '../../shared/attention/modal-layers.js';
-import { stageMessengerThread } from '../../shared/chat/messenger-nav.js';
+import { stageMessengerNavigation, stageMessengerThread } from '../../shared/chat/messenger-nav.js';
 import { ChatDialogHosts } from '../../shared/chat/dialog-hosts.js';
 import { TaskCreateHost } from '../../shared/tasks/task-create-host.js';
 import { TypeSettingsHost } from '../automation-hosts.js';
@@ -51,6 +50,7 @@ import { useShellStore } from './shell-store.js';
 import { TopBar } from './top-bar.js';
 import { useCardStack, useOpenCard, useOpenCards, useReplaceTopCard } from './use-card-stack.js';
 import { useLinkInterception } from './use-link-interception.js';
+import { useSearchShortcut } from './use-search-shortcut.js';
 import { startSearchSession } from '../../features/search/model/search-session.js';
 import { startNotificationsSession } from '../../features/notifications/model/notifications-session.js';
 import { startChatDraftsSession } from '../../shared/chat/chat-drafts-session.js';
@@ -173,15 +173,17 @@ export function AppShell() {
     [openCard],
   );
 
-  // Подмена верхней мессенджер-карточки (вердикт 25.09, п.4): переход к
-  // беседе-приёмнику пересылки происходит ВНУТРИ открытого слайдера (замена
-  // id без ремаунта, useReplaceTopCard); тред приёмника — через messenger-nav.
+  // Подмена верхней мессенджер-карточки (вердикт 25.09, п.4; #1264): переход к
+  // беседе-приёмнику пересылки/поиска происходит ВНУТРИ открытого слайдера
+  // (замена id без ремаунта + явная навигация живой карточки на случай, если
+  // `?cards=` уже указывает на `conversationId`, а локальный state ушёл в другую беседу).
   useEffect(
     () =>
       registerReplaceTopMessenger(({ conversationId, threadRootId }) => {
         const top = cardStack[cardStack.length - 1];
         if (!top || top.kind !== 'messenger') return false;
         stageMessengerThread(conversationId, threadRootId);
+        stageMessengerNavigation(conversationId, threadRootId);
         replaceTopCard({ kind: 'messenger', id: conversationId });
         return true;
       }),
@@ -199,19 +201,8 @@ export function AppShell() {
     void desktopSetUiTheme(theme);
   }, [theme]);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        // Ctrl+K — единое окно поиска (запрос и фильтры в общем сторе, #952).
-        useSearchStore.getState().toggle();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-    };
-  }, []);
+  // Глобальный хоткей Ctrl+K / Cmd+K (включая русскую раскладку, #952, #1264).
+  useSearchShortcut();
 
   return (
     <TooltipProvider>

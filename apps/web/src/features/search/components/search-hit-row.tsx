@@ -1,9 +1,11 @@
 import type { SearchHit } from '@nodus/contracts';
 import { SEARCH_SNIPPET_END, SEARCH_SNIPPET_START, ui } from '@nodus/contracts';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { formatListTimestamp } from '../../../shared/lib/format.js';
-import { searchTypeIcon } from '../lib/search-labels.js';
-import { SnippetText, snippetClassName } from './snippet-text.js';
+import { searchTypeIcon, searchTypeLabel } from '../lib/search-labels.js';
+import { MatchSourceBadge, RelevanceScoreBadge } from './search-hit-badges.js';
+import { SnippetText } from './snippet-text.js';
 
 /** Первая строка результата: у сообщения название строки — контекст беседы
  *  («чат задачи ПП-123»), у остальных — заголовок источника. */
@@ -61,41 +63,197 @@ export function searchHitSnippet(hit: SearchHit): string | null {
   return hit.snippet;
 }
 
-/** Содержимое строки без интерактивной обёртки: используется `CommandItem`
- *  компактной палитры (вложенные button/option недопустимы). Два слоя:
- *  заголовок (с датой справа) и одна вторичная строка — сниппет найденного
- *  фрагмента, а если совпадение в названии — контекст источника. */
-export function SearchHitContent({ hit }: { hit: SearchHit }) {
+/**
+ * Правый столбец строки выдачи (#1259):
+ * - в результатах умного поиска (`showScore`) самым правым элементом идёт ТОЛЬКО
+ *   числовой коэффициент (`w-[46px]`) — правее него ничего нет (`Δx = 0px`);
+ * - в обычном мгновенном поиске справа показывается дата источника.
+ */
+function HitTrailingMeta({
+  showScore,
+  score,
+  date,
+}: {
+  showScore: boolean;
+  score: number | null | undefined;
+  date: string | null;
+}) {
+  if (showScore) {
+    return (
+      <span className="ml-auto flex h-5 shrink-0 items-center">
+        {typeof score === 'number' ? (
+          <RelevanceScoreBadge score={score} />
+        ) : (
+          <span aria-hidden className="inline-block h-5 w-[46px] shrink-0" />
+        )}
+      </span>
+    );
+  }
+  if (date === null) return null;
+  return (
+    <span className="ml-auto shrink-0 text-right text-[11px] leading-5 whitespace-nowrap text-muted-foreground tabular-nums">
+      {date}
+    </span>
+  );
+}
+
+/**
+ * Содержимое результата выдачи (#952, #1253, #1259):
+ * - в режиме `featured` (карточка Top Hit) — акцентная иконка, крупный заголовок,
+ *   до 3 строк сниппета, контекст и выровненные правые колонки коэффициента и даты;
+ * - в обычной плотной строке — фиксированная первая строка `h-5` (бейджи не меняют
+ *   высоту при включении `semantic`), метка источника и выровненные колонки справа.
+ */
+export function SearchHitContent({
+  hit,
+  showScore = false,
+  featured = false,
+}: {
+  hit: SearchHit;
+  /** Показывать числовой коэффициент `relevanceScore` (строго в `mode=semantic`). */
+  showScore?: boolean;
+  /** Крупная карточка «Лучшее совпадение» наверху выдачи. */
+  featured?: boolean;
+}) {
   const Icon = searchTypeIcon(hit.type);
   const snippet = searchHitSnippet(hit);
+  const meta = searchHitMeta(hit);
   const date = searchHitDate(hit);
+
+  if (featured) {
+    return (
+      <div className="flex w-full min-w-0 items-start gap-3">
+        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-primary/20 bg-primary/10 text-primary">
+          <Icon className="size-4" aria-hidden />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex h-5 min-w-0 items-center gap-2">
+            <span
+              className="truncate text-[15px] leading-5 font-semibold text-foreground"
+              title={searchHitPrimary(hit)}
+            >
+              {searchHitPrimary(hit)}
+            </span>
+            <MatchSourceBadge hit={hit} />
+            <HitTrailingMeta showScore={showScore} score={hit.relevanceScore} date={date} />
+          </div>
+          {snippet !== null ? (
+            <SnippetText
+              text={snippet}
+              className="line-clamp-3 text-[13px] leading-5 text-muted-foreground"
+            />
+          ) : null}
+          <div className="flex min-w-0 items-center gap-2 text-[12px] text-muted-foreground">
+            <span className="shrink-0 font-medium text-foreground/75">
+              {searchTypeLabel(hit.type)}
+            </span>
+            {meta ? (
+              <>
+                <span aria-hidden>·</span>
+                <span className="truncate" title={meta}>
+                  {meta}
+                </span>
+              </>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <>
+    <div className="flex w-full min-w-0 items-center gap-2.5">
       <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-baseline gap-2">
-          <span className="truncate text-[13px] leading-[18px] font-medium">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex h-5 min-w-0 items-center gap-2">
+          <span
+            className="truncate text-[14px] leading-5 font-medium text-foreground"
+            title={searchHitPrimary(hit)}
+          >
             {searchHitPrimary(hit)}
           </span>
           {hit.match === 'similar' ? (
-            <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] leading-4 text-muted-foreground">
+            <span className="inline-flex h-5 shrink-0 items-center rounded-md border border-border px-1.5 text-[10px] leading-none text-muted-foreground">
               {ui.search.matchSimilar}
             </span>
           ) : null}
-          {date !== null ? (
-            <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums">
-              {date}
+          <MatchSourceBadge hit={hit} />
+          <HitTrailingMeta showScore={showScore} score={hit.relevanceScore} date={date} />
+        </span>
+        {/* Вторая строка фиксированной высоты `h-[18px]` (`Δh = 0px`): компактные метаданные
+            рядом со сниппетом; при пустых метаданных и сниппете показываем тип источника, чтобы
+            строка не схлопывалась (#1264). */}
+        <span className="flex h-[18px] min-w-0 items-center gap-1.5 text-[12px] leading-[18px] text-muted-foreground">
+          {meta ? (
+            <span
+              className={cn(
+                'truncate text-foreground/70',
+                snippet !== null ? 'max-w-[40%] shrink-0' : 'min-w-0 flex-1',
+              )}
+              title={meta}
+            >
+              {meta}
             </span>
           ) : null}
+          {meta && snippet !== null ? (
+            <span aria-hidden className="shrink-0 opacity-60">
+              ·
+            </span>
+          ) : null}
+          {snippet !== null ? (
+            <SnippetText
+              text={snippet}
+              className="min-w-0 flex-1 truncate text-[12px] leading-[18px] text-muted-foreground"
+            />
+          ) : !meta ? (
+            <span className="truncate">{searchTypeLabel(hit.type)}</span>
+          ) : null}
         </span>
-        {snippet !== null ? (
-          <SnippetText text={snippet} className={snippetClassName} />
-        ) : (
-          <span className="truncate text-xs leading-4 text-muted-foreground">
-            {searchHitMeta(hit)}
-          </span>
-        )}
       </span>
-    </>
+    </div>
+  );
+}
+
+/** Интерактивная опция списка выдачи (`role="option"`) для `SearchCommand`. */
+export function SearchHitOption({
+  hit,
+  selected,
+  showScore,
+  featured,
+  optionRef,
+  onSelect,
+  onHover,
+}: {
+  hit: SearchHit;
+  selected: boolean;
+  showScore: boolean;
+  featured: boolean;
+  optionRef: (el: HTMLDivElement | null) => void;
+  onSelect: () => void;
+  onHover: () => void;
+}) {
+  return (
+    <div
+      id={`search-opt-${hit.type}-${hit.id}`}
+      ref={optionRef}
+      role="option"
+      aria-selected={selected}
+      onMouseEnter={onHover}
+      onClick={onSelect}
+      className={cn(
+        'cursor-pointer border transition-colors outline-none',
+        // Одинаковые боковые поля `px-2.5` и 1px-бордюр держат правую колонку коэффициентов строго на одной оси.
+        featured ? 'rounded-xl px-2.5 py-3' : 'rounded-lg border-transparent px-2.5 py-2',
+        featured && selected
+          ? 'border-primary/40 bg-accent/80 text-accent-foreground'
+          : featured
+            ? 'border-border/80 bg-card/90 hover:border-input hover:bg-accent/50'
+            : selected
+              ? 'bg-accent text-accent-foreground'
+              : 'hover:bg-accent/50',
+      )}
+    >
+      <SearchHitContent hit={hit} showScore={showScore} featured={featured} />
+    </div>
   );
 }

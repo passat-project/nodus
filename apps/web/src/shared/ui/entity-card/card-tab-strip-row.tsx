@@ -63,7 +63,11 @@ export function CardTabStripRow({
           ref={(el) => registerGroup(group.id, el)}
           data-card-tab-group={group.id}
           className="relative min-w-0"
-          style={width && widths[index] ? { width: widths[index], flexShrink: 0 } : { flex: 1 }}
+          style={
+            groups.length > 1 && width && widths[index]
+              ? { width: widths[index], flexShrink: 0 }
+              : { flex: 1 }
+          }
         >
           <CardTabStrip
             label={index === 0 ? label : ui.cardTabs.areaLabel.replace('{n}', String(index + 1))}

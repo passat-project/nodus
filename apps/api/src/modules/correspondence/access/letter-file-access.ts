@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import type {
   FileAccessContributor,
@@ -65,5 +66,18 @@ export class LetterFileAccess implements FileAccessContributor {
       return { canView: true, canEdit: true, immutable: false, textDenied };
     }
     return { canView: true, canEdit: false, immutable: true, textDenied };
+  }
+
+  /**
+   * Фоновая проверка приватности файла письма (#1246, ADR-0050):
+   * запрещает фоновый OCR и кэш текста, если файл принадлежит конфиденциальному
+   * или уже удалённому письму.
+   */
+  async isTextDenied(fileId: string, tx?: TransactionClient): Promise<boolean> {
+    const letters = await this.attachments.visibilityByFile(fileId, tx);
+    if (letters.length === 0) return false;
+    const alive = letters.filter((letter) => letter.deletedAt === null);
+    if (alive.length === 0) return true;
+    return alive.some((letter) => letter.confidential);
   }
 }

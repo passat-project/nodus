@@ -38,7 +38,7 @@ export function SnippetText({ text, className }: { text: string; className?: str
     <span className={className}>
       {parts.map((part, index) =>
         part.marked ? (
-          <mark key={index} className="rounded-sm bg-accent px-0.5 text-foreground">
+          <mark key={index} className="rounded-sm bg-primary/15 px-0.5 font-medium text-foreground">
             {part.text}
           </mark>
         ) : (

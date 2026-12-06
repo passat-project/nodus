@@ -10,14 +10,20 @@ import type { AccessMatrixCell, AccessMatrixRow } from './access-matrix.js';
  * компонент только рисует.
  */
 
-/** Строки вкладки раздела: id = право, порядок — каталога (ADR-0034). */
-export function catalogRows(module: AccessModule): AccessMatrixRow[] {
-  return permissionsOfModule(module).map((entry) => ({
-    id: entry.permission,
-    label: entry.label,
-    description: entry.description,
-    group: entry.group,
-  }));
+/** Строки вкладки раздела: id = право, порядок — каталога (ADR-0034).
+ *  `hiddenPermissions` скрывает права выключенных фичефлагом модулей (I10). */
+export function catalogRows(
+  module: AccessModule,
+  hiddenPermissions?: ReadonlySet<Permission>,
+): AccessMatrixRow[] {
+  return permissionsOfModule(module)
+    .filter((entry) => !hiddenPermissions?.has(entry.permission))
+    .map((entry) => ({
+      id: entry.permission,
+      label: entry.label,
+      description: entry.description,
+      group: entry.group,
+    }));
 }
 
 /** Столбец неизменяем: права системной роли «Администратор» (Р4). */

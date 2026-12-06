@@ -10,9 +10,10 @@ const reset = () =>
     projectId: null,
     period: 'any',
     sort: 'relevance',
+    semanticAvailable: true,
   });
 
-describe('стор поиска (#952)', () => {
+describe('стор поиска (#952, #1259)', () => {
   beforeEach(reset);
 
   it('Ctrl+K открывает и закрывает окно, закрытие очищает строку', () => {
@@ -66,5 +67,13 @@ describe('стор поиска (#952)', () => {
       period: 'any',
       sort: 'relevance',
     });
+  });
+
+  it('кеш semanticAvailable сохраняется при close и resetFilters (#1264)', () => {
+    const store = useSearchStore.getState();
+    store.setSemanticAvailable(false);
+    store.close();
+    store.resetFilters();
+    expect(useSearchStore.getState().semanticAvailable).toBe(false);
   });
 });

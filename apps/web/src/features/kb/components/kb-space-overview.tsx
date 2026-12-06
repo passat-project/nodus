@@ -153,9 +153,12 @@ export function KbNodeTitleDialog({
 export function KbPageReaderBody({
   page,
   onNavigatePage,
+  followUrlHash = true,
 }: {
   page: KbPageDetail;
   onNavigatePage: (pageId: string) => void;
+  /** Прокручивать ли к `#hash` из URL (выключается во встроенной БЗ внутри слайдера проекта, #1264). */
+  followUrlHash?: boolean;
 }) {
   return (
     <article className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-6">
@@ -165,6 +168,7 @@ export function KbPageReaderBody({
           markdown={page.contentMarkdown}
           attachments={page.attachments}
           onNavigatePage={onNavigatePage}
+          followUrlHash={followUrlHash}
         />
       </div>
     </article>

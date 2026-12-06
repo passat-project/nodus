@@ -94,6 +94,7 @@ export function KbRevisionsPanel({
               <KbMarkdownView
                 markdown={previewRevision.contentMarkdown}
                 attachments={page.attachments}
+                followUrlHash={false}
               />
             ) : null}
           </div>

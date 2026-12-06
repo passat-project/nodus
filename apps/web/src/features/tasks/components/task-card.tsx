@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
+import { ErrorCode, errorMessages } from '@nodus/contracts';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useReplaceTopCard } from '../../../app/shell/use-card-stack.js';
 import { ApiError } from '../../../shared/api-client.js';
@@ -11,6 +12,10 @@ import type {
 import { useCardSourceTabs } from '../../../shared/card-tabs/use-card-source-tabs.js';
 import { useTaskConversation } from '../../../shared/chat/chat-queries.js';
 import { ViewerHostProvider } from '../../../shared/files/viewer-host.js';
+import {
+  CardBranchSlot,
+  CardBranchSplitter,
+} from '../../../shared/ui/entity-card/card-branch-slot.js';
 import { CardDataSplitter } from '../../../shared/ui/entity-card/card-data-splitter.js';
 import { CardLayoutButton } from '../../../shared/ui/entity-card/card-layout-button.js';
 import { PANEL_HIDDEN_HINT } from '../../../shared/ui/entity-card/card-width-hint.js';
@@ -18,8 +23,9 @@ import {
   mergeAllGroups,
   splitActiveTab,
 } from '../../../shared/ui/entity-card/card-tabs-actions.js';
-import { solveCardWidths } from '../../../shared/ui/entity-card/card-tabs-width.js';
+import { CARD_TAB_WIDTH, solveCardWidths } from '../../../shared/ui/entity-card/card-tabs-width.js';
 import { useCardTabs } from '../../../shared/ui/entity-card/use-card-tabs.js';
+import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.js';
 import { useElementWidth } from '../../../shared/ui/use-element-width.js';
 import { useTaskDetail, useTaskRelations } from '../api/tasks-api.js';
 import { useBranchWidth } from '../lib/use-branch-width.js';
@@ -119,7 +125,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
   const noChatRef = useRef<HTMLDivElement>(null);
   const rowWidth = useElementWidth(rowRef);
   const branch = useBranchWidth({ rowRef, branchRef, chatRef: noChatRef });
-  const branchActualW = useElementWidth(branchRef);
+  const [dataDragging, setDataDragging] = useState(false);
   const closeBranch = useCallback(() => setBranchOpen(false), []);
   const fileTabs = tabs.files.map((file) => fileTabId(file.fileId));
   const cardTabs = useCardTabs({
@@ -140,10 +146,12 @@ export function TaskCard({ taskId }: { taskId: string }) {
   const closeAbout = useCallback(() => cardTabs.setPanelOpen(false), [cardTabs]);
 
   // Ветка — первая уступка: не влезает вместе с данными и чатом — временно
-  // скрыта (prefs не меняются), при расширении вернётся.
+  // скрыта (prefs не меняются), при расширении вернётся. Передаём в solver
+  // целевую ширину (не живой ResizeObserver), чтобы CSS-анимация выезда не
+  // вызывала покадровые пересчёты раскладки (#1266).
   const branchRendered =
     branchOpen && rowWidth >= 320 + 420 + Math.min(branch.branchW, rowWidth / 2);
-  const effectiveBranchW = branchRendered ? branchActualW : 0;
+  const effectiveBranchW = branchRendered ? branch.branchW : 0;
 
   const solved = useMemo(
     () =>
@@ -190,42 +198,38 @@ export function TaskCard({ taskId }: { taskId: string }) {
     <ViewerHostProvider open={openFile}>
       <div className="flex h-full min-w-0">
         <div ref={rowRef} className="relative flex min-h-0 min-w-0 flex-1">
-          <div
-            ref={branchRef}
-            className="min-h-0 shrink-0 overflow-hidden"
-            style={{ width: branchRendered ? branch.branchW : 0 }}
+          <CardBranchSlot
+            branchRef={branchRef}
+            open={branchRendered}
+            width={branch.branchW}
+            dragging={branch.dragging}
+            mounted={branchMounted}
           >
-            {branchMounted ? (
-              <TaskBranchDrawer
-                rootId={rootId}
-                currentId={taskId}
-                canBack={history.length > 0}
-                onBack={navigateBack}
-                onNavigate={navigateInCard}
-                onClose={closeBranch}
-              />
-            ) : null}
-          </div>
+            <TaskBranchDrawer
+              rootId={rootId}
+              currentId={taskId}
+              canBack={history.length > 0}
+              onBack={navigateBack}
+              onNavigate={navigateInCard}
+              onClose={closeBranch}
+            />
+          </CardBranchSlot>
 
           <div
             ref={dataRef}
-            className="@container relative flex min-h-0 shrink-0 flex-col border-r border-border"
-            style={{ width: dataW, minWidth: dataW }}
+            className={cn(
+              '@container relative flex min-h-0 shrink-0 flex-col border-r border-border',
+              !dataDragging && DRAWER_WIDTH_TRANSITION,
+            )}
+            style={{ width: dataW, minWidth: CARD_TAB_WIDTH.dataMin }}
           >
             {branchRendered ? (
-              <div
+              <CardBranchSplitter
                 onPointerDown={(event) =>
                   branch.onDividerDown(event, { floor: 280, widthFor: (w) => w })
                 }
                 onDoubleClick={branch.onDividerReset}
-                role="separator"
-                aria-orientation="vertical"
-                aria-label={ui.common.resizePanel}
-                title={ui.common.resizePanel}
-                className="group absolute top-0 left-0 z-20 h-full w-3 -translate-x-1/2 cursor-col-resize"
-              >
-                <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-port/60 opacity-0 transition-opacity group-hover:opacity-100" />
-              </div>
+              />
             ) : null}
             <TaskCardDataPanel
               task={task}
@@ -244,6 +248,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
               max={dataMax}
               onCommit={cardTabs.setDataWidth}
               onReset={() => cardTabs.setDataWidth(340)}
+              onDraggingChange={setDataDragging}
             />
           </div>
 
@@ -291,10 +296,14 @@ export function TaskCard({ taskId }: { taskId: string }) {
           </div>
 
           <div
-            className="h-full shrink-0 overflow-hidden"
+            aria-hidden={!solved.panelRendered}
+            inert={!solved.panelRendered}
+            className={cn('h-full shrink-0 overflow-hidden', DRAWER_WIDTH_TRANSITION)}
             style={{ width: solved.panelRendered ? ABOUT_W : 0 }}
           >
-            {aboutMounted ? <TaskAboutDrawer task={task} onClose={closeAbout} /> : null}
+            <div className="h-full" style={{ width: ABOUT_W }}>
+              {aboutMounted ? <TaskAboutDrawer task={task} onClose={closeAbout} /> : null}
+            </div>
           </div>
         </div>
       </div>

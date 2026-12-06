@@ -134,7 +134,7 @@ export class DirectoryDashboardProvider implements DashboardSourceProvider {
         label: item.label,
         value: item.value,
         unit: 'чел.',
-        linkTo: '/employees?view=structure',
+        linkTo: '/company?view=structure',
       }));
       return { status: 'ok', generatedAt, data: { kind: 'leaderboard', unit: 'чел.', rows } };
     }

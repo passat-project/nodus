@@ -16,19 +16,20 @@ overrides:
   undici@<8.0.0: 7.30.1
   # brace-expansion high (DoS рекурсией, 09.2026) + moderate GHSA-q2hr-2g5m-vwhr
   # (квадратичная развёртка `{a},b}`, патч 5.0.12): транзитивно из eslint/minimatch
-  # и @fastify/static>glob (рантайм api, #372); engine.io 6.6.9 → 6.6.10 → 6.6.12
-  # (Socket.IO DoS GHSA-v775-f652-7rv6, патч 6.6.12, 01.12.2026 — транзитивный из gateway).
+  # и @fastify/static>glob (рантайм api, #372); engine.io 6.6.9 → 6.6.10 → 6.6.12 → 6.6.13
+  # (Socket.IO DoS GHSA-v775-f652-7rv6 + GHSA-c8pq-854x-25q2, патч 6.6.13, 05.12.2026 —
+  # транзитивный из gateway, блокировал CI-аудит).
   brace-expansion@>=4.0.0: 5.0.12
-  engine.io@>=6.6.0: 6.6.12
+  engine.io@>=6.6.0: 6.6.13
   # ws high GHSA-37g9-w4hg-h9qr (Memory exhaustion DoS via unbounded automatic pong
   # responses, 01.12.2026): транзитивно из socket.io / engine.io / socket.io-client
   # (рантайм gateway); патч 8.23.0 в пределах мажора 8.x — блокировал CI-аудит (#1167).
   ws@>=8.0.0 <8.23.0: 8.23.0
-  # cross-spawn critical GHSA-ghv9-86vm-4v8m (command injection on Windows при
-  # запуске .bat/.cmd, 01.12.2026): транзитивно из eslint и prisma CLI
-  # (dev-инструментарий, не рантайм прода); патч 7.1.0 той же линии — свежие
-  # advisories блокировали CI-аудит всех веток (#1137).
-  cross-spawn@>=7.0.0 <7.1.0: 7.1.0
+  # cross-spawn critical GHSA-ghv9-86vm-4v8m (01.12.2026) + high GHSA-w3gc-668g-rf8f
+  # (command injection on Windows, 04.12.2026): транзитивно из eslint и prisma CLI
+  # (dev-инструментарий, не рантайм прода); патч 7.1.1 той же линии — свежие
+  # advisories блокировали CI-аудит всех веток (#1137, #1241).
+  cross-spawn@>=7.0.0 <7.1.1: 7.1.1
   # proxy-addr critical (IP spoofing через v4-mapped, 10.2026) и source-map-js
   # high (event-loop DoS, 10.2026): транзитивно из shadcn CLI (ui-инструментарий,
   # не рантайм прода) — свежие advisories блокировали CI-аудит всех веток (#212).

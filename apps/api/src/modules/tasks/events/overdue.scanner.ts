@@ -2,6 +2,7 @@ import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/com
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 
+import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient, duplicateRedisClient } from '../../../core/redis/redis-connection.js';
 import { PinoLogger } from 'nestjs-pino';
 import { TASK_EVENTS } from '@nodus/contracts';
@@ -45,6 +46,7 @@ export class OverdueScanner implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
+    if (isWorkersDisabled()) return;
     await this.queue.upsertJobScheduler(
       'overdue-scan',
       { every: 5 * 60_000 },

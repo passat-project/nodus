@@ -15,7 +15,8 @@ import { TransactionRunner } from '../../../core/database/transaction-runner.js'
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import type { WorkflowActor } from '../../../core/ports/workflow-entity.port.js';
-import { createRedisClient, duplicateRedisClient } from '../../../core/redis/redis-connection.js';
+import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
+import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import type { ConditionHost } from '../../custom-fields/ports/condition-records.port.js';
 import { WORKFLOW_ENGINE, type WorkflowEnginePort } from '../ports/workflow-engine.port.js';
 import { ConditionEvaluator } from '../workflow/conditions/evaluator.service.js';
@@ -78,18 +79,24 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit(): void {
+    // В обслуживающих CLI (`NODUS_WORKERS_DISABLED=1`) воркер не поднимаем (#1264).
+    if (isWorkersDisabled()) return;
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = createRedisClient(url, 'api:bull:workflow-rules:worker', {
-      maxRetriesPerRequest: null,
-    });
+    // Без heartbeat: соединение занято блокирующими командами BullMQ Worker (#507).
+    this.connection = createRedisClient(
+      url,
+      'api:bull:workflow-rules:worker',
+      { maxRetriesPerRequest: null },
+      { heartbeat: false },
+    );
     this.worker = new Worker<RuleJobData>(
       WORKFLOW_RULES_QUEUE,
       async (job) => {
         await this.run(job.data);
       },
       {
-        connection: duplicateRedisClient(this.connection, 'api:bull:workflow-rules:worker:conn'),
+        connection: this.connection,
         prefix: WORKFLOW_RULES_PREFIX,
         // Правила меняют записи: параллельность ограничена, чтобы пачка
         // событий одного маршрута не выедала пул соединений БД. Порядок

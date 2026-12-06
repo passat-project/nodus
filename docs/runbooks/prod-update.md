@@ -1,27 +1,24 @@
-# Runbook: обновление прода (docker-контур nodus.by)
+# Runbook: обновление прода (Linux-сервер `nodus-server`, `/srv/nodus`)
 
-**Цель:** выкатить выпуск `vX.Y.Z` на прод-контур этого хоста (контейнеры
-`nodus_*`, `:3000/:3001/:3002`, туннель `nodus.by`) так, чтобы пользователи
-получили новую версию и окно «Что нового».
+**Цель:** выкатить выпуск `vX.Y.Z` на боевой прод-контур (`nodus-server`, `/srv/nodus`, контейнеры `nodus_*`) так, чтобы пользователи получили новую версию и окно «Что нового».
 
-Полный цикл выпуска (сбор изменений, тексты, релизный PR, тег, GitHub
-Release) — навык `nodus-release`; этот runbook — шаги выкатки, смок и откат.
-Устройство прода — ADR-0036: на хосте ничего не собирается, версия берётся из
-готовых образов, а «что сейчас на проде» определяется `.env` прод-каталога, а
-не каталогом, из которого запустили compose.
+Полный цикл выпуска (сбор изменений, тексты, релизный PR, тег, GitHub Release) — навык `nodus-release`; этот runbook — шаги выкатки, смок и откат. Устройство прода — ADR-0036, `#1221`: на сервере ничего не собирается, версия берётся из готовых образов GHCR, а «что сейчас на проде» определяется `/srv/nodus/.env`.
+
+**Штатный способ выкатки (одной кнопкой):**
+- В приватном репозитории `passat-project/nodus-ops` → Actions → **«Обновить портал Nodus»** (`deploy-portal.yml`, self-hosted GitHub Runner на `nodus-server`) или из CLI:
+  ```bash
+  gh workflow run deploy-portal.yml -R passat-project/nodus-ops -f version=X.Y.Z
+  ```
+  Скрипт на сервере сам подтянет теги, снимет предрелизный бэкап БД, выкатит `X.Y.Z`, прогонит смок и запишет отчёт.
+- **Прямой способ через SSH (`ssh nodus-server`):** команды ниже выполняются на сервере `nodus-server` из `/opt/nodus-repo` с `--prod-dir /srv/nodus`.
 
 **Предусловия:**
 
 - выпуск смержен в `main`, тег `vX.Y.Z` создан и запушен;
 - workflow `images` по этому тегу зелёный (три образа в GHCR):
   `gh run list --workflow=images.yml --limit 3`;
-- прод-каталог `D:\NodusProd` существует: `.env` (единственный боевой),
-  `desktop/`, `backup/`, `kit/`, `deployments.log`; исходников и `.git` там нет;
-- в `.env` заданы `NODUS_DESKTOP_DIR` **абсолютным** путём вне git-деревьев
-  (`D:/NodusProd/desktop`; относительный резолвится от каталога compose-проекта
-  и молча гасит кнопку «Скачать приложение» — инцидент 02.11, #560),
-  `COMPOSE_PROFILES=office,tunnel` и `NODUS_WEB_MOCK=false`;
-- `D:\NodusProd` — прод-данные, не остатки сессий: не удалять и не чистить.
+- прод-каталог `/srv/nodus` на `nodus-server` существует: `.env` (`0600`), `desktop/`, `backup/`, `caddy/`, `kit/`, `deployments.log`; исходников и `.git` там нет;
+- в `/srv/nodus/.env` заданы `NODUS_DESKTOP_DIR=/srv/nodus/desktop` (абсолютный путь, #560), `COMPOSE_PROFILES=office,caddy` (или временно `office,tunnel`) и `NODUS_WEB_MOCK=false`.
 
 ## Шаги
 
@@ -34,20 +31,20 @@ Release) — навык `nodus-release`; этот runbook — шаги выка�
    Пусто — миграций в выпуске нет. Не пусто — **сначала бэкап БД** (файл
    вне репо):
    ```bash
-   docker exec nodus_postgres pg_dump -U <pguser> nodus | gzip > D:/NodusProd/backup/pre-$(date +%Y%m%d-%H%M).sql.gz
+   node /opt/nodus-repo/scripts/prod-backup.mjs --mode pre-release --prod-dir /srv/nodus
    ```
    «No pending migrations» в логе — не доказательство: применённость
    верифицируется по `_prisma_migrations` (список = локальные миграции
    `apps/api/prisma/migrations/`).
 2. Проверить выкатку без изменений на хосте:
    ```bash
-   node scripts/prod-deploy.mjs --version X.Y.Z --dry-run
+   cd /opt/nodus-repo && node scripts/prod-deploy.mjs --version X.Y.Z --prod-dir /srv/nodus --dry-run
    ```
    Скрипт проверяет `.env`, достаёт kit версии из тега и прогоняет
    `docker compose config --quiet`; `.env`, образы и контейнеры не трогаются.
 3. Выкатить:
    ```bash
-   node scripts/prod-deploy.mjs --version X.Y.Z
+   cd /opt/nodus-repo && node scripts/prod-deploy.mjs --version X.Y.Z --prod-dir /srv/nodus
    ```
    Что происходит: kit `D:\NodusProd\kit\vX.Y.Z` собирается из тега
    (`git show`, рабочее дерево не трогается) → `NODUS_VERSION` пишется в
@@ -64,7 +61,7 @@ Release) — навык `nodus-release`; этот runbook — шаги выка�
 5. Бэкфилл поисковой проекции (#952) — один раз после выкатки выпуска с
    поиском (идемпотентно, повторный прогон строк не меняет):
    ```bash
-   docker compose -p nodus exec api node dist/modules/search/cli/reindex.js
+   docker exec nodus_api node apps/api/dist/modules/search/cli/reindex.js
    docker exec nodus_postgres psql -U nodus -d nodus -c "SELECT count(*) FROM search_documents"
    ```
    Второй счётчик должен быть > 0; окно поиска на проде отдаёт строки

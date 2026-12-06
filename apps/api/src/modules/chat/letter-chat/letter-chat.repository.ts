@@ -100,4 +100,16 @@ export class LetterChatRepository {
     `);
     return rows.map((row) => row.letter_id);
   }
+
+  /** Возвращает уникальные `fileId` вложений сообщений беседы письма (для очистки кэша OCR при ADR-0050). */
+  async attachmentFileIds(tx: TransactionClient, conversationId: string): Promise<string[]> {
+    const rows = await tx.$queryRaw<{ file_id: string }[]>(Prisma.sql`
+      SELECT DISTINCT a.file_id
+      FROM message_attachments a
+      JOIN messages m ON m.id = a.message_id
+      WHERE m.conversation_id = ${conversationId}::uuid
+        AND a.message_id IS NOT NULL
+    `);
+    return rows.map((row) => row.file_id);
+  }
 }

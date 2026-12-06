@@ -30,6 +30,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "prepare": "node scripts/install-hooks.mjs",
+    "compose:check": "node scripts/check-compose.mjs",
     "plan:check": "node scripts/check-plan.mjs",
     "incubator:check": "node scripts/check-incubator.mjs"
   },

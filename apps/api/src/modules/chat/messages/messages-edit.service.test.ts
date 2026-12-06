@@ -388,7 +388,14 @@ describe('MessagesService.edit (#188: текст + состав вложений
     expect(attachmentsRepo.syncMessageAttachments).toHaveBeenCalledWith('msg-1', ['att-2'], ME, TX);
     expect(attachmentsRepo.renameMessageAttachments).not.toHaveBeenCalled();
     expect(repo.updateEditText).toHaveBeenCalledWith(CONV, 'msg-1', ME, 'Файлы', [], [], TX);
-    expect(eventBus.emit).toHaveBeenCalledTimes(1);
+    // Новое изображение ставится в фоновый OCR (`file.ocr_requested`) + событие правки сообщения.
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      TX,
+      CHAT_EVENTS.MESSAGE_EDITED,
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(eventBus.emit).toHaveBeenCalledTimes(2);
   });
 
   it('идентичный состав без переименований → без события (идемпотентность)', async () => {

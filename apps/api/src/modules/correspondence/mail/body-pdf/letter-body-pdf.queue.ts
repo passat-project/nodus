@@ -3,6 +3,7 @@ import { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
+import { prepareJobIdForEnqueue } from '../../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../../core/redis/redis-connection.js';
 
 /** Имя без двоеточий (BullMQ, урок #157); префикс nodus (конвенция). */
@@ -23,9 +24,7 @@ export class LetterBodyPdfQueue implements OnModuleDestroy {
     this.logger.setContext(LetterBodyPdfQueue.name);
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = createRedisClient(url, 'api:bull:letter-body-pdf', {
-      maxRetriesPerRequest: null,
-    });
+    this.connection = createRedisClient(url, 'api:bull:body-pdf', { maxRetriesPerRequest: null });
     this.queue = new Queue(BODY_PDF_QUEUE, {
       connection: this.connection,
       prefix: BODY_PDF_QUEUE_PREFIX,
@@ -33,14 +32,19 @@ export class LetterBodyPdfQueue implements OnModuleDestroy {
   }
 
   /** jobId = letter-body-pdf-<id> — идемпотентность: повторная постановка
-   *  (приём + backfill) не плодит дубли; дубль по роли страхует unique. */
+   *  (приём + backfill) не плодит дубли; дубль по роли страхует unique.
+   *  При перепостановке удаляет завершённый/упавший прошлый job с тем же id (#1264),
+   *  чтобы сбой конвертера не блокировал авто-бэкфилл после починки. */
   async enqueue(letterId: string): Promise<void> {
+    const jobId = `letter-body-pdf-${letterId}`;
     try {
+      const action = await prepareJobIdForEnqueue(this.queue, jobId, { removeCompleted: true });
+      if (action !== 'ready') return;
       await this.queue.add(
         'body-pdf',
         { letterId },
         {
-          jobId: `letter-body-pdf-${letterId}`,
+          jobId,
           attempts: 3,
           backoff: { type: 'exponential', delay: 30_000 },
           removeOnComplete: 100,

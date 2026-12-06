@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Prisma } from '../../generated/prisma/client.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { SearchSqlParams } from './search-query.sql.js';
+import { buildVectorCandidatesSql } from './search-semantic.sql.js';
 import { SearchRepository } from './search.repository.js';
 
 const params = (): SearchSqlParams => ({
@@ -65,5 +66,153 @@ describe('репозиторий поиска: счётчики и таймау�
     tx.$queryRaw.mockRejectedValueOnce(new Error('canceling statement due to statement timeout'));
 
     await expect(repo.search(params())).rejects.toBeInstanceOf(DomainException);
+  });
+
+  it('при 0 FTS-совпадений по вложениям и слове ≥ 5 букв запускает мягкий pg_trgm fallback с порогом 0.55 (#1250)', async () => {
+    const { repo, tx } = repositoryWith();
+    const msgId = '22222222-2222-4222-8222-222222222222';
+    tx.$queryRaw
+      // Фаза 1: FTS по вложениям = 0
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 0, fts_cnt: 0, att_fts_cnt: 0 }])
+      // Мягкий pg_trgm fallback по file_text_pages
+      .mockResolvedValueOnce([
+        {
+          source_type: 'message',
+          source_id: msgId,
+          sim: 0.72,
+          page: 1,
+          file_kind: 'image',
+          page_text: 'Схема реконструции кровли корпуса 2',
+        },
+      ])
+      // Фаза 2: пересчёт счётчиков с найденным триграммным кандидатом
+      .mockResolvedValueOnce([{ source_type: 'message', cnt: 1, fts_cnt: 0, att_fts_cnt: 0 }])
+      // Страница выдачи
+      .mockResolvedValueOnce([
+        {
+          source_type: 'message',
+          source_id: msgId,
+          title: '',
+          body: 'screen.png',
+          payload: {},
+          source_created_at: new Date(),
+          author_id: null,
+          participant_ids: [],
+          score_int: 35000,
+          exact_leg: false,
+          fts_leg: false,
+          trgm_leg: true,
+          cp_leg: false,
+          title_hit: false,
+          body_hit: false,
+          number_hit: false,
+          recent_hit: false,
+          body_headline: '',
+        },
+      ]);
+
+    const result = await repo.search({
+      ...params(),
+      q: 'реконструкция',
+      enabledTypes: ['message'],
+      types: ['message'],
+    });
+
+    expect(tx.$executeRawUnsafe).toHaveBeenCalledWith(
+      'SET LOCAL pg_trgm.word_similarity_threshold = 0.55',
+    );
+    expect(tx.$executeRawUnsafe).toHaveBeenLastCalledWith(
+      'SET LOCAL pg_trgm.word_similarity_threshold = 0.4',
+    );
+    expect(result.rows[0]?.body_headline).toContain('[скриншот]');
+    expect(result.rows[0]?.body_hit).toBe(true);
+  });
+
+  it('findVectorCandidates выставляет set_config и маппит чанки, findSemanticDocsByKeys догружает документы (#1252)', async () => {
+    const tx = {
+      $executeRaw: vi.fn(async () => 0),
+      $queryRaw: vi.fn(async () => [
+        {
+          source_type: 'kb_page',
+          source_id: '33333333-3333-4333-8333-333333333333',
+          file_id: null,
+          page: null,
+          heading_slug: 'glava',
+          heading_path: 'Раздел → Глава',
+          context_prefix: '[БЗ]',
+          content: 'Текст главы',
+          similarity: 0.91,
+          file_kind: null,
+        },
+      ]),
+    };
+    const prisma = {
+      $transaction: vi.fn(async (fn: (client: typeof tx) => unknown) => fn(tx)),
+    };
+    const repo = new SearchRepository(prisma as never);
+    const hits = await repo.findVectorCandidates(params(), {
+      queryVector: [0.6, 0.8],
+      embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
+      docLimit: 40,
+    });
+    // 4 параметризованных set_config (statement_timeout, iterative_scan, max_scan_tuples, ef_search).
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(4);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.headingSlug).toBe('glava');
+
+    expect(await repo.findSemanticDocsByKeys(params(), [])).toEqual([]);
+    tx.$queryRaw.mockResolvedValueOnce([
+      {
+        source_type: 'kb_page',
+        source_id: '33333333-3333-4333-8333-333333333333',
+        title: 'Регламент',
+        body: 'Тело',
+        payload: {},
+        source_created_at: new Date(),
+        author_id: null,
+        participant_ids: [],
+        recent_hit: false,
+      } as never,
+    ]);
+    const docs = await repo.findSemanticDocsByKeys(params(), [
+      { sourceType: 'kb_page', sourceId: '33333333-3333-4333-8333-333333333333' },
+    ]);
+    // 4 set_config в findVectorCandidates + 1 set_config statement_timeout в findSemanticDocsByKeys.
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(5);
+    expect(docs).toHaveLength(1);
+  });
+
+  it('порог < 5 FTS считается строго по выбранным types (нет total:0 при опечатке в project, #1264)', async () => {
+    const { repo, tx } = repositoryWith();
+    tx.$queryRaw
+      // В message 12 FTS-совпадений, но в выбранном project — 0 → фаза 2 с триграммами обязана запуститься!
+      .mockResolvedValueOnce([
+        { source_type: 'message', cnt: 12, fts_cnt: 12, att_fts_cnt: 0 },
+        { source_type: 'project', cnt: 0, fts_cnt: 0, att_fts_cnt: 0 },
+      ])
+      .mockResolvedValueOnce([
+        { source_type: 'message', cnt: 12, fts_cnt: 12, att_fts_cnt: 0 },
+        { source_type: 'project', cnt: 1, fts_cnt: 0, att_fts_cnt: 0 },
+      ])
+      .mockResolvedValueOnce([]);
+
+    const result = await repo.search({
+      ...params(),
+      enabledTypes: ['message', 'project'],
+      types: ['project'],
+    });
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(3);
+    expect(result.counts.find((c) => c.source_type === 'project')?.cnt).toBe(1);
+  });
+
+  it('buildVectorCandidatesSql использует литерал kb_page для partial HNSW, LEFT JOIN file_objects и distance + 0 (#1264)', () => {
+    const kbSql = buildVectorCandidatesSql(
+      { ...params(), enabledTypes: ['kb_page'], types: ['kb_page'] },
+      { vectorLiteral: '[0.6,0.8]', embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M', docLimit: 20 },
+    );
+    expect(kbSql.sql).toContain("sc.source_type = 'kb_page'");
+    expect(kbSql.sql).toContain('LEFT JOIN file_objects fo');
+    expect(kbSql.sql).toContain("fo.scan_status <> 'infected'");
+    expect(kbSql.sql).toContain('ORDER BY b.distance + 0 ASC');
   });
 });

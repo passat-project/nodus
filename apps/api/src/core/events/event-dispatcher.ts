@@ -4,6 +4,7 @@ import { PinoLogger } from 'nestjs-pino';
 import { DIRECTORY_EVENTS, type DomainEvent, type DomainEventHandler } from '@nodus/contracts';
 
 import { PrismaService } from '../database/prisma.service.js';
+import { isWorkersDisabled } from '../redis/bullmq-helpers.js';
 
 /** Размер батча и период опроса outbox. */
 const BATCH_SIZE = 50;
@@ -104,6 +105,9 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     this.registerHandlers();
+    // В CLI (`NODUS_WORKERS_DISABLED=1`) фоновый поллер outbox не стартуем, чтобы
+    // не вступать в гонку с основным API-процессом (#1264).
+    if (isWorkersDisabled()) return;
     this.timer = setInterval(() => {
       // Фоновый тик при живом проходе — пропуск, не очередь (медленный
       // обработчик не копит ожидающие тики); ждёт только ручной вход.

@@ -82,9 +82,10 @@ export class LettersRepository {
    *  может быть несколько ролей (#463), для видимости он один. */
   async participantsOf(
     letterIds: readonly string[],
+    tx?: TransactionClient,
   ): Promise<{ letterId: string; userId: string }[]> {
     if (letterIds.length === 0) return [];
-    const rows = await this.prisma.letterParticipant.findMany({
+    const rows = await (tx ?? this.prisma).letterParticipant.findMany({
       where: { letterId: { in: [...letterIds] } },
       select: { letterId: true, userId: true },
     });
@@ -262,7 +263,7 @@ export class LettersRepository {
     await tx.letter.update({ where: { id }, data });
   }
 
-  /** Файлы письма для удаления объектов хранилища (спам, Р12). */
+  /** Файлы письма для удаления объектов хранилища (спам, Р12) и сброса OCR (ADR-0050). */
   fileIds(letterId: string, tx?: TransactionClient): Promise<string[]> {
     return (tx ?? this.prisma).letterAttachment
       .findMany({ where: { letterId }, select: { fileId: true } })
@@ -501,7 +502,10 @@ export class LettersRepository {
   }
 
   /** Строки видимости пачкой (счётчик CRM, дерево): без файлов и атрибутов. */
-  visibilityRows(letterIds: readonly string[]): Promise<
+  visibilityRows(
+    letterIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<
     {
       id: string;
       direction: string;
@@ -518,7 +522,7 @@ export class LettersRepository {
     }[]
   > {
     if (letterIds.length === 0) return Promise.resolve([]);
-    return this.prisma.letter.findMany({
+    return (tx ?? this.prisma).letter.findMany({
       where: { id: { in: [...letterIds] } },
       select: {
         id: true,

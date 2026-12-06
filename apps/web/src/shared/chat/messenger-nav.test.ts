@@ -7,10 +7,13 @@ import {
   messengerTabSearch,
   resolveChatTab,
   stageMessengerConversation,
+  stageMessengerNavigation,
   stageMessengerThread,
   subscribeMessengerConversation,
+  subscribeMessengerNavigation,
   subscribeMessengerThread,
   takeMessengerConversation,
+  takeMessengerNavigation,
   takeMessengerThread,
 } from './messenger-nav.js';
 
@@ -22,24 +25,48 @@ const OTHER = '00000000-0000-4000-8000-0000000000c2';
 const THREAD = '00000000-0000-4000-8000-000000000071';
 
 describe('messenger-nav', () => {
-  it('потребление одноразовое и только своей беседы', () => {
-    expect(takeMessengerThread(OTHER)).toBe(null);
+  it('потребление одноразовое и только своей беседы: undefined — нет пристойки, null — явный сброс треда (#1264)', () => {
+    expect(takeMessengerThread(OTHER)).toBeUndefined();
     stageMessengerThread(CONV, THREAD);
-    expect(takeMessengerThread(OTHER)).toBe(null);
+    expect(takeMessengerThread(OTHER)).toBeUndefined();
     expect(takeMessengerThread(CONV)).toBe(THREAD);
-    expect(takeMessengerThread(CONV)).toBe(null);
+    expect(takeMessengerThread(CONV)).toBeUndefined();
+
+    // Явная пристойка `null` (переход к сообщению основной ленты) отличается от отсутствия (`undefined`).
+    stageMessengerThread(CONV, null);
+    expect(takeMessengerThread(OTHER)).toBeUndefined();
+    expect(takeMessengerThread(CONV)).toBeNull();
+    expect(takeMessengerThread(CONV)).toBeUndefined();
   });
 
-  it('подписка живой карточки срабатывает на пристойку её беседы', () => {
-    const seen: (string | null)[] = [];
+  it('подписка живой карточки срабатывает на пристойку её беседы (вкл. явный сброс null)', () => {
+    const seen: (string | null | undefined)[] = [];
     const unsub = subscribeMessengerThread(() => seen.push(takeMessengerThread(CONV)));
-    stageMessengerThread(OTHER, THREAD); // чужая беседа — колбэк молчит (null)
-    expect(seen).toEqual([null]);
+    stageMessengerThread(OTHER, THREAD); // чужая беседа — пристойки для CONV нет (undefined)
+    expect(seen).toEqual([undefined]);
     stageMessengerThread(CONV, THREAD);
-    expect(seen).toEqual([null, THREAD]); // потреблено сразу, no-op openCard не мешает
+    expect(seen).toEqual([undefined, THREAD]); // потреблено сразу, no-op openCard не мешает
+    stageMessengerThread(CONV, null);
+    expect(seen).toEqual([undefined, THREAD, null]);
     unsub();
     stageMessengerThread(CONV, THREAD); // после отписки — ждёт нового потребителя
     expect(takeMessengerThread(CONV)).toBe(THREAD);
+  });
+
+  it('навигация живой карточки мессенджера: одноразовая, с подпиской и поддержкой null (#1264)', () => {
+    expect(takeMessengerNavigation()).toBeNull();
+    stageMessengerNavigation(CONV, THREAD);
+    expect(takeMessengerNavigation()).toEqual({ conversationId: CONV, threadRootId: THREAD });
+    expect(takeMessengerNavigation()).toBeNull();
+
+    const received: unknown[] = [];
+    const unsub = subscribeMessengerNavigation(() => received.push(takeMessengerNavigation()));
+    stageMessengerNavigation(CONV, null);
+    expect(received).toEqual([{ conversationId: CONV, threadRootId: null }]);
+    unsub();
+    stageMessengerNavigation(OTHER, THREAD);
+    expect(received).toHaveLength(1);
+    expect(takeMessengerNavigation()).toEqual({ conversationId: OTHER, threadRootId: THREAD });
   });
 
   it('отписка снимает слушателя', () => {

@@ -125,7 +125,7 @@ describe('DirectoryDashboardProvider (#1201)', () => {
           id: 'd-1',
           label: 'Конструкторский отдел',
           value: 42,
-          linkTo: '/employees?view=structure',
+          linkTo: '/company?view=structure',
         },
         { id: 'no-department', label: 'Без подразделения', value: 5 },
       ],

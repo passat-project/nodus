@@ -64,3 +64,15 @@ export const attachmentRenameSchema = z.object({
 });
 
 export type AttachmentRename = z.infer<typeof attachmentRenameSchema>;
+
+/** POST /chat/conversations/:id/messages/:messageId/attachments/:attachmentId/transcribe —
+ *  повторный запуск транскрибации голосового после ошибки (`failed` → `pending`, #1241).
+ *  Если расшифровка уже завершилась к моменту запроса, сервер возвращает `ready`
+ *  вместе с текстом, чтобы клиент мог применить результат без лишнего рефетча. */
+export const voiceTranscribeRetryResultSchema = z.object({
+  attachmentId: z.uuid(),
+  transcriptStatus: voiceTranscriptStatusSchema,
+  transcriptText: z.string().nullable().optional(),
+});
+
+export type VoiceTranscribeRetryResult = z.infer<typeof voiceTranscribeRetryResultSchema>;

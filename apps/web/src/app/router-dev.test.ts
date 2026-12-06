@@ -57,12 +57,17 @@ describe('router: dev-галерея', () => {
     }
   });
 
-  it('маршруты Базы знаний вложены под единый родительский /kb (#1219)', () => {
-    const spacesRoute = router.routesByPath['/kb/spaces/$spaceId'];
-    const pagesRoute = router.routesByPath['/kb/pages/$pageId'];
+  it('маршруты Базы знаний вложены под единый родительский /company, legacy /kb и /employees удалены (#1239)', () => {
+    const kbRoute = router.routesByPath['/company/kb'];
+    const spacesRoute = router.routesByPath['/company/kb/spaces/$spaceId'];
+    const pagesRoute = router.routesByPath['/company/kb/pages/$pageId'];
+    expect(kbRoute).toBeDefined();
     expect(spacesRoute).toBeDefined();
     expect(pagesRoute).toBeDefined();
-    expect(spacesRoute?.parentRoute.fullPath).toBe('/kb');
-    expect(pagesRoute?.parentRoute.fullPath).toBe('/kb');
+    expect(kbRoute?.parentRoute.fullPath).toBe('/company');
+    expect(spacesRoute?.parentRoute.fullPath).toBe('/company');
+    expect(pagesRoute?.parentRoute.fullPath).toBe('/company');
+    expect(Object.keys(router.routesByPath)).not.toContain('/kb');
+    expect(Object.keys(router.routesByPath)).not.toContain('/employees');
   });
 });

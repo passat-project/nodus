@@ -64,11 +64,26 @@ vi.mock('./task-card-skeleton.js', () => ({ TaskCardSkeleton: () => <div>ске�
 afterEach(cleanup);
 
 describe('карточка задачи', () => {
-  it('рендерит данные/вкладки и переключает ветку и «О задаче»', () => {
-    render(<TaskCard taskId="task-1" />);
-    expect(screen.getByRole('button', { name: 'ветка' })).not.toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'ветка' }));
-    expect(screen.getByRole('button', { name: 'о задаче' })).not.toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'о задаче' }));
+  it('рендерит данные/вкладки и переключает ветку и «О задаче» с плавным переходом ширины (#1266)', () => {
+    const spy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
+    try {
+      const { container } = render(<TaskCard taskId="task-1" />);
+      const animated = [...container.querySelectorAll<HTMLElement>('[aria-hidden]')];
+      // Обёртки ветки и «О задаче» смонтированы с первого кадра в покое (0px) с единым transition.
+      expect(animated.length).toBeGreaterThanOrEqual(2);
+      for (const el of animated) {
+        expect(el.className).toContain('duration-[240ms]');
+        expect(el.className).toContain('ease-[cubic-bezier(0.32,0.72,0,1)]');
+        expect(el.style.width).toBe('0px');
+      }
+
+      expect(screen.getByRole('button', { name: 'ветка' })).not.toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'ветка' }));
+      expect(screen.getByRole('button', { name: 'о задаче' })).not.toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'о задаче' }));
+      expect(screen.getByText('о задаче', { selector: 'div' })).not.toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

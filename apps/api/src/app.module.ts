@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { AiSearchModule } from './core/ai-search/ai-search.module.js';
 import { AuditModule } from './core/audit/audit.module.js';
 import { CryptoModule } from './core/crypto/crypto.module.js';
 import { DatabaseModule } from './core/database/database.module.js';
@@ -11,7 +12,9 @@ import { PermissionGuard } from './core/guards/permission.guard.js';
 import { AuditInterceptor } from './core/interceptors/audit.interceptor.js';
 import { IdempotencyInterceptor } from './core/interceptors/idempotency.interceptor.js';
 import { LoggingModule } from './core/logging/logging.module.js';
+import { OcrModule } from './core/ocr/ocr.module.js';
 import { RedisModule } from './core/redis/redis.module.js';
+import { SttModule } from './core/stt/stt.module.js';
 import { HealthModule } from './health/health.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { JwtAuthGuard } from './modules/auth/jwt-auth.guard.js';
@@ -44,6 +47,9 @@ import { WorkflowsModule } from './modules/workflows/workflows.module.js';
     LoggingModule,
     DatabaseModule,
     RedisModule,
+    SttModule,
+    OcrModule,
+    AiSearchModule,
     CryptoModule,
     EventsModule,
     FeatureFlagsModule,

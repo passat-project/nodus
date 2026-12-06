@@ -1,7 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { extractMarkdownToc, extractPlainTextFromMarkdown } from '@nodus/contracts';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
+import {
+  FILE_OBJECT_READER,
+  type FileObjectReader,
+} from '../../core/ports/file-object-reader.port.js';
+import { FILE_TEXT_READER, type FileTextReader } from '../../core/ports/file-text-reader.port.js';
 import {
   SEARCH_SOURCE_LIMITS,
   type SearchScanCursor,
@@ -11,7 +16,7 @@ import {
 } from '../../core/ports/search-source.port.js';
 import { buildBreadcrumbsForNode, formatPathLabel, type KbPathNode } from './kb-content.utils.js';
 
-/** Выборка страницы БЗ для построения строки поисковой проекции. */
+/** Выборка страницы БЗ для построения строки поисковой проекции (включая вложения `#1250`). */
 const searchPageSelect = {
   id: true,
   spaceId: true,
@@ -22,6 +27,7 @@ const searchPageSelect = {
   authorId: true,
   createdAt: true,
   updatedAt: true,
+  files: { select: { fileId: true } },
   space: {
     select: {
       id: true,
@@ -42,6 +48,7 @@ type SearchPageRow = {
   authorId: string;
   createdAt: Date;
   updatedAt: Date;
+  files?: readonly { fileId: string }[];
   space: {
     id: string;
     kind: string;
@@ -49,6 +56,9 @@ type SearchPageRow = {
     archivedAt: Date | null;
   };
 };
+
+/** Потолок знаков выдержки вложения статьи БЗ в `search_documents.body`. */
+const KB_ATTACHMENT_EXCERPT_CHARS = 1_500;
 
 /** Узел дерева БЗ со статусом для проверки цепочки опубликованных предков в поиске. */
 interface KbSearchTreeNode extends KbPathNode {
@@ -90,7 +100,21 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
   static readonly searchSourceType = 'kb_page' as const;
   readonly searchSourceType = KbSearchSourceProvider.searchSourceType;
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() @Inject(FILE_OBJECT_READER) private readonly files?: FileObjectReader,
+    @Optional() @Inject(FILE_TEXT_READER) private readonly fileTexts?: FileTextReader,
+  ) {}
+
+  /** Переиндексация опубликованных статей БЗ, к которым прикреплён файл после OCR (#1250). */
+  async loadByFile(fileId: string): Promise<SearchSourceDocument[]> {
+    const rows = await this.prisma.kbPage.findMany({
+      where: { kind: 'page', files: { some: { fileId } } },
+      select: searchPageSelect,
+    });
+    if (rows.length === 0) return [];
+    return this.buildDocuments(rows);
+  }
 
   /** Загружает указанные страницы БЗ по ID для точечной переиндексации. */
   async load(ids: string[]): Promise<SearchSourceDocument[]> {
@@ -102,7 +126,10 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
     });
     const byId = new Map(rows.map((row) => [row.id, row]));
     const activeRows = rows.filter((row) => this.isIndexable(row));
-    const trees = await this.loadTreesBySpaceIds(activeRows.map((row) => row.spaceId));
+    const [trees, attachmentsMeta] = await Promise.all([
+      this.loadTreesBySpaceIds(activeRows.map((row) => row.spaceId)),
+      this.loadAttachmentsMeta(activeRows),
+    ]);
 
     const docs: SearchSourceDocument[] = [];
     for (const id of uniqueIds) {
@@ -117,7 +144,7 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
         });
         continue;
       }
-      docs.push(this.toSearchRow(row, tree));
+      docs.push(this.toSearchRow(row, tree, attachmentsMeta));
     }
     return docs;
   }
@@ -147,20 +174,7 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
 
     const hasMore = rows.length > limit;
     const pageRows = hasMore ? rows.slice(0, limit) : rows;
-    const activeRows = pageRows.filter((row) => this.isIndexable(row));
-    const trees = await this.loadTreesBySpaceIds(activeRows.map((row) => row.spaceId));
-    const docs = pageRows.map((row): SearchSourceDocument => {
-      const tree = trees.get(row.spaceId);
-      if (!this.isIndexable(row) || !hasOnlyPublishedAncestors(row.id, tree)) {
-        return {
-          type: 'kb_page',
-          id: row.id,
-          deleted: true,
-          sourceUpdatedAt: row.updatedAt,
-        };
-      }
-      return this.toSearchRow(row, tree);
-    });
+    const docs = await this.buildDocuments(pageRows);
     const last = pageRows[pageRows.length - 1];
 
     return {
@@ -176,10 +190,17 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
       select: searchPageSelect,
     });
     if (rows.length === 0) return [];
-    const activeRows = rows.filter((row) => this.isIndexable(row));
-    const trees = await this.loadTreesBySpaceIds(activeRows.length > 0 ? [spaceId] : []);
+    return this.buildDocuments(rows);
+  }
 
-    return rows.map((row) => {
+  /** Батчевая сборка поисковых строк и tombstones для списка загруженных страниц БЗ. */
+  private async buildDocuments(rows: readonly SearchPageRow[]): Promise<SearchSourceDocument[]> {
+    const activeRows = rows.filter((row) => this.isIndexable(row));
+    const [trees, attachmentsMeta] = await Promise.all([
+      this.loadTreesBySpaceIds(activeRows.map((row) => row.spaceId)),
+      this.loadAttachmentsMeta(activeRows),
+    ]);
+    return rows.map((row): SearchSourceDocument => {
       const tree = trees.get(row.spaceId);
       if (!this.isIndexable(row) || !hasOnlyPublishedAncestors(row.id, tree)) {
         return {
@@ -189,8 +210,31 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
           sourceUpdatedAt: row.updatedAt,
         };
       }
-      return this.toSearchRow(row, tree);
+      return this.toSearchRow(row, tree, attachmentsMeta);
     });
+  }
+
+  /** Батчево загружает имена и текстовые выдержки вложений через порты модуля `files` (I3/I6). */
+  private async loadAttachmentsMeta(rows: readonly SearchPageRow[]): Promise<{
+    names: ReadonlyMap<string, string>;
+    excerpts: ReadonlyMap<string, string>;
+  }> {
+    const fileIds = [
+      ...new Set(rows.flatMap((row) => (row.files ?? []).map((entry) => entry.fileId))),
+    ];
+    if (fileIds.length === 0) {
+      return { names: new Map(), excerpts: new Map() };
+    }
+    const [refs, excerptRows] = await Promise.all([
+      this.files ? this.files.refs(fileIds) : Promise.resolve([]),
+      this.fileTexts
+        ? this.fileTexts.excerpts(fileIds, KB_ATTACHMENT_EXCERPT_CHARS)
+        : Promise.resolve([]),
+    ]);
+    return {
+      names: new Map(refs.map((file) => [file.id, file.name])),
+      excerpts: new Map(excerptRows.map((entry) => [entry.fileId, entry.excerpt])),
+    };
   }
 
   /** Определяет, должна ли страница попадать в индекс единого поиска. */
@@ -202,15 +246,30 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
   private toSearchRow(
     row: SearchPageRow,
     treeById: ReadonlyMap<string, KbPathNode> | undefined,
+    attachmentsMeta: {
+      names: ReadonlyMap<string, string>;
+      excerpts: ReadonlyMap<string, string>;
+    },
   ): SearchSourceDocument {
     const pathLabel = treeById ? formatPathLabel(buildBreadcrumbsForNode(row.id, treeById)) : '';
     const headings = extractMarkdownToc(row.contentMarkdown)
       .map((item) => item.title)
       .join(' ');
-    const plainBody = extractPlainTextFromMarkdown(row.contentMarkdown).slice(
-      0,
-      SEARCH_SOURCE_LIMITS.body,
-    );
+    const attachmentFileIds = [...new Set((row.files ?? []).map((entry) => entry.fileId))];
+    const fileNames = attachmentFileIds
+      .map((id) => attachmentsMeta.names.get(id))
+      .filter((name): name is string => Boolean(name));
+    const attachmentTexts = attachmentFileIds
+      .map((id) => attachmentsMeta.excerpts.get(id))
+      .filter((text): text is string => Boolean(text));
+    const plainBody = [
+      extractPlainTextFromMarkdown(row.contentMarkdown),
+      ...fileNames,
+      ...attachmentTexts,
+    ]
+      .filter(Boolean)
+      .join('\n')
+      .slice(0, SEARCH_SOURCE_LIMITS.body);
     const keywords = [pathLabel, headings].filter(Boolean).join(' ').slice(0, 1_000);
 
     return {
@@ -225,6 +284,8 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
       counterpartyId: null,
       authorId: row.authorId,
       participantIds: [],
+      attachmentFileIds,
+      chunkMarkdown: row.contentMarkdown,
       confidential: false,
       registered: true,
       aclKind: 'kb',

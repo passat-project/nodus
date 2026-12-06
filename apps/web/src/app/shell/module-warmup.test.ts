@@ -84,8 +84,7 @@ describe('module-warmup: план и ход прогрева (#1051)', () => {
       'crm',
       'projects',
       'chat',
-      'kb',
-      'employees',
+      'company',
       'automation',
       'pdf',
     ]);
@@ -107,8 +106,7 @@ describe('module-warmup: план и ход прогрева (#1051)', () => {
       'letters',
       'crm',
       'projects',
-      'kb',
-      'employees',
+      'company',
       'automation',
       'pdf',
     ]);

@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SmtpOutboxTransport, type SmtpOutboxJob } from './smtp-outbox.transport.js';
 import { MailReceptionConfig } from './mail-reception.config.js';
@@ -8,12 +8,10 @@ const sendMail = vi.fn();
 
 vi.mock('ioredis', () => {
   const FakeRedis = class {
-    // Совместим с watchRedisClient из createRedisClient/duplicateRedisClient (DATA-13).
-    on(): this {
-      return this;
-    }
+    on = vi.fn().mockReturnThis();
+    ping = vi.fn(async () => 'PONG');
     duplicate() {
-      return new FakeRedis() as never;
+      return new FakeRedis();
     }
     disconnect(): void {
       return undefined;
@@ -28,7 +26,12 @@ vi.mock('bullmq', async (importOriginal) => {
     close = vi.fn();
     upsertJobScheduler = vi.fn();
   };
-  const FakeWorker = class {};
+  const workerOn = vi.fn();
+  const workerClose = vi.fn(async () => undefined);
+  const FakeWorker = class {
+    on = workerOn;
+    close = workerClose;
+  };
   return { ...actual, Queue: FakeQueue, Worker: FakeWorker };
 });
 vi.mock('nodemailer', () => ({
@@ -47,7 +50,7 @@ const JOB: SmtpOutboxJob = {
   attachmentFileIds: [],
 };
 
-function makeTransport() {
+function makeTransport(storageGet = vi.fn(async () => null)) {
   const events: { type: string; payload: Record<string, unknown> }[] = [];
   const transport = new SmtpOutboxTransport(
     new MailReceptionConfig({
@@ -63,9 +66,7 @@ function makeTransport() {
         events.push({ type, payload });
       },
     } as never,
-    {
-      get: async () => null,
-    } as never,
+    { get: storageGet } as never,
     { setContext() {}, info() {}, warn() {}, error() {} } as never,
   );
   const send = (transport as unknown as { send: (job: unknown) => Promise<unknown> }).send.bind(
@@ -82,6 +83,10 @@ describe('SmtpOutboxTransport: повторы и провалы (#56, Р7)', () 
   beforeEach(() => {
     vi.clearAllMocks();
     sendMail.mockReset();
+  });
+
+  afterEach(() => {
+    delete process.env.NODUS_WORKERS_DISABLED;
   });
 
   it('успех: messageId/accepted/rejected — для записи Message-ID (#464)', async () => {
@@ -199,5 +204,57 @@ describe('SmtpOutboxTransport: повторы и провалы (#56, Р7)', () 
       }),
     );
     expect(sendMail.mock.calls[0]![0]).not.toHaveProperty('cc');
+  });
+
+  it('onModuleInit уважает NODUS_WORKERS_DISABLED, создаёт отдельное worker-соединение и закрывает его (#1264)', async () => {
+    const { transport } = makeTransport();
+    process.env.NODUS_WORKERS_DISABLED = '1';
+    await transport.onModuleInit();
+    expect((transport as unknown as { worker?: unknown }).worker).toBeUndefined();
+
+    delete process.env.NODUS_WORKERS_DISABLED;
+    await transport.onModuleInit();
+    expect((transport as unknown as { worker?: unknown }).worker).toBeDefined();
+    expect((transport as unknown as { workerConnection?: unknown }).workerConnection).toBeDefined();
+    await transport.onModuleDestroy();
+  });
+
+  it('читает вложения потоком, ограничивает размер (заявленный и фактический) и закрывает S3-поток в finally (#1264)', async () => {
+    const okStream = Readable.from([Buffer.from('PDF-content')]);
+    const bigDeclaredStream = Readable.from([Buffer.from('x')]);
+    const bigActualStream = Readable.from([
+      Buffer.alloc(30 * 1024 * 1024, 0x61),
+      Buffer.alloc(25 * 1024 * 1024, 0x62),
+    ]);
+    const storageGet = vi
+      .fn()
+      .mockResolvedValueOnce({ name: 'a.pdf', mime: 'application/pdf', size: 11, stream: okStream })
+      .mockResolvedValueOnce({
+        name: 'huge.pdf',
+        mime: 'application/pdf',
+        size: 60 * 1024 * 1024,
+        stream: bigDeclaredStream,
+      })
+      .mockResolvedValueOnce({
+        name: 'liar.pdf',
+        mime: 'application/pdf',
+        size: 100,
+        stream: bigActualStream,
+      });
+
+    const { send } = makeTransport(storageGet);
+    sendMail.mockResolvedValue({ messageId: '<ok>', accepted: ['a@b.by'], rejected: [] });
+    await send({ data: { ...JOB, attachmentFileIds: ['f-ok'] }, attemptsMade: 0 });
+    expect(okStream.destroyed).toBe(true);
+
+    await expect(
+      send({ data: { ...JOB, attachmentFileIds: ['f-huge'] }, attemptsMade: 0 }),
+    ).rejects.toThrow('SMTP 5xx');
+    expect(bigDeclaredStream.destroyed).toBe(true);
+
+    await expect(
+      send({ data: { ...JOB, attachmentFileIds: ['f-liar'] }, attemptsMade: 0 }),
+    ).rejects.toThrow('SMTP 5xx');
+    expect(bigActualStream.destroyed).toBe(true);
   });
 });

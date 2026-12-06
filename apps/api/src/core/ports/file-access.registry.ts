@@ -1,6 +1,7 @@
 import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { DiscoveryService } from '@nestjs/core';
 
+import type { TransactionClient } from '../database/transaction-runner.js';
 import type { FileAccessContributor } from './file-access.port.js';
 
 /**
@@ -30,6 +31,32 @@ export class FileAccessRegistry implements OnModuleInit {
   /** Контрибьюторы контекстов (порядок обхода провайдеров Nest). */
   contributors(): readonly FileAccessContributor[] {
     return this.items;
+  }
+
+  /**
+   * Системная проверка приватности для фонового OCR (#1246, ADR-0050):
+   * возвращает `true`, если хотя бы один контекст-владелец запрещает хранение
+   * текста файла at rest (например, конфиденциальное или удалённое письмо/задача).
+   */
+  async isTextDenied(fileId: string, tx?: TransactionClient): Promise<boolean> {
+    for (const contributor of this.items) {
+      if (typeof contributor.isTextDenied !== 'function') continue;
+      if (await contributor.isTextDenied(fileId, tx)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Возвращает подмножество `fileIds`, для которых хотя бы один контекст запрещает
+   * хранение и индексацию текста at rest (ADR-0050, #1264 — защита от пересланных копий).
+   */
+  async filterTextDenied(fileIds: readonly string[], tx?: TransactionClient): Promise<Set<string>> {
+    const unique = [...new Set(fileIds)];
+    const denied = new Set<string>();
+    for (const fileId of unique) {
+      if (await this.isTextDenied(fileId, tx)) denied.add(fileId);
+    }
+    return denied;
   }
 }
 

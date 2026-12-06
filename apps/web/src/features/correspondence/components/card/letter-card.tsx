@@ -8,15 +8,23 @@ import { ApiError } from '../../../../shared/api-client.js';
 import { useReadEntityNotifications } from '../../../../shared/api/read-entity-notifications.js';
 import { useLetterConversation } from '../../../../shared/chat/chat-queries.js';
 import { ChatSidePanel } from '../../../../shared/chat/chat-side-panel.js';
+import {
+  CardBranchSlot,
+  CardBranchSplitter,
+} from '../../../../shared/ui/entity-card/card-branch-slot.js';
 import { CardDataColumn } from '../../../../shared/ui/entity-card/card-data-column.js';
 import { CardDataSplitter } from '../../../../shared/ui/entity-card/card-data-splitter.js';
 import { CardLayoutButton } from '../../../../shared/ui/entity-card/card-layout-button.js';
 import { PANEL_HIDDEN_HINT } from '../../../../shared/ui/entity-card/card-width-hint.js';
-import { solveCardWidths } from '../../../../shared/ui/entity-card/card-tabs-width.js';
+import {
+  CARD_TAB_WIDTH,
+  solveCardWidths,
+} from '../../../../shared/ui/entity-card/card-tabs-width.js';
 import {
   mergeAllGroups,
   splitActiveTab,
 } from '../../../../shared/ui/entity-card/card-tabs-actions.js';
+import { DRAWER_WIDTH_TRANSITION } from '../../../../shared/ui/panel/drawer-motion.js';
 import { useElementWidth } from '../../../../shared/ui/use-element-width.js';
 import { useDeleteSpamLetter, useJoinLetter } from '../../api/letters-mutations.js';
 import { useMarkLetterViewed } from '../../api/mark-letter-viewed.js';
@@ -70,7 +78,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
     panelRef: branchRef,
     chatRef: noChatRef,
   });
-  const branchActualW = useElementWidth(branchRef);
+  const [dataDragging, setDataDragging] = useState(false);
 
   const {
     tabHost,
@@ -87,7 +95,9 @@ export function LetterCard({ letterId }: { letterId: string }) {
 
   const branchRendered =
     branch.open && rowWidth >= 320 + 420 + Math.min(branchWidth.branchW, rowWidth / 2);
-  const effectiveBranchW = branchRendered ? branchActualW : 0;
+  // Передаём целевую ширину ветки в solver, чтобы плавный CSS-выезд не
+  // пересчитывал раскладку на каждый кадр (#1266).
+  const effectiveBranchW = branchRendered ? branchWidth.branchW : 0;
   const chatActive = state.groups.some((group) => group.active === 'chat');
   const panelRequested = cardTabs.panelOpen && chatActive && Boolean(conversation);
   const solved = useMemo(
@@ -130,43 +140,39 @@ export function LetterCard({ letterId }: { letterId: string }) {
   return (
     <div className="flex h-full min-w-0 flex-col">
       <div ref={rowRef} className="relative flex min-h-0 min-w-0 flex-1">
-        <div
-          ref={branchRef}
-          className="min-h-0 shrink-0 overflow-hidden"
-          style={{ width: branchRendered ? branchWidth.branchW : 0 }}
+        <CardBranchSlot
+          branchRef={branchRef}
+          open={branchRendered}
+          width={branchWidth.branchW}
+          dragging={branchWidth.dragging}
+          mounted={branch.mounted}
         >
-          {branch.mounted ? (
-            <LetterRelationsDrawer
-              rootId={branch.rootId}
-              currentId={letterId}
-              canManage={letter.canManageRelations}
-              canBack={branch.canBack}
-              onBack={branch.back}
-              onNavigate={branch.navigate}
-              onClose={branch.close}
-            />
-          ) : null}
-        </div>
+          <LetterRelationsDrawer
+            rootId={branch.rootId}
+            currentId={letterId}
+            canManage={letter.canManageRelations}
+            canBack={branch.canBack}
+            onBack={branch.back}
+            onNavigate={branch.navigate}
+            onClose={branch.close}
+          />
+        </CardBranchSlot>
 
         <div
           ref={dataRef}
-          className="@container relative flex min-h-0 shrink-0 flex-col border-r border-border"
-          style={{ width: dataW, minWidth: dataW }}
+          className={cn(
+            '@container relative flex min-h-0 shrink-0 flex-col border-r border-border',
+            !dataDragging && DRAWER_WIDTH_TRANSITION,
+          )}
+          style={{ width: dataW, minWidth: CARD_TAB_WIDTH.dataMin }}
         >
           {branchRendered ? (
-            <div
+            <CardBranchSplitter
               onPointerDown={(event) =>
                 branchWidth.onDividerDown(event, { floor: 280, widthFor: (w) => w })
               }
               onDoubleClick={branchWidth.onDividerReset}
-              role="separator"
-              aria-orientation="vertical"
-              aria-label={ui.common.resizePanel}
-              title={ui.common.resizePanel}
-              className="group absolute top-0 left-0 z-20 h-full w-3 -translate-x-1/2 cursor-col-resize"
-            >
-              <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-port/60 opacity-0 transition-opacity group-hover:opacity-100" />
-            </div>
+            />
           ) : null}
           <CardDataColumn
             gutter={
@@ -204,6 +210,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
             max={dataMax}
             onCommit={cardTabs.setDataWidth}
             onReset={() => cardTabs.setDataWidth(340)}
+            onDraggingChange={setDataDragging}
           />
         </div>
 
@@ -247,15 +254,15 @@ export function LetterCard({ letterId }: { letterId: string }) {
           />
         </div>
 
-        {conversation && solved.panelRendered ? (
+        {conversation ? (
           <ChatSidePanel
             conversationId={conversation.id}
             conversation={conversation}
-            open
+            open={solved.panelRendered}
             onClose={() => cardTabs.setPanelOpen(false)}
             title={ui.chat.aboutChat}
             headerClass="h-10"
-            widthPx={solved.panelW}
+            widthPx={CARD_TAB_WIDTH.panelW}
           />
         ) : null}
       </div>

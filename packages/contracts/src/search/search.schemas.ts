@@ -53,9 +53,34 @@ export const searchSourceTypeSchema = z.enum([
 ]);
 export type SearchSourceType = z.infer<typeof searchSourceTypeSchema>;
 
+/** Режим поиска (#1252): мгновенный лексический (`instant`) или гибридный смысловой (`semantic`). */
+export const searchModeSchema = z.enum(['instant', 'semantic']);
+export type SearchMode = z.infer<typeof searchModeSchema>;
+
 /** Тип совпадения: точное/полнотекстовое или триграммное «похоже на». */
 export const searchMatchSchema = z.enum(['exact', 'similar']);
 export type SearchMatch = z.infer<typeof searchMatchSchema>;
+
+/** Источник лучшего совпадения для UI-меток (`[стр. N · скан]`, `[скриншот]`, `[голосовое]`, `[глава БЗ]`, #1252). */
+export const searchMatchSourceSchema = z.enum([
+  'title',
+  'body',
+  'attachment_pdf',
+  'attachment_image',
+  'voice',
+  'kb_section',
+  'semantic',
+]);
+export type SearchMatchSource = z.infer<typeof searchMatchSourceSchema>;
+
+/** Метаданные точки совпадения для прямой навигации к странице/главе (#1252). */
+export const searchMatchMetaSchema = z.object({
+  page: z.number().int().positive().optional(),
+  fileName: z.string().optional(),
+  headingSlug: z.string().optional(),
+  headingTitle: z.string().optional(),
+});
+export type SearchMatchMeta = z.infer<typeof searchMatchMetaSchema>;
 
 /** Почему результат оказался в выдаче (человеческие подписи — в i18n). */
 export const searchReasonSchema = z.enum([
@@ -97,14 +122,45 @@ const searchTypesParam = z.preprocess(
     .optional(),
 );
 
+/** `spaceIds` в query (#1250): CSV-список UUID баз знаний или массив.
+ *  На сервере пересекается с `KB_VISIBILITY_READER.readableSpaceIds` в pre-filter,
+ *  поэтому передача чужого UUID никогда не раскрывает закрытую базу знаний. */
+const searchSpaceIdsParam = z.preprocess(
+  (value) =>
+    typeof value === 'string'
+      ? value
+          .split(',')
+          .map((part) => part.trim())
+          .filter((part) => part !== '')
+      : value,
+  z
+    .array(z.uuid())
+    .min(1)
+    .max(50)
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: 'spaceIds must be unique',
+    })
+    .optional(),
+);
+
+/**
+ * Граница периода поиска (#1264): календарная дата `YYYY-MM-DD` (трактуется как
+ * UTC-день) или точный ISO-момент (например, локальная полночь пользователя в UTC,
+ * чтобы фильтр «Сегодня» работал корректно с 00:00 до 02:59 в часовых поясах UTC+N).
+ */
+const searchBoundarySchema = z.union([z.iso.datetime({ offset: true }), z.iso.date()]);
+
 /**
  * Запрос `GET /api/v1/search`. `q` обязателен (2..256, trim);
  * `types` — фильтр по источникам (`types=task,letter`), `projectId` — по
  * проекту (задачи, письма, проекты; сообщения в v1 проектом не фильтруются —
  * #952 N7), `conversationId` — по сообщениям одной беседы (поиск внутри
  * открытого чата, #956): строки других типов без `conversation_id` в такую
- * выдачу не попадают; `from`/`to` — по `sourceCreatedAt` включительно
- * (дни UTC), `cursor` — из `nextCursor`.
+ * выдачу не попадают; `spaceIds` — фильтр по конкретным базам знаний (#1250,
+ * пересекается с правами `KB_VISIBILITY_READER` в pre-filter: при передаче без
+ * `types` сужает выдачу до этих БЗ, при явном выборе нескольких `types` сужает
+ * ветку `kb_page`); `from`/`to` — по `sourceCreatedAt` (день UTC или ISO-момент),
+ * `cursor` — из `nextCursor`.
  */
 export const searchRequestSchema = z.object({
   q: z.string().trim().min(SEARCH_LIMITS.queryMin).max(SEARCH_LIMITS.queryMax),
@@ -113,8 +169,12 @@ export const searchRequestSchema = z.object({
   /** Фильтр «сообщения этой беседы» (#956). Видимость по-прежнему
    *  pre-filter членства: чужая беседа даёт пустую выдачу (не 403). */
   conversationId: z.uuid().optional(),
-  from: z.iso.date().optional(),
-  to: z.iso.date().optional(),
+  /** Фильтр по конкретным базам знаний (#1250); пересекается с доступными БЗ в pre-filter. */
+  spaceIds: searchSpaceIdsParam,
+  from: searchBoundarySchema.optional(),
+  to: searchBoundarySchema.optional(),
+  /** Режим поиска (#1252): `instant` (< 80 мс) по умолчанию или `semantic` (FTS + pgvector + RRF + реранкер). */
+  mode: searchModeSchema.default('instant'),
   sort: searchSortSchema.default('relevance'),
   cursor: z.string().min(1).max(512).optional(),
   limit: z.coerce.number().int().min(1).max(SEARCH_LIMITS.limitMax).default(20),
@@ -131,6 +191,12 @@ const searchHitBase = {
   snippet: z.string(),
   /** Относительная уверенность 0..1 (наружу не сырой скор). */
   score: z.number().min(0).max(1),
+  /** Откалиброванная оценка кросс-энкодера (0.00–0.99); заполняется ТОЛЬКО в `mode=semantic` (#1252). */
+  relevanceScore: z.number().min(0).max(1).nullable().optional(),
+  /** Источник совпадения для компактных меток UI (#1252). */
+  matchSource: searchMatchSourceSchema.optional(),
+  /** Метаданные совпадения (страница вложения, файл, глава БЗ) для прямой навигации (#1252). */
+  matchMeta: searchMatchMetaSchema.optional(),
   match: searchMatchSchema,
   /** Причины попадания (дедуплицированы сервером). */
   reasons: z.array(searchReasonSchema),
@@ -252,6 +318,12 @@ export const searchResponseSchema = z.object({
   totalCapped: z.boolean(),
   facets: searchFacetsSchema,
   hint: searchHintSchema.nullable(),
+  /** Фактический режим, в котором сформирован ответ (`instant` или `semantic`, #1252). */
+  mode: searchModeSchema,
+  /** Доступен ли локальный контур умного поиска (эмбеддер + реранкер) на сервере (#1252). */
+  semanticAvailable: z.boolean(),
+  /** true — запрошен `mode=semantic`, но локальный сервис был недоступен/упал по таймауту и выполнен fallback на `instant` (#1252). */
+  degradedToInstant: z.boolean().optional(),
   tookMs: z.number().int().nonnegative(),
 });
 export type SearchResponse = z.infer<typeof searchResponseSchema>;

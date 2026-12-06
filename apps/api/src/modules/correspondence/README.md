@@ -72,8 +72,11 @@ resume). Секреты — только `.env` владельца/песочн�
 - **Уведомления** (модуль notifications): `letter.arrived` держателям
   `correspondence.register` (на каждое почтовое письмо), `mail.sync_failed`
   (≥3 неудач, раз в 24 ч), `letter.send_failed`.
-- **Egress Gotenberg**: контейнер конвертера — только в `nodus_internal`
-  (без выхода наружу), api — в обеих сетях (долг security-ревью #55).
+- **Egress Gotenberg (#55, #1264)**: контейнер конвертера вынесен в отдельную
+  внутреннюю сеть `nodus_converter_internal` (`internal: true`, без выхода наружу
+  и без доступа к ИИ-сервисам `nodus_internal`), в Chromium включён
+  `--chromium-disable-javascript=true` и единый allow-list `^(about:|blob:|data:|file:///tmp/)`,
+  HTML тела письма дополнительно санитизируется линейным сканером `sanitizeMailHtmlForPdf`.
 
 ## Как устроено
 

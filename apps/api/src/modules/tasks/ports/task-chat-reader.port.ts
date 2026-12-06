@@ -1,5 +1,7 @@
 import type { TaskRef } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+
 /**
  * Read-порт задач для чата (ADR-0012, #252): беседа задачи — обычная беседа
  * мессенджера `type='task'`, её состав = участники задачи. Модуль chat
@@ -51,4 +53,12 @@ export interface TaskChatReader {
     taskId: string,
     user: { id: string; permissions: readonly string[] },
   ): Promise<boolean>;
+
+  /** Идентификаторы конфиденциальных, удалённых или отсутствующих задач из пачки (ADR-0050, #1251, #1264):
+   *  сообщения и вложения их бесед не попадают в OCR-выдержки и `search_chunks`. */
+  confidentialTaskIds?(taskIds: readonly string[], tx?: TransactionClient): Promise<Set<string>>;
+
+  /** Идентификаторы мягко удалённых или отсутствующих задач из пачки (#1264):
+   *  сообщения их бесед отдаются в поисковый индекс как tombstone (`deleted: true`). */
+  deletedTaskIds?(taskIds: readonly string[]): Promise<Set<string>>;
 }

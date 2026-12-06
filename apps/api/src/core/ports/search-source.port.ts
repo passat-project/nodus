@@ -55,6 +55,12 @@ export const searchSourceRowSchema = z.object({
   counterpartyId: z.uuid().nullable(),
   authorId: z.uuid().nullable(),
   participantIds: z.array(z.uuid()),
+  /** ID вложений для постраничной ноги FTS по `file_text_pages` (#1246); у конфиденциальных пуст. */
+  attachmentFileIds: z.array(z.uuid()).optional(),
+  /** Полный Markdown статьи БЗ (не пишется в `search_documents`, нужен чанкеру `search_chunks` #1251). */
+  chunkMarkdown: z.string().optional(),
+  /** Собственный текст сущности без подмешанных OCR-выдержек (для порога 25 знаков чата #1251). */
+  chunkPrimaryText: z.string().optional(),
   confidential: z.boolean(),
   registered: z.boolean(),
   aclKind: searchAclKindSchema,
@@ -113,4 +119,10 @@ export interface SearchSourceProvider {
   loadByPosition?(positionId: string): Promise<SearchSourceDocument[]>;
   /** Все страницы базы знаний `spaceId` (обновление/восстановление БЗ, #1208). */
   loadBySpace?(spaceId: string): Promise<SearchSourceDocument[]>;
+  /** Источники, привязанные к файлу `fileId` (переиндексация после фонового OCR, #1246). */
+  loadByFile?(fileId: string): Promise<SearchSourceDocument[]>;
+  /** Сообщения беседы письма `letterId` (переиндексация при смене конфиденциальности, #1250). */
+  loadByLetter?(letterId: string): Promise<SearchSourceDocument[]>;
+  /** Сообщения беседы задачи `taskId` (переиндексация при смене конфиденциальности/удалении, #1251). */
+  loadByTask?(taskId: string): Promise<SearchSourceDocument[]>;
 }

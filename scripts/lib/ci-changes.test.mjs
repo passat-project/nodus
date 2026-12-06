@@ -20,6 +20,7 @@ describe('ci-changes (#1218)', () => {
       gateway: false,
       packages: false,
       scripts: false,
+      compose: false,
       e2e: false,
       e2e_formulas: false,
       prettier_full: false,
@@ -153,7 +154,7 @@ describe('ci-changes (#1218)', () => {
     }
   });
 
-  it('push в main с кодом всегда запускает полный прогон даже для web-only коммита', () => {
+  it('push в main с кодом всегда запускает полный прогон, но пропускает compose-check без compose-правок (#1245)', () => {
     const res = classifyCiChanges(['apps/web/src/features/kb/pages/kb-page.tsx'], {
       eventName: 'push',
     });
@@ -163,6 +164,10 @@ describe('ci-changes (#1218)', () => {
     assert.equal(res.gateway, true);
     assert.equal(res.packages, true);
     assert.equal(res.prettier_full, true);
+    assert.equal(res.compose, false);
+
+    const resCompose = classifyCiChanges(['docker-compose.yml'], { eventName: 'push' });
+    assert.equal(resCompose.compose, true);
   });
 
   it('push в main только с релизным JSON остаётся на быстрой полосе data (#412)', () => {
@@ -214,5 +219,47 @@ describe('ci-changes (#1218)', () => {
     const res = classifyCiChanges(['apps/api/src/foo.md ']);
     assert.equal(res.code, true);
     assert.equal(res.api, true);
+    assert.equal(res.compose, false);
+  });
+
+  it('правки docker-compose/infra/.env.example включают compose и scripts, не трогая тесты приложений (#1245)', () => {
+    for (const file of [
+      'docker-compose.yml',
+      'compose.prod.yaml',
+      'infra/nginx/web.conf',
+      '.env.example',
+    ]) {
+      const res = classifyCiChanges([file]);
+      assert.equal(res.code, true, `${file}: code`);
+      assert.equal(res.compose, true, `${file}: compose`);
+      assert.equal(res.scripts, true, `${file}: scripts`);
+      assert.equal(res.web, false, `${file}: web`);
+      assert.equal(res.api, false, `${file}: api`);
+      assert.equal(res.e2e, false, `${file}: e2e`);
+      assert.equal(res.has_coverage, false, `${file}: has_coverage`);
+    }
+  });
+
+  it('правка Dockerfile* внутри приложения включает и слой приложения, и compose (#1245)', () => {
+    for (const file of ['apps/api/Dockerfile', 'apps/api/Dockerfile-dev']) {
+      const res = classifyCiChanges([file]);
+      assert.equal(res.api, true);
+      assert.equal(res.compose, true);
+      assert.equal(res.web, false);
+    }
+  });
+
+  it('правка scripts/check-compose.mjs и scripts/prod-deploy*.mjs включает compose (#1245)', () => {
+    for (const file of [
+      'scripts/check-compose.mjs',
+      'scripts/lib/check-compose.mjs',
+      'scripts/prod-deploy.mjs',
+      'scripts/prod-deploy-rollback.mjs',
+    ]) {
+      const res = classifyCiChanges([file]);
+      assert.equal(res.scripts, true, `${file}: scripts`);
+      assert.equal(res.compose, true, `${file}: compose`);
+      assert.equal(res.api, false, `${file}: api`);
+    }
   });
 });

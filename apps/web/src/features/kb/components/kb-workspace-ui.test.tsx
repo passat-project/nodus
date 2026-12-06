@@ -17,7 +17,7 @@ import { kbHandlers } from '../api/mocks/kb-handlers.js';
 import { KbPage } from '../pages/kb-page.js';
 
 /**
- * Поведенческие UI-тесты основного экрана `/kb` (`KbPage`, `KbSpaceWorkspace`, `KbTree`,
+ * Поведенческие UI-тесты вкладки `/company/kb` (`KbPage`, `KbSpaceWorkspace`, `KbTree`,
  * `KbArticleHeader`, `KbRightPanel`, `KbRevisionsPanel`, `KbNodeTitleDialog`) (#1208).
  */
 const navMocks = vi.hoisted(() => ({
@@ -184,7 +184,7 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
 
     await waitFor(() => {
       expect(navMocks.navigate).toHaveBeenCalledWith(
-        expect.objectContaining({ to: '/kb/pages/$pageId' }),
+        expect.objectContaining({ to: '/company/kb/pages/$pageId' }),
       );
     });
   });
@@ -201,7 +201,7 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
     await waitFor(() => {
       expect(navMocks.navigate).toHaveBeenCalledWith(
         expect.objectContaining({
-          to: '/kb/pages/$pageId',
+          to: '/company/kb/pages/$pageId',
           params: { pageId: '00000000-0000-4000-8000-00000000b102' },
         }),
       );
@@ -224,7 +224,7 @@ describe('Экран «База знаний» (KbPage + KbSpaceWorkspace + KbTr
     await waitFor(() => {
       expect(navMocks.navigate).toHaveBeenCalledWith(
         expect.objectContaining({
-          to: '/kb/pages/$pageId',
+          to: '/company/kb/pages/$pageId',
           params: { pageId: '00000000-0000-4000-8000-00000000b401' },
         }),
       );

@@ -1,7 +1,9 @@
 import type { Readable } from 'node:stream';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
+  FILE_EVENTS,
+  KB_EVENTS,
   KB_FILE_TOKEN_PREFIX,
   KB_LIMITS,
   type KbPageAttachment,
@@ -10,6 +12,7 @@ import {
 import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { EventBus } from '../../core/events/event-bus.js';
 import { FILE_STORAGE, type FileStorage } from '../../core/ports/file-storage.port.js';
 import { KbAccessService, type KbActor } from './kb-access.service.js';
 import { KbPagesRepository } from './kb-pages.repository.js';
@@ -35,6 +38,7 @@ export class KbFilesService {
     private readonly txRunner: TransactionRunner,
     private readonly signedUrls: SignedUrlService,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
+    @Optional() private readonly eventBus?: EventBus,
   ) {}
 
   /** Загружает файл в `FILE_STORAGE` и привязывает его к статье в `kb_page_files`. */
@@ -86,7 +90,24 @@ export class KbFilesService {
         if (count >= KB_LIMITS.pageMaxFiles) {
           throw new DomainException(ErrorCode.KB_FILE_LIMIT, 'Page reached maximum files limit');
         }
-        return this.repository.attachFile(tx, pageId, saved.fileId, actor.id);
+        const row = await this.repository.attachFile(tx, pageId, saved.fileId, actor.id);
+        // Вложения БЗ (PDF/сканы) ставятся в фоновый OCR со средним приоритетом (I3/I9, #1246).
+        await this.eventBus?.emit(
+          tx,
+          FILE_EVENTS.OCR_REQUESTED,
+          { fileId: saved.fileId, sourceKind: 'document' },
+          { aggregateType: 'file', aggregateId: saved.fileId },
+        );
+        // Для опубликованной статьи обновляем `search_documents.attachment_file_ids` сразу (#1250).
+        if (page.status === 'published') {
+          await this.eventBus?.emit(
+            tx,
+            KB_EVENTS.PAGE_UPDATED,
+            { pageId, spaceId: page.spaceId },
+            { actorId: actor.id, aggregateType: 'kb_page', aggregateId: pageId },
+          );
+        }
+        return row;
       });
 
       return {
@@ -111,11 +132,20 @@ export class KbFilesService {
    * Это предотвращает возврат доступа бывшему автору через owner-фолбэк `OfficeSessionService`.
    */
   async deleteFile(actor: KbActor, pageId: string, fileId: string): Promise<void> {
-    await this.loadWritablePage(actor, pageId);
+    const page = await this.loadWritablePage(actor, pageId);
 
     const shouldRemoveObject = await this.txRunner.run(async (tx) => {
       const deleted = await this.repository.detachFile(tx, pageId, fileId);
       if (deleted === 0) return false;
+      // Снимаем отвязанный файл из `search_documents.attachment_file_ids` опубликованной статьи (#1250).
+      if (page.status === 'published') {
+        await this.eventBus?.emit(
+          tx,
+          KB_EVENTS.PAGE_UPDATED,
+          { pageId, spaceId: page.spaceId },
+          { actorId: actor.id, aggregateType: 'kb_page', aggregateId: pageId },
+        );
+      }
       const remaining = await this.repository.countFileBindings(tx, fileId);
       return remaining === 0;
     });

@@ -50,7 +50,10 @@ export class LetterAttachmentsRepository {
    *  прав файлов (#55, #461, #464). Состав участников читается для
    *  конфиденциальных и для исходящих (в черновике правка разрешена автору и
    *  участникам обсуждения). */
-  async visibilityByFile(fileId: string): Promise<
+  async visibilityByFile(
+    fileId: string,
+    tx?: TransactionClient,
+  ): Promise<
     {
       direction: string;
       systemState: string;
@@ -67,7 +70,8 @@ export class LetterAttachmentsRepository {
       discussionParticipants: string[];
     }[]
   > {
-    const rows = await this.prisma.letterAttachment.findMany({
+    const db = tx ?? this.prisma;
+    const rows = await db.letterAttachment.findMany({
       where: { fileId },
       select: {
         letter: {
@@ -93,7 +97,7 @@ export class LetterAttachmentsRepository {
       .map((row) => row.letter.id);
     const participants =
       needIds.length > 0
-        ? await this.prisma.letterParticipant.findMany({
+        ? await db.letterParticipant.findMany({
             where: { letterId: { in: needIds } },
             select: { letterId: true, userId: true, role: true },
           })

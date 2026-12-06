@@ -18,8 +18,10 @@ function setup(roster: unknown) {
       members.map((member) => member.userId),
     ),
     removeMembers: vi.fn(async () => void 0),
+    attachmentFileIds: vi.fn<() => Promise<string[]>>(async () => []),
   };
   const eventBus = { emit: vi.fn(async () => void 0) };
+  const fileTextPurger = { purgeByFileIds: vi.fn(async () => 2) };
   const order: string[] = [];
   const letters = {
     roster: vi.fn(async () => {
@@ -38,8 +40,9 @@ function setup(roster: unknown) {
     } as never,
     eventBus as never,
     letters as never,
+    fileTextPurger,
   );
-  return { service, repo, eventBus, letters, order };
+  return { service, repo, eventBus, letters, order, fileTextPurger };
 }
 
 const ROSTER = { ownerId: OWNER, members: [{ userId: MEMBER, muted: false }] };
@@ -87,5 +90,17 @@ describe('чат письма (#55, Р10)', () => {
     const txIndex = order.indexOf('tx');
     expect(order.slice(0, txIndex)).toEqual(['roster']);
     expect(order.slice(txIndex)).toEqual(['tx', 'roster']);
+  });
+
+  it('purgeAttachmentTexts сносит кэш OCR всех вложений беседы письма (ADR-0050, #1250)', async () => {
+    const { service, repo, fileTextPurger } = setup(ROSTER);
+    repo.attachmentFileIds.mockResolvedValueOnce(['file-1', 'file-2']);
+    await service.purgeAttachmentTexts(LETTER);
+    expect(fileTextPurger.purgeByFileIds).toHaveBeenCalledWith(['file-1', 'file-2']);
+
+    fileTextPurger.purgeByFileIds.mockClear();
+    repo.find.mockResolvedValueOnce(null);
+    await service.purgeAttachmentTexts(LETTER);
+    expect(fileTextPurger.purgeByFileIds).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
-import type { Prisma } from '../../generated/prisma/client.js';
+import { Prisma } from '../../generated/prisma/client.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 
 export interface FileObjectRow {
@@ -30,6 +30,8 @@ export interface FileTextExtractRow {
   chars: number;
   truncated: boolean;
   scannedPages: unknown;
+  /** Статус фонового OCR (#1246): none | pending | partial | ready | failed. */
+  ocrStatus?: string;
 }
 
 export interface FileVersionRow {
@@ -182,15 +184,27 @@ export class FilesRepository {
   }
 
   /**
-   * Снять кэш текста вложений: письмо стало конфиденциальным или удалено —
-   * текст не должен оставаться at rest (ADR-0050, приватность).
+   * Снять кэш текста вложений под `FOR UPDATE` на `file_objects` (#1264, ADR-0050):
+   * сериализуется с `lockFile` фонового OCR и on-demand извлечения, исключая гонку TOCTOU.
    */
-  async deleteTextExtracts(fileIds: readonly string[]): Promise<number> {
+  async deleteTextExtracts(fileIds: readonly string[], tx?: TransactionClient): Promise<number> {
     if (fileIds.length === 0) return 0;
-    const result = await this.prisma.fileTextExtract.deleteMany({
-      where: { fileId: { in: [...fileIds] } },
-    });
-    return result.count;
+    const ids = [...new Set(fileIds)];
+    const run = async (db: TransactionClient | PrismaService): Promise<number> => {
+      if (typeof db.$queryRaw === 'function') {
+        await db.$queryRaw(Prisma.sql`
+          SELECT id FROM file_objects WHERE id = ANY(${ids}::uuid[]) ORDER BY id FOR UPDATE
+        `);
+      }
+      await db.fileTextPage.deleteMany({ where: { fileId: { in: ids } } });
+      const result = await db.fileTextExtract.deleteMany({ where: { fileId: { in: ids } } });
+      return result.count;
+    };
+    if (tx) return run(tx);
+    if (typeof this.prisma.$transaction === 'function') {
+      return this.prisma.$transaction((innerTx) => run(innerTx));
+    }
+    return run(this.prisma);
   }
 
   /** Запись кэша текста: новая версия файла пересчитывает текст (upsert). */

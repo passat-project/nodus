@@ -34,8 +34,7 @@ export const PAGE_IMPORTS = {
       default: m.ProjectsPage,
     })),
   chat: () => import('../features/chat/pages/chat-page.js').then((m) => ({ default: m.ChatPage })),
-  kb: () => import('./kb-route.js').then((m) => ({ default: m.KbRoute })),
-  employees: () => import('./employees-route.js').then((m) => ({ default: m.EmployeesRoute })),
+  company: () => import('./company-route.js').then((m) => ({ default: m.CompanyRoute })),
   automation: () => import('./automation-route.js').then((m) => ({ default: m.AutomationRoute })),
   settings: () =>
     import('../features/settings/pages/portal-settings-page.js').then((m) => ({
@@ -57,8 +56,7 @@ const PAGE_BY_SEGMENT: Record<string, PageImportKey> = {
   '/crm': 'crm',
   '/projects': 'projects',
   '/chat': 'chat',
-  '/kb': 'kb',
-  '/employees': 'employees',
+  '/company': 'company',
   '/automation': 'automation',
   '/settings': 'settings',
 };

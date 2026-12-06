@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import {
   DASHBOARD_METRIC_CATALOG,
   ui,
@@ -80,6 +80,82 @@ describe('WidgetInspectorPanel (#1201)', () => {
     // Закрытие инспектора
     fireEvent.click(screen.getByRole('button', { name: ui.home.dashboard.inspector.close }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('при смене показателя рейтинга обновляет заголовок и подпись (#1231)', () => {
+    const onChange = vi.fn();
+    render(
+      <WidgetInspectorPanel
+        widget={{
+          id: 'w-l1',
+          kind: 'leaderboard',
+          title: ui.home.dashboard.templates.leaderboard.title,
+          subtitle: ui.home.dashboard.templates.leaderboard.subtitle,
+          layout: baseLayout,
+          source: 'tasks',
+          metric: 'labor_by_user',
+          period: 'inherit',
+          limit: 6,
+          tone: 'chart-3',
+        }}
+        sources={mockSources}
+        onChange={onChange}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole('combobox', { name: ui.home.dashboard.inspector.fieldMetric }),
+    );
+    fireEvent.click(
+      screen.getByRole('option', { name: ui.home.dashboard.metrics.projects_top_tasks }),
+    );
+
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metric: 'projects_top_tasks',
+        title: ui.home.dashboard.metrics.projects_top_tasks,
+        subtitle: ui.home.dashboard.metricSubtitles.projects_top_tasks,
+      }),
+    );
+  });
+
+  it('не перезаписывает пользовательские заголовок и подпись при смене показателя', () => {
+    const onChange = vi.fn();
+    render(
+      <WidgetInspectorPanel
+        widget={{
+          id: 'w-l2',
+          kind: 'leaderboard',
+          title: 'Мой рейтинг',
+          subtitle: 'Только для отдела',
+          layout: baseLayout,
+          source: 'tasks',
+          metric: 'labor_by_user',
+          period: 'inherit',
+          limit: 6,
+          tone: 'chart-3',
+        }}
+        sources={mockSources}
+        onChange={onChange}
+        onClose={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole('combobox', { name: ui.home.dashboard.inspector.fieldMetric }),
+    );
+    fireEvent.click(
+      screen.getByRole('option', { name: ui.home.dashboard.metrics.projects_top_tasks }),
+    );
+
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metric: 'projects_top_tasks',
+        title: 'Мой рейтинг',
+        subtitle: 'Только для отдела',
+      }),
+    );
   });
 
   it('позволяет выбрать открытый канал новостей через Select и настроить текст баннера', () => {
@@ -175,5 +251,50 @@ describe('WidgetInspectorPanel (#1201)', () => {
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({ layout: { x: 4, y: 2, w: 6, h: 8 } }),
     );
+  });
+
+  it('удерживает содержимое на время закрытия и размонтирует после завершения анимации (#1266)', () => {
+    vi.useFakeTimers();
+    try {
+      const widget: DashboardWidget = {
+        id: 'w-close',
+        kind: 'banner',
+        title: 'Важное объявление',
+        layout: baseLayout,
+        body: 'Текст',
+        tone: 'chart-1',
+      };
+      const { rerender, container } = render(
+        <WidgetInspectorPanel
+          widget={widget}
+          sources={mockSources}
+          onChange={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+      expect(screen.getByDisplayValue('Важное объявление')).not.toBeNull();
+
+      // Закрываем инспектор: обёртка уходит в w-0, но поля остаются на время анимации.
+      rerender(
+        <WidgetInspectorPanel
+          widget={null}
+          sources={mockSources}
+          onChange={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+      const aside = container.querySelector('aside')!;
+      expect(aside.getAttribute('aria-hidden')).toBe('true');
+      expect(aside.className).toContain('w-0');
+      expect(screen.getByDisplayValue('Важное объявление')).not.toBeNull();
+
+      // По завершении transition содержимое чисто размонтируется.
+      act(() => {
+        vi.advanceTimersByTime(260);
+      });
+      expect(screen.queryByDisplayValue('Важное объявление')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

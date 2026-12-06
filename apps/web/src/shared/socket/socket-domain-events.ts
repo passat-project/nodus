@@ -49,6 +49,9 @@ export const DOMAIN_EVENTS = [
   CHAT_EVENTS.STICKER_PACK_INSTALLED,
   CHAT_EVENTS.STICKER_PACK_UNINSTALLED,
   CHAT_EVENTS.VOICE_LISTENED,
+  // Расшифровка голосового обновилась (#1241): комната беседы — кнопка текста
+  // и расшифровка доезжают в пузырь без рефетча.
+  CHAT_EVENTS.VOICE_TRANSCRIBED,
   'notification.dispatch_requested',
   'notification.read',
   ...Object.values(TASK_EVENTS),

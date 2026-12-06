@@ -5,6 +5,10 @@ import { cn } from '@nodus/ui/lib/utils';
 import { safeLocalSet } from '../../../shared/lib/safe-storage.js';
 
 import { useCircuitAxisY } from '../../../app/shell/use-circuit-axis.js';
+import {
+  DRAWER_DURATION_MS,
+  DRAWER_OVERLAY_TRANSITION,
+} from '../../../shared/ui/panel/drawer-motion.js';
 import { useElementWidth } from '../../../shared/ui/use-element-width.js';
 import { uiPx } from '../../../shared/ui/ui-scale.js';
 import { inputModality } from '../../../shared/lib/input-modality.js';
@@ -76,7 +80,7 @@ export function AssistantPanel() {
     if (!open) return;
     // Контент монтируется после кадра ширины — ВСЕГДА (#1035): системное
     // «уменьшить движение» портал не гасит, поведение как в оболочке.
-    const t = window.setTimeout(() => setReady(true), 210);
+    const t = window.setTimeout(() => setReady(true), DRAWER_DURATION_MS + 10);
     return () => window.clearTimeout(t);
   }, [open]);
 
@@ -172,7 +176,7 @@ export function AssistantPanel() {
         // выезд — шириной существующей обёртки, без transform-скролла шелла.
         // top в transition — переезд оси при раскрытии/закрытии карточки
         // мессенджера идёт плавно (закон выдвижных поверхностей).
-        !dragging && 'transition-[width,visibility,top] duration-200 ease-out',
+        !dragging && DRAWER_OVERLAY_TRANSITION,
         open ? 'visible' : 'pointer-events-none invisible w-0',
       )}
       style={{ width: open ? effWidth : 0, top }}

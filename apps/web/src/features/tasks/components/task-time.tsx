@@ -14,6 +14,8 @@ import {
   EMPTY_TIME_ENTRY,
   TimeEntryFields,
   timeEntryBody,
+  timeEntryError,
+  timeEntryErrorMessage,
   type TimeEntryDraft,
 } from '../../../shared/tasks/time-entry-fields.js';
 import { PauseGlyph } from '../../../shared/ui/pause-glyph.js';
@@ -213,15 +215,20 @@ function TimeLog({ task }: { task: TaskDetail }) {
   const remove = useDeleteTimeEntry(task.id);
   const { data: timer } = useRunningTimer();
   const [draft, setDraft] = useState<TimeEntryDraft>(EMPTY_TIME_ENTRY);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const entries = query.data?.pages.flatMap((page) => page.items) ?? [];
+  const fieldError =
+    submitAttempted || timeEntryError(draft) === 'limit' ? timeEntryErrorMessage(draft) : null;
 
   function submit(event: FormEvent) {
     event.preventDefault();
     const body = timeEntryBody(draft);
     if (!body) {
-      toast.error(ui.tasks.minutesInvalid);
+      setSubmitAttempted(true);
+      toast.error(timeEntryErrorMessage(draft) ?? ui.tasks.minutesInvalid);
       return;
     }
+    setSubmitAttempted(false);
     add.mutate(body, { onSuccess: () => setDraft(EMPTY_TIME_ENTRY) });
   }
 
@@ -230,7 +237,15 @@ function TimeLog({ task }: { task: TaskDetail }) {
       <NodeLabel label={ui.tasks.timeTitle} />
       {task.access.canLogTime ? (
         <form onSubmit={submit} className="flex flex-col gap-2">
-          <TimeEntryFields value={draft} onChange={setDraft} autoFocus />
+          <TimeEntryFields
+            value={draft}
+            onChange={(next) => {
+              setDraft(next);
+              if (submitAttempted) setSubmitAttempted(false);
+            }}
+            error={fieldError}
+            autoFocus
+          />
           <div className="flex items-center justify-end">
             <Button size="sm" type="submit" disabled={!draft.amount.trim() || add.isPending}>
               {ui.tasks.timeAdd}

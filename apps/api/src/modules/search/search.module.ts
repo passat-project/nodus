@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 
+import { KB_SEMANTIC_CHUNK_READER } from '../../core/ports/kb-semantic-reader.port.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { SearchSourceRegistry } from '../../core/ports/search-source.registry.js';
@@ -9,6 +10,10 @@ import { CrmPortsModule } from '../crm/crm-ports.module.js';
 import { KbPortsModule } from '../kb/kb-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
+import { SearchChunksRepository } from './chunks/search-chunks.repository.js';
+import { SearchEmbedQueue } from './chunks/search-embed.queue.js';
+import { SearchEmbedService } from './chunks/search-embed.service.js';
+import { SearchEmbedWorker } from './chunks/search-embed.worker.js';
 import { SearchAnalyticsRepository } from './search-analytics.repository.js';
 import { SearchController } from './search.controller.js';
 import { SearchIndexRunner } from './search-index.handlers.js';
@@ -23,6 +28,7 @@ import {
 import { SearchIndexService } from './search-index.service.js';
 import { SearchIndexRepository } from './search-index.repository.js';
 import { SearchRepository } from './search.repository.js';
+import { SearchSemanticService } from './search-semantic.service.js';
 import { SearchService } from './search.service.js';
 import { SearchVisibilityService } from './search-visibility.service.js';
 
@@ -49,10 +55,16 @@ import { SearchVisibilityService } from './search-visibility.service.js';
   controllers: [SearchController],
   providers: [
     SearchRepository,
+    SearchSemanticService,
     SearchService,
     SearchVisibilityService,
     SearchAnalyticsRepository,
     SearchIndexRepository,
+    SearchChunksRepository,
+    SearchEmbedQueue,
+    SearchEmbedService,
+    SearchEmbedWorker,
+    { provide: KB_SEMANTIC_CHUNK_READER, useExisting: SearchEmbedService },
     SearchIndexService,
     SearchSourceRegistry,
     UserProfileProvider,
@@ -66,5 +78,6 @@ import { SearchVisibilityService } from './search-visibility.service.js';
     SearchIndexDirectoryHandler,
     SearchIndexKbHandler,
   ],
+  exports: [KB_SEMANTIC_CHUNK_READER],
 })
 export class SearchModule {}

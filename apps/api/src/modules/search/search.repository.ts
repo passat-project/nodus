@@ -1,10 +1,40 @@
 import { Injectable } from '@nestjs/common';
-import { ErrorCode, type SearchSourceType } from '@nodus/contracts';
+import {
+  ErrorCode,
+  type SearchMatchMeta,
+  type SearchMatchSource,
+  type SearchSourceType,
+} from '@nodus/contracts';
 
+import { toPgVectorLiteral } from '../../core/ai-search/vector-math.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../core/database/prisma.service.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
-import { buildCountsSql, buildPageSql, type SearchSqlParams } from './search-query.sql.js';
+import {
+  DEFAULT_HNSW_EF_SEARCH,
+  DEFAULT_HNSW_MAX_SCAN_TUPLES,
+} from './chunks/search-chunks.repository.js';
+import {
+  attachmentTrgmCandidatesSql,
+  hasLongWordForAttachmentTrgm,
+  mapAttachmentTrgmRows,
+  type AttachmentTrgmCandidate,
+  type AttachmentTrgmRawRow,
+} from './search-query-attachments.sql.js';
+import {
+  baseFilter,
+  buildCountsSql,
+  buildPageSql,
+  type SearchSqlParams,
+} from './search-query.sql.js';
+import type { SearchDocKey, VectorCandidateChunk } from './search-rrf.js';
+import {
+  buildSemanticDocsByKeysSql,
+  buildVectorCandidatesSql,
+  mapVectorCandidateRows,
+  type SemanticDocRawRow,
+  type VectorCandidateRawRow,
+} from './search-semantic.sql.js';
 
 /** Строка выдачи из SQL (до сборки DTO: имена резолвит сервис портами). */
 export interface SearchResultRow {
@@ -26,12 +56,19 @@ export interface SearchResultRow {
   number_hit: boolean;
   recent_hit: boolean;
   body_headline: string;
+  /** Откалиброванная оценка кросс-энкодера (`0.00–0.99`), присутствует только в `mode=semantic` (#1252). */
+  relevance_score?: number;
+  /** Тип совпадения для UI-меток (`title`, `body`, `attachment_pdf`, `kb_section` и др., #1252). */
+  match_source?: SearchMatchSource;
+  /** Метаданные точки совпадения (`page`, `fileName`, `headingSlug`, `headingTitle`, #1252). */
+  match_meta?: SearchMatchMeta;
 }
 
 export interface SearchCountRow {
   source_type: SearchSourceType;
   cnt: number;
   fts_cnt: number;
+  att_fts_cnt?: number;
 }
 
 export interface SearchResultPage {
@@ -46,6 +83,13 @@ export interface SearchSourceRefRow {
   source_id: string;
   payload: Record<string, unknown>;
 }
+
+/** Источники проекции, поддерживающие постраничный индекс вложений (`file_text_pages`). */
+const ATTACHMENT_SEARCH_SOURCES: ReadonlySet<SearchSourceType> = new Set([
+  'letter',
+  'message',
+  'kb_page',
+]);
 
 /**
  * Единственная точка доступа модуля search к `search_documents`/`search_queries`
@@ -83,14 +127,56 @@ export class SearchRepository {
       return await this.prisma.$transaction(async (tx) => {
         await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '3000ms'`);
         await tx.$executeRawUnsafe(`SET LOCAL pg_trgm.word_similarity_threshold = 0.4`);
-        // Фаза 1 — без триграмм; они участвуют только когда FTS дал < 5 строк
-        // (как в выдаче), поэтому при редком/опечатанном запросе — фаза 2.
+        // Фаза 1 — без триграмм; порог `< 5` и запуск OCR-триграмм считаются строго по
+        // выбранным `params.types` (как и `trgm_leg` в `buildPageSql`), исключая рассинхрон
+        // `total: 0` при непустых `items` (#1264).
         let counts = await tx.$queryRaw<SearchCountRow[]>(buildCountsSql(params, false));
-        const ftsMatches = counts.reduce((sum, row) => sum + row.fts_cnt, 0);
-        if (ftsMatches < 5) {
-          counts = await tx.$queryRaw<SearchCountRow[]>(buildCountsSql(params, true));
+        const selectedSet = new Set(params.types);
+        const selectedCounts = counts.filter((row) => selectedSet.has(row.source_type));
+        const ftsMatches = selectedCounts.reduce((sum, row) => sum + row.fts_cnt, 0);
+        const attFtsMatches = selectedCounts.reduce((sum, row) => sum + (row.att_fts_cnt ?? 0), 0);
+
+        // Мягкий `pg_trgm` fallback по `file_text_pages` при опечатках OCR (#1250, #1264):
+        // запускается только когда среди выбранных типов есть носители вложений,
+        // FTS дал < 5 совпадений (и по вложениям 0) и в запросе есть длинное слово (≥ 5 букв).
+        const hasAttachmentSources = params.types.some((t) => ATTACHMENT_SEARCH_SOURCES.has(t));
+        let attachmentTrgmHits: AttachmentTrgmCandidate[] = [];
+        if (
+          hasAttachmentSources &&
+          ftsMatches < 5 &&
+          attFtsMatches === 0 &&
+          hasLongWordForAttachmentTrgm(params.q)
+        ) {
+          await tx.$executeRawUnsafe(`SET LOCAL pg_trgm.word_similarity_threshold = 0.55`);
+          const rawAttTrgm = await tx.$queryRaw<AttachmentTrgmRawRow[]>(
+            attachmentTrgmCandidatesSql(params.q, baseFilter(params, params.types)),
+          );
+          await tx.$executeRawUnsafe(`SET LOCAL pg_trgm.word_similarity_threshold = 0.4`);
+          attachmentTrgmHits = mapAttachmentTrgmRows(rawAttTrgm, params.q);
         }
-        const rows = await tx.$queryRaw<SearchResultRow[]>(buildPageSql(params));
+
+        const effectiveParams: SearchSqlParams =
+          attachmentTrgmHits.length > 0 ? { ...params, attachmentTrgmHits } : params;
+
+        if (ftsMatches < 5 || attachmentTrgmHits.length > 0) {
+          counts = await tx.$queryRaw<SearchCountRow[]>(
+            buildCountsSql(effectiveParams, ftsMatches < 5),
+          );
+        }
+        const rows = await tx.$queryRaw<SearchResultRow[]>(buildPageSql(effectiveParams));
+        if (attachmentTrgmHits.length > 0) {
+          const snippetByKey = new Map(
+            attachmentTrgmHits.map((hit) => [`${hit.sourceType}:${hit.sourceId}`, hit.snippet]),
+          );
+          for (const row of rows) {
+            if (row.body_headline.trim() !== '') continue;
+            const fallbackSnippet = snippetByKey.get(`${row.source_type}:${row.source_id}`);
+            if (fallbackSnippet) {
+              row.body_headline = fallbackSnippet;
+              row.body_hit = true;
+            }
+          }
+        }
         return { rows, counts };
       });
     } catch (error) {
@@ -109,6 +195,50 @@ export class SearchRepository {
       FROM search_documents
       WHERE source_type = ${type} AND source_id = ANY(${[...new Set(ids)]}::uuid[])
     `);
+  }
+
+  /**
+   * Векторная HNSW-нога гибридного поиска `mode=semantic` (#1252, ADR-0052):
+   * запускает в транзакции `set_config` (`statement_timeout = 4000ms`, `hnsw.iterative_scan = relaxed_order`,
+   * `hnsw.ef_search = 100`) и возвращает до `docLimit` уникальных документов с их лучшим чанком.
+   */
+  async findVectorCandidates(
+    params: SearchSqlParams,
+    opts: { queryVector: readonly number[]; embeddingModel: string; docLimit: number },
+  ): Promise<VectorCandidateChunk[]> {
+    const vectorLiteral = toPgVectorLiteral(opts.queryVector);
+    const rows = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw(Prisma.sql`SELECT set_config('statement_timeout', '4000ms', true)`);
+      await tx.$executeRaw(
+        Prisma.sql`SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)`,
+      );
+      await tx.$executeRaw(
+        Prisma.sql`SELECT set_config('hnsw.ef_search', ${String(DEFAULT_HNSW_EF_SEARCH)}, true)`,
+      );
+      await tx.$executeRaw(
+        Prisma.sql`SELECT set_config('hnsw.max_scan_tuples', ${String(DEFAULT_HNSW_MAX_SCAN_TUPLES)}, true)`,
+      );
+      return tx.$queryRaw<VectorCandidateRawRow[]>(
+        buildVectorCandidatesSql(params, {
+          vectorLiteral,
+          embeddingModel: opts.embeddingModel,
+          docLimit: opts.docLimit,
+        }),
+      );
+    });
+    return mapVectorCandidateRows(rows);
+  }
+
+  /** Догружает строки `search_documents` по ключам векторных кандидатов с `baseFilter`, `confidential = false` и локальным `statement_timeout`. */
+  async findSemanticDocsByKeys(
+    params: SearchSqlParams,
+    keys: readonly SearchDocKey[],
+  ): Promise<SemanticDocRawRow[]> {
+    if (keys.length === 0) return [];
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw(Prisma.sql`SELECT set_config('statement_timeout', '3000ms', true)`);
+      return tx.$queryRaw<SemanticDocRawRow[]>(buildSemanticDocsByKeysSql(params, keys));
+    });
   }
 }
 

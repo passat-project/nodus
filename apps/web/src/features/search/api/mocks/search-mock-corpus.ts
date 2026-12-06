@@ -205,7 +205,10 @@ function messageDocs(): MockDocument[] {
     const conversation = byId.get(message.conversationId);
     if (!conversation || message.deletedAt !== null) continue;
     const attachments = message.attachments.map((attachment) => attachment.name);
-    const body = [message.text, ...attachments].filter(Boolean).join(' ');
+    const transcripts = message.attachments
+      .map((attachment) => attachment.transcriptText)
+      .filter((t): t is string => typeof t === 'string' && t.trim().length > 0);
+    const body = [message.text, ...transcripts, ...attachments].filter(Boolean).join(' ');
     if (body.trim() === '') continue;
     docs.push({
       type: 'message',

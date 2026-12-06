@@ -5,6 +5,7 @@ import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { api } from '../api-client.js';
+import { SurfaceVisibilityProvider } from '../lib/surface-visibility.js';
 import { chatKeys } from './chat-keys.js';
 import type { HistoryPage } from './feed-merge.js';
 import { useFlashStore, useJumpStore } from './jump-store.js';
@@ -213,5 +214,51 @@ describe('useJumpResponder — бэкфилл истории (#307)', () => {
 
     await vi.waitFor(() => expect(useJumpStore.getState().target).toBeNull());
     expect(vi.mocked(api)).toHaveBeenCalledTimes(1);
+  });
+
+  it('скрытая поверхность (под слайдером) НЕ потребляет JumpTarget, пока не станет видимой (#1264)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const viewport = document.createElement('div');
+    const el = document.createElement('div');
+    el.dataset.messageId = 'msg-1';
+    viewport.append(el);
+    document.body.append(viewport);
+
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <SurfaceVisibilityProvider visible={false}>
+          <JumpResponder
+            conversationId={CONV}
+            threadRootId={null}
+            itemCount={1}
+            containerRef={{ current: viewport }}
+          />
+        </SurfaceVisibilityProvider>
+      </QueryClientProvider>,
+    );
+
+    act(() => {
+      useJumpStore.getState().request(CONV, 'msg-1', null);
+    });
+
+    // Скрытый под слайдером /chat не трогает JumpTarget — карточка мессенджера сверху сможет его выполнить.
+    expect(revealMessage).not.toHaveBeenCalled();
+    expect(useJumpStore.getState().target?.messageId).toBe('msg-1');
+
+    // Как только поверхность становится видимой, прыжок выполняется и потребляется.
+    rerender(
+      <QueryClientProvider client={client}>
+        <SurfaceVisibilityProvider visible>
+          <JumpResponder
+            conversationId={CONV}
+            threadRootId={null}
+            itemCount={1}
+            containerRef={{ current: viewport }}
+          />
+        </SurfaceVisibilityProvider>
+      </QueryClientProvider>,
+    );
+    await vi.waitFor(() => expect(revealMessage).toHaveBeenCalledTimes(1));
+    expect(useJumpStore.getState().target).toBeNull();
   });
 });

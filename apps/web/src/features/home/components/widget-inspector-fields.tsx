@@ -22,6 +22,7 @@ import {
 import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { subtitleAfterMetricChange, titleAfterMetricChange } from '../model/widget-metric-text.js';
 import { chartToneVar } from '../widgets/widget-icons.js';
 
 /** Выбор одного из 6 семантических тонов палитры `--chart-1..6`. */
@@ -87,6 +88,8 @@ export function BiMetricInspectorFields({
               ...widget,
               source: nextSource,
               metric: firstMetric.metric,
+              title: titleAfterMetricChange(widget, firstMetric.metric),
+              subtitle: subtitleAfterMetricChange(widget, firstMetric.metric),
               ...(widget.kind === 'chart' && firstMetric.defaultChartType
                 ? { chartType: firstMetric.defaultChartType }
                 : {}),
@@ -118,6 +121,8 @@ export function BiMetricInspectorFields({
             onChange({
               ...widget,
               metric: nextMetric,
+              title: titleAfterMetricChange(widget, nextMetric),
+              subtitle: subtitleAfterMetricChange(widget, nextMetric),
               ...(widget.kind === 'chart' && meta?.defaultChartType
                 ? { chartType: meta.defaultChartType }
                 : {}),

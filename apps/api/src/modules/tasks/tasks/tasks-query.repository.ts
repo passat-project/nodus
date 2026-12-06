@@ -4,6 +4,7 @@ import { statesOfPhase, type ListTasksQuery, type TaskRef } from '@nodus/contrac
 import type { Prisma } from '../../../generated/prisma/client.js';
 import { escapeLikePattern } from '../../../core/database/like-pattern.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { taskListInclude, type TaskListRow } from './task-row.js';
 
 /** Просрочка — только у фазы open (сданная работа и итог не краснеют,
@@ -12,6 +13,31 @@ const overdueWhere = (now: Date): Prisma.TaskWhereInput => ({
   deadline: { lt: now },
   systemState: { in: statesOfPhase('open') },
 });
+
+/** Строка задачи-носителя номера (#630). */
+interface NumberHostRow {
+  id: string;
+  title: string;
+  typeId: string;
+  nodeId: string | null;
+  projectId: string | null;
+  parentId: string | null;
+  customFields: unknown;
+  number: number;
+  createdAt: Date;
+}
+
+const numberHostSelect = {
+  id: true,
+  title: true,
+  typeId: true,
+  nodeId: true,
+  projectId: true,
+  parentId: true,
+  customFields: true,
+  number: true,
+  createdAt: true,
+} as const;
 
 /** Порядок выдачи списка: колонка доски проекта (stageOrder), колонка
  *  канбана задач по последней активности (updatedAt DESC) или номер задачи. */
@@ -122,65 +148,20 @@ export class TasksQueryRepository {
   listNumberHosts(
     typeIds: readonly string[],
     tx?: Prisma.TransactionClient,
-  ): Promise<
-    {
-      id: string;
-      title: string;
-      typeId: string;
-      nodeId: string | null;
-      projectId: string | null;
-      parentId: string | null;
-      customFields: unknown;
-      number: number;
-      createdAt: Date;
-    }[]
-  > {
+  ): Promise<NumberHostRow[]> {
     if (typeIds.length === 0) return Promise.resolve([]);
     return (tx ?? this.prisma).task.findMany({
       where: { typeId: { in: [...new Set(typeIds)] }, deletedAt: null },
-      select: {
-        id: true,
-        title: true,
-        typeId: true,
-        nodeId: true,
-        projectId: true,
-        parentId: true,
-        customFields: true,
-        number: true,
-        createdAt: true,
-      },
+      select: numberHostSelect,
       orderBy: [{ number: 'asc' }, { id: 'asc' }],
     });
   }
 
   /** Одна задача-носитель номера (#630). */
-  numberHostById(
-    id: string,
-    tx?: Prisma.TransactionClient,
-  ): Promise<{
-    id: string;
-    title: string;
-    typeId: string;
-    nodeId: string | null;
-    projectId: string | null;
-    parentId: string | null;
-    customFields: unknown;
-    number: number;
-    createdAt: Date;
-  } | null> {
+  numberHostById(id: string, tx?: Prisma.TransactionClient): Promise<NumberHostRow | null> {
     return (tx ?? this.prisma).task.findFirst({
       where: { id, deletedAt: null },
-      select: {
-        id: true,
-        title: true,
-        typeId: true,
-        nodeId: true,
-        projectId: true,
-        parentId: true,
-        customFields: true,
-        number: true,
-        createdAt: true,
-      },
+      select: numberHostSelect,
     });
   }
 
@@ -319,6 +300,36 @@ export class TasksQueryRepository {
       select: { id: true },
     });
     return rows.map((row) => row.id);
+  }
+
+  /**
+   * Возвращает id конфиденциальных, удалённых или отсутствующих задач из пачки (ADR-0050, #1251, #1264).
+   * Работает fail-closed: запрашивает живые неконфиденциальные задачи и возвращает дополнение.
+   */
+  async findConfidentialIds(
+    taskIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Set<string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Set();
+    const allowedRows = await (tx ?? this.prisma).task.findMany({
+      where: { id: { in: unique }, confidential: false, deletedAt: null },
+      select: { id: true },
+    });
+    const allowedIds = new Set(allowedRows.map((row) => row.id));
+    return new Set(unique.filter((id) => !allowedIds.has(id)));
+  }
+
+  /** Возвращает id мягко удалённых или отсутствующих в БД задач из пачки (#1264). */
+  async findDeletedIds(taskIds: readonly string[]): Promise<Set<string>> {
+    const unique = [...new Set(taskIds)];
+    if (unique.length === 0) return new Set();
+    const liveRows = await this.prisma.task.findMany({
+      where: { id: { in: unique }, deletedAt: null },
+      select: { id: true },
+    });
+    const liveIds = new Set(liveRows.map((row) => row.id));
+    return new Set(unique.filter((id) => !liveIds.has(id)));
   }
 
   /** Счётчики колонок глобальной оси (count + overdue) в рамках видимости. */

@@ -296,4 +296,27 @@ describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () =>
     invalidator.dispose();
     vi.useRealTimers();
   });
+
+  it('chat.voice_transcribed (#1241): патчит вложение на месте без инвалидации ленты', () => {
+    vi.useFakeTimers();
+    const { client, invalidateQueries } = fakeQueryClient();
+    const setQueriesData = vi.fn();
+    (client as Record<string, unknown>).setQueriesData = setQueriesData;
+    const invalidator = createRealtimeInvalidator(client as never);
+    invalidator.handle(
+      envelope('chat.voice_transcribed', {
+        conversationId: CONV,
+        messageId: '00000000-0000-4000-8000-000000000011',
+        attachmentId: '00000000-0000-4000-8000-000000000055',
+        transcriptStatus: 'ready',
+        transcriptText: 'Согласовано',
+        transcriptionMs: 310,
+      }),
+    );
+    flushWindows();
+    expect(setQueriesData).toHaveBeenCalledTimes(1);
+    expect(invalidateQueries).not.toHaveBeenCalled();
+    invalidator.dispose();
+    vi.useRealTimers();
+  });
 });

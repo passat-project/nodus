@@ -48,6 +48,28 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
 - Метаданные файлов для чужих DTO — порт **`FILE_OBJECT_READER`**
   (`core/ports/file-object-reader.port.ts`, #55): имя/mime/размер пачкой;
   содержимое — по подписи `SignedUrlService` после проверки видимости.
+- Выжимки (`excerpts`) и полные готовые страницы (`readyPages` для чанкинга `search_chunks`, #1251) извлечённого и распознанного (OCR) текста — порт
+  **`FILE_TEXT_READER`** (`core/ports/file-text-reader.port.ts`, #1246, #1250, #1251) для
+  `LetterSearchSourceProvider`, `MessageSearchSourceProvider`, `KbSearchSourceProvider` и `SearchEmbedService`; очистка кэша текста при смене конфиденциальности — порт **`FILE_TEXT_PURGER`** (#1250).
+- **Локальный OCR и постраничный текст (#1246, #1250, профиль `ai-ocr`, I11/I13):**
+  - Порт **`OCR_PROVIDER`** (`core/ocr/`, `HttpRapidOcrProvider` поверх
+    `infra/ocr/` на RapidOCR PP-OCRv5 ONNX + `NoopOcrProvider` при
+    `OCR_ENABLED=false`).
+  - Таблица `file_text_pages` (раскрытый FTS GIN `file_text_pages_tsv_expr_idx` +
+    триграммный GIN `file_text_pages_text_trgm_idx` по `ocr_status = 'ready'`) и
+    расширение `file_text_extracts` (`ocr_status`, `content_sha256`, `ocr_error`).
+  - Очередь BullMQ **`file-ocr`** с гибкими приоритетами (`OCR_PRIORITY_LETTER=1`,
+    `OCR_PRIORITY_DOCUMENT=5`, `OCR_PRIORITY_CHAT_DOC=8`, `OCR_PRIORITY_TAIL=10`,
+    `OCR_PRIORITY_CHAT_IMAGE=20`, быстрый флаг `OCR_CHAT_ENABLED=true`), Fast-Track
+    стр. 1–2, чанкованием хвоста, умным PDF triage (`file-text.triage.ts`),
+    двухступенчатым фильтром картинок чатов (`file-ocr-chat-filter.ts`: Ступень 1
+    до OCR + `det`-only `prefilter=true`, Ступень 2 Quality Gate с особым порогом
+    для штампов/ГОСТов/шифров → брак в `skipped`), нормализацией OCR-текста
+    (`file-text.normalize.ts`: переносы строк и омоглифы), дедупликацией по SHA-256
+    и проверкой приватности `FileAccessRegistry.isTextDenied` до и после OCR (ADR-0050).
+  - Новые маршруты: `GET /api/v1/files/:id/text/search` и `GET /api/v1/files/:id/text/pages`
+    (для инструментов ИИ-агента `files.search_in_file` и `files.read_pages`).
+  - CLI-бэкфилл существующих вложений писем, БЗ и чатов: `pnpm --filter @nodus/api ocr:backfill -- --dry-run [--include-chat] [--include-kb] [--include-failed] [--after-id=<uuid>]`.
 - **Производные писем:** обработчик `correspondence.letter_received`
   (`events/letter-received.handler.ts`) ставит офисные вложения в очередь
   PDF-копий — тяжёлая работа вне HTTP-запроса.
@@ -119,8 +141,11 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
   фактически распаковывается — mammoth читает не только `word/document.xml`) и
   потоковое чтение текста PDF с постраничными потолками — защита от архивных
   бомб и всплесков памяти; 10 извлечений/мин и одно параллельное извлечение на
-  сотрудника, 2 одновременных на процесс (429 `RATE_LIMITED`). Сканы не
-  распознаются и помечаются (`scannedPages` — только страницы без текста). Кэш —
+  сотрудника, 2 одновременных на процесс (429 `RATE_LIMITED`). При выключенном
+  OCR (`OCR_ENABLED=false`) сканы не распознаются и помечаются (`scannedPages`);
+  при включённом (`OCR_ENABLED=true`, #1246) PDF-сканы и растровые изображения
+  распознаются локально (`nodus_ocr`), а результат хранится в `file_text_pages` и
+  `file_text_extracts` (новая версия пересчитывает). Кэш —
   `file_text_extracts` по версии файла (новая версия пересчитывает), параллельные
   запросы дедуплицируются; последний ушедший клиент убивает общий разбор; при
   включении конфиденциальности или удалении письма строки кэша снимаются

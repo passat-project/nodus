@@ -23,6 +23,7 @@ export function startSearchSession(): void {
       projectId: null,
       period: 'any',
       sort: 'relevance',
+      semanticAvailable: true,
     });
   });
 }

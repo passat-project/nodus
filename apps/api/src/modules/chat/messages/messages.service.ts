@@ -20,6 +20,10 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import {
+  FILE_TEXT_PURGER,
+  type FileTextPurger,
+} from '../../../core/ports/file-text-purger.port.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import {
   ConversationsRepository,
@@ -27,7 +31,6 @@ import {
 } from '../conversations/conversations.repository.js';
 import { ConversationMembersRepository } from '../conversations/conversation-members.repository.js';
 import { ConversationDraftsRepository } from '../conversations/conversation-drafts.repository.js';
-import { can, parsePermissions } from '../permissions.js';
 import {
   LETTER_CHAT_READER,
   type LetterChatReader,
@@ -46,15 +49,22 @@ import {
   resolveMentionTargets,
 } from './mentions.js';
 import { assertUrgentSendAllowedBy } from './send-urgent.policy.js';
-import type { ClaimedAttachmentRow, MessageRow } from './message-row.js';
+import type { MessageRow } from './message-row.js';
 import { MessagesRepository } from './messages.repository.js';
 import { MessagesWriteRepository } from './messages-write.repository.js';
 import { MessagesLifecycleRepository } from './messages-lifecycle.repository.js';
 import { MessagesReadStateRepository } from './messages-read-state.repository.js';
 import {
+  assertCanPostRoot,
+  assertReplaySameConversation,
+  loadValidatedThreadRoot,
+} from './messages-send-guards.js';
+import {
   applyRootPostAuthorWatch,
   applyThreadReplyEffects,
+  isConfidentialConversation,
   loadReplyQuote,
+  resolveConversationEntityRef,
   resolveSendSticker,
 } from './messages-send-prepare.js';
 import { AttachmentsRepository } from './attachments.repository.js';
@@ -63,10 +73,18 @@ import { warmMissingPreviews } from './preview-warmup.js';
 import { ThreadParticipantsRepository } from './thread-participants.repository.js';
 import { ThreadReadsRepository } from './thread-reads.repository.js';
 import { VaultWriteRepository } from '../vault/vault-write.repository.js';
-import { syncEditAttachments } from './messages-edit-attachments.js';
-import { StickersRepository, type StickerAttachmentRow } from '../stickers/stickers.repository.js';
+import {
+  assertMessageEditable,
+  attachSendFiles,
+  emitMessageEditedEvent,
+  emitMessageSentEvent,
+  purgeOrphanAttachmentsAfterEdit,
+  syncEditAttachments,
+} from './messages-edit-attachments.js';
+import { StickersRepository } from '../stickers/stickers.repository.js';
 import { buildPollBlock, buildPollDraft } from '../polls/poll-draft.js';
 import { PollsRepository } from '../polls/polls.repository.js';
+import { VoiceTranscribeService } from '../voice/voice-transcribe.service.js';
 
 const messageCursorSchema = z.object({ s: z.number().int().positive() });
 
@@ -109,13 +127,17 @@ export class MessagesService {
     private readonly vault: VaultWriteRepository,
     private readonly thumbnailQueue: ThumbnailQueue,
     @Inject(PROJECT_CHAT_READER) private readonly projectChat: ProjectChatReader,
-    // #433: необязателен для юнит-тестов сообщений; в приложении ChatModule
-    // импортирует TasksPortsModule и CorrespondencePortsModule.
+    // #433, #1250 (ADR-0050): необязательны для юнит-тестов сообщений; в приложении ChatModule
+    // импортирует TasksPortsModule и CorrespondencePortsModule (также запрет OCR конфиденциальных бесед).
     @Optional() @Inject(TASK_CHAT_READER) private readonly taskChat?: TaskChatReader,
     @Optional() @Inject(LETTER_CHAT_READER) private readonly letterChat?: LetterChatReader,
     // #1121: опросы — необязательны для старых юнит-тестов отправки; в
     // приложении ChatModule всегда предоставляет репозиторий.
     @Optional() private readonly polls?: PollsRepository,
+    // #1241: авто-транскрибация голосовых при отправке (опционально для старых юнит-тестов).
+    @Optional() private readonly voiceTranscribe?: VoiceTranscribeService,
+    // #1264 (ADR-0050): очистка OCR-текста при отвязке вложения при правке сообщения.
+    @Optional() @Inject(FILE_TEXT_PURGER) private readonly fileTextPurger?: FileTextPurger,
   ) {}
 
   // ===== Чтение =====
@@ -282,6 +304,16 @@ export class MessagesService {
     const everMentioned = body.poll
       ? []
       : everMentionedFromMatches(body.text, userId, mentionMatches);
+    // ADR-0050 (#1250, #1264): в чате конфиденциального письма или задачи OCR вложений запрещён (ДО tx).
+    const skipOcr =
+      body.poll || (body.attachmentIds?.length ?? 0) === 0
+        ? false
+        : await isConfidentialConversation(
+            this.conversations,
+            this.letterChat,
+            this.taskChat,
+            conversationId,
+          );
     let entityRef: { type: 'task' | 'letter'; id: string } | null = null;
     const txResult = await this.txRunner.run(async (tx) => {
       const membership = await this.conversations.findMembership(conversationId, userId, tx);
@@ -290,9 +322,7 @@ export class MessagesService {
       // Быстрый replay: тот же ключ уже зафиксирован — побочные эффекты сделаны.
       const existing = await this.writes.findExisting(userId, clientMessageId, tx);
       if (existing) {
-        if (existing.conversationId !== conversationId) {
-          throw DomainException.conflict('Idempotency-Key already used for another message');
-        }
+        assertReplaySameConversation(existing.conversationId, conversationId);
         return {
           message: existing,
           members: await this.conversations.listMembers([conversationId], tx),
@@ -302,12 +332,7 @@ export class MessagesService {
 
       const conversation = await this.conversations.findTypeAndPermissions(conversationId, tx);
       if (!conversation) throw DomainException.notFound('Conversation not found');
-      if (conversation.type === 'task' && conversation.taskId) {
-        entityRef = { type: 'task', id: conversation.taskId };
-      } else if (conversation.type === 'letter' && conversation.letterId) {
-        entityRef = { type: 'letter', id: conversation.letterId };
-      }
-      const permissions = parsePermissions(conversation.permissions);
+      entityRef = resolveConversationEntityRef(conversation);
       // Опрос (#1121): черновик собирается после типа беседы (в личной
       // анонимность принудительно выключается). Опрос — корневой пост.
       const pollDraft = body.poll ? buildPollDraft(body.poll, conversation.type) : null;
@@ -317,8 +342,6 @@ export class MessagesService {
       // на бэкенде (I8); политика — чистая функция send-urgent.policy.ts.
       const urgent = pollDraft === null ? (body.urgent ?? false) : false;
       if (urgent) {
-        // Лок лимита автора ДО подсчёта (#177): гонка параллельных отправок
-        // на границе лимита закрыта (паттерн advisory/FOR UPDATE #195).
         await this.writes.lockUrgentLimit(userId, tx);
         await assertUrgentSendAllowedBy({
           conversationType: conversation.type,
@@ -328,28 +351,11 @@ export class MessagesService {
         });
       }
 
-      // Право постить — только на корневые сообщения ленты; треды открыты
-      // всем участникам (модель канала новостей: постят избранные, обсуждают все).
-      // Канал проекта (#52 Р8): корневые посты — руководство проекта и
-      // держатели project.channel.post (матрица беседы не знает этих ролей).
       if (threadRootId === null) {
-        const allowed =
-          conversation.type === 'project_channel' && conversation.projectId
-            ? await this.projectChat.canPost(conversation.projectId, actor)
-            : can(membership.role as 'owner' | 'admin' | 'member', permissions, 'post');
-        if (!allowed) {
-          throw DomainException.forbidden('Posting in this conversation requires permission');
-        }
+        await assertCanPostRoot(this.projectChat, actor, membership, conversation);
       }
 
-      // Валидация треда: ровно один уровень, корень — этой беседы.
-      let threadRoot: MessageRow | null = null;
-      if (threadRootId !== null) {
-        threadRoot = await this.repo.findByIdInConversation(conversationId, threadRootId, tx);
-        if (!threadRoot || threadRoot.threadRootId !== null) {
-          throw DomainException.notFound('Thread root not found');
-        }
-      }
+      const threadRoot = await loadValidatedThreadRoot(this.repo, conversationId, threadRootId, tx);
 
       // Стикер (#143) и снапшот цитаты — messages-send-prepare.ts (I5).
       // Опрос — самостоятельный корневой пост: ни стикера, ни цитаты.
@@ -400,34 +406,31 @@ export class MessagesService {
         await this.polls.createForMessage(tx, inserted.id, pollDraft, userId);
       }
       // Вложения: стикер — прямая вставка со снапшотом пака (#143), обычные —
-      // одноразовый claim трея. Активность беседы — только корневые.
-      const claimedAttachments: (ClaimedAttachmentRow | StickerAttachmentRow)[] =
-        pollDraft !== null
-          ? []
-          : stickerHit
-            ? [
-                await this.stickersRepo.insertAttachmentForMessage(
-                  inserted.id,
-                  userId,
-                  stickerHit,
-                  stickerHit.pack,
-                  tx,
-                ),
-              ]
-            : await this.writes.claimAttachments(
-                inserted.id,
-                body.attachmentIds ?? [],
-                userId,
-                tx,
-                body.attachmentRenames ?? [],
-              );
+      // одноразовый claim трея + авто-транскрибация и фоновый OCR в той же tx (I5, #1250).
+      const attachmentsForMessage = await attachSendFiles(
+        {
+          stickersRepo: this.stickersRepo,
+          writes: this.writes,
+          voiceTranscribe: this.voiceTranscribe,
+          eventBus: this.eventBus,
+        },
+        {
+          messageId: inserted.id,
+          userId,
+          body,
+          isPoll: pollDraft !== null,
+          stickerHit,
+          skipOcr,
+        },
+        tx,
+      );
       // Витрина #211: проекция ссылок + Δ денормализованных счётчиков (та же
       // tx; стикеры видом 'sticker' в счётчиках не участвуют). Вопрос опроса
       // не даёт превью ссылок — текст для витрины пуст.
       await this.vault.applyMessageSent(
         tx,
         inserted,
-        claimedAttachments,
+        attachmentsForMessage,
         pollDraft === null ? body.text : '',
       );
       // Стикер не гасит черновик композера (keepDraft, #143): набранный текст
@@ -479,31 +482,22 @@ export class MessagesService {
               viewerId: userId,
               members,
               replyOriginal: replyOriginalRow,
-              attachments: claimedAttachments,
+              attachments: attachmentsForMessage,
               tx,
             })
           : null;
-      await this.eventBus.emit(
-        tx,
-        CHAT_EVENTS.MESSAGE_SENT,
-        {
-          conversationId,
-          messageId: inserted.id,
-          seq: Number(inserted.seq),
-          authorId: userId,
-          threadRootId,
-          forwarded: false,
-          urgent,
-          mentionedUserIds: mentionMatches,
-          ...(payloadMessage ? { message: payloadMessage } : {}),
-        },
-        { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
-      );
+      await emitMessageSentEvent(this.eventBus, tx, {
+        conversationId,
+        inserted,
+        userId,
+        threadRootId,
+        urgent,
+        mentionMatches,
+        payloadMessage,
+      });
       return { message: inserted, members, replayed: false };
     });
 
-    // Подсказка приглашения не-участников (#440): вне tx (чтения портов не
-    // занимают второе соединение пула внутри транзакции отправки).
     if (!txResult.replayed && entityRef && !body.poll) {
       const mentionInvite = await resolveEntityMentionInvite(
         {
@@ -524,46 +518,44 @@ export class MessagesService {
 
   // ===== Правка =====
 
-  /** Правка (#188): текст + опционально полный состав вложений. Только
-   *  автор, без давности; editedAt — только при реальной смене (текст,
-   *  состав или имена файлов). Упоминания пересчитываются по итоговому
-   *  тексту (#176): токен — источник истины, правка меняет снапшот. */
+  /** Правка (#188): текст + опционально полный состав вложений. Только автор, без давности. */
   async edit(
     userId: string,
     conversationId: string,
     messageId: string,
     body: EditMessageBody,
   ): Promise<{ message: MessageRow; members: MemberRow[] }> {
-    // Упоминания по итоговому тексту — ДО tx (как в send).
     const mentionMatches = await this.resolveMentions(conversationId, body.text, userId);
-    return this.txRunner.run(async (tx) => {
+    const skipOcr =
+      body.attachmentIds === undefined
+        ? false
+        : await isConfidentialConversation(
+            this.conversations,
+            this.letterChat,
+            this.taskChat,
+            conversationId,
+          );
+    let removedFileIds: string[] = [];
+    const result = await this.txRunner.run(async (tx) => {
       if (!(await this.conversations.findMembership(conversationId, userId, tx)))
         throw DomainException.notFound('Conversation not found');
-      const message = await this.repo.findByIdInConversation(conversationId, messageId, tx);
-      if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
-      // Блок перехода (#380) — запись журнала, а не текст: правка разошлась
-      // бы с transition_records. Удаление — по общим правилам чата.
-      if (message.kind !== 'text') {
-        throw DomainException.forbidden('Only text messages can be edited');
-      }
-      if (message.authorId !== userId) {
-        throw DomainException.forbidden('Only author can modify this message');
-      }
-      // Пересланную копию правит только владелец исходного текста (#1072,
-      // ревизия #111): копия ЧУЖИХ слов неизменна — правка позволила бы
-      // исказить чужие под атрибуцией «Переслано от»; СВОЙ текст автор
-      // пересылки вправе поправить (оригинал при этом не меняется).
-      if (message.fwdMessageId && message.fwdAuthorId !== userId) {
-        throw DomainException.forbidden('Forwarded messages cannot be edited');
-      }
+      const message = assertMessageEditable(
+        await this.repo.findByIdInConversation(conversationId, messageId, tx),
+        userId,
+      );
       // Состав вложений правки — messages-edit-attachments.ts (#188, I5).
       const attachmentsChanged = await syncEditAttachments(
-        { repo: this.repo, attachmentsRepo: this.attachmentsRepo },
+        {
+          repo: this.repo,
+          attachmentsRepo: this.attachmentsRepo,
+          eventBus: skipOcr ? undefined : this.eventBus,
+        },
         messageId,
         userId,
         body,
         tx,
       );
+      removedFileIds = attachmentsChanged.removedFileIds;
       // Накопительное множество упомянутых ДО правки (#239): ever хранит
       // ТОКЕНЫ (личные тэги + сентинел «Все», без разворота). Дифф-пинги
       // только ПЕРВЫЕ личные тэги; broadcast в истории личный тэг не глушит
@@ -600,37 +592,29 @@ export class MessagesService {
           );
         }
         // readAt сбрасывается выводно (editedAt > last_read_at читателей) —
-        // «повторный пуш прочитавшим» (решение #41); состав вложений в
-        // событии не разносится — подписчики дочитывают через API.
-        // Дифф упоминаний (#239): payload несёт множества для notifications —
-        // expanded новой версии (кому адресовано), ЛИЧНЫЕ тэги за историю,
-        // флаг broadcast-«Все» в истории и личные тэги новой версии.
-        await this.eventBus.emit(
-          tx,
-          CHAT_EVENTS.MESSAGE_EDITED,
-          {
-            conversationId,
-            messageId,
-            editedAt: updated.editedAt!.toISOString(),
-            authorId: userId,
-            text: updated.text,
-            seq: Number(updated.seq),
-            // #974: правка ответа в обсуждении — уведомление только
-            // наблюдателям треда и с якорем треда (клик открывает обсуждение).
-            threadRootId: updated.threadRootId,
-            mentionedUserIds: nextMentioned,
-            previousMentionedUserIds: previousEver.filter((id) => id !== MENTION_ALL_ID),
-            previousMentionedAll: previousEver.includes(MENTION_ALL_ID),
-            directMentionedUserIds: directNewMentioned,
-          },
-          { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
-        );
+        // «повторный пуш прочитавшим» (#41); дифф упоминаний (#239) и якорь треда (#974).
+        await emitMessageEditedEvent(this.eventBus, tx, {
+          conversationId,
+          messageId,
+          userId,
+          updated,
+          nextMentioned,
+          previousEver,
+          directNewMentioned,
+        });
       }
       return {
         message: updated,
         members: await this.conversations.listMembers([conversationId], tx),
       };
     });
+    // #1264 (ADR-0050): отвязанные при правке осиротевшие вложения очищают OCR-кэш ПОСЛЕ коммита tx.
+    await purgeOrphanAttachmentsAfterEdit(
+      this.attachmentsRepo,
+      this.fileTextPurger,
+      removedFileIds,
+    );
+    return result;
   }
 
   /** Упоминания send/edit (#176): токены → активные участники, ДО tx. */

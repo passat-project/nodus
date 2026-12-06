@@ -140,6 +140,7 @@ export function CardTabAreas({
   const widths = useMemo(() => {
     if (dragWidths) return dragWidths;
     if (collapsed) return [width || 1];
+    if (groups.length === 1) return [width || 0];
     const raw = groups.map((group) => {
       const index = state.groups.findIndex((entry) => entry.id === group.id);
       return index >= 0 ? (groupW[index] ?? 0) : 0;
@@ -147,14 +148,18 @@ export function CardTabAreas({
     const sum = raw.reduce((acc, value) => acc + value, 0);
     if (!width) return raw.map(() => 0);
     if (sum <= 0) return raw.map(() => Math.floor(width / Math.max(1, raw.length)));
-    // Solver уже отдаёт экранные px рабочей зоны: НЕ масштабируем по
-    // собственному ResizeObserver — при открытии панели его ширина
-    // обновляется на кадр позже, и пропорциональный пересчёт давал двойной
-    // ресайз («вкладки сжались и вернулись»). Добираем только недостачу.
-    const applied = raw.map((value) => Math.round(value));
-    const last = applied.length - 1;
-    if (sum < width && applied[last] !== undefined) applied[last] += width - sum;
-    return applied;
+    // Во время плавного выезда/закрытия боковых панелей фактическая ширина
+    // рабочей зоны (`width`) меняется покадрово, а solver уже отдал целевую
+    // сумму (`sum`). Пропорционально вписываем 2 области в текущую `width`,
+    // чтобы их сумма всегда равнялась `width`: при открытии вторая область не
+    // раздувается, а при закрытии контент и кнопки не вываливаются за край.
+    let allocated = 0;
+    return raw.map((value, index) => {
+      if (index === raw.length - 1) return Math.max(0, width - allocated);
+      const part = Math.round((value / sum) * width);
+      allocated += part;
+      return part;
+    });
   }, [collapsed, dragWidths, groupW, groups, state.groups, width]);
 
   const geometry = useCardTabGeometry({ rootRef, groups, stripEls });

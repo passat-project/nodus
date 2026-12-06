@@ -141,4 +141,39 @@ describe('useTransferEmployee (#881)', () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(client.getQueryData(usersListKey)).toEqual(previous);
   });
+
+  it('убирание из подразделения: departmentId=null оптимистично очищает ссылку (#883)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const previous: Paginated<UserListItem> = {
+      items: [person('u1', 'old')],
+      nextCursor: null,
+    };
+    client.setQueryData(usersListKey, previous);
+    const gate = deferred<Response>();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => gate.promise),
+    );
+    const { result } = renderHook(
+      () => useTransferEmployee({ successMessage: 'Сотрудник убран из подразделения' }),
+      { wrapper: makeWrapper(client) },
+    );
+
+    await act(async () => {
+      result.current.mutate({ userId: 'u1', departmentId: null });
+    });
+    expect(client.getQueryData<Paginated<UserListItem>>(usersListKey)?.items[0]?.departmentId).toBe(
+      null,
+    );
+
+    await act(async () => {
+      gate.resolve(
+        new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  });
 });

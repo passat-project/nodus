@@ -3,6 +3,7 @@ import { useEffect, type RefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
+import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { JUMP_TTL_MS, useFlashStore, useJumpStore } from './jump-store.js';
 import { ensureHistoryUntil, hasOlderMessages } from './messages-history.js';
 import { fastJumpToMessage, revealMessage } from './scroll-jump.js';
@@ -36,10 +37,14 @@ export function useJumpResponder(match: {
   feedWindow?: FeedWindowApi | null;
 }): void {
   const queryClient = useQueryClient();
+  // Скрытая поверхность (страница под слайдером, dormant-карточка) не потребляет JumpTarget,
+  // чтобы открывшаяся сверху карточка мессенджера смогла выполнить прыжок (#1264).
+  const surfaceVisible = useSurfaceVisible();
   const target = useJumpStore((s) => s.target);
   const { conversationId, threadRootId, itemCount, containerRef, feedWindow } = match;
 
   useEffect(() => {
+    if (!surfaceVisible) return;
     if (!target) return;
     if (target.conversationId !== conversationId) return;
     if ((target.threadRootId ?? null) !== threadRootId) return;
@@ -105,7 +110,16 @@ export function useJumpResponder(match: {
     }
     consume();
     toast(ui.chat.jumpNotFound);
-  }, [containerRef, conversationId, feedWindow, itemCount, queryClient, target, threadRootId]);
+  }, [
+    containerRef,
+    conversationId,
+    feedWindow,
+    itemCount,
+    queryClient,
+    surfaceVisible,
+    target,
+    threadRootId,
+  ]);
 }
 
 /** Null-компонент для монтажа хука внутри MessageScrollerProvider лент. */

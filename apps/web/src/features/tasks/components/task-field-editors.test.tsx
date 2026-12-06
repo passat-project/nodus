@@ -4,18 +4,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaskDetail, TaskFieldLock } from '@nodus/contracts';
 import { taskPrioritySchema, ui } from '@nodus/contracts';
 
-const { update, shift, toastError } = vi.hoisted(() => ({
+const { update, shift } = vi.hoisted(() => ({
   update: vi.fn(),
   shift: vi.fn(),
-  toastError: vi.fn(),
 }));
 
 vi.mock('../api/task-edit-api.js', () => ({
   useUpdateTask: () => ({ mutate: update, isPending: false }),
   useShiftSubtaskDeadlines: () => ({ mutate: shift, isPending: false }),
 }));
-
-vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn() } }));
 
 vi.mock('../../../shared/ui/date-time-picker.js', () => ({
   DateTimePicker: ({
@@ -148,23 +145,21 @@ describe('TaskPriorityField: приоритет из меню (#496)', () => {
   });
 });
 
-describe('TaskPlannedField: плановое время текстом (#496)', () => {
-  it('ввод «2 ч 30 м» сохраняет минуты; мусор — тост, без запроса', () => {
+describe('TaskPlannedField: плановое время текстом (#496, #1265)', () => {
+  it('ввод «3 ч» сохраняет минуты; мусор остаётся в поле с ошибкой, без запроса', () => {
     render(<TaskPlannedField task={task()} />);
 
-    fireEvent.click(screen.getByRole('button', { name: /2 ч 30 м|2 ч 30 м/ }));
-    const input = screen.getByRole('textbox', { name: ui.tasks.plannedTime });
+    fireEvent.click(screen.getByRole('button', { name: /2 ч 30 м/ }));
+    const input = screen.getByRole('textbox', { name: ui.tasks.plannedTime }) as HTMLInputElement;
     fireEvent.change(input, { target: { value: 'abc' } });
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(toastError).toHaveBeenCalledWith(ui.tasks.minutesInvalid);
+    expect(update).not.toHaveBeenCalled();
+    expect(input.value).toBe('abc');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toBe(ui.tasks.minutesInvalid);
 
-    fireEvent.click(screen.getByRole('button', { name: /2 ч 30 м/ }));
-    fireEvent.change(screen.getByRole('textbox', { name: ui.tasks.plannedTime }), {
-      target: { value: '3 ч' },
-    });
-    fireEvent.keyDown(screen.getByRole('textbox', { name: ui.tasks.plannedTime }), {
-      key: 'Enter',
-    });
+    fireEvent.change(input, { target: { value: '3 ч' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
     expect(update).toHaveBeenCalledWith({ plannedMinutes: 180 });
   });
 

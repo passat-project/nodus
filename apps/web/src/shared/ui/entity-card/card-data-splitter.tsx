@@ -17,6 +17,7 @@ export function CardDataSplitter({
   max,
   onCommit,
   onReset,
+  onDraggingChange,
 }: {
   dataRef: RefObject<HTMLDivElement | null>;
   dataW: number;
@@ -24,6 +25,8 @@ export function CardDataSplitter({
   max: number;
   onCommit: (width: number) => void;
   onReset: () => void;
+  /** Уведомляет карточку о начале/окончании drag, чтобы снять transition на время тяги. */
+  onDraggingChange?: (dragging: boolean) => void;
 }) {
   const drag = useWindowPointerDrag();
   const clamp = useCallback(
@@ -40,13 +43,18 @@ export function CardDataSplitter({
     const startX = event.clientX;
     const startW = el.getBoundingClientRect().width;
     let latest = startW;
+    onDraggingChange?.(true);
     drag({
       onMove: (move) => {
         latest = clamp(startW + (move.clientX - startX));
         el.style.width = `${latest}px`;
         el.style.minWidth = `${latest}px`;
       },
-      onEnd: () => onCommit(Math.round(latest)),
+      onEnd: () => {
+        el.style.minWidth = `${min}px`;
+        onDraggingChange?.(false);
+        onCommit(Math.round(latest));
+      },
     });
   };
 

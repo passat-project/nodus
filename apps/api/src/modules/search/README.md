@@ -8,23 +8,26 @@ Ctrl+K (без рабочего листа — вердикт владельца
 
 Ищет по шести источникам: задачи, письма (метаданные), сообщения чатов,
 проекты, сотрудники и опубликованные статьи базы знаний (`kb_page`, #1208 / ADR-0059).
-Вложения отдельного типа не имеют — имя файла ищется в контексте письма/сообщения
-(ответ владельца В3). Векторы/реранк — не здесь: фаза #272 и RAG по БЗ #1209
-через `SearchProvider`/`EmbeddingProvider` (ADR-0032).
+Вложения отдельного типа не имеют — имя файла и его распознанный текст (OCR) ищутся в контексте родительской сущности (ответ владельца В3, #1250). Векторная база `search_chunks` (`pgvector`) и локальный стек `ai-search` описаны в разделе ниже (ADR-0062, заменил облачное исключение ADR-0032).
 
 Подробный план и решения — issue #952, пакеты P0–P4.
 
 ## API
 
-| Метод | Путь             | Назначение                                                                                              |
-| ----- | ---------------- | ------------------------------------------------------------------------------------------------------- |
-| GET   | `/api/v1/search` | Поиск по проекции: `q`, `types`, `projectId`, `conversationId`, `from`, `to`, `sort`, `cursor`, `limit` |
+| Метод | Путь             | Назначение                                                                                                                                            |
+| ----- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET   | `/api/v1/search` | Поиск по проекции: `q`, `mode` (`instant` \| `semantic`), `types`, `projectId`, `conversationId`, `spaceIds`, `from`, `to`, `sort`, `cursor`, `limit` |
 
 - `conversationId` (#956) — поиск по сообщениям одной беседы (панель внутри
   открытого чата): pre-filter `doc.conversation_id` во всех ногах/фасетах;
   строки других типов без `conversation_id` в такую выдачу не попадают.
   Видимость по-прежнему pre-filter членства — чужая беседа даёт пустую
   выдачу, а не 403.
+- `spaceIds` (#1250) — фильтр по конкретным базам знаний (CSV/массив UUID):
+  пересекается с `KB_VISIBILITY_READER.readableSpaceIds` строго в `pre-filter`
+  (чужой UUID не раскрывается и даёт пустую выдачу по БЗ). При передаче без
+  прочих типов сужает выдачу до `kb_page`, при передаче вместе с другими типами —
+  сужает ветку `kb_page`.
 
 - Маршрут без `@RequirePermissions` осознанно: доступ фильтруется видимостью
   каждого источника в сервисе (pre-filter портами), причина — в
@@ -38,7 +41,7 @@ Ctrl+K (без рабочего листа — вердикт владельца
 - `search_documents` — проекция: одна строка = один источник (PK
   `source_type, source_id`), текст (title/body/keywords), контексты
   (`project_id`, `space_id`, `conversation_id`, `counterparty_id`, `author_id`,
-  `participant_ids`), флаги `confidential`/`registered`, `acl_kind` (в т.ч. `kb`),
+  `participant_ids`, `attachment_file_ids`), флаги `confidential`/`registered`, `acl_kind` (в т.ч. `kb`),
   `payload` (номер/рег. номер/шифр/seq или `spaceId`/`spaceKind`/`pathLabel` для БЗ),
   даты источника. Заполняется только провайдерами модулей-источников; модуль search
   не читает чужие таблицы.
@@ -52,9 +55,8 @@ Ctrl+K (без рабочего листа — вердикт владельца
   `lower(title) text_pattern_ops` (равенство/префикс точной ноги), GIN по
   `participant_ids`, btree под скан и pre-filter. Миграции
   `20261201120000_search_core` + `20261201130000_search_tsv_index_fix`.
-- Perf-замер (`pnpm search:perf -- --count=50000`): p95 ≈ 70 мс на 50k
-  сообщений; цепочка SECURITY — golden-матрица и `EXPLAIN`-гейт в
-  `test/integration/search.integration.test.ts`.
+- Золотая матрица видимости и `EXPLAIN`-гейт живут в `test/integration/search.integration.test.ts`
+  и `test/integration/search-semantic.integration.test.ts`.
 
 ## Видимость (P2)
 
@@ -81,17 +83,19 @@ Pre-filter до ранжирования и лимита: `ProjectViewScope`
   query string `/search` (`core/logging`, сериализатор req), nginx для
   `/api/` access-log не ведёт (`infra/nginx/web.conf`, security-аудит #952).
 - Бэкфилл — CLI `pnpm search:reindex` (`--type=task|letter|message|project|employee|kb_page`,
-  `--rebuild`): скан провайдеров пачками 500, upsert идемпотентен; после
-  выкатки — шаг runbook `docs/runbooks/prod-update.md`. Perf-замер —
-  `pnpm search:perf -- --count=50000` (генератор сообщений, p95, уборка).
+  `--rebuild`): скан провайдеров пачками 500, upsert идемпотентен, запускается с
+  `NODUS_WORKERS_DISABLED=1` (не поднимает фоновые воркеры и поллеры outbox/WS); после
+  выкатки — шаг runbook `docs/runbooks/prod-update.md`.
 - Откат: удалить код, таблицы остаются (expand-only).
 
 ## Индексация (P2)
 
 Обработчики outbox: `task.created/updated/assigned/participants_changed/type_changed/deleted`
 (`task.type_changed` обновляет `payload.typeId` для фильтрации ограниченных типов, #437),
-`chat.message_sent/edited/deleted`, `correspondence.letter_received/registered/
-updated/participants_changed/deleted`, `project.created/updated`,
+`chat.message_sent/edited/deleted/poll_edited/voice_transcribed`,
+`correspondence.letter_received/registered/stage_changed/sent/updated/participants_changed/relations_changed/deleted`,
+`file.text_extracted` (переиндексация писем, сообщений чата и статей БЗ после фонового OCR, #1246, #1250),
+`file.text_purged` (синхронное удаление векторных чанков `search_chunks` по `fileIds` и переиндексация связанных сообщений при очистке кэша текста конфиденциальных вложений, ADR-0050, #1264), `project.created/updated`,
 `directory.user.created/updated/deactivated/activated`,
 `directory.department.updated/archived`, `directory.position.updated/deleted`,
 `kb.page.created/updated/published/moved/archived/restored/deleted`,
@@ -113,5 +117,20 @@ Upsert идемпотентен по `source_updated_at`; tombstone (`deleted: t
   ЭТОГО API (`types=message&conversationId=…`); серверная часть здесь, UI —
   `shared/chat/chat-search-panel.tsx`. «Избранное» сохраняет свой режим
   записей/закладок (без серверного поиска сообщений).
-- Векторы, эмбеддинги, реранк, текст вложений/OCR и реестры — вне v1
-  (#272, #636, #1209).
+- **Поиск по содержимому вложений и OCR (#1246, #1250):** `LetterSearchSourceProvider`,
+  `MessageSearchSourceProvider` и `KbSearchSourceProvider` подмешивают выжимки первых
+  страниц через порт `FILE_TEXT_READER`, а `attachment_file_ids` подключает постраничную
+  ногу `file_pages_leg` по `file_text_pages` (с pre-filter прав `baseFilter`, запретом
+  `doc.confidential = false`, мягким `pg_trgm`-fallback по порогу `0.55` при опечатках OCR
+  и пометками сниппета `[стр. N]` / `[скриншот]`).
+- **Двухрежимный гибридный поиск (#1252):** `mode=instant` (по умолчанию, < 80 мс, без сетевых вызовов к моделям) и `mode=semantic` (параллельно лексический топ-40 + `pgvector` топ-40 с единым `pre-filter` `baseFilter` и жёстким исключением `doc.confidential = false` → RRF `k=60` → кросс-энкодер `BAAI/bge-reranker-v2-m3` по живому тексту топ-25 ≤ 1 500 знаков → `relevanceScore ∈ [0.00, 0.99]` + Confidence Gate `< 0.35` без лексического совпадения). Сущности без записей в `search_chunks` не пропадают; при недоступности или ошибке/таймауте `embed`/`rerank` выполняется мягкий fallback на `instant` (`degradedToInstant: true`) без HTTP 500. В `search_queries` логируется `mode` и `took_ms` (миграция `20261207140000_search_queries_mode`).
+
+## Единая векторная база `search_chunks` и локальный стек (#1251, ADR-0062)
+
+- **Инфраструктура (`ai-search`):** полностью локальный контур (I11) — `nodus_embed` (`Qwen3-Embedding-4B-Q4_K_M`, Matryoshka `1024d`, `--embedding --pooling last --ctx-size 2048 --ubatch-size 2048`) и `nodus_rerank` (`BAAI/bge-reranker-v2-m3-Q8_0`, encoder-only, `--reranking --pooling rank --ctx-size 2048`) в сети `nodus_internal`. При `SEARCH_SEMANTIC_ENABLED=false` подключаются `Noop`-провайдеры (`AiSearchModule`), портал работает без GPU.
+- **Порты (`core/ports/`):** `EMBEDDING_PROVIDER` (`embedDocuments` без префикса, `embedQuery` с `Instruct:` префиксом, Matryoshka `1024d` + L2-нормализация), `RERANKER_PROVIDER` (`/v1/rerank`, `sigmoid`-калибровка логитов в `0..1`), `AI_SEARCH_PRIORITY_GATE` и `AI_SEARCH_TIMEOUTS` (#1262).
+- **Приоритет GPU и настраиваемые таймауты (#1262):** in-process шлюз `AiSearchPriorityGate` даёт строгий приоритет `Interactive > Background`: `SearchSemanticService` и прямой `embedQuery` удерживают приоритет на весь пайплайн + 2-секундный cooldown (без cooldown при сбое/отмене), а фоновый `embedDocuments` шлёт микро-батчи (`EMBEDDING_BATCH_SIZE=2` по умолчанию) и уступает GPU перед каждым шагом (с anti-starvation порогом 20 с). Интерактивные и фоновые таймауты настраиваются через `SEARCH_SEMANTIC_EMBED_TIMEOUT_MS` (5 000 мс), `RERANKER_TIMEOUT_MS` (6 000 мс) и `EMBEDDING_TIMEOUT_MS` (45 000 мс).
+- **Таблица `search_chunks` (`pgvector` v0.8.7, #1264):** единая для `Ctrl+K`, БЗ (#1209) и ИИ-ассистента (#889); колонка `embedding halfvec(1024)` (float16, 3× экономия RAM HNSW), глобальный HNSW-индекс `halfvec_cosine_ops (m=16, ef_construction=64)` + выделенный partial HNSW-индекс `search_chunks_kb_embedding_hnsw_idx WHERE source_type = 'kb_page'`; итеративный скан `hnsw.iterative_scan = relaxed_order`, `ef_search = 100`, `hnsw.max_scan_tuples = 60000`, внешняя досортировка `distance + 0` под PG 18 и фильтрация живых незаражённых файлов `file_objects`.
+- **Детерминированный чанкер (`chunks/search-chunker.ts`):** Markdown-главы БЗ (`splitMarkdownIntoSections` + `headingSlug`), постраничная нарезка OCR PDF (≤ 1 000 = 1 чанк, длиннее ~900 с overlap 150, контекстная шапка ≤ 160 знаков `[Письмо/БЗ/Чат · Файл · стр. N/M]` с защитой имени файла и номера страницы), скриншоты `[Скриншот · ...]`, порог `< 25` знаков для чатов (короткие реплики остаются только в FTS), жёсткий запрет на `confidential = true` (ADR-0050).
+- **Инкрементальная очередь BullMQ `search-embed`:** приоритеты `fresh = 1` / `backfill = 10`, `heartbeat: false` на воркере, пересчёт только изменившихся чанков по `(chunk_index, content_sha256, embedding_model)`, мгновенное удаление чанков при tombstone/архивации/конфиденциальности. Бэкфилл: `pnpm --filter @nodus/api search:embed-backfill`.
+- **Разблокировка #1209:** `SearchModule` экспортирует read-порт `KB_SEMANTIC_CHUNK_READER` (`searchKbChunks` с обязательным pre-filter `readableSpaceIds` и `doc.confidential = false`).

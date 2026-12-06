@@ -59,6 +59,7 @@ describe('SearchService — защита фильтра projectId от скры�
     const { service, repo } = makeService([VISIBLE_PROJECT]);
     const request: SearchRequest = {
       q: 'договор',
+      mode: 'instant',
       projectId: SECRET_PROJECT,
       sort: 'relevance',
       limit: 20,
@@ -76,6 +77,7 @@ describe('SearchService — защита фильтра projectId от скры�
     const { service, repo } = makeService([VISIBLE_PROJECT]);
     const request: SearchRequest = {
       q: 'договор',
+      mode: 'instant',
       projectId: VISIBLE_PROJECT,
       sort: 'relevance',
       limit: 20,

@@ -212,4 +212,79 @@ describe('KbSearchSourceProvider', () => {
       sourceUpdatedAt: now,
     });
   });
+
+  it('заполняет attachmentFileIds, подмешивает OCR-выдержки и переиндексирует по loadByFile без утечки черновиков (#1250)', async () => {
+    const fileId = '00000000-0000-4000-8000-000000000999';
+    const findMany = vi
+      .fn()
+      .mockResolvedValueOnce([
+        {
+          id: publishedId,
+          spaceId,
+          kind: 'page',
+          title: 'Нормативы пожарной безопасности',
+          contentMarkdown: 'См. приложенный скан регламента.',
+          status: 'published',
+          authorId: '00000000-0000-4000-8000-000000000010',
+          createdAt: now,
+          updatedAt: now,
+          files: [{ fileId }],
+          space: { id: spaceId, kind: 'corporate', projectId: null, archivedAt: null },
+        },
+        {
+          id: draftId,
+          spaceId,
+          kind: 'page',
+          title: 'Черновик с вложением',
+          contentMarkdown: 'Секрет',
+          status: 'draft',
+          authorId: '00000000-0000-4000-8000-000000000010',
+          createdAt: now,
+          updatedAt: now,
+          files: [{ fileId }],
+          space: { id: spaceId, kind: 'corporate', projectId: null, archivedAt: null },
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: publishedId,
+          spaceId,
+          parentId: null,
+          kind: 'page',
+          title: 'Нормативы пожарной безопасности',
+          status: 'published',
+        },
+      ]);
+
+    const filesReader = { refs: vi.fn(async () => [{ id: fileId, name: 'СН-2.02.05.pdf' }]) };
+    const fileTexts = {
+      excerpts: vi.fn(async () => [
+        { fileId, excerpt: 'Огнестойкость несущих конструкций REI 120' },
+      ]),
+    };
+
+    const provider = new KbSearchSourceProvider(
+      { kbPage: { findMany } } as never,
+      filesReader as never,
+      fileTexts as never,
+    );
+    const docs = await provider.loadByFile(fileId);
+
+    expect(docs).toHaveLength(2);
+    expect(docs[0]).toMatchObject({
+      type: 'kb_page',
+      id: publishedId,
+      attachmentFileIds: [fileId],
+    });
+    expect('body' in docs[0]! && docs[0].body).toContain('СН-2.02.05.pdf');
+    expect('body' in docs[0]! && docs[0].body).toContain(
+      'Огнестойкость несущих конструкций REI 120',
+    );
+    expect(docs[1]).toEqual({
+      type: 'kb_page',
+      id: draftId,
+      deleted: true,
+      sourceUpdatedAt: now,
+    });
+  });
 });

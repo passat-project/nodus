@@ -148,4 +148,97 @@ describe('validateEnv', () => {
       ).toThrow(/отличаться от JWT_SECRET/);
     });
   });
+
+  describe('STT (#1241): пустые строки compose, схемы и токен', () => {
+    it('пустые STT_BASE_URL/STT_AUTH_TOKEN/STT_MODEL из compose не валят старт при STT_ENABLED=false', () => {
+      const env = validateEnv({
+        ...VALID,
+        STT_ENABLED: 'false',
+        STT_BASE_URL: '',
+        STT_AUTH_TOKEN: '',
+        STT_MODEL: '',
+      });
+      expect(env.STT_ENABLED).toBe(false);
+      expect(env.STT_BASE_URL).toBe('http://stt:9007');
+      expect(env.STT_AUTH_TOKEN).toBeUndefined();
+      expect(env.STT_MODEL).toBe('gigaam-v3-e2e-ctc');
+      expect(env.STT_MAX_DURATION_MS).toBe(900_000);
+    });
+
+    it('при STT_ENABLED=true требует STT_AUTH_TOKEN ≥ 16 символов и http/https схему', () => {
+      expect(() => validateEnv({ ...VALID, STT_ENABLED: 'true', STT_AUTH_TOKEN: '' })).toThrow(
+        /STT_AUTH_TOKEN.*STT_ENABLED/,
+      );
+
+      expect(() =>
+        validateEnv({ ...VALID, STT_ENABLED: 'true', STT_AUTH_TOKEN: 'too-short' }),
+      ).toThrow(/STT_AUTH_TOKEN/);
+
+      expect(() =>
+        validateEnv({
+          ...VALID,
+          STT_ENABLED: 'true',
+          STT_AUTH_TOKEN: 'stt-secret-token-min-16-chars',
+          STT_BASE_URL: 'file:///etc/passwd',
+        }),
+      ).toThrow(/STT_BASE_URL/);
+
+      const ok = validateEnv({
+        ...VALID,
+        STT_ENABLED: 'true',
+        STT_AUTH_TOKEN: 'stt-secret-token-min-16-chars',
+        STT_BASE_URL: 'http://stt:9007',
+      });
+      expect(ok.STT_ENABLED).toBe(true);
+      expect(ok.STT_AUTH_TOKEN).toBe('stt-secret-token-min-16-chars');
+    });
+  });
+
+  describe('ai-search (#1251): локальные эмбеддинги и реранкер', () => {
+    it('пустые строки из compose подставляют безопасные дефолты и не валят старт', () => {
+      const env = validateEnv({
+        ...VALID,
+        SEARCH_SEMANTIC_ENABLED: '',
+        EMBEDDING_BASE_URL: '',
+        EMBEDDING_API_KEY: '',
+        EMBEDDING_MODEL: '',
+        RERANKER_BASE_URL: '',
+        RERANKER_API_KEY: '',
+        RERANKER_MODEL: '',
+      });
+      expect(env.SEARCH_SEMANTIC_ENABLED).toBe(false);
+      expect(env.EMBEDDING_BASE_URL).toBe('http://nodus-embed:8081');
+      expect(env.EMBEDDING_API_KEY).toBeUndefined();
+      expect(env.EMBEDDING_MODEL).toBe('Qwen3-Embedding-4B-Q4_K_M');
+      expect(env.EMBEDDING_DIM).toBe(1024);
+      expect(env.EMBEDDING_TIMEOUT_MS).toBe(45_000);
+      expect(env.EMBEDDING_BATCH_SIZE).toBe(2);
+      expect(env.SEARCH_SEMANTIC_EMBED_TIMEOUT_MS).toBe(5_000);
+      expect(env.RERANKER_BASE_URL).toBe('http://nodus-rerank:8082');
+      expect(env.RERANKER_MODEL).toBe('bge-reranker-v2-m3-Q8_0');
+      expect(env.RERANKER_TIMEOUT_MS).toBe(6_000);
+    });
+
+    it('отклоняет небезопасные схемы URL и слишком короткие ключи (< 16) для ai-search', () => {
+      expect(() => validateEnv({ ...VALID, EMBEDDING_BASE_URL: 'file:///etc/passwd' })).toThrow(
+        /EMBEDDING_BASE_URL/,
+      );
+      expect(() => validateEnv({ ...VALID, RERANKER_BASE_URL: 'ftp://internal:8082' })).toThrow(
+        /RERANKER_BASE_URL/,
+      );
+      expect(() => validateEnv({ ...VALID, EMBEDDING_API_KEY: 'too-short' })).toThrow(
+        /EMBEDDING_API_KEY/,
+      );
+      expect(() => validateEnv({ ...VALID, RERANKER_API_KEY: 'short-key' })).toThrow(
+        /RERANKER_API_KEY/,
+      );
+      const ok = validateEnv({
+        ...VALID,
+        EMBEDDING_API_KEY: 'embed-secret-token-min-16-chars',
+        RERANKER_API_KEY: 'rerank-secret-token-min-16-chars',
+      });
+      expect(ok.EMBEDDING_API_KEY).toBe('embed-secret-token-min-16-chars');
+      expect(ok.RERANKER_API_KEY).toBe('rerank-secret-token-min-16-chars');
+    });
+  });
 });

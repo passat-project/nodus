@@ -6,6 +6,7 @@ import { CORRESPONDENCE_EVENTS } from '@nodus/contracts';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { MAIL_CLIENT, type MailClient } from './mail-client.port.js';
 import { MailLetterWriter } from './mail-letter-writer.js';
 import { MailSyncLock } from './mail-lock.service.js';
@@ -78,7 +79,7 @@ export class MailInboxService implements OnModuleInit, OnModuleDestroy {
     // Обслуживающие CLI (search:reindex, perf) поднимают контекст AppModule:
     // второй IMAP-клиент на том же ящике конкурировал бы с живым api за
     // соединение. Почта — единственный сервис с внешним соединением на старте.
-    if (process.env.MAIL_RECEPTION_DISABLED === '1') return;
+    if (process.env.MAIL_RECEPTION_DISABLED === '1' || isWorkersDisabled()) return;
     this.client.onClose(() => this.scheduleReconnect());
     this.client.onExists(() => {
       // Метка EXISTS — точка отсчёта «сервер почты увидел письмо» для

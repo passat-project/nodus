@@ -37,7 +37,7 @@ describe('openSourceCard (#719)', () => {
     openSourceCard(openCard, { kind: 'messenger', id: CONV }, null);
 
     expect(takeMessengerConversation(CONV)).toBe(true);
-    expect(takeMessengerThread(CONV)).toBe(null);
+    expect(takeMessengerThread(CONV)).toBeUndefined();
   });
 
   it('карточка задачи не трогает пристойки мессенджера', () => {

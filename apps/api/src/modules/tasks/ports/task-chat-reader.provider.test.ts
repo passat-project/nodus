@@ -66,4 +66,17 @@ describe('TaskChatReaderProvider.canInviteObservers (#440)', () => {
       await missing.provider.canInviteObservers(TASK_ID, { id: CREATOR, permissions: [] }),
     ).toBe(false);
   });
+
+  it('confidentialTaskIds делегирует проверку конфиденциальных/удалённых задач (#1251)', async () => {
+    const reads = { findConfidentialIds: vi.fn(async () => new Set(['task-secret'])) };
+    const provider = new TaskChatReaderProvider(
+      reads as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+    const ids = await provider.confidentialTaskIds(['task-open', 'task-secret']);
+    expect(reads.findConfidentialIds).toHaveBeenCalledWith(['task-open', 'task-secret']);
+    expect(ids.has('task-secret')).toBe(true);
+  });
 });

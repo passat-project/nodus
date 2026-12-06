@@ -954,6 +954,7 @@ model FileObject {
   versions    FileVersion[]
   derivatives FileDerivative[]
   textExtract FileTextExtract?
+  textPages   FileTextPage[]
 
   @@index([ownerId])
   @@map("file_objects")
@@ -968,24 +969,60 @@ model FileTextExtract {
   fileId       String   @unique @map("file_id") @db.Uuid
   /// Версия файла, для которой извлечён текст (file_objects.version).
   version      Int
-  /// pdf | docx
-  kind         String
-  /// Текст по страницам: [{ page, text }] (DOCX — одна «страница»).
-  pages        Json
+  /// pdf | docx | image
+  kind          String
+  /// Текст по страницам: [{ page, text, source?, confidence? }] (DOCX — одна «страница»).
+  pages         Json
   /// Всего страниц в документе; null — формат без страниц (DOCX).
-  totalPages   Int?     @map("total_pages")
+  totalPages    Int?     @map("total_pages")
   /// Сколько знаков сохранено (после лимита).
-  chars        Int
+  chars         Int
   /// Текст обрезан лимитом знаков/страниц.
-  truncated    Boolean  @default(false)
-  /// Номера страниц без текстового слоя (скан): содержимое не читается.
-  scannedPages Json     @default("[]") @map("scanned_pages")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+  truncated     Boolean  @default(false)
+  /// Номера страниц без распознанного текста (скан в очереди, ошибка OCR или OCR выключен).
+  scannedPages  Json     @default("[]") @map("scanned_pages")
+  /// Статус фонового OCR (#1246, #1250): none | pending | partial | ready | failed | skipped.
+  ocrStatus     String   @default("none") @map("ocr_status")
+  /// SHA-256 содержимого файла для дедупликации повторного OCR одинаковых сканов.
+  contentSha256 String?  @map("content_sha256")
+  /// Краткая техническая причина ошибки OCR (без текста документа).
+  ocrError      String?  @map("ocr_error")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz()
 
   file FileObject @relation(fields: [fileId], references: [id], onDelete: Cascade)
 
+  @@index([contentSha256], map: "file_text_extracts_content_sha256_idx")
+  @@index([ocrStatus], map: "file_text_extracts_ocr_status_idx")
   @@map("file_text_extracts")
+}
+
+/// Постраничный индекс извлечённого и распознанного (OCR) текста вложений (#1246).
+/// Используется для: (1) постраничного FTS-поиска в `Ctrl+K` по объёмным PDF
+/// (через раскрытый expression-GIN `file_text_pages_tsv_expr_idx`), (2) точечного
+/// поиска внутри 100-страничного файла (`files.search_in_file`) и чтения диапазона
+/// страниц (`files.read_pages`) для ИИ-агента.
+model FileTextPage {
+  id         String   @id @default(uuid()) @db.Uuid
+  fileId     String   @map("file_id") @db.Uuid
+  version    Int
+  /// Номер страницы с 1.
+  page       Int
+  text       String   @db.Text
+  /// Источник текста: native (текстовый слой) | ocr (локальный RapidOCR).
+  source     String   @default("native")
+  /// Средняя уверенность OCR по странице (0..1); null для нативного текста.
+  confidence Float?
+  /// Статус страницы: pending | ready | failed | skipped.
+  ocrStatus  String   @default("ready") @map("ocr_status")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  file FileObject @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([fileId, page], map: "file_text_pages_file_id_page_key")
+  @@index([fileId, version], map: "file_text_pages_file_id_version_idx")
+  @@map("file_text_pages")
 }
 
 /// Производная версия файла из конвейера #139: PDF-копия офисного документа
@@ -3052,7 +3089,7 @@ model AssistantMcpServer {
 /// применится. Точные ноги (номер/рег. номер/шифр) — выраженные btree по
 /// `payload->>'…'`, их Prisma тоже не описывает. Заморожено после P0 (#952 §8).
 model SearchDocument {
-  /// task | letter | message | project | employee (closed set, contracts).
+  /// task | letter | message | project | employee | kb_page (closed set, contracts).
   sourceType String @map("source_type")
   sourceId   String @map("source_id") @db.Uuid
   title      String @default("")
@@ -3066,12 +3103,15 @@ model SearchDocument {
   authorId       String? @map("author_id") @db.Uuid
   /// Постановщик + ответственный + участники (задача) / участники + адресат +
   /// регистратор (письмо); у сообщений доступ по беседе, массив пуст.
-  participantIds String[] @default([]) @map("participant_ids") @db.Uuid
+  participantIds    String[] @default([]) @map("participant_ids") @db.Uuid
+  /// ID вложений источника для постраничной ноги поиска по `file_text_pages` (#1246).
+  /// Для конфиденциальных писем всегда пуст (ADR-0050: приватность at rest).
+  attachmentFileIds String[] @default([]) @map("attachment_file_ids") @db.Uuid
   /// Конфиденциальная задача/письмо: вне прямого участия не видна (#461).
   confidential Boolean @default(false)
   /// Письмо зарегистрировано (Новые видят только регистраторы).
   registered Boolean @default(true)
-  /// portal | project | conversation | task | letter — формула видимости.
+  /// portal | project | conversation | task | letter | kb — формула видимости.
   aclKind String @map("acl_kind")
   /// Точные ключи источника: number, regNumber, code, seq, threadRootId…
   payload Json @default("{}")
@@ -3089,9 +3129,45 @@ model SearchDocument {
   @@index([conversationId], map: "search_documents_conversation_id_idx")
   @@index([counterpartyId], map: "search_documents_counterparty_id_idx")
   @@index([participantIds], type: Gin, map: "search_documents_participant_ids_gin")
+  @@index([attachmentFileIds], type: Gin, map: "search_documents_attachment_file_ids_gin")
   /// Триграммы — только по title (короткое поле; на body индекс неэффективен).
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "search_documents_title_trgm")
   @@map("search_documents")
+}
+
+/// Единая таблица векторных чанков `search_chunks` (#1251, #1264, ADR-0062).
+/// Общая для `Ctrl+K` (#1252), RAG Базы знаний (#1209) и ИИ-ассистента (#889).
+/// Expression-индекс `search_chunks_identity_uidx`, partial `search_chunks_file_idx` созданы в
+/// `20261207120000_search_chunks_pgvector`; переход на `halfvec(1024)` (`halfvec_cosine_ops`) и
+/// partial HNSW-индекс `search_chunks_kb_embedding_hnsw_idx` — в `20261208100000_search_chunks_halfvec_and_kb_index`.
+model SearchChunk {
+  id             String                      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  /// task | letter | message | project | employee | kb_page.
+  sourceType     String                      @map("source_type")
+  sourceId       String                      @map("source_id") @db.Uuid
+  /// ID вложения, если чанк построен из `file_text_pages`; null для текста самой сущности.
+  fileId         String?                     @map("file_id") @db.Uuid
+  chunkIndex     Int                         @map("chunk_index")
+  /// Номер страницы PDF/скана (1-based) для бейджа `[стр. N]`.
+  page           Int?
+  /// Якорь заголовка статьи БЗ для переходов `/kb/pages/:id#<slug>` (#1209).
+  headingSlug    String?                     @map("heading_slug")
+  /// Цепочка заголовков статьи БЗ (`Раздел → Подраздел`).
+  headingPath    String?                     @map("heading_path")
+  /// Контекстная шапка (`[БЗ · ...]`, `[Письмо №... · Файл.pdf · стр. N/M]`).
+  contextPrefix  String                      @default("") @map("context_prefix")
+  /// Чистый текст чанка (для превью и кросс-энкодера реранкера).
+  content        String
+  /// SHA-256 от `context_prefix + "\n" + content` для инкрементального пересчёта.
+  contentSha256  String                      @map("content_sha256") @db.Char(64)
+  /// Имя модели эмбеддингов (контроль совместимости при смене модели).
+  embeddingModel String                      @map("embedding_model")
+  /// L2-нормализованный Matryoshka-вектор размерности 1024 в формате `halfvec(1024)` (float16, `pgvector` 0.8.7).
+  embedding      Unsupported("halfvec(1024)")
+  updatedAt      DateTime                    @default(now()) @map("updated_at") @db.Timestamptz()
+
+  @@index([sourceType, sourceId], map: "search_chunks_source_idx")
+  @@map("search_chunks")
 }
 
 /// Аналитика поиска (#952, Р13): один заход на `GET /search`. Пишется
@@ -3110,6 +3186,8 @@ model SearchQuery {
   /// total ответа (с учётом потолка счёта) — сигнал «слишком общий запрос».
   resultCount Int @map("result_count")
   tookMs      Int @map("took_ms")
+  /// Режим поиска (#1252): `instant` | `semantic`.
+  mode      String @default("instant")
   /// stopwords | index_empty — подсказка ответа (null — обычная выдача).
   hint      String?
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()

@@ -1,17 +1,24 @@
 import type { DepartmentNode, UserListItem } from '@nodus/contracts';
 
 /**
- * Группы правой панели отдела (#768, вердикт владельца 12.11.2026):
- * «Руководители» (руководитель + все заместители; с #946 назначение переводит
- * их в подразделение, поэтому они его члены) и «Подчинённые» (все остальные
- * активные члены). В главной
- * карточке компании в «Подчинённые» дополнительно входят сотрудники без
- * управленческого отдела и с архивным — отображение, данные не
- * переписываются. Секции по `managerId` в панели больше нет.
- * В структуре видны только активные сотрудники.
+ * Группы правой панели подразделения (#768, вердикт владельца 03.12.2026):
+ * «Руководитель» (ровно один человек; нет — группы нет), «Заместители» (все
+ * замы, #817; нет — группы нет) и «Подчинённые» (все остальные активные
+ * члены). Раньше руководитель и замы жили одной группой «Руководители» с
+ * подписями ролей справа — подписи съедали ширину имени; теперь роль читается
+ * из заголовка группы, а строка отдаёт место ФИО и должности.
+ *
+ * В главной карточке компании в «Подчинённые» дополнительно входят сотрудники
+ * без управленческого подразделения и с архивным — отображение, данные не
+ * переписываются. Секции по `managerId` в панели нет. В структуре видны только
+ * активные сотрудники; уволенный руководитель/зам группу не показывает.
  */
 export interface StructurePanelGroups {
-  heads: UserListItem[];
+  /** Руководитель подразделения; null — не назначен, уволен или не загружен. */
+  head: UserListItem | null;
+  /** Заместители (#817): активные, без дублей и без руководителя. */
+  deputies: UserListItem[];
+  /** Остальные активные члены; в главной карточке — ещё без подразделения/с архивным. */
   subordinates: UserListItem[];
 }
 
@@ -28,17 +35,22 @@ export function structurePanelGroups(
   },
 ): StructurePanelGroups {
   const active = users.filter((user) => user.status === 'active');
-  const head = node.headId !== null ? active.find((user) => user.id === node.headId) : undefined;
-  // Заместителей несколько (#817): все — в группе «Руководители».
+  const head =
+    node.headId !== null ? (active.find((user) => user.id === node.headId) ?? null) : null;
+
+  const seenDeputies = new Set<string>(head ? [head.id] : []);
   const deputies = node.deputyIds
     .map((deputyId) => active.find((user) => user.id === deputyId))
-    .filter((user): user is UserListItem => user !== undefined);
-  const heads = [head, ...deputies].filter(
-    (user, index, list): user is UserListItem =>
-      user !== undefined && list.findIndex((other) => other?.id === user.id) === index,
-  );
-  const headIds = new Set(heads.map((user) => user.id));
+    .filter((user): user is UserListItem => {
+      if (user === undefined || seenDeputies.has(user.id)) return false;
+      seenDeputies.add(user.id);
+      return true;
+    });
 
+  const leaderIds = new Set<string>([
+    ...(head ? [head.id] : []),
+    ...deputies.map((user) => user.id),
+  ]);
   const members = active.filter((user) => user.departmentId === node.id);
   const orphans = opts.mainCard
     ? active.filter(
@@ -48,7 +60,7 @@ export function structurePanelGroups(
 
   const seen = new Set<string>();
   const subordinates = [...members, ...orphans].filter((user) => {
-    if (headIds.has(user.id) || seen.has(user.id)) return false;
+    if (leaderIds.has(user.id) || seen.has(user.id)) return false;
     seen.add(user.id);
     return true;
   });
@@ -59,5 +71,9 @@ export function structurePanelGroups(
     user.displayName.toLowerCase().includes(q) ||
     (user.positionName ?? '').toLowerCase().includes(q);
 
-  return { heads: heads.filter(matches), subordinates: subordinates.filter(matches) };
+  return {
+    head: head && matches(head) ? head : null,
+    deputies: deputies.filter(matches),
+    subordinates: subordinates.filter(matches),
+  };
 }

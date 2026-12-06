@@ -8,6 +8,7 @@ import { chatStrings } from './ru-chat.js';
 import { lettersStrings } from './ru-correspondence.js';
 import { counterpartiesStrings } from './ru-crm.js';
 import { customFieldsStrings } from './ru-custom-fields.js';
+import { durationStrings } from './ru-duration.js';
 import { formulasStrings } from './ru-formulas.js';
 import { formsStrings } from './ru-forms.js';
 import { homeStrings } from './ru-home.js';
@@ -188,8 +189,7 @@ export const ui = {
     counterparties: 'Контрагенты',
     projects: 'Проекты',
     chat: 'Мессенджер',
-    employees: 'Сотрудники',
-    kb: 'База знаний',
+    company: 'Компания',
     automation: 'Автоматизация',
     collapse: 'Свернуть меню',
     expand: 'Развернуть меню',
@@ -300,6 +300,7 @@ export const ui = {
     },
   },
   desktop: desktopStrings,
+  duration: durationStrings,
 } as const;
 
 export type UiStrings = typeof ui;

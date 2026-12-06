@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CHAT_EVENTS } from '@nodus/contracts';
 
 import {
@@ -7,6 +7,10 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import {
+  FILE_TEXT_PURGER,
+  type FileTextPurger,
+} from '../../../core/ports/file-text-purger.port.js';
 import {
   LETTER_CHAT_READER,
   type LetterChatReader,
@@ -29,6 +33,7 @@ export class LetterChatService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(LETTER_CHAT_READER) private readonly letters: LetterChatReader,
+    @Optional() @Inject(FILE_TEXT_PURGER) private readonly fileTextPurger?: FileTextPurger,
   ) {}
 
   /** Привести беседу к составу письма; null — письма нет либо беседы не
@@ -123,6 +128,22 @@ export class LetterChatService {
     const letterIds = await this.txRunner.read((db) => this.repo.letterIdsForUsers(db, userIds));
     for (const letterId of letterIds) {
       await this.sync(letterId, actorId);
+    }
+  }
+
+  /**
+   * Сносит кэш и постраничный OCR-индекс всех вложений беседы письма (#1250, ADR-0050):
+   * вызывается, когда письмо становится конфиденциальным или удаляется.
+   */
+  async purgeAttachmentTexts(letterId: string): Promise<void> {
+    if (!this.fileTextPurger) return;
+    const fileIds = await this.txRunner.run(async (tx) => {
+      const conversationId = await this.repo.find(tx, letterId);
+      if (!conversationId) return [];
+      return this.repo.attachmentFileIds(tx, conversationId);
+    });
+    if (fileIds.length > 0) {
+      await this.fileTextPurger.purgeByFileIds(fileIds);
     }
   }
 

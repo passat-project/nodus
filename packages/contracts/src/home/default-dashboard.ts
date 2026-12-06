@@ -170,7 +170,7 @@ export function defaultHomeDashboardDocument(): DashboardDocument {
         period: 'inherit',
         tone: 'chart-1',
         icon: 'users',
-        linkTo: '/employees',
+        linkTo: '/company',
       },
       {
         id: 'kpi-projects-active',

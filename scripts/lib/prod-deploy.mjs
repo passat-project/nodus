@@ -2,8 +2,39 @@
 // проверка абсолютности путей, валидация профилей (в т.ч. `caddy`), сборка
 // аргументов compose и смока. Без fs и процессов — для юнит-тестов.
 
-/** Базовые контейнеры портала, здоровье которых обязательно на каждой выкатке. */
-const CORE_HEALTH_CONTAINERS = ['nodus_web', 'nodus_api', 'nodus_gateway'];
+/** Базовые контейнеры портала, здоровье которых обязательно на каждой выкатке (#1264). */
+const CORE_HEALTH_CONTAINERS = [
+  'nodus_postgres',
+  'nodus_redis',
+  'nodus_minio',
+  'nodus_gotenberg',
+  'nodus_web',
+  'nodus_api',
+  'nodus_gateway',
+];
+
+/**
+ * Список собственных GHCR-образов Nodus (с меткой `org.opencontainers.image.revision`),
+ * которые нужно забрать, сверить по коммиту и запинить по RepoDigest для данной выкатки (#1264).
+ * Параметр `composeProdText` позволяет безопасно откатываться на старые теги до появления
+ * отдельных образов `nodus-postgres` / `nodus-ocr`.
+ */
+export function resolveDeployServices(profiles = [], composeProdText) {
+  const hasServiceImage = (imageName) =>
+    typeof composeProdText !== 'string' || composeProdText.includes(`nodus-${imageName}:`);
+  const services = [
+    { container: 'nodus_web', image: 'web', composeService: 'web' },
+    { container: 'nodus_api', image: 'api', composeService: 'api' },
+    { container: 'nodus_gateway', image: 'gateway', composeService: 'gateway' },
+  ];
+  if (hasServiceImage('postgres')) {
+    services.push({ container: 'nodus_postgres', image: 'postgres', composeService: 'postgres' });
+  }
+  if (profiles.includes('ai-ocr') && hasServiceImage('ocr')) {
+    services.push({ container: 'nodus_ocr', image: 'ocr', composeService: 'ocr' });
+  }
+  return services;
+}
 
 /** Разбор `.env` в объект: `KEY=value`, кавычки снимаются, комментарии пропускаются. */
 export function parseEnv(text) {
@@ -78,10 +109,15 @@ export function validateProdEnv(env, envPath) {
   return profiles;
 }
 
-/** Контейнеры, чьё состояние `healthy` обязательно до перехода к смоку. */
-export function resolveHealthContainers(profiles = []) {
-  const containers = CORE_HEALTH_CONTAINERS.slice();
+/** Контейнеры, чьё состояние `healthy` обязательно до перехода к смоку (#1264). */
+export function resolveHealthContainers(profiles = [], { hasGotenbergHealth = true } = {}) {
+  const containers = hasGotenbergHealth
+    ? CORE_HEALTH_CONTAINERS.slice()
+    : CORE_HEALTH_CONTAINERS.filter((name) => name !== 'nodus_gotenberg');
   if (profiles.includes('caddy')) containers.push('nodus_caddy');
+  if (profiles.includes('ai-ocr')) containers.push('nodus_ocr');
+  if (profiles.includes('ai-stt')) containers.push('nodus_stt');
+  if (profiles.includes('ai-search')) containers.push('nodus_embed', 'nodus_rerank');
   return containers;
 }
 
@@ -110,6 +146,81 @@ export function buildComposeArgs({ prodDir, kitDir, profiles = [] }) {
   ];
   for (const profile of profiles) args.push('--profile', profile);
   return args;
+}
+
+/** Базовые образы портала, чьи пины в `digests.json` обязательны даже на старых релизах (#1264). */
+const CORE_PINNED_IMAGES = new Set(['web', 'api', 'gateway']);
+
+/**
+ * Проверяет наличие блока `healthcheck:` строго внутри секции указанного сервиса
+ * в `docker-compose.yml` (#1264). Не срабатывает ложно на `GOTENBERG_URL: http://gotenberg:3000`
+ * или чужие `healthcheck:` выше/ниже по файлу — гарантирует безопасный откат на `v0.24.1`.
+ */
+export function hasServiceHealthcheck(composeText, serviceName) {
+  const normalized = String(composeText ?? '').replace(/\r\n/g, '\n');
+  const serviceHeader = new RegExp(`^  ${escapeRe(serviceName)}:\\s*$`, 'm');
+  const match = serviceHeader.exec(normalized);
+  if (!match) return false;
+  const afterHeader = normalized.slice(match.index + match[0].length);
+  const nextBoundary = afterHeader.search(/^(?: {2}[A-Za-z0-9_-]+:|[A-Za-z0-9_-]+:)\s*$/m);
+  const serviceBlock = nextBoundary === -1 ? afterHeader : afterHeader.slice(0, nextBoundary);
+  return /^ {4}healthcheck:\s*$/m.test(serviceBlock);
+}
+
+/**
+ * Сверяет фактические RepoDigests образов с уже сохранённым `digests.json` (#1264).
+ * Для базовых образов (`web`, `api`, `gateway`) требует наличие пина жёстко;
+ * для дополнительных (`postgres`, `ocr`), которых могло не быть в старом `digests.json`
+ * (откат на `v0.24.1` или включение `ai-ocr` на существующем kitDir), сверяет только
+ * при наличии ключа (их коммит уже проверен `verifyImages`), иначе пропускает для дозаписи.
+ */
+export function verifyDigestMap({ pinned, actual, services, target }) {
+  for (const { image } of services) {
+    if (!actual[image]) {
+      throw new Error(
+        `digest ${image}:${target} не прочитан (пин «${pinned[image] || '—'}», сейчас «—») — сверка невозможна, выкатка остановлена`,
+      );
+    }
+    if (!pinned[image]) {
+      if (CORE_PINNED_IMAGES.has(image)) {
+        throw new Error(
+          `digest ${image}:${target} не прочитан (пин «—», сейчас «${actual[image]}») — сверка невозможна, выкатка остановлена`,
+        );
+      }
+      continue;
+    }
+    if (digestHash(pinned[image]) !== digestHash(actual[image])) {
+      throw new Error(
+        `образ ${image}:${target} подменён в registry (${actual[image]} вместо ${pinned[image]}) — выкатка остановлена`,
+      );
+    }
+  }
+}
+
+/**
+ * Мержит новые RepoDigests поверх существующего `digests.json` без перезаписи старых пинов (#1264).
+ * Возвращает `{ next, changed }`, чтобы `pinDigests` дописывал недостающие ключи (напр. `postgres`/`ocr`).
+ */
+export function mergeDigestMap({ existing, actual, services }) {
+  const missing = services.filter(({ image }) => !actual[image]).map(({ image }) => image);
+  if (missing.length > 0) {
+    throw new Error(
+      `digest образов не прочитан (${missing.join(', ')}) — пин не записан, выкатка не принята`,
+    );
+  }
+  const base = existing ? { ...existing } : {};
+  let changed = !existing;
+  for (const { image } of services) {
+    if (!base[image]) {
+      base[image] = actual[image];
+      changed = true;
+    }
+  }
+  return { next: base, changed };
+}
+
+function digestHash(value) {
+  return String(value).split('@').pop();
 }
 
 function joinPath(dir, name) {

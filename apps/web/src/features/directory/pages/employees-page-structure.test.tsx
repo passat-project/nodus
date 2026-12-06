@@ -72,7 +72,7 @@ vi.mock('@tanstack/react-router', () => ({
   useSearch: () => ({ view: state.view }),
   useNavigate: () => state.navigate,
   useRouterState: ({ select }: { select: (value: unknown) => unknown }) =>
-    select({ location: { pathname: '/employees' } }),
+    select({ location: { pathname: '/company' } }),
 }));
 vi.mock('../api/directory-api.js', () => ({
   useUsersList: () => ({ data: { items: state.users }, isLoading: false }),
@@ -293,8 +293,8 @@ describe('EmployeesPage: вкладки и структура (#768)', () => {
     expect(screen.getByRole('button', { name: ui.employees.invite })).toBeTruthy();
   });
 
-  it('старые URL нормализуются заменой с сохранением cards', async () => {
-    state.view = 'divisions';
+  it('недоступный view (например, absences при выключенном флаге) сбрасывается заменой с сохранением cards', async () => {
+    state.view = 'absences';
     render(<EmployeesPage />);
     await waitFor(() => expect(state.navigate).toHaveBeenCalled());
     const call = state.navigate.mock.calls[0]![0] as {
@@ -302,10 +302,11 @@ describe('EmployeesPage: вкладки и структура (#768)', () => {
       replace: boolean;
       search: (prev: Record<string, unknown>) => Record<string, unknown>;
     };
-    expect(call.to).toBe('/employees');
+    expect(call.to).toBe('/company');
     expect(call.replace).toBe(true);
-    expect(call.search({ view: 'divisions', cards: 'employee:1' })).toEqual({
-      view: 'structure',
+    expect(
+      call.search({ view: 'absences', scale: 'month', date: '2026-12-01', cards: 'employee:1' }),
+    ).toEqual({
       cards: 'employee:1',
     });
   });

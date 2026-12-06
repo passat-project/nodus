@@ -15,6 +15,7 @@ import { NotesSourcesPane, type NotesSourceId } from './notes-sources-pane.js';
 import { VaultWindow } from './vault-window.js';
 
 import { useAuthStore } from '../auth-store.js';
+import { DRAWER_WIDTH_TRANSITION } from '../ui/panel/drawer-motion.js';
 import { useFrameReady } from '../ui/use-frame-ready.js';
 import { uiPx } from '../ui/ui-scale.js';
 
@@ -149,18 +150,18 @@ export function ChatSidePanel({
       inert={!columnOpen}
       className={cn(
         'h-full shrink-0 overflow-hidden',
-        // В карточках с solver'ом (widthPx) ширина уже зарезервирована
-        // расчётом: анимировать её нельзя — область успевает пересчитаться
-        // под конечную ширину, и вкладки «сжимаются и возвращаются».
-        !widthPx && 'transition-[width] duration-200 ease-out',
+        // Единый плавный выезд во всех хостах (мессенджер, карточки сотрудника,
+        // письма и проекта, #1266): в карточках с областями вкладок `CardTabAreas`
+        // синхронно следует за текущей шириной контейнера без двойного ресайза.
+        DRAWER_WIDTH_TRANSITION,
         !widthPx && (columnOpen && ready ? 'w-[18.75rem]' : 'w-0'),
       )}
-      style={widthPx ? { width: columnOpen ? widthPx : 0 } : undefined}
+      style={widthPx ? { width: columnOpen && ready ? widthPx : 0 } : undefined}
     >
       <aside
         className={cn(
           'relative flex h-full flex-col border-l border-border bg-card',
-          widthPx ? 'w-full' : 'w-[18.75rem]',
+          !widthPx && 'w-[18.75rem]',
         )}
         style={widthPx ? { width: widthPx } : undefined}
       >

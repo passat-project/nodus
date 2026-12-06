@@ -1,4 +1,4 @@
-import { Children, memo, useCallback, useMemo, type ReactNode } from 'react';
+import { Children, memo, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import Markdown, { defaultUrlTransform } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
@@ -18,11 +18,14 @@ import {
   KbCodeBlock,
   stripKbCalloutMarker as stripCalloutMarker,
 } from './kb-markdown-helpers.js';
+import { useKbHashScroll } from './use-kb-hash-scroll.js';
 
 interface KbMarkdownViewProps {
   markdown: string;
   attachments?: readonly KbPageAttachment[];
   onNavigatePage?: (pageId: string) => void;
+  /** Прокручивать ли к `#hash` из URL (выключается в embedded-вкладках и диалогах ревизий, #1264). */
+  followUrlHash?: boolean;
 }
 
 /**
@@ -35,7 +38,10 @@ export const KbMarkdownView = memo(function KbMarkdownView({
   markdown,
   attachments = [],
   onNavigatePage,
+  followUrlHash = true,
 }: KbMarkdownViewProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  useKbHashScroll(containerRef, markdown, followUrlHash);
   const attachmentByToken = useMemo(
     () => new Map(attachments.map((item) => [item.token, item])),
     [attachments],
@@ -88,7 +94,10 @@ export const KbMarkdownView = memo(function KbMarkdownView({
   };
 
   return (
-    <div className="min-w-0 text-[15px] leading-[1.68] break-words text-foreground">
+    <div
+      ref={containerRef}
+      className="min-w-0 text-[15px] leading-[1.68] break-words text-foreground"
+    >
       <Markdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeSanitize]}
@@ -215,7 +224,7 @@ export const KbMarkdownView = memo(function KbMarkdownView({
           hr: () => <hr className="my-5 border-border" />,
           a: ({ href, children }) => {
             if (!href) return <span>{children}</span>;
-            const kbPageMatch = /^\/kb\/pages\/([0-9a-f-]{36})$/i.exec(href);
+            const kbPageMatch = /^\/company\/kb\/pages\/([0-9a-f-]{36})$/i.exec(href);
             const isCardLink =
               /^\?cards=(task|letter|project|employee|messenger):[0-9a-f-]{36}$/i.test(href);
             const isAnchor = href.startsWith('#');

@@ -43,7 +43,6 @@ function setup(fileOverrides: Partial<typeof file> = {}) {
     {} as never,
     driver as never,
     signedUrls,
-    {} as never,
   );
   return { controller, repository, driver, signedUrls };
 }

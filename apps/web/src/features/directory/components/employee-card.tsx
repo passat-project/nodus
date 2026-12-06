@@ -28,6 +28,7 @@ import { ConversationPane } from '../../../shared/chat/conversation-pane.js';
 import { useCloseCard } from '../../../app/shell/use-card-stack.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 import { MIN_CHAT_WITH_PANEL, useChatWidth } from '../../../shared/ui/use-chat-width.js';
+import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.js';
 import { useEmployeePresence, useUserCard, useUsersList } from '../api/directory-api.js';
 import { profileSubordinates } from '../lib/profile-subordinates.js';
 import { useCanManageDirectory } from '../lib/use-can-manage-directory.js';
@@ -286,10 +287,7 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
             анимацией панели, иначе сумма двух колонок «плывёт». */}
         <div
           ref={chatRef}
-          className={cn(
-            'min-h-0 overflow-hidden',
-            !dragging && 'transition-[width] duration-200 ease-out',
-          )}
+          className={cn('min-h-0 overflow-hidden', !dragging && DRAWER_WIDTH_TRANSITION)}
           style={{ width: columnW }}
         >
           {card.status === 'invited' ? (

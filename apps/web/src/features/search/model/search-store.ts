@@ -2,30 +2,36 @@ import { create } from 'zustand';
 import type { SearchSort, SearchSourceType } from '@nodus/contracts';
 
 /**
- * Состояние единого поиска (#952): ОДНО компактное окно Ctrl+K с панелью
- * фильтров слева (решение владельца 18.11.2026 — рабочего листа нет). Стор
- * живёт в features/search и не персистится (в отличие от темы/меню): запрос —
- * сессионное намерение. Недавние запросы — отдельно, в localStorage на
- * пользователя (`search-recent.ts`).
+ * Состояние единого окна поиска Ctrl+K (#952, #1253, #1259, #1264): центрированное
+ * окно с горизонтальной полосой пилюль-фильтров под строкой поиска. «Умный поиск» —
+ * одноразовое действие на текущий запрос (живёт локально в `SearchCommand`, а не в
+ * глобальном сторе режимов), а последний подтверждённый флаг `semanticAvailable`
+ * кешируется здесь на время сессии, чтобы кнопка не мигала при очистке и ошибках.
+ * Не персистится: запрос — сессионное намерение; недавние запросы хранятся
+ * отдельно в localStorage на пользователя (`search-recent.ts`).
  */
-export type SearchPeriod = 'any' | 'week' | 'month' | 'year';
+export type SearchPeriod = 'any' | 'day' | 'week' | 'month' | 'quarter' | 'year';
 
-/** Дни периода для `from` (фильтр по дате создания источника). */
+/** Отступ в календарных днях назад для `from` (`day: 0` — локальное «Сегодня», #1264). */
 export const SEARCH_PERIOD_DAYS: Record<Exclude<SearchPeriod, 'any'>, number> = {
+  day: 0,
   week: 7,
   month: 30,
+  quarter: 90,
   year: 365,
 };
 
 interface SearchState {
   open: boolean;
-  /** Сессионное намерение: закрытие окна очищает строку (вердикт владельца 18.11.2026). */
+  /** Сессионное намерение: закрытие окна очищает строку. */
   query: string;
   /** Пусто — все включённые типы (типы выключенных модулей сервер не отдаёт). */
   types: SearchSourceType[];
   projectId: string | null;
   period: SearchPeriod;
   sort: SearchSort;
+  /** Кеш доступности умного поиска в текущей сессии (сбрасывается только в `startSearchSession`). */
+  semanticAvailable: boolean;
   /** Ctrl+K: открыть окно поиска или закрыть его. */
   toggle: () => void;
   openSearch: () => void;
@@ -36,6 +42,7 @@ interface SearchState {
   setProjectId: (projectId: string | null) => void;
   setPeriod: (period: SearchPeriod) => void;
   setSort: (sort: SearchSort) => void;
+  setSemanticAvailable: (available: boolean) => void;
   resetFilters: () => void;
 }
 
@@ -46,8 +53,8 @@ export const useSearchStore = create<SearchState>()((set) => ({
   projectId: null,
   period: 'any',
   sort: 'relevance',
-  // Закрытие сбрасывает строку: повторный Ctrl+K — чистое окно (фильтры
-  // остаются видимыми в панели — это состояние экрана, а не намерение).
+  semanticAvailable: true,
+  // Закрытие сбрасывает строку: повторный Ctrl+K — чистый старт (фильтры сохраняются).
   toggle: () => set((state) => (state.open ? { open: false, query: '' } : { open: true })),
   openSearch: () => set({ open: true }),
   close: () => set({ open: false, query: '' }),
@@ -62,5 +69,6 @@ export const useSearchStore = create<SearchState>()((set) => ({
   setProjectId: (projectId) => set({ projectId }),
   setPeriod: (period) => set({ period }),
   setSort: (sort) => set({ sort }),
+  setSemanticAvailable: (semanticAvailable) => set({ semanticAvailable }),
   resetFilters: () => set({ types: [], projectId: null, period: 'any', sort: 'relevance' }),
 }));

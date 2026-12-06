@@ -261,7 +261,12 @@ export class MailLetterWriter {
             direction: 'incoming',
             source: 'mail',
             subject: mail.subject,
-            fileIds: saved.slice(0, LETTER_LIMITS.mailFiles + 2),
+            // Inline-картинки подписей, исходник `.eml` и сырое HTML-тело не идут в OCR (#1264):
+            // тело письма получит OCR через `body_pdf` после конвертации.
+            fileIds: rows
+              .filter((row) => !row.inline && row.role !== 'source' && row.role !== 'body')
+              .map((row) => row.fileId)
+              .slice(0, LETTER_LIMITS.mailFiles),
             ...routing,
           },
           { aggregateType: 'letter', aggregateId: letterId },

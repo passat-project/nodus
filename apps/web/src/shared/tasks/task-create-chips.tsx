@@ -1,18 +1,18 @@
 import { ListChecks, Timer } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import type { CreationChip } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { formatDuration, parseDuration } from '../lib/minutes.js';
+import { formatDuration } from '../lib/minutes.js';
+import { DurationInput } from '../ui/duration-input.js';
 import { withPlanned, type TaskCreateDraft } from './task-create-draft.js';
 
 /**
- * Чипы-блоки внизу окна создания (#432, Р2): «Чек-лист» (лист поверх формы —
+ * Чипы-блоки внизу окна создания (#432, Р2, #1265): «Чек-лист» (лист поверх формы —
  * модель Битрикс24; лист рендерит окно, оно же гасит им Esc) и
- * «Планируемое время» (ввод деловой длительности). Включаются формой типа;
- * чип без значения — приглушён, со значением — счётчик или «2ч 30м».
+ * «Планируемое время» (умный ввод длительности с подсказками и пресетами).
+ * Включаются формой типа; чип без значения — приглушён, со значением — счётчик или «2 ч 30 м».
  */
 export function TaskCreateChips({
   chips,
@@ -56,13 +56,22 @@ export function TaskCreateChips({
 
       {chips.includes('planned') ? (
         plannedOpen ? (
-          <PlannedInput
+          // dataEscLocal: Esc закрывает только поле ввода, не гася окно создания (gotchas).
+          // errorPlacement="floating": ошибка не двигает соседний чип «Чек-лист» (#967).
+          <DurationInput
+            autoFocus
+            dataEscLocal
+            commitUnchanged
             value={draft.plannedMinutes}
             onCommit={(minutes) => {
               onChange(withPlanned(draft, minutes));
               setPlannedOpen(false);
             }}
             onCancel={() => setPlannedOpen(false)}
+            ariaLabel={ui.tasks.plannedTime}
+            placeholder={ui.tasks.plannedPlaceholder}
+            errorPlacement="floating"
+            className="h-8 w-40 text-label-sm"
           />
         ) : (
           <button
@@ -80,78 +89,6 @@ export function TaskCreateChips({
             {ui.taskCreate.chips.planned}
           </button>
         )
-      ) : null}
-    </div>
-  );
-}
-
-/** Ввод планового времени: деловая длительность, Enter — сохранить, Esc —
- *  отмена ввода. `data-esc-local`: окно не закрывается этим Esc (Radix ловит
- *  его на document в capture раньше поля — гасит окно, см. gotchas). */
-function PlannedInput({
-  value,
-  onCommit,
-  onCancel,
-}: {
-  value: number | null;
-  onCommit: (minutes: number | null) => void;
-  onCancel: () => void;
-}) {
-  const [text, setText] = useState(
-    value !== null ? formatDuration(value, ui.tasks.hoursShort, ui.tasks.minutesShort) : '',
-  );
-  const [invalid, setInvalid] = useState(false);
-  const errorId = useId();
-  // Неверный ввод не стираем молча (#963): держим текст, показываем причину.
-  const commit = () => {
-    const raw = text.trim();
-    if (!raw) {
-      onCommit(null);
-      return;
-    }
-    const minutes = parseDuration(raw);
-    if (minutes === null) {
-      setInvalid(true);
-      return;
-    }
-    onCommit(minutes);
-  };
-  return (
-    // Подсказка — абсолютная (#967, ревью админа 19-20.11): строка ошибки не
-    // должна ни растить окно, ни поднимать поле относительно соседнего чипа
-    // «Чек-лист» — оба пузыря стоят в одной линии. Подсказка висит под
-    // пузырём в свободном зазоре над кнопками и на раскладку не влияет.
-    <div className="relative">
-      <Input
-        autoFocus
-        data-esc-local
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          setInvalid(false);
-        }}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            commit();
-          }
-          if (e.key === 'Escape') onCancel();
-        }}
-        placeholder={ui.tasks.plannedPlaceholder}
-        aria-label={ui.tasks.plannedTime}
-        aria-invalid={invalid || undefined}
-        aria-describedby={invalid ? errorId : undefined}
-        className={cn('h-8 w-40 font-mono text-label-sm', invalid && 'border-destructive')}
-      />
-      {invalid ? (
-        <span
-          id={errorId}
-          role="alert"
-          className="pointer-events-none absolute top-full left-0 z-10 mt-1 text-label-xs leading-tight whitespace-nowrap text-destructive"
-        >
-          {ui.tasks.minutesInvalid}
-        </span>
       ) : null}
     </div>
   );

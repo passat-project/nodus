@@ -9,6 +9,7 @@ import { digitSimilar, mockSnippet, runMockSearch } from './search-mock.js';
 
 const request = (overrides: Partial<SearchRequest> = {}): SearchRequest => ({
   q: 'труба',
+  mode: 'instant',
   sort: 'relevance',
   limit: 20,
   ...overrides,
@@ -39,10 +40,26 @@ describe('мок поиска: контракт и правила фильтро
     );
   });
 
-  it('период по дате источника: будущий from — пусто', () => {
-    const response = runMockSearch(request({ q: 'труба', from: '2099-01-01' }), actor);
-    expect(response.items).toEqual([]);
-    expect(response.facets.types).toEqual({});
+  it('период по дате источника: поддерживает и YYYY-MM-DD, и ISO-datetime границы (#1264)', () => {
+    const future = runMockSearch(request({ q: 'труба', from: '2099-01-01' }), actor);
+    expect(future.items).toEqual([]);
+    expect(future.facets.types).toEqual({});
+
+    const all = runMockSearch(request({ q: 'разраб' }), actor);
+    const sample = all.items[0];
+    expect(sample).toBeDefined();
+    const exactMs = Date.parse(sample!.sourceCreatedAt);
+    const oneSecAfter = new Date(exactMs + 1000).toISOString();
+    const oneSecBefore = new Date(exactMs - 1000).toISOString();
+
+    const included = runMockSearch(
+      request({ q: 'разраб', from: oneSecBefore, to: oneSecAfter }),
+      actor,
+    );
+    expect(included.items.some((item) => item.id === sample!.id)).toBe(true);
+
+    const excluded = runMockSearch(request({ q: 'разраб', from: oneSecAfter }), actor);
+    expect(excluded.items.some((item) => item.id === sample!.id)).toBe(false);
   });
 
   it('стоп-слова — подсказка stopwords и пустая выдача', () => {
@@ -153,6 +170,47 @@ describe('мок поиска: контракт и правила фильтро
     };
     const visible = runMockSearch(request({ q, types: ['letter'] }), viewer);
     expect(visible.items.some((hit) => hit.id === letter!.id)).toBe(true);
+  });
+
+  it('mode=semantic отдаёт relevanceScore и matchSource, а spaceIds фильтрует по БЗ (#1253)', () => {
+    const sem = runMockSearch(request({ q: 'Nodus', mode: 'semantic' }), actor);
+    expect(searchResponseSchema.safeParse(sem).success).toBe(true);
+    expect(sem.mode).toBe('semantic');
+    expect(sem.items.length).toBeGreaterThan(0);
+    expect(sem.items.every((hit) => typeof hit.relevanceScore === 'number')).toBe(true);
+
+    const instant = runMockSearch(request({ q: 'Nodus', mode: 'instant' }), actor);
+    expect(instant.items.every((hit) => hit.relevanceScore === undefined)).toBe(true);
+
+    const kbHit = sem.items.find((hit) => hit.type === 'kb_page');
+    expect(kbHit?.type).toBe('kb_page');
+    if (kbHit?.type === 'kb_page') {
+      expect(kbHit.matchSource).toBe('kb_section');
+      expect(kbHit.matchMeta?.headingSlug).toBeTruthy();
+      const scoped = runMockSearch(
+        request({ q: 'Nodus', mode: 'semantic', spaceIds: [kbHit.meta.spaceId] }),
+        actor,
+      );
+      expect(scoped.items.length).toBeGreaterThan(0);
+      expect(
+        scoped.items.every(
+          (item) => item.type === 'kb_page' && item.meta.spaceId === kbHit.meta.spaceId,
+        ),
+      ).toBe(true);
+
+      // Паритет с сервером (#1250): при явном выборе `types: ['task', 'kb_page']` + `spaceIds`
+      // задачи не пропадают, а сужается только ветка БЗ.
+      const combined = runMockSearch(
+        request({ q: 'разраб', types: ['task', 'kb_page'], spaceIds: [kbHit.meta.spaceId] }),
+        actor,
+      );
+      expect(combined.items.some((item) => item.type === 'task')).toBe(true);
+      expect(
+        combined.items
+          .filter((item) => item.type === 'kb_page')
+          .every((item) => item.meta.spaceId === kbHit.meta.spaceId),
+      ).toBe(true);
+    }
   });
 });
 

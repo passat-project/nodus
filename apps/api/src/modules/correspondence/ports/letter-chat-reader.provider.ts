@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Permission, type LetterRef } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import {
   ROLE_MEMBERSHIP_READER,
   type RoleMembershipReader,
@@ -137,5 +138,39 @@ export class LetterChatReaderProvider implements LetterChatReader {
       : undefined;
     if (!canViewLetter(viewer, row, participants)) return false;
     return canInviteLetterParticipants(viewer, row, 'observer');
+  }
+
+  /** Возвращает id конфиденциальных, удалённых или отсутствующих писем (ADR-0050, #1250). */
+  async textDeniedLetterIds(ids: readonly string[], tx?: TransactionClient): Promise<Set<string>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return new Set();
+    const rows = tx
+      ? await this.letters.visibilityRows(unique, tx)
+      : await this.letters.visibilityRows(unique);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const denied = new Set<string>();
+    for (const id of unique) {
+      const row = byId.get(id);
+      if (!row || row.deletedAt !== null || row.confidential) {
+        denied.add(id);
+      }
+    }
+    return denied;
+  }
+
+  /** Возвращает id удалённых или отсутствующих писем (#1264). */
+  async deletedLetterIds(ids: readonly string[]): Promise<Set<string>> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return new Set();
+    const rows = await this.letters.visibilityRows(unique);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const deleted = new Set<string>();
+    for (const id of unique) {
+      const row = byId.get(id);
+      if (!row || row.deletedAt !== null) {
+        deleted.add(id);
+      }
+    }
+    return deleted;
   }
 }

@@ -24,7 +24,7 @@ import { useAbsenceBoard } from '../lib/use-absence-board.js';
 import { useTimelineGestures, type GesturePeriod } from '../lib/use-timeline-gestures.js';
 
 /**
- * Вкладка «Отсутствия» раздела «Сотрудники» (#1097): график — сотрудники
+ * Вкладка «Отсутствия» раздела «Компания» (#1097, #1239): график — сотрудники
  * слева, даты сверху, полосы отсутствий с причиной. Вид (масштаб, период,
  * режим «График отпусков») живёт в адресе: ссылку можно переслать, F5 и
  * открытая карточка сотрудника вид не сбрасывают. Запись добавляют кнопкой
@@ -43,7 +43,7 @@ export function AbsencesPage() {
     (patch: Partial<AbsenceViewState>) => {
       const next = { ...view, ...patch };
       void navigate({
-        to: '/employees',
+        to: '/company',
         replace: true,
         search: (prev) => absenceViewSearch(prev, next, today),
       });

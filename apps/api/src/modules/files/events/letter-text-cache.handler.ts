@@ -1,8 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import { CORRESPONDENCE_EVENTS, type DomainEvent, type DomainEventHandler } from '@nodus/contracts';
 
 import { FilesRepository } from '../files.repository.js';
+import { FileTextPurgerProvider } from '../ports/file-text-purger.provider.js';
 
 /**
  * Приватность кэша текста вложений (#922, ADR-0050): текст, извлечённый до
@@ -17,13 +18,20 @@ export class LetterConfidentialTextHandler implements DomainEventHandler<Record<
   constructor(
     private readonly files: FilesRepository,
     private readonly logger: PinoLogger,
+    @Optional() private readonly purger?: FileTextPurgerProvider,
   ) {
     this.logger.setContext(LetterConfidentialTextHandler.name);
   }
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     if (event.payload?.confidential !== true) return;
-    await dropTextCache(this.files, this.logger, event.payload?.fileIds, 'letter_confidential');
+    await dropTextCache(
+      this.files,
+      this.purger,
+      this.logger,
+      event.payload?.fileIds,
+      'letter_confidential',
+    );
   }
 }
 
@@ -35,24 +43,34 @@ export class LetterDeletedTextHandler implements DomainEventHandler<Record<strin
   constructor(
     private readonly files: FilesRepository,
     private readonly logger: PinoLogger,
+    @Optional() private readonly purger?: FileTextPurgerProvider,
   ) {
     this.logger.setContext(LetterDeletedTextHandler.name);
   }
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    await dropTextCache(this.files, this.logger, event.payload?.fileIds, 'letter_deleted');
+    await dropTextCache(
+      this.files,
+      this.purger,
+      this.logger,
+      event.payload?.fileIds,
+      'letter_deleted',
+    );
   }
 }
 
 async function dropTextCache(
   files: FilesRepository,
+  purger: FileTextPurgerProvider | undefined,
   logger: PinoLogger,
   rawFileIds: unknown,
   reason: 'letter_confidential' | 'letter_deleted',
 ): Promise<void> {
   if (!Array.isArray(rawFileIds)) return;
   const fileIds = rawFileIds.filter((id): id is string => typeof id === 'string');
-  const removed = await files.deleteTextExtracts(fileIds);
+  const removed = purger
+    ? await purger.purgeByFileIds(fileIds)
+    : await files.deleteTextExtracts(fileIds);
   if (removed > 0) {
     logger.info({ reason, removed, files: fileIds.length }, 'Text cache dropped');
   }

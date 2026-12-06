@@ -11,8 +11,11 @@ describe('parseDurationFilter', () => {
   it('«ч:мм» → минуты', () => {
     expect(parseDurationFilter('1:30')).toBe(90);
     expect(parseDurationFilter('0:59')).toBe(59);
-    // Без двоеточия — часы («12» = 12 часов), как в формате продолжительности.
+    // Без двоеточия — часы («12» = 12 часов), плюс деловые сокращения (#1265).
     expect(parseDurationFilter('12')).toBe(720);
+    expect(parseDurationFilter('2ч 30м')).toBe(150);
+    expect(parseDurationFilter('45м')).toBe(45);
+    expect(parseDurationFilter('1,5ч')).toBe(90);
   });
 
   it('минуты только 0…59: «1:75» и «1:60» не разбираются', () => {

@@ -48,6 +48,10 @@ describe('формат значений полей (#431)', () => {
     expect(formatDuration(6000)).toBe('100:00');
     expect(parseDurationInput('1:30')).toBe(90);
     expect(parseDurationInput('2')).toBe(120);
+    expect(parseDurationInput('2ч 45м')).toBe(165);
+    expect(parseDurationInput('45м')).toBe(45);
+    expect(parseDurationInput('1,5ч')).toBe(90);
+    expect(parseDurationInput('1д')).toBe(480);
     expect(parseDurationInput('1:75')).toBeNull();
     expect(parseDurationInput('0:00')).toBeNull();
     expect(parseDurationInput('100001')).toBeNull();

@@ -43,7 +43,7 @@ CONFLICT (с текущим main или с уже влитым соседом):
 
 - Все PR: `state=MERGED`, sha в main; связанные issues автозакрылись (`gh issue view <N> --json state`).
 - Комментарий в issue — только где резолв был содержательным: что сведено, оба поведения сохранены, вынос файла, «аппрув сброшен пушами → admin». Чистые мержи не комментировать (GitHub записывает сам).
-- Уборка в тот же день: `git status` дерева worktree (чужие незакоммиченные изменения → STOP & ASK) → `git worktree remove ../nodus-wt-merge-batch` → `git worktree prune` → удалить локальные ветки PR руками (`--delete-branch` не удаляет ветку, занятую worktree).
+- Уборка в тот же день: `git status` дерева worktree (чужие незакоммиченные изменения → STOP & ASK) → из основного дерева `git worktree remove ../nodus-wt-merge-batch` → `git worktree prune` → **обязательно проверить, что папка `../nodus-wt-merge-batch` исчезла с диска** (`Test-Path` / `test -e`): на Git for Windows ≥ 2.54 `git worktree remove` молча оставляет скелет с `pnpm`-junctions — добить через `cmd /c rmdir /s /q "<полный-путь>"` (в Git Bash — `cmd //c rmdir /s /q "<Windows-путь>"`) до `Test-Path == False` (gotcha `windows-host.md`) → удалить локальные ветки PR руками (`--delete-branch` не удаляет ветку, занятую worktree).
 - Отчёт владельцу простым языком: таблица PR → commit; по конфликтам — что сведено и что сохранено; пропуски с причинами; факты admin-мержей.
 
 ## Ограничения

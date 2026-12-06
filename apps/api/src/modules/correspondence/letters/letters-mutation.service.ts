@@ -181,7 +181,7 @@ export class LettersMutationService {
           // Включение конфиденциальности: подписчики (files) удаляют кэш
           // текста вложений — ИИ больше не должен получать его даже из БД.
           ...(body.confidential === true
-            ? { confidential: true, fileIds: await this.repo.fileIds(id) }
+            ? { confidential: true, fileIds: await this.repo.fileIds(id, tx) }
             : body.confidential === false
               ? { confidential: false }
               : {}),

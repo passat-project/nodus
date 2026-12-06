@@ -1,5 +1,7 @@
 import type { LetterRef } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+
 /**
  * Порт письма для моста чата (#55, Р10, ADR-0012): модуль chat не читает
  * `letters` и не знает правил видимости — он спрашивает владельца данных.
@@ -44,4 +46,18 @@ export interface LetterChatReader {
   /** Вправе ли сотрудник добавлять наблюдателей в письмо (плашка приглашения
    *  после @упоминания не-участника в чате письма, #440). */
   canInviteObservers(letterId: string, viewer: LetterViewer): Promise<boolean>;
+
+  /**
+   * Возвращает множество `letterId` из переданного списка, для которых хранение
+   * и индексация текста вложений запрещены (ADR-0050, #1250): конфиденциальные,
+   * мягко удалённые или отсутствующие письма.
+   */
+  textDeniedLetterIds(ids: readonly string[], tx?: TransactionClient): Promise<Set<string>>;
+
+  /**
+   * Возвращает множество удалённых или отсутствующих `letterId` из переданного списка (#1264):
+   * позволяет поисковому провайдеру чата отличать удалённое письмо (tombstone) от
+   * живого конфиденциального (строка в индексе без OCR-выдержек и векторов).
+   */
+  deletedLetterIds?(ids: readonly string[]): Promise<Set<string>>;
 }

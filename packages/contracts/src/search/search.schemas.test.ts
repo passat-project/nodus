@@ -21,10 +21,12 @@ const hitBase = {
 };
 
 describe('searchRequestSchema', () => {
-  it('требует q ≥ 2 и подставляет defaults (limit 20, sort relevance)', () => {
+  it('требует q ≥ 2 и подставляет defaults (mode instant, limit 20, sort relevance)', () => {
     expect(searchRequestSchema.safeParse({ q: 'т' }).success).toBe(false);
     const parsed = searchRequestSchema.parse({ q: '  труба  ' });
-    expect(parsed).toEqual({ q: 'труба', sort: 'relevance', limit: 20 });
+    expect(parsed).toEqual({ q: 'труба', mode: 'instant', sort: 'relevance', limit: 20 });
+    expect(searchRequestSchema.parse({ q: 'труба', mode: 'semantic' }).mode).toBe('semantic');
+    expect(searchRequestSchema.safeParse({ q: 'труба', mode: 'vector' }).success).toBe(false);
   });
 
   it('принимает непустой types? без дублей и не больше пяти типов', () => {
@@ -58,8 +60,15 @@ describe('searchRequestSchema', () => {
     ).toBe(false);
   });
 
-  it('period — даты YYYY-MM-DD, sort — только два значения', () => {
+  it('period — даты YYYY-MM-DD или ISO-момент, sort — только два значения', () => {
     expect(searchRequestSchema.safeParse({ q: 'труба', from: '2026-11-01' }).success).toBe(true);
+    expect(
+      searchRequestSchema.safeParse({
+        q: 'труба',
+        from: '2026-12-04T21:00:00.000Z',
+        to: '2026-12-05T21:00:00.000Z',
+      }).success,
+    ).toBe(true);
     expect(searchRequestSchema.safeParse({ q: 'труба', from: '01.11.2026' }).success).toBe(false);
     expect(searchRequestSchema.safeParse({ q: 'труба', sort: 'popular' }).success).toBe(false);
   });
@@ -70,6 +79,19 @@ describe('searchRequestSchema', () => {
     expect(searchRequestSchema.safeParse({ q: 'труба', conversationId: 'not-uuid' }).success).toBe(
       false,
     );
+  });
+
+  it('spaceIds — уникальный CSV/массив UUID баз знаний (#1250)', () => {
+    const id1 = '8f1c1c1e-5a0f-4f2a-9d2e-3b7a6c1d0e11';
+    const id2 = '9f1c1c1e-5a0f-4f2a-9d2e-3b7a6c1d0e22';
+    expect(searchRequestSchema.parse({ q: 'труба', spaceIds: `${id1},${id2}` }).spaceIds).toEqual([
+      id1,
+      id2,
+    ]);
+    expect(searchRequestSchema.parse({ q: 'труба', spaceIds: [id1] }).spaceIds).toEqual([id1]);
+    expect(searchRequestSchema.safeParse({ q: 'труба', spaceIds: [id1, id1] }).success).toBe(false);
+    expect(searchRequestSchema.safeParse({ q: 'труба', spaceIds: 'bad-uuid' }).success).toBe(false);
+    expect(searchRequestSchema.safeParse({ q: 'труба', spaceIds: [] }).success).toBe(false);
   });
 });
 
@@ -136,15 +158,27 @@ describe('searchHitSchema', () => {
     ).toBe(false);
   });
 
-  it('score — 0..1, а не сырой rank', () => {
+  it('score — 0..1, а не сырой rank; relevanceScore, matchSource и matchMeta валидируются (#1252)', () => {
     const projectHit = { ...hitBase, type: 'project', meta: { code: null, status: 'active' } };
     expect(searchHitSchema.safeParse({ ...projectHit, score: 1 }).success).toBe(true);
     expect(searchHitSchema.safeParse({ ...projectHit, score: 1.2 }).success).toBe(false);
+    expect(
+      searchHitSchema.safeParse({
+        ...projectHit,
+        relevanceScore: 0.95,
+        matchSource: 'attachment_pdf',
+        matchMeta: { page: 4, fileName: 'смета.pdf' },
+      }).success,
+    ).toBe(true);
+    expect(searchHitSchema.safeParse({ ...projectHit, relevanceScore: 1.05 }).success).toBe(false);
+    expect(searchHitSchema.safeParse({ ...projectHit, matchSource: 'unknown' }).success).toBe(
+      false,
+    );
   });
 });
 
 describe('searchResponseSchema', () => {
-  it('принимает пустую выдачу с подсказкой и частичные фасеты', () => {
+  it('принимает пустую выдачу с подсказкой, частичные фасеты и метаданные режима (#1252)', () => {
     const parsed = searchResponseSchema.safeParse({
       items: [],
       nextCursor: null,
@@ -152,9 +186,25 @@ describe('searchResponseSchema', () => {
       totalCapped: false,
       facets: { types: { task: 3 } },
       hint: 'index_empty',
+      mode: 'instant',
+      semanticAvailable: false,
       tookMs: 12,
     });
     expect(parsed.success).toBe(true);
+
+    const degraded = searchResponseSchema.safeParse({
+      items: [],
+      nextCursor: null,
+      total: 0,
+      totalCapped: false,
+      facets: { types: {} },
+      hint: null,
+      mode: 'instant',
+      semanticAvailable: true,
+      degradedToInstant: true,
+      tookMs: 310,
+    });
+    expect(degraded.success).toBe(true);
   });
 
   it('фасеты не принимают неизвестный тип', () => {
@@ -166,6 +216,8 @@ describe('searchResponseSchema', () => {
         totalCapped: false,
         facets: { types: { file: 1 } },
         hint: null,
+        mode: 'instant',
+        semanticAvailable: false,
         tookMs: 1,
       }).success,
     ).toBe(false);

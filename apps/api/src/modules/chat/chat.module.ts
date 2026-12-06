@@ -38,10 +38,16 @@ import { ThumbnailService } from './messages/thumbnail.service.js';
 import { ThumbnailWorker } from './messages/thumbnail.worker.js';
 import { UrgentPolicyController } from './messages/urgent-policy.controller.js';
 import { UrgentPolicyReader } from './messages/urgent-policy.reader.js';
+import { SttVoiceTranscriber } from './voice/stt-voice-transcriber.js';
 import { VoiceListenRepository } from './voice/voice-listen.repository.js';
 import { VoiceListenService } from './voice/voice-listen.service.js';
 import { VoiceProbeService } from './voice/voice-probe.service.js';
-import { DisabledVoiceTranscriber, VOICE_TRANSCRIBER } from './voice/voice-transcriber.port.js';
+import { VoiceTranscribeOnSentHandler } from './voice/voice-transcribe.handler.js';
+import { VoiceTranscribeQueue } from './voice/voice-transcribe.queue.js';
+import { VoiceTranscribeRepository } from './voice/voice-transcribe.repository.js';
+import { VoiceTranscribeService } from './voice/voice-transcribe.service.js';
+import { VoiceTranscribeWorker } from './voice/voice-transcribe.worker.js';
+import { VOICE_TRANSCRIBER } from './voice/voice-transcriber.port.js';
 import { FileVersionHandler } from './events/file-version.handler.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
@@ -83,6 +89,9 @@ import { TaskChatRepository } from './task-chat/task-chat.repository.js';
 import { TaskChatService } from './task-chat/task-chat.service.js';
 import { TaskDeciderFileAccess } from './access/task-decider-file-access.js';
 import { TaskDeciderFileAccessRepository } from './file-access/task-decider-file-access.repository.js';
+import { LetterChatConfidentialFileAccess } from './access/letter-chat-confidential-file-access.js';
+import { TaskChatConfidentialFileAccess } from './access/task-chat-confidential-file-access.js';
+import { LetterChatFileAccessRepository } from './file-access/letter-chat-file-access.repository.js';
 import { TaskTransitionBlockHandler } from './task-chat/task-transition-block.handler.js';
 import { TaskTransitionBlockService } from './task-chat/task-transition-block.service.js';
 import { TaskActionBlockHandler } from './task-chat/task-action-block.handler.js';
@@ -161,6 +170,10 @@ import {
     // контекста `chat`; реестр прав файлов объединяет решения по OR.
     TaskDeciderFileAccess,
     TaskDeciderFileAccessRepository,
+    // Защита текста вложений в беседах конфиденциальных писем и задач (ADR-0050, #1250, #1264).
+    LetterChatConfidentialFileAccess,
+    TaskChatConfidentialFileAccess,
+    LetterChatFileAccessRepository,
     // Агрегат Conversation по ответственности (I5): чтение / запись беседы /
     // запись участия / черновики.
     ConversationsRepository,
@@ -189,12 +202,17 @@ import {
     MessagePinsRepository,
     AttachmentsRepository,
     AttachmentsService,
-    // Голосовые сообщения (#1172): прослушивание, ffprobe-валидация и
-    // точка расширения транскрибации (I13, дефолт — выключена).
+    // Голосовые сообщения (#1172, #1241): прослушивание, ffprobe-валидация и
+    // локальная GPU-транскрибация (SttProvider I13 + BullMQ voice-transcribe).
     VoiceListenRepository,
     VoiceListenService,
     VoiceProbeService,
-    { provide: VOICE_TRANSCRIBER, useClass: DisabledVoiceTranscriber },
+    { provide: VOICE_TRANSCRIBER, useClass: SttVoiceTranscriber },
+    VoiceTranscribeRepository,
+    VoiceTranscribeQueue,
+    VoiceTranscribeService,
+    VoiceTranscribeWorker,
+    VoiceTranscribeOnSentHandler,
     MessageDtoMapper,
     // Опросы в чатах (#1121): хранение/голоса/закрытие/правка/список/Excel.
     PollsRepository,

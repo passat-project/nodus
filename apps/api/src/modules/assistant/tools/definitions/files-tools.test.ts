@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FileTextResponse } from '@nodus/contracts';
 
-import { filesExtractTextTool } from './files.tools.js';
+import { filesExtractTextTool, filesReadPagesTool, filesSearchInFileTool } from './files.tools.js';
 
 /**
  * files.extract_text (#922): проекция текста по страницам с честными
@@ -112,5 +112,61 @@ describe('files.extract_text: текст по страницам (#922)', () => 
   it('пустой ответ API — подпись «Вложение», без падения', () => {
     const { text } = filesExtractTextTool.project!({} as never, {});
     expect(text).toContain('Вложение (PDF, без страниц)');
+  });
+
+  it('OCR: помечает страницы [OCR], предупреждает при уверенности < 60% и сообщает о статусе pending', () => {
+    const { text } = filesExtractTextTool.project!(
+      response({
+        name: 'Скан.pdf',
+        pages: [{ page: 1, text: 'Договор № 12', source: 'ocr', confidence: 0.48 }],
+        ocrStatus: 'ready',
+      }),
+      {},
+    );
+    expect(text).toContain('— стр. 1 [OCR] —');
+    expect(text).toContain('низкое качество скана на стр. 1');
+
+    const pending = filesExtractTextTool.project!(
+      response({ name: 'Входящее.pdf', pages: [], scannedPages: [1], ocrStatus: 'pending' }),
+      {},
+    );
+    expect(pending.text).toContain('OCR в очереди');
+  });
+});
+
+describe('files.search_in_file и files.read_pages (#1246)', () => {
+  it('files.search_in_file форматирует найденные страницы и сниппеты', () => {
+    const { text } = filesSearchInFileTool.project!(
+      {
+        fileId: FILE_ID,
+        name: 'Проект.pdf',
+        query: '72-18П-ПТ',
+        totalPages: 45,
+        ocrStatus: 'ready',
+        hits: [{ page: 3, source: 'ocr', confidence: 0.91, snippet: 'Шифр «72-18П-ПТ»' }],
+      },
+      {},
+    );
+    expect(text).toContain('Проект.pdf (45 стр.)');
+    expect(text).toContain('стр. 3 [OCR]: Шифр «72-18П-ПТ»');
+    expect(text).toContain('files.read_pages');
+  });
+
+  it('files.read_pages строит корректный query и проецирует диапазон страниц', () => {
+    const req = filesReadPagesTool.build!({ fileId: FILE_ID, fromPage: 1, toPage: 2 });
+    expect(req).toEqual({
+      path: `/files/${FILE_ID}/text/pages`,
+      query: { from: '1', to: '2' },
+    });
+    const { text } = filesReadPagesTool.project!(
+      response({
+        name: 'Договор.pdf',
+        totalPages: 45,
+        pages: [{ page: 2, text: 'Условия поставки', source: 'ocr', confidence: 0.94 }],
+      }),
+      {},
+    );
+    expect(text).toContain('выбранные страницы');
+    expect(text).toContain('Условия поставки');
   });
 });

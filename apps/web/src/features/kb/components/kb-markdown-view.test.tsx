@@ -1,9 +1,22 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { useState } from 'react';
+import {
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from '@tanstack/react-router';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { extractMarkdownToc, KB_FILE_TOKEN_PREFIX } from '@nodus/contracts';
 
 import { KbMarkdownView } from './kb-markdown-view.js';
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, '', '/');
+});
 
 /**
  * Юнит-тесты безопасности и рендера `KbMarkdownView` (#1208):
@@ -82,5 +95,124 @@ describe('KbMarkdownView', () => {
     const toc = extractMarkdownToc(longMd);
     const { container: longContainer } = render(<KbMarkdownView markdown={longMd} />);
     expect(longContainer.querySelector('h2')?.id).toBe(toc[0]?.id);
+  });
+
+  it('прокручивает к заголовку по window.location.hash после рендера и не падает на битом hash (#1253)', () => {
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0);
+      return 1;
+    });
+    const scrollIntoView = vi.fn();
+    const originalScroll = HTMLElement.prototype.scrollIntoView;
+    const originalScrollTo = window.scrollTo;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    window.scrollTo = vi.fn();
+    try {
+      window.history.replaceState(null, '', '#vvedenie');
+      render(<KbMarkdownView markdown={'## Введение\n\nТекст главы'} />);
+      expect(scrollIntoView).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+
+      scrollIntoView.mockClear();
+      window.history.replaceState(null, '', '#%E0%A4%A');
+      render(<KbMarkdownView markdown={'## Введение\n\nТекст'} />);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+
+      // followUrlHash=false (embedded БЗ в слайдере проекта) не реагирует на #hash основной страницы (#1264).
+      scrollIntoView.mockClear();
+      window.history.replaceState(null, '', '#vvedenie');
+      render(<KbMarkdownView markdown={'## Введение\n\nТекст'} followUrlHash={false} />);
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScroll;
+      window.scrollTo = originalScrollTo;
+      rafSpy.mockRestore();
+    }
+  });
+
+  it('useKbHashScroll с реальным TanStack Router: повторный скролл на тот же #hash, без скролла на фоновом рефече и без залипания хэша (#1264)', async () => {
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0);
+      return 1;
+    });
+    const scrollIntoView = vi.fn();
+    const originalScroll = HTMLElement.prototype.scrollIntoView;
+    const originalScrollTo = window.scrollTo;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    window.scrollTo = vi.fn();
+    try {
+      const rootRoute = createRootRoute();
+      const pageRoute = createRoute({
+        getParentRoute: () => rootRoute,
+        path: '/company/kb/pages/$pageId',
+        component: function TestKbPage() {
+          const [suffix, setSuffix] = useState('v1');
+          return (
+            <div>
+              <button type="button" onClick={() => setSuffix('v2')}>
+                refetch
+              </button>
+              <KbMarkdownView markdown={`## Введение\n\nТекст ${suffix}`} />
+            </div>
+          );
+        },
+      });
+      const router = createRouter({
+        routeTree: rootRoute.addChildren([pageRoute]),
+        history: createMemoryHistory({
+          initialEntries: ['/company/kb/pages/page-1#vvedenie'],
+        }),
+      });
+      // Отделяем вызовы нашего `useKbHashScroll` ({ behavior: 'smooth', block: 'start' })
+      // от встроенного `scrollIntoView(true)` в TanStack Router scroll-restoration.
+      const smoothCalls = () =>
+        scrollIntoView.mock.calls.filter(
+          ([arg]) => typeof arg === 'object' && arg !== null && arg.behavior === 'smooth',
+        );
+
+      render(<RouterProvider router={router as never} />);
+      await waitFor(() => expect(smoothCalls()).toHaveLength(1));
+      expect(smoothCalls()[0]?.[0]).toEqual({ behavior: 'smooth', block: 'start' });
+
+      // Фоновый рефеч обновляет markdown без новой навигации — скролл не повторяется.
+      fireEvent.click(screen.getByRole('button', { name: 'refetch' }));
+      expect(screen.getByText('Текст v2')).toBeTruthy();
+      expect(smoothCalls()).toHaveLength(1);
+
+      // Открытие карточки в стеке (`?cards=...`) меняет только search — скролл не повторяется.
+      await act(async () => {
+        await router.navigate({
+          to: '/company/kb/pages/$pageId',
+          params: { pageId: 'page-1' },
+          search: { cards: 'task:1' } as never,
+          hash: 'vvedenie',
+        });
+      });
+      expect(smoothCalls()).toHaveLength(1);
+
+      // Повторный переход из Ctrl+K на ту же страницу с тем же #vvedenie прокручивает снова.
+      await act(async () => {
+        await router.navigate({
+          to: '/company/kb/pages/$pageId',
+          params: { pageId: 'page-1' },
+          search: { cards: 'task:1' } as never,
+          hash: 'vvedenie',
+        });
+      });
+      await waitFor(() => expect(smoothCalls()).toHaveLength(2));
+
+      // Переход на другую страницу БЕЗ #hash не переиспользует старый якорь и не скроллит.
+      scrollIntoView.mockClear();
+      await act(async () => {
+        await router.navigate({
+          to: '/company/kb/pages/$pageId',
+          params: { pageId: 'page-2' },
+        });
+      });
+      expect(smoothCalls()).toHaveLength(0);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScroll;
+      window.scrollTo = originalScrollTo;
+      rafSpy.mockRestore();
+    }
   });
 });

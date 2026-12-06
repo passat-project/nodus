@@ -38,6 +38,7 @@ jobs:
       gateway: ${{ steps.filter.outputs.gateway }}
       packages: ${{ steps.filter.outputs.packages }}
       scripts: ${{ steps.filter.outputs.scripts }}
+      compose: ${{ steps.filter.outputs.compose }}
       e2e: ${{ steps.filter.outputs.e2e }}
       e2e_formulas: ${{ steps.filter.outputs.e2e_formulas }}
       prettier_full: ${{ steps.filter.outputs.prettier_full }}
@@ -348,11 +349,14 @@ jobs:
         shard: [1, 2, 3, 4]
     services:
       postgres:
-        image: postgres:18-alpine
+        image: pgvector/pgvector:0.8.7-pg18
         env:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
           POSTGRES_DB: nodus
+          # PG 18 builtin C.UTF-8: совпадает с Alpine/musl на проде (Debian glibc en_US.utf8
+          # игнорирует `\uFFFF` в range-запросе `byDepPrefix` формул #632).
+          POSTGRES_INITDB_ARGS: --locale-provider=builtin --locale=C.UTF-8
         ports:
           - 5432:5432
         options: >-
@@ -452,11 +456,14 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:18-alpine
+        image: pgvector/pgvector:0.8.7-pg18
         env:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
           POSTGRES_DB: nodus
+          # PG 18 builtin C.UTF-8: совпадает с Alpine/musl на проде (Debian glibc en_US.utf8
+          # игнорирует `\uFFFF` в range-запросе `byDepPrefix` формул #632).
+          POSTGRES_INITDB_ARGS: --locale-provider=builtin --locale=C.UTF-8
         ports:
           - 5432:5432
         options: >-
@@ -654,6 +661,21 @@ jobs:
       - name: Тест-страж данных + сборка web
         run: pnpm turbo test build --filter=@nodus/web
 
+  # Точечная проверка docker-compose.yml / compose.prod.yaml и digest сторонних образов (#1245):
+  # на ~95% обычных PR пропускается (0 с к времени CI), срабатывает только при правке
+  # compose/Dockerfile/infra/.env.example/prod-deploy (урок PR #1243/#1244).
+  compose-check:
+    name: Docker Compose и сторонние образы
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.compose == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Проверка профилей Compose, digest образов и смок-подъём стека
+        run: node scripts/check-compose.mjs --smoke
+
   # Итоговый гейт-агрегатор (#1218): сохраняет точное имя обязательной проверки
   # branch protection (`lint → typecheck → test → build`) без правок настроек репо.
   # Пропущенные (skipped) джобы допустимы; любая failure или cancelled валит гейт.
@@ -663,6 +685,7 @@ jobs:
       - changes
       - data
       - static-fast
+      - compose-check
       - lint
       - typecheck-build
       - packages-unit
@@ -701,11 +724,14 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:18-alpine
+        image: pgvector/pgvector:0.8.7-pg18
         env:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
           POSTGRES_DB: nodus
+          # PG 18 builtin C.UTF-8: совпадает с Alpine/musl на проде (Debian glibc en_US.utf8
+          # игнорирует `\uFFFF` в range-запросе `byDepPrefix` формул #632).
+          POSTGRES_INITDB_ARGS: --locale-provider=builtin --locale=C.UTF-8
         ports:
           - 5432:5432
         options: >-
@@ -834,11 +860,14 @@ jobs:
     timeout-minutes: 40
     services:
       postgres:
-        image: postgres:18-alpine
+        image: pgvector/pgvector:0.8.7-pg18
         env:
           POSTGRES_USER: nodus
           POSTGRES_PASSWORD: nodus_ci_password
           POSTGRES_DB: nodus_night
+          # PG 18 builtin C.UTF-8: совпадает с Alpine/musl на проде (Debian glibc en_US.utf8
+          # игнорирует `\uFFFF` в range-запросе `byDepPrefix` формул #632).
+          POSTGRES_INITDB_ARGS: --locale-provider=builtin --locale=C.UTF-8
         ports:
           - 5432:5432
         options: >-

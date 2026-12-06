@@ -1,11 +1,10 @@
-/** UI-строки раздела «Сотрудники»: секция вынесена из ru.ts (лимит 500 строк, #441).
+/** UI-строки модуля сотрудников и оргструктуры (раздел «Компания», #441, #1239).
  *  Термин — «подразделение» (вердикт владельца 17.11.2026): в интерфейсе модуля
  *  слово «отдел» не используется, технические имена (departments, departmentId,
  *  события `department.*`) — остаются в коде и API. */
 export const employeesStrings = {
   title: 'Сотрудники',
   structure: 'Структура',
-  viewList: 'Список',
   mainCompany: 'Главная карточка компании',
   mainCompanyShort: 'Компания',
   structureSearch: 'Поиск подразделения или сотрудника',
@@ -16,7 +15,7 @@ export const employeesStrings = {
   noDepartmentsHint: 'Создайте первое подразделение — структура появится на канвасе',
   departmentsLoadError: 'Не удалось загрузить подразделения',
   noHead: 'Руководитель не назначен',
-  panelHeads: 'Руководители',
+  panelHead: 'Руководитель',
   departmentActions: 'Действия с подразделением',
   emptyDepartment: 'В подразделении пока никто не состоит',
   createDepartment: 'Создать подразделение',
@@ -39,6 +38,20 @@ export const employeesStrings = {
   transferEmployeeSubmit: 'Перевести',
   transferEmployeeDone: 'Сотрудник переведён',
   transferEmployeeEmpty: 'Нет активных сотрудников из других подразделений',
+  /* #883: действия администратора в строке сотрудника правой панели. */
+  employeeActions: 'Действия с сотрудником',
+  transferToDepartment: 'Перевести в другое подразделение',
+  transferToDepartmentTitle: 'Перевести в другое подразделение',
+  transferToDepartmentLeaderHint:
+    'Сотрудник руководит подразделением или является заместителем — при переводе роль снимется, подразделение останется без него.',
+  removeFromDepartment: 'Убрать из подразделения',
+  removeFromDepartmentTitle: 'Убрать из подразделения?',
+  removeFromDepartmentText:
+    'Сотрудник перейдёт в «Подчинённые» главной карточки компании — без подразделения.',
+  removeFromDepartmentLeaderText:
+    'Сотрудник — руководитель или заместитель этого подразделения: роль снимется, он перейдёт в «Подчинённые» главной карточки компании.',
+  removeFromDepartmentConfirm: 'Убрать',
+  removeFromDepartmentDone: 'Сотрудник убран из подразделения',
   fieldDepartmentName: 'Название',
   fieldHead: 'Руководитель',
   fieldDeputy: 'Заместитель',
