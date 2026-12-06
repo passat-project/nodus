@@ -49,9 +49,10 @@ export function ProjectTypeSettingsPanel({
   onClose: () => void;
   onOpenKind: (id: string) => void;
 }) {
-  // Удерживаем тип проекта на время закрытия SidePanel, чтобы панель
-  // схлопывалась с содержимым, а не пустой рамкой (#1266).
+  // Удерживаем тип проекта и активный раздел на время закрытия SidePanel,
+  // чтобы панель схлопывалась с тем же экраном, а не прыгала в корень (#1266).
   const shownType = usePresenceValue(open ? type : null);
+  const shownSection = usePresenceValue(open ? section : null) ?? 'root';
   if (!shownType) {
     return (
       <SidePanel open={false} title={ui.projects.schemasTypeSettings} onClose={onClose}>
@@ -63,7 +64,7 @@ export function ProjectTypeSettingsPanel({
   return (
     <SidePanel
       open={open && type !== null}
-      title={section === 'root' ? ui.projects.schemasTypeSettings : ui.projects.schemasKinds}
+      title={shownSection === 'root' ? ui.projects.schemasTypeSettings : ui.projects.schemasKinds}
       leading={
         <span
           aria-hidden
@@ -76,9 +77,9 @@ export function ProjectTypeSettingsPanel({
         </span>
       }
       onClose={onClose}
-      onBack={section === 'root' ? undefined : () => onSection('root')}
+      onBack={shownSection === 'root' ? undefined : () => onSection('root')}
     >
-      {section === 'root' ? (
+      {shownSection === 'root' ? (
         <TypeRoot type={shownType} kinds={kinds} canSetup={canSetup} onSection={onSection} />
       ) : (
         <ProjectTypeKindsSection

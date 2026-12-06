@@ -50,11 +50,17 @@ export function NodeKindPanel({
   const update = useUpdateNodeKind();
   const archive = useArchiveNodeKind();
   const [section, setSection] = useState<Section>('root');
-  const [shownId, setShownId] = useState<string | null>(kind?.id ?? null);
-  // Раздел «корень» при каждом открытии другого вида (derive-render).
-  if ((kind?.id ?? null) !== shownId) {
-    setShownId(kind?.id ?? null);
+  const [lastKindId, setLastKindId] = useState<string | null>(kind?.id ?? null);
+  const [wasOpen, setWasOpen] = useState(kind !== null);
+  const isOpen = kind !== null;
+  // Раздел «корень» — только при открытии или смене непустого вида; при
+  // закрытии (`kind → null`) раздел удерживается до конца анимации (#1266).
+  if (isOpen && (!wasOpen || kind.id !== lastKindId)) {
+    setLastKindId(kind.id);
     setSection('root');
+  }
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
   }
   // Удерживаем вид папки на время закрытия SidePanel, чтобы панель
   // схлопывалась с содержимым, а не пустой рамкой (#1266).

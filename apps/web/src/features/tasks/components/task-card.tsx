@@ -18,7 +18,7 @@ import {
   mergeAllGroups,
   splitActiveTab,
 } from '../../../shared/ui/entity-card/card-tabs-actions.js';
-import { solveCardWidths } from '../../../shared/ui/entity-card/card-tabs-width.js';
+import { CARD_TAB_WIDTH, solveCardWidths } from '../../../shared/ui/entity-card/card-tabs-width.js';
 import { useCardTabs } from '../../../shared/ui/entity-card/use-card-tabs.js';
 import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.js';
 import { useElementWidth } from '../../../shared/ui/use-element-width.js';
@@ -185,7 +185,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
               '@container relative flex min-h-0 shrink-0 flex-col border-r border-border',
               !dataDragging && DRAWER_WIDTH_TRANSITION,
             )}
-            style={{ width: dataW, minWidth: dataW }}
+            style={{ width: dataW, minWidth: CARD_TAB_WIDTH.dataMin }}
           >
             {branchRendered ? (
               <CardBranchSplitter

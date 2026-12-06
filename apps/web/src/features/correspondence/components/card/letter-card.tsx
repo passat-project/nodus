@@ -216,7 +216,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
             '@container relative flex min-h-0 shrink-0 flex-col border-r border-border',
             !dataDragging && DRAWER_WIDTH_TRANSITION,
           )}
-          style={{ width: dataW, minWidth: dataW }}
+          style={{ width: dataW, minWidth: CARD_TAB_WIDTH.dataMin }}
         >
           {branchRendered ? (
             <CardBranchSplitter

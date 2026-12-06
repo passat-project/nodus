@@ -51,6 +51,7 @@ export function CardDataSplitter({
         el.style.minWidth = `${latest}px`;
       },
       onEnd: () => {
+        el.style.minWidth = `${min}px`;
         onDraggingChange?.(false);
         onCommit(Math.round(latest));
       },

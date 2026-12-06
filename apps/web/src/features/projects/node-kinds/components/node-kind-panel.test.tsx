@@ -68,6 +68,31 @@ describe('NodeKindPanel: удержание содержимого на закр
     expect(screen.queryByDisplayValue('Комплект')).toBeNull();
   });
 
+  it('не сбрасывает вложенный раздел в корень при закрытии, сбрасывает только при повторном открытии', () => {
+    vi.useFakeTimers();
+    const { rerender } = render(
+      <NodeKindPanel kind={KIND} canSetup canCreateField={false} onClose={vi.fn()} />,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', { name: new RegExp(ui.nodeKinds.panel.formSection) }),
+    );
+    expect(screen.getByRole('button', { name: 'save-form' })).not.toBeNull();
+
+    // Закрытие: в течение 240 мс остаётся экран формы, а не перескок в корень.
+    rerender(<NodeKindPanel kind={null} canSetup canCreateField={false} onClose={vi.fn()} />);
+    expect(screen.getByText('save-form')).not.toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(260);
+    });
+    expect(screen.queryByText('save-form')).toBeNull();
+
+    // Повторное открытие открывает корень панели.
+    rerender(<NodeKindPanel kind={KIND} canSetup canCreateField={false} onClose={vi.fn()} />);
+    expect(screen.getByDisplayValue('Комплект')).not.toBeNull();
+  });
+
   it('обновляет атрибуты вида и переключает разделы формы и возможностей', () => {
     const { rerender } = render(
       <NodeKindPanel kind={KIND} canSetup canCreateField={false} onClose={vi.fn()} />,
