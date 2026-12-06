@@ -33,6 +33,4 @@ export const durationStrings = {
   errorSecondsUnsupported: 'Минимальный шаг — 1 минута (укажите часы или минуты)',
   /** Префикс ошибки превышения максимального значения (далее следует лимит). */
   errorOverMaxPrefix: 'Не больше',
-  /** Подпись для очистки значения. */
-  clearAction: 'Очистить',
 } as const;

@@ -295,7 +295,6 @@ export const customFieldsStrings = {
     invalidNumber: 'Введите число',
     invalidPrecision: 'Слишком много знаков после запятой',
     invalidLink: 'Нужен адрес http(s):// или путь \\\\сервер\\ресурс',
-    invalidDuration: 'Введите время, например 45м, 2ч 30м, 1,5ч или 2:30',
   },
   /** Тип недоступен (Р11). */
   typeUnavailable: {

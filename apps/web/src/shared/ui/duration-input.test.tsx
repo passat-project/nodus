@@ -130,6 +130,50 @@ describe('DurationInput: умный ввод длительности (#1265)', 
     rerender(<DurationInput value={150} onCommit={onCommit} ariaLabel={ui.tasks.plannedTime} />);
     expect(input.value).toBe('2 ч 30 м');
   });
+
+  it('в постоянной форме не теряет ввод на blur после пресета, Enter и Escape без повторного focus', () => {
+    const onCommit = vi.fn();
+    render(<DurationInput value={null} onCommit={onCommit} ariaLabel={ui.tasks.plannedTime} />);
+    const input = screen.getByLabelText(ui.tasks.plannedTime);
+
+    // 1. Клик по пресету → правка текста без повторного focus → blur сохраняет новое значение.
+    fireEvent.focus(input);
+    const preset1h = screen.getByRole('option', { name: /1 ч/ });
+    fireEvent.mouseDown(preset1h);
+    fireEvent.click(preset1h);
+    expect(onCommit).toHaveBeenLastCalledWith(60);
+
+    fireEvent.change(input, { target: { value: '2ч 30м' } });
+    fireEvent.blur(input);
+    expect(onCommit).toHaveBeenLastCalledWith(150);
+
+    // 2. Enter → правка текста без повторного focus → blur сохраняет новое значение.
+    fireEvent.change(input, { target: { value: '1ч' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onCommit).toHaveBeenLastCalledWith(60);
+
+    fireEvent.change(input, { target: { value: '45м' } });
+    fireEvent.blur(input);
+    expect(onCommit).toHaveBeenLastCalledWith(45);
+
+    // 3. Escape → правка текста без повторного focus → blur сохраняет новое значение.
+    fireEvent.change(input, { target: { value: 'abc' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    fireEvent.change(input, { target: { value: '3ч' } });
+    fireEvent.blur(input);
+    expect(onCommit).toHaveBeenLastCalledWith(180);
+
+    // 4. Немедленный blur сразу после клика по пресету (без нового ввода) не дублирует onCommit.
+    onCommit.mockClear();
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '' } });
+    const preset2h = screen.getByRole('option', { name: /2 ч/ });
+    fireEvent.mouseDown(preset2h);
+    fireEvent.click(preset2h);
+    fireEvent.blur(input);
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    expect(onCommit).toHaveBeenCalledWith(120);
+  });
 });
 
 describe('DurationDraftInput: поле списания времени с подсказками (#1265)', () => {

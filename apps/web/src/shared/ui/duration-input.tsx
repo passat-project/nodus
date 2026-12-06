@@ -118,8 +118,10 @@ export function DurationInput({
   const invalidMessage = submittedInvalid && analysis.kind === 'invalid' ? analysis.message : null;
 
   /** Применяет конкретное число минут, нормализует поле и закрывает подсказку. */
-  function applyMinutes(minutes: number) {
-    skipBlurRef.current = true;
+  function applyMinutes(minutes: number, fromBlur = false) {
+    // Подавляем только немедленный blur сразу после Enter/клика; при дальнейшем
+    // вводе флаг сбрасывается в onChange, чтобы не потерять новые правки (#1265).
+    skipBlurRef.current = !fromBlur;
     const normalizedText = formatValue(minutes);
     setText(normalizedText);
     setSubmittedInvalid(false);
@@ -139,7 +141,7 @@ export function DurationInput({
       if (fromKeyboard && effectiveIndex >= 0) {
         const picked = presets[effectiveIndex];
         if (picked) {
-          applyMinutes(picked.minutes);
+          applyMinutes(picked.minutes, false);
           return;
         }
       }
@@ -159,7 +161,7 @@ export function DurationInput({
       fromKeyboard && analysis.suggestions.length > 1 && effectiveIndex >= 0
         ? (analysis.suggestions[effectiveIndex]?.minutes ?? analysis.minutes)
         : analysis.minutes;
-    applyMinutes(chosen);
+    applyMinutes(chosen, !fromKeyboard);
   }
 
   /** Отмена редактирования с возвратом исходного значения. */
@@ -229,6 +231,7 @@ export function DurationInput({
               setFocused(true);
             }}
             onChange={(event) => {
+              skipBlurRef.current = false;
               setText(event.target.value);
               setSubmittedInvalid(false);
               setActiveIndex(-1);
