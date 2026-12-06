@@ -236,7 +236,7 @@ export function NodePropertiesPanel({
                         <Button
                           key={action.id}
                           size="sm"
-                          variant={action.display === 'primary' ? 'default' : 'outline'}
+                          variant="secondary"
                           disabled={actionRunner.isPending}
                           onClick={() => actionRunner.run(shownNode, action)}
                         >

@@ -124,11 +124,6 @@ export function NodeKindActionsTab({ kind, canSetup }: { kind: NodeKind; canSetu
           </span>
         )}
         title={(action) => action.name}
-        badges={(action) => (
-          <span className="inline-flex h-5 shrink-0 items-center rounded bg-muted px-1.5 pt-px text-xs leading-none text-muted-foreground">
-            {displayLabel(action.display)}
-          </span>
-        )}
         subtitle={(action) => actionSummary(action)}
         trailing={
           canSetup
@@ -187,13 +182,6 @@ export function NodeKindActionsTab({ kind, canSetup }: { kind: NodeKind; canSetu
       ) : null}
     </div>
   );
-}
-
-function displayLabel(display: FolderActionDef['display']): string {
-  const s = ui.nodeKinds.actions;
-  if (display === 'primary') return s.displayPrimary;
-  if (display === 'menu') return s.displayMenu;
-  return s.displayButton;
 }
 
 function actionSummary(action: FolderActionDef): string {

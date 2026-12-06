@@ -3,13 +3,6 @@ import { useQuery } from '@tanstack/react-query';
 import { ui, type FolderActionDef, type ProcessType, type TaskTemplate } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@nodus/ui/components/select';
 import { Eye, ListChecks, PanelTop, ShieldCheck, Trash2, Users, Zap } from 'lucide-react';
 
 import { api } from '../../../../shared/api-client.js';
@@ -156,37 +149,16 @@ export function NodeKindActionDialog({
       }
     >
       {section === 'main' ? (
-        <>
-          <PanelField label={s.fieldName}>
-            <Input
-              value={draft.name}
-              disabled={!canSetup}
-              maxLength={40}
-              placeholder={s.namePlaceholder}
-              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              className="h-8 text-sm"
-            />
-          </PanelField>
-
-          <PanelField label={s.fieldDisplay}>
-            <Select
-              value={draft.display}
-              disabled={!canSetup}
-              onValueChange={(display) =>
-                setDraft({ ...draft, display: display as FolderActionDef['display'] })
-              }
-            >
-              <SelectTrigger className="h-8 w-full text-sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value="primary">{s.displayPrimary}</SelectItem>
-                <SelectItem value="button">{s.displayButton}</SelectItem>
-                <SelectItem value="menu">{s.displayMenu}</SelectItem>
-              </SelectContent>
-            </Select>
-          </PanelField>
-        </>
+        <PanelField label={s.fieldName}>
+          <Input
+            value={draft.name}
+            disabled={!canSetup}
+            maxLength={40}
+            placeholder={s.namePlaceholder}
+            onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+            className="h-8 text-sm"
+          />
+        </PanelField>
       ) : null}
 
       {section === 'deciders' ? (
