@@ -18,6 +18,10 @@ const expectedVersion = args.desktopVersion ? String(args.desktopVersion) : null
 const allowNoDesktop = args.allowNoDesktop === true;
 const checkApi = args.noApi !== true;
 const MIN_INSTALLER_BYTES = 1024 * 1024;
+/** Стандартный таймаут HTTP-запросов смока (главная, health, манифест), мс. */
+const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
+/** Расширенный таймаут скачивания NSIS-установщика (~10–30 МБ через Cloudflare Tunnel), мс. */
+const INSTALLER_REQUEST_TIMEOUT_MS = 60_000;
 
 const results = [];
 await checkMainPage();
@@ -87,22 +91,31 @@ async function checkDesktop() {
   );
   if (!absolute) return;
 
-  const installer = await request(url);
+  const installer = await request(url, { timeoutMs: INSTALLER_REQUEST_TIMEOUT_MS });
   if (!installer.ok) return;
-  const size = await installer
-    .arrayBuffer()
-    .then((buffer) => buffer.byteLength)
-    .catch(() => 0);
+  let size = 0;
+  let readError = null;
+  try {
+    size = (await installer.arrayBuffer()).byteLength;
+  } catch (error) {
+    readError = error.message;
+  }
   record(
     'установщик скачивается',
-    installer.status === 200 && size > MIN_INSTALLER_BYTES,
-    `HTTP ${installer.status}, ${(size / 1024 / 1024).toFixed(1)} МБ`,
+    !readError && installer.status === 200 && size > MIN_INSTALLER_BYTES,
+    readError
+      ? `HTTP ${installer.status}, ошибка загрузки: ${readError}`
+      : `HTTP ${installer.status}, ${(size / 1024 / 1024).toFixed(1)} МБ`,
   );
 }
 
-async function request(url) {
+/** Выполняет HTTP GET с настраиваемым таймаутом и записывает сетевую ошибку в таблицу смока. */
+async function request(url, { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS } = {}) {
   try {
-    const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(10_000) });
+    const response = await fetch(url, {
+      redirect: 'follow',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
     return {
       ok: true,
       status: response.status,
