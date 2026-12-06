@@ -1,10 +1,93 @@
+import { defaultTreeAdapter, html as parse5Html, parse, serialize } from 'parse5';
+import type { DefaultTreeAdapterTypes, Token } from 'parse5';
+
+import { sanitizeCss } from './letter-body-pdf.css.js';
+import { createBoundedTreeAdapter, estimateAttrsBytes } from './letter-body-pdf.tree-adapter.js';
+
 /**
  * Безопасная подготовка HTML и plain-text писем для рендера в PDF (Gotenberg/Chromium, #56, #1264).
- * Все проходы строго линейны O(N) — защита от ReDoS в главном event loop API на 10 МБ HTML.
+ * Санитизация выполняется поверх полноценного WHATWG HTML5-парсера `parse5` с флагом
+ * `scriptingEnabled: false` (1-в-1 совпадает с `--chromium-disable-javascript=true` в Gotenberg),
+ * что исключает рассинхрон парсеров (mXSS), рекомпозицию тегов и обходы через foreign content/RAWTEXT.
  */
 
-const BLOCK_STRIP_TAGS = new Set(['script', 'iframe', 'object']);
+/** Ошибка превышения допустимой сложности HTML-дерева письма (защита от AST-амплификации и OOM). */
+export class MailHtmlTooComplexError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'MailHtmlTooComplexError';
+  }
+}
 
+/** Параметры парсера и сериализатора `parse5`: совпадают с режимом Chromium без JS. */
+const PARSE5_OPTIONS = { scriptingEnabled: false } as const;
+
+/** Максимальное число посещённых узлов AST за один прогон санитизации (защита от AFE-бомб). */
+export const MAX_AST_NODES = 150_000;
+
+/** Максимальный оценённый объём сериализуемого AST в символах/байтах до вызова `serialize()`. */
+export const MAX_ESTIMATED_OUTPUT_BYTES = 16 * 1024 * 1024;
+
+/** Максимальная длина значения обычного HTML-атрибута (защита от клонирования AFE). */
+export const MAX_ATTR_VALUE_LEN = 4_096;
+
+/** Максимальная длина inline data-URI картинки в `<img src="data:image/...">`. */
+export const MAX_DATA_IMAGE_ATTR_LEN = 10 * 1024 * 1024;
+
+/** Опасные теги, вырезаемые целиком вместе со всем поддеревом (вкл. `template.content`). */
+const STRIP_TAGS = new Set([
+  'script',
+  'iframe',
+  'frame',
+  'frameset',
+  'object',
+  'embed',
+  'applet',
+  'base',
+  'link',
+  'svg',
+  'math',
+  'portal',
+  'template',
+  'noframes',
+  'noembed',
+  'xmp',
+  'plaintext',
+]);
+
+/** Атрибуты, запрещённые безусловно на любых элементах (вкл. `srcset`/`imagesrcset` — не нужны офлайн-PDF). */
+const FORBIDDEN_ATTRS = new Set(['srcdoc', 'formaction', 'ping', 'xmlns', 'srcset', 'imagesrcset']);
+
+/** Навигационные URL-атрибуты: допускают внешние и почтовые ссылки (`http:`, `https:`, `mailto:`, `tel:`, `#...`). */
+const NAV_URL_ATTRS = new Set(['href', 'action']);
+
+/** Ресурсные URL-атрибуты: допускают только локальные растровые ассеты `img-N.<ext>` и растровый `data:image/*;base64`. */
+const RESOURCE_URL_ATTRS = new Set(['src', 'poster', 'background', 'data', 'xlink:href']);
+
+/** Разрешённые схемы навигационных ссылок (`href`, `action`). */
+const SAFE_NAV_SCHEME_RE = /^(?:https?:\/\/|mailto:|tel:)/;
+
+/** Разрешённый локальный растровый ассет, сформированный сервисом из inline `cid:`-вложения. */
+const SAFE_LOCAL_ASSET_RE = /^img-\d+\.(?:png|jpe?g|gif|webp|bmp|avif|ico)$/;
+
+/** Безопасный растровый `data:image/*;base64,...` URI (SVG намеренно запрещён). */
+const SAFE_DATA_IMAGE_RE =
+  /^data:image\/(?:png|jpe?g|gif|webp|bmp|avif|x-icon);base64,[A-Za-z0-9+/= \t\r\n]+$/i;
+
+/** Недопустимые символы в имени элемента (результат сломанных тегов вроде `<if<!--x-->` или `<if<script>`). */
+const UNSAFE_TAG_NAME_RE = /[<>"'=\s]/;
+
+/** Печатные CSS-правила: белый лист, чёрный текст и отключение фоновых картинок (вставляется последним в `<head>`). */
+const PRINT_STYLE_CSS =
+  'body{background:#fff!important;background-image:none!important;color:#000!important}body *{background-color:transparent!important;background-image:none!important}';
+
+/** Счётчик бюджета узлов и оценённого объёма AST при итеративном обходе. */
+interface AstBudget {
+  nodes: number;
+  bytes: number;
+}
+
+/** Экранирует спецсимволы HTML для безопасного вывода plain-text писем в `<pre>`. */
 const escapeHtml = (value: string): string =>
   value
     .replaceAll('&', '&amp;')
@@ -12,214 +95,276 @@ const escapeHtml = (value: string): string =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
 
+/** Возвращает каноническое имя атрибута в нижнем регистре с учётом XML/XLink-префикса. */
+function canonicalAttrName(attr: Token.Attribute): string {
+  if (attr.namespace === parse5Html.NS.XLINK) return `xlink:${attr.name.toLowerCase()}`;
+  if (attr.namespace === parse5Html.NS.XMLNS) {
+    const lower = attr.name.toLowerCase();
+    return lower === 'xmlns' ? 'xmlns' : `xmlns:${lower}`;
+  }
+  return attr.prefix
+    ? `${attr.prefix.toLowerCase()}:${attr.name.toLowerCase()}`
+    : attr.name.toLowerCase();
+}
+
+/** Удаляет управляющие ASCII-символы (0x00–0x20, 0x7F) и приводит URL к нижнему регистру (WHATWG URL). */
+function normalizeUrlForSchemeCheck(rawValue: string): string {
+  let out = '';
+  for (let i = 0; i < rawValue.length; i++) {
+    const code = rawValue.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) continue;
+    out += rawValue[i]!;
+  }
+  return out.toLowerCase();
+}
+
 /**
- * Понижает регистр строго для ASCII A–Z в O(N) (#1264): сохраняет 1-в-1 длину UTF-16,
- * исключая сдвиг индексов на символах вроде `İ` (U+0130 → `i\u0307`) при slice по `html`.
+ * Проверяет безопасность навигационного URL (`href`, `action`):
+ * разрешает только пустую строку, якорь `#...` и схемы `http://`, `https://`, `mailto:`, `tel:`.
+ * Блокирует `javascript:`, `vbscript:`, `file:`, `data:`, `blob:`, `filesystem:`, `/` , `\\` и `..`.
  */
-function toAsciiLower(input: string): string {
-  return input.replace(/[A-Z]+/g, (chunk) => chunk.toLowerCase());
-}
-
-/** Возвращает индекс закрывающего `>` тега с учётом кавычек, либо `-1` если тег не закрыт. */
-function findTagEnd(html: string, from: number): number {
-  let quote = 0;
-  for (let i = from; i < html.length; i++) {
-    const ch = html.charCodeAt(i);
-    if (quote !== 0) {
-      if (ch === quote) quote = 0;
-      continue;
-    }
-    if (ch === 34 || ch === 39) {
-      quote = ch;
-    } else if (ch === 62) {
-      return i;
-    }
-  }
-  return -1;
-}
-
-/** Проверяет, заканчивается ли тег на `/>` (самозакрывающийся `<iframe .../>`). */
-function isSelfClosingTag(html: string, openEnd: number): boolean {
-  let i = openEnd - 1;
-  while (i >= 0 && html.charCodeAt(i) <= 32) i--;
-  return i >= 0 && html.charCodeAt(i) === 47;
-}
-
-/** Проверяет наличие `http-equiv="refresh"` внутри строки атрибутов `<meta ...>` за O(K). */
-function hasMetaRefreshAttr(lower: string, start: number, end: number): boolean {
-  let pos = start;
-  while (pos < end) {
-    const idx = lower.indexOf('http-equiv', pos);
-    if (idx === -1 || idx >= end) return false;
-    const beforeOk = idx === start || !isAsciiIdentChar(lower.charCodeAt(idx - 1));
-    let cur = idx + 10;
-    const afterOk = cur >= end || !isAsciiIdentChar(lower.charCodeAt(cur));
-    if (beforeOk && afterOk) {
-      while (cur < end && lower.charCodeAt(cur) <= 32) cur++;
-      if (cur < end && lower.charCodeAt(cur) === 61) {
-        cur++;
-        while (cur < end && lower.charCodeAt(cur) <= 32) cur++;
-        const quote =
-          cur < end && (lower.charCodeAt(cur) === 34 || lower.charCodeAt(cur) === 39)
-            ? lower.charCodeAt(cur)
-            : 0;
-        if (quote !== 0) cur++;
-        while (cur < end && lower.charCodeAt(cur) <= 32) cur++;
-        if (lower.startsWith('refresh', cur)) {
-          const valEnd = cur + 7;
-          const termOk =
-            valEnd >= end ||
-            (quote !== 0
-              ? lower.charCodeAt(valEnd) === quote || lower.charCodeAt(valEnd) <= 32
-              : lower.charCodeAt(valEnd) <= 32);
-          if (termOk) return true;
-        }
-      }
-    }
-    pos = idx + 10;
-  }
-  return false;
-}
-
-function isAsciiLetter(code: number): boolean {
-  return (code >= 97 && code <= 122) || (code >= 65 && code <= 90);
-}
-
-function isAsciiIdentChar(code: number): boolean {
-  return isAsciiLetter(code) || (code >= 48 && code <= 57) || code === 45 || code === 95;
-}
-
-/** Ищет закрывающий тег `</tag ...>` после `from` и возвращает индекс его `>`, либо `-1`. */
-function findClosingTagEnd(lower: string, tag: string, from: number): number {
-  const needle = `</${tag}`;
-  let pos = from;
-  while (pos < lower.length) {
-    const idx = lower.indexOf(needle, pos);
-    if (idx === -1) return -1;
-    let cur = idx + needle.length;
-    if (cur < lower.length && isAsciiIdentChar(lower.charCodeAt(cur))) {
-      pos = cur;
-      continue;
-    }
-    while (cur < lower.length && lower.charCodeAt(cur) <= 32) cur++;
-    if (cur < lower.length && lower.charCodeAt(cur) === 62) return cur;
-    pos = cur;
-  }
-  return -1;
+function isSafeNavUrl(rawValue: string): boolean {
+  const normalized = normalizeUrlForSchemeCheck(rawValue);
+  if (normalized.length === 0 || normalized.startsWith('#')) return true;
+  return SAFE_NAV_SCHEME_RE.test(normalized);
 }
 
 /**
- * Однопроходная O(N) санитизация HTML перед рендером в Chromium (defense-in-depth, #1264):
- * вырезает `<script>`, `<iframe>` (включая самозакрывающиеся), `<object>`, `<embed>`
- * и `<meta http-equiv="refresh">` без бэктрекинга регулярных выражений.
+ * Проверяет безопасность ресурсного URL (`src`, `poster`, `background`, `data`, `xlink:href`):
+ * разрешает строго локальные растровые ассеты `img-N.<ext>` и растровый `data:image/*;base64,...`.
+ * Запрещает `http:`/`https:` (защита от SSRF и tracking pixels), `file:`, SVG и относительные пути.
+ */
+function isSafeResourceUrl(rawValue: string): boolean {
+  const trimmed = rawValue.trim();
+  if (trimmed.length === 0) return false;
+  return SAFE_LOCAL_ASSET_RE.test(trimmed) || SAFE_DATA_IMAGE_RE.test(trimmed);
+}
+
+/** Проверяет, содержит ли элемент `<meta>` опасный атрибут `http-equiv`. */
+function hasHttpEquivAttr(element: DefaultTreeAdapterTypes.Element): boolean {
+  return element.attrs.some((attr) => attr.name.toLowerCase() === 'http-equiv');
+}
+
+/** Учитывает узлы и байты в бюджете AST и мгновенно прерывает обход при превышении лимитов. */
+function chargeAstBudget(budget: AstBudget, addedNodes: number, addedBytes: number): void {
+  budget.nodes += addedNodes;
+  budget.bytes += addedBytes;
+  if (budget.nodes > MAX_AST_NODES) {
+    throw new MailHtmlTooComplexError(
+      `HTML письма превысил допустимое число узлов AST (${MAX_AST_NODES})`,
+    );
+  }
+  if (budget.bytes > MAX_ESTIMATED_OUTPUT_BYTES) {
+    throw new MailHtmlTooComplexError(
+      `HTML письма превысил допустимый объём AST (${MAX_ESTIMATED_OUTPUT_BYTES} байт)`,
+    );
+  }
+}
+
+/**
+ * Фильтрует атрибуты элемента на месте: удаляет обработчики `on*`, запрещённые атрибуты,
+ * слишком длинные значения (защита от AFE-клонирования), опасные URL и санитизирует `style="..."`.
+ */
+function sanitizeElementAttrs(element: DefaultTreeAdapterTypes.Element, tag: string): void {
+  if (element.attrs.length === 0) return;
+  const kept: Token.Attribute[] = [];
+  for (const attr of element.attrs) {
+    const name = canonicalAttrName(attr);
+    if (name.startsWith('on') || FORBIDDEN_ATTRS.has(name) || name.startsWith('xmlns:')) {
+      continue;
+    }
+    const isImgDataUri =
+      tag === 'img' &&
+      name === 'src' &&
+      attr.value.trimStart().toLowerCase().startsWith('data:image/');
+    const maxLen = isImgDataUri ? MAX_DATA_IMAGE_ATTR_LEN : MAX_ATTR_VALUE_LEN;
+    if (attr.value.length > maxLen) {
+      continue;
+    }
+    if (NAV_URL_ATTRS.has(name) && !isSafeNavUrl(attr.value)) {
+      continue;
+    }
+    if (RESOURCE_URL_ATTRS.has(name) && !isSafeResourceUrl(attr.value)) {
+      continue;
+    }
+    if (name === 'style') {
+      const cleanedStyle = sanitizeCss(attr.value, 'inline');
+      if (cleanedStyle.length === 0) continue;
+      kept.push({ ...attr, value: cleanedStyle });
+      continue;
+    }
+    kept.push(attr);
+  }
+  element.attrs = kept;
+}
+
+/** Проверяет, является ли узел элементом AST `parse5`. */
+function isElementNode(
+  node: DefaultTreeAdapterTypes.Node,
+): node is DefaultTreeAdapterTypes.Element {
+  return defaultTreeAdapter.isElementNode(node);
+}
+
+/** Собирает сырой текст всех дочерних текстовых узлов (для содержимого `<style>`). */
+function extractTextContent(element: DefaultTreeAdapterTypes.Element): string {
+  let text = '';
+  for (const child of element.childNodes) {
+    if (defaultTreeAdapter.isTextNode(child)) {
+      text += child.value;
+    }
+  }
+  return text;
+}
+
+/**
+ * Итеративно (без глубокой рекурсии — защита от stack overflow) очищает AST документа `parse5`:
+ * контролирует бюджет узлов/байт ДО `serialize()`, удаляет комментарии, опасные теги с поддеревом,
+ * `<meta http-equiv>`, санитизирует CSS в `<style>` и `style="..."`, разворачивает сломанные
+ * теги с `<>"'=` в имени и фильтрует атрибуты оставшихся элементов.
+ */
+function sanitizeDocumentAst(doc: DefaultTreeAdapterTypes.Document): void {
+  const budget: AstBudget = { nodes: 0, bytes: 0 };
+  const stack: DefaultTreeAdapterTypes.ParentNode[] = [doc];
+  while (stack.length > 0) {
+    const parent = stack.pop()!;
+    const pending: DefaultTreeAdapterTypes.ChildNode[] = [];
+    for (let i = parent.childNodes.length - 1; i >= 0; i--) {
+      pending.push(parent.childNodes[i]!);
+    }
+    const kept: DefaultTreeAdapterTypes.ChildNode[] = [];
+
+    while (pending.length > 0) {
+      const child = pending.pop()!;
+      chargeAstBudget(budget, 1, 0);
+      if (defaultTreeAdapter.isCommentNode(child)) {
+        continue;
+      }
+      if (isElementNode(child)) {
+        const tag = child.tagName.toLowerCase();
+        if (STRIP_TAGS.has(tag)) {
+          // У `<template>` сбрасываем также отдельный DocumentFragment `content`.
+          if ('content' in child && child.content) {
+            child.content.childNodes = [];
+          }
+          continue;
+        }
+        if (tag === 'meta' && hasHttpEquivAttr(child)) {
+          continue;
+        }
+        if (UNSAFE_TAG_NAME_RE.test(tag)) {
+          // Сломанный тег вроде `<if<!--x-->` или `<if<script>`: разворачиваем детей в родителя за O(N).
+          for (let i = child.childNodes.length - 1; i >= 0; i--) {
+            pending.push(child.childNodes[i]!);
+          }
+          continue;
+        }
+        if (tag === 'style') {
+          const rawCss = extractTextContent(child);
+          if (budget.bytes + rawCss.length > MAX_ESTIMATED_OUTPUT_BYTES) {
+            throw new MailHtmlTooComplexError(
+              `HTML письма превысил допустимый объём AST (${MAX_ESTIMATED_OUTPUT_BYTES} байт)`,
+            );
+          }
+          const cleanedCss = sanitizeCss(rawCss, 'block');
+          if (cleanedCss.length === 0) continue;
+          sanitizeElementAttrs(child, tag);
+          child.parentNode = parent;
+          child.childNodes = [];
+          defaultTreeAdapter.insertText(child, cleanedCss);
+          chargeAstBudget(
+            budget,
+            0,
+            tag.length * 2 + 5 + estimateAttrsBytes(child.attrs) + cleanedCss.length,
+          );
+          kept.push(child);
+          continue;
+        }
+        sanitizeElementAttrs(child, tag);
+        chargeAstBudget(budget, 0, tag.length * 2 + 5 + estimateAttrsBytes(child.attrs));
+        child.parentNode = parent;
+        kept.push(child);
+        if (child.childNodes.length > 0) {
+          stack.push(child);
+        }
+        continue;
+      }
+      if (defaultTreeAdapter.isTextNode(child)) {
+        chargeAstBudget(budget, 0, child.value.length);
+      }
+      child.parentNode = parent;
+      kept.push(child);
+    }
+
+    parent.childNodes = kept;
+  }
+}
+
+/** Находит узел `<head>` в разобранном `parse5`-документе (создаёт при нестандартной структуре). */
+function ensureHeadElement(doc: DefaultTreeAdapterTypes.Document): DefaultTreeAdapterTypes.Element {
+  let htmlEl = doc.childNodes.find(
+    (node): node is DefaultTreeAdapterTypes.Element =>
+      isElementNode(node) && node.tagName.toLowerCase() === 'html',
+  );
+  if (!htmlEl) {
+    htmlEl = defaultTreeAdapter.createElement('html', parse5Html.NS.HTML, []);
+    defaultTreeAdapter.appendChild(doc, htmlEl);
+  }
+  let headEl = htmlEl.childNodes.find(
+    (node): node is DefaultTreeAdapterTypes.Element =>
+      isElementNode(node) && node.tagName.toLowerCase() === 'head',
+  );
+  if (!headEl) {
+    headEl = defaultTreeAdapter.createElement('head', parse5Html.NS.HTML, []);
+    const firstChild = htmlEl.childNodes[0];
+    if (firstChild) defaultTreeAdapter.insertBefore(htmlEl, headEl, firstChild);
+    else defaultTreeAdapter.appendChild(htmlEl, headEl);
+  }
+  return headEl;
+}
+
+/** Вставляет печатный `<style>` последним дочерним узлом в `<head>`, чтобы стили письма его не перебивали. */
+function injectPrintStyle(doc: DefaultTreeAdapterTypes.Document): void {
+  const headEl = ensureHeadElement(doc);
+  const styleEl = defaultTreeAdapter.createElement('style', parse5Html.NS.HTML, []);
+  defaultTreeAdapter.insertText(styleEl, PRINT_STYLE_CSS);
+  defaultTreeAdapter.appendChild(headEl, styleEl);
+}
+
+/** Разбирает HTML через WHATWG-парсер `parse5` без JS с ограниченным `treeAdapter` и выполняет полную AST-санитизацию. */
+function parseAndSanitizeDocument(rawHtml: string): DefaultTreeAdapterTypes.Document {
+  const treeAdapter = createBoundedTreeAdapter({
+    maxNodes: MAX_AST_NODES,
+    maxBytes: MAX_ESTIMATED_OUTPUT_BYTES,
+    onExceed: (message) => {
+      throw new MailHtmlTooComplexError(message);
+    },
+  });
+  const doc = parse(rawHtml, { ...PARSE5_OPTIONS, treeAdapter });
+  sanitizeDocumentAst(doc);
+  return doc;
+}
+
+/**
+ * Санитизация HTML-письма перед рендером в Chromium (defense-in-depth, #1264):
+ * разбирает документ через WHATWG HTML5-парсер `parse5` (`scriptingEnabled: false`),
+ * ограничивает сложность AST (`MailHtmlTooComplexError`), удаляет комментарии, опасные теги
+ * (вкл. `xmp`, `plaintext`), `<meta http-equiv>`, обработчики `on*`, `srcset`/`imagesrcset`,
+ * опасные CSS-конструкции и небезопасные URL-схемы.
  */
 export function sanitizeMailHtmlForPdf(html: string): string {
-  const len = html.length;
-  if (len === 0) return html;
-  const lower = toAsciiLower(html);
-  const out: string[] = [];
-  let copiedUpTo = 0;
-  let pos = 0;
-
-  while (pos < len) {
-    const lt = lower.indexOf('<', pos);
-    if (lt === -1) break;
-
-    let nameEnd = lt + 1;
-    while (nameEnd < len && isAsciiLetter(lower.charCodeAt(nameEnd))) nameEnd++;
-    if (nameEnd === lt + 1) {
-      pos = lt + 1;
-      continue;
-    }
-    // После имени тега должен быть конец, пробел, `/` или `>`.
-    const boundary = nameEnd < len ? lower.charCodeAt(nameEnd) : 62;
-    if (boundary > 32 && boundary !== 47 && boundary !== 62) {
-      pos = nameEnd;
-      continue;
-    }
-
-    const tag = lower.slice(lt + 1, nameEnd);
-    const isBlock = BLOCK_STRIP_TAGS.has(tag);
-    const isEmbed = tag === 'embed';
-    const isMeta = tag === 'meta';
-    if (!isBlock && !isEmbed && !isMeta) {
-      pos = nameEnd;
-      continue;
-    }
-
-    const openEnd = findTagEnd(html, nameEnd);
-    if (openEnd === -1) {
-      if (isMeta) {
-        // Незакрытый `<meta ...` без `>` — дальше до конца строки валидного тега нет.
-        break;
-      }
-      // Незакрытый опасный тег (`<script`, `<iframe`, `<object`, `<embed`) вырезаем до конца.
-      out.push(html.slice(copiedUpTo, lt));
-      copiedUpTo = len;
-      break;
-    }
-
-    if (isMeta) {
-      if (hasMetaRefreshAttr(lower, nameEnd, openEnd)) {
-        out.push(html.slice(copiedUpTo, lt));
-        copiedUpTo = openEnd + 1;
-      }
-      pos = openEnd + 1;
-      continue;
-    }
-
-    if (isEmbed || isSelfClosingTag(html, openEnd)) {
-      out.push(html.slice(copiedUpTo, lt));
-      copiedUpTo = openEnd + 1;
-      pos = openEnd + 1;
-      continue;
-    }
-
-    // Парный опасный блок: ищем соответствующий закрывающий `</tag>`.
-    const closeEnd = findClosingTagEnd(lower, tag, openEnd + 1);
-    out.push(html.slice(copiedUpTo, lt));
-    if (closeEnd === -1) {
-      copiedUpTo = len;
-      break;
-    }
-    copiedUpTo = closeEnd + 1;
-    pos = closeEnd + 1;
-  }
-
-  if (copiedUpTo === 0) return html;
-  if (copiedUpTo < len) out.push(html.slice(copiedUpTo));
-  return out.join('');
+  if (html.length === 0) return '';
+  return serialize(parseAndSanitizeDocument(html), PARSE5_OPTIONS);
 }
 
-/** Ищет позицию сразу после открывающего `<head ...>` за O(N) без регекса. */
-function findAfterHeadTag(html: string): number {
-  const lower = toAsciiLower(html);
-  let pos = 0;
-  while (pos < lower.length) {
-    const idx = lower.indexOf('<head', pos);
-    if (idx === -1) return -1;
-    const afterName = idx + 5;
-    const boundary = afterName < lower.length ? lower.charCodeAt(afterName) : 62;
-    if (boundary <= 32 || boundary === 62 || boundary === 47) {
-      const end = findTagEnd(html, afterName);
-      return end === -1 ? -1 : end + 1;
-    }
-    pos = afterName;
-  }
-  return -1;
-}
-
-/** Печатный вид HTML-письма: белый лист, чёрный текст — тёмные письма
- *  остаются читаемыми в копии (инъекция в head, картинки не трогаем). */
+/**
+ * Печатный вид HTML-письма: белый лист, чёрный текст, отключённые фоновые изображения —
+ * тёмные письма остаются читаемыми в копии (санитизация через `parse5` и вставка `<style>`
+ * последним ребёнком `<head>` AST).
+ */
 export function printHtml(rawHtml: string): string {
-  const html = sanitizeMailHtmlForPdf(rawHtml);
-  const style =
-    '<style>body{background:#fff!important;color:#000!important}body *{background-color:transparent!important}</style>';
-  const at = findAfterHeadTag(html);
-  if (at !== -1) {
-    return `${html.slice(0, at)}${style}${html.slice(at)}`;
-  }
-  return `${style}${html}`;
+  const doc = parseAndSanitizeDocument(rawHtml);
+  injectPrintStyle(doc);
+  return serialize(doc, PARSE5_OPTIONS);
 }
 
 /** Текст письма — читательской колонкой (как вкладка «Текст письма»). */

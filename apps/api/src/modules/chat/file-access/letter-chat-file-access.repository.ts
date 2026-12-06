@@ -5,9 +5,11 @@ import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 
 /**
- * Письма, к беседам которых (`conversations.type = 'letter'`) приложен файл (#1250, ADR-0050).
- * Используется контрибьютором `LetterChatConfidentialFileAccess` для блокировки
- * OCR и чтения текста ИИ у вложений из чатов конфиденциальных писем (I3/I6).
+ * Связь файлов вложений чата с письмами (`conversations.type = 'letter'`) и
+ * задачами (`conversations.type = 'task'`, #1250, #1264, ADR-0050).
+ * Используется контрибьюторами доступа (`LetterChatConfidentialFileAccess`,
+ * `TaskChatConfidentialFileAccess`) и обработчиком `ChatConfidentialFilesHandler`
+ * для блокировки OCR и очистки кэша текста at rest (I3/I6).
  */
 @Injectable()
 export class LetterChatFileAccessRepository {
@@ -41,5 +43,33 @@ export class LetterChatFileAccessRepository {
         AND c.task_id IS NOT NULL
     `);
     return rows.map((row) => row.taskId);
+  }
+
+  /** Возвращает уникальные `fileId` всех вложений сообщений в беседе указанного письма (ADR-0050). */
+  async fileIdsByLetterId(letterId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).$queryRaw<{ fileId: string }[]>(Prisma.sql`
+      SELECT DISTINCT a.file_id AS "fileId"
+      FROM message_attachments a
+      JOIN messages m ON m.id = a.message_id
+      JOIN conversations c ON c.id = m.conversation_id
+      WHERE c.type = 'letter'
+        AND c.letter_id = ${letterId}::uuid
+        AND a.message_id IS NOT NULL
+    `);
+    return rows.map((row) => row.fileId);
+  }
+
+  /** Возвращает уникальные `fileId` всех вложений сообщений в беседе указанной задачи (ADR-0050). */
+  async fileIdsByTaskId(taskId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).$queryRaw<{ fileId: string }[]>(Prisma.sql`
+      SELECT DISTINCT a.file_id AS "fileId"
+      FROM message_attachments a
+      JOIN messages m ON m.id = a.message_id
+      JOIN conversations c ON c.id = m.conversation_id
+      WHERE c.type = 'task'
+        AND c.task_id = ${taskId}::uuid
+        AND a.message_id IS NOT NULL
+    `);
+    return rows.map((row) => row.fileId);
   }
 }

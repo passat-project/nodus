@@ -8,9 +8,9 @@
 # ничего не собирается: тег версии собрал CI один раз, хост забирает готовое.
 # `!reset null` убирает build-секцию базового compose (Compose ≥ 2.24).
 # Лимиты памяти по умолчанию рассчитаны на корпоративный хост 32 ГБ ОЗУ со всеми
-# активными профилями (office, caddy, ai-stt, ai-ocr, ai-search — ~29 ГБ суммарный
-# потолок, реальное потребление ~12–16 ГБ, запас под ОС и page cache) и настраиваются
-# переменными NODUS_*_MEM_LIMIT в .env (#1264).
+# активными профилями (office, caddy, ai-stt, ai-ocr, ai-search — 30.0 ГБ суммарный
+# потолок всех 13 контейнеров, реальное потребление ~14–18 ГБ, запас ОС 2.0 ГБ на Linux cgroup v2)
+# и настраиваются переменными NODUS_*_MEM_LIMIT в .env (#1264, #1269).
 services:
   web:
     build: !reset null
@@ -33,10 +33,13 @@ services:
     build: !reset null
     image: ${NODUS_REGISTRY:-ghcr.io/passat-project}/nodus-api:${NODUS_VERSION:?задайте NODUS_VERSION в .env прода}
     pull_policy: missing
+    environment:
+      # Ограничиваем кучу V8 основного потока до 1280 МБ: оставляет ≥ 1.25 ГБ под worker_threads PDF.js и буферы.
+      NODE_OPTIONS: ${NODUS_API_NODE_OPTIONS:---max-old-space-size=1280}
     deploy:
       resources:
         limits:
-          memory: ${NODUS_API_MEM_LIMIT:-2g}
+          memory: ${NODUS_API_MEM_LIMIT:-2560m}
 
   gateway:
     build: !reset null
@@ -53,8 +56,9 @@ services:
     pull_policy: missing
     # Дефолт Docker /dev/shm = 64 МБ режет параллельные запросы и индексы PG.
     shm_size: ${NODUS_POSTGRES_SHM_SIZE:-1g}
-    # Дефолты выровнены под лимит контейнера postgres=6g (хост 32 ГБ, #1264):
-    # shared_buffers=1536MB (~25% от 6g), effective_cache_size=4GB (~66% от 6g).
+    # Дефолты выровнены под лимит контейнера postgres=6g (хост 32 ГБ, #1264, #1269):
+    # shared_buffers=1536MB (~25%), effective_cache_size=4GB (~66%),
+    # maintenance_work_mem=512MB + 2 воркера под быструю сборку HNSW pgvector 0.8.
     command:
       [
         'postgres',
@@ -62,6 +66,10 @@ services:
         'shared_buffers=${NODUS_POSTGRES_SHARED_BUFFERS:-1536MB}',
         '-c',
         'effective_cache_size=${NODUS_POSTGRES_EFFECTIVE_CACHE_SIZE:-4GB}',
+        '-c',
+        'maintenance_work_mem=${NODUS_POSTGRES_MAINTENANCE_WORK_MEM:-512MB}',
+        '-c',
+        'max_parallel_maintenance_workers=${NODUS_POSTGRES_MAX_PARALLEL_MAINTENANCE_WORKERS:-2}',
       ]
     deploy:
       resources:
@@ -84,13 +92,13 @@ services:
     deploy:
       resources:
         limits:
-          memory: ${NODUS_OFFICE_MEM_LIMIT:-6g}
+          memory: ${NODUS_OFFICE_MEM_LIMIT:-4g}
 
   gotenberg:
     deploy:
       resources:
         limits:
-          memory: ${NODUS_GOTENBERG_MEM_LIMIT:-2g}
+          memory: ${NODUS_GOTENBERG_MEM_LIMIT:-1536m}
 
   caddy:
     deploy:
@@ -102,7 +110,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: ${NODUS_STT_MEM_LIMIT:-3g}
+          memory: ${NODUS_STT_MEM_LIMIT:-2560m}
 
   ocr:
     build: !reset null
@@ -117,10 +125,11 @@ services:
     deploy:
       resources:
         limits:
-          memory: ${NODUS_EMBED_MEM_LIMIT:-2g}
+          # На Linux cgroup v2 mmap-кэш 2.5 ГБ GGUF входит в memory.max — лимит 4g исключает OOM-kill (Exit 137, #1269).
+          memory: ${NODUS_EMBED_MEM_LIMIT:-4g}
 
   rerank:
     deploy:
       resources:
         limits:
-          memory: ${NODUS_RERANK_MEM_LIMIT:-1g}
+          memory: ${NODUS_RERANK_MEM_LIMIT:-2g}

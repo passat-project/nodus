@@ -18,7 +18,11 @@ import {
 import { useOpenSearchHit } from '../lib/open-result.js';
 import { searchQueryReady } from '../lib/search-state.js';
 import { useSearchStore } from '../model/search-store.js';
-import { SMART_SKELETON_DELAY_MS, useDelayedFlag } from '../model/use-smart-search.js';
+import {
+  SMART_SKELETON_DELAY_MS,
+  useDelayedFlag,
+  useStableSemanticFacets,
+} from '../model/use-smart-search.js';
 import { useRecentSearches } from '../model/use-recent-searches.js';
 import { SearchFilterBar } from './search-filter-bar.js';
 import { SearchHeader } from './search-header.js';
@@ -30,8 +34,8 @@ import { SearchDegradedBanner, SearchFooter } from './search-states.js';
 const INSTANT_DEBOUNCE_MS = 200;
 
 /**
- * Современное воздушное окно корпоративного поиска `Ctrl+K` (#952, #1253, #1259, #1264):
- * - цельная геометрия `min(900px, 94vw)` × `min(78vh, 700px)` без тяжёлого сайдбара (863px ряд пилюль + ~37px мягкого буфера под счётчики фасетов);
+ * Современное воздушное окно корпоративного поиска `Ctrl+K` (#952, #1253, #1259, #1264, #1269):
+ * - цельная геометрия `min(calc(660px + 18.5rem), 94vw)` × `min(78vh, 700px)` без тяжёлого сайдбара (учитывает фиксированную в px типографику и rem-отступы под `--ui-scale`, чтобы ряд пилюль и «Сортировка» выравнивались ровно по кнопке «Умный поиск»);
  * - крупная строка поиска с круглым `×` очистки и кнопкой действия «Умный поиск ✨»;
  * - одна компактная полоса круглых пилюль источников + поповеры «Фильтры» и «Сортировка»;
  * - при вводе текста всегда работает предсказуемый быстрый поиск без мерцаний;
@@ -95,9 +99,26 @@ export function SearchCommand() {
   const { data, isFetching, isPlaceholderData, isError, error } = result;
 
   const hits = canSearch ? searchHits(data) : [];
-  const facets = canSearch ? searchFacets(data) : {};
+  const rawFacets = canSearch ? searchFacets(data) : {};
   const hint = canSearch ? searchHint(data) : null;
   const meta = searchMeta(canSearch ? data : undefined);
+  const facets = useStableSemanticFacets({
+    open,
+    scopeKey: `${userId ?? ''}\0${effectiveQuery}\0${effectiveProjectId ?? ''}\0${period}`,
+    activeMode,
+    responseMode: meta.mode,
+    isPlaceholderData,
+    types,
+    facets: rawFacets,
+    canCapture:
+      canSearch &&
+      !isFetching &&
+      !isPlaceholderData &&
+      !isError &&
+      activeMode === 'semantic' &&
+      meta.mode === 'semantic' &&
+      types.length === 0,
+  });
   const rawSemanticAvailable = meta.semanticAvailable;
 
   // Кешируем доступность умного поиска на время сессии: при очистке поля или сетевой ошибке
@@ -114,7 +135,6 @@ export function SearchCommand() {
       : cachedSemanticAvailable;
   const canRunSmart = semanticAvailable && trimmedQuery.length >= 2;
   const showScore = isSmartForCurrent && meta.mode === 'semantic';
-  const showDegraded = isSmartForCurrent && meta.degradedToInstant;
   const timeout = error instanceof ApiError && error.code === 'SEARCH_TIMEOUT';
   const showTopHit =
     canSearch && sort === 'relevance' && hits.length > 0 && isConfidentTopHit(hits, meta.mode);
@@ -134,6 +154,7 @@ export function SearchCommand() {
   const showInputSpinner = useDelayedFlag(isFetching && !smartLoading, SMART_SKELETON_DELAY_MS);
   const showSmartSpinner = useDelayedFlag(smartLoading, SMART_SKELETON_DELAY_MS);
   const showSemanticSkeleton = showSmartSpinner;
+  const showDegraded = isSmartForCurrent && meta.degradedToInstant && !showSemanticSkeleton;
   const smartButtonActive = showScore || smartLoading;
 
   // Условный placeholderData удерживает прошлый ответ при активном вводе (`data !== undefined`),
@@ -254,7 +275,9 @@ export function SearchCommand() {
         data-smart-active={showScore ? 'true' : undefined}
         className={cn(
           // Точечный [transition-duration:300ms] не перебивает --tw-duration:100ms у animate-in/animate-out (#1264).
-          'flex h-[min(78vh,700px)] min-h-[min(460px,calc(100dvh-2rem))] w-[min(900px,94vw)] max-w-none flex-col gap-0 overflow-hidden rounded-[18px] p-0 text-popover-foreground ring-0 transition-[border-color,box-shadow] [transition-duration:300ms] sm:max-w-[min(900px,94vw)]',
+          // Ширина учитывает фиксированную в px типографику + rem-отступы под --ui-scale (1.0–1.25),
+          // чтобы полоса чипов и «Сортировка» не обрезались и выравнивались по кнопке «Умный поиск» (#1269).
+          'flex h-[min(78vh,700px)] min-h-[min(460px,calc(100dvh-2rem))] w-[min(calc(660px_+_18.5rem),94vw)] max-w-none flex-col gap-0 overflow-hidden rounded-[18px] p-0 text-popover-foreground ring-0 transition-[border-color,box-shadow] [transition-duration:300ms] sm:max-w-[min(calc(660px_+_18.5rem),94vw)]',
           showScore ? 'search-smart-frame' : 'frame-shadow border border-border bg-popover',
         )}
       >

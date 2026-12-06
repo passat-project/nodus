@@ -178,9 +178,12 @@ export class FilesRepository {
     return row;
   }
 
-  /** Кэш текста вложения (#922): текст по версии файла. */
-  async findTextExtract(fileId: string): Promise<FileTextExtractRow | null> {
-    return this.prisma.fileTextExtract.findUnique({ where: { fileId } });
+  /** Кэш текста вложения (#922): текст по версии файла (с опциональным `tx`). */
+  async findTextExtract(
+    fileId: string,
+    tx?: TransactionClient,
+  ): Promise<FileTextExtractRow | null> {
+    return (tx ?? this.prisma).fileTextExtract.findUnique({ where: { fileId } });
   }
 
   /**

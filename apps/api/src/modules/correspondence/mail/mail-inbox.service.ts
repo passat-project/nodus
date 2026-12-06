@@ -117,15 +117,23 @@ export class MailInboxService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Поднять соединение, если вооружено; выключили рубильник — suspend. */
-  private async ensureConnection(): Promise<void> {
-    if (this.stopped || this.running) return;
+  private async ensureConnection(fromSync = false, fromReconnectTimer = false): Promise<void> {
+    if (this.stopped || (!fromSync && this.running)) return;
     if (!(await this.armed())) {
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
       const wasConnected = this.client.connected;
       this.reportDisarmed();
       if (wasConnected) await this.client.close();
       return;
     }
     this.armedState = true;
+    // Не обнуляем 15-минутный cooldown Kerio и reconnect backoff 30-секундным таймером флага (#1269).
+    if (!fromReconnectTimer && this.reconnectTimer !== null && !this.client.connected) {
+      return;
+    }
     if (!this.client.connected) {
       try {
         await this.client.connect();
@@ -177,10 +185,10 @@ export class MailInboxService implements OnModuleInit, OnModuleDestroy {
     if (this.stopped) return;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectAttempt = 0;
-    this.reconnectTimer = setTimeout(
-      () => this.launchInBackground('auth-retry', () => this.ensureConnection()),
-      AUTH_RETRY_MS,
-    );
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.launchInBackground('auth-retry', () => this.ensureConnection(false, true));
+    }, AUTH_RETRY_MS);
   }
 
   private scheduleReconnect(): void {
@@ -194,25 +202,27 @@ export class MailInboxService implements OnModuleInit, OnModuleDestroy {
       'Реконнект IMAP',
     );
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    this.reconnectTimer = setTimeout(
-      () => this.launchInBackground('reconnect', () => this.ensureConnection()),
-      jitter,
-    );
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      this.launchInBackground('reconnect', () => this.ensureConnection(false, true));
+    }, jitter);
   }
 
   /** Один цикл приёма. Идемпотентен курсором; конкурентные вызовы (IDLE и
-   *  фолбэк-опрос) — in-process мьютекс + advisory lock в БД. */
+   *  фолбэк-опрос) — синхронный in-process мьютекс + advisory lock в БД. */
   async sync(trigger: 'idle' | 'poll'): Promise<SyncResult> {
     if (this.running || this.stopped) return { ran: false, created: 0, skipped: true };
-    if (!(await this.armed())) {
-      await this.ensureConnection();
-      return { ran: false, created: 0, skipped: true };
-    }
-    await this.ensureConnection();
-    if (!this.client.connected) return { ran: false, created: 0, skipped: true };
-
+    // Захватываем мьютекс синхронно до первого `await`, чтобы параллельные `sync('idle')`
+    // и `sync('poll')` физически не могли одновременно проскочить проверку на `await armed()/ensureConnection()`.
     this.running = true;
     try {
+      if (!(await this.armed())) {
+        await this.ensureConnection(true);
+        return { ran: false, created: 0, skipped: true };
+      }
+      await this.ensureConnection(true);
+      if (this.stopped || !this.client.connected) return { ran: false, created: 0, skipped: true };
+
       return await this.runCycle(trigger);
     } finally {
       this.running = false;

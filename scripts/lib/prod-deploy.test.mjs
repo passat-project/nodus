@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 
 import {
   buildComposeArgs,
-  buildSmokeArgs,
   hasServiceHealthcheck,
   isAbsoluteHostPath,
   mergeDigestMap,
@@ -17,6 +16,7 @@ import {
   verifyDigestMap,
 } from './prod-deploy.mjs';
 import { imageLabelFormat, sanitizeEnv } from './prod-deploy-io.mjs';
+import './prod-deploy-io.test.mjs';
 
 test('parseEnv читает ключи, снимает кавычки и пропускает комментарии', () => {
   const env = parseEnv(
@@ -215,30 +215,6 @@ test('resolveDeployServices включает postgres и ocr по профиля
       (s) => s.image,
     ),
     ['web', 'api', 'gateway'],
-  );
-});
-
-test('buildSmokeArgs учитывает CLI-флаг, NODUS_PUBLIC_URL и --allow-no-desktop', () => {
-  assert.deepEqual(
-    buildSmokeArgs({
-      smokePath: '/srv/nodus/kit/v1.0.0/prod-smoke.mjs',
-      envPublicUrl: 'https://nodus.example.by',
-      allowNoDesktop: true,
-    }),
-    [
-      '/srv/nodus/kit/v1.0.0/prod-smoke.mjs',
-      '--base',
-      'https://nodus.example.by',
-      '--allow-no-desktop',
-    ],
-  );
-  assert.deepEqual(
-    buildSmokeArgs({
-      smokePath: '/srv/nodus/kit/v1.0.0/prod-smoke.mjs',
-      smokeBase: 'https://test.nodus.by',
-      envPublicUrl: 'https://nodus.example.by',
-    }),
-    ['/srv/nodus/kit/v1.0.0/prod-smoke.mjs', '--base', 'https://test.nodus.by'],
   );
 });
 

@@ -7,12 +7,13 @@ import {
   type SearchSourceType,
 } from '@nodus/contracts';
 
+import { safeUtf16Slice } from '../../core/ai-search/vector-math.js';
 import type { SearchResultRow } from './search.repository.js';
 
 /**
  * Чистые алгоритмы гибридного поиска `mode=semantic` (#1252, ADR-0062):
  * - RRF (Reciprocal Rank Fusion, `k = 60`) поверх лексического топ-40 и векторного топ-40;
- * - сборка компактного текста кандидата (≤ 1 500 знаков) для кросс-энкодера `bge-reranker-v2-m3`;
+ * - сборка компактного текста кандидата (≤ 1 050 знаков) для кросс-энкодера `bge-reranker-v2-m3`;
  * - калибровка `relevanceScore` в `[0.00, 0.99]` и Confidence Gate (`< 0.35` без лексического попадания);
  * - определение `matchSource` и `matchMeta` для меток UI (`[стр. N · скан]`, `[скриншот]`, `[голосовое]`, `[глава БЗ]`).
  */
@@ -27,8 +28,8 @@ export const SEMANTIC_RERANK_TOP_N = 25;
 export const SEMANTIC_RRF_K = 60;
 /** Порог Confidence Gate: кандидат без лексического попадания ниже порога отбрасывается. */
 export const SEMANTIC_CONFIDENCE_GATE = 0.35;
-/** Максимальная длина пассажа одного кандидата, передаваемого в кросс-энкодер. */
-export const SEMANTIC_PASSAGE_MAX_CHARS = 1_500;
+/** Максимальная длина пассажа одного кандидата, передаваемого в кросс-энкодер (с запасом под `--ubatch-size 2048` на сметах/OCR, #1269). */
+export const SEMANTIC_PASSAGE_MAX_CHARS = 1_050;
 
 /** Ключ идентификации документа в обеих ветках гибридного поиска. */
 export interface SearchDocKey {
@@ -48,6 +49,8 @@ export interface VectorCandidateChunk {
   content: string;
   similarity: number;
   fileKind: string | null;
+  /** ID сообщений чата, склеенных в этот чанк эпизода/треда (#1269). */
+  clusterMessageIds?: readonly string[];
 }
 
 /** Кандидат после слияния RRF до вызова реранкера. */
@@ -145,6 +148,8 @@ export function fuseCandidatesRrf(
     .slice(0, Math.max(0, topN));
 }
 
+export { fuseHybridCandidatesWithChatClusters } from './search-rrf-clusters.js';
+
 /** Округляет и зажимает оценку кросс-энкодера в честный пользовательский диапазон `[0.00, 0.99]`. */
 export function calibrateRelevanceScore(rawScore: number): number {
   if (!Number.isFinite(rawScore)) return 0;
@@ -171,7 +176,7 @@ function extractRefIdentifier(payload: Record<string, unknown> | undefined): str
 }
 
 /**
- * Собирает компактный живой текст кандидата (≤ 1 500 знаков) для кросс-энкодера `bge-reranker-v2-m3`:
+ * Собирает компактный живой текст кандидата (≤ 1 050 знаков) для кросс-энкодера `bge-reranker-v2-m3`:
  * реквизит/номер + заголовок + контекст чанка + лучший векторный чанк или очищенный сниппет/тело документа.
  */
 export function buildRerankPassage(
@@ -188,15 +193,25 @@ export function buildRerankPassage(
   if (refId && !prefix.includes(refId) && !title.includes(refId)) parts.push(refId);
   if (title && !prefix.includes(title)) parts.push(title);
 
-  const mainText = vecChunk?.content?.trim()
-    ? vecChunk.content.trim()
-    : stripSnippetMarkers(doc.body_headline || '').trim() || doc.body.trim();
-  if (mainText) parts.push(mainText);
+  const cleanedHeadline = stripSnippetMarkers(doc.body_headline || '').trim();
+  const hasAttachmentHeadline =
+    cleanedHeadline !== '' && parseHeadlineAttachment(cleanedHeadline).source !== undefined;
+  const chunkText = vecChunk?.content?.trim() ?? '';
+  // Если лексическая нога нашла совпадение во вложении (`[стр. N]` / `[скриншот]`), а векторный чанк —
+  // текстовый (`fileId === null`), передаём реранкеру ОБА фрагмента, чтобы не ослепить кросс-энкодер (#1269).
+  if (chunkText) {
+    if (!vecChunk?.fileId && hasAttachmentHeadline) parts.push(cleanedHeadline);
+    parts.push(chunkText);
+  } else {
+    const mainText = cleanedHeadline || doc.body.trim();
+    if (mainText) parts.push(mainText);
+  }
 
   const joined = parts.join('\n').trim();
   if (!joined) return '—';
+  // Режем по границе UTF-16 (`safeUtf16Slice`), чтобы эмодзи на границе не валили JSON в `llama-server /v1/rerank` (#1269).
   return joined.length > SEMANTIC_PASSAGE_MAX_CHARS
-    ? joined.slice(0, SEMANTIC_PASSAGE_MAX_CHARS)
+    ? safeUtf16Slice(joined, SEMANTIC_PASSAGE_MAX_CHARS)
     : joined;
 }
 
@@ -239,7 +254,7 @@ function lastHeadingSegment(headingPath: string | null): string | undefined {
 }
 
 /** Распознаёт префикс вложения в `body_headline` (`[скриншот] ` или `[стр. N] `). */
-function parseHeadlineAttachment(headline: string): {
+export function parseHeadlineAttachment(headline: string): {
   source?: 'attachment_image' | 'attachment_pdf';
   page?: number;
 } {
@@ -287,6 +302,18 @@ export function resolveMatchSourceAndMeta(
         ...(Object.keys(meta).length > 0 ? { matchMeta: meta } : {}),
       };
     }
+    // Если лексический сниппет уже указал совпадение во вложении (`[стр. N]`/`[скриншот]`),
+    // не перебиваем его `kb_section`/`voice`/`semantic` при текстовом векторном чанке (#1269).
+    const headlineAttachment = parseHeadlineAttachment(row.body_headline ?? '');
+    if (headlineAttachment.source === 'attachment_image') {
+      return { matchSource: 'attachment_image' };
+    }
+    if (headlineAttachment.source === 'attachment_pdf') {
+      return {
+        matchSource: 'attachment_pdf',
+        ...(headlineAttachment.page ? { matchMeta: { page: headlineAttachment.page } } : {}),
+      };
+    }
     if (row.source_type === 'kb_page' && (vecChunk.headingSlug || vecChunk.headingPath)) {
       const headingTitle = lastHeadingSegment(vecChunk.headingPath);
       const meta: SearchMatchMeta = {
@@ -298,8 +325,15 @@ export function resolveMatchSourceAndMeta(
         ...(Object.keys(meta).length > 0 ? { matchMeta: meta } : {}),
       };
     }
-    // Голосовые сообщения векторизуются текстовым чанком без fileId — помечаем `[голосовое]` до fallback `'semantic'`.
-    if (row.source_type === 'message' && row.payload['hasVoiceTranscript'] === true) {
+    // Голосовые сообщения помечаем `[голосовое]` для одиночного сообщения или лексического хита,
+    // но не вешаем ложный бейдж на многорепликовый эпизод по одному якорю (#1269).
+    const isSingleOrLexical =
+      (vecChunk.clusterMessageIds?.length ?? 0) <= 1 || typeof opts?.rankLex === 'number';
+    if (
+      row.source_type === 'message' &&
+      row.payload['hasVoiceTranscript'] === true &&
+      isSingleOrLexical
+    ) {
       return { matchSource: 'voice' };
     }
     if (opts?.rankLex === null) {
@@ -317,7 +351,16 @@ export function resolveMatchSourceAndMeta(
       ...(headlineAttachment.page ? { matchMeta: { page: headlineAttachment.page } } : {}),
     };
   }
-  if (row.source_type === 'message' && row.payload['hasVoiceTranscript'] === true) {
+  const suppressClusterVoice =
+    vecChunk !== undefined &&
+    vecChunk.fileId === null &&
+    (vecChunk.clusterMessageIds?.length ?? 0) > 1 &&
+    typeof opts?.rankLex !== 'number';
+  if (
+    row.source_type === 'message' &&
+    row.payload['hasVoiceTranscript'] === true &&
+    !suppressClusterVoice
+  ) {
     return { matchSource: 'voice' };
   }
   if (row.title_hit) {

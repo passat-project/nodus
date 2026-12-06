@@ -28,6 +28,10 @@ from config import OcrServiceConfig
 from tiling import PreparedPage, clamp_image_size, run_tiled_ocr
 
 
+class OcrCancelledError(Exception):
+    """Исключение кооперативной отмены распознавания страницы по `cancel_event`."""
+
+
 @dataclass(frozen=True)
 class OcrPageResult:
     """Результат распознавания одной страницы документа или изображения."""
@@ -134,8 +138,15 @@ class OcrEngine:
         scores = [float(s) for s in (res.scores or [])]
         return boxes, texts, scores
 
-    def _run_page_ocr(self, img: Image.Image) -> tuple[str, float]:
-        """Распознаёт одно изображение с учётом настройки тайлинга."""
+    def _run_page_ocr(
+        self,
+        img: Image.Image,
+        *,
+        cancel_event: threading.Event | None = None,
+    ) -> tuple[str, float]:
+        """Распознаёт одно изображение с учётом настройки тайлинга и кооперативной отмены."""
+        if cancel_event is not None and cancel_event.is_set():
+            return "", 0.0
         if self.config.tile_enabled:
             texts, scores = run_tiled_ocr(
                 self._run_raw_ocr,
@@ -143,6 +154,7 @@ class OcrEngine:
                 tile_threshold=self.config.tile_threshold,
                 tile_size=self.config.tile_size,
                 overlap=self.config.tile_overlap,
+                cancel_event=cancel_event,
             )
         else:
             _, texts, scores = self._run_raw_ocr(np.array(img))
@@ -166,17 +178,35 @@ class OcrEngine:
         *,
         prefilter: bool = False,
         text_presence_only: bool = False,
+        cancel_event: threading.Event | None = None,
     ) -> OcrPageResult:
         """Распознаёт подготовленную страницу с умным автоповоротом и защитой от деградации.
 
         При `prefilter=True` или `text_presence_only=True` сначала запускается только детектор
         текстовых боксов (`det`) на уменьшенной копии (~640px): если боксов меньше
         `prefilter_min_boxes`, страница немедленно возвращается со статусом `skipped=True`.
+        При установленном `cancel_event` кооперативно прерывает распознавание до тяжёлых шагов.
         """
+        if cancel_event is not None and cancel_event.is_set():
+            return OcrPageResult(
+                page=prepared.page,
+                text="",
+                confidence=0.0,
+                rotation=0,
+                error="Операция отменена",
+            )
         if not self._ready:
             self.initialize()
 
         with self._lock:
+            if cancel_event is not None and cancel_event.is_set():
+                return OcrPageResult(
+                    page=prepared.page,
+                    text="",
+                    confidence=0.0,
+                    rotation=0,
+                    error="Операция отменена",
+                )
             img = prepared.image
             if prefilter or text_presence_only:
                 boxes_count = self._detect_text_boxes_unlocked(img)
@@ -207,14 +237,25 @@ class OcrEngine:
                 except Exception:
                     predicted_rot = 0
 
+            if cancel_event is not None and cancel_event.is_set():
+                raise OcrCancelledError("Распознавание страницы отменено")
+
             if predicted_rot in (90, 180, 270):
                 # Сравниваем повёрнутую и исходную ориентацию: защищаемся от ложных поворотов
                 # (например на плотных графических схемах или бланках с крупным логотипом).
                 rotated_img = img.rotate(predicted_rot, expand=True)
                 try:
-                    rot_text, rot_conf = self._run_page_ocr(rotated_img)
+                    rot_text, rot_conf = self._run_page_ocr(rotated_img, cancel_event=cancel_event)
                 finally:
                     rotated_img.close()
+                if cancel_event is not None and cancel_event.is_set():
+                    return OcrPageResult(
+                        page=prepared.page,
+                        text="",
+                        confidence=0.0,
+                        rotation=0,
+                        error="Операция отменена",
+                    )
                 if rot_conf >= 0.85 and len(rot_text) >= 40:
                     return OcrPageResult(
                         page=prepared.page,
@@ -222,7 +263,7 @@ class OcrEngine:
                         confidence=rot_conf,
                         rotation=predicted_rot,
                     )
-                orig_text, orig_conf = self._run_page_ocr(img)
+                orig_text, orig_conf = self._run_page_ocr(img, cancel_event=cancel_event)
                 if orig_conf > rot_conf or (orig_conf >= rot_conf - 0.03 and len(orig_text) > len(rot_text)):
                     return OcrPageResult(
                         page=prepared.page,
@@ -237,7 +278,7 @@ class OcrEngine:
                     rotation=predicted_rot,
                 )
 
-            text, conf = self._run_page_ocr(img)
+            text, conf = self._run_page_ocr(img, cancel_event=cancel_event)
             return OcrPageResult(
                 page=prepared.page,
                 text=text,

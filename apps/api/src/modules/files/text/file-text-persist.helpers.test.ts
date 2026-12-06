@@ -68,7 +68,11 @@ describe('file-text-persist.helpers, FilesRepository.deleteTextExtracts и FileA
 
   it('persistNativeTextExtract и persistImageTextExtract проверяют isTextDenied под lockFile и поддерживают fallback без txRunner', async () => {
     const pagesRepo = {
-      lockFile: vi.fn(async () => undefined),
+      lockFile: vi.fn(async () => ({
+        version: FILE.version,
+        deletedAt: null,
+        scanStatus: 'clean',
+      })),
       deleteAllByFileIds: vi.fn(async () => 1),
       findByFileVersion: vi.fn(async () => []),
       upsertPages: vi.fn(async () => undefined),
@@ -187,7 +191,7 @@ describe('file-text-persist.helpers, FilesRepository.deleteTextExtracts и FileA
 
   it('persistPdfTriageTx и persistImageTriageTx абортируют запись при isTextDenied под lockFile', async () => {
     const pagesRepo = {
-      lockFile: vi.fn(async () => undefined),
+      lockFile: vi.fn(async () => ({ version: 1, deletedAt: null, scanStatus: 'clean' })),
       deleteAllByFileIds: vi.fn(async () => 1),
       upsertPages: vi.fn(),
     };
@@ -217,5 +221,81 @@ describe('file-text-persist.helpers, FilesRepository.deleteTextExtracts и FileA
 
     expect(pagesRepo.deleteAllByFileIds).toHaveBeenCalledTimes(2);
     expect(pagesRepo.upsertPages).not.toHaveBeenCalled();
+  });
+
+  it('устаревший v1 не перезаписывает v2 после FOR UPDATE, а deletedAt/infected сносит кэш', async () => {
+    const pagesRepo = {
+      lockFile: vi.fn(async () => ({
+        version: 2,
+        deletedAt: null as Date | null,
+        scanStatus: 'clean',
+      })),
+      deleteAllByFileIds: vi.fn(async () => 1),
+      findByFileVersion: vi.fn(async () => []),
+      upsertPages: vi.fn(async () => undefined),
+      saveExtractSummary: vi.fn(async () => undefined),
+    };
+    const txRunner = { run: async (fn: (tx: unknown) => Promise<void>) => fn({ tx: 3 }) };
+    const eventBus = { emit: vi.fn(async () => undefined) };
+    const nativePages = [
+      {
+        page: 1,
+        text: 'v1',
+        source: 'native' as const,
+        confidence: null,
+        ocrStatus: 'ready' as const,
+      },
+    ];
+
+    // В БД уже версия 2: воркер v1 выходит без записи, без очистки v2 и без события.
+    await persistNativeTextExtract(
+      {
+        repo: { saveTextExtract: vi.fn() } as never,
+        pagesRepo: pagesRepo as never,
+        txRunner: txRunner as never,
+        accessRegistry: { isTextDenied: vi.fn(async () => false) } as never,
+        onDenied: () => new Error('DENIED'),
+      },
+      FILE,
+      {
+        kind: 'pdf',
+        pages: [{ page: 1, text: 'v1' }],
+        totalPages: 1,
+        chars: 2,
+        truncated: false,
+        scannedPages: [],
+      },
+      nativePages,
+    );
+    expect(pagesRepo.upsertPages).not.toHaveBeenCalled();
+    expect(pagesRepo.saveExtractSummary).not.toHaveBeenCalled();
+    expect(pagesRepo.deleteAllByFileIds).not.toHaveBeenCalled();
+
+    // Помечаем файл удалённым — запись отменяется, кэш сносится.
+    pagesRepo.lockFile.mockResolvedValueOnce({
+      version: 1,
+      deletedAt: new Date(),
+      scanStatus: 'clean',
+    });
+    expect(
+      await persistPdfTriageTx(
+        {
+          pagesRepo: pagesRepo as never,
+          accessRegistry: { isTextDenied: vi.fn(async () => false) } as never,
+          txRunner: txRunner as never,
+          eventBus: eventBus as never,
+        },
+        {
+          file: { id: FILE.id, version: 1 },
+          initialPages: nativePages,
+          ocrNeeded: [],
+          totalPages: 1,
+          contentSha256: 'sha',
+        },
+      ),
+    ).toEqual({ aborted: true, remainingOcrPages: [] });
+    expect(pagesRepo.deleteAllByFileIds).toHaveBeenCalledWith([FILE.id], { tx: 3 });
+    expect(pagesRepo.upsertPages).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
   });
 });

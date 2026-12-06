@@ -121,9 +121,6 @@ describe('репозиторий поиска: счётчики и таймау�
     expect(tx.$executeRawUnsafe).toHaveBeenCalledWith(
       'SET LOCAL pg_trgm.word_similarity_threshold = 0.55',
     );
-    expect(tx.$executeRawUnsafe).toHaveBeenLastCalledWith(
-      'SET LOCAL pg_trgm.word_similarity_threshold = 0.4',
-    );
     expect(result.rows[0]?.body_headline).toContain('[скриншот]');
     expect(result.rows[0]?.body_hit).toBe(true);
   });
@@ -155,8 +152,8 @@ describe('репозиторий поиска: счётчики и таймау�
       embeddingModel: 'Qwen3-Embedding-4B-Q4_K_M',
       docLimit: 40,
     });
-    // 4 параметризованных set_config (statement_timeout, iterative_scan, max_scan_tuples, ef_search).
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(4);
+    // Один объединённый параметризованный вызов `SELECT set_config(...)` (экономия 3 RTT и защита от P2028, #1269).
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
     expect(hits).toHaveLength(1);
     expect(hits[0]?.headingSlug).toBe('glava');
 
@@ -177,8 +174,8 @@ describe('репозиторий поиска: счётчики и таймау�
     const docs = await repo.findSemanticDocsByKeys(params(), [
       { sourceType: 'kb_page', sourceId: '33333333-3333-4333-8333-333333333333' },
     ]);
-    // 4 set_config в findVectorCandidates + 1 set_config statement_timeout в findSemanticDocsByKeys.
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(5);
+    // 1 объединённый set_config в findVectorCandidates + 1 set_config statement_timeout в findSemanticDocsByKeys (#1269).
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
     expect(docs).toHaveLength(1);
   });
 

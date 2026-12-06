@@ -22,17 +22,41 @@ export const SEARCH_EMBED_PRIORITY = {
   backfill: 10,
 } as const;
 
-/** Payload одной задачи пересчёта чанков сущности в очереди `search-embed`. */
-export interface SearchEmbedJobData {
+/** Debounce-задержка (2 мин) для векторизации свежих сообщений чата в эпизоды/треды (#1269). */
+export const CHAT_EMBED_DEBOUNCE_MS = 120_000;
+/** Короткая debounce-задержка (5 с) для пересборки эпизода/треда после правки или удаления (#1269). */
+export const CHAT_EMBED_EDIT_DEBOUNCE_MS = 5_000;
+
+/** Payload задачи пересчёта чанков сущности (или вложений сообщения) в очереди `search-embed`. */
+export interface SearchEmbedSourceJobData {
+  kind?: 'source';
   sourceType: SearchSourceType;
   sourceId: string;
 }
 
+/** Payload задачи пересборки эпизода или треда чата с debounce (#1269). */
+export interface SearchEmbedChatEpisodeJobData {
+  kind: 'chat-episode';
+  conversationId: string;
+  threadRootId: string | null;
+  pivotMessageId?: string;
+}
+
+/** Payload задачи полного бэкфилла всех эпизодов и тредов одной беседы (#1269). */
+export interface SearchEmbedChatBackfillJobData {
+  kind: 'chat-conversation-backfill';
+  conversationId: string;
+}
+
+/** Объединённый payload очереди `search-embed` (обратно-совместим с задачами без поля `kind`). */
+export type SearchEmbedJobData =
+  SearchEmbedSourceJobData | SearchEmbedChatEpisodeJobData | SearchEmbedChatBackfillJobData;
+
 /**
- * Продюсер BullMQ-очереди `search-embed` (#1251):
- * ставит задачи инкрементальной векторизации вложений и документов с дедупликацией
- * по `jobId` и приоритетами `fresh (1)` / `backfill (10)`.
- * При `SEARCH_SEMANTIC_ENABLED=false` не создаёт Redis-подключение и является no-op.
+ * Продюсер BullMQ-очереди `search-embed` (#1251, #1269):
+ * - ставит задачи инкрементальной векторизации документов и вложений с дедупликацией по `jobId`;
+ * - ставит отложенные (debounce 2 мин / 5 с) задачи пересборки эпизодов и тредов чата;
+ * - при `SEARCH_SEMANTIC_ENABLED=false` не создаёт Redis-подключение и является no-op.
  */
 @Injectable()
 export class SearchEmbedQueue implements OnModuleDestroy {
@@ -57,45 +81,136 @@ export class SearchEmbedQueue implements OnModuleDestroy {
       connection: this.connection,
       prefix: SEARCH_EMBED_QUEUE_PREFIX,
     });
+    // Перехватываем фоновые ошибки Redis-очереди в PinoLogger вместо сырого stderr BullMQ (I7).
+    if (typeof this.queue.on === 'function') {
+      this.queue.on('error', (err) => {
+        this.logger.warn({ err }, 'Ошибка Redis-соединения очереди search-embed');
+      });
+    }
   }
 
-  /** Ставит задачу пересчёта чанков сущности в очередь (идемпотентно по `jobId`, без потери обновлений во время `active`). */
+  /** Ставит задачу пересчёта чанков сущности (для `message` — только вложений) идемпотентно по `jobId`. */
   async enqueueSource(
     sourceType: SearchSourceType,
     sourceId: string,
     priority: number = SEARCH_EMBED_PRIORITY.fresh,
   ): Promise<boolean> {
+    return this.enqueueDeduplicated(
+      'embed-source',
+      `embed-${sourceType}-${sourceId}`,
+      `embed-rerun-${sourceType}-${sourceId}`,
+      { kind: 'source', sourceType, sourceId },
+      { priority, delayMs: 0, rerunDelayMs: 500 },
+    );
+  }
+
+  /**
+   * Ставит отложенную (trailing-edge debounce) задачу пересборки эпизода или треда чата (#1269).
+   * Повторные сообщения в течение окна `delayMs` переиспользуют уже запланированный джоб без
+   * голодания (starvation) и без лишних прогонов GPU.
+   */
+  async enqueueChatEpisode(opts: {
+    conversationId: string;
+    threadRootId: string | null;
+    pivotMessageId?: string;
+    delayMs?: number;
+    priority?: number;
+  }): Promise<boolean> {
+    const scopeKey = opts.threadRootId
+      ? opts.pivotMessageId
+        ? `thread-${opts.conversationId}-${opts.threadRootId}-${opts.pivotMessageId}`
+        : `thread-${opts.conversationId}-${opts.threadRootId}`
+      : opts.pivotMessageId
+        ? `win-${opts.conversationId}-${opts.pivotMessageId}`
+        : `tail-${opts.conversationId}`;
+    const delayMs = opts.delayMs ?? CHAT_EMBED_DEBOUNCE_MS;
+    const priority = opts.priority ?? SEARCH_EMBED_PRIORITY.fresh;
+    return this.enqueueDeduplicated(
+      'embed-chat-episode',
+      `embed-chat-${scopeKey}`,
+      `embed-chat-rerun-${scopeKey}`,
+      {
+        kind: 'chat-episode',
+        conversationId: opts.conversationId,
+        threadRootId: opts.threadRootId,
+        ...(opts.pivotMessageId ? { pivotMessageId: opts.pivotMessageId } : {}),
+      },
+      { priority, delayMs, rerunDelayMs: Math.max(500, delayMs) },
+    );
+  }
+
+  /** Ставит задачу полного бэкфилла всех эпизодов и тредов указанной беседы (#1269). */
+  async enqueueChatConversationBackfill(
+    conversationId: string,
+    priority: number = SEARCH_EMBED_PRIORITY.backfill,
+  ): Promise<boolean> {
+    return this.enqueueDeduplicated(
+      'embed-chat-backfill',
+      `embed-chat-backfill-${conversationId}`,
+      `embed-chat-backfill-rerun-${conversationId}`,
+      { kind: 'chat-conversation-backfill', conversationId },
+      { priority, delayMs: 0, rerunDelayMs: 2_000 },
+    );
+  }
+
+  /** Единый хелпер дедуплицированной постановки задачи с обработкой `active → rerun` и fail-open I9. */
+  private async enqueueDeduplicated(
+    jobName: string,
+    jobId: string,
+    rerunJobId: string,
+    data: SearchEmbedJobData,
+    opts: { priority: number; delayMs: number; rerunDelayMs: number },
+  ): Promise<boolean> {
     if (!this.queue) return false;
-    const jobId = `embed-${sourceType}-${sourceId}`;
     const baseOpts = {
-      priority,
+      priority: opts.priority,
       attempts: 3,
       backoff: { type: 'exponential' as const, delay: 5_000 },
       removeOnComplete: true,
       removeOnFail: 200,
     };
     try {
-      const state = await prepareJobIdForEnqueue(this.queue, jobId, { priority });
+      const prepareOpts = {
+        priority: opts.priority,
+        shortenDelayMs: opts.delayMs,
+        removeCompleted: true,
+      };
+      const state = await prepareJobIdForEnqueue(this.queue, jobId, prepareOpts);
       if (state === 'reused') return true;
+      // Если основной `jobId` уже завершился, проверяем, не ждёт ли уже отложенный `rerunJobId` (#1269).
+      const rerunState = await prepareJobIdForEnqueue(this.queue, rerunJobId, {
+        priority: opts.priority,
+        shortenDelayMs: opts.rerunDelayMs,
+        removeCompleted: true,
+      });
+      if (rerunState === 'reused') return true;
       if (state === 'active') {
-        // Основной джоб уже вычисляет эмбеддинги: ставим отложенный дедуплицированный повтор,
-        // предварительно очистив возможный старый `failed` у `embed-rerun-*` (#1264).
-        const rerunJobId = `embed-rerun-${sourceType}-${sourceId}`;
-        const rerunState = await prepareJobIdForEnqueue(this.queue, rerunJobId, { priority });
-        if (rerunState === 'reused') return true;
-        await this.queue.add(
-          'embed-source',
-          { sourceType, sourceId },
-          { ...baseOpts, jobId: rerunJobId, delay: 500 },
-        );
+        // Если оба (`jobId` и `rerunJobId`) активны (stall recovery), используем отдельный `rerun2` слот.
+        const targetId = rerunState === 'active' ? `${rerunJobId}-2` : rerunJobId;
+        if (rerunState === 'active') {
+          const fallbackState = await prepareJobIdForEnqueue(this.queue, targetId, {
+            priority: opts.priority,
+            shortenDelayMs: opts.rerunDelayMs,
+            removeCompleted: true,
+          });
+          if (fallbackState === 'reused') return true;
+        }
+        await this.queue.add(jobName, data, {
+          ...baseOpts,
+          jobId: targetId,
+          delay: opts.rerunDelayMs,
+        });
         return true;
       }
-      await this.queue.add('embed-source', { sourceType, sourceId }, { ...baseOpts, jobId });
+      await this.queue.add(jobName, data, {
+        ...baseOpts,
+        jobId,
+        ...(opts.delayMs > 0 ? { delay: opts.delayMs } : {}),
+      });
       return true;
     } catch (error) {
-      // Сбой постановки в Redis не должен ронять основную FTS-индексацию (I9/best-effort).
       this.logger.warn(
-        { err: error, sourceType, sourceId },
+        { err: error, jobName, jobId },
         'Не удалось поставить задачу в search-embed',
       );
       return false;

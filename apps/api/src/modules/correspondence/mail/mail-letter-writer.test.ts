@@ -114,8 +114,11 @@ function makeFakes(takenMessageIds: string[] = []) {
   return { writer, storage, createdLetters, links, events, repo };
 }
 
-/** Клиент-фейк: источник — файл фикстуры, INTERNALDATE фиксирована. */
-function clientOf(fixture: string): MailClient {
+/** Клиент-фейк: источник — файл фикстуры, INTERNALDATE фиксирована; отслеживает порядок release(). */
+function clientOf(
+  fixture: string,
+  hooks: { onRelease?: () => void; onInternalDate?: () => void } = {},
+): MailClient {
   return {
     connected: true,
     async connect() {
@@ -140,9 +143,11 @@ function clientOf(fixture: string): MailClient {
       return stat.then((info) => ({
         expectedSize: info.size,
         content: createReadStream(join(FIXTURES, fixture)),
+        release: () => hooks.onRelease?.(),
       }));
     },
     async internalDateOf() {
+      hooks.onInternalDate?.();
       return new Date('2026-10-28T08:30:00Z');
     },
     onExists() {
@@ -247,5 +252,52 @@ describe('MailLetterWriter: письмо из исходника (#56, Р3)', ()
     );
     // Убрано ровно то, что успели сохранить (тело + исходник).
     expect(fakes.storage.removed).toHaveLength(fakes.storage.saved.length);
+  });
+
+  it('освобождает IMAP-лок в finally после spool и ДО internalDateOf, а также при ошибке потока', async () => {
+    const fakes = makeFakes();
+    const { MailParserService } = await import('./mail-parser.service.js');
+    const realParser = new MailParserService();
+    const parseSpy = vi.spyOn(realParser, 'parse');
+    (fakes.writer as unknown as { parser: unknown }).parser = realParser;
+
+    const order: string[] = [];
+    await fakes.writer.write(
+      clientOf('reply-cid.eml', {
+        onRelease: () => order.push('release'),
+        onInternalDate: () => order.push('internalDateOf'),
+      }),
+      11n,
+      async () => undefined,
+    );
+    // Блокировка ящика освобождена ДО следующего IMAP-вызова internalDateOf.
+    expect(order).toEqual(['release', 'internalDateOf']);
+    // Парсер получил размер .eml и workDir для спулинга вложений на диск.
+    expect(parseSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.any(Function),
+      expect.objectContaining({
+        emlSizeBytes: expect.any(Number),
+        workDir: expect.stringContaining('nodus-mail-'),
+      }),
+    );
+
+    // Ошибка чтения исходного потока всё равно освобождает lock в finally.
+    const releaseOnError = vi.fn();
+    const failingClient: MailClient = {
+      ...clientOf('reply-cid.eml'),
+      async source() {
+        const broken = new Readable({
+          read() {
+            this.destroy(new Error('socket hung up'));
+          },
+        });
+        return { expectedSize: 100, content: broken, release: releaseOnError };
+      },
+    };
+    await expect(fakes.writer.write(failingClient, 12n, async () => undefined)).rejects.toThrow(
+      'socket hung up',
+    );
+    expect(releaseOnError).toHaveBeenCalledTimes(1);
   });
 });

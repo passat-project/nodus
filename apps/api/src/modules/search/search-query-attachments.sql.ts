@@ -1,7 +1,7 @@
 import type { SearchSort, SearchSourceType } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
-import { snippetAround } from './search-text.js';
+import { safeSliceUtf16, snippetAround } from './search-text.js';
 
 /**
  * SQL-фрагменты поиска по постраничному тексту вложений (`file_text_pages`, #1246, #1250).
@@ -199,8 +199,8 @@ export function mapAttachmentTrgmRows(
 ): AttachmentTrgmCandidate[] {
   return rows.map((row) => {
     const label = row.file_kind === 'image' ? '[скриншот] ' : `[стр. ${row.page}] `;
-    // Defense-in-depth: ограничиваем буфер даже при прямом вызове без SQL-нарезки.
-    const bounded = (row.page_text ?? '').slice(0, MAX_ATTACHMENT_SNIPPET_SOURCE_CHARS);
+    // Defense-in-depth: ограничиваем буфер без разрыва UTF-16 суррогатной пары даже без SQL-нарезки (#1269).
+    const bounded = safeSliceUtf16(row.page_text ?? '', MAX_ATTACHMENT_SNIPPET_SOURCE_CHARS);
     // Подбираем слово-якорь (или корень при OCR-опечатке); санитизация C0 выполняется один раз в `snippetAround`.
     const anchor = pickFuzzyAnchor(bounded, query);
     const body = snippetAround(bounded, anchor);

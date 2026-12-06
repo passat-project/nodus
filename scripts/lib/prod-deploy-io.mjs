@@ -2,6 +2,8 @@
 // чтобы scripts/prod-deploy.mjs держался в лимите размера файла (I5).
 
 import { execFileSync } from 'node:child_process';
+import { existsSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 
 // Якорь доверия: фиксированный URL репозитория, а не имя remote клона.
 const REPO_URL = 'https://github.com/passat-project/nodus';
@@ -180,4 +182,137 @@ export function waitHealthy(services, timeoutMs) {
 
 export function sleep(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Preflight-проверка наличия и непустого размера GGUF-весов `embed` и `rerank` в volume
+ * `nodus_ai_models` до `docker compose up -d` (#1269):
+ * - при отсутствии тома падает fail-fast (пустой том гарантированно сломает старт `embed`/`rerank`);
+ * - на хостовой ветке проверяет оба файла через `statSync` (`isFile() && size > 0`), при
+ *   `EACCES`/`EPERM` проваливается в fallback `docker run --rm --user 0:0` вместо ложного отказа;
+ * - на non-root Linux проверяет содержимое тома через `docker run --rm --user 0:0 --entrypoint ""`
+ *   с передачей путей отдельными аргументами без shell-интерполяции;
+ * - если и `docker run` недоступен, логирует явный `console.warn`.
+ */
+export function verifyAiSearchModelsVolume(
+  env,
+  prod,
+  {
+    probeImageRef,
+    exec = execFileSync,
+    fsExists = existsSync,
+    fsStat = statSync,
+    warn = console.warn,
+  } = {},
+) {
+  const embedFile = env.EMBEDDING_GGUF_FILE || 'Qwen3-Embedding-4B-Q4_K_M.gguf';
+  const rerankFile = env.RERANKER_GGUF_FILE || 'bge-reranker-v2-m3-Q8_0.gguf';
+  const projectName = env.COMPOSE_PROJECT_NAME || 'nodus';
+  // В `docker-compose.yml` имя тома фиксировано как `nodus_ai_models` — проверяем его первым.
+  const candidates = ['nodus_ai_models', `${projectName}_nodus_ai_models`];
+  let resolvedVolume = null;
+  for (const name of candidates) {
+    try {
+      exec('docker', ['volume', 'inspect', name], { stdio: 'ignore', env: sanitizeEnv() });
+      resolvedVolume = name;
+      break;
+    } catch {
+      // пробуем следующее имя volume
+    }
+  }
+  if (!resolvedVolume) {
+    throw new Error(
+      `профиль ai-search включён, но Docker-том моделей не найден (проверены: ${candidates.join(', ')}) — загрузите GGUF-веса (${embedFile}, ${rerankFile}) до выкатки`,
+    );
+  }
+  const requiredFiles = [embedFile, rerankFile];
+  let missing = null;
+  try {
+    const mountpoint = exec(
+      'docker',
+      ['volume', 'inspect', '-f', '{{.Mountpoint}}', resolvedVolume],
+      { encoding: 'utf8', cwd: prod, env: sanitizeEnv() },
+    ).trim();
+    if (mountpoint && fsExists(mountpoint)) {
+      const hostMissing = [];
+      let canInspectHost = true;
+      for (const file of requiredFiles) {
+        try {
+          const stat = fsStat(join(mountpoint, file));
+          if (!stat.isFile() || stat.size <= 0) hostMissing.push(file);
+        } catch (error) {
+          if (error?.code === 'EACCES' || error?.code === 'EPERM') {
+            // Недостаточно прав на чтение хостового mountpoint — переходим к fallback через docker run.
+            canInspectHost = false;
+            break;
+          }
+          hostMissing.push(file);
+        }
+      }
+      if (canInspectHost) missing = hostMissing;
+    }
+  } catch {
+    // На non-root Linux / Docker Desktop прямой mountpoint недоступен — пробуем через docker run.
+  }
+  if (missing === null && probeImageRef) {
+    try {
+      const output = exec(
+        'docker',
+        [
+          'run',
+          '--rm',
+          '--user',
+          '0:0',
+          '--entrypoint',
+          '',
+          '-v',
+          `${resolvedVolume}:/models:ro`,
+          probeImageRef,
+          'sh',
+          '-c',
+          'for f in "$@"; do [ -f "/models/$f" ] && [ -s "/models/$f" ] || echo "$f"; done',
+          '_',
+          embedFile,
+          rerankFile,
+        ],
+        { encoding: 'utf8', cwd: prod, env: sanitizeEnv() },
+      );
+      missing = String(output)
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+    } catch (error) {
+      warn(
+        `prod-deploy: не удалось проверить GGUF-веса в томе ${resolvedVolume} через docker run (${error.message}) — preflight пропущен`,
+      );
+      return;
+    }
+  }
+  if (missing === null) {
+    warn(
+      `prod-deploy: нет доступа к mountpoint тома ${resolvedVolume} и не задан образ для проверки — preflight GGUF пропущен`,
+    );
+    return;
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `профиль ai-search включён, но в томе ${resolvedVolume} отсутствуют или пусты GGUF-файлы: ${missing.join(', ')}`,
+    );
+  }
+}
+
+/** Разбирает CLI-аргументы вида `--key value` и булевы флаги `--dry-run`. */
+export function parseCliArgs(argv) {
+  const out = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const key = argv[i]?.replace(/^--/, '')?.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+    if (!key) continue;
+    if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) {
+      out[key] = true;
+    } else {
+      out[key] = argv[i + 1];
+      i += 1;
+    }
+  }
+  return out;
 }

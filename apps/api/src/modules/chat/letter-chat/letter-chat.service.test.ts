@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
+import { CORRESPONDENCE_EVENTS } from '@nodus/contracts';
 
+import { LetterDeletedChatHandler, LetterUpdatedChatHandler } from './letter-chat.handlers.js';
 import { LetterChatService } from './letter-chat.service.js';
 
 const LETTER = '00000000-0000-4000-8000-000000000201';
@@ -18,10 +20,8 @@ function setup(roster: unknown) {
       members.map((member) => member.userId),
     ),
     removeMembers: vi.fn(async () => void 0),
-    attachmentFileIds: vi.fn<() => Promise<string[]>>(async () => []),
   };
   const eventBus = { emit: vi.fn(async () => void 0) };
-  const fileTextPurger = { purgeByFileIds: vi.fn(async () => 2) };
   const order: string[] = [];
   const letters = {
     roster: vi.fn(async () => {
@@ -40,9 +40,8 @@ function setup(roster: unknown) {
     } as never,
     eventBus as never,
     letters as never,
-    fileTextPurger,
   );
-  return { service, repo, eventBus, letters, order, fileTextPurger };
+  return { service, repo, eventBus, letters, order };
 }
 
 const ROSTER = { ownerId: OWNER, members: [{ userId: MEMBER, muted: false }] };
@@ -92,15 +91,34 @@ describe('чат письма (#55, Р10)', () => {
     expect(order.slice(txIndex)).toEqual(['tx', 'roster']);
   });
 
-  it('purgeAttachmentTexts сносит кэш OCR всех вложений беседы письма (ADR-0050, #1250)', async () => {
-    const { service, repo, fileTextPurger } = setup(ROSTER);
-    repo.attachmentFileIds.mockResolvedValueOnce(['file-1', 'file-2']);
-    await service.purgeAttachmentTexts(LETTER);
-    expect(fileTextPurger.purgeByFileIds).toHaveBeenCalledWith(['file-1', 'file-2']);
+  it('LetterDeletedChatHandler и LetterUpdatedChatHandler синхронизируют состав и тему без дублирования очистки OCR', async () => {
+    const runner = { run: vi.fn(async () => undefined) };
+    const deleted = new LetterDeletedChatHandler(runner as never);
+    await deleted.handle({
+      id: 'e1',
+      type: CORRESPONDENCE_EVENTS.LETTER_DELETED,
+      actorId: OWNER,
+      aggregateType: 'letter',
+      aggregateId: LETTER,
+      payload: { letterId: LETTER },
+      createdAt: new Date().toISOString(),
+    });
+    expect(runner.run).toHaveBeenCalledOnce();
 
-    fileTextPurger.purgeByFileIds.mockClear();
-    repo.find.mockResolvedValueOnce(null);
-    await service.purgeAttachmentTexts(LETTER);
-    expect(fileTextPurger.purgeByFileIds).not.toHaveBeenCalled();
+    const chat = { touch: vi.fn(async () => undefined) };
+    const updated = new LetterUpdatedChatHandler(
+      chat as never,
+      { isEnabled: vi.fn(async () => true) } as never,
+    );
+    await updated.handle({
+      id: 'e2',
+      type: CORRESPONDENCE_EVENTS.LETTER_UPDATED,
+      actorId: OWNER,
+      aggregateType: 'letter',
+      aggregateId: LETTER,
+      payload: { letterId: LETTER, changes: [{ field: 'subject', from: 'A', to: 'B' }] },
+      createdAt: new Date().toISOString(),
+    });
+    expect(chat.touch).toHaveBeenCalledWith(LETTER, OWNER);
   });
 });

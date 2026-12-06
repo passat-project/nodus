@@ -80,6 +80,17 @@ export function toPgVectorLiteral(vec: readonly number[]): string {
 }
 
 /**
+ * Безопасно режет строку по границе UTF-16 без разрыва суррогатной пары эмодзи (#1269),
+ * чтобы JSON в `llama-server` (`nlohmann::json`) никогда не получал одиночный high surrogate.
+ */
+export function safeUtf16Slice(text: string, maxUnits: number): string {
+  if (maxUnits <= 0) return '';
+  if (text.length <= maxUnits) return text;
+  const last = text.charCodeAt(maxUnits - 1);
+  return last >= 0xd800 && last <= 0xdbff ? text.slice(0, maxUnits - 1) : text.slice(0, maxUnits);
+}
+
+/**
  * Безопасно читает тело HTTP-ответа потоком с жёстким потолком байт (защита от OOM).
  */
 export async function readBoundedResponseText(

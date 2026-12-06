@@ -7,8 +7,10 @@
  *    (автообнаружение профилей и в dev, и в `compose.prod.yaml`).
  * 2. Существование всех указанных `Dockerfile` строго внутри корня репозитория.
  * 3. Реальное существование всех сторонних образов в registry через
- *    `docker manifest inspect -- <image>` (ловит битые `@sha256:...` и теги
- *    без скачивания гигабайт — урок PR #1243/#1244).
+ *    `docker buildx imagetools inspect -- <image>` (корректно резолвит
+ *    OCI image index и закреплённые `tag@sha256:...` даже после переезда
+ *    rolling-тега — в отличие от `docker manifest inspect`; без скачивания
+ *    гигабайт — урок PR #1243/#1244, #1273).
  * 4. При `--smoke` (только в `CI=true` или `--allow-destructive-smoke` на чистом
  *    хосте без существующих контейнеров/томов Nodus) — подъём core-инфраструктуры
  *    (`postgres`, `redis`, `minio`, `gotenberg`) с `--wait` + one-shot `minio-init`
@@ -81,20 +83,24 @@ function loadComposeConfig({ envFile, files, profiles }) {
   return JSON.parse(raw);
 }
 
-/** Проверяет существование стороннего образа в registry с одним ретраем на сетевой сбой. */
+/** Проверяет существование стороннего образа в registry через `buildx imagetools inspect` с одним ретраем на сетевой сбой. */
 function verifyImageManifest(image) {
   let lastError = null;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
       // Разделитель `--` защищает от CLI option injection при некорректных значениях image.
-      runDocker(['manifest', 'inspect', '--', image], { capture: true });
+      // Используем `buildx imagetools inspect` вместо устаревшего `manifest inspect`, который на
+      // rolling-тегах `tag@sha256:...` запрашивает тег и падает с `manifest verification failed` (#1273).
+      runDocker(['buildx', 'imagetools', 'inspect', '--', image], { capture: true });
       return;
     } catch (error) {
       lastError = error;
     }
   }
   const stderr = lastError?.stderr ? String(lastError.stderr).trim() : String(lastError?.message);
-  throw new Error(`Образ «${image}» не найден в registry (docker manifest inspect): ${stderr}`);
+  throw new Error(
+    `Образ «${image}» не найден в registry (docker buildx imagetools inspect): ${stderr}`,
+  );
 }
 
 /** Выполняет смок-подъём базовых сервисов + `minio-init` на чистом хосте и удаляет их после. */

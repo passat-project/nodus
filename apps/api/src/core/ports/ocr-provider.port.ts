@@ -37,6 +37,16 @@ export interface OcrPdfPagesInput {
   signal?: AbortSignal;
 }
 
+/** Вход для быстрого подсчёта числа страниц PDF на стороне OCR-сервиса (`pypdfium2`). */
+export interface OcrPdfInfoInput {
+  /** Сырые байты PDF-файла. */
+  buffer: Buffer;
+  /** Имя файла для multipart/form-data. */
+  fileName: string;
+  /** Сигнал отмены запроса. */
+  signal?: AbortSignal;
+}
+
 /** Результат OCR одной страницы. */
 export interface OcrRecognizedPage {
   /** Номер страницы (1-based). */
@@ -73,4 +83,6 @@ export interface OcrProvider {
   recognizeImage(input: OcrImageInput): Promise<OcrResult>;
   /** Распознаёт указанные страницы PDF-документа. */
   recognizePdfPages(input: OcrPdfPagesInput): Promise<OcrResult>;
+  /** Быстро определяет общее число страниц PDF через `pypdfium2` (fallback при сбое/таймауте PDF.js). */
+  inspectPdfPages?(input: OcrPdfInfoInput): Promise<number>;
 }

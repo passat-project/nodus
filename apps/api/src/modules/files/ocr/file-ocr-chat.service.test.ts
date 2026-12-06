@@ -54,7 +54,7 @@ describe('FileOcrService: 2-ступенчатая фильтрация chat_ima
     files = { findById: vi.fn(async () => fileRow) };
     pagesRepo = {
       findReadyDuplicateBySha256: vi.fn(async () => null),
-      lockFile: vi.fn(async () => undefined),
+      lockFile: vi.fn(async () => ({ version: 1, deletedAt: null, scanStatus: 'clean' })),
       upsertPages: vi.fn(async () => undefined),
       findByFileVersion: vi.fn(async () => []),
       saveExtractSummary: vi.fn(async () => undefined),

@@ -208,18 +208,6 @@ describe('pgvector и таблица search_chunks (#1251)', () => {
             contextPrefix: '[БЗ · Регламент ПБ · схема.pdf · стр. 3/5]',
           },
         ),
-        // Отвязанный файл (нет в attachment_file_ids) — обязан отфильтроваться!
-        makeChunk(
-          pageFire,
-          'fire-detached',
-          'Отвязанный старый файл не должен попадать в выдачу.',
-          vecFire,
-          {
-            fileId: fileDetached,
-            page: 1,
-            contextPrefix: '[БЗ · Регламент ПБ · старый.pdf · стр. 1/1]',
-          },
-        ),
         // Чанк старой модели эмбеддингов — обязан отфильтроваться по embeddingModel!
         makeChunk(pageFire, 'fire-legacy', 'Чанк старой модели эмбеддингов.', vecFire, {
           chunkIndex: 1,
@@ -243,14 +231,31 @@ describe('pgvector и таблица search_chunks (#1251)', () => {
           headingSlug: 'secret',
           contextPrefix: '[БЗ · Чужая]',
         }),
-        // Конфиденциальный документ с идеальным вектором — обязан отфильтроваться по confidential=false!
-        makeChunk(pageConfidential, 'conf', 'Конфиденциальные данные.', vecFire, {
-          headingSlug: 'conf',
-          contextPrefix: '[БЗ · Конфиденциально]',
-        }),
       ],
       [],
     );
+
+    // Отвязанный/запрещённый файл (нет в `attachment_file_ids`) — откат ДО записи (ADR-0050: 0 строк at rest, #1269)!
+    const detachedChunk = makeChunk(pageFire, 'fire-detached', 'Отвязанный старый файл.', vecFire, {
+      fileId: fileDetached,
+      page: 1,
+      contextPrefix: '[БЗ · Регламент ПБ · старый.pdf · стр. 1/1]',
+    });
+    expect(await chunksRepo.syncSourceChunks([detachedChunk], [])).toEqual({
+      inserted: 0,
+      skippedConfidential: 0,
+      skippedStaleAttachments: 1,
+    });
+
+    // Конфиденциальный документ с идеальным вектором — транзакция откатывается (ADR-0050: 0 строк at rest)!
+    const confChunk = makeChunk(pageConfidential, 'conf', 'Конфиденциальные данные.', vecFire, {
+      headingSlug: 'conf',
+      contextPrefix: '[БЗ · Конфиденциально]',
+    });
+    expect(await chunksRepo.syncSourceChunks([confChunk], [])).toEqual({
+      inserted: 0,
+      skippedConfidential: 1,
+    });
 
     // Проверяем повторный upsert (`ON CONFLICT ... DO UPDATE` с константным sentinel в PG 18).
     await chunksRepo.syncSourceChunks(
@@ -309,14 +314,13 @@ describe('pgvector и таблица search_chunks (#1251)', () => {
       data: { scanStatus: 'clean' },
     });
 
-    // Проверяем сигнатуры, чистку отвязанного вложения и каскадные удаления.
+    // Проверяем сигнатуры (`fileDetached` не записался at rest по ADR-0050), чистку отвязанного вложения и каскадные удаления.
     const sigs = await chunksRepo.findSignaturesBySource('kb_page', pageFire);
-    expect(sigs).toHaveLength(4);
+    expect(sigs).toHaveLength(3);
     expect(
       await chunksRepo.deleteStaleAttachmentChunks('kb_page', pageFire, [fileAttachment]),
-    ).toBe(1);
-    expect(await chunksRepo.findSignaturesBySource('kb_page', pageFire)).toHaveLength(3);
-    expect(await chunksRepo.deleteByFileIds([fileAttachment])).toBe(1);
+    ).toBe(0);
+    expect(await chunksRepo.deleteStaleAttachmentChunks('kb_page', pageFire, [])).toBe(1);
     expect(await chunksRepo.findSignaturesBySource('kb_page', pageFire)).toHaveLength(2);
     expect(await chunksRepo.deleteBySpace(spaceA)).toBeGreaterThanOrEqual(3);
     expect(await chunksRepo.findSignaturesBySource('kb_page', pageFire)).toHaveLength(0);

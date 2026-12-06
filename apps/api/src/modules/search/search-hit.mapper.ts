@@ -153,8 +153,13 @@ export function toSearchHit(row: SearchResultRow, ctx: SearchHitContext): Search
       const regNumber = conversation?.letterId
         ? (ctx.letterNumbers.get(conversation.letterId) ?? null)
         : null;
+      const authorName = row.author_id ? (ctx.authorNames.get(row.author_id) ?? null) : null;
+      // В чанках эпизодов чата реплика начинается с «Фамилия И.: …», а UI уже выводит `authorName · snippet`;
+      // снимаем дубль устойчиво к маркерам подсветки `\u0001`/`\u0002` внутри имени автора (#1269).
+      const snippet = stripHighlightedAuthorPrefix(base.snippet, authorName);
       return {
         ...base,
+        snippet,
         type: 'message',
         meta: {
           conversationId: conversationId as string,
@@ -166,7 +171,7 @@ export function toSearchHit(row: SearchResultRow, ctx: SearchHitContext): Search
           seq: num(row.payload['seq']) ?? 1,
           threadRootId: str(row.payload['threadRootId']),
           authorId: row.author_id,
-          authorName: row.author_id ? (ctx.authorNames.get(row.author_id) ?? null) : null,
+          authorName,
           createdAt: row.source_created_at.toISOString(),
         },
       };
@@ -208,4 +213,42 @@ export function toSearchHit(row: SearchResultRow, ctx: SearchHitContext): Search
       };
     }
   }
+}
+
+/**
+ * Снимает ведущий префикс `${authorName}: ` в сниппете эпизода чата устойчиво к маркерам
+ * подсветки `\u0001`/`\u0002`, которые `snippetAround` мог расставить внутри имени автора (#1269).
+ * Если маркер `\u0001` открылся внутри имени и тянется в тело реплики, восстанавливает `\u0001`.
+ */
+export function stripHighlightedAuthorPrefix(snippet: string, authorName: string | null): string {
+  const cleanAuthor = authorName?.trim() ?? '';
+  if (!cleanAuthor || snippet.length === 0) return snippet;
+  const expected = `${cleanAuthor}: `;
+  let pos = 0;
+  let expIdx = 0;
+  let inMark = false;
+  while (pos < snippet.length && expIdx < expected.length) {
+    const ch = snippet[pos]!;
+    if (ch === '\u0001') {
+      inMark = true;
+      pos += 1;
+      continue;
+    }
+    if (ch === '\u0002') {
+      inMark = false;
+      pos += 1;
+      continue;
+    }
+    if (ch !== expected[expIdx]) return snippet;
+    pos += 1;
+    expIdx += 1;
+  }
+  if (expIdx < expected.length) return snippet;
+  // Пропускаем закрывающий маркер `\u0002`, если он оказался сразу после `authorName: `.
+  while (pos < snippet.length && snippet[pos] === '\u0002') {
+    inMark = false;
+    pos += 1;
+  }
+  const rest = snippet.slice(pos);
+  return inMark && rest.length > 0 ? `\u0001${rest}` : rest;
 }

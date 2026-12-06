@@ -9,7 +9,11 @@ import {
   sanitizePageText,
 } from './file-text.helpers.js';
 import { normalizeOcrText } from './file-text.normalize.js';
-import { markExtractFailedInDb } from './file-text-persist.helpers.js';
+import {
+  findExtractMetaInDb,
+  markExtractFailedInDb,
+  type FileTextExtractMeta,
+} from './file-text-persist.helpers.js';
 
 /** Одна страница текста для записи в `file_text_pages`. */
 export interface UpsertFileTextPageInput {
@@ -35,6 +39,13 @@ export interface FileTextPageSearchHitRow {
   source: string;
   confidence: number | null;
   snippet: string;
+}
+
+/** Состояние заблокированной строки `file_objects` под `FOR UPDATE` для проверки версии и жизненного цикла. */
+export interface LockedFileState {
+  version: number;
+  deletedAt: Date | null;
+  scanStatus: string;
 }
 
 /** Сводка для обновления `file_text_extracts`. */
@@ -69,8 +80,7 @@ export class FileTextPagesRepository {
     version: number,
     tx?: Prisma.TransactionClient,
   ): Promise<FileTextPageRow[]> {
-    const db = tx ?? this.prisma;
-    return db.fileTextPage.findMany({
+    return (tx ?? this.prisma).fileTextPage.findMany({
       where: { fileId, version },
       orderBy: { page: 'asc' },
       select: { page: true, text: true, source: true, confidence: true, ocrStatus: true },
@@ -78,18 +88,28 @@ export class FileTextPagesRepository {
   }
 
   /** Считает число строк в `file_text_pages` для текущей версии файла (для ленивой гидратации). */
-  async countByFileVersion(fileId: string, version: number): Promise<number> {
-    return this.prisma.fileTextPage.count({ where: { fileId, version } });
+  async countByFileVersion(
+    fileId: string,
+    version: number,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number> {
+    return (tx ?? this.prisma).fileTextPage.count({ where: { fileId, version } });
   }
 
   /**
-   * Берёт пессимистическую блокировку строки `file_objects` внутри транзакции:
-   * исключает гонку lost update при `OCR_CONCURRENCY > 1` (#1246).
+   * Берёт пессимистическую блокировку строки `file_objects` внутри транзакции и возвращает
+   * её актуальные `version`, `deletedAt`, `scanStatus` (#1246, #1264): исключает гонку lost update
+   * при `OCR_CONCURRENCY > 1` и перезапись новой версии файла устаревшей задачей.
    */
-  async lockFile(fileId: string, tx: Prisma.TransactionClient): Promise<void> {
-    await tx.$executeRaw(
-      Prisma.sql`SELECT id FROM file_objects WHERE id = ${fileId}::uuid FOR UPDATE`,
+  async lockFile(fileId: string, tx: Prisma.TransactionClient): Promise<LockedFileState | null> {
+    const [row] = await tx.$queryRaw<
+      { version: number; deleted_at: Date | null; scan_status: string }[]
+    >(
+      Prisma.sql`SELECT version, deleted_at, scan_status FROM file_objects WHERE id = ${fileId}::uuid FOR UPDATE`,
     );
+    return row
+      ? { version: row.version, deletedAt: row.deleted_at, scanStatus: row.scan_status }
+      : null;
   }
 
   /** Возвращает диапазон страниц `[fromPage, toPage]` конкретной версии файла. */
@@ -205,8 +225,7 @@ export class FileTextPagesRepository {
     tx?: Prisma.TransactionClient,
   ): Promise<void> {
     if (pages.length === 0) return;
-    const db = tx ?? this.prisma;
-    await db.fileTextPage.updateMany({
+    await (tx ?? this.prisma).fileTextPage.updateMany({
       where: { fileId, version, page: { in: [...pages] }, ocrStatus: 'pending' },
       data: { ocrStatus: 'failed' },
     });
@@ -217,7 +236,6 @@ export class FileTextPagesRepository {
     input: SaveFileTextExtractInput,
     tx?: Prisma.TransactionClient,
   ): Promise<void> {
-    const db = tx ?? this.prisma;
     const data = {
       version: input.version,
       kind: input.kind,
@@ -230,7 +248,7 @@ export class FileTextPagesRepository {
       ...(input.contentSha256 !== undefined ? { contentSha256: input.contentSha256 } : {}),
       ...(input.ocrError !== undefined ? { ocrError: input.ocrError } : {}),
     };
-    await db.fileTextExtract.upsert({
+    await (tx ?? this.prisma).fileTextExtract.upsert({
       where: { fileId: input.fileId },
       create: { fileId: input.fileId, ...data },
       update: data,
@@ -254,8 +272,7 @@ export class FileTextPagesRepository {
         `);
       }
       await db.fileTextPage.deleteMany({ where: { fileId: { in: ids } } });
-      const res = await db.fileTextExtract.deleteMany({ where: { fileId: { in: ids } } });
-      return res.count;
+      return (await db.fileTextExtract.deleteMany({ where: { fileId: { in: ids } } })).count;
     };
     if (tx) return run(tx);
     if (typeof this.prisma.$transaction === 'function') {
@@ -297,13 +314,8 @@ export class FileTextPagesRepository {
     if (!extract || extract.version !== extract.file.version) return null;
     const pages = await this.findByFileVersion(extract.fileId, extract.version);
     if (pages.length === 0) return null;
-    return {
-      fileId: extract.fileId,
-      version: extract.version,
-      kind: extract.kind,
-      totalPages: extract.totalPages,
-      pages,
-    };
+    const { fileId, version, kind, totalPages } = extract;
+    return { fileId, version, kind, totalPages, pages };
   }
 
   /**
@@ -328,16 +340,19 @@ export class FileTextPagesRepository {
   }
 
   /** Возвращает сохранённое `totalPages` из `file_text_extracts` для текущей версии (#1264). */
-  async findExtractTotalPages(
+  findExtractTotalPages(fileId: string, version: number, tx?: Prisma.TransactionClient) {
+    return findExtractMetaInDb(tx ?? this.prisma, fileId, version).then(
+      (meta) => meta?.totalPages ?? null,
+    );
+  }
+
+  /** Возвращает `kind`, `totalPages` и `contentSha256` из `file_text_extracts` для текущей версии. */
+  findExtractMeta(
     fileId: string,
     version: number,
     tx?: Prisma.TransactionClient,
-  ): Promise<number | null> {
-    const row = await (tx ?? this.prisma).fileTextExtract.findUnique({
-      where: { fileId },
-      select: { version: true, totalPages: true },
-    });
-    return row && row.version === version ? row.totalPages : null;
+  ): Promise<FileTextExtractMeta | null> {
+    return findExtractMetaInDb(tx ?? this.prisma, fileId, version);
   }
 
   /**

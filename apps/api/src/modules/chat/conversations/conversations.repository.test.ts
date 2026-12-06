@@ -17,7 +17,7 @@ describe('ConversationsRepository — читатель-решающий (#433)',
     await expect(repository.findListItemAsReader('conv-1', 'u-1')).resolves.toBeNull();
   });
 
-  it('задача беседы для проверки решающего', async () => {
+  it('задача и письмо беседы читаются через prisma или переданный tx', async () => {
     const findUnique = vi.fn(async () => ({ taskId: 'task-1' }));
     const repository = new ConversationsRepository({
       conversation: { findUnique },
@@ -25,6 +25,16 @@ describe('ConversationsRepository — читатель-решающий (#433)',
     await expect(repository.findTaskId('conv-1')).resolves.toBe('task-1');
     findUnique.mockResolvedValue(null as never);
     await expect(repository.findTaskId('conv-2')).resolves.toBeNull();
+
+    // При передаче `tx` запрос выполняется строго на клиенте транзакции.
+    const txFindUnique = vi
+      .fn()
+      .mockResolvedValueOnce({ taskId: 'task-tx' })
+      .mockResolvedValueOnce({ type: 'letter', letterId: 'letter-tx' });
+    const tx = { conversation: { findUnique: txFindUnique } } as never;
+    await expect(repository.findTaskId('conv-3', tx)).resolves.toBe('task-tx');
+    await expect(repository.findLetterId('conv-4', tx)).resolves.toBe('letter-tx');
+    expect(txFindUnique).toHaveBeenCalledTimes(2);
   });
 });
 

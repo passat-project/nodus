@@ -31,7 +31,9 @@ export class SearchController {
   constructor(private readonly search: SearchService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Поиск по порталу: задачи, письма, сообщения, проекты, сотрудники' })
+  @ApiOperation({
+    summary: 'Поиск по порталу: задачи, письма, сообщения, проекты, база знаний, сотрудники',
+  })
   @ApiOkResponse({ standardSchema: searchResponseSchema })
   @ApiErrors(400, 401, 504)
   find(

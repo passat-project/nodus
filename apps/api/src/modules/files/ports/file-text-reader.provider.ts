@@ -82,7 +82,12 @@ export class FileTextReaderProvider implements FileTextReader {
       const budget = Math.min(MAX_CHARS_PER_PAGE, fileLeft, totalLeft);
       if (budget <= 0) continue;
 
-      const bounded = clean.length > budget ? clean.slice(0, budget) : clean;
+      let sliceEnd = budget;
+      if (clean.length > sliceEnd && sliceEnd > 0) {
+        const last = clean.charCodeAt(sliceEnd - 1);
+        if (last >= 0xd800 && last <= 0xdbff) sliceEnd -= 1;
+      }
+      const bounded = clean.length > sliceEnd ? clean.slice(0, sliceEnd) : clean;
       const list = pagesByFile.get(row.fileId) ?? [];
       list.push({ page: row.page, text: bounded });
       pagesByFile.set(row.fileId, list);

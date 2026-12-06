@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { SearchSourceType } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
@@ -21,12 +20,14 @@ import type {
   KbSemanticSearchInput,
 } from '../../../core/ports/kb-semantic-reader.port.js';
 import { SearchSourceRegistry } from '../../../core/ports/search-source.registry.js';
-import { buildDocumentChunks, type PreparedSearchChunk } from './search-chunker.js';
+import { syncChatChunksInBoundedTxs } from './chat-episode-embed.helpers.js';
+import { buildDocumentChunks, MAX_CHUNKS_PER_SOURCE } from './search-chunker.js';
 import {
+  SearchChunkProjectionLagError,
   SearchChunksRepository,
-  type SearchChunkSignature,
   type SearchChunkUpsertItem,
 } from './search-chunks.repository.js';
+import { diffSourceChunks, isSameSourceSnapshot } from './search-embed.helpers.js';
 
 /** Итог обработки одного источника в конвейере векторизации `search_chunks`. */
 export interface ProcessSourceEmbedResult {
@@ -40,56 +41,6 @@ export interface ProcessSourceEmbedResult {
 const MAX_TOCTOU_RETRIES = 1;
 /** Интерактивный таймаут эмбеддинга запроса RAG Базы знаний (`searchKbChunks`, мс, #1264). */
 const KB_SEMANTIC_EMBED_TIMEOUT_MS = 5_000;
-
-/** Составной ключ чанка внутри одного источника `(file_id | root) + chunk_index`. */
-function chunkIdentityKey(fileId: string | null, chunkIndex: number): string {
-  return `${fileId ?? 'root'}:${chunkIndex}`;
-}
-
-/** Вычисляет контрольный отпечаток текстового контента источника (ловит voice transcript / OCR без смены updatedAt, #1264). */
-function snapshotContentDigest(doc: {
-  title?: string;
-  body?: string;
-  chunkPrimaryText?: string | null;
-  chunkMarkdown?: string | null;
-}): string {
-  return createHash('sha256')
-    .update(doc.title ?? '')
-    .update('\0')
-    .update(doc.body ?? '')
-    .update('\0')
-    .update(doc.chunkPrimaryText ?? '')
-    .update('\0')
-    .update(doc.chunkMarkdown ?? '')
-    .digest('hex');
-}
-
-/** Проверяет, не изменились ли версия, список вложений или контент источника за время расчёта эмбеддингов (#1264). */
-function isSameSourceSnapshot(
-  prev: {
-    sourceUpdatedAt: Date;
-    attachmentFileIds?: readonly string[];
-    title?: string;
-    body?: string;
-    chunkPrimaryText?: string | null;
-    chunkMarkdown?: string | null;
-  },
-  next: {
-    sourceUpdatedAt: Date;
-    attachmentFileIds?: readonly string[];
-    title?: string;
-    body?: string;
-    chunkPrimaryText?: string | null;
-    chunkMarkdown?: string | null;
-  },
-): boolean {
-  if (prev.sourceUpdatedAt.getTime() !== next.sourceUpdatedAt.getTime()) return false;
-  const prevFiles = [...new Set(prev.attachmentFileIds ?? [])].sort();
-  const nextFiles = [...new Set(next.attachmentFileIds ?? [])].sort();
-  if (prevFiles.length !== nextFiles.length) return false;
-  if (!prevFiles.every((id, idx) => id === nextFiles[idx])) return false;
-  return snapshotContentDigest(prev) === snapshotContentDigest(next);
-}
 
 /**
  * Оркестратор инкрементальной векторизации `search_chunks` и базовый семантический ридер БЗ (#1251).
@@ -135,8 +86,7 @@ export class SearchEmbedService implements KbSemanticChunkReader {
     const doc = docs[0];
     // Удалённый, отсутствующий или конфиденциальный документ (ADR-0050) — сносим все чанки.
     if (!doc || 'deleted' in doc || doc.confidential) {
-      const deleted = await this.chunksRepo.deleteBySource(sourceType, sourceId);
-      return { status: 'deleted', embedded: 0, skipped: 0, deleted };
+      return this.purgeRemovedOrConfidentialSource(sourceType, sourceId, doc);
     }
 
     if (!this.embeddings.isAvailable()) {
@@ -150,25 +100,49 @@ export class SearchEmbedService implements KbSemanticChunkReader {
         : [];
 
     const prepared = buildDocumentChunks(doc, attachments);
-    const existing = await this.chunksRepo.findSignaturesBySource(sourceType, sourceId);
+    if (prepared.length >= MAX_CHUNKS_PER_SOURCE) {
+      this.logger.warn(
+        { sourceType, sourceId, cap: MAX_CHUNKS_PER_SOURCE, attachments: attachments.length },
+        'Достигнут потолок чанков MAX_CHUNKS_PER_SOURCE — хвост источника обрезан',
+      );
+    }
+    // Для сообщений чата текст векторизуется эпизодами (`ChatEpisodeEmbedService`),
+    // поэтому `processSource('message', ...)` синхронизирует строго чанки вложений (`file_id IS NOT NULL`, #1269).
+    const existing = await this.chunksRepo.findSignaturesBySource(sourceType, sourceId, {
+      attachmentsOnly: sourceType === 'message',
+    });
 
     const activeModel = this.embeddings.modelName();
-    const { toEmbed, deleteIds, skipped } = diffChunks(prepared, existing, activeModel);
+    const { toEmbed, deleteIds, skipped } = diffSourceChunks(prepared, existing, activeModel);
 
     if (toEmbed.length === 0 && deleteIds.length === 0) {
       return { status: 'unchanged', embedded: 0, skipped, deleted: 0 };
     }
 
-    // При TOCTOU-повторе переиспользуем уже посчитанные векторы с тем же SHA-256 (#1264).
-    const uncached = toEmbed.filter((chunk) => !vectorCache.has(chunk.contentSha256));
+    // При TOCTOU-повторе переиспользуем уже посчитанные векторы и дедуплицируем одинаковые `contentSha256` (#1264, #1269).
+    const uniqueBySha = new Map<string, (typeof toEmbed)[number]>();
+    for (const chunk of toEmbed) {
+      if (!vectorCache.has(chunk.contentSha256) && !uniqueBySha.has(chunk.contentSha256)) {
+        uniqueBySha.set(chunk.contentSha256, chunk);
+      }
+    }
+    const uncached = [...uniqueBySha.values()];
     if (uncached.length > 0) {
       const computed = await this.embeddings.embedDocuments(
         uncached.map((chunk) => chunk.embeddingInput),
         signal,
       );
+      if (computed.length !== uncached.length) {
+        throw new Error(
+          `Embedding provider returned ${computed.length} vectors for ${uncached.length} inputs`,
+        );
+      }
       for (let i = 0; i < uncached.length; i++) {
         vectorCache.set(uncached[i]!.contentSha256, computed[i]!);
       }
+    }
+    if (signal?.aborted) {
+      throw new Error(`Search embed aborted for ${sourceType}:${sourceId}`);
     }
 
     // Защита от TOCTOU (ADR-0050): пока шёл расчёт эмбеддингов, источник мог стать
@@ -176,8 +150,7 @@ export class SearchEmbedService implements KbSemanticChunkReader {
     if (toEmbed.length > 0) {
       const fresh = (await provider.load([sourceId]))[0];
       if (!fresh || 'deleted' in fresh || fresh.confidential) {
-        const deleted = await this.chunksRepo.deleteBySource(sourceType, sourceId);
-        return { status: 'deleted', embedded: 0, skipped: 0, deleted };
+        return this.purgeRemovedOrConfidentialSource(sourceType, sourceId, fresh);
       }
       if (!isSameSourceSnapshot(doc, fresh)) {
         if (attempt < MAX_TOCTOU_RETRIES) {
@@ -196,7 +169,37 @@ export class SearchEmbedService implements KbSemanticChunkReader {
       embedding: vectorCache.get(chunk.contentSha256)!,
     }));
 
-    await this.chunksRepo.syncSourceChunks(upserts, deleteIds);
+    const syncRes = await syncChatChunksInBoundedTxs(this.chunksRepo, upserts, deleteIds, signal);
+    if (syncRes.skippedConfidential > 0) {
+      // При `skippedConfidential > 0` транзакция `syncSourceChunks` откатилась (`deleteIds` не удалялись дважды).
+      return this.purgeRemovedOrConfidentialSource(sourceType, sourceId, {
+        confidential: true,
+        conversationId: doc.conversationId,
+      });
+    }
+    if ((syncRes.skippedStaleAttachments ?? 0) > 0) {
+      // Расхождение `attachment_file_ids` у НЕконфиденциального источника (отвязка, TEXT_PURGED одного файла
+      // или лаг outbox): НЕ сносим беседу/документ целиком — перепроверяем источник и делаем чистый ретрай (#1269).
+      const freshAfterConflict = (await provider.load([sourceId]))[0];
+      if (
+        !freshAfterConflict ||
+        'deleted' in freshAfterConflict ||
+        freshAfterConflict.confidential
+      ) {
+        return this.purgeRemovedOrConfidentialSource(sourceType, sourceId, freshAfterConflict);
+      }
+      const freshFiles = new Set(freshAfterConflict.attachmentFileIds ?? []);
+      const hasRemovedFile = upserts.some((c) => c.fileId !== null && !freshFiles.has(c.fileId));
+      if (hasRemovedFile) {
+        await this.chunksRepo.deleteStaleAttachmentChunks(sourceType, sourceId, [...freshFiles]);
+        if (attempt < MAX_TOCTOU_RETRIES) {
+          return this.processSource(sourceType, sourceId, signal, attempt + 1, vectorCache);
+        }
+      }
+      throw new SearchChunkProjectionLagError(
+        `Attachment list out of sync in search_documents for ${sourceType}:${sourceId}`,
+      );
+    }
     this.logger.debug(
       {
         sourceType,
@@ -214,6 +217,23 @@ export class SearchEmbedService implements KbSemanticChunkReader {
       skipped,
       deleted: deleteIds.length,
     };
+  }
+
+  /** Сносит чанки удалённого или конфиденциального источника (для конфиденциального сообщения — всю беседу, ADR-0050). */
+  private async purgeRemovedOrConfidentialSource(
+    sourceType: SearchSourceType,
+    sourceId: string,
+    doc: { confidential?: boolean; conversationId?: string | null } | { deleted: true } | undefined,
+  ): Promise<ProcessSourceEmbedResult> {
+    let deleted = await this.chunksRepo.deleteBySource(sourceType, sourceId);
+    if (sourceType === 'message') {
+      if (doc && !('deleted' in doc) && doc.confidential && doc.conversationId) {
+        deleted += await this.chunksRepo.deleteByConversation(doc.conversationId);
+      } else {
+        deleted += await this.chunksRepo.deleteMessageTextByMessageIds([sourceId]);
+      }
+    }
+    return { status: 'deleted', embedded: 0, skipped: 0, deleted };
   }
 
   /** Базовый семантический поиск чанков БЗ поверх единой `search_chunks` (для #1209). */
@@ -235,44 +255,4 @@ export class SearchEmbedService implements KbSemanticChunkReader {
       limit: input.limit,
     });
   }
-}
-
-/** Вычисляет минимальный инкрементальный дифф между целевыми и существующими чанками. */
-function diffChunks(
-  prepared: readonly PreparedSearchChunk[],
-  existing: readonly SearchChunkSignature[],
-  activeModel: string,
-): {
-  toEmbed: PreparedSearchChunk[];
-  deleteIds: string[];
-  skipped: number;
-} {
-  const existingByKey = new Map<string, SearchChunkSignature>();
-  for (const row of existing) {
-    existingByKey.set(chunkIdentityKey(row.fileId, row.chunkIndex), row);
-  }
-
-  const seenKeys = new Set<string>();
-  const toEmbed: PreparedSearchChunk[] = [];
-  let skipped = 0;
-
-  for (const chunk of prepared) {
-    const key = chunkIdentityKey(chunk.fileId, chunk.chunkIndex);
-    seenKeys.add(key);
-    const prev = existingByKey.get(key);
-    if (prev && prev.contentSha256 === chunk.contentSha256 && prev.embeddingModel === activeModel) {
-      skipped += 1;
-    } else {
-      toEmbed.push(chunk);
-    }
-  }
-
-  const deleteIds: string[] = [];
-  for (const row of existing) {
-    if (!seenKeys.has(chunkIdentityKey(row.fileId, row.chunkIndex))) {
-      deleteIds.push(row.id);
-    }
-  }
-
-  return { toEmbed, deleteIds, skipped };
 }

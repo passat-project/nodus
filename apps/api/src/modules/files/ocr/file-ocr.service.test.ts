@@ -31,6 +31,7 @@ describe('FileOcrService', () => {
     isAvailable: ReturnType<typeof vi.fn>;
     recognizeImage: ReturnType<typeof vi.fn>;
     recognizePdfPages: ReturnType<typeof vi.fn>;
+    inspectPdfPages: ReturnType<typeof vi.fn>;
   };
   let files: { findById: ReturnType<typeof vi.fn> };
   let pagesRepo: {
@@ -56,6 +57,7 @@ describe('FileOcrService', () => {
       isAvailable: vi.fn(() => true),
       recognizeImage: vi.fn(),
       recognizePdfPages: vi.fn(),
+      inspectPdfPages: vi.fn(),
     };
     files = { findById: vi.fn(async () => fileRow) };
     pagesRepo = {
@@ -66,7 +68,7 @@ describe('FileOcrService', () => {
       deleteAllByFileIds: vi.fn(async () => 1),
       markExtractFailed: vi.fn(async () => undefined),
       markPagesFailed: vi.fn(async () => undefined),
-      lockFile: vi.fn(async () => undefined),
+      lockFile: vi.fn(async () => ({ version: 1, deletedAt: null, scanStatus: 'clean' })),
     };
     driver = { get: vi.fn(async () => Readable.from([Buffer.from('%PDF-1.7 test')])) };
     accessRegistry = { isTextDenied: vi.fn(async () => false) };
@@ -157,6 +159,12 @@ describe('FileOcrService', () => {
     });
 
     // Страницы 2,3 ушли в Fast-Track с приоритетом письма (1); 4,5 — в хвост с приоритетом 10.
+    expect(extractAttachmentText).toHaveBeenCalledWith(
+      expect.any(Buffer),
+      'pdf',
+      undefined,
+      expect.objectContaining({ timeoutMs: 90_000 }),
+    );
     expect(queue.enqueueChunk).toHaveBeenCalledTimes(2);
     expect(queue.enqueueChunk).toHaveBeenNthCalledWith(
       1,
@@ -304,6 +312,7 @@ describe('FileOcrService', () => {
   });
 
   it('markFailed для triage помечает ошибку под lockFile с передачей tx и версией файла', async () => {
+    pagesRepo.lockFile.mockResolvedValueOnce({ version: 2, deletedAt: null, scanStatus: 'clean' });
     await service.markFailed(
       { kind: 'triage', fileId: fileRow.id, version: 2, sourceKind: 'letter' },
       'Corrupt PDF',

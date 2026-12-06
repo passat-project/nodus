@@ -48,6 +48,7 @@ import { VoiceTranscribeRepository } from './voice/voice-transcribe.repository.j
 import { VoiceTranscribeService } from './voice/voice-transcribe.service.js';
 import { VoiceTranscribeWorker } from './voice/voice-transcribe.worker.js';
 import { VOICE_TRANSCRIBER } from './voice/voice-transcriber.port.js';
+import { ChatConfidentialFilesHandler } from './events/chat-confidential-files.handler.js';
 import { FileVersionHandler } from './events/file-version.handler.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
@@ -171,6 +172,7 @@ import {
     LetterChatConfidentialFileAccess,
     TaskChatConfidentialFileAccess,
     LetterChatFileAccessRepository,
+    ChatConfidentialFilesHandler,
     // Агрегат Conversation по ответственности (I5): чтение / запись беседы /
     // запись участия / черновики.
     ConversationsRepository,

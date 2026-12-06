@@ -19,8 +19,9 @@ import { fileURLToPath } from 'node:url';
 
 import {
   buildComposeArgs,
+  buildPullCommands,
   buildSmokeArgs,
-  hasServiceHealthcheck,
+  hasComposeService,
   mergeDigestMap,
   parseEnv,
   replaceEnvValue,
@@ -32,16 +33,19 @@ import {
 import {
   digests,
   imageLabel,
+  parseCliArgs,
   repoDigests,
   resolveTagCommit,
   sanitizeEnv,
+  verifyAiSearchModelsVolume,
   waitHealthy,
 } from './lib/prod-deploy-io.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const args = parseArgs(process.argv.slice(2));
+const args = parseCliArgs(process.argv.slice(2));
 const SEMVER = /^\d+\.\d+\.\d+$/;
-const HEALTH_TIMEOUT_MS = 180_000;
+// Дефолт 240 с с запасом под перестроение HNSW-индексов pgvector при старте API (#1269).
+const DEFAULT_HEALTH_TIMEOUT_MS = 240_000;
 
 try {
   deploy(args);
@@ -50,7 +54,16 @@ try {
   process.exitCode = 1;
 }
 
-function deploy({ version, current, prodDir, repo, dryRun, smokeBase, allowNoDesktop }) {
+function deploy({
+  version,
+  current,
+  prodDir,
+  repo,
+  dryRun,
+  smokeBase,
+  allowNoDesktop,
+  healthTimeout,
+}) {
   const prod = resolve(String(prodDir ?? 'D:/NodusProd'));
   const repoDir = resolve(String(repo ?? repoRoot));
   const envPath = join(prod, '.env');
@@ -82,8 +95,6 @@ function deploy({ version, current, prodDir, repo, dryRun, smokeBase, allowNoDes
   const composeBaseText = readFileSync(join(kitDir, 'docker-compose.yml'), 'utf8');
   const composeProdText = readFileSync(join(kitDir, 'compose.prod.yaml'), 'utf8');
   const services = resolveDeployServices(profiles, composeProdText);
-  const pullServices = services.map((service) => service.composeService);
-  const hasGotenbergHealth = hasServiceHealthcheck(composeBaseText, 'gotenberg');
   const composeArgs = buildComposeArgs({ prodDir: prod, kitDir, profiles });
   // Окружение оператора не протекает в compose: shell-env приоритетнее
   // --env-file, и экспортированный NODUS_VERSION/NODUS_REGISTRY/COMPOSE_PROFILES
@@ -96,9 +107,9 @@ function deploy({ version, current, prodDir, repo, dryRun, smokeBase, allowNoDes
     });
 
   if (dryRun) {
-    console.log(`prod-deploy: dry-run версии ${target}`);
-    console.log(`  kit: ${kitDir}`);
-    console.log(`  профили: ${profiles.join(', ')}`);
+    console.log(
+      `prod-deploy: dry-run версии ${target}\n  kit: ${kitDir}\n  профили: ${profiles.join(', ')}`,
+    );
     compose(['config', '--quiet']);
     console.log('  config --quiet: ок');
     return;
@@ -108,34 +119,63 @@ function deploy({ version, current, prodDir, repo, dryRun, smokeBase, allowNoDes
 
   try {
     compose(['config', '--quiet']);
+    const pullCommands = buildPullCommands(services, { current: current === true });
     if (current === true) {
       // После перезагрузки хоста сети может не быть: локальные образы уже
-      // есть, pull_policy: missing поднимет их без registry.
+      // есть, --policy missing подтягивает только отсутствующие без падения на локальном caddy.
       try {
-        compose(['pull', ...pullServices]);
+        for (const cmd of pullCommands) compose(cmd);
       } catch {
         console.warn('prod-deploy: pull недоступен — поднимаю локальные образы (--current)');
       }
     } else {
-      compose(['pull', ...pullServices]);
+      // Сначала явно тянем собственные образы Nodus из GHCR (ошибка — fail-fast),
+      // затем сторонние образы активных профилей с `--policy missing`: так новые
+      // embed/rerank/stt/gotenberg скачаются, а локально собранный NODUS_CADDY_IMAGE
+      // не сломает выкатку ошибкой pull access denied.
+      for (const cmd of pullCommands) compose(cmd);
     }
     verifyImages({ registry, target, tag, commit, services });
     verifyPinnedDigests({ kitDir, registry, target, services });
     // Пин digest — до up: если образ без RepoDigest, выкатка падает, не
     // переключив прод, и журнал не теряет факт выкатки.
     pinDigests(kitDir, registry, target, services);
-    compose(['up', '-d']);
+    if (
+      profiles.includes('ai-search') &&
+      (hasComposeService(composeBaseText, 'embed') || hasComposeService(composeBaseText, 'rerank'))
+    ) {
+      verifyAiSearchModelsVolume(env, prod, {
+        probeImageRef: `${registry}/nodus-api:${target}`,
+      });
+    }
   } catch (error) {
     if (current !== true && previous) restoreVersion(envPath, previous);
-    logDeploy(prod, { version: target, previous, status: 'fail', note: 'config/pull/up' });
+    logDeploy(prod, { version: target, previous, status: 'fail', note: 'config/pull' });
     fail(
-      `выкатка ${target} не удалась: ${error.message}. Откат: --version ${previous || '<прежняя>'}`,
+      `выкатка ${target} не удалась до запуска контейнеров: ${error.message}. Откат: --version ${previous || '<прежняя>'}`,
     );
   }
 
+  // `compose up -d` намеренно вынесен за пределы отката `.env`: при сбое внутри `up -d`
+  // часть контейнеров или миграций уже могла переключиться на `target`, поэтому молча
+  // перезаписывать `NODUS_VERSION` обратно в `.env` нельзя — решение за оператором.
+  try {
+    compose(['up', '-d']);
+  } catch (error) {
+    logDeploy(prod, { version: target, previous, status: 'fail', note: 'up' });
+    fail(
+      `docker compose up -d для ${target} завершился ошибкой: ${error.message}. NODUS_VERSION=${target} оставлен в ${envPath} (стек/миграции могли частично обновиться) — проверьте состояние контейнеров и при необходимости откатитесь вручную: node scripts/prod-deploy.mjs --version ${previous || '<прежняя>'}`,
+    );
+  }
+
+  const parsedTimeout = Number(healthTimeout ?? process.env.NODUS_DEPLOY_HEALTH_TIMEOUT_MS);
+  const healthTimeoutMs =
+    Number.isFinite(parsedTimeout) && parsedTimeout >= 30_000
+      ? Math.trunc(parsedTimeout)
+      : DEFAULT_HEALTH_TIMEOUT_MS;
   const unhealthy = waitHealthy(
-    resolveHealthContainers(profiles, { hasGotenbergHealth }),
-    HEALTH_TIMEOUT_MS,
+    resolveHealthContainers(profiles, { composeBaseText }),
+    healthTimeoutMs,
   );
   if (unhealthy.length > 0) {
     logDeploy(prod, {
@@ -153,6 +193,7 @@ function deploy({ version, current, prodDir, repo, dryRun, smokeBase, allowNoDes
     smokePath,
     smokeBase,
     envPublicUrl: env.NODUS_PUBLIC_URL,
+    envApiPort: env.NODUS_API_PORT,
     allowNoDesktop: allowNoDesktop === true,
   });
   try {
@@ -184,19 +225,13 @@ function ensureKit({ repoDir, prod, tag, offline }) {
   const commit = resolveTagCommit(repoDir, tag, { offline });
   const sources = new Map();
   for (const file of files) {
-    try {
-      sources.set(
-        file,
-        execFileSync('git', ['-C', repoDir, 'show', `${tag}:${file}`], {
-          encoding: 'buffer',
-          maxBuffer: 16 * 1024 * 1024,
-        }),
-      );
-    } catch {
+    const content = showOptional(repoDir, tag, file);
+    if (!content) {
       fail(
         `в теге ${tag} нет ${file} — версия выпущена до перехода на готовые образы, выкатывайте по старому runbook`,
       );
     }
+    sources.set(file, content);
   }
   const smoke = showOptional(repoDir, tag, 'scripts/prod-smoke.mjs');
   if (existsSync(kitDir)) {
@@ -246,23 +281,16 @@ function materializeSmoke(kitDir, smoke) {
 function verifyPinnedDigests({ kitDir, registry, target, services }) {
   const pinned = readPinnedDigests(kitDir);
   if (!pinned) return;
-  const actual = repoDigests(registry, target, services);
-  try {
-    verifyDigestMap({ pinned, actual, services, target });
-  } catch (error) {
-    fail(error.message);
-  }
+  verifyDigestMap({ pinned, actual: repoDigests(registry, target, services), services, target });
 }
 
 function pinDigests(kitDir, registry, target, services) {
   const existing = readPinnedDigests(kitDir);
-  const actual = repoDigests(registry, target, services);
-  let merged;
-  try {
-    merged = mergeDigestMap({ existing, actual, services });
-  } catch (error) {
-    fail(error.message);
-  }
+  const merged = mergeDigestMap({
+    existing,
+    actual: repoDigests(registry, target, services),
+    services,
+  });
   if (!merged.changed) return;
   writeFileSync(join(kitDir, 'digests.json'), `${JSON.stringify(merged.next, null, 2)}\n`);
 }
@@ -322,21 +350,6 @@ function logDeploy(prod, { version, previous, status, note }) {
   } catch (error) {
     console.warn(`prod-deploy: не удалось записать deployments.log: ${error.message}`);
   }
-}
-
-function parseArgs(argv) {
-  const out = {};
-  for (let i = 0; i < argv.length; i += 1) {
-    const key = argv[i]?.replace(/^--/, '')?.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-    if (!key) continue;
-    if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) {
-      out[key] = true;
-    } else {
-      out[key] = argv[i + 1];
-      i += 1;
-    }
-  }
-  return out;
 }
 
 function fail(message) {
