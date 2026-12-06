@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Editor } from '@tiptap/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
+import { RichTextBubbleMenu } from './rich-text-bubble-menu.js';
+import { createRichTextExtensions } from './rich-text-extensions.js';
 import { RichTextEditor } from './rich-text-editor.js';
 
 // Полифил геометрии для ProseMirror scrollToSelection в jsdom.
@@ -99,14 +102,25 @@ describe('RichTextEditor (профиль document, #720)', () => {
 
     await screen.findByTestId('doc-popovers');
 
-    // Открываем палитру цветов и выбираем красный текст + жёлтый маркер.
+    // Открываем палитру цветов и выбираем красный текст + жёлтый маркер + сбросы.
     fireEvent.click(screen.getByRole('button', { name: ui.richText.colorMenu }));
-    const redBtn = await screen.findByRole('button', {
-      name: `${ui.richText.textColorHeading}: ${ui.richText.colors.red}`,
-    });
-    fireEvent.click(redBtn);
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: `${ui.richText.textColorHeading}: ${ui.richText.colors.red}`,
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: ui.richText.colorMenu }));
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: `${ui.richText.highlightHeading}: ${ui.richText.colors.yellow}`,
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: ui.richText.colorMenu }));
+    fireEvent.click(await screen.findByRole('button', { name: ui.richText.colorDefault }));
+    fireEvent.click(screen.getByRole('button', { name: ui.richText.colorMenu }));
+    fireEvent.click(await screen.findByRole('button', { name: ui.richText.highlightNone }));
 
-    // Открываем поповер ссылки и проверяем валидацию небезопасного протокола.
+    // Открываем поповер ссылки и проверяем валидацию небезопасного протокола + Enter.
     fireEvent.click(screen.getByRole('button', { name: ui.richText.link }));
     const input = await screen.findByPlaceholderText(ui.richText.linkPrompt);
     fireEvent.change(input, { target: { value: 'javascript:alert(1)' } });
@@ -114,6 +128,60 @@ describe('RichTextEditor (профиль document, #720)', () => {
     expect(await screen.findByText(ui.richText.linkInvalid)).toBeTruthy();
 
     fireEvent.change(input, { target: { value: 'https://nodus.by' } });
-    fireEvent.click(screen.getByRole('button', { name: ui.richText.linkApply }));
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(screen.queryByPlaceholderText(ui.richText.linkPrompt)).toBeNull());
+  });
+
+  it('RichTextBubbleMenu рендерится на выделении и применяет марки + round-trip Markdown', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: createRichTextExtensions({ profile: 'document' }),
+      content: 'Выделенный фрагмент текста',
+      contentType: 'markdown',
+    });
+    try {
+      editor.commands.setTextSelection({ from: 1, to: 11 });
+      vi.spyOn(editor, 'isFocused', 'get').mockReturnValue(true);
+      vi.spyOn(editor.view, 'coordsAtPos').mockReturnValue({
+        top: 120,
+        bottom: 140,
+        left: 200,
+        right: 260,
+      });
+
+      render(<RichTextBubbleMenu editor={editor} showHeadings />);
+      expect(screen.getByTestId('rt-bubble-menu')).toBeTruthy();
+
+      fireEvent.click(screen.getByRole('button', { name: ui.richText.bold }));
+      fireEvent.click(screen.getByRole('button', { name: ui.richText.italic }));
+      fireEvent.click(screen.getByRole('button', { name: ui.richText.underline }));
+      fireEvent.click(screen.getByRole('button', { name: ui.richText.strike }));
+      fireEvent.click(screen.getByRole('button', { name: ui.richText.inlineCode }));
+      fireEvent.click(screen.getByRole('button', { name: ui.richText.heading2 }));
+      fireEvent.click(screen.getByRole('button', { name: ui.richText.heading3 }));
+
+      // Проверяем команды марок Nodus и сериализацию Markdown.
+      editor.commands.setContent('Фрагмент', { contentType: 'markdown' });
+      editor.commands.selectAll();
+      editor.commands.setUnderline();
+      editor.commands.setTextColor('green');
+      editor.commands.setHighlight('purple');
+      const md = editor.getMarkdown();
+      expect(md).toContain('++');
+      expect(md).toContain('{c:green}');
+      expect(md).toContain('{bg:purple}');
+
+      // Снятие марок возвращает чистый текст.
+      editor.commands.selectAll();
+      editor.commands.unsetUnderline();
+      editor.commands.unsetTextColor();
+      editor.commands.unsetHighlight();
+      expect(editor.getMarkdown().trim()).toBe('Фрагмент');
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
   });
 });

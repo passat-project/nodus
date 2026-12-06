@@ -150,4 +150,58 @@ describe('ChatComposer — визуальный Tiptap v3 режим (#720)', ()
     expect(draft?.text).toContain('\\> 500 кПа');
     expect(draft?.text).toContain('\\- 150 мм');
   });
+
+  it('обновляет черновик при вставке текста, обрабатывает вставку файлов и @-автокомплит', async () => {
+    const uid = '550e8400-e29b-41d4-a716-446655440000';
+    apiMock.mockImplementation((path: string) => {
+      if (path === '/chat/urgent/policy') return Promise.resolve(URGENT_POLICY);
+      if (String(path).includes('/members')) {
+        return Promise.resolve({
+          items: [
+            {
+              user: { id: uid, displayName: 'Анна Петрова', avatarUrl: null },
+              role: 'member',
+              joinedAt: new Date().toISOString(),
+            },
+          ],
+          nextCursor: null,
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(ChatComposer, {
+          placeholder: 'Написать сообщение…',
+          focusId: KEY,
+          conversationId: CONV,
+          attachmentsEnabled: true,
+          onSubmit: vi.fn(),
+        }),
+      ),
+    );
+
+    const textbox = await screen.findByRole('textbox');
+    // Вставка текста обновляет черновик и детектирует запрос @-упоминания.
+    fireEvent.paste(textbox, {
+      clipboardData: {
+        files: [],
+        getData: (type: string) => (type === 'text/plain' ? 'Привет @Анн' : ''),
+      },
+    });
+    await waitFor(() => expect(useChatDrafts.getState().drafts[KEY]?.text).toContain('@Анн'));
+
+    // Вставка файла из буфера добавляет файл в черновик вложений (handleRichPasteFiles).
+    const file = new File(['hello'], 'plan.pdf', { type: 'application/pdf' });
+    fireEvent.paste(textbox, { clipboardData: { files: [file], getData: () => '' } });
+    await waitFor(() =>
+      expect(useChatDrafts.getState().drafts[KEY]?.attachments.map((a) => a.fileName)).toContain(
+        'plan.pdf',
+      ),
+    );
+  });
 });

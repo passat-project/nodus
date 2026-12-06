@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const { openCardMock } = vi.hoisted(() => ({ openCardMock: vi.fn() }));
+vi.mock('../lib/card-bridge.js', () => ({ openCardViaBridge: openCardMock }));
 
 import { RichTextView } from './rich-text-view.js';
+
+afterEach(() => {
+  cleanup();
+  openCardMock.mockReset();
+});
 
 describe('RichTextView (расширенный безопасный Markdown + XSS)', () => {
   it('рендерит жирный, курсив, подчёркивание, зачёркивание, цвета и маркеры', () => {
@@ -75,5 +83,44 @@ describe('RichTextView (расширенный безопасный Markdown + X
     expect(container.querySelector('code')?.textContent).toBe('a == b');
     expect(container.querySelector('u')).toBeNull();
     expect(container.querySelector('mark')).toBeNull();
+  });
+
+  it('рендерит заголовки, списки, чек-листы, цитаты, таблицы, блок кода, hr и ссылки карточек', () => {
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const md = [
+      '# H1',
+      '## H2',
+      '### H3',
+      '- пункт 1',
+      '1. шаг 1',
+      '- [x] готово',
+      '> цитата',
+      '```ts\nconst x = 1;\n```',
+      '| A | B |\n| --- | --- |\n| 1 | 2 |',
+      '---',
+      `[Задача](?cards=task:${taskId}) и [Сайт](https://example.com) и [Плохая](//evil.example/x)`,
+    ].join('\n\n');
+
+    const { container } = render(<RichTextView markdown={md} density="article" />);
+
+    expect(container.querySelector('h1')?.textContent).toBe('H1');
+    expect(container.querySelector('h2')?.textContent).toBe('H2');
+    expect(container.querySelector('h3')?.textContent).toBe('H3');
+    expect(container.querySelector('ol li')?.textContent).toBe('шаг 1');
+    expect(container.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
+    expect(container.querySelector('blockquote')?.textContent).toContain('цитата');
+    expect(container.querySelector('pre code')?.textContent).toContain('const x = 1;');
+    expect(container.querySelector('table th')?.textContent).toBe('A');
+    expect(container.querySelector('table td')?.textContent).toBe('1');
+    expect(container.querySelector('hr')).not.toBeNull();
+
+    // Внутренняя ссылка ?cards=task:... открывается через card-bridge, внешняя — в новой вкладке.
+    const cardLink = screen.getByRole('link', { name: 'Задача' });
+    fireEvent.click(cardLink);
+    expect(openCardMock).toHaveBeenCalledWith({ kind: 'task', id: taskId });
+
+    const extLink = screen.getByRole('link', { name: 'Сайт' });
+    expect(extLink.getAttribute('target')).toBe('_blank');
+    expect(screen.queryByRole('link', { name: 'Плохая' })).toBeNull();
   });
 });
