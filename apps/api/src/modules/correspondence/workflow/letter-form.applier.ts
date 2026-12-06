@@ -120,9 +120,9 @@ export class LetterFormApplier {
     diff('receiptMethodId', letter.receiptMethodId, values.receiptMethodId);
     diff('projectId', letter.projectId, values.projectId);
     diff('addresseeId', letter.addresseeId, values.addresseeId);
-    // Монотонность грифа (#377 audit): окно регистрации не может снять `confidential: false`,
-    // если письмо уже является ответом на конфиденциальное письмо.
-    if (extra.confidential === false) {
+    // Монотонность грифа (#377 audit): для исходящего ответа на конфиденциальное
+    // письмо нельзя снять `confidential: false` через форму перехода.
+    if (extra.confidential === false && letter.direction === 'outgoing') {
       const existingReply = await this.letters.replyTo(letter.id, tx);
       if (existingReply) {
         const parent = await this.letters.findDetailById(existingReply.id, tx);
@@ -169,7 +169,7 @@ export class LetterFormApplier {
         today,
         actor,
       );
-      if (targetConfidential) {
+      if (targetConfidential && letter.direction === 'outgoing') {
         if (extra.confidential === false) {
           throw DomainException.forbidden(
             'Cannot remove confidential flag from reply to confidential letter',

@@ -138,13 +138,15 @@ export class LettersMutationService {
           if (!isOutgoingDraft && !canRegisterLetters(user)) {
             throw DomainException.forbidden('Only registrar can remove confidential flag');
           }
-          const replyRef = await this.repo.replyTo(id, tx);
-          if (replyRef) {
-            const parent = await this.repo.findDetailById(replyRef.id, tx);
-            if (parent?.confidential) {
-              throw DomainException.forbidden(
-                'Cannot remove confidential flag from reply to confidential letter',
-              );
+          if (fresh.direction === 'outgoing') {
+            const replyRef = await this.repo.replyTo(id, tx);
+            if (replyRef) {
+              const parent = await this.repo.findDetailById(replyRef.id, tx);
+              if (parent?.confidential) {
+                throw DomainException.forbidden(
+                  'Cannot remove confidential flag from reply to confidential letter',
+                );
+              }
             }
           }
         }

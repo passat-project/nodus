@@ -103,10 +103,13 @@ export class LettersRelationService {
           source: 'manual',
         });
       }
-      // Монотонность грифа: ответ (`reply_to`) на конфиденциальное письмо
-      // обязан автоматически унаследовать `confidential: true` (без понижения).
+      // Монотонность грифа: исходящий ответ (`direction === 'outgoing'`, `reply_to`)
+      // на конфиденциальное письмо обязан автоматически унаследовать `confidential: true`.
+      // Открытое входящее по канону #461 Р4 остаётся видимым с маскировкой поля `replyTo`.
       const freshTarget =
-        body.kind === 'reply_to' ? await this.repo.findDetailById(target.id, tx) : null;
+        body.kind === 'reply_to' && fresh.direction === 'outgoing'
+          ? await this.repo.findDetailById(target.id, tx)
+          : null;
       if (freshTarget?.confidential && !fresh.confidential) {
         await this.repo.update(tx, letterId, { confidential: true });
         const fileIds = await this.repo.fileIds(letterId, tx);
@@ -161,9 +164,9 @@ export class LettersRelationService {
       }
       const link = await this.relations.relationById(tx, letterId, relationId);
       if (!link) return;
-      // Монотонность грифа: автор черновика без права регистрации не может
+      // Монотонность грифа: автор черновика исходящего без права регистрации не может
       // отвязать `reply_to` от конфиденциального письма (иначе потом снимет гриф).
-      if (link.kind === 'reply_to' && !canRegisterLetters(user)) {
+      if (link.kind === 'reply_to' && fresh.direction === 'outgoing' && !canRegisterLetters(user)) {
         const related = await this.repo.findDetailById(link.relatedLetterId, tx);
         if (related?.confidential) {
           throw DomainException.forbidden('Only registrar can unlink reply to confidential letter');
