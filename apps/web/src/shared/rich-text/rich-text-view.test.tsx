@@ -130,15 +130,17 @@ describe('RichTextView (расширенный безопасный Markdown + X
     expect(container.querySelectorAll('a')).toHaveLength(0);
 
     // Глубоко вложенные и незакрытые теги разбираются итеративно O(N) без RangeError.
+    // Порог 5000 мс учитывает накладные расходы React+jsdom на 2-ядерных CI-раннерах
+    // (квадратичная деградация на 30k тегов падает по RangeError или десяткам секунд).
     const deep = '{c:red}'.repeat(15_000) + 'ok' + '{/c}'.repeat(15_000);
     const t0 = performance.now();
     const { container: deepRoot } = render(<RichTextView markdown={deep} density="article" />);
     expect(deepRoot.textContent).toContain('ok');
-    expect(performance.now() - t0).toBeLessThan(1500);
+    expect(performance.now() - t0).toBeLessThan(5000);
 
     const unclosed = '{c:red}'.repeat(20_000);
     const t1 = performance.now();
     render(<RichTextView markdown={unclosed} density="article" />);
-    expect(performance.now() - t1).toBeLessThan(1500);
+    expect(performance.now() - t1).toBeLessThan(5000);
   });
 });

@@ -87,7 +87,7 @@ test.describe('живое упоминание-чип (#176)', () => {
     await pageA.waitForTimeout(1200);
 
     // Ввод «@» + первые буквы фамилии → панель кандидатов с peer.
-    const field = pageA.locator('textarea');
+    const field = pageA.getByRole('textbox', { name: /Написать сообщение/i });
     await field.click();
     const surnamePart = peerName.split(' ').slice(-1)[0]!.slice(0, 3);
     await field.pressSequentially(`@${surnamePart}`, { delay: 40 });
@@ -95,35 +95,11 @@ test.describe('живое упоминание-чип (#176)', () => {
     await expect(option).toBeVisible({ timeout: 5000 });
     await field.press('Enter');
 
-    // Чип в поле (оверлей): ВИДИМЫЙ текст — просто ФИО с подчёркиванием
-    // (#228, dev-фидбек: без «@» и без заливки), каретка нативная.
-    const chipInField = pageA.locator('div[aria-hidden] span.underline').first();
+    // Атомный чип в визуальном редакторе (#720): видимый текст — ФИО без «@».
+    const chipInField = field.locator('span.rt-mention-chip').first();
     await expect(chipInField).toHaveText(peerName);
     await field.pressSequentially('смотри', { delay: 30 });
-    const adjacency = await pageA.evaluate(() => {
-      const pill = document.querySelector<HTMLElement>('div[aria-hidden] span.underline');
-      const mirror = pill?.closest('div[aria-hidden]');
-      const after = mirror?.querySelector<HTMLElement>('span[style*="color-mix"] ~ span');
-      void after;
-      // правый край пилюли и левый край СЛОВА СРАЗУ ЗА ней: ищем текстовый
-      // узел зеркала, начинающийся правее пилюли
-      const pillRect = pill?.getBoundingClientRect();
-      const walker = document.createTreeWalker(mirror!, NodeFilter.SHOW_TEXT);
-      let wordLeft: number | null = null;
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        const r = document.createRange();
-        r.selectNodeContents(n);
-        const rect = r.getBoundingClientRect();
-        if (pillRect && rect.left >= pillRect.right - 1 && rect.width > 0) {
-          wordLeft = rect.left;
-          break;
-        }
-      }
-      return { pillRight: pillRect?.right ?? null, wordLeft };
-    });
-    expect(adjacency.pillRight).not.toBeNull();
-    expect(adjacency.wordLeft).not.toBeNull();
-    expect((adjacency.wordLeft ?? 0) - (adjacency.pillRight ?? 0)).toBeLessThan(24);
+    await expect(field).toContainText('смотри');
     await field.press('Enter'); // больше нет запроса — обычная отправка
     await pageA.waitForTimeout(400);
 
@@ -176,15 +152,15 @@ test.describe('живое упоминание-чип (#176)', () => {
     await page.goto(`/chat/${conversationId}`);
     await page.waitForTimeout(1200);
 
-    const field = page.locator('textarea');
+    const field = page.getByRole('textbox', { name: /Написать сообщение/i });
     await field.click();
     await field.pressSequentially('@вс', { delay: 40 });
     // «Все» — закреплённая первая строка (Slack @channel)
     await expect(page.locator('[role="option"]').first()).toHaveText(/Все/);
     await field.press('Enter');
 
-    // Чип «Все» в поле — ВИДИМЫЙ текст (#228) + отправка пересоберёт токен
-    await expect(field).toHaveValue('Все ');
+    // Чип «Все» в поле (#720) — отправка пересоберёт токен @[Все](user:all).
+    await expect(field.locator('span.rt-mention-chip')).toHaveText('Все');
     await field.press('Enter');
     await page.waitForTimeout(400);
 
@@ -204,17 +180,16 @@ test.describe('живое упоминание-чип (#176)', () => {
       page.locator('[data-slot="message-text"] [data-slot="mention-chip"]', { hasText: 'Все' }),
     ).toBeVisible({ timeout: 5000 });
 
-    // Backspace у чипа удаляет его ЦЕЛИКОМ (главный баг приёмки #224/#228):
-    // снова вводим упоминание, каретка после видимого `@Все` — за пробелом.
+    // Backspace у атомного чипа удаляет его ЦЕЛИКОМ (#224/#228/#720).
     await field.click();
     await field.pressSequentially('@вс', { delay: 40 });
-    await field.press('Enter'); // чип вставлен, каретка за пробелом (нативная)
-    await expect(field).toHaveValue('Все ');
+    await field.press('Enter'); // чип вставлен, каретка за пробелом
+    await expect(field.locator('span.rt-mention-chip')).toHaveText('Все');
     await field.press('Backspace'); // пробел
-    await expect(field).toHaveValue('Все');
-    await field.press('Backspace'); // чип целиком (реестр) — поле пусто
-    await expect(field).toHaveValue('');
-    expect(await field.evaluate((el: HTMLTextAreaElement) => el.selectionStart)).toBe(0);
+    await expect(field.locator('span.rt-mention-chip')).toHaveText('Все');
+    await field.press('Backspace'); // атомный чип целиком — поле пусто
+    await expect(field.locator('span.rt-mention-chip')).toHaveCount(0);
+    await expect(field).toHaveText('');
 
     await context.close();
   });

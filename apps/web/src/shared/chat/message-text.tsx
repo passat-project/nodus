@@ -182,7 +182,9 @@ export function MessageText({
         ) : null}
         {entities.map((segment) => {
           const Preview = linkPreviewFor(segment.entity);
-          return Preview ? <Preview key={`${segment.entity}:${segment.id}`} id={segment.id} /> : null;
+          return Preview ? (
+            <Preview key={`${segment.entity}:${segment.id}`} id={segment.id} />
+          ) : null;
         })}
       </span>
     );

@@ -134,7 +134,7 @@ test.describe('живой чат: две сессии (#104)', () => {
     const pageA = await contextA.newPage();
     await loginUi(pageA, ADMIN.email, ADMIN.password);
     await pageA.goto(`/chat/${conversationId}`);
-    const composer = pageA.getByPlaceholder(/Написать сообщение/i);
+    const composer = pageA.getByRole('textbox', { name: /Написать сообщение/i });
     await expect(composer).toBeVisible();
 
     // Селект-режим размонтирует textarea (островок батч-команд), выход
@@ -158,7 +158,7 @@ test.describe('живой чат: две сессии (#104)', () => {
     // Каретка обязана вернуться сама (focusComposerWhenFree меню) — без клика.
     await expect(composer).toBeFocused({ timeout: 3_000 });
     await pageA.keyboard.type(typed);
-    await expect(composer).toHaveValue(new RegExp(`${typed}$`));
+    await expect(composer).toContainText(typed);
 
     await contextA.close();
   });
@@ -181,7 +181,7 @@ test.describe('живой чат: две сессии (#104)', () => {
     await expect(pageB.getByText(TITLE).first()).toBeVisible();
 
     // «Печатает…»: A набирает — индикатор в шапке беседы у B.
-    const composer = pageA.getByPlaceholder(/Написать сообщение/i);
+    const composer = pageA.getByRole('textbox', { name: /Написать сообщение/i });
     await composer.click();
     await composer.fill('набираю текст');
     await expect(pageB.getByText('печатает…').first()).toBeVisible({ timeout: 5_000 });
@@ -274,7 +274,7 @@ test.describe('живой чат: две сессии (#104)', () => {
     ).toBeVisible({ timeout: 5_000 });
 
     const msg3 = `e2e-ws-${RUN}-msg3`;
-    const composer = pageA.getByPlaceholder(/Написать сообщение/i);
+    const composer = pageA.getByRole('textbox', { name: /Написать сообщение/i });
     await composer.click();
     await composer.fill(msg3);
     await composer.press('Enter');
@@ -350,7 +350,7 @@ test.describe('живой чат: две сессии (#104)', () => {
     await pageB.evaluate(() => window.dispatchEvent(new Event('blur')));
 
     const msg = `e2e-ws-${RUN}-focus`;
-    const composer = pageA.getByPlaceholder(/Написать сообщение/i);
+    const composer = pageA.getByRole('textbox', { name: /Написать сообщение/i });
     await composer.click();
     await composer.fill(msg);
     await composer.press('Enter');
