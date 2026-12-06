@@ -88,7 +88,7 @@ export function NodeKindIndicatorPanel({
       aria-hidden={indicator === null}
       inert={indicator === null}
       className={cn(
-        'h-full shrink-0 overflow-hidden',
+        'absolute inset-y-0 right-0 z-20 h-full overflow-hidden shadow-lg',
         DRAWER_WIDTH_TRANSITION,
         indicator && ready ? 'w-96' : 'w-0',
       )}

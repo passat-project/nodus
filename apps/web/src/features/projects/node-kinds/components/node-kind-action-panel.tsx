@@ -82,7 +82,7 @@ export function NodeKindActionPanel({
       aria-hidden={action === null}
       inert={action === null}
       className={cn(
-        'h-full shrink-0 overflow-hidden',
+        'absolute inset-y-0 right-0 z-20 h-full overflow-hidden shadow-lg',
         DRAWER_WIDTH_TRANSITION,
         action && ready ? 'w-96' : 'w-0',
       )}

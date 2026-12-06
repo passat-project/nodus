@@ -65,7 +65,7 @@ export function NodeKindIndicatorsTab({ kind, canSetup }: { kind: NodeKind; canS
   }
 
   return (
-    <div className="flex h-full min-h-0">
+    <div className="relative flex h-full min-h-0">
       <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-6">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
