@@ -1,4 +1,4 @@
-import { Search, X } from 'lucide-react';
+import { Search, SlidersHorizontal, X } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { FilterPanel, type FilterPanelExt } from './filter-panel.js';
 import { useIsMobile } from '../lib/use-mobile.js';
+import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
 import { filterValueLabel, isActiveFilter, type FilterFieldDef } from './list-filters.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
 
@@ -100,6 +101,10 @@ export function ListToolbar<T>({
     ext !== undefined;
 
   const isMobile = useIsMobile();
+  // На телефоне используем короткий плейсхолдер «Поиск», чтобы текст никогда не
+  // обрезался на экранах 360–430px (#1283).
+  const effectivePlaceholder = isMobile ? ui.common.search : searchPlaceholder;
+
   return (
     <div
       className={cn(
@@ -109,45 +114,24 @@ export function ListToolbar<T>({
       )}
     >
       {left}
-      <Popover open={hasPanel && panelOpen} onOpenChange={setPanelOpen}>
-        <PopoverAnchor asChild>
-          {/* Поисковая строка — композитный контрол (модель Битрикс24):
-              применённые фильтры — ЧИПАМИ ВНУТРИ поля слева, текст запроса —
-              после них; на мобильном (< 768px) занимает всю ширину строки (#1283). */}
+      {isMobile ? (
+        <div className="order-last flex w-full min-w-0 items-center gap-1.5">
           <div
-            ref={anchorRef}
             className={cn(
-              // Сжимается (до min-w-28 в узких боковых вкладках карточек #637), а не
-              // выталкивает слот `right` (шестерёнку вида) за край рамы.
-              'relative min-w-28 shrink transition-[width] duration-200',
-              isMobile
-                ? 'order-last w-full'
-                : panelOpen
-                  ? 'w-[min(36rem,calc(100vw-3rem))]'
-                  : 'w-[28rem]',
+              'flex h-9 min-w-0 flex-1 items-center gap-1 rounded-lg border border-input bg-transparent pr-1 pl-2.5 transition-colors dark:bg-input/30',
+              'focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/30',
             )}
           >
-            <div
-              className={cn(
-                'flex h-8 w-full min-w-0 items-center gap-1 rounded-lg border border-input bg-transparent pr-1 pl-2 transition-colors dark:bg-input/30',
-                'focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/30',
-              )}
-            >
-              <Search className="pointer-events-none size-3.5 shrink-0 text-muted-foreground" />
-              {/* Чипы активных фильтров — ВНУТРИ поля (модель Битрикс24);
-                  суммарно ≤ 80% ширины поля (вердикт владельца), значение —
-                  с truncate, остальное место — тексту запроса */}
-              <div className="flex max-w-[80%] shrink-0 items-center gap-1 overflow-hidden">
+            <Search className="pointer-events-none size-4 shrink-0 text-muted-foreground" />
+            {activeDefs.length > 0 ? (
+              <div className="flex max-w-[60%] shrink-0 items-center gap-1 overflow-hidden">
                 {activeDefs.map((def) => (
                   <span
                     key={def.id}
                     className="flex shrink-0 items-center gap-1 rounded-md bg-accent px-1.5 py-0.5 text-xs whitespace-nowrap text-foreground"
                   >
-                    <span
-                      className="max-w-40 truncate"
-                      title={`${def.label}: ${filterValueLabel(def, toolbar.filters[def.id])}`}
-                    >
-                      {def.label}: {filterValueLabel(def, toolbar.filters[def.id])}
+                    <span className="max-w-28 truncate">
+                      {filterValueLabel(def, toolbar.filters[def.id])}
                     </span>
                     <button
                       type="button"
@@ -160,50 +144,143 @@ export function ListToolbar<T>({
                   </span>
                 ))}
               </div>
-              <input
-                value={toolbar.query}
-                onChange={(e) => toolbar.setQuery(e.target.value)}
-                onPointerDown={() => {
-                  fromPointer.current = true;
-                }}
-                onFocus={() => {
-                  if (!fromPointer.current && hasPanel) setPanelOpen(true);
-                }}
-                onClick={() => {
-                  fromPointer.current = false;
-                  if (hasPanel) setPanelOpen(true);
-                }}
-                placeholder={searchPlaceholder}
-                aria-label={ui.common.search}
-                className="min-w-0 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
-              />
-              {toolbar.query ? (
-                <button
-                  type="button"
-                  onClick={() => toolbar.setQuery('')}
-                  aria-label={ui.filters.reset}
-                  className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
-                >
-                  <X className="size-3.5" strokeWidth={1.75} />
-                </button>
-              ) : null}
-            </div>
+            ) : null}
+            <input
+              value={toolbar.query}
+              onChange={(e) => toolbar.setQuery(e.target.value)}
+              placeholder={effectivePlaceholder}
+              aria-label={ui.common.search}
+              className="min-w-0 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
+            />
+            {toolbar.query ? (
+              <button
+                type="button"
+                onClick={() => toolbar.setQuery('')}
+                aria-label={ui.filters.reset}
+                className="flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3.5" strokeWidth={1.75} />
+              </button>
+            ) : null}
           </div>
-        </PopoverAnchor>
-        <PopoverContent
-          align="start"
-          className="max-h-[var(--radix-popover-content-available-height)] w-[min(36rem,calc(100vw-2rem))] overflow-hidden p-0"
-          // Фокус остаётся в поисковой строке: печатать можно сразу (Битрикс).
-          onOpenAutoFocus={(e) => e.preventDefault()}
-          // Клик по якорю (само поле) — НЕ «взаимодействие снаружи»
-          // (защита триггера, как внутри Radix для Trigger).
-          onInteractOutside={(e) => {
-            if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
-          }}
-        >
-          <FilterPanel toolbar={toolbar} defs={defs} builtinPresets={builtinPresets} ext={ext} />
-        </PopoverContent>
-      </Popover>
+          {hasPanel ? (
+            <button
+              type="button"
+              onClick={() => setPanelOpen(true)}
+              aria-label={ui.mobile.sheet.filtersTitle}
+              aria-expanded={panelOpen}
+              className={cn(
+                'relative flex size-9 shrink-0 items-center justify-center rounded-lg border transition-colors',
+                activeDefs.length > 0
+                  ? 'border-primary/40 bg-primary/10 text-primary'
+                  : 'border-input bg-transparent text-muted-foreground active:bg-accent',
+              )}
+            >
+              <SlidersHorizontal className="size-4" strokeWidth={1.75} />
+              {activeDefs.length > 0 ? (
+                <span className="absolute -top-1 -right-1 flex size-4 items-center justify-center rounded-full bg-primary font-mono text-[10px] font-semibold text-primary-foreground tabular-nums">
+                  {activeDefs.length}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
+          {hasPanel ? (
+            <AdaptiveSheet
+              open={panelOpen}
+              onOpenChange={setPanelOpen}
+              title={ui.mobile.sheet.filtersTitle}
+            >
+              <FilterPanel
+                toolbar={toolbar}
+                defs={defs}
+                builtinPresets={builtinPresets}
+                ext={ext}
+              />
+            </AdaptiveSheet>
+          ) : null}
+        </div>
+      ) : (
+        <Popover open={hasPanel && panelOpen} onOpenChange={setPanelOpen}>
+          <PopoverAnchor asChild>
+            <div
+              ref={anchorRef}
+              className={cn(
+                'relative min-w-28 shrink transition-[width] duration-200',
+                panelOpen ? 'w-[min(36rem,calc(100vw-3rem))]' : 'w-[28rem]',
+              )}
+            >
+              <div
+                className={cn(
+                  'flex h-8 w-full min-w-0 items-center gap-1 rounded-lg border border-input bg-transparent pr-1 pl-2 transition-colors dark:bg-input/30',
+                  'focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/30',
+                )}
+              >
+                <Search className="pointer-events-none size-3.5 shrink-0 text-muted-foreground" />
+                <div className="flex max-w-[80%] shrink-0 items-center gap-1 overflow-hidden">
+                  {activeDefs.map((def) => (
+                    <span
+                      key={def.id}
+                      className="flex shrink-0 items-center gap-1 rounded-md bg-accent px-1.5 py-0.5 text-xs whitespace-nowrap text-foreground"
+                    >
+                      <span
+                        className="max-w-40 truncate"
+                        title={`${def.label}: ${filterValueLabel(def, toolbar.filters[def.id])}`}
+                      >
+                        {def.label}: {filterValueLabel(def, toolbar.filters[def.id])}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => toolbar.setFilter(def.id, undefined)}
+                        aria-label={`${ui.filters.reset}: ${def.label}`}
+                        className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="size-3" strokeWidth={1.75} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <input
+                  value={toolbar.query}
+                  onChange={(e) => toolbar.setQuery(e.target.value)}
+                  onPointerDown={() => {
+                    fromPointer.current = true;
+                  }}
+                  onFocus={() => {
+                    if (!fromPointer.current && hasPanel) setPanelOpen(true);
+                  }}
+                  onClick={() => {
+                    fromPointer.current = false;
+                    if (hasPanel) setPanelOpen(true);
+                  }}
+                  placeholder={searchPlaceholder}
+                  aria-label={ui.common.search}
+                  className="min-w-0 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
+                />
+                {toolbar.query ? (
+                  <button
+                    type="button"
+                    onClick={() => toolbar.setQuery('')}
+                    aria-label={ui.filters.reset}
+                    className="shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3.5" strokeWidth={1.75} />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          </PopoverAnchor>
+          <PopoverContent
+            align="start"
+            className="max-h-[var(--radix-popover-content-available-height)] w-[min(36rem,calc(100vw-2rem))] overflow-hidden p-0"
+            onOpenAutoFocus={(e) => e.preventDefault()}
+            onInteractOutside={(e) => {
+              if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
+            }}
+          >
+            <FilterPanel toolbar={toolbar} defs={defs} builtinPresets={builtinPresets} ext={ext} />
+          </PopoverContent>
+        </Popover>
+      )}
       {right ? (
         <div className={cn('flex shrink-0 items-center gap-1', !isMobile && 'ml-auto')}>
           {right}

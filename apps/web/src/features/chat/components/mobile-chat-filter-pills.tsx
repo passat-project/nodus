@@ -4,8 +4,9 @@ import { cn } from '@nodus/ui/lib/utils';
 import { TabUnreadBadge } from '../../../shared/chat/tab-unread-badge.js';
 
 /**
- * Мобильные пилюли-фильтры в 1 ряд с горизонтальным скроллом для списка бесед (#1283):
- * неизменный `font-medium` и `border` гарантируют нулевой сдвиг (`Δx = 0px`, `Δh = 0px`).
+ * Мобильная полоса вкладок списка бесед («Чаты» | «Чаты задач и писем», #1283):
+ * единый строгий стиль с нижним подчёркиванием (как в Письмах и Компании),
+ * неизменный `font-medium` без сдвигов (`Δx = 0px`, `Δh = 0px`).
  */
 export function MobileChatFilterPills({
   tab,
@@ -18,40 +19,36 @@ export function MobileChatFilterPills({
   entitiesUnread: number;
   onTabChange: (tab: 'chats' | 'tasks') => void;
 }) {
-  const pills = [
+  const tabs = [
     { id: 'chats' as const, label: ui.chat.tabChats, count: chatsUnread },
     { id: 'tasks' as const, label: ui.chat.tabTaskChats, count: entitiesUnread },
   ];
 
   return (
     <div
+      role="tablist"
+      aria-label={ui.nav.chat}
       data-no-scrollbar
-      className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border px-3 py-2"
+      className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-card px-3"
     >
-      {pills.map((pill) => {
-        const selected = tab === pill.id;
+      {tabs.map((item) => {
+        const selected = tab === item.id;
         return (
           <button
-            key={pill.id}
+            key={item.id}
             type="button"
-            onClick={() => onTabChange(pill.id)}
+            role="tab"
+            aria-selected={selected}
+            onClick={() => onTabChange(item.id)}
             className={cn(
-              'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium whitespace-nowrap transition-colors',
+              'relative flex h-10 shrink-0 items-center gap-1.5 border-b-2 px-2.5 text-sm font-medium whitespace-nowrap transition-colors',
               selected
-                ? 'border-primary bg-primary text-primary-foreground'
-                : 'border-border bg-muted/50 text-foreground hover:bg-accent',
+                ? 'border-primary text-foreground'
+                : 'border-transparent text-muted-foreground hover:text-foreground',
             )}
           >
-            <span>{pill.label}</span>
-            {pill.count > 0 ? (
-              selected ? (
-                <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-primary-foreground/20 px-1 font-mono text-[10px] leading-none font-semibold text-primary-foreground tabular-nums">
-                  {pill.count > 99 ? '99+' : pill.count}
-                </span>
-              ) : (
-                <TabUnreadBadge count={pill.count} />
-              )
-            ) : null}
+            <span>{item.label}</span>
+            <TabUnreadBadge count={item.count} />
           </button>
         );
       })}

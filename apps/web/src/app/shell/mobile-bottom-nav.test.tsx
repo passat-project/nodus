@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
 const mockNavigate = vi.fn();
-let mockPathname = '/home';
+let mockPathname = '/chat';
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mockNavigate,
@@ -46,17 +46,17 @@ describe('MobileBottomNav', () => {
 
   beforeEach(() => {
     mockNavigate.mockReset();
-    mockPathname = '/home';
+    mockPathname = '/chat';
   });
 
-  it('рендерит ровно 5 пунктов, форматирует бейджи (вкл. 99+) и навигирует по тапу', () => {
+  it('рендерит ровно 4 пункта (Задачи · Письма · Чаты · Меню), форматирует бейджи (вкл. 99+) и навигирует по тапу', () => {
     const onToggleMenu = vi.fn();
     const onCloseMenu = vi.fn();
     render(
       <MobileBottomNav menuOpen={false} onToggleMenu={onToggleMenu} onCloseMenu={onCloseMenu} />,
     );
 
-    expect(screen.getAllByRole('button')).toHaveLength(5);
+    expect(screen.getAllByRole('button')).toHaveLength(4);
     expect(screen.getByText('3')).toBeTruthy();
     expect(screen.getByText('99+')).toBeTruthy();
     expect(screen.getByText('5')).toBeTruthy();
@@ -79,7 +79,7 @@ describe('MobileBottomNav', () => {
 
     render(<MobileBottomNav menuOpen={false} onToggleMenu={vi.fn()} onCloseMenu={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole('button', { name: ui.mobile.nav.home }));
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(ui.mobile.nav.chat) }));
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
     expect(mockNavigate).not.toHaveBeenCalled();
 

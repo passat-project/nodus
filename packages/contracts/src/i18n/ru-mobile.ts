@@ -3,7 +3,7 @@
  * Вынесены в отдельный словарь-файл (I5, I15: никаких хард-строк в компонентах).
  */
 export const mobileStrings = {
-  /** Нижняя панель навигации (5 пунктов в зоне большого пальца). */
+  /** Нижняя панель навигации (4 пункта в зоне большого пальца: Задачи · Письма · Чаты · Меню). */
   nav: {
     ariaLabel: 'Основная навигация',
     home: 'Главная',
@@ -51,7 +51,7 @@ export const mobileStrings = {
     description:
       'Конструкторы схем, атрибуты, права доступа и администрирование портала рассчитаны на широкий экран компьютера.',
     copyLink: 'Скопировать ссылку',
-    goHome: 'На главную',
+    goHome: 'К чатам',
     goEmployees: 'К списку сотрудников',
   },
   /** Мобильный мессенджер (камера, шторки действий, навигация). */
@@ -66,12 +66,13 @@ export const mobileStrings = {
     openEntity: 'Карточка',
     info: 'О беседе',
     moreActions: 'Ещё действия',
+    newChatTitle: 'Новый чат',
   },
   /** Мобильные карточки сущностей (вкладки, действия, контакты). */
   card: {
     taskTabDetails: 'Задача',
     taskTabChat: 'Чат',
-    taskTabBranch: 'Ветка',
+    taskTabBranch: 'Подзадачи',
     taskTabAbout: 'О задаче',
     letterTabBody: 'Письмо',
     letterTabDetails: 'Реквизиты',
@@ -103,8 +104,18 @@ export const mobileStrings = {
     upcoming: 'Ближайшие отсутствия',
     empty: 'В выбранном периоде отсутствий нет',
   },
-  /** Адаптивная шторка (Bottom Sheet). */
+  /** Адаптивная шторка (Bottom Sheet) и мобильные пикеры. */
   sheet: {
     dragHandleLabel: 'Закрыть панель',
+    filtersTitle: 'Фильтры',
+    taskTypeTitle: 'Тип задачи',
+    taskRoleTitle: 'Показать задачи',
+    taskActionsTitle: 'Действия с задачей',
+    portfolioTitle: 'Портфели',
+    priorityTitle: 'Приоритет',
+    searchFiltersTitle: 'Фильтры поиска',
+    dndTitle: 'Не беспокоить',
+    assistantSessionsTitle: 'Диалоги с ИИ',
+    assistantMemoryTitle: 'Память ИИ',
   },
 } as const;

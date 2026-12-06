@@ -160,37 +160,6 @@ export function MobileEmployeeCard({
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {tab === 'profile' ? (
           <div className="flex min-h-0 flex-1 flex-col">
-            {/* Быстрые кнопки связи в 1 тап (Позвонить / Написать / Почта) */}
-            {!isInvited && (sanitizedPhone || card.email) ? (
-              <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
-                {sanitizedPhone ? (
-                  <Button asChild size="sm" variant="default" className="h-9 flex-1 gap-1.5">
-                    <a href={`tel:${sanitizedPhone}`}>
-                      <Phone className="size-4" strokeWidth={1.75} />
-                      {ui.mobile.card.call}
-                    </a>
-                  </Button>
-                ) : null}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={sanitizedPhone ? 'outline' : 'default'}
-                  className="h-9 flex-1 gap-1.5"
-                  onClick={() => selectTab('chat')}
-                >
-                  <MessageSquare className="size-4" strokeWidth={1.75} />
-                  {ui.mobile.card.writeMessage}
-                </Button>
-                {card.email ? (
-                  <Button asChild size="icon" variant="outline" className="size-9 shrink-0">
-                    <a href={`mailto:${card.email}`} aria-label={ui.mobile.card.writeEmail}>
-                      <Mail className="size-4" strokeWidth={1.75} />
-                    </a>
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-
             <div className="min-h-0 flex-1 overflow-hidden">
               <EmployeeProfileTab
                 card={card}
@@ -209,6 +178,38 @@ export function MobileEmployeeCard({
               onEdit={() => setEditOpen(true)}
               onCloseCard={onCloseCard}
             />
+
+            {/* Кнопки связи живут внизу экрана в зоне большого пальца и скрыты
+                в собственном профиле (незачем писать или звонить самому себе, #1283). */}
+            {!isOwnCard && !isInvited ? (
+              <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-4 py-2.5 pb-[max(env(safe-area-inset-bottom,0px),10px)]">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  className="h-11 flex-1 gap-2"
+                  onClick={() => selectTab('chat')}
+                >
+                  <MessageSquare className="size-4" strokeWidth={1.75} />
+                  {ui.mobile.card.writeMessage}
+                </Button>
+                {sanitizedPhone ? (
+                  <Button asChild size="sm" variant="outline" className="h-11 flex-1 gap-2">
+                    <a href={`tel:${sanitizedPhone}`}>
+                      <Phone className="size-4" strokeWidth={1.75} />
+                      {ui.mobile.card.call}
+                    </a>
+                  </Button>
+                ) : null}
+                {card.email ? (
+                  <Button asChild size="icon" variant="outline" className="size-11 shrink-0">
+                    <a href={`mailto:${card.email}`} aria-label={ui.mobile.card.writeEmail}>
+                      <Mail className="size-4" strokeWidth={1.75} />
+                    </a>
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         ) : null}
 

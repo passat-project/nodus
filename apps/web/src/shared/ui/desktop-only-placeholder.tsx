@@ -1,4 +1,4 @@
-import { Copy, Home, Monitor, Users } from 'lucide-react';
+import { Copy, MessageSquare, Monitor, Users } from 'lucide-react';
 import { useNavigate } from '@tanstack/react-router';
 import { toast } from 'sonner';
 import { ui } from '@nodus/contracts';
@@ -74,9 +74,9 @@ export function DesktopOnlyPlaceholder({
           type="button"
           variant="ghost"
           className="h-11 w-full gap-2 text-muted-foreground"
-          onClick={() => void navigate({ to: '/home' })}
+          onClick={() => void navigate({ to: '/chat' })}
         >
-          <Home className="size-4" />
+          <MessageSquare className="size-4" />
           {ui.mobile.desktopOnly.goHome}
         </Button>
       </div>

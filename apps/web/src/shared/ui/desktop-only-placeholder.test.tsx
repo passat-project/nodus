@@ -52,6 +52,6 @@ describe('DesktopOnlyPlaceholder', () => {
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/company', search: {} });
 
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.desktopOnly.goHome }));
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/home' });
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/chat' });
   });
 });

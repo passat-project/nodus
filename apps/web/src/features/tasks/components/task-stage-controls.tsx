@@ -1,5 +1,5 @@
 ﻿import { lazy, Suspense, useState } from 'react';
-import { Check, ChevronDown, Workflow, X, Zap } from 'lucide-react';
+import { Check, ChevronDown, Workflow, Zap } from 'lucide-react';
 import type { TaskDetail, WorkflowAction, WorkflowTransition } from '@nodus/contracts';
 import { isFinalState, ui } from '@nodus/contracts';
 import {
@@ -17,11 +17,7 @@ import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { groupProcessButtons } from '../../../shared/workflow/process-buttons.js';
 import { transitionIconFor } from '../../../shared/workflow/transition-icon.js';
-import {
-  processSlotLabels,
-  ProcessButtonSlot,
-  type ProcessSlotItem,
-} from '../../../shared/workflow/process-button-slot.js';
+import type { ProcessSlotItem } from '../../../shared/workflow/process-button-slot.js';
 
 /** PERF-15: ленивая подгрузка диалога «Схема маршрута», чтобы `@xyflow/react`
  *  не попадал в стартовый бандл карточки задачи. */
@@ -34,6 +30,7 @@ import { PressAnalyticsDialog, PressSubmitDialog, pressHasWindow } from './task-
 import { TaskPressButton, TaskPressStatus } from './task-press-button.js';
 import { pressFirst, withdrawItemOf } from './task-press-withdraw.js';
 import { PressRing } from './task-press.js';
+import { DesktopTaskActionBar, MobileTaskActionBar } from './mobile-task-action-bar.js';
 import { useActionRunner } from './task-action-runner.js';
 import { TaskTimerButton } from './task-time.js';
 import { useTransitionRunner } from './task-transition-dialog.js';
@@ -214,6 +211,16 @@ export function TaskActionBar({
   const secondaryItems = secondary
     .map((t) => transitionItem(t))
     .filter((item): item is ProcessSlotItem => item !== null);
+  const mainSlot = primaryItem ?? (mainAction ? actionItem(mainAction) : null);
+  const pressStatusNode =
+    press && !press.canSubmit ? (
+      <TaskPressStatus
+        pressed={press.pressed}
+        total={press.total}
+        participants={pressedParticipants}
+        onOpenStatuses={() => setAnalyticsOpen(true)}
+      />
+    ) : null;
 
   return (
     <div className={barCls}>
@@ -237,54 +244,34 @@ export function TaskActionBar({
           />
         </>
       ) : null}
-      {closed ? (
-        <span
-          className={cn(
-            'inline-flex h-9 shrink-0 items-center gap-2 rounded-md border px-3 text-sm font-medium',
-            negative ? stageTone.danger.chip : stageTone.success.chip,
-          )}
-        >
-          {negative ? (
-            <X className="size-4" strokeWidth={2} />
-          ) : (
-            <Check className="size-4" strokeWidth={2} />
-          )}
-          {task.stage.name}
-        </span>
-      ) : null}
-      {/* 1. Главная: один переход либо (если переходов нет) первое действие. */}
-      {primaryItem ? (
-        <ProcessButtonSlot items={[primaryItem]} main slotLabel={primaryItem.name} />
-      ) : null}
-      {mainAction ? (
-        <ProcessButtonSlot items={[actionItem(mainAction)]} main slotLabel={mainAction.name} />
-      ) : null}
-      {/* Отзыв отметки — отдельной кнопкой, чтобы «Отменить» рядом оставалась
-          видимой, а не уезжала в стрелку того же слота (#965). */}
-      {withdrawItem ? (
-        <ProcessButtonSlot items={[withdrawItem]} slotLabel={withdrawItem.name} />
-      ) : null}
-      {/* 2. Второстепенные: первая нажимается сразу, остальные — по стрелке. */}
-      {secondaryItems.length > 0 ? (
-        <ProcessButtonSlot items={secondaryItems} slotLabel={processSlotLabels.secondary} />
-      ) : null}
-      {/* 3. Действия без смены статуса: одно — кнопкой, два и больше — со списком. */}
-      {slotActions.length > 0 ? (
-        <ProcessButtonSlot
-          items={slotActions.map(actionItem)}
-          slotLabel={processSlotLabels.actions}
+      {isMobile ? (
+        <MobileTaskActionBar
+          task={task}
+          closed={closed}
+          negative={negative}
+          primaryItem={mainSlot}
+          extraItems={[
+            ...(withdrawItem ? [withdrawItem] : []),
+            ...secondaryItems,
+            ...slotActions.map(actionItem),
+          ]}
+          showTime={showTime}
+          pressStatusNode={pressStatusNode}
         />
-      ) : null}
-      {press && !press.canSubmit ? (
-        <TaskPressStatus
-          pressed={press.pressed}
-          total={press.total}
-          participants={pressedParticipants}
-          onOpenStatuses={() => setAnalyticsOpen(true)}
+      ) : (
+        <DesktopTaskActionBar
+          task={task}
+          closed={closed}
+          negative={negative}
+          primaryItem={primaryItem}
+          mainActionItem={mainAction ? actionItem(mainAction) : null}
+          withdrawItem={withdrawItem}
+          secondaryItems={secondaryItems}
+          actionItems={slotActions.map(actionItem)}
+          pressStatusNode={pressStatusNode}
+          showTime={showTime}
         />
-      ) : null}
-      <span className="ml-auto" />
-      {showTime ? <TaskTimerButton task={task} /> : null}
+      )}
     </div>
   );
 }

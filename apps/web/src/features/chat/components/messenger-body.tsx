@@ -1,14 +1,8 @@
-import { Megaphone, Plus, Search, SquarePen, Users, X } from 'lucide-react';
+import { Plus, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ui, type ConversationListItem, type UserListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@nodus/ui/components/dropdown-menu';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { Input } from '@nodus/ui/components/input';
 import { cn } from '@nodus/ui/lib/utils';
@@ -31,6 +25,7 @@ import { prefetchStickerPacks } from '../../../shared/chat/sticker-api.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 import { useConversations } from '../api/chat-api.js';
 import { ChatCreateDialog, type CreateConversationKind } from './chat-create-dialog.js';
+import { ChatCreateTrigger } from './chat-create-trigger.js';
 import { MessengerPeopleMatches } from './messenger-people-matches.js';
 import { ChatSettings } from './chat-settings.js';
 import { ChatWorkspace } from './chat-workspace.js';
@@ -280,32 +275,7 @@ export function MessengerBody({
               сущностей рождаются с сущностью, попап мессенджера там неуместен).
               Вкладка «Настройка» уходит выше и кнопки не имеет. */}
               {tab === 'chats' ? (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="ml-1.5 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
-                      aria-label={ui.chat.createChat}
-                      title={ui.chat.createChat}
-                    >
-                      <SquarePen className="size-4" strokeWidth={1.75} />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  {/* Попап команд: ЛЕВАЯ кромка попапа = левая кромка кнопки
-                  (вердикт владельца 24.09: align start без смещения). */}
-                  <DropdownMenuContent align="start" className="w-56">
-                    <DropdownMenuItem onClick={() => setCreateKind('group')}>
-                      <Users className="size-4" strokeWidth={1.75} />
-                      {ui.chat.createGroupChat}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => setCreateKind('project_channel')}>
-                      <Megaphone className="size-4" strokeWidth={1.75} />
-                      {ui.chat.createChannel}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <ChatCreateTrigger onSelectKind={setCreateKind} />
               ) : (
                 <Button
                   type="button"

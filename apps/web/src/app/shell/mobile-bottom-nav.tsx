@@ -1,4 +1,4 @@
-import { House, ListTodo, Mail, MessageSquare } from 'lucide-react';
+import { ListTodo, Mail, MessageSquare } from 'lucide-react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -44,8 +44,9 @@ export interface MobileBottomNavProps {
 }
 
 /**
- * Мобильная нижняя панель навигации в зоне большого пальца (ровно 5 пунктов, #1283):
- * Главная · Задачи (бейдж) · Письма (бейдж) · Чаты (бейдж) · Меню (аватар сотрудника).
+ * Мобильная нижняя панель навигации в зоне большого пальца (ровно 4 пункта, #1283):
+ * Задачи (бейдж) · Письма (бейдж) · Чаты (бейдж) · Меню (аватар сотрудника).
+ * Страница «Главная» на телефоне отключена — старт сразу в «Чатах».
  * - Учитывает `safe-area-inset-bottom` (минимум 8px).
  * - При открытой клавиатуре прячется через `html[data-keyboard-open] [data-mobile-bottom-nav]`.
  * - Одинаковый `font-medium` в активном/неактивном состояниях (`Δx = 0px`, `Δh = 0px`),
@@ -68,15 +69,6 @@ export function MobileBottomNav({ menuOpen, onToggleMenu, onCloseMenu }: MobileB
   );
 
   const items = [
-    {
-      id: 'home',
-      to: '/home' as const,
-      label: ui.mobile.nav.home,
-      icon: House,
-      active: !menuOpen && (pathname === '/home' || pathname === '/'),
-      badge: 0,
-      visible: true,
-    },
     {
       id: 'tasks',
       to: '/tasks' as const,

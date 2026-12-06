@@ -1,7 +1,6 @@
-import { MessageSquare, Waypoints } from 'lucide-react';
+import { Waypoints } from 'lucide-react';
 import type { TaskDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
@@ -31,7 +30,6 @@ export function TaskCardDataPanel({
   showBranch,
   branchOpen,
   onToggleBranch,
-  onOpenChat,
 }: {
   task: TaskDetail;
   layout: TaskCardLayoutView;
@@ -40,7 +38,7 @@ export function TaskCardDataPanel({
   showBranch: boolean;
   branchOpen: boolean;
   onToggleBranch: () => void;
-  /** Мобильная кнопка быстрого перехода в чат задачи из Sticky Action Bar (#1283). */
+  /** Необязательный обработчик перехода в чат задачи (зарезервировано для совместимости). */
   onOpenChat?: () => void;
 }) {
   const isMobile = useIsMobile();
@@ -78,15 +76,13 @@ export function TaskCardDataPanel({
         {layout.blockVisible('result') ? <TaskResultSection task={task} /> : null}
       </CardDataColumn>
 
-      {/* Замоноличенный нижний бар: главные кнопки движения/завершения всегда
-          под рукой, не уезжают со скроллом (модель Битрикса). Высота h-16 =
-          высоте композера чата: их верхние линии образуют ОДНУ горизонталь
-          через границу зон (вердикт владельца). */}
+      {/* Замоноличенный нижний бар: на мобильном всегда ровно 1 стабильная строка
+          кнопок процесса + таймер, без лишней дублирующей кнопки «Чат задачи». */}
       <div
         className={cn(
           'flex shrink-0 items-center border-t border-border bg-card',
           isMobile
-            ? 'min-h-16 flex-wrap gap-2 px-3 py-2.5 pb-[max(env(safe-area-inset-bottom,0px),10px)]'
+            ? 'min-h-16 px-3 py-2.5 pb-[max(env(safe-area-inset-bottom,0px),10px)]'
             : 'h-16 px-5',
         )}
       >
@@ -95,18 +91,6 @@ export function TaskCardDataPanel({
           showTime={layout.blockVisible('time')}
           onOpenSubtask={onOpenSubtask}
         />
-        {isMobile && onOpenChat ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onOpenChat}
-            className="h-10 w-full gap-2"
-          >
-            <MessageSquare className="size-4" strokeWidth={1.75} />
-            {ui.mobile.card.openTaskChat}
-          </Button>
-        ) : null}
       </div>
     </>
   );

@@ -150,26 +150,28 @@ export function MobileMenuSheet({ open, onOpenChange }: MobileMenuSheetProps) {
   return (
     <AdaptiveSheet open={open} onOpenChange={onOpenChange} title={ui.mobile.menu.title}>
       <div className="flex flex-col gap-5 px-4 py-4">
-        {/* Карточка текущего сотрудника */}
+        {/* Центрированная карточка профиля текущего сотрудника (как в мобильном рефе) */}
         {user ? (
           <button
             type="button"
             onClick={openOwnProfile}
-            className="flex min-h-16 w-full items-center gap-3 rounded-xl border border-border bg-muted/40 p-3 text-left transition-colors active:bg-accent"
+            className="flex w-full flex-col items-center gap-2 rounded-2xl border border-border bg-muted/45 px-4 py-5 text-center transition-colors active:bg-accent"
           >
             <PersonAvatarById
               userId={user.id}
               name={user.displayName}
               decorative
-              className="size-12 shrink-0 ring-1 ring-primary/60"
+              className="size-16 shrink-0 text-xl ring-1 ring-border"
             />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-base font-semibold text-foreground">{user.displayName}</p>
-              <p className="truncate text-xs text-muted-foreground">
+            <div className="flex max-w-full flex-col items-center gap-0.5">
+              <span className="flex max-w-full items-center gap-1 text-base font-semibold text-foreground">
+                <span className="truncate">{user.displayName}</span>
+                <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+              </span>
+              <span className="max-w-full truncate text-xs text-muted-foreground">
                 {user.email || ui.mobile.menu.openProfile}
-              </p>
+              </span>
             </div>
-            <ChevronRight className="size-5 shrink-0 text-muted-foreground" />
           </button>
         ) : null}
 

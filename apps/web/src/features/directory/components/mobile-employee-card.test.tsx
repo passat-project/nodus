@@ -114,6 +114,31 @@ describe('MobileEmployeeCard', () => {
     expect(screen.getByTestId('emp-projects')).toBeTruthy();
   });
 
+  it('в собственном профиле скрывает кнопки «Написать» и «Позвонить» (#1283)', () => {
+    render(
+      <MobileEmployeeCard
+        card={baseCard}
+        listItem={listItem}
+        users={[listItem]}
+        manager={undefined}
+        subordinates={[]}
+        deputyIds={new Set()}
+        presenceStatus="online"
+        isOwnCard
+        canManage={false}
+        tasks={[]}
+        projects={[]}
+        chat={null}
+        onEnsureChatLoaded={vi.fn()}
+        onCreateTask={vi.fn()}
+        onCloseCard={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: ui.mobile.card.writeMessage })).toBeNull();
+    expect(screen.queryByRole('link', { name: ui.mobile.card.call })).toBeNull();
+  });
+
   it('для приглашённого сотрудника оставляет только вкладку «Профиль»', () => {
     render(
       <MobileEmployeeCard

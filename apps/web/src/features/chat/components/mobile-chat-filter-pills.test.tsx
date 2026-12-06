@@ -26,7 +26,7 @@ describe('MobileChatFilterPills', () => {
     expect(screen.getByText('4')).toBeTruthy();
     expect(screen.getByText('2')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(ui.chat.tabTaskChats) }));
+    fireEvent.click(screen.getByRole('tab', { name: new RegExp(ui.chat.tabTaskChats) }));
     expect(onTabChange).toHaveBeenCalledWith('tasks');
   });
 });

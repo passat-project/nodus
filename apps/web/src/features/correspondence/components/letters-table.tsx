@@ -194,15 +194,19 @@ export function LettersTable({ box }: { box: LetterBox }) {
                   <FilePlus2 data-icon="inline-start" />
                   {ui.common.create}
                 </Button>
-                <NewBoxModeToggle
-                  closedUnregistered={closedUnregistered}
-                  onChange={setClosedUnregistered}
-                />
+                {/* На мобильном скрываем узкоканцелярский переключатель «Закрытые без регистрации»,
+                    чтобы не перегружать верхнюю строку экрана (#1283). */}
+                {!isMobile ? (
+                  <NewBoxModeToggle
+                    closedUnregistered={closedUnregistered}
+                    onChange={setClosedUnregistered}
+                  />
+                ) : null}
               </div>
             ) : box === 'outgoing' ? (
               <Button onClick={() => setOutgoingOpen(true)} className="shrink-0">
                 <FilePlus2 data-icon="inline-start" />
-                {ui.letters.outgoing.createButton}
+                {isMobile ? ui.common.create : ui.letters.outgoing.createButton}
               </Button>
             ) : undefined
           }
