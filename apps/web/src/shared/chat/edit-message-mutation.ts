@@ -20,6 +20,7 @@ export function useEditMessage(conversationId: string, draftScope?: string) {
         method: 'PATCH',
         body: {
           text: vars.text,
+          ...(vars.textFormat !== undefined ? { textFormat: vars.textFormat } : {}),
           // attachmentIds есть = полный итоговый состав из окна правки
           // (#188); отсутствует = инлайн-правка текста, состав не трогаем.
           ...(vars.attachmentIds !== undefined ? { attachmentIds: vars.attachmentIds } : {}),
@@ -39,6 +40,7 @@ export function useEditMessage(conversationId: string, draftScope?: string) {
       mapMessage(qc, conversationId, vars.messageId, (m) => ({
         ...m,
         text: vars.text,
+        ...(vars.textFormat !== undefined ? { textFormat: vars.textFormat } : {}),
         editedAt: new Date().toISOString(),
         readAt: null,
         ...(vars.optimisticAttachments !== undefined

@@ -94,6 +94,11 @@ export class FavoriteCardMapper {
         threadRootId: message.threadRootId,
         author: refs.get(message.authorId) ?? fallbackRef(message.authorId),
         text: tombstone ? '' : message.text,
+        textFormat: tombstone
+          ? 'plain'
+          : ((message.textFormat === 'markdown'
+              ? 'markdown'
+              : 'plain') as FavoriteCard['textFormat']),
         attachments: tombstone
           ? []
           : (attachmentsByMessage.get(row.messageId) ?? []).map((a): MessageAttachment =>

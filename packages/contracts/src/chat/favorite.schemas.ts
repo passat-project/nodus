@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
+import { messageTextFormatSchema } from '../rich-text/rich-text.schemas.js';
 import { conversationTypeSchema } from './chat.schemas.js';
 import { messageAttachmentSchema } from './chat-attachment.schemas.js';
 
@@ -33,6 +34,8 @@ export const favoriteCardSchema = z.object({
   author: userRefSchema,
   /** Контент оригинала (правки отражаются — значение на момент выдачи). */
   text: z.string(),
+  /** Формат текста оригинала (#720, ADR-0063): plain для исторических, markdown для новых. */
+  textFormat: messageTextFormatSchema.optional(),
   attachments: z.array(messageAttachmentSchema),
   editedAt: z.iso.datetime().nullable(),
   /** Оригинал удалён (#163): карточка гаснет в «Сообщение удалено». */

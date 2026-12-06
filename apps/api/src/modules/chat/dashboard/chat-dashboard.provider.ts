@@ -1,11 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type {
-  AuthUser,
-  DashboardOpenChannel,
-  DashboardSourceKind,
-  NewsFeedItem,
-  WidgetQueryBody,
-  WidgetQueryResult,
+import {
+  stripMentionTokens,
+  stripRichTextToPlain,
+  type AuthUser,
+  type DashboardOpenChannel,
+  type DashboardSourceKind,
+  type NewsFeedItem,
+  type WidgetQueryBody,
+  type WidgetQueryResult,
 } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
@@ -114,6 +116,7 @@ export class ChatDashboardProvider implements DashboardSourceProvider {
         id: true,
         seq: true,
         text: true,
+        textFormat: true,
         authorId: true,
         createdAt: true,
         _count: { select: { attachments: true } },
@@ -142,7 +145,8 @@ export class ChatDashboardProvider implements DashboardSourceProvider {
     const items: NewsFeedItem[] = messages.map((m) => ({
       id: m.id,
       seq: Number(m.seq),
-      text: m.text,
+      // Виджет новостей на Главной показывает плоский текст — очищаем разметку (#720).
+      text: m.textFormat === 'markdown' ? stripRichTextToPlain(m.text) : stripMentionTokens(m.text),
       author: refMap.get(m.authorId) ?? {
         id: m.authorId,
         displayName: 'Сотрудник',

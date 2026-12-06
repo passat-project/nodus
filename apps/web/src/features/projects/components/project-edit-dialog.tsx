@@ -21,9 +21,9 @@ import {
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
-import { Textarea } from '@nodus/ui/components/textarea';
 
 import { ApiError } from '../../../shared/api-client.js';
+import { RichTextEditor } from '../../../shared/rich-text/rich-text-editor.js';
 import { useProjectTypes } from '../../../shared/api/projects-list.js';
 import { definitionsForTarget } from '../../../shared/custom-fields/module-target.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
@@ -218,13 +218,13 @@ export function ProjectEditDialog({
                     return <ProjectDeadlineField value={endDate} onChange={setEndDate} />;
                   case 'description':
                     return (
-                      <Textarea
+                      <RichTextEditor
                         value={description}
-                        onChange={(event) => setDescription(event.target.value)}
+                        onChange={setDescription}
                         placeholder={ui.projects.fieldDescription}
-                        aria-label={ui.projects.fieldDescription}
-                        rows={3}
-                        className="text-sm"
+                        ariaLabel={ui.projects.fieldDescription}
+                        maxLength={2000}
+                        minHeightClass="min-h-24"
                       />
                     );
                   default:

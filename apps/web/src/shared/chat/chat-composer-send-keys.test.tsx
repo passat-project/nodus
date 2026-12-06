@@ -39,6 +39,7 @@ function mountComposer(onSubmit: (submit: ComposerSubmit) => void = () => {}) {
         placeholder: 'Поле ввода',
         focusId: KEY,
         conversationId: CONV,
+        formattingEnabled: false,
         onSubmit,
       }),
     ),

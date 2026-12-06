@@ -1,4 +1,9 @@
-import { stripMentionTokens, truncateMentionText } from '@nodus/contracts';
+import {
+  stripMentionTokens,
+  stripRichTextToPlain,
+  truncateMentionText,
+  type MessageTextFormat,
+} from '@nodus/contracts';
 
 import type { ReplySnapshotValue } from './message-reply-preview.js';
 
@@ -8,6 +13,8 @@ export const REPLY_SNIPPET_MAX = 160;
 export interface ReplyOriginalInput {
   authorId: string;
   text: string;
+  /** Формат текста оригинала (#720, ADR-0063): markdown чистится до plain в цитате. */
+  textFormat?: MessageTextFormat;
   deleted: boolean;
   /** Вид первого вложения — подпись «Фото»/«Видео»/«Голосовое»/«Файл»/«Стикер» в цитате без текста. */
   attachmentKind: 'image' | 'video' | 'voice' | 'file' | 'sticker' | null;
@@ -26,8 +33,9 @@ export interface ReplyOriginalInput {
  *  в выделении браузера). Пробелы — ДО токенов (подпись не содержит
  *  перевода строки: схлопнутый `\n` иначе собрал бы токен заново), токены —
  *  до неподвижной точки (снятие внешнего токена не должно склеить новый). */
-function displayText(text: string): string {
-  let out = text.replace(/\s+/g, ' ');
+function displayText(text: string, format: MessageTextFormat = 'plain'): string {
+  const source = format === 'markdown' ? stripRichTextToPlain(text) : text;
+  let out = source.replace(/\s+/g, ' ');
   for (let i = 0; i < 8; i += 1) {
     const next = stripMentionTokens(out);
     if (next === out) break;
@@ -36,19 +44,14 @@ function displayText(text: string): string {
   return out.replace(/\s+/g, ' ').trim();
 }
 
-/**
- * Частичная цитата (#346, модель Telegram Replies 2.0) — фрагмент
- * ОТОБРАЖАЕМОГО текста оригинала: клиент присылает выделение из пузыря.
- * Возвращает каноническую форму (её и хранить: сверенная строка =
- * сохранённая, без токенов и невидимых символов) или null, если фрагмента
- * в оригинале нет. Выделение ЧЕРЕЗ ссылку на сущность, которую пузырь
- * заменил карточкой, не засчитывается — ответ на всё сообщение: склейка
- * слов по обе стороны скрытой ссылки дала бы фразу, которой автор не писал.
- */
-export function canonicalQuote(originalText: string, quoteText: string): string | null {
-  const quote = displayText(quoteText);
+export function canonicalQuote(
+  originalText: string,
+  quoteText: string,
+  format: MessageTextFormat = 'plain',
+): string | null {
+  const quote = displayText(quoteText, 'plain');
   if (quote.length === 0) return null;
-  return displayText(originalText).includes(quote) ? quote : null;
+  return displayText(originalText, format).includes(quote) ? quote : null;
 }
 
 /**
@@ -77,12 +80,17 @@ export function buildReplySnapshot(
       stickerMime: null,
     };
   }
-  // Токен-знающая обрезка (#224): срез по границам сегментов — замороженный
-  // снапшот никогда не хранит огрызок `@[Имя](user:…` (цитата без кода).
+  const format: MessageTextFormat = original.textFormat ?? 'plain';
+  // Для markdown-оригинала снимаем разметку до усечения, чтобы в сниппете
+  // цитаты не появлялись сырые `**`, `++`, `{c:red}` (#720).
+  const previewText =
+    format === 'markdown'
+      ? Array.from(stripRichTextToPlain(original.text)).slice(0, REPLY_SNIPPET_MAX).join('')
+      : truncateMentionText(original.text, REPLY_SNIPPET_MAX);
   return {
     authorId: original.authorId,
-    text: truncateMentionText(original.text, REPLY_SNIPPET_MAX),
-    quoteText: quoteText ? quoteSnippet(original.text, quoteText) : null,
+    text: previewText,
+    quoteText: quoteText ? quoteSnippet(original.text, quoteText, format) : null,
     attachmentKind: original.attachmentKind,
     ...(original.attachmentKind === 'voice'
       ? { voiceDurationMs: original.voiceDurationMs ?? null }
@@ -93,7 +101,11 @@ export function buildReplySnapshot(
   };
 }
 
-function quoteSnippet(originalText: string, quoteText: string): string | null {
-  const quote = canonicalQuote(originalText, quoteText);
+function quoteSnippet(
+  originalText: string,
+  quoteText: string,
+  format: MessageTextFormat = 'plain',
+): string | null {
+  const quote = canonicalQuote(originalText, quoteText, format);
   return quote === null ? null : Array.from(quote).slice(0, REPLY_SNIPPET_MAX).join('');
 }

@@ -1,5 +1,10 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { chatMessageSentPayloadSchema, stripMentionTokens, ui } from '@nodus/contracts';
+import {
+  chatMessageSentPayloadSchema,
+  stripMentionTokens,
+  stripRichTextToPlain,
+  ui,
+} from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
 import { isUserActive } from '../attention/attention-store.js';
@@ -109,7 +114,11 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
     // Превью: текст сообщения; без текста — метка вложения («Фотография»),
     // попап красит её акцентом (модель Telegram, фидбек 08.10).
     const attachments = incoming.attachments ?? [];
-    const text = stripMentionTokens(incoming.text).trim();
+    const text = (
+      incoming.textFormat === 'markdown'
+        ? stripRichTextToPlain(incoming.text)
+        : stripMentionTokens(incoming.text)
+    ).trim();
     let preview: string;
     let previewAttachment = false;
     if (text) {

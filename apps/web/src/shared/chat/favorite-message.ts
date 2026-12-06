@@ -18,6 +18,7 @@ export function toFavoriteMessage(card: FavoriteCard): ChatMessage {
     clientMessageId: card.messageId,
     author: card.author,
     text: card.text,
+    textFormat: card.textFormat,
     replyToId: null,
     reply: null,
     threadRootId: null,

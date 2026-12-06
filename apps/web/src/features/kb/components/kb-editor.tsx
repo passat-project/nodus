@@ -20,6 +20,12 @@ import {
 import { KbEditorToolbar } from './kb-editor-toolbar.js';
 import { createKbSafeImageExtension } from './kb-safe-image-extension.js';
 import { detectKbSlashState, KbSlashMenu, type SlashMenuState } from './kb-slash-menu.js';
+import {
+  NodusHighlight,
+  NodusTextColor,
+  NodusUnderline,
+} from '../../../shared/rich-text/rich-text-extensions.js';
+import '../../../shared/rich-text/rich-text.css';
 import './kb-editor.css';
 
 export type { KbVersionConflictInfo } from './kb-editor-helpers.js';
@@ -127,12 +133,22 @@ export function KbEditor({
     [mode, onUploadFile],
   );
 
+  /** Обрабатывает вставку или перетаскивание изображений в визуальный редактор БЗ. */
+  const uploadDroppedImages = (list: FileList | undefined, event: Event): boolean => {
+    const files = Array.from(list ?? []).filter((f) => f.type.startsWith('image/'));
+    if (files.length === 0) return false;
+    event.preventDefault();
+    files.forEach((file) => void handleImageUpload(file, editor));
+    return true;
+  };
+
   const editor = useEditor({
     // Ререндер на транзакции обязателен в Tiptap v3 для актуального состояния тулбара,
     // меню действий таблицы (строки/столбцы) и плавающей панели выделения.
     shouldRerenderOnTransaction: true,
     extensions: [
       StarterKit.configure({
+        underline: false,
         link: {
           openOnClick: false,
           autolink: true,
@@ -141,6 +157,9 @@ export function KbEditor({
       Markdown.configure({
         markedOptions: { gfm: true, breaks: false },
       }),
+      NodusUnderline,
+      NodusTextColor,
+      NodusHighlight,
       Table.configure({ resizable: false }),
       TableRow,
       TableHeader,
@@ -157,24 +176,8 @@ export function KbEditor({
       attributes: {
         class: 'kb-prosemirror',
       },
-      handlePaste: (_view, event) => {
-        const files = Array.from(event.clipboardData?.files ?? []).filter((f) =>
-          f.type.startsWith('image/'),
-        );
-        if (files.length === 0) return false;
-        event.preventDefault();
-        files.forEach((file) => void handleImageUpload(file, editor));
-        return true;
-      },
-      handleDrop: (_view, event) => {
-        const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
-          f.type.startsWith('image/'),
-        );
-        if (files.length === 0) return false;
-        event.preventDefault();
-        files.forEach((file) => void handleImageUpload(file, editor));
-        return true;
-      },
+      handlePaste: (_view, event) => uploadDroppedImages(event.clipboardData?.files, event),
+      handleDrop: (_view, event) => uploadDroppedImages(event.dataTransfer?.files, event),
     },
     onUpdate: ({ editor: current, transaction }) => {
       if (transaction.docChanged) setBodyEdited(true);
@@ -209,16 +212,11 @@ export function KbEditor({
     async (forceOverwrite = false) => {
       const trimmedTitle = title.trim();
       if (!trimmedTitle) return;
-      const contentMarkdown =
-        mode === 'visual' && editor
-          ? normalizeFileUrls(editor.getMarkdown(), [
-              ...attachmentsRef.current,
-              ...uploadedAttachmentsRef.current,
-            ])
-          : normalizeFileUrls(rawMarkdown, [
-              ...attachmentsRef.current,
-              ...uploadedAttachmentsRef.current,
-            ]);
+      const rawSource = mode === 'visual' && editor ? editor.getMarkdown() : rawMarkdown;
+      const contentMarkdown = normalizeFileUrls(rawSource, [
+        ...attachmentsRef.current,
+        ...uploadedAttachmentsRef.current,
+      ]);
       await onSave({
         title: trimmedTitle,
         contentMarkdown,

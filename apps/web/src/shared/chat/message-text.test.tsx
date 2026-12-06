@@ -91,4 +91,24 @@ describe('Автолинк http(s)-ссылок (#212 ревизия: ссылк
     expect(container.querySelector('button')?.textContent).toBe('Борис');
     expect(container.querySelector('a[href="https://a.dev"]')).not.toBeNull();
   });
+
+  it('textFormat="plain" сохраняет инженерные символы буквально, а "markdown" рендерит разметку (#720)', () => {
+    const { container: plainC } = render(
+      <MessageText text="> 500 кПа **жирный**" textFormat="plain" />,
+    );
+    expect(plainC.querySelector('blockquote')).toBeNull();
+    expect(plainC.querySelector('strong')).toBeNull();
+    expect(plainC.textContent).toContain('> 500 кПа **жирный**');
+
+    const { container: mdC } = render(
+      <MessageText
+        text="**Срочно** ++проверить++ {c:red}отметку{/c} @[Борис](user:11111111-1111-4111-8111-111111111111)"
+        textFormat="markdown"
+      />,
+    );
+    expect(mdC.querySelector('strong')?.textContent).toBe('Срочно');
+    expect(mdC.querySelector('u[data-rt-u]')?.textContent).toBe('проверить');
+    expect(mdC.querySelector('span[data-rt-color="red"]')?.textContent).toBe('отметку');
+    expect(mdC.querySelector('button')?.textContent).toBe('Борис');
+  });
 });

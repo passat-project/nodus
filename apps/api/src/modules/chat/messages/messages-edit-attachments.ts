@@ -239,6 +239,7 @@ export async function emitMessageEditedEvent(
       editedAt: updated.editedAt!.toISOString(),
       authorId: userId,
       text: updated.text,
+      textFormat: updated.textFormat === 'markdown' ? 'markdown' : 'plain',
       seq: Number(updated.seq),
       threadRootId: updated.threadRootId,
       mentionedUserIds: nextMentioned,

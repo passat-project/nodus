@@ -1,7 +1,7 @@
 import { BellOff, Clock, EyeOff, Pin } from 'lucide-react';
 import { Fragment, useRef } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
-import { stripMentionTokens, ui } from '@nodus/contracts';
+import { stripMentionTokens, stripRichTextToPlain, ui } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -48,6 +48,14 @@ import { ConversationMenu } from './conversation-menu.js';
  *  «Печатает…» (#104 раунд 2, модель Telegram: и в шапке, и в списке) —
  *  ВЫШЕ превью и черновика на время TTL; direct — «печатает…», группы/
  *  каналы — «Имя печатает…»; своя печать не показывается. */
+/** Подписи превью вложений в списке бесед по типу файла. */
+const ATTACH_PREVIEW: Record<string, string> = {
+  image: ui.chat.quotePhoto,
+  video: ui.chat.quoteVideo,
+  voice: ui.chat.voice,
+  sticker: ui.chat.stickerPreview,
+};
+
 function RowPreview({ conversation }: { conversation: ConversationListItem }) {
   const meId = useAuthStore((s) => s.user?.id);
   const typing = useTypingStore((s) => s.entries[conversation.id] ?? null);
@@ -65,29 +73,21 @@ function RowPreview({ conversation }: { conversation: ConversationListItem }) {
     return (
       <span className="truncate text-xs">
         <span className="font-medium text-destructive">{ui.chat.draftLabel}:</span>{' '}
-        {stripMentionTokens(preview)}
+        {stripRichTextToPlain(preview)}
       </span>
     );
   }
   const last = conversation.lastMessage;
-  const text = last
-    ? last.deletedAt
+  const attachKind = last?.attachments[0]?.kind;
+  const attachFallback = attachKind ? (ATTACH_PREVIEW[attachKind] ?? ui.chat.quoteFile) : '';
+  // Превью списка — однострочный truncate без сырой разметки и токенов упоминаний (#720).
+  const text = !last
+    ? ''
+    : last.deletedAt
       ? ui.chat.deletedPlaceholder
-      : // Превью списка — однострочный truncate: упоминание отображаемым
-        // текстом (канон Telegram), чипы только в ленте.
-        stripMentionTokens(last.text) ||
-        (last.attachments[0]?.kind === 'image'
-          ? ui.chat.quotePhoto
-          : last.attachments[0]?.kind === 'video'
-            ? ui.chat.quoteVideo
-            : last.attachments[0]?.kind === 'voice'
-              ? ui.chat.voice
-              : last.attachments[0]?.kind === 'sticker'
-                ? ui.chat.stickerPreview
-                : last.attachments[0]
-                  ? ui.chat.quoteFile
-                  : '')
-    : '';
+      : (last.textFormat === 'markdown'
+          ? stripRichTextToPlain(last.text)
+          : stripMentionTokens(last.text)) || attachFallback;
   return <span className="truncate text-xs text-muted-foreground">{text}</span>;
 }
 export function ConversationList({

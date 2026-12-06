@@ -67,6 +67,8 @@ export class MessagesWriteRepository {
       authorId: string;
       clientMessageId: string;
       text: string;
+      /** Формат текста сообщения (#720, ADR-0063): plain | markdown. */
+      textFormat?: string;
       replyToId: string | null;
       replySnapshot: object | null;
       threadRootId: string | null;
@@ -98,7 +100,7 @@ export class MessagesWriteRepository {
       input.payload === undefined || input.payload === null ? null : JSON.stringify(input.payload);
     const rows = await tx.$queryRaw<MessageRow[]>(Prisma.sql`
       INSERT INTO messages (
-        id, conversation_id, seq, author_id, client_message_id, text,
+        id, conversation_id, seq, author_id, client_message_id, text, text_format,
         kind, payload,
         reply_to_id, reply_snapshot, thread_root_id,
         fwd_conversation_id, fwd_message_id, fwd_author_id, fwd_thread_root_id,
@@ -106,7 +108,7 @@ export class MessagesWriteRepository {
         created_at, updated_at
       ) VALUES (
         ${input.id}::uuid, ${input.conversationId}::uuid, ${input.seq}::bigint,
-        ${input.authorId}::uuid, ${input.clientMessageId}, ${input.text},
+        ${input.authorId}::uuid, ${input.clientMessageId}, ${input.text}, ${input.textFormat ?? 'plain'},
         ${input.kind ?? 'text'}, ${payload}::jsonb,
         ${input.replyToId}::uuid, ${snapshot}::jsonb, ${input.threadRootId}::uuid,
         ${input.fwd?.conversationId ?? null}::uuid, ${input.fwd?.messageId ?? null}::uuid,

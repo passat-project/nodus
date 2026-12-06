@@ -178,6 +178,7 @@ export class MessageDtoMapper {
         clientMessageId: row.clientMessageId,
         author: refs.get(row.authorId) ?? fallbackRef(row.authorId),
         text: tombstone ? '' : row.text,
+        textFormat: tombstone ? 'plain' : row.textFormat === 'markdown' ? 'markdown' : 'plain',
         replyToId: row.replyToId,
         reply: tombstone ? null : buildReplyPreview(row, refs, originalById, this.signedUrls),
         threadRootId: row.threadRootId,
@@ -261,6 +262,7 @@ export class MessageDtoMapper {
       clientMessageId: row.clientMessageId,
       author: refs.get(row.authorId) ?? fallbackRef(row.authorId),
       text: row.text,
+      textFormat: row.textFormat === 'markdown' ? 'markdown' : 'plain',
       replyToId: row.replyToId,
       reply: buildReplyPreview(row, refs, originalById, this.signedUrls),
       threadRootId: row.threadRootId,
@@ -318,10 +320,8 @@ export class MessageDtoMapper {
       if (snapshot?.authorId) ids.add(snapshot.authorId);
       if (row.fwdAuthorId) ids.add(row.fwdAuthorId);
     }
-    const refs = new Map<string, UserRef>();
     const loaded = await this.userProfiles.findRefs([...ids]);
-    for (const ref of loaded) refs.set(ref.id, ref);
-    return refs;
+    return new Map(loaded.map((ref) => [ref.id, ref]));
   }
 }
 

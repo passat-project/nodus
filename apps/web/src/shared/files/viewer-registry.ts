@@ -42,6 +42,7 @@ const PLAIN_TEXT_EXTENSIONS = new Set([
   'txt',
   'log',
   'md',
+  'markdown',
   'json',
   'xml',
   'yml',

@@ -8,6 +8,32 @@ vi.mock('../api-client.js', () => ({
   api: vi.fn(async () => ({})),
 }));
 
+// Полифил геометрии для ProseMirror scrollToSelection в jsdom (#720).
+if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
+  Range.prototype.getClientRects = () =>
+    ({
+      length: 0,
+      item: () => null,
+      [Symbol.iterator]: [][Symbol.iterator],
+    }) as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+}
+if (typeof Element !== 'undefined' && !Element.prototype.getClientRects) {
+  Element.prototype.getClientRects = () =>
+    ({
+      length: 0,
+      item: () => null,
+      [Symbol.iterator]: [][Symbol.iterator],
+    }) as unknown as DOMRectList;
+}
+
+/** Вводит текст в визуальное поле подписи RichChatField через paste. */
+function typeIntoCaption(field: HTMLElement, text: string): void {
+  fireEvent.paste(field, {
+    clipboardData: { getData: (type: string) => (type === 'text/plain' ? text : '') },
+  });
+}
+
 import { AttachSendDialogHost } from './attach-send-dialog.js';
 import { useChatDrafts, type PendingAttachment } from './chat-drafts.js';
 import type { ComposerSubmit } from './composer-submit.js';
@@ -98,9 +124,9 @@ describe('attach-send-dialog: @упоминания подписи (#239)', () =
     useAttachSendDialog.getState().open(KEY, wire);
     renderDialog();
 
-    const field = screen.getByPlaceholderText(ui.chat.attachCaption) as HTMLTextAreaElement;
-    // Display-текст, не сырая разметка (#239: раньше поле показывало токен).
-    expect(field.value).toBe('Привет Алиса Тест');
+    const field = screen.getByRole('textbox', { name: ui.chat.attachCaption });
+    // Display-текст, не сырая разметка (#239/#720: чип вместо токена).
+    expect(field.textContent).toBe('Привет Алиса Тест');
 
     fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
     await waitFor(() => expect(payloads[0]?.text).toBe(wire));
@@ -112,8 +138,8 @@ describe('attach-send-dialog: @упоминания подписи (#239)', () =
     useAttachSendDialog.getState().open(KEY, '');
     renderDialog();
 
-    const field = screen.getByPlaceholderText(ui.chat.attachCaption) as HTMLTextAreaElement;
-    fireEvent.change(field, { target: { value: '@' } });
+    const field = screen.getByRole('textbox', { name: ui.chat.attachCaption });
+    typeIntoCaption(field, '@');
 
     const list = await screen.findByRole('listbox');
     // Портал: обрезать панель overflow окна больше нечему.
@@ -142,8 +168,8 @@ describe('attach-send-dialog: @упоминания подписи (#239)', () =
     useAttachSendDialog.getState().open(KEY, '');
     renderDialog();
 
-    const field = screen.getByPlaceholderText(ui.chat.attachCaption) as HTMLTextAreaElement;
-    fireEvent.change(field, { target: { value: '@' } });
+    const field = screen.getByRole('textbox', { name: ui.chat.attachCaption });
+    typeIntoCaption(field, '@');
     await screen.findByRole('listbox');
     // Esc гасит панель — «закрыто до этой позиции @» помнится хуком.
     fireEvent.keyDown(field, { key: 'Escape' });
@@ -154,10 +180,8 @@ describe('attach-send-dialog: @упоминания подписи (#239)', () =
     // открыть панель — состояние прошлой сессии не переносится.
     useChatDrafts.getState().addAttachments(KEY, [ready]);
     useAttachSendDialog.getState().open(KEY, '');
-    const field2 = (await screen.findByPlaceholderText(
-      ui.chat.attachCaption,
-    )) as HTMLTextAreaElement;
-    fireEvent.change(field2, { target: { value: '@' } });
+    const field2 = await screen.findByRole('textbox', { name: ui.chat.attachCaption });
+    typeIntoCaption(field2, '@');
     expect(await screen.findByRole('listbox')).toBeTruthy();
   });
 
@@ -171,15 +195,15 @@ describe('attach-send-dialog: @упоминания подписи (#239)', () =
     useAttachSendDialog.getState().open(KEY, '');
     renderDialog();
 
-    const field = screen.getByPlaceholderText(ui.chat.attachCaption) as HTMLTextAreaElement;
-    fireEvent.change(field, { target: { value: '@' } });
+    const field = screen.getByRole('textbox', { name: ui.chat.attachCaption });
+    typeIntoCaption(field, '@');
 
     // Первый кандидат — закреплённое «Все»; выбираем Алису.
     const aliceOption = (await screen.findByText('Алиса Тест')).closest('[role="option"]')!;
     fireEvent.mouseDown(aliceOption); // каретка остаётся в поле (канон панели)
 
-    await waitFor(() => expect(field.value).toBe('Алиса Тест '));
-    expect(field.value).not.toContain('@[');
+    await waitFor(() => expect(field.textContent).toBe('Алиса Тест '));
+    expect(field.textContent).not.toContain('@[');
 
     fireEvent.click(screen.getByRole('button', { name: 'Отправить' }));
     await waitFor(() => expect(payloads[0]?.text).toBe(`@[Алиса Тест](user:${ALICE_ID})`));

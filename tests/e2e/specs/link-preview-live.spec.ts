@@ -66,7 +66,7 @@ test.describe('живое превью ссылок (#212)', () => {
     const pageA = await contextA.newPage();
     await loginUi(pageA, ADMIN.email, ADMIN.password);
     await pageA.goto(`/chat/${conversationId}`);
-    const field = pageA.locator('textarea');
+    const field = pageA.getByRole('textbox', { name: /Написать сообщение/i });
     await field.click();
     await field.fill(`статья ${url} и внутренний ${ssrf}`);
     await field.press('Enter');

@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type {
   ChatMessage,
   MessageAttachment,
+  MessageTextFormat,
   Paginated,
   PollBlock,
   PollCreateBody,
@@ -29,6 +30,8 @@ import { enqueueSend } from './send-queue.js';
  *  (replyToId/quoteText + клиентский снапшот для temp). */
 export interface SendChatVars {
   text: string;
+  /** Формат текста сообщения (#720, ADR-0063). */
+  textFormat?: MessageTextFormat;
   threadRootId?: string | null;
   replyToId?: string | null;
   quoteText?: string | null;
@@ -84,6 +87,7 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
           idempotencyKey: vars.tempId,
           body: {
             text: vars.text,
+            ...(vars.textFormat !== undefined ? { textFormat: vars.textFormat } : {}),
             attachmentIds: vars.attachmentIds,
             attachmentRenames: vars.attachmentRenames,
             stickerId: vars.stickerId,
@@ -129,6 +133,7 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
           avatarUrl: meCard?.avatarUrl ?? null,
         },
         text: optimisticPoll?.view.question ?? vars.text,
+        textFormat: optimisticPoll ? 'plain' : (vars.textFormat ?? 'plain'),
         replyToId: optimisticPoll ? null : (vars.replyToId ?? null),
         reply: optimisticPoll ? null : (vars.reply ?? null),
         deletedAt: null,

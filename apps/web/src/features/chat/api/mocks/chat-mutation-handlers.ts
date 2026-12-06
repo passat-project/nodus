@@ -110,7 +110,9 @@ export const chatMutationHandlers = [
     // Паритет с бэком (#111): пересланную копию не правит даже переславший.
     if (message.forwardedFrom) return forbidden('Forwarded messages cannot be edited');
     const body = parsed.data;
-    let changed = message.text !== body.text;
+    const formatChanged =
+      body.textFormat !== undefined && body.textFormat !== (message.textFormat ?? 'plain');
+    let changed = message.text !== body.text || formatChanged;
     const touchesAttachments =
       body.attachmentIds !== undefined || body.attachmentRenames !== undefined;
     if (touchesAttachments && message.attachments.some((a) => a.sticker)) {
@@ -147,6 +149,7 @@ export const chatMutationHandlers = [
     }
     if (changed) {
       message.text = body.text;
+      if (body.textFormat !== undefined) message.textFormat = body.textFormat;
       message.editedAt = new Date().toISOString();
       message.readAt = null;
       // Упоминания пересчитываются по итоговому тексту (#176, паритет

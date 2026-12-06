@@ -87,9 +87,19 @@ describe('ChatDashboardProvider (#1201)', () => {
           id: 'm-1',
           seq: BigInt(42),
           text: 'Доброе утро, коллеги!',
+          textFormat: 'plain',
           authorId: 'u1',
           createdAt: new Date('2026-12-02T08:00:00.000Z'),
           _count: { attachments: 2 },
+        },
+        {
+          id: 'm-2',
+          seq: BigInt(41),
+          text: '**Срочный** ++отчёт++ {c:red}готов{/c}',
+          textFormat: 'markdown',
+          authorId: 'u1',
+          createdAt: new Date('2026-12-02T07:55:00.000Z'),
+          _count: { attachments: 0 },
         },
       ],
     });
@@ -110,6 +120,13 @@ describe('ChatDashboardProvider (#1201)', () => {
           text: 'Доброе утро, коллеги!',
           author: { id: 'u1', displayName: 'Редактор' },
           attachmentCount: 2,
+        },
+        {
+          id: 'm-2',
+          seq: 41,
+          text: 'Срочный отчёт готов',
+          author: { id: 'u1', displayName: 'Редактор' },
+          attachmentCount: 0,
         },
       ],
     });

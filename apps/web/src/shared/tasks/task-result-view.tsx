@@ -2,7 +2,7 @@ import { FileText, MessageSquareQuote } from 'lucide-react';
 import type { ChatMessage, MessageAttachment } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-import { LinkifiedText } from '../chat/message-text.js';
+import { RichTextView } from '../rich-text/rich-text-view.js';
 import { useMessagesLookup } from '../chat/message-lookup-api.js';
 import { toViewerTarget } from '../chat/vault-list.js';
 import { useViewerHost } from '../files/viewer-host.js';
@@ -52,11 +52,7 @@ export function TaskResultView({
 
   return (
     <div className={className}>
-      {result.text ? (
-        <p className="text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
-          <LinkifiedText text={result.text} />
-        </p>
-      ) : null}
+      {result.text ? <RichTextView markdown={result.text} density="card" /> : null}
       {attachments.length > 0 ? (
         <div className="mt-2 flex flex-wrap gap-2">
           {attachments.map((attachment) => (

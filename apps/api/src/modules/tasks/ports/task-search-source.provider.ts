@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { stripRichTextToPlain } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
@@ -95,7 +96,7 @@ function toDocument(row: TaskRow): SearchSourceDocument {
     type: 'task',
     id: row.id,
     title: row.title,
-    body: row.description,
+    body: stripRichTextToPlain(row.description),
     keywords: `ПП-${row.number}`,
     projectId: row.projectId,
     conversationId: null,

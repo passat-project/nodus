@@ -1,6 +1,11 @@
 import { ChevronDown, ChevronUp, LayoutList, Pin, PinOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { stripMentionTokens, ui } from '@nodus/contracts';
+import {
+  stripMentionTokens,
+  stripRichTextToPlain,
+  ui,
+  type MessageTextFormat,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
@@ -17,10 +22,12 @@ function pinSnippet(
   text: string,
   kind: 'image' | 'video' | 'voice' | 'file' | 'sticker' | null,
   deleted: boolean,
+  textFormat?: MessageTextFormat,
 ): string {
   if (deleted) return ui.chat.deletedPlaceholder;
-  // Однострочный truncate: упоминание — отображаемым текстом (канон Telegram).
-  if (text) return stripMentionTokens(text);
+  // Однострочный truncate без разметки для markdown и без потери > / * для plain (#720).
+  if (text)
+    return textFormat === 'markdown' ? stripRichTextToPlain(text) : stripMentionTokens(text);
   if (kind === 'image') return ui.chat.quotePhoto;
   if (kind === 'video') return ui.chat.quoteVideo;
   if (kind === 'voice') return ui.chat.voice;
@@ -99,6 +106,7 @@ export function PinBar({
             message.text,
             message.attachments[0]?.kind ?? null,
             message.deletedAt !== null,
+            message.textFormat,
           )}
         </span>
       </button>
@@ -169,6 +177,7 @@ export function PinBar({
                         p.message.text,
                         p.message.attachments[0]?.kind ?? null,
                         p.message.deletedAt !== null,
+                        p.message.textFormat,
                       )}
                     </span>
                   </button>

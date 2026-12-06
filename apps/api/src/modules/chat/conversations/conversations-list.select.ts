@@ -42,6 +42,7 @@ export interface ConversationListRow {
   lm_author_id: string | null;
   lm_client_message_id: string | null;
   lm_text: string | null;
+  lm_text_format?: string | null;
   lm_urgent: boolean | null;
   lm_reply_to_id: string | null;
   lm_reply_snapshot: Prisma.JsonValue | null;
@@ -122,6 +123,7 @@ const LIST_COLUMNS = (userId: string): Prisma.Sql => Prisma.sql`
     ${UNREAD_COUNT_EXPR(userId)} AS unread_count,
     lm.id AS lm_id, lm.seq AS lm_seq, lm.author_id AS lm_author_id,
     lm.client_message_id AS lm_client_message_id, lm.text AS lm_text,
+    lm.text_format AS lm_text_format,
     lm.urgent AS lm_urgent,
     lm.reply_to_id AS lm_reply_to_id, lm.reply_snapshot AS lm_reply_snapshot,
     lm.thread_root_id AS lm_thread_root_id,

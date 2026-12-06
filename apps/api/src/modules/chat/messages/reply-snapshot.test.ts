@@ -69,6 +69,20 @@ describe('buildReplySnapshot', () => {
     expect(canonicalQuote(text, '   ')).toBeNull();
   });
 
+  it('canonicalQuote + buildReplySnapshot для markdown-сообщений (#720): снимает разметку при сверке и в сниппете', () => {
+    const formatted =
+      '**Срочно** ++проверить++ {c:red}чертежи{/c} с @[Артём](user:11111111-1111-1111-1111-111111111111)';
+    expect(canonicalQuote(formatted, 'Срочно проверить чертежи', 'markdown')).toBe(
+      'Срочно проверить чертежи',
+    );
+    const snap = buildReplySnapshot(
+      original({ text: formatted, textFormat: 'markdown' }),
+      'проверить чертежи с Артём',
+    );
+    expect(snap.text).toBe('Срочно проверить чертежи с Артём');
+    expect(snap.quoteText).toBe('проверить чертежи с Артём');
+  });
+
   it('canonicalQuote (security-ревью #346): хранится сверенная форма — без чужих токенов и невидимых символов', () => {
     // Токен с ЧУЖИМ id к оригиналу без упоминания: подпись совпадает, но
     // в снапшот уходит обычный текст — автору не приписать упоминание.
