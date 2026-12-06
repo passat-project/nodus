@@ -126,13 +126,25 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     fireEvent.change(searchInput, { target: { value: 'Петров' } });
     fireEvent.click(screen.getByRole('option', { name: 'Петров Пётр' }));
 
-    // Заполняем текстовый и числовой фильтры
+    // Заполняем текстовый, числовой (от/до) и диапазонный фильтр дат (с/по)
     fireEvent.change(screen.getByLabelText(`Сумма: ${ui.filters.numberFrom}`), {
       target: { value: '10' },
     });
+    fireEvent.change(screen.getByLabelText(`Сумма: ${ui.filters.numberTo}`), {
+      target: { value: '50' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: `Крайний срок: ${ui.filters.dateFrom}` }));
+    fireEvent.click(screen.getByRole('button', { name: ui.common.dateToday }));
+    fireEvent.click(screen.getByRole('button', { name: `Крайний срок: ${ui.filters.dateTo}` }));
+    fireEvent.click(screen.getByRole('button', { name: ui.common.dateTomorrow }));
     fireEvent.change(screen.getByLabelText('Примечание'), {
       target: { value: 'срочно' },
     });
+    // Сбрасываем выбранное значение поля «Ответственный» крестиком внутри самой шторки
+    fireEvent.click(screen.getByRole('button', { name: `${ui.filters.reset}: Ответственный` }));
+    // Снова выбираем «Петров Пётр» через drill-down, чтобы проверить чип под строкой поиска
+    fireEvent.click(screen.getByRole('button', { name: 'Ответственный' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Петров Пётр' }));
 
     // Закрываем шторку кнопкой «Готово» — активные фильтры видны чипами под строкой
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
@@ -142,9 +154,9 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: `${ui.filters.reset}: Ответственный` }));
     expect(screen.queryByText('Ответственный: Петров Пётр')).toBeNull();
 
-    // Снова открываем шторку и жмём «Сбросить»
+    // Снова открываем шторку и жмём «Сбросить» в липком футере
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
-    fireEvent.click(screen.getByRole('button', { name: ui.filters.reset }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByText(ui.filters.reset));
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
     expect(screen.queryByText('Стадия: В работе')).toBeNull();
   });

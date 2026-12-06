@@ -36,11 +36,36 @@ describe('DateTimePicker (mobile sheet)', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.common.dateToday }));
     expect(onChange).toHaveBeenCalledTimes(1);
 
-    // Открываем снова, переключаемся на выбор года и нажимаем «Сбросить»
+    // Открываем снова, листаем месяц вперёд-назад, выбираем день из сетки и сбрасываем
+    fireEvent.click(screen.getByRole('button', { name: 'Крайний срок' }));
+    fireEvent.click(screen.getByRole('button', { name: ui.common.prevMonth }));
+    fireEvent.click(screen.getByRole('button', { name: ui.common.nextMonth }));
+    fireEvent.click(screen.getByRole('button', { name: '15' }));
+    expect(onChange).toHaveBeenCalledTimes(2);
+
+    // Переключаемся на выбор года, листаем блок лет и нажимаем «Сбросить»
     fireEvent.click(screen.getByRole('button', { name: 'Крайний срок' }));
     fireEvent.click(screen.getByRole('button', { name: ui.common.pickYear }));
+    fireEvent.click(screen.getByRole('button', { name: ui.common.prevYears }));
+    fireEvent.click(screen.getByRole('button', { name: ui.common.nextYears }));
     fireEvent.click(screen.getByRole('button', { name: '2026' }));
     fireEvent.click(screen.getByRole('button', { name: ui.filters.reset }));
     expect(onChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it('поддерживает minDate и режим выбора времени в шторке', () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimePicker
+        value={new Date(2026, 11, 10, 14, 30)}
+        onChange={onChange}
+        withTime
+        minDate="2026-12-05"
+        ariaLabel="Дата и время"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Дата и время' }));
+    expect(screen.getByText(ui.common.timeLabel)).toBeTruthy();
   });
 });
