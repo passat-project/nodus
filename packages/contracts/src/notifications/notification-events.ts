@@ -16,9 +16,9 @@ export const NOTIFICATION_EVENTS = {
   /** Единая точка входа диспетчера каналов: одиночное уведомление или повтор срочного. */
   DISPATCH_REQUESTED: 'notification.dispatch_requested',
   /**
-   * Пакетная доставка первичных уведомлений (#1278): предотвращает 1:N раздувание
-   * outbox `events` в групповых чатах. WS-gateway разворачивает `items` в штатные
-   * клиентские `notification.dispatch_requested` по комнатам `user:{userId}`.
+   * Пакетная доставка первичных уведомлений (#1278, #1281): предотвращает 1:N раздувание
+   * outbox `events` в групповых чатах. WS-gateway разворачивает компактный `{ shared, recipients }`
+   * (и legacy `{ items }`) в штатные клиентские `notification.dispatch_requested` по комнатам `user:{userId}`.
    */
   DISPATCH_BATCH: 'notification.dispatch_batch',
   /** Прочтение/гашение (вход в источник, прочтение одного, авто-архивация фона). */

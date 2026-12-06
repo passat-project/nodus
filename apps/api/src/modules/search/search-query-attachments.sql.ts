@@ -296,6 +296,7 @@ export function attachmentTrgmCountUnionSql(
            false AS att_fts
     FROM search_documents doc
     WHERE ${baseFilterSql}
+      AND doc.confidential = false
       AND (doc.source_type, doc.source_id) IN (${Prisma.join(pairs)})
   `;
 }
