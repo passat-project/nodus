@@ -55,6 +55,13 @@ describe('assertFolderActionsValid (#865)', () => {
         target: { subject: { kind: 'self' }, where: [] },
         writes: [{ field: 'deadline', value: { kind: 'value', value: '2026-12-31' } }],
       },
+      {
+        id: STEP_ID,
+        kind: 'for_each',
+        condition: null,
+        target: { subject: { kind: 'folder_tasks' }, where: [] },
+        steps: [],
+      } as never,
     ];
     expect(() => assertFolderActionsValid([makeAction(badSteps)])).toThrowError(
       expect.objectContaining({ code: ErrorCode.VALIDATION_FAILED }),

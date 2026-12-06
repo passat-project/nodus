@@ -326,6 +326,8 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
     'видимость проекта и доступные действия папки по deciders проверяет сервис (#865)',
   'POST /projects/:projectId/nodes/:nodeId/actions/:actionId/execute':
     'видимость проекта и право нажатия действия папки по deciders/validators проверяет сервис (#865)',
+  'GET /workflows/templates':
+    'требует WORKFLOW_MANAGE или PROJECT_SETUP_MANAGE (OR-проверка в контроллере для настройки действий папок, #865)',
 };
 
 /** Публичные маршруты (`@Public`: без аутентификации вообще) — реэкспорт по I5. */

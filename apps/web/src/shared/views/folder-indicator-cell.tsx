@@ -1,8 +1,9 @@
-import type { FolderIndicatorValue } from '@nodus/contracts';
+import type { FolderIndicatorValue, StageColor } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { formatDate } from '../lib/format.js';
+import { stageTone } from '../ui/board/stage-tone.js';
 
 /**
  * Отображение значения показателя папки (#865, ADR-0042) в трёх режимах:
@@ -34,6 +35,10 @@ export function FolderIndicatorCell({
 
   switch (value.kind) {
     case 'pointer_task': {
+      const dotClass =
+        value.stageColor && value.stageColor in stageTone
+          ? stageTone[value.stageColor as StageColor].dot
+          : 'bg-primary';
       const stageBadge = (
         <span
           className={cn(
@@ -41,15 +46,7 @@ export function FolderIndicatorCell({
           )}
           title={value.stageName}
         >
-          <span
-            aria-hidden
-            className="size-1.5 shrink-0 rounded-full bg-primary"
-            style={
-              value.stageColor
-                ? { backgroundColor: `var(--stage-${value.stageColor}, var(--primary))` }
-                : undefined
-            }
-          />
+          <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', dotClass)} />
           <span className="whitespace-nowrap">
             {value.stageName || ui.nodeKinds.indicators.emptyDash}
           </span>

@@ -257,3 +257,15 @@ export class WorkflowPublishedFolderIndicatorsHandler {
     await this.runner.enqueueTaskIndicatorKinds(event.actorId ?? null);
   }
 }
+
+/** Смена настроек типа задачи (в т.ч. перевод в `restricted`) пересчитывает
+ *  материализованные показатели всех видов папок, ссылающихся на задачи (#865, security). */
+@Injectable()
+export class ProcessTypeUpdatedFolderIndicatorsHandler {
+  static readonly eventType = WORKFLOW_EVENTS.TYPE_UPDATED;
+  constructor(private readonly runner: FolderIndicatorsEventRunner) {}
+  async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (event.payload.category === 'letter') return;
+    await this.runner.enqueueTaskIndicatorKinds(event.actorId ?? null);
+  }
+}

@@ -15,13 +15,11 @@ describe('FolderWorkflowBridgeProvider (#865)', () => {
     const provider = new FolderWorkflowBridgeProvider(
       { runtime: vi.fn(async () => runtime) } as never,
       { inputsForHost: vi.fn(async () => []) } as never,
-      { run: vi.fn(async () => ({ createdTaskIds: ['t-1'], createdRegistryRowIds: [] })) } as never,
-      {} as never,
+      { run: vi.fn(async () => []) } as never,
     );
 
-    // Условие не прошло → visible=false.
     const hidden = await provider.evaluateActionRules(TX, NODE_ID, ACTOR, new Set(), false, {
-      conditions: [{ kind: 'formula', formula: 'false' }],
+      conditions: [{ kind: 'formula', formula: { kind: 'literal', value: false } }],
       validators: [],
     });
     expect(hidden).toEqual({
@@ -31,7 +29,6 @@ describe('FolderWorkflowBridgeProvider (#865)', () => {
       overrideForbidden: false,
     });
 
-    // Условие прошло, валидатор заблокировал с запретом обхода.
     runtime.conditionPasses.mockResolvedValue(true);
     runtime.validatorReason.mockResolvedValue({
       kind: 'formula',
@@ -45,13 +42,13 @@ describe('FolderWorkflowBridgeProvider (#865)', () => {
       new Set(['manager']),
       true,
       {
-        conditions: [{ kind: 'formula', formula: 'true' }],
+        conditions: [{ kind: 'formula', formula: { kind: 'literal', value: true } }],
         validators: [
           {
             kind: 'formula',
             title: 'Проверка',
-            formula: 'false',
-            override: { mode: 'forbidden' },
+            formula: { kind: 'literal', value: false },
+            override: { mode: 'forbidden', extraUserIds: [] },
           },
         ],
       },
@@ -61,12 +58,16 @@ describe('FolderWorkflowBridgeProvider (#865)', () => {
     expect(blocked.canOverride).toBe(false);
     expect(blocked.overrideForbidden).toBe(true);
 
-    // Валидатор прошёл → visible=true, blockedBy=[].
     runtime.validatorReason.mockResolvedValue(null);
     const ok = await provider.evaluateActionRules(TX, NODE_ID, ACTOR, new Set(), false, {
       conditions: [],
       validators: [
-        { kind: 'formula', title: 'Ок', formula: 'true', override: { mode: 'default' } },
+        {
+          kind: 'formula',
+          title: 'Ок',
+          formula: { kind: 'literal', value: true },
+          override: { mode: 'default', extraUserIds: [] },
+        },
       ],
     });
     expect(ok).toEqual({
@@ -77,7 +78,7 @@ describe('FolderWorkflowBridgeProvider (#865)', () => {
     });
   });
 
-  it('делегирует stepInputsForNode и runNodeActionSteps', async () => {
+  it('делегирует stepInputsForNode и runNodeActionSteps, запрещая transition в рантайме', async () => {
     const inputsForHost = vi.fn(async () => []);
     const run = vi.fn(async () => [
       { kind: 'create_tasks', records: [{ kind: 'task', id: 't-1' }] },
@@ -86,7 +87,6 @@ describe('FolderWorkflowBridgeProvider (#865)', () => {
       {} as never,
       { inputsForHost } as never,
       { run } as never,
-      {} as never,
     );
 
     await provider.stepInputsForNode(TX, NODE_ID, ACTOR, []);

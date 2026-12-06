@@ -144,6 +144,7 @@ export function NodeKindIndicatorPanel({
                       activeDraft,
                       v as 'folder_tasks' | 'registry_rows',
                       registries[0]?.id ?? '',
+                      regFields[0]?.id ?? '',
                     ),
                   )
                 }

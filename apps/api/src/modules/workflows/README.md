@@ -406,3 +406,9 @@ Record<значение | '', userId>`); правило дало пусто (у�
   запросом с общим потолком (`take LIMIT+1`, `folder_type_tasks` — одна
   пачка `nodeId IN (…)`), единичные выборки (self/project/ref_field)
   потолка не превышают.
+
+## Мост для действий и показателей папок (#865, ADR-0042)
+
+- Порт `FOLDER_WORKFLOW_BRIDGE` (`ports/folder-workflow-bridge.port.ts`, реализация `FolderWorkflowBridgeProvider` в `WorkflowsPortsModule`) связывает модуль проектов с общим вычислителем условий (`predicatePasses`, `ConditionEvaluator`, `overrideAllowed`), дескрипторами шагов (`StepInputs.inputsForHost` для `host.kind === 'node'`) и исполнителем шагов (`StepRunner`) без нарушения границ модулей (I3/I6). В рантайме моста шаг `transition` для действий папки жёстко запрещён (422).
+- Общая выборка (`workflow/conditions/condition-logic.ts`) поддерживает ключи показателей папки `ind.<uuid>` через `ConditionRow.indicatorValues` (единый язык условий для задач, писем, проектов и папок).
+- `GET /workflows/templates` (`TaskTemplatesController.listAll`) отдаёт живые шаблоны живых типов задач пользователям с правом `workflow.manage` или `project.setup.manage` (для настройки шага «Создать задачи» у действий типа папки).

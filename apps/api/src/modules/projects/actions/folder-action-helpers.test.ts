@@ -64,9 +64,9 @@ describe('folder-action-helpers (#865)', () => {
       }),
     ).toEqual({ allowed: true, adminBypass: false });
     expect(
-      checkFolderActionDeciders([{ kind: 'permission', permission: Permission.TASKS_CREATE }], {
+      checkFolderActionDeciders([{ kind: 'permission', permission: Permission.TASK_CREATE }], {
         ...emptyCtx,
-        user: makeUser([Permission.TASKS_CREATE]),
+        user: makeUser([Permission.TASK_CREATE]),
       }),
     ).toEqual({ allowed: true, adminBypass: false });
     expect(
@@ -98,8 +98,8 @@ describe('folder-action-helpers (#865)', () => {
           {
             kind: 'formula',
             title: 'Не пусто',
-            formula: 'true',
-            override: { mode: 'forbidden' },
+            formula: { kind: 'literal', value: true },
+            override: { mode: 'forbidden', extraUserIds: [] },
           },
         ],
         steps: [],

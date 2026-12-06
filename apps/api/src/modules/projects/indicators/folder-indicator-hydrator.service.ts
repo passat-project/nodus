@@ -1,5 +1,10 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import type { AuthUser, FolderIndicatorValues, NodeKind } from '@nodus/contracts';
+import {
+  Permission,
+  type AuthUser,
+  type FolderIndicatorValues,
+  type NodeKind,
+} from '@nodus/contracts';
 
 import {
   USER_PROFILE_READER,
@@ -9,6 +14,7 @@ import {
   REGISTRY_READER,
   type RegistryReader,
 } from '../../registries/ports/registry-reader.port.js';
+import { TASK_REF_READER, type TaskRefReader } from '../../tasks/ports/task-ref-reader.port.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
@@ -16,13 +22,16 @@ import {
 import { parseStoredIndicatorValues } from './folder-indicator-recalc.service.js';
 
 /**
- * Гидратация и фильтрация видимости показателей папки на чтении (#865, ADR-0042):
- * 1. Подтягивает свежие имена и цвета стадий батчем из `PROCESS_CATALOG_READER`
- *    (переименование статуса маршрута видно сразу, без пересчёта кэша).
- * 2. Подтягивает имена исполнителей батчем из `USER_PROFILE_READER`.
- * 3. Проверяет права просмотра реестра (`REGISTRY_READER.canViewRegistry`):
- *    если у пользователя нет доступа к реестру — показатель маскируется в `null`
- *    и не попадает в SQL-контекст фильтра/сортировки («видимость одна»).
+ * Гидратация, маскирование и фильтрация видимости показателей папки на чтении (#865, ADR-0042):
+ * 1. Подтягивает свежие имена/цвета стадий батчем из `PROCESS_CATALOG_READER` и имена
+ *    исполнителей из `USER_PROFILE_READER`.
+ * 2. Проверяет права просмотра реестра (`REGISTRY_READER.canViewRegistry`, fail-closed):
+ *    показатель закрытого реестра скрывается из выдачи и из SQL.
+ * 3. Defense-in-depth по задачам: батчево перепроверяет `TASK_REF_READER.visibleForMany`
+ *    для `pointer_task` (fail-closed) — защищает от окна фонового пересчёта при переводе
+ *    типа задачи в `restricted`.
+ * 4. Маскирует внутренности `actions` (`override`/`deciders`/`steps`) и скрытые показатели
+ *    реестров в `NodeKind[]` для пользователей без `Permission.PROJECT_SETUP_MANAGE`.
  */
 @Injectable()
 export class FolderIndicatorHydratorService {
@@ -30,9 +39,10 @@ export class FolderIndicatorHydratorService {
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Optional() @Inject(REGISTRY_READER) private readonly registries?: RegistryReader,
+    @Optional() @Inject(TASK_REF_READER) private readonly taskRefs?: TaskRefReader,
   ) {}
 
-  /** Множество id показателей, скрытых для пользователя из-за прав на реестр. */
+  /** Множество id показателей, скрытых для пользователя из-за прав на реестр (fail-closed). */
   async hiddenIndicatorIds(user: AuthUser, kinds: readonly NodeKind[]): Promise<Set<string>> {
     const registryIds = new Set<string>();
     for (const kind of kinds) {
@@ -40,7 +50,18 @@ export class FolderIndicatorHydratorService {
         if (ind.source.kind === 'registry_rows') registryIds.add(ind.source.registryId);
       }
     }
-    if (registryIds.size === 0 || !this.registries?.canViewRegistry) return new Set();
+    if (registryIds.size === 0) return new Set();
+
+    // Fail-closed: без реестрового порта все показатели на реестрах скрываются.
+    if (!this.registries?.canViewRegistry) {
+      const allRegistryIndicators = new Set<string>();
+      for (const kind of kinds) {
+        for (const ind of kind.indicators ?? []) {
+          if (ind.source.kind === 'registry_rows') allRegistryIndicators.add(ind.id);
+        }
+      }
+      return allRegistryIndicators;
+    }
 
     const allowed = new Map<string, boolean>();
     await Promise.all(
@@ -61,6 +82,25 @@ export class FolderIndicatorHydratorService {
     return hidden;
   }
 
+  /** Снять чувствительные детали `actions` (`override`/`deciders`/`steps`) и скрытые
+   *  показатели реестров из каталога видов для пользователей без `project.setup.manage`. */
+  async sanitizeKindsForUser(user: AuthUser, kinds: readonly NodeKind[]): Promise<NodeKind[]> {
+    if (user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)) return [...kinds];
+    const hidden = await this.hiddenIndicatorIds(user, kinds);
+    return kinds.map((kind) => ({
+      ...kind,
+      indicators: (kind.indicators ?? []).filter((ind) => !hidden.has(ind.id)),
+      actions: (kind.actions ?? []).map((action) => ({
+        id: action.id,
+        name: action.name,
+        display: action.display,
+        sortOrder: action.sortOrder,
+        rules: { deciders: [], conditions: [], validators: [], steps: [] },
+        form: { enabled: false, fields: [], comment: 'hidden' as const },
+      })),
+    }));
+  }
+
   /** Батчевая гидратация `indicatorValues` для списка папок (structure / folders list). */
   async hydrateMany(
     user: AuthUser,
@@ -73,6 +113,7 @@ export class FolderIndicatorHydratorService {
     const parsedByNode = new Map<string, FolderIndicatorValues>();
     const stageIds = new Set<string>();
     const assigneeIds = new Set<string>();
+    const taskIds = new Set<string>();
 
     for (const node of nodes) {
       const kind = kindById.get(node.kindId);
@@ -84,6 +125,7 @@ export class FolderIndicatorHydratorService {
         if (!allowedIds.has(indId) || hidden.has(indId)) continue;
         filtered[indId] = value;
         if (value?.kind === 'pointer_task') {
+          taskIds.add(value.taskId);
           stageIds.add(value.stageId);
           if (value.assigneeId) assigneeIds.add(value.assigneeId);
         }
@@ -91,9 +133,15 @@ export class FolderIndicatorHydratorService {
       parsedByNode.set(node.id, filtered);
     }
 
-    const [stages, users] = await Promise.all([
+    const [stages, users, visibleTasks] = await Promise.all([
       stageIds.size > 0 ? this.catalog.stagesByIds([...stageIds]) : Promise.resolve([]),
       assigneeIds.size > 0 ? this.profiles.findRefs([...assigneeIds]) : Promise.resolve([]),
+      // Defense-in-depth (fail-closed): скрываем pointer_task, если задача стала недоступна.
+      taskIds.size > 0
+        ? this.taskRefs
+          ? this.taskRefs.visibleForMany([...taskIds], user)
+          : Promise.resolve(new Set<string>())
+        : Promise.resolve(new Set<string>()),
     ]);
 
     const stageById = new Map(stages.map((s) => [s.id, s]));
@@ -104,6 +152,7 @@ export class FolderIndicatorHydratorService {
       const next: FolderIndicatorValues = {};
       for (const [indId, value] of Object.entries(map)) {
         if (value?.kind === 'pointer_task') {
+          if (!visibleTasks.has(value.taskId)) continue;
           const freshStage = stageById.get(value.stageId);
           next[indId] = {
             ...value,

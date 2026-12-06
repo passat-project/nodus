@@ -65,6 +65,15 @@ export class TaskTemplatesRepository {
     return rows.map(templateOf).filter((template): template is TaskTemplate => template !== null);
   }
 
+  /** Все живые шаблоны живых типов задач (для выбора в настройке действий папок, #865). */
+  async listAllLive(): Promise<TaskTemplate[]> {
+    const rows = await this.prisma.taskTemplate.findMany({
+      where: { archivedAt: null, type: { category: 'task', archivedAt: null } },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map(templateOf).filter((template): template is TaskTemplate => template !== null);
+  }
+
   /** Новый шаблон — в конец списка типа: порядок считает репозиторий, чтобы
    *  клиенту не приходилось угадывать `sortOrder`. */
   async create(

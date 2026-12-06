@@ -64,6 +64,7 @@ describe('FolderIndicatorHydratorService и folder-indicator-defs (#865)', () =>
       } as never,
       { findRefs: vi.fn(async () => [{ id: USER_ID, displayName: 'Иванов И.И.' }]) } as never,
       { canViewRegistry: vi.fn(async () => false) } as never,
+      { visibleForMany: vi.fn(async () => new Set([TASK_ID])) } as never,
     );
 
     const hidden = await hydrator.hiddenIndicatorIds(ACTOR, [KIND]);
@@ -111,6 +112,16 @@ describe('FolderIndicatorHydratorService и folder-indicator-defs (#865)', () =>
     const sqlDefs = buildFolderIndicatorSqlDefs([KIND], new Map(), hidden);
     expect(sqlDefs.has(IND_REG)).toBe(false);
     expect(sqlDefs.get(IND_TASK)).toEqual({ id: IND_TASK, valueKind: 'text' });
+
+    // Security: не-админ не видит внутренности actions и скрытые показатели реестра;
+    // без REGISTRY_READER все показатели реестров fail-closed скрываются.
+    const sanitized = await hydrator.sanitizeKindsForUser(ACTOR, [KIND]);
+    expect(sanitized[0]!.indicators?.map((i) => i.id)).toEqual([IND_TASK]);
+    const failClosedHydrator = new FolderIndicatorHydratorService(
+      { stagesByIds: vi.fn(async () => []) } as never,
+      { findRefs: vi.fn(async () => []) } as never,
+    );
+    expect((await failClosedHydrator.hiddenIndicatorIds(ACTOR, [KIND])).has(IND_REG)).toBe(true);
   });
 
   it('formatIndicatorForCsv и buildFolderIndicatorSqlDefs покрывают все типы и агрегаты', () => {
@@ -186,7 +197,7 @@ describe('FolderIndicatorHydratorService и folder-indicator-defs (#865)', () =>
 
 describe('FolderIndicatorRecalcService.recalcNode (#865)', () => {
   it('пересчитывает показатели, пропускает запись при совпадении и эмитит событие с audience', async () => {
-    const update = vi.fn(async () => undefined);
+    const update = vi.fn<(val: Record<string, unknown>) => Promise<void>>(async () => undefined);
     const emit = vi.fn(async () => undefined);
     const stored: { current: Record<string, unknown> } = { current: {} };
 

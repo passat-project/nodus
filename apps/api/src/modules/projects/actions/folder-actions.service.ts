@@ -38,7 +38,10 @@ import { ProjectValuesWriter } from '../project-values.writer.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import { ProjectsService } from '../projects.service.js';
 import {
+  asJsonRecord,
+  assertFolderActionGatePassed,
   checkFolderActionDeciders,
+  collectProjectRoles,
   folderActionFormPrefill,
   folderActionToTransitionForm,
   folderActionValidatorsDto,
@@ -78,6 +81,8 @@ export class FolderActionsService {
     nodeId: string,
   ): Promise<FolderAvailableActionsResponse> {
     await this.projects.assertVisible(user, projectId);
+    const project = await this.projectsRepo.findById(projectId);
+    if (!project || project.status === 'archived') return { actions: [] };
     const node = await this.nodes.findInProject(projectId, nodeId);
     if (!node) throw DomainException.notFound('Folder not found');
     const kind = await this.kinds.findById(node.kindId);
@@ -88,7 +93,7 @@ export class FolderActionsService {
       this.roles.effectiveRoleIds(user.id),
     ]);
     const portalRoleIds = new Set(portalRoleList);
-    const customFields = asRecord(node.customFields);
+    const customFields = asJsonRecord(node.customFields);
     const canOverrideGates = user.permissions.includes(Permission.TASK_OVERRIDE_GATE);
 
     const sorted = [...(kind.actions ?? [])].sort(
@@ -157,14 +162,32 @@ export class FolderActionsService {
 
     const { freshNode, kind, createdTaskIds, adminBypass } = await this.txRunner.run(async (tx) => {
       await this.writer.lockNode(tx, projectId, nodeId);
+      // Перепроверяем видимость и архив под замком FOR UPDATE (TOCTOU open→secret / архив).
+      const lockedProject = await this.projectsRepo.findById(projectId, tx);
+      if (!lockedProject) throw DomainException.notFound('Project not found');
+      const projectRoles = await this.resolveProjectRoles(projectId, user.id, tx);
+      if (
+        lockedProject.visibility === 'secret' &&
+        projectRoles.size === 0 &&
+        !user.permissions.includes(Permission.PROJECT_VIEW_SECRET)
+      ) {
+        throw DomainException.notFound('Project not found');
+      }
+      if (lockedProject.status === 'archived') {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Project is archived',
+          { projectId },
+          422,
+        );
+      }
       const node = await this.nodes.findInProject(projectId, nodeId, tx);
       if (!node) throw DomainException.notFound('Folder not found');
       const nodeKind = await this.kinds.findById(node.kindId, tx);
       const action = nodeKind?.actions?.find((item) => item.id === actionId);
       if (!nodeKind || !action) throw DomainException.notFound('Folder action not found');
 
-      const projectRoles = await this.resolveProjectRoles(projectId, user.id, tx);
-      const customFields = asRecord(node.customFields);
+      const customFields = asJsonRecord(node.customFields);
       const decision = checkFolderActionDeciders(action.rules.deciders, {
         user,
         projectRoles,
@@ -197,36 +220,13 @@ export class FolderActionsService {
         );
       }
 
-      if (evalResult.blockedBy.length > 0) {
-        if (!body.override) {
-          throw new DomainException(
-            ErrorCode.WORKFLOW_TRANSITION_BLOCKED,
-            'Folder action is blocked by validators',
-            { reasons: evalResult.blockedBy },
-            409,
-          );
-        }
-        if (evalResult.overrideForbidden) {
-          throw new DomainException(
-            ErrorCode.WORKFLOW_GATE_OVERRIDE_FORBIDDEN,
-            'Override is forbidden for this validator',
-            { actionId },
-            403,
-          );
-        }
-        if (!evalResult.canOverride || !body.reason?.trim()) {
-          throw new DomainException(
-            ErrorCode.WORKFLOW_OVERRIDE_REASON_REQUIRED,
-            'Override reason or permission required',
-            { actionId },
-            422,
-          );
-        }
-      }
+      assertFolderActionGatePassed(actionId, evalResult, body);
 
       // Проверка и запись полей окна (только явно объявленные в action.form.fields — защита от mass-assignment).
-      const submittedCf = asRecord(body.form?.fields?.customFields);
-      const comment = body.form?.comment?.trim() || body.reason?.trim() || null;
+      const submittedCf = asJsonRecord(body.form?.fields?.customFields);
+      const comment = body.form?.comment?.trim() || null;
+      const overrideReason =
+        evalResult.blockedBy.length > 0 && body.override ? body.reason?.trim() || null : null;
       const missing = missingFolderActionFormItems(
         action,
         submittedCf,
@@ -248,17 +248,12 @@ export class FolderActionsService {
             .map((item) => customFieldIdOfKey(item.field))
             .filter((id): id is string => id !== null),
         );
+        const userPatch: Record<string, CustomFieldValue | null> = {};
         for (const [fieldId, val] of Object.entries(submittedCf)) {
           if (!allowedFieldIds.has(fieldId)) continue;
-          await this.writer.writeNode(
-            tx,
-            user.id,
-            projectId,
-            nodeId,
-            fieldId,
-            val as CustomFieldValue | null,
-          );
+          userPatch[fieldId] = val as CustomFieldValue | null;
         }
+        await this.writer.writeNodeUserPatch(tx, user, projectId, nodeId, userPatch);
       }
 
       const stepResult = await this.workflowBridge.runNodeActionSteps(
@@ -273,7 +268,10 @@ export class FolderActionsService {
       // Синхронный пересчёт показателей этой папки в конце tx (свежий ответ без задержки диспетчера).
       await this.indicatorRecalc.recalcNode(tx, projectId, nodeId, user.id, { emitEvent: false });
 
-      const project = await this.projectsRepo.findById(projectId, tx);
+      const overriddenGates =
+        evalResult.blockedBy.length > 0 && body.override
+          ? evalResult.blockedBy.map((reason) => reason.title ?? reason.kind).slice(0, 10)
+          : undefined;
       await this.eventBus.emit(
         tx,
         PROJECT_EVENTS.NODE_ACTION_EXECUTED,
@@ -284,9 +282,11 @@ export class FolderActionsService {
           actionId: action.id,
           actionName: action.name,
           comment,
+          ...(overrideReason ? { overrideReason } : {}),
+          ...(overriddenGates ? { overriddenGates } : {}),
           createdTaskIds: stepResult.createdTaskIds,
           ...(decision.adminBypass ? { adminBypass: true } : {}),
-          ...(project ? { audience: await projectAudience(this.participants, project, tx) } : {}),
+          audience: await projectAudience(this.participants, lockedProject, tx),
         },
         { actorId: user.id, aggregateType: 'project', aggregateId: projectId },
       );
@@ -313,25 +313,10 @@ export class FolderActionsService {
     userId: string,
     tx?: TransactionClient,
   ): Promise<Set<ProjectRole>> {
-    const roles = new Set<ProjectRole>();
     const [project, rows] = await Promise.all([
       this.projectsRepo.findById(projectId, tx),
       this.participants.rowsOfProject(projectId, tx),
     ]);
-    if (project?.managerId === userId) roles.add('manager');
-    for (const row of rows) {
-      if (row.userId !== userId) continue;
-      if (row.source === 'manager') roles.add('manager');
-      else if (row.source === 'assistant') roles.add('assistant');
-      else if (row.source === 'observer') roles.add('observer');
-      else roles.add('participant');
-    }
-    return roles;
+    return collectProjectRoles(project?.managerId, rows, userId);
   }
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 }

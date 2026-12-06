@@ -38,6 +38,7 @@ export function switchIndicatorSource(
   draft: FolderIndicatorDef,
   sourceKind: 'folder_tasks' | 'registry_rows',
   firstRegistryId: string,
+  firstRegistryFieldId = '',
 ): FolderIndicatorDef {
   if (draft.kind === 'pointer') {
     return {
@@ -55,16 +56,23 @@ export function switchIndicatorSource(
               kind: 'registry_rows',
               registryId: firstRegistryId,
               order: 'newest',
-              extract: { kind: 'row_number' },
+              extract: { kind: 'field', fieldId: firstRegistryFieldId },
             },
     };
   }
+  // Для строк реестра предикат задач `result_issued` не применим: сбрасываем `ratio`/`all` на `count`.
+  const nextAggregate =
+    sourceKind === 'registry_rows' &&
+    (draft.aggregate.fn === 'ratio' || draft.aggregate.fn === 'all')
+      ? ({ fn: 'count' } as const)
+      : draft.aggregate;
   return {
     ...draft,
     source:
       sourceKind === 'folder_tasks'
         ? { kind: 'folder_tasks', typeIds: [] }
         : { kind: 'registry_rows', registryId: firstRegistryId },
+    aggregate: nextAggregate,
   };
 }
 
@@ -77,12 +85,10 @@ export function canSubmitIndicator(draft: FolderIndicatorDef | null): boolean {
   }
   if (
     draft.kind === 'summary' &&
-    (draft.aggregate.fn === 'sum' ||
-      draft.aggregate.fn === 'min' ||
-      draft.aggregate.fn === 'max') &&
-    !draft.aggregate.field
+    (draft.aggregate.fn === 'sum' || draft.aggregate.fn === 'min' || draft.aggregate.fn === 'max')
   ) {
-    return false;
+    const field = draft.aggregate.field;
+    if (!field || !field.startsWith('cf.') || field.length <= 3) return false;
   }
   return true;
 }

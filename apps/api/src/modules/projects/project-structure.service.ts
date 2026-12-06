@@ -114,9 +114,14 @@ export class ProjectStructureService {
       rows.map((row) => ({ ...valuesOf(row), ...(formulas.get(row.id)?.values ?? {}) })),
       user,
     );
-    const indicatorsByNode = this.indicatorHydrator
-      ? await this.indicatorHydrator.hydrateMany(user, rows, kinds)
-      : undefined;
+    const [indicatorsByNode, safeKinds] = await Promise.all([
+      this.indicatorHydrator
+        ? this.indicatorHydrator.hydrateMany(user, rows, kinds)
+        : Promise.resolve(undefined),
+      this.indicatorHydrator
+        ? this.indicatorHydrator.sanitizeKindsForUser(user, kinds)
+        : Promise.resolve(kinds),
+    ]);
     return {
       nodes: rows.map((row) =>
         nodeToDto(
@@ -126,7 +131,7 @@ export class ProjectStructureService {
           indicatorsByNode?.get(row.id),
         ),
       ),
-      kinds,
+      kinds: safeKinds,
       customFieldRefs,
     };
   }
@@ -264,7 +269,12 @@ export class ProjectStructureService {
         new Map(created.map((node) => [node.id, node.kindId])),
         user,
       );
-      return created.map((node) => nodeToDto(node, null, states.get(node.id)));
+      const hydrated = this.indicatorHydrator
+        ? await this.indicatorHydrator.hydrateMany(user, created, [kind])
+        : undefined;
+      return created.map((node) =>
+        nodeToDto(node, null, states.get(node.id), hydrated?.get(node.id)),
+      );
     });
   }
 
@@ -437,7 +447,11 @@ export class ProjectStructureService {
       const nextRow = updatedIndicators
         ? ({ ...node, ...patch, indicatorValues: updatedIndicators } as ProjectNodeRow)
         : ({ ...node, ...patch } as ProjectNodeRow);
-      return nodeToDto(nextRow, null, formulas);
+      const hydrated =
+        updatedIndicators && this.indicatorHydrator
+          ? (await this.indicatorHydrator.hydrateMany(user, [nextRow], [kind])).get(node.id)
+          : undefined;
+      return nodeToDto(nextRow, null, formulas, hydrated);
     });
   }
 

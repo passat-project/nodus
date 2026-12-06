@@ -168,28 +168,52 @@ export function NodeKindActionPanel({
                     <div className="flex flex-wrap gap-1.5">
                       {nodeFields.map((f) => {
                         const key = customFieldKey(f.id);
-                        const exists = active.form.fields.some((entry) => entry.field === key);
+                        const existing = active.form.fields.find((entry) => entry.field === key);
                         return (
-                          <button
-                            key={f.id}
-                            type="button"
-                            disabled={!canSetup}
-                            onClick={() =>
-                              patchForm({
-                                fields: exists
-                                  ? active.form.fields.filter((entry) => entry.field !== key)
-                                  : [...active.form.fields, { field: key, required: false }],
-                              })
-                            }
-                            className={cn(
-                              'rounded-md border px-2 py-1 text-xs transition-colors',
-                              exists
-                                ? 'border-primary bg-primary/10 text-primary'
-                                : 'border-border bg-background text-muted-foreground hover:text-foreground',
-                            )}
-                          >
-                            {f.name}
-                          </button>
+                          <div key={f.id} className="inline-flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              disabled={!canSetup}
+                              onClick={() =>
+                                patchForm({
+                                  fields: existing
+                                    ? active.form.fields.filter((entry) => entry.field !== key)
+                                    : [...active.form.fields, { field: key, required: false }],
+                                })
+                              }
+                              className={cn(
+                                'rounded-md border px-2 py-1 text-xs transition-colors',
+                                existing
+                                  ? 'border-primary bg-primary/10 text-primary'
+                                  : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                              )}
+                            >
+                              {f.name}
+                            </button>
+                            {existing && canSetup ? (
+                              <button
+                                type="button"
+                                title={s.commentRequired}
+                                onClick={() =>
+                                  patchForm({
+                                    fields: active.form.fields.map((entry) =>
+                                      entry.field === key
+                                        ? { ...entry, required: !entry.required }
+                                        : entry,
+                                    ),
+                                  })
+                                }
+                                className={cn(
+                                  'rounded border px-1.5 py-1 text-[11px] leading-none transition-colors',
+                                  existing.required
+                                    ? 'border-destructive/60 bg-destructive/10 text-destructive'
+                                    : 'border-border bg-background text-muted-foreground hover:text-foreground',
+                                )}
+                              >
+                                *
+                              </button>
+                            ) : null}
+                          </div>
                         );
                       })}
                     </div>

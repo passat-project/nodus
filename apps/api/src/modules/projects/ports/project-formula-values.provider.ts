@@ -126,6 +126,12 @@ function toConditionNode(row: ProjectNodeRow): ConditionRecordData {
     typeId: row.kindId,
     stageId: null,
     values: (row.customFields ?? {}) as CustomFieldValues,
+    indicatorValues:
+      row.indicatorValues &&
+      typeof row.indicatorValues === 'object' &&
+      !Array.isArray(row.indicatorValues)
+        ? (row.indicatorValues as Record<string, { v?: unknown } | null>)
+        : {},
     projectId: row.projectId,
     parentId: row.parentId,
     nodeId: null,

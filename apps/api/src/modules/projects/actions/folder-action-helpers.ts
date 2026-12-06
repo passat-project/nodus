@@ -1,16 +1,21 @@
 import {
+  ErrorCode,
   Permission,
   customFieldIdOfKey,
   isCustomFieldValueFilled,
   type AuthUser,
   type CustomFieldValue,
+  type ExecuteFolderActionBody,
   type FolderActionDecider,
   type FolderActionDef,
   type ProjectRole,
+  type TransitionBlockReason,
   type TransitionForm,
   type TransitionFormSection,
   type WorkflowValidatorDto,
 } from '@nodus/contracts';
+
+import { DomainException } from '../../../core/errors/domain-exception.js';
 
 /**
  * Чистые помощники движка действий типа папки (#865, ADR-0042):
@@ -159,4 +164,66 @@ export function missingFolderActionFormItems(
     }
   }
   return missing;
+}
+
+/** Проверка обхода заблокированных валидаторов при выполнении действия папки (#865). */
+export function assertFolderActionGatePassed(
+  actionId: string,
+  evalResult: {
+    blockedBy: readonly TransitionBlockReason[];
+    canOverride: boolean;
+    overrideForbidden: boolean;
+  },
+  body: ExecuteFolderActionBody,
+): void {
+  if (evalResult.blockedBy.length === 0) return;
+  if (!body.override) {
+    throw new DomainException(
+      ErrorCode.WORKFLOW_TRANSITION_BLOCKED,
+      'Folder action is blocked by validators',
+      { reasons: evalResult.blockedBy },
+      409,
+    );
+  }
+  if (evalResult.overrideForbidden) {
+    throw new DomainException(
+      ErrorCode.WORKFLOW_GATE_OVERRIDE_FORBIDDEN,
+      'Override is forbidden for this validator',
+      { actionId },
+      403,
+    );
+  }
+  if (!evalResult.canOverride || !body.reason?.trim()) {
+    throw new DomainException(
+      ErrorCode.WORKFLOW_OVERRIDE_REASON_REQUIRED,
+      'Override reason or permission required',
+      { actionId },
+      422,
+    );
+  }
+}
+
+/** Преобразование JSON-значения в плоскую карту ключ→значение. */
+export function asJsonRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+/** Собрать проектные роли пользователя по руководителю и строкам участников. */
+export function collectProjectRoles(
+  managerId: string | null | undefined,
+  rows: readonly { userId: string; source: string }[],
+  userId: string,
+): Set<ProjectRole> {
+  const roles = new Set<ProjectRole>();
+  if (managerId === userId) roles.add('manager');
+  for (const row of rows) {
+    if (row.userId !== userId) continue;
+    if (row.source === 'manager') roles.add('manager');
+    else if (row.source === 'assistant') roles.add('assistant');
+    else if (row.source === 'observer') roles.add('observer');
+    else roles.add('participant');
+  }
+  return roles;
 }

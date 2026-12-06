@@ -15,6 +15,7 @@ import { ProjectNodeActionsController } from './actions/project-node-actions.con
 import {
   FolderIndicatorsEventRunner,
   NodeKindChangedFolderIndicatorsHandler,
+  ProcessTypeUpdatedFolderIndicatorsHandler,
   RegistryRowCreatedFolderIndicatorsHandler,
   RegistryRowDeletedFolderIndicatorsHandler,
   RegistryRowUpdatedFolderIndicatorsHandler,
@@ -200,6 +201,7 @@ import {
     RegistryRowDeletedFolderIndicatorsHandler,
     NodeKindChangedFolderIndicatorsHandler,
     WorkflowPublishedFolderIndicatorsHandler,
+    ProcessTypeUpdatedFolderIndicatorsHandler,
     FolderActionsService,
   ],
 })

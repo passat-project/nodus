@@ -115,29 +115,7 @@ export function NodeKindIndicatorModeFields({
               </Select>
             </PanelField>
           </>
-        ) : (
-          <PanelField label={s.fieldExtract}>
-            <Select
-              value={pointerSource.extract.kind}
-              disabled={!canSetup}
-              onValueChange={(kind) => {
-                const nextExtract =
-                  kind === 'field'
-                    ? { kind: 'field' as const, fieldId: regFields[0]?.id ?? '' }
-                    : { kind: 'row_number' as const };
-                onChange({ ...draft, source: { ...pointerSource, extract: nextExtract } });
-              }}
-            >
-              <SelectTrigger className="h-8 w-full text-sm">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent position="popper">
-                <SelectItem value="row_number">{s.extractRowNumber}</SelectItem>
-                <SelectItem value="field">{s.extractField}</SelectItem>
-              </SelectContent>
-            </Select>
-          </PanelField>
-        )}
+        ) : null}
 
         {pointerSource.extract.kind === 'field' ? (
           <PanelField label={s.fieldAttribute}>
@@ -187,9 +165,7 @@ export function NodeKindIndicatorModeFields({
                       ? { fn: 'all' as const, match: [{ kind: 'result_issued' as const }] }
                       : {
                           fn: fn as 'sum' | 'min' | 'max',
-                          field: firstNum
-                            ? customFieldKey(firstNum)
-                            : (`cf.${crypto.randomUUID()}` as const),
+                          field: (firstNum ? customFieldKey(firstNum) : '') as `cf.${string}`,
                         };
             onChange({ ...draft, aggregate: nextAgg });
           }}
@@ -199,8 +175,12 @@ export function NodeKindIndicatorModeFields({
           </SelectTrigger>
           <SelectContent position="popper">
             <SelectItem value="count">{s.aggCount}</SelectItem>
-            <SelectItem value="ratio">{s.aggRatio}</SelectItem>
-            <SelectItem value="all">{s.aggAll}</SelectItem>
+            {draft.source.kind === 'folder_tasks' ? (
+              <>
+                <SelectItem value="ratio">{s.aggRatio}</SelectItem>
+                <SelectItem value="all">{s.aggAll}</SelectItem>
+              </>
+            ) : null}
             <SelectItem value="any">{s.aggAny}</SelectItem>
             <SelectItem value="sum">{s.aggSum}</SelectItem>
             <SelectItem value="min">{s.aggMin}</SelectItem>
@@ -243,7 +223,7 @@ export function NodeKindIndicatorModeFields({
       draft.aggregate.fn === 'max' ? (
         <PanelField label={s.fieldAttribute}>
           <Select
-            value={draft.aggregate.field.slice(3)}
+            value={draft.aggregate.field.startsWith('cf.') ? draft.aggregate.field.slice(3) : ''}
             disabled={!canSetup}
             onValueChange={(fieldId) =>
               onChange({

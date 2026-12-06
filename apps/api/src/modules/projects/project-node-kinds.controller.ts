@@ -27,6 +27,7 @@ import { RequirePermissions } from '../../core/decorators/require-permissions.de
 import { ApiErrors } from '../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
+import { FolderIndicatorHydratorService } from './indicators/folder-indicator-hydrator.service.js';
 import { NodeKindsService } from './node-kinds.service.js';
 
 const idParamSchema = z.uuid();
@@ -46,14 +47,18 @@ const idParamSchema = z.uuid();
 @RequireFeature('projects')
 @Controller()
 export class ProjectNodeKindsController {
-  constructor(private readonly nodeKinds: NodeKindsService) {}
+  constructor(
+    private readonly nodeKinds: NodeKindsService,
+    private readonly indicatorHydrator: FolderIndicatorHydratorService,
+  ) {}
 
   @Get('projects/node-kinds')
   @ApiOperation({ summary: 'Виды папок: форма, возможности, архивные в конце' })
   @ApiOkResponse({ standardSchema: nodeKindListSchema })
   @ApiErrors(400, 401)
-  nodeKindsList(): Promise<NodeKind[]> {
-    return this.nodeKinds.list();
+  async nodeKindsList(@GetUser() user: AuthUser): Promise<NodeKind[]> {
+    const kinds = await this.nodeKinds.list();
+    return this.indicatorHydrator.sanitizeKindsForUser(user, kinds);
   }
 
   @Post('projects/node-kinds')

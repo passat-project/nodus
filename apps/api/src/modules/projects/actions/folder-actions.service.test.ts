@@ -85,7 +85,12 @@ function setup(kind: NodeKind = makeKind()) {
   const eventBus = { emit: vi.fn(async () => void 0) };
   const projects = { assertVisible: vi.fn(async () => void 0) };
   const projectsRepo = {
-    findById: vi.fn(async () => ({ id: PROJECT_ID, managerId: MANAGER_ID, visibility: 'open' })),
+    findById: vi.fn(async () => ({
+      id: PROJECT_ID,
+      managerId: MANAGER_ID,
+      visibility: 'open',
+      status: 'active',
+    })),
   };
   const participants = {
     rowsOfProject: vi.fn(async () => [{ userId: MANAGER_ID, source: 'manager' }]),
@@ -95,6 +100,7 @@ function setup(kind: NodeKind = makeKind()) {
   const writer = {
     lockNode: vi.fn(async () => void 0),
     writeNode: vi.fn(async () => true),
+    writeNodeUserPatch: vi.fn(async () => true),
   };
   const indicatorRecalc = { recalcNode: vi.fn(async () => true) };
   const indicatorHydrator = { hydrateMany: vi.fn(async () => new Map()) };
@@ -131,6 +137,7 @@ function setup(kind: NodeKind = makeKind()) {
     service,
     eventBus,
     projects,
+    projectsRepo,
     writer,
     indicatorRecalc,
     workflowBridge,
@@ -172,16 +179,11 @@ describe('FolderActionsService (#865, security & execution)', () => {
     });
     expect(res.adminBypass).toBe(false);
     expect(res.createdTaskIds).toEqual(['70000000-0000-4000-8000-000000000001']);
-    // Записано ТОЛЬКО разрешённое окном поле; EXTRA_FIELD_ID отброшен.
-    expect(writer.writeNode).toHaveBeenCalledTimes(1);
-    expect(writer.writeNode).toHaveBeenCalledWith(
-      {},
-      MANAGER_ID,
-      PROJECT_ID,
-      NODE_ID,
-      FIELD_ID,
-      'v1',
-    );
+    // Записано ТОЛЬКО разрешённое окном поле через writeNodeUserPatch (без trusted:true); EXTRA_FIELD_ID отброшен.
+    expect(writer.writeNodeUserPatch).toHaveBeenCalledTimes(1);
+    expect(writer.writeNodeUserPatch).toHaveBeenCalledWith({}, managerUser, PROJECT_ID, NODE_ID, {
+      [FIELD_ID]: 'v1',
+    });
     expect(indicatorRecalc.recalcNode).toHaveBeenCalled();
     expect(eventBus.emit).toHaveBeenCalledWith(
       {},
@@ -240,5 +242,50 @@ describe('FolderActionsService (#865, security & execution)', () => {
         reason: 'Срочно',
       }),
     ).rejects.toMatchObject({ code: ErrorCode.WORKFLOW_GATE_OVERRIDE_FORBIDDEN });
+  });
+
+  it('архивный проект: available пуст, execute отклоняется (422); overrideReason пишется отдельно', async () => {
+    const { service, projectsRepo, workflowBridge, eventBus } = setup(
+      makeKind({ form: { enabled: true, fields: [], comment: 'optional' } }),
+    );
+    projectsRepo.findById.mockResolvedValueOnce({
+      id: PROJECT_ID,
+      managerId: MANAGER_ID,
+      visibility: 'open',
+      status: 'archived',
+    });
+    expect(await service.available(managerUser, PROJECT_ID, NODE_ID)).toEqual({ actions: [] });
+
+    projectsRepo.findById.mockResolvedValueOnce({
+      id: PROJECT_ID,
+      managerId: MANAGER_ID,
+      visibility: 'open',
+      status: 'archived',
+    });
+    await expect(
+      service.execute(managerUser, PROJECT_ID, NODE_ID, ACTION_ID, {}),
+    ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
+
+    workflowBridge.evaluateActionRules.mockResolvedValueOnce({
+      visible: true,
+      blockedBy: [{ kind: 'formula', title: 'Не проверено' } as never],
+      canOverride: true,
+      overrideForbidden: false,
+    });
+    await service.execute(managerUser, PROJECT_ID, NODE_ID, ACTION_ID, {
+      override: true,
+      reason: 'Согласовано ГИП',
+      form: { comment: 'Комментарий окна' },
+    });
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      {},
+      PROJECT_EVENTS.NODE_ACTION_EXECUTED,
+      expect.objectContaining({
+        comment: 'Комментарий окна',
+        overrideReason: 'Согласовано ГИП',
+        overriddenGates: ['Не проверено'],
+      }),
+      expect.anything(),
+    );
   });
 });

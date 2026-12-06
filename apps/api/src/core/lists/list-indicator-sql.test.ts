@@ -71,9 +71,9 @@ describe('list-ext-sql + list-indicator-sql (#865)', () => {
         { kind: 'field', field: `ind.${IND_BOOL}`, op: 'eq', value: true },
         { kind: 'field', field: `ind.${IND_TEXT}`, op: 'in_any', value: ['a', 'b'] },
         { kind: 'field', field: `ind.${IND_TEXT}`, op: 'contains', value: 'этап' },
-        { kind: 'field', field: `ind.${IND_TEXT}`, op: 'neq', value: 'отменено' },
+        { kind: 'field', field: `ind.${IND_TEXT}`, op: 'ne', value: 'отменено' },
         { kind: 'field', field: `ind.${IND_TEXT}`, op: 'filled' },
-        { kind: 'field', field: `ind.${IND_TEXT}`, op: 'empty' },
+        { kind: 'field', field: `ind.${IND_TEXT}`, op: 'not_filled' },
         {
           kind: 'field',
           field: `ind.${IND_MONEY}`,

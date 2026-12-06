@@ -39,12 +39,17 @@ describe('node-kind-indicator-draft (#865)', () => {
   });
 
   it('переключает источник между задачами папки и строками реестра', () => {
-    const regPointer = switchIndicatorSource(BASE_POINTER, 'registry_rows', REG_ID);
-    expect(regPointer.source).toMatchObject({ kind: 'registry_rows', registryId: REG_ID });
+    const regPointer = switchIndicatorSource(BASE_POINTER, 'registry_rows', REG_ID, CF_ID);
+    expect(regPointer.source).toMatchObject({
+      kind: 'registry_rows',
+      registryId: REG_ID,
+      extract: { kind: 'field', fieldId: CF_ID },
+    });
 
     const summary = switchIndicatorKind(BASE_POINTER, 'summary');
     const regSummary = switchIndicatorSource(summary, 'registry_rows', REG_ID);
     expect(regSummary.source).toEqual({ kind: 'registry_rows', registryId: REG_ID });
+    expect(regSummary.kind === 'summary' && regSummary.aggregate.fn).toBe('count');
   });
 
   it('валидирует полноту черновика перед сохранением', () => {
@@ -69,8 +74,8 @@ describe('node-kind-indicator-draft (#865)', () => {
     expect(
       canSubmitIndicator({
         ...switchIndicatorKind(BASE_POINTER, 'summary'),
-        aggregate: { fn: 'sum', field: '' },
-      } as FolderIndicatorDef),
+        aggregate: { fn: 'sum', field: '' as unknown as `cf.${string}` },
+      } as unknown as FolderIndicatorDef),
     ).toBe(false);
   });
 });

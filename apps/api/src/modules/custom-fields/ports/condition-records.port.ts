@@ -125,6 +125,8 @@ export interface ConditionRecordData {
   stageId: string | null;
   /** Значения атрибутов (JSONB как есть). */
   values: CustomFieldValues;
+  /** Материализованные показатели папки (`project_nodes.indicator_values`, #865). */
+  indicatorValues?: Readonly<Record<string, { v?: unknown } | null>>;
   projectId: string | null;
   parentId: string | null;
   nodeId: string | null;

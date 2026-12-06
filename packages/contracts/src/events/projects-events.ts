@@ -235,6 +235,8 @@ export const projectNodeActionExecutedPayloadSchema = z.object({
   actionId: z.uuid(),
   actionName: z.string(),
   comment: z.string().nullable().optional(),
+  overrideReason: z.string().max(1000).nullable().optional(),
+  overriddenGates: z.array(z.string()).max(10).optional(),
   createdTaskIds: z.array(z.uuid()).default([]),
   adminBypass: z.boolean().optional(),
   /** Кому доставить событие (участники проекта); gateway снимает. */

@@ -125,6 +125,13 @@ export const folderRowValue: ListRowValueExtractor<FolderListItem> = (folder, fi
         if (v === null || v === undefined) return null;
         if (typeof v === 'number' || typeof v === 'string') return v;
         if (typeof v === 'boolean') return v ? 'true' : 'false';
+        if (
+          typeof v === 'object' &&
+          'amount' in v &&
+          typeof (v as MoneyValue).amount === 'number'
+        ) {
+          return (v as MoneyValue).amount;
+        }
         return null;
       }
       return attributeRaw(folder.customFields, field);

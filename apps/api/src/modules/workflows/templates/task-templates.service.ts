@@ -33,6 +33,11 @@ export class TaskTemplatesService {
     return this.repo.list(typeId, archived);
   }
 
+  /** Живые шаблоны всех живых типов задач (для настройки шагов действий папок, #865). */
+  listAllLive(): Promise<TaskTemplate[]> {
+    return this.repo.listAllLive();
+  }
+
   async create(typeId: string, body: CreateTaskTemplateBody): Promise<TaskTemplate> {
     await this.taskTypeOf(typeId);
     // Порядок показа считается в транзакции вместе с вставкой: два шаблона

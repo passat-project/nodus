@@ -17,7 +17,6 @@ import type { WorkflowActor } from '../../../core/ports/workflow-entity.port.js'
 import { predicatePasses } from '../workflow/conditions/condition-logic.js';
 import { ConditionEvaluator } from '../workflow/conditions/evaluator.service.js';
 import { overrideAllowed } from '../workflow/conditions/override-policy.js';
-import { WorkflowEngine } from '../workflow/engine/workflow-engine.js';
 import { StepInputs } from '../workflow/steps/step-inputs.service.js';
 import { StepRunner } from '../workflow/steps/step-runner.service.js';
 import type {
@@ -39,7 +38,6 @@ export class FolderWorkflowBridgeProvider implements FolderWorkflowBridge {
     private readonly conditions: ConditionEvaluator,
     private readonly stepInputs: StepInputs,
     private readonly stepRunner: StepRunner,
-    private readonly engine: WorkflowEngine,
   ) {}
 
   predicatePasses(
@@ -128,15 +126,13 @@ export class FolderWorkflowBridgeProvider implements FolderWorkflowBridge {
       owner: { kind: 'button', buttonKind: 'action', id: owner.id, name: owner.name },
       depth: 1,
       ...(inputs ? { inputs } : {}),
-      transition: async (innerTx, record, choice, opts) => {
-        if (record.kind !== 'task' && record.kind !== 'letter') {
-          throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Unsupported transition record');
-        }
-        const category: 'task' | 'letter' = record.kind;
-        await this.engine.execute(innerTx, record.id, category, actor, choice, {
-          form: opts.form,
-          automation: { depth: opts.depth, runSteps: opts.runSteps, chain: opts.chain },
-        });
+      transition: async () => {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Transition step is not allowed in folder actions',
+          undefined,
+          422,
+        );
       },
     });
     const createdTaskIds = report

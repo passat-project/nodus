@@ -56,12 +56,10 @@ const SIMPLE_ACTION: FolderAvailableAction = {
   id: 'a1',
   name: 'Быстрый пуск',
   display: 'primary',
-  sortOrder: 0,
   form: null,
   validators: [],
   blockedBy: [],
   canOverride: false,
-  overrideForbidden: false,
   adminBypass: false,
 };
 

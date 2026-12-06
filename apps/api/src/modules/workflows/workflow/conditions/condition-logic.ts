@@ -10,6 +10,7 @@ import type {
 import {
   CONDITION_LIMITS,
   customFieldIdOfKey,
+  indicatorIdOfKey,
   isCustomFieldValueFilled,
   readCustomFieldValue,
   sameCustomFieldValue,
@@ -53,6 +54,8 @@ export interface ConditionRow {
   typeId: string | null;
   stageId: string | null;
   values: Readonly<Record<string, unknown>>;
+  /** Материализованные показатели папки (`ind.<uuid>`, #865). */
+  indicatorValues?: Readonly<Record<string, { v?: unknown } | null>>;
 }
 
 /** Полная выборка → предикаты → квантор. `violators` — записи, которыми
@@ -131,6 +134,16 @@ function fieldPredicate(
   predicate: Extract<ConditionPredicate, { kind: 'field' }>,
   defs: ConditionFieldDefs,
 ): boolean {
+  const indId = indicatorIdOfKey(predicate.field);
+  if (indId !== null) {
+    const entry = row.indicatorValues?.[indId];
+    const raw = entry && typeof entry === 'object' ? entry.v : undefined;
+    const filled = isCustomFieldValueFilled(raw);
+    if (predicate.op === 'filled') return filled;
+    if (predicate.op === 'not_filled') return !filled;
+    const value = filled ? (raw as CustomFieldValue) : undefined;
+    return matchFieldOp(predicate.op, value, filled, predicate.value ?? null);
+  }
   const fieldId = customFieldIdOfKey(predicate.field);
   if (fieldId === null) return false;
   const raw = row.values[fieldId];
@@ -145,8 +158,16 @@ function fieldPredicate(
   if (!definition) return false;
   // Толерантное чтение (Р3): несовместимое хранимое — «не задано».
   const value = readCustomFieldValue(definition, raw);
-  const expected = predicate.value ?? null;
-  switch (predicate.op) {
+  return matchFieldOp(predicate.op, value, filled, predicate.value ?? null);
+}
+
+function matchFieldOp(
+  op: Exclude<Extract<ConditionPredicate, { kind: 'field' }>['op'], 'filled' | 'not_filled'>,
+  value: CustomFieldValue | undefined,
+  filled: boolean,
+  expected: CustomFieldValue | null,
+): boolean {
+  switch (op) {
     case 'eq':
       return expected === null
         ? !filled
@@ -159,7 +180,7 @@ function fieldPredicate(
     case 'gte':
     case 'lt':
     case 'lte':
-      return orderPredicate(value, expected, predicate.op);
+      return orderPredicate(value, expected, op);
     case 'contains':
       return containsPredicate(value, expected, false);
     case 'not_contains':
