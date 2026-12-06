@@ -225,7 +225,7 @@ export function TaskCreateWindow({
           'gap-0 overflow-hidden p-0',
           wideWindow(form) ? 'max-w-2xl' : 'max-w-lg',
           isMobile &&
-            'inset-0 top-0 left-0 h-dvh max-h-dvh w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 pt-[env(safe-area-inset-top,0px)] pb-[var(--keyboard-inset,0px)]',
+            'inset-0 top-0 left-0 h-dvh max-h-dvh w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 pt-[env(safe-area-inset-top,0px)] pb-[var(--keyboard-inset,0px)] sm:max-w-none',
         )}
         aria-describedby={undefined}
         showCloseButton={false}
