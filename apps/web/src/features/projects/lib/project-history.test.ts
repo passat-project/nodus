@@ -157,4 +157,29 @@ describe('projectHistoryTitle (#699)', () => {
     ).toBe(`${ui.projects.history.participantsChanged}: Иванов, Петров`);
     expect(projectHistoryTitle(entry(), label)).toBe(ui.projects.history.participantsChanged);
   });
+
+  it('действие папки (node_action, #865): название действия, папки и пометка обхода', () => {
+    expect(
+      projectHistoryTitle(
+        entry({
+          kind: 'node_action',
+          actionName: 'Выпустить',
+          nodeName: 'КР-1',
+          adminBypass: false,
+        }),
+        label,
+      ),
+    ).toContain('Выпустить');
+    expect(
+      projectHistoryTitle(
+        entry({
+          kind: 'node_action',
+          actionName: 'Выпустить',
+          nodeName: 'КР-1',
+          adminBypass: true,
+        }),
+        label,
+      ),
+    ).toContain('администратор');
+  });
 });

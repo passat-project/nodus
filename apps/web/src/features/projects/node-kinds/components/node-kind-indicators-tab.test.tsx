@@ -114,4 +114,61 @@ describe('NodeKindIndicatorsTab (#865)', () => {
       indicators: [IND_2],
     });
   });
+
+  it('отображает подписи правил для реестра и всех видов сводок', () => {
+    const extra: FolderIndicatorDef[] = [
+      {
+        id: '10000000-0000-4000-8000-000000000011',
+        kind: 'pointer',
+        name: 'Реестр строка',
+        showInTree: false,
+        source: {
+          kind: 'registry_rows',
+          registryId: 'r1',
+          order: 'newest',
+          extract: { kind: 'row_number' },
+        },
+        where: [],
+      },
+      {
+        id: '10000000-0000-4000-8000-000000000012',
+        kind: 'summary',
+        name: 'Счётчик',
+        showInTree: false,
+        source: { kind: 'folder_tasks', typeIds: [] },
+        where: [],
+        aggregate: { fn: 'count' },
+      },
+      {
+        id: '10000000-0000-4000-8000-000000000013',
+        kind: 'summary',
+        name: 'Все выданы',
+        showInTree: false,
+        source: { kind: 'folder_tasks', typeIds: [] },
+        where: [],
+        aggregate: { fn: 'all', match: [{ kind: 'result_issued' }] },
+      },
+      {
+        id: '10000000-0000-4000-8000-000000000014',
+        kind: 'summary',
+        name: 'Есть задачи',
+        showInTree: false,
+        source: { kind: 'folder_tasks', typeIds: [] },
+        where: [],
+        aggregate: { fn: 'any' },
+      },
+      {
+        id: '10000000-0000-4000-8000-000000000015',
+        kind: 'summary',
+        name: 'Сумма',
+        showInTree: false,
+        source: { kind: 'folder_tasks', typeIds: [] },
+        where: [],
+        aggregate: { fn: 'sum', field: 'cf.10000000-0000-4000-8000-000000000099' },
+      },
+    ];
+    renderTab({ ...KIND, indicators: extra });
+    expect(screen.getByText('Реестр строка')).toBeTruthy();
+    expect(screen.getByText('Сумма')).toBeTruthy();
+  });
 });
