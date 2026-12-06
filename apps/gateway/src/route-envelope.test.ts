@@ -264,6 +264,91 @@ describe('routeEnvelope', () => {
     expect(calls[0]!.type).toBe('notification.dispatch_requested');
   });
 
+  it('notification.dispatch_batch (#1281): разворачивает компактный формат shared+recipients в dispatch_requested', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    await routeEnvelope(
+      io,
+      store,
+      envelope('notification.dispatch_batch', {
+        shared: {
+          sourceId: CONV,
+          conversationId: CONV,
+          conversationTitle: 'Общий',
+          messageId: 'm-1',
+          threadRootId: null,
+          preview: 'Привет всем',
+          actorName: 'Иван',
+          audience: [USER_A, USER_B],
+        },
+        recipients: [
+          { notificationId: 'n1', userId: USER_A, priority: 'high', kind: 'chat.mention', seq: 10 },
+          [],
+          {
+            notificationId: 'n2',
+            userId: USER_B,
+            priority: 'low',
+            kind: 'chat.group_message',
+            seq: 11,
+            silent: true,
+          },
+        ],
+      }),
+    );
+    expect(calls.map((c) => [c.room, c.type])).toEqual([
+      [`user:${USER_A}`, 'notification.dispatch_requested'],
+      [`user:${USER_B}`, 'notification.dispatch_requested'],
+    ]);
+    expect(calls[0]!.envelope.payload).toEqual({
+      snapshot: {
+        sourceId: CONV,
+        conversationId: CONV,
+        conversationTitle: 'Общий',
+        messageId: 'm-1',
+        threadRootId: null,
+        preview: 'Привет всем',
+        actorName: 'Иван',
+        notificationId: 'n1',
+        userId: USER_A,
+        priority: 'high',
+        kind: 'chat.mention',
+        silent: false,
+      },
+      attempt: 0,
+      seq: 10,
+    });
+    expect(
+      (calls[0]!.envelope.payload as { snapshot: Record<string, unknown> }).snapshot,
+    ).not.toHaveProperty('audience');
+    expect(
+      (calls[1]!.envelope.payload as { snapshot: Record<string, unknown> }).snapshot.silent,
+    ).toBe(true);
+  });
+
+  it('notification.dispatch_batch (#1281): компактный формат обрезает > 200 получателей с предупреждением', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const recipients = Array.from({ length: 205 }, (_, i) => ({
+      notificationId: `n-${i}`,
+      userId: USER_A,
+      priority: 'low',
+      kind: 'chat.group_message',
+      seq: i + 1,
+    }));
+    try {
+      await routeEnvelope(
+        io,
+        store,
+        envelope('notification.dispatch_batch', { shared: { sourceId: CONV }, recipients }),
+      );
+      expect(calls).toHaveLength(200);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   it('notification.dispatch_batch (#1278): разворачивает пакет в dispatch_requested по user-комнатам без утечки соседей', async () => {
     const { io, calls } = fakeIo();
     const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };

@@ -130,6 +130,9 @@ export class SearchRepository {
           // Единый порог `0.55` для `q <% doc.title` и `q <% ftp.text` (#1250, #1269): ловит реальные
           // опечатки в словах (0.58–0.80), не пропуская случайный шум на общих суффиксах/годах (~0.45).
           await tx.$executeRawUnsafe(`SET LOCAL pg_trgm.word_similarity_threshold = 0.55`);
+          // NVMe/SSD-стоимость случайного чтения (#1281): предотвращает ложный `Seq Scan` с
+          // дорогим `word_similarity` по всем страницам `file_text_pages` вместо GIN-триграмм.
+          await tx.$executeRawUnsafe(`SET LOCAL random_page_cost = 1.1`);
           // Фаза 1 — без триграмм; порог `< 5` и запуск OCR-триграмм считаются строго по
           // выбранным `params.types` (как и `trgm_leg` в `buildPageSql`), исключая рассинхрон
           // `total: 0` при непустых `items` (#1264).

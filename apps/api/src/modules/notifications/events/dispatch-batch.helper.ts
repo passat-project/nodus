@@ -1,6 +1,8 @@
 import {
   NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS,
   NOTIFICATION_EVENTS,
+  type NotificationBatchRecipient,
+  type NotificationBatchSharedSnapshot,
   type NotificationDispatchPayload,
   type NotificationSnapshot,
 } from '@nodus/contracts';
@@ -61,7 +63,71 @@ export async function dispatchCreatedNotifications(opts: {
         )
       : await Promise.all(created.map((row) => service.shouldDeliver(row.user_id, row.priority)));
 
-  const items: NotificationDispatchPayload[] = created.map((row, idx) => ({
+  if (created.length === 1) {
+    const row = created[0]!;
+    const single: NotificationDispatchPayload = {
+      snapshot: {
+        notificationId: row.id,
+        userId: row.user_id,
+        priority: row.priority as NotificationSnapshot['priority'],
+        kind: row.kind as NotificationSnapshot['kind'],
+        sourceId: row.source_id,
+        ...(sourceType ? { sourceType } : {}),
+        conversationId: row.conversation_id,
+        conversationTitle: row.conversation_title,
+        messageId: row.message_id,
+        threadRootId: row.thread_root_id,
+        preview: row.preview,
+        actorName,
+        silent: !deliverFlags[0],
+      },
+      attempt: 0,
+      seq: Number(row.seq),
+    };
+    await eventBus.emit(
+      tx,
+      NOTIFICATION_EVENTS.DISPATCH_REQUESTED,
+      single as unknown as Record<string, unknown>,
+      { actorId, aggregateType: 'notification', aggregateId: row.id },
+    );
+    return [];
+  }
+
+  // Пакетный путь (#1278, #1281): фиксируем первичную ws-доставку в той же транзакции `tx` (D6/C11)
+  // и пишем в outbox 1 компактное событие на пачку до 200 получателей вместо N одиночных событий.
+  if (typeof repo.recordDeliveriesBatch === 'function') {
+    await repo.recordDeliveriesBatch(
+      created.map((row) => ({ notificationId: row.id, channel: 'ws' as const, attempt: 0 })),
+      tx,
+    );
+  }
+
+  const shared = extractUniformShared(created, sourceType, actorName);
+  for (let offset = 0; offset < created.length; offset += NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS) {
+    const sliceRows = created.slice(offset, offset + NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS);
+    const sliceFlags = deliverFlags.slice(offset, offset + NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS);
+    const payload = shared
+      ? buildCompactBatchPayload(shared, sliceRows, sliceFlags)
+      : { items: buildLegacyBatchItems(sliceRows, sliceFlags, sourceType, actorName) };
+    await eventBus.emit(
+      tx,
+      NOTIFICATION_EVENTS.DISPATCH_BATCH,
+      payload as unknown as Record<string, unknown>,
+      { actorId, aggregateType: 'notification', aggregateId },
+    );
+  }
+
+  return created.filter((row) => row.priority === 'urgent').map((row) => row.id);
+}
+
+/** Собирает полный формат `items` для редкого случая разнородных строк в одной пачке. */
+function buildLegacyBatchItems(
+  rows: ReadonlyArray<CreatedNotificationRow>,
+  deliverFlags: ReadonlyArray<boolean>,
+  sourceType: NotificationSnapshot['sourceType'] | undefined,
+  actorName: string | null,
+): NotificationDispatchPayload[] {
+  return rows.map((row, idx) => ({
     snapshot: {
       notificationId: row.id,
       userId: row.user_id,
@@ -80,34 +146,57 @@ export async function dispatchCreatedNotifications(opts: {
     attempt: 0,
     seq: Number(row.seq),
   }));
+}
 
-  if (items.length === 1) {
-    await eventBus.emit(
-      tx,
-      NOTIFICATION_EVENTS.DISPATCH_REQUESTED,
-      items[0]! as unknown as Record<string, unknown>,
-      { actorId, aggregateType: 'notification', aggregateId: created[0]!.id },
-    );
-    return [];
+/**
+ * Выделяет общие поля источника/сообщения, если все строки пачки однородны (#1281).
+ * При разнородных строках возвращает `null`, откатываясь на полный формат `items`.
+ */
+function extractUniformShared(
+  created: ReadonlyArray<CreatedNotificationRow>,
+  sourceType: NotificationSnapshot['sourceType'] | undefined,
+  actorName: string | null,
+): NotificationBatchSharedSnapshot | null {
+  const first = created[0];
+  if (!first) return null;
+  for (let i = 1; i < created.length; i += 1) {
+    const row = created[i]!;
+    if (
+      row.source_id !== first.source_id ||
+      row.conversation_id !== first.conversation_id ||
+      row.conversation_title !== first.conversation_title ||
+      row.message_id !== first.message_id ||
+      row.thread_root_id !== first.thread_root_id ||
+      row.preview !== first.preview
+    ) {
+      return null;
+    }
   }
+  return {
+    sourceId: first.source_id,
+    ...(sourceType ? { sourceType } : {}),
+    conversationId: first.conversation_id,
+    conversationTitle: first.conversation_title,
+    messageId: first.message_id,
+    threadRootId: first.thread_root_id,
+    preview: first.preview,
+    actorName,
+  };
+}
 
-  // Пакетный путь (#1278): фиксируем первичную ws-доставку в той же транзакции `tx` (D6/C11)
-  // и пишем в outbox 1 событие на пачку до 200 получателей вместо N одиночных событий.
-  if (typeof repo.recordDeliveriesBatch === 'function') {
-    await repo.recordDeliveriesBatch(
-      created.map((row) => ({ notificationId: row.id, channel: 'ws' as const, attempt: 0 })),
-      tx,
-    );
-  }
-  for (let offset = 0; offset < items.length; offset += NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS) {
-    const slice = items.slice(offset, offset + NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS);
-    await eventBus.emit(
-      tx,
-      NOTIFICATION_EVENTS.DISPATCH_BATCH,
-      { items: slice } as unknown as Record<string, unknown>,
-      { actorId, aggregateType: 'notification', aggregateId },
-    );
-  }
-
-  return created.filter((row) => row.priority === 'urgent').map((row) => row.id);
+/** Формирует компактный payload `notification.dispatch_batch` (экономия ~5–6× в Redis и Postgres, #1281). */
+function buildCompactBatchPayload(
+  shared: NotificationBatchSharedSnapshot,
+  rows: ReadonlyArray<CreatedNotificationRow>,
+  deliverFlags: ReadonlyArray<boolean>,
+): { shared: NotificationBatchSharedSnapshot; recipients: NotificationBatchRecipient[] } {
+  const recipients: NotificationBatchRecipient[] = rows.map((row, idx) => ({
+    notificationId: row.id,
+    userId: row.user_id,
+    priority: row.priority as NotificationBatchRecipient['priority'],
+    kind: row.kind as NotificationBatchRecipient['kind'],
+    seq: Number(row.seq),
+    ...(!deliverFlags[idx] ? { silent: true } : {}),
+  }));
+  return { shared, recipients };
 }

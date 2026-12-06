@@ -121,6 +121,7 @@ describe('репозиторий поиска: счётчики и таймау�
     expect(tx.$executeRawUnsafe).toHaveBeenCalledWith(
       'SET LOCAL pg_trgm.word_similarity_threshold = 0.55',
     );
+    expect(tx.$executeRawUnsafe).toHaveBeenCalledWith('SET LOCAL random_page_cost = 1.1');
     expect(result.rows[0]?.body_headline).toContain('[скриншот]');
     expect(result.rows[0]?.body_hit).toBe(true);
   });

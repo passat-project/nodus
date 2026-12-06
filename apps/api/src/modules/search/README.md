@@ -111,12 +111,13 @@ Upsert идемпотентен по `source_updated_at`; tombstone (`deleted: t
   ЭТОГО API (`types=message&conversationId=…`); серверная часть здесь, UI —
   `shared/chat/chat-search-panel.tsx`. «Избранное» сохраняет свой режим
   записей/закладок (без серверного поиска сообщений).
-- **Поиск по содержимому вложений и OCR (#1246, #1250):** `LetterSearchSourceProvider`,
+- **Поиск по содержимому вложений и OCR (#1246, #1250, #1281):** `LetterSearchSourceProvider`,
   `MessageSearchSourceProvider` и `KbSearchSourceProvider` подмешивают выжимки первых
   страниц через порт `FILE_TEXT_READER`, а `attachment_file_ids` подключает постраничную
-  ногу `file_pages_leg` по `file_text_pages` (с pre-filter прав `baseFilter`, запретом
-  `doc.confidential = false`, мягким `pg_trgm`-fallback по порогу `0.55` при опечатках OCR
-  и пометками сниппета `[стр. N]` / `[скриншот]`).
+  ногу `file_pages_leg` по `file_text_pages` через GIN-совместимый оператор `@>` (`doc.attachment_file_ids @> ARRAY[ftp.file_id]`,
+  с pre-filter прав `baseFilter`, запретом `doc.confidential = false`, мягким `pg_trgm`-fallback по порогу `0.55` при опечатках OCR,
+  `SET LOCAL random_page_cost = 1.1` под NVMe/SSD и пометками сниппета `[стр. N]` / `[скриншот]`). В `buildCountsSql` ветка вложений
+  вынесена в отдельный CTE `att_matches` (`UNION ALL` + `GROUP BY`), чтобы не ломать `BitmapOr` по индексам `search_documents`.
 - **Двухрежимный гибридный поиск (#1252, #1275):** `mode=instant` (по умолчанию, < 80 мс, без сетевых вызовов к моделям) и `mode=semantic` (параллельно лексический топ-40 + `pgvector` топ-40 с единым `pre-filter` `baseFilter` и жёстким исключением `doc.confidential = false` → RRF `k=60` → кросс-энкодер `BAAI/bge-reranker-v2-m3` по живому тексту топ-25 ≤ 1 050 знаков → монотонная гибридная калибровка `combineRerankAndVectorScore` в `[0.00, 0.99]`: при `similarity >= 0.54` и `rerank >= 0.0005` берётся `max(rerank, rescued ∈ [0.35, 0.80])`, спасая русские синонимы без искажения точных хитов `>= 0.80` и без разрыва на `0.35`, при этом шум `< 0.54` и противоречия `< 0.0005` отсекаются на Confidence Gate). Сущности без записей в `search_chunks` не пропадают; при недоступности или ошибке/таймауте `embed`/`rerank` выполняется мягкий fallback на `instant` (`degradedToInstant: true`) без HTTP 500. В `search_queries` логируется `mode` и `took_ms` (миграция `20261207140000_search_queries_mode`).
 
 ## Единая векторная база `search_chunks` и локальный стек (#1251, ADR-0062)
