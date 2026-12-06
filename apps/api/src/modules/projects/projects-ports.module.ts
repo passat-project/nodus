@@ -2,6 +2,7 @@ import { Module, forwardRef } from '@nestjs/common';
 
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
+import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
@@ -52,6 +53,7 @@ import {
   imports: [
     forwardRef(() => CustomFieldsPortsModule),
     forwardRef(() => RegistriesPortsModule),
+    forwardRef(() => TasksPortsModule),
     forwardRef(() => WorkflowsPortsModule),
   ],
   providers: [
