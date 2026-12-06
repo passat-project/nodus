@@ -169,7 +169,7 @@ export class MessageActionsService {
           'Poll messages cannot be forwarded',
         );
       }
-      const drafts = buildForwardDrafts(sources, body.comment);
+      const drafts = buildForwardDrafts(sources, body.comment, body.commentFormat);
       if (drafts.length === 0) throw DomainException.notFound('No messages to forward');
 
       // Тред: фиксируем «было ли до нас» до вставок (лок беседы уже сериализовал).
@@ -193,6 +193,7 @@ export class MessageActionsService {
             // Суффикс: все копии одного запроса делят ключ, уникальность пары.
             clientMessageId: draft.sourceId === null ? `${baseKey}:c` : `${baseKey}:${i}`,
             text: draft.text,
+            textFormat: draft.textFormat,
             replyToId: null,
             replySnapshot: null,
             urgent: false,

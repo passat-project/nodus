@@ -79,6 +79,8 @@ export * from './kb/kb-primitives.schemas.js';
 export * from './kb/kb-space.schemas.js';
 export * from './kb/kb-page.schemas.js';
 export * from './kb/markdown-sections.js';
+export * from './rich-text/rich-text.schemas.js';
+export * from './rich-text/rich-text-plain.js';
 export * from './absences/absence-types.js';
 export * from './absences/absence.schemas.js';
 export * from './absences/absence-access.js';

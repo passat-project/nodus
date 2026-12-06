@@ -33,7 +33,7 @@ describe('chat.direct_message: личный чат и сообщение (#921)'
     ).toEqual({
       method: 'POST',
       path: `/chat/conversations/${CONVERSATION_ID}/messages`,
-      body: { text: 'Привет' },
+      body: { text: 'Привет', textFormat: 'markdown' },
     });
     expect(chatDirectMessageTool.followUp!({}, { userId: USER_ID, text: 'Привет' })).toBeNull();
     // Ответ отправки несёт conversationId — второго сообщения не будет.

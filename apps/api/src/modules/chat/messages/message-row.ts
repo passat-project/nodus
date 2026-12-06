@@ -15,6 +15,8 @@ export interface MessageRow {
   authorId: string;
   clientMessageId: string;
   text: string;
+  /** Формат текста сообщения (ADR-0063, #720): plain | markdown. */
+  textFormat?: string;
   /** Вид сообщения (#380): text | task_transition. */
   kind: string;
   /** Данные блока (task_transition); null — обычное сообщение. */
@@ -76,6 +78,7 @@ export const MESSAGE_COLS = Prisma.sql`
   author_id AS "authorId",
   client_message_id AS "clientMessageId",
   text,
+  text_format AS "textFormat",
   kind,
   payload,
   reply_to_id AS "replyToId",

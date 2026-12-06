@@ -1,12 +1,13 @@
+import { stripCodeFromMarkdown } from '@nodus/contracts';
+
 /**
  * Извлечение URL из текста сообщения (витрина беседы #211): write-time
  * проекция message_links — извлечение при отправке/правке в той же
  * транзакции, списки и счётчики секции «Ссылки» без скана текстов на
  * чтении (модель Telegram/Bitrix24, «не для пилотных объёмов»).
  *
- * Эквивалентен SQL-извлечению миграции vault_backfill (зеркальные тесты):
- * `https?://\S+` + срез хвостовой пунктуации (точка/запятая/скобки/кавычки
- * обычно относятся к предложению, не к адресу).
+ * Перед поиском URL удаляются fenced и inline блоки кода (#720), чтобы
+ * примеры адресов внутри кода не порождали OG-превью и витрину ссылок.
  */
 
 const URL_RE = /https?:\/\/\S+/g;
@@ -27,8 +28,9 @@ function trimTrailing(url: string): string {
  * реальный максимум меньше; кап страхует проекцию от мусорных строк).
  */
 export function extractMessageUrls(text: string): string[] {
+  const searchable = stripCodeFromMarkdown(text);
   const urls: string[] = [];
-  for (const match of text.matchAll(URL_RE)) {
+  for (const match of searchable.matchAll(URL_RE)) {
     const url = trimTrailing(match[0]);
     if (url.length > 'https://'.length) urls.push(url);
     if (urls.length >= 50) break;

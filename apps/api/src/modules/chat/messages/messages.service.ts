@@ -379,6 +379,7 @@ export class MessagesService {
           authorId: userId,
           clientMessageId,
           text: pollDraft?.question ?? body.text,
+          textFormat: pollDraft === null ? (body.textFormat ?? 'plain') : 'plain',
           replyToId: pollDraft === null ? (body.replyToId ?? null) : null,
           replySnapshot,
           threadRootId,
@@ -569,13 +570,15 @@ export class MessagesService {
       const tokenIds = mentionTokenIds(body.text, userId);
       const directNewMentioned = tokenIds.filter((id) => id !== MENTION_ALL_ID);
       let updated = message;
-      if (message.text !== body.text || attachmentsChanged.changed) {
+      const formatChanged =
+        body.textFormat !== undefined && body.textFormat !== (message.textFormat ?? 'plain');
+      if (message.text !== body.text || formatChanged || attachmentsChanged.changed) {
         // Витрина #211: смена текста — замена строк ссылок, состав — Δ видов.
         const nextMentioned =
           message.text !== body.text ? mentionMatches : readMentionedUserIds(message);
         const everMentioned = Array.from(new Set([...previousEver, ...tokenIds]));
         await this.vault.applyMessageEdited(tx, message, body, attachmentsChanged);
-        updated = await this.lifecycle.updateEditText(
+        const editArgs = [
           conversationId,
           messageId,
           userId,
@@ -583,7 +586,11 @@ export class MessagesService {
           nextMentioned,
           everMentioned,
           tx,
-        );
+        ] as const;
+        updated =
+          body.textFormat !== undefined
+            ? await this.lifecycle.updateEditText(...editArgs, body.textFormat)
+            : await this.lifecycle.updateEditText(...editArgs);
         // Новые упомянутые — наблюдатели трэда (#176), как отправка.
         if (message.text !== body.text) {
           await addMentionWatchers(

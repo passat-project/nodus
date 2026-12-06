@@ -14,6 +14,7 @@ import { homeStrings } from './ru-home.js';
 import { employeesStrings } from './ru-employees.js';
 import { filesStrings } from './ru-files.js';
 import { kbStrings } from './ru-kb.js';
+import { richTextStrings } from './ru-rich-text.js';
 import { notificationsStrings } from './ru-notifications.js';
 import { taskCreateStrings } from './ru-task-create.js';
 import { tasksStrings } from './ru-tasks.js';
@@ -241,6 +242,7 @@ export const ui = {
   counterparties: counterpartiesStrings,
   projects: projectsStrings,
   kb: kbStrings,
+  richText: richTextStrings,
   search: searchStrings,
   chat: chatStrings,
   files: filesStrings,

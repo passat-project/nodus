@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { messageSchema, linkPreviewSchema } from '../chat/chat.schemas.js';
+import { messageTextFormatSchema } from '../rich-text/rich-text.schemas.js';
 import { voiceTranscriptStatusSchema } from '../chat/chat-attachment.schemas.js';
 
 /**
@@ -174,6 +175,8 @@ export const chatMessageEditedPayloadSchema = z.object({
   authorId: z.uuid(),
   /** Новый текст (превью уведомления; правка всегда текстовая). */
   text: z.string(),
+  /** Формат текста после правки (#720, ADR-0063). */
+  textFormat: messageTextFormatSchema.optional(),
   /** Порядковый номер правимого сообщения (гашение уведомления по watermark). */
   seq: z.number().int().min(1),
   /** Упомянутые в НОВОЙ версии (снапшот, #239): fanout дифф-уведомлений

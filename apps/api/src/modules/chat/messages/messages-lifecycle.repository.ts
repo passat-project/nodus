@@ -22,10 +22,14 @@ export class MessagesLifecycleRepository {
     /** Накопительное множество (#239): union(ever, новая версия). */
     everMentionedUserIds: string[],
     tx: TransactionClient,
+    /** Новый формат текста (#720, ADR-0063); undefined — оставить прежний. */
+    textFormat?: string,
   ): Promise<MessageRow> {
     const rows = await tx.$queryRaw<MessageRow[]>(Prisma.sql`
       UPDATE messages
-      SET text = ${text}, mentioned_user_ids = ${JSON.stringify(mentionedUserIds)}::jsonb,
+      SET text = ${text},
+          text_format = COALESCE(${textFormat ?? null}::text, text_format),
+          mentioned_user_ids = ${JSON.stringify(mentionedUserIds)}::jsonb,
           ever_mentioned_user_ids = ${JSON.stringify(everMentionedUserIds)}::jsonb,
           edited_at = now(), updated_at = now()
       WHERE id = ${messageId}::uuid AND conversation_id = ${conversationId}::uuid

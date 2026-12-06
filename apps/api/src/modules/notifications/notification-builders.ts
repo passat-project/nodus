@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { stripMentionTokens } from '@nodus/contracts';
+import { stripMentionTokens, stripRichTextToPlain } from '@nodus/contracts';
 
 import type { ChatConversationState } from '../chat/membership-reader.port.js';
 import { PREVIEW_MAX, type NotificationInsert } from './notifications.repository.js';
@@ -22,7 +22,7 @@ export interface MessageSentInsertEvent {
     threadRootId: string | null;
     urgent: boolean;
     mentionedUserIds: string[];
-    message?: { text?: string } | null;
+    message?: { text?: string; textFormat?: string } | null;
   };
 }
 
@@ -34,6 +34,8 @@ export interface MessageEditedInsertEvent {
     messageId: string;
     authorId: string;
     text: string;
+    /** Формат текста после правки (#720, ADR-0063). */
+    textFormat?: string;
     seq: number;
     /** Ответ треда — правка уходит только наблюдателям треда (#974). */
     threadRootId?: string | null;
@@ -64,10 +66,13 @@ export function buildInsertsFromMessageEvent(
     threadWatcherIds,
     members: state.members,
   });
-  // Превью центра — БЕЗ токенов упоминаний (#224): стрип ДО обрезки —
-  // slice по сырому тексту разрезал бы `@[Имя](user:…)` посередине и центр
-  // показывал сырую разметку.
-  const text = stripMentionTokens(event.payload.message?.text ?? '');
+  // Превью центра — БЕЗ токенов упоминаний и без сырой разметки Markdown (#224, #720):
+  // стрип ДО обрезки, чтобы slice не разрезал токен или тег посередине.
+  const rawText = event.payload.message?.text ?? '';
+  const text =
+    event.payload.message?.textFormat === 'markdown'
+      ? stripRichTextToPlain(rawText)
+      : stripMentionTokens(rawText);
   return resolved.map((r) => ({
     id: randomUUID(),
     user_id: r.userId,
@@ -100,7 +105,11 @@ export function buildInsertsFromEditedEvent(
   state: ChatConversationState,
   threadWatcherIds: readonly string[] = [],
 ): NotificationInsert[] {
-  const text = stripMentionTokens(event.payload.text ?? '');
+  const rawText = event.payload.text ?? '';
+  const text =
+    event.payload.textFormat === 'markdown'
+      ? stripRichTextToPlain(rawText)
+      : stripMentionTokens(rawText);
   const mentioned = new Set(event.payload.mentionedUserIds ?? []);
   // Личные тэги за историю сообщения; broadcast-«Все» в истории отдельно.
   const everDirect = new Set(event.payload.previousMentionedUserIds ?? []);

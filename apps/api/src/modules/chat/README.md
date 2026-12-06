@@ -90,6 +90,16 @@ payload `chat.message_sent` отдаёт оба поля модулю notificati
 `UrgentPolicy`: remaining/limit/resetAt — скользящие сутки, старейшая
 отправка + 24ч — и groupMax).
 
+#720 (ADR-0063): форматированный текст сообщений — колонка `messages.text_format`
+(`'plain'` по умолчанию в БД для обратной совместимости со старыми инженерными
+сообщениями, `'markdown'` для новых сообщений из визуального композера и ответов
+ИИ-ассистента). Хранится безопасный расширенный GFM Markdown (`++подчёркивание++`,
+`{c:tone}…{/c}`, `{bg:tone}…{/bg}` на закрытом белом списке 7 семантических тонов);
+превью ответов (`reply-snapshot`), пуш-уведомления (`notification-builders`),
+поисковый индекс (`message-search-source.provider`) и извлечение ссылок
+(`link-extractor`, без кода) очищают разметку через `@nodus/contracts`
+(`stripRichTextToPlain` / `stripCodeFromMarkdown`).
+
 ## Ключевые решения (почему так)
 
 - **Порядок `seq` per-conversation**: значение выделяет `UPDATE conversations

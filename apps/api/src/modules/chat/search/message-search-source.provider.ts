@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { detectOcrFileKind } from '@nodus/contracts';
+import { detectOcrFileKind, stripMentionTokens, stripRichTextToPlain } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
@@ -26,6 +26,7 @@ const messageSelect = {
   seq: true,
   authorId: true,
   text: true,
+  textFormat: true,
   threadRootId: true,
   createdAt: true,
   editedAt: true,
@@ -276,9 +277,13 @@ function toDocuments(
   const attachmentTexts = attachmentFileIds
     .map((fileId) => excerpts.get(fileId))
     .filter((value): value is string => Boolean(value));
-  const primaryText = [row.text, ...transcripts].filter(Boolean).join('\n');
+  // Очищаем разметку и токены упоминаний перед записью в FTS/векторный индекс (#720):
+  // в сниппетах и эмбеддингах должен жить читаемый текст без `**` и `{c:red}`.
+  const cleanMessageText =
+    row.textFormat === 'markdown' ? stripRichTextToPlain(row.text) : stripMentionTokens(row.text);
+  const primaryText = [cleanMessageText, ...transcripts].filter(Boolean).join('\n');
   const body = [
-    row.text,
+    cleanMessageText,
     ...transcripts,
     ...row.attachments.map((attachment) => attachment.name),
     ...attachmentTexts,
