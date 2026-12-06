@@ -158,9 +158,9 @@ export class LetterStageMover {
       aggregateId: letter.id,
     });
 
-    // Окно перехода могло переключить «Конфиденциально» (#461): PATCH-путь
-    // эмитит letter_updated сам, а переход — нет. При включении files чистит
-    // кэш текста вложений (ADR-0050), при снятии — search переиндексирует чат письма.
+    // Окно регистрации/перехода могло включить или снять «Конфиденциально» (#461, #1275):
+    // PATCH-путь эмитит letter_updated сам, а смена стадии — нет. При включении files чистит
+    // кэш текста вложений (ADR-0050), при снятии — возвращает вложения в OCR и переиндексирует чат.
     const confidential = meta.fieldChanges?.confidential;
     if (
       confidential &&
@@ -176,7 +176,7 @@ export class LetterStageMover {
             { field: 'confidential', from: Boolean(confidential.from), to: confidential.to },
           ],
           confidential: confidential.to,
-          ...(confidential.to ? { fileIds: await this.letters.fileIds(letter.id, tx) } : {}),
+          fileIds: await this.letters.fileIds(letter.id, tx),
           ...routing,
         },
         { actorId, aggregateType: 'letter', aggregateId: letter.id },

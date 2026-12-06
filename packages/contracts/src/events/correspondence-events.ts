@@ -153,12 +153,12 @@ export const letterUpdatedPayloadSchema = z.object({
     .max(LETTER_LIMITS.changes),
   counterpartyId: z.uuid().optional(),
   signerId: z.uuid().nullable().optional(),
-  /** Новое значение флага «Конфиденциально» (когда он менялся): подписчики
-   *  снимают производные данные, которые больше нельзя отдавать ИИ. */
+  /** Новое значение флага «Конфиденциально» (при включении подписчики снимают
+   *  производные данные at rest, при явном снятии `true → false` — возвращают в OCR). */
   confidential: z.boolean().optional(),
-  /** Файлы письма — только при `confidential: true`: адресат-подписчик удаляет
-   *  кэш текста вложений (ADR-0050, приватность at rest). Лимит — все штатные
-   *  записи почтового письма: вложения + тело + исходник + PDF-копия тела. */
+  /** Файлы письма при включении (`confidential: true`, удаление кэша текста at rest по ADR-0050)
+   *  и при явном снятии (`confidential: true → false`, авто-восстановление OCR, #1275). Лимит —
+   *  все штатные записи почтового письма: вложения + тело + исходник + PDF-копия тела. */
   fileIds: z
     .array(z.uuid())
     .max(Math.max(LETTER_LIMITS.files, LETTER_LIMITS.mailFiles) + 3)
