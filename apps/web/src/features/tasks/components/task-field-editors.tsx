@@ -18,14 +18,14 @@ import {
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
 import { NodeChip } from '@nodus/ui/components/node-chip';
-import { toast } from 'sonner';
 
 import { useFieldLock } from '../../../shared/forms/field-lock-ui.js';
+import { formatDuration } from '../../../shared/lib/minutes.js';
 import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
 import { DeadlineChip } from '../../../shared/ui/deadline-chip.js';
+import { DurationInput } from '../../../shared/ui/duration-input.js';
 import { priorityTone } from '../../../shared/views/task-table-fields.js';
 import { useShiftSubtaskDeadlines, useUpdateTask } from '../api/task-edit-api.js';
-import { formatDuration, parseDuration } from '../../../shared/lib/minutes.js';
 import type { TaskFieldLock } from '@nodus/contracts';
 
 /** Кликабельное значение поля: та же строка, ховер-подложка (без рамок —
@@ -148,11 +148,11 @@ export function TaskPriorityField({ task, lock }: { task: TaskDetail; lock?: Tas
   );
 }
 
-/** Плановое время: текст «2 ч 30 м», правка — ввод в деловой форме. */
+/** Плановое время: текст «2 ч 30 м», правка — умный ввод длительности (#1265). */
 export function TaskPlannedField({ task, lock }: { task: TaskDetail; lock?: TaskFieldLock }) {
   const update = useUpdateTask(task.id);
   const { editable, request, dialog } = useFieldLock(lock);
-  const [draft, setDraft] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
   const shown =
     task.plannedMinutes !== null
       ? formatDuration(task.plannedMinutes, ui.tasks.hoursShort, ui.tasks.minutesShort)
@@ -160,60 +160,31 @@ export function TaskPlannedField({ task, lock }: { task: TaskDetail; lock?: Task
   const text = <span className="font-mono text-label-sm tabular-nums">{shown}</span>;
   if (!task.access.canEdit || !editable) return text;
 
-  function commit() {
-    if (draft === null) return;
-    const raw = draft.trim();
-    setDraft(null);
-    if (!raw) {
-      if (task.plannedMinutes !== null) {
-        request((reason) =>
-          update.mutate({ plannedMinutes: null, ...(reason ? { lockReason: reason } : {}) }),
-        );
-      }
-      return;
-    }
-    const minutes = parseDuration(raw);
-    if (minutes === null) toast.error(ui.tasks.minutesInvalid);
-    else if (minutes !== task.plannedMinutes) {
-      request((reason) =>
-        update.mutate({ plannedMinutes: minutes, ...(reason ? { lockReason: reason } : {}) }),
-      );
-    }
+  /** Сохранение нового значения с учётом замка поля и выход из режима правки. */
+  function commit(minutes: number | null) {
+    setEditing(false);
+    if (minutes === task.plannedMinutes) return;
+    request((reason) =>
+      update.mutate({ plannedMinutes: minutes, ...(reason ? { lockReason: reason } : {}) }),
+    );
   }
 
   return (
     <>
       {dialog}
-      {draft !== null ? (
-        <input
+      {editing ? (
+        <DurationInput
           autoFocus
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={commit}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') commit();
-            if (e.key === 'Escape') {
-              e.preventDefault();
-              e.stopPropagation();
-              setDraft(null);
-            }
-          }}
+          value={task.plannedMinutes}
+          onCommit={commit}
+          onCancel={() => setEditing(false)}
+          ariaLabel={ui.tasks.plannedTime}
           placeholder={ui.tasks.plannedPlaceholder}
-          aria-label={ui.tasks.plannedTime}
-          className="-mx-1 h-6 w-36 rounded-md bg-accent/50 px-1 font-mono text-label-sm outline-none"
+          errorPlacement="floating"
+          className="-mx-1 h-6 w-36 rounded-md bg-accent/50 px-1 text-label-sm shadow-none"
         />
       ) : (
-        <button
-          type="button"
-          className={valueButton}
-          onClick={() =>
-            setDraft(
-              task.plannedMinutes !== null
-                ? formatDuration(task.plannedMinutes, ui.tasks.hoursShort, ui.tasks.minutesShort)
-                : '',
-            )
-          }
-        >
+        <button type="button" className={valueButton} onClick={() => setEditing(true)}>
           {text}
         </button>
       )}
