@@ -36,11 +36,14 @@ export function ChatWorkspace({
   threadRootId,
   onOpenThread,
   onCloseThread,
+  onBackToList,
 }: {
   conversation: ConversationListItem;
   threadRootId: string | null;
   onOpenThread: (rootId: string) => void;
   onCloseThread: () => void;
+  /** Возврат к списку бесед в мобильном master-detail режиме (#1283). */
+  onBackToList?: () => void;
 }) {
   // Панель беседы (закон: у каждого чата) — хостится рабочей областью;
   // тоггл — кнопка СПРАВА ВВЕРХУ бара беседы (канон кнопки «О задаче»).
@@ -106,6 +109,7 @@ export function ChatWorkspace({
         onOpenSearch={() => setSearchView(true)}
         onOpenMembers={() => setMembersView(true)}
         onAddMembers={() => setAddMembersOpen(true)}
+        onBackToList={onBackToList}
       />
       <VoiceMiniPlayer />
     </>
@@ -115,7 +119,7 @@ export function ChatWorkspace({
     // Панель беседы — ПОЛНОВЫСОТНЫЙ сиблинг всей рабочей области (вердикт
     // владельца 15.09.2026, рефы Битрикс24): занимает ВЕРХНИЙ БАР тоже, её
     // шапка (название + крестик у края) продолжает бар, тоггл уезжает влево.
-    <div className="flex h-full min-w-0 flex-1">
+    <div className="relative flex h-full min-w-0 flex-1">
       {conversation.type === 'project_channel' ? (
         // Канал: бар беседы — ВНУТРИ колонки ленты (сжимается вместе с ней
         // при открытии полновысотного окна треда — вердикт 15.09.2026).

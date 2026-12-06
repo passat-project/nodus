@@ -131,7 +131,9 @@ export function SearchFiltersPopover() {
         className={cn(
           // Ширина меняется только для длинных названий проектов; для «Период» остаётся 280px.
           'rounded-[14px] p-1.5 transition-[width] duration-200 ease-out focus:outline-none',
-          view === 'project' ? 'w-[420px] max-w-[90vw]' : 'w-[280px]',
+          view === 'project'
+            ? 'w-[min(420px,calc(100vw-1.5rem))]'
+            : 'w-[min(280px,calc(100vw-1.5rem))]',
         )}
       >
         {/* Единая стабильная шапка: фиксированный слот `size-4` перетекает между иконкой и стрелкой

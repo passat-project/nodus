@@ -4,6 +4,7 @@ import { isPersonalTabId, isPinnedTabId, ui, type SavedView } from '@nodus/contr
 import { CardHeaderActionsPortal } from '../../../app/shell/card-header-actions.js';
 import { kbAvailableForModules } from '../../../shared/api/kb-available.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { CardAddTabDialog } from '../../../shared/card-tabs/card-add-tab-dialog.js';
 import { CardSourceTabBody } from '../../../shared/card-tabs/card-source-tab-body.js';
 import type { CardTabHostContext } from '../../../shared/card-tabs/card-tabs-model.js';
@@ -85,6 +86,7 @@ export function ProjectCard({
   /** Слот вкладки «База знаний» проекта (композируется в `card-stack-host.tsx`, I6). */
   renderKbTab?: (projectId: string) => ReactNode;
 }) {
+  const isMobile = useIsMobile();
   const { data: project, isLoading } = useProjectDetail(projectId);
   const participant = project ? isProjectParticipant(project) : false;
   const { data: conversation } = useProjectConversation(projectId, participant);
@@ -258,7 +260,9 @@ export function ProjectCard({
               />
             ) : null
           }
-          hintText={panelRequested && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined}
+          hintText={
+            !isMobile && panelRequested && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined
+          }
           layoutButton={
             <CardLayoutButton
               groupCount={state.groups.length}
@@ -279,7 +283,7 @@ export function ProjectCard({
         <ChatSidePanel
           conversationId={conversation.id}
           conversation={conversation}
-          open={solved.panelRendered}
+          open={isMobile ? panelRequested : solved.panelRendered}
           onClose={() => cardTabs.setPanelOpen(false)}
           title={ui.chat.aboutProject}
           headerClass="h-10"

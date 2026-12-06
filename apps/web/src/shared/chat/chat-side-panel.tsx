@@ -16,6 +16,7 @@ import { VaultWindow } from './vault-window.js';
 
 import { useAuthStore } from '../auth-store.js';
 import { usePanelExpanded } from '../lib/panel-expanded.js';
+import { useIsMobile } from '../lib/use-mobile.js';
 import { DRAWER_WIDTH_TRANSITION } from '../ui/panel/drawer-motion.js';
 import { useFrameReady } from '../ui/use-frame-ready.js';
 import { uiPx } from '../ui/ui-scale.js';
@@ -120,6 +121,7 @@ export function ChatSidePanel({
    *  окно-фильтр поверх витрины. */
   onOpenNotesSource?: (source: NotesSourceId) => void;
 }) {
+  const isMobile = useIsMobile();
   const meId = useAuthStore((s) => s.user?.id ?? null);
   // Чат «Избранное»: панель — источники звёзд (Ф3), НЕ хранилище файлов.
   const isNotes = Boolean(conversation && isNotesConversation(conversation, meId));
@@ -155,22 +157,27 @@ export function ChatSidePanel({
       aria-hidden={!columnOpen}
       inert={!columnOpen}
       className={cn(
-        'h-full shrink-0 overflow-hidden',
-        // Единый плавный выезд во всех хостах (мессенджер, карточки сотрудника,
-        // письма и проекта, #1266): в карточках с областями вкладок `CardTabAreas`
-        // синхронно следует за текущей шириной контейнера без двойного ресайза.
-        // Во время FLIP-раскрытия слайдера transition выключен.
-        panelExpanded && DRAWER_WIDTH_TRANSITION,
-        !widthPx && (shown ? 'w-[18.75rem]' : 'w-0'),
+        isMobile
+          ? cn(
+              'absolute inset-0 z-30 h-full w-full overflow-hidden bg-card transition-opacity duration-200',
+              columnOpen ? 'opacity-100' : 'pointer-events-none opacity-0',
+            )
+          : cn(
+              'h-full shrink-0 overflow-hidden',
+              panelExpanded && DRAWER_WIDTH_TRANSITION,
+              !widthPx && (shown ? 'w-[18.75rem]' : 'w-0'),
+            ),
       )}
-      style={widthPx ? { width: shown ? widthPx : 0 } : undefined}
+      style={!isMobile && widthPx ? { width: shown ? widthPx : 0 } : undefined}
     >
       <aside
         className={cn(
-          'relative flex h-full flex-col border-l border-border bg-card',
-          !widthPx && 'w-[18.75rem]',
+          'relative flex h-full flex-col bg-card',
+          isMobile
+            ? 'w-full pt-[env(safe-area-inset-top,0px)]'
+            : cn('border-l border-border', !widthPx && 'w-[18.75rem]'),
         )}
-        style={widthPx ? { width: widthPx } : undefined}
+        style={!isMobile && widthPx ? { width: widthPx } : undefined}
       >
         {/* Верхняя строка панели — НА УРОВНЕ бара хоста: название слева,
             крестик у самого правого края (реф Битрикс24, вердикт владельца

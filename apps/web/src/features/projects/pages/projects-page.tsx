@@ -6,6 +6,7 @@ import { Button } from '@nodus/ui/components/button';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { openProjectCreate } from '../../../shared/projects/project-create-store.js';
 import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/segmented-control.js';
 import { DataTable } from '../../../shared/views/data-table.js';
@@ -29,6 +30,7 @@ import {
 import { useProjectStatus } from '../api/project-mutations.js';
 import { useProjectGroups, useProjectsJournal } from '../api/projects-api.js';
 import { ProjectArchiveDialog } from '../components/project-archive-dialog.js';
+import { MobileProjectCardList } from '../components/mobile-project-card-list.js';
 import { PortfolioDeleteDialog, PortfolioRenameDialog } from '../components/portfolio-dialogs.js';
 import { PortfolioMenu } from '../components/portfolio-menu.js';
 import type { ProjectJournalFilters, ProjectRoleFilter } from '../lib/project-journal.js';
@@ -82,6 +84,7 @@ function statusOfFilter(value: unknown): NonNullable<ProjectJournalFilters['stat
  * Открытие — карточка проекта в стеке.
  */
 export function ProjectsPage() {
+  const isMobile = useIsMobile();
   const [scope, setScope] = useJournalScope();
   const toolbar = useListToolbar('projects.journal', projectBuiltinPresets);
   // Реестр колонок — хук: атрибуты портала (#632) приходят с сервера.
@@ -179,14 +182,16 @@ export function ProjectsPage() {
 
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-col">
-      <div className="flex h-14 shrink-0 items-center gap-3 px-6">
-        <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
-          {ui.projects.title}
-          <span className="ml-2 align-middle font-mono text-label-lg font-normal text-muted-foreground tabular-nums">
-            {items.length}
-            {hasNextPage ? '+' : ''}
-          </span>
-        </h1>
+      <div className="flex min-h-14 shrink-0 items-center gap-2 px-3 py-2 md:h-14 md:gap-3 md:px-6 md:py-0">
+        {!isMobile ? (
+          <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
+            {ui.projects.title}
+            <span className="ml-2 align-middle font-mono text-label-lg font-normal text-muted-foreground tabular-nums">
+              {items.length}
+              {hasNextPage ? '+' : ''}
+            </span>
+          </h1>
+        ) : null}
         <ListToolbar
           className="min-w-0 flex-1 px-0"
           toolbar={toolbar}
@@ -237,29 +242,41 @@ export function ProjectsPage() {
                 activeClassName={SEGMENTED_ACTIVE_TONAL}
                 className="w-32 shrink-0"
               />
-              <ViewSettings viewKey="projects.list" defs={fields} />
+              {!isMobile ? <ViewSettings viewKey="projects.list" defs={fields} /> : null}
             </>
           }
         />
       </div>
 
       <div className="min-h-0 flex-1">
-        <DataTable
-          viewKey="projects.list"
-          defs={fields}
-          rows={items}
-          rowKey={(project) => project.id}
-          isLoading={isLoading}
-          hasNextPage={hasNextPage}
-          isFetchingNextPage={isFetchingNextPage}
-          onLoadMore={() => void fetchNextPage()}
-          onOpenRow={(project, rowEl) =>
-            openCard({ kind: 'project', id: project.id }, rowEl.getBoundingClientRect())
-          }
-          rowMenu={rowMenu}
-          label={ui.projects.title}
-          emptyTitle={filtering ? ui.projects.journalEmptyFiltered : ui.projects.journalEmpty}
-        />
+        {isMobile ? (
+          <MobileProjectCardList
+            projects={items}
+            isLoading={isLoading}
+            hasNextPage={hasNextPage}
+            isFetchingNextPage={isFetchingNextPage}
+            onLoadMore={() => void fetchNextPage()}
+            onOpenProject={(projectId) => openCard({ kind: 'project', id: projectId })}
+            emptyTitle={filtering ? ui.projects.journalEmptyFiltered : ui.projects.journalEmpty}
+          />
+        ) : (
+          <DataTable
+            viewKey="projects.list"
+            defs={fields}
+            rows={items}
+            rowKey={(project) => project.id}
+            isLoading={isLoading}
+            hasNextPage={hasNextPage}
+            isFetchingNextPage={isFetchingNextPage}
+            onLoadMore={() => void fetchNextPage()}
+            onOpenRow={(project, rowEl) =>
+              openCard({ kind: 'project', id: project.id }, rowEl.getBoundingClientRect())
+            }
+            rowMenu={rowMenu}
+            label={ui.projects.title}
+            emptyTitle={filtering ? ui.projects.journalEmptyFiltered : ui.projects.journalEmpty}
+          />
+        )}
       </div>
 
       <ProjectArchiveDialog

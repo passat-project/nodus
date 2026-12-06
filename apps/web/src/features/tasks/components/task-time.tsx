@@ -193,7 +193,7 @@ export function TaskSpentField({ task }: { task: TaskDetail }) {
           {sum}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-96 p-3">
+      <PopoverContent align="start" className="w-[min(24rem,calc(100vw-1.5rem))] p-3 md:w-96">
         {open ? <TimeLog task={task} /> : null}
       </PopoverContent>
     </Popover>

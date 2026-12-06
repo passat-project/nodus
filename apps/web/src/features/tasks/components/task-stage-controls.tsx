@@ -13,6 +13,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { gateReasonsText, useWorkflowTransitions } from '../api/transitions-api.js';
 import { useSubmitPress, useWithdrawPress } from '../api/press-api.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { groupProcessButtons } from '../../../shared/workflow/process-buttons.js';
 import { transitionIconFor } from '../../../shared/workflow/transition-icon.js';
@@ -79,6 +80,7 @@ export function TaskActionBar({
   showTime?: boolean;
   onOpenSubtask?: (id: string) => void;
 }) {
+  const isMobile = useIsMobile();
   const { data: transitions } = useWorkflowTransitions(task.id);
   const runner = useTransitionRunner(task, onOpenSubtask);
   const actionRunner = useActionRunner(task);
@@ -94,9 +96,13 @@ export function TaskActionBar({
     ? (transitions?.find((t) => t.id === press.transitionId) ?? null)
     : null;
 
+  const barCls = cn(
+    'flex w-full min-w-0 items-center gap-1.5',
+    isMobile ? 'flex-wrap' : 'flex-nowrap',
+  );
   if (!transitions) {
     return (
-      <div className="flex w-full min-w-0 flex-nowrap items-center gap-1.5">
+      <div className={barCls}>
         <span className="ml-auto" />
         {showTime ? <TaskTimerButton task={task} /> : null}
       </div>
@@ -210,7 +216,7 @@ export function TaskActionBar({
     .filter((item): item is ProcessSlotItem => item !== null);
 
   return (
-    <div className="flex w-full min-w-0 flex-nowrap items-center gap-1.5">
+    <div className={barCls}>
       {runner.dialog}
       {actionRunner.dialog}
       {press ? (

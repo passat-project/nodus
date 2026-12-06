@@ -2,9 +2,18 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <meta name="theme-color" content="#f4f2f0" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Nodus" />
     <!-- Одноразовые токены в пути (#101): не отдаём URL сторонним ресурсам. -->
     <meta name="referrer" content="no-referrer" />
     <title>Nodus</title>
@@ -17,6 +26,11 @@
         var shellState = JSON.parse(localStorage.getItem('nodus-shell-v1'));
         if (shellState && shellState.state && shellState.state.theme === 'dark') {
           document.documentElement.dataset.theme = 'dark';
+          var themeMeta = document.querySelector('meta[name="theme-color"]');
+          if (themeMeta) themeMeta.setAttribute('content', '#0a0a0b');
+        }
+        if (window.nodusDesktop) {
+          document.documentElement.dataset.desktopShell = 'true';
         }
       } catch {
         /* битый/пустой persist — дефолтная светлая */

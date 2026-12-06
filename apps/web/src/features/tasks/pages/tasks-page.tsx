@@ -59,14 +59,24 @@ import { TaskList } from '../components/task-list.js';
 import { TaskModeSwitch, type MyTaskRole } from '../components/task-mode-switch.js';
 import { TaskTypePicker } from '../components/task-type-picker.js';
 import { TasksExtTable } from '../components/tasks-ext-table.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 
 /** Задачи (#438): единый битриксовый селект роли «Все мои ▾» (Делаю / Поручил /
  *  Помогаю / Наблюдаю) + селект типа «Все типы ▾» слева от поиска + пресеты
  *  «Все доступные» и «Ждут моего решения» в строке поиска. */
 export function TasksPage() {
+  const isMobile = useIsMobile();
   const search = useSearch({ strict: false }) as { view?: string };
-  const view = search.view === 'list' ? 'list' : 'kanban';
+  // На мобильном без явного `?view=kanban` открываем одноколоночный список карточек (#1283).
+  const view =
+    search.view === 'list'
+      ? 'list'
+      : search.view === 'kanban'
+        ? 'kanban'
+        : isMobile
+          ? 'list'
+          : 'kanban';
   const [mode, setMode] = useState<TaskListMode>('all_mine');
   const [role, setRole] = useState<MyTaskRole | undefined>(undefined);
 
@@ -248,25 +258,36 @@ function TasksSection({
     [definitionList],
   );
 
-  const grouped = view === 'list' && ext.group !== undefined;
+  const isMobile = useIsMobile();
+  const effectiveView = view;
+  const grouped = effectiveView === 'list' && ext.group !== undefined;
   const serverSort: ViewSort | null =
-    view === 'list' && ext.sort[0] ? { field: ext.sort[0].field, dir: ext.sort[0].dir } : null;
+    effectiveView === 'list' && ext.sort[0]
+      ? { field: ext.sort[0].field, dir: ext.sort[0].dir }
+      : null;
 
   return (
     <>
-      <div className="flex h-14 shrink-0 items-center gap-3 px-6">
-        <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
-          {ui.tasks.title}
-        </h1>
+      <div
+        className={cn(
+          'flex shrink-0 items-center',
+          isMobile ? 'h-auto border-b border-border px-0 py-0' : 'h-14 gap-3 px-6',
+        )}
+      >
+        {!isMobile ? (
+          <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
+            {ui.tasks.title}
+          </h1>
+        ) : null}
         <ListToolbar
-          className="min-w-0 flex-1 px-0"
+          className={cn('min-w-0 flex-1', !isMobile && 'px-0')}
           toolbar={toolbar}
           defs={defs}
           builtinPresets={presets}
           // Выбранный тип показывает кнопка «Все типы ▾» — чип в строке поиска не дублируем.
           hiddenChips={['type']}
           ext={
-            view === 'list'
+            effectiveView === 'list'
               ? {
                   sections: (
                     <FilterPanelExtSections
@@ -353,16 +374,20 @@ function TasksSection({
                   onChangeRole={onChangeRole}
                 />
               ) : null}
-              <ViewSettings
-                viewKey={viewKey}
-                defs={grouped ? flatFields : view === 'list' ? taskListFields : cardFields}
-              />
+              {!isMobile ? (
+                <ViewSettings
+                  viewKey={viewKey}
+                  defs={
+                    grouped ? flatFields : effectiveView === 'list' ? taskListFields : cardFields
+                  }
+                />
+              ) : null}
             </>
           }
         />
       </div>
       <div className="relative min-h-0 flex-1">
-        {view === 'list' ? (
+        {effectiveView === 'list' ? (
           grouped ? (
             <TasksExtTable
               mode={effectiveMode}

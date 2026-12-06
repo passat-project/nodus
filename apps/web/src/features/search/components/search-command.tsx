@@ -278,6 +278,7 @@ export function SearchCommand() {
           // Ширина учитывает фиксированную в px типографику + rem-отступы под --ui-scale (1.0–1.25),
           // чтобы полоса чипов и «Сортировка» не обрезались и выравнивались по кнопке «Умный поиск» (#1269).
           'flex h-[min(78vh,700px)] min-h-[min(460px,calc(100dvh-2rem))] w-[min(calc(660px_+_18.5rem),94vw)] max-w-none flex-col gap-0 overflow-hidden rounded-[18px] p-0 text-popover-foreground ring-0 transition-[border-color,box-shadow] [transition-duration:300ms] sm:max-w-[min(calc(660px_+_18.5rem),94vw)]',
+          'max-md:inset-0 max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-dvh max-md:min-h-0 max-md:w-screen max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:border-0 max-md:pt-[env(safe-area-inset-top,0px)] max-md:pb-[var(--keyboard-inset,0px)]',
           showScore ? 'search-smart-frame' : 'frame-shadow border border-border bg-popover',
         )}
       >
@@ -299,6 +300,7 @@ export function SearchCommand() {
             onKeyDown={handleInputKeyDown}
             onRunSmartSearch={runSmartSearch}
             onClearQuery={handleClearQuery}
+            onClose={closeSearch}
           />
 
           <SearchFilterBar facets={facets} />

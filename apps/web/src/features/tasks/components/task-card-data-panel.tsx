@@ -1,8 +1,10 @@
-import { Waypoints } from 'lucide-react';
+import { MessageSquare, Waypoints } from 'lucide-react';
 import type { TaskDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { CardDataColumn } from '../../../shared/ui/entity-card/card-data-column.js';
 import { TaskActionBar } from './task-stage-controls.js';
 import { TaskChecklist } from './task-checklist.js';
@@ -29,6 +31,7 @@ export function TaskCardDataPanel({
   showBranch,
   branchOpen,
   onToggleBranch,
+  onOpenChat,
 }: {
   task: TaskDetail;
   layout: TaskCardLayoutView;
@@ -37,12 +40,15 @@ export function TaskCardDataPanel({
   showBranch: boolean;
   branchOpen: boolean;
   onToggleBranch: () => void;
+  /** Мобильная кнопка быстрого перехода в чат задачи из Sticky Action Bar (#1283). */
+  onOpenChat?: () => void;
 }) {
+  const isMobile = useIsMobile();
   return (
     <>
       <CardDataColumn
         gutter={
-          showBranch ? (
+          !isMobile && showBranch ? (
             <button
               type="button"
               onClick={onToggleBranch}
@@ -76,12 +82,31 @@ export function TaskCardDataPanel({
           под рукой, не уезжают со скроллом (модель Битрикса). Высота h-16 =
           высоте композера чата: их верхние линии образуют ОДНУ горизонталь
           через границу зон (вердикт владельца). */}
-      <div className="flex h-16 shrink-0 items-center border-t border-border px-5">
+      <div
+        className={cn(
+          'flex shrink-0 items-center border-t border-border bg-card',
+          isMobile
+            ? 'min-h-16 flex-wrap gap-2 px-3 py-2.5 pb-[max(env(safe-area-inset-bottom,0px),10px)]'
+            : 'h-16 px-5',
+        )}
+      >
         <TaskActionBar
           task={task}
           showTime={layout.blockVisible('time')}
           onOpenSubtask={onOpenSubtask}
         />
+        {isMobile && onOpenChat ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onOpenChat}
+            className="h-10 w-full gap-2"
+          >
+            <MessageSquare className="size-4" strokeWidth={1.75} />
+            {ui.mobile.card.openTaskChat}
+          </Button>
+        ) : null}
       </div>
     </>
   );

@@ -1,7 +1,10 @@
 import { useSearch } from '@tanstack/react-router';
+import { ui } from '@nodus/contracts';
 
 import { ModuleAccessMatrix } from '../../../shared/access/module-access-matrix.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placeholder.js';
 import { LettersTable } from '../components/letters-table.js';
 import { resolveLettersTab } from '../lib/letters-tab.js';
 
@@ -17,9 +20,13 @@ const noPermissions: readonly string[] = [];
  * каждой своя, строки соседней вкладки не мелькают.
  */
 export function LettersPage() {
+  const isMobile = useIsMobile();
   const search = useSearch({ strict: false }) as { tab?: unknown };
   const permissions = useAuthStore((s) => s.user?.permissions) ?? noPermissions;
   const tab = resolveLettersTab(search, permissions);
-  if (tab === 'access') return <ModuleAccessMatrix module="correspondence" />;
+  if (tab === 'access') {
+    if (isMobile) return <DesktopOnlyPlaceholder sectionTitle={ui.access.tab} />;
+    return <ModuleAccessMatrix module="correspondence" />;
+  }
   return <LettersTable key={tab} box={tab} />;
 }

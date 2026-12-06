@@ -11,7 +11,10 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
+import { useLongPress } from '../lib/use-long-press.js';
+import { useIsTouchOrMobile } from '../lib/use-mobile.js';
 import { cachedConversation } from './chat-queries.js';
+import { MobileMessageSheet } from './mobile-message-sheet.js';
 import { useMarkMessageAsResult, useMessageToTask } from './conversation-actions.js';
 import { chatMessageUrl } from './messenger-nav.js';
 import { useChatDrafts } from './chat-drafts.js';
@@ -108,9 +111,28 @@ export function MessageMenu({
   const [fragment, setFragment] = useState<string | null>(null);
   /** #273: меню управляемое — closeFirst-пункт закрывает его ЯВНО, а не
    *  через неявный handleSelect Radix. */
+  const isTouchOrMobile = useIsTouchOrMobile();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const triggerRef = useRef<HTMLSpanElement>(null);
+
+  const surfaceSelector =
+    '[data-slot="bubble-content"], [data-slot="post-surface"], [data-slot="message-tombstone"], [data-slot="sticker-surface"], [data-slot="sticker-body"], [data-slot="sticker-glyph"], [data-slot="media-message"]';
+
+  // Долгое нажатие на пузырь на сенсорном экране открывает шторку с быстрыми
+  // реакциями и всеми действиями сообщения (аналог Telegram Mobile, #1283).
+  const longPressHandlers = useLongPress(
+    () => {
+      captureSelection();
+      setMobileSheetOpen(true);
+    },
+    {
+      enabled: isTouchOrMobile,
+      canStart: (target) =>
+        Boolean(target instanceof HTMLElement && target.closest(surfaceSelector)),
+    },
+  );
 
   function captureSelection() {
     const selection = window.getSelection();
@@ -344,18 +366,14 @@ export function MessageMenu({
             // (его слушатель — фаза бабблинга этого же span), нативное меню
             // браузера не глушим.
             const target = event.target as HTMLElement | null;
-            const onSurface = target?.closest?.(
-              // sticker-body/sticker-glyph (#288): плита стикера в ленте
-              // переехала на тело «цитата+глиф» (surface остался у постов
-              // канала) — ПКМ по стикеру обязан открывать меню как раньше.
-              '[data-slot="bubble-content"], [data-slot="post-surface"], [data-slot="message-tombstone"], [data-slot="sticker-surface"], [data-slot="sticker-body"], [data-slot="sticker-glyph"], [data-slot="media-message"]',
-            );
+            const onSurface = target?.closest?.(surfaceSelector);
             if (!onSurface) {
               event.stopPropagation();
               return;
             }
             captureSelection();
           }}
+          {...(isTouchOrMobile ? longPressHandlers : undefined)}
           onDoubleClick={replyOnDoubleClick}
           data-chat-message={message.id}
           data-chat-scope={scope}
@@ -385,6 +403,16 @@ export function MessageMenu({
           </span>
         ))}
       </ContextMenuContent>
+      {isTouchOrMobile ? (
+        <MobileMessageSheet
+          open={mobileSheetOpen}
+          onOpenChange={setMobileSheetOpen}
+          message={message}
+          items={selection.items}
+          showViewers={selection.showViewers}
+          onRunItem={(item) => runMenuItem(item, () => setMobileSheetOpen(false))}
+        />
+      ) : null}
     </ContextMenu>
   );
 }

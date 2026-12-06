@@ -15,6 +15,7 @@ import {
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { useCounterpartiesPages } from '../../../shared/counterparties/queries.js';
 import {
   useCanCreateCounterparties,
@@ -27,6 +28,7 @@ import { useRowSelection } from '../../../shared/views/use-row-selection.js';
 import { ViewSettings } from '../../../shared/views/view-settings.js';
 import { useDeleteCounterparty, useSetCounterpartyArchived } from '../api/counterparty-edit.js';
 import { CounterpartyBulkIsland } from '../components/counterparty-bulk-island.js';
+import { MobileCounterpartyCardList } from '../components/mobile-counterparty-card-list.js';
 import {
   CounterpartyFormDialog,
   type CounterpartyEditTarget,
@@ -46,6 +48,7 @@ import { counterpartyRowMenu } from '../lib/counterparty-row-menu.js';
  * пачкой, до 100). «Создать» — только с правом `crm.create` (I8).
  */
 export function CounterpartiesPage() {
+  const isMobile = useIsMobile();
   const toolbar = useListToolbar('counterparties.list');
   const search = useDebouncedValue(toolbar.query.trim(), 250);
   const [includeArchived, setIncludeArchived] = useState(false);
@@ -76,14 +79,16 @@ export function CounterpartiesPage() {
 
   return (
     <div className="relative flex h-full flex-col">
-      <div className="flex h-14 shrink-0 items-center gap-3 px-6">
-        <h1 className="flex shrink-0 items-baseline gap-2 text-xl font-semibold text-balance text-foreground">
-          {ui.counterparties.title}
-          <span className="inline-block min-w-8 font-mono text-label-lg font-normal text-muted-foreground tabular-nums">
-            {rows.length}
-            {hasNextPage ? '+' : ''}
-          </span>
-        </h1>
+      <div className="flex min-h-14 shrink-0 items-center gap-2 px-3 py-2 md:h-14 md:gap-3 md:px-6 md:py-0">
+        {!isMobile ? (
+          <h1 className="flex shrink-0 items-baseline gap-2 text-xl font-semibold text-balance text-foreground">
+            {ui.counterparties.title}
+            <span className="inline-block min-w-8 font-mono text-label-lg font-normal text-muted-foreground tabular-nums">
+              {rows.length}
+              {hasNextPage ? '+' : ''}
+            </span>
+          </h1>
+        ) : null}
         <ListToolbar
           className="min-w-0 flex-1 px-0"
           toolbar={toolbar}
@@ -107,37 +112,51 @@ export function CounterpartiesPage() {
                 />
                 {ui.counterparties.showArchived}
               </label>
-              <ViewSettings viewKey="counterparties.list" defs={counterpartyFields} />
+              {!isMobile ? (
+                <ViewSettings viewKey="counterparties.list" defs={counterpartyFields} />
+              ) : null}
             </>
           }
         />
       </div>
       <div className="min-h-0 flex-1">
-        <DataTable
-          viewKey="counterparties.list"
-          defs={counterpartyFields}
-          rows={rows}
-          rowKey={(c) => c.id}
-          selection={selection}
-          isLoading={isLoading}
-          hasNextPage={hasNextPage}
-          isFetchingNextPage={isFetchingNextPage}
-          onLoadMore={() => void fetchNextPage()}
-          onOpenRow={(c, rowEl) =>
-            openCard({ kind: 'counterparty', id: c.id }, rowEl.getBoundingClientRect())
-          }
-          emptyTitle={search ? ui.counterparties.emptySearch : ui.counterparties.empty}
-          rowMenu={(c) =>
-            counterpartyRowMenu({
-              row: c,
-              openCard,
-              canManage,
-              onEdit: (row) => setEditTarget(row),
-              onArchive: (row, archived) => setArchived.mutate({ id: row.id, archived }),
-              onDelete: (row) => setDeleteTarget(row),
-            })
-          }
-        />
+        {isMobile ? (
+          <MobileCounterpartyCardList
+            items={rows}
+            isLoading={isLoading}
+            hasNextPage={hasNextPage}
+            isFetchingNextPage={isFetchingNextPage}
+            onLoadMore={() => void fetchNextPage()}
+            onOpenCounterparty={(id) => openCard({ kind: 'counterparty', id })}
+            emptyTitle={search ? ui.counterparties.emptySearch : ui.counterparties.empty}
+          />
+        ) : (
+          <DataTable
+            viewKey="counterparties.list"
+            defs={counterpartyFields}
+            rows={rows}
+            rowKey={(c) => c.id}
+            selection={selection}
+            isLoading={isLoading}
+            hasNextPage={hasNextPage}
+            isFetchingNextPage={isFetchingNextPage}
+            onLoadMore={() => void fetchNextPage()}
+            onOpenRow={(c, rowEl) =>
+              openCard({ kind: 'counterparty', id: c.id }, rowEl.getBoundingClientRect())
+            }
+            emptyTitle={search ? ui.counterparties.emptySearch : ui.counterparties.empty}
+            rowMenu={(c) =>
+              counterpartyRowMenu({
+                row: c,
+                openCard,
+                canManage,
+                onEdit: (row) => setEditTarget(row),
+                onArchive: (row, archived) => setArchived.mutate({ id: row.id, archived }),
+                onDelete: (row) => setDeleteTarget(row),
+              })
+            }
+          />
+        )}
       </div>
       <CounterpartyBulkIsland
         selectedIds={selectedRows.map((row) => row.id)}

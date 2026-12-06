@@ -7,6 +7,8 @@ import { useHeaderGeometry } from '../lib/use-header-geometry.js';
 import { activeStaffCount } from '../../../shared/lib/staff-count.js';
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placeholder.js';
 import { DataTable } from '../../../shared/views/data-table.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import {
@@ -25,6 +27,7 @@ import { EmployeesPageHeader } from '../components/employees-page-header.js';
 import { EmployeesStructureCanvas } from '../components/employees-structure-canvas.js';
 import { PANEL_RESERVE, PANEL_TOGGLE_BELOW } from '../lib/structure-header-geometry.js';
 import { InviteDialog } from '../components/invite-dialog.js';
+import { MobileEmployeeCardList } from '../components/mobile-employee-card-list.js';
 import { PositionsPanel } from '../components/positions-panel.js';
 import { buildDepartmentCardStats } from '../lib/department-card-stats.js';
 import { findDepartment } from '../lib/department-tree.js';
@@ -51,6 +54,7 @@ type RightPanel = 'dept' | 'positions';
  * канвас — `employees-structure-canvas` (I5).
  */
 export function EmployeesPage() {
+  const isMobile = useIsMobile();
   const search = useSearch({ strict: false }) as Record<string, unknown>;
   const rawView = typeof search.view === 'string' ? search.view : undefined;
   const tab: EmployeesTab = resolveEmployeesTab(rawView);
@@ -194,6 +198,11 @@ export function EmployeesPage() {
     openCard({ kind: 'employee', id: user.id }, rowEl.getBoundingClientRect());
   }
 
+  // На мобильном граф оргструктуры заменяем понятной заглушкой со ссылкой на список сотрудников (#1283).
+  if (isMobile && tab === 'structure') {
+    return <DesktopOnlyPlaceholder sectionTitle={ui.employees.structure} showEmployeesLink />;
+  }
+
   return (
     <div ref={rootRef} data-employees-page className="relative flex h-full flex-col">
       <EmployeesPageHeader
@@ -217,21 +226,29 @@ export function EmployeesPage() {
       />
       <div className="min-h-0 flex-1">
         {tab === 'list' ? (
-          <DataTable
-            viewKey="directory.employees"
-            /* Массовых действий нет — выбор строк не предлагаем (#962). */
-            selectable={false}
-            defs={defs}
-            rows={rows}
-            rowKey={(user) => user.id}
-            isLoading={isLoading}
-            onOpenRow={openEmployee}
-            rowMenu={(user) =>
-              makeCardRowMenuItems({ kind: 'employee', id: user.id }, openCard, {
-                openLabel: ui.employees.openProfile,
-              })
-            }
-          />
+          isMobile ? (
+            <MobileEmployeeCardList
+              users={rows}
+              isLoading={isLoading}
+              onOpenEmployee={(user) => openCard({ kind: 'employee', id: user.id })}
+            />
+          ) : (
+            <DataTable
+              viewKey="directory.employees"
+              /* Массовых действий нет — выбор строк не предлагаем (#962). */
+              selectable={false}
+              defs={defs}
+              rows={rows}
+              rowKey={(user) => user.id}
+              isLoading={isLoading}
+              onOpenRow={openEmployee}
+              rowMenu={(user) =>
+                makeCardRowMenuItems({ kind: 'employee', id: user.id }, openCard, {
+                  openLabel: ui.employees.openProfile,
+                })
+              }
+            />
+          )
         ) : (
           <EmployeesStructureCanvas
             loading={isLoading || tree.isLoading}

@@ -1,12 +1,14 @@
 import { lazy, Suspense, useMemo } from 'react';
 import { useRouterState, useSearch } from '@tanstack/react-router';
-import { Permission } from '@nodus/contracts';
+import { Permission, ui } from '@nodus/contracts';
 
 import { EmployeesPage } from '../features/directory/pages/employees-page.js';
 import { ModuleAccessMatrix } from '../shared/access/module-access-matrix.js';
 import { absencesAvailableForModules } from '../shared/api/absences-available.js';
 import { kbAvailableForModules } from '../shared/api/kb-available.js';
 import { useAuthStore } from '../shared/auth-store.js';
+import { useIsMobile } from '../shared/lib/use-mobile.js';
+import { DesktopOnlyPlaceholder } from '../shared/ui/desktop-only-placeholder.js';
 import { isCompanyKbPath } from './shell/nav-registry.js';
 import { NotFoundScreen } from './shell/system-screens.js';
 
@@ -29,6 +31,7 @@ const KbPage = lazy(() =>
  * - `/company` и `/company?view=structure` — список сотрудников и управленческая структура.
  */
 export function CompanyRoute() {
+  const isMobile = useIsMobile();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const search = useSearch({ strict: false }) as { view?: unknown; tab?: unknown };
   const modules = useAuthStore((s) => s.user?.modules);
@@ -58,6 +61,7 @@ export function CompanyRoute() {
     );
   }
   if (search.tab === 'access') {
+    if (isMobile) return <DesktopOnlyPlaceholder sectionTitle={ui.access.tab} />;
     return <ModuleAccessMatrix module="company" hiddenPermissions={hiddenPermissions} />;
   }
   if (search.view === 'absences' && absencesOn) {

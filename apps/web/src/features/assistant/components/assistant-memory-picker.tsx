@@ -34,7 +34,7 @@ export function AssistantMemoryPicker() {
           <NotebookPen className="size-4" strokeWidth={1.75} />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-1">
+      <PopoverContent align="end" className="w-[min(20rem,calc(100vw-1.5rem))] p-1">
         <div className="flex items-center justify-between px-1.5 pt-1 pb-1">
           <span className="text-label font-medium text-foreground">{strings.memoryTitle}</span>
           <span className="font-mono text-badge text-muted-foreground tabular-nums">
@@ -65,7 +65,7 @@ export function AssistantMemoryPicker() {
                       onError: () => toast.error(strings.memoryRemoveError),
                     })
                   }
-                  className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
+                  className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
                 >
                   <X className="size-3.5" strokeWidth={1.75} />
                 </button>

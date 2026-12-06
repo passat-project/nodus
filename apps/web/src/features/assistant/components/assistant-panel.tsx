@@ -13,6 +13,7 @@ import { useElementWidth } from '../../../shared/ui/use-element-width.js';
 import { uiPx } from '../../../shared/ui/ui-scale.js';
 import { inputModality } from '../../../shared/lib/input-modality.js';
 import { hasOpenPopperLayer } from '../../../shared/lib/overlay-layers.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import {
   ASSISTANT_W_KEY,
   assistantLiveBounds,
@@ -33,6 +34,7 @@ import { AssistantBody } from './assistant-body.js';
  *  (закон выдвижных поверхностей: первое открытие после Ctrl+R плавное);
  *  контент монтируется после оседания выезда и остаётся (скролл/черновик целы). */
 export function AssistantPanel() {
+  const isMobile = useIsMobile();
   const enabled = useAssistantEnabled();
   const open = useAssistantStore((s) => s.open);
   const width = useAssistantStore((s) => s.width);
@@ -142,56 +144,28 @@ export function AssistantPanel() {
       aria-label={ui.assistant.title}
       aria-hidden={!open || undefined}
       className={cn(
-        // Во ВСЮ высоту мягкой рамы, до самого верха (вердикт владельца
-        // 16.11.2026: ровный обрез на оси отвергнут): слева свои скругления
-        // 18px сверху и снизу + hairline-бордюр; правый край в край рамы —
-        // её скругления обрезают правые углы окна (плавный силуэт у кнопки
-        // агента). Без зазоров. Рама relative — якорь и обрезка.
-        // Скругления слева 18px сверху и снизу (вердикт владельца: закругление
-        // НЕ убирать); вертикального hairline НЕТ вовсе (вердикт 16.11.2026):
-        // край читается тенью slider-shadow в светлой теме и ступенью тона
-        // зоны в тёмной.
-        // z-[60]: ПОВЕРХ всех карточек-слайдеров (z-50) — окно ассистента не
-        // перекрывается задачей/проектом (вердикт владельца 16.11.2026);
-        // контур (z-60, позже в DOM) и оверлей-порталы/тосты (z-70) выше.
-        // Ниже топбара (верх на оси контура): шапка целиком доступна, в т.ч.
-        // переключатель темы во время диалога (вердикт владельца 16.11.2026).
-        // Элевация по темам (канон): светлая — направленная тень slider-shadow;
-        // тёмная — теней нет, край читается hairline-бордюром (ступень тона
-        // card/perimeter сливалась в шапке, вердикт владельца 16.11.2026) —
-        // как у карточек-слайдеров. Цвет кромки — токен --assistant-edge
-        // (бордер): dark:-утилиты в проекте мертвы (вариант .dark vs
-        // data-theme), токены — канон.
-        // Верхний бордюр ЕСТЬ (замечание владельца 17.11.2026): не во всех
-        // окнах сверху есть линия графа, и без бордюра верх оставался голым.
-        // Линия графа ПРИОРИТЕТНЕЕ: контур (z-60, позже в DOM) рисуется поверх
-        // бордюра на оси — верх окна стоит на оси (useCircuitAxisY), а 1px
-        // бордюра компенсирован высотой шапки (assistant-body), поэтому
-        // нижняя линия шапки совпадает с разделителем карточки мессенджера.
-        // Правый нижний угол скруглён ПО РАДИУСУ РАМЫ — иначе hairline
-        // обрезался квадратным углом и дуга не прорисовывалась (вердикт
-        // 17.11.2026).
-        'slider-shadow absolute right-0 bottom-0 z-[60] overflow-hidden rounded-tl-2xl rounded-bl-2xl rounded-br-2xl border border-(--assistant-edge) bg-card',
-        // В покое w-0 + visibility hidden: ни полосы, ни переполнения;
-        // выезд — шириной существующей обёртки, без transform-скролла шелла.
-        // top в transition — переезд оси при раскрытии/закрытии карточки
-        // мессенджера идёт плавно (закон выдвижных поверхностей).
-        !dragging && DRAWER_OVERLAY_TRANSITION,
-        open ? 'visible' : 'pointer-events-none invisible w-0',
+        isMobile
+          ? cn(
+              'fixed inset-0 z-[65] flex flex-col overflow-hidden bg-card pt-[env(safe-area-inset-top,0px)] pb-[var(--keyboard-inset,0px)] transition-opacity duration-200',
+              open ? 'visible opacity-100' : 'pointer-events-none invisible opacity-0',
+            )
+          : cn(
+              'slider-shadow absolute right-0 bottom-0 z-[60] overflow-hidden rounded-tl-2xl rounded-bl-2xl rounded-br-2xl border border-(--assistant-edge) bg-card',
+              !dragging && DRAWER_OVERLAY_TRANSITION,
+              open ? 'visible' : 'pointer-events-none invisible w-0',
+            ),
       )}
-      style={{ width: open ? effWidth : 0, top }}
+      style={isMobile ? undefined : { width: open ? effWidth : 0, top }}
     >
-      {/* Контент фиксированной ширины: текст не плющится в кадрах анимации.
-          Проявление — content-fade (ТОЛЬКО opacity): animate-in/duration-150
-          включали transition: all и ширина контента догоняла обёртку с
-          задержкой — «амортизация» у правого края при drag (вердикт
-          владельца 16.11.2026). */}
       {ready ? (
-        <div className="content-fade flex h-full flex-col" style={{ width: effWidth }}>
+        <div
+          className="content-fade flex h-full flex-col"
+          style={isMobile ? { width: '100%' } : { width: effWidth }}
+        >
           <AssistantBody />
         </div>
       ) : null}
-      {open ? (
+      {open && !isMobile ? (
         // Ручка ресайза — НЕВИДИМЫЙ оверлей w-3 целиком внутри панели
         // (канон перегородок карточек): никакой толстой цветной полосы;
         // курсор col-resize — единственная подсказка.

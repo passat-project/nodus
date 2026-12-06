@@ -91,13 +91,13 @@ export function EmployeeProfileTab({
     <PersonAvatar
       name={card.displayName}
       avatarUrl={card.avatarUrl}
-      className="size-44"
-      fallbackClass="text-4xl"
+      className="size-28 md:size-44"
+      fallbackClass="text-2xl md:text-4xl"
     />
   );
 
   return (
-    <div className="h-full overflow-x-hidden overflow-y-auto p-6">
+    <div className="h-full overflow-x-hidden overflow-y-auto p-4 md:p-6">
       <div className="mx-auto w-full max-w-6xl">
         {/* Фото и поля: до 46rem — колонкой с воздухом между блоками, дальше —
             поля СПРАВА от фото. Порог детерминированный: прежний `flex-wrap`
@@ -123,7 +123,7 @@ export function EmployeeProfileTab({
                     onClick={() => avatarInputRef.current?.click()}
                     aria-label={card.avatarUrl ? ui.common.avatarChange : ui.common.avatarUpload}
                     title={card.avatarUrl ? ui.common.avatarChange : ui.common.avatarUpload}
-                    className="group relative size-44 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-port"
+                    className="group relative size-28 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-port md:size-44"
                   >
                     {photo}
                     <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">

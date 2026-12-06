@@ -10,6 +10,7 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { allowedNodeKinds } from '@nodus/contracts';
 import { useAuthStore } from '../../../../shared/auth-store.js';
+import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { projectsKeys, useProjectTypes } from '../../../../shared/api/projects-list.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { useCustomFieldFilterDefs } from '../../../../shared/custom-fields/filter-defs.js';
@@ -70,6 +71,7 @@ export function StructureTab({
   canManage: boolean;
   readOnly: boolean;
 }) {
+  const isMobile = useIsMobile();
   const queryClient = useQueryClient();
   const openCard = useOpenCard();
   const permissions = useAuthStore((s) => s.user?.permissions);
@@ -123,6 +125,7 @@ export function StructureTab({
       if (!canEdit) return;
       moveTasks(taskIds, nodeId);
     },
+    disabled: isMobile,
   });
   const edge = useBoardEdgeScroll(containerRef, {
     pan: false,
@@ -254,7 +257,7 @@ export function StructureTab({
   const target = dnd.dropTarget;
 
   return (
-    <div className="flex h-full">
+    <div className="relative flex h-full">
       <div className="flex min-w-0 flex-1 flex-col">
         <StructureToolbar
           toolbar={model.toolbar}
@@ -315,7 +318,12 @@ export function StructureTab({
                     actions={actions}
                     canEdit={canEdit}
                     onToggleBranch={toggleBranch}
-                    onSelectNode={setActiveNodeId}
+                    onSelectNode={(id) => {
+                      setActiveNodeId(id);
+                      // На телефоне нет ПКМ-меню: тап по папке сразу открывает полноэкранную
+                      // панель свойств с показателями и кнопками действий папки (#865, #1283).
+                      if (isMobile) setPropertiesId(id);
+                    }}
                     activeNodeId={activeNodeId}
                     onToggleNoNode={() => model.setNoNodeCollapsed((prev) => !prev)}
                     onOpenTask={(id, anchor) =>

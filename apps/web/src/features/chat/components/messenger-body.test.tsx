@@ -25,6 +25,7 @@ vi.mock('../api/chat-api.js', () => ({
 vi.mock('../../../shared/chat/chat-queries.js', () => ({
   useScopedConversations: () => ({ data: { pages: [{ items: [conversation] }] } }),
   useActiveConversation: () => conversation,
+  useChatUnreadSummary: () => ({ data: undefined }),
 }));
 vi.mock('../../../shared/api/users-list.js', () => ({
   useUsersList: () => ({ data: { items: [] } }),

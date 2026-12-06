@@ -1,10 +1,11 @@
 import { useEffect, type KeyboardEvent, type RefObject } from 'react';
-import { Loader2, Search, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, Loader2, Search, Sparkles, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { registerComposer, unregisterComposer } from '../../../shared/chat/composer-focus.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 
 /**
  * Регистрирует поле ввода поиска в механизме «вечного курсора» (`search:portal`),
@@ -53,6 +54,7 @@ interface SearchHeaderProps {
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
   onRunSmartSearch: () => void;
   onClearQuery: () => void;
+  onClose?: () => void;
 }
 
 /**
@@ -76,7 +78,9 @@ export function SearchHeader({
   onKeyDown,
   onRunSmartSearch,
   onClearQuery,
+  onClose,
 }: SearchHeaderProps) {
+  const isMobile = useIsMobile();
   useSearchComposerFocus(open, inputRef);
   const hasQuery = query.trim() !== '';
 
@@ -96,9 +100,26 @@ export function SearchHeader({
   }
 
   return (
-    <div className="flex shrink-0 items-center gap-3 px-5 pt-4 pb-2.5">
+    <div
+      className={cn(
+        'flex shrink-0 items-center',
+        isMobile ? 'gap-2 px-2.5 pt-2.5 pb-2' : 'gap-3 px-5 pt-4 pb-2.5',
+      )}
+    >
+      {isMobile && onClose ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={onClose}
+          aria-label={ui.common.close}
+          className="size-10 shrink-0 text-muted-foreground"
+        >
+          <ArrowLeft className="size-5" />
+        </Button>
+      ) : null}
       {/* Крупное поле ввода со стабильной лупой */}
-      <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className={cn('flex min-w-0 flex-1 items-center', isMobile ? 'gap-2' : 'gap-3')}>
         {showInputSpinner ? (
           <Loader2
             className="size-[18px] shrink-0 animate-spin text-muted-foreground"
@@ -117,7 +138,7 @@ export function SearchHeader({
           aria-controls={expanded ? 'search-results-listbox' : undefined}
           aria-activedescendant={activeOptionId}
           aria-autocomplete="list"
-          autoFocus
+          autoFocus={!isMobile}
           autoComplete="off"
           spellCheck={false}
           value={query}
@@ -149,8 +170,10 @@ export function SearchHeader({
           data-testid="search-smart-button"
           disabled={!semanticAvailable}
           onClick={handleSmartClick}
+          aria-label={ui.search.mode.semantic}
           className={cn(
-            'h-8 shrink-0 cursor-pointer gap-1.5 rounded-[10px] px-3.5 text-[13px] font-medium whitespace-nowrap transition-[background-color,transform,filter] active:scale-[0.97] active:brightness-95 disabled:cursor-default',
+            'shrink-0 cursor-pointer gap-1.5 rounded-[10px] text-[13px] font-medium whitespace-nowrap transition-[background-color,transform,filter] active:scale-[0.97] active:brightness-95 disabled:cursor-default',
+            isMobile ? 'h-9 px-2.5' : 'h-8 px-3.5',
           )}
         >
           {smartLoading ? (
@@ -158,7 +181,7 @@ export function SearchHeader({
           ) : (
             <Sparkles className="size-3.5 shrink-0" aria-hidden />
           )}
-          <span>{ui.search.mode.semantic}</span>
+          {!isMobile ? <span>{ui.search.mode.semantic}</span> : null}
         </Button>
       </span>
     </div>

@@ -1,11 +1,13 @@
 import { CheckCheck, X, Zap } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { ui } from '@nodus/contracts';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useConversations } from '../../../shared/chat/chat-queries.js';
 import { MentionSnippet } from '../../../shared/chat/mention-chip.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { useNotificationDetailStore } from '../model/detail-store.js';
 import { useNotificationsToastStore } from '../model/toast-store.js';
 import { PERSONAL_TOAST_TTL_MS } from '../model/toast-store.js';
@@ -42,6 +44,7 @@ export function NotificationToasts() {
 }
 
 function ToastColumn() {
+  const isMobile = useIsMobile();
   const personal = useNotificationsToastStore((s) => s.personal);
   const actions = useNotificationsToastStore((s) => s.actions);
   const mutedSync = useMutedSnoozeSync();
@@ -61,7 +64,10 @@ function ToastColumn() {
       aria-live="polite"
       aria-label={ui.notifications.bellLabel}
       data-notification-toasts
-      className="pointer-events-none absolute top-[calc(3.5rem+14px)] right-4 z-[70] flex w-[360px] flex-col gap-[5px]"
+      className={cn(
+        'pointer-events-none absolute top-[calc(3.5rem+14px)] z-[70] flex flex-col gap-[5px]',
+        isMobile ? 'right-2 left-2 w-auto' : 'right-4 w-[360px]',
+      )}
     >
       {actions.count > 0 && attention !== 0 && <ActionsToast count={attention ?? actions.count} />}
       {personal.map((toast) => (

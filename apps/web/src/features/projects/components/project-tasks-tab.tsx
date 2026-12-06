@@ -7,6 +7,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { CardTabToolbar } from '../../../shared/ui/entity-card/card-tab-toolbar.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
@@ -37,6 +38,7 @@ const tasksViews: { id: TasksView; label: string; icon: typeof List }[] = [
  * владельца 2026-09-11); поле «Проект» фильтра скрыто (контекст очевиден).
  */
 export function ProjectTasksTab({ projectId }: { projectId: string }) {
+  const isMobile = useIsMobile();
   const [view, setView] = useState<TasksView>('list');
   const toolbar = useListToolbar('projects.tasks', taskBuiltinPresets);
   // Серверный поиск (#956): задачи проекта пагинированы — клиентский фильтр
@@ -96,10 +98,12 @@ export function ProjectTasksTab({ projectId }: { projectId: string }) {
             </div>
           }
           right={
-            <ViewSettings
-              viewKey={view === 'list' ? 'projects.tasks' : 'projects.kanban'}
-              defs={view === 'list' ? listFields : cardFields}
-            />
+            !isMobile ? (
+              <ViewSettings
+                viewKey={view === 'list' ? 'projects.tasks' : 'projects.kanban'}
+                defs={view === 'list' ? listFields : cardFields}
+              />
+            ) : undefined
           }
         />
       </CardTabToolbar>

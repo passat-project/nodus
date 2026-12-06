@@ -1,17 +1,23 @@
-import { Suspense, useCallback, useEffect } from 'react';
-import { Outlet, useNavigate } from '@tanstack/react-router';
+import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import type { OpenLetterEvent } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { Toaster } from '@nodus/ui/components/sonner';
 import { TooltipProvider } from '@nodus/ui/components/tooltip';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useAssistantHotkey } from '../../features/assistant/components/assistant-entry.js';
 import { AssistantPanel } from '../../features/assistant/components/assistant-panel.js';
+import { useAssistantStore } from '../../features/assistant/model/assistant-store.js';
+import { useNotificationSummary } from '../../features/notifications/api/notifications-api.js';
 import { useTabsController } from '../../features/portal-tabs/model/use-tabs-controller.js';
 import { SearchCommand } from '../../features/search/components/search-command.js';
 import { registerCardBridge, registerReplaceTopMessenger } from '../../shared/lib/card-bridge.js';
 import { SurfaceVisibilityProvider } from '../../shared/lib/surface-visibility.js';
+import { useAppBadge } from '../../shared/lib/use-app-badge.js';
+import { useIsMobile } from '../../shared/lib/use-mobile.js';
+import { useVisualViewportKeyboard } from '../../shared/lib/use-visual-viewport-keyboard.js';
 import { startAttentionTracking } from '../../shared/attention/attention-store.js';
 import { startModalLayerTracking } from '../../shared/attention/modal-layers.js';
 import { stageMessengerNavigation, stageMessengerThread } from '../../shared/chat/messenger-nav.js';
@@ -42,6 +48,10 @@ import { EdgeScrollbar } from './edge-scrollbar.js';
 import { LiveGraph } from './live-graph.js';
 import { startLayoutJitterLogger } from './layout-jitter-logger.js';
 import { NodeRail } from './node-rail.js';
+import { MobileBottomNav } from './mobile-bottom-nav.js';
+import { MobileMenuSheet } from './mobile-menu-sheet.js';
+import { MobileTopBar } from './mobile-top-bar.js';
+import { PwaInstallBanner, PwaIosInstallSheet } from './pwa-install-ui.js';
 import { startModuleWarmup } from './module-warmup.js';
 import { EDGE_W_COLLAPSED, RightRail } from './right-rail.js';
 import { useRailHidden } from './rail-visibility.js';
@@ -73,10 +83,32 @@ function ShellFallback() {
 export function AppShell() {
   const theme = useShellStore((s) => s.theme);
   const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isMobile = useIsMobile();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const assistantOpen = useAssistantStore((s) => s.open);
   const openCard = useOpenCard();
   const openCards = useOpenCards();
   const cardStack = useCardStack();
   const replaceTopCard = useReplaceTopCard();
+
+  // Отслеживание экранной клавиатуры на мобильных (iOS Safari + Android Chrome).
+  useVisualViewportKeyboard(isMobile);
+
+  // При любой смене маршрута (в т.ч. по кнопке «Назад» браузера) закрываем мобильное «Меню».
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [pathname]);
+
+  // Синхронизация красного счётчика на иконке установленного PWA (Badging API).
+  const { data: notificationSummary } = useNotificationSummary();
+  useAppBadge(notificationSummary?.attention ?? 0);
+
+  // В открытой беседе чата (`/chat/$conversationId`) на мобильном скрываем
+  // общую шапку и нижнюю навигацию — экран целиком принадлежит переписке (как Telegram).
+  const inMobileConversation =
+    isMobile && pathname.startsWith('/chat/') && pathname.length > '/chat/'.length;
+  const hideMobileChrome = inMobileConversation || cardStack.length > 0 || assistantOpen;
   // Ссылки портала (#644, #1126): внутренние карточки — стеком, адреса своего
   // портала — роутером (модификатор/средний клик — новой вкладкой), внешние в
   // десктопе — системным браузером через мост open_external.
@@ -85,9 +117,9 @@ export function AppShell() {
     useCallback((href: string) => void navigate({ href }), [navigate]),
   );
   // Геометрия вьюера вложений = канон карточек (ADR-0009): правый край у
-  // служебной полосы; на модуле мессенджера полоса скрыта — stripW=0.
+  // служебной полосы; на модуле мессенджера и на мобильном полоса скрыта — stripW=0.
   const railHidden = useRailHidden();
-  const viewerStripW = railHidden ? 0 : EDGE_W_COLLAPSED;
+  const viewerStripW = isMobile || railHidden ? 0 : EDGE_W_COLLAPSED;
   useAssistantHotkey();
   // WS чата (#104): живёт с сессией, тихий статус; поллинг — fallback.
   useChatSocket();
@@ -197,6 +229,11 @@ export function AppShell() {
     // persisted-выбор ставит inline-скрипт index.html — без вспышки).
     if (theme === 'light') delete root.dataset.theme;
     else root.dataset.theme = theme;
+    // Синхронизация системной статус-строки PWA (Android/iOS) с темой портала (#1283).
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', theme === 'dark' ? '#0a0a0b' : '#f4f2f0');
+    }
     // Десктоп-оболочка (#254): попапы следуют теме ПРИЛОЖЕНИЯ, не Windows.
     void desktopSetUiTheme(theme);
   }, [theme]);
@@ -214,32 +251,42 @@ export function AppShell() {
       >
         {ui.common.skipToContent}
       </a>
-      <div className="flex h-screen flex-col overflow-hidden bg-background">
+      <div
+        className={cn(
+          'flex flex-col overflow-hidden bg-background',
+          isMobile ? 'h-dvh pb-[var(--keyboard-inset,0px)]' : 'h-screen',
+        )}
+      >
         {/* Панель безрамочного окна (#1038): первая строка окна над всей
             мягкой рамой — только в оболочке; каркас ниже не меняется. */}
         {inShell ? <ShellPanel /> : null}
         <div className="flex min-h-0 min-w-0 flex-1">
-          {stressMode ? <LiveGraph /> : null}
-          <NodeRail />
+          {!isMobile && stressMode ? <LiveGraph /> : null}
+          {!isMobile ? <NodeRail /> : null}
           <div className="relative flex min-w-0 flex-1">
-            {/* Мягкая рама: топбар + рабочая зона ОДНОЙ мягкой панелью (18px,
-                фон «лист»). Служебная полоса (профиль + коллеги) — ЗА пределами
-                рамы, в правом периметре (план владельца 14.09.2026, R4): у рамы
-                нет правого отступа, её правый край = левый край полосы; щель
-                периметра 8px — справа от полосы (mr-2 полосы). Полоса всегда
-                свёрнута (40px), только список бесед: вход в ассистента —
-                роботом в топбаре (#1021), окно — оверлей внутри рамы,
-                геометрию рамы/карточек не двигает; скроллбар страниц —
-                у правого шва рамы. */}
+            {/* Мягкая рама: на десктопе — парящая панель (18px, отступы 8px),
+                на мобильном (< 768px) — 100% ширины без скруглений и рамок (#1283). */}
             <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
               <div
                 // relative — якорь и обрезка окна ассистента: absolute-потомок
                 // без позиционированного предка якорится к колонке и НЕ
                 // обрезается overflow-hidden рамы (торчал над шапкой и за края).
-                className="frame-shadow relative mt-2 mb-2 ml-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-card"
+                className={cn(
+                  'relative flex min-h-0 flex-1 flex-col overflow-hidden bg-card',
+                  isMobile ? 'm-0 rounded-none' : 'frame-shadow mt-2 mb-2 ml-2 rounded-2xl',
+                )}
                 data-soft-frame
               >
-                <TopBar />
+                {isMobile ? (
+                  inMobileConversation ? null : (
+                    <>
+                      <MobileTopBar />
+                      <PwaInstallBanner />
+                    </>
+                  )
+                ) : (
+                  <TopBar />
+                )}
                 {/* Личные уведомления — колонка ПОД линией топбара (#1038):
                     absolute внутри рамы, якорится к реальному низу шапки
                     (3.5rem в том же rem-пространстве + ясный зазор), правый
@@ -255,19 +302,32 @@ export function AppShell() {
                     </Suspense>
                   </SurfaceVisibilityProvider>
                 </div>
+                {isMobile && !hideMobileChrome ? (
+                  <MobileBottomNav
+                    menuOpen={mobileMenuOpen}
+                    onToggleMenu={() => setMobileMenuOpen((prev) => !prev)}
+                    onCloseMenu={() => setMobileMenuOpen(false)}
+                  />
+                ) : null}
                 {/* Окно ассистента: плавающий лист поверх правой части рамы
-                    (внутри рамы — обрезка её скруглением, структура не едет). */}
+                    (на мобильном — полноэкранный оверлей поверх всего экрана). */}
                 <AssistantPanel />
               </div>
               {/* Стек карточек сущностей поверх раздела (ADR-0009, ?cards=) */}
               <CardStackHost />
             </div>
-            <RightRail />
+            {!isMobile ? <RightRail /> : null}
           </div>
         </div>
       </div>
-      <CircuitFrame />
-      <EdgeScrollbar />
+      {!isMobile ? <CircuitFrame /> : null}
+      {!isMobile ? <EdgeScrollbar /> : null}
+      {isMobile ? (
+        <>
+          <MobileMenuSheet open={mobileMenuOpen} onOpenChange={setMobileMenuOpen} />
+          <PwaIosInstallSheet />
+        </>
+      ) : null}
       <WsDebugBadge />
       {/* Диагностика попапов (#811): только ?wsdebug=1, журнал решений гейта. */}
       <PopupDebugBadge />

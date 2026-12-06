@@ -160,7 +160,7 @@ export function MediaPickerButton({
         <PopoverContent
           side="top"
           align="end"
-          className="w-88 p-0"
+          className="w-[min(22rem,calc(100vw-1.5rem))] p-0 md:w-88"
           // «Клик пинит» (канон #288): ЛЮБОЕ нажатие внутри панели — серия
           // эмодзи, вкладка, «⋯» пака — переводит панель в режим «открыта
           // кликом» (живёт до явного закрытия). Без пина модальное меню «⋯»

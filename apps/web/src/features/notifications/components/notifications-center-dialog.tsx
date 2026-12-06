@@ -85,7 +85,7 @@ export function NotificationsCenterDialog() {
             backToList();
           }
         }}
-        className="flex h-[min(78vh,640px)] min-h-[380px] flex-col gap-0 overflow-hidden bg-popover p-0 text-popover-foreground sm:max-w-[740px]"
+        className="flex h-[min(78vh,640px)] min-h-[380px] flex-col gap-0 overflow-hidden bg-popover p-0 text-popover-foreground sm:max-w-[740px] max-md:inset-0 max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-dvh max-md:min-h-0 max-md:w-screen max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:border-0 max-md:pt-[env(safe-area-inset-top,0px)] max-md:pb-[var(--keyboard-inset,0px)]"
       >
         <DialogTitle className="sr-only">{ui.notifications.centerTitle}</DialogTitle>
 
@@ -93,8 +93,8 @@ export function NotificationsCenterDialog() {
           <NotificationReader inline />
         ) : (
           <>
-            {/* Шапка Центра: заголовок + счётчик + «Новые/История» + DND + закрыть. */}
-            <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-5">
+            {/* Шапка Центра: на десктопе в одну строку, на узком мобильном — 2 чистых ряда без переполнения (#1283). */}
+            <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2.5 sm:h-14 sm:flex-nowrap sm:px-5 sm:py-0">
               <div className="flex items-center gap-2">
                 <span className="text-base font-semibold text-foreground">
                   {ui.notifications.centerTitle}
@@ -106,17 +106,19 @@ export function NotificationsCenterDialog() {
                 ) : null}
               </div>
 
-              <SegmentedControl
-                value={mode}
-                options={MODE_OPTIONS}
-                onChange={setMode}
-                size="sm"
-                layout="grid"
-                activeClassName={SEGMENTED_ACTIVE_TONAL}
-                ariaLabel={ui.notifications.centerTitle}
-              />
+              <div className="order-3 w-full sm:order-2 sm:w-auto">
+                <SegmentedControl
+                  value={mode}
+                  options={MODE_OPTIONS}
+                  onChange={setMode}
+                  size="sm"
+                  layout="grid"
+                  activeClassName={SEGMENTED_ACTIVE_TONAL}
+                  ariaLabel={ui.notifications.centerTitle}
+                />
+              </div>
 
-              <div className="ml-auto flex items-center gap-1">
+              <div className="order-2 ml-auto flex items-center gap-1 sm:order-3">
                 <NotificationDndPopover />
                 <Button
                   type="button"
@@ -124,6 +126,7 @@ export function NotificationsCenterDialog() {
                   size="icon-sm"
                   aria-label={ui.common.close}
                   onClick={closeCenter}
+                  className="max-md:size-10"
                 >
                   <X className="size-4" strokeWidth={1.75} />
                 </Button>
@@ -132,7 +135,7 @@ export function NotificationsCenterDialog() {
 
             {/* Строка поиска по превью (серверный ?q= с debounce 200 мс):
                 без нижней линии — у поля своя рамка, объединено с полосой вкладок. */}
-            <div className="shrink-0 px-5 pt-3 pb-1">
+            <div className="shrink-0 px-4 pt-3 pb-1 sm:px-5">
               <div className="relative flex items-center">
                 <Search
                   className="pointer-events-none absolute left-3 size-4 text-muted-foreground"

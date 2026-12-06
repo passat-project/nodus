@@ -38,7 +38,7 @@ import { LetterHistory } from './letter-history.js';
 
 /** Чат письма (Р10; редизайн #56): участнику — обычная беседа мессенджера,
  *  остальным — объяснение и «Присоединиться/Начать обсуждение». */
-function LetterChatTab({
+export function LetterChatTab({
   letter,
   joining,
   onJoin,

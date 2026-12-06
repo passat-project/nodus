@@ -29,6 +29,7 @@ import {
   type TaskCreatePrefill,
 } from './task-create-draft.js';
 import { type CreateFailure } from './task-create-errors.js';
+import { useIsMobile } from '../lib/use-mobile.js';
 import { TaskCreateFormBody } from './task-create-form-body.js';
 import { FormSkeleton } from './task-create-skeleton.js';
 import { TaskCreateFailure } from './task-create-secret-members.js';
@@ -216,10 +217,15 @@ export function TaskCreateWindow({
     retryCreate,
   });
 
+  const isMobile = useIsMobile();
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent
-        className={cn('gap-0 overflow-hidden p-0', wideWindow(form) ? 'max-w-2xl' : 'max-w-lg')}
+        className={cn(
+          'gap-0 overflow-hidden p-0',
+          wideWindow(form) ? 'max-w-2xl' : 'max-w-lg',
+          'max-md:inset-0 max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-dvh max-md:w-screen max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:border-0 max-md:pt-[env(safe-area-inset-top,0px)] max-md:pb-[var(--keyboard-inset,0px)]',
+        )}
         aria-describedby={undefined}
         showCloseButton={false}
         onInteractOutside={(event) => event.preventDefault()}
@@ -230,9 +236,9 @@ export function TaskCreateWindow({
         <DialogTitle className="sr-only">{ui.taskCreate.title}</DialogTitle>
         <form
           onSubmit={fixable ? fixAndCreate : submit}
-          className="relative flex max-h-[80vh] min-w-0 flex-col"
+          className="relative flex max-h-[80vh] min-w-0 flex-col max-md:h-full max-md:max-h-none"
         >
-          <div className="flex flex-col gap-3 overflow-y-auto p-4 pb-3">
+          <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4 pb-3">
             <TaskCreateHead
               title={draft.title}
               hidden={isTitleHidden(form)}
@@ -253,7 +259,7 @@ export function TaskCreateWindow({
               types={types}
               value={shownType?.id ?? ''}
               disabled={Boolean(preview) || typesLoading || types.length === 0}
-              showSettings={canManage && !preview}
+              showSettings={!isMobile && canManage && !preview}
               dirty={dirty}
               onChange={(typeId) => {
                 trackingRef.current.autoType = null;

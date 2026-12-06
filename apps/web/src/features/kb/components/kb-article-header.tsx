@@ -4,6 +4,8 @@ import {
   ChevronRight,
   Copy,
   FileText,
+  FolderTree,
+  ListTree,
   MoreHorizontal,
   PanelRight,
   Pencil,
@@ -39,6 +41,10 @@ export interface KbArticleHeaderProps {
   actionsDisabled?: boolean;
   /** Кликабельный переключатель базы знаний — первый узел хлебных крошек шапки. */
   spaceSwitcher?: ReactNode;
+  /** Мобильный режим чтения (`< 768px`, #1283): кнопка «Разделы», только чтение и оглавление. */
+  mobileMode?: boolean;
+  /** Открыть мобильную шторку дерева разделов. */
+  onOpenMobileTree?: () => void;
   onSelectBreadcrumb: (pageId: string) => void;
   onStartEdit: () => void;
   onPublishToggle: () => void;
@@ -62,6 +68,8 @@ export function KbArticleHeader({
   rightOpen,
   actionsDisabled = false,
   spaceSwitcher,
+  mobileMode = false,
+  onOpenMobileTree,
   onSelectBreadcrumb,
   onStartEdit,
   onPublishToggle,
@@ -72,9 +80,10 @@ export function KbArticleHeader({
   onDelete,
   onOpenSpaceSettings,
 }: KbArticleHeaderProps) {
-  const canEdit = Boolean(page && page.access.canEdit && page.status !== 'archived');
-  const showArchivedDelete = Boolean(page && page.access.canEdit && page.status === 'archived');
-  const showSpaceSettings = Boolean(page?.access.canManage && onOpenSpaceSettings);
+  const canEdit = !mobileMode && Boolean(page && page.access.canEdit && page.status !== 'archived');
+  const showArchivedDelete =
+    !mobileMode && Boolean(page && page.access.canEdit && page.status === 'archived');
+  const showSpaceSettings = !mobileMode && Boolean(page?.access.canManage && onOpenSpaceSettings);
   const hasSecondaryActions = canEdit || showArchivedDelete || showSpaceSettings;
 
   /** Копирует постоянную ссылку на текущую статью в буфер обмена. */
@@ -91,8 +100,20 @@ export function KbArticleHeader({
     <header className="@container flex h-14 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-border bg-card px-3">
       <nav
         aria-label={t.treeSection}
-        className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-xs text-muted-foreground"
+        className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs text-muted-foreground"
       >
+        {mobileMode && onOpenMobileTree ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onOpenMobileTree}
+            className="h-9 shrink-0 gap-1.5 px-2.5 text-xs font-medium text-foreground"
+          >
+            <FolderTree className="size-4" strokeWidth={1.75} />
+            <span>{ui.mobile.kb.sections}</span>
+          </Button>
+        ) : null}
         {spaceSwitcher ?? (
           <span className="min-w-0 truncate px-1 text-sm font-semibold text-foreground">
             {page?.spaceName ?? spaceName ?? '…'}
@@ -231,14 +252,21 @@ export function KbArticleHeader({
               <Button
                 type="button"
                 variant={rightOpen ? 'secondary' : 'ghost'}
-                size="icon"
-                title={t.articlePanel}
-                aria-label={t.articlePanel}
+                size={mobileMode ? 'sm' : 'icon'}
+                title={mobileMode ? ui.mobile.kb.outline : t.articlePanel}
+                aria-label={mobileMode ? ui.mobile.kb.outline : t.articlePanel}
                 aria-pressed={rightOpen}
-                className="size-8"
+                className={mobileMode ? 'h-9 gap-1.5 px-2.5 text-xs font-medium' : 'size-8'}
                 onClick={onToggleRightPanel}
               >
-                <PanelRight className="size-4" />
+                {mobileMode ? (
+                  <>
+                    <ListTree className="size-4" />
+                    <span>{ui.mobile.kb.outline}</span>
+                  </>
+                ) : (
+                  <PanelRight className="size-4" />
+                )}
               </Button>
             </>
           ) : null}

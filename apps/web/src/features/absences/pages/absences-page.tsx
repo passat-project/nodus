@@ -4,6 +4,7 @@ import { canManageAbsencesOf, ui, type Absence, type UpdateAbsenceBody } from '@
 
 import { useAbsenceToday } from '../../../shared/absences/absence-status-store.js';
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { isOptimisticAbsenceId, useUpdateAbsence } from '../api/absences-api.js';
 import { AbsenceChangeDialog } from '../components/absence-change-dialog.js';
 import { AbsenceDialog, type AbsenceDialogMode } from '../components/absence-dialog.js';
@@ -11,6 +12,7 @@ import { AbsencesHistoryDialog } from '../components/absences-history-dialog.js'
 import { AbsencesLegend } from '../components/absences-legend.js';
 import { AbsencesTimeline } from '../components/absences-timeline.js';
 import { AbsencesToolbar } from '../components/absences-toolbar.js';
+import { MobileAbsencesView } from '../components/mobile-absences-view.js';
 import type { TimelineRowHandlers } from '../components/timeline-row.js';
 import {
   absenceViewSearch,
@@ -32,6 +34,7 @@ import { useTimelineGestures, type GesturePeriod } from '../lib/use-timeline-ges
  * стрелками — правка оптимистична.
  */
 export function AbsencesPage() {
+  const isMobile = useIsMobile();
   const search = useSearch({ strict: false }) as Record<string, unknown>;
   const navigate = useNavigate();
   const today = useAbsenceToday();
@@ -177,62 +180,85 @@ export function AbsencesPage() {
 
   return (
     <div data-absences-page className="relative flex h-full min-h-0 flex-col">
-      <AbsencesToolbar
-        toolbar={board.toolbar}
-        filterDefs={board.filterDefs}
-        departments={board.departments}
-        departmentId={
-          typeof board.toolbar.filters.department === 'string'
-            ? board.toolbar.filters.department
-            : null
-        }
-        onDepartment={(departmentId) =>
-          board.toolbar.setFilter('department', departmentId ?? undefined)
-        }
-        scale={view.scale}
-        vacationPlan={view.plan}
-        // Кадры выбирают сотрудника в окне; остальным подставляется он сам.
-        onCreate={() => openCreate(scope.all ? null : scope.actorId)}
-        onToday={() => setView({ anchor: today })}
-        onScale={(scale) => setView({ scale })}
-        historyOpen={historyOpen}
-        onToggleHistory={() => setHistoryOpen((open) => !open)}
-        onVacationPlan={(plan) => {
-          // План отпусков — отдельный взгляд: оставленный фильтр причины
-          // («Больничные») показал бы пустой график без объяснения.
-          if (plan) board.toolbar.setFilter('absenceType', undefined);
-          setView({ plan, scale: plan ? 'year' : 'month' });
-        }}
-      />
-      <AbsencesTimeline
-        groups={board.groups}
-        timeline={timeline}
-        today={today}
-        periodLabel={periodLabel(view.scale, view.anchor)}
-        anchor={view.anchor}
-        onPickDate={(anchor) => setView({ anchor })}
-        onShiftPeriod={(direction) =>
-          setView({ anchor: shiftPeriod(view.scale, view.anchor, direction) })
-        }
-        canAddFor={canAddFor}
-        vacationByUser={board.vacationByUser}
-        gesture={gestures.gesture}
-        preview={preview}
-        handlers={handlers}
-        isLoading={board.isLoading}
-        isFetching={board.isFetching}
-        isError={board.isError}
-        onRetry={board.refetch}
-        hasActiveFilters={hasActiveFilters}
-        onResetFilters={() => {
-          board.toolbar.resetAll();
-          board.toolbar.setQuery('');
-        }}
-      />
-      <AbsencesLegend
-        shownTypes={board.shownTypes}
-        hint={hasAddableRow ? ui.absences.hintCreate : undefined}
-      />
+      {isMobile ? (
+        <MobileAbsencesView
+          groups={board.groups}
+          today={today}
+          periodLabel={periodLabel(view.scale, view.anchor)}
+          query={board.toolbar.query}
+          onQueryChange={board.toolbar.setQuery}
+          onShiftPeriod={(direction) =>
+            setView({ anchor: shiftPeriod(view.scale, view.anchor, direction) })
+          }
+          onToday={() => setView({ anchor: today })}
+          onCreate={() => openCreate(scope.all ? null : scope.actorId)}
+          onOpenAbsence={(absenceId) => {
+            const absence = absenceById.get(absenceId);
+            if (absence) setDialog({ kind: 'edit', absence });
+          }}
+          onOpenEmployee={(userId) => openCardViaBridge({ kind: 'employee', id: userId })}
+          isLoading={board.isLoading}
+        />
+      ) : (
+        <>
+          <AbsencesToolbar
+            toolbar={board.toolbar}
+            filterDefs={board.filterDefs}
+            departments={board.departments}
+            departmentId={
+              typeof board.toolbar.filters.department === 'string'
+                ? board.toolbar.filters.department
+                : null
+            }
+            onDepartment={(departmentId) =>
+              board.toolbar.setFilter('department', departmentId ?? undefined)
+            }
+            scale={view.scale}
+            vacationPlan={view.plan}
+            // Кадры выбирают сотрудника в окне; остальным подставляется он сам.
+            onCreate={() => openCreate(scope.all ? null : scope.actorId)}
+            onToday={() => setView({ anchor: today })}
+            onScale={(scale) => setView({ scale })}
+            historyOpen={historyOpen}
+            onToggleHistory={() => setHistoryOpen((open) => !open)}
+            onVacationPlan={(plan) => {
+              // План отпусков — отдельный взгляд: оставленный фильтр причины
+              // («Больничные») показал бы пустой график без объяснения.
+              if (plan) board.toolbar.setFilter('absenceType', undefined);
+              setView({ plan, scale: plan ? 'year' : 'month' });
+            }}
+          />
+          <AbsencesTimeline
+            groups={board.groups}
+            timeline={timeline}
+            today={today}
+            periodLabel={periodLabel(view.scale, view.anchor)}
+            anchor={view.anchor}
+            onPickDate={(anchor) => setView({ anchor })}
+            onShiftPeriod={(direction) =>
+              setView({ anchor: shiftPeriod(view.scale, view.anchor, direction) })
+            }
+            canAddFor={canAddFor}
+            vacationByUser={board.vacationByUser}
+            gesture={gestures.gesture}
+            preview={preview}
+            handlers={handlers}
+            isLoading={board.isLoading}
+            isFetching={board.isFetching}
+            isError={board.isError}
+            onRetry={board.refetch}
+            hasActiveFilters={hasActiveFilters}
+            onResetFilters={() => {
+              board.toolbar.resetAll();
+              board.toolbar.setQuery('');
+            }}
+          />
+          <AbsencesLegend
+            shownTypes={board.shownTypes}
+            hint={hasAddableRow ? ui.absences.hintCreate : undefined}
+          />
+        </>
+      )}
       <AbsencesHistoryDialog
         open={historyOpen}
         users={board.users}

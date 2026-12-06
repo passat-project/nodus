@@ -29,6 +29,7 @@ import { useCloseCard } from '../../../app/shell/use-card-stack.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 import { MIN_CHAT_WITH_PANEL, useChatWidth } from '../../../shared/ui/use-chat-width.js';
 import { usePanelExpanded } from '../../../shared/lib/panel-expanded.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.js';
 import { useEmployeePresence, useUserCard, useUsersList } from '../api/directory-api.js';
 import { profileSubordinates } from '../lib/profile-subordinates.js';
@@ -38,6 +39,7 @@ import { EmployeeCardSkeleton } from './employee-card-skeleton.js';
 import { EmployeeCardWorkTabs, type EmployeeWorkTab } from './employee-card-work-tabs.js';
 import { EmployeeProfileDialog } from './employee-profile-dialog.js';
 import { InvitedCardPanel } from './invited-card-panel.js';
+import { MobileEmployeeCard } from './mobile-employee-card.js';
 import { EmployeeProfileTab } from './employee-profile-tab.js';
 
 /**
@@ -57,6 +59,7 @@ import { EmployeeProfileTab } from './employee-profile-tab.js';
  * Кнопки «Написать сообщение» нет — чат уже здесь.
  */
 export function EmployeeCard({ userId, dormant = false }: { userId: string; dormant?: boolean }) {
+  const isMobile = useIsMobile();
   const { data: card, isLoading } = useUserCard(userId);
   const { data: usersData } = useUsersList();
   const tasksQuery = useAssigneeTasks(userId);
@@ -219,6 +222,31 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
       </div>
     </div>
   );
+
+  if (isMobile) {
+    return (
+      <MobileEmployeeCard
+        card={card}
+        listItem={listItem}
+        users={items}
+        manager={manager}
+        subordinates={subordinates}
+        deputyIds={deputyIds}
+        presenceStatus={presenceStatus}
+        isOwnCard={card.id === meId}
+        canManage={canManage}
+        tasks={tasks}
+        projects={projects}
+        directConversationId={directQuery.data?.id}
+        chat={chat}
+        onEnsureChatLoaded={() =>
+          setVisited((prev) => (prev.includes('chat') ? prev : [...prev, 'chat']))
+        }
+        onCreateTask={() => openTaskCreate({ assigneeId: userId })}
+        onCloseCard={closeCard}
+      />
+    );
+  }
 
   return (
     // Панель беседы — ПОЛНОВЫСОТНЫЙ сиблинг всей карточки: её шапка h-10 на

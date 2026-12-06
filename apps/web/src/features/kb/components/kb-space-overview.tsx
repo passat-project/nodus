@@ -161,9 +161,11 @@ export function KbPageReaderBody({
   followUrlHash?: boolean;
 }) {
   return (
-    <article className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-6">
+    <article className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-6">
       <div className="mx-auto max-w-3xl">
-        <h1 className="mb-5 text-2xl font-semibold tracking-tight text-foreground">{page.title}</h1>
+        <h1 className="mb-4 text-xl font-semibold tracking-tight text-foreground md:mb-5 md:text-2xl">
+          {page.title}
+        </h1>
         <KbMarkdownView
           markdown={page.contentMarkdown}
           attachments={page.attachments}
@@ -210,7 +212,7 @@ export function KbTreeSkeleton() {
 /** Скелетон загрузки текста статьи в центральной колонке БЗ. */
 export function KbArticleSkeleton() {
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-4 p-8">
+    <div className="mx-auto w-full max-w-3xl space-y-4 p-4 md:p-8">
       <Skeleton className="h-8 w-2/3" />
       <Skeleton className="h-4 w-full" />
       <Skeleton className="h-4 w-5/6" />

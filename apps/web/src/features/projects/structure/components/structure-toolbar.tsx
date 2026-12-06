@@ -12,6 +12,7 @@ import {
 } from '@nodus/ui/components/empty';
 
 import { CardTabToolbar } from '../../../../shared/ui/entity-card/card-tab-toolbar.js';
+import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { ListToolbar } from '../../../../shared/views/list-toolbar.js';
 import type { FilterFieldDef } from '../../../../shared/views/list-filters.js';
 import type { ListToolbarState } from '../../../../shared/views/use-list-toolbar.js';
@@ -43,6 +44,7 @@ export function StructureToolbar({
   onExpandAll: () => void;
   onCollapseAll: () => void;
 }) {
+  const isMobile = useIsMobile();
   return (
     <CardTabToolbar>
       <ListToolbar
@@ -79,7 +81,7 @@ export function StructureToolbar({
             >
               <ChevronsDownUp className="size-3.5" strokeWidth={1.75} />
             </Button>
-            <ViewSettings viewKey={STRUCTURE_VIEW_KEY} defs={fields} />
+            {!isMobile ? <ViewSettings viewKey={STRUCTURE_VIEW_KEY} defs={fields} /> : null}
           </>
         }
       />

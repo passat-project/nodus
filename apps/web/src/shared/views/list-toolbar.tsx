@@ -5,6 +5,7 @@ import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/pop
 import { cn } from '@nodus/ui/lib/utils';
 
 import { FilterPanel, type FilterPanelExt } from './filter-panel.js';
+import { useIsMobile } from '../lib/use-mobile.js';
 import { filterValueLabel, isActiveFilter, type FilterFieldDef } from './list-filters.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
 
@@ -98,22 +99,32 @@ export function ListToolbar<T>({
     toolbar.presets.length > 0 ||
     ext !== undefined;
 
+  const isMobile = useIsMobile();
   return (
-    <div className={cn('flex h-10 shrink-0 items-center gap-2 px-4', className)}>
+    <div
+      className={cn(
+        'flex shrink-0 items-center gap-2',
+        isMobile ? 'h-auto flex-wrap px-3 py-2' : 'h-10 px-4',
+        className,
+      )}
+    >
       {left}
       <Popover open={hasPanel && panelOpen} onOpenChange={setPanelOpen}>
         <PopoverAnchor asChild>
           {/* Поисковая строка — композитный контрол (модель Битрикс24):
               применённые фильтры — ЧИПАМИ ВНУТРИ поля слева, текст запроса —
-              после них; в фокусе (панель открыта) поле РАСШИРЯЕТСЯ ДО ШИРИНЫ
-              панели фильтра */}
+              после них; на мобильном (< 768px) занимает всю ширину строки (#1283). */}
           <div
             ref={anchorRef}
             className={cn(
               // Сжимается (до min-w-28 в узких боковых вкладках карточек #637), а не
               // выталкивает слот `right` (шестерёнку вида) за край рамы.
               'relative min-w-28 shrink transition-[width] duration-200',
-              panelOpen ? 'w-[min(36rem,calc(100vw-3rem))]' : 'w-[28rem]',
+              isMobile
+                ? 'order-last w-full'
+                : panelOpen
+                  ? 'w-[min(36rem,calc(100vw-3rem))]'
+                  : 'w-[28rem]',
             )}
           >
             <div
@@ -193,7 +204,11 @@ export function ListToolbar<T>({
           <FilterPanel toolbar={toolbar} defs={defs} builtinPresets={builtinPresets} ext={ext} />
         </PopoverContent>
       </Popover>
-      {right ? <div className="ml-auto flex shrink-0 items-center gap-1">{right}</div> : null}
+      {right ? (
+        <div className={cn('flex shrink-0 items-center gap-1', !isMobile && 'ml-auto')}>
+          {right}
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { X, Zap } from 'lucide-react';
+import { ArrowLeft, X, Zap } from 'lucide-react';
 import type {
   CustomFieldDefinition,
   CustomFieldRef,
@@ -20,6 +20,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useFrameReady } from '../../../../shared/ui/use-frame-ready.js';
+import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import {
   DRAWER_WIDTH_TRANSITION,
   usePresenceValue,
@@ -64,6 +65,7 @@ export function NodePropertiesPanel({
   onClose: () => void;
   onOpenTask?: (taskId: string) => void;
 }) {
+  const isMobile = useIsMobile();
   const ready = useFrameReady();
   // Удерживаем папку на время схлопывания ширины — панель уезжает с
   // содержимым, а не пустой рамкой (#1266).
@@ -111,13 +113,35 @@ export function NodePropertiesPanel({
       aria-hidden={node === null}
       inert={node === null}
       className={cn(
-        'h-full shrink-0 overflow-hidden',
-        DRAWER_WIDTH_TRANSITION,
-        node && ready ? 'w-80' : 'w-0',
+        isMobile
+          ? node
+            ? 'absolute inset-0 z-30 h-full w-full'
+            : 'hidden'
+          : cn(
+              'h-full shrink-0 overflow-hidden',
+              DRAWER_WIDTH_TRANSITION,
+              node && ready ? 'w-80' : 'w-0',
+            ),
       )}
     >
-      <aside className="flex h-full w-80 flex-col border-l border-border bg-card">
+      <aside
+        className={cn(
+          'flex h-full flex-col bg-card',
+          isMobile ? 'w-full' : 'w-80 border-l border-border',
+        )}
+      >
         <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3">
+          {isMobile ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="-ml-1 size-11 shrink-0 text-muted-foreground"
+              aria-label={ui.common.close}
+              onClick={onClose}
+            >
+              <ArrowLeft className="size-5" />
+            </Button>
+          ) : null}
           {kind ? <NodeKindTile icon={kind.icon} color={kind.color} /> : null}
           <span className="min-w-0 flex-1 truncate text-sm font-medium">
             {shownNode?.name ?? ui.structure.propertiesEmpty}
@@ -130,19 +154,26 @@ export function NodePropertiesPanel({
               {shownNode.code}
             </span>
           ) : null}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="shrink-0 text-muted-foreground"
-            aria-label={ui.common.close}
-            onClick={onClose}
-          >
-            <X className="size-4" />
-          </Button>
+          {!isMobile ? (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="shrink-0 text-muted-foreground"
+              aria-label={ui.common.close}
+              onClick={onClose}
+            >
+              <X className="size-4" />
+            </Button>
+          ) : null}
         </div>
 
         {shownNode ? (
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto p-4 *:min-w-0">
+          <div
+            className={cn(
+              'flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto p-4 *:min-w-0',
+              isMobile && 'pb-[max(env(safe-area-inset-bottom,0px),1rem)]',
+            )}
+          >
             {/* Метки полей — той же ступенью, что в панели вида папки
                 (13px muted, не капсом): капс остаётся заголовку раздела
                 «Атрибуты» ниже. */}

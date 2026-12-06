@@ -26,7 +26,7 @@ export function CardDataColumn({
         // overflow-x-hidden — жёсткая гарантия: колонка данных карточки никогда
         // не получает горизонтальную прокрутку (#948), даже на узкой панели;
         // метки и значения ужимаются сами.
-        'content-fade relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-6',
+        'content-fade relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4 md:p-6',
         className,
       )}
     >

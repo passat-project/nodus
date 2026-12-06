@@ -4,6 +4,7 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { isTouchOrMobile } from '../lib/use-mobile.js';
 import { SendHexIcon } from '../ui/send-hex-icon.js';
 import { MediaPickerButton } from './media-picker.js';
 
@@ -70,6 +71,11 @@ export function ComposerSendButton({
       variant="ghost"
       size="icon"
       disabled={voiceUploading}
+      onPointerDown={(event) => {
+        // На телефоне предотвращаем потерю фокуса поля при тапе на отправку,
+        // чтобы экранная клавиатура не прыгала после каждого сообщения (#1283).
+        if (isTouchOrMobile()) event.preventDefault();
+      }}
       /* Акцент info — тот же токен, что закреп/цитаты/бар
          пересылки (вердикт 24.09: «нравится цвет цитат и
          закрепов»; смена оттенка акцента = одна строка темы). */

@@ -7,6 +7,7 @@ import { Button } from '@nodus/ui/components/button';
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { letterRows, useLettersInfinite } from '../../../shared/api/letters-list.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import { DataTable } from '../../../shared/views/data-table.js';
@@ -39,6 +40,7 @@ import {
 import { LettersEmpty, LettersLoadError } from './letters-empty.js';
 import { LettersHeader, NewBoxModeToggle } from './letters-header.js';
 import { ManualLetterDialog } from './manual-letter-dialog.js';
+import { MobileLetterCardList } from './mobile-letter-card-list.js';
 import { OutgoingLetterDialog } from './outgoing/outgoing-letter-dialog.js';
 
 const journal = {
@@ -71,6 +73,7 @@ const letterKey = (letter: LetterListItem) => letter.id;
  * CSV работают на сервере; выпадающего списка видов над журналом нет (13.11).
  */
 export function LettersTable({ box }: { box: LetterBox }) {
+  const isMobile = useIsMobile();
   const copy = journal[box];
   const [closedUnregistered, setClosedUnregistered] = useState(false);
   const viewKey = box === 'new' && closedUnregistered ? 'letters.new.closed' : `letters.${box}`;
@@ -186,7 +189,7 @@ export function LettersTable({ box }: { box: LetterBox }) {
           }}
           left={
             box === 'new' ? (
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Button onClick={() => setManualOpen(true)} className="shrink-0">
                   <FilePlus2 data-icon="inline-start" />
                   {ui.common.create}
@@ -203,7 +206,7 @@ export function LettersTable({ box }: { box: LetterBox }) {
               </Button>
             ) : undefined
           }
-          right={<ViewSettings viewKey={viewKey} defs={fields} />}
+          right={!isMobile ? <ViewSettings viewKey={viewKey} defs={fields} /> : undefined}
         />
       </LettersHeader>
       <div className="min-h-0 flex-1">
@@ -211,6 +214,17 @@ export function LettersTable({ box }: { box: LetterBox }) {
           <LettersLoadError onRetry={() => void activeQuery.refetch()} />
         ) : pristine ? (
           <LettersEmpty icon={copy.icon} title={copy.empty} hint={copy.hint} />
+        ) : isMobile ? (
+          <MobileLetterCardList
+            box={box}
+            letters={rows}
+            isLoading={activeQuery.isLoading}
+            hasNextPage={activeQuery.hasNextPage}
+            isFetchingNextPage={activeQuery.isFetchingNextPage}
+            onLoadMore={() => void activeQuery.fetchNextPage()}
+            onOpenLetter={(letterId) => openCard({ kind: 'letter', id: letterId })}
+            emptyTitle={ui.filters.notFound}
+          />
         ) : (
           <DataTable
             viewKey={viewKey}

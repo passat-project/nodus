@@ -1,3 +1,4 @@
+import { isTouchOrMobile } from '../lib/use-mobile.js';
 import { wsDebugEnabled } from '../socket/ws-debug.js';
 import { useAttachSendDialog } from './dialog-stores.js';
 
@@ -118,6 +119,12 @@ function isOpenLayerTrigger(el: Element | null): boolean {
 }
 
 function stealFocus(): void {
+  // На телефоне/сенсорном экране «вечный автофокус» не применяется (#1283):
+  // иначе любой тап по ленте снова поднимал бы экранную клавиатуру.
+  if (isTouchOrMobile()) {
+    debugSkip('touch-or-mobile');
+    return;
+  }
   const el = activeId ? registry.get(activeId) : undefined;
   if (!el || document.activeElement === el) {
     if (!el) debugSkip('no-active-composer');
@@ -228,7 +235,10 @@ export function registerComposer(id: string, el: CaretOwner): void {
   registry.set(id, el);
   activeId = id;
   if (!installed) install();
-  el.focus({ preventScroll: true });
+  // На телефоне вход в чат не должен принудительно открывать клавиатуру поверх переписки (#1283).
+  if (!isTouchOrMobile()) {
+    el.focus({ preventScroll: true });
+  }
 }
 
 /** Композер размонтируется; активный передаёт курсор следующему по регистрации. */
@@ -238,7 +248,7 @@ export function unregisterComposer(id: string, el: CaretOwner): void {
   if (activeId !== id) return;
   activeId = registry.keys().next().value ?? null;
   const next = activeId ? registry.get(activeId) : undefined;
-  if (next) next.focus({ preventScroll: true });
+  if (next && !isTouchOrMobile()) next.focus({ preventScroll: true });
 }
 
 /** Явная передача курсора конкретному композеру (действия «Ответить»/

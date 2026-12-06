@@ -53,7 +53,7 @@ export function NotificationDndPopover() {
           )}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-72 p-4">
+      <PopoverContent align="end" className="w-[min(18rem,calc(100vw-1.5rem))] p-4">
         <div className="flex flex-col gap-3">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">

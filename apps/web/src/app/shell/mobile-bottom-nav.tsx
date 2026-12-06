@@ -1,0 +1,182 @@
+import { House, ListTodo, Mail, MessageSquare } from 'lucide-react';
+import { useNavigate, useRouterState } from '@tanstack/react-router';
+import { ui } from '@nodus/contracts';
+import { cn } from '@nodus/ui/lib/utils';
+
+import { useLetterCounters } from '../../shared/api/letters-counters.js';
+import { useModuleEnabled } from '../../shared/api/module-available.js';
+import { useTaskCounters } from '../../shared/api/tasks-counters.js';
+import { useAuthStore } from '../../shared/auth-store.js';
+import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
+import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
+
+/** Вторичные маршруты, при которых активной считается 5-я вкладка «Меню». */
+const SECONDARY_PREFIXES = ['/projects', '/company', '/crm', '/automation', '/settings'];
+
+/** Форматирует счётчик на бейдже нижней вкладки без раздувания ширины. */
+function formatBadgeCount(n: number): string {
+  return n > 99 ? '99+' : String(n);
+}
+
+/**
+ * Плавно прокручивает активный скролл-контейнер страницы в начало при повторном
+ * нажатии на уже активную вкладку нижней навигации.
+ */
+function scrollActiveContentToTop(): void {
+  const root = document.getElementById('content');
+  if (!root) return;
+  const candidates = [root, ...Array.from(root.querySelectorAll<HTMLElement>('*'))];
+  for (const el of candidates) {
+    if (el.scrollTop > 0) {
+      el.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+  }
+}
+
+export interface MobileBottomNavProps {
+  /** Открыто ли сейчас мобильное «Меню». */
+  menuOpen: boolean;
+  /** Переключение состояния мобильного «Меню». */
+  onToggleMenu: () => void;
+  /** Закрыть «Меню» при переходе на основную вкладку. */
+  onCloseMenu: () => void;
+}
+
+/**
+ * Мобильная нижняя панель навигации в зоне большого пальца (ровно 5 пунктов, #1283):
+ * Главная · Задачи (бейдж) · Письма (бейдж) · Чаты (бейдж) · Меню (аватар сотрудника).
+ * - Учитывает `safe-area-inset-bottom` (минимум 8px).
+ * - При открытой клавиатуре прячется через `html[data-keyboard-open] [data-mobile-bottom-nav]`.
+ * - Одинаковый `font-medium` в активном/неактивном состояниях (`Δx = 0px`, `Δh = 0px`),
+ *   зона касания каждой вкладки ≥ `44×44 px`, 0 обрезанных подписей на `360px`.
+ */
+export function MobileBottomNav({ menuOpen, onToggleMenu, onCloseMenu }: MobileBottomNavProps) {
+  const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const user = useAuthStore((s) => s.user);
+  const tasksEnabled = useModuleEnabled('tasks', 'tasks');
+  const lettersEnabled = useModuleEnabled('correspondence', 'letters');
+  const chatEnabled = useModuleEnabled('chat', 'chat');
+
+  const { data: taskCounters } = useTaskCounters();
+  const { data: letterCounters } = useLetterCounters();
+  const { data: chatUnread } = useChatUnreadSummary();
+
+  const isSecondaryRoute = SECONDARY_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+
+  const items = [
+    {
+      id: 'home',
+      to: '/home' as const,
+      label: ui.mobile.nav.home,
+      icon: House,
+      active: !menuOpen && (pathname === '/home' || pathname === '/'),
+      badge: 0,
+      visible: true,
+    },
+    {
+      id: 'tasks',
+      to: '/tasks' as const,
+      label: ui.mobile.nav.tasks,
+      icon: ListTodo,
+      active: !menuOpen && (pathname === '/tasks' || pathname.startsWith('/tasks/')),
+      badge: taskCounters?.actionRequired ?? 0,
+      visible: tasksEnabled,
+    },
+    {
+      id: 'letters',
+      to: '/letters' as const,
+      label: ui.mobile.nav.letters,
+      icon: Mail,
+      active: !menuOpen && (pathname === '/letters' || pathname.startsWith('/letters/')),
+      badge: letterCounters?.actionRequired ?? 0,
+      visible: lettersEnabled,
+    },
+    {
+      id: 'chat',
+      to: '/chat' as const,
+      label: ui.mobile.nav.chat,
+      icon: MessageSquare,
+      active: !menuOpen && (pathname === '/chat' || pathname.startsWith('/chat/')),
+      badge: chatUnread?.total ?? 0,
+      visible: chatEnabled,
+    },
+  ].filter((item) => item.visible);
+
+  const menuActive = menuOpen || isSecondaryRoute;
+
+  return (
+    <nav
+      data-mobile-bottom-nav=""
+      aria-label={ui.mobile.nav.ariaLabel}
+      className="z-40 flex shrink-0 items-stretch border-t border-border bg-card pt-1.5 pb-[max(env(safe-area-inset-bottom,0px),8px)]"
+    >
+      {items.map((item) => {
+        const Icon = item.icon;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            aria-current={item.active ? 'page' : undefined}
+            onClick={() => {
+              onCloseMenu();
+              if (item.active) {
+                scrollActiveContentToTop();
+                return;
+              }
+              void navigate({ to: item.to });
+            }}
+            className={cn(
+              'relative flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 transition-colors',
+              item.active ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <span className="relative flex size-6 items-center justify-center">
+              <Icon className="size-5" strokeWidth={item.active ? 2.1 : 1.75} />
+              {item.badge > 0 ? (
+                <span
+                  aria-label={`${item.label}: ${item.badge}`}
+                  className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-sm border border-danger/30 bg-danger px-1 font-mono text-[10px] leading-none font-semibold text-destructive-foreground tabular-nums"
+                >
+                  {formatBadgeCount(item.badge)}
+                </span>
+              ) : null}
+            </span>
+            <span className="text-[11px] leading-tight font-medium whitespace-nowrap">
+              {item.label}
+            </span>
+          </button>
+        );
+      })}
+
+      <button
+        type="button"
+        aria-expanded={menuOpen}
+        aria-current={menuActive ? 'page' : undefined}
+        onClick={onToggleMenu}
+        className={cn(
+          'relative flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 transition-colors',
+          menuActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+        )}
+      >
+        <span className="flex size-6 items-center justify-center">
+          <PersonAvatarById
+            userId={user?.id}
+            name={user?.displayName ?? ''}
+            decorative
+            className={cn(
+              'size-6 shrink-0',
+              menuActive ? 'ring-2 ring-primary' : 'ring-1 ring-border',
+            )}
+          />
+        </span>
+        <span className="text-[11px] leading-tight font-medium whitespace-nowrap">
+          {ui.mobile.nav.menu}
+        </span>
+      </button>
+    </nav>
+  );
+}
