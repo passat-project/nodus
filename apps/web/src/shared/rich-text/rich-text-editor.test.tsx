@@ -209,14 +209,15 @@ describe('RichTextEditor (профиль document, #720)', () => {
       );
       expect(editor.getMarkdown()).not.toContain('](https://evil.example)');
 
-      // 3. Глубокая вложенность и незакрытые теги парсятся за линейное время (без зависания).
+      // 3. Глубокая вложенность, незакрытые теги и хвост с одним закрывающим парсятся за O(N).
       const t0 = performance.now();
       editor.commands.setContent('{c:red}'.repeat(3000) + 'x' + '{/c}'.repeat(3000), {
         contentType: 'markdown',
       });
-      editor.commands.setContent('{c:red}'.repeat(5000), { contentType: 'markdown' });
-      editor.commands.setContent('++a '.repeat(5000), { contentType: 'markdown' });
-      expect(performance.now() - t0).toBeLessThan(4500);
+      editor.commands.setContent('{c:red}'.repeat(14_000) + '{/c}', { contentType: 'markdown' });
+      editor.commands.setContent('++a '.repeat(25_000) + '\n++b++', { contentType: 'markdown' });
+      editor.commands.setContent('==a '.repeat(25_000) + '\n==b==', { contentType: 'markdown' });
+      expect(performance.now() - t0).toBeLessThan(3000);
     } finally {
       editor.destroy();
       host.remove();

@@ -4,10 +4,10 @@ import { isRichTextColor, type RichTextColor } from '@nodus/contracts';
 import {
   BG_OPEN_START_RE,
   COLOR_OPEN_START_RE,
+  findDelimStart,
   findInlineDelimClose,
   findPairedCloseIndex,
-  hasValidDelimCloser,
-  isMarkDepthExceeded,
+  findTagStart,
   tokenizeInnerBounded,
 } from './rich-text-mark-tokenizer.js';
 
@@ -89,12 +89,7 @@ export const NodusUnderline = Mark.create({
   markdownTokenizer: {
     name: 'underline',
     level: 'inline',
-    start: (src) => {
-      if (isMarkDepthExceeded()) return -1;
-      const idx = src.indexOf('++');
-      if (idx === -1 || !hasValidDelimCloser(src, '++', idx + 3)) return -1;
-      return idx;
-    },
+    start: (src) => findDelimStart(src, '++'),
     tokenize: (src, _tokens, lexer) => {
       const closeIdx = findInlineDelimClose(src, '++');
       if (closeIdx === -1) return undefined;
@@ -167,12 +162,7 @@ export const NodusTextColor = Mark.create({
   markdownTokenizer: {
     name: 'nodusTextColor',
     level: 'inline',
-    start: (src) => {
-      if (isMarkDepthExceeded()) return -1;
-      const idx = src.indexOf('{c:');
-      if (idx === -1 || src.indexOf('{/c}', idx + 4) === -1) return -1;
-      return idx;
-    },
+    start: (src) => findTagStart(src, '{c:', '{/c}', COLOR_OPEN_START_RE),
     tokenize: (src, _tokens, lexer) => {
       const openMatch = COLOR_OPEN_START_RE.exec(src);
       if (!openMatch) return undefined;
@@ -270,11 +260,8 @@ export const NodusHighlight = Mark.create({
     name: 'nodusHighlight',
     level: 'inline',
     start: (src) => {
-      if (isMarkDepthExceeded()) return -1;
-      const rawA = src.indexOf('{bg:');
-      const a = rawA !== -1 && src.indexOf('{/bg}', rawA + 5) !== -1 ? rawA : -1;
-      const rawB = src.indexOf('==');
-      const b = rawB !== -1 && hasValidDelimCloser(src, '==', rawB + 3) ? rawB : -1;
+      const a = findTagStart(src, '{bg:', '{/bg}', BG_OPEN_START_RE);
+      const b = findDelimStart(src, '==');
       if (a === -1) return b;
       if (b === -1) return a;
       return Math.min(a, b);
