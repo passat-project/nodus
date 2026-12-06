@@ -125,8 +125,6 @@ jobs:
           tags: |
             ghcr.io/passat-project/nodus-${{ matrix.svc }}:${{ steps.meta.outputs.version }}
             ghcr.io/passat-project/nodus-${{ matrix.svc }}:sha-${{ steps.meta.outputs.short }}
-          # Web собирается в боевом режиме: моки только для демо-контура.
-          build-args: ${{ matrix.svc == 'web' && 'VITE_API_MOCK=false' || '' }}
           labels: |
             org.opencontainers.image.source=https://github.com/passat-project/nodus
             org.opencontainers.image.version=${{ steps.meta.outputs.version }}
