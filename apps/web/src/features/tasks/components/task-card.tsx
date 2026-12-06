@@ -25,6 +25,7 @@ import {
 } from '../../../shared/ui/entity-card/card-tabs-actions.js';
 import { CARD_TAB_WIDTH, solveCardWidths } from '../../../shared/ui/entity-card/card-tabs-width.js';
 import { useCardTabs } from '../../../shared/ui/entity-card/use-card-tabs.js';
+import { usePanelExpanded } from '../../../shared/lib/panel-expanded.js';
 import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.js';
 import { useElementWidth } from '../../../shared/ui/use-element-width.js';
 import { useTaskDetail, useTaskRelations } from '../api/tasks-api.js';
@@ -124,6 +125,12 @@ export function TaskCard({ taskId }: { taskId: string }) {
   // механика не трогала ширину рабочей зоны.
   const noChatRef = useRef<HTMLDivElement>(null);
   const rowWidth = useElementWidth(rowRef);
+  const panelExpanded = usePanelExpanded();
+  // Переходы ширины колонок включаем ТОЛЬКО после завершения FLIP-раскрытия
+  // слайдера и первого измерения ряда: во время раскрытия любой CSS transition
+  // ширины вызывает покадровый layout + ResizeObserver в CardTabAreas и рвёт
+  // конец FLIP на рывки.
+  const animateWidth = panelExpanded && rowWidth > 0;
   const branch = useBranchWidth({ rowRef, branchRef, chatRef: noChatRef });
   const [dataDragging, setDataDragging] = useState(false);
   const closeBranch = useCallback(() => setBranchOpen(false), []);
@@ -188,7 +195,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
     );
   }
   if (isLoading || !task) {
-    return <TaskCardSkeleton chatW={solved.groupW[0] ?? 680} />;
+    return <TaskCardSkeleton dataW={dataW} />;
   }
 
   const showChat = layout.blockVisible('chat');
@@ -204,6 +211,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
             width={branch.branchW}
             dragging={branch.dragging}
             mounted={branchMounted}
+            animate={animateWidth}
           >
             <TaskBranchDrawer
               rootId={rootId}
@@ -219,7 +227,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
             ref={dataRef}
             className={cn(
               '@container relative flex min-h-0 shrink-0 flex-col border-r border-border',
-              !dataDragging && DRAWER_WIDTH_TRANSITION,
+              !dataDragging && animateWidth && DRAWER_WIDTH_TRANSITION,
             )}
             style={{ width: dataW, minWidth: CARD_TAB_WIDTH.dataMin }}
           >
@@ -298,7 +306,10 @@ export function TaskCard({ taskId }: { taskId: string }) {
           <div
             aria-hidden={!solved.panelRendered}
             inert={!solved.panelRendered}
-            className={cn('h-full shrink-0 overflow-hidden', DRAWER_WIDTH_TRANSITION)}
+            className={cn(
+              'h-full shrink-0 overflow-hidden',
+              animateWidth && DRAWER_WIDTH_TRANSITION,
+            )}
             style={{ width: solved.panelRendered ? ABOUT_W : 0 }}
           >
             <div className="h-full" style={{ width: ABOUT_W }}>

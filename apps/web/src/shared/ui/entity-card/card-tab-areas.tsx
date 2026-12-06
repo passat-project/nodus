@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -97,12 +106,13 @@ export function CardTabAreas({
   const [announcement, setAnnouncement] = useState({ text: '', seq: 0 });
   const [dragWidths, setDragWidths] = useState<number[] | null>(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = rootRef.current;
     if (!el) return;
     // Layout-ширина, не rect: при FLIP-раскрытии карточки transform масштабирует
     // rect, а ResizeObserver на transform не срабатывает — полоса оставалась
     // уже карточки и справа чернел зазор до перезагрузки (фидбек 11.11).
+    // useLayoutEffect измеряет ширину ДО первого paint, без скачка колонок.
     const measure = (layoutWidth?: number) => setWidth(layoutWidth ?? el.offsetWidth);
     measure();
     if (typeof ResizeObserver === 'undefined') return;

@@ -24,6 +24,7 @@ import {
   mergeAllGroups,
   splitActiveTab,
 } from '../../../../shared/ui/entity-card/card-tabs-actions.js';
+import { usePanelExpanded } from '../../../../shared/lib/panel-expanded.js';
 import { DRAWER_WIDTH_TRANSITION } from '../../../../shared/ui/panel/drawer-motion.js';
 import { useElementWidth } from '../../../../shared/ui/use-element-width.js';
 import { useDeleteSpamLetter, useJoinLetter } from '../../api/letters-mutations.js';
@@ -73,6 +74,10 @@ export function LetterCard({ letterId }: { letterId: string }) {
   const branchRef = useRef<HTMLDivElement>(null);
   const noChatRef = useRef<HTMLDivElement>(null);
   const rowWidth = useElementWidth(rowRef);
+  const panelExpanded = usePanelExpanded();
+  // Переходы ширины колонок включаем только после FLIP-раскрытия слайдера и
+  // первого измерения ряда, чтобы не анимировать стартовую геометрию.
+  const animateWidth = panelExpanded && rowWidth > 0;
   const branchWidth = useLetterBranchWidth({
     rowRef,
     panelRef: branchRef,
@@ -132,7 +137,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
     );
   }
   if (isLoading || !letter || !prunedTabs) {
-    return <LetterCardSkeleton sideW={solved.groupW[0] ?? 680} />;
+    return <LetterCardSkeleton dataW={dataW} />;
   }
 
   const onJoin = () => join.mutate(undefined, { onSuccess: activateChat });
@@ -146,6 +151,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
           width={branchWidth.branchW}
           dragging={branchWidth.dragging}
           mounted={branch.mounted}
+          animate={animateWidth}
         >
           <LetterRelationsDrawer
             rootId={branch.rootId}
@@ -162,7 +168,7 @@ export function LetterCard({ letterId }: { letterId: string }) {
           ref={dataRef}
           className={cn(
             '@container relative flex min-h-0 shrink-0 flex-col border-r border-border',
-            !dataDragging && DRAWER_WIDTH_TRANSITION,
+            !dataDragging && animateWidth && DRAWER_WIDTH_TRANSITION,
           )}
           style={{ width: dataW, minWidth: CARD_TAB_WIDTH.dataMin }}
         >

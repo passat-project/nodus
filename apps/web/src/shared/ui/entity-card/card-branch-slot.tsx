@@ -18,6 +18,7 @@ export function CardBranchSlot({
   width,
   dragging,
   mounted,
+  animate = true,
   children,
 }: {
   branchRef: RefObject<HTMLDivElement | null>;
@@ -25,6 +26,9 @@ export function CardBranchSlot({
   width: number;
   dragging: boolean;
   mounted: boolean;
+  /** Включать ли transition ширины: во время FLIP-раскрытия карточки выключен,
+   *  чтобы внутренние переходы не ломали композиторную анимацию слайдера. */
+  animate?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -32,7 +36,10 @@ export function CardBranchSlot({
       ref={branchRef}
       aria-hidden={!open}
       inert={!open}
-      className={cn('min-h-0 shrink-0 overflow-hidden', !dragging && DRAWER_WIDTH_TRANSITION)}
+      className={cn(
+        'min-h-0 shrink-0 overflow-hidden',
+        !dragging && animate && DRAWER_WIDTH_TRANSITION,
+      )}
       style={{ width: open ? width : 0 }}
     >
       <div className="h-full" style={{ width: dragging ? '100%' : width }}>

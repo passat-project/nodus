@@ -24,7 +24,18 @@ export function useElementWidth(ref: RefObject<HTMLElement | null>): number {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- узел появляется позже маунта (скелетон): детектор обязан бежать на каждом коммите
   useLayoutEffect(() => {
     const next = ref.current;
-    if (next !== element) setElement(next);
+    if (next !== element) {
+      setElement(next);
+      // Измеряем layout-ширину СИНХРОННО в том же layout-эффекте, чтобы не
+      // плодить лишний промежуточный коммит с `width = 0` до paint браузера.
+      if (next) {
+        const measured = Math.round(next.offsetWidth);
+        if (measured !== lastRef.current) {
+          lastRef.current = measured;
+          setWidth(measured);
+        }
+      }
+    }
   });
 
   useLayoutEffect(() => {
