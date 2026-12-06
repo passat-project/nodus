@@ -322,7 +322,7 @@ export function PopupView() {
                 ) : null}
               </span>
               {/* line-clamp-2 ставит display:-webkit-box; block/display-утилиты его
-               *  перебивают — многоточие пропадает (docs/gotchas/frontend.md, #652). */}
+               *  перебивают — многоточие пропадает (docs/gotchas/frontend-layout.md). */}
               <span
                 className={`mt-1 line-clamp-2 max-h-8 overflow-hidden text-[12px] leading-4 [overflow-wrap:anywhere] ${
                   data.previewAttachment ? 'text-info' : 'text-muted-foreground'

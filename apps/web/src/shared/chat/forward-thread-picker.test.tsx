@@ -42,7 +42,7 @@ import { ThreadLevel } from './forward-thread-picker.js';
 /**
  * #672: `line-clamp-2` держится на `display: -webkit-box`, а соседний `block`
  * перебивает его в собранном CSS — превью треда не режется вовсе (граница
- * мёртвого `-webkit-line-clamp`, gotcha `docs/gotchas/frontend.md`, строка 2).
+ * мёртвого `-webkit-line-clamp`, `docs/gotchas/frontend-layout.md`).
  * Без `wrap-anywhere` неразрывная строка (URL) тоже не клампится: `line-clamp`
  * не переносит её, и `overflow: hidden` режет по горизонтали без многоточия.
  * Тест сторожит возврат `block` и потерю переноса длинного URL.

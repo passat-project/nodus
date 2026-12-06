@@ -6,7 +6,7 @@
     "build": {
       "dependsOn": ["^build"],
       "outputs": ["dist/**"],
-      "env": ["VITE_API_MOCK"]
+      "env": ["VITE_SANDBOX_DEV_UI"]
     },
     "typecheck": {
       "dependsOn": ["^build"]

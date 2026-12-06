@@ -1,4 +1,4 @@
-# External keyboard-focus probe for the Nodus shell (#820, from #709).
+﻿# External keyboard-focus probe for the Nodus shell (#820, from #709).
 #
 # The shell has no focus diagnostics we can read from a script, so we measure
 # from another process via GetGUIThreadInfo: which window REALLY receives keys
@@ -20,7 +20,7 @@
 #   foreground_foreign   - user is in another application, nothing to measure
 #
 # NOTE: keep this file ASCII-only. Windows PowerShell 5.1 reads a .ps1 without
-# a UTF-8 BOM as ANSI and mangles non-ASCII text (see docs/gotchas/desktop.md).
+# a UTF-8 BOM as ANSI and mangles non-ASCII text (see docs/gotchas/windows-host.md).
 param(
   [string]$ExeFilter = '*\AppData\Local\Nodus\*',
   [int]$Samples = 5,
