@@ -113,7 +113,7 @@ describe('FolderIndicatorHydratorService и folder-indicator-defs (#865)', () =>
     expect(sqlDefs.get(IND_TASK)).toEqual({ id: IND_TASK, valueKind: 'text' });
   });
 
-  it('formatIndicatorForCsv форматирует указатели, сводки и булевы значения', () => {
+  it('formatIndicatorForCsv и buildFolderIndicatorSqlDefs покрывают все типы и агрегаты', () => {
     const labels = { true: 'Да', false: 'Нет' };
     expect(formatIndicatorForCsv(null, labels)).toBeNull();
     expect(formatIndicatorForCsv({ kind: 'summary_number', v: 4, total: 4 }, labels)).toBe(4);
@@ -121,7 +121,66 @@ describe('FolderIndicatorHydratorService и folder-indicator-defs (#865)', () =>
       formatIndicatorForCsv({ kind: 'summary_ratio', v: 2, matched: 2, total: 5 }, labels),
     ).toBe('2 из 5');
     expect(formatIndicatorForCsv({ kind: 'summary_bool', v: true, total: 1 }, labels)).toBe('Да');
+    expect(formatIndicatorForCsv({ kind: 'summary_bool', v: false, total: 1 }, labels)).toBe('Нет');
     expect(formatIndicatorForCsv({ kind: 'summary_bool', v: null, total: 0 }, labels)).toBeNull();
+    expect(
+      formatIndicatorForCsv(
+        {
+          kind: 'pointer_registry',
+          v: '01-26',
+          registryId: REG_ID,
+          rowId: TASK_ID,
+          rowNumber: '01-26',
+        },
+        labels,
+      ),
+    ).toBe('01-26');
+    expect(
+      formatIndicatorForCsv(
+        { kind: 'summary_value', v: { amount: 100, currencyId: REG_ID } },
+        labels,
+      ),
+    ).toBe(100);
+
+    const cfMoney = '90000000-0000-4000-8000-000000000001';
+    const cfBool = '90000000-0000-4000-8000-000000000002';
+    const cfNum = '90000000-0000-4000-8000-000000000003';
+    const cfDefs = new Map([
+      [cfMoney, { id: cfMoney, type: 'money' as const }],
+      [cfBool, { id: cfBool, type: 'bool' as const }],
+      [cfNum, { id: cfNum, type: 'number' as const }],
+    ]);
+    const extraKind = {
+      id: KIND_ID,
+      name: 'Вид',
+      indicators: [
+        {
+          ...TASK_IND,
+          id: '40000000-0000-4000-8000-000000000011',
+          source: { ...TASK_IND.source, extract: { kind: 'field', fieldId: cfBool } },
+        },
+        {
+          ...REG_IND,
+          id: '40000000-0000-4000-8000-000000000012',
+          aggregate: { fn: 'all', match: [] },
+        },
+        {
+          ...REG_IND,
+          id: '40000000-0000-4000-8000-000000000013',
+          aggregate: { fn: 'sum', field: `cf.${cfMoney}` },
+        },
+        {
+          ...REG_IND,
+          id: '40000000-0000-4000-8000-000000000014',
+          aggregate: { fn: 'min', field: `cf.${cfNum}` },
+        },
+      ],
+    } as unknown as NodeKind;
+    const defs = buildFolderIndicatorSqlDefs([extraKind], cfDefs);
+    expect(defs.get('40000000-0000-4000-8000-000000000011')?.valueKind).toBe('boolean');
+    expect(defs.get('40000000-0000-4000-8000-000000000012')?.valueKind).toBe('boolean');
+    expect(defs.get('40000000-0000-4000-8000-000000000013')?.valueKind).toBe('money');
+    expect(defs.get('40000000-0000-4000-8000-000000000014')?.valueKind).toBe('numeric');
   });
 });
 

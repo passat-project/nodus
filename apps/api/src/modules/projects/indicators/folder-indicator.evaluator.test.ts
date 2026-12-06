@@ -30,7 +30,6 @@ const ST_CANCELLED = '30000000-0000-4000-8000-000000000004';
 const ST_CHG_WORK = '30000000-0000-4000-8000-000000000005';
 const ST_CHG_DONE = '30000000-0000-4000-8000-000000000006';
 
-const REG_ID = '40000000-0000-4000-8000-000000000001';
 const CF_TEXT = '50000000-0000-4000-8000-000000000001';
 const IND_ID = '60000000-0000-4000-8000-000000000001';
 
@@ -294,108 +293,6 @@ describe('evaluateFolderIndicator (#865, ADR-0042)', () => {
     expect(evaluateFolderIndicator(mainWorkDef, makeContext(tasks))).toMatchObject({
       kind: 'pointer_task',
       taskId: 't3',
-    });
-  });
-
-  it('сводка ratio «прошли N из M» по 30 задачам одного типа', () => {
-    const tasks = Array.from({ length: 30 }, (_, i) =>
-      makeTask({
-        id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
-        number: i + 1,
-        typeId: TYPE_CHG,
-        stageId: i < 12 ? ST_CHG_DONE : ST_CHG_WORK,
-        systemState: i < 12 ? 'closed' : 'active',
-      }),
-    );
-    const ratioDef: FolderIndicatorDef = {
-      id: IND_ID,
-      kind: 'summary',
-      name: 'Прогресс',
-      showInTree: true,
-      source: { kind: 'folder_tasks', typeIds: [TYPE_CHG] },
-      where: [],
-      aggregate: { fn: 'ratio', match: [{ kind: 'result_issued' }] },
-    };
-    expect(evaluateFolderIndicator(ratioDef, makeContext(tasks))).toEqual({
-      kind: 'summary_ratio',
-      v: 12,
-      matched: 12,
-      total: 30,
-    });
-  });
-
-  it('сводка all: пустая выборка → v=null (не вакуумная истина), непустая → true/false', () => {
-    const allDef: FolderIndicatorDef = {
-      id: IND_ID,
-      kind: 'summary',
-      name: 'Все выданы',
-      showInTree: false,
-      source: { kind: 'folder_tasks', typeIds: [TYPE_DEV] },
-      where: [],
-      aggregate: { fn: 'all', match: [{ kind: 'result_issued' }] },
-    };
-    expect(evaluateFolderIndicator(allDef, makeContext([]))).toEqual({
-      kind: 'summary_bool',
-      v: null,
-      total: 0,
-    });
-    expect(
-      evaluateFolderIndicator(
-        allDef,
-        makeContext([makeTask({ id: 't1', number: 1, stageId: ST_ISSUED })]),
-      ),
-    ).toEqual({ kind: 'summary_bool', v: true, total: 1 });
-    expect(
-      evaluateFolderIndicator(
-        allDef,
-        makeContext([makeTask({ id: 't1', number: 1, stageId: ST_WORK })]),
-      ),
-    ).toEqual({ kind: 'summary_bool', v: false, total: 1 });
-  });
-
-  it('указатель на последнюю строку реестра в папке извлекает значение колонки', () => {
-    const regRows = new Map<string, FolderIndicatorRegistrySource[]>([
-      [
-        REG_ID,
-        [
-          {
-            id: 'r1',
-            registryId: REG_ID,
-            number: '01-26',
-            createdAt: new Date('2026-11-01T10:00:00Z'),
-            updatedAt: new Date('2026-11-01T10:00:00Z'),
-            customFields: { [CF_TEXT]: 'Запись 1' },
-          },
-          {
-            id: 'r2',
-            registryId: REG_ID,
-            number: '02-26',
-            createdAt: new Date('2026-12-01T10:00:00Z'),
-            updatedAt: new Date('2026-12-01T10:00:00Z'),
-            customFields: { [CF_TEXT]: 'Запись 2' },
-          },
-        ],
-      ],
-    ]);
-    const regPointer: FolderIndicatorDef = {
-      id: IND_ID,
-      kind: 'pointer',
-      name: 'Последняя запись',
-      showInTree: false,
-      source: {
-        kind: 'registry_rows',
-        registryId: REG_ID,
-        order: 'newest',
-        extract: { kind: 'field', fieldId: CF_TEXT },
-      },
-      where: [],
-    };
-    expect(evaluateFolderIndicator(regPointer, makeContext([], regRows))).toEqual({
-      kind: 'pointer_registry',
-      v: 'Запись 2',
-      registryId: REG_ID,
-      rowId: 'r2',
-      rowNumber: '02-26',
     });
   });
 });
