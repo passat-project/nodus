@@ -13,27 +13,29 @@ import {
 } from '../../custom-fields/ports/custom-field-registry.port.js';
 import { NODE_REF_READER, type NodeRefReader } from '../../projects/ports/node-ref-reader.port.js';
 import {
+  NODE_KIND_CATALOG_SEEDER,
+  type NodeKindCatalogSeeder,
+} from '../../projects/ports/node-kind-catalog-seeder.port.js';
+import {
+  CATALOG_NODE_KINDS,
   CATALOG_PROCESS_TYPES,
   DEFAULT_SCHEME,
-  catalogPostFunctions,
-  type CatalogStage,
   type CatalogProcessType,
-  type CatalogTransition,
   type CatalogWorkflow,
 } from './system-catalog.js';
-import { parseRules, parsePress } from '../workflow/transition-rules.js';
-import { parseForm } from '../workflow/transition-form.js';
 import { catalogUuid } from './catalog-ids.js';
-import { createCatalogRefs, resolveCatalogRefs, type CatalogRefs } from './catalog-refs.js';
-import { seedActions, seedRules, seedTemplates, stageDrift } from './catalog-seed.js';
+import { createCatalogRefs } from './catalog-refs.js';
+import {
+  resolveTypeCreationForm,
+  seedActions,
+  seedCatalogNodeKinds,
+  seedRules,
+  seedTemplates,
+  seedTypeFieldBindings,
+} from './catalog-seed.js';
+import { seedCatalogStage, seedCatalogTransition } from './catalog-seed-stages.js';
 export { stageDrift } from './catalog-seed.js';
-import { CatalogRepository, type CatalogStageData } from './catalog.repository.js';
-
-/** Стадия засеяна; `restate` — каталог сменил её группу (задачи — фоном). */
-interface SeededStage {
-  id: string;
-  restate: boolean;
-}
+import { CatalogRepository } from './catalog.repository.js';
 
 /** id каталога, известные до записи строк (#463): типы и шаблоны — от кодов,
  *  кнопки — существующие из БД или детерминированные для новых. */
@@ -41,6 +43,8 @@ interface CatalogIds {
   types: ReadonlyMap<string, string>;
   /** Ключ — `<typeCode>/<templateCode>`. */
   templates: ReadonlyMap<string, string>;
+  /** Карта UUID атрибута → его внутренний `FieldDefinition.number`. */
+  fieldNumbers: ReadonlyMap<string, number>;
 }
 
 /**
@@ -77,6 +81,10 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     // Реестр атрибутов (#464): привязка системных атрибутов исходящего типа
     // при засеве на чистой БД (до появления строки `process_types` в миграции).
     @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
+    // Засев конфигурации системных видов папок («засев один раз», #557).
+    @Optional()
+    @Inject(NODE_KIND_CATALOG_SEEDER)
+    private readonly nodeKindSeeder?: NodeKindCatalogSeeder,
   ) {
     this.logger.setContext(CatalogBootstrap.name);
   }
@@ -162,10 +170,29 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
           );
         }
       }
+      const allFieldDefs = this.customFields ? await this.customFields.definitions({}, tx) : [];
+      const fieldNumbers = new Map(allFieldDefs.map((d) => [d.id, d.number] as const));
+      const baseRefs = createCatalogRefs({
+        workflowCode: '',
+        stages: new Map(),
+        transitions: new Map(),
+        templates: templateIds,
+        types: typeIds,
+        fieldNumbers,
+        foreignTransition: (wfCode, code) => this.foreignTransitionId(tx, wfCode, code),
+      });
       for (const { type: typeDef, workflow: workflowDef } of CATALOG_PROCESS_TYPES) {
         const typeId = typeIds.get(typeDef.code);
         // Тип пропущен (имя занято, #467) — маршрут ему тоже не нужен.
         if (!typeId) continue;
+        await seedTypeFieldBindings(
+          tx,
+          this.customFields,
+          typeId,
+          typeDef.fieldBindings,
+          baseRefs,
+          fieldNumbers,
+        );
         const workflow = await this.repo.ensureWorkflow(tx, {
           code: workflowDef.code,
           name: workflowDef.name,
@@ -175,8 +202,10 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
         await this.seedOnce(tx, { id: typeId, def: typeDef }, workflow.id, workflowDef, {
           types: typeIds,
           templates: templateIds,
+          fieldNumbers,
         });
       }
+      await seedCatalogNodeKinds(tx, this.nodeKindSeeder, CATALOG_NODE_KINDS, baseRefs);
     });
     this.logger.info('workflows: системный каталог маршрутов на месте');
   }
@@ -199,10 +228,24 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     if (workflow.catalogRevision >= def.revision) return;
 
     const { name, icon, color, description, sortOrder } = type.def;
+    const typeRefs = createCatalogRefs({
+      workflowCode: def.code,
+      stages: new Map(),
+      transitions: new Map(),
+      templates: ids.templates,
+      types: ids.types,
+      fieldNumbers: ids.fieldNumbers,
+      foreignTransition: (workflowCode, code) => this.foreignTransitionId(tx, workflowCode, code),
+    });
+    const creationForm = await resolveTypeCreationForm(
+      type.def.creationForm,
+      typeRefs,
+      ids.fieldNumbers,
+    );
     await this.repo.applyTypeRevision(
       tx,
       type.id,
-      { name, icon, color, description, sortOrder },
+      { name, icon, color, description, sortOrder, ...(creationForm ? { creationForm } : {}) },
       def.revision,
     );
 
@@ -217,7 +260,7 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     const stageIds = new Map<string, string>();
     const restates: { stageId: string; systemState: string }[] = [];
     for (const [index, s] of def.stages.entries()) {
-      const seeded = await this.seedStage(tx, workflowId, s, index);
+      const seeded = await seedCatalogStage(this.repo, this.logger, tx, workflowId, s, index);
       stageIds.set(s.code, seeded.id);
       if (seeded.restate) restates.push({ stageId: seeded.id, systemState: s.systemState });
     }
@@ -238,6 +281,7 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
       transitions: new Map([...transitions].map(([code, row]) => [code, row.id])),
       templates: ids.templates,
       types: ids.types,
+      fieldNumbers: ids.fieldNumbers,
       foreignTransition: (workflowCode, code) => this.foreignTransitionId(tx, workflowCode, code),
     });
 
@@ -253,7 +297,16 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
       }
     }
     for (const [index, t] of def.transitions.entries()) {
-      await this.seedTransition(tx, workflowId, t, index, stageIds, refs, transitions.get(t.code)!);
+      await seedCatalogTransition(
+        this.repo,
+        tx,
+        workflowId,
+        t,
+        index,
+        stageIds,
+        refs,
+        transitions.get(t.code)!,
+      );
     }
 
     const ctx = { tx, repo: this.repo, workflowId, workflowCode: def.code, stages: stageIds, refs };
@@ -264,7 +317,7 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
         'workflows: действия вне каталога ревизии заархивированы',
       );
     }
-    await seedRules(ctx, def.rules ?? []);
+    await seedRules(ctx, def.rules ?? [], ids.fieldNumbers);
 
     const version = await this.repo.applyWorkflowRevision(tx, workflowId, def.revision, def.name);
     await this.eventBus.emit(
@@ -293,81 +346,5 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     if (!workflowId) return null;
     const row = await this.repo.findTransition(tx, workflowId, code);
     return row && row.archivedAt === null ? row.id : null;
-  }
-
-  private async seedStage(
-    tx: TransactionClient,
-    workflowId: string,
-    s: CatalogStage,
-    index: number,
-  ): Promise<SeededStage> {
-    const want: CatalogStageData = {
-      name: s.name,
-      color: s.color,
-      sortOrder: index,
-      systemState: s.systemState,
-      outcome: s.outcome ?? null,
-      resultIssued: s.resultIssued ?? false,
-      readOnlyFields: [...(s.readOnlyFields ?? [])],
-      isInitial: s.isInitial ?? false,
-    };
-    const found = await this.repo.findStage(tx, workflowId, s.code);
-    if (!found) {
-      const created = await this.repo.createStage(tx, workflowId, s.code, want);
-      return { id: created.id, restate: false };
-    }
-    const foundReadOnly = Array.isArray(found.readOnlyFields)
-      ? found.readOnlyFields.filter((v): v is string => typeof v === 'string')
-      : [];
-    const drift = stageDrift(
-      {
-        name: found.name,
-        color: found.color,
-        sortOrder: found.sortOrder,
-        systemState: found.systemState,
-        outcome: found.outcome,
-        resultIssued: Boolean(found.resultIssued),
-        readOnlyFields: foundReadOnly,
-        isInitial: found.isInitial,
-      },
-      want,
-    );
-    if (drift) await this.repo.updateStage(tx, found.id, drift);
-    const restate = drift?.systemState !== undefined;
-    if (restate) {
-      this.logger.warn(
-        { workflow: workflowId, stage: s.code, systemState: want.systemState },
-        'workflows: каталог сменил группу статуса — сущности пересчитаются фоном',
-      );
-    }
-    return { id: found.id, restate };
-  }
-
-  private async seedTransition(
-    tx: TransactionClient,
-    workflowId: string,
-    t: CatalogTransition,
-    index: number,
-    stageIds: Map<string, string>,
-    refs: CatalogRefs,
-    row: { id: string; exists: boolean },
-  ): Promise<void> {
-    const rules = await resolveCatalogRefs(
-      { ...t.rules, steps: catalogPostFunctions(t, stageIds) },
-      refs,
-    );
-    const data = {
-      name: t.name,
-      fromStageId: t.from === null ? null : stageIds.get(t.from)!,
-      toStageId: stageIds.get(t.to)!,
-      display: t.display,
-      intent: t.intent ?? 'action',
-      sortOrder: index,
-      rules: parseRules(rules),
-      form: parseForm(t.form ?? {}),
-      press: parsePress(t.press ?? null),
-    };
-    if (row.exists) await this.repo.updateTransition(tx, row.id, data);
-    else await this.repo.createTransition(tx, workflowId, t.code, data, row.id);
   }
 }

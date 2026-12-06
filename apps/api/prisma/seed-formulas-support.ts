@@ -251,8 +251,8 @@ export const PRINT_CODE = 'to_sent_to_print';
 /** Кнопка возврата: демо-мир переиспользуем (повторный прогон приёмки). */
 export const BACK_CODE = 'to_development';
 export const BACK_NAME = 'Вернуть в разработку';
-/** Ревизия каталога «Комплекта» — маркер «наше не старше каталога». */
-export const CATALOG_REVISION = 2;
+/** Ревизия каталога «Комплекта» — маркер «наше не старше каталога» (#557). */
+export const CATALOG_REVISION = 3;
 
 export interface KomplektRoute {
   typeId: string;

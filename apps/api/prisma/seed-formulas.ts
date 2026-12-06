@@ -16,11 +16,12 @@
  * Включается только в песочной БД или явным `SEED_FORMULA_DEMO=1`: демо-задачи
  * и секретный проект в проде не нужны (данные песочницы — night-контур).
  */
-import type { CustomFieldType, FormulaNode } from '@nodus/contracts';
+import type { CustomFieldType } from '@nodus/contracts';
 import { SYSTEM_FIELD_IDS } from '@nodus/contracts';
 import type { FormulaFieldMeta } from '@nodus/formula-engine';
 
-import type { Prisma, PrismaClient } from '../src/generated/prisma/client.js';
+import type { PrismaClient } from '../src/generated/prisma/client.js';
+import { seedZeroDivisionDemo } from './seed-formulas-extras.js';
 import {
   addKindSlot,
   assertFormula,
@@ -313,37 +314,7 @@ export async function seedFormulaWorld(
         : ''),
   );
 
-  // Демо ошибки ячейки (критерий 4): своя формула `=1/0` у одного комплекта.
-  const zeroDivision: FormulaNode = {
-    kind: 'op',
-    op: 'div',
-    args: [
-      { kind: 'literal', value: 1 },
-      { kind: 'literal', value: 0 },
-    ],
-  };
-  assertFormula(zeroDivision, meta, 'number', false);
-  await prisma.formulaCell.upsert({
-    where: {
-      hostKind_hostId_fieldId: {
-        hostKind: 'task',
-        hostId: DEMO.tasks.komplektB.id,
-        fieldId: coefficient.id,
-      },
-    },
-    update: {
-      ast: zeroDivision as unknown as Prisma.InputJsonValue,
-      error: { code: 'division_by_zero', message: 'Деление на ноль' },
-    },
-    create: {
-      hostKind: 'task',
-      hostId: DEMO.tasks.komplektB.id,
-      fieldId: coefficient.id,
-      ast: zeroDivision as unknown as Prisma.InputJsonValue,
-      error: { code: 'division_by_zero', message: 'Деление на ноль' },
-      createdById: admin.id,
-    },
-  });
+  await seedZeroDivisionDemo(prisma, meta, coefficient.id, admin.id);
 
   console.log('Формулы #632: демо-мир песочницы посеян');
 }

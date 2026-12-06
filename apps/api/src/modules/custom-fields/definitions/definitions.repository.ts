@@ -5,6 +5,7 @@ import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { CustomFieldValue } from '@nodus/contracts';
 import type { FieldDefinitionRow } from './definition.mapper.js';
+import { ensureFieldBindingConfigs } from './definitions-bindings.helpers.js';
 
 const definitionSelect = {
   id: true,
@@ -304,6 +305,16 @@ export class DefinitionsRepository {
       data: fieldIds.map((definitionId) => ({ definitionId, targetKind, targetId })),
       skipDuplicates: true,
     });
+  }
+
+  /** Идемпотентная привязка атрибутов с опциональными `numberOnCreate` и `defaultFormula` (#557). */
+  async ensureBindingConfigs(
+    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
+    targetId: string,
+    configs: readonly { fieldId: string; numberOnCreate?: boolean; defaultFormula?: unknown }[],
+    tx?: TransactionClient,
+  ): Promise<void> {
+    await ensureFieldBindingConfigs(this.db(tx), targetKind, targetId, configs);
   }
 
   /** Значение глобальной переменной: upsert одной строки (PK = определение);

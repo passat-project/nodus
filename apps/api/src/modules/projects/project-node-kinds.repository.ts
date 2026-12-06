@@ -120,6 +120,22 @@ export class NodeKindsRepository {
     return row ? this.toDto(row) : null;
   }
 
+  /** Состояние вида папки по системному коду для «засева один раз» (ADR-0021, #557). */
+  async findCatalogSeedStateByCode(
+    tx: TransactionClient,
+    code: string,
+  ): Promise<{
+    id: string;
+    config: unknown;
+    customizedAt: Date | null;
+    catalogRevision: number;
+  } | null> {
+    return tx.nodeKind.findUnique({
+      where: { code },
+      select: { id: true, config: true, customizedAt: true, catalogRevision: true },
+    });
+  }
+
   /** Живой вид с блокировкой строки до конца транзакции (`FOR SHARE`):
    *  создание папки и смена вида не разойдутся с параллельной архивацией
    *  вида — архив ждёт коммита, а не наоборот (узкая гонка Р7). */

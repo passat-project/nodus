@@ -21,6 +21,8 @@ export interface CatalogRefs {
   transition(workflowCode: string | null, code: string): string | Promise<string>;
   template(typeCode: string, code: string): string | Promise<string>;
   type(code: string): string | Promise<string>;
+  /** Внутренний номер портального атрибута по его UUID (`@field_number:<uuid>`, #557). */
+  fieldNumber?: (fieldId: string) => number | Promise<number>;
 }
 
 /** Неизвестный/неразобранный код ссылки каталога — старт не поднимается. */
@@ -46,6 +48,8 @@ export interface CatalogRefsSource {
   types: ReadonlyMap<string, string>;
   /** Кнопка чужого маршрута: id или null — маршрут/кнопка не найдены. */
   foreignTransition: (workflowCode: string, code: string) => Promise<string | null>;
+  /** Карта UUID атрибута → его внутренний `FieldDefinition.number` (#557). */
+  fieldNumbers?: ReadonlyMap<string, number>;
 }
 
 export function createCatalogRefs(source: CatalogRefsSource): CatalogRefs {
@@ -73,6 +77,16 @@ export function createCatalogRefs(source: CatalogRefsSource): CatalogRefs {
         'шаблон задачи не засеян у типа',
       ),
     type: (code) => found(source.types.get(code), `@type:${code}`, 'тип процесса не засеян'),
+    fieldNumber: (fieldId) => {
+      const num = source.fieldNumbers?.get(fieldId);
+      if (num === undefined) {
+        throw new CatalogPlaceholderError(
+          `@field_number:${fieldId}`,
+          'атрибут не найден в реестре',
+        );
+      }
+      return num;
+    },
   };
 }
 
@@ -81,10 +95,10 @@ function found(id: string | null | undefined, placeholder: string, reason: strin
   return id;
 }
 
-const PLACEHOLDER = /^@(stage|transition|template|type):([^/\s]+)(?:\/([^/\s]+))?$/;
-const PLACEHOLDER_HEAD = /^@(stage|transition|template|type):/;
+const PLACEHOLDER = /^@(stage|transition|template|type|field_number):([^/\s]+)(?:\/([^/\s]+))?$/;
+const PLACEHOLDER_HEAD = /^@(stage|transition|template|type|field_number):/;
 
-/** Рекурсивная подмена ссылок в JSON каталога (шаги, условия, проверки, события). */
+/** Рекурсивная подмена ссылок в JSON каталога (шаги, условия, проверки, события, формулы). */
 export async function resolveCatalogRefs<T>(value: T, refs: CatalogRefs): Promise<T> {
   return (await resolveValue(value, refs)) as T;
 }
@@ -112,7 +126,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-async function resolveString(value: string, refs: CatalogRefs): Promise<string> {
+async function resolveString(value: string, refs: CatalogRefs): Promise<string | number> {
   if (!value.startsWith('@')) return value;
   const match = PLACEHOLDER.exec(value);
   if (!match) {
@@ -135,6 +149,11 @@ async function resolveString(value: string, refs: CatalogRefs): Promise<string> 
         throw new CatalogPlaceholderError(value, 'лишний код: у типа его нет');
       }
       return refs.type(head);
+    case 'field_number':
+      if (tail !== undefined || !refs.fieldNumber) {
+        throw new CatalogPlaceholderError(value, 'номер атрибута недоступен в контексте каталога');
+      }
+      return refs.fieldNumber(head);
     case 'transition':
       return tail === undefined ? refs.transition(null, head) : refs.transition(head, tail);
     case 'template':

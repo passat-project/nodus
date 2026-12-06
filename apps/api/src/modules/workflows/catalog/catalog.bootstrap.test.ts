@@ -133,7 +133,7 @@ describe('CatalogBootstrap — «засев один раз» (ADR-0021)', () =>
     );
     await bootstrap.ensure();
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'kit', name: 'Комплект' }),
+      expect.objectContaining({ type: 'kit', name: 'Разработка комплекта' }),
       expect.stringContaining('skip_name_clash'),
     );
     // Схема/маршрут kit не создаются; «Изменение» (chg) сеется как обычно.
@@ -142,7 +142,7 @@ describe('CatalogBootstrap — «засев один раз» (ADR-0021)', () =>
     expect(schemeTypes).not.toContain('type-kit');
     expect(repo.ensureWorkflow).not.toHaveBeenCalledWith(expect.anything(), {
       code: 'task.kit',
-      name: 'Комплект',
+      name: 'Разработка комплекта',
       kind: 'task',
     });
   });
