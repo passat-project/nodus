@@ -48,15 +48,14 @@ export class NodeKindsService {
 
   async create(dto: NodeKindCreateBody, actorId: string): Promise<NodeKind> {
     return this.txRunner.run(async (tx) => {
-      // Основа копии (#857): только живой вид — как у типов процессов
-      // (архивный сначала восстанавливают, 404 без спецкода).
-      const source = dto.base?.kind === 'copy' ? await this.liveBase(tx, dto.base.kindId) : null;
-      if (source) {
-        // Реестр атрибутов → формы видов (#646): копия пишет слоты основы в
-        // привязки — лок как при правке формы.
+      if (dto.base?.kind === 'copy') {
+        // Реестр атрибутов → формы видов (#646): локи берутся ДО чтения основы копии.
         await this.registry.lockRegistry(tx);
       }
       await this.kinds.lockForms(tx);
+      // Основа копии (#857): только живой вид — как у типов процессов
+      // (архивный сначала восстанавливают, 404 без спецкода).
+      const source = dto.base?.kind === 'copy' ? await this.liveBase(tx, dto.base.kindId) : null;
       if (await this.kinds.nameTaken(dto.name, null, tx)) throw nameTaken(dto.name);
       if (source) await this.assertForm(tx, source.form);
       const created = await this.kinds.create(tx, {
@@ -75,6 +74,12 @@ export class NodeKindsService {
           : {}),
       });
       if (source) {
+        // Копируем привязки основы вместе с `defaultFormula` и `numberOnCreate`.
+        await this.registry.copyPlaceBindings?.(
+          { kind: 'node_kind', id: source.id },
+          { kind: 'node_kind', id: created.id },
+          tx,
+        );
         const slots = formSlots(source.form).map((slot) => slot.fieldId);
         await this.registry.syncPlaceBindings({ kind: 'node_kind', id: created.id }, slots, [], tx);
       }

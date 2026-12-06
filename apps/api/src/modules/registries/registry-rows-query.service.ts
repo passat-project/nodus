@@ -14,16 +14,14 @@ import {
   type RegistryRowLookupResponse,
   type RegistryRowScopeKind,
 } from '@nodus/contracts';
-import { z } from 'zod';
 
 import { DomainException } from '../../core/errors/domain-exception.js';
+import { extCursorSchema, validateExtCursor } from '../../core/lists/list-ext-cursor.js';
 import {
   assertListField,
   buildStageFlagIndex,
-  fieldSql,
   filterSql,
   type ListExtCursor,
-  type ListSqlContext,
 } from '../../core/lists/list-ext-sql.js';
 import { decodeCursor, encodeCursor } from '../../core/pagination/cursor.util.js';
 import {
@@ -45,50 +43,6 @@ import {
   registryRowListSqlContext,
   RegistryRowsRepository,
 } from './registry-rows.repository.js';
-
-const extCursorSchema = z.object({
-  o: z.array(z.union([z.string().max(500), z.number().finite()]).nullable()).max(10),
-  id: z.uuid(),
-});
-
-/** Проверяет соответствие элементов курсора `o` типам колонок сортировки (иначе 400). */
-/** Строгий шаблон ISO-8601 (дата или дата-время), совместимый с PostgreSQL `::date`/`::timestamptz`. */
-const ISO_DATE_RE =
-  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
-/** Строгий шаблон десятичного числа (PostgreSQL `numeric` приходит из `$queryRaw` строкой/`Decimal`). */
-const NUMERIC_CURSOR_RE = /^-?\d+(?:\.\d+)?$/;
-
-function validateExtCursor(
-  cursor: ListExtCursor,
-  sorts: readonly ListSort[],
-  ctx: ListSqlContext,
-): void {
-  const casts = sorts.length > 0 ? sorts.map((s) => fieldSql(s.field, ctx).cast) : ['timestamptz'];
-  if (cursor.o.length !== casts.length) {
-    throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
-  }
-  for (let i = 0; i < casts.length; i += 1) {
-    const val = cursor.o[i];
-    if (val === null || val === undefined) continue;
-    const cast = casts[i];
-    if (cast === 'numeric') {
-      const validNumber = typeof val === 'number' && Number.isFinite(val);
-      const validNumericString = typeof val === 'string' && NUMERIC_CURSOR_RE.test(val);
-      if (!validNumber && !validNumericString) {
-        throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
-      }
-    }
-    if (
-      (cast === 'timestamptz' || cast === 'date') &&
-      (typeof val !== 'string' || !ISO_DATE_RE.test(val) || Number.isNaN(Date.parse(val)))
-    ) {
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
-    }
-    if (cast === 'text' && typeof val !== 'string') {
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor', undefined, 400);
-    }
-  }
-}
 
 function totalValue(raw: unknown): string | number | null {
   if (raw === null || raw === undefined) return null;
@@ -158,7 +112,7 @@ export class RegistryRowsQueryService {
     const cursor = q.cursor
       ? (decodeCursor(q.cursor, extCursorSchema) as ListExtCursor)
       : undefined;
-    if (cursor) validateExtCursor(cursor, sorts, ctx);
+    if (cursor) validateExtCursor(cursor, sorts, ctx, ['timestamptz']);
 
     const [page, groupsRow, totalsRow] = await Promise.all([
       this.rows.page(where, sorts, cursor, q.limit, ctx),

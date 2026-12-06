@@ -147,6 +147,23 @@ describe('validateEnv', () => {
         }),
       ).toThrow(/отличаться от JWT_SECRET/);
     });
+
+    it('в production блокирует шаблонные плейсхолдеры STT/OCR/EMBEDDING/RERANKER токенов', () => {
+      for (const key of [
+        'STT_AUTH_TOKEN',
+        'OCR_AUTH_TOKEN',
+        'EMBEDDING_API_KEY',
+        'RERANKER_API_KEY',
+      ] as const) {
+        expect(() =>
+          validateEnv({
+            ...VALID,
+            NODE_ENV: 'production',
+            [key]: 'change-me-in-production-1234',
+          }),
+        ).toThrow(/шаблонный плейсхолдер/);
+      }
+    });
   });
 
   describe('STT (#1241): пустые строки compose, схемы и токен', () => {

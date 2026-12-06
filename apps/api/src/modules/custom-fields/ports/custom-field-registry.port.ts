@@ -141,4 +141,7 @@ export interface CustomFieldRegistry {
     fieldIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<void>;
+
+  /** Копирует привязки места вместе с `defaultFormula` и `numberOnCreate` при копировании типа. */
+  copyPlaceBindings?(from: PlaceTarget, to: PlaceTarget, tx?: TransactionClient): Promise<void>;
 }

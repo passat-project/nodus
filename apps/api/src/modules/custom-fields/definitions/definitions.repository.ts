@@ -259,6 +259,37 @@ export class DefinitionsRepository {
     });
   }
 
+  /**
+   * Копирует привязки атрибутов с одного места на другое (`project_type`, `node_kind`,
+   * `registry_kind`) вместе с формулами привязки (`defaultFormula`) и автонумерацией
+   * (`numberOnCreate`) — зеркало `ProcessTypesRepository.copyTypeBindings`.
+   */
+  async copyBindings(
+    targetKind: 'project_type' | 'node_kind' | 'registry_kind',
+    fromTargetId: string,
+    toTargetId: string,
+    tx?: TransactionClient,
+  ): Promise<void> {
+    const db = this.db(tx);
+    const rows = await db.fieldBinding.findMany({
+      where: { targetKind, targetId: fromTargetId },
+      select: { definitionId: true, defaultFormula: true, numberOnCreate: true },
+    });
+    if (rows.length === 0) return;
+    await db.fieldBinding.createMany({
+      data: rows.map((row) => ({
+        definitionId: row.definitionId,
+        targetKind,
+        targetId: toTargetId,
+        ...(row.defaultFormula !== null && row.defaultFormula !== undefined
+          ? { defaultFormula: row.defaultFormula as Prisma.InputJsonValue }
+          : {}),
+        numberOnCreate: row.numberOnCreate ?? false,
+      })),
+      skipDuplicates: true,
+    });
+  }
+
   /** Идемпотентная привязка системных атрибутов к месту (в т.ч. `process_type`,
    *  #464): добавляет недостающие строки в `field_bindings`, существующие
    *  и ручные привязки не трогает. */

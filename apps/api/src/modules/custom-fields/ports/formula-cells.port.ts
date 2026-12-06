@@ -230,6 +230,7 @@ export interface FormulaCells {
     ast: FormulaNode,
     opts?: {
       actor?: ProjectActor;
+      trustHost?: boolean;
       fieldId?: string;
       fieldType?: CustomFieldType;
       tx?: TransactionClient;

@@ -109,7 +109,8 @@ export async function computeBindingValues(
     }
   }
   const cache = opts.cache ?? createFormulaCache();
-  const host = await context.record(hostKind, hostId, undefined, tx, cache);
+  // `asHost: true` — читаем саму строку-хост для материализации её собственных формул (вкл. ограниченные реестры).
+  const host = await context.record(hostKind, hostId, undefined, tx, cache, true);
   if (!host?.placeId) return { values: {}, changedFields: [] };
 
   const slots = snapshot.bindingFormulas.get(host.placeId) ?? [];

@@ -126,6 +126,14 @@ export class LetterChatReaderProvider implements LetterChatReader {
     return this.letters.projectIdOf(letterId);
   }
 
+  /** projectId для общего канала проекта (SEC-11): конфиденциальное письмо
+   *  не публикуется в общий канал проекта (возвращает null). */
+  async publicProjectIdOf(letterId: string): Promise<string | null> {
+    const row = await this.letters.findDetailById(letterId);
+    if (!row || row.deletedAt !== null || row.confidential) return null;
+    return row.projectId;
+  }
+
   /** Вправе ли сотрудник добавлять наблюдателей в письмо (#440): видимость
    *  письма + единая матрица прав приглашения. */
   async canInviteObservers(letterId: string, viewer: LetterViewer): Promise<boolean> {

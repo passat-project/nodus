@@ -22,6 +22,7 @@ function setup(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
   const tasks = {
+    lock: vi.fn(async () => void 0),
     findWithParticipants: vi.fn(async () => task),
     findLiveRoster: vi.fn(async (id: string) => ({
       id,

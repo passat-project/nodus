@@ -66,6 +66,8 @@ export class LetterStepTarget implements WorkflowStepTarget {
     const system = values.system ?? {};
     const hasSystem = values.deadline !== undefined || Object.keys(system).length > 0;
     if (Object.keys(customFields).length === 0 && !hasSystem) return;
+    // Замок строки цели до чтения JSONB: защита от lost update при параллельных шагах.
+    await this.letters.lock(tx, recordId);
     const letter = await this.letters.findDetailById(recordId, tx);
     if (!letter) throw DomainException.notFound('Letter not found');
     // Системные поля письма (#463): текст резолюции, исполнитель письма,

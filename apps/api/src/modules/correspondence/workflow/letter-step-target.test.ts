@@ -18,6 +18,7 @@ const COAUTHOR = '00000000-0000-4000-8000-000000000708';
 
 function setup(overrides: Record<string, unknown> = {}) {
   const letters = {
+    lock: vi.fn(async () => void 0),
     findDetailById: vi.fn(async (): Promise<Record<string, unknown> | null> => ({
       id: LETTER,
       typeId: TYPE,

@@ -250,4 +250,13 @@ describe('шаг «Написать в чат» (#634)', () => {
     expect(writes.insertMessage).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalled();
   });
+
+  it('SEC-11: конфиденциальная/ограниченная запись (publicProjectIdOf=null) не публикует в общий канал проекта', async () => {
+    const kit = setup();
+    (kit.tasks as Record<string, unknown>).publicProjectIdOf = vi.fn().mockResolvedValue(null);
+    await kit.service.post(event({ to: 'project_channel' }));
+    expect(kit.projectChat.sync).not.toHaveBeenCalled();
+    expect(kit.writes.insertMessage).not.toHaveBeenCalled();
+    expect(kit.logger.warn).toHaveBeenCalled();
+  });
 });

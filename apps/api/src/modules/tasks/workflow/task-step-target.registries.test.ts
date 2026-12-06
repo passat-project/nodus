@@ -22,7 +22,10 @@ describe('TaskStepTarget: точечный trustedFieldIds (#636, SEC-3)', () =>
       customFields: {},
       participants: [],
     };
-    const tasks = { findWithParticipants: vi.fn(async () => task) };
+    const tasks = {
+      lock: vi.fn(async () => void 0),
+      findWithParticipants: vi.fn(async () => task),
+    };
     const writer = { apply: vi.fn(async () => ({ customFieldChanges: [] })) };
     const target = new TaskStepTarget(
       tasks as never,

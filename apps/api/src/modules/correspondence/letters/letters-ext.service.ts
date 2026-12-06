@@ -14,6 +14,7 @@ import {
 } from '@nodus/contracts';
 
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
+import { extCursorSchema, validateExtCursor } from '../../../core/lists/list-ext-cursor.js';
 import {
   assertListField,
   buildStageFlagIndex,
@@ -50,11 +51,6 @@ import { LettersRepository } from './letters.repository.js';
 
 /** Поиск по корреспонденту: сколько контрагентов подмешивать в OR. */
 const SEARCH_COUNTERPARTIES = 50;
-
-const extCursor = z.object({
-  o: z.array(z.union([z.string(), z.number(), z.null()])),
-  id: z.uuid(),
-});
 
 /** Строгая схема курсора для сортировки по умолчанию («мои сверху» + ось даты, #465). */
 const defaultJournalCursor = z
@@ -130,15 +126,16 @@ export class LettersExtService {
     const where = Prisma.join(parts, ' AND ');
 
     const useDefaultOrder = ext.sort.length === 0 && !ext.group;
-    const cursor = q.cursor
-      ? (decodeCursor(
-          q.cursor,
-          useDefaultOrder ? defaultJournalCursor : extCursor,
-        ) as ListExtCursor)
-      : undefined;
     const sorts: ListSort[] = ext.group
       ? [{ field: ext.group.field, dir: 'asc' }, ...ext.sort]
       : ext.sort;
+    const cursor = q.cursor
+      ? (decodeCursor(
+          q.cursor,
+          useDefaultOrder ? defaultJournalCursor : extCursorSchema,
+        ) as ListExtCursor)
+      : undefined;
+    if (cursor && !useDefaultOrder) validateExtCursor(cursor, sorts, ctx, []);
     const prioritySql =
       useDefaultOrder && (q.box === 'incoming' || q.box === 'outgoing')
         ? requiresMyActionSql(user.id, canRegister, journalStages.registrarStageIds)

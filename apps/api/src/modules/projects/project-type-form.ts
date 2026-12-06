@@ -94,6 +94,14 @@ export async function createProjectType(
       : {}),
   };
   const created = await deps.types.create(tx, input);
+  if (source) {
+    // Копируем формулы привязок (`defaultFormula`) и автонумерацию (`numberOnCreate`) основы.
+    await deps.registry.copyPlaceBindings?.(
+      { kind: 'project_type', id: source.id },
+      { kind: 'project_type', id: created.id },
+      tx,
+    );
+  }
   if (form !== undefined) {
     await syncProjectTypeForm(deps.registry, tx, created.id, form);
   }

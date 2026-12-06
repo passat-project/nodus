@@ -120,6 +120,19 @@ export class LetterFormApplier {
     diff('receiptMethodId', letter.receiptMethodId, values.receiptMethodId);
     diff('projectId', letter.projectId, values.projectId);
     diff('addresseeId', letter.addresseeId, values.addresseeId);
+    // Монотонность грифа (#377 audit): окно регистрации не может снять `confidential: false`,
+    // если письмо уже является ответом на конфиденциальное письмо.
+    if (extra.confidential === false) {
+      const existingReply = await this.letters.replyTo(letter.id, tx);
+      if (existingReply) {
+        const parent = await this.letters.findDetailById(existingReply.id, tx);
+        if (parent?.confidential) {
+          throw DomainException.forbidden(
+            'Cannot remove confidential flag from reply to confidential letter',
+          );
+        }
+      }
+    }
     // Флаг «Конфиденциально» из окна регистрации (#461): дифф нужен движку —
     // по нему адаптер эмитит letter_updated, и files снимает кэш текста.
     if (extra.confidential !== null) {
@@ -149,7 +162,25 @@ export class LetterFormApplier {
     if (attachedRows !== null) await this.attached.replace(tx, letter.id, attachedRows);
 
     if (values.replyToLetterId) {
-      await this.confirmReplyTo(tx, letter, values.replyToLetterId, today, actor);
+      const targetConfidential = await this.confirmReplyTo(
+        tx,
+        letter,
+        values.replyToLetterId,
+        today,
+        actor,
+      );
+      if (targetConfidential) {
+        if (extra.confidential === false) {
+          throw DomainException.forbidden(
+            'Cannot remove confidential flag from reply to confidential letter',
+          );
+        }
+        const effectiveConfidential = extra.confidential ?? letter.confidential;
+        if (!effectiveConfidential) {
+          await this.letters.update(tx, letter.id, { confidential: true });
+          diff('confidential', letter.confidential, true);
+        }
+      }
     }
     return { fields, timeEntryId: null, result: null };
   }
@@ -178,7 +209,7 @@ export class LetterFormApplier {
     replyToLetterId: string,
     today: string,
     actor: { id: string; permissions: readonly string[] },
-  ): Promise<void> {
+  ): Promise<boolean> {
     const target = await this.letters.replyTargetById(tx, replyToLetterId);
     if (!target) throw relationFail('not_found');
     // Конфиденциальное или незарегистрированное исходящее вне участия
@@ -207,5 +238,6 @@ export class LetterFormApplier {
       throw relationFail('suggestion_mismatch');
     }
     await this.letters.linkReplyTo(tx, letter.id, replyToLetterId, 'manual');
+    return target.confidential;
   }
 }

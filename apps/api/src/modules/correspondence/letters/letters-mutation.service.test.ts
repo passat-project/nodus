@@ -41,7 +41,7 @@ const row = (registeredAt: Date | null): LetterDetailRow =>
 function setup(letter: LetterDetailRow) {
   const repo = {
     lock: vi.fn(async () => void 0),
-    findDetailById: vi.fn(async () => letter),
+    findDetailById: vi.fn<(id?: string) => Promise<LetterDetailRow>>(async () => letter),
     participants: vi.fn(async () => []),
     addParticipant: vi.fn(async () => true),
     markViewed: vi.fn(async () => void 0),
@@ -61,6 +61,7 @@ function setup(letter: LetterDetailRow) {
     setMainRoles: vi.fn(async () => void 0),
     fileIds: vi.fn(async () => [] as string[]),
     tombstone: vi.fn(async () => void 0),
+    replyTo: vi.fn(async (): Promise<{ id: string } | null> => null),
   };
   const query = {
     visibleRow: vi.fn(async () => letter),
@@ -267,5 +268,51 @@ describe('deleteSpam: защита от TOCTOU с одновременной р�
     expect(kit.repo.lock).toHaveBeenCalledWith(expect.anything(), LETTER);
     expect(kit.repo.tombstone).not.toHaveBeenCalled();
     expect(kit.eventBus.emit).not.toHaveBeenCalled();
+  });
+});
+
+describe('монотонность грифа confidential (#377 audit)', () => {
+  const PARENT_IN = '00000000-0000-4000-8000-000000000450';
+
+  it('запрещает снимать confidential=false у ответа на конфиденциальное входящее письмо', async () => {
+    const outgoingReply = {
+      ...row(new Date()),
+      direction: 'outgoing',
+      systemState: 'active',
+      confidential: true,
+    } as unknown as LetterDetailRow;
+    const parentIn = {
+      ...row(new Date()),
+      id: PARENT_IN,
+      direction: 'incoming',
+      confidential: true,
+    } as unknown as LetterDetailRow;
+    const kit = setup(outgoingReply);
+    kit.repo.replyTo.mockResolvedValueOnce({ id: PARENT_IN });
+    kit.repo.findDetailById.mockImplementation(async (id?: string) =>
+      id === PARENT_IN ? parentIn : outgoingReply,
+    );
+
+    await expect(
+      kit.service.update(REGISTRAR, LETTER, { confidential: false }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(kit.repo.update).not.toHaveBeenCalled();
+  });
+
+  it('разрешает канцелярии снять confidential=false у письма без конфиденциального родителя', async () => {
+    const incomingConf = {
+      ...row(new Date()),
+      direction: 'incoming',
+      confidential: true,
+    } as unknown as LetterDetailRow;
+    const kit = setup(incomingConf);
+    kit.repo.replyTo.mockResolvedValueOnce(null);
+    kit.repo.findDetailById.mockResolvedValue(incomingConf);
+    await kit.service.update(REGISTRAR, LETTER, { confidential: false });
+    expect(kit.repo.update).toHaveBeenCalledWith(
+      expect.anything(),
+      LETTER,
+      expect.objectContaining({ confidential: false }),
+    );
   });
 });

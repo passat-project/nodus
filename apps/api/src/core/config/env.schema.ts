@@ -367,9 +367,14 @@ const envSchema = z
       'STORAGE_SECRET_KEY',
       'STORAGE_URL_SECRET',
       'OFFICE_JWT_SECRET',
+      'STT_AUTH_TOKEN',
+      'OCR_AUTH_TOKEN',
+      'EMBEDDING_API_KEY',
+      'RERANKER_API_KEY',
     ] as const;
     for (const key of secretFields) {
-      if (looksLikePlaceholder(env[key])) {
+      const value = env[key];
+      if (value && looksLikePlaceholder(value)) {
         ctx.addIssue({
           code: 'custom',
           path: [key],

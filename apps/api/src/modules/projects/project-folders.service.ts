@@ -1,5 +1,4 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { z } from 'zod';
 import {
   type AuthUser,
   type FolderListItem,
@@ -12,6 +11,7 @@ import {
 } from '@nodus/contracts';
 
 import { decodeCursor, encodeCursor } from '../../core/pagination/cursor.util.js';
+import { extCursorSchema, validateExtCursor } from '../../core/lists/list-ext-cursor.js';
 import {
   assertListField,
   buildStageFlagIndex,
@@ -29,11 +29,6 @@ import {
   ProjectFoldersRepository,
   type FolderRow,
 } from './project-folders.repository.js';
-
-const extCursor = z.object({
-  o: z.array(z.union([z.string(), z.number(), z.null()])),
-  id: z.uuid(),
-});
 
 /**
  * Список папок проекта (#435): «+» → «Список» → папки с расширением —
@@ -68,7 +63,10 @@ export class ProjectFoldersService {
     const sorts: ListSort[] = ext.group
       ? [{ field: ext.group.field, dir: 'asc' }, ...ext.sort]
       : ext.sort;
-    const cursor = q.cursor ? (decodeCursor(q.cursor, extCursor) as ListExtCursor) : undefined;
+    const cursor = q.cursor
+      ? (decodeCursor(q.cursor, extCursorSchema) as ListExtCursor)
+      : undefined;
+    if (cursor) validateExtCursor(cursor, sorts, ctx, []);
 
     const [page, groupsRow, totalsRow] = await Promise.all([
       this.repo.page(projectId, sorts, cursor, q.limit, ctx, filter),

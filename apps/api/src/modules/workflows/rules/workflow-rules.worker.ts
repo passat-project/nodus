@@ -199,7 +199,10 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
             await this.engine.lock(tx, recordId, recordKind);
           }
           if (await this.repo.findRun(ruleId, recordId, eventId, tx)) return 'duplicate';
-          const runtime = await this.conditions.runtime(tx, host, actor);
+          // Правило сработало на конкретной записи-хозяине: формулы условий и шагов
+          // читают сам хост в системном контексте (`trustHost: true`), не падая 404
+          // на закрытых записях и не раскрывая чужие секретные/конфиденциальные источники.
+          const runtime = await this.conditions.runtime(tx, host, actor, { trustHost: true });
           for (const [index, condition] of enabled.conditions.entries()) {
             if (await runtime.conditionPasses(condition)) continue;
             await this.repo.insertRun(tx, {
@@ -217,6 +220,7 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
           const report = await this.steps.run(tx, enabled.steps, {
             host,
             actor,
+            trustHost: true,
             owner: { kind: 'rule', id: enabled.id, name: enabled.name },
             depth: 0,
             chain,

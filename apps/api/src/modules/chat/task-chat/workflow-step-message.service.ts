@@ -109,14 +109,20 @@ export class WorkflowStepMessageService {
     }
     // Канал проекта: проект записи спрашиваем у владельца данных — у задачи
     // и у письма свой read-порт (письмо проекта наружу иначе не отдаёт).
+    // Для защиты от утечки в общий канал (SEC-11) конфиденциальные записи и
+    // задачи ограниченных типов отсекаются через `publicProjectIdOf`.
     const projectId =
       payload.recordKind === 'task'
-        ? await this.tasks.projectIdOf(payload.recordId)
-        : await this.letters.projectIdOf(payload.recordId);
+        ? this.tasks.publicProjectIdOf
+          ? await this.tasks.publicProjectIdOf(payload.recordId)
+          : await this.tasks.projectIdOf(payload.recordId)
+        : this.letters.publicProjectIdOf
+          ? await this.letters.publicProjectIdOf(payload.recordId)
+          : await this.letters.projectIdOf(payload.recordId);
     if (!projectId) {
       this.logger.warn(
         { recordKind: payload.recordKind, recordId: payload.recordId },
-        'chat: шаг «Написать в чат» — запись без проекта, канала нет',
+        'chat: шаг «Написать в чат» — запись без открытого проекта или скрыта грифом/типом',
       );
       return null;
     }

@@ -49,6 +49,13 @@ function makeApplier() {
   const files = {
     refs: vi.fn().mockResolvedValue([{ id: 'f-scan', size: 1024 }]),
   };
+  const projects = {
+    assertMembersAllowed: vi.fn().mockResolvedValue(void 0),
+  };
+  const press = {
+    syncRemoved: vi.fn().mockResolvedValue(void 0),
+    syncAdded: vi.fn().mockResolvedValue(void 0),
+  };
 
   const applier = new LetterOutgoingFormApplier(
     letters as never,
@@ -57,32 +64,63 @@ function makeApplier() {
     profiles as never,
     dictionaries as never,
     files as never,
+    undefined,
+    projects as never,
+    press as never,
   );
-  return { applier, letters, eventBus, outgoingMail, profiles, dictionaries, files };
+  return {
+    applier,
+    letters,
+    eventBus,
+    outgoingMail,
+    profiles,
+    dictionaries,
+    files,
+    projects,
+    press,
+  };
 }
 
 describe('LetterOutgoingFormApplier (#464)', () => {
-  it('зеркалирует согласующих/подписантов в роль round и эмитит LETTER_PARTICIPANTS_CHANGED', async () => {
+  it('зеркалирует согласующих в round, проверяет секретный проект и вызывает press syncAdded до syncRemoved', async () => {
     const ctx = makeApplier();
     const letter = makeLetter({
+      projectId: 'p-secret',
       customFields: { [OUTGOING_FIELD_IDS.approvers]: ['u-a'] } as never,
     });
     ctx.letters.findDetailById.mockResolvedValue(letter);
+    ctx.letters.replaceParticipants.mockResolvedValueOnce({ added: ['u-a'], removed: ['u-old'] });
+    const actor = { id: 'u-author', permissions: [] };
 
-    await ctx.applier.apply({} as never, letter, { id: 'u-author', permissions: [] }, {}, {}, [
-      OUTGOING_FIELD_IDS.approvers,
-    ]);
+    await ctx.applier.apply({} as never, letter, actor, {}, {}, [OUTGOING_FIELD_IDS.approvers]);
 
+    expect(ctx.projects.assertMembersAllowed).toHaveBeenCalledWith(
+      'p-secret',
+      ['u-a'],
+      expect.anything(),
+    );
     expect(ctx.letters.replaceParticipants).toHaveBeenCalledWith(
       expect.anything(),
       'l-1',
       'round',
       ['u-a'],
     );
+    expect(ctx.press.syncAdded).toHaveBeenCalledWith(expect.anything(), 'letter', 'l-1', 'u-a');
+    expect(ctx.press.syncRemoved).toHaveBeenCalledWith(
+      expect.anything(),
+      'letter',
+      'l-1',
+      ['u-old'],
+      actor,
+    );
+    // Канонический порядок: сначала добавление новых, затем снятие старых (иначе раунд закроется до прихода замены).
+    expect(ctx.press.syncAdded.mock.invocationCallOrder[0]).toBeLessThan(
+      ctx.press.syncRemoved.mock.invocationCallOrder[0]!,
+    );
     expect(ctx.eventBus.emit).toHaveBeenCalledWith(
       expect.anything(),
       CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
-      { letterId: 'l-1', added: ['u-a'], removed: [] },
+      { letterId: 'l-1', added: ['u-a'], removed: ['u-old'] },
       expect.anything(),
     );
   });

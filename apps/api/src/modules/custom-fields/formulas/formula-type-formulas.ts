@@ -55,7 +55,7 @@ export async function applyTypeFormulas(args: {
       if (!place) continue;
       if ((snapshot.bindingFormulas.get(place) ?? []).length === 0) continue;
     }
-    const host = await context.record(hostKind, hostId, actor, tx, cache);
+    const host = await context.record(hostKind, hostId, actor, tx, cache, true);
     if (!host?.placeId) continue;
     const slots = snapshot.bindingFormulas.get(host.placeId) ?? [];
     if (slots.length === 0) continue;

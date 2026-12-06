@@ -57,8 +57,14 @@ export class RecordValuesProvider implements RecordValuesReader {
         return this.tasks.record(id, opts, tx);
       case 'letter':
         return this.letters.record(id, opts, tx);
-      case 'registry_row':
-        return this.registries ? this.registries.record(id, opts, tx) : null;
+      case 'registry_row': {
+        if (!this.registries) return null;
+        // Чтение самой строки-хоста в системном контексте (материализация default_formula,
+        // lockedFieldIds, правила) разрешено для любого неархивного реестра; внешние
+        // ссылки (`ref_field`, без `asHost`) сохраняют строгий SEC-1.
+        const regOpts = !opts?.actor && opts?.asHost ? { unrestricted: true } : opts;
+        return this.registries.record(id, regOpts, tx);
+      }
       case 'project': {
         // Секретный проект не виден актору — 404 без оракула (Р7).
         if (opts?.actor) {

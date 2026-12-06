@@ -177,7 +177,14 @@ export class FormulaCellsService implements FormulaCells {
     // Место хоста нужно только когда на портале есть формулы привязок.
     let placeId: string | null = null;
     if (snapshot.bindingFormulas.size > 0) {
-      const host = await this.context.record(hostKind, hostId, undefined, tx, createFormulaCache());
+      const host = await this.context.record(
+        hostKind,
+        hostId,
+        undefined,
+        tx,
+        createFormulaCache(),
+        true,
+      );
       placeId = host?.placeId ?? null;
     }
     for (const fieldId of fieldIds) {

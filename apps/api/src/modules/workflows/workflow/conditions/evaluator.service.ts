@@ -84,6 +84,7 @@ export class ConditionEvaluator {
     tx: TransactionClient,
     host: ConditionHost,
     actor: ProjectActor,
+    opts?: { trustHost?: boolean },
   ): Promise<ConditionRuntime> {
     const defs = new Map(
       (await this.registry.definitions({}, tx)).map((definition) => [definition.id, definition]),
@@ -161,6 +162,7 @@ export class ConditionEvaluator {
       const result = await this.cells.evaluate(host.kind, host.id, ast, {
         actor,
         tx,
+        ...(opts?.trustHost ? { trustHost: true } : {}),
         ...(hostData ? { hostData } : {}),
       });
       return result.error === null && result.value === true;

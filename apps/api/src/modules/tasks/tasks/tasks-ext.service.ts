@@ -1,5 +1,4 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { z } from 'zod';
 import {
   type AuthUser,
   type ListFilter,
@@ -13,6 +12,7 @@ import {
 } from '@nodus/contracts';
 
 import { encodeCursor, decodeCursor } from '../../../core/pagination/cursor.util.js';
+import { extCursorSchema, validateExtCursor } from '../../../core/lists/list-ext-cursor.js';
 import {
   assertListField,
   buildStageFlagIndex,
@@ -37,11 +37,6 @@ import { withFormulaState } from './task-formula-state.js';
 import type { TaskListRow } from './task-row.js';
 import { TasksExtRepository, taskListSqlContext } from './tasks-ext.repository.js';
 import { TaskPrimaryActionService } from '../holders/task-primary-action.service.js';
-
-const extCursor = z.object({
-  o: z.array(z.union([z.string(), z.number(), z.null()])),
-  id: z.uuid(),
-});
 
 /**
  * Список задач с расширением (#435): фильтр — предикаты общей выборки #635,
@@ -120,7 +115,10 @@ export class TasksExtService {
     const sorts: ListSort[] = ext.group
       ? [{ field: ext.group.field, dir: 'asc' }, ...ext.sort]
       : ext.sort;
-    const cursor = q.cursor ? (decodeCursor(q.cursor, extCursor) as ListExtCursor) : undefined;
+    const cursor = q.cursor
+      ? (decodeCursor(q.cursor, extCursorSchema) as ListExtCursor)
+      : undefined;
+    if (cursor) validateExtCursor(cursor, sorts, ctx, []);
 
     // Группы и итоги считаем только на первой странице (без курсора): клиент
     // читает pages[0], повторные GROUP BY на догрузке — лишний full scan.

@@ -127,7 +127,27 @@ export class LettersMutationService {
         }
       }
       // «Конфиденциально» (#461, Р4): флаг в карточке; история — «Да/Нет».
+      // Монотонность грифа: нельзя снять `confidential` с ответа на конфиденциальное
+      // входящее письмо; снятие грифа на не-черновике доступно только канцелярии.
       if (body.confidential !== undefined && body.confidential !== fresh.confidential) {
+        if (body.confidential === false) {
+          const isOutgoingDraft =
+            fresh.direction === 'outgoing' &&
+            fresh.systemState === 'backlog' &&
+            fresh.registeredAt === null;
+          if (!isOutgoingDraft && !canRegisterLetters(user)) {
+            throw DomainException.forbidden('Only registrar can remove confidential flag');
+          }
+          const replyRef = await this.repo.replyTo(id, tx);
+          if (replyRef) {
+            const parent = await this.repo.findDetailById(replyRef.id, tx);
+            if (parent?.confidential) {
+              throw DomainException.forbidden(
+                'Cannot remove confidential flag from reply to confidential letter',
+              );
+            }
+          }
+        }
         changes.push({
           field: 'confidential',
           from: String(fresh.confidential),

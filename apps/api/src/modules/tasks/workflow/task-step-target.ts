@@ -97,6 +97,8 @@ export class TaskStepTarget implements WorkflowStepTarget {
       patch.customFields = customFields as Record<string, CustomFieldValue | null>;
     }
     if (fields.length === 0 && !patch.customFields) return;
+    // Замок строки цели до чтения JSONB: защита от lost update при параллельных шагах.
+    await this.tasks.lock(tx, recordId);
     const task = await this.tasks.findWithParticipants(recordId, tx);
     const trustedFieldIds =
       values.trustedFieldIds && values.trustedFieldIds.length > 0
@@ -121,6 +123,7 @@ export class TaskStepTarget implements WorkflowStepTarget {
     change: StepParticipantsChange,
     by: StepExecutor,
   ): Promise<void> {
+    await this.tasks.lock(tx, recordId);
     let task = await this.tasks.findWithParticipants(recordId, tx);
     if (change.assigneeId && change.assigneeId !== task.assigneeId) {
       // Правила данных обычной правки: сотрудник жив и (в секретном проекте)

@@ -31,7 +31,7 @@ export async function stepWriteValues(
   deps: StepWriteValuesDeps,
   tx: TransactionClient,
   writes: readonly StepFieldWrite[],
-  ctx: Pick<StepRunContext, 'host' | 'actor'>,
+  ctx: Pick<StepRunContext, 'host' | 'actor' | 'trustHost'>,
 ): Promise<StepFieldValues> {
   if (writes.length === 0) return {};
   const definitions = new Map(
@@ -66,6 +66,7 @@ export async function stepWriteValues(
       const computed = await deps.cells.evaluate(ctx.host.kind, ctx.host.id, write.value.formula, {
         actor: ctx.actor,
         tx,
+        ...(ctx.trustHost ? { trustHost: true } : {}),
         ...(definition ? { fieldId: definition.id, fieldType: definition.type } : {}),
         ...(hostData ? { hostData } : {}),
       });

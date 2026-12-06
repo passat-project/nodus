@@ -251,6 +251,21 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     }
     await this.repository.ensureBindings(target.kind, target.id, fieldIds, tx);
   }
+
+  /** Копирует привязки места (включая `defaultFormula` и `numberOnCreate`) при копировании типа. */
+  async copyPlaceBindings(
+    from: PlaceTarget,
+    to: PlaceTarget,
+    tx?: TransactionClient,
+  ): Promise<void> {
+    if ((from as { kind: string }).kind === 'employee' || from.kind !== to.kind) {
+      throw new Error('incompatible place binding copy targets');
+    }
+    if (from.kind === 'process_type') {
+      throw new Error('process_type uses copyTypeBindings');
+    }
+    await this.repository.copyBindings(from.kind, from.id, to.id, tx);
+  }
 }
 
 /** Привязано ли определение к месту (Р3): строка field_bindings. */

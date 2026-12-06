@@ -24,11 +24,13 @@ export interface FormulaEvaluateDeps {
   engine: FormulaEngine;
 }
 
-/** Параметры вычисления: `actor` — видимость хоста (Р7), `fieldId`/`fieldType`
- *  — материализация результата под тип слота, `hostData` — снимок хоста
+/** Параметры вычисления: `actor` — видимость хоста (Р7), `trustHost` — доверенный
+ *  системный хост (правила автоматизации/`for_each` без утечки внешних источников),
+ *  `fieldId`/`fieldType` — материализация результата под тип слота, `hostData` — снимок хоста
  *  (например, удалённой строки реестра в `registry_row_deleted`, #636). */
 export interface FormulaEvaluateOptions {
   actor?: ProjectActor;
+  trustHost?: boolean;
   fieldId?: string;
   fieldType?: CustomFieldType;
   tx?: TransactionClient;
@@ -54,6 +56,7 @@ export async function evaluateFormula(
       asts: [ast],
       snapshot,
       ...(opts.actor ? { actor: opts.actor } : {}),
+      ...(opts.trustHost ? { trustHost: true } : {}),
       ...(opts.hostData ? { hostData: opts.hostData } : {}),
     },
     opts.tx,
@@ -78,6 +81,7 @@ export async function evaluateFormula(
   const materialized = await deps.values.materialize(
     { type, settings: (definition?.settings ?? {}) as never },
     evaluation.value,
+    opts.tx,
   );
   if (materialized === null && evaluation.value !== null) {
     return {

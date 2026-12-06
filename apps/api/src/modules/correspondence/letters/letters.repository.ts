@@ -373,8 +373,9 @@ export class LettersRepository {
   }
 
   /** Связь «ответ на» письма или null (карточка). */
-  async replyTo(letterId: string): Promise<LetterRef | null> {
-    const row = await this.prisma.letterRelation.findFirst({
+  async replyTo(letterId: string, tx?: TransactionClient): Promise<LetterRef | null> {
+    const db = tx ?? this.prisma;
+    const row = await db.letterRelation.findFirst({
       where: { letterId, kind: 'reply_to' },
       select: { relatedLetter: { select: { id: true, regNumber: true, subject: true } } },
     });

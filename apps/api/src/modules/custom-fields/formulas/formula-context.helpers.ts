@@ -171,3 +171,54 @@ export function createFormulaResolver(params: {
       mapList(params.registryLookupCache.get(`${registryId}:${scope}`) ?? []),
   };
 }
+
+/**
+ * Фильтрует родительскую задачу по правилам Р7 (в) и SEC-08:
+ * родитель виден только в том же проекте, не конфиденциальный, а в фоновом
+ * пересчёте без актора — также не ограниченного типа.
+ */
+export function filterVisibleParent(
+  parent: FormulaRecordData | null,
+  host: FormulaRecordData,
+  hasActor: boolean,
+): FormulaRecordData | null {
+  if (
+    !parent ||
+    parent.confidential ||
+    (!hasActor && parent.restricted) ||
+    host.projectId === null
+  ) {
+    return null;
+  }
+  if ((parent.projectId ?? null) !== host.projectId) return null;
+  return parent;
+}
+
+/**
+ * Собирает все записи контекста формулы в единый список для батч-загрузки
+ * элементов справочников (`loadItems`).
+ */
+export function collectContextRecords(params: {
+  host: FormulaRecordData;
+  project: FormulaRecordData | null;
+  parent: FormulaRecordData | null;
+  nodes: ReadonlyMap<string, FormulaRecordData>;
+  related: ReadonlyMap<string, FormulaRecordData[]>;
+  registryLookupCache: ReadonlyMap<string, FormulaRecordData[]>;
+  refCache: ReadonlyMap<number, FormulaRecordData | null>;
+  company: Pick<FormulaRecordData, 'values'>;
+}): Pick<FormulaRecordData, 'values'>[] {
+  const records: Pick<FormulaRecordData, 'values'>[] = [
+    params.host,
+    ...(params.project ? [params.project] : []),
+    ...(params.parent ? [params.parent] : []),
+  ];
+  records.push(...params.nodes.values());
+  for (const rows of params.related.values()) records.push(...rows);
+  for (const rows of params.registryLookupCache.values()) records.push(...rows);
+  for (const target of params.refCache.values()) {
+    if (target) records.push(target);
+  }
+  records.push(params.company);
+  return records;
+}

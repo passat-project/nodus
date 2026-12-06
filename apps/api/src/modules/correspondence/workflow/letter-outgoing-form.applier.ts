@@ -28,6 +28,8 @@ import {
   DICTIONARY_READER,
   type DictionaryReader,
 } from '../../dictionaries/ports/dictionary-reader.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { roundParticipantIdsFromCustomFields } from '../letters/letters-outgoing.service.js';
 import type { LetterDetailRow } from '../letters/letter-row.js';
@@ -57,6 +59,8 @@ export class LetterOutgoingFormApplier {
     @Inject(DICTIONARY_READER) private readonly dictionaries: DictionaryReader,
     @Inject(FILE_OBJECT_READER) private readonly files: FileObjectReader,
     @Optional() private readonly audience?: LetterAudienceService,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() @Inject(WORKFLOW_PRESS) private readonly press?: WorkflowPress,
   ) {}
 
   /** Применяет исходящие секции окна перехода в транзакции адаптера. */
@@ -75,13 +79,26 @@ export class LetterOutgoingFormApplier {
         changedCustomFieldIds.includes(OUTGOING_FIELD_IDS.signers))
     ) {
       const fresh = (await this.letters.findDetailById(letter.id, tx)) ?? letter;
-      const diff = await this.letters.replaceParticipants(
-        tx,
-        letter.id,
-        'round',
-        roundParticipantIdsFromCustomFields(fresh.customFields as Record<string, unknown> | null),
+      const nextRoundIds = roundParticipantIdsFromCustomFields(
+        fresh.customFields as Record<string, unknown> | null,
       );
+      // BIZ-06.1: новые согласующие/подписанты обязаны состоять в секретном проекте письма.
+      if (fresh.projectId && nextRoundIds.length > 0) {
+        await this.projects?.assertMembersAllowed(fresh.projectId, nextRoundIds, tx);
+      }
+      const diff = await this.letters.replaceParticipants(tx, letter.id, 'round', nextRoundIds);
       if (diff.added.length > 0 || diff.removed.length > 0) {
+        // Живой состав раунда сбора (#965): сначала добавляем новых, потом снимаем
+        // старых (как в letter-mutation.helpers.ts) — иначе при замене последнего
+        // участника `syncRemoved` отменит или закроет раунд до прихода замены.
+        if (this.press) {
+          for (const userId of diff.added) {
+            await this.press.syncAdded(tx, 'letter', letter.id, userId);
+          }
+          if (diff.removed.length > 0) {
+            await this.press.syncRemoved(tx, 'letter', letter.id, diff.removed, actor);
+          }
+        }
         const routing = this.audience
           ? await this.audience.routingFor(fresh, tx, [...diff.added, ...diff.removed])
           : {};

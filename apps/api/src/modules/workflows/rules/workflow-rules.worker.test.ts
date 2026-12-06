@@ -296,6 +296,7 @@ describe('WorkflowRulesWorker (#448)', () => {
       expect.anything(),
       { kind: 'task', id: RECORD },
       { id: OWNER, permissions: [] },
+      { trustHost: true },
     );
     const system = makeWorker({ rule: rule({ ownerId: null }) });
     await system.worker.run(DATA);
@@ -303,6 +304,7 @@ describe('WorkflowRulesWorker (#448)', () => {
       expect.anything(),
       { kind: 'task', id: RECORD },
       { id: '00000000-0000-0000-0000-000000000000', permissions: [] },
+      { trustHost: true },
     );
   });
 
@@ -384,6 +386,7 @@ describe('WorkflowRulesWorker (#448)', () => {
       expect.anything(),
       { kind: 'node', id: RECORD },
       { id: OWNER, permissions: [] },
+      { trustHost: true },
     );
     expect(made.steps.run).toHaveBeenCalledWith(
       expect.anything(),

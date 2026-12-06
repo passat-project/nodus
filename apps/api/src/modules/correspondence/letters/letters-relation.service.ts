@@ -16,7 +16,7 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
-import { canManageRelations, canViewLetter } from '../access/letter-access.js';
+import { canManageRelations, canRegisterLetters, canViewLetter } from '../access/letter-access.js';
 import { LetterAudienceService } from '../events/letter-audience.service.js';
 import { LetterRelationsRepository } from './letter-relations.repository.js';
 import { LettersQueryService } from './letters-query.service.js';
@@ -103,7 +103,35 @@ export class LettersRelationService {
           source: 'manual',
         });
       }
-      const routing = this.audience ? await this.audience.routingFor(fresh, tx) : {};
+      // Монотонность грифа: ответ (`reply_to`) на конфиденциальное письмо
+      // обязан автоматически унаследовать `confidential: true` (без понижения).
+      const freshTarget =
+        body.kind === 'reply_to' ? await this.repo.findDetailById(target.id, tx) : null;
+      if (freshTarget?.confidential && !fresh.confidential) {
+        await this.repo.update(tx, letterId, { confidential: true });
+        const fileIds = await this.repo.fileIds(letterId, tx);
+        const updRouting = this.audience
+          ? await this.audience.routingFor({ ...fresh, confidential: true }, tx)
+          : {};
+        await this.eventBus.emit(
+          tx,
+          CORRESPONDENCE_EVENTS.LETTER_UPDATED,
+          {
+            letterId,
+            changes: [{ field: 'confidential', from: 'false', to: 'true' }],
+            confidential: true,
+            ...(fileIds.length > 0 ? { fileIds } : {}),
+            ...updRouting,
+          },
+          { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
+        );
+      }
+      const routing = this.audience
+        ? await this.audience.routingFor(
+            freshTarget?.confidential ? { ...fresh, confidential: true } : fresh,
+            tx,
+          )
+        : {};
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED,
@@ -133,6 +161,14 @@ export class LettersRelationService {
       }
       const link = await this.relations.relationById(tx, letterId, relationId);
       if (!link) return;
+      // Монотонность грифа: автор черновика без права регистрации не может
+      // отвязать `reply_to` от конфиденциального письма (иначе потом снимет гриф).
+      if (link.kind === 'reply_to' && !canRegisterLetters(user)) {
+        const related = await this.repo.findDetailById(link.relatedLetterId, tx);
+        if (related?.confidential) {
+          throw DomainException.forbidden('Only registrar can unlink reply to confidential letter');
+        }
+      }
       await this.relations.unlinkRelation(tx, relationId);
       const routing = this.audience ? await this.audience.routingFor(fresh, tx) : {};
       await this.eventBus.emit(

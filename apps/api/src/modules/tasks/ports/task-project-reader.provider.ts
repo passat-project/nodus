@@ -1,9 +1,13 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { statesOfPhase } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
 import { ViewerResolver, visibleTasksSql, visibleTasksWhere } from '../access/task-visibility.js';
 import { ProjectStaffingProvider } from './project-staffing.provider.js';
 import type {
@@ -34,6 +38,7 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
     private readonly prisma: PrismaService,
     private readonly staffing: ProjectStaffingProvider,
     @Optional() private readonly viewers?: ViewerResolver,
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   async membersOf(projectId: string, tx?: TransactionClient): Promise<string[]> {
@@ -124,6 +129,25 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
       LIMIT 1
     `;
     return rows[0]?.project_id ?? null;
+  }
+
+  /** projectId для общего канала проекта (SEC-11): скрывает конфиденциальные
+   *  задачи и задачи ограниченных типов, чтобы их поля не утекли в общий чат. */
+  async publicProjectIdOf(taskId: string): Promise<string | null> {
+    const rows = await this.prisma.$queryRaw<
+      { project_id: string | null; confidential: boolean; type_id: string | null }[]
+    >`
+      SELECT project_id, confidential, type_id FROM tasks
+      WHERE id = ${taskId}::uuid AND deleted_at IS NULL
+      LIMIT 1
+    `;
+    const row = rows[0];
+    if (!row?.project_id || row.confidential) return null;
+    if (row.type_id && this.catalog?.restrictedTaskTypeIds) {
+      const restricted = await this.catalog.restrictedTaskTypeIds();
+      if (restricted.includes(row.type_id)) return null;
+    }
+    return row.project_id;
   }
 
   async nodeRollups(

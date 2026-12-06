@@ -87,6 +87,8 @@ export interface StepRunContext {
   host: ConditionHost;
   /** Нажавший; у правила — его владелец. */
   actor: WorkflowActor;
+  /** Системное чтение хоста формулами (правила #448 и вложенные шаги `for_each`). */
+  trustHost?: boolean;
   owner: StepOwner;
   /** Глубина каскада «перевод → шаги цели». */
   depth: number;
@@ -171,7 +173,12 @@ export class StepRunner {
     path: string,
     ctx: StepRunContext,
   ): Promise<StepReportEntry[]> {
-    const runtime = await this.conditions.runtime(tx, ctx.host, ctx.actor);
+    const runtime = await this.conditions.runtime(
+      tx,
+      ctx.host,
+      ctx.actor,
+      ctx.trustHost ? { trustHost: true } : undefined,
+    );
     if (step.condition && !(await runtime.conditionPasses(step.condition))) {
       return [{ step: path, kind: step.kind, skipped: true, records: [] }];
     }
@@ -247,7 +254,8 @@ export class StepRunner {
     ctx: StepRunContext,
     runtime: ConditionRuntime,
   ): Promise<StepReportEntry> {
-    const records = await this.select(tx, step.target, path, step.kind, ctx, runtime);
+    // Детерминированный порядок `id ASC` (без локали) перед захватом `FOR UPDATE` целей (защита от 40P01).
+    const records = sortByIdAsc(await this.select(tx, step.target, path, step.kind, ctx, runtime));
     const values = await this.values(tx, step.writes, path, step.kind, ctx);
     for (const record of records) {
       const target = this.targets.find(record.kind);
@@ -268,7 +276,8 @@ export class StepRunner {
     ctx: StepRunContext,
     runtime: ConditionRuntime,
   ): Promise<StepReportEntry> {
-    const records = await this.select(tx, step.target, path, step.kind, ctx, runtime);
+    // Детерминированный порядок `id ASC` (без локали) перед захватом `FOR UPDATE` целей (защита от 40P01).
+    const records = sortByIdAsc(await this.select(tx, step.target, path, step.kind, ctx, runtime));
     const assignee = step.assignee ? await this.people(tx, ctx.host, step.assignee) : null;
     if (assignee !== null && assignee.length === 0) {
       throw await this.failure(tx, ctx, path, step.kind, 'people_empty', null);
@@ -337,13 +346,15 @@ export class StepRunner {
       if (await runtime.isClosed(record)) continue;
       records.push(record);
     }
+    // Детерминированный порядок `id ASC` перед `adapter.lock(FOR UPDATE)` внутри `transition` (защита от 40P01).
+    const orderedRecords = sortByIdAsc(records);
     const values = await this.values(tx, step.writes, path, step.kind, ctx);
     const form = formOf(values, step.comment);
     const choice: TransitionChoice =
       step.to.kind === 'button'
         ? { transitionId: step.to.transitionId }
         : { systemState: 'closed', outcome: step.to.outcome };
-    for (const record of records) {
+    for (const record of orderedRecords) {
       if (record.kind !== 'task' && record.kind !== 'letter') {
         throw await this.failure(tx, ctx, path, step.kind, 'record_unsupported', record);
       }
@@ -358,7 +369,7 @@ export class StepRunner {
         }),
       );
     }
-    return entry(path, step.kind, records);
+    return entry(path, step.kind, orderedRecords);
   }
 
   private async forEach(
@@ -368,15 +379,18 @@ export class StepRunner {
     ctx: StepRunContext,
     runtime: ConditionRuntime,
   ): Promise<StepReportEntry[]> {
-    const records = await this.select(tx, step.target, path, step.kind, ctx, runtime);
+    // Детерминированный порядок `id ASC` (без локали) перед захватом `FOR UPDATE` целей (защита от 40P01).
+    const records = sortByIdAsc(await this.select(tx, step.target, path, step.kind, ctx, runtime));
     const report: StepReportEntry[] = [entry(path, step.kind, records)];
     for (const record of records) {
       if (record.kind !== 'task' && record.kind !== 'letter') {
         throw await this.failure(tx, ctx, path, step.kind, 'record_unsupported', record);
       }
       // Окно спрашивает только шаги верхнего уровня: вложенным ввод не положен.
+      // Вложенные шаги идут по полной выборке (`conditionTasks`), поэтому читают
+      // запись цикла в системном контексте (`trustHost: true`), не кидая голый 404.
       const host = { kind: record.kind, id: record.id };
-      const nested: StepRunContext = { ...ctx, host, inputs: undefined };
+      const nested: StepRunContext = { ...ctx, host, trustHost: true, inputs: undefined };
       for (const [index, child] of step.steps.entries()) {
         report.push(...(await this.runOne(tx, child, `${path}.${index + 1}`, nested)));
       }
@@ -440,7 +454,7 @@ export class StepRunner {
     writes: readonly StepFieldWrite[],
     path: string,
     kind: string,
-    ctx: Pick<StepRunContext, 'host' | 'actor'>,
+    ctx: Pick<StepRunContext, 'host' | 'actor' | 'trustHost'>,
   ): Promise<StepFieldValues> {
     return stepWriteValues(
       {
@@ -460,7 +474,7 @@ export class StepRunner {
     text: StepText,
     path: string,
     kind: string,
-    ctx: Pick<StepRunContext, 'host' | 'actor'>,
+    ctx: Pick<StepRunContext, 'host' | 'actor' | 'trustHost'>,
     limit: number = STEP_LIMITS.text,
   ): Promise<string> {
     if (text.kind === 'text') return text.text.trim();
@@ -468,6 +482,7 @@ export class StepRunner {
     const computed = await this.cells.evaluate(ctx.host.kind, ctx.host.id, text.formula, {
       actor: ctx.actor,
       tx,
+      ...(ctx.trustHost ? { trustHost: true } : {}),
       ...(hostData ? { hostData } : {}),
     });
     if (computed.error !== null) {
@@ -544,4 +559,12 @@ export class StepRunner {
       ...details,
     });
   }
+}
+
+/**
+ * Детерминированная сортировка записей по `id ASC` без зависимости от локали ОС
+ * (защита от deadlock `40P01` при захвате `FOR UPDATE` на множестве целей).
+ */
+function sortByIdAsc<T extends { id: string }>(records: readonly T[]): T[] {
+  return [...records].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
