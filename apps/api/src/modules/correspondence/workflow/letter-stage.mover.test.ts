@@ -65,6 +65,25 @@ describe('смена стадии письма (#55, Р1/Р3/Р5)', () => {
     );
   });
 
+  it('регистрация сняла «Конфиденциально» — letter_updated с fileIds для восстановления OCR (#1275)', async () => {
+    const { mover, eventBus } = setup();
+    await mover.apply({} as never, letter({ confidential: true }), target, ACTOR, {
+      transitionId: 'tr',
+      cause: 'transition',
+      fieldChanges: { confidential: { from: true, to: false } },
+    });
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      CORRESPONDENCE_EVENTS.LETTER_UPDATED,
+      expect.objectContaining({
+        confidential: false,
+        fileIds: ['file-1'],
+        changes: [{ field: 'confidential', from: true, to: false }],
+      }),
+      expect.objectContaining({ aggregateType: 'letter', aggregateId: LETTER }),
+    );
+  });
+
   it('флаг не менялся — letter_updated не эмитится', async () => {
     const { mover, eventBus } = setup();
     await mover.apply({} as never, letter({ confidential: true }), target, ACTOR, {

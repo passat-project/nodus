@@ -149,7 +149,9 @@ export class LettersMutationService {
         }
       }
       // «Конфиденциально» (#461, Р4): флаг в карточке; история — «Да/Нет».
-      if (body.confidential !== undefined && body.confidential !== fresh.confidential) {
+      const confidentialChanged =
+        body.confidential !== undefined && body.confidential !== fresh.confidential;
+      if (confidentialChanged) {
         changes.push({
           field: 'confidential',
           from: String(fresh.confidential),
@@ -183,8 +185,10 @@ export class LettersMutationService {
           ...(signerChange ? { signerId: signerChange.to as string | null } : {}),
           // Включение конфиденциальности: подписчики (files) удаляют кэш
           // текста вложений — ИИ больше не должен получать его даже из БД.
-          ...(body.confidential === true
-            ? { confidential: true, fileIds: await this.repo.fileIds(id, tx) }
+          // Явное снятие конфиденциальности (#1275): передаём `fileIds`, чтобы
+          // `files` автоматически вернул вложения в OCR и поисковый индекс.
+          ...(body.confidential === true || (confidentialChanged && body.confidential === false)
+            ? { confidential: body.confidential, fileIds: await this.repo.fileIds(id, tx) }
             : body.confidential === false
               ? { confidential: false }
               : {}),

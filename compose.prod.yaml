@@ -119,7 +119,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: ${NODUS_OCR_MEM_LIMIT:-2560m}
+          # Тяжёлые PDF-сканы (80+ МБ, десятки страниц 220 DPI) в RapidOCR ONNX выходят к 2.5 ГБ RSS — 4g даёт безопасный запас (#1275).
+          memory: ${NODUS_OCR_MEM_LIMIT:-4g}
 
   embed:
     deploy:
