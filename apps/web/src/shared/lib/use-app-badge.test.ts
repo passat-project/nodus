@@ -37,9 +37,19 @@ describe('useAppBadge', () => {
     expect(clearAppBadge).toHaveBeenCalledTimes(1);
   });
 
+  it('очищает бейдж при размонтировании (выход или истечение сессии, AUD-005)', () => {
+    const { unmount } = renderHook(() => useAppBadge(3));
+    expect(setAppBadge).toHaveBeenCalledWith(3);
+    expect(clearAppBadge).not.toHaveBeenCalled();
+
+    unmount();
+    expect(clearAppBadge).toHaveBeenCalledTimes(1);
+  });
+
   it('не вызывает Badging API внутри десктопной оболочки Tauri', () => {
     mockIsDesktopShell.mockReturnValue(true);
-    renderHook(() => useAppBadge(7));
+    const { unmount } = renderHook(() => useAppBadge(7));
+    unmount();
     expect(setAppBadge).not.toHaveBeenCalled();
     expect(clearAppBadge).not.toHaveBeenCalled();
   });

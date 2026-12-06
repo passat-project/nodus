@@ -68,15 +68,8 @@ import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 export function TasksPage() {
   const isMobile = useIsMobile();
   const search = useSearch({ strict: false }) as { view?: string };
-  // На мобильном без явного `?view=kanban` открываем одноколоночный список карточек (#1283).
-  const view =
-    search.view === 'list'
-      ? 'list'
-      : search.view === 'kanban'
-        ? 'kanban'
-        : isMobile
-          ? 'list'
-          : 'kanban';
+  // На мобильном всегда открываем одноколоночный список карточек (без канбана, #1283).
+  const view = isMobile ? 'list' : search.view === 'list' ? 'list' : 'kanban';
   const [mode, setMode] = useState<TaskListMode>('all_mine');
   const [role, setRole] = useState<MyTaskRole | undefined>(undefined);
 
@@ -259,8 +252,8 @@ function TasksSection({
   );
 
   const isMobile = useIsMobile();
-  const effectiveView = view;
-  const grouped = effectiveView === 'list' && ext.group !== undefined;
+  const effectiveView = isMobile ? 'list' : view;
+  const grouped = !isMobile && effectiveView === 'list' && ext.group !== undefined;
   const serverSort: ViewSort | null =
     effectiveView === 'list' && ext.sort[0]
       ? { field: ext.sort[0].field, dir: ext.sort[0].dir }
@@ -287,7 +280,7 @@ function TasksSection({
           // Выбранный тип показывает кнопка «Все типы ▾» — чип в строке поиска не дублируем.
           hiddenChips={['type']}
           ext={
-            effectiveView === 'list'
+            !isMobile && effectiveView === 'list'
               ? {
                   sections: (
                     <FilterPanelExtSections

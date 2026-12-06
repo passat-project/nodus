@@ -88,7 +88,8 @@ export function MobileLetterCard({
         <div
           role="tablist"
           aria-label={ui.letters.card.tabsLabel}
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto data-no-scrollbar"
+          data-no-scrollbar
+          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
         >
           {tabs.map((item) => {
             const selected = tab === item.id;

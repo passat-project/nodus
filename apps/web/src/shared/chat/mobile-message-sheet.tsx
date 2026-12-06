@@ -1,13 +1,73 @@
+import { useState } from 'react';
 import type { ChatMessage } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useLongPress } from '../lib/use-long-press.js';
+import { useIsTouchOrMobile } from '../lib/use-mobile.js';
 import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import type { MenuItem } from './message-menu-items.js';
 import { ReactionGlyph } from './reaction-glyph.js';
 import { useReactionToggle } from './reaction-mutations.js';
 import { REACTION_QUICK } from './reaction-presets.js';
+
+/** Селектор кликабельной поверхности сообщения для контекстного меню и long-press. */
+export const MESSAGE_SURFACE_SELECTOR =
+  '[data-slot="bubble-content"], [data-slot="post-surface"], [data-slot="message-tombstone"], [data-slot="sticker-surface"], [data-slot="sticker-body"], [data-slot="sticker-glyph"], [data-slot="media-message"]';
+
+export interface MobileMessageMenuState {
+  enabled: boolean;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  triggerProps: ReturnType<typeof useLongPress> | undefined;
+}
+
+/**
+ * Хук мобильной шторки действий над сообщением: включает long-press только на
+ * сенсорных/мобильных экранах и только по поверхности пузыря/поста (#1283).
+ */
+export function useMobileMessageMenu(onBeforeOpen: () => void): MobileMessageMenuState {
+  const enabled = useIsTouchOrMobile();
+  const [open, setOpen] = useState(false);
+  const longPressHandlers = useLongPress(
+    () => {
+      onBeforeOpen();
+      setOpen(true);
+    },
+    {
+      enabled,
+      canStart: (target) =>
+        Boolean(target instanceof HTMLElement && target.closest(MESSAGE_SURFACE_SELECTOR)),
+    },
+  );
+  return { enabled, open, setOpen, triggerProps: enabled ? longPressHandlers : undefined };
+}
+
+/** Обёртка рендера мобильной шторки, инкапсулирующая проверку `menu.enabled`. */
+export function MobileMessageMenuPortal({
+  menu,
+  message,
+  selection,
+  onRun,
+}: {
+  menu: MobileMessageMenuState;
+  message: ChatMessage;
+  selection: { items: readonly MenuItem[]; showViewers: boolean };
+  onRun: (item: MenuItem, close: () => void) => void;
+}) {
+  if (!menu.enabled) return null;
+  return (
+    <MobileMessageSheet
+      open={menu.open}
+      onOpenChange={menu.setOpen}
+      message={message}
+      items={selection.items}
+      showViewers={selection.showViewers}
+      onRunItem={(item) => onRun(item, () => menu.setOpen(false))}
+    />
+  );
+}
 
 export interface MobileMessageSheetProps {
   /** Открыта ли шторка действий сообщения. */
@@ -53,7 +113,10 @@ export function MobileMessageSheet({
       <div className="flex flex-col gap-2 px-3 pt-1 pb-2">
         {/* Полоса быстрых реакций (в 1 тап, как в Telegram) */}
         {canReact ? (
-          <div className="flex items-center justify-between gap-1 overflow-x-auto rounded-2xl border border-border bg-muted/40 px-2 py-1.5 data-no-scrollbar">
+          <div
+            data-no-scrollbar
+            className="flex items-center justify-between gap-1 overflow-x-auto rounded-2xl border border-border bg-muted/40 px-2 py-1.5"
+          >
             {REACTION_QUICK.map((emoji) => {
               const active = myReactions.has(emoji);
               return (

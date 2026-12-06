@@ -224,7 +224,8 @@ export function TaskCreateWindow({
         className={cn(
           'gap-0 overflow-hidden p-0',
           wideWindow(form) ? 'max-w-2xl' : 'max-w-lg',
-          'max-md:inset-0 max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-dvh max-md:w-screen max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:border-0 max-md:pt-[env(safe-area-inset-top,0px)] max-md:pb-[var(--keyboard-inset,0px)]',
+          isMobile &&
+            'inset-0 top-0 left-0 h-dvh max-h-dvh w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 pt-[env(safe-area-inset-top,0px)] pb-[var(--keyboard-inset,0px)]',
         )}
         aria-describedby={undefined}
         showCloseButton={false}
@@ -236,7 +237,10 @@ export function TaskCreateWindow({
         <DialogTitle className="sr-only">{ui.taskCreate.title}</DialogTitle>
         <form
           onSubmit={fixable ? fixAndCreate : submit}
-          className="relative flex max-h-[80vh] min-w-0 flex-col max-md:h-full max-md:max-h-none"
+          className={cn(
+            'relative flex min-w-0 flex-col',
+            isMobile ? 'h-full max-h-none' : 'max-h-[80vh]',
+          )}
         >
           <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4 pb-3">
             <TaskCreateHead

@@ -11,10 +11,12 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
-import { useLongPress } from '../lib/use-long-press.js';
-import { useIsTouchOrMobile } from '../lib/use-mobile.js';
 import { cachedConversation } from './chat-queries.js';
-import { MobileMessageSheet } from './mobile-message-sheet.js';
+import {
+  MESSAGE_SURFACE_SELECTOR,
+  MobileMessageMenuPortal,
+  useMobileMessageMenu,
+} from './mobile-message-sheet.js';
 import { useMarkMessageAsResult, useMessageToTask } from './conversation-actions.js';
 import { chatMessageUrl } from './messenger-nav.js';
 import { useChatDrafts } from './chat-drafts.js';
@@ -111,28 +113,10 @@ export function MessageMenu({
   const [fragment, setFragment] = useState<string | null>(null);
   /** #273: меню управляемое — closeFirst-пункт закрывает его ЯВНО, а не
    *  через неявный handleSelect Radix. */
-  const isTouchOrMobile = useIsTouchOrMobile();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const triggerRef = useRef<HTMLSpanElement>(null);
-
-  const surfaceSelector =
-    '[data-slot="bubble-content"], [data-slot="post-surface"], [data-slot="message-tombstone"], [data-slot="sticker-surface"], [data-slot="sticker-body"], [data-slot="sticker-glyph"], [data-slot="media-message"]';
-
-  // Долгое нажатие на пузырь на сенсорном экране открывает шторку с быстрыми
-  // реакциями и всеми действиями сообщения (аналог Telegram Mobile, #1283).
-  const longPressHandlers = useLongPress(
-    () => {
-      captureSelection();
-      setMobileSheetOpen(true);
-    },
-    {
-      enabled: isTouchOrMobile,
-      canStart: (target) =>
-        Boolean(target instanceof HTMLElement && target.closest(surfaceSelector)),
-    },
-  );
+  const mobileMenu = useMobileMessageMenu(captureSelection);
 
   function captureSelection() {
     const selection = window.getSelection();
@@ -365,15 +349,13 @@ export function MessageMenu({
             // месту строки ленты не открывает меню: стоп для Radix-триггера
             // (его слушатель — фаза бабблинга этого же span), нативное меню
             // браузера не глушим.
-            const target = event.target as HTMLElement | null;
-            const onSurface = target?.closest?.(surfaceSelector);
-            if (!onSurface) {
+            if (!(event.target as HTMLElement | null)?.closest?.(MESSAGE_SURFACE_SELECTOR)) {
               event.stopPropagation();
               return;
             }
             captureSelection();
           }}
-          {...(isTouchOrMobile ? longPressHandlers : undefined)}
+          {...mobileMenu.triggerProps}
           onDoubleClick={replyOnDoubleClick}
           data-chat-message={message.id}
           data-chat-scope={scope}
@@ -403,16 +385,12 @@ export function MessageMenu({
           </span>
         ))}
       </ContextMenuContent>
-      {isTouchOrMobile ? (
-        <MobileMessageSheet
-          open={mobileSheetOpen}
-          onOpenChange={setMobileSheetOpen}
-          message={message}
-          items={selection.items}
-          showViewers={selection.showViewers}
-          onRunItem={(item) => runMenuItem(item, () => setMobileSheetOpen(false))}
-        />
-      ) : null}
+      <MobileMessageMenuPortal
+        menu={mobileMenu}
+        message={message}
+        selection={selection}
+        onRun={runMenuItem}
+      />
     </ContextMenu>
   );
 }

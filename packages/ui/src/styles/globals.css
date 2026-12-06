@@ -751,8 +751,7 @@
   /* Мобильная адаптация (< 768px, вне десктопной оболочки Tauri, #1283):
      - возвращаем базовый масштаб 1 (1rem = 16px, h-14 = 56px, тач-цели ≥ 44px),
        сохраняя 1.25 на десктопе и в Tauri без сдвигов;
-     - запрещаем pull-to-refresh дёргание и задержку двойного тапа;
-     - шрифт полей ввода ≥ 16px предотвращает авто-зум iOS Safari при фокусе. */
+     - запрещаем pull-to-refresh дёргание и задержку двойного тапа. */
   @media (max-width: 767.98px) {
     :root:not([data-desktop-shell]) {
       --ui-scale: 1;
@@ -762,21 +761,6 @@
       overscroll-behavior-y: contain;
       touch-action: manipulation;
     }
-    html:not([data-desktop-shell]) input:not([type='checkbox']):not([type='radio']),
-    html:not([data-desktop-shell]) textarea,
-    html:not([data-desktop-shell]) select {
-      font-size: 16px;
-    }
-  }
-
-  /* При открытой экранной клавиатуре на телефоне прячем нижнюю навигацию
-     и снимаем дублирующий safe-area-inset-bottom у композера (клавиатура уже
-     закрывает системный индикатор жестов на Android и iOS). */
-  html[data-keyboard-open] [data-mobile-bottom-nav] {
-    display: none;
-  }
-  html[data-keyboard-open] [data-mobile-keyboard-safe] {
-    padding-bottom: 0.5rem;
   }
   /* Едва заметный скроллбар (3px), не спорящий с контуром связи. */
   * {
@@ -1169,6 +1153,24 @@
 }
 [data-edge-scroll]::-webkit-scrollbar:vertical {
   display: none;
+}
+
+/* Мобильные правила клавиатуры и anti-zoom iOS Safari (#1283) — строго ВНЕ
+   @layer base: по CSS Cascade Layers правила слоёв проигрывают утилитам
+   Tailwind (`flex`, `pb-[...]`, `text-sm`) независимо от специфичности. */
+@media (max-width: 767.98px) {
+  html:not([data-desktop-shell])
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  html:not([data-desktop-shell]) textarea,
+  html:not([data-desktop-shell]) select {
+    font-size: 16px;
+  }
+}
+html[data-keyboard-open] [data-mobile-bottom-nav] {
+  display: none;
+}
+html[data-keyboard-open] [data-mobile-keyboard-safe] {
+  padding-bottom: 0.5rem;
 }
 
 /* Строки лент чата — БЕЗ content-visibility:auto (раунд 4, единый корень двух

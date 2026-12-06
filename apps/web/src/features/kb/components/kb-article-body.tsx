@@ -1,7 +1,7 @@
 import { ui, type KbPageDetail, type KbSpaceDetail, type KbTreeItem } from '@nodus/contracts';
 
 import { KbEditor, type KbVersionConflictInfo } from './kb-editor.js';
-import { KbMobileTree } from './kb-mobile-tree-sheet.js';
+import { KbMobileTree, KbMobileTreeSheet } from './kb-mobile-tree-sheet.js';
 import { KbArticleSkeleton, KbPageReaderBody, KbSpaceOverview } from './kb-space-overview.js';
 
 const t = ui.kb;
@@ -20,6 +20,8 @@ export function KbArticleBody({
   pageKind,
   pageLoading,
   isMobile,
+  mobileTreeOpen,
+  onMobileTreeOpenChange,
   canEdit,
   editing,
   dirty,
@@ -42,6 +44,8 @@ export function KbArticleBody({
   pageKind: 'folder' | 'page' | undefined;
   pageLoading: boolean;
   isMobile: boolean;
+  mobileTreeOpen: boolean;
+  onMobileTreeOpenChange: (open: boolean) => void;
   canEdit: boolean;
   editing: boolean;
   dirty: boolean;
@@ -61,28 +65,50 @@ export function KbArticleBody({
   onUploadFile: React.ComponentProps<typeof KbEditor>['onUploadFile'];
   onDirtyChange: (dirty: boolean) => void;
 }) {
+  const treeSheet = isMobile ? (
+    <KbMobileTreeSheet
+      open={mobileTreeOpen}
+      onOpenChange={onMobileTreeOpenChange}
+      spaceId={spaceId}
+      items={treeItems}
+      selectedPageId={selectedPageId}
+      onSelectPage={onSelectPage}
+    />
+  ) : null;
+
   if (!activePage) {
     if (selectedPageId && (pageLoading || pageKind === 'folder')) {
-      return <KbArticleSkeleton />;
+      return (
+        <>
+          <KbArticleSkeleton />
+          {treeSheet}
+        </>
+      );
     }
     if (isMobile && treeItems.length > 0) {
       return (
-        <KbMobileTree
-          spaceId={spaceId}
-          items={treeItems}
-          selectedPageId={selectedPageId}
-          onSelectPage={onSelectPage}
-        />
+        <>
+          <KbMobileTree
+            spaceId={spaceId}
+            items={treeItems}
+            selectedPageId={selectedPageId}
+            onSelectPage={onSelectPage}
+          />
+          {treeSheet}
+        </>
       );
     }
     return (
-      <KbSpaceOverview
-        space={space}
-        treeItems={treeItems}
-        canEdit={!isMobile && canEdit}
-        onCreateNode={onCreateNode}
-        onSelectPage={onSelectPage}
-      />
+      <>
+        <KbSpaceOverview
+          space={space}
+          treeItems={treeItems}
+          canEdit={!isMobile && canEdit}
+          onCreateNode={onCreateNode}
+          onSelectPage={onSelectPage}
+        />
+        {treeSheet}
+      </>
     );
   }
 
@@ -109,6 +135,7 @@ export function KbArticleBody({
           followUrlHash={!embedded}
         />
       )}
+      {treeSheet}
     </div>
   );
 }

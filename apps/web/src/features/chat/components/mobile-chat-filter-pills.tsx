@@ -24,7 +24,10 @@ export function MobileChatFilterPills({
   ];
 
   return (
-    <div className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border px-3 py-2 data-no-scrollbar">
+    <div
+      data-no-scrollbar
+      className="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border px-3 py-2"
+    >
       {pills.map((pill) => {
         const selected = tab === pill.id;
         return (

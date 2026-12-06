@@ -4,8 +4,10 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/segmented-control.js';
 import {
   flattenNotificationPages,
@@ -35,6 +37,7 @@ const MODE_OPTIONS: ReadonlyArray<{ value: NotificationsFeedMode; label: string 
  * открывается `NotificationReader` со стрелкой «К списку».
  */
 export function NotificationsCenterDialog() {
+  const isMobile = useIsMobile();
   const open = useNotificationDetailStore((s) => s.centerOpen);
   const notificationId = useNotificationDetailStore((s) => s.notificationId);
   const openedFromList = useNotificationDetailStore((s) => s.openedFromList);
@@ -85,7 +88,11 @@ export function NotificationsCenterDialog() {
             backToList();
           }
         }}
-        className="flex h-[min(78vh,640px)] min-h-[380px] flex-col gap-0 overflow-hidden bg-popover p-0 text-popover-foreground sm:max-w-[740px] max-md:inset-0 max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-dvh max-md:min-h-0 max-md:w-screen max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:border-0 max-md:pt-[env(safe-area-inset-top,0px)] max-md:pb-[var(--keyboard-inset,0px)]"
+        className={cn(
+          'flex h-[min(78vh,640px)] min-h-[380px] flex-col gap-0 overflow-hidden bg-popover p-0 text-popover-foreground sm:max-w-[740px]',
+          isMobile &&
+            'inset-0 top-0 left-0 h-dvh max-h-dvh min-h-0 w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 pt-[env(safe-area-inset-top,0px)] pb-[var(--keyboard-inset,0px)] sm:max-w-none',
+        )}
       >
         <DialogTitle className="sr-only">{ui.notifications.centerTitle}</DialogTitle>
 

@@ -26,7 +26,6 @@ import {
   type KbNodeDialogState,
 } from './kb-space-overview.js';
 import { KbTreePane } from './kb-tree-pane.js';
-import { KbMobileTreeSheet } from './kb-mobile-tree-sheet.js';
 
 const t = ui.kb;
 
@@ -288,6 +287,8 @@ export function KbSpaceWorkspace({
             pageKind={page?.kind}
             pageLoading={pageLoading}
             isMobile={isMobile}
+            mobileTreeOpen={mobileTreeOpen}
+            onMobileTreeOpenChange={setMobileTreeOpen}
             canEdit={canEdit}
             editing={editing}
             dirty={dirty}
@@ -316,17 +317,6 @@ export function KbSpaceWorkspace({
           onClose={() => setRightOpen(false)}
         />
       </div>
-
-      {isMobile ? (
-        <KbMobileTreeSheet
-          open={mobileTreeOpen}
-          onOpenChange={setMobileTreeOpen}
-          spaceId={spaceId}
-          items={treeItems}
-          selectedPageId={selectedPageId}
-          onSelectPage={guardSelectPage}
-        />
-      ) : null}
 
       <KbNodeTitleDialog
         dialog={nodeDialog}

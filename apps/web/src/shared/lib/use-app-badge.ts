@@ -11,6 +11,7 @@ type BadgingNavigator = Navigator & {
 /**
  * Обновляет цифровой счётчик на иконке установленного PWA через Badging API (#1283).
  * Внутри десктопной оболочки Tauri и на браузерах без поддержки работает как no-op.
+ * При размонтировании (выход из аккаунта / истечение сессии) очищает бейдж (AUD-005).
  */
 export function useAppBadge(count: number): void {
   useEffect(() => {
@@ -22,4 +23,16 @@ export function useAppBadge(count: number): void {
       void nav.clearAppBadge().catch(() => undefined);
     }
   }, [count]);
+
+  // Очистка счётчика при размонтировании AppShell (logout / 401), чтобы на общем
+  // устройстве не оставался бейдж предыдущего сотрудника.
+  useEffect(() => {
+    return () => {
+      if (typeof navigator === 'undefined' || isDesktopShell()) return;
+      const nav = navigator as BadgingNavigator;
+      if (typeof nav.clearAppBadge === 'function') {
+        void nav.clearAppBadge().catch(() => undefined);
+      }
+    };
+  }, []);
 }

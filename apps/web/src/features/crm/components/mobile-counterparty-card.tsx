@@ -52,7 +52,8 @@ export function MobileCounterpartyCard({
       <div
         role="tablist"
         aria-label={card.shortName}
-        className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-card px-2 data-no-scrollbar"
+        data-no-scrollbar
+        className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-card px-2"
       >
         {tabs.map((item) => {
           const selected = tab === item.id;

@@ -8,6 +8,7 @@ import { ApiError } from '../../../shared/api-client.js';
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import {
   searchFacets,
   searchHint,
@@ -42,6 +43,7 @@ const INSTANT_DEBOUNCE_MS = 200;
  * - в умном поиске самым правым столбцом идёт строго коэффициент `0.00–0.99`, правее ничего нет.
  */
 export function SearchCommand() {
+  const isMobile = useIsMobile();
   const {
     open,
     close: closeSearch,
@@ -278,7 +280,8 @@ export function SearchCommand() {
           // Ширина учитывает фиксированную в px типографику + rem-отступы под --ui-scale (1.0–1.25),
           // чтобы полоса чипов и «Сортировка» не обрезались и выравнивались по кнопке «Умный поиск» (#1269).
           'flex h-[min(78vh,700px)] min-h-[min(460px,calc(100dvh-2rem))] w-[min(calc(660px_+_18.5rem),94vw)] max-w-none flex-col gap-0 overflow-hidden rounded-[18px] p-0 text-popover-foreground ring-0 transition-[border-color,box-shadow] [transition-duration:300ms] sm:max-w-[min(calc(660px_+_18.5rem),94vw)]',
-          'max-md:inset-0 max-md:top-0 max-md:left-0 max-md:h-dvh max-md:max-h-dvh max-md:min-h-0 max-md:w-screen max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:border-0 max-md:pt-[env(safe-area-inset-top,0px)] max-md:pb-[var(--keyboard-inset,0px)]',
+          isMobile &&
+            'inset-0 top-0 left-0 h-dvh max-h-dvh min-h-0 w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 pt-[env(safe-area-inset-top,0px)] pb-[var(--keyboard-inset,0px)] sm:max-w-none',
           showScore ? 'search-smart-frame' : 'frame-shadow border border-border bg-popover',
         )}
       >

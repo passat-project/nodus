@@ -19,6 +19,7 @@ import { useActiveUsersList } from '../../../shared/api/users-list.js';
 import { invalidateConversationLists } from '../../../shared/chat/conversation-list-invalidation.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placeholder.js';
 import {
   useActiveConversation,
   useChatUnreadSummary,
@@ -216,6 +217,7 @@ export function MessengerBody({
   // Подмодуль «Настройка» (вердикт владельца 14.09.2026, модель Битрикс24):
   // отдельная страница мессенджера без списка бесед.
   if (tab === 'settings') {
+    if (isMobile) return <DesktopOnlyPlaceholder sectionTitle={ui.chat.tabSettings} />;
     return (
       <div className="relative flex h-full flex-col">
         <ChatSettings />

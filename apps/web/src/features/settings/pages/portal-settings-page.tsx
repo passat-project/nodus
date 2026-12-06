@@ -29,10 +29,6 @@ export function PortalSettingsPage() {
   const canManage =
     useAuthStore((s) => s.user?.permissions)?.includes(Permission.PORTAL_SETTINGS_MANAGE) ?? false;
 
-  if (isMobile) {
-    return <DesktopOnlyPlaceholder sectionTitle={ui.nav.settings} />;
-  }
-
   if (!canManage) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -41,6 +37,10 @@ export function PortalSettingsPage() {
         </Empty>
       </div>
     );
+  }
+
+  if (isMobile) {
+    return <DesktopOnlyPlaceholder sectionTitle={ui.nav.settings} />;
   }
 
   if (search.tab === 'access') return <ModuleAccessMatrix module="settings" />;

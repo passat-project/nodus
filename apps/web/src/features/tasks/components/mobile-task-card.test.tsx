@@ -74,12 +74,14 @@ vi.mock('./task-about-drawer.js', () => ({
 vi.mock('./task-card-side-tabs.js', () => ({
   TaskCardSideTabs: ({
     groupMin,
+    collapsedGroupId,
     onToggleAbout,
   }: {
     groupMin: () => number;
+    collapsedGroupId: string | null;
     onToggleAbout: () => void;
   }) => (
-    <div data-testid="task-chat" data-min={groupMin()}>
+    <div data-testid="task-chat" data-min={groupMin()} data-collapsed={collapsedGroupId ?? ''}>
       <button type="button" onClick={onToggleAbout}>
         toggle-about
       </button>
@@ -158,5 +160,22 @@ describe('MobileTaskCard', () => {
     render(<MobileTaskCard {...makeProps({ showChat: false, showBranch: false })} />);
     expect(screen.getAllByRole('tab')).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'open-chat' })).toBeNull();
+  });
+
+  it('принудительно схлопывает вторую группу вкладок при сохранённом десктопном сплите (#1283)', () => {
+    const splitState = {
+      groups: [
+        { id: 'g-left', tabs: ['chat'], active: 'chat' },
+        { id: 'g-right', tabs: ['file:1'], active: 'file:1' },
+      ],
+      focusedGroupId: 'g-left',
+    } as unknown as MobileTaskCardProps['cardTabsState'];
+    render(
+      <MobileTaskCard
+        {...makeProps({ cardTabsState: splitState, collapsedGroupId: null, rowWidth: 0 })}
+      />,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: ui.mobile.card.taskTabChat }));
+    expect(screen.getByTestId('task-chat').getAttribute('data-collapsed')).toBe('g-right');
   });
 });

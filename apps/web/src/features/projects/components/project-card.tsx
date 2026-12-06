@@ -21,7 +21,6 @@ import {
   splitActiveTab,
   toggleTabInGroup,
 } from '../../../shared/ui/entity-card/card-tabs-actions.js';
-import type { CardTabsState } from '../../../shared/ui/entity-card/card-tabs-types.js';
 import { useCardTabs } from '../../../shared/ui/entity-card/use-card-tabs.js';
 import { CARD_TAB_WIDTH, solveCardWidths } from '../../../shared/ui/entity-card/card-tabs-width.js';
 import { useElementWidth } from '../../../shared/ui/use-element-width.js';
@@ -31,6 +30,7 @@ import {
   PROJECT_TAB_IDS,
   isProjectViewTabId,
   savedViewIdOfTab,
+  sideOfTab,
   type ProjectTabId,
 } from '../lib/project-tabs.js';
 import { ProjectAboutPanel } from './project-about-panel.js';
@@ -296,11 +296,8 @@ export function ProjectCard({
           projectId={project.id}
           canManage={project.access.canManage}
           open
-          onOpenChange={(open) => {
-            if (!open) setAddListGroup(null);
-          }}
+          onOpenChange={(open) => !open && setAddListGroup(null)}
           onSaved={(view) => {
-            // Новый список — в область, чей «+» нажат (#1076).
             setPlacement({ groupId: addListGroup, tabId: `view:${view.id}` });
             void savedViews.refetch();
           }}
@@ -310,9 +307,7 @@ export function ProjectCard({
       {addRegistryGroup ? (
         <CardAddTabDialog
           open
-          onOpenChange={(open) => {
-            if (!open) setAddRegistryGroup(null);
-          }}
+          onOpenChange={(open) => !open && setAddRegistryGroup(null)}
           host={tabHost}
           currentCount={sourceTabs.customCount}
           onlySources={['registry']}
@@ -327,11 +322,4 @@ export function ProjectCard({
       </CardHeaderActionsPortal>
     </div>
   );
-}
-
-/** Где вкладка, если она в СОСЕДНЕЙ области (#1076): «слева»/«справа» в «+». */
-function sideOfTab(state: CardTabsState, groupId: string, tabId: string): string | null {
-  const index = state.groups.findIndex((group) => group.tabs.includes(tabId));
-  if (index < 0 || state.groups[index]!.id === groupId) return null;
-  return index === 0 ? ui.projects.tabsSideLeft : ui.projects.tabsSideRight;
 }

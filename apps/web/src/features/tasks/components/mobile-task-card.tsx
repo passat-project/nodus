@@ -111,6 +111,17 @@ export function MobileTaskCard({
 
   const activeMobileTab = mobileTabs.some((t) => t.id === mobileTab) ? mobileTab : 'details';
 
+  // Если пользователь на десктопе разделил правую зону карточки на 2 группы вкладок,
+  // на мобильном (где rowRef не монтируется и rowWidth === 0) принудительно схлопываем
+  // вторую группу в единую область без мутации сохранённых prefs.
+  const effectiveCollapsedGroupId =
+    collapsedGroupId ??
+    (cardTabsState.groups && cardTabsState.groups.length > 1
+      ? (cardTabsState.groups.find((g) => !g.tabs.includes('chat'))?.id ??
+        cardTabsState.groups[1]?.id ??
+        null)
+      : null);
+
   return (
     <ViewerHostProvider
       open={(target) => {
@@ -122,7 +133,8 @@ export function MobileTaskCard({
         <div
           role="tablist"
           aria-label={ui.tasks.title}
-          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-card px-2 data-no-scrollbar"
+          data-no-scrollbar
+          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-card px-2"
         >
           {mobileTabs.map((t) => {
             const selected = activeMobileTab === t.id;
@@ -183,7 +195,7 @@ export function MobileTaskCard({
               showAbout={false}
               state={cardTabsState}
               groupW={[rowWidth || 390]}
-              collapsedGroupId={collapsedGroupId}
+              collapsedGroupId={effectiveCollapsedGroupId}
               onStateChange={onCardTabsStateChange}
               onSplitTab={onSplitTab}
               onGroupWidthsChange={onGroupWidthsChange}

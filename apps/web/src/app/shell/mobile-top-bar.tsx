@@ -120,7 +120,8 @@ export function MobileTopBar() {
       {mobileTabs.length > 1 && module ? (
         <nav
           aria-label={module.label}
-          className="flex items-center gap-1 overflow-x-auto px-3 data-no-scrollbar"
+          data-no-scrollbar
+          className="flex items-center gap-1 overflow-x-auto px-3"
         >
           {mobileTabs.map((tab) => {
             const active = tab.isActive(search, permissions, pathname);
