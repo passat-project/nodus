@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Redis } from 'ioredis';
 import { ErrorCode, Permission, roleSchema } from '@nodus/contracts';
 
+import { EventDispatcher } from '../../src/core/events/event-dispatcher.js';
+import { REDIS_CLIENT } from '../../src/core/redis/redis.module.js';
 import { setupRolesFixture } from './roles-fixtures.js';
 
 /**
@@ -53,9 +56,23 @@ describe('Роли: состав (#379)', () => {
 
   const membersUrl = (roleId: string, kind: 'users' | 'departments', id: string) =>
     `/directory/roles/${roleId}/members/${kind}/${id}`;
-  const permissionsOf = async (user: typeof f.users.manager) =>
-    ((await (await f.api(user, 'GET', '/auth/me')).json()) as { permissions: string[] })
-      .permissions;
+  /**
+   * Прокачивает отложенные события отзыва прав (`directory.role.access_changed`) и снимает
+   * 5-секундный стоп-лист `revoked-before` в Redis (#866, #1278): с поллингом `EventDispatcher`
+   * 250 мс событие из теста 12/14 иначе срабатывает посреди следующего теста на замороженный токен.
+   */
+  const clearRevocation = async (...userIds: string[]) => {
+    await f.app.get(EventDispatcher).dispatchPending();
+    const redis = f.app.get<Redis>(REDIS_CLIENT);
+    await Promise.all(
+      userIds.map((id) => redis.del(`nodus:auth:revoked-before:${id.toLowerCase()}`)),
+    );
+  };
+  const permissionsOf = async (user: typeof f.users.manager) => {
+    const response = await f.api(user, 'GET', '/auth/me');
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { permissions: string[] }).permissions;
+  };
 
   it('12. участник получает права роли, после удаления — теряет', async () => {
     const roleId = await f.createRole('Проба 12', [Permission.CUSTOM_FIELD_MANAGE]);
@@ -73,6 +90,7 @@ describe('Роли: состав (#379)', () => {
     await f.api(f.users.manager, 'DELETE', membersUrl(roleId, 'users', f.users.limited.id), {
       key: randomUUID(),
     });
+    await clearRevocation(f.users.limited.id);
     expect(await permissionsOf(f.users.limited)).not.toContain(Permission.CUSTOM_FIELD_MANAGE);
   });
 
@@ -128,6 +146,7 @@ describe('Роли: состав (#379)', () => {
         data: saved.map((row) => ({ roleId: f.adminRoleId, userId: row.userId })),
         skipDuplicates: true,
       });
+      await clearRevocation(f.users.limited.id);
     }
   });
 
