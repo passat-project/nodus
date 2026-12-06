@@ -9,7 +9,7 @@ import type { StepFieldValues } from '../../../../core/ports/workflow-step-targe
 import type { CustomFieldRegistry } from '../../../custom-fields/ports/custom-field-registry.port.js';
 import { formulaHostFromSnapshot } from '../../../custom-fields/ports/condition-records.port.js';
 import type { FormulaCells } from '../../../custom-fields/ports/formula-cells.port.js';
-import { companyDayEnd } from '../../../../core/time/company-time.js';
+import { companyDate, companyDayEnd } from '../../../../core/time/company-time.js';
 import {
   NIL_ACTOR_ID,
   isDeadline,
@@ -63,6 +63,8 @@ export async function stepWriteValues(
         throw await deps.fail('field_invalid');
       }
       value = ctx.actor.id;
+    } else if (write.value.kind === 'today') {
+      value = companyDate(new Date());
     } else if (write.value.kind === 'self_ref') {
       value = ctx.host.id;
     } else if (write.value.kind === 'previous_step_record') {

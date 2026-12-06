@@ -58,12 +58,13 @@ export async function buildRowContext(
   };
 }
 
-/** Собирает UUID атрибутов, вычисленных формулой/ссылкой шага (#636, #557). */
+/** Собирает UUID атрибутов, вычисленных формулой/ссылкой/датой шага (#636, #557). */
 export function formulaFieldIds(writes: readonly StepFieldWrite[]): string[] {
   const ids: string[] = [];
   for (const write of writes) {
     if (
       write.value.kind !== 'formula' &&
+      write.value.kind !== 'today' &&
       write.value.kind !== 'self_ref' &&
       write.value.kind !== 'previous_step_record'
     ) {

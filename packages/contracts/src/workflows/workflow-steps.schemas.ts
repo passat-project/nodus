@@ -69,7 +69,7 @@ export const stepConditionSchema = z.discriminatedUnion('kind', [
 export type StepCondition = z.infer<typeof stepConditionSchema>;
 
 /** Значение, которое пишет шаг: готовое значение (null — очистить), формула,
- *  нажавший, ссылка на текущую запись или на задачу из предыдущего шага `create_tasks`. */
+ *  нажавший, текущая дата компании, ссылка на текущую запись или на задачу из предыдущего шага `create_tasks`. */
 export const stepValueSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('value'), value: customFieldValueSchema.nullable() }),
   z.object({
@@ -80,6 +80,8 @@ export const stepValueSchema = z.discriminatedUnion('kind', [
   }),
   /** Нажавший кнопку (у правила — его владелец), #463. Только для полей-людей. */
   z.object({ kind: z.literal('actor') }),
+  /** Текущая дата в часовом поясе компании (`YYYY-MM-DD`) на момент выполнения шага. */
+  z.object({ kind: z.literal('today') }),
   /** UUID записи-хоста шага (папки, задачи, письма, проекта) — для полей-ссылок (#557). */
   z.object({ kind: z.literal('self_ref') }),
   /** UUID задачи, созданной предыдущим шагом `create_tasks` в этой же цепочке (#557). */

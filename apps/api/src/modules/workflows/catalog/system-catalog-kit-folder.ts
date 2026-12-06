@@ -156,6 +156,10 @@ export const KIT_NODE_KIND_CATALOG: CatalogNodeKindDef = {
                 field: customFieldKey(KIT_SEED_FIELD_IDS.takenBy),
                 value: { kind: 'actor' },
               },
+              {
+                field: customFieldKey(KIT_SEED_FIELD_IDS.issuedDate),
+                value: { kind: 'today' },
+              },
             ],
             saveToField: customFieldKey(KIT_SEED_FIELD_IDS.bookRow),
             saveTarget: 'last_created_task',

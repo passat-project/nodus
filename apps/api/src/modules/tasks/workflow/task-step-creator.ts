@@ -175,9 +175,9 @@ export class TaskStepCreator implements WorkflowTaskCreator {
    *  записи» запись цикла движком не залочена, а пара «прочитал открытые
    *  происхождения → создал задачу» обязана быть атомарной — иначе два
    *  параллельных нажатия выдали бы дубль. Задача — замок репозитория;
-   *  письмо — та же форма запроса, что у `LettersRepository.lock` (своего
-   *  репозитория писем у модуля задач нет, а межмодульный порт замка не
-   *  заводится ради одной строки). Папка и проект — не задачи: лок не нужен. */
+   *  письмо, папка (#865) и проект (#856) — та же форма запроса, что у
+   *  `LettersRepository.lock` / `ProjectsRepository.lock` (отдельный
+   *  межмодульный порт замка ради одной строки не заводится). */
   async lockSource(tx: TransactionClient, source: { kind: string; id: string }): Promise<void> {
     if (source.kind === 'task') {
       await this.tasks.lock(tx, source.id);
