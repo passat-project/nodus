@@ -80,7 +80,27 @@ describe('MailNotificationWriter и TaskNotificationWriter: пакетный fan
     expect(eventBus.emit).toHaveBeenCalledWith(
       TX,
       NOTIFICATION_EVENTS.DISPATCH_BATCH,
-      expect.objectContaining({ items: expect.any(Array) }),
+      expect.objectContaining({
+        shared: expect.objectContaining({
+          sourceId: SOURCE_ID,
+          sourceType: 'letter',
+          preview: 'Тема',
+        }),
+        recipients: [
+          expect.objectContaining({
+            notificationId: created[0]!.id,
+            userId: U1,
+            priority: 'urgent',
+            seq: 1,
+          }),
+          expect.objectContaining({
+            notificationId: created[1]!.id,
+            userId: U2,
+            silent: true,
+            seq: 2,
+          }),
+        ],
+      }),
       expect.objectContaining({ aggregateType: 'notification', aggregateId: SOURCE_ID }),
     );
     expect(repeats.enqueue).toHaveBeenCalledWith(created[0]!.id);
@@ -149,7 +169,10 @@ describe('MailNotificationWriter и TaskNotificationWriter: пакетный fan
     expect(eventBus.emit).toHaveBeenCalledWith(
       TX,
       NOTIFICATION_EVENTS.DISPATCH_BATCH,
-      expect.objectContaining({ items: expect.any(Array) }),
+      expect.objectContaining({
+        shared: expect.objectContaining({ sourceId: SOURCE_ID, preview: 'Задача #1' }),
+        recipients: expect.any(Array),
+      }),
       expect.objectContaining({ aggregateType: 'notification', aggregateId: SOURCE_ID }),
     );
     expect(repeats.enqueue).toHaveBeenCalledWith(created[1]!.id);

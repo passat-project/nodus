@@ -82,7 +82,7 @@ describe('RedisStreamPublisher', () => {
       DOMAIN_EVENTS_STREAM,
       'MAXLEN',
       '~',
-      100_000,
+      10_000,
       '*',
       'envelope',
       JSON.stringify({

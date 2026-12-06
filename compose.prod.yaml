@@ -58,9 +58,10 @@ services:
     pull_policy: missing
     # Дефолт Docker /dev/shm = 64 МБ режет параллельные запросы и индексы PG.
     shm_size: ${NODUS_POSTGRES_SHM_SIZE:-1g}
-    # Дефолты выровнены под лимит контейнера postgres=6g (хост 32 ГБ, #1264, #1269):
+    # Дефолты выровнены под лимит контейнера postgres=6g (хост 32 ГБ, #1264, #1269, #1281):
     # shared_buffers=1536MB (~25%), effective_cache_size=4GB (~66%),
-    # maintenance_work_mem=512MB + 2 воркера под быструю сборку HNSW pgvector 0.8.
+    # maintenance_work_mem=512MB + 2 воркера под быструю сборку HNSW pgvector 0.8,
+    # random_page_cost=1.1 — стандарт PostgreSQL для NVMe/SSD (вместо HDD-дефолта 4).
     command:
       [
         'postgres',
@@ -72,6 +73,8 @@ services:
         'maintenance_work_mem=${NODUS_POSTGRES_MAINTENANCE_WORK_MEM:-512MB}',
         '-c',
         'max_parallel_maintenance_workers=${NODUS_POSTGRES_MAX_PARALLEL_MAINTENANCE_WORKERS:-2}',
+        '-c',
+        'random_page_cost=${NODUS_POSTGRES_RANDOM_PAGE_COST:-1.1}',
       ]
     deploy:
       resources:

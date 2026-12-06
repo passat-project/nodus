@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import {
+  attachmentFtsMatchesCteSql,
   attachmentHeadlineSql,
   attachmentTrgmCandidatesSql,
+  attachmentTrgmCountUnionSql,
   attachmentTrgmLegCteSql,
-  attachmentTrgmMatchPredicateSql,
+  filePagesLegSql,
   hasLongWordForAttachmentTrgm,
   mapAttachmentTrgmRows,
 } from './search-query-attachments.sql.js';
@@ -55,6 +57,8 @@ describe('search-query-attachments.sql (#1250)', () => {
     const trgmSql = attachmentTrgmCandidatesSql('реконструкция', Prisma.sql`TRUE`);
     expect(trgmSql.sql).toContain('<% ftp.text');
     expect(trgmSql.sql).toContain('doc.confidential = false');
+    // GIN-совместимый оператор `@>` вместо `= ANY(...)` (#1281).
+    expect(trgmSql.sql).toContain('doc.attachment_file_ids @> ARRAY[ftp.file_id]');
     // Внешняя сортировка по sim DESC до LIMIT, чтобы source_type алфавитно не вытеснял message.
     expect(trgmSql.sql).toContain(
       'ORDER BY best.sim DESC, best.source_type ASC, best.source_id ASC',
@@ -63,8 +67,15 @@ describe('search-query-attachments.sql (#1250)', () => {
     expect(trgmSql.sql).toContain('substr(');
     expect(trgmSql.sql).toContain('left(top.full_text');
 
+    expect(filePagesLegSql(Prisma.sql`TRUE`).sql).toContain(
+      'doc.attachment_file_ids @> ARRAY[ftp.file_id]',
+    );
+    expect(attachmentFtsMatchesCteSql(Prisma.sql`TRUE`).sql).toContain(
+      'doc.attachment_file_ids @> ARRAY[ftp.file_id]',
+    );
+
     expect(attachmentTrgmLegCteSql([])).toEqual(Prisma.empty);
-    expect(attachmentTrgmMatchPredicateSql([])).toEqual(Prisma.empty);
+    expect(attachmentTrgmCountUnionSql(Prisma.sql`TRUE`, [])).toEqual(Prisma.empty);
 
     const sampleHit = {
       sourceType: 'message' as const,
@@ -73,8 +84,8 @@ describe('search-query-attachments.sql (#1250)', () => {
       snippet: '[скриншот] тест',
     };
     expect(attachmentTrgmLegCteSql([sampleHit]).sql).toContain('att_trgm_leg');
-    expect(attachmentTrgmMatchPredicateSql([sampleHit]).sql).toContain(
-      '(doc.source_type, doc.source_id) IN',
-    );
+    const trgmCountUnion = attachmentTrgmCountUnionSql(Prisma.sql`TRUE`, [sampleHit]);
+    expect(trgmCountUnion.sql).toContain('UNION ALL');
+    expect(trgmCountUnion.sql).toContain('(doc.source_type, doc.source_id) IN');
   });
 });

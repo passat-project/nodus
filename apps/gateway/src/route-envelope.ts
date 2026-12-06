@@ -7,7 +7,6 @@ import {
   DICTIONARY_CATALOG_EVENTS,
   DIRECTORY_EVENTS,
   HOME_BROADCAST_EVENTS,
-  NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS,
   NOTIFICATION_EVENTS,
   PROJECT_AUDIENCE_EVENTS,
   PROJECT_CATALOG_EVENTS,
@@ -16,6 +15,7 @@ import {
 } from '@nodus/contracts';
 
 import type { MembershipStore } from './membership.ts';
+import { routeNotificationDispatchBatch } from './route-notification-batch.ts';
 import { convRoom, PRESENCE_ROOM, revokeConvRoom, userRoom } from './rooms.ts';
 
 /** Деактивация сотрудника (directory, payload `{ userId }`) — каталог contracts. */
@@ -126,32 +126,8 @@ export async function routeEnvelope(
   }
 
   if (envelope.type === NOTIFICATION_EVENTS.DISPATCH_BATCH) {
-    // #1278: пакетный fan-out — каждый элемент уходит строго в комнату своего
-    // получателя как штатный `notification.dispatch_requested` (клиенты не меняются).
-    const items = Array.isArray(payload.items) ? payload.items : [];
-    const limit = Math.min(items.length, NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS);
-    if (items.length > NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS) {
-      console.warn(
-        `[gateway] notification.dispatch_batch truncated: ${items.length} > ${NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS}`,
-      );
-    }
-    for (let i = 0; i < limit; i += 1) {
-      const item = items[i];
-      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-      const entry = item as Record<string, unknown>;
-      const rawSnap = entry.snapshot;
-      if (!rawSnap || typeof rawSnap !== 'object' || Array.isArray(rawSnap)) continue;
-      const target =
-        typeof (rawSnap as Record<string, unknown>).userId === 'string'
-          ? ((rawSnap as Record<string, unknown>).userId as string)
-          : null;
-      if (!target) continue;
-      const single = withoutAudience(
-        { ...envelope, type: NOTIFICATION_EVENTS.DISPATCH_REQUESTED, payload: entry },
-        entry,
-      );
-      io.to(userRoom(target)).emit(NOTIFICATION_EVENTS.DISPATCH_REQUESTED, single);
-    }
+    // #1278/#1281: пакетный fan-out — разворот в штатные `notification.dispatch_requested`.
+    routeNotificationDispatchBatch(io, envelope, payload, withoutAudience);
     return;
   }
 

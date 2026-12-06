@@ -4,10 +4,11 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { safeSliceUtf16, snippetAround } from './search-text.js';
 
 /**
- * SQL-фрагменты поиска по постраничному тексту вложений (`file_text_pages`, #1246, #1250).
+ * SQL-фрагменты поиска по постраничному тексту вложений (`file_text_pages`, #1246, #1250, #1281).
  *
  * Вынесены из `search-query.sql.ts` по инварианту I5 (≤ 300 значащих строк):
- * - FTS-нога `file_pages_leg` и предикат `filePagesExistsSql` (строго с `doc.confidential = false`);
+ * - FTS-нога `file_pages_leg` и CTE `attachmentFtsMatchesCteSql` через GIN `@>` по `attachment_file_ids`
+ *   (строго с `doc.confidential = false`, без `OR EXISTS`, чтобы не ломать `BitmapOr` на `search_documents`);
  * - мягкий `pg_trgm` fallback по страницам для длинных слов (≥ 5 букв, порог `0.55` через `SET LOCAL`);
  * - сборка сниппета с меткой источника `[скриншот]` / `[стр. N]` через `LEFT JOIN file_text_extracts`.
  */
@@ -49,25 +50,32 @@ export function hasLongWordForAttachmentTrgm(query: string): boolean {
   return /[А-Яа-яЁёІіЎўA-Za-z]{5,}/.test(query);
 }
 
-/** Предикат `EXISTS` совпадения FTS по `file_text_pages` (живые незаражённые актуальные версии, ADR-0050/#1264). */
-export function filePagesFtsExistsSql(): Prisma.Sql {
-  return Prisma.sql`(
-    doc.confidential = false
-    AND cardinality(doc.attachment_file_ids) > 0
-    AND EXISTS (
-      SELECT 1 FROM file_text_pages ftp
-      JOIN file_objects fo ON fo.id = ftp.file_id
-      WHERE ftp.file_id = ANY(doc.attachment_file_ids)
-        AND fo.deleted_at IS NULL
-        AND fo.scan_status <> 'infected'
-        AND fo.version = ftp.version
-        AND ftp.ocr_status = 'ready'
-        AND to_tsvector('russian', coalesce(ftp.text, '')) @@ tsq.q
-    )
-  )`;
+/**
+ * Тело CTE `att_matches` для `buildCountsSql` (#1281): находит документы с FTS-совпадением
+ * в живых незаражённых вложениях через GIN `file_text_pages_tsv_expr_idx` + GIN `@>` по
+ * `search_documents.attachment_file_ids`, не ломая `BitmapOr` на основной ветке `doc_matches`.
+ */
+export function attachmentFtsMatchesCteSql(baseFilterSql: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`
+    SELECT DISTINCT doc.source_type, doc.source_id,
+           false AS doc_fts,
+           true AS att_fts
+    FROM file_text_pages ftp
+    CROSS JOIN tsq
+    JOIN file_objects fo ON fo.id = ftp.file_id
+    JOIN search_documents doc ON doc.attachment_file_ids @> ARRAY[ftp.file_id]
+    WHERE ${baseFilterSql}
+      AND doc.confidential = false
+      AND cardinality(doc.attachment_file_ids) > 0
+      AND fo.deleted_at IS NULL
+      AND fo.scan_status <> 'infected'
+      AND fo.version = ftp.version
+      AND ftp.ocr_status = 'ready'
+      AND to_tsvector('russian', coalesce(ftp.text, '')) @@ tsq.q
+  `;
 }
 
-/** CTE постраничной FTS-ноги `file_pages_leg` (100+ стр. PDF и скриншоты, ADR-0050/ADR-0052/#1264). */
+/** CTE постраничной FTS-ноги `file_pages_leg` (100+ стр. PDF и скриншоты, ADR-0050/ADR-0052/#1264/#1281). */
 export function filePagesLegSql(
   baseFilterSql: Prisma.Sql,
   sort: SearchSort = 'relevance',
@@ -83,10 +91,10 @@ export function filePagesLegSql(
       FROM (
         SELECT doc.source_type, doc.source_id,
                max(ts_rank_cd(to_tsvector('russian', coalesce(ftp.text, '')), tsq.q, 32)) AS r
-        FROM search_documents doc
+        FROM file_text_pages ftp
         CROSS JOIN tsq
-        JOIN file_text_pages ftp ON ftp.file_id = ANY(doc.attachment_file_ids)
         JOIN file_objects fo ON fo.id = ftp.file_id
+        JOIN search_documents doc ON doc.attachment_file_ids @> ARRAY[ftp.file_id]
         WHERE ${baseFilterSql}
           AND doc.confidential = false
           AND cardinality(doc.attachment_file_ids) > 0
@@ -150,9 +158,9 @@ export function attachmentTrgmCandidatesSql(q: string, baseFilterSql: Prisma.Sql
                ftp.page,
                fte.kind AS file_kind,
                ftp.text AS full_text
-        FROM search_documents doc
-        JOIN file_text_pages ftp ON ftp.file_id = ANY(doc.attachment_file_ids)
+        FROM file_text_pages ftp
         JOIN file_objects fo ON fo.id = ftp.file_id
+        JOIN search_documents doc ON doc.attachment_file_ids @> ARRAY[ftp.file_id]
         LEFT JOIN file_text_extracts fte ON fte.file_id = ftp.file_id
         WHERE ${baseFilterSql}
           AND doc.confidential = false
@@ -274,11 +282,20 @@ export function attachmentTrgmLegCteSql(hits: readonly AttachmentTrgmCandidate[]
     )`;
 }
 
-/** Предикат принадлежности строки к предвычисленным кандидатам `attachmentTrgmHits` (для `buildCountsSql`). */
-export function attachmentTrgmMatchPredicateSql(
+/** Ветка `UNION ALL` для подсчёта предвычисленных кандидатов триграммного fallback вложений (#1281). */
+export function attachmentTrgmCountUnionSql(
+  baseFilterSql: Prisma.Sql,
   hits: readonly AttachmentTrgmCandidate[],
 ): Prisma.Sql {
   if (hits.length === 0) return Prisma.empty;
   const pairs = hits.map((hit) => Prisma.sql`(${hit.sourceType}::text, ${hit.sourceId}::uuid)`);
-  return Prisma.sql`OR (doc.source_type, doc.source_id) IN (${Prisma.join(pairs)})`;
+  return Prisma.sql`
+    UNION ALL
+    SELECT doc.source_type, doc.source_id,
+           false AS doc_fts,
+           false AS att_fts
+    FROM search_documents doc
+    WHERE ${baseFilterSql}
+      AND (doc.source_type, doc.source_id) IN (${Prisma.join(pairs)})
+  `;
 }

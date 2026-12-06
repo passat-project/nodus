@@ -12,6 +12,7 @@ import { RedisStreamPublisher } from '../../src/core/events/redis-stream-publish
 import { UrgentRepeatWorker } from '../../src/modules/notifications/urgent-repeat.worker.js';
 import { PrismaService } from '../../src/core/database/prisma.service.js';
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
+import { findNotificationEnvelopeInStream } from './helpers/notifications-stream.js';
 
 /**
  * Конвейер уведомлений #100 на живом стеке (Ф2-гейт): REST-отправка →
@@ -68,51 +69,9 @@ describe.skipIf(!process.env.DATABASE_URL)(
       }
     }
 
-    /** Найти в стриме первый envelope заданного notification-типа для user (включая разворот `dispatch_batch`, #1278). */
-    async function findNotificationEnvelope(
-      type: string,
-      userId: string,
-      attempt?: number,
-    ): Promise<{ id: string; envelope: RealtimeEnvelope } | null> {
-      let cursor = '-';
-      for (;;) {
-        const batch = (await fx.redis.xrange(DOMAIN_EVENTS_STREAM, cursor, '+', 'COUNT', 200)) as [
-          string,
-          string[],
-        ][];
-        if (batch.length === 0) return null;
-        for (const [id, fields] of batch) {
-          const raw = fields[fields.indexOf('envelope') + 1];
-          if (!raw) continue;
-          const envelope = realtimeEnvelopeSchema.parse(JSON.parse(raw));
-          if (
-            type === 'notification.dispatch_requested' &&
-            envelope.type === 'notification.dispatch_batch'
-          ) {
-            const items = ((envelope.payload as { items?: unknown[] }).items ?? []) as Array<
-              Record<string, unknown>
-            >;
-            for (const entry of items) {
-              const snap = entry.snapshot as Record<string, unknown> | undefined;
-              if (snap?.userId !== userId) continue;
-              if (attempt !== undefined && entry.attempt !== attempt) continue;
-              return { id, envelope: { ...envelope, type, payload: entry } };
-            }
-            continue;
-          }
-          if (envelope.type !== type) continue;
-          const payload = envelope.payload as Record<string, unknown>;
-          const snapshot = payload.snapshot as Record<string, unknown> | undefined;
-          const target = (payload.userId as string) ?? snapshot?.userId;
-          if (target !== userId) continue;
-          if (attempt !== undefined && payload.attempt !== attempt) continue;
-          return { id, envelope };
-        }
-        const lastId = batch[batch.length - 1]![0];
-        if (batch.length < 200) return null;
-        cursor = `(${lastId}`;
-      }
-    }
+    /** Найти в стриме первый envelope заданного notification-типа для user (#1278, #1281). */
+    const findNotificationEnvelope = (type: string, userId: string, attempt?: number) =>
+      findNotificationEnvelopeInStream(fx.redis, type, userId, attempt);
 
     async function listNotifications(user: ChatUser, query = ''): Promise<Response> {
       return fx.api(user, 'GET', `/notifications${query}`);
