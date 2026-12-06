@@ -30,6 +30,7 @@ export interface VectorCandidateRawRow {
   content: string;
   similarity: number;
   file_kind: string | null;
+  cluster_message_ids: string[] | null;
 }
 
 /** Сырая строка проекции `search_documents` для кандидатов, пришедших только из векторной ветки. */
@@ -74,11 +75,13 @@ export function buildVectorCandidatesSql(
       SELECT sc.source_type,
              sc.source_id,
              sc.file_id,
+             sc.chunk_index,
              sc.page,
              sc.heading_slug,
              sc.heading_path,
              sc.context_prefix,
              sc.content,
+             sc.cluster_message_ids,
              GREATEST(0.0, LEAST(1.0, 1.0 - (sc.embedding <=> ${opts.vectorLiteral}::halfvec)))::float8 AS similarity,
              (sc.embedding <=> ${opts.vectorLiteral}::halfvec)::float8 AS distance
       FROM search_chunks sc
@@ -113,10 +116,11 @@ export function buildVectorCandidatesSql(
              rc.heading_path,
              rc.context_prefix,
              rc.content,
+             rc.cluster_message_ids,
              rc.similarity,
              rc.distance
       FROM ranked_chunks rc
-      ORDER BY rc.source_type, rc.source_id, rc.distance ASC
+      ORDER BY rc.source_type, rc.source_id, rc.distance ASC, rc.file_id NULLS FIRST, rc.chunk_index ASC
     )
     SELECT b.source_type,
            b.source_id,
@@ -127,7 +131,8 @@ export function buildVectorCandidatesSql(
            b.context_prefix,
            b.content,
            b.similarity,
-           fte.kind AS file_kind
+           fte.kind AS file_kind,
+           b.cluster_message_ids
     FROM best_per_doc b
     LEFT JOIN file_text_extracts fte ON fte.file_id = b.file_id
     ORDER BY b.distance + 0 ASC, b.source_type ASC, b.source_id ASC
@@ -150,6 +155,9 @@ export function mapVectorCandidateRows(
     content: row.content,
     similarity: Number(row.similarity),
     fileKind: row.file_kind,
+    ...(row.cluster_message_ids && row.cluster_message_ids.length > 0
+      ? { clusterMessageIds: row.cluster_message_ids }
+      : {}),
   }));
 }
 

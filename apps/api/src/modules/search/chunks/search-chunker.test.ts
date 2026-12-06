@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import type { SearchSourceRow } from '../../../core/ports/search-source.port.js';
 import {
   buildDocumentChunks,
-  CHAT_MIN_VECTOR_CHARS,
   CHUNK_OVERLAP_CHARS,
   CHUNK_SINGLE_MAX_CHARS,
   computeChunkSha256,
@@ -132,27 +131,29 @@ describe('search-chunker (#1251): единый Parent-Child чанкер', () =>
     expect(chunks[2]?.headingSlug).toBe('evakuatsionnye-vyhody');
   });
 
-  it('пропускает короткие сообщения чата (< 25 знаков), но векторизует длинные и вложения чата', () => {
-    const shortMsg = baseDoc({
+  it('для сообщений чата в buildDocumentChunks векторизует только вложения (текст — в chat-episode-chunker, #1269)', () => {
+    const plainMsg = baseDoc({
       type: 'message',
       title: '',
-      body: 'ок',
-      chunkPrimaryText: 'ок',
+      body: 'Длинное сообщение чата, которое теперь попадает в эпизод через chat-episode-chunker.',
+      chunkPrimaryText:
+        'Длинное сообщение чата, которое теперь попадает в эпизод через chat-episode-chunker.',
       aclKind: 'conversation',
       payload: { conversationId: DOC_ID, seq: 1 },
     });
-    expect(buildDocumentChunks(shortMsg)).toEqual([]);
+    expect(buildDocumentChunks(plainMsg)).toEqual([]);
 
-    // Короткий текст + прикреплённый PDF: сам текст «держи» не векторизуется, но PDF чанкуется.
-    const shortMsgWithPdf = baseDoc({
+    // Текст + прикреплённый PDF: текстовый чанк не создаётся, но PDF чанкуется по fileId с conversationId.
+    const msgWithPdf = baseDoc({
       type: 'message',
       title: '',
       body: 'держи\nсмета.pdf\nИтоговая сметная стоимость работ по объекту',
       chunkPrimaryText: 'держи',
+      conversationId: DOC_ID,
       aclKind: 'conversation',
       payload: { conversationId: DOC_ID, seq: 2 },
     });
-    const withPdfChunks = buildDocumentChunks(shortMsgWithPdf, [
+    const withPdfChunks = buildDocumentChunks(msgWithPdf, [
       {
         fileId: FILE_PDF,
         fileName: 'смета.pdf',
@@ -163,19 +164,10 @@ describe('search-chunker (#1251): единый Parent-Child чанкер', () =>
     ]);
     expect(withPdfChunks).toHaveLength(1);
     expect(withPdfChunks[0]?.fileId).toBe(FILE_PDF);
-
-    const longText = 'А'.repeat(CHAT_MIN_VECTOR_CHARS) + ' согласовали перенос сроков.';
-    const longMsg = baseDoc({
-      type: 'message',
-      title: '',
-      body: longText,
-      chunkPrimaryText: longText,
-      aclKind: 'conversation',
-      payload: { conversationId: DOC_ID, seq: 3 },
-    });
-    const longChunks = buildDocumentChunks(longMsg);
-    expect(longChunks).toHaveLength(1);
-    expect(longChunks[0]?.fileId).toBeNull();
+    expect(withPdfChunks[0]?.conversationId).toBe(DOC_ID);
+    // computeChunkSha256 усекает сверхдлинную шапку согласованно с makePreparedSearchChunk.
+    const hugePrefix = `[${'Заголовок '.repeat(30)}]`;
+    expect(computeChunkSha256(hugePrefix, 'Текст документа')).toHaveLength(64);
   });
 
   it('возвращает пустой массив для конфиденциальных сущностей (ADR-0050) и детерминированный contentSha256', () => {
@@ -200,11 +192,22 @@ describe('search-chunker (#1251): единый Parent-Child чанкер', () =>
     expect(sha1).not.toBe(sha3);
   });
 
-  it('splitTextRecursively безопасно обрабатывает текст без пробелов без бесконечного цикла', () => {
+  it('splitTextRecursively безопасно обрабатывает текст без пробелов и эмодзи без разрыва суррогатных пар (#1269)', () => {
     const solid = 'X'.repeat(3_500);
     const parts = splitTextRecursively(solid);
     expect(parts.length).toBeGreaterThanOrEqual(3);
     expect(parts.every((p) => p.length <= CHUNK_SINGLE_MAX_CHARS)).toBe(true);
+
+    // Строка из одних эмодзи без пробелов (суррогатные пары UTF-16) не должна порождать одиночный high/low surrogate.
+    const emojiWall = '🔥'.repeat(1_200);
+    const emojiParts = splitTextRecursively(emojiWall);
+    expect(emojiParts.length).toBeGreaterThanOrEqual(3);
+    for (const part of emojiParts) {
+      const first = part.charCodeAt(0);
+      const last = part.charCodeAt(part.length - 1);
+      expect(first < 0xdc00 || first > 0xdfff).toBe(true);
+      expect(last < 0xd800 || last > 0xdbff).toBe(true);
+    }
   });
 
   it('не подвержен ReDoS на длинной последовательности пробелов и ограничивает число чанков MAX_CHUNKS_PER_SOURCE', () => {

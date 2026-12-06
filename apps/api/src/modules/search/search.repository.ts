@@ -124,61 +124,75 @@ export class SearchRepository {
   /** Счётчики + страница в одной транзакции с локальными настройками. */
   async search(params: SearchSqlParams): Promise<SearchResultPage> {
     try {
-      return await this.prisma.$transaction(async (tx) => {
-        await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '3000ms'`);
-        await tx.$executeRawUnsafe(`SET LOCAL pg_trgm.word_similarity_threshold = 0.4`);
-        // Фаза 1 — без триграмм; порог `< 5` и запуск OCR-триграмм считаются строго по
-        // выбранным `params.types` (как и `trgm_leg` в `buildPageSql`), исключая рассинхрон
-        // `total: 0` при непустых `items` (#1264).
-        let counts = await tx.$queryRaw<SearchCountRow[]>(buildCountsSql(params, false));
-        const selectedSet = new Set(params.types);
-        const selectedCounts = counts.filter((row) => selectedSet.has(row.source_type));
-        const ftsMatches = selectedCounts.reduce((sum, row) => sum + row.fts_cnt, 0);
-        const attFtsMatches = selectedCounts.reduce((sum, row) => sum + (row.att_fts_cnt ?? 0), 0);
-
-        // Мягкий `pg_trgm` fallback по `file_text_pages` при опечатках OCR (#1250, #1264):
-        // запускается только когда среди выбранных типов есть носители вложений,
-        // FTS дал < 5 совпадений (и по вложениям 0) и в запросе есть длинное слово (≥ 5 букв).
-        const hasAttachmentSources = params.types.some((t) => ATTACHMENT_SEARCH_SOURCES.has(t));
-        let attachmentTrgmHits: AttachmentTrgmCandidate[] = [];
-        if (
-          hasAttachmentSources &&
-          ftsMatches < 5 &&
-          attFtsMatches === 0 &&
-          hasLongWordForAttachmentTrgm(params.q)
-        ) {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = '3000ms'`);
+          // Единый порог `0.55` для `q <% doc.title` и `q <% ftp.text` (#1250, #1269): ловит реальные
+          // опечатки в словах (0.58–0.80), не пропуская случайный шум на общих суффиксах/годах (~0.45).
           await tx.$executeRawUnsafe(`SET LOCAL pg_trgm.word_similarity_threshold = 0.55`);
-          const rawAttTrgm = await tx.$queryRaw<AttachmentTrgmRawRow[]>(
-            attachmentTrgmCandidatesSql(params.q, baseFilter(params, params.types)),
+          // Фаза 1 — без триграмм; порог `< 5` и запуск OCR-триграмм считаются строго по
+          // выбранным `params.types` (как и `trgm_leg` в `buildPageSql`), исключая рассинхрон
+          // `total: 0` при непустых `items` (#1264).
+          let counts = await tx.$queryRaw<SearchCountRow[]>(buildCountsSql(params, false));
+          const selectedSet = new Set(params.types);
+          const selectedCounts = counts.filter((row) => selectedSet.has(row.source_type));
+          const ftsMatches = selectedCounts.reduce((sum, row) => sum + row.fts_cnt, 0);
+          const attFtsMatches = selectedCounts.reduce(
+            (sum, row) => sum + (row.att_fts_cnt ?? 0),
+            0,
           );
-          await tx.$executeRawUnsafe(`SET LOCAL pg_trgm.word_similarity_threshold = 0.4`);
-          attachmentTrgmHits = mapAttachmentTrgmRows(rawAttTrgm, params.q);
-        }
 
-        const effectiveParams: SearchSqlParams =
-          attachmentTrgmHits.length > 0 ? { ...params, attachmentTrgmHits } : params;
+          // Мягкий `pg_trgm` fallback по `file_text_pages` при опечатках OCR (#1250, #1264, #1269):
+          // запускается только для коротких запросов (≤ 4 слов — длинные естественные вопросы в `semantic`
+          // иначе впустую греют GIN-триграммы), когда FTS дал < 5 совпадений и есть слово ≥ 5 букв.
+          const hasAttachmentSources = params.types.some((t) => ATTACHMENT_SEARCH_SOURCES.has(t));
+          const queryWordCount = params.q.trim().split(/\s+/u).filter(Boolean).length;
+          let attachmentTrgmHits: AttachmentTrgmCandidate[] = [];
+          if (
+            hasAttachmentSources &&
+            ftsMatches < 5 &&
+            attFtsMatches === 0 &&
+            queryWordCount <= 4 &&
+            hasLongWordForAttachmentTrgm(params.q)
+          ) {
+            const rawAttTrgm = await tx.$queryRaw<AttachmentTrgmRawRow[]>(
+              attachmentTrgmCandidatesSql(params.q, baseFilter(params, params.types)),
+            );
+            attachmentTrgmHits = mapAttachmentTrgmRows(rawAttTrgm, params.q);
+          }
 
-        if (ftsMatches < 5 || attachmentTrgmHits.length > 0) {
-          counts = await tx.$queryRaw<SearchCountRow[]>(
-            buildCountsSql(effectiveParams, ftsMatches < 5),
-          );
-        }
-        const rows = await tx.$queryRaw<SearchResultRow[]>(buildPageSql(effectiveParams));
-        if (attachmentTrgmHits.length > 0) {
-          const snippetByKey = new Map(
-            attachmentTrgmHits.map((hit) => [`${hit.sourceType}:${hit.sourceId}`, hit.snippet]),
-          );
-          for (const row of rows) {
-            if (row.body_headline.trim() !== '') continue;
-            const fallbackSnippet = snippetByKey.get(`${row.source_type}:${row.source_id}`);
-            if (fallbackSnippet) {
-              row.body_headline = fallbackSnippet;
-              row.body_hit = true;
+          const includeTitleTrigram = ftsMatches < 5 && queryWordCount <= 4;
+          const effectiveParams: SearchSqlParams = {
+            ...params,
+            ...(attachmentTrgmHits.length > 0 ? { attachmentTrgmHits } : {}),
+            // Синхронизируем включение `trgm_leg` с `buildCountsSql`, исключая рассинхрон `total` vs `items` (#1269).
+            ...(!includeTitleTrigram ? { disableTitleTrigram: true } : {}),
+          };
+
+          if (includeTitleTrigram || attachmentTrgmHits.length > 0) {
+            counts = await tx.$queryRaw<SearchCountRow[]>(
+              buildCountsSql(effectiveParams, includeTitleTrigram),
+            );
+          }
+          const rows = await tx.$queryRaw<SearchResultRow[]>(buildPageSql(effectiveParams));
+          if (attachmentTrgmHits.length > 0) {
+            const snippetByKey = new Map(
+              attachmentTrgmHits.map((hit) => [`${hit.sourceType}:${hit.sourceId}`, hit.snippet]),
+            );
+            for (const row of rows) {
+              if (row.body_headline.trim() !== '') continue;
+              const fallbackSnippet = snippetByKey.get(`${row.source_type}:${row.source_id}`);
+              if (fallbackSnippet) {
+                row.body_headline = fallbackSnippet;
+                row.body_hit = true;
+              }
             }
           }
-        }
-        return { rows, counts };
-      });
+          return { rows, counts };
+        },
+        // До 4 последовательных SQL-запросов по `statement_timeout = 3000ms` — таймаут транзакции выше дефолта 5 с (P2028, #1269).
+        { timeout: 12_500 },
+      );
     } catch (error) {
       if (isStatementTimeout(error)) {
         throw new DomainException(ErrorCode.SEARCH_TIMEOUT, 'Search timed out');
@@ -207,25 +221,26 @@ export class SearchRepository {
     opts: { queryVector: readonly number[]; embeddingModel: string; docLimit: number },
   ): Promise<VectorCandidateChunk[]> {
     const vectorLiteral = toPgVectorLiteral(opts.queryVector);
-    const rows = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw(Prisma.sql`SELECT set_config('statement_timeout', '4000ms', true)`);
-      await tx.$executeRaw(
-        Prisma.sql`SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true)`,
-      );
-      await tx.$executeRaw(
-        Prisma.sql`SELECT set_config('hnsw.ef_search', ${String(DEFAULT_HNSW_EF_SEARCH)}, true)`,
-      );
-      await tx.$executeRaw(
-        Prisma.sql`SELECT set_config('hnsw.max_scan_tuples', ${String(DEFAULT_HNSW_MAX_SCAN_TUPLES)}, true)`,
-      );
-      return tx.$queryRaw<VectorCandidateRawRow[]>(
-        buildVectorCandidatesSql(params, {
-          vectorLiteral,
-          embeddingModel: opts.embeddingModel,
-          docLimit: opts.docLimit,
-        }),
-      );
-    });
+    const rows = await this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw(Prisma.sql`
+          SELECT
+            set_config('statement_timeout', '4000ms', true),
+            set_config('hnsw.iterative_scan', 'relaxed_order', true),
+            set_config('hnsw.ef_search', ${String(DEFAULT_HNSW_EF_SEARCH)}, true),
+            set_config('hnsw.max_scan_tuples', ${String(DEFAULT_HNSW_MAX_SCAN_TUPLES)}, true)
+        `);
+        return tx.$queryRaw<VectorCandidateRawRow[]>(
+          buildVectorCandidatesSql(params, {
+            vectorLiteral,
+            embeddingModel: opts.embeddingModel,
+            docLimit: opts.docLimit,
+          }),
+        );
+      },
+      // Таймаут транзакции выше `statement_timeout = 4000ms`, исключая обрыв Prisma P2028 на 5 с (#1269).
+      { timeout: 6_500 },
+    );
     return mapVectorCandidateRows(rows);
   }
 

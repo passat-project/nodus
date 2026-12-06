@@ -14,6 +14,7 @@ const pdfDocument = vi.hoisted(() => ({
   pages: [] as string[],
   numPages: 0,
   cleanup: vi.fn(async () => undefined),
+  pageCleanup: vi.fn(() => true),
   getPage: vi.fn(),
 }));
 
@@ -41,7 +42,7 @@ getDocumentProxy.mockImplementation(async () => {
         releaseLock: () => undefined,
       }),
     };
-    return { streamTextContent: () => stream };
+    return { streamTextContent: () => stream, cleanup: pdfDocument.pageCleanup };
   });
   return pdfDocument;
 });
@@ -107,22 +108,28 @@ describe('parseAttachmentText: PDF', () => {
     pdfDocument.pages = ['Страница один', 'Страница два'];
     pdfDocument.numPages = 2;
     pdfDocument.cleanup.mockClear();
+    pdfDocument.pageCleanup.mockClear();
     getDocumentProxy.mockClear();
   });
 
-  it('идёт по страницам, нумерует и освобождает документ', async () => {
+  it('идёт по страницам, нумерует и освобождает документ и каждую страницу', async () => {
     const result = await parseAttachmentText(PDF_BUFFER, 'pdf');
     expect(result.kind).toBe('pdf');
     expect(result.totalPages).toBe(2);
     expect(result.pages.map((page) => page.page)).toEqual([1, 2]);
     expect(result.pages[0]!.text).toContain('Страница один');
     expect(result.truncated).toBe(false);
+    expect(pdfDocument.pageCleanup).toHaveBeenCalledTimes(2);
     expect(pdfDocument.cleanup).toHaveBeenCalled();
   });
 
-  it('берёт PDF как Uint8Array: исходный буфер не забирается', async () => {
+  it('передаёт PDF в getDocumentProxy как zero-copy Uint8Array поверх того же ArrayBuffer', async () => {
     await parseAttachmentText(PDF_BUFFER, 'pdf');
     expect(getDocumentProxy).toHaveBeenCalledWith(expect.any(Uint8Array));
+    const passed = getDocumentProxy.mock.calls[0]?.[0] as Uint8Array;
+    expect(passed.buffer).toBe(PDF_BUFFER.buffer);
+    expect(passed.byteOffset).toBe(PDF_BUFFER.byteOffset);
+    expect(passed.byteLength).toBe(PDF_BUFFER.byteLength);
   });
 
   it('страница без текста помечается как скан, содержимое не выдумывается', async () => {
@@ -141,6 +148,19 @@ describe('parseAttachmentText: PDF', () => {
 
   it('не-PDF содержимое с расширением .pdf — FILE_TEXT_INVALID', async () => {
     await expect(parseAttachmentText(Buffer.from('PK\u0003\u0004'), 'pdf')).rejects.toMatchObject({
+      code: 'FILE_TEXT_INVALID',
+    });
+  });
+
+  it('принимает смещённый %PDF- в первых 1024 байтах (ISO 32000-1) и отклоняет за пределами', async () => {
+    const prefixed = Buffer.concat([Buffer.alloc(500, 0x00), Buffer.from('%PDF-1.7\n')]);
+    expect(magicMatches(prefixed, 'pdf')).toBe(true);
+    const result = await parseAttachmentText(prefixed, 'pdf');
+    expect(result.kind).toBe('pdf');
+
+    const tooLate = Buffer.concat([Buffer.alloc(1024, 0x20), Buffer.from('%PDF-1.7\n')]);
+    expect(magicMatches(tooLate, 'pdf')).toBe(false);
+    await expect(parseAttachmentText(tooLate, 'pdf')).rejects.toMatchObject({
       code: 'FILE_TEXT_INVALID',
     });
   });

@@ -66,7 +66,7 @@ function clientOf(raw: string): MailClient {
       return 1n;
     },
     async source() {
-      return { expectedSize: 0, content: createReadStream(path) };
+      return { expectedSize: 0, content: createReadStream(path), release: () => undefined };
     },
     async internalDateOf() {
       return new Date('2026-10-28T09:00:00Z');

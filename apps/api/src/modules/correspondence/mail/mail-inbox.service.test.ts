@@ -158,7 +158,19 @@ function fakes(uids: bigint[], opts: { flagOn?: boolean; imapConfigured?: boolea
     eventBus as never,
     logger as never,
   );
-  return { service, source, writes, emitted, state, uidValidity, client, prisma, warns };
+  return {
+    service,
+    source,
+    writes,
+    emitted,
+    state,
+    uidValidity,
+    client,
+    prisma,
+    warns,
+    flags,
+    lock,
+  };
 }
 
 /** Текстовые части warn-вызова: pino кладёт объект первым, сообщение — строкой. */
@@ -258,5 +270,36 @@ describe('MailInboxService: цикл приёма на фейке порта (#5
     await service.sync('poll');
     const messages = warnMessages(warns);
     expect(messages.filter((m) => m.includes('MAIL_IMAP_'))).toHaveLength(1);
+  });
+
+  it('конкурентный sync(idle) + sync(poll): второй сразу пропускается, не проходя через await armed()', async () => {
+    const f = fakes([10n]);
+    let resolveFlag!: (value: boolean) => void;
+    let flagCalls = 0;
+    f.flags.isEnabled = async () => {
+      flagCalls += 1;
+      if (flagCalls === 1) {
+        return new Promise<boolean>((resolve) => {
+          resolveFlag = resolve;
+        });
+      }
+      return true;
+    };
+    const tryAcquireSpy = vi.spyOn(f.lock, 'tryAcquire');
+
+    const pIdle = f.service.sync('idle');
+    // Пока первый sync висит на `await this.armed()`, второй обязан немедленно вернуться со skipped=true.
+    const pollRes = await f.service.sync('poll');
+    expect(pollRes).toEqual({ ran: false, created: 0, skipped: true });
+    expect(flagCalls).toBe(1);
+
+    resolveFlag(true);
+    const idleRes = await pIdle;
+    expect(idleRes).toEqual({ ran: true, created: 0, skipped: false });
+    expect(tryAcquireSpy).toHaveBeenCalledTimes(1);
+
+    // После завершения первого цикла мьютекс отпущен — следующий sync штатно отрабатывает.
+    const nextRes = await f.service.sync('poll');
+    expect(nextRes.ran).toBe(true);
   });
 });

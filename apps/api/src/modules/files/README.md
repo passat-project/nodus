@@ -54,15 +54,20 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
 - **Локальный OCR и постраничный текст (#1246, #1250, профиль `ai-ocr`, I11/I13):**
   - Порт **`OCR_PROVIDER`** (`core/ocr/`, `HttpRapidOcrProvider` поверх
     `infra/ocr/` на RapidOCR PP-OCRv5 ONNX + `NoopOcrProvider` при
-    `OCR_ENABLED=false`).
+    `OCR_ENABLED=false`; включает лёгкий эндпоинт `POST /v1/ocr/pdf-info` для
+    подсчёта страниц крупных PDF через `pypdfium2` вне `ocr_semaphore` и
+    различает терминальные ошибки формата `400`/`413`/`422` без пустых ретраев BullMQ).
   - Таблица `file_text_pages` (раскрытый FTS GIN `file_text_pages_tsv_expr_idx` +
     триграммный GIN `file_text_pages_text_trgm_idx` по `ocr_status = 'ready'`) и
     расширение `file_text_extracts` (`ocr_status`, `content_sha256`, `ocr_error`).
   - Очередь BullMQ **`file-ocr`** с гибкими приоритетами (`OCR_PRIORITY_LETTER=1`,
     `OCR_PRIORITY_DOCUMENT=5`, `OCR_PRIORITY_CHAT_DOC=8`, `OCR_PRIORITY_TAIL=10`,
     `OCR_PRIORITY_CHAT_IMAGE=20`, быстрый флаг `OCR_CHAT_ENABLED=true`), Fast-Track
-    стр. 1–2, чанкованием хвоста, умным PDF triage (`file-text.triage.ts`),
-    двухступенчатым фильтром картинок чатов (`file-ocr-chat-filter.ts`: Ступень 1
+    стр. 1–2, чанкованием хвоста, умным PDF triage (`file-text.triage.ts`,
+    `file-ocr-pdf-triage.ts` с фолбэком на `/v1/ocr/pdf-info` при `pdfjs`-таймауте/OOM
+    на 86+ МБ сканах), весовым семафором `WeightedWorkerSemaphore` с анти-голоданием,
+    `backgroundTimeoutMs = 90_000` и zero-copy передачей буфера (`transferList`) в
+    `file-text.worker.ts`, двухступенчатым фильтром картинок чатов (`file-ocr-chat-filter.ts`: Ступень 1
     до OCR + `det`-only `prefilter=true`, Ступень 2 Quality Gate с особым порогом
     для штампов/ГОСТов/шифров → брак в `skipped`), нормализацией OCR-текста
     (`file-text.normalize.ts`: переносы строк и омоглифы), дедупликацией по SHA-256

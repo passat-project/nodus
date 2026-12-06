@@ -1,11 +1,15 @@
+import { Readable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 
+import { FileTextError } from '../text/file-text.config.js';
 import {
   buildExtractSummaryFromPages,
   classifyPdfPages,
   cloneDuplicatePages,
+  readStreamWithSha256,
   splitOcrChunks,
 } from './file-ocr.helpers.js';
+import { isTerminalOcrError } from './file-ocr-pdf-triage.js';
 
 describe('file-ocr.helpers', () => {
   it('splitOcrChunks выделяет Fast-Track стр. 1-2 и режет хвост пачками по chunkSize', () => {
@@ -78,5 +82,24 @@ describe('file-ocr.helpers', () => {
     expect(ocrNeeded).toEqual([2]);
     expect(initialPages[0]?.ocrStatus).toBe('ready');
     expect(initialPages[1]?.ocrStatus).toBe('pending');
+  });
+
+  it('readStreamWithSha256 бросает терминальную FileTextError(FILE_TEXT_TOO_LARGE) при превышении maxBytes', async () => {
+    const okStream = Readable.from([Buffer.from('abc'), Buffer.from('def')]);
+    const ok = await readStreamWithSha256(okStream, 6);
+    expect(ok.buffer.toString('utf8')).toBe('abcdef');
+    expect(ok.sha256).toHaveLength(64);
+
+    const oversizedStream = Readable.from([Buffer.alloc(5, 0x41), Buffer.alloc(5, 0x42)]);
+    let caught: unknown;
+    try {
+      await readStreamWithSha256(oversizedStream, 8);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(FileTextError);
+    expect((caught as FileTextError).code).toBe('FILE_TEXT_TOO_LARGE');
+    expect(isTerminalOcrError(caught)).toBe(true);
+    expect(oversizedStream.destroyed).toBe(true);
   });
 });

@@ -2,173 +2,22 @@ import { Readable } from 'node:stream';
 
 import { describe, expect, it, vi } from 'vitest';
 
-import { LetterBodyPdfService, BODY_PDF_NAME } from './letter-body-pdf.service.js';
 import type { HtmlPdfAsset } from '../../../../core/ports/document-converter.port.js';
-
-const UUID = '00000000-0000-4000-8000-0000000000f1';
-
-interface Fakes {
-  repo: {
-    findDetailById: ReturnType<typeof vi.fn>;
-    attachments: ReturnType<typeof vi.fn>;
-    lock: ReturnType<typeof vi.fn>;
-    hasBodyPdf: ReturnType<typeof vi.fn>;
-    addBodyPdf: ReturnType<typeof vi.fn>;
-    update: ReturnType<typeof vi.fn>;
-  };
-  storage: {
-    save: ReturnType<typeof vi.fn>;
-    get: ReturnType<typeof vi.fn>;
-    remove: ReturnType<typeof vi.fn>;
-  };
-  converter: { available: boolean; htmlToPdf: ReturnType<typeof vi.fn> };
-  events: { letterId: string; changes: unknown[] }[];
-  ocrRequests: { fileId: string; sourceKind: string }[];
-  saved: { name: string; derivedFrom?: string }[];
-  serviceRef: LetterBodyPdfService;
-}
-
-const contentOf = (text: string) => ({
-  stream: Readable.from([text]),
-  mime: 'text/html',
-  name: 'x',
-  size: text.length,
-});
-
-function makeFakes(
-  overrides: {
-    bodyMime?: string;
-    html?: string;
-    withMain?: boolean;
-    withBodyPdf?: boolean;
-    inline?: { fileId: string; contentId: string }[];
-  } = {},
-): Fakes {
-  const events: { letterId: string; changes: unknown[] }[] = [];
-  const ocrRequests: { fileId: string; sourceKind: string }[] = [];
-  const saved: { name: string; derivedFrom?: string }[] = [];
-  const rows = [
-    {
-      id: 'body-1',
-      fileId: 'file-body',
-      role: 'body',
-      sortOrder: 0,
-      contentId: null,
-      inline: false,
-    },
-    ...(overrides.inline ?? []).map((asset, i) => ({
-      id: `inline-${i}`,
-      fileId: asset.fileId,
-      role: 'attachment',
-      sortOrder: i + 1,
-      contentId: asset.contentId,
-      inline: true,
-    })),
-    ...(overrides.withMain
-      ? [
-          {
-            id: 'main-1',
-            fileId: 'file-main',
-            role: 'main',
-            sortOrder: 9,
-            contentId: null,
-            inline: false,
-          },
-        ]
-      : []),
-    ...(overrides.withBodyPdf
-      ? [
-          {
-            id: 'pdf-1',
-            fileId: 'file-pdf',
-            role: 'body_pdf',
-            sortOrder: 8,
-            contentId: null,
-            inline: false,
-          },
-        ]
-      : []),
-  ];
-  const fakes = {
-    repo: {
-      findDetailById: vi.fn(async () => ({
-        id: UUID,
-        deletedAt: null,
-        mailParseIssue: false,
-        mailBodyPdfIssue: false,
-      })),
-      attachments: vi.fn(async () => rows),
-      lock: vi.fn(async () => undefined),
-      hasBodyPdf: vi.fn(async () => false),
-      addBodyPdf: vi.fn(async () => undefined),
-      update: vi.fn(async () => undefined),
-    },
-    storage: {
-      save: vi.fn(async (input: { name: string; derivedFrom?: string }) => {
-        saved.push({ name: input.name, derivedFrom: input.derivedFrom });
-        return { fileId: 'file-new-pdf' };
-      }),
-      get: vi.fn(async (fileId: string) => {
-        if (fileId === 'file-body')
-          return contentOf(overrides.html ?? '<html><head></head><body>Привет</body></html>');
-        if (fileId.startsWith('file-img')) return contentOf('pngbytes');
-        return null;
-      }),
-      remove: vi.fn(async () => undefined),
-    },
-    converter: {
-      available: true,
-      htmlToPdf: vi.fn(async () => Buffer.from('%PDF-mock')),
-    },
-    events,
-    ocrRequests,
-    saved,
-  };
-  const service = new LetterBodyPdfService(
-    fakes.repo as never,
-    { run: async (fn: (tx: unknown) => Promise<void>) => fn({}) } as never,
-    {
-      emit: vi.fn(
-        async (
-          _tx: unknown,
-          name: string,
-          payload: { letterId?: string; changes?: unknown[]; fileId?: string; sourceKind?: string },
-        ) => {
-          if (name === 'correspondence.letter_updated') {
-            events.push({ letterId: payload.letterId!, changes: payload.changes! });
-          } else if (name === 'file.ocr_requested') {
-            ocrRequests.push({ fileId: payload.fileId!, sourceKind: payload.sourceKind! });
-          }
-        },
-      ),
-    } as never,
-    fakes.storage as never,
-    {
-      refs: vi.fn(async (ids: string[]) =>
-        ids.map((id) => ({
-          id,
-          name:
-            id === 'file-body'
-              ? overrides.bodyMime?.includes('html')
-                ? 'Текст письма.html'
-                : 'Текст письма.txt'
-              : 'img.png',
-          mime: id === 'file-body' ? (overrides.bodyMime ?? 'text/html') : 'image/png',
-          size: 100,
-        })),
-      ),
-    } as never,
-    fakes.converter as never,
-    { info: () => undefined, warn: () => undefined, setContext: () => undefined } as never,
-  );
-  return { ...fakes, serviceRef: service };
-}
+import { BODY_PDF_NAME, LetterBodyPdfService } from './letter-body-pdf.service.js';
+import {
+  contentOf,
+  makeLetterBodyPdfFakes as makeFakes,
+  TEST_LETTER_UUID as UUID,
+} from './letter-body-pdf.service.fixtures.js';
 
 describe('PDF-копия тела письма («Основной документ письма» #56)', () => {
-  it('HTML-тело: печатный вид, cid-картинки ассетами, файл-вложение role body_pdf, событие выбора', async () => {
+  it('HTML-тело: печатный вид, cid-картинки ассетами (пустой contentId игнорируется), файл-вложение role body_pdf, событие выбора', async () => {
     const fakes = makeFakes({
       html: '<html><head><title>t</title></head><body>Привет <img src="cid:logo@x"></body></html>',
-      inline: [{ fileId: 'file-img1', contentId: 'logo@x' }],
+      inline: [
+        { fileId: 'file-img-empty', contentId: '' },
+        { fileId: 'file-img1', contentId: 'logo@x' },
+      ],
     });
     const result = await fakes.serviceRef.convert(UUID);
     expect(result).toBe('created');
@@ -256,7 +105,7 @@ describe('PDF-копия тела письма («Основной докуме�
     expect(fakes.ocrRequests).toHaveLength(0);
   });
 
-  it('обрывает поток и бросает ошибку, если тело превышает 10 МБ, а слишком большой ассет заменяет заглушкой (#1264)', async () => {
+  it('при теле > 10 МБ сразу ставит mailBodyPdfIssue и возвращает skipped без ретраев, а большой ассет заменяет заглушкой', async () => {
     const fakes = makeFakes({
       html: '<img src="cid:big">',
       inline: [{ fileId: 'file-img-big', contentId: 'big' }],
@@ -268,7 +117,11 @@ describe('PDF-копия тела письма («Основной докуме�
       name: 'body.html',
       size: bigBody.length,
     });
-    await expect(fakes.serviceRef.convert(UUID)).rejects.toThrow('Body too large');
+    expect(await fakes.serviceRef.convert(UUID)).toBe('skipped');
+    expect(fakes.converter.htmlToPdf).not.toHaveBeenCalled();
+    expect(fakes.repo.update).toHaveBeenCalledWith(expect.anything(), UUID, {
+      mailBodyPdfIssue: true,
+    });
 
     fakes.storage.get
       .mockResolvedValueOnce(contentOf('<img src="cid:big">'))
@@ -283,5 +136,71 @@ describe('PDF-копия тела письма («Основной докуме�
       .calls[0] as [string, HtmlPdfAsset[]];
     expect(html).toContain('data:image/png;base64,');
     expect(assets).toHaveLength(0);
+  });
+
+  it('отсекает тело > 10 МБ по метаданным без скачивания, а отсутствие файла ретраит ошибкой', async () => {
+    const fakes = makeFakes();
+    // Подменяем метаданные: size > 10 МБ → даже не дергаем storage.get.
+    const serviceWithHugeMeta = new LetterBodyPdfService(
+      fakes.repo as never,
+      { run: async (fn: (tx: unknown) => Promise<void>) => fn({}) } as never,
+      { emit: vi.fn() } as never,
+      fakes.storage as never,
+      {
+        refs: vi.fn(async () => [
+          { id: 'file-body', name: 'Текст письма.html', mime: 'text/html', size: 11 * 1024 * 1024 },
+        ]),
+      } as never,
+      fakes.converter as never,
+      { info: () => undefined, warn: () => undefined, setContext: () => undefined } as never,
+    );
+    expect(await serviceWithHugeMeta.convert(UUID)).toBe('skipped');
+    expect(fakes.storage.get).not.toHaveBeenCalled();
+    expect(fakes.repo.update).toHaveBeenCalledWith(expect.anything(), UUID, {
+      mailBodyPdfIssue: true,
+    });
+
+    // Отсутствующий объект в хранилище (транзиентный сбой) по-прежнему бросает для ретрая BullMQ.
+    fakes.storage.get.mockResolvedValueOnce(null);
+    await expect(fakes.serviceRef.convert(UUID)).rejects.toThrow('Body missing');
+  });
+
+  it('отбрасывает inline image/svg+xml и text/css (заменяет заглушкой, не шлёт в Gotenberg), пропуская растровый allow-list', async () => {
+    const fakes = makeFakes({
+      html: '<img src="cid:svg1"><img src="cid:css1"><img src="cid:ok1"><img src="cid:ico1">',
+      inline: [
+        { fileId: 'file-img-svg', contentId: 'svg1', mime: 'image/svg+xml' },
+        { fileId: 'file-img-css', contentId: 'css1', mime: 'text/css; charset=utf-8' },
+        { fileId: 'file-img-webp', contentId: 'ok1', mime: 'image/webp' },
+        { fileId: 'file-img-ico', contentId: 'ico1', mime: 'image/vnd.microsoft.icon' },
+      ],
+    });
+    expect(await fakes.serviceRef.convert(UUID)).toBe('created');
+    const [html, assets] = (fakes.converter.htmlToPdf as unknown as ReturnType<typeof vi.fn>).mock
+      .calls[0] as [string, HtmlPdfAsset[]];
+    expect(assets.map((a) => ({ name: a.name, mime: a.mime }))).toEqual([
+      { name: 'img-2.webp', mime: 'image/webp' },
+      { name: 'img-3.ico', mime: 'image/vnd.microsoft.icon' },
+    ]);
+    expect(html).not.toContain('.svg');
+    expect(html).not.toContain('.css');
+    expect(html).toContain('img-2.webp');
+    expect(html).toContain('img-3.ico');
+    expect(html).toContain('data:image/png;base64,');
+    // Запрещённые inline-ассеты даже не скачиваются из хранилища.
+    expect(fakes.storage.get).not.toHaveBeenCalledWith('file-img-svg');
+    expect(fakes.storage.get).not.toHaveBeenCalledWith('file-img-css');
+  });
+
+  it('ловит MailHtmlTooComplexError на AFE-бомбе и ставит mailBodyPdfIssue без ретраев BullMQ', async () => {
+    const payload1k = 'a'.repeat(1_000);
+    const afeBomb = `<p><a href="https://x.com/${payload1k}"><b title="${payload1k}"><i title="${payload1k}"><u title="${payload1k}"><s title="${payload1k}">1</p>${'<p>2</p>'.repeat(4_000)}`;
+    const fakes = makeFakes({ html: afeBomb });
+
+    expect(await fakes.serviceRef.convert(UUID)).toBe('skipped');
+    expect(fakes.converter.htmlToPdf).not.toHaveBeenCalled();
+    expect(fakes.repo.update).toHaveBeenCalledWith(expect.anything(), UUID, {
+      mailBodyPdfIssue: true,
+    });
   });
 });

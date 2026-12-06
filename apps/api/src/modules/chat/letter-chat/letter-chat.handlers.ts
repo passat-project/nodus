@@ -52,22 +52,7 @@ export class LetterParticipantsChatHandler extends handlerFor(
   CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
 ) {}
 @Injectable()
-export class LetterDeletedChatHandler {
-  static readonly eventType = CORRESPONDENCE_EVENTS.LETTER_DELETED;
-  constructor(
-    private readonly runner: LetterChatSyncRunner,
-    private readonly chat: LetterChatService,
-  ) {}
-
-  async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    await this.runner.run(event);
-    const letterId = event.payload.letterId;
-    if (typeof letterId === 'string') {
-      // ADR-0050 (#1250): при удалении письма чистим кэш OCR вложений его чата.
-      await this.chat.purgeAttachmentTexts(letterId);
-    }
-  }
-}
+export class LetterDeletedChatHandler extends handlerFor(CORRESPONDENCE_EVENTS.LETTER_DELETED) {}
 
 /** Поля письма, изменение которых меняет состав участников беседы (SEC-05). */
 const ROSTER_FIELDS = new Set([
@@ -78,7 +63,8 @@ const ROSTER_FIELDS = new Set([
   'confidential',
 ]);
 
-/** Правка темы, смена ролей и флага конфиденциальности письма (#55, SEC-05, #1250 ADR-0050). */
+/** Правка темы и ролей письма (#55, SEC-05).
+ *  Очистка кэша OCR вложений при конфиденциальности/удалении живёт в `ChatConfidentialFilesHandler`. */
 @Injectable()
 export class LetterUpdatedChatHandler {
   static readonly eventType = CORRESPONDENCE_EVENTS.LETTER_UPDATED;
@@ -88,12 +74,8 @@ export class LetterUpdatedChatHandler {
   ) {}
 
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    const payload = event.payload as unknown as LetterUpdatedPayload & { confidential?: unknown };
-    if (payload.confidential === true && typeof payload.letterId === 'string') {
-      // Независимо от флага `chat` сносим OCR-кэш вложений беседы ставшего конфиденциальным письма.
-      await this.chat.purgeAttachmentTexts(payload.letterId);
-    }
     if (!(await this.featureFlags.isEnabled('chat'))) return;
+    const payload = event.payload as unknown as LetterUpdatedPayload;
     if (payload.changes?.some((change) => ROSTER_FIELDS.has(change.field))) {
       await this.chat.sync(payload.letterId, event.actorId);
     }

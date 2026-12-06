@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { stripHighlightedAuthorPrefix } from './search-hit.mapper.js';
 import {
   clampSearchText,
   digitsOf,
@@ -42,5 +43,33 @@ describe('текст поисковой проекции (#952)', () => {
     const snippet = snippetAround('Поставка металлопроката на объект', 'миталлопрокат');
     expect(snippet).not.toContain('\u0001');
     expect(snippet.startsWith('Поставка')).toBe(true);
+  });
+
+  it('snippetAround не разрезает суррогатную пару UTF-16 на границах среза (#1269)', () => {
+    const emoji = '🚀';
+    const text = `${emoji.repeat(10)} смета ${emoji.repeat(10)}`;
+    const snippet = snippetAround(text, 'смета', 5);
+    expect(Buffer.from(snippet, 'utf8').toString('utf8')).toBe(snippet);
+    expect(snippet).toContain('\u0001смета\u0002');
+  });
+
+  it('stripHighlightedAuthorPrefix снимает дубль имени автора даже при подсветке внутри имени (#1269)', () => {
+    expect(stripHighlightedAuthorPrefix('Иванов Иван: Согласовали смету', 'Иванов Иван')).toBe(
+      'Согласовали смету',
+    );
+    expect(
+      stripHighlightedAuthorPrefix(
+        '\u0001Иванов\u0002 Иван: \u0001Смета\u0002 готова',
+        'Иванов Иван',
+      ),
+    ).toBe('\u0001Смета\u0002 готова');
+    expect(stripHighlightedAuthorPrefix('Петров П.: Другой автор', 'Иванов Иван')).toBe(
+      'Петров П.: Другой автор',
+    );
+    // Если подсветка открылась внутри имени и закрывается в теле — восстанавливает `\u0001` без висячего `\u0002`.
+    expect(
+      stripHighlightedAuthorPrefix('\u0001Иванов Иван: смета\u0002 готова', ' Иванов Иван '),
+    ).toBe('\u0001смета\u0002 готова');
+    expect(stripHighlightedAuthorPrefix('Без автора', null)).toBe('Без автора');
   });
 });

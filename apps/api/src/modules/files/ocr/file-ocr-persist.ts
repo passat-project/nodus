@@ -1,9 +1,12 @@
 import type { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
 import type { FileAccessRegistry } from '../../../core/ports/file-access.registry.js';
+import type { Prisma } from '../../../generated/prisma/client.js';
 import type { FileObjectRow } from '../files.repository.js';
 import type {
+  FileTextPageRow,
   FileTextPagesRepository,
+  LockedFileState,
   UpsertFileTextPageInput,
 } from '../text/file-text-pages.repository.js';
 import {
@@ -21,10 +24,105 @@ export interface FileOcrPersistDeps {
   eventBus: EventBus;
 }
 
+/** Безопасно читает страницы версии (устойчиво к неполным мокам в unit-тестах). */
+async function readPagesSafe(
+  pagesRepo: FileTextPagesRepository,
+  fileId: string,
+  version: number,
+  tx: Prisma.TransactionClient,
+  fallback: readonly UpsertFileTextPageInput[] = [],
+): Promise<FileTextPageRow[]> {
+  if (typeof pagesRepo.findByFileVersion !== 'function') return fallback.map((p) => ({ ...p }));
+  const rows = await pagesRepo.findByFileVersion(fileId, version, tx);
+  return rows.length > 0 ? rows : fallback.map((p) => ({ ...p }));
+}
+
+/** Безопасно читает сохранённое `totalPages` версии (устойчиво к неполным мокам в unit-тестах). */
+function readTotalPagesSafe(
+  pagesRepo: FileTextPagesRepository,
+  fileId: string,
+  version: number,
+  tx: Prisma.TransactionClient,
+): Promise<number | null> {
+  return typeof pagesRepo.findExtractTotalPages === 'function'
+    ? pagesRepo.findExtractTotalPages(fileId, version, tx)
+    : Promise.resolve(null);
+}
+
+/** Безопасно читает метаданные сводки версии (с фолбэком на `findExtractTotalPages` для моков). */
+async function readExtractMetaSafe(
+  pagesRepo: FileTextPagesRepository,
+  fileId: string,
+  version: number,
+  tx: Prisma.TransactionClient,
+): Promise<{
+  kind: 'pdf' | 'docx' | 'image';
+  totalPages: number | null;
+  contentSha256?: string | null;
+}> {
+  if (typeof pagesRepo.findExtractMeta === 'function') {
+    const meta = await pagesRepo.findExtractMeta(fileId, version, tx);
+    if (meta) return meta;
+  }
+  const totalPages = await readTotalPagesSafe(pagesRepo, fileId, version, tx);
+  return { kind: 'pdf', totalPages };
+}
+
+/** Сохраняет пересчитанную сводку OCR и при наличии готовых страниц эмитит `file.text_extracted`. */
+async function saveSummaryAndMaybeEmit(
+  deps: Pick<FileOcrPersistDeps, 'pagesRepo' | 'eventBus'>,
+  tx: Prisma.TransactionClient,
+  params: Parameters<typeof buildExtractSummaryFromPages>[0] & { emitEvent: boolean },
+): Promise<void> {
+  const summary = buildExtractSummaryFromPages(params);
+  await deps.pagesRepo.saveExtractSummary(summary, tx);
+  if (
+    params.emitEvent &&
+    summary.ocrStatus !== 'skipped' &&
+    params.pages.some((p) => p.ocrStatus === 'ready')
+  ) {
+    await emitFileTextExtracted(deps.eventBus, tx, {
+      fileId: params.fileId,
+      version: params.version,
+      kind: params.kind,
+      summary,
+      pages: params.pages,
+    });
+  }
+}
+
+/**
+ * Берёт `FOR UPDATE` на строке `file_objects` и проверяет допустимость записи внутри `tx`:
+ * - при удалении (`deletedAt`), карантине (`infected`) или вето приватности ADR-0050 сносит кэш;
+ * - при отсутствии строки или смене `version` (устаревший v1 против v2) отменяет запись, не трогая v2;
+ * - при успехе возвращает актуальное состояние `LockedFileState` (вкл. `version` для triage без версии).
+ */
+async function guardLockedFile(
+  deps: Pick<FileOcrPersistDeps, 'pagesRepo' | 'accessRegistry'>,
+  fileId: string,
+  expectedVersion: number | undefined,
+  tx: Prisma.TransactionClient,
+): Promise<LockedFileState | null> {
+  const locked = await deps.pagesRepo.lockFile(fileId, tx);
+  if (!locked) return null;
+  if (locked.deletedAt !== null || locked.scanStatus === 'infected') {
+    await deps.pagesRepo.deleteAllByFileIds([fileId], tx);
+    return null;
+  }
+  if (expectedVersion !== undefined && locked.version !== expectedVersion) {
+    return null;
+  }
+  if (await deps.accessRegistry.isTextDenied(fileId, tx)) {
+    await deps.pagesRepo.deleteAllByFileIds([fileId], tx);
+    return null;
+  }
+  return locked;
+}
+
 /**
  * Атомарно сохраняет страницы и сводку OCR под `lockFile`, перепроверяя приватность ADR-0050
- * внутри той же транзакции `tx` (#1264). При `emitEvent=true` публикует `file.text_extracted`
- * только если есть хотя бы одна готовая страница и итог не `skipped` (I9).
+ * и актуальность версии файла внутри той же транзакции `tx` (#1264). При `emitEvent=true` публикует
+ * `file.text_extracted` только если есть хотя бы одна готовая страница и итог не `skipped` (I9).
  */
 export async function persistOcrPagesTx(
   deps: FileOcrPersistDeps,
@@ -40,29 +138,21 @@ export async function persistOcrPagesTx(
   const { file, kind, totalPages, pages, contentSha256, emitEvent } = input;
   let aborted = false;
   await deps.txRunner.run(async (tx) => {
-    await deps.pagesRepo.lockFile(file.id, tx);
-    if (await deps.accessRegistry.isTextDenied(file.id, tx)) {
-      await deps.pagesRepo.deleteAllByFileIds([file.id], tx);
+    if (!(await guardLockedFile(deps, file.id, file.version, tx))) {
       aborted = true;
       return;
     }
     if (pages.length > 0) {
       await deps.pagesRepo.upsertPages(file.id, file.version, pages, tx);
     }
-    const allPages =
-      typeof deps.pagesRepo.findByFileVersion === 'function'
-        ? await deps.pagesRepo.findByFileVersion(file.id, file.version, tx)
-        : pages.map((p) => ({ ...p }));
-    const summaryPages = allPages.length > 0 ? allPages : pages.map((p) => ({ ...p }));
+    const summaryPages = await readPagesSafe(deps.pagesRepo, file.id, file.version, tx, pages);
     const existingTotal =
-      totalPages === null &&
-      kind !== 'docx' &&
-      typeof deps.pagesRepo.findExtractTotalPages === 'function'
-        ? await deps.pagesRepo.findExtractTotalPages(file.id, file.version, tx)
+      totalPages === null && kind !== 'docx'
+        ? await readTotalPagesSafe(deps.pagesRepo, file.id, file.version, tx)
         : null;
     const resolvedTotal =
       kind === 'docx' ? null : (totalPages ?? existingTotal ?? summaryPages.length);
-    const summary = buildExtractSummaryFromPages({
+    await saveSummaryAndMaybeEmit(deps, tx, {
       fileId: file.id,
       version: file.version,
       kind,
@@ -72,21 +162,8 @@ export async function persistOcrPagesTx(
       ocrError: summaryPages.some((p) => p.ocrStatus === 'failed')
         ? 'Часть страниц не удалось распознать'
         : null,
+      emitEvent,
     });
-    await deps.pagesRepo.saveExtractSummary(summary, tx);
-    if (
-      emitEvent &&
-      summary.ocrStatus !== 'skipped' &&
-      summaryPages.some((p) => p.ocrStatus === 'ready')
-    ) {
-      await emitFileTextExtracted(deps.eventBus, tx, {
-        fileId: file.id,
-        version: file.version,
-        kind,
-        summary,
-        pages: summaryPages,
-      });
-    }
   });
   return !aborted;
 }
@@ -110,28 +187,24 @@ export async function persistPdfTriageTx(
   let aborted = false;
   let remainingOcrPages: number[] = [];
   await deps.txRunner.run(async (tx) => {
-    await deps.pagesRepo.lockFile(file.id, tx);
-    if (await deps.accessRegistry.isTextDenied(file.id, tx)) {
-      await deps.pagesRepo.deleteAllByFileIds([file.id], tx);
+    if (!(await guardLockedFile(deps, file.id, file.version, tx))) {
       aborted = true;
       return;
     }
-    const existingPages =
-      typeof deps.pagesRepo.findByFileVersion === 'function'
-        ? await deps.pagesRepo.findByFileVersion(file.id, file.version, tx)
-        : [];
+    const existingPages = await readPagesSafe(deps.pagesRepo, file.id, file.version, tx);
     const merged = mergePdfTriageWithExisting(initialPages, ocrNeeded, existingPages);
     remainingOcrPages = merged.remainingOcrPages;
     if (merged.pagesToWrite.length > 0) {
       await deps.pagesRepo.upsertPages(file.id, file.version, merged.pagesToWrite, tx);
     }
-    const allPages =
-      typeof deps.pagesRepo.findByFileVersion === 'function'
-        ? await deps.pagesRepo.findByFileVersion(file.id, file.version, tx)
-        : merged.pagesToWrite.map((p) => ({ ...p }));
-    const summaryPages =
-      allPages.length > 0 ? allPages : merged.pagesToWrite.map((p) => ({ ...p }));
-    const summary = buildExtractSummaryFromPages({
+    const summaryPages = await readPagesSafe(
+      deps.pagesRepo,
+      file.id,
+      file.version,
+      tx,
+      merged.pagesToWrite,
+    );
+    await saveSummaryAndMaybeEmit(deps, tx, {
       fileId: file.id,
       version: file.version,
       kind: 'pdf',
@@ -141,22 +214,8 @@ export async function persistPdfTriageTx(
       ocrError: summaryPages.some((p) => p.ocrStatus === 'failed')
         ? 'Часть страниц не удалось распознать'
         : null,
+      emitEvent: remainingOcrPages.length === 0 || merged.hasReady,
     });
-    await deps.pagesRepo.saveExtractSummary(summary, tx);
-    const shouldEmit = remainingOcrPages.length === 0 || merged.hasReady;
-    if (
-      shouldEmit &&
-      summary.ocrStatus !== 'skipped' &&
-      summaryPages.some((p) => p.ocrStatus === 'ready')
-    ) {
-      await emitFileTextExtracted(deps.eventBus, tx, {
-        fileId: file.id,
-        version: file.version,
-        kind: 'pdf',
-        summary,
-        pages: summaryPages,
-      });
-    }
   });
   return { aborted, remainingOcrPages };
 }
@@ -177,60 +236,36 @@ export async function persistImageTriageTx(
   let aborted = false;
   let needsOcr = true;
   await deps.txRunner.run(async (tx) => {
-    await deps.pagesRepo.lockFile(file.id, tx);
-    if (await deps.accessRegistry.isTextDenied(file.id, tx)) {
-      await deps.pagesRepo.deleteAllByFileIds([file.id], tx);
+    if (!(await guardLockedFile(deps, file.id, file.version, tx))) {
       aborted = true;
       needsOcr = false;
       return;
     }
-    const existing =
-      typeof deps.pagesRepo.findByFileVersion === 'function'
-        ? await deps.pagesRepo.findByFileVersion(file.id, file.version, tx)
-        : [];
-    const existingTotal =
-      typeof deps.pagesRepo.findExtractTotalPages === 'function'
-        ? await deps.pagesRepo.findExtractTotalPages(file.id, file.version, tx)
-        : null;
+    const existing = await readPagesSafe(deps.pagesRepo, file.id, file.version, tx);
+    const existingTotal = await readTotalPagesSafe(deps.pagesRepo, file.id, file.version, tx);
     const allDone =
       existing.length > 0 &&
       existing.every((p) => p.ocrStatus === 'ready' || p.ocrStatus === 'skipped');
+    let summaryPages = existing;
     if (allDone) {
       needsOcr = false;
-      const summary = buildExtractSummaryFromPages({
-        fileId: file.id,
-        version: file.version,
-        kind: 'image',
-        totalPages: existingTotal ?? existing.length,
-        pages: existing,
-        contentSha256,
-        ocrError: null,
+    } else {
+      // Если уже есть готовые страницы (частичный многостраничный TIFF) — не затираем их `pending`.
+      const toPending = (page: number): UpsertFileTextPageInput => ({
+        page,
+        text: '',
+        source: 'ocr',
+        confidence: null,
+        ocrStatus: 'pending',
       });
-      await deps.pagesRepo.saveExtractSummary(summary, tx);
-      return;
+      const toWrite =
+        existing.length === 0
+          ? [toPending(1)]
+          : existing.filter((p) => p.ocrStatus === 'failed').map((p) => toPending(p.page));
+      if (toWrite.length > 0) await deps.pagesRepo.upsertPages(file.id, file.version, toWrite, tx);
+      summaryPages = await readPagesSafe(deps.pagesRepo, file.id, file.version, tx, toWrite);
     }
-    // Если уже есть готовые страницы (частичный многостраничный TIFF) — не затираем их `pending`.
-    const toWrite: UpsertFileTextPageInput[] =
-      existing.length === 0
-        ? [{ page: 1, text: '', source: 'ocr', confidence: null, ocrStatus: 'pending' }]
-        : existing
-            .filter((p) => p.ocrStatus === 'failed')
-            .map((p) => ({
-              page: p.page,
-              text: '',
-              source: 'ocr',
-              confidence: null,
-              ocrStatus: 'pending',
-            }));
-    if (toWrite.length > 0) {
-      await deps.pagesRepo.upsertPages(file.id, file.version, toWrite, tx);
-    }
-    const afterPages =
-      typeof deps.pagesRepo.findByFileVersion === 'function'
-        ? await deps.pagesRepo.findByFileVersion(file.id, file.version, tx)
-        : toWrite.map((p) => ({ ...p }));
-    const summaryPages = afterPages.length > 0 ? afterPages : toWrite.map((p) => ({ ...p }));
-    const summary = buildExtractSummaryFromPages({
+    await saveSummaryAndMaybeEmit(deps, tx, {
       fileId: file.id,
       version: file.version,
       kind: 'image',
@@ -238,8 +273,8 @@ export async function persistImageTriageTx(
       pages: summaryPages,
       contentSha256,
       ocrError: null,
+      emitEvent: false,
     });
-    await deps.pagesRepo.saveExtractSummary(summary, tx);
   });
   return { aborted, needsOcr };
 }
@@ -248,6 +283,8 @@ export async function persistImageTriageTx(
  * Фиксирует ошибку после исчерпания попыток BullMQ под `lockFile` в единой транзакции (#1246, #1264):
  * - перепроверяет `isTextDenied(fileId, tx)` (ADR-0050);
  * - пробрасывает `tx` в `markExtractFailed`, исключая self-deadlock на FK `file_objects`;
+ * - для `triage` при наличии уже готовых `ready`-страниц пересчитывает сводку (`partial`/`ready` + `ocrError`),
+ *   не затирая распознанный текст в `failed`;
  * - для `chunk` переводит в `failed` только упавшие страницы, сохраняя готовые и `totalPages`.
  */
 export async function markOcrJobFailedTx(
@@ -256,26 +293,46 @@ export async function markOcrJobFailedTx(
   reason: string,
 ): Promise<void> {
   await deps.txRunner.run(async (tx) => {
-    await deps.pagesRepo.lockFile(job.fileId, tx);
-    if (await deps.accessRegistry.isTextDenied(job.fileId, tx)) {
-      await deps.pagesRepo.deleteAllByFileIds([job.fileId], tx);
+    const locked = await guardLockedFile(deps, job.fileId, job.version, tx);
+    if (!locked) {
       return;
     }
     if (job.kind === 'triage') {
-      await deps.pagesRepo.markExtractFailed(job.fileId, reason, job.version, tx);
+      const effectiveVersion = job.version ?? locked.version;
+      const existingPages = await readPagesSafe(deps.pagesRepo, job.fileId, effectiveVersion, tx);
+      if (existingPages.some((p) => p.ocrStatus === 'ready')) {
+        const meta = await readExtractMetaSafe(deps.pagesRepo, job.fileId, effectiveVersion, tx);
+        await saveSummaryAndMaybeEmit(deps, tx, {
+          fileId: job.fileId,
+          version: effectiveVersion,
+          kind: meta.kind,
+          totalPages: meta.kind === 'docx' ? null : (meta.totalPages ?? existingPages.length),
+          pages: existingPages,
+          ...(meta.contentSha256 !== undefined ? { contentSha256: meta.contentSha256 } : {}),
+          ocrError: reason.slice(0, 300),
+          emitEvent: false,
+        });
+        return;
+      }
+      await deps.pagesRepo.markExtractFailed(job.fileId, reason, effectiveVersion, tx);
       return;
     }
-    await deps.pagesRepo.markPagesFailed(job.fileId, job.version, job.pages, tx);
+    // Для многостраничного изображения (TIFF/HEIC) `job.pages` всегда `[1]` — помечаем failed
+    // также все оставшиеся `pending`-страницы, чтобы они не зависли навсегда в `pending` (#1269).
+    let failedPages = job.pages;
+    if (job.fileKind === 'image') {
+      const before = await deps.pagesRepo.findByFileVersion(job.fileId, job.version, tx);
+      const pendingPages = before.filter((p) => p.ocrStatus === 'pending').map((p) => p.page);
+      failedPages = [...new Set([...job.pages, ...pendingPages])];
+    }
+    await deps.pagesRepo.markPagesFailed(job.fileId, job.version, failedPages, tx);
     const allPages = await deps.pagesRepo.findByFileVersion(job.fileId, job.version, tx);
     if (allPages.length === 0) {
       await deps.pagesRepo.markExtractFailed(job.fileId, reason, job.version, tx);
       return;
     }
-    const existingTotal =
-      typeof deps.pagesRepo.findExtractTotalPages === 'function'
-        ? await deps.pagesRepo.findExtractTotalPages(job.fileId, job.version, tx)
-        : null;
-    const summary = buildExtractSummaryFromPages({
+    const existingTotal = await readTotalPagesSafe(deps.pagesRepo, job.fileId, job.version, tx);
+    await saveSummaryAndMaybeEmit(deps, tx, {
       fileId: job.fileId,
       version: job.version,
       kind: job.fileKind,
@@ -283,16 +340,7 @@ export async function markOcrJobFailedTx(
       pages: allPages,
       contentSha256: job.contentSha256,
       ocrError: reason.slice(0, 300),
+      emitEvent: true,
     });
-    await deps.pagesRepo.saveExtractSummary(summary, tx);
-    if (allPages.some((p) => p.ocrStatus === 'ready')) {
-      await emitFileTextExtracted(deps.eventBus, tx, {
-        fileId: job.fileId,
-        version: job.version,
-        kind: job.fileKind,
-        summary,
-        pages: allPages,
-      });
-    }
   });
 }

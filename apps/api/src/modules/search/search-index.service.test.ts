@@ -110,10 +110,11 @@ describe('индексатор поисковой проекции (#952)', () =
     const repository = {
       apply: vi.fn().mockResolvedValue(undefined),
       remove: vi.fn().mockResolvedValue(undefined),
-      removeBySpace: vi.fn().mockResolvedValue(undefined),
+      removeBySpace: vi.fn().mockResolvedValue(['44444444-4444-4444-8444-444444444444']),
     };
     const chunksRepo = {
       deleteBySource: vi.fn().mockResolvedValue(1),
+      deleteBySources: vi.fn().mockResolvedValue(3),
       deleteBySpace: vi.fn().mockResolvedValue(3),
       deleteByFileIds: vi.fn().mockResolvedValue(2),
       deleteStaleAttachmentChunks: vi.fn().mockResolvedValue(0),
@@ -139,18 +140,19 @@ describe('индексатор поисковой проекции (#952)', () =
       '11111111-1111-4111-8111-111111111111',
       1,
     );
-    expect(chunksRepo.deleteBySource).toHaveBeenCalledWith(
-      'task',
+    expect(chunksRepo.deleteBySources).toHaveBeenCalledWith('task', [
       '22222222-2222-4222-8222-222222222222',
-    );
-    expect(chunksRepo.deleteBySource).toHaveBeenCalledWith(
-      'task',
       '33333333-3333-4333-8333-333333333333',
-    );
+    ]);
 
     await service.removeBySpace('space-1');
-    expect(chunksRepo.deleteBySpace).toHaveBeenCalledWith('space-1');
     expect(repository.removeBySpace).toHaveBeenCalledWith('space-1');
+    expect(chunksRepo.deleteBySources).toHaveBeenCalledWith('kb_page', [
+      '44444444-4444-4444-8444-444444444444',
+    ]);
+    expect(repository.removeBySpace.mock.invocationCallOrder[0]).toBeLessThan(
+      chunksRepo.deleteBySources.mock.invocationCallOrder.at(-1)!,
+    );
 
     await service.removeByFileIds(['f-1']);
     expect(chunksRepo.deleteByFileIds).toHaveBeenCalledWith(['f-1']);

@@ -18,48 +18,61 @@ import type { SearchSourceRow } from '../../core/ports/search-source.port.js';
 export class SearchIndexRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Одна транзакция на пачку: 500 строк скана — атомарно. */
+  /**
+   * Одна транзакция на пачку: 100 строк — атомарно.
+   * Детерминированный порядок `(type ASC, id ASC)` совпадает с `FOR SHARE OF d` в
+   * `buildLockNonConfidentialDocsSql` и исключает deadlock `40P01` (#1269).
+   */
   async apply(documents: readonly SearchSourceRow[]): Promise<void> {
     if (documents.length === 0) return;
-    await this.prisma.$transaction(async (tx) => {
-      for (const doc of documents) {
-        await tx.$executeRaw(Prisma.sql`
-          INSERT INTO search_documents (
-            source_type, source_id, title, body, keywords, project_id, space_id, conversation_id,
-            counterparty_id, author_id, participant_ids, attachment_file_ids, confidential, registered, acl_kind,
-            payload, source_created_at, source_updated_at, indexed_at
-          ) VALUES (
-            ${doc.type}, ${doc.id}::uuid, ${doc.title}, ${doc.body}, ${doc.keywords},
-            ${doc.projectId}::uuid, ${doc.spaceId ?? null}::uuid, ${doc.conversationId}::uuid,
-            ${doc.counterpartyId}::uuid,
-            ${doc.authorId}::uuid, ${this.uuidArray(doc.participantIds)},
-            ${this.uuidArray(doc.attachmentFileIds ?? [])},
-            ${doc.confidential}, ${doc.registered}, ${doc.aclKind},
-            ${JSON.stringify(doc.payload)}::jsonb, ${doc.sourceCreatedAt}, ${doc.sourceUpdatedAt},
-            CURRENT_TIMESTAMP
-          )
-          ON CONFLICT (source_type, source_id) DO UPDATE SET
-            title = EXCLUDED.title,
-            body = EXCLUDED.body,
-            keywords = EXCLUDED.keywords,
-            project_id = EXCLUDED.project_id,
-            space_id = EXCLUDED.space_id,
-            conversation_id = EXCLUDED.conversation_id,
-            counterparty_id = EXCLUDED.counterparty_id,
-            author_id = EXCLUDED.author_id,
-            participant_ids = EXCLUDED.participant_ids,
-            attachment_file_ids = EXCLUDED.attachment_file_ids,
-            confidential = EXCLUDED.confidential,
-            registered = EXCLUDED.registered,
-            acl_kind = EXCLUDED.acl_kind,
-            payload = EXCLUDED.payload,
-            source_created_at = EXCLUDED.source_created_at,
-            source_updated_at = EXCLUDED.source_updated_at,
-            indexed_at = CURRENT_TIMESTAMP
-          WHERE EXCLUDED.source_updated_at >= search_documents.source_updated_at
-        `);
-      }
-    });
+    const sorted = [...documents].sort(
+      (a, b) =>
+        (a.type < b.type ? -1 : a.type > b.type ? 1 : 0) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
+    await this.prisma.$transaction(
+      async (tx) => {
+        for (const doc of sorted) {
+          await tx.$executeRaw(Prisma.sql`
+            INSERT INTO search_documents (
+              source_type, source_id, title, body, keywords, project_id, space_id, conversation_id,
+              counterparty_id, author_id, participant_ids, attachment_file_ids, confidential, registered, acl_kind,
+              payload, source_created_at, source_updated_at, indexed_at
+            ) VALUES (
+              ${doc.type}, ${doc.id}::uuid, ${doc.title}, ${doc.body}, ${doc.keywords},
+              ${doc.projectId}::uuid, ${doc.spaceId ?? null}::uuid, ${doc.conversationId}::uuid,
+              ${doc.counterpartyId}::uuid,
+              ${doc.authorId}::uuid, ${this.uuidArray(doc.participantIds)},
+              ${this.uuidArray(doc.attachmentFileIds ?? [])},
+              ${doc.confidential}, ${doc.registered}, ${doc.aclKind},
+              ${JSON.stringify(doc.payload)}::jsonb, ${doc.sourceCreatedAt}, ${doc.sourceUpdatedAt},
+              CURRENT_TIMESTAMP
+            )
+            ON CONFLICT (source_type, source_id) DO UPDATE SET
+              title = EXCLUDED.title,
+              body = EXCLUDED.body,
+              keywords = EXCLUDED.keywords,
+              project_id = EXCLUDED.project_id,
+              space_id = EXCLUDED.space_id,
+              conversation_id = EXCLUDED.conversation_id,
+              counterparty_id = EXCLUDED.counterparty_id,
+              author_id = EXCLUDED.author_id,
+              participant_ids = EXCLUDED.participant_ids,
+              attachment_file_ids = EXCLUDED.attachment_file_ids,
+              confidential = EXCLUDED.confidential,
+              registered = EXCLUDED.registered,
+              acl_kind = EXCLUDED.acl_kind,
+              payload = EXCLUDED.payload,
+              source_created_at = EXCLUDED.source_created_at,
+              source_updated_at = EXCLUDED.source_updated_at,
+              indexed_at = CURRENT_TIMESTAMP
+            WHERE EXCLUDED.source_updated_at >= search_documents.source_updated_at
+          `);
+        }
+      },
+      // Таймаут согласован с `SYNC_TX_TIMEOUT_MS` (30 с) при ожидании снятия `FOR SHARE OF d` (#1269).
+      { timeout: 30_000 },
+    );
   }
 
   /** Tombstone: источника больше нет — удалить строку, но только если она не
@@ -73,12 +86,39 @@ export class SearchIndexRepository {
     `);
   }
 
-  /** Удаляет все индексированные статьи указанной базы знаний (при архивации БЗ, #1208). */
-  async removeBySpace(spaceId: string): Promise<void> {
-    await this.prisma.$executeRaw(Prisma.sql`
-      DELETE FROM search_documents
-      WHERE source_type = 'kb_page' AND space_id = ${spaceId}::uuid
-    `);
+  /**
+   * Атомарно и идемпотентно удаляет индексированные статьи БЗ и их векторные чанки (при архивации БЗ, #1208, #1269):
+   * два отдельных SQL-оператора в одной `READ COMMITTED` транзакции — первый лочит `ORDER BY source_id ASC FOR UPDATE`
+   * и сносит `search_documents`, а второй получает свежий MVCC-снимок ПОСЛЕ коммита всех ожидающих `syncSourceChunks`
+   * (в отличие от single-snapshot data-modifying CTE в PG §7.8.2) и гарантированно сносит все чанки без сирот в HNSW.
+   */
+  async removeBySpace(spaceId: string): Promise<string[]> {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const rows = await tx.$queryRaw<Array<{ source_id: string }>>(Prisma.sql`
+          WITH doomed AS (
+            SELECT source_id
+            FROM search_documents
+            WHERE source_type = 'kb_page' AND space_id = ${spaceId}::uuid
+            ORDER BY source_id ASC
+            FOR UPDATE
+          )
+          DELETE FROM search_documents d
+          USING doomed
+          WHERE d.source_type = 'kb_page' AND d.source_id = doomed.source_id
+          RETURNING d.source_id
+        `);
+        const removedIds = rows.map((row) => row.source_id);
+        if (removedIds.length > 0) {
+          await tx.$executeRaw(Prisma.sql`
+            DELETE FROM search_chunks
+            WHERE source_type = 'kb_page' AND source_id = ANY(${removedIds}::uuid[])
+          `);
+        }
+        return removedIds;
+      },
+      { timeout: 30_000 },
+    );
   }
 
   async count(): Promise<number> {

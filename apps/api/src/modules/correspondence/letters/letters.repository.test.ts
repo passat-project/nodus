@@ -153,3 +153,25 @@ describe('LettersRepository.projectIdOf (#634)', () => {
     ).resolves.toBeNull();
   });
 });
+
+describe('LettersRepository.bodyPdfBacklog', () => {
+  it('читает кандидатов строго из таблиц модуля без JOIN file_objects, с mail_body_pdf_issue = false и LIMIT', async () => {
+    const queryRaw = vi.fn().mockResolvedValue([
+      { letter_id: 'letter-1', body_file_id: 'file-1' },
+      { letter_id: 'letter-2', body_file_id: 'file-2' },
+    ]);
+    const repo = new LettersRepository({ $queryRaw: queryRaw } as never);
+
+    await expect(repo.bodyPdfBacklog()).resolves.toEqual([
+      { letterId: 'letter-1', bodyFileId: 'file-1' },
+      { letterId: 'letter-2', bodyFileId: 'file-2' },
+    ]);
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const [sqlStrings, ...values] = queryRaw.mock.calls[0] as [readonly string[], ...unknown[]];
+    const sql = sqlStrings.join('?');
+    expect(sql).not.toContain('file_objects');
+    expect(sql).toContain('l.mail_body_pdf_issue = false');
+    expect(sql).toContain('LIMIT ?');
+    expect(values).toEqual([500]);
+  });
+});

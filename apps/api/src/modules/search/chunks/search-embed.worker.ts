@@ -9,6 +9,7 @@ import {
 } from '../../../core/ports/embedding-provider.port.js';
 import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
+import { ChatEpisodeEmbedService } from './chat-episode-embed.service.js';
 import {
   SEARCH_EMBED_QUEUE,
   SEARCH_EMBED_QUEUE_PREFIX,
@@ -35,6 +36,7 @@ export class SearchEmbedWorker implements OnModuleInit, OnModuleDestroy {
   constructor(
     @Inject(EMBEDDING_PROVIDER) private readonly embeddings: EmbeddingProvider,
     private readonly embedService: SearchEmbedService,
+    private readonly chatEpisodeEmbed: ChatEpisodeEmbedService,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(SearchEmbedWorker.name);
@@ -68,8 +70,7 @@ export class SearchEmbedWorker implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(
         {
           jobId: job?.id,
-          sourceType: job?.data?.sourceType,
-          sourceId: job?.data?.sourceId,
+          kind: job?.data?.kind ?? 'source',
           err: error,
         },
         'Ошибка фоновой векторизации search-embed',
@@ -78,9 +79,28 @@ export class SearchEmbedWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   private async handleJob(job: Job<SearchEmbedJobData>): Promise<void> {
+    const data = job.data;
+    if (data.kind === 'chat-episode') {
+      await this.chatEpisodeEmbed.processChatEpisode(
+        {
+          conversationId: data.conversationId,
+          threadRootId: data.threadRootId,
+          pivotMessageId: data.pivotMessageId,
+        },
+        this.shutdownController.signal,
+      );
+      return;
+    }
+    if (data.kind === 'chat-conversation-backfill') {
+      await this.chatEpisodeEmbed.processConversationBackfill(
+        data.conversationId,
+        this.shutdownController.signal,
+      );
+      return;
+    }
     await this.embedService.processSource(
-      job.data.sourceType,
-      job.data.sourceId,
+      data.sourceType,
+      data.sourceId,
       this.shutdownController.signal,
     );
   }

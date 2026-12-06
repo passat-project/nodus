@@ -216,18 +216,23 @@ export class LettersRepository {
     });
   }
 
-  /** Backfill конвертации: живые почтовые письма с телом, но без PDF-копии
-   *  (приняты до конвейера или при отказавшем конвертере). */
-  async bodyPdfBacklog(): Promise<string[]> {
-    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
-      SELECT l.id FROM letters l
+  /** Backfill конвертации: живые почтовые письма с телом без PDF-копии и без флага
+   *  `mail_body_pdf_issue` (строго по таблицам модуля `correspondence`, без cross-module JOIN). */
+  async bodyPdfBacklog(limit = 500): Promise<{ letterId: string; bodyFileId: string }[]> {
+    const safeLimit = Math.max(1, Math.min(2000, Math.trunc(limit)));
+    const rows = await this.prisma.$queryRaw<{ letter_id: string; body_file_id: string }[]>`
+      SELECT l.id AS letter_id, body.file_id AS body_file_id FROM letters l
       JOIN letter_attachments body ON body.letter_id = l.id AND body.role = 'body'
-      WHERE l.deleted_at IS NULL AND l.mail_parse_issue = false
+      WHERE l.deleted_at IS NULL
+        AND l.mail_parse_issue = false
+        AND l.mail_body_pdf_issue = false
         AND NOT EXISTS (
           SELECT 1 FROM letter_attachments pdf
           WHERE pdf.letter_id = l.id AND pdf.role = 'body_pdf'
-        )`;
-    return rows.map((row) => row.id);
+        )
+      ORDER BY l.created_at DESC, l.id DESC
+      LIMIT ${safeLimit}`;
+    return rows.map((row) => ({ letterId: row.letter_id, bodyFileId: row.body_file_id }));
   }
 
   /** Выбор основного документа звездой: новые роли за один раз —

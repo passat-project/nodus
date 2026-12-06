@@ -163,6 +163,47 @@ describe('SearchSemanticService: деградация, таймауты, AbortSi
     for (const release of resolvers) release();
     await Promise.allSettled([p1, p2]);
     expect(logger.warn).toHaveBeenCalledTimes(5);
+
+    // Изоляция отказа лексической ноги (например, SEARCH_TIMEOUT на длинном вопросе): векторная нога всё равно возвращает результат (#1269).
+    const lexTimeoutRepo = {
+      search: vi.fn(async () => {
+        throw new Error('SEARCH_TIMEOUT');
+      }),
+      findVectorCandidates: vi.fn(async () => [
+        {
+          sourceType: 'kb_page' as const,
+          sourceId: KB_ID,
+          fileId: null,
+          page: null,
+          headingSlug: null,
+          headingPath: null,
+          contextPrefix: '[БЗ]',
+          content: 'Свайный фундамент корпуса Б',
+          similarity: 0.91,
+          fileKind: null,
+        },
+      ]),
+      findSemanticDocsByKeys: vi.fn(async () => [
+        {
+          source_type: 'kb_page',
+          source_id: KB_ID,
+          title: 'Регламент фундаментов',
+          body: 'Свайный фундамент корпуса Б',
+          payload: { spaceId: 's-1', spaceKind: 'corp', pathLabel: 'Стандарты' },
+          source_created_at: NOW,
+          author_id: null,
+          participant_ids: [],
+          recent_hit: false,
+        },
+      ]),
+    };
+    const lexIsoSvc = new SearchSemanticService(lexTimeoutRepo as never, okEmbed, okRerank, logger);
+    const lexIsoRes = await lexIsoSvc.search(makeParams());
+    expect(lexIsoRes.degraded).toBe(false);
+    if (!lexIsoRes.degraded) {
+      expect(lexIsoRes.rows).toHaveLength(1);
+      expect(lexIsoRes.rows[0]?.source_id).toBe(KB_ID);
+    }
   });
 
   it('SearchService: mode=instant не вызывает semantic, а сбой mode=semantic мягко откатывает в instant', async () => {

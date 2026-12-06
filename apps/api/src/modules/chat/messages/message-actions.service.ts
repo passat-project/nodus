@@ -93,17 +93,6 @@ export class MessageActionsService {
             userId,
           )
         : [];
-    // ADR-0050 (#1264): проверяем конфиденциальность исходной беседы ДО tx (чтобы не
-    // занимать второе соединение пула внутри tx); отказ — ПОСЛЕ проверки членства (без оракула).
-    const sourceConfidential =
-      targetConversationId !== body.sourceConversationId
-        ? await isConfidentialConversation(
-            this.conversations,
-            this.letterChat,
-            this.taskChat,
-            body.sourceConversationId,
-          )
-        : false;
     return this.txRunner.run(async (tx) => {
       const membership = await this.conversations.findMembership(targetConversationId, userId, tx);
       if (!membership) throw DomainException.notFound('Conversation not found');
@@ -124,8 +113,34 @@ export class MessageActionsService {
       if (!(await this.conversations.findMembership(body.sourceConversationId, userId, tx))) {
         throw DomainException.notFound('Conversation not found');
       }
-      if (sourceConfidential) {
-        throw DomainException.forbidden('Forwarding from confidential conversations is forbidden');
+      // ADR-0050 (#1264, #1269): симметричный запрет пересылки из/в конфиденциальные беседы
+      // проверяем ВНУТРИ транзакции `tx` (после проверки членства — без оракула), закрывая
+      // TOCTOU-окно со сменой `confidential = true` и оставаясь на одном соединении пула.
+      if (targetConversationId !== body.sourceConversationId) {
+        const sourceConfidential = await isConfidentialConversation(
+          this.conversations,
+          this.letterChat,
+          this.taskChat,
+          body.sourceConversationId,
+          tx,
+        );
+        if (sourceConfidential) {
+          throw DomainException.forbidden(
+            'Forwarding from confidential conversations is forbidden',
+          );
+        }
+        const targetConfidential = await isConfidentialConversation(
+          this.conversations,
+          this.letterChat,
+          this.taskChat,
+          targetConversationId,
+          tx,
+        );
+        if (targetConfidential) {
+          throw DomainException.forbidden(
+            'Forwarding into confidential conversations is forbidden',
+          );
+        }
       }
       const conversation = await this.conversations.findTypeAndPermissions(
         targetConversationId,

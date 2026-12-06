@@ -186,18 +186,18 @@ export class ConversationsRepository {
     return row ? { ...row, readerAccess: true } : null;
   }
 
-  /** Задача беседы (#433): по ней проверяется «решающий ли зритель». */
-  async findTaskId(conversationId: string): Promise<string | null> {
-    const row = await this.prisma.conversation.findUnique({
+  /** Задача беседы (#433, ADR-0050): проверка «решающего зрителя» и конфиденциальности (поддерживает `tx`). */
+  async findTaskId(conversationId: string, tx?: TransactionClient): Promise<string | null> {
+    const row = await this.client(tx).conversation.findUnique({
       where: { id: conversationId },
       select: { taskId: true },
     });
     return row?.taskId ?? null;
   }
 
-  /** Письмо беседы `type='letter'` (ADR-0050, #1250): проверка запрета OCR ДО транзакции. */
-  async findLetterId(conversationId: string): Promise<string | null> {
-    const row = await this.prisma.conversation.findUnique({
+  /** Письмо беседы `type='letter'` (ADR-0050, #1250): проверка запрета OCR и пересылки (поддерживает `tx`). */
+  async findLetterId(conversationId: string, tx?: TransactionClient): Promise<string | null> {
+    const row = await this.client(tx).conversation.findUnique({
       where: { id: conversationId },
       select: { type: true, letterId: true },
     });

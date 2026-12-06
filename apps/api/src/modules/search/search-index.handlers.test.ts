@@ -32,6 +32,7 @@ const event = (type: string, payload: Record<string, unknown>) =>
 const runnerWith = () => {
   const index = {
     indexIds: vi.fn().mockResolvedValue(undefined),
+    indexMessageEvent: vi.fn().mockResolvedValue(undefined),
     removeIds: vi.fn().mockResolvedValue(undefined),
     removeByFileIds: vi.fn().mockResolvedValue(undefined),
     indexByFile: vi.fn().mockResolvedValue(undefined),
@@ -82,11 +83,13 @@ describe('обработчики outbox → проекция поиска (#952)
     await runner.run(event(DIRECTORY_EVENTS.USER_DEACTIVATED, { userId: 'u1' }));
     expect(index.indexIds.mock.calls).toEqual([
       ['task', ['t1']],
-      ['message', ['m1']],
-      ['message', ['m2']],
       ['letter', ['l1']],
       ['project', ['p1']],
       ['employee', ['u1']],
+    ]);
+    expect(index.indexMessageEvent.mock.calls).toEqual([
+      ['m1', 'edited', { conversationId: null, threadRootId: null }],
+      ['m2', 'edited', { conversationId: null, threadRootId: null }],
     ]);
   });
 
@@ -143,12 +146,22 @@ describe('обработчики outbox → проекция поиска (#952)
     await runner.run(
       event(CHAT_EVENTS.VOICE_TRANSCRIBED, { messageId: 'm-1', transcriptStatus: 'ready' }),
     );
-    expect(index.indexIds.mock.calls).toEqual([['message', ['m-1']]]);
+    expect(index.indexMessageEvent.mock.calls).toEqual([
+      ['m-1', 'edited', { conversationId: null }],
+    ]);
   });
 
   it('смена конфиденциальности или удаление письма переиндексирует беседу и удаляет чанки по fileIds (ADR-0050, #1250, #1251)', async () => {
     const { index, runner } = runnerWith();
     await runner.run(event(CORRESPONDENCE_EVENTS.LETTER_UPDATED, { letterId: 'l-open' }));
+    // Правка темы при наличии `changes` без `confidential` не должна запускать бэкфилл беседы (#1269).
+    await runner.run(
+      event(CORRESPONDENCE_EVENTS.LETTER_UPDATED, {
+        letterId: 'l-subject-only',
+        confidential: false,
+        changes: [{ field: 'subject', from: 'A', to: 'B' }],
+      }),
+    );
     expect(index.indexMessagesByLetter).not.toHaveBeenCalled();
     expect(index.removeByFileIds).not.toHaveBeenCalled();
 

@@ -53,17 +53,42 @@ export class SearchIndexRunner {
         return;
       }
 
-      // Правка вопроса/вариантов опроса меняет текст сообщения в индексе.
-      case CHAT_EVENTS.MESSAGE_SENT:
+      // События чата (#1269): FTS и вложения обновляются сразу, текстовые эпизоды — с debounce.
+      case CHAT_EVENTS.MESSAGE_SENT: {
+        const messageId = text(payload['messageId']);
+        if (!messageId) return;
+        return this.index.indexMessageEvent(messageId, 'created', {
+          conversationId: text(payload['conversationId']),
+          threadRootId: text(payload['threadRootId']),
+        });
+      }
       case CHAT_EVENTS.MESSAGE_EDITED:
-      case CHAT_EVENTS.MESSAGE_DELETED:
-      case CHAT_EVENTS.POLL_EDITED:
-        return this.one('message', text(payload['messageId']));
+      case CHAT_EVENTS.POLL_EDITED: {
+        const messageId = text(payload['messageId']);
+        if (!messageId) return;
+        return this.index.indexMessageEvent(messageId, 'edited', {
+          conversationId: text(payload['conversationId']),
+          threadRootId: text(payload['threadRootId']),
+        });
+      }
+      case CHAT_EVENTS.MESSAGE_DELETED: {
+        const messageId = text(payload['messageId']);
+        if (!messageId) return;
+        return this.index.indexMessageEvent(messageId, 'deleted', {
+          conversationId: text(payload['conversationId']),
+        });
+      }
 
-      // Готовая расшифровка голосового (#1241) добавляет текст в поиск `Ctrl+K`.
-      case CHAT_EVENTS.VOICE_TRANSCRIBED:
+      // Готовая расшифровка голосового (#1241, #1269): режим `'edited'` даёт точечный `pivotMessageId`
+      // и пересобирает тред, если голосовое было корнем треда (работает даже для старых сообщений).
+      case CHAT_EVENTS.VOICE_TRANSCRIBED: {
         if (payload['transcriptStatus'] !== 'ready') return;
-        return this.one('message', text(payload['messageId']));
+        const messageId = text(payload['messageId']);
+        if (!messageId) return;
+        return this.index.indexMessageEvent(messageId, 'edited', {
+          conversationId: text(payload['conversationId']),
+        });
+      }
 
       case CORRESPONDENCE_EVENTS.LETTER_RECEIVED:
       case CORRESPONDENCE_EVENTS.LETTER_REGISTERED:
@@ -78,21 +103,25 @@ export class SearchIndexRunner {
         const letterId = text(payload['letterId']);
         if (!letterId) return;
         await this.index.indexIds('letter', [letterId]);
-        // ADR-0050 (#1250, #1251, #1264): смена конфиденциальности (в обе стороны!) или удаление
-        // письма переиндексирует сообщения беседы письма и синхронно чистит чанки вложений при включении/удалении.
+        // ADR-0050 (#1250, #1251, #1264, #1269): `LETTER_UPDATED` несёт `changes: [{ field, from, to }]`;
+        // при наличии `changes` реагируем только на реальное изменение `confidential`, избегая лишнего
+        // бэкфилла беседы при правке темы с `confidential: false` в payload.
+        const rawChanges = Array.isArray(payload['changes']) ? payload['changes'] : null;
+        const confidentialChange = rawChanges?.find(
+          (c): c is { field?: unknown; to?: unknown } =>
+            typeof c === 'object' &&
+            c !== null &&
+            (c as { field?: unknown }).field === 'confidential',
+        );
         const letterFields = stringArray(payload['fields']);
-        const letterChanges = Array.isArray(payload['changes'])
-          ? (payload['changes'] as { field?: unknown }[])
-          : [];
-        const confidentialToggled =
-          typeof payload['confidential'] === 'boolean' ||
-          letterFields.includes('confidential') ||
-          letterChanges.some((c) => c?.field === 'confidential');
+        const confidentialToggled = rawChanges
+          ? confidentialChange !== undefined
+          : typeof payload['confidential'] === 'boolean' || letterFields.includes('confidential');
+        const markedConfidential = rawChanges
+          ? confidentialChange?.to === true || confidentialChange?.to === 'true'
+          : payload['confidential'] === true;
         if (event.type === CORRESPONDENCE_EVENTS.LETTER_DELETED || confidentialToggled) {
-          if (
-            event.type === CORRESPONDENCE_EVENTS.LETTER_DELETED ||
-            payload['confidential'] === true
-          ) {
+          if (event.type === CORRESPONDENCE_EVENTS.LETTER_DELETED || markedConfidential) {
             const fileIds = stringArray(payload['fileIds']);
             if (fileIds.length > 0) await this.index.removeByFileIds(fileIds);
           }
@@ -108,8 +137,9 @@ export class SearchIndexRunner {
         return;
       }
 
-      // Очистка кэша текста (ADR-0050, #1264): синхронно сносит чанки по `fileIds` во всех
-      // сущностях (включая ранее пересланные копии сообщений) и переиндексирует их проекции.
+      // Очистка кэша текста (ADR-0050, #1264, #1269): сносим чанки по `fileIds`, обновляем `attachment_file_ids`
+      // в `search_documents` (сериализуется с `FOR SHARE OF d` в `syncSourceChunks`) и выполняем повторный
+      // контрольный снос по `fileIds` — закрывает оба окна гонки при пересланных вложениях.
       case FILE_EVENTS.TEXT_PURGED: {
         const fileIds = stringArray(payload['fileIds']);
         if (fileIds.length > 0) {
@@ -117,6 +147,7 @@ export class SearchIndexRunner {
           for (const fileId of fileIds) {
             await this.index.indexByFile(fileId);
           }
+          await this.index.removeByFileIds(fileIds);
         }
         return;
       }

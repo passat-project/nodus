@@ -3,6 +3,7 @@ import { FILE_EVENTS } from '@nodus/contracts';
 
 import {
   emitAttachmentsOcrRequested,
+  isConfidentialConversation,
   isConfidentialLetterConversation,
 } from './messages-send-prepare.js';
 
@@ -55,12 +56,13 @@ describe('emitAttachmentsOcrRequested (#1250)', () => {
     );
   });
 
-  it('isConfidentialLetterConversation возвращает true для беседы конфиденциального письма (ADR-0050)', async () => {
+  it('isConfidentialLetterConversation и isConfidentialConversation работают fail-closed и пробрасывают tx (ADR-0050)', async () => {
     const convRepo = {
       findLetterId: vi
         .fn()
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce('letter-open')
+        .mockResolvedValueOnce('letter-secret')
         .mockResolvedValueOnce('letter-secret'),
     };
     const letterChat = {
@@ -72,6 +74,27 @@ describe('emitAttachmentsOcrRequested (#1250)', () => {
     expect(await isConfidentialLetterConversation(convRepo, letterChat, 'conv-group')).toBe(false);
     expect(await isConfidentialLetterConversation(convRepo, letterChat, 'conv-open')).toBe(false);
     expect(await isConfidentialLetterConversation(convRepo, letterChat, 'conv-secret')).toBe(true);
-    expect(await isConfidentialLetterConversation(convRepo, undefined, 'conv-secret')).toBe(false);
+    // Fail-closed: при наличии letterId отсутствие порта letterChat трактуется как конфиденциально.
+    expect(await isConfidentialLetterConversation(convRepo, undefined, 'conv-secret')).toBe(true);
+
+    // Fail-closed для задачи при отсутствии taskChat и проброс `tx` в репозиторий и порты.
+    const tx = { tag: 'tx-conf' } as never;
+    const taskRepo = {
+      findLetterId: vi.fn(async () => null),
+      findTaskId: vi.fn(async () => 'task-1'),
+    };
+    expect(await isConfidentialConversation(taskRepo, letterChat, undefined, 'conv-task', tx)).toBe(
+      true,
+    );
+    expect(taskRepo.findLetterId).toHaveBeenCalledWith('conv-task', tx);
+    expect(taskRepo.findTaskId).toHaveBeenCalledWith('conv-task', tx);
+
+    const taskChat = {
+      confidentialTaskIds: vi.fn(async () => new Set<string>()),
+    };
+    expect(await isConfidentialConversation(taskRepo, letterChat, taskChat, 'conv-task', tx)).toBe(
+      false,
+    );
+    expect(taskChat.confidentialTaskIds).toHaveBeenCalledWith(['task-1'], tx);
   });
 });

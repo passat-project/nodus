@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,9 +30,17 @@ import { LetterBodyPdfQueue } from './body-pdf/letter-body-pdf.queue.js';
 import { LetterThreadingService } from '../letters/letter-threading.service.js';
 import { LettersRepository } from '../letters/letters.repository.js';
 import type { MailClient } from './mail-client.port.js';
+import { waitForStreamsClosed } from './mail-parser.helpers.js';
 import type { ParsedMail } from './mail-parser.service.js';
 import { MAIL_RECEPTION_CONFIG, type MailReceptionConfig } from './mail-reception.config.js';
 import { MailParserService } from './mail-parser.service.js';
+import {
+  MAIL_SPOOL_IDLE_TIMEOUT_MS,
+  MAIL_SPOOL_MAX_TIMEOUT_MS,
+  spoolMailSource,
+} from './mail-source-spool.js';
+
+export { MAIL_SPOOL_IDLE_TIMEOUT_MS, MAIL_SPOOL_MAX_TIMEOUT_MS };
 
 /** Системный автор приёма почты: createdBy и владелец файлов — plain UUID
  *  без FK (у письма нет FK на directory). */
@@ -77,53 +85,43 @@ export class MailLetterWriter {
     /** Курсор — той же транзакцией, что и письмо (Р3). */
     onLastUid: (tx: TransactionClient, uid: bigint) => Promise<void>,
   ): Promise<LetterWriteOutcome> {
-    const raw = await client.source(uid, this.reception.sourceMaxBytes);
-    if (!raw) return { advance: true, created: false };
+    // Создаём временную директорию ДО `client.source()`, чтобы не открывать окно обрыва
+    // потока между стартом скачивания IMAP и подпиской на события в `spool()`.
     const dir = await mkdtemp(join(tmpdir(), 'nodus-mail-'));
     const emlPath = join(dir, 'letter.eml');
     try {
-      const emlBytes = await this.spool(raw.content, emlPath);
+      // Передаём `sourceMaxBytes + 1`, чтобы отличить ровно-предельное письмо от тихо
+      // усечённого `LimitedPassthrough` внутри imapflow.
+      const raw = await client.source(uid, this.reception.sourceMaxBytes + 1);
+      if (!raw) return { advance: true, created: false };
+      const emlBytes = await spoolMailSource(raw, emlPath, {
+        maxBytes: this.reception.sourceMaxBytes,
+      });
       const internalDate = (await client.internalDateOf(uid)) ?? new Date();
-      const outcome = await this.parser.parse(createReadStream(emlPath), async (messageId) =>
-        messageId ? !(await this.repo.mailMessageIdTaken(messageId)) : true,
+      const truncatedSource = emlBytes > this.reception.sourceMaxBytes;
+      const outcome = await this.parser.parse(
+        createReadStream(emlPath),
+        async (messageId) => (messageId ? !(await this.repo.mailMessageIdTaken(messageId)) : true),
+        {
+          emlSizeBytes: emlBytes,
+          workDir: dir,
+          maxAttachments: truncatedSource ? 0 : LETTER_LIMITS.mailFiles,
+        },
       );
       // Дубль Message-ID: не создано ни строки, ни байта в хранилище.
       if (outcome.skipped) return { advance: true, created: false };
-      await this.persist(outcome.mail!, uid, internalDate, emlPath, emlBytes, onLastUid);
+      const mail = outcome.mail!;
+      // Усечённый по потолку `.eml` мог оборвать вложения на середине — не сохраняем
+      // обрезанные файлы в S3 и не отправляем битый PDF в OCR.
+      if (truncatedSource) {
+        mail.attachments = [];
+        mail.parseIssue = true;
+      }
+      await this.persist(mail, uid, internalDate, emlPath, emlBytes, onLastUid);
       return { advance: true, created: true };
     } finally {
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }
-  }
-
-  /** Спул исходника на диск с потолком хранилища: сверх — письмо всё равно
-   *  разбираем по обрезанному файлу (parseIssue), .eml не храним (Р12).
-   *  Ручной backpressure: пауза источника, пока диск не освободился. */
-  private async spool(content: Readable, path: string): Promise<number> {
-    const out = createWriteStream(path, { flags: 'wx' });
-    let bytes = 0;
-    let capped = false;
-    await new Promise<void>((resolve, reject) => {
-      const settle = (error?: Error): void => {
-        if (error) reject(error);
-        else resolve();
-      };
-      content.on('data', (chunk: Buffer) => {
-        bytes += chunk.length;
-        if (bytes > this.reception.sourceMaxBytes) {
-          capped = true;
-          content.destroy();
-          out.end(() => settle());
-          return;
-        }
-        if (!out.write(chunk)) content.pause();
-      });
-      content.on('end', () => out.end(() => settle()));
-      content.on('error', settle);
-      out.on('drain', () => content.resume());
-      out.on('error', settle);
-    });
-    return capped ? this.reception.sourceMaxBytes + 1 : bytes;
   }
 
   private async persist(
@@ -146,6 +144,7 @@ export class MailLetterWriter {
 
     const storageIncomplete =
       mail.parseIssue ||
+      mail.attachmentsTruncated ||
       emlBytes > this.reception.sourceMaxBytes ||
       mail.attachments.length > LETTER_LIMITS.mailFiles;
 
@@ -167,12 +166,19 @@ export class MailLetterWriter {
       contentId: string | null = null,
       inline = false,
     ): Promise<void> => {
-      const { fileId } = await this.storage.save(
-        { ownerId: MAIL_SYSTEM_USER_ID, name, mime, size },
-        content,
-      );
-      saved.push(fileId);
-      rows.push({ fileId, role, sortOrder: order++, contentId, inline });
+      try {
+        const { fileId } = await this.storage.save(
+          { ownerId: MAIL_SYSTEM_USER_ID, name, mime, size },
+          content,
+        );
+        saved.push(fileId);
+        rows.push({ fileId, role, sortOrder: order++, contentId, inline });
+      } catch (error) {
+        if (!content.destroyed) content.destroy();
+        // Ждём закрытия файлового ReadStream до rm(dir) в finally — защита от EBUSY на Windows.
+        await waitForStreamsClosed([content]);
+        throw error;
+      }
     };
 
     try {
@@ -205,17 +211,24 @@ export class MailLetterWriter {
         );
       }
       const keep = mail.parseIssue ? [] : mail.attachments.slice(0, LETTER_LIMITS.mailFiles);
-      const pdfIndex = mail.attachments.findIndex(
-        (attachment) => !attachment.inline && attachment.mime === 'application/pdf',
+      const pdfIndex = keep.findIndex(
+        (attachment) =>
+          !attachment.inline &&
+          (attachment.mime.toLowerCase() === 'application/pdf' ||
+            attachment.filename.toLowerCase().endsWith('.pdf')),
       );
-      const mainFileId = pdfIndex >= 0 && pdfIndex < keep.length ? keep[pdfIndex] : null;
+      const mainFileId = pdfIndex >= 0 ? keep[pdfIndex] : null;
       for (const attachment of keep) {
+        // Читаем по одному вложению из временного файла в `workDir` без загрузки всех в RAM.
+        const stream = attachment.filePath
+          ? createReadStream(attachment.filePath)
+          : Readable.from([attachment.content!]);
         await put(
           attachment === mainFileId ? 'main' : 'attachment',
           attachment.filename,
           attachment.mime,
-          attachment.content.length,
-          Readable.from([attachment.content]),
+          attachment.size,
+          stream,
           attachment.contentId,
           attachment.inline,
         );

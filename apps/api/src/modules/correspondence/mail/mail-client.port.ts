@@ -23,6 +23,11 @@ export interface MailSourceStream {
   /** RFC822.SIZE всего письма — заявленный размер сохраняемого .eml. */
   expectedSize: number;
   content: Readable;
+  /**
+   * Освобождает блокировку почтового ящика после завершения чтения (или обрыва)
+   * потока `content`. Идемпотентна: повторный вызов безопасен.
+   */
+  release: () => void;
 }
 
 export interface MailClient {

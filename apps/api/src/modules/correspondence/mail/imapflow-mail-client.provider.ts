@@ -1,8 +1,13 @@
+import type { Readable } from 'node:stream';
+
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { ImapFlow } from 'imapflow';
 
 import type { MailClient, MailSourceStream, MailboxStatus } from './mail-client.port.js';
 import { MAIL_RECEPTION_CONFIG, type MailReceptionConfig } from './mail-reception.config.js';
+
+/** Размер чанка IMAP FETCH при скачивании исходника письма: 1 МБ вместо дефолтных 64 КБ. */
+const IMAP_DOWNLOAD_CHUNK_SIZE = 1024 * 1024;
 
 /**
  * Реализация MAIL_CLIENT на imapflow (ADR-0035): одно долгоживущее
@@ -15,6 +20,8 @@ import { MAIL_RECEPTION_CONFIG, type MailReceptionConfig } from './mail-receptio
 export class ImapFlowMailClientProvider implements MailClient, OnModuleDestroy {
   private client: ImapFlow | null = null;
   private connecting: Promise<void> | null = null;
+  /** Монотонный счётчик закрытий: отсекает гонку `close()`/`onModuleDestroy()` во время `connect()`. */
+  private generation = 0;
   private existsCallback: (() => void) | null = null;
   private closeCallback: (() => void) | null = null;
 
@@ -27,7 +34,15 @@ export class ImapFlowMailClientProvider implements MailClient, OnModuleDestroy {
   async connect(): Promise<void> {
     if (this.connected) return;
     if (this.connecting) return this.connecting;
-    this.connecting = (async () => {
+    if (this.client && !this.client.usable) {
+      // Старый клиент потерял пригодность без события `close` — явно закрываем до нового подключения,
+      // обнуляя ссылку заранее, чтобы его `close` не запустил ложный реконнект.
+      const stale = this.client;
+      this.client = null;
+      stale.close();
+    }
+    const gen = this.generation;
+    const task = (async () => {
       const { host, port, user, password } = this.config.imap!;
       const client = new ImapFlow({
         host,
@@ -39,32 +54,52 @@ export class ImapFlowMailClientProvider implements MailClient, OnModuleDestroy {
         emitLogs: false,
       });
       client.on('close', () => {
+        // Реагируем только на разрыв активного подключённого клиента, чтобы штатный
+        // `close()` или очистка после неуспешного `connect()` не запускали ложный реконнект.
+        if (this.client !== client) return;
         this.client = null;
         this.closeCallback?.();
       });
       client.on('error', () => {
         // Причина придёт следом `close` — там один обработчик реконнекта.
       });
-      await client.connect();
-      this.client = client;
-      // INBOX выбран постоянно — только тогда сервер толкает exists (IDLE).
-      await client.mailboxOpen('INBOX', { readOnly: true });
-      if (this.existsCallback) this.armExists(client);
+      try {
+        await client.connect();
+        if (gen !== this.generation) {
+          throw new Error('IMAP connection aborted by close()');
+        }
+        // INBOX выбран постоянно — только тогда сервер толкает exists (IDLE).
+        await client.mailboxOpen('INBOX', { readOnly: true });
+        if (gen !== this.generation) {
+          throw new Error('IMAP connection aborted by close()');
+        }
+        if (this.existsCallback) this.armExists(client);
+        this.client = client;
+      } catch (error) {
+        await client.logout().catch(() => client.close());
+        throw error;
+      }
     })().finally(() => {
-      this.connecting = null;
+      if (this.connecting === task) this.connecting = null;
     });
-    return this.connecting;
+    this.connecting = task;
+    return task;
   }
 
+  /**
+   * Закрывает текущее IMAP-соединение (например при выключении рубильника `mail-reception`).
+   * Подписки `closeCallback` и `existsCallback` сохраняются, чтобы повторное включение
+   * флага восстановило IDLE и авто-реконнект без перезапуска сервиса.
+   */
   async close(): Promise<void> {
+    this.generation += 1;
+    this.connecting = null;
     const client = this.client;
     this.client = null;
-    // DATA-14: НЕ сбрасываем `closeCallback` и `existsCallback` при штатном
-    // переподключении / переключении фичефлага — они регистрируются один раз
-    // при старте MailInboxService и должны продолжить работать после нового connect().
     await client?.logout().catch(() => client?.close());
   }
 
+  /** Окончательное завершение провайдера при остановке модуля: сбрасывает колбэки и закрывает сокет. */
   async onModuleDestroy(): Promise<void> {
     this.closeCallback = null;
     this.existsCallback = null;
@@ -159,20 +194,47 @@ export class ImapFlowMailClientProvider implements MailClient, OnModuleDestroy {
     }
   }
 
+  /**
+   * Скачивает исходник письма стримом, удерживая блокировку ящика `INBOX` до
+   * полного чтения (или обрыва) потока `content`. Потребитель обязан вызвать
+   * `release()` в `finally`, чтобы не блокировать последующие IMAP-команды.
+   */
   async source(uid: bigint, maxBytes: number): Promise<MailSourceStream | null> {
     const client = this.require();
     const lock = await client.getMailboxLock('INBOX', { readOnly: true });
+    let released = false;
+    let streamRef: Readable | null = null;
+    // Идемпотентное освобождение блокировки: сначала уничтожаем недочитанный поток,
+    // чтобы imapflow сбросил `_openDownloads` и `fetchAllParts` не зависал, затем отпускаем lock.
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      if (streamRef && !streamRef.destroyed && !streamRef.readableEnded) {
+        streamRef.destroy();
+      }
+      lock.release();
+    };
     try {
       // Полное сообщение — сырой RFC822 (декодирование частей не для .eml):
-      // без part, опции — третьим аргументом.
+      // без part, опции — третьим аргументом (чанк 1 МБ ускоряет скачивание крупных писем).
       const { meta, content } = await client.download(uid, undefined, {
         uid: true,
         maxBytes,
+        chunkSize: IMAP_DOWNLOAD_CHUNK_SIZE,
       });
-      if (!content) return null;
-      return { expectedSize: meta?.expectedSize ?? 0, content };
-    } finally {
-      lock.release();
+      if (!content) {
+        release();
+        return null;
+      }
+      streamRef = content;
+      // Страховка: при завершении, закрытии или ошибке потока lock отпустится сам.
+      content.once('end', release);
+      content.once('close', release);
+      content.once('error', release);
+      return { expectedSize: meta?.expectedSize ?? 0, content, release };
+    } catch (error) {
+      release();
+      throw error;
     }
   }
 }

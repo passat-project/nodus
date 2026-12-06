@@ -48,7 +48,7 @@ describe('search-rrf (#1252): RRF, калибровка, Confidence Gate и matc
     expect(calibrateRelevanceScore(Number.NaN)).toBe(0);
   });
 
-  it('buildRerankPassage чистит маркеры сниппета, использует лучший чанк и обрезает до 1500 знаков', () => {
+  it('buildRerankPassage чистит маркеры сниппета, использует лучший чанк и обрезает до 1050 знаков', () => {
     const chunk: VectorCandidateChunk = {
       sourceType: 'kb_page',
       sourceId: 'p-1',
@@ -85,7 +85,26 @@ describe('search-rrf (#1252): RRF, калибровка, Confidence Gate и matc
       undefined,
     );
     expect(longPassage).toHaveLength(SEMANTIC_PASSAGE_MAX_CHARS);
+    // Суррогатная пара эмодзи на границе `SEMANTIC_PASSAGE_MAX_CHARS` не рассекается (валидный UTF-16/JSON для rerank).
+    const emojiPassage = buildRerankPassage(
+      { title: 'Чат', body: '🔥'.repeat(700), body_headline: '' },
+      undefined,
+    );
+    const lastCode = emojiPassage.charCodeAt(emojiPassage.length - 1);
+    expect(lastCode < 0xd800 || lastCode > 0xdbff).toBe(true);
     expect(buildRerankPassage({ title: '', body: '', body_headline: '' }, undefined)).toBe('—');
+
+    // Лексический хит по вложению (`[стр. 5]`) + текстовый `vecChunk` (без fileId) не ослепляет реранкер (#1269).
+    const attPassage = buildRerankPassage(
+      {
+        title: '',
+        body: 'тело',
+        body_headline: `[стр. 5] ${SEARCH_SNIPPET_START}договор${SEARCH_SNIPPET_END} подряда`,
+      },
+      { ...chunk, sourceType: 'message', fileId: null, content: 'Иванов: скинул файл' },
+    );
+    expect(attPassage).toContain('[стр. 5] договор подряда');
+    expect(attPassage).toContain('Иванов: скинул файл');
   });
 
   it('applyConfidenceGate отсекает векторный шум < 0.35 без rankLex, но оставляет лексические и >= 0.35', () => {
@@ -221,6 +240,20 @@ describe('search-rrf (#1252): RRF, калибровка, Confidence Gate и matc
       matchSource: 'kb_section',
       matchMeta: { headingSlug: 'vykhody', headingTitle: 'Выходы' },
     });
+
+    // Если у статьи БЗ лексический сниппет уже указал `[стр. 5]`, `kb_section` НЕ перебивает вложение (#1269).
+    expect(
+      resolveMatchSourceAndMeta(
+        {
+          source_type: 'kb_page',
+          payload: {},
+          title_hit: false,
+          body_hit: true,
+          body_headline: '[стр. 5] Совпадение внутри PDF-приложения',
+        },
+        { vecChunk: kbChunk, rankLex: 1 },
+      ),
+    ).toEqual({ matchSource: 'attachment_pdf', matchMeta: { page: 5 } });
 
     // Голосовое, найденное в `mode=semantic` по смыслу (vecChunk без fileId, rankLex=null), получает `'voice'`.
     const voiceChunk: VectorCandidateChunk = {

@@ -10,6 +10,7 @@ import type {
   SaveFileTextExtractInput,
   UpsertFileTextPageInput,
 } from '../text/file-text-pages.repository.js';
+import { FileTextError } from '../text/file-text.config.js';
 import { triagePageText } from '../text/file-text.triage.js';
 import { priorityForSource, type FileOcrConfig, type OcrSourceKind } from './file-ocr.config.js';
 import type { FileOcrQueue } from './file-ocr.queue.js';
@@ -199,6 +200,8 @@ export function splitOcrChunks(
 /**
  * Потоково читает файл из объектного хранилища с жёстким лимитом размера
  * и одновременно вычисляет SHA-256 (для контентной дедупликации OCR).
+ * При превышении `maxBytes` немедленно обрывает поток и бросает терминальную
+ * `FileTextError('FILE_TEXT_TOO_LARGE')`, чтобы BullMQ не делал бесполезные ретраи.
  */
 export async function readStreamWithSha256(
   stream: Readable,
@@ -212,7 +215,7 @@ export async function readStreamWithSha256(
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
       total += buf.length;
       if (total > maxBytes) {
-        throw new Error(`File exceeds OCR max size limit (${maxBytes} bytes)`);
+        throw new FileTextError('FILE_TEXT_TOO_LARGE');
       }
       hash.update(buf);
       chunks.push(buf);

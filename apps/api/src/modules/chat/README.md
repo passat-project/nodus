@@ -81,7 +81,9 @@ payload `chat.message_sent` отдаёт оба поля модулю notificati
 бесед с mute-флагами читается чужими модулями через read-порт
 `CHAT_MEMBERSHIP_READER` (ADR-0012, chat-ports.module); живость сообщений
 (мягкое удаление, #267) — read-порт `CHAT_MESSAGE_LIVENESS` (SQL-предикат
-живости для pack-time фильтра журнала уведомлений).
+живости для pack-time фильтра журнала уведомлений); скоупы эпизодов и тредов
+для векторной индексации `search_chunks` (#1269) — read-порт `CHAT_EPISODE_READER`
+(проверяет конфиденциальность/удаление родительских писем и задач по ADR-0050).
 
 #177 (ревизия модели 05.10): молния — простой тоггл `urgent` (подтверждение
 ознакомления выпилено решением владельца); непрочитавшим модуль notifications
@@ -536,6 +538,6 @@ Excel — `PollExportService` (ADR-0061): листы «Итоги», «Голо�
 - **Приватность чатов конфиденциальных писем и задач (ADR-0050, #1250, #1264):**
   - В беседах `type = 'letter'` и `type = 'task'` конфиденциальных и удалённых сущностей (`LETTER_CHAT_READER.textDeniedLetterIds`, `TASK_CHAT_READER.confidentialTaskIds` — обе fail-closed) `MessagesService` не публикует `file.ocr_requested`.
   - Контрибьюторы `LetterChatConfidentialFileAccess` и `TaskChatConfidentialFileAccess` выставляют `textDenied: true` и `isTextDenied(fileId, tx?) = true` — фоновый OCR и `GET /files/:id/text` заблокированы при сохранении доступа участников к просмотру самого файла.
-  - `MessageActionsService.forward` запрещает пересылку сообщений из конфиденциальных бесед писем и задач в другие беседы (`403` после проверки членства — без оракула).
-  - При смене флага `confidential = true` или удалении письма/задачи (`LetterChatService`/`TaskChatService.purgeAttachmentTexts`), а также при удалении сообщения или отвязке вложения при правке (`MessagesDeleteService`, `purgeOrphanAttachmentsAfterEdit`) очищается кэш текста через `FILE_TEXT_PURGER` (с публикацией `file.text_purged`, сносом `search_chunks` по `fileIds` и переиндексацией, в т.ч. ранее пересланных копий).
+  - `MessageActionsService.forward` симметрично запрещает пересылку сообщений **из** конфиденциальных бесед писем и задач в другие беседы, а также **в** конфиденциальные беседы (`403` после проверки членства — без оракула и без превращения чужих общих файлов в запрещённые по ADR-0050).
+  - При смене флага `confidential = true` или удалении письма/задачи (`ChatConfidentialFilesHandler` на события `correspondence.letter_updated|deleted`, `task.updated|deleted`), при удалении сообщения или отвязке вложения при правке (`MessagesDeleteService`, `purgeOrphanAttachmentsAfterEdit`) очищается кэш текста через `FILE_TEXT_PURGER` (с публикацией `file.text_purged`, сносом `search_chunks` по `fileIds` и переиндексацией, в т.ч. ранее пересланных копий).
 - **Поисковая проекция (`MessageSearchSourceProvider`):** заполняет `attachmentFileIds` для постраничного FTS/trigram поиска по `file_text_pages`, отсекает файлы с `FileAccessRegistry.filterTextDenied`, подмешивает краткие выдержки через порт `FILE_TEXT_READER` и поддерживает `loadByFile(fileId)` (переиндексация после `file.text_extracted`/`file.text_purged`). Для сообщений бесед конфиденциальных писем и задач выставляется `confidential: true` и `attachmentFileIds: []` без выдержек OCR; сообщения удалённых писем и задач отдаются как tombstone.

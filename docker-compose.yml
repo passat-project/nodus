@@ -527,11 +527,12 @@ services:
     networks: [nodus_net]
     profiles: [caddy]
 
-  # Локальный GPU-движок транскрибации голосовых (#1241, GigaAM v3 ONNX CUDA, I11):
+  # Локальный движок транскрибации голосовых (#1241, GigaAM v3 ONNX, I11):
   # OpenAI-совместимый `POST /v1/audio/transcriptions` (и `WS /v1/realtime` для #898).
-  # По умолчанию выгружает модель из VRAM после 10 мин простоя (`MODEL_IDLE_TIMEOUT=600`),
-  # освобождая память для других локальных моделей. Изолирован в `nodus_internal` без
-  # портов наружу; для первичной загрузки весов в том `nodus_stt_cache` см. README chat.
+  # По умолчанию работает на CPU без GPU-проброса в compose (`STT_DEVICE=cpu`, `NVIDIA_VISIBLE_DEVICES=void` —
+  # 0 МБ VRAM и запуск на хостах без GPU); для GPU-режима нужен отдельный compose override с `devices`.
+  # Выгружает модель после 10 мин простоя (`MODEL_IDLE_TIMEOUT=600`).
+  # Изолирован в `nodus_internal` без портов наружу; для первичной загрузки весов в том `nodus_stt_cache` см. README chat.
   stt:
     image: ${STT_IMAGE:-vvpreo/up-and-run-stt:cuda12@sha256:f51c77fcd8be686d5645fd5c56d2f110739228e5a9180b1323313d239dcca80e}
     container_name: nodus_stt
@@ -544,20 +545,17 @@ services:
       PORT: '9007'
       GIGAAM_MODELS: ${STT_GIGAAM_MODELS:-v3_e2e_ctc}
       DEFAULT_LANGUAGE: ru
-      DEVICE: ${STT_DEVICE:-cuda}
+      # По умолчанию CPU без GPU-проброса в compose (0 МБ VRAM — исключает CUDA OOM на 6 ГБ GTX 1660 Ti рядом с ai-search;
+      # для GPU-режима на 12+ ГБ VRAM нужен отдельный compose override с `deploy.resources.reservations.devices`, #1269).
+      DEVICE: ${STT_DEVICE:-cpu}
+      # Скрываем GPU от CUDA-рантайма по умолчанию, чтобы onnxruntime не занимал 300–500 МБ VRAM и контейнер стартовал без GPU.
+      NVIDIA_VISIBLE_DEVICES: ${STT_NVIDIA_VISIBLE_DEVICES:-void}
       CUDA_MEM_LIMIT_MB: ${STT_CUDA_MEM_LIMIT_MB:-2048}
       MODEL_IDLE_TIMEOUT: ${STT_MODEL_IDLE_TIMEOUT:-600}
       VAD_CHUNKING: ${STT_VAD_CHUNKING:-true}
       AUTH_TOKEN: ${STT_AUTH_TOKEN:-}
     volumes:
       - nodus_stt_cache:/app/data
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
     healthcheck:
       test:
         [

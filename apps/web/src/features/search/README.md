@@ -46,7 +46,8 @@ API — `GET /api/v1/search`, контракт — `packages/contracts/src/searc
   `period`, `sort`, `semanticAvailable`). Закрытие сбрасывает `query`; кеш `semanticAvailable`
   удерживается в сессии (не мигает при очистке/ошибках); выход/смена пользователя
   (`model/search-session.ts`, AUD-005) сбрасывает весь стор.
-- `model/use-smart-search.ts` — `useDelayedFlag` (порог показа спиннеров/скелетонов > 300 мс).
+- `model/use-smart-search.ts` — `useDelayedFlag` (порог показа спиннеров/скелетонов > 300 мс) и
+  `useStableSemanticFacets` (удерживает счётчики фасетов при переключении вкладок в `mode=semantic`).
 - `api/search-api.ts` — `useSearchResults` (`useInfiniteQuery` с `options.enabled` и условным
   `placeholderData`, сбрасываемым при `enabled: false` или смене `conversationId`; для
   `mode=semantic` лимит `25`, `periodToFrom` переводит `day`/`week`/… в ISO-момент локальной

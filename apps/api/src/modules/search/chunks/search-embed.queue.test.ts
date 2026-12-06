@@ -56,7 +56,12 @@ vi.mock('../../../core/redis/redis-connection.js', () => ({
   createRedisClient: bullMocks.createRedisClient,
 }));
 
-import { SEARCH_EMBED_PRIORITY, SearchEmbedQueue } from './search-embed.queue.js';
+import {
+  CHAT_EMBED_DEBOUNCE_MS,
+  CHAT_EMBED_EDIT_DEBOUNCE_MS,
+  SEARCH_EMBED_PRIORITY,
+  SearchEmbedQueue,
+} from './search-embed.queue.js';
 import { SearchEmbedWorker } from './search-embed.worker.js';
 
 const mockLogger = { setContext: vi.fn(), warn: vi.fn(), info: vi.fn(), error: vi.fn() };
@@ -82,7 +87,12 @@ describe('SearchEmbedQueue и SearchEmbedWorker (#1251)', () => {
     expect(bullMocks.createRedisClient).not.toHaveBeenCalled();
     await queue.onModuleDestroy();
 
-    const worker = new SearchEmbedWorker(disabled as never, {} as never, mockLogger as never);
+    const worker = new SearchEmbedWorker(
+      disabled as never,
+      {} as never,
+      {} as never,
+      mockLogger as never,
+    );
     worker.onModuleInit();
     expect(bullMocks.createRedisClient).not.toHaveBeenCalled();
     await worker.onModuleDestroy();
@@ -95,7 +105,7 @@ describe('SearchEmbedQueue и SearchEmbedWorker (#1251)', () => {
     expect(await queue.enqueueSource('kb_page', 'page-1', SEARCH_EMBED_PRIORITY.fresh)).toBe(true);
     expect(bullMocks.queueAdd).toHaveBeenCalledWith(
       'embed-source',
-      { sourceType: 'kb_page', sourceId: 'page-1' },
+      { kind: 'source', sourceType: 'kb_page', sourceId: 'page-1' },
       expect.objectContaining({
         jobId: 'embed-kb_page-page-1',
         priority: 1,
@@ -115,7 +125,7 @@ describe('SearchEmbedQueue и SearchEmbedWorker (#1251)', () => {
     expect(await queue.enqueueSource('kb_page', 'page-active', 1)).toBe(true);
     expect(bullMocks.queueAdd).toHaveBeenLastCalledWith(
       'embed-source',
-      { sourceType: 'kb_page', sourceId: 'page-active' },
+      { kind: 'source', sourceType: 'kb_page', sourceId: 'page-active' },
       expect.objectContaining({
         jobId: 'embed-rerun-kb_page-page-active',
         delay: 500,
@@ -132,9 +142,70 @@ describe('SearchEmbedQueue и SearchEmbedWorker (#1251)', () => {
     expect(removeFailed).toHaveBeenCalledOnce();
     expect(bullMocks.queueAdd).toHaveBeenLastCalledWith(
       'embed-source',
-      { sourceType: 'kb_page', sourceId: 'page-failed' },
+      { kind: 'source', sourceType: 'kb_page', sourceId: 'page-failed' },
       expect.objectContaining({ jobId: 'embed-kb_page-page-failed' }),
     );
+
+    // Debounce 2 мин для хвоста беседы, 5 с для окна правки и бэкфилл беседы (#1269).
+    expect(await queue.enqueueChatEpisode({ conversationId: 'conv-1', threadRootId: null })).toBe(
+      true,
+    );
+    expect(bullMocks.queueAdd).toHaveBeenLastCalledWith(
+      'embed-chat-episode',
+      { kind: 'chat-episode', conversationId: 'conv-1', threadRootId: null },
+      expect.objectContaining({
+        jobId: 'embed-chat-tail-conv-1',
+        delay: CHAT_EMBED_DEBOUNCE_MS,
+      }),
+    );
+    expect(
+      await queue.enqueueChatEpisode({
+        conversationId: 'conv-1',
+        threadRootId: null,
+        pivotMessageId: 'msg-9',
+        delayMs: CHAT_EMBED_EDIT_DEBOUNCE_MS,
+      }),
+    ).toBe(true);
+    expect(bullMocks.queueAdd).toHaveBeenLastCalledWith(
+      'embed-chat-episode',
+      {
+        kind: 'chat-episode',
+        conversationId: 'conv-1',
+        threadRootId: null,
+        pivotMessageId: 'msg-9',
+      },
+      expect.objectContaining({
+        jobId: 'embed-chat-win-conv-1-msg-9',
+        delay: CHAT_EMBED_EDIT_DEBOUNCE_MS,
+      }),
+    );
+    expect(await queue.enqueueChatConversationBackfill('conv-1')).toBe(true);
+    expect(bullMocks.queueAdd).toHaveBeenLastCalledWith(
+      'embed-chat-backfill',
+      { kind: 'chat-conversation-backfill', conversationId: 'conv-1' },
+      expect.objectContaining({
+        jobId: 'embed-chat-backfill-conv-1',
+        priority: SEARCH_EMBED_PRIORITY.backfill,
+      }),
+    );
+
+    // Если в треде уже ждёт 2-минутный delayed-джоб, edit/delete с 5 с обязан вызвать changeDelay(5000) (#1269).
+    const changeDelay = vi.fn(async () => undefined);
+    bullMocks.queueGetJob.mockResolvedValueOnce({
+      getState: async () => 'delayed',
+      delay: CHAT_EMBED_DEBOUNCE_MS,
+      timestamp: Date.now(),
+      changeDelay,
+      remove: vi.fn(),
+    } as never);
+    expect(
+      await queue.enqueueChatEpisode({
+        conversationId: 'conv-1',
+        threadRootId: 'root-1',
+        delayMs: CHAT_EMBED_EDIT_DEBOUNCE_MS,
+      }),
+    ).toBe(true);
+    expect(changeDelay).toHaveBeenCalledWith(CHAT_EMBED_EDIT_DEBOUNCE_MS);
 
     await queue.onModuleDestroy();
     expect(bullMocks.queueClose).toHaveBeenCalledOnce();
@@ -144,7 +215,16 @@ describe('SearchEmbedQueue и SearchEmbedWorker (#1251)', () => {
   it('воркер отключает heartbeat, обрабатывает job через SearchEmbedService и логирует failed', async () => {
     const enabled = { isAvailable: () => true };
     const service = { processSource: vi.fn(async () => ({ status: 'updated' })) };
-    const worker = new SearchEmbedWorker(enabled as never, service as never, mockLogger as never);
+    const chatService = {
+      processChatEpisode: vi.fn(async () => ({ status: 'updated' })),
+      processConversationBackfill: vi.fn(async () => ({ status: 'updated' })),
+    };
+    const worker = new SearchEmbedWorker(
+      enabled as never,
+      service as never,
+      chatService as never,
+      mockLogger as never,
+    );
     worker.onModuleInit();
 
     expect(bullMocks.createRedisClient).toHaveBeenCalledWith(
@@ -160,6 +240,20 @@ describe('SearchEmbedQueue и SearchEmbedWorker (#1251)', () => {
     expect(service.processSource).toHaveBeenCalledWith(
       'kb_page',
       'page-1',
+      expect.any(AbortSignal),
+    );
+    await processor({
+      data: { kind: 'chat-episode', conversationId: 'conv-1', threadRootId: null },
+    });
+    expect(chatService.processChatEpisode).toHaveBeenCalledWith(
+      { conversationId: 'conv-1', threadRootId: null, pivotMessageId: undefined },
+      expect.any(AbortSignal),
+    );
+    await processor({
+      data: { kind: 'chat-conversation-backfill', conversationId: 'conv-1' },
+    });
+    expect(chatService.processConversationBackfill).toHaveBeenCalledWith(
+      'conv-1',
       expect.any(AbortSignal),
     );
 

@@ -10,6 +10,8 @@ import { MAIL_RECEPTION_CONFIG, type MailReceptionConfig } from './mail-receptio
 
 export const MAIL_POLL_QUEUE = 'correspondence-mail-poll';
 const PREFIX = 'nodus';
+/** Длительность блокировки джоба фолбэк-опроса (мс): пакетный разбор писем может идти дольше дефолтных 30 с. */
+const MAIL_POLL_LOCK_DURATION_MS = 120_000;
 
 /**
  * Фолбэк-опрос общего ящика (#56, Р4, ADR-0035): Job Scheduler BullMQ каждые
@@ -63,7 +65,12 @@ export class MailPollJob implements OnModuleInit, OnModuleDestroy {
           this.logger.warn({ err: error }, 'Фолбэк-опрос не удался');
         });
       },
-      { connection: this.workerConnection, prefix: PREFIX, concurrency: 1 },
+      {
+        connection: this.workerConnection,
+        prefix: PREFIX,
+        concurrency: 1,
+        lockDuration: MAIL_POLL_LOCK_DURATION_MS,
+      },
     );
     this.worker.on('error', (error) => {
       this.logger.warn({ err: error }, 'Ошибка соединения воркера опроса почты');

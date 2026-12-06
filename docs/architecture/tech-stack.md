@@ -27,7 +27,7 @@
 | Моки API | MSW (Mock Service Worker) | Фронт разрабатывается на моках поверх контрактов (ADR-0001) |
 | Конвертер HTML→PDF | Gotenberg 8 (Chromium-роут) | Недоверенный HTML-текст письма в продукте не рендерится — только PDF-копией («Основной документ письма» #56, вердикт 28.10): конвертация в egress-изолированном контуре (`document-converter.port`, `/forms/chromium/convert/html`, A4) |
 | Почта: приём | `imapflow` 2.x | IMAP-клиент общего ящика (#56, ADR-0035): readonly-операции за портом `MAIL_CLIENT`, IDLE-мгновенность с фолбэк-опросом, реконнекты решает сервис |
-| Почта: разбор | `mailparser` 3.x | Событийный разбор RFC822: заголовки раньше вложений (дедуп Message-ID до записи), кодировки windows-1251/koi8-r → UTF-8, имена вложений декодированы |
+| Почта: разбор | `mailparser` 3.x + `parse5` 8.x (MIT) | Событийный разбор RFC822 (заголовки раньше вложений, дедуп Message-ID, кодировки windows-1251/koi8-r → UTF-8); WHATWG HTML5 AST-санитайзер на `parse5` (`scriptingEnabled: false`, ограниченный `treeAdapter`, fail-closed CSS-санитайзер) перед рендером тела письма в Gotenberg/Chromium (ADR-0035) |
 | Почта: отправка | `nodemailer` 10.x | SMTP 587 STARTTLS с очередью BullMQ и повторами (транспорт #56 → #464) |
 | Холст схем | `@xyflow/react` 12 (React Flow) | Единый движок редакторов схем: маршруты задач, «Схема маршрута», будущие схемы проектов (ADR-0022); только `base.css` + своя тема на токенах, свои слои раскладки и маршрутизации в `shared/flow` |
 | BI-графики | `echarts` 6.1 (Apache ECharts) | Интерактивные графики корпоративной Главной и будущих отчётов (ADR-0058): tree-shaken `echarts/core` + `CanvasRenderer`, токены `--chart-1..6`, изолированы в ленивом чанке `/home` |

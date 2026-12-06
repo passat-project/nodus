@@ -80,8 +80,11 @@ export function parseProfiles(raw) {
 /**
  * Проверка обязательных параметров боевого `.env` до запуска docker compose.
  * Возвращает нормализованный список профилей или бросает понятную ошибку.
+ * При включённом профиле `ai-stt` и `STT_DEVICE=cuda` печатает предупреждение,
+ * что в `nodus_stt` GPU отключён по умолчанию (`NVIDIA_VISIBLE_DEVICES=void` без `devices`)
+ * и требуется `STT_DEVICE=cpu` (либо отдельный compose override с пробросом GPU).
  */
-export function validateProdEnv(env, envPath) {
+export function validateProdEnv(env, envPath, { warn = console.warn } = {}) {
   if (!isAbsoluteHostPath(env.NODUS_DESKTOP_DIR)) {
     throw new Error(
       `в ${envPath} NODUS_DESKTOP_DIR «${env.NODUS_DESKTOP_DIR ?? ''}» не абсолютный: относительный путь резолвится от каталога compose-проекта и молча ломает раздачу оболочки (#560)`,
@@ -106,26 +109,63 @@ export function validateProdEnv(env, envPath) {
       );
     }
   }
+  const sttDevice = String(env.STT_DEVICE ?? '')
+    .trim()
+    .toLowerCase();
+  if (profiles.includes('ai-stt') && sttDevice === 'cuda') {
+    const oomNote = profiles.includes('ai-search')
+      ? ' (рядом с ai-search на GPU с 6 ГБ VRAM также высок риск CUDA OOM)'
+      : '';
+    warn(
+      `prod-deploy: в ${envPath} включён профиль ai-stt с STT_DEVICE=cuda, но GPU в nodus_stt отключён (NVIDIA_VISIBLE_DEVICES=void без devices)${oomNote} — требуется STT_DEVICE=cpu (или отдельный compose override с GPU)`,
+    );
+  }
   return profiles;
 }
 
-/** Контейнеры, чьё состояние `healthy` обязательно до перехода к смоку (#1264). */
-export function resolveHealthContainers(profiles = [], { hasGotenbergHealth = true } = {}) {
-  const containers = hasGotenbergHealth
+/**
+ * Контейнеры, чьё состояние `healthy` обязательно до перехода к смоку (#1264, #1269).
+ * При переданном `composeBaseText` каждый опциональный/новый сервис (`gotenberg`, `caddy`,
+ * `ocr`, `stt`, `embed`, `rerank`) включается только если в `docker-compose.yml` этого тега
+ * действительно есть секция сервиса с `healthcheck:` — исключает зависание на 240 с при откате.
+ */
+export function resolveHealthContainers(
+  profiles = [],
+  { hasGotenbergHealth, composeBaseText } = {},
+) {
+  const hasHealth = (serviceName, explicit) => {
+    if (typeof explicit === 'boolean') return explicit;
+    if (typeof composeBaseText === 'string') {
+      return hasServiceHealthcheck(composeBaseText, serviceName);
+    }
+    return true;
+  };
+  const containers = hasHealth('gotenberg', hasGotenbergHealth)
     ? CORE_HEALTH_CONTAINERS.slice()
     : CORE_HEALTH_CONTAINERS.filter((name) => name !== 'nodus_gotenberg');
-  if (profiles.includes('caddy')) containers.push('nodus_caddy');
-  if (profiles.includes('ai-ocr')) containers.push('nodus_ocr');
-  if (profiles.includes('ai-stt')) containers.push('nodus_stt');
-  if (profiles.includes('ai-search')) containers.push('nodus_embed', 'nodus_rerank');
+  if (profiles.includes('caddy') && hasHealth('caddy')) containers.push('nodus_caddy');
+  if (profiles.includes('ai-ocr') && hasHealth('ocr')) containers.push('nodus_ocr');
+  if (profiles.includes('ai-stt') && hasHealth('stt')) containers.push('nodus_stt');
+  if (profiles.includes('ai-search')) {
+    if (hasHealth('embed')) containers.push('nodus_embed');
+    if (hasHealth('rerank')) containers.push('nodus_rerank');
+  }
   return containers;
 }
 
-/** Аргументы запуска `prod-smoke.mjs` с учётом CLI-флагов и `NODUS_PUBLIC_URL`. */
-export function buildSmokeArgs({ smokePath, smokeBase, envPublicUrl, allowNoDesktop = false }) {
+/** Аргументы запуска `prod-smoke.mjs` с учётом CLI-флагов, `NODUS_PUBLIC_URL` и `NODUS_API_PORT`. */
+export function buildSmokeArgs({
+  smokePath,
+  smokeBase,
+  envPublicUrl,
+  envApiPort,
+  allowNoDesktop = false,
+}) {
   const args = [smokePath];
   const resolvedBase = String(smokeBase || envPublicUrl || '').trim();
   if (resolvedBase) args.push('--base', resolvedBase);
+  const resolvedApiPort = String(envApiPort || '3001').trim();
+  args.push('--api', `http://127.0.0.1:${resolvedApiPort}`);
   if (allowNoDesktop) args.push('--allow-no-desktop');
   return args;
 }
@@ -148,8 +188,46 @@ export function buildComposeArgs({ prodDir, kitDir, profiles = [] }) {
   return args;
 }
 
+/**
+ * План команд `docker compose pull` для выкатки прода (#1269):
+ * - при `--current` (перезапуск после ребута): только `pull --policy missing` (best-effort);
+ * - при `--version`: сначала явный `pull --policy always` собственных образов Nodus из GHCR
+ *   (fail-fast, обходит `pull_policy: missing` в `compose.prod.yaml` при локальной коллизии тега),
+ *   затем `pull --policy missing` для сторонних образов активных профилей (`embed`/`rerank`/`stt`/`gotenberg`),
+ *   чтобы локально собранный `NODUS_CADDY_IMAGE=nodus-caddy-cf:2.10` не валил выкатку ошибкой `pull access denied`.
+ */
+export function buildPullCommands(services = [], { current = false } = {}) {
+  if (current) return [['pull', '--policy', 'missing']];
+  const ownServices = services.map((s) => s.composeService);
+  return [
+    ...(ownServices.length > 0 ? [['pull', '--policy', 'always', ...ownServices]] : []),
+    ['pull', '--policy', 'missing'],
+  ];
+}
+
 /** Базовые образы портала, чьи пины в `digests.json` обязательны даже на старых релизах (#1264). */
 const CORE_PINNED_IMAGES = new Set(['web', 'api', 'gateway']);
+
+/** Выделяет YAML-блок сервиса `serviceName` строго внутри корневой секции `services:` compose-файла. */
+function extractServiceBlock(composeText, serviceName) {
+  const normalized = String(composeText ?? '').replace(/\r\n/g, '\n');
+  const servicesMatch = /^services:\s*$/m.exec(normalized);
+  if (!servicesMatch) return null;
+  const afterServices = normalized.slice(servicesMatch.index + servicesMatch[0].length);
+  const nextRoot = afterServices.search(/^[A-Za-z0-9_-]+:\s*$/m);
+  const servicesSection = nextRoot === -1 ? afterServices : afterServices.slice(0, nextRoot);
+  const serviceHeader = new RegExp(`^  ${escapeRe(serviceName)}:\\s*$`, 'm');
+  const match = serviceHeader.exec(servicesSection);
+  if (!match) return null;
+  const afterHeader = servicesSection.slice(match.index + match[0].length);
+  const nextService = afterHeader.search(/^ {2}[A-Za-z0-9_-]+:\s*$/m);
+  return nextService === -1 ? afterHeader : afterHeader.slice(0, nextService);
+}
+
+/** Проверяет наличие секции сервиса `serviceName` внутри `services:` в `docker-compose.yml` (#1269). */
+export function hasComposeService(composeText, serviceName) {
+  return extractServiceBlock(composeText, serviceName) !== null;
+}
 
 /**
  * Проверяет наличие блока `healthcheck:` строго внутри секции указанного сервиса
@@ -157,14 +235,8 @@ const CORE_PINNED_IMAGES = new Set(['web', 'api', 'gateway']);
  * или чужие `healthcheck:` выше/ниже по файлу — гарантирует безопасный откат на `v0.24.1`.
  */
 export function hasServiceHealthcheck(composeText, serviceName) {
-  const normalized = String(composeText ?? '').replace(/\r\n/g, '\n');
-  const serviceHeader = new RegExp(`^  ${escapeRe(serviceName)}:\\s*$`, 'm');
-  const match = serviceHeader.exec(normalized);
-  if (!match) return false;
-  const afterHeader = normalized.slice(match.index + match[0].length);
-  const nextBoundary = afterHeader.search(/^(?: {2}[A-Za-z0-9_-]+:|[A-Za-z0-9_-]+:)\s*$/m);
-  const serviceBlock = nextBoundary === -1 ? afterHeader : afterHeader.slice(0, nextBoundary);
-  return /^ {4}healthcheck:\s*$/m.test(serviceBlock);
+  const serviceBlock = extractServiceBlock(composeText, serviceName);
+  return serviceBlock !== null && /^ {4}healthcheck:\s*$/m.test(serviceBlock);
 }
 
 /**

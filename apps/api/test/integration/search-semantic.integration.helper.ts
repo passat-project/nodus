@@ -261,9 +261,13 @@ export async function seedSemanticFixture(
       c('kb_page', kbNoisePage, 2, 'Порядок согласования отпусков.'),
       c('task', taskForeign, 0, `${fire} в чужой задаче.`),
       c('project', projectSecret, 0, `${fire} в секретном проекте.`),
-      c('letter', letterConfidential, 0, `${fire} в секретном письме.`),
       c('message', msgForeign, 0, `${fire} в чужом чате.`),
     ],
+    [],
+  );
+  // Конфиденциальное письмо проверяем отдельным вызовом: ADR-0050 откатывает транзакцию (0 строк at rest).
+  await chunksRepo.syncSourceChunks(
+    [c('letter', letterConfidential, 0, `${fire} в секретном письме.`)],
     [],
   );
 

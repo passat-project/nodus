@@ -1,4 +1,5 @@
-import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
+import { Injectable, type OnModuleDestroy } from '@nestjs/common';
+import { PinoLogger } from 'nestjs-pino';
 import { Pool, type PoolClient } from 'pg';
 
 /**
@@ -10,62 +11,112 @@ import { Pool, type PoolClient } from 'pg';
  */
 export const MAIL_SYNC_ADVISORY_LOCK = 9056n;
 
+/** Состояние удерживаемого соединения advisory-лока вместе с его обработчиком ошибок. */
+interface HeldLockClient {
+  readonly client: PoolClient;
+  readonly onError: (error: Error) => void;
+  readonly isBroken: () => boolean;
+}
+
 @Injectable()
 export class MailSyncLock implements OnModuleDestroy {
-  private readonly logger = new Logger(MailSyncLock.name);
-  private readonly pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
-    max: 1,
-    idleTimeoutMillis: 60_000,
-    connectionTimeoutMillis: 10_000,
-  });
+  private readonly pool: Pool;
+  private held: HeldLockClient | null = null;
+  /** Синхронный флаг захвата: блокирует параллельный `tryAcquire()` до завершения `pool.connect()` (пул `max: 1`). */
+  private acquiring = false;
 
-  private held: PoolClient | null = null;
-
-  constructor() {
-    // DATA-14: перехватываем ошибки idle-соединения пула, чтобы рестарт PostgreSQL
-    // не ронял процесс nodus_api событием Unhandled 'error' event.
-    this.pool.on('error', (err) => {
-      this.logger.warn(`mail-sync pool error: ${err.message}`);
+  constructor(private readonly logger: PinoLogger) {
+    this.logger.setContext(MailSyncLock.name);
+    this.pool = new Pool({
+      connectionString: process.env.DATABASE_URL,
+      max: 1,
+      idleTimeoutMillis: 60_000,
+      connectionTimeoutMillis: 5_000,
+      query_timeout: 10_000,
+    });
+    // Обрыв idle-соединения в пуле `pg` без слушателя `error` роняет весь процесс Node.js (ERR_UNHANDLED_ERROR).
+    this.pool.on('error', (error: Error) => {
+      this.logger.warn({ err: error }, 'Ошибка idle-соединения пула advisory-лока почты');
     });
   }
 
-  /** Захватить лок цикла; false — приём уже ведёт другой процесс. */
+  /** Захватить лок цикла; false — приём уже ведёт другой процесс (или текущий экземпляр). */
   async tryAcquire(): Promise<boolean> {
-    const client = await this.pool.connect();
-    const onClientError = (err: Error) => {
-      this.logger.warn(`mail-sync client error: ${err.message}`);
-      if (this.held === client) this.held = null;
-    };
-    client.on('error', onClientError);
+    if (this.held !== null || this.acquiring) return false;
+    this.acquiring = true;
     try {
-      const result = await client.query<{ locked: boolean }>(
-        'SELECT pg_try_advisory_lock($1) AS locked',
-        [MAIL_SYNC_ADVISORY_LOCK.toString()],
-      );
-      if (!result.rows[0]?.locked) {
+      const client = await this.pool.connect();
+      let broken = false;
+      const onClientError = (error: Error): void => {
+        broken = true;
+        this.logger.warn({ err: error }, 'Обрыв соединения advisory-лока почты');
+        // Если клиент удерживается в `this.held`, сбрасываем ссылку и уничтожаем битое соединение,
+        // чтобы пул `max: 1` не остался заблокированным и не потерял слот до перезапуска API.
+        if (this.held?.client === client) {
+          this.held = null;
+          client.off('error', onClientError);
+          try {
+            client.release(true);
+          } catch {
+            // Соединение уже освобождено параллельным `release()`.
+          }
+        }
+      };
+      client.on('error', onClientError);
+
+      try {
+        const result = await client.query<{ locked: boolean }>(
+          'SELECT pg_try_advisory_lock($1) AS locked',
+          [MAIL_SYNC_ADVISORY_LOCK.toString()],
+        );
+        if (broken) {
+          client.off('error', onClientError);
+          client.release(true);
+          return false;
+        }
+        if (!result.rows[0]?.locked) {
+          client.off('error', onClientError);
+          client.release();
+          return false;
+        }
+        // Соединение держим (не в пул) до release — анлок тем же соединением.
+        this.held = { client, onError: onClientError, isBroken: () => broken };
+        return true;
+      } catch (error) {
         client.off('error', onClientError);
-        client.release();
-        return false;
+        // При сбое/таймауте `query` уничтожаем соединение (`true`), чтобы PG снял сессионный лок.
+        client.release(true);
+        throw error;
       }
-      // Соединение держим (не в пул) до release — анлок тем же соединением.
-      this.held = client;
-      return true;
-    } catch (error) {
-      client.off('error', onClientError);
-      client.release();
-      throw error;
+    } finally {
+      this.acquiring = false;
     }
   }
 
+  /** Освободить лок и вернуть соединение в пул (либо уничтожить его при ошибке/обрыве). */
   async release(): Promise<void> {
-    const client = this.held;
+    const held = this.held;
     this.held = null;
-    if (!client) return;
+    if (!held) return;
+    let destroyClient = false;
     try {
-      await client.query('SELECT pg_advisory_unlock($1)', [MAIL_SYNC_ADVISORY_LOCK.toString()]);
+      await held.client.query('SELECT pg_advisory_unlock($1)', [
+        MAIL_SYNC_ADVISORY_LOCK.toString(),
+      ]);
+    } catch (error) {
+      destroyClient = true;
+      this.logger.warn(
+        { err: error },
+        'Ошибка снятия advisory-лока почты — уничтожаем соединение пула',
+      );
+      throw error;
     } finally {
-      client.release();
+      held.client.off('error', held.onError);
+      if (destroyClient || held.isBroken()) {
+        held.client.release(true);
+      } else {
+        held.client.release();
+      }
     }
   }
 

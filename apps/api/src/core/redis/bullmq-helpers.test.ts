@@ -105,4 +105,99 @@ describe('bullmq-helpers (#1264)', () => {
     } as unknown as Response;
     expect(await readErrorBodySnippet(broken)).toBe('');
   });
+
+  it('читает актуальный existing.priority, не сбивает backoff и ловит гонку delayed→active в changeDelay (#1269)', async () => {
+    // После прошлого `changePriority(1)` в BullMQ `existing.priority === 1`, а `opts.priority` остался `20`: понижать до 8 нельзя!
+    const promotedJob = {
+      getState: vi.fn(async () => 'waiting'),
+      remove: vi.fn(async () => undefined),
+      opts: { priority: 20 },
+      priority: 1,
+      changePriority: vi.fn(async () => undefined),
+    };
+    expect(
+      await prepareJobIdForEnqueue({ getJob: vi.fn(async () => promotedJob) }, 'j-prio', {
+        priority: 8,
+      }),
+    ).toBe('reused');
+    expect(promotedJob.changePriority).not.toHaveBeenCalled();
+
+    // Ретрающийся джоб (`attemptsMade > 0`) на exponential backoff НЕ ускоряется через changeDelay.
+    const backoffJob = {
+      getState: vi.fn(async () => 'delayed'),
+      remove: vi.fn(async () => undefined),
+      delay: 10_000,
+      attemptsMade: 1,
+      changeDelay: vi.fn(async () => undefined),
+    };
+    expect(
+      await prepareJobIdForEnqueue({ getJob: vi.fn(async () => backoffJob) }, 'j-backoff', {
+        shortenDelayMs: 0,
+      }),
+    ).toBe('reused');
+    expect(backoffJob.changeDelay).not.toHaveBeenCalled();
+
+    // Гонка `delayed → active`: changeDelay бросает JobNotInState, перепроверка getState() возвращает `'active'`.
+    const racedJob = {
+      getState: vi.fn().mockResolvedValueOnce('delayed').mockResolvedValueOnce('active'),
+      remove: vi.fn(async () => undefined),
+      delay: 120_000,
+      attemptsMade: 0,
+      changeDelay: vi.fn(async () => {
+        throw new Error('JobNotInState');
+      }),
+    };
+    expect(
+      await prepareJobIdForEnqueue({ getJob: vi.fn(async () => racedJob) }, 'j-race', {
+        shortenDelayMs: 5_000,
+      }),
+    ).toBe('active');
+
+    // Повышение приоритета до 0 (наивысший) разрешено, а джоб с остатком 2 с не продлевается до 5 с (#1269).
+    const promoteToZero = {
+      getState: vi.fn(async () => 'prioritized'),
+      remove: vi.fn(async () => undefined),
+      priority: 10,
+      changePriority: vi.fn(async () => undefined),
+    };
+    expect(
+      await prepareJobIdForEnqueue({ getJob: vi.fn(async () => promoteToZero) }, 'j-zero', {
+        priority: 0,
+      }),
+    ).toBe('reused');
+    expect(promoteToZero.changePriority).toHaveBeenCalledWith({ priority: 0 });
+
+    const almostDueJob = {
+      getState: vi.fn(async () => 'delayed'),
+      remove: vi.fn(async () => undefined),
+      delay: 120_000,
+      opts: { delay: 120_000 },
+      timestamp: Date.now() - 118_000,
+      attemptsMade: 0,
+      changeDelay: vi.fn(async () => undefined),
+    };
+    expect(
+      await prepareJobIdForEnqueue({ getJob: vi.fn(async () => almostDueJob) }, 'j-due', {
+        shortenDelayMs: 5_000,
+      }),
+    ).toBe('reused');
+    expect(almostDueJob.changeDelay).not.toHaveBeenCalled();
+
+    // Гонка `delayed → failed`: `changeDelay` бросает ошибку, `getState` возвращает `'failed'` → удаляем и возвращаем `'ready'`.
+    const failedRaceJob = {
+      getState: vi.fn().mockResolvedValueOnce('delayed').mockResolvedValueOnce('failed'),
+      remove: vi.fn(async () => undefined),
+      delay: 120_000,
+      attemptsMade: 0,
+      changeDelay: vi.fn(async () => {
+        throw new Error('JobNotInState');
+      }),
+    };
+    expect(
+      await prepareJobIdForEnqueue({ getJob: vi.fn(async () => failedRaceJob) }, 'j-failed-race', {
+        shortenDelayMs: 5_000,
+      }),
+    ).toBe('ready');
+    expect(failedRaceJob.remove).toHaveBeenCalledOnce();
+  });
 });

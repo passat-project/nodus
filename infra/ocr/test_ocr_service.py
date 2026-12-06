@@ -7,19 +7,34 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import io
+import os
+import struct
+import tempfile
+import threading
+import zlib
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import numpy as np
-from fastapi import HTTPException
-from PIL import Image
+from fastapi import HTTPException, UploadFile
+from PIL import Image, UnidentifiedImageError
 
 import app as ocr_app
 from app import verify_auth_header
 from config import load_config
-from engine import OcrEngine
-from tiling import PreparedPage, clamp_image_size, iter_image_pages, parse_pages_spec, run_tiled_ocr
+from engine import OcrCancelledError, OcrEngine
+from tiling import (
+    PreparedPage,
+    clamp_image_size,
+    count_pdf_pages,
+    iter_image_pages,
+    iter_pdf_pages,
+    parse_pages_spec,
+    run_tiled_ocr,
+)
 
 
 class TilingAndSecurityTests(unittest.TestCase):
@@ -136,6 +151,175 @@ class TilingAndSecurityTests(unittest.TestCase):
 
         # Валидный токен проходит.
         verify_auth_header("Bearer secret-token", "secret-token", allow_unauthenticated=False)
+
+    def test_iter_image_pages_accepts_temp_file_path(self) -> None:
+        """iter_image_pages открывает изображение напрямую по пути файла на диске без BytesIO-копии."""
+        fd, tmp_path = tempfile.mkstemp(prefix="nodus-test-", suffix=".png")
+        os.close(fd)
+        try:
+            Image.new("RGB", (100, 60), color="white").save(tmp_path, format="PNG")
+            pages = [
+                p.page
+                for p in iter_image_pages(tmp_path, max_pages=5, max_side=2000, max_pixels=10_000_000)
+            ]
+            self.assertEqual(pages, [1])
+        finally:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+
+    def test_spool_bounded_upload_streams_to_disk_and_enforces_limits(self) -> None:
+        """_spool_bounded_upload спулит загрузку на диск без bytes(buf) и удаляет файл при ошибке."""
+        payload = b"%PDF-1.7\n" + (b"x" * 1024)
+        upload = UploadFile(file=io.BytesIO(payload), filename="big.pdf")
+        tmp_path, head = asyncio.run(ocr_app._spool_bounded_upload(upload, max_bytes=4096, suffix=".pdf"))
+        try:
+            self.assertTrue(os.path.exists(tmp_path))
+            self.assertEqual(head, payload[:1024])
+            with open(tmp_path, "rb") as fh:
+                self.assertEqual(fh.read(), payload)
+        finally:
+            ocr_app._remove_temp_file(tmp_path)
+            self.assertFalse(os.path.exists(tmp_path))
+
+        # Превышение лимита размера → 413.
+        too_big = UploadFile(file=io.BytesIO(b"a" * 2048), filename="huge.pdf")
+        with self.assertRaises(HTTPException) as ctx_413:
+            asyncio.run(ocr_app._spool_bounded_upload(too_big, max_bytes=1024, suffix=".pdf"))
+        self.assertEqual(ctx_413.exception.status_code, 413)
+
+        # Пустой файл → 400.
+        empty = UploadFile(file=io.BytesIO(b""), filename="empty.pdf")
+        with self.assertRaises(HTTPException) as ctx_400:
+            asyncio.run(ocr_app._spool_bounded_upload(empty, max_bytes=1024, suffix=".pdf"))
+        self.assertEqual(ctx_400.exception.status_code, 400)
+
+    def test_count_pdf_pages_opens_source_and_closes_document(self) -> None:
+        """count_pdf_pages читает len(doc) из pypdfium2 и гарантированно вызывает doc.close()."""
+        closed = False
+
+        class FakeDoc:
+            def __init__(self, source: object) -> None:
+                self.source = source
+
+            def __len__(self) -> int:
+                return 42
+
+            def close(self) -> None:
+                nonlocal closed
+                closed = True
+
+        fake_pdfium = SimpleNamespace(PdfDocument=FakeDoc)
+        with patch("tiling.pdfium", fake_pdfium):
+            self.assertEqual(count_pdf_pages("/tmp/sample.pdf"), 42)
+        self.assertTrue(closed)
+
+    def test_pdf_info_endpoint_returns_pages_cleans_tempfile_and_bypasses_ocr_semaphore(self) -> None:
+        """/v1/ocr/pdf-info возвращает totalPages, удаляет temp-файл и не ждёт тяжёлый ocr_semaphore."""
+        seen_paths: list[str] = []
+
+        def fake_count(path: str) -> int:
+            seen_paths.append(path)
+            self.assertTrue(os.path.exists(path))
+            return 17
+
+        async def _run() -> ocr_app.PdfInfoResponse:
+            # Удерживаем тяжёлый ocr_semaphore — лёгкий pdf-info не должен заблокироваться.
+            async with ocr_app.ocr_semaphore:
+                upload = UploadFile(file=io.BytesIO(b"%PDF-1.7\nbody"), filename="scan.pdf")
+                with patch.object(ocr_app, "count_pdf_pages", side_effect=fake_count):
+                    return await asyncio.wait_for(ocr_app.ocr_pdf_info(file=upload), timeout=2.0)
+
+        resp = asyncio.run(_run())
+        self.assertEqual(resp.totalPages, 17)
+        self.assertEqual(len(seen_paths), 1)
+        self.assertFalse(os.path.exists(seen_paths[0]))
+
+        # Не-PDF отклоняется с 422.
+        bad = UploadFile(file=io.BytesIO(b"not-a-pdf"), filename="fake.pdf")
+        with self.assertRaises(HTTPException) as ctx_422:
+            asyncio.run(ocr_app.ocr_pdf_info(file=bad))
+        self.assertEqual(ctx_422.exception.status_code, 422)
+
+        # Зарегистрированы оба пути: канонический /v1/ocr/pdf-info и алиас /ocr/pdf-info.
+        routes = {getattr(route, "path", "") for route in ocr_app.app.routes}
+        self.assertIn("/v1/ocr/pdf-info", routes)
+        self.assertIn("/ocr/pdf-info", routes)
+
+    def test_spool_bounded_upload_cleans_tempfile_on_cancelled_error(self) -> None:
+        """Отмена корутины (asyncio.CancelledError) во время чтения не оставляет temp-файл на диске."""
+        created_paths: list[str] = []
+        orig_mkstemp = tempfile.mkstemp
+
+        def track_mkstemp(*args: object, **kwargs: object) -> tuple[int, str]:
+            fd, path = orig_mkstemp(*args, **kwargs)  # type: ignore[arg-type]
+            created_paths.append(path)
+            return fd, path
+
+        class CancellingUpload:
+            """Фейковый UploadFile, генерирующий CancelledError после первого чанка."""
+
+            def __init__(self) -> None:
+                self.calls = 0
+                self.closed = False
+
+            async def read(self, _size: int = -1) -> bytes:
+                self.calls += 1
+                if self.calls == 1:
+                    return b"%PDF-1.7\nchunk"
+                raise asyncio.CancelledError()
+
+            async def close(self) -> None:
+                self.closed = True
+
+        upload = CancellingUpload()
+        with patch("http_helpers.tempfile.mkstemp", side_effect=track_mkstemp):
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(ocr_app._spool_bounded_upload(upload, max_bytes=4096, suffix=".pdf"))  # type: ignore[arg-type]
+        self.assertEqual(len(created_paths), 1)
+        self.assertFalse(os.path.exists(created_paths[0]))
+        self.assertTrue(upload.closed)
+
+    def test_spool_bounded_upload_closes_fd_if_fdopen_fails(self) -> None:
+        """Сбой os.fdopen закрывает сырой fd и удаляет созданный temp-файл."""
+        created_paths: list[str] = []
+        closed_fds: list[int] = []
+        orig_mkstemp = tempfile.mkstemp
+        orig_close = os.close
+
+        def track_mkstemp(*args: object, **kwargs: object) -> tuple[int, str]:
+            fd, path = orig_mkstemp(*args, **kwargs)  # type: ignore[arg-type]
+            created_paths.append(path)
+            return fd, path
+
+        def track_close(fd: int) -> None:
+            closed_fds.append(fd)
+            orig_close(fd)
+
+        upload = UploadFile(file=io.BytesIO(b"%PDF-1.7\n"), filename="fail.pdf")
+        with (
+            patch("http_helpers.tempfile.mkstemp", side_effect=track_mkstemp),
+            patch("http_helpers.os.fdopen", side_effect=OSError("fdopen failed")),
+            patch("http_helpers.os.close", side_effect=track_close),
+        ):
+            with self.assertRaises(OSError):
+                asyncio.run(ocr_app._spool_bounded_upload(upload, max_bytes=4096, suffix=".pdf"))
+        self.assertEqual(len(closed_fds), 1)
+        self.assertEqual(len(created_paths), 1)
+        self.assertFalse(os.path.exists(created_paths[0]))
+
+    def test_pdf_header_accepted_within_first_1024_bytes_and_rejected_after(self) -> None:
+        """Сигнатура %PDF- в первых 1024 байтах (ISO 32000-1) принимается, за пределами — 422."""
+        prefixed = (b"\x00" * 512) + b"%PDF-1.7\nbody"
+        upload_ok = UploadFile(file=io.BytesIO(prefixed), filename="prefixed.pdf")
+        with patch.object(ocr_app, "count_pdf_pages", return_value=3):
+            resp = asyncio.run(ocr_app.ocr_pdf_info(file=upload_ok))
+        self.assertEqual(resp.totalPages, 3)
+
+        too_late = (b" " * 1024) + b"%PDF-1.7\nbody"
+        upload_late = UploadFile(file=io.BytesIO(too_late), filename="late.pdf")
+        with self.assertRaises(HTTPException) as ctx:
+            asyncio.run(ocr_app.ocr_pdf_info(file=upload_late))
+        self.assertEqual(ctx.exception.status_code, 422)
 
 
 class _StatefulFakeRapidOcr:
@@ -274,6 +458,418 @@ class PrefilterDetOnlyTests(unittest.TestCase):
         self.assertEqual(result.text, "")
         self.assertEqual(len(fake.calls), 1)
         self.assertEqual(fake.calls[0][1], {"use_det": True, "use_cls": False, "use_rec": False})
+
+
+class CancellationAndErrorClassificationTests(unittest.TestCase):
+    """Тесты безопасной отмены потоков (без утечки семафора/гонки BufferedWriter) и 422 vs 500."""
+
+    def test_cancelled_ocr_waits_for_worker_before_releasing_semaphore_and_tempfile(self) -> None:
+        """При CancelledError семафор и temp-файл удерживаются до реального выхода рабочего потока."""
+        started = threading.Event()
+        allow_exit = threading.Event()
+        seen_cancel_events: list[threading.Event] = []
+        seen_paths: list[str] = []
+
+        def fake_iter_pdf_pages(
+            path: str,
+            *,
+            page_numbers: list[int],
+            dpi: int,
+            max_render_side: int,
+            cancel_event: threading.Event | None = None,
+        ) -> tuple[int, object]:
+            del page_numbers, dpi, max_render_side
+            seen_paths.append(path)
+            assert cancel_event is not None
+            seen_cancel_events.append(cancel_event)
+
+            def _gen() -> object:
+                started.set()
+                # Ждём отпускания из теста; в этот момент файл обязан оставаться на диске.
+                allow_exit.wait(timeout=5.0)
+                self.assertTrue(os.path.exists(path))
+                if cancel_event.is_set():
+                    return
+                yield (1, None, None)
+
+            return 1, _gen()
+
+        async def _run() -> None:
+            upload = UploadFile(file=io.BytesIO(b"%PDF-1.7\ncontent"), filename="scan.pdf")
+            with patch.object(ocr_app, "iter_pdf_pages", side_effect=fake_iter_pdf_pages):
+                task = asyncio.create_task(ocr_app.ocr_pdf_pages(file=upload, pages="1", dpi=None))
+                # Ждём входа рабочего потока в iter_pdf_pages.
+                await asyncio.to_thread(started.wait, 5.0)
+                self.assertTrue(ocr_app.ocr_semaphore.locked())
+                task.cancel()
+                # Даём event loop обработать отмену — поток ещё заблокирован, семафор и файл держатся.
+                await asyncio.sleep(0.05)
+                self.assertTrue(seen_cancel_events[0].is_set())
+                self.assertTrue(ocr_app.ocr_semaphore.locked())
+                self.assertTrue(os.path.exists(seen_paths[0]))
+                # Разрешаем потоку завершиться и проверяем проброс CancelledError + освобождение ресурсов.
+                allow_exit.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
+        asyncio.run(_run())
+        self.assertFalse(ocr_app.ocr_semaphore.locked())
+        self.assertEqual(len(seen_paths), 1)
+        self.assertFalse(os.path.exists(seen_paths[0]))
+
+    def test_spool_bounded_upload_waits_for_write_thread_on_cancel_without_reentrant_close(self) -> None:
+        """Отмена во время out.write ждёт завершения записи до out.close() (без RuntimeError BufferedWriter)."""
+        write_started = threading.Event()
+        allow_write_finish = threading.Event()
+        created_paths: list[str] = []
+        orig_mkstemp = tempfile.mkstemp
+        orig_fdopen = os.fdopen
+
+        def track_mkstemp(*args: object, **kwargs: object) -> tuple[int, str]:
+            fd, path = orig_mkstemp(*args, **kwargs)  # type: ignore[arg-type]
+            created_paths.append(path)
+            return fd, path
+
+        class GuardedWriter:
+            """Обёртка над файлом: имитирует RuntimeError BufferedWriter при конкурирующем close()."""
+
+            def __init__(self, real_file: io.BufferedWriter) -> None:
+                self._real = real_file
+                self.in_write = False
+                self.closed_concurrently = False
+
+            def write(self, data: bytes) -> int:
+                self.in_write = True
+                try:
+                    write_started.set()
+                    allow_write_finish.wait(timeout=5.0)
+                    return self._real.write(data)
+                finally:
+                    self.in_write = False
+
+            def close(self) -> None:
+                if self.in_write:
+                    self.closed_concurrently = True
+                    raise RuntimeError("reentrant call inside <_io.BufferedWriter>")
+                self._real.close()
+
+        guarded_holder: list[GuardedWriter] = []
+
+        def wrapped_fdopen(fd: int, mode: str = "r") -> GuardedWriter:
+            real_file = orig_fdopen(fd, mode)
+            writer = GuardedWriter(real_file)  # type: ignore[arg-type]
+            guarded_holder.append(writer)
+            return writer
+
+        async def _run() -> None:
+            upload = UploadFile(file=io.BytesIO(b"%PDF-1.7\npayload"), filename="big.pdf")
+            with (
+                patch("http_helpers.tempfile.mkstemp", side_effect=track_mkstemp),
+                patch("http_helpers.os.fdopen", side_effect=wrapped_fdopen),
+            ):
+                task = asyncio.create_task(
+                    ocr_app._spool_bounded_upload(upload, max_bytes=4096, suffix=".pdf")
+                )
+                await asyncio.to_thread(write_started.wait, 5.0)
+                task.cancel()
+                await asyncio.sleep(0.05)
+                # Пока out.write не завершился, файл не должен быть удалён или закрыт конкурентно.
+                self.assertTrue(os.path.exists(created_paths[0]))
+                allow_write_finish.set()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+
+        asyncio.run(_run())
+        self.assertEqual(len(guarded_holder), 1)
+        self.assertFalse(guarded_holder[0].closed_concurrently)
+        self.assertEqual(len(created_paths), 1)
+        self.assertFalse(os.path.exists(created_paths[0]))
+
+    def test_ocr_error_classification_422_for_format_and_500_for_system_errors(self) -> None:
+        """Ошибки формата (вкл. Pillow OSError без errno) дают 422, а системные сбои (OSError с errno/OOM) — 500."""
+
+        class FakePdfiumError(Exception):
+            """Имитация ошибки разбора PDF из pypdfium2."""
+
+        fake_pdfium = SimpleNamespace(PdfiumError=FakePdfiumError)
+
+        # 1. ocr_image: UnidentifiedImageError, усечённый Pillow OSError без errno, EOF/struct/zlib → 422;
+        # системные OSError с errno (ENOSPC/EIO), MemoryError и RuntimeError → 500.
+        for exc, expected_status in [
+            (UnidentifiedImageError("broken image"), 422),
+            (ValueError("bad frames"), 422),
+            (SyntaxError("corrupt png header"), 422),
+            (EOFError("unexpected EOF in image"), 422),
+            (struct.error("unpack requires a buffer"), 422),
+            (zlib.error("Error -3 while decompressing data"), 422),
+            (OSError("image file is truncated"), 422),
+            (OSError(errno.ENOSPC, "no space left on device"), 500),
+            (MemoryError("out of memory"), 500),
+            (RuntimeError("onnx session crashed"), 500),
+        ]:
+            upload = UploadFile(file=io.BytesIO(b"\x89PNG\r\n\x1a\nbody"), filename="a.png")
+            with patch.object(ocr_app, "iter_image_pages", side_effect=exc):
+                with self.assertRaises(HTTPException) as ctx:
+                    asyncio.run(
+                        ocr_app.ocr_image(file=upload, prefilter=False, text_presence_only=False)
+                    )
+            self.assertEqual(ctx.exception.status_code, expected_status, msg=repr(exc))
+
+        # 2. ocr_pdf_pages и ocr_pdf_info: PdfiumError → 422; системные OSError(errno)/RuntimeError/MemoryError → 500.
+        with patch("tiling.pdfium", fake_pdfium):
+            for exc, expected_status in [
+                (FakePdfiumError("encrypted pdf"), 422),
+                (ValueError("bad structure"), 422),
+                (OSError(errno.EIO, "I/O failure"), 500),
+                (MemoryError("oom"), 500),
+                (RuntimeError("pdfium missing"), 500),
+            ]:
+                upload_pages = UploadFile(file=io.BytesIO(b"%PDF-1.7\nbody"), filename="a.pdf")
+                with patch.object(ocr_app, "iter_pdf_pages", side_effect=exc):
+                    with self.assertRaises(HTTPException) as ctx_pages:
+                        asyncio.run(ocr_app.ocr_pdf_pages(file=upload_pages, pages="1", dpi=None))
+                self.assertEqual(ctx_pages.exception.status_code, expected_status, msg=repr(exc))
+
+                upload_info = UploadFile(file=io.BytesIO(b"%PDF-1.7\nbody"), filename="a.pdf")
+                with patch.object(ocr_app, "count_pdf_pages", side_effect=exc):
+                    with self.assertRaises(HTTPException) as ctx_info:
+                        asyncio.run(ocr_app.ocr_pdf_info(file=upload_info))
+                self.assertEqual(ctx_info.exception.status_code, expected_status, msg=repr(exc))
+
+        # Семафоры после всех ошибок обязаны быть свободны.
+        self.assertFalse(ocr_app.ocr_semaphore.locked())
+        self.assertFalse(ocr_app.pdf_info_semaphore.locked())
+
+    def test_spool_bounded_upload_cleans_tempfile_when_upload_close_fails_or_cancelled(self) -> None:
+        """Ошибка или CancelledError внутри upload.close() не оставляют temp-файл на диске."""
+        orig_mkstemp = tempfile.mkstemp
+
+        for close_exc in (asyncio.CancelledError(), RuntimeError("close failed")):
+            created_paths: list[str] = []
+
+            def track_mkstemp(*args: object, **kwargs: object) -> tuple[int, str]:
+                fd, path = orig_mkstemp(*args, **kwargs)  # type: ignore[arg-type]
+                created_paths.append(path)
+                return fd, path
+
+            class FailingCloseUpload:
+                """Фейковый UploadFile, успешно отдающий байты, но падающий на close()."""
+
+                def __init__(self, exc: BaseException) -> None:
+                    self._exc = exc
+                    self._sent = False
+
+                async def read(self, _size: int = -1) -> bytes:
+                    if self._sent:
+                        return b""
+                    self._sent = True
+                    return b"%PDF-1.7\nbody"
+
+                async def close(self) -> None:
+                    raise self._exc
+
+            upload = FailingCloseUpload(close_exc)
+            with patch("http_helpers.tempfile.mkstemp", side_effect=track_mkstemp):
+                with self.assertRaises(type(close_exc)):
+                    asyncio.run(
+                        ocr_app._spool_bounded_upload(upload, max_bytes=4096, suffix=".pdf")  # type: ignore[arg-type]
+                    )
+            self.assertEqual(len(created_paths), 1)
+            self.assertFalse(os.path.exists(created_paths[0]), msg=repr(close_exc))
+
+    def test_iter_pdf_pages_closes_document_even_without_next(self) -> None:
+        """Закрытие итератора iter_pdf_pages без единого next() гарантированно закрывает PdfDocument."""
+        close_calls = 0
+
+        class FakeDoc:
+            def __init__(self, _source: object) -> None:
+                pass
+
+            def __len__(self) -> int:
+                return 3
+
+            def close(self) -> None:
+                nonlocal close_calls
+                close_calls += 1
+
+        fake_pdfium = SimpleNamespace(PdfDocument=FakeDoc)
+        with patch("tiling.pdfium", fake_pdfium):
+            total_pages, page_iter = iter_pdf_pages(
+                "/tmp/sample.pdf",
+                page_numbers=[1, 2],
+                dpi=200,
+                max_render_side=2048,
+            )
+            self.assertEqual(total_pages, 3)
+            self.assertEqual(close_calls, 0)
+            page_iter.close()  # type: ignore[attr-defined]
+            page_iter.close()  # type: ignore[attr-defined]
+        self.assertEqual(close_calls, 1)
+
+    def test_recognize_page_raises_cancelled_error_after_doc_ori_before_rotate(self) -> None:
+        """Отмена во время классификатора ориентации прерывает recognize_page до img.rotate() и OCR."""
+        cfg = load_config()
+        eng = OcrEngine(cfg)
+        fake_ocr = _StatefulFakeRapidOcr([[]])
+        cancel_event = threading.Event()
+
+        def fake_ori(_arr: np.ndarray) -> tuple[str, float]:
+            cancel_event.set()
+            return "90", 0.99
+
+        eng._ocr = fake_ocr  # type: ignore[assignment]
+        eng._ori = fake_ori  # type: ignore[assignment]
+        eng._ready = True
+
+        img = Image.new("RGB", (400, 300), color="white")
+        with patch.object(img, "rotate", side_effect=AssertionError("rotate не должен вызываться")):
+            with self.assertRaises(OcrCancelledError):
+                eng.recognize_page(PreparedPage(page=1, image=img), cancel_event=cancel_event)
+        self.assertEqual(len(fake_ocr.calls), 0)
+
+    def test_run_tiled_ocr_stops_early_on_cancel_event(self) -> None:
+        """Кооперативная отмена прерывает тайлинг после текущего тайла, не обрабатывая остальные."""
+        img = Image.new("RGB", (3000, 3000), color="white")
+        cancel_event = threading.Event()
+        calls = 0
+
+        def fake_ocr(_arr: np.ndarray) -> tuple[list[list[list[float]]], list[str], list[float]]:
+            nonlocal calls
+            calls += 1
+            cancel_event.set()
+            return [], ["текст"], [0.9]
+
+        texts, scores = run_tiled_ocr(
+            fake_ocr,
+            img,
+            tile_threshold=2000,
+            tile_size=1800,
+            overlap=200,
+            cancel_event=cancel_event,
+        )
+        self.assertEqual(calls, 1)
+        self.assertEqual(texts, [])
+        self.assertEqual(scores, [])
+
+    def test_page_loop_rethrows_system_errors_as_http_500_instead_of_page_error(self) -> None:
+        """MemoryError и OSError(errno) в циклах по страницам уходят в HTTP 500, а не в HTTP 200 page.error."""
+        img = Image.new("RGB", (64, 64), color="white")
+        for sys_exc in (MemoryError("oom"), OSError(errno.ENOSPC, "no space left")):
+            # 1. Цикл ocr_image -> HTTP 500
+            upload_img = UploadFile(file=io.BytesIO(b"\x89PNG\r\n\x1a\nbody"), filename="a.png")
+            with (
+                patch.object(
+                    ocr_app,
+                    "iter_image_pages",
+                    return_value=iter([PreparedPage(page=1, image=img)]),
+                ),
+                patch.object(ocr_app.engine, "recognize_page", side_effect=sys_exc),
+            ):
+                with self.assertRaises(HTTPException) as ctx_img:
+                    asyncio.run(
+                        ocr_app.ocr_image(
+                            file=upload_img, prefilter=False, text_presence_only=False
+                        )
+                    )
+            self.assertEqual(ctx_img.exception.status_code, 500, msg=repr(sys_exc))
+
+            # 2. Цикл ocr_pdf_pages -> HTTP 500
+            upload_pdf = UploadFile(file=io.BytesIO(b"%PDF-1.7\nbody"), filename="a.pdf")
+            with (
+                patch.object(
+                    ocr_app,
+                    "iter_pdf_pages",
+                    return_value=(1, iter([(1, PreparedPage(page=1, image=img), None)])),
+                ),
+                patch.object(ocr_app.engine, "recognize_page", side_effect=sys_exc),
+            ):
+                with self.assertRaises(HTTPException) as ctx_pdf:
+                    asyncio.run(ocr_app.ocr_pdf_pages(file=upload_pdf, pages="1", dpi=None))
+            self.assertEqual(ctx_pdf.exception.status_code, 500, msg=repr(sys_exc))
+
+            # 3. Цикл рендера iter_pdf_pages пробрасывает системный сбой и закрывает PdfDocument.
+            closed = False
+
+            class FailingPage:
+                def get_width(self) -> float:
+                    return 595.0
+
+                def get_height(self) -> float:
+                    return 842.0
+
+                def render(self, scale: float) -> object:
+                    del scale
+                    raise sys_exc
+
+                def close(self) -> None:
+                    pass
+
+            class FakeDoc:
+                def __init__(self, _source: object) -> None:
+                    pass
+
+                def __len__(self) -> int:
+                    return 1
+
+                def __getitem__(self, _idx: int) -> FailingPage:
+                    return FailingPage()
+
+                def close(self) -> None:
+                    nonlocal closed
+                    closed = True
+
+            with patch("tiling.pdfium", SimpleNamespace(PdfDocument=FakeDoc)):
+                _total, page_iter = iter_pdf_pages(
+                    "/tmp/sample.pdf", page_numbers=[1], dpi=200, max_render_side=2048
+                )
+                with self.assertRaises(type(sys_exc)):
+                    next(page_iter)
+            self.assertTrue(closed)
+
+    def test_content_length_middleware_rejects_oversized_post_before_reading_body(self) -> None:
+        """Ранняя проверка Content-Length возвращает 413 до вычитки тела, учитывая 1 МБ multipart overhead."""
+        limit = ocr_app.config.max_upload_bytes
+        # На границе (max_upload_bytes + 1 МБ) ещё пропускается.
+        ocr_app.verify_content_length_header(str(limit + ocr_app.MULTIPART_OVERHEAD_BYTES), limit)
+        ocr_app.verify_content_length_header(None, limit)
+        ocr_app.verify_content_length_header("not-a-number", limit)
+
+        # На 1 байт сверх границы -> 413.
+        with self.assertRaises(HTTPException) as ctx:
+            ocr_app.verify_content_length_header(
+                str(limit + ocr_app.MULTIPART_OVERHEAD_BYTES + 1), limit
+            )
+        self.assertEqual(ctx.exception.status_code, 413)
+
+        # Через ASGI-стек FastAPI: middleware отсекает POST с 413 и НИ РАЗУ не вызывает receive().
+        receive_called = False
+        sent_messages: list[dict[str, object]] = []
+
+        async def fake_receive() -> dict[str, object]:
+            nonlocal receive_called
+            receive_called = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def fake_send(message: dict[str, object]) -> None:
+            sent_messages.append(message)
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/v1/ocr/image",
+            "raw_path": b"/v1/ocr/image",
+            "query_string": b"",
+            "headers": [
+                (b"content-length", str(limit + ocr_app.MULTIPART_OVERHEAD_BYTES + 1).encode("ascii"))
+            ],
+        }
+        asyncio.run(ocr_app.app(scope, fake_receive, fake_send))
+        self.assertFalse(receive_called)
+        start = next(msg for msg in sent_messages if msg.get("type") == "http.response.start")
+        self.assertEqual(start["status"], 413)
 
 
 if __name__ == "__main__":

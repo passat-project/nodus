@@ -8,6 +8,7 @@ import { OCR_PROVIDER, type OcrProvider } from '../../../core/ports/ocr-provider
 import { FilesRepository, type FileObjectRow } from '../files.repository.js';
 import { MinioStorageDriver } from '../storage/minio-storage.driver.js';
 import { extractAttachmentText } from '../text/file-text.extractors.js';
+import { readLimitedBuffer } from '../text/file-text.helpers.js';
 import {
   FileTextPagesRepository,
   type UpsertFileTextPageInput,
@@ -16,13 +17,13 @@ import { detectOcrFileKind, magicMatchesImage } from '../text/file-text.triage.j
 import { FILE_OCR_CONFIG, priorityForSource, type FileOcrConfig } from './file-ocr.config.js';
 import { applyChatImageQualityGate, prefilterChatImage } from './file-ocr-chat-filter.js';
 import {
-  classifyPdfPages,
   cloneDuplicatePages,
   enqueuePdfOcrChunks,
   mapOcrResultPages,
   readStreamWithSha256,
   skippedSinglePage,
 } from './file-ocr.helpers.js';
+import { isTerminalOcrError, triagePdfDocument } from './file-ocr-pdf-triage.js';
 import {
   markOcrJobFailedTx,
   persistImageTriageTx,
@@ -36,7 +37,7 @@ import {
   type FileOcrTriageJobData,
 } from './file-ocr.queue.js';
 
-/** Потолок знаков нативного разбора PDF/DOCX в фоновом конвейере (без обрезки 60К). */
+/** Потолок знаков нативного разбора DOCX в фоновом конвейере (без обрезки 60К). */
 const BG_EXTRACT_MAX_CHARS = 2_000_000;
 
 /**
@@ -77,7 +78,17 @@ export class FileOcrService {
     if (!kind) return;
 
     const stream = await this.driver.get(file.key);
-    const { buffer, sha256 } = await readStreamWithSha256(stream, this.config.maxFileBytes);
+    let buffer: Buffer;
+    let sha256: string;
+    try {
+      ({ buffer, sha256 } = await readStreamWithSha256(stream, this.config.maxFileBytes));
+    } catch (error) {
+      if (isTerminalOcrError(error)) {
+        await this.markFailed(job, error instanceof Error ? error.message : 'File exceeds limit');
+        return;
+      }
+      throw error;
+    }
 
     // Проверка magic bytes для растров ДО дедупа и OCR (#1264) + префильтр картинок чата (#1250).
     if (kind === 'image') {
@@ -144,10 +155,24 @@ export class FileOcrService {
     }
 
     if (kind === 'docx') {
-      const extracted = await extractAttachmentText(buffer, 'docx', undefined, {
-        maxPages: 1,
-        maxChars: BG_EXTRACT_MAX_CHARS,
-      });
+      let extracted;
+      try {
+        extracted = await extractAttachmentText(buffer, 'docx', undefined, {
+          maxPages: 1,
+          maxChars: BG_EXTRACT_MAX_CHARS,
+        });
+      } catch (error) {
+        if (isTerminalOcrError(error)) {
+          const reason = error instanceof Error ? error.message : 'Unreadable DOCX';
+          await this.markFailed(job, reason);
+          this.logger.warn(
+            { fileId: file.id, version: file.version, err: error },
+            'DOCX отклонён терминальной ошибкой разбора — помечен failed без ретраев',
+          );
+          return;
+        }
+        throw error;
+      }
       if (await this.abortIfDenied(file.id)) return;
       const docxPages: UpsertFileTextPageInput[] = extracted.pages.map((p) => ({
         page: p.page,
@@ -160,20 +185,27 @@ export class FileOcrService {
       return;
     }
 
-    // Гибридный PDF: нативный слой в worker_thread → атомарный triage под lockFile → Fast-Track + хвост.
-    const extracted = await extractAttachmentText(buffer, 'pdf', undefined, {
+    // Гибридный PDF: нативный слой в worker_thread (90 с) → при сбое/таймауте fallback через pdf-info → атомарный triage под lockFile.
+    const triage = await triagePdfDocument({
+      file,
+      buffer,
       maxPages: this.config.maxPages,
-      maxChars: BG_EXTRACT_MAX_CHARS,
+      ocr: this.ocr,
+      abortIfDenied: (fileId) => this.abortIfDenied(fileId),
+      logger: this.logger,
     });
+    if (triage.aborted) return;
+    if (triage.terminalError) {
+      await this.markFailed(job, triage.terminalError);
+      return;
+    }
     if (await this.abortIfDenied(file.id)) return;
 
-    const { initialPages, ocrNeeded } = classifyPdfPages(extracted.pages);
-    const totalPages = extracted.totalPages ?? initialPages.length;
     const { aborted, remainingOcrPages } = await persistPdfTriageTx(this.persistDeps(), {
       file,
-      initialPages,
-      ocrNeeded,
-      totalPages,
+      initialPages: triage.initialPages,
+      ocrNeeded: triage.ocrNeeded,
+      totalPages: triage.totalPages,
       contentSha256: sha256,
     });
     if (aborted || remainingOcrPages.length === 0) return;
@@ -194,17 +226,41 @@ export class FileOcrService {
     if (!file) return;
 
     const stream = await this.driver.get(file.key);
-    const { buffer } = await readStreamWithSha256(stream, this.config.maxFileBytes);
+    // В processChunk SHA-256 уже передан в `job.contentSha256`: читаем без лишнего хэширования.
+    let buffer: Buffer;
+    try {
+      buffer = await readLimitedBuffer(stream, this.config.maxFileBytes);
+    } catch (error) {
+      if (isTerminalOcrError(error)) {
+        await this.markFailed(job, error instanceof Error ? error.message : 'File exceeds limit');
+        return;
+      }
+      throw error;
+    }
 
-    const result =
-      job.fileKind === 'image'
-        ? await this.ocr.recognizeImage({
-            buffer,
-            filename: file.name,
-            mime: file.mime,
-            prefilter: job.sourceKind === 'chat_image',
-          })
-        : await this.ocr.recognizePdfPages({ buffer, filename: file.name, pages: job.pages });
+    let result;
+    try {
+      result =
+        job.fileKind === 'image'
+          ? await this.ocr.recognizeImage({
+              buffer,
+              filename: file.name,
+              mime: file.mime,
+              prefilter: job.sourceKind === 'chat_image',
+            })
+          : await this.ocr.recognizePdfPages({ buffer, filename: file.name, pages: job.pages });
+    } catch (error) {
+      if (isTerminalOcrError(error)) {
+        const reason = error instanceof Error ? error.message : 'Terminal OCR error';
+        await this.markFailed(job, reason);
+        this.logger.warn(
+          { fileId: file.id, version: file.version, fileKind: job.fileKind, err: error },
+          'Пачка OCR отклонена терминальной ошибкой — помечена failed без ретраев',
+        );
+        return;
+      }
+      throw error;
+    }
 
     const rawRecognized = mapOcrResultPages(job.fileKind, job.pages, result.pages);
     // Ступень 2 для картинок из чатов (#1250): структурный Quality Gate отсекает мусор в `skipped`.
