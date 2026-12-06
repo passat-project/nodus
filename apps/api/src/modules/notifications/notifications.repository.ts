@@ -338,6 +338,27 @@ export class NotificationsRepository {
     return { dndEnabled: row.dnd_enabled, dndStart: row.dnd_start, dndEnd: row.dnd_end };
   }
 
+  /** Пакетное чтение DND-настроек получателей (1 SQL вместо N при групповом fan-out, #1278). */
+  async readSettingsBatch(userIds: readonly string[]): Promise<Map<string, NotificationSettings>> {
+    const unique = [...new Set(userIds)];
+    const result = new Map<string, NotificationSettings>();
+    if (unique.length === 0) return result;
+    const rows = await this.prisma.$queryRaw<
+      Array<{ user_id: string; dnd_enabled: boolean; dnd_start: string; dnd_end: string }>
+    >(Prisma.sql`
+      SELECT user_id, dnd_enabled, dnd_start, dnd_end FROM notification_settings
+      WHERE user_id = ANY(${unique}::uuid[])
+    `);
+    for (const row of rows) {
+      result.set(row.user_id, {
+        dndEnabled: row.dnd_enabled,
+        dndStart: row.dnd_start,
+        dndEnd: row.dnd_end,
+      });
+    }
+    return result;
+  }
+
   /** Upsert настроек — частичный патч ОДНИМ оператором: поле вне патча (NULL)
    *  берётся из строки (COALESCE с текущим значением) или из дефолта при
    *  вставке. ON CONFLICT DO UPDATE атомарен под row-lock — параллельные
@@ -381,6 +402,23 @@ export class NotificationsRepository {
     await client.$executeRaw(Prisma.sql`
       INSERT INTO notification_deliveries (id, notification_id, channel, attempt)
       VALUES (gen_random_uuid(), ${notificationId}::uuid, ${channel}, ${attempt})
+    `);
+  }
+
+  /** Пакетная запись доставок в журнал (1 multi-row INSERT вместо N транзакций, #1278). */
+  async recordDeliveriesBatch(
+    items: ReadonlyArray<{ notificationId: string; channel: 'ws' | 'repeat'; attempt: number }>,
+    tx?: TransactionClient,
+  ): Promise<void> {
+    if (items.length === 0) return;
+    const client = tx ?? this.prisma;
+    const values = items.map(
+      (item) =>
+        Prisma.sql`(gen_random_uuid(), ${item.notificationId}::uuid, ${item.channel}, ${item.attempt})`,
+    );
+    await client.$executeRaw(Prisma.sql`
+      INSERT INTO notification_deliveries (id, notification_id, channel, attempt)
+      VALUES ${Prisma.join(values)}
     `);
   }
 

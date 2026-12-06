@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { NOTIFICATION_EVENTS, TASK_EVENTS, type DomainEvent } from '@nodus/contracts';
+import { TASK_EVENTS, type DomainEvent } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
@@ -9,6 +9,7 @@ import { KIND_PRIORITY } from '../priority-resolver.js';
 import { NotificationsRepository } from '../notifications.repository.js';
 import { NotificationsService } from '../notifications.service.js';
 import { taskNotices } from '../task-notifications.js';
+import { dispatchCreatedNotifications } from './dispatch-batch.helper.js';
 
 /**
  * Уведомления о задачах (#37): назначение, выполнение, возврат, просрочка.
@@ -53,34 +54,17 @@ class TaskNotificationWriter {
         })),
         tx,
       );
-      for (const row of created) {
-        // #1142: DND — журнал пишется, живой тост не уходит.
-        const silent = !(await this.notifications.shouldDeliver(row.user_id, row.priority));
-        await this.eventBus.emit(
-          tx,
-          NOTIFICATION_EVENTS.DISPATCH_REQUESTED,
-          {
-            snapshot: {
-              notificationId: row.id,
-              userId: row.user_id,
-              priority: row.priority,
-              kind: row.kind,
-              sourceId: row.source_id,
-              sourceType: 'task',
-              conversationId: null,
-              conversationTitle: null,
-              messageId: null,
-              threadRootId: null,
-              preview: row.preview,
-              actorName: null,
-              silent,
-            },
-            attempt: 0,
-            seq: Number(row.seq),
-          },
-          { actorId: event.actorId, aggregateType: 'notification', aggregateId: row.id },
-        );
-      }
+      await dispatchCreatedNotifications({
+        tx,
+        created,
+        service: this.notifications,
+        repo: this.repo,
+        eventBus: this.eventBus,
+        actorId: event.actorId,
+        actorName: null,
+        sourceType: 'task',
+        aggregateId: taskId,
+      });
     });
   }
 }

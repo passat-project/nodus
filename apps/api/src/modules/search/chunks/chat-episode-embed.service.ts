@@ -20,12 +20,19 @@ import {
   syncChatChunksInBoundedTxs,
   toChunkUpsertItems,
 } from './chat-episode-embed.helpers.js';
+import { preflightChatEpisodeDocs, selectReusableChatChunks } from './chat-episode-preflight.js';
 import type { PreparedSearchChunk } from './search-chunker.js';
 import { SearchChunksRepository } from './search-chunks.repository.js';
 import type { ProcessSourceEmbedResult } from './search-embed.service.js';
 
-/** Максимум автоматических TOCTOU-повторов при конкурентном обновлении беседы во время эмбеддинга. */
+/** Максимум автоматических TOCTOU-повторов при конкурентном обновлении беседы без готовых окон. */
 const MAX_TOCTOU_RETRIES = 1;
+/**
+ * Fair-бюджет чанков на один проход `processChatEpisode` (#1278):
+ * не позволяет сверхактивному чату монополизировать `concurrency: 1` воркер
+ * и гарантированно укладывается в `EMBED_WORKER_LOCK_DURATION_MS` (60 с).
+ */
+export const MAX_CHAT_EMBED_CHUNKS_PER_PASS = 24;
 
 /**
  * Оркестратор векторной индексации эпизодов и тредов чата (#1269, ADR-0062).
@@ -49,7 +56,13 @@ export class ChatEpisodeEmbedService {
 
   /** Инкрементально пересобирает один скоуп чата: тред или временное окно основной ленты. */
   async processChatEpisode(
-    opts: { conversationId: string; threadRootId: string | null; pivotMessageId?: string },
+    opts: {
+      conversationId: string;
+      threadRootId: string | null;
+      pivotMessageId?: string;
+      /** Потолок чанков на один проход (по умолчанию `MAX_CHAT_EMBED_CHUNKS_PER_PASS`; в бэкфилле — Infinity). */
+      maxChunksPerPass?: number;
+    },
     signal?: AbortSignal,
     attempt = 0,
     vectorCache = new Map<string, number[]>(),
@@ -105,10 +118,29 @@ export class ChatEpisodeEmbedService {
       return { status: 'unchanged', embedded: 0, skipped, deleted: 0 };
     }
 
-    await this.computeVectors(toEmbed, vectorCache, signal);
+    // Pre-flight проверка `search_documents` ДО расхода GPU (#1278): конфиденциальные сразу сносятся
+    // (ADR-0050), а ещё не доехавшие по outbox якоря не сжигают видеокарту впустую.
+    const preflight = await preflightChatEpisodeDocs(this.chunksRepo, toEmbed);
+    if (preflight.confidential) {
+      const deleted = await this.purgeConversationScope(
+        opts.conversationId,
+        scope.coveredMessageIds,
+      );
+      return { status: 'deleted', embedded: 0, skipped: 0, deleted };
+    }
+    const { readyToEmbed, docReadySet, hasProjectionLag } = preflight;
+
+    const maxPerPass = opts.maxChunksPerPass ?? MAX_CHAT_EMBED_CHUNKS_PER_PASS;
+    const hasBudgetRemainder = readyToEmbed.length > maxPerPass;
+    const batchToEmbed = hasBudgetRemainder ? readyToEmbed.slice(0, maxPerPass) : readyToEmbed;
+    const isPartialPass = hasProjectionLag || hasBudgetRemainder;
+    // При неполном проходе устаревшие чанки не удаляем, чтобы не оставлять дыр до сходимости.
+    const effectiveDeleteIds = isPartialPass ? [] : deleteIds;
+
+    await this.computeVectors(batchToEmbed, vectorCache, signal);
     assertChatEmbedNotAborted(signal);
 
-    if (toEmbed.length > 0) {
+    if (batchToEmbed.length > 0) {
       const fresh = await loadScope();
       if (fresh.confidential || fresh.deleted) {
         const deleted = await this.purgeConversationScope(
@@ -118,26 +150,78 @@ export class ChatEpisodeEmbedService {
         return { status: 'deleted', embedded: 0, skipped: 0, deleted };
       }
       if (scopeDigest(scope) !== scopeDigest(fresh)) {
+        // Progressive Append-Only Commit (#1278): сохраняем неизменённые закрытые окна
+        // под тем же `FOR SHARE OF d` (ADR-0050) и возвращаем `hasMore: true` для хвоста.
+        const reusableFresh = selectReusableChatChunks(
+          batchToEmbed,
+          buildChatEpisodeChunks(fresh),
+          vectorCache,
+          docReadySet,
+        );
+        if (reusableFresh.length > 0) {
+          return this.commitChunksOrPurge(
+            opts.conversationId,
+            fresh.coveredMessageIds,
+            reusableFresh,
+            [],
+            activeModel,
+            vectorCache,
+            skipped,
+            true,
+            signal,
+          );
+        }
         if (attempt < MAX_TOCTOU_RETRIES) {
           return this.processChatEpisode(opts, signal, attempt + 1, vectorCache, fresh);
         }
-        throw new Error(
-          `Concurrent chat episode update for ${opts.conversationId}:${opts.threadRootId ?? 'main'} after ${attempt + 1} attempts`,
+        // Непрерывный поток в единственном открытом окне: отдаём слот воркера через `hasMore: true`.
+        this.logger.debug(
+          { conversationId: opts.conversationId, threadRootId: opts.threadRootId },
+          'Активный чат изменился во время GPU без готовых окон — переносим догон в очередь',
         );
+        return { status: 'unchanged', embedded: 0, skipped, deleted: 0, hasMore: true };
       }
     }
 
+    return this.commitChunksOrPurge(
+      opts.conversationId,
+      scope.coveredMessageIds,
+      batchToEmbed,
+      effectiveDeleteIds,
+      activeModel,
+      vectorCache,
+      skipped,
+      isPartialPass,
+      signal,
+    );
+  }
+
+  /** Атомарно записывает готовые чанки (и удаления) в `search_chunks` либо сносит скоуп при ADR-0050. */
+  private async commitChunksOrPurge(
+    conversationId: string,
+    coveredMessageIds: readonly string[],
+    chunks: readonly PreparedSearchChunk[],
+    deleteIds: readonly string[],
+    activeModel: string,
+    vectorCache: ReadonlyMap<string, number[]>,
+    skipped: number,
+    hasMore: boolean,
+    signal?: AbortSignal,
+  ): Promise<ProcessSourceEmbedResult> {
     assertChatEmbedNotAborted(signal);
-    const upserts = toChunkUpsertItems(toEmbed, activeModel, vectorCache);
+    const upserts = toChunkUpsertItems(chunks, activeModel, vectorCache);
     const syncRes = await syncChatChunksInBoundedTxs(this.chunksRepo, upserts, deleteIds, signal);
     if (syncRes.skippedConfidential > 0) {
-      const purged = await this.purgeConversationScope(
-        opts.conversationId,
-        scope.coveredMessageIds,
-      );
+      const purged = await this.purgeConversationScope(conversationId, coveredMessageIds);
       return { status: 'deleted', embedded: 0, skipped: 0, deleted: purged };
     }
-    return { status: 'updated', embedded: upserts.length, skipped, deleted: deleteIds.length };
+    return {
+      status: 'updated',
+      embedded: upserts.length,
+      skipped,
+      deleted: deleteIds.length,
+      ...(hasMore ? { hasMore: true } : {}),
+    };
   }
 
   /** Запускает потоковый идемпотентный бэкфилл беседы (основная лента + живые и мёртвые треды). */
@@ -157,7 +241,14 @@ export class ChatEpisodeEmbedService {
         logger: this.logger,
         computeVectors: (toEmbed, cache, sig) => this.computeVectors(toEmbed, cache, sig),
         processThread: (convId, rootId, sig) =>
-          this.processChatEpisode({ conversationId: convId, threadRootId: rootId }, sig),
+          this.processChatEpisode(
+            {
+              conversationId: convId,
+              threadRootId: rootId,
+              maxChunksPerPass: Number.POSITIVE_INFINITY,
+            },
+            sig,
+          ),
       },
       conversationId,
       signal,

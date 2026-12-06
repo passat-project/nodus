@@ -298,7 +298,11 @@ describe('ChatEpisodeEmbedService (#1269)', () => {
       skippedConfidential: 1,
     } as never);
 
-    const res = await service.processChatEpisode({ conversationId: CONV_ID, threadRootId: null });
+    const res = await service.processChatEpisode({
+      conversationId: CONV_ID,
+      threadRootId: null,
+      maxChunksPerPass: Number.POSITIVE_INFINITY,
+    });
     expect(res.status).toBe('deleted');
     expect(chunksRepo.syncSourceChunks).toHaveBeenCalledTimes(1);
     expect(chunksRepo.deleteByConversation).toHaveBeenCalledWith(CONV_ID);

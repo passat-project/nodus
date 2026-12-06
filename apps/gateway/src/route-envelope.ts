@@ -7,6 +7,7 @@ import {
   DICTIONARY_CATALOG_EVENTS,
   DIRECTORY_EVENTS,
   HOME_BROADCAST_EVENTS,
+  NOTIFICATION_EVENTS,
   PROJECT_AUDIENCE_EVENTS,
   PROJECT_CATALOG_EVENTS,
   WORKFLOW_CATALOG_EVENTS,
@@ -119,6 +120,25 @@ export async function routeEnvelope(
       // close=true: DISCONNECT-пакет уходит до закрытия транспорта (engine.io
       // дожидается drain), клиент получает `io server disconnect` без автореконнекта.
       io.in(userRoom(payload.userId)).disconnectSockets(true);
+    }
+    return;
+  }
+
+  if (envelope.type === NOTIFICATION_EVENTS.DISPATCH_BATCH) {
+    // #1278: пакетный fan-out — каждый элемент уходит строго в комнату своего
+    // получателя как штатный `notification.dispatch_requested` (клиенты не меняются).
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      const entry = item as Record<string, unknown>;
+      const snapshot = entry.snapshot as Record<string, unknown> | undefined;
+      const target = typeof snapshot?.userId === 'string' ? snapshot.userId : null;
+      if (!target) continue;
+      const single = withoutAudience(
+        { ...envelope, type: NOTIFICATION_EVENTS.DISPATCH_REQUESTED, payload: entry },
+        entry,
+      );
+      io.to(userRoom(target)).emit(NOTIFICATION_EVENTS.DISPATCH_REQUESTED, single);
     }
     return;
   }

@@ -60,6 +60,17 @@ function createPrisma(options: { delivered?: Set<string>; events?: () => DomainE
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     eventDelivery: {
+      findMany: vi
+        .fn()
+        .mockImplementation(async ({ where }: { where: { eventId: { in: string[] } } }) => {
+          const rows: Array<{ eventId: string; handler: string }> = [];
+          for (const eventId of where.eventId.in) {
+            for (const handler of delivered) {
+              rows.push({ eventId, handler });
+            }
+          }
+          return rows;
+        }),
       findUnique: vi
         .fn()
         .mockImplementation(async ({ where }) =>

@@ -175,4 +175,42 @@ describe('NotificationsService.shouldDeliver: DND (#1142)', () => {
     await expect(service.shouldDeliver(CACHE_USER, 'high')).resolves.toBe(false);
     expect(repo.readSettings).toHaveBeenCalledTimes(2);
   });
+
+  it('#1278: shouldDeliverBatch грузит кэш-промахи одним readSettingsBatch и пробивает DND для urgent', async () => {
+    const U1 = '88888888-8888-8888-8888-888888888881';
+    const U2 = '88888888-8888-8888-8888-888888888882';
+    const U3 = '88888888-8888-8888-8888-888888888883';
+    const batchRepo = {
+      ...repo,
+      readSettingsBatch: vi
+        .fn()
+        .mockResolvedValue(
+          new Map([[U1, { dndEnabled: true, dndStart: '00:00', dndEnd: '23:59' }]]),
+        ),
+    };
+    const batchSvc = new NotificationsService(
+      batchRepo as never,
+      txRunner as never,
+      { emit: vi.fn() } as never,
+      {} as never,
+      {} as never,
+    );
+
+    const first = await batchSvc.shouldDeliverBatch([
+      { userId: U1, priority: 'low' },
+      { userId: U2, priority: 'high' },
+      { userId: U3, priority: 'urgent' },
+    ]);
+    expect(first).toEqual([false, true, true]);
+    expect(batchRepo.readSettingsBatch).toHaveBeenCalledTimes(1);
+    expect(batchRepo.readSettingsBatch).toHaveBeenCalledWith([U1, U2]);
+
+    // Повторный вызов по тем же пользователям — 100% из кэша, 0 запросов в БД.
+    const second = await batchSvc.shouldDeliverBatch([
+      { userId: U1, priority: 'low' },
+      { userId: U2, priority: 'low' },
+    ]);
+    expect(second).toEqual([false, true]);
+    expect(batchRepo.readSettingsBatch).toHaveBeenCalledTimes(1);
+  });
 });
