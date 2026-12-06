@@ -15,6 +15,8 @@ export interface FieldBindingTarget {
   archived: boolean;
   /** Маршрут типа проекта (`workflows.id`, #856); задан только у `projectTypes()`. */
   workflowId?: string;
+  /** Идентификаторы показателей вида папки (`node_kinds.config.indicators`, #557). */
+  indicatorIds?: readonly string[];
 }
 
 export interface FieldBindingTargetReader {

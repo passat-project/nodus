@@ -72,6 +72,7 @@ export class NodeKindsService {
                 capabilities: [...source.capabilities],
                 indicators: structuredClone(source.indicators ?? []),
                 actions: structuredClone(source.actions ?? []),
+                titleFormula: source.titleFormula ?? null,
               },
             }
           : {}),
@@ -132,7 +133,8 @@ export class NodeKindsService {
         dto.form !== undefined ||
         dto.capabilities !== undefined ||
         dto.indicators !== undefined ||
-        dto.actions !== undefined;
+        dto.actions !== undefined ||
+        dto.titleFormula !== undefined;
 
       const updated = await this.kinds.update(tx, id, {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
@@ -148,9 +150,15 @@ export class NodeKindsService {
                     : current.capabilities,
                 indicators: dto.indicators ?? current.indicators ?? [],
                 actions: dto.actions ?? current.actions ?? [],
+                titleFormula:
+                  dto.titleFormula !== undefined
+                    ? dto.titleFormula
+                    : (current.titleFormula ?? null),
               },
             }
           : {}),
+        // Ручная правка вида папки защищает его от перезаписи повторным посевом (ADR-0021).
+        customizedAt: new Date(),
       });
       if (!updated) throw DomainException.notFound('Node kind not found');
       await this.emit(tx, id, 'updated', Object.keys(dto), actorId);

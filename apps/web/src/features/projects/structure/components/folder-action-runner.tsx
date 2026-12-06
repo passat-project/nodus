@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ui,
   type CustomFieldDefinition,
@@ -90,19 +90,28 @@ export function useFolderActionRunner({
   canEdit: boolean;
 }) {
   const execute = useExecuteFolderAction(projectId);
+  // Синхронный замок + стабильный Idempotency-Key на одну попытку защищают от двойного клика (#557).
+  const inFlightRef = useRef(false);
+  const idempotencyKeyRef = useRef<string | null>(null);
   const [pending, setPending] = useState<{
     node: ProjectNode;
     action: FolderAvailableAction;
   } | null>(null);
 
+  function ensureKey(): string {
+    if (!idempotencyKeyRef.current) idempotencyKeyRef.current = crypto.randomUUID();
+    return idempotencyKeyRef.current;
+  }
+
   function run(node: ProjectNode, action: FolderAvailableAction) {
-    if (execute.isPending) return;
+    if (execute.isPending || inFlightRef.current) return;
     const needsWindow =
       Boolean(action.form) ||
       (action.stepInputs?.length ?? 0) > 0 ||
       (action.blockedBy.length > 0 && action.canOverride);
     if (needsWindow) {
       execute.reset();
+      idempotencyKeyRef.current = crypto.randomUUID();
       setPending({ node, action });
       return;
     }
@@ -110,11 +119,25 @@ export function useFolderActionRunner({
       toast.error(`${ui.tasks.processBlockedMissing} ${gateReasonsText(action.blockedBy)}`);
       return;
     }
-    execute.mutate({ nodeId: node.id, action, body: {} });
+    inFlightRef.current = true;
+    const key = ensureKey();
+    execute.mutate(
+      { nodeId: node.id, action, body: {}, idempotencyKey: key },
+      {
+        onSuccess: () => {
+          idempotencyKeyRef.current = null;
+        },
+        onSettled: () => {
+          inFlightRef.current = false;
+        },
+      },
+    );
   }
 
   const closeWindow = () => {
     setPending(null);
+    idempotencyKeyRef.current = null;
+    inFlightRef.current = false;
     execute.reset();
   };
 
@@ -124,15 +147,31 @@ export function useFolderActionRunner({
       mode="live"
       transition={toWindowSource(pending.action)}
       context={toWindowContext(pending.node, definitions, refs, canEdit)}
+      submitLabel={pending.action.submitLabel}
       submitting={execute.isPending}
       error={execute.error ? toWindowError(execute.error) : null}
       onCancel={closeWindow}
-      onSubmit={(body) =>
+      onSubmit={(body, override) => {
+        if (inFlightRef.current) return;
+        inFlightRef.current = true;
+        const payload = override
+          ? { ...body, override: true as const, reason: override.reason }
+          : body;
         execute.mutate(
-          { nodeId: pending.node.id, action: pending.action, body },
-          { onSuccess: closeWindow },
-        )
-      }
+          {
+            nodeId: pending.node.id,
+            action: pending.action,
+            body: payload,
+            idempotencyKey: ensureKey(),
+          },
+          {
+            onSuccess: closeWindow,
+            onSettled: () => {
+              inFlightRef.current = false;
+            },
+          },
+        );
+      }}
     />
   ) : null;
 

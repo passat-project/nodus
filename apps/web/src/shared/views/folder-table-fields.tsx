@@ -18,23 +18,37 @@ import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
 export function makeFolderTableFields({
   definitions,
   kinds,
+  allDefinitions,
 }: {
   definitions?: readonly CustomFieldDefinition[];
   kinds?: readonly Pick<NodeKind, 'id' | 'name' | 'indicators'>[];
+  /** Определения атрибутов задач/реестров для показа `extract: field` в показателях (#557). */
+  allDefinitions?: readonly CustomFieldDefinition[];
 } = {}): DataTableField<FolderListItem>[] {
+  const defById = new Map((allDefinitions ?? definitions ?? []).map((d) => [d.id, d]));
   const indicatorColumns: DataTableField<FolderListItem>[] = [];
   const seenIndicators = new Set<string>();
   for (const kind of kinds ?? []) {
     for (const ind of kind.indicators ?? []) {
       if (seenIndicators.has(ind.id)) continue;
       seenIndicators.add(ind.id);
+      const extractFieldDef =
+        ind.kind === 'pointer' && ind.source.extract.kind === 'field'
+          ? defById.get(ind.source.extract.fieldId)
+          : undefined;
       indicatorColumns.push({
         id: indicatorFieldKey(ind.id),
         label: ind.name,
         defaultVisible: true,
         defaultWidth: ind.kind === 'pointer' ? 220 : 130,
         minWidth: 100,
-        render: (folder) => <FolderIndicatorCell value={folder.indicatorValues?.[ind.id]} />,
+        render: (folder) => (
+          <FolderIndicatorCell
+            value={folder.indicatorValues?.[ind.id]}
+            def={ind}
+            fieldDef={extractFieldDef}
+          />
+        ),
         sortValue: (folder) => {
           const val = folder.indicatorValues?.[ind.id]?.v;
           if (val === null || val === undefined) return null;
@@ -54,8 +68,10 @@ export function makeFolderTableFields({
       minWidth: 160,
       maxWidth: 640,
       locked: true,
-      render: (folder) => <span className="truncate text-sm font-medium">{folder.name}</span>,
-      sortValue: (folder) => folder.name,
+      render: (folder) => (
+        <span className="truncate text-sm font-medium">{folder.displayTitle ?? folder.name}</span>
+      ),
+      sortValue: (folder) => folder.displayTitle ?? folder.name,
     },
     {
       id: 'kind',
@@ -95,9 +111,16 @@ export function makeFolderTableFields({
 /** Реестр колонок папок с атрибутами и видами папок (хуки данных). */
 export function useFolderTableFields(): DataTableField<FolderListItem>[] {
   const { data: definitions } = useCustomFieldDefinitions('node');
+  const { data: taskDefs } = useCustomFieldDefinitions('task');
+  const { data: regDefs } = useCustomFieldDefinitions('registry');
   const { data: kinds } = useNodeKinds();
   return useMemo(
-    () => makeFolderTableFields({ definitions: definitions ?? [], kinds: kinds ?? [] }),
-    [definitions, kinds],
+    () =>
+      makeFolderTableFields({
+        definitions: definitions ?? [],
+        kinds: kinds ?? [],
+        allDefinitions: [...(definitions ?? []), ...(taskDefs ?? []), ...(regDefs ?? [])],
+      }),
+    [definitions, taskDefs, regDefs, kinds],
   );
 }

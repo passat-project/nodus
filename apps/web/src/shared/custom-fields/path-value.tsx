@@ -201,12 +201,26 @@ export function PathValueActions({
   );
 }
 
-/** Значение-путь целиком: моно-текст + действия (#558, Р11). */
-export function PathValue({ path }: { path: string }) {
+/** Значение-путь целиком: моно-текст + действия (#558, Р11).
+ *  `stacked` — две строки (имя файла + папка); `hint="text"` — пояснение строкой ниже. */
+export function PathValue({
+  path,
+  stacked = false,
+  hint = 'icon',
+}: {
+  path: string;
+  stacked?: boolean;
+  hint?: 'icon' | 'text';
+}) {
   return (
-    <span className="group/field inline-flex min-w-0 max-w-full items-center gap-1">
-      <PathText path={path} />
-      <PathValueActions path={path} />
+    <span
+      className={cn(
+        'group/field min-w-0 max-w-full items-center gap-x-1',
+        hint === 'text' ? 'grid w-full grid-cols-[minmax(0,1fr)_auto] gap-y-0.5' : 'inline-flex',
+      )}
+    >
+      <PathText path={path} stacked={stacked} />
+      <PathValueActions path={path} hint={hint} />
     </span>
   );
 }

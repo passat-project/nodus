@@ -7,7 +7,7 @@ import type {
 import { customFieldIdOfKey, isFinalState, isReviewState, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { openCardViaBridge } from '../../lib/card-bridge.js';
+import { openCardViaBridge, openProjectFolderViaBridge } from '../../lib/card-bridge.js';
 import { plural } from '../../lib/format.js';
 import { moreRecordsText, overflowText } from '../../tasks/transition-error.js';
 import { TaskStatusBadge } from '../../ui/task-status-badge.js';
@@ -147,7 +147,8 @@ export function RecordRefsList({
   return (
     <div className="flex min-w-0 flex-col gap-1">
       {refs.map((ref) => {
-        const openable = ref.entityKind !== 'node';
+        const openableNode = ref.entityKind === 'node' && Boolean(ref.projectId);
+        const openable = ref.entityKind !== 'node' || openableNode;
         const name = (
           <span className="min-w-0 break-words" title={ref.name}>
             {ref.name}
@@ -163,7 +164,11 @@ export function RecordRefsList({
               <button
                 type="button"
                 className="min-w-0 text-left underline-offset-2 hover:underline"
-                onClick={() => openCardViaBridge({ kind: ref.entityKind, id: ref.id })}
+                onClick={() =>
+                  openableNode
+                    ? openProjectFolderViaBridge(ref.projectId!, ref.id)
+                    : openCardViaBridge({ kind: ref.entityKind, id: ref.id })
+                }
               >
                 {name}
               </button>

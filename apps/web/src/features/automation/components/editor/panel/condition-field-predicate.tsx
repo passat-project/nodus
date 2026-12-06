@@ -8,8 +8,11 @@ import {
   CONDITION_FIELD_OPS_BY_TYPE,
   customFieldIdOfKey,
   customFieldKey,
+  indicatorFieldKey,
+  indicatorIdOfKey,
   ui,
 } from '@nodus/contracts';
+import { Input } from '@nodus/ui/components/input';
 import {
   Select,
   SelectContent,
@@ -28,22 +31,32 @@ const UNKNOWN = '__unknown__';
 
 type FieldPredicate = Extract<ConditionPredicate, { kind: 'field' }>;
 
-/** Атрибут → оператор (по матрице типа атрибута) → значение тем же
- *  редактором, что в карточке (одна грамматика значений). */
+/** Операторы, допустимые для показателя папки (`ind.<uuid>`, #557). */
+const INDICATOR_OPS: readonly ConditionFieldOp[] = ['filled', 'not_filled', 'eq', 'ne', 'gt', 'lt'];
+
+/** Атрибут или показатель папки → оператор → значение. */
 export function FieldPredicateControls({
   predicate,
   definitions,
+  indicators = [],
   readOnly,
   onChange,
 }: {
   predicate: FieldPredicate;
   definitions: readonly CustomFieldDefinition[];
+  /** Показатели папок (`ind.<uuid>`, #557) при выборке по папкам. */
+  indicators?: readonly { id: string; name: string }[];
   readOnly: boolean;
   onChange: (predicate: ConditionPredicate) => void;
 }) {
   const t = ui.automation.condition;
   const definition = definitions.find((d) => customFieldIdOfKey(predicate.field) === d.id);
-  const ops = definition ? CONDITION_FIELD_OPS_BY_TYPE[definition.type] : null;
+  const indicator = indicators.find((i) => indicatorIdOfKey(predicate.field) === i.id);
+  const ops = definition
+    ? CONDITION_FIELD_OPS_BY_TYPE[definition.type]
+    : indicator
+      ? INDICATOR_OPS
+      : null;
   const opAllowed = ops === null || ops.includes(predicate.op);
   const withOp = (op: ConditionFieldOp) =>
     onChange({
@@ -56,9 +69,14 @@ export function FieldPredicateControls({
   return (
     <>
       <Select
-        value={definition ? predicate.field : UNKNOWN}
+        value={definition || indicator ? predicate.field : UNKNOWN}
         disabled={readOnly}
         onValueChange={(field) => {
+          const nextInd = indicators.find((i) => indicatorFieldKey(i.id) === field);
+          if (nextInd) {
+            onChange({ kind: 'field', field: field as FieldPredicate['field'], op: 'filled' });
+            return;
+          }
           const next = definitions.find((d) => customFieldKey(d.id) === field);
           const op = CONDITION_FIELD_OPS_BY_TYPE[next?.type ?? 'text'][0] ?? 'eq';
           onChange({ kind: 'field', field: field as FieldPredicate['field'], op });
@@ -68,11 +86,16 @@ export function FieldPredicateControls({
           <SelectValue />
         </SelectTrigger>
         <SelectContent position="popper" className="nokey">
-          {!definition ? (
+          {!definition && !indicator ? (
             <SelectItem value={UNKNOWN} disabled>
               {ui.automation.creation.unknownAttribute}
             </SelectItem>
           ) : null}
+          {indicators.map((ind) => (
+            <SelectItem key={ind.id} value={indicatorFieldKey(ind.id)}>
+              {ind.name}
+            </SelectItem>
+          ))}
           {definitions.map((d) => (
             <SelectItem key={d.id} value={customFieldKey(d.id)}>
               {d.name}
@@ -116,6 +139,23 @@ export function FieldPredicateControls({
                 field: predicate.field,
                 op: predicate.op,
                 value: value ?? null,
+              })
+            }
+          />
+        </div>
+      ) : null}
+      {indicator && !NO_VALUE_OPS.has(predicate.op) ? (
+        <div className="min-w-40 flex-1">
+          <Input
+            value={predicate.value == null ? '' : String(predicate.value)}
+            disabled={readOnly}
+            className="h-8 text-sm"
+            onChange={(e) =>
+              onChange({
+                kind: 'field',
+                field: predicate.field,
+                op: predicate.op,
+                value: e.target.value || null,
               })
             }
           />

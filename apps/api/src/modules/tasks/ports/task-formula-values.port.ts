@@ -36,6 +36,12 @@ export interface FolderIndicatorTaskSource {
   createdAt: Date;
   updatedAt: Date;
   stateChangedAt: Date;
+  /** Момент фактической выдачи результата задачи (#557, сортировка `latest_issued`). */
+  resultIssuedAt?: Date | null;
+  /** Суммарное списанное время задачи в минутах (#557, сводка «Часы по работам»). */
+  spentMinutes?: number | null;
+  /** Плановое время задачи в минутах (#557). */
+  plannedMinutes?: number | null;
   customFields: Record<string, unknown>;
 }
 

@@ -76,4 +76,6 @@ export interface TaskStageMove {
   stageOrder: string;
   stateChangedAt?: Date;
   completedAt: Date | null;
+  /** Момент входа в зону «результат выдан» (null при возврате в работу, #557). */
+  resultIssuedAt?: Date | null;
 }

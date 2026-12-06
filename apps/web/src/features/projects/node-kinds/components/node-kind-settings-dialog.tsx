@@ -4,6 +4,7 @@ import { projectColorSchema, ui } from '@nodus/contracts';
 
 import { identityTone } from '../../../../shared/ui/identity-tone.js';
 import { NODE_KIND_ICON_KEYS, NodeKindGlyph } from '../../../../shared/ui/node-kind-icon.js';
+import { CommitInput } from '../../../../shared/ui/panel/commit-field.js';
 import { PanelDanger, PanelField } from '../../../../shared/ui/panel/panel-kit.js';
 import { SettingsCompactDialog } from '../../../../shared/ui/settings-compact-dialog.js';
 import { TypeIdentityFields } from '../../../../shared/ui/type-identity-fields.js';
@@ -104,6 +105,17 @@ export function NodeKindSettingsDialog({
           disabled: !canSetup,
         }}
       />
+      <PanelField label={ui.nodeKinds.panel.titleFormula}>
+        <CommitInput
+          value={kind.titleFormula ?? ''}
+          disabled={!canSetup}
+          placeholder="{name}"
+          aria-label={ui.nodeKinds.panel.titleFormula}
+          onCommit={(val) => update.mutate({ id: kind.id, titleFormula: val.trim() || null })}
+          className="h-8 font-mono text-xs"
+        />
+        <p className="text-[11px] text-muted-foreground">{ui.nodeKinds.panel.titleFormulaHint}</p>
+      </PanelField>
       <PanelField label={ui.nodeKinds.panel.settingsSections.capabilities}>
         <NodeKindCapabilitiesSection
           kind={kind}

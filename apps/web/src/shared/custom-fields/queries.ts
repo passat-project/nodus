@@ -19,13 +19,14 @@ export const customFieldsKeys = {
 
 /** Определения атрибутов портала, отфильтрованные по модулю «Где используется»
  *  (без модуля — весь реестр). Живость держат WS-события `custom_field.*` (PERF-15). */
-export function useCustomFieldDefinitions(module?: CustomFieldModule) {
+export function useCustomFieldDefinitions(module?: CustomFieldModule, enabled = true) {
   return useQuery({
     queryKey: customFieldsKeys.definitions(module),
     queryFn: () =>
       api<CustomFieldDefinition[]>(
         `/custom-fields/definitions${module ? `?module=${module}` : ''}`,
       ),
+    enabled,
     staleTime: 5 * 60_000,
     refetchOnWindowFocus: false,
   });

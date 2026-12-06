@@ -1,9 +1,12 @@
 import type { TaskBranch, TaskBranchNode } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import { visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
+import type { TaskCreationScope } from './task-creation-scope.service.js';
 import { stageDto } from './task-dto.mapper.js';
 import type { TasksQueryRepository } from './tasks-query.repository.js';
+import type { TasksRepository } from './tasks.repository.js';
 
 /** Потолок подъёма по цепочке родителей при построении ветки задачи. */
 const MAX_BRANCH_DEPTH = 50;
@@ -53,4 +56,34 @@ export async function buildTaskBranch(
   };
 
   return { root: build(rootId) };
+}
+
+/**
+ * Каскадно проверяет и переносит папку `nodeId` всех живых подзадач дерева
+ * при переносе родительской задачи внутри того же проекта (#557, #665):
+ * если хоть одна подзадача не разрешена в целевом типе папки — бросает 422
+ * и вся транзакция откатывается.
+ */
+export async function cascadeSubtasksNodeMove(
+  tx: TransactionClient,
+  repo: Pick<TasksRepository, 'findLiveDescendants' | 'updateNodesBulk'>,
+  scope: Pick<TaskCreationScope, 'assertChange'>,
+  rootTaskId: string,
+  targetProjectId: string | null,
+  nextNodeId: string | null,
+): Promise<string[]> {
+  if (typeof repo.findLiveDescendants !== 'function') return [];
+  const descendants = (await repo.findLiveDescendants(tx, rootTaskId)).filter(
+    (d) => d.projectId === targetProjectId,
+  );
+  if (descendants.length === 0) return [];
+  for (const child of descendants) {
+    await scope.assertChange(
+      { typeId: child.typeId, projectId: child.projectId, nodeId: child.nodeId },
+      { nodeId: nextNodeId },
+    );
+  }
+  const ids = descendants.map((d) => d.id);
+  await repo.updateNodesBulk(tx, ids, nextNodeId);
+  return ids;
 }

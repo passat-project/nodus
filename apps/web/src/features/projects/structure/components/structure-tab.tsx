@@ -1,12 +1,13 @@
 /* eslint-disable nodus-internal/max-lines-warn -- вкладка структуры: единый экран
    (дерево + диалоги + панель свойств), логика вынесена в lib/ (модель, DnD, панели) */
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import type { CustomFieldValues, ProjectNode } from '@nodus/contracts';
 import { Permission, ui } from '@nodus/contracts';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
+import { subscribeProjectFolderFocus } from '../../../../shared/lib/card-bridge.js';
 import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { allowedNodeKinds } from '@nodus/contracts';
 import { useAuthStore } from '../../../../shared/auth-store.js';
@@ -87,6 +88,15 @@ export function StructureTab({
   );
   const [dialog, setDialog] = useState<StructureDialog | null>(null);
   const { propertiesId, setPropertiesId, activeNodeId, setActiveNodeId } = useStructurePanels();
+  // При переходе к папке проекта из гейта или закрытой задачи открываем её свойства (#557).
+  useEffect(
+    () =>
+      subscribeProjectFolderFocus(projectId, (focusNodeId) => {
+        setPropertiesId(focusNodeId);
+        setActiveNodeId(focusNodeId);
+      }),
+    [projectId, setPropertiesId, setActiveNodeId],
+  );
   const [hovered, setHovered] = useState(false);
   const moveNode = useMoveNode(projectId);
   const moveTask = useMoveTaskNode(projectId);

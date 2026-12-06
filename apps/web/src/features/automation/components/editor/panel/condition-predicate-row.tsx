@@ -34,6 +34,7 @@ export function ConditionPredicateRow({
   typeIsIds,
   stagesByType,
   definitions,
+  indicators = [],
   readOnly,
   make,
   onChange,
@@ -49,6 +50,8 @@ export function ConditionPredicateRow({
   stagesByType: ReadonlyMap<string, readonly { id: string; name: string }[]>;
   /** Атрибуты вида записей выборки (задач, писем, проекта или папок). */
   definitions: readonly CustomFieldDefinition[];
+  /** Показатели папок (`ind.<uuid>`, #557) при выборке по папкам. */
+  indicators?: readonly { id: string; name: string }[];
   readOnly: boolean;
   make: (kind: ConditionPredicate['kind']) => ConditionPredicate;
   onChange: (predicate: ConditionPredicate) => void;
@@ -76,7 +79,7 @@ export function ConditionPredicateRow({
                 disabled={
                   kind !== predicate.kind &&
                   ((kind === 'stage_is' && typeIsIds.length === 0) ||
-                    (kind === 'field' && definitions.length === 0))
+                    (kind === 'field' && definitions.length === 0 && indicators.length === 0))
                 }
                 title={kind === 'stage_is' && typeIsIds.length === 0 ? t.stageNeedsType : undefined}
               >
@@ -188,6 +191,7 @@ export function ConditionPredicateRow({
           <FieldPredicateControls
             predicate={predicate}
             definitions={definitions}
+            indicators={indicators}
             readOnly={readOnly}
             onChange={onChange}
           />

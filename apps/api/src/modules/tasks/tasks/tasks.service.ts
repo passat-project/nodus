@@ -130,6 +130,15 @@ export class TasksService {
     // выпадала из проекта и из дерева.
     if (body.parentId) {
       const parent = await this.assertCanEditParent(user, body.parentId);
+      // Закрытая задача фиксирована (#557): подзадачи к ней добавлять нельзя.
+      if (parent.systemState === 'closed') {
+        throw new DomainException(
+          ErrorCode.TASK_PARENT_CLOSED,
+          'Cannot add subtask to a closed task',
+          { parentId: body.parentId },
+          409,
+        );
+      }
       if (!body.projectId && parent.projectId) body = { ...body, projectId: parent.projectId };
       if (!body.nodeId && parent.nodeId) body = { ...body, nodeId: parent.nodeId };
     }

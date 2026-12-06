@@ -65,6 +65,15 @@ export class TaskTypeChangeService {
     const row = await this.query.visibleRow(user, taskId);
     const access = taskAccess(actorRoles(row, user.id), user.permissions);
     if (!access.canEdit) throw DomainException.forbidden('Task edit not allowed');
+    // У закрытой задачи тип процесса зафиксирован (#557).
+    if (row.systemState === 'closed') {
+      throw new DomainException(
+        ErrorCode.TASK_CLOSED_TYPE_CHANGE,
+        'Cannot change type of a closed task',
+        { taskId },
+        409,
+      );
+    }
     const nextType = await this.catalog.typeById(body.typeId);
     if (!nextType || nextType.archivedAt || nextType.category !== 'task') {
       throw DomainException.notFound('Process type not found');
@@ -94,6 +103,14 @@ export class TaskTypeChangeService {
     await this.txRunner.run(async (tx) => {
       await this.tasks.lock(tx, taskId);
       const task = await this.tasks.findWithParticipants(taskId, tx);
+      if (task.systemState === 'closed') {
+        throw new DomainException(
+          ErrorCode.TASK_CLOSED_TYPE_CHANGE,
+          'Cannot change type of a closed task',
+          { taskId },
+          409,
+        );
+      }
       // «Где создаётся» (#665): тип, запрещённый в текущем проекте/папке,
       // не ставится и существующей задаче (старые записи живут).
       await this.scope.assertCreate(nextType, {

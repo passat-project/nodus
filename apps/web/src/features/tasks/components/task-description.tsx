@@ -18,8 +18,9 @@ export function TaskDescription({ task }: { task: TaskDetail }) {
   const update = useUpdateTask(task.id);
   const [draft, setDraft] = useState<string | null>(null);
   const lock = task.fieldLocks.find((entry) => entry.key === 'description');
+  const stageReadOnly = task.stageReadOnlyKeys?.includes('description') ?? false;
   const field = useFieldLock(lock);
-  const canEdit = task.access.canEdit && field.editable;
+  const canEdit = task.access.canEdit && field.editable && !stageReadOnly;
 
   function save() {
     if (draft === null) return;

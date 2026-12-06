@@ -1,4 +1,9 @@
-import { ui, type RegistryAccess, type RegistryAccessRule } from '@nodus/contracts';
+import {
+  EMPTY_REGISTRY_ACCESS_RULE,
+  ui,
+  type RegistryAccess,
+  type RegistryAccessRule,
+} from '@nodus/contracts';
 
 /** Ключ операции в матрице прав доступа реестра (#636). */
 export type AccessActionKey = keyof RegistryAccess;
@@ -22,8 +27,29 @@ export interface AccessSubjectEntry {
   effectiveFlags: AccessGrantFlags;
 }
 
-/** Порядок операций реестра в UI и расчётах прав. */
-export const ACCESS_ACTION_KEYS: readonly AccessActionKey[] = ['view', 'create', 'edit', 'delete'];
+/** Порядок операций реестра в UI и расчётах прав (#636, #557). */
+export const ACCESS_ACTION_KEYS: readonly AccessActionKey[] = [
+  'view',
+  'create',
+  'edit',
+  'delete',
+  'annul',
+];
+
+/** Безопасно возвращает правило доступа по операции (для опционального `annul` — закрытое). */
+function ruleOf(access: RegistryAccess, action: AccessActionKey): RegistryAccessRule {
+  return access[action] ?? EMPTY_REGISTRY_ACCESS_RULE;
+}
+
+/** Возвращает true, если правило пустое и закрытое (`restricted` без субъектов). */
+function isEmptyRestrictedRule(rule: RegistryAccessRule): boolean {
+  return (
+    rule.mode === 'restricted' &&
+    rule.roleIds.length === 0 &&
+    rule.departmentIds.length === 0 &&
+    rule.userIds.length === 0
+  );
+}
 
 /** Порядок сортировки типов субъектов в списке особых прав. */
 const SUBJECT_KIND_ORDER: Record<AccessSubjectKind, number> = {
@@ -69,6 +95,7 @@ export function getEveryoneFlags(access: RegistryAccess): AccessGrantFlags {
     create: view && access.create.mode === 'all',
     edit: view && access.edit.mode === 'all',
     delete: view && access.delete.mode === 'all',
+    annul: view && ruleOf(access, 'annul').mode === 'all',
   };
 }
 
@@ -92,7 +119,7 @@ export function extractAccessSubjects(access: RegistryAccess): AccessSubjectEntr
       entry = {
         kind,
         id,
-        flags: { view: false, create: false, edit: false, delete: false },
+        flags: { view: false, create: false, edit: false, delete: false, annul: false },
       };
       directByKey.set(mapKey, entry);
     }
@@ -100,7 +127,7 @@ export function extractAccessSubjects(access: RegistryAccess): AccessSubjectEntr
   };
 
   for (const action of ACCESS_ACTION_KEYS) {
-    const rule = access[action];
+    const rule = ruleOf(access, action);
     if (rule.mode !== 'restricted') continue;
     for (const id of rule.roleIds) register('role', id, action);
     for (const id of rule.departmentIds) register('department', id, action);
@@ -115,6 +142,7 @@ export function extractAccessSubjects(access: RegistryAccess): AccessSubjectEntr
         create: view && (everyone.create || directFlags.create),
         edit: view && (everyone.edit || directFlags.edit),
         delete: view && (everyone.delete || directFlags.delete),
+        annul: view && (everyone.annul || directFlags.annul),
       };
       return { kind, id, directFlags, effectiveFlags };
     })
@@ -124,6 +152,7 @@ export function extractAccessSubjects(access: RegistryAccess): AccessSubjectEntr
 /** Определяет, соответствует ли набор прав одному из стандартных пресетов. */
 export function detectAccessPreset(flags: AccessGrantFlags): AccessPresetId | 'custom' {
   if (!flags.view) return 'none';
+  if (flags.annul) return 'custom';
   if (flags.create && flags.edit && flags.delete) return 'full';
   if (flags.create && flags.edit && !flags.delete) return 'edit';
   if (flags.create && !flags.edit && !flags.delete) return 'create';
@@ -135,15 +164,15 @@ export function detectAccessPreset(flags: AccessGrantFlags): AccessPresetId | 'c
 export function presetToFlags(preset: AccessPresetId): AccessGrantFlags {
   switch (preset) {
     case 'none':
-      return { view: false, create: false, edit: false, delete: false };
+      return { view: false, create: false, edit: false, delete: false, annul: false };
     case 'view':
-      return { view: true, create: false, edit: false, delete: false };
+      return { view: true, create: false, edit: false, delete: false, annul: false };
     case 'create':
-      return { view: true, create: true, edit: false, delete: false };
+      return { view: true, create: true, edit: false, delete: false, annul: false };
     case 'edit':
-      return { view: true, create: true, edit: true, delete: false };
+      return { view: true, create: true, edit: true, delete: false, annul: false };
     case 'full':
-      return { view: true, create: true, edit: true, delete: true };
+      return { view: true, create: true, edit: true, delete: true, annul: false };
   }
 }
 
@@ -195,14 +224,15 @@ function normalizeGrantFlags(
   changedAction: AccessActionKey | null,
 ): AccessGrantFlags {
   if (changedAction === 'view' && !flags.view) {
-    return { view: false, create: false, edit: false, delete: false };
+    return { view: false, create: false, edit: false, delete: false, annul: false };
   }
-  const view = flags.view || flags.create || flags.edit || flags.delete;
+  const view = flags.view || flags.create || flags.edit || flags.delete || flags.annul;
   return {
     view,
     create: flags.create,
     edit: flags.edit,
     delete: flags.delete,
+    annul: flags.annul,
   };
 }
 
@@ -218,6 +248,7 @@ export function applyEveryoneFlags(
 ): RegistryAccess {
   const nextFlags = normalizeGrantFlags(rawFlags, changedAction);
   const narrowingView = access.view.mode === 'all' && !nextFlags.view;
+  const annulRule = ruleOf(access, 'annul');
 
   // При закрытии общего просмотра сохраняем видимость всем, кому уже выданы отдельные права.
   const preservedViewRoleIds = narrowingView
@@ -226,6 +257,7 @@ export function applyEveryoneFlags(
         ...access.create.roleIds,
         ...access.edit.roleIds,
         ...access.delete.roleIds,
+        ...annulRule.roleIds,
       ])
     : access.view.roleIds;
   const preservedViewDepartmentIds = narrowingView
@@ -234,6 +266,7 @@ export function applyEveryoneFlags(
         ...access.create.departmentIds,
         ...access.edit.departmentIds,
         ...access.delete.departmentIds,
+        ...annulRule.departmentIds,
       ])
     : access.view.departmentIds;
   const preservedViewUserIds = narrowingView
@@ -242,6 +275,7 @@ export function applyEveryoneFlags(
         ...access.create.userIds,
         ...access.edit.userIds,
         ...access.delete.userIds,
+        ...annulRule.userIds,
       ])
     : access.view.userIds;
 
@@ -257,19 +291,24 @@ export function applyEveryoneFlags(
         userIds: preservedViewUserIds,
       };
     }
+    const prev = ruleOf(access, action);
     return {
       mode: 'restricted',
-      roleIds: access[action].roleIds,
-      departmentIds: access[action].departmentIds,
-      userIds: access[action].userIds,
+      roleIds: prev.roleIds,
+      departmentIds: prev.departmentIds,
+      userIds: prev.userIds,
     };
   };
 
+  const nextAnnul = updateRule('annul');
   return {
     view: updateRule('view'),
     create: updateRule('create'),
     edit: updateRule('edit'),
     delete: updateRule('delete'),
+    ...(access.annul !== undefined || !isEmptyRestrictedRule(nextAnnul)
+      ? { annul: nextAnnul }
+      : {}),
   };
 }
 
@@ -286,15 +325,19 @@ export function applySubjectFlags(
 ): RegistryAccess {
   const nextFlags = normalizeGrantFlags(rawFlags, changedAction);
   const updateRule = (action: AccessActionKey): RegistryAccessRule => {
-    const rule = access[action];
+    const rule = ruleOf(access, action);
     if (rule.mode === 'all') return rule;
     return setRuleMember(rule, kind, id, nextFlags[action]);
   };
+  const nextAnnul = updateRule('annul');
   return {
     view: updateRule('view'),
     create: updateRule('create'),
     edit: updateRule('edit'),
     delete: updateRule('delete'),
+    ...(access.annul !== undefined || !isEmptyRestrictedRule(nextAnnul)
+      ? { annul: nextAnnul }
+      : {}),
   };
 }
 
@@ -304,10 +347,12 @@ export function removeAccessSubject(
   kind: AccessSubjectKind,
   id: string,
 ): RegistryAccess {
+  const nextAnnul = access.annul ? setRuleMember(access.annul, kind, id, false) : undefined;
   return {
     view: setRuleMember(access.view, kind, id, false),
     create: setRuleMember(access.create, kind, id, false),
     edit: setRuleMember(access.edit, kind, id, false),
     delete: setRuleMember(access.delete, kind, id, false),
+    ...(nextAnnul !== undefined ? { annul: nextAnnul } : {}),
   };
 }

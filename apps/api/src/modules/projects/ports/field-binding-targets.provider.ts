@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { normalizeNodeKindConfig } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { FieldBindingTarget, FieldBindingTargetReader } from './field-binding-targets.port.js';
@@ -27,9 +28,14 @@ export class FieldBindingTargetsProvider implements FieldBindingTargetReader {
 
   async nodeKinds(): Promise<FieldBindingTarget[]> {
     const rows = await this.prisma.nodeKind.findMany({
-      select: { id: true, name: true, archivedAt: true },
+      select: { id: true, name: true, archivedAt: true, config: true },
       orderBy: { name: 'asc' },
     });
-    return rows.map((row) => ({ id: row.id, name: row.name, archived: row.archivedAt !== null }));
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      archived: row.archivedAt !== null,
+      indicatorIds: normalizeNodeKindConfig(row.config).indicators.map((i) => i.id),
+    }));
   }
 }

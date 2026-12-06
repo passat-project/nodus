@@ -91,6 +91,7 @@ export function EditorPanel({
           taskCount={workflow.stageEntityCounts[stage.id] ?? 0}
           readOnly={readOnly}
           autoFocusName={freshId === stage.id}
+          type={type}
           stageNameSuggestions={stageNameSuggestions}
           stageNameLoading={stageNameLoading}
         />

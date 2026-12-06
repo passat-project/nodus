@@ -12,6 +12,7 @@ import {
   CONDITION_SUBJECTS_BY_CATEGORY,
   bindingsOf,
   customFieldKey,
+  indicatorFieldKey,
   ui,
 } from '@nodus/contracts';
 import {
@@ -27,7 +28,11 @@ import { useProjectTypes } from '../../../../../shared/api/projects-list.js';
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
 import { workflowDetailOptions } from '../../../../../shared/workflow/workflow-api.js';
 import { useProcessTypes } from '../../../api/automation-api.js';
-import { predicateKindsOf, recordsModuleOf } from '../../../model/condition-records.js';
+import {
+  collectFolderIndicators,
+  predicateKindsOf,
+  recordsModuleOf,
+} from '../../../model/condition-records.js';
 import {
   addPredicate,
   removePredicateAt,
@@ -111,6 +116,11 @@ export function ConditionQueryRows({
         : moduleDefinitions,
     [module, moduleDefinitions, targetRegistryId],
   );
+  // Показатели видов папок для условий по папкам проекта (`ind.<uuid>`, #557).
+  const folderIndicators = useMemo(
+    () => collectFolderIndicators(module, query.subject, nodeKinds),
+    [module, query.subject, nodeKinds],
+  );
   const types = useMemo(
     () =>
       module === 'project'
@@ -190,8 +200,14 @@ export function ConditionQueryRows({
     switch (kind) {
       case 'type_is':
         return { kind, typeId: types[0]?.id ?? '' };
-      case 'field':
-        return { kind, field: customFieldKey(definitions[0]!.id), op: 'filled' };
+      case 'field': {
+        const firstField = definitions[0]
+          ? customFieldKey(definitions[0].id)
+          : folderIndicators[0]
+            ? indicatorFieldKey(folderIndicators[0].id)
+            : customFieldKey('');
+        return { kind, field: firstField, op: 'filled' };
+      }
       case 'stage_is':
         return { kind, stageId: stagesByType.get(typeIsIds[0] ?? '')?.[0]?.id ?? '' };
       case 'system_state':
@@ -262,6 +278,7 @@ export function ConditionQueryRows({
               typeIsIds={typeIsIds}
               stagesByType={stagesByType}
               definitions={definitions}
+              indicators={folderIndicators}
               readOnly={readOnly}
               make={make}
               onChange={(next) => onChange(withPredicateAt(query, index, next))}
@@ -276,7 +293,7 @@ export function ConditionQueryRows({
                 label: t.predicates[kind],
                 disabled:
                   (kind === 'stage_is' && typeIsIds.length === 0) ||
-                  (kind === 'field' && definitions.length === 0),
+                  (kind === 'field' && definitions.length === 0 && folderIndicators.length === 0),
                 title: kind === 'stage_is' && typeIsIds.length === 0 ? t.stageNeedsType : undefined,
                 onSelect: () => onChange(addPredicate(query, make(kind))),
               }))}

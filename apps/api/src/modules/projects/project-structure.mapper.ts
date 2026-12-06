@@ -7,6 +7,7 @@ import {
 } from '@nodus/contracts';
 
 import type { FormulaHostState } from '../custom-fields/ports/formula-cells.port.js';
+import { renderFolderDisplayTitle } from './indicators/folder-display-title.js';
 import type { ProjectNodeRow } from './project-nodes.repository.js';
 
 /** Агрегат узла без задач (узел-папка без прямых задач — нули). */
@@ -29,17 +30,27 @@ export function nodeToDto(
   rollup: ProjectNodeRollup | null,
   state?: FormulaHostState,
   indicatorValues?: FolderIndicatorValues,
+  titleFormula?: string | null,
 ): ProjectNode {
   const values: CustomFieldValues = {
     ...((row.customFields ?? {}) as CustomFieldValues),
     ...(state?.values ?? {}),
   };
+  const code = nodeCodeOf(values);
+  const displayTitle = titleFormula
+    ? renderFolderDisplayTitle(
+        titleFormula,
+        { name: row.name, code, customFields: values },
+        indicatorValues,
+      )
+    : undefined;
   return {
     id: row.id,
     parentId: row.parentId,
     kindId: row.kindId,
     name: row.name,
-    code: nodeCodeOf(values),
+    ...(displayTitle !== undefined ? { displayTitle } : {}),
+    code,
     customFields: values,
     ...(state ? { customFieldFormulas: state.formulas } : {}),
     ...(indicatorValues && Object.keys(indicatorValues).length > 0 ? { indicatorValues } : {}),

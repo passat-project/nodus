@@ -114,6 +114,7 @@ export function nodeCell(
   switch (fieldId) {
     case 'name': {
       const treeIndicators = (kind?.indicators ?? []).filter((ind) => ind.showInTree);
+      const shownName = row.node.displayTitle ?? row.node.name;
       return (
         <span className="flex min-w-0 items-center gap-2">
           <span
@@ -128,13 +129,13 @@ export function nodeCell(
           >
             <NodeKindGlyph icon={kind?.icon ?? 'folder'} className="size-3.5" />
           </span>
-          <span className="truncate text-sm font-semibold" title={row.node.name}>
-            {row.node.name}
+          <span className="truncate text-sm font-semibold" title={shownName}>
+            {shownName}
           </span>
           {treeIndicators.map((ind) => {
             const val = row.node.indicatorValues?.[ind.id];
             if (!val) return null;
-            return <FolderIndicatorCell key={ind.id} value={val} variant="tree" />;
+            return <FolderIndicatorCell key={ind.id} value={val} def={ind} variant="tree" />;
           })}
         </span>
       );

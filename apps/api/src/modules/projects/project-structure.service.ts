@@ -122,6 +122,7 @@ export class ProjectStructureService {
         ? this.indicatorHydrator.sanitizeKindsForUser(user, kinds)
         : Promise.resolve(kinds),
     ]);
+    const kindFormulaById = new Map(kinds.map((k) => [k.id, k.titleFormula ?? null]));
     return {
       nodes: rows.map((row) =>
         nodeToDto(
@@ -129,6 +130,7 @@ export class ProjectStructureService {
           byNode.get(row.id) ?? null,
           formulas.get(row.id),
           indicatorsByNode?.get(row.id),
+          kindFormulaById.get(row.kindId),
         ),
       ),
       kinds: safeKinds,
@@ -273,7 +275,7 @@ export class ProjectStructureService {
         ? await this.indicatorHydrator.hydrateMany(user, created, [kind])
         : undefined;
       return created.map((node) =>
-        nodeToDto(node, null, states.get(node.id), hydrated?.get(node.id)),
+        nodeToDto(node, null, states.get(node.id), hydrated?.get(node.id), kind.titleFormula),
       );
     });
   }
@@ -451,7 +453,7 @@ export class ProjectStructureService {
         updatedIndicators && this.indicatorHydrator
           ? (await this.indicatorHydrator.hydrateMany(user, [nextRow], [kind])).get(node.id)
           : undefined;
-      return nodeToDto(nextRow, null, formulas, hydrated);
+      return nodeToDto(nextRow, null, formulas, hydrated, kind.titleFormula);
     });
   }
 

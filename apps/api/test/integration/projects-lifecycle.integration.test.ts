@@ -4,6 +4,7 @@ import { Permission, projectDetailSchema } from '@nodus/contracts';
 import { TokenService } from '../../src/modules/auth/token.service.js';
 import { FeatureFlagService } from '../../src/core/feature-flags/feature-flag.service.js';
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
+import { completeProjectViaTransitions } from './project-test-helpers.js';
 
 /**
  * Трассы Т3–Т6 техплана #52 (integration): заказчик → crm-проекция,
@@ -242,35 +243,6 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т3–Т6 (in
   });
 
   describe('Т6: архив — заморозка', () => {
-    /** Доводит проект до завершённой стадии по маршруту («В проектирование» → «Сдать заказчику» → «Завершить»). */
-    async function completeProject(actor: ChatUser, projectId: string) {
-      for (let step = 0; step < 6; step += 1) {
-        const detailRes = await fx.api(actor, 'GET', `/projects/${projectId}`);
-        const detail = projectDetailSchema.parse(await detailRes.json());
-        if (detail.stage.systemState === 'closed') return detail;
-        const trRes = await fx.api(actor, 'GET', `/projects/${projectId}/transitions`);
-        const transitions = (await trRes.json()) as {
-          id: string;
-          intent: string;
-          toStageState: string;
-          toStageOrder: number;
-        }[];
-        const next =
-          transitions.find((t) => t.toStageState === 'closed') ??
-          transitions.find((t) => t.intent === 'action' && t.toStageOrder > detail.stage.order) ??
-          transitions[0];
-        expect(next).toBeTruthy();
-        const execRes = await fx.api(
-          actor,
-          'POST',
-          `/projects/${projectId}/transitions/${next!.id}`,
-          { body: {} },
-        );
-        expect(execRes.status, await execRes.clone().text()).toBe(200);
-      }
-      throw new Error('Failed to complete project via workflow transitions');
-    }
-
     it('создание задачи в архивный проект → 400; правка полей не-руководством → 403; возврат — руководителем', async () => {
       const project = await createProject(alice, {
         name: `Архив ${fx.runId}`,
@@ -280,7 +252,7 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т3–Т6 (in
       const prematureArchive = await fx.api(alice, 'POST', `/projects/${project.id}/archive`);
       expect(prematureArchive.status).toBe(422);
 
-      await completeProject(alice, project.id);
+      await completeProjectViaTransitions(fx, alice, project.id);
       const archive = await fx.api(alice, 'POST', `/projects/${project.id}/archive`);
       expect(archive.status).toBe(200);
 
@@ -302,7 +274,7 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т3–Т6 (in
         name: `Архив Боба ${fx.runId}`,
         managerId: bob.id,
       });
-      await completeProject(bob, bobProject.id);
+      await completeProjectViaTransitions(fx, bob, bobProject.id);
       expect((await fx.api(bob, 'POST', `/projects/${bobProject.id}/archive`)).status).toBe(200);
       expect(
         (

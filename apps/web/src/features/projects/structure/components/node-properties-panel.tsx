@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useMemo, useEffect, useState } from 'react';
 import { X, Zap } from 'lucide-react';
 import type {
   CustomFieldDefinition,
@@ -28,6 +28,7 @@ import { useNodePanelEscape } from '../lib/use-node-panel-escape.js';
 import { CommitInput } from '../../../../shared/ui/panel/commit-field.js';
 import { PanelField } from '../../../../shared/ui/panel/panel-kit.js';
 import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
+import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { FolderIndicatorCell } from '../../../../shared/views/folder-indicator-cell.js';
 import { useFolderActions } from '../api/folder-actions-api.js';
 import { useUpdateNode } from '../api/structure-api.js';
@@ -83,6 +84,15 @@ export function NodePropertiesPanel({
   const kind = shownNode ? kinds.find((entry) => entry.id === shownNode.kindId) : undefined;
   const targetKind = pendingKindId ? kinds.find((entry) => entry.id === pendingKindId) : undefined;
   const indicators = kind?.indicators ?? [];
+  const hasFieldIndicators = indicators.some(
+    (ind) => ind.kind === 'pointer' && ind.source.extract.kind === 'field',
+  );
+  const { data: taskFieldDefs = [] } = useCustomFieldDefinitions('task', hasFieldIndicators);
+  const { data: regFieldDefs = [] } = useCustomFieldDefinitions('registry', hasFieldIndicators);
+  const indicatorFieldById = useMemo(
+    () => new Map([...definitions, ...taskFieldDefs, ...regFieldDefs].map((d) => [d.id, d])),
+    [definitions, taskFieldDefs, regFieldDefs],
+  );
   const hasActions = (kind?.actions?.length ?? 0) > 0;
   const folderActions = useFolderActions(projectId, shownNode?.id, Boolean(node && hasActions));
   const actionRunner = useFolderActionRunner({ projectId, definitions, refs, canEdit });
@@ -120,7 +130,7 @@ export function NodePropertiesPanel({
         <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3">
           {kind ? <NodeKindTile icon={kind.icon} color={kind.color} /> : null}
           <span className="min-w-0 flex-1 truncate text-sm font-medium">
-            {shownNode?.name ?? ui.structure.propertiesEmpty}
+            {shownNode?.displayTitle ?? shownNode?.name ?? ui.structure.propertiesEmpty}
           </span>
           {/* Код в шапке — только когда он ДОБАВЛЯЕТ информацию: у папки
               «ОВ1.1» с кодом «ОВ1.1» он дублировал название (замечание
@@ -219,6 +229,12 @@ export function NodePropertiesPanel({
                           <span className="text-xs text-muted-foreground">{ind.name}</span>
                           <FolderIndicatorCell
                             value={shownNode.indicatorValues?.[ind.id]}
+                            def={ind}
+                            fieldDef={
+                              ind.kind === 'pointer' && ind.source.extract.kind === 'field'
+                                ? indicatorFieldById.get(ind.source.extract.fieldId)
+                                : undefined
+                            }
                             variant="panel"
                             onOpenTask={onOpenTask}
                           />

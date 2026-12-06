@@ -82,7 +82,9 @@ export class FolderActionsService {
   ): Promise<FolderAvailableActionsResponse> {
     await this.projects.assertVisible(user, projectId);
     const project = await this.projectsRepo.findById(projectId);
-    if (!project || project.status === 'archived') return { actions: [] };
+    if (!project || Boolean(project.archivedAt) || project.status === 'archived') {
+      return { actions: [] };
+    }
     const node = await this.nodes.findInProject(projectId, nodeId);
     if (!node) throw DomainException.notFound('Folder not found');
     const kind = await this.kinds.findById(node.kindId);
@@ -134,6 +136,7 @@ export class FolderActionsService {
           id: action.id,
           name: action.name,
           display: action.display,
+          ...(action.form.submitLabel ? { submitLabel: action.form.submitLabel } : {}),
           form,
           ...(formPrefill ? { formPrefill } : {}),
           ...(stepInputs.length > 0 ? { stepInputs } : {}),
@@ -173,7 +176,7 @@ export class FolderActionsService {
       ) {
         throw DomainException.notFound('Project not found');
       }
-      if (lockedProject.status === 'archived') {
+      if (Boolean(lockedProject.archivedAt) || lockedProject.status === 'archived') {
         throw new DomainException(
           ErrorCode.VALIDATION_FAILED,
           'Project is archived',
@@ -302,7 +305,7 @@ export class FolderActionsService {
 
     const hydrated = await this.indicatorHydrator.hydrateMany(user, [freshNode], [kind]);
     return {
-      node: nodeToDto(freshNode, null, undefined, hydrated.get(freshNode.id)),
+      node: nodeToDto(freshNode, null, undefined, hydrated.get(freshNode.id), kind.titleFormula),
       createdTaskIds,
       adminBypass,
     };

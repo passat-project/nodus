@@ -10,6 +10,7 @@ import {
   type RegistryAccess,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { Checkbox } from '@nodus/ui/components/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -69,6 +70,7 @@ export function RegistrySettingsDialog({
   const [name, setName] = useState(registry.name);
   const [description, setDescription] = useState(registry.description ?? '');
   const [titleFieldId, setTitleFieldId] = useState<string>(registry.titleFieldId ?? '__auto__');
+  const [appendOnly, setAppendOnly] = useState<boolean>(Boolean(registry.appendOnly));
   const [access, setAccess] = useState<RegistryAccess>(registry.access);
   const [formValue, setFormValue] = useState<BuilderValue<AttributeExtra>>(() =>
     attributeToBuilder(registry.form.fields),
@@ -89,6 +91,7 @@ export function RegistrySettingsDialog({
     setName(current.name);
     setDescription(current.description ?? '');
     setTitleFieldId(current.titleFieldId ?? '__auto__');
+    setAppendOnly(Boolean(current.appendOnly));
     setAccess(current.access);
     setFormValue(attributeToBuilder(current.form.fields));
     setError(null);
@@ -114,6 +117,7 @@ export function RegistrySettingsDialog({
           name: trimmed,
           description: description.trim() || null,
           titleFieldId: titleFieldId === '__auto__' ? null : titleFieldId,
+          appendOnly,
           access,
           form: { fields: attributeFromBuilder(formValue) } as unknown as AttributeForm,
         },
@@ -224,6 +228,21 @@ export function RegistrySettingsDialog({
                       </SelectContent>
                     </Select>
                   </div>
+                  <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border/70 px-3 py-2.5">
+                    <Checkbox
+                      checked={appendOnly}
+                      onCheckedChange={(v) => setAppendOnly(Boolean(v))}
+                      className="mt-0.5"
+                    />
+                    <span className="flex flex-col gap-0.5">
+                      <span className="text-xs font-medium text-foreground">
+                        {ui.registries.appendOnlyLabel}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">
+                        {ui.registries.appendOnlyHint}
+                      </span>
+                    </span>
+                  </label>
                   <div className="border-t border-border/60 pt-3">
                     {registry.archivedAt ? (
                       <Button

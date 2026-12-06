@@ -14,7 +14,11 @@ import type {
   FolderPredicateRow,
   FolderStageIndex,
 } from '../../workflows/ports/folder-workflow-bridge.port.js';
-import { evalFieldAggregate, extractFieldValue } from './folder-indicator-aggregate.js';
+import {
+  evalFieldAggregate,
+  evalSystemNumericAggregate,
+  extractFieldValue,
+} from './folder-indicator-aggregate.js';
 
 /** Справочник метаданных стадии для подписи и цвета показателя-указателя. */
 export interface FolderStageMeta {
@@ -126,12 +130,11 @@ function compareTasks(
       if (da !== db) return da - db;
       return b.createdAt.getTime() - a.createdAt.getTime() || tieDesc();
     }
-    case 'latest_issued':
-      return (
-        b.stateChangedAt.getTime() - a.stateChangedAt.getTime() ||
-        b.updatedAt.getTime() - a.updatedAt.getTime() ||
-        tieDesc()
-      );
+    case 'latest_issued': {
+      const ia = (a.resultIssuedAt ?? a.stateChangedAt).getTime();
+      const ib = (b.resultIssuedAt ?? b.stateChangedAt).getTime();
+      return ib - ia || b.updatedAt.getTime() - a.updatedAt.getTime() || tieDesc();
+    }
     case 'latest_updated':
       return b.updatedAt.getTime() - a.updatedAt.getTime() || tieDesc();
   }
@@ -154,10 +157,17 @@ function evalTaskPointer(
     !isIssued(task) && task.systemState !== 'closed';
 
   let bucket: FolderIndicatorTaskSource[];
+  let effectiveOrder: FolderIndicatorTaskOrder = source.order;
   switch (source.mode) {
     case 'active_or_issued': {
       const active = filtered.filter(isActive);
-      bucket = active.length > 0 ? active : filtered.filter(isIssued);
+      if (active.length > 0) {
+        bucket = active;
+      } else {
+        bucket = filtered.filter(isIssued);
+        effectiveOrder =
+          source.issuedOrder ?? (source.order === 'newest' ? 'latest_issued' : source.order);
+      }
       break;
     }
     case 'active_only':
@@ -172,7 +182,7 @@ function evalTaskPointer(
   }
 
   if (bucket.length === 0) return null;
-  const sorted = [...bucket].sort((a, b) => compareTasks(a, b, source.order));
+  const sorted = [...bucket].sort((a, b) => compareTasks(a, b, effectiveOrder));
   const winner = sorted[0]!;
   const meta = ctx.stageMeta.get(winner.stageId);
   const winnerIssued = isIssued(winner);
@@ -259,9 +269,13 @@ function evalSummary(
   def: Extract<FolderIndicatorDef, { kind: 'summary' }>,
   ctx: FolderIndicatorEvalContext,
 ): FolderIndicatorValue {
+  const filteredTasks =
+    def.source.kind === 'folder_tasks'
+      ? filterOpenTasks(ctx.tasks, def.source.typeIds, def.where, ctx)
+      : [];
   const rows: FolderPredicateRow[] =
     def.source.kind === 'folder_tasks'
-      ? filterOpenTasks(ctx.tasks, def.source.typeIds, def.where, ctx).map(toTaskPredicateRow)
+      ? filteredTasks.map(toTaskPredicateRow)
       : (ctx.registryRows.get(def.source.registryId) ?? [])
           .map(toRegistryPredicateRow)
           .filter((row) => (def.where.length === 0 ? true : matchesAll(row, def.where, ctx)));
@@ -277,7 +291,6 @@ function evalSummary(
       return { kind: 'summary_ratio', v: matched, matched, total: rows.length };
     }
     case 'all': {
-      // При пустой выборке возвращаем `null` (прочерк в UI), а не вакуумную истину `true`.
       if (rows.length === 0) return { kind: 'summary_bool', v: null, total: 0 };
       const passed = rows.every((row) => matchesAll(row, aggregate.match, ctx));
       return { kind: 'summary_bool', v: passed, total: rows.length };
@@ -285,6 +298,12 @@ function evalSummary(
     case 'sum':
     case 'min':
     case 'max':
+      if (
+        def.source.kind === 'folder_tasks' &&
+        (aggregate.field === 'spentMinutes' || aggregate.field === 'plannedMinutes')
+      ) {
+        return evalSystemNumericAggregate(aggregate.fn, aggregate.field, filteredTasks);
+      }
       return evalFieldAggregate(aggregate.fn, aggregate.field, rows, ctx.defs);
   }
 }

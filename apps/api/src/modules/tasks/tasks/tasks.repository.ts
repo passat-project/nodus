@@ -309,6 +309,34 @@ export class TasksRepository {
     return rows.length > 0;
   }
 
+  /** Все живые потомки задачи (для каскадного переноса в папку, #557). */
+  async findLiveDescendants(
+    tx: TransactionClient,
+    rootId: string,
+  ): Promise<{ id: string; typeId: string; projectId: string | null; nodeId: string | null }[]> {
+    return tx.$queryRaw<
+      { id: string; typeId: string; projectId: string | null; nodeId: string | null }[]
+    >(Prisma.sql`
+      WITH RECURSIVE sub AS (
+        SELECT id, type_id AS "typeId", project_id AS "projectId", node_id AS "nodeId"
+        FROM tasks WHERE parent_id = ${rootId}::uuid AND deleted_at IS NULL
+        UNION
+        SELECT t.id, t.type_id AS "typeId", t.project_id AS "projectId", t.node_id AS "nodeId"
+        FROM tasks t JOIN sub ON t.parent_id = sub.id
+        WHERE t.deleted_at IS NULL
+      ) SELECT id, "typeId", "projectId", "nodeId" FROM sub`);
+  }
+
+  /** Массово обновляет папку `node_id` у набора подзадач (каскад переноса, #557). */
+  async updateNodesBulk(
+    tx: TransactionClient,
+    ids: readonly string[],
+    nodeId: string | null,
+  ): Promise<void> {
+    if (ids.length === 0) return;
+    await tx.task.updateMany({ where: { id: { in: [...ids] } }, data: { nodeId } });
+  }
+
   /** Своё время задачи + всех ЖИВЫХ подзадач на любую глубину (#463): один
    *  рекурсивный CTE на пачку корней, суммы — по возвращённым строкам (без
    *  N+1 на задачу). Мягко удалённые подзадачи в сумму не входят; `UNION`

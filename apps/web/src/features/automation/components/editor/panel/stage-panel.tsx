@@ -29,6 +29,8 @@ import { NodeLabel } from '@nodus/ui/components/node-label';
 import { StageButtonsSection } from './stage-buttons-section.js';
 import { StageActionsSection } from './stage-actions-section.js';
 import { StageNameField } from './stage-name-field.js';
+import { StageReadOnlyFields } from './stage-read-only-fields.js';
+import type { RouteEditorTypeRef } from '../route-editor.js';
 
 const GROUPS: readonly TaskSystemState[] = ['backlog', 'active', 'paused', 'done', 'closed'];
 
@@ -53,6 +55,7 @@ export function StagePanel({
   taskCount,
   readOnly,
   autoFocusName,
+  type,
   stageNameSuggestions = [],
   stageNameLoading = false,
 }: {
@@ -61,6 +64,7 @@ export function StagePanel({
   taskCount: number;
   readOnly: boolean;
   autoFocusName: boolean;
+  type?: RouteEditorTypeRef;
   stageNameSuggestions?: readonly WorkflowStageName[];
   stageNameLoading?: boolean;
 }) {
@@ -159,6 +163,15 @@ export function StagePanel({
         disabled={readOnly}
         onChange={(checked) => patch({ resultIssued: checked })}
       />
+
+      {type?.category === 'task' ? (
+        <StageReadOnlyFields
+          stage={stage}
+          typeId={type.id}
+          readOnly={readOnly}
+          onChange={(readOnlyFields) => patch({ readOnlyFields })}
+        />
+      ) : null}
 
       <SwitchRow
         title={ui.automation.isInitial}

@@ -1,9 +1,18 @@
-import type { StepInputDescriptor, StepTaskInput } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { useMemo } from 'react';
+import type { CustomFieldValue, StepInputDescriptor, StepTaskInput } from '@nodus/contracts';
+import {
+  creationSlots,
+  customFieldIdOfKey,
+  isCustomFieldValueFilled,
+  isTitleHidden,
+  ui,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { Textarea } from '@nodus/ui/components/textarea';
 
+import { useCustomFieldDefinitions } from '../../custom-fields/queries.js';
+import { CustomFieldEditor } from '../../custom-fields/value-editor.js';
 import { DateTimePicker } from '../../ui/date-time-picker.js';
 import { PeopleField } from '../../ui/people-field.js';
 
@@ -14,15 +23,40 @@ export function stepTaskValue(
   form: FormDescriptor,
   task: StepTaskInput | undefined,
 ): StepTaskInput {
-  return { ...form.defaults, ...(task ?? {}) };
+  return {
+    ...form.defaults,
+    ...(task ?? {}),
+    ...(form.defaults.customFields || task?.customFields
+      ? {
+          customFields: {
+            ...(form.defaults.customFields ?? {}),
+            ...(task?.customFields ?? {}),
+          },
+        }
+      : {}),
+  };
+}
+
+/** Проверка полноты формы задачи шага (учитывает `hideTitle` и обязательные `cf.*` слоты, #557). */
+export function isStepTaskFormComplete(
+  form: FormDescriptor,
+  task: StepTaskInput | undefined,
+): boolean {
+  const value = stepTaskValue(form, task);
+  if (!isTitleHidden(form.creation) && !value.title?.trim()) return false;
+  const cf = value.customFields ?? {};
+  for (const slot of creationSlots(form.creation)) {
+    if (slot.preset !== null || !slot.required) continue;
+    const fieldId = customFieldIdOfKey(slot.key);
+    if (fieldId && !isCustomFieldValueFilled(cf[fieldId])) return false;
+  }
+  return true;
 }
 
 /**
- * Форма создаваемой задачи в окне шага (#463, «Полная форма» поручения):
- * название, описание, исполнитель, соисполнители, наблюдатели, срок —
- * значения шаблона подставлены (название — текст резолюции, срок — срок
- * письма), человек правит. Обязательность формы типа проверяет сервер
- * тем же правилом, что у «Создать задачу».
+ * Форма создаваемой задачи в окне шага (#463, #557):
+ * системные поля + видимые атрибуты формы создания типа задачи (`cf.*`);
+ * при `hideTitle: true` поле названия скрывается (вычисляется сервером).
  */
 export function StepTaskForm({
   form,
@@ -36,7 +70,24 @@ export function StepTaskForm({
   onChange: (task: StepTaskInput) => void;
 }) {
   const value = stepTaskValue(form, task);
+  const titleHidden = isTitleHidden(form.creation);
+  const visibleCfSlots = useMemo(
+    () =>
+      creationSlots(form.creation)
+        .filter((slot) => slot.preset === null && customFieldIdOfKey(slot.key) !== null)
+        .map((slot) => ({ slot, fieldId: customFieldIdOfKey(slot.key)! })),
+    [form.creation],
+  );
+  const { data: taskDefs = [] } = useCustomFieldDefinitions('task', visibleCfSlots.length > 0);
+  const defById = useMemo(() => new Map(taskDefs.map((d) => [d.id, d])), [taskDefs]);
+
   const set = (next: Partial<StepTaskInput>) => onChange({ ...value, ...next });
+  const setCustomField = (fieldId: string, val: CustomFieldValue | null) => {
+    const nextCf: Record<string, CustomFieldValue> = { ...(value.customFields ?? {}) };
+    if (val === null) delete nextCf[fieldId];
+    else nextCf[fieldId] = val;
+    set({ customFields: nextCf });
+  };
   const toggle = (ids: readonly string[] | undefined, id: string) => {
     const list = ids ?? [];
     return list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
@@ -45,16 +96,18 @@ export function StepTaskForm({
 
   return (
     <div className="grid min-w-0 grid-cols-2 gap-x-3 gap-y-2.5">
-      <label className="col-span-2 flex min-w-0 flex-col gap-1">
-        <span className="text-xs text-muted-foreground">{t.fieldTitle}</span>
-        <Input
-          autoFocus
-          value={value.title ?? ''}
-          maxLength={200}
-          disabled={disabled}
-          onChange={(e) => set({ title: e.target.value })}
-        />
-      </label>
+      {titleHidden ? null : (
+        <label className="col-span-2 flex min-w-0 flex-col gap-1">
+          <span className="text-xs text-muted-foreground">{t.fieldTitle}</span>
+          <Input
+            autoFocus
+            value={value.title ?? ''}
+            maxLength={200}
+            disabled={disabled}
+            onChange={(e) => set({ title: e.target.value })}
+          />
+        </label>
+      )}
       <label className="col-span-2 flex min-w-0 flex-col gap-1">
         <span className="text-xs text-muted-foreground">{t.description}</span>
         <Textarea
@@ -92,6 +145,32 @@ export function StepTaskForm({
           </Button>
         </DateTimePicker>
       </div>
+      {visibleCfSlots.map(({ slot, fieldId }) => {
+        const def = defById.get(fieldId);
+        if (!def || def.type === 'counter') return null;
+        const fullWidth = def.type === 'long_text' || def.type === 'link';
+        return (
+          <div
+            key={fieldId}
+            className={
+              fullWidth ? 'col-span-2 flex min-w-0 flex-col gap-1' : 'flex min-w-0 flex-col gap-1'
+            }
+          >
+            <span className="text-xs text-muted-foreground">
+              {slot.label ?? def.name}
+              {slot.required ? <span className="ml-0.5 text-danger">*</span> : null}
+            </span>
+            <CustomFieldEditor
+              definition={def}
+              value={value.customFields?.[fieldId]}
+              refs={[]}
+              disabled={disabled}
+              variant="form"
+              onCommit={(val) => setCustomField(fieldId, val)}
+            />
+          </div>
+        );
+      })}
       <div className="flex min-w-0 flex-col gap-1">
         <span className="text-xs text-muted-foreground">{t.participants}</span>
         <PeopleField

@@ -28,7 +28,11 @@ import {
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { assertPatchedDatesNotInPast } from './task-create.policy.js';
 import { TaskFactsRepository } from './task-facts.repository.js';
-import { assertFieldLocks, lockValuesOf } from './task-field-locks.guard.js';
+import {
+  assertFieldLocks,
+  assertStageReadOnlyFields,
+  lockValuesOf,
+} from './task-field-locks.guard.js';
 import { TasksRepository, type TaskFieldsPatch } from './tasks.repository.js';
 
 /** Строка задачи для правки полей: хватает идентичности, типа (обязательные
@@ -117,16 +121,16 @@ export class TaskFieldsWriter {
     // не трогает). Формульная запись — не ручная правка (как с обязательными
     // полями): ячейку пишет система.
     const before = await this.repo.findWithParticipants(row.id, tx);
+    const beforeLockValues = lockValuesOf(before);
+    // Поля «только чтение» текущего статуса (#557, ADR-0037 п.4): ручная
+    // правка заблокированных статусом полей запрещена (422 STAGE_FIELD_READ_ONLY).
+    if (!opts.formulaWrite && typeof this.catalog.stagesByIds === 'function') {
+      const [currentStage] = await this.catalog.stagesByIds([before.stageId]);
+      assertStageReadOnlyFields(currentStage?.readOnlyFields, beforeLockValues, patch);
+    }
     const lockResult = opts.formulaWrite
       ? null
-      : assertFieldLocks(
-          before.fieldLocks,
-          before.creatorId,
-          lockValuesOf(before),
-          actor,
-          patch,
-          opts,
-        );
+      : assertFieldLocks(before.fieldLocks, before.creatorId, beforeLockValues, actor, patch, opts);
     if (reparent) {
       // Права на прежнего родителя проверены по снимку до транзакции —
       // параллельная перепривязка их обесценивает: конфликт, а не обход.

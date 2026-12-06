@@ -36,8 +36,7 @@ import { useListToolbar } from '../../views/use-list-toolbar.js';
 import { useViewFields } from '../../views/use-view-fields.js';
 import { ViewSettings } from '../../views/view-settings.js';
 import { useRegistryRows } from '../api/registries-api.js';
-import { RegistryDeleteDialog } from './registry-delete-dialog.js';
-import { RegistryRowDialog } from './registry-row-dialog.js';
+import { RegistryTableDialogs } from './registry-table-dialogs.js';
 import { buildRegistryRowMenu, useRegistryTableFields } from './registry-table-fields.js';
 
 export interface RegistryTableViewProps {
@@ -82,6 +81,7 @@ export function RegistryTableView({
   const [rowDialogOpen, setRowDialogOpen] = useState(false);
   const [editingRow, setEditingRow] = useState<RegistryRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RegistryRow | null>(null);
+  const [annulTarget, setAnnulTarget] = useState<RegistryRow | null>(null);
 
   const toolbar = useListToolbar(viewKey);
   const ext = useListExt();
@@ -127,7 +127,9 @@ export function RegistryTableView({
   });
 
   const canEdit = !readOnly && registry.viewer.canEdit && !registry.archivedAt;
-  const canDelete = !readOnly && registry.viewer.canDelete && !registry.archivedAt;
+  const canDelete =
+    !readOnly && !registry.appendOnly && registry.viewer.canDelete && !registry.archivedAt;
+  const canAnnul = !readOnly && Boolean(registry.viewer.canAnnul) && !registry.archivedAt;
 
   /** Пункты штатного контекстного меню строки (`RowMenu` — «шашка» слева). */
   const rowMenu = useMemo(
@@ -135,13 +137,15 @@ export function RegistryTableView({
       buildRegistryRowMenu({
         canEdit,
         canDelete,
+        canAnnul,
         onEdit: (row) => {
           setEditingRow(row);
           setRowDialogOpen(true);
         },
         onDelete: (row) => setDeleteTarget(row),
+        onAnnul: (row) => setAnnulTarget(row),
       }),
-    [canEdit, canDelete],
+    [canEdit, canDelete, canAnnul],
   );
 
   const viewFields = useViewFields(viewKey, fields);
@@ -291,7 +295,7 @@ export function RegistryTableView({
           isFetchingNextPage={rowsQuery.isFetchingNextPage}
           onLoadMore={() => void rowsQuery.fetchNextPage()}
           onOpenRow={(row) => {
-            if (canEdit) {
+            if (canEdit && !row.annulledAt) {
               setEditingRow(row);
               setRowDialogOpen(true);
             }
@@ -318,24 +322,20 @@ export function RegistryTableView({
         />
       </div>
 
-      <RegistryRowDialog
-        open={rowDialogOpen}
+      <RegistryTableDialogs
         registry={registry}
         definitions={definitions}
-        row={editingRow}
         defaultContext={defaultContext}
-        onClose={() => {
+        rowDialogOpen={rowDialogOpen}
+        editingRow={editingRow}
+        deleteTarget={deleteTarget}
+        annulTarget={annulTarget}
+        onCloseRow={() => {
           setRowDialogOpen(false);
           setEditingRow(null);
         }}
-      />
-
-      <RegistryDeleteDialog
-        open={deleteTarget !== null}
-        registryId={registry.id}
-        rowId={deleteTarget?.id ?? null}
-        rowTitle={deleteTarget?.displayTitle ?? ''}
-        onClose={() => setDeleteTarget(null)}
+        onCloseDelete={() => setDeleteTarget(null)}
+        onCloseAnnul={() => setAnnulTarget(null)}
       />
     </div>
   );

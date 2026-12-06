@@ -87,3 +87,28 @@ export function predicateKindsOf(
   if (module === 'project') return PROJECT_PREDICATE_KINDS;
   return module ? ['field'] : [];
 }
+
+/** Собирает показатели видов папок для условий по папкам проекта (`ind.<uuid>`, #557). */
+export function collectFolderIndicators(
+  module: RecordsModule | null,
+  subject: ConditionSubject,
+  nodeKinds: readonly {
+    id: string;
+    name: string;
+    indicators?: readonly { id: string; name: string }[];
+  }[],
+): { id: string; name: string }[] {
+  if (module !== 'node') return [];
+  const targetKindId = subject.kind === 'project_folders' ? subject.folderTypeId : undefined;
+  const sourceKinds = targetKindId ? nodeKinds.filter((k) => k.id === targetKindId) : nodeKinds;
+  const seen = new Set<string>();
+  const list: { id: string; name: string }[] = [];
+  for (const kind of sourceKinds) {
+    for (const ind of kind.indicators ?? []) {
+      if (seen.has(ind.id)) continue;
+      seen.add(ind.id);
+      list.push({ id: ind.id, name: targetKindId ? ind.name : `${kind.name} · ${ind.name}` });
+    }
+  }
+  return list;
+}
