@@ -10,6 +10,7 @@ import { CrmPortsModule } from '../crm/crm-ports.module.js';
 import { KbPortsModule } from '../kb/kb-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
+import { ChatEpisodeEmbedService } from './chunks/chat-episode-embed.service.js';
 import { SearchChunksRepository } from './chunks/search-chunks.repository.js';
 import { SearchEmbedQueue } from './chunks/search-embed.queue.js';
 import { SearchEmbedService } from './chunks/search-embed.service.js';
@@ -63,13 +64,14 @@ import { SearchVisibilityService } from './search-visibility.service.js';
     SearchChunksRepository,
     SearchEmbedQueue,
     SearchEmbedService,
+    ChatEpisodeEmbedService,
     SearchEmbedWorker,
     { provide: KB_SEMANTIC_CHUNK_READER, useExisting: SearchEmbedService },
     SearchIndexService,
     SearchSourceRegistry,
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
-    // Индексация из outbox (Р6): один runner, пять групп событий.
+    // Индексация из outbox (Р6): один runner, шесть групп событий (вкл. БЗ).
     SearchIndexRunner,
     SearchIndexTaskHandler,
     SearchIndexMessageHandler,

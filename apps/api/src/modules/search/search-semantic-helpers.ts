@@ -120,8 +120,9 @@ export function buildScoredSemanticEntries(
     });
     const isAttachmentMatch =
       matchSource === 'attachment_pdf' || matchSource === 'attachment_image';
+    // Перезаписываем сниппет текстом чанка вложения только когда сам `vecChunk` относится к файлу (`fileId !== null`, #1269).
     const headline =
-      isAttachmentMatch && item.vecChunk
+      isAttachmentMatch && item.vecChunk?.fileId
         ? snippetAround(item.vecChunk.content, query)
         : item.row.body_headline.trim() !== ''
           ? item.row.body_headline

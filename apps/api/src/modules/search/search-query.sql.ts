@@ -57,6 +57,8 @@ export interface SearchSqlParams {
   excludeConfidential?: boolean;
   /** Предвычисленные кандидаты мягкого `pg_trgm` fallback по `file_text_pages` (#1250). */
   attachmentTrgmHits?: readonly AttachmentTrgmCandidate[];
+  /** Отключить `trgm_leg` по `doc.title` для длинных естественных вопросов (`> 4` слов, #1269). */
+  disableTitleTrigram?: boolean;
   from?: Date;
   /** Верхняя граница периода не включается (`to` + 1 день). */
   toExclusive?: Date;
@@ -156,15 +158,27 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
     ),
     ${filePagesLegSql(base, p.sort)},
     trgm_leg AS (
-      SELECT doc.source_type, doc.source_id,
-             (word_similarity(${p.q}, doc.title) * 0.5)::float8 AS score_base,
-             'trgm'::text AS leg
-      FROM search_documents doc
-      WHERE ${base}
-        AND (SELECT count(*) FROM fts_leg) + (SELECT count(*) FROM file_pages_leg) < 5
-        AND doc.title <% ${p.q}
-      ORDER BY word_similarity(${p.q}, doc.title) DESC
-      LIMIT 100
+      ${
+        p.disableTitleTrigram
+          ? Prisma.sql`SELECT NULL::text AS source_type, NULL::uuid AS source_id, 0::float8 AS score_base, 'trgm'::text AS leg WHERE false`
+          : Prisma.sql`
+              SELECT doc.source_type, doc.source_id,
+                     (word_similarity(${p.q}, doc.title) * 0.5)::float8 AS score_base,
+                     'trgm'::text AS leg
+              FROM search_documents doc
+              WHERE ${base}
+                AND (
+                  SELECT count(*) FROM (
+                    SELECT source_type, source_id FROM fts_leg
+                    UNION
+                    SELECT source_type, source_id FROM file_pages_leg
+                  ) fts_unique
+                ) < 5
+                AND ${p.q} <% doc.title
+              ORDER BY word_similarity(${p.q}, doc.title) DESC
+              LIMIT 100
+            `
+      }
     )${attTrgmLeg}${counterpartyLeg},
     legs AS (
       SELECT * FROM exact_leg
@@ -194,7 +208,7 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
  *  сколько из совпадений подтверждает FTS; `att_fts_cnt` — совпадения FTS по
  *  вложениям (`file_text_pages`), решающие запуск мягкого OCR-триграмм fallback (#1250). */
 export function buildCountsSql(p: SearchSqlParams, includeTrigram: boolean): Prisma.Sql {
-  const trigram = includeTrigram ? Prisma.sql`OR doc.title <% ${p.q}` : Prisma.empty;
+  const trigram = includeTrigram ? Prisma.sql`OR ${p.q} <% doc.title` : Prisma.empty;
   const attTrgm = attachmentTrgmMatchPredicateSql(p.attachmentTrgmHits ?? []);
   const counterparty =
     p.counterpartyIds.length === 0

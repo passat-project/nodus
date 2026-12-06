@@ -39,11 +39,22 @@ export function sanitizeSearchText(value: string): string {
   return chunks.join('');
 }
 
+/** Безопасно обрезает строку по длине UTF-16 без разрыва суррогатной пары на конце (#1269). */
+export function safeSliceUtf16(value: string, maxLen: number): string {
+  if (value.length <= maxLen) return value;
+  let end = maxLen;
+  if (end > 0) {
+    const code = value.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 /** Убирает управляющие символы и ограничивает длину (многоточие — знак обрезки). */
 export function clampSearchText(value: string, max: number): string {
   const text = sanitizeSearchText(value).trim();
   if (text.length <= max) return text;
-  return `${text.slice(0, max - 1)}…`;
+  return `${safeSliceUtf16(text, Math.max(0, max - 1))}…`;
 }
 
 /** Префиксный LIKE: `q` → `q%` с экранированными метасимволами. */
@@ -66,24 +77,35 @@ export function digitsOf(query: string): string | null {
 export function snippetAround(text: string, query: string, radius = 80): string {
   const clean = sanitizeSearchText(text).replace(/\s+/gu, ' ').trim();
   if (clean === '') return '';
-  const lower = clean.toLocaleLowerCase('ru');
   let at = -1;
   let length = 0;
-  for (const token of query.toLocaleLowerCase('ru').split(/\s+/u)) {
+  for (const token of query.trim().split(/\s+/u)) {
     if (token.length < 2) continue;
-    const found = lower.indexOf(token);
-    if (found >= 0 && (at < 0 || found < at)) {
-      at = found;
-      length = token.length;
+    // Поиск по исходной строке через экранированный RegExp `iu` исключает сдвиг координат при `İ → i\u0307` (#1269).
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = new RegExp(escaped, 'iu').exec(clean);
+    if (match && match.index >= 0 && (at < 0 || match.index < at)) {
+      at = match.index;
+      length = match[0].length;
     }
   }
-  const start = at < 0 ? 0 : Math.max(0, at - radius);
-  const end =
+  let start = at < 0 ? 0 : Math.max(0, at - radius);
+  let end =
     at < 0 ? Math.min(clean.length, radius * 2) : Math.min(clean.length, at + length + radius);
+  // Не разрезаем UTF-16 суррогатную пару (вкл. висячий high surrogate в самом конце строки, #1269).
+  if (start > 0 && start < clean.length) {
+    const code = clean.charCodeAt(start);
+    if (code >= 0xdc00 && code <= 0xdfff) start += 1;
+  }
+  if (end > start) {
+    const prev = clean.charCodeAt(end - 1);
+    if (prev >= 0xd800 && prev <= 0xdbff) end -= 1;
+  }
   const core = clean.slice(start, end);
+  const matchPos = at >= start && at + length <= end ? at - start : -1;
   const body =
-    at < 0
+    matchPos < 0
       ? core
-      : `${core.slice(0, at - start)}\u0001${core.slice(at - start, at - start + length)}\u0002${core.slice(at - start + length)}`;
+      : `${core.slice(0, matchPos)}\u0001${core.slice(matchPos, matchPos + length)}\u0002${core.slice(matchPos + length)}`;
   return `${start > 0 ? '…' : ''}${body}${end < clean.length ? '…' : ''}`;
 }

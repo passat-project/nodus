@@ -23,7 +23,8 @@ import {
   applyConfidenceGate,
   buildRerankPassage,
   docKeyOf,
-  fuseCandidatesRrf,
+  fuseHybridCandidatesWithChatClusters,
+  parseHeadlineAttachment,
   SEMANTIC_LEX_TOP_K,
   SEMANTIC_RERANK_TOP_N,
   SEMANTIC_VEC_TOP_K,
@@ -171,30 +172,49 @@ export class SearchSemanticService {
     let lexCounts: SearchCountRow[];
     let vecChunks: VectorCandidateChunk[];
     try {
+      // Изолируем отказ/таймаут лексической ноги (например, на длинном естественном вопросе),
+      // чтобы живая векторная ветка не прерывалась и не уводила `mode=semantic` в повторный 504 (#1269).
+      const lexPromise = this.repo.search(semanticSqlParams).catch((lexError: unknown) => {
+        if (!controller.signal.aborted) {
+          this.logger.warn(
+            { err: lexError, stage: 'lex' },
+            'Лексическая ветка гибридного поиска завершилась ошибкой — продолжаем по векторной ветке',
+          );
+        }
+        return { rows: [] as SearchResultRow[], counts: [] as SearchCountRow[] };
+      });
       const [lexPage, vectorHits] = await Promise.all([
-        this.repo.search(semanticSqlParams),
+        lexPromise,
         this.runVectorLeg(semanticSqlParams, controller.signal),
       ]);
       lexRows = lexPage.rows.slice(0, SEMANTIC_LEX_TOP_K);
       lexCounts = lexPage.counts;
       vecChunks = vectorHits;
     } catch (error) {
+      const wasAborted = controller.signal.aborted;
       controller.abort();
-      this.logger.warn(
-        { err: error, stage: 'retrieve' },
-        'Семантический поиск деградировал в instant (ошибка эмбеддера или векторной ветки)',
-      );
+      if (wasAborted) {
+        this.logger.debug({ stage: 'retrieve' }, 'Семантический поиск отменён клиентом');
+      } else {
+        this.logger.warn(
+          { err: error, stage: 'retrieve' },
+          'Семантический поиск деградировал в instant (ошибка эмбеддера или векторной ветки)',
+        );
+      }
       return { degraded: true };
     }
 
     const lexByKey = new Map(lexRows.map((row) => [docKeyOf(row.source_type, row.source_id), row]));
-    const vecByKey = new Map(
-      vecChunks.map((chunk) => [docKeyOf(chunk.sourceType, chunk.sourceId), chunk]),
+    const lexAttachmentKeys = new Set(
+      lexRows
+        .filter((row) => parseHeadlineAttachment(row.body_headline ?? '').source !== undefined)
+        .map((row) => docKeyOf(row.source_type, row.source_id)),
     );
-    const fused = fuseCandidatesRrf(
+    const { fused, vecByKey } = fuseHybridCandidatesWithChatClusters(
       lexRows.map((row) => ({ sourceType: row.source_type, sourceId: row.source_id })),
-      vecChunks.map((chunk) => ({ sourceType: chunk.sourceType, sourceId: chunk.sourceId })),
+      vecChunks,
       SEMANTIC_RERANK_TOP_N,
+      lexAttachmentKeys,
     );
     if (fused.length === 0) {
       return {
@@ -280,10 +300,14 @@ export class SearchSemanticService {
         );
       }
     } catch (error) {
-      this.logger.warn(
-        { err: error, stage: 'rerank' },
-        'Семантический поиск деградировал в instant (ошибка кросс-энкодера реранкера)',
-      );
+      if (controller.signal.aborted) {
+        this.logger.debug({ stage: 'rerank' }, 'Семантический поиск отменён клиентом');
+      } else {
+        this.logger.warn(
+          { err: error, stage: 'rerank' },
+          'Семантический поиск деградировал в instant (ошибка кросс-энкодера реранкера)',
+        );
+      }
       return { degraded: true };
     }
 

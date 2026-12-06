@@ -4,6 +4,13 @@ import type { AuthUser, SearchHint, SearchMode, SearchRequest } from '@nodus/con
 
 import { PrismaService } from '../../core/database/prisma.service.js';
 
+/** Разбирает границу периода (`YYYY-MM-DD` или полный ISO-момент из UI-фильтра) в валидную `Date` или `null`. */
+function parseAnalyticsDate(raw?: string): Date | null {
+  if (!raw) return null;
+  const parsed = raw.includes('T') ? new Date(raw) : new Date(`${raw}T00:00:00.000Z`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 /**
  * Аналитика поиска (#952, Р13): один заход на `GET /search`, запись
  * best-effort после ответа — ошибка журнала не ломает выдачу. Клики не
@@ -33,8 +40,8 @@ export class SearchAnalyticsRepository {
           query: request.q,
           types: [...(request.types ?? [])],
           projectId: request.projectId ?? null,
-          periodFrom: request.from ? new Date(`${request.from}T00:00:00.000Z`) : null,
-          periodTo: request.to ? new Date(`${request.to}T00:00:00.000Z`) : null,
+          periodFrom: parseAnalyticsDate(request.from),
+          periodTo: parseAnalyticsDate(request.to),
           resultCount: result.total,
           tookMs: result.tookMs,
           mode: result.mode,

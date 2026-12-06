@@ -74,5 +74,14 @@ describe('фильтр беседы (#956)', () => {
     expect(sql).toContain('10000.0');
     expect(sql).toContain('lower(doc.title) LIKE lower(');
     expect(sql).toContain('GREATEST(0, EXTRACT(EPOCH');
+    // Направление `<%` обязано быть `query <% doc.title`, чтобы работал GIN-индекс `search_documents_title_trgm`.
+    expect(sql).toContain('<% doc.title');
+    expect(sql).not.toContain('doc.title <%');
+  });
+
+  it('disableTitleTrigram отключает pg_trgm ногу для длинных естественных вопросов (> 4 слов, #1269)', () => {
+    const sql = buildPageSql({ ...params(), disableTitleTrigram: true }).sql;
+    expect(sql).not.toContain('<% doc.title');
+    expect(sql).not.toContain('word_similarity(');
   });
 });

@@ -200,4 +200,81 @@ describe('HttpOpenAiEmbeddingProvider (#1251)', () => {
       'bg:batch2',
     ]);
   });
+
+  it('дописывает пробел в Query:, делит батчи > 1200 симв., восстанавливается при HTTP 500 (2→1 и усечение, #1269)', async () => {
+    const calls: string[][] = [];
+    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { input: string[] };
+      calls.push(body.input);
+      // Имитируем переполнение ubatch-size при батче из 2 коротких строк И при одной строке > 300 симв.
+      if (body.input.length > 1) {
+        return new Response('input is too large to process', { status: 500 });
+      }
+      if (body.input[0]!.length > 300) {
+        return new Response('input is too large to process', { status: 500 });
+      }
+      return new Response(JSON.stringify({ data: [{ index: 0, embedding: [1, 0] }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+
+    const provider = new HttpOpenAiEmbeddingProvider(
+      {
+        baseUrl: 'http://nodus-embed:8081',
+        model: 'Qwen3-Embedding-4B-Q4_K_M',
+        dimensions: 2,
+        // Хвостовой пробел намеренно отсутствует (срезан редактором).
+        queryInstruction: 'Instruct: Search\\nQuery:',
+        timeoutMs: 5_000,
+        batchSize: 2,
+      },
+      fetchMock as unknown as typeof fetch,
+    );
+
+    await provider.embedQuery('насос');
+    expect(calls[0]).toEqual(['Instruct: Search\nQuery: насос']);
+
+    calls.length = 0;
+    // Две строки по 700 знаков (> 1200 суммарно) сразу упакуются по 1, а 700 > 300 усечётся до 70%→45% (315→315>300? нет, 700*0.45=315; возьмём 400→280).
+    const denseA = '12345 '.repeat(70); // 420 симв.
+    const denseB = '67890 '.repeat(35); // 210 симв. (420 + 210 = 630 <= 1200 → сначала вместе, потом 500 → разбиение 2→1 → denseA 420 усекается до 294!)
+    const vectors = await provider.embedDocuments([denseA, denseB]);
+    expect(vectors).toHaveLength(2);
+    expect(calls[0]).toHaveLength(2);
+    expect(calls.some((c) => c.length === 1 && c[0]!.length <= 300)).toBe(true);
+  });
+
+  it('не усекает чанк на транзиентном HTTP 500 (CUDA OOM / рестарт) и ограничивает длину embedQuery (#1269)', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('CUDA out of memory', { status: 500 }))
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: [{ index: 0, embedding: [1, 0] }] }), { status: 200 }),
+      );
+    const provider = new HttpOpenAiEmbeddingProvider(
+      {
+        baseUrl: 'http://nodus-embed:8081',
+        model: 'Qwen3-Embedding-4B-Q4_K_M',
+        dimensions: 2,
+        queryInstruction: 'Query: ',
+        timeoutMs: 5_000,
+        batchSize: 2,
+      },
+      fetchMock as unknown as typeof fetch,
+    );
+    // Транзиентный 500 без маркера переполнения сразу пробрасывается (ровно 1 попытка, без тихого усечения!).
+    await expect(provider.embedDocuments(['Текст документа '.repeat(30)])).rejects.toThrow(
+      'HTTP 500',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Сверхдлинный `embedQuery` (прямой RAG-вызов) учитывает длину `queryInstruction` и не рвёт суррогатные пары эмодзи (#1269).
+    await provider.embedQuery(`${'🔥'.repeat(600)}`);
+    const sentBody = JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)) as { input: string[] };
+    const sentText = sentBody.input[0]!;
+    expect(sentText.length).toBeLessThanOrEqual(1_000);
+    const lastCode = sentText.charCodeAt(sentText.length - 1);
+    expect(lastCode < 0xd800 || lastCode > 0xdbff).toBe(true);
+  });
 });

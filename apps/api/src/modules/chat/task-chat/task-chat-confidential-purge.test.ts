@@ -10,33 +10,15 @@ import { purgeOrphanAttachmentsAfterEdit } from '../messages/messages-edit-attac
 import { isConfidentialConversation } from '../messages/messages-send-prepare.js';
 import { TaskDeletedChatHandler, TaskUpdatedChatHandler } from './task-chat.handlers.js';
 import { TaskChatRepository } from './task-chat.repository.js';
-import { TaskChatService } from './task-chat.service.js';
 
 describe('ADR-0050 в чатах задач, пересылке и очистке осиротевших вложений (#1264)', () => {
-  it('TaskChatService.purgeAttachmentTexts и хендлеры чистят OCR при confidential=true и удалении задачи', async () => {
-    const repo = {
-      find: vi.fn(async () => 'conv-1'),
-      attachmentFileIds: vi.fn(async () => ['f-1', 'f-2']),
-    };
-    const purger = { purgeByFileIds: vi.fn(async () => 2) };
-    const service = new TaskChatService(
-      repo as never,
-      { run: async (fn: (tx: unknown) => Promise<unknown>) => fn({}) } as never,
-      { emit: vi.fn() } as never,
-      { confidentialTaskIds: vi.fn(async () => new Set(['task-1'])) } as never,
-      purger,
-    );
-
-    await service.purgeAttachmentTexts('task-1', { onlyIfConfidential: true });
-    expect(purger.purgeByFileIds).toHaveBeenCalledWith(['f-1', 'f-2']);
-
+  it('TaskDeletedChatHandler и TaskUpdatedChatHandler синхронизируют состав и тему без дублирования очистки OCR', async () => {
     const mockRunner = { run: vi.fn(async () => undefined) };
     const mockTaskChat = {
       sync: vi.fn(async () => null),
       touch: vi.fn(async () => undefined),
-      purgeAttachmentTexts: vi.fn(async () => undefined),
     };
-    const deletedHandler = new TaskDeletedChatHandler(mockRunner as never, mockTaskChat as never);
+    const deletedHandler = new TaskDeletedChatHandler(mockRunner as never);
     await deletedHandler.handle({
       id: 'e1',
       type: TASK_EVENTS.DELETED,
@@ -46,7 +28,7 @@ describe('ADR-0050 в чатах задач, пересылке и очистк�
       payload: { taskId: 'task-1' },
       createdAt: new Date().toISOString(),
     });
-    expect(mockTaskChat.purgeAttachmentTexts).toHaveBeenCalledWith('task-1');
+    expect(mockRunner.run).toHaveBeenCalledOnce();
 
     const updatedHandler = new TaskUpdatedChatHandler(
       mockTaskChat as never,
@@ -60,9 +42,6 @@ describe('ADR-0050 в чатах задач, пересылке и очистк�
       aggregateId: 'task-1',
       payload: { taskId: 'task-1', fields: ['confidential', 'title'] },
       createdAt: new Date().toISOString(),
-    });
-    expect(mockTaskChat.purgeAttachmentTexts).toHaveBeenCalledWith('task-1', {
-      onlyIfConfidential: true,
     });
     expect(mockTaskChat.touch).toHaveBeenCalledWith('task-1', 'u1');
   });
@@ -178,5 +157,74 @@ describe('ADR-0050 в чатах задач, пересылке и очистк�
         'conv-l',
       ),
     ).toBe(true);
+  });
+
+  it('MessageActionsService.forward перепроверяет конфиденциальность внутри tx и работает fail-closed (ADR-0050)', async () => {
+    const tx = { tag: 'tx-fwd' };
+    const findLetterId = vi.fn(async (convId: string) =>
+      convId === 'conv-target' ? 'letter-secret' : null,
+    );
+    const findTaskId = vi.fn(async () => null);
+    const letterChat = { textDeniedLetterIds: vi.fn(async () => new Set(['letter-secret'])) };
+    const service = new MessageActionsService(
+      { findExistingByKeys: vi.fn(async () => []) } as never,
+      { findExistingByKeys: vi.fn(async () => []) } as never,
+      {
+        findMembership: vi.fn(async () => ({ role: 'owner' })),
+        findLetterId,
+        findTaskId,
+      } as never,
+      {} as never,
+      {} as never,
+      { run: async (fn: (t: unknown) => Promise<unknown>) => fn(tx) } as never,
+      { emit: vi.fn() } as never,
+      { findRefs: vi.fn(async () => []), filterActiveUserIds: vi.fn(async () => []) } as never,
+      {} as never,
+      {} as never,
+      { canPost: vi.fn(async () => true) } as never,
+      letterChat as never,
+      undefined,
+    );
+
+    await expect(
+      service.forward(
+        { id: 'u1', permissions: [] },
+        'conv-target',
+        { sourceConversationId: 'conv-open', messageIds: ['m1'] },
+        'idem-target-secret',
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    expect(findLetterId).toHaveBeenCalledWith('conv-open', tx);
+    expect(findLetterId).toHaveBeenCalledWith('conv-target', tx);
+    expect(letterChat.textDeniedLetterIds).toHaveBeenCalledWith(['letter-secret'], tx);
+
+    // Fail-closed: без порта letterChat пересылка из беседы письма отклоняется 403 FORBIDDEN.
+    const failClosedService = new MessageActionsService(
+      { findExistingByKeys: vi.fn(async () => []) } as never,
+      { findExistingByKeys: vi.fn(async () => []) } as never,
+      {
+        findMembership: vi.fn(async () => ({ role: 'owner' })),
+        findLetterId: vi.fn(async (convId: string) => (convId === 'conv-letter' ? 'l-1' : null)),
+        findTaskId: vi.fn(async () => null),
+      } as never,
+      {} as never,
+      {} as never,
+      { run: async (fn: (t: unknown) => Promise<unknown>) => fn(tx) } as never,
+      { emit: vi.fn() } as never,
+      { findRefs: vi.fn(async () => []), filterActiveUserIds: vi.fn(async () => []) } as never,
+      {} as never,
+      {} as never,
+      { canPost: vi.fn(async () => true) } as never,
+      undefined,
+      undefined,
+    );
+    await expect(
+      failClosedService.forward(
+        { id: 'u1', permissions: [] },
+        'conv-open',
+        { sourceConversationId: 'conv-letter', messageIds: ['m1'] },
+        'idem-fail-closed',
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });
 });

@@ -7,33 +7,41 @@ import {
 
 import type { FileTextReadyFile } from '../../../core/ports/file-text-reader.port.js';
 import type { SearchSourceRow } from '../../../core/ports/search-source.port.js';
+import {
+  CHUNK_OVERLAP_CHARS,
+  CHUNK_SINGLE_MAX_CHARS,
+  CHUNK_TARGET_CHARS,
+  normalizeChunkText,
+  safeSlice,
+  splitTextRecursively,
+} from './search-chunker-text.js';
+
+export {
+  CHUNK_OVERLAP_CHARS,
+  CHUNK_SINGLE_MAX_CHARS,
+  CHUNK_TARGET_CHARS,
+  safeSlice,
+  splitTextRecursively,
+};
 
 /**
- * Единый детерминированный Parent–Child чанкер для таблицы `search_chunks` (#1251, ADR-0062).
+ * Единый детерминированный Parent–Child чанкер для таблицы `search_chunks` (#1251, #1269, ADR-0062).
  *
  * Правила нарезки:
  * - Конфиденциальные сущности (`confidential === true`, ADR-0050) → всегда `[]`;
- * - Статьи БЗ (`kb_page`): `splitMarkdownIntoSections`, глава ≤ 1 000 → 1 чанк,
- *   длиннее → рекурсивная нарезка до ~900 знаков с overlap 150, шапка `[БЗ · ...]`,
+ * - Статьи БЗ (`kb_page`): `splitMarkdownIntoSections`, глава ≤ 850 → 1 чанк,
+ *   длиннее → рекурсивная нарезка до ~750 знаков с overlap 150, шапка `[БЗ · ...]`,
  *   сохранение `headingSlug` и `headingPath`;
- * - Вложения PDF/DOCX (`file_text_pages`): якорь = страница; ≤ 1 000 → 1 чанк,
- *   длиннее → рекурсивно до ~900 с overlap 150, шапка `[<родитель> · Имя · стр. N/M]`;
+ * - Вложения PDF/DOCX (`file_text_pages`): якорь = страница; ≤ 850 → 1 чанк,
+ *   длиннее → рекурсивно до ~750 с overlap 150, шапка `[<родитель> · Имя · стр. N/M]`;
  * - Скриншоты (`kind === 'image'`): шапка `[Скриншот · Имя · <родитель>]`;
- * - Сообщения чата (`message`): короткие реплики `< 25` знаков не векторизуются
- *   (остаются в FTS), приложенные PDF/скриншоты векторизуются отдельно по `fileId`;
- * - Задачи, проекты, письма, сотрудники: ≤ 1 000 → 1 чанк, длиннее → рекурсивно с overlap 150.
+ * - Сообщения чата (`message`): текст векторизуется через треды и временные эпизоды в
+ *   `chat-episode-chunker.ts` (#1269); здесь для `message` нарезаются только вложения (`fileId`);
+ * - Задачи, проекты, письма, сотрудники: ≤ 850 → 1 чанк, длиннее → рекурсивно с overlap 150.
  */
 
-/** Порог, до которого глава/страница/описание не дробится (с запасом под `--ubatch-size 2048` × батч 2, #1264). */
-export const CHUNK_SINGLE_MAX_CHARS = 1_000;
-/** Целевой размер дочернего чанка при дроблении длинных страниц/глав. */
-export const CHUNK_TARGET_CHARS = 900;
 /** Максимальная длина контекстной шапки чанка (защита от переполнения контекста модели, #1264). */
 const MAX_CONTEXT_PREFIX_CHARS = 160;
-/** Перекрытие соседних дочерних чанков (1–2 строки) для сохранения связности контекста. */
-export const CHUNK_OVERLAP_CHARS = 150;
-/** Минимальная длина текста сообщения чата для векторизации («ок», «+» остаются только в FTS). */
-export const CHAT_MIN_VECTOR_CHARS = 25;
 /** Минимальная длина непустого чанка после нормализации. */
 const MIN_MEANINGFUL_CHUNK_CHARS = 8;
 /** Защитный потолок числа чанков на один источник (предотвращает OOM и долгие транзакции). */
@@ -54,105 +62,42 @@ export interface PreparedSearchChunk {
   embeddingInput: string;
   /** SHA-256 от `embeddingInput` (инкрементальная дедупликация пересчёта). */
   contentSha256: string;
+  /** Упорядоченный список ID сообщений чата в чанке эпизода/треда (#1269); пусто для остальных источников. */
+  clusterMessageIds?: readonly string[];
+  /** ID беседы для чанков `sourceType === 'message'` (прямая очистка без `JOIN search_documents`, #1269). */
+  conversationId?: string | null;
+  /** ID корня треда для текстовых чанков тредов (`null` для основной ленты и прочих источников, #1269). */
+  threadRootId?: string | null;
+  /** `true` строго у 0-го чанка треда с вклеенной выдержкой корня (`rootSnippet`, #1269). */
+  hasRootContext?: boolean;
 }
 
-/** Линейно удаляет хвостовые пробелы и табуляции у каждой строки (защита от ReDoS в V8). */
-function stripTrailingHorizontalSpaces(input: string): string {
-  const lines = input.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    let end = line.length;
-    while (end > 0 && (line.charCodeAt(end - 1) === 32 || line.charCodeAt(end - 1) === 9)) end--;
-    if (end !== line.length) lines[i] = line.slice(0, end);
-  }
-  return lines.join('\n');
+/** Нормализует шапку и тело чанка и собирает единую входную строку для эмбеддинга. */
+function formatChunkText(
+  rawPrefix: string,
+  rawContent: string,
+): { contextPrefix: string; content: string; embeddingInput: string } {
+  const trimmed = rawPrefix.trim();
+  const contextPrefix =
+    trimmed.length > MAX_CONTEXT_PREFIX_CHARS
+      ? `${safeSlice(trimmed, MAX_CONTEXT_PREFIX_CHARS - 1).trimEnd()}]`
+      : trimmed;
+  const content = normalizeChunkText(rawContent);
+  return {
+    contextPrefix,
+    content,
+    embeddingInput: contextPrefix ? `${contextPrefix}\n${content}` : content,
+  };
 }
 
-/** Нормализует переводы строк и сжимает избыточные пустые строки, сохраняя абзацы. */
-function normalizeChunkText(raw: string): string {
-  return stripTrailingHorizontalSpaces(raw.replace(/\r\n?/g, '\n'))
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-/**
- * Рекурсивно режет длинный текст на окна ≤ `targetChars` с перекрытием `overlapChars`.
- * Границы выбираются мягко: сначала абзацы (`\n\n`), затем строки (`\n`), предложения
- * (`. ` / `! ` / `? `), слова (` `), и только в крайнем случае — жёсткий срез.
- */
-export function splitTextRecursively(
-  rawText: string,
-  maxSingleChars = CHUNK_SINGLE_MAX_CHARS,
-  targetChars = CHUNK_TARGET_CHARS,
-  overlapChars = CHUNK_OVERLAP_CHARS,
-): string[] {
-  const text = normalizeChunkText(rawText);
-  if (!text) return [];
-  if (text.length <= maxSingleChars) return [text];
-
-  const safeTarget = Math.max(100, targetChars);
-  const safeOverlap = Math.max(0, Math.min(overlapChars, Math.floor(safeTarget / 3)));
-  const result: string[] = [];
-  let start = 0;
-
-  while (start < text.length) {
-    const remaining = text.length - start;
-    if (remaining <= maxSingleChars) {
-      const tail = text.slice(start).trim();
-      if (tail.length > 0) result.push(tail);
-      break;
-    }
-
-    const hardEnd = Math.min(text.length, start + safeTarget);
-    const minCut = start + Math.floor(safeTarget * 0.45);
-    const cut = findNaturalBoundary(text, minCut, hardEnd);
-    const piece = text.slice(start, cut).trim();
-    if (piece.length > 0) result.push(piece);
-
-    // Сдвигаемся вперёд с перекрытием `safeOverlap`, гарантируя строгий прогресс.
-    const nextStart = Math.max(start + 1, cut - safeOverlap);
-    start = advanceToWordStart(text, nextStart, cut);
-  }
-
-  return result;
-}
-
-/** Ищет лучшую границу разреза текста в диапазоне `[minPos, maxPos]`. */
-function findNaturalBoundary(text: string, minPos: number, maxPos: number): number {
-  const window = text.slice(minPos, maxPos);
-  const separators = ['\n\n', '\n', '. ', '! ', '? ', '; ', ' '];
-  for (const sep of separators) {
-    const idx = window.lastIndexOf(sep);
-    if (idx > 0) {
-      return minPos + idx + sep.length;
-    }
-  }
-  return maxPos;
-}
-
-/** Выравнивает начало перекрывающегося окна на начало слова, чтобы не рвать слово посередине. */
-function advanceToWordStart(text: string, pos: number, fallback: number): number {
-  if (pos <= 0 || pos >= text.length) return pos;
-  if (/\s/.test(text[pos - 1]!)) {
-    let i = pos;
-    while (i < fallback && /\s/.test(text[i]!)) i++;
-    return i < fallback ? i : pos;
-  }
-  const spaceAfter = text.indexOf(' ', pos);
-  if (spaceAfter > pos && spaceAfter < fallback) {
-    return spaceAfter + 1;
-  }
-  return pos;
-}
-
-/** Вычисляет детерминированный SHA-256 чанка для инкрементального пересчёта. */
+/** Вычисляет детерминированный SHA-256 чанка (согласованно с `makePreparedSearchChunk`). */
 export function computeChunkSha256(contextPrefix: string, content: string): string {
-  const input = contextPrefix ? `${contextPrefix}\n${content}` : content;
-  return createHash('sha256').update(input, 'utf8').digest('hex');
+  const { embeddingInput } = formatChunkText(contextPrefix, content);
+  return createHash('sha256').update(embeddingInput, 'utf8').digest('hex');
 }
 
 /** Собирает объект `PreparedSearchChunk` с предвычисленным `embeddingInput` и `contentSha256`. */
-function makeChunk(params: {
+export function makePreparedSearchChunk(params: {
   sourceType: SearchSourceType;
   sourceId: string;
   fileId: string | null;
@@ -162,14 +107,15 @@ function makeChunk(params: {
   headingPath: string | null;
   contextPrefix: string;
   content: string;
+  clusterMessageIds?: readonly string[];
+  conversationId?: string | null;
+  threadRootId?: string | null;
+  hasRootContext?: boolean;
 }): PreparedSearchChunk {
-  const trimmedPrefix = params.contextPrefix.trim();
-  const contextPrefix =
-    trimmedPrefix.length > MAX_CONTEXT_PREFIX_CHARS
-      ? `${trimmedPrefix.slice(0, MAX_CONTEXT_PREFIX_CHARS - 1).trimEnd()}]`
-      : trimmedPrefix;
-  const content = normalizeChunkText(params.content);
-  const embeddingInput = contextPrefix ? `${contextPrefix}\n${content}` : content;
+  const { contextPrefix, content, embeddingInput } = formatChunkText(
+    params.contextPrefix,
+    params.content,
+  );
   return {
     ...params,
     contextPrefix,
@@ -187,7 +133,7 @@ const MAX_FILE_NAME_IN_PREFIX = 50;
 /** Обрезает строку до `max` символов с многоточием без разрыва контекстных суффиксов. */
 function clipLabel(value: string, max: number): string {
   const clean = value.trim();
-  return clean.length > max ? `${clean.slice(0, max - 1).trimEnd()}…` : clean;
+  return clean.length > max ? `${safeSlice(clean, max - 1).trimEnd()}…` : clean;
 }
 
 /** Формирует лаконичную человекочитаемую шапку родительской сущности для контекста чанка. */
@@ -255,7 +201,7 @@ function chunkKbMarkdown(doc: SearchSourceRow, parentLabel: string): PreparedSea
     for (const piece of splitTextRecursively(sectionText)) {
       if (piece.length < MIN_MEANINGFUL_CHUNK_CHARS) continue;
       chunks.push(
-        makeChunk({
+        makePreparedSearchChunk({
           sourceType: doc.type,
           sourceId: doc.id,
           fileId: null,
@@ -272,28 +218,23 @@ function chunkKbMarkdown(doc: SearchSourceRow, parentLabel: string): PreparedSea
   return chunks;
 }
 
-/** Нарезает основной текст обычной сущности (задача, проект, письмо, чат, сотрудник). */
+/** Нарезает основной текст обычной сущности (задача, проект, письмо, сотрудник). */
 function chunkStandardEntity(doc: SearchSourceRow, parentLabel: string): PreparedSearchChunk[] {
+  // Текст сообщений чата векторизуется эпизодами и тредами в `chat-episode-chunker.ts` (#1269).
+  if (doc.type === 'message') return [];
   const primaryBody = (doc.chunkPrimaryText ?? doc.body).trim();
-  let rawText: string;
-  if (doc.type === 'message') {
-    rawText = normalizeChunkText(primaryBody);
-    // Короткие реплики < 25 знаков («ок», «+», «спасибо») не векторизуются — остаются в FTS.
-    if (rawText.length < CHAT_MIN_VECTOR_CHARS) return [];
-  } else {
-    const title = doc.title.trim();
-    rawText = normalizeChunkText(
-      title && primaryBody && !primaryBody.startsWith(title)
-        ? `${title}\n${primaryBody}`
-        : primaryBody || title,
-    );
-    if (rawText.length < MIN_MEANINGFUL_CHUNK_CHARS) return [];
-  }
+  const title = doc.title.trim();
+  const rawText = normalizeChunkText(
+    title && primaryBody && !primaryBody.startsWith(title)
+      ? `${title}\n${primaryBody}`
+      : primaryBody || title,
+  );
+  if (rawText.length < MIN_MEANINGFUL_CHUNK_CHARS) return [];
 
   const contextPrefix = `[${parentLabel}]`;
   const pieces = splitTextRecursively(rawText);
   return pieces.map((piece, idx) =>
-    makeChunk({
+    makePreparedSearchChunk({
       sourceType: doc.type,
       sourceId: doc.id,
       fileId: null,
@@ -333,7 +274,7 @@ function chunkAttachments(
       for (const piece of splitTextRecursively(normalized)) {
         if (piece.length < MIN_MEANINGFUL_CHUNK_CHARS) continue;
         chunks.push(
-          makeChunk({
+          makePreparedSearchChunk({
             sourceType: doc.type,
             sourceId: doc.id,
             fileId: file.fileId,
@@ -343,6 +284,9 @@ function chunkAttachments(
             headingPath: null,
             contextPrefix,
             content: piece,
+            ...(doc.type === 'message' && doc.conversationId
+              ? { conversationId: doc.conversationId }
+              : {}),
           }),
         );
       }

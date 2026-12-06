@@ -33,11 +33,12 @@ export class TaskChatConfidentialFileAccess implements FileAccessContributor {
   }
 
   async isTextDenied(fileId: string, tx?: TransactionClient): Promise<boolean> {
-    if (!this.tasks.confidentialTaskIds) return false;
     const taskIds = tx
       ? await this.repository.taskIdsByFileId(fileId, tx)
       : await this.repository.taskIdsByFileId(fileId);
     if (taskIds.length === 0) return false;
+    // ADR-0050 fail-closed: если метод проверки конфиденциальности недоступен при наличии задач — запрещаем.
+    if (!this.tasks.confidentialTaskIds) return true;
     const denied = tx
       ? await this.tasks.confidentialTaskIds(taskIds, tx)
       : await this.tasks.confidentialTaskIds(taskIds);

@@ -1,4 +1,4 @@
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { CHAT_EVENTS } from '@nodus/contracts';
 
 import {
@@ -7,10 +7,6 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import {
-  FILE_TEXT_PURGER,
-  type FileTextPurger,
-} from '../../../core/ports/file-text-purger.port.js';
 import { TASK_CHAT_READER, type TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import { TaskChatRepository } from './task-chat.repository.js';
 
@@ -29,7 +25,6 @@ export class TaskChatService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(TASK_CHAT_READER) private readonly tasks: TaskChatReader,
-    @Optional() @Inject(FILE_TEXT_PURGER) private readonly fileTextPurger?: FileTextPurger,
   ) {}
 
   /** Привести беседу задачи к составу задачи; null — задачи нет (удалена):
@@ -131,31 +126,6 @@ export class TaskChatService {
         { actorId, aggregateType: 'conversation', aggregateId: id },
       );
     });
-  }
-
-  /**
-   * Сносит кэш и постраничный OCR-индекс всех вложений беседы задачи (#1264, ADR-0050):
-   * вызывается, когда задача становится конфиденциальной или удаляется.
-   * При `onlyIfConfidential: true` предварительно подтверждает статус через `TASK_CHAT_READER`,
-   * чтобы снятие флага конфиденциальности не очищало кэш вхолостую.
-   */
-  async purgeAttachmentTexts(
-    taskId: string,
-    opts?: { onlyIfConfidential?: boolean },
-  ): Promise<void> {
-    if (!this.fileTextPurger) return;
-    if (opts?.onlyIfConfidential && this.tasks.confidentialTaskIds) {
-      const denied = await this.tasks.confidentialTaskIds([taskId]);
-      if (!denied.has(taskId)) return;
-    }
-    const fileIds = await this.txRunner.run(async (tx) => {
-      const conversationId = await this.repo.find(tx, taskId);
-      if (!conversationId) return [];
-      return this.repo.attachmentFileIds(tx, conversationId);
-    });
-    if (fileIds.length > 0) {
-      await this.fileTextPurger.purgeByFileIds(fileIds);
-    }
   }
 
   /** Беседа задачи для карточки: задача видна И пользователь — её участник

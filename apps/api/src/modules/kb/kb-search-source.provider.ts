@@ -262,20 +262,26 @@ export class KbSearchSourceProvider implements SearchSourceProvider {
     const attachmentTexts = attachmentFileIds
       .map((id) => attachmentsMeta.excerpts.get(id))
       .filter((text): text is string => Boolean(text));
-    const plainBody = [
-      extractPlainTextFromMarkdown(row.contentMarkdown),
-      ...fileNames,
-      ...attachmentTexts,
-    ]
-      .filter(Boolean)
-      .join('\n')
-      .slice(0, SEARCH_SOURCE_LIMITS.body);
-    const keywords = [pathLabel, headings].filter(Boolean).join(' ').slice(0, 1_000);
+    const safeCut = (value: string, max: number): string => {
+      if (value.length <= max) return value;
+      const end =
+        max > 0 && value.charCodeAt(max - 1) >= 0xd800 && value.charCodeAt(max - 1) <= 0xdbff
+          ? max - 1
+          : max;
+      return value.slice(0, end);
+    };
+    const plainBody = safeCut(
+      [extractPlainTextFromMarkdown(row.contentMarkdown), ...fileNames, ...attachmentTexts]
+        .filter(Boolean)
+        .join('\n'),
+      SEARCH_SOURCE_LIMITS.body,
+    );
+    const keywords = safeCut([pathLabel, headings].filter(Boolean).join(' '), 1_000);
 
     return {
       type: 'kb_page',
       id: row.id,
-      title: row.title.slice(0, SEARCH_SOURCE_LIMITS.title),
+      title: safeCut(row.title, SEARCH_SOURCE_LIMITS.title),
       body: plainBody,
       keywords,
       projectId: row.space.projectId,

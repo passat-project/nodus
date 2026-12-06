@@ -45,25 +45,12 @@ export class TaskCreatedChatHandler extends handlerFor(TASK_EVENTS.CREATED) {}
 export class TaskAssignedChatHandler extends handlerFor(TASK_EVENTS.ASSIGNED) {}
 @Injectable()
 export class TaskParticipantsChatHandler extends handlerFor(TASK_EVENTS.PARTICIPANTS_CHANGED) {}
-/** Удаление задачи — состав беседы распускается и чистится OCR-кэш вложений (ADR-0050, #1264). */
+/** Удаление задачи — состав беседы распускается (очистка OCR вложений — в `ChatConfidentialFilesHandler`). */
 @Injectable()
-export class TaskDeletedChatHandler {
-  static readonly eventType = TASK_EVENTS.DELETED;
-  constructor(
-    private readonly runner: TaskChatSyncRunner,
-    private readonly chat: TaskChatService,
-  ) {}
+export class TaskDeletedChatHandler extends handlerFor(TASK_EVENTS.DELETED) {}
 
-  async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    await this.runner.run(event);
-    const taskId = event.payload.taskId;
-    if (typeof taskId === 'string') {
-      await this.chat.purgeAttachmentTexts(taskId);
-    }
-  }
-}
-
-/** Переименование задачи и перевод в конфиденциальные (ADR-0050, #1264). */
+/** Переименование задачи — обновляет превью беседы в списке чатов (#252).
+ *  Очистка кэша OCR при конфиденциальности вынесена в `ChatConfidentialFilesHandler`. */
 @Injectable()
 export class TaskUpdatedChatHandler {
   static readonly eventType = TASK_EVENTS.UPDATED;
@@ -72,17 +59,9 @@ export class TaskUpdatedChatHandler {
     private readonly featureFlags: FeatureFlagService,
   ) {}
 
-  async handle(
-    event: DomainEvent<{ taskId?: string; fields?: string[]; confidential?: unknown }>,
-  ): Promise<void> {
-    const { taskId, fields, confidential } = event.payload;
-    if (typeof taskId === 'string' && (confidential === true || fields?.includes('confidential'))) {
-      // Независимо от флага `chat` сносим OCR-кэш вложений беседы конфиденциальной задачи.
-      await this.chat.purgeAttachmentTexts(taskId, {
-        onlyIfConfidential: confidential !== true,
-      });
-    }
+  async handle(event: DomainEvent<{ taskId?: string; fields?: string[] }>): Promise<void> {
     if (!(await this.featureFlags.isEnabled('chat'))) return;
+    const { taskId, fields } = event.payload;
     if (typeof taskId === 'string' && fields?.includes('title')) {
       await this.chat.touch(taskId, event.actorId);
     }

@@ -237,27 +237,41 @@ export function buildForwardDrafts(
 }
 
 /**
- * Проверяет ДО транзакции, принадлежит ли беседа конфиденциальному или удалённому
- * письму или конфиденциальной/удалённой задаче (ADR-0050, #1250, #1264): в таких чатах
- * запрещены постановка вложений в фоновый OCR и пересылка сообщений наружу.
+ * Проверяет (внутри транзакции `tx` либо до неё), принадлежит ли беседа конфиденциальному
+ * или удалённому письму либо конфиденциальной/удалённой задаче (ADR-0050, #1250, #1264):
+ * в таких чатах запрещены постановка вложений в фоновый OCR и пересылка сообщений наружу.
+ *
+ * Fail-closed: если беседа привязана к письму, а порт `letterChat` отсутствует (либо
+ * привязана к задаче, а `taskChat.confidentialTaskIds` отсутствует), возвращает `true`.
  */
 export async function isConfidentialConversation(
   conversations: Partial<Pick<ConversationsRepository, 'findLetterId' | 'findTaskId'>>,
   letterChat: Pick<LetterChatReader, 'textDeniedLetterIds'> | undefined,
   taskChat: Pick<TaskChatReader, 'confidentialTaskIds'> | undefined,
   conversationId: string,
+  tx?: TransactionClient,
 ): Promise<boolean> {
-  if (letterChat && typeof conversations.findLetterId === 'function') {
-    const letterId = await conversations.findLetterId(conversationId);
+  if (typeof conversations.findLetterId === 'function') {
+    const letterId = tx
+      ? await conversations.findLetterId(conversationId, tx)
+      : await conversations.findLetterId(conversationId);
     if (letterId) {
-      const denied = await letterChat.textDeniedLetterIds([letterId]);
+      if (!letterChat) return true;
+      const denied = tx
+        ? await letterChat.textDeniedLetterIds([letterId], tx)
+        : await letterChat.textDeniedLetterIds([letterId]);
       if (denied.has(letterId)) return true;
     }
   }
-  if (taskChat?.confidentialTaskIds && typeof conversations.findTaskId === 'function') {
-    const taskId = await conversations.findTaskId(conversationId);
+  if (typeof conversations.findTaskId === 'function') {
+    const taskId = tx
+      ? await conversations.findTaskId(conversationId, tx)
+      : await conversations.findTaskId(conversationId);
     if (taskId) {
-      const denied = await taskChat.confidentialTaskIds([taskId]);
+      if (!taskChat?.confidentialTaskIds) return true;
+      const denied = tx
+        ? await taskChat.confidentialTaskIds([taskId], tx)
+        : await taskChat.confidentialTaskIds([taskId]);
       if (denied.has(taskId)) return true;
     }
   }
@@ -271,6 +285,7 @@ export async function isConfidentialLetterConversation(
   conversations: Pick<ConversationsRepository, 'findLetterId'>,
   letterChat: Pick<LetterChatReader, 'textDeniedLetterIds'> | undefined,
   conversationId: string,
+  tx?: TransactionClient,
 ): Promise<boolean> {
-  return isConfidentialConversation(conversations, letterChat, undefined, conversationId);
+  return isConfidentialConversation(conversations, letterChat, undefined, conversationId, tx);
 }
