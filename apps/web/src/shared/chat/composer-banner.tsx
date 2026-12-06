@@ -1,5 +1,5 @@
 import { Pencil, X } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { stripRichTextToPlain, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -92,7 +92,9 @@ export function ComposerBanner({
             <Pencil className="size-3" strokeWidth={1.75} />
             {ui.chat.editBanner}
           </span>
-          <span className="truncate text-xs text-muted-foreground">{draft.edit?.originalText}</span>
+          <span className="truncate text-xs text-muted-foreground">
+            {stripRichTextToPlain(draft.edit?.originalText ?? '')}
+          </span>
         </span>
       ) : onJump ? (
         <button type="button" onClick={onJump} className={bodyClass}>

@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronUp, LayoutList, Pin, PinOff } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { stripMentionTokens, ui } from '@nodus/contracts';
+import { stripRichTextToPlain, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
@@ -19,8 +19,8 @@ function pinSnippet(
   deleted: boolean,
 ): string {
   if (deleted) return ui.chat.deletedPlaceholder;
-  // Однострочный truncate: упоминание — отображаемым текстом (канон Telegram).
-  if (text) return stripMentionTokens(text);
+  // Однострочный truncate без разметки и токенов упоминаний (#720).
+  if (text) return stripRichTextToPlain(text);
   if (kind === 'image') return ui.chat.quotePhoto;
   if (kind === 'video') return ui.chat.quoteVideo;
   if (kind === 'voice') return ui.chat.voice;

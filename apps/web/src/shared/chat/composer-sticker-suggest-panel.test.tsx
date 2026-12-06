@@ -112,6 +112,7 @@ function mountComposer(onSubmit: (s: ComposerSubmit) => void, stickersEnabled = 
         focusId: `conversation:${CONV}`,
         conversationId: CONV,
         stickersEnabled,
+        formattingEnabled: false,
         onSubmit,
       }),
     ),

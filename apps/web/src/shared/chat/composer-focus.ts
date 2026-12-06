@@ -31,9 +31,9 @@ import { useAttachSendDialog } from './dialog-stores.js';
  *  зарегистрированному (ленте канала) — «закрыл тред → мигает канал».
  */
 const registry = new Map<string, CaretOwner>();
-/** Владелец каретки — многострочный композер или однострочное поле поиска:
- *  механизм «вечного курсора» общий (см. §«Фокус ПЕРЕДАЁТСЯ» выше). */
-type CaretOwner = HTMLTextAreaElement | HTMLInputElement;
+/** Владелец каретки — многострочный композер (textarea или contentEditable
+ *  Tiptap) либо однострочное поле поиска (#720): механизм «вечного курсора» общий. */
+type CaretOwner = HTMLElement;
 let activeId: string | null = null;
 let modality: 'pointer' | 'key' | 'other' = 'other';
 /** ЛКМ зажата (между pointerdown и pointerup/cancel) — фокус не крадём:

@@ -40,6 +40,7 @@ function mount(client: QueryClient, withSelection: boolean) {
         placeholder: 'Поле ввода',
         focusId: SCOPE,
         conversationId: CONV,
+        formattingEnabled: false,
         selection: withSelection
           ? {
               count: 1,
@@ -100,6 +101,7 @@ describe('ChatComposer — «вечный курсор» переживает с
           placeholder: 'Поле ввода',
           focusId: SCOPE,
           conversationId: CONV,
+          formattingEnabled: false,
           selection: null,
           onSubmit: () => {},
         }),
@@ -137,6 +139,7 @@ describe('ChatComposer — «вечный курсор» переживает с
       placeholder: 'Поле ввода',
       focusId,
       conversationId: CONV,
+      formattingEnabled: false,
       selection: null,
       onSubmit: () => {},
     });

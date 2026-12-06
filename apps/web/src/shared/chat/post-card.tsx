@@ -278,7 +278,9 @@ export function PostCard({
                     : 'pt-[7px]',
               )}
             >
-              {message.poll ? null : <MessageText text={message.text} />}
+              {message.poll ? null : (
+                <MessageText text={message.text} textFormat={message.textFormat} />
+              )}
               {message.reactions.length > 0 || entityRow || linkRow ? null : (
                 <MetaGhost message={message} mine={mine} onFilled={surface.onFilled} />
               )}

@@ -120,8 +120,9 @@ export function useAttachSend({
   async function send() {
     if (!scope || !canSend) return;
     const payload: ComposerSubmit = {
-      // Wire-текст (#239): чипы подписи уходят токенами @[имя](user:id).
+      // Wire-текст (#239) в формате расширенного Markdown (#720).
       text: captionWireOf(mentionListRef).trim(),
+      textFormat: 'markdown',
       attachments: items,
       reply: draft.reply,
       edit: draft.edit,

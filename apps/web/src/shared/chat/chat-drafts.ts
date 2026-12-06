@@ -1,4 +1,9 @@
-import type { ChatMessage, MessageAttachment, ReplyPreview } from '@nodus/contracts';
+import {
+  escapePlainTextToMarkdown,
+  type ChatMessage,
+  type MessageAttachment,
+  type ReplyPreview,
+} from '@nodus/contracts';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
@@ -244,10 +249,15 @@ export const useChatDrafts = create<DraftsState>()(
             },
             preEditText: d.edit ? d.preEditText : d.text,
             preEditMentions: d.edit ? d.preEditMentions : (d.mentions ?? []),
-            // Правка открывается ВИДИМЫМ текстом (#228): токены сообщения
-            // разбираются в display + реестр, отправка пересоберёт wire.
-            text: fromWireText(message.text).text,
-            mentions: fromWireText(message.text).mentions,
+            // Правка открывается в расширенном Markdown (#720):
+            // - для markdown-сообщений сохраняется исходная разметка и `@[Имя](user:uuid)`;
+            // - для исторических plain-сообщений спецсимволы экранируются, чтобы
+            //   `> 500 кПа` или `- 150 мм` сохранили буквальный вид.
+            text:
+              message.textFormat === 'markdown'
+                ? message.text
+                : escapePlainTextToMarkdown(message.text),
+            mentions: [],
             // Вложения правимого сообщения — строки окна правки (#188):
             // ready-карточки с серверным DTO (id строки = localId).
             attachments: message.attachments.map((a) => pendingRowFromAttachment(a)),
@@ -339,9 +349,7 @@ export const useChatDrafts = create<DraftsState>()(
       clearAttachments: (key) =>
         set((s) => ({
           drafts: patchDraft(s.drafts, key, (d) => {
-            for (const gone of d.attachments) {
-              if (gone.objectUrl) URL.revokeObjectURL(gone.objectUrl);
-            }
+            d.attachments.forEach((g) => g.objectUrl && URL.revokeObjectURL(g.objectUrl));
             return { ...d, attachments: [] };
           }),
         })),
