@@ -27,7 +27,7 @@ import {
 } from '../custom-fields/ports/custom-field-registry.port.js';
 import { RegistriesRepository, type RegistryRecord } from './registries.repository.js';
 import { parseRegistryAccess, RegistryAccessService } from './registry-access.service.js';
-import { maskRegistryAccessForViewer } from './registry-rows-guards.js';
+import { assertRegistryBoundFields, maskRegistryAccessForViewer } from './registry-rows-guards.js';
 
 const EMPTY_FORM: AttributeForm = { fields: [] };
 
@@ -227,30 +227,13 @@ export class RegistriesService {
   }
 
   /** Проверяет, что `titleFieldId` и все поля формы принадлежат атрибутам этого реестра (#636). */
-  private async assertBoundFields(
+  private assertBoundFields(
     registryId: string,
     titleFieldId: string | null | undefined,
     form: AttributeForm | undefined,
     tx: TransactionClient,
   ): Promise<void> {
-    if (!this.cfRegistry) return;
-    const slotIds = (form?.fields ?? []).filter(isFieldFormSlot).map((s) => s.fieldId);
-    const wanted = [...new Set([...(titleFieldId ? [titleFieldId] : []), ...slotIds])];
-    if (wanted.length === 0) return;
-    const defs = await this.cfRegistry.definitions(
-      { target: { kind: 'registry_kind', id: registryId } },
-      tx,
-    );
-    const bound = new Set(defs.map((d) => d.id));
-    const unbound = wanted.filter((fid) => !bound.has(fid));
-    if (unbound.length > 0) {
-      throw new DomainException(
-        ErrorCode.VALIDATION_FAILED,
-        'Form or title references attributes not bound to this registry',
-        { fieldIds: unbound },
-        422,
-      );
-    }
+    return assertRegistryBoundFields(this.cfRegistry, registryId, titleFieldId, form, tx);
   }
 
   /** Архивация реестра (мягкое отключение: существующие строки остаются читаемыми настройщику). */

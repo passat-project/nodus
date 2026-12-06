@@ -196,3 +196,27 @@ export async function runDeleteRegistryRowStep(
     records: deleted.map((row) => ({ kind: 'registry_row', id: row.id })),
   };
 }
+
+/** Диспетчер шагов реестров (#636): добавление, изменение или удаление строк. */
+export function runRegistryStep(
+  runner: StepRunner,
+  writer: RegistryStepWriter | undefined,
+  targets: WorkflowStepTargetRegistry,
+  tx: TransactionClient,
+  step: Extract<
+    CatalogStep,
+    { kind: 'add_registry_row' | 'update_registry_row' | 'delete_registry_row' }
+  >,
+  path: string,
+  ctx: StepRunContext,
+  runtime: ConditionRuntime,
+  via: AutomationVia,
+): Promise<StepReportEntry> {
+  if (step.kind === 'add_registry_row') {
+    return runAddRegistryRowStep(runner, writer, targets, tx, step, path, ctx, runtime, via);
+  }
+  if (step.kind === 'update_registry_row') {
+    return runUpdateRegistryRowStep(runner, writer, tx, step, path, ctx, runtime, via);
+  }
+  return runDeleteRegistryRowStep(runner, writer, tx, step, path, ctx, runtime, via);
+}

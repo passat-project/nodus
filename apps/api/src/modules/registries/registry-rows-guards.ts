@@ -1,16 +1,54 @@
 import {
   ErrorCode,
+  isFieldFormSlot,
+  type AttributeForm,
   type AuthUser,
   type CustomFieldDefinition,
+  type CustomFieldValue,
   type RegistryAccess,
+  type RegistryRow,
 } from '@nodus/contracts';
+import type { Prisma } from '../../generated/prisma/client.js';
 
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import type { EventBus } from '../../core/events/event-bus.js';
+import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
+import type { FormulaCells } from '../custom-fields/ports/formula-cells.port.js';
+import { materializeRegistryRowBindings } from './events/registry-formula-recalc.handler.js';
 import type { RegistryRecord } from './registries.repository.js';
 import type { RegistryAccessService } from './registry-access.service.js';
-import { registryRowNotFound } from './registry-event-routing.js';
+import { emitRegistryRowEvent, registryRowNotFound } from './registry-event-routing.js';
+import type { RegistryRowsHydrator } from './registry-rows-hydrator.js';
 import type { RegistryRowRecord, RegistryRowsRepository } from './registry-rows.repository.js';
+
+/** Проверяет, что `titleFieldId` и все поля формы принадлежат атрибутам этого реестра (#636). */
+export async function assertRegistryBoundFields(
+  cfRegistry: CustomFieldRegistry | undefined,
+  registryId: string,
+  titleFieldId: string | null | undefined,
+  form: AttributeForm | undefined,
+  tx: TransactionClient,
+): Promise<void> {
+  if (!cfRegistry) return;
+  const slotIds = (form?.fields ?? []).filter(isFieldFormSlot).map((s) => s.fieldId);
+  const wanted = [...new Set([...(titleFieldId ? [titleFieldId] : []), ...slotIds])];
+  if (wanted.length === 0) return;
+  const defs = await cfRegistry.definitions(
+    { target: { kind: 'registry_kind', id: registryId } },
+    tx,
+  );
+  const bound = new Set(defs.map((d) => d.id));
+  const unbound = wanted.filter((fid) => !bound.has(fid));
+  if (unbound.length > 0) {
+    throw new DomainException(
+      ErrorCode.VALIDATION_FAILED,
+      'Form or title references attributes not bound to this registry',
+      { fieldIds: unbound },
+      422,
+    );
+  }
+}
 
 /** Запрещает правку счётчиков и формульных колонок привязки в `PATCH` строки реестра. */
 export function assertRegistryPatchMutable(
@@ -104,4 +142,67 @@ export function maskRegistryAccessForViewer(
     delete: mask(parsedAccess.delete),
     ...(parsedAccess.annul ? { annul: mask(parsedAccess.annul) } : {}),
   };
+}
+
+/**
+ * Завершает создание/обновление строки реестра (BIZ-08):
+ * материализует формулы привязки в JSONB, публикует outbox-событие и гидрирует DTO.
+ */
+export async function finalizeRegistryRowMutation(
+  deps: {
+    rows: RegistryRowsRepository;
+    formulaCells: FormulaCells;
+    eventBus: EventBus;
+    hydrator: RegistryRowsHydrator;
+  },
+  args: {
+    tx: TransactionClient;
+    user: AuthUser;
+    registry: RegistryRecord;
+    defs: readonly CustomFieldDefinition[];
+    row: RegistryRowRecord;
+    fields: Record<string, CustomFieldValue>;
+    eventType: Parameters<typeof emitRegistryRowEvent>[2];
+    changedFieldIds?: readonly string[];
+  },
+): Promise<RegistryRow> {
+  let current = args.row;
+  const materialized = await materializeRegistryRowBindings(
+    args.tx,
+    deps.rows,
+    deps.formulaCells,
+    args.registry.id,
+    current.id,
+    args.fields,
+  );
+  if (materialized.changedFields.length > 0) {
+    current = { ...current, customFields: materialized.customFields as Prisma.JsonValue };
+  }
+  const extra = args.changedFieldIds
+    ? {
+        fields: [
+          ...new Set([
+            ...args.changedFieldIds.map((fid) => `cf.${fid}`),
+            ...materialized.changedFields.map((fid) => `cf.${fid}`),
+          ]),
+        ],
+      }
+    : undefined;
+  await emitRegistryRowEvent(
+    deps.eventBus,
+    args.tx,
+    args.eventType,
+    args.registry,
+    current,
+    args.user.id,
+    extra,
+  );
+  const [dto] = await deps.hydrator.hydrateMany(
+    args.user,
+    args.registry,
+    [current],
+    args.defs,
+    args.tx,
+  );
+  return dto!;
 }

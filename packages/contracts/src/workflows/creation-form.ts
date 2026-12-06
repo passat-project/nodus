@@ -5,7 +5,6 @@ import { customFieldIdOfKey, customFieldKeySchema } from '../custom-fields/custo
 import { formulaNodeSchema } from '../custom-fields/formula.js';
 import {
   customFieldValueSchemaOf,
-  isCustomFieldValueFilled,
   moneyValueSchema,
 } from '../custom-fields/custom-field-values.js';
 import { formLocksSchema, isLockableKey } from '../forms/field-lock.js';
@@ -20,6 +19,8 @@ import {
 import { ui } from '../i18n/ru.js';
 import type { ProcessCategory } from './process-type.schemas.js';
 import type { WorkflowProblem } from './workflow-document.schemas.js';
+import { defaultCreationForm } from './creation-form-defaults.js';
+export { defaultCreationForm, isCreationValueFilled } from './creation-form-defaults.js';
 
 /**
  * Форма создания — окно узла «Создание» документа маршрута (#432, ADR-0024
@@ -169,38 +170,6 @@ export function isTitleHidden(form: Pick<CreationForm, 'hideTitle'> | null | und
  *  (#496, Пакет 0): ключи, обязательность, пресеты, формулы. */
 export function creationSlots(form: Pick<CreationForm, 'fields'>): CreationFieldSlot[] {
   return form.fields.filter(isCreationSlot);
-}
-
-/** Форма по умолчанию: у задачи — экспресс-форма, у письма (#464) — поля
- *  исходящего без задачных блоков и чипов, у проекта (#856) — пустая (форма
- *  создания проекта живёт в `ProjectType.form`). */
-export function defaultCreationForm(category: ProcessCategory): CreationForm {
-  if (category === 'project') {
-    return { fields: [], chips: [] };
-  }
-  if (category === 'task') {
-    return {
-      fields: ['description', 'assignee', 'deadline', 'project'].map((key) => ({
-        key: key as CreationFieldKey,
-        label: null,
-        required: false,
-        preset: null,
-      })),
-      chips: ['checklist', 'planned'],
-    };
-  }
-  return {
-    fields: [
-      { key: 'counterparty', label: null, required: true, preset: null },
-      { key: 'signer', label: null, required: false, preset: null },
-      { key: 'project', label: null, required: false, preset: null },
-      { key: 'replyTo', label: null, required: false, preset: null },
-      { key: 'mainDocument', label: null, required: false, preset: null },
-      { key: 'attachments', label: null, required: false, preset: null },
-      { key: 'confidential', label: null, required: false, preset: null },
-    ],
-    chips: [],
-  };
 }
 
 /** Эффективная форма: опубликованная или форма по умолчанию. Битая
@@ -402,12 +371,4 @@ export function checkCreationForm(form: CreationForm, facts: CreationFormFacts):
     if (code) problems.push(creationProblem(code, lock.key));
   }
   return problems;
-}
-
-/** «Заполнено» ли значение слота — общая грамматика с окном создания. */
-export function isCreationValueFilled(key: CreationFieldKey, value: unknown): boolean {
-  if (key === 'description') return typeof value === 'string' && value.trim().length > 0;
-  if (key === 'coexecutors' || key === 'observers') return Array.isArray(value) && value.length > 0;
-  if (customFieldIdOfKey(key) !== null) return isCustomFieldValueFilled(value);
-  return value !== null && value !== undefined && value !== '';
 }

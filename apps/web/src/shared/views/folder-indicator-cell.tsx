@@ -13,6 +13,7 @@ import { PathValue } from '../custom-fields/path-value.js';
 import { CustomFieldValueView } from '../custom-fields/value-view.js';
 import { formatDate, formatMinutes } from '../lib/format.js';
 import { stageTone } from '../ui/board/stage-tone.js';
+import { formatIndicatorScalar, SummaryValueSpan } from './folder-indicator-helpers.js';
 
 const EMPTY_REFS: ReadonlyMap<string, CustomFieldRef> = new Map();
 
@@ -92,7 +93,7 @@ export function FolderIndicatorCell({
             </div>
           );
         }
-        const text = formatScalar(value.v) ?? ui.nodeKinds.indicators.emptyDash;
+        const text = formatIndicatorScalar(value.v) ?? ui.nodeKinds.indicators.emptyDash;
         return (
           <span className="truncate text-xs text-foreground" title={text}>
             {text}
@@ -234,7 +235,8 @@ export function FolderIndicatorCell({
           </div>
         );
       }
-      const text = formatScalar(value.v) ?? value.rowNumber ?? ui.nodeKinds.indicators.emptyDash;
+      const text =
+        formatIndicatorScalar(value.v) ?? value.rowNumber ?? ui.nodeKinds.indicators.emptyDash;
       if (variant === 'tree') {
         return (
           <span
@@ -284,7 +286,7 @@ export function FolderIndicatorCell({
     }
 
     case 'summary_value': {
-      const text = formatScalar(value.v) ?? ui.nodeKinds.indicators.emptyDash;
+      const text = formatIndicatorScalar(value.v) ?? ui.nodeKinds.indicators.emptyDash;
       return (
         <span className="truncate text-xs text-foreground" title={text}>
           {text}
@@ -292,38 +294,4 @@ export function FolderIndicatorCell({
       );
     }
   }
-}
-
-/** Чип/подпись сводного показателя папки (доля, число/часы, флаг). */
-function SummaryValueSpan({
-  variant,
-  mono = false,
-  text,
-}: {
-  variant: 'table' | 'tree' | 'panel';
-  mono?: boolean;
-  text: string;
-}) {
-  return (
-    <span
-      className={cn(
-        mono && 'font-mono tabular-nums',
-        variant === 'tree'
-          ? 'inline-flex h-5 shrink-0 items-center rounded-md border border-border/70 bg-accent/50 px-1.5 text-[11px] leading-none text-foreground'
-          : 'text-xs text-foreground',
-      )}
-    >
-      {text}
-    </span>
-  );
-}
-
-function formatScalar(raw: unknown): string | null {
-  if (raw === null || raw === undefined) return null;
-  if (typeof raw === 'string') return raw.length > 0 ? raw : null;
-  if (typeof raw === 'number') return String(raw);
-  if (typeof raw === 'boolean')
-    return raw ? ui.nodeKinds.indicators.yes : ui.nodeKinds.indicators.no;
-  if (typeof raw === 'object' && 'amount' in raw) return String((raw as { amount: number }).amount);
-  return String(raw);
 }

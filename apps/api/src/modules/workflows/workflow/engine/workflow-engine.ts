@@ -5,7 +5,6 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   ErrorCode,
-  isFinalState,
   matchesDecider,
   type ProcessCategory,
   type TransitionFormInput,
@@ -50,6 +49,7 @@ import * as exec from './transition-execution-helpers.js';
 import { WorkflowEntityRegistry } from './entity-adapter.registry.js';
 import { StepRunner } from '../steps/step-runner.service.js';
 import { runButtonSteps } from '../steps/run-button-steps.js';
+import { executeWorkflowAction } from './workflow-engine-action-exec.js';
 import { TransitionRecordsRepository } from './transition-records.repository.js';
 import { WorkflowRepository, type LoadedWorkflow, type StageRow } from '../workflow.repository.js';
 
@@ -415,152 +415,25 @@ export class WorkflowEngine implements WorkflowEnginePort {
     overrideReason?: string;
     adminBypass?: boolean;
   }> {
-    const adapter = this.adapters.get(category);
-    await adapter.lock(tx, entityId);
-    const subject = await this.subjectWithPermissions(tx, entityId, category, actor);
-    const workflow = await this.workflows.load(subject.workflowId, tx);
-    // Условия records/formula (#635) — до окна, как у перехода.
-    const conditionGates = await engineGates(
-      this.conditions,
-      tx,
-      workflow,
-      subject,
-      entityId,
-      category,
-      actor,
-      false,
-    );
-    // «В любом статусе» не работает в закрытой записи (решение 16.11):
-    // действие, привязанное к её статусу явно, — работает.
-    const currentStage = this.stage(workflow, subject.stageId);
-    const action = workflow.actions.find(
-      (a) =>
-        a.id === actionId &&
-        (a.stageId === null
-          ? !isFinalState(currentStage.systemState)
-          : a.stageId === subject.stageId),
-    );
-    if (!action || !canShow(action, subject, conditionGates.conditionsPass)) {
-      throw new DomainException(ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED, 'Action not allowed');
-    }
-    // Окно действия — та же граница, что у перехода: состав ввода сверяется
-    // с настройкой окна (иначе обязательные разделы обходились бы пустым
-    // телом, а лишние поля писались мимо окна).
-    const asTransition = action as unknown as TransitionDef;
-    exec.assertFormAllowed(asTransition, opts.form);
-    const applied = await exec.applyWindowForm(
-      adapter,
-      this.subjectWithPermissions.bind(this),
-      category,
-      tx,
-      entityId,
-      actor,
-      asTransition,
-      opts.form,
-      subject.facts,
-    );
-    // Гейты — ПОСЛЕ окна (как у перехода): данные, которые закрывают условие
-    // (итог, время, поля), пишет само окно. Перечитываем субъект в той же
-    // транзакции; отказ откатит окно вместе с записью.
-    const subjectAfter = await this.subjectWithPermissions(tx, entityId, category, actor);
-    const liveGates = await engineGates(
-      this.conditions,
-      tx,
-      workflow,
-      subjectAfter,
-      entityId,
-      category,
-      actor,
-      true,
-    );
-    const gateReasons = evaluateValidators(
-      action.rules,
-      subjectAfter.facts,
-      liveGates.validatorReason,
-    );
-    // Обход гейта с причиной — как у перехода (#635, единая модель): право
-    // task.override_gate + непустая причина. Без обхода — 409 с причинами.
-    if (gateReasons.length > 0) {
-      assertGateOverride(
-        gateReasons,
-        subjectAfter,
-        actor.id,
-        liveGates,
-        action.rules.validators,
-        opts,
-      );
-    }
-    if (action.form.enabled && action.form.locks?.length) {
-      await adapter.applyLocks?.(tx, entityId, actor.id, action.form.locks, {
-        transitionId: action.id,
-        transitionName: action.name,
-      });
-    }
-    // «Присвоить номер» действия (#634, CTR-04): пробрасываем `confirmEmptyNumberParts`.
-    await exec.issueButtonNumbers(
-      tx,
-      this.numberIssue,
-      adapter,
-      entityId,
-      asTransition,
-      { confirmEmptyNumberParts: opts.confirmEmptyNumberParts },
-      actor,
-    );
-    const recordId = randomUUID();
-    await this.records.insert(tx, {
-      id: recordId,
-      entityKind: category,
-      entityId,
-      transitionId: null,
-      actionId: action.id,
-      fromStageId: subject.stageId,
-      toStageId: subject.stageId,
-      actorId: actor.id,
-      rule: null,
-      recordKind: 'action',
-      participantId: null,
-      comment: opts.form?.comment ?? null,
-      resultId: applied.result?.resultId ?? null,
-      fields: applied.fields,
-      timeEntryId: applied.timeEntryId,
-    });
-    await runButtonSteps(
-      this.steps,
-      this,
-      tx,
-      entityId,
-      category,
-      actor,
-      action.rules.steps,
+    return executeWorkflowAction(
       {
-        kind: 'button',
-        buttonKind: 'action',
-        id: action.id,
-        name: action.name,
+        engine: this,
+        adapters: this.adapters,
+        workflows: this.workflows,
+        records: this.records,
+        conditions: this.conditions,
+        steps: this.steps,
+        numberIssue: this.numberIssue,
+        subjectWithPermissions: this.subjectWithPermissions.bind(this),
+        stage: this.stage.bind(this),
       },
-      0,
-      opts.form?.steps,
+      tx,
+      entityId,
+      category,
+      actor,
+      actionId,
+      opts,
     );
-    const adminBypass =
-      subject.bypassConditions &&
-      !conditionsWithoutBypass(action.rules, subject, conditionGates.conditionsPass);
-    return {
-      actionName: action.name,
-      stageName: this.stage(workflow, subject.stageId).name,
-      recordId,
-      fields: applied.fields,
-      ...(exec.commentLabelOf(asTransition)
-        ? { commentLabel: exec.commentLabelOf(asTransition) }
-        : {}),
-      ...(applied.result ? { result: applied.result } : {}),
-      ...(gateReasons.length > 0
-        ? {
-            overriddenGates: gateReasons.map((r) => r.kind),
-            ...(opts.reason?.trim() ? { overrideReason: opts.reason.trim() } : {}),
-          }
-        : {}),
-      ...(adminBypass ? { adminBypass: true } : {}),
-    };
   }
 
   private matches(

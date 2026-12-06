@@ -17,6 +17,7 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import { resolveProjectPeopleOfRoles } from './project-workflow-roles.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -232,32 +233,17 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
   }
 
   /** Активные сотрудники, держащие указанные проектные роли. */
-  async peopleOfRoles(
+  peopleOfRoles(
     tx: TransactionClient,
     projectId: string,
     roles: readonly string[],
   ): Promise<string[]> {
-    const project = await this.projects.findById(projectId, tx);
-    if (!project || roles.length === 0) return [];
-    const rows = await this.participants.rowsOfProject(projectId, tx);
-    const wanted = new Set(roles);
-    const ids = new Set<string>();
-    if (wanted.has('manager')) ids.add(project.managerId);
-    if (wanted.has('assistant') && Array.isArray(project.assistantIds)) {
-      for (const assistantId of project.assistantIds) {
-        if (typeof assistantId === 'string') ids.add(assistantId);
-      }
-    }
-    for (const row of rows) {
-      if (row.source === 'manager' && wanted.has('manager')) ids.add(row.userId);
-      if (row.source === 'assistant' && wanted.has('assistant')) ids.add(row.userId);
-      if ((row.source === 'task' || row.source === 'member') && wanted.has('participant')) {
-        ids.add(row.userId);
-      }
-      if (row.source === 'observer' && wanted.has('observer')) ids.add(row.userId);
-    }
-    if (ids.size === 0) return [];
-    return this.profiles.filterActiveUserIds([...ids], tx);
+    return resolveProjectPeopleOfRoles(
+      { projects: this.projects, participants: this.participants, profiles: this.profiles },
+      tx,
+      projectId,
+      roles,
+    );
   }
 
   /** Число проектов в каждой из указанных стадий (диалог публикации). */

@@ -38,7 +38,6 @@ import {
   emitRegistryRowEvent,
   registryRowNotFound,
 } from './registry-event-routing.js';
-import { materializeRegistryRowBindings } from './events/registry-formula-recalc.handler.js';
 import {
   assertRequiredFormSlots,
   buildRegistryRowNumberTarget,
@@ -50,6 +49,7 @@ import {
   assertRegistryAllowsDelete,
   assertRegistryPatchMutable,
   assertRegistryRowNotAnnulled,
+  finalizeRegistryRowMutation,
   lockVisibleRegistryRow,
 } from './registry-rows-guards.js';
 import { RegistryRowsQueryService } from './registry-rows-query.service.js';
@@ -141,7 +141,7 @@ export class RegistryRowsService {
       const issued = await plan.issue(tx, rowId);
       const finalFields = { ...prepared, ...issued };
 
-      let created = await this.rows.create(
+      const created = await this.rows.create(
         {
           id: rowId,
           registryId: registry.id,
@@ -155,30 +155,23 @@ export class RegistryRowsService {
         tx,
       );
 
-      // BIZ-08: материализуем формулы привязки в JSONB сразу при создании строки.
-      const materialized = await materializeRegistryRowBindings(
-        tx,
-        this.rows,
-        this.formulaCells,
-        registry.id,
-        created.id,
-        finalFields,
+      return finalizeRegistryRowMutation(
+        {
+          rows: this.rows,
+          formulaCells: this.formulaCells,
+          eventBus: this.eventBus,
+          hydrator: this.hydrator,
+        },
+        {
+          tx,
+          user,
+          registry,
+          defs,
+          row: created,
+          fields: finalFields,
+          eventType: REGISTRY_EVENTS.ROW_CREATED,
+        },
       );
-      if (materialized.changedFields.length > 0) {
-        created = { ...created, customFields: materialized.customFields as Prisma.JsonValue };
-      }
-
-      await emitRegistryRowEvent(
-        this.eventBus,
-        tx,
-        REGISTRY_EVENTS.ROW_CREATED,
-        registry,
-        created,
-        user.id,
-      );
-
-      const [dto] = await this.hydrator.hydrateMany(user, registry, [created], defs, tx);
-      return dto!;
     });
   }
 
@@ -244,36 +237,24 @@ export class RegistryRowsService {
         if ((error as { code?: string }).code === 'P2025') throw registryRowNotFound();
         throw error;
       }
-      // BIZ-08: синхронная материализация формул привязки после правки колонок.
-      const materialized = await materializeRegistryRowBindings(
-        tx,
-        this.rows,
-        this.formulaCells,
-        registry.id,
-        updated.id,
-        next,
+      return finalizeRegistryRowMutation(
+        {
+          rows: this.rows,
+          formulaCells: this.formulaCells,
+          eventBus: this.eventBus,
+          hydrator: this.hydrator,
+        },
+        {
+          tx,
+          user,
+          registry,
+          defs,
+          row: updated,
+          fields: next,
+          eventType: REGISTRY_EVENTS.ROW_UPDATED,
+          changedFieldIds: changes.map((c) => c.fieldId),
+        },
       );
-      if (materialized.changedFields.length > 0) {
-        updated = { ...updated, customFields: materialized.customFields as Prisma.JsonValue };
-      }
-      const changedKeys = [
-        ...new Set([
-          ...changes.map((c) => `cf.${c.fieldId}`),
-          ...materialized.changedFields.map((fid) => `cf.${fid}`),
-        ]),
-      ];
-      await emitRegistryRowEvent(
-        this.eventBus,
-        tx,
-        REGISTRY_EVENTS.ROW_UPDATED,
-        registry,
-        updated,
-        user.id,
-        { fields: changedKeys },
-      );
-
-      const [dto] = await this.hydrator.hydrateMany(user, registry, [updated], defs, tx);
-      return dto!;
     });
   }
 

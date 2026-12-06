@@ -1,6 +1,5 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
-  ErrorCode,
   STEP_LIMITS,
   isCatalogStep,
   type CatalogStep,
@@ -14,17 +13,15 @@ import {
   type WorkflowStep,
 } from '@nodus/contracts';
 
-import { Prisma } from '../../../../generated/prisma/client.js';
 import { AutomationContext } from '../../../../core/automation/automation-context.js';
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
-import { DomainException } from '../../../../core/errors/domain-exception.js';
+import type { DomainException } from '../../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../../core/events/event-bus.js';
 import type { WorkflowActor } from '../../../../core/ports/workflow-entity.port.js';
 import type { StepFieldValues } from '../../../../core/ports/workflow-step-target.port.js';
-import {
-  formulaHostFromSnapshot,
-  type ConditionHost,
-  type ConditionRecordData,
+import type {
+  ConditionHost,
+  ConditionRecordData,
 } from '../../../custom-fields/ports/condition-records.port.js';
 import {
   CUSTOM_FIELD_REGISTRY,
@@ -42,7 +39,12 @@ import {
 import { ConditionEvaluator, type ConditionRuntime } from '../conditions/evaluator.service.js';
 import { WorkflowStepTargetRegistry } from './step-target.registry.js';
 import { stepWriteValues } from './step-write-values.js';
-import { buildStepFailure, buildStepVia, reasonOf } from './step-runner.helpers.js';
+import {
+  buildStepFailure,
+  buildStepVia,
+  evaluateStepText,
+  guardStepRecord,
+} from './step-runner.helpers.js';
 import {
   runForEachStep,
   runLinkRecordsStep,
@@ -65,11 +67,7 @@ import {
   REGISTRY_STEP_WRITER,
   type RegistryStepWriter,
 } from '../../../registries/ports/registry-step-writer.port.js';
-import {
-  runAddRegistryRowStep,
-  runDeleteRegistryRowStep,
-  runUpdateRegistryRowStep,
-} from './step-runner.registries.js';
+import { runRegistryStep } from './step-runner.registries.js';
 import { runNotifyStep, runPostMessageStep } from './step-runner.notices.js';
 
 /** Перевод записи шагом: движок исполняет кнопку цели от имени системы. */
@@ -225,37 +223,13 @@ export class StepRunner {
           return [created];
         }
         case 'add_registry_row':
+        case 'update_registry_row':
+        case 'delete_registry_row':
           return [
-            await runAddRegistryRowStep(
+            await runRegistryStep(
               this,
               this.registryWriter,
               this.targets,
-              tx,
-              step,
-              path,
-              ctx,
-              runtime,
-              via,
-            ),
-          ];
-        case 'update_registry_row':
-          return [
-            await runUpdateRegistryRowStep(
-              this,
-              this.registryWriter,
-              tx,
-              step,
-              path,
-              ctx,
-              runtime,
-              via,
-            ),
-          ];
-        case 'delete_registry_row':
-          return [
-            await runDeleteRegistryRowStep(
-              this,
-              this.registryWriter,
               tx,
               step,
               path,
@@ -311,7 +285,7 @@ export class StepRunner {
   }
 
   /** @internal — общая обвязка шагов (create-tasks-step.ts). */
-  async text(
+  text(
     tx: TransactionClient,
     text: StepText,
     path: string,
@@ -319,20 +293,14 @@ export class StepRunner {
     ctx: Pick<StepRunContext, 'host' | 'triggerHost' | 'actor' | 'trustHost'>,
     limit: number = STEP_LIMITS.text,
   ): Promise<string> {
-    if (text.kind === 'text') return text.text.trim();
-    const evalHost = text.source === 'trigger' && ctx.triggerHost ? ctx.triggerHost : ctx.host;
-    const hostData = formulaHostFromSnapshot(evalHost);
-    const computed = await this.cells.evaluate(evalHost.kind, evalHost.id, text.formula, {
-      actor: ctx.actor,
+    return evaluateStepText(
+      this.cells,
+      (reason) => this.failure(tx, ctx, path, kind, reason, null),
       tx,
-      ...(ctx.trustHost || text.source === 'trigger' ? { trustHost: true } : {}),
-      ...(hostData ? { hostData } : {}),
-    });
-    if (computed.error !== null) {
-      throw await this.failure(tx, ctx, path, kind, 'formula_error', null);
-    }
-    const value = computed.value;
-    return (value === null || value === undefined ? '' : String(value)).trim().slice(0, limit);
+      text,
+      ctx,
+      limit,
+    );
   }
 
   /** Люди источника — всегда через цель записи: «Сотрудники» тоже, иначе
@@ -346,7 +314,7 @@ export class StepRunner {
 
   /** Ошибка владельца записи → понятный отказ шага с этой записью.
    *  @internal — общая обвязка шагов (`step-runner.mutations.ts`). */
-  async guard(
+  guard(
     tx: TransactionClient,
     ctx: StepRunContext,
     path: string,
@@ -355,18 +323,11 @@ export class StepRunner {
     fallback: StepFailureReason,
     fn: () => Promise<void>,
   ): Promise<void> {
-    try {
-      await fn();
-    } catch (error) {
-      if (error instanceof DomainException) {
-        if (error.code === ErrorCode.WORKFLOW_STEP_FAILED) throw error;
-        throw await this.failure(tx, ctx, path, kind, reasonOf(error, fallback), record, error);
-      }
-      // Prisma-валидация (значение не того вида дошло до записи) — тот же
-      // отказ «поле негодно»; прочие неожиданные ошибки не глотаем.
-      if (!(error instanceof Prisma.PrismaClientValidationError)) throw error;
-      throw await this.failure(tx, ctx, path, kind, 'field_invalid', record);
-    }
+    return guardStepRecord(
+      (reason, cause) => this.failure(tx, ctx, path, kind, reason, record, cause),
+      fallback,
+      fn,
+    );
   }
 
   /** @internal — общая обвязка шагов (create-tasks-step.ts). */
