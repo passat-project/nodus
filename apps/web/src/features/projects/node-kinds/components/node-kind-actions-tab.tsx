@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { NODE_KIND_LIMITS, ui, type FolderActionDef, type NodeKind } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Empty, EmptyDescription } from '@nodus/ui/components/empty';
 import { ArrowDown, ArrowUp, Plus, Trash2, Zap } from 'lucide-react';
 
+import { EntityCardList } from '../../../../shared/ui/entity-card-list.js';
 import { CardTabToolbar } from '../../../../shared/ui/entity-card/card-tab-toolbar.js';
 import type { FilterFieldDef } from '../../../../shared/views/list-filters.js';
 import { ListToolbar } from '../../../../shared/views/list-toolbar.js';
@@ -16,8 +16,8 @@ const VIEW_KEY = 'processes.kind-actions';
 /**
  * Вкладка «Действия» экрана типа папки (#865, ADR-0042):
  * каноничный тулбар с кнопкой создания слева и поиском (`CardTabToolbar` +
- * `ListToolbar`), без дублирования заголовка вкладки, списочное представление
- * действий и центральное окно настроек (`NodeKindActionDialog`).
+ * `ListToolbar`), единый список карточек (`EntityCardList`) и центральное окно
+ * настроек (`NodeKindActionDialog`).
  */
 export function NodeKindActionsTab({ kind, canSetup }: { kind: NodeKind; canSetup: boolean }) {
   const update = useUpdateNodeKind();
@@ -112,89 +112,67 @@ export function NodeKindActionsTab({ kind, canSetup }: { kind: NodeKind; canSetu
         />
       </CardTabToolbar>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-6">
-        {actions.length === 0 ? (
-          <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-border p-8">
-            <Empty>
-              <EmptyDescription>{ui.nodeKinds.screen.actionsEmpty}</EmptyDescription>
-            </Empty>
-          </div>
-        ) : visible.length === 0 ? (
-          <div className="flex flex-1 items-center justify-center p-8">
-            <Empty>
-              <EmptyDescription>{s.searchEmpty}</EmptyDescription>
-            </Empty>
-          </div>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {visible.map((action) => {
-              const index = actions.findIndex((entry) => entry.id === action.id);
-              return (
-                <li
-                  key={action.id}
-                  onClick={() => setEditing({ item: action, existing: true })}
-                  className="flex cursor-pointer items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5 transition-colors hover:bg-accent/40"
-                >
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent text-muted-foreground">
-                    <Zap className="size-4" strokeWidth={1.75} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="truncate text-sm font-medium text-foreground">
-                        {action.name}
-                      </span>
-                      <span className="inline-flex h-5 shrink-0 items-center rounded bg-muted px-1.5 text-xs leading-none pt-px text-muted-foreground">
-                        {displayLabel(action.display)}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                      {actionSummary(action)}
-                    </p>
-                  </div>
-                  {canSetup ? (
-                    <div
-                      className="flex shrink-0 items-center gap-0.5"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {!query ? (
-                        <>
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            disabled={index <= 0}
-                            aria-label={s.moveUp}
-                            onClick={() => handleMove(index, -1)}
-                          >
-                            <ArrowUp className="size-3.5" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            disabled={index >= actions.length - 1}
-                            aria-label={s.moveDown}
-                            onClick={() => handleMove(index, 1)}
-                          >
-                            <ArrowDown className="size-3.5" />
-                          </Button>
-                        </>
-                      ) : null}
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        className="text-muted-foreground hover:text-destructive"
-                        aria-label={s.delete}
-                        onClick={() => handleRemove(action.id)}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
-                    </div>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
+      <EntityCardList
+        items={visible}
+        itemKey={(action) => action.id}
+        label={ui.nodeKinds.screen.actions}
+        emptyDescription={actions.length === 0 ? ui.nodeKinds.screen.actionsEmpty : s.searchEmpty}
+        onOpen={(action) => setEditing({ item: action, existing: true })}
+        icon={() => (
+          <span className="flex size-7 items-center justify-center rounded-lg bg-accent text-muted-foreground">
+            <Zap className="size-4" strokeWidth={1.75} />
+          </span>
         )}
-      </div>
+        title={(action) => action.name}
+        badges={(action) => (
+          <span className="inline-flex h-5 shrink-0 items-center rounded bg-muted px-1.5 pt-px text-xs leading-none text-muted-foreground">
+            {displayLabel(action.display)}
+          </span>
+        )}
+        subtitle={(action) => actionSummary(action)}
+        trailing={
+          canSetup
+            ? (action) => {
+                const index = actions.findIndex((entry) => entry.id === action.id);
+                return (
+                  <div className="flex items-center gap-0.5">
+                    {!query ? (
+                      <>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          disabled={index <= 0}
+                          aria-label={s.moveUp}
+                          onClick={() => handleMove(index, -1)}
+                        >
+                          <ArrowUp className="size-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          disabled={index >= actions.length - 1}
+                          aria-label={s.moveDown}
+                          onClick={() => handleMove(index, 1)}
+                        >
+                          <ArrowDown className="size-3.5" />
+                        </Button>
+                      </>
+                    ) : null}
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-muted-foreground hover:text-destructive"
+                      aria-label={s.delete}
+                      onClick={() => handleRemove(action.id)}
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  </div>
+                );
+              }
+            : undefined
+        }
+      />
 
       {editing ? (
         <NodeKindActionDialog

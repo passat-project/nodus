@@ -2,40 +2,32 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { NodeKind, ProcessType } from '@nodus/contracts';
 import { typeConfigOf, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Switch } from '@nodus/ui/components/switch';
-import { Plus } from 'lucide-react';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
+import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
+import { Plus } from 'lucide-react';
 
 import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import {
   useLiveProcessTypes,
   useUpdateTypeCreation,
 } from '../../../../shared/api/process-types-api.js';
-import { useTypeSettingsStore } from '../../../../shared/ui/type-settings-store.js';
+import { EntityCardList } from '../../../../shared/ui/entity-card-list.js';
+import { CardTabToolbar } from '../../../../shared/ui/entity-card/card-tab-toolbar.js';
 import { PanelNote } from '../../../../shared/ui/panel/panel-kit.js';
-import { DataTable, type DataTableField } from '../../../../shared/views/data-table.js';
-import { useListToolbar } from '../../../../shared/views/use-list-toolbar.js';
-import { ViewSettings } from '../../../../shared/views/view-settings.js';
-import { ProcessTypeGlyph } from '../../../../shared/workflow/process-type-icon.js';
-import { typeToneOf } from '../../../../shared/workflow/type-tone.js';
+import { useTypeSettingsStore } from '../../../../shared/ui/type-settings-store.js';
 import type { FilterFieldDef } from '../../../../shared/views/list-filters.js';
 import { ListToolbar } from '../../../../shared/views/list-toolbar.js';
-import { CardTabToolbar } from '../../../../shared/ui/entity-card/card-tab-toolbar.js';
+import { useListToolbar } from '../../../../shared/views/use-list-toolbar.js';
+import { ProcessTypeGlyph } from '../../../../shared/workflow/process-type-icon.js';
+import { typeToneOf } from '../../../../shared/workflow/type-tone.js';
 
-/** Ключ вида: колонки и ширины общие у всех типов папок (#857). */
 const VIEW_KEY = 'processes.kind-works';
 
 /**
- * Раздел «Типы задач в папке» карточки типа папки (#857, единая модель §11; ревизия
- * UI v3) — СПИСОК в грамматике журналов портала, без чекбоксов и островка
- * массовых команд: типы задач, привязанные к этому типу папки
- * (`creation.folderKindId`, #665 — вторая сторона «Где создаётся»). Строка:
- * значок + название, описание, тумблер привязки в ячейке действий. Клик по
- * строке открывает карточку типа задачи ПОВЕРХ с анимацией из строки (её
- * редактор маршрута — единственный на экран, рама приостанавливается).
- * Запись требует `workflow.manage`; без права — только просмотр с пояснением
- * (сервер — истина, I8).
+ * Вкладка «Типы задач в папке» экрана типа папки (#857, единый стиль
+ * списочных сущностей «Процессов»): кнопка создания слева, поиск и
+ * карточный список (`EntityCardList`) с тумблером привязки и меню строки.
  */
 export function NodeKindWorksSection({
   kind,
@@ -59,10 +51,9 @@ export function NodeKindWorksSection({
   const openSettings = useTypeSettingsStore((s) => s.openSettings);
   const all = useMemo(() => tasks.data ?? [], [tasks.data]);
   const [createOpen, setCreateOpen] = useState(false);
-  // Созданный тип дожидаемся в живых данных: привязка сохраняет и остальную
-  // настройку основы-копии (без перезаписи умолчаниями).
   const [pendingId, setPendingId] = useState<string | null>(null);
   const pending = pendingId ? all.find((type) => type.id === pendingId) : undefined;
+
   useEffect(() => {
     if (!pending) return;
     const scope = typeConfigOf(pending).creation;
@@ -80,52 +71,6 @@ export function NodeKindWorksSection({
           (type.description ?? '').toLowerCase().includes(q),
       ),
     [all, q],
-  );
-
-  const defs = useMemo<DataTableField<ProcessType>[]>(
-    () => [
-      {
-        id: 'name',
-        label: ui.projects.fieldName,
-        defaultVisible: true,
-        defaultWidth: 260,
-        minWidth: 170,
-        maxWidth: 300,
-        locked: true,
-        render: (type) => (
-          <>
-            <span
-              aria-hidden
-              className={cn(
-                'flex size-7 shrink-0 items-center justify-center rounded-md border',
-                typeToneOf(type.color),
-              )}
-            >
-              <ProcessTypeGlyph icon={type.icon} className="size-3.5" />
-            </span>
-            <span className="truncate text-sm font-medium">{type.name}</span>
-          </>
-        ),
-        sortValue: (type) => type.name,
-      },
-      {
-        id: 'description',
-        label: ui.projects.fieldDescription,
-        defaultVisible: true,
-        defaultWidth: 300,
-        minWidth: 160,
-        maxWidth: 320,
-        flex: true,
-        render: (type) =>
-          type.description ? (
-            <span className="truncate text-sm text-muted-foreground" title={type.description}>
-              {type.description}
-            </span>
-          ) : null,
-        sortValue: (type) => type.description ?? '',
-      },
-    ],
-    [],
   );
 
   if (all.length === 0) {
@@ -153,7 +98,6 @@ export function NodeKindWorksSection({
               </Button>
             ) : undefined
           }
-          right={<ViewSettings viewKey={VIEW_KEY} defs={defs} />}
         />
       </CardTabToolbar>
       {!canManage ? (
@@ -161,48 +105,58 @@ export function NodeKindWorksSection({
           <PanelNote>{ui.automation.creationScope.noWorkflowPermission}</PanelNote>
         </div>
       ) : null}
-      <div className="min-h-0 flex-1">
-        <DataTable
-          viewKey={VIEW_KEY}
-          defs={defs}
-          rows={rows}
-          rowKey={(type) => type.id}
-          selectable={false}
-          label={ui.nodeKinds.screen.works}
-          emptyTitle={q ? ui.automation.entry.searchEmpty : ui.nodeKinds.screen.worksEmpty}
-          onOpenRow={(type, rowEl) =>
-            openCard({ kind: 'process-type', id: type.id }, rowEl.getBoundingClientRect())
-          }
-          rowMenu={(type) => [
-            {
-              id: 'open',
-              label: ui.common.open,
-              onSelect: () => openCard({ kind: 'process-type', id: type.id }),
-            },
-            {
-              id: 'settings',
-              label: ui.automation.menuSettingsType,
-              onSelect: () => openSettings({ kind: 'process-type', id: type.id }),
-            },
-          ]}
-          actions={(type) => {
-            const scope = typeConfigOf(type).creation;
-            return (
-              <Switch
-                checked={scope.folderKindId === kind.id}
-                disabled={!canManage || update.isPending}
-                aria-label={`${type.name}: ${ui.nodeKinds.screen.worksBound}`}
-                onCheckedChange={(checked) =>
-                  update.mutate({
-                    typeId: type.id,
-                    creation: { ...scope, folderKindId: checked ? kind.id : null },
-                  })
-                }
-              />
-            );
-          }}
-        />
-      </div>
+
+      <EntityCardList
+        items={rows}
+        itemKey={(type) => type.id}
+        label={ui.nodeKinds.screen.works}
+        emptyTitle={q ? ui.automation.entry.searchEmpty : ui.nodeKinds.screen.worksEmpty}
+        onOpen={(type, rowEl) =>
+          openCard({ kind: 'process-type', id: type.id }, rowEl.getBoundingClientRect())
+        }
+        icon={(type) => (
+          <span
+            aria-hidden
+            className={cn(
+              'flex size-7 items-center justify-center rounded-md border',
+              typeToneOf(type.color),
+            )}
+          >
+            <ProcessTypeGlyph icon={type.icon} className="size-3.5" />
+          </span>
+        )}
+        title={(type) => type.name}
+        subtitle={(type) => type.description}
+        trailing={(type) => {
+          const scope = typeConfigOf(type).creation;
+          return (
+            <Switch
+              checked={scope.folderKindId === kind.id}
+              disabled={!canManage || update.isPending}
+              aria-label={`${type.name}: ${ui.nodeKinds.screen.worksBound}`}
+              onCheckedChange={(checked) =>
+                update.mutate({
+                  typeId: type.id,
+                  creation: { ...scope, folderKindId: checked ? kind.id : null },
+                })
+              }
+            />
+          );
+        }}
+        rowMenu={(type) => [
+          {
+            id: 'open',
+            label: ui.common.open,
+            onSelect: () => openCard({ kind: 'process-type', id: type.id }),
+          },
+          {
+            id: 'settings',
+            label: ui.automation.menuSettingsType,
+            onSelect: () => openSettings({ kind: 'process-type', id: type.id }),
+          },
+        ]}
+      />
+
       {createOpen && renderProcessTypeCreate
         ? renderProcessTypeCreate({
             onClose: () => setCreateOpen(false),
