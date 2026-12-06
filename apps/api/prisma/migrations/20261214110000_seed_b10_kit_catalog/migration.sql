@@ -38,6 +38,7 @@ DECLARE
   contract_wf_id UUID := '51000000-0000-4000-8000-000000000001'::uuid;
   reg_change_book_id UUID := '55700000-0000-4000-8200-000000000001'::uuid;
   reg_waybills_id UUID := '55700000-0000-4000-8200-000000000002'::uuid;
+  ind_in_work_id TEXT := '55700000-0000-4000-8300-000000000002';
   ind_issued_id TEXT := '55700000-0000-4000-8300-000000000003';
 
   dict_reason_id UUID;
@@ -398,13 +399,15 @@ BEGIN
   END IF;
 
   -- 3.7. Проверка «Все комплекты выданы» на кнопках «Сдать заказчику» маршрута «Договор» (только если маршрут не правили руками).
+  -- По канону (`unified-model.md`): «комплект выдан» = есть действующий выпуск И ничего не в работе.
   deliver_validator := jsonb_build_object(
     'kind', 'records',
     'title', 'Все комплекты выданы',
     'query', jsonb_build_object(
       'subject', jsonb_build_object('kind', 'project_folders', 'folderTypeId', kit_kind_id::text),
       'where', jsonb_build_array(
-        jsonb_build_object('kind', 'field', 'field', 'ind.' || ind_issued_id, 'op', 'filled')
+        jsonb_build_object('kind', 'field', 'field', 'ind.' || ind_issued_id, 'op', 'filled'),
+        jsonb_build_object('kind', 'field', 'field', 'ind.' || ind_in_work_id, 'op', 'not_filled')
       ),
       'quantifier', 'all'
     ),

@@ -159,6 +159,18 @@ export class ProjectTransitionsService {
       });
     }
     const { transitions, actions } = await this.txRunner.run(async (tx) => {
+      // Перепроверяем архивный статус под `FOR UPDATE` (защита от TOCTOU-гонки с архивацией).
+      if (typeof this.repo.lockForUpdate === 'function') {
+        const locked = await this.repo.lockForUpdate(tx, projectId);
+        if (!locked) throw DomainException.notFound('Project not found');
+        if (locked.archivedAt !== null) {
+          throw new DomainException(
+            ErrorCode.PROJECT_ARCHIVED,
+            'Archived project cannot run actions',
+            { projectId },
+          );
+        }
+      }
       const pressed = await this.engine.pressAction(tx, projectId, 'project', user, actionId, {
         form: body.form,
         ...(body.override !== undefined ? { override: body.override } : {}),

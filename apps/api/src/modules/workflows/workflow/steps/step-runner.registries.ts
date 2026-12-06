@@ -39,29 +39,40 @@ export async function runAddRegistryRowStep(
     throw await runner.failure(tx, ctx, path, step.kind, 'record_unsupported', null);
   }
   const computed = await runner.values(tx, step.writes, path, step.kind, ctx);
-  const customValues: Record<string, CustomFieldValue> = {};
-  // Пользовательский ввод формы реестра в окне нажатия (`form: true`, #557):
-  // системные `step.writes` приоритетны поверх ручного ввода.
-  const userInputFields =
+  const stepValues: Record<string, CustomFieldValue> = {};
+  for (const [fieldId, value] of Object.entries(computed.customFields ?? {})) {
+    if (value !== null && value !== undefined) {
+      stepValues[fieldId] = value as CustomFieldValue;
+    }
+  }
+  // Пользовательский ввод формы реестра в окне нажатия (`form: true`, #557) передаётся отдельно:
+  // писатель отфильтрует его по видимым слотам формы и исключит все поля из `step.writes`.
+  const rawUserInput =
     step.form === true && step.id ? ctx.inputs?.[step.id]?.registryFields : undefined;
-  if (userInputFields) {
-    for (const [fieldId, value] of Object.entries(userInputFields)) {
+  const userValues: Record<string, CustomFieldValue> = {};
+  if (rawUserInput) {
+    for (const [fieldId, value] of Object.entries(rawUserInput)) {
       if (value !== null && value !== undefined) {
-        customValues[fieldId] = value as CustomFieldValue;
+        userValues[fieldId] = value as CustomFieldValue;
       }
     }
   }
-  for (const [fieldId, value] of Object.entries(computed.customFields ?? {})) {
-    if (value !== null && value !== undefined) {
-      customValues[fieldId] = value as CustomFieldValue;
-    }
-  }
+  const lockedFieldIds = step.writes
+    .map((write) => customFieldIdOfKey(write.field))
+    .filter((id): id is string => id !== null);
   const { context } = await buildRowContext(ctx, runtime, via);
-  const trustedFieldIds = formulaFieldIds(step.writes);
+  // В `trustedFieldIds` попадают ТОЛЬКО поля, реально вычисленные шагом (не пустые/null),
+  // чтобы пользователь не мог подменить значение и обойти проверку видимости ссылок.
+  const trustedFieldIds = formulaFieldIds(step.writes).filter(
+    (fieldId) => stepValues[fieldId] !== undefined,
+  );
+  const hasUserValues = Object.keys(userValues).length > 0;
   const created = await guardRegistryWrite(runner, tx, ctx, path, step.kind, () =>
     writer.addRowFromStep(tx, {
       registryId: step.registryId,
-      values: customValues,
+      values: stepValues,
+      ...(hasUserValues ? { userValues } : {}),
+      ...(hasUserValues && lockedFieldIds.length > 0 ? { lockedFieldIds } : {}),
       context,
       ...(trustedFieldIds.length > 0 ? { trustedFieldIds } : {}),
     }),

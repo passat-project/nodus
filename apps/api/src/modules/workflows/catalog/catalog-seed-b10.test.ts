@@ -1,9 +1,11 @@
+import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { customFieldKey, type CreationForm } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
 import type { NodeKindCatalogSeeder } from '../../projects/ports/node-kind-catalog-seeder.port.js';
+import { CatalogBootstrap } from './catalog.bootstrap.js';
 import { createCatalogRefs } from './catalog-refs.js';
 import {
   resolveTypeCreationForm,
@@ -129,5 +131,35 @@ describe('catalog-seed: расширенные хелперы Б10 (#557)', () =
       indicators: [],
       actions: [],
     });
+  });
+
+  it('CatalogBootstrap не вызывает ensureBindingConfigs для настроенного владельцем маршрута (ADR-0021)', async () => {
+    const ensureBindingConfigs = vi.fn(async () => undefined);
+    const repo = {
+      ensureDefaultScheme: vi.fn(async () => ({ id: 'sch-1' })),
+      ensureSeries: vi.fn(async (_tx: unknown, d: { code: string }) => ({ id: `ser-${d.code}` })),
+      ensureType: vi.fn(async () => ({ id: randomUUID() })),
+      ensureTemplate: vi.fn(async () => ({ id: randomUUID() })),
+      ensureWorkflow: vi.fn(async () => ({ id: randomUUID() })),
+      ensureSchemeEntry: vi.fn(async () => undefined),
+      lockWorkflow: vi.fn(async () => undefined),
+      seedState: vi.fn(async () => ({ customizedAt: new Date(), catalogRevision: 0 })),
+      isTypeCustomized: vi.fn(async () => false),
+    };
+    const bootstrap = new CatalogBootstrap(
+      { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(TX)) } as never,
+      repo as never,
+      { emit: vi.fn(async () => undefined) } as never,
+      { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() } as never,
+      { kindIdByName: vi.fn(async () => null) } as never,
+      {
+        definitions: vi.fn(async () => []),
+        ensureBindingConfigs,
+      } as never,
+      { seedCatalogKind: vi.fn(async () => false) } as never,
+    );
+
+    await bootstrap.onApplicationBootstrap();
+    expect(ensureBindingConfigs).not.toHaveBeenCalled();
   });
 });

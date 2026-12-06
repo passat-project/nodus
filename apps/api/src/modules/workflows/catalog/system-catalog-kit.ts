@@ -137,28 +137,29 @@ function buildKitWorkflow(def: {
     display: 'primary',
     rules: { conditions: [owners] },
   }));
-  // Переход закрытия любой выданной работы (используется и вручную в меню, и правилом «Заменена»).
-  const closeIssued: CatalogTransition = {
-    code: 'close_issued',
-    name: 'Завершить выпуск',
-    from: null,
-    to: 'finished',
-    display: 'menu',
-    intent: 'action',
-    rules: {
-      conditions: [
-        owners,
-        {
-          kind: 'records',
-          query: {
-            subject: { kind: 'self' },
-            where: [{ kind: 'result_issued' }],
-            quantifier: 'all',
-          },
-        },
-      ],
+  // Переходы завершения из промежуточных выданных стадий (`sent_to_print` и `handed_over`,
+  // а из `state_review` уже ведёт `to_finished`). Используются вручную в меню и правилом
+  // «Заменена» (`outcome: 'success'`); на невыданных стадиях кнопка отсутствует и недоступна.
+  const closeIssuedTransitions: CatalogTransition[] = [
+    {
+      code: 'close_from_print',
+      name: 'Завершить выпуск',
+      from: 'sent_to_print',
+      to: 'finished',
+      display: 'menu',
+      intent: 'action',
+      rules: { conditions: [owners] },
     },
-  };
+    {
+      code: 'close_from_handed_over',
+      name: 'Завершить выпуск',
+      from: 'handed_over',
+      to: 'finished',
+      display: 'menu',
+      intent: 'action',
+      rules: { conditions: [owners] },
+    },
+  ];
   const cancelTransition: CatalogTransition = {
     code: 'cancel',
     name: 'Отменить',
@@ -174,7 +175,7 @@ function buildKitWorkflow(def: {
     kind: 'task',
     revision: KIT_CATALOG_REVISION,
     stages,
-    transitions: [...linearTransitions, closeIssued, cancelTransition],
+    transitions: [...linearTransitions, ...closeIssuedTransitions, cancelTransition],
     ...(def.rules ? { rules: def.rules } : {}),
   };
 }

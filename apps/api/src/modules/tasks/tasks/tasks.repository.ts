@@ -5,6 +5,11 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { keyBetween } from '../../../core/lib/fractional-index.js';
+import {
+  findLiveTaskDescendants,
+  lockTasksMany,
+  type LiveTaskDescendantRow,
+} from './tasks-tree.queries.js';
 import { taskListInclude } from './task-row.js';
 export type { NewTaskData, TaskFieldsPatch, TaskStageMove } from './task-write.types.js';
 import type { NewTaskData, TaskFieldsPatch, TaskStageMove } from './task-write.types.js';
@@ -309,22 +314,14 @@ export class TasksRepository {
     return rows.length > 0;
   }
 
-  /** Все живые потомки задачи (для каскадного переноса в папку, #557). */
-  async findLiveDescendants(
-    tx: TransactionClient,
-    rootId: string,
-  ): Promise<{ id: string; typeId: string; projectId: string | null; nodeId: string | null }[]> {
-    return tx.$queryRaw<
-      { id: string; typeId: string; projectId: string | null; nodeId: string | null }[]
-    >(Prisma.sql`
-      WITH RECURSIVE sub AS (
-        SELECT id, type_id AS "typeId", project_id AS "projectId", node_id AS "nodeId"
-        FROM tasks WHERE parent_id = ${rootId}::uuid AND deleted_at IS NULL
-        UNION
-        SELECT t.id, t.type_id AS "typeId", t.project_id AS "projectId", t.node_id AS "nodeId"
-        FROM tasks t JOIN sub ON t.parent_id = sub.id
-        WHERE t.deleted_at IS NULL
-      ) SELECT id, "typeId", "projectId", "nodeId" FROM sub`);
+  /** Все живые потомки задачи в порядке `id ASC` (для каскадного переноса в папку, #557). */
+  findLiveDescendants(tx: TransactionClient, rootId: string): Promise<LiveTaskDescendantRow[]> {
+    return findLiveTaskDescendants(tx, rootId);
+  }
+
+  /** Блокирует набор задач `FOR UPDATE` в каноническом порядке `id ASC` (защита от дедлоков). */
+  lockMany(tx: TransactionClient, ids: readonly string[]): Promise<void> {
+    return lockTasksMany(tx, ids);
   }
 
   /** Массово обновляет папку `node_id` у набора подзадач (каскад переноса, #557). */

@@ -1,7 +1,20 @@
-import type { TaskBranch, TaskBranchNode } from '@nodus/contracts';
+import {
+  ErrorCode,
+  fieldLocksOf,
+  lockActorOf,
+  lockDenialOf,
+  Permission,
+  TASK_EVENTS,
+  type AuthUser,
+  type TaskBranch,
+  type TaskBranchNode,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
+import type { EventBus } from '../../../core/events/event-bus.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
+import { audienceIds } from '../access/task-access.js';
 import { visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
 import type { TaskCreationScope } from './task-creation-scope.service.js';
 import { stageDto } from './task-dto.mapper.js';
@@ -58,32 +71,126 @@ export async function buildTaskBranch(
   return { root: build(rootId) };
 }
 
+/** Контекст проверки прав, замков и аудита для каскадного переноса подзадач (#557). */
+export interface CascadeNodeMoveContext {
+  actor: AuthUser;
+  isProjectManagement: boolean;
+  catalog: ProcessCatalogReader;
+  emitMoved?: (
+    tx: TransactionClient,
+    taskId: string,
+    previousNodeId: string | null,
+    nextNodeId: string | null,
+  ) => Promise<void>;
+}
+
 /**
- * Каскадно проверяет и переносит папку `nodeId` всех живых подзадач дерева
- * при переносе родительской задачи внутри того же проекта (#557, #665):
- * если хоть одна подзадача не разрешена в целевом типе папки — бросает 422
- * и вся транзакция откатывается.
+ * Каскадно блокирует (`FOR UPDATE ORDER BY id ASC`), проверяет права, замки/стадию
+ * и совместимость папки (#665) для всех живых подзадач дерева при переносе
+ * родительской задачи внутри проекта (#557), затем обновляет `node_id` и эмитит аудит.
  */
 export async function cascadeSubtasksNodeMove(
   tx: TransactionClient,
-  repo: Pick<TasksRepository, 'findLiveDescendants' | 'updateNodesBulk'>,
+  repo: Pick<TasksRepository, 'findLiveDescendants' | 'updateNodesBulk'> &
+    Partial<Pick<TasksRepository, 'lockMany'>>,
   scope: Pick<TaskCreationScope, 'assertChange'>,
   rootTaskId: string,
   targetProjectId: string | null,
   nextNodeId: string | null,
+  ctx?: CascadeNodeMoveContext,
 ): Promise<string[]> {
   if (typeof repo.findLiveDescendants !== 'function') return [];
   const descendants = (await repo.findLiveDescendants(tx, rootTaskId)).filter(
     (d) => d.projectId === targetProjectId,
   );
   if (descendants.length === 0) return [];
+  const ids = descendants.map((d) => d.id);
+  if (typeof repo.lockMany === 'function') await repo.lockMany(tx, ids);
+
+  const stageIds = [
+    ...new Set(descendants.map((d) => d.stageId).filter((s): s is string => Boolean(s))),
+  ];
+  const stages =
+    ctx && stageIds.length > 0
+      ? new Map((await ctx.catalog.stagesByIds(stageIds)).map((s) => [s.id, s]))
+      : new Map<string, { readOnlyFields?: readonly string[] }>();
+
   for (const child of descendants) {
+    if (ctx) {
+      const canManageAny = ctx.actor.permissions.includes(Permission.TASK_MANAGE_ANY);
+      const canEditChild =
+        canManageAny ||
+        ctx.isProjectManagement ||
+        child.creatorId === ctx.actor.id ||
+        child.assigneeId === ctx.actor.id;
+      // Без права редактирования потомка отказываем 403 до проверки scope —
+      // чужие и конфиденциальные подзадачи не меняются и не раскрываются (IDOR/оракул).
+      if (!canEditChild) {
+        throw DomainException.forbidden('Cannot move subtasks without edit permission');
+      }
+      if (child.stageId && stages.get(child.stageId)?.readOnlyFields?.includes('nodeId')) {
+        throw new DomainException(
+          ErrorCode.STAGE_FIELD_READ_ONLY,
+          'Field is read-only on the current stage',
+          { fields: ['nodeId'] },
+        );
+      }
+      const locks = fieldLocksOf(child.fieldLocks);
+      if (locks.nodeId) {
+        const denial = lockDenialOf(
+          locks,
+          ['nodeId'],
+          lockActorOf(ctx.actor, child.creatorId ?? ''),
+          undefined,
+        );
+        if (denial) {
+          throw new DomainException(
+            ErrorCode.FIELD_LOCKED,
+            'Subtask folder is locked',
+            denial,
+            422,
+          );
+        }
+      }
+    }
     await scope.assertChange(
       { typeId: child.typeId, projectId: child.projectId, nodeId: child.nodeId },
       { nodeId: nextNodeId },
     );
   }
-  const ids = descendants.map((d) => d.id);
   await repo.updateNodesBulk(tx, ids, nextNodeId);
+  if (ctx?.emitMoved) {
+    for (const child of descendants) {
+      if (child.nodeId !== nextNodeId) {
+        await ctx.emitMoved(tx, child.id, child.nodeId, nextNodeId);
+      }
+    }
+  }
   return ids;
+}
+
+/** Публикует `task.updated` для подзадачи после каскадного переноса папки (#557). */
+export async function emitCascadeTaskNodeMove(
+  repo: Pick<TasksRepository, 'findWithParticipants'>,
+  eventBus: EventBus,
+  tx: TransactionClient,
+  actor: Pick<AuthUser, 'id'>,
+  taskId: string,
+  previousNodeId: string | null,
+  nextNodeId: string | null,
+): Promise<void> {
+  const after = await repo.findWithParticipants(taskId, tx);
+  await eventBus.emit(
+    tx,
+    TASK_EVENTS.UPDATED,
+    {
+      taskId,
+      number: after.number,
+      audience: audienceIds(after, [after.assigneeId, actor.id]),
+      fields: ['nodeId'],
+      nodeId: nextNodeId,
+      previousNodeId,
+    },
+    { actorId: actor.id, aggregateType: 'task', aggregateId: taskId },
+  );
 }

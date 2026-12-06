@@ -76,7 +76,19 @@ describe('Посев Б10 «Комплект» (#557)', () => {
         customFieldKey(KIT_SEED_FIELD_IDS.file),
       );
       expect(byCode.get('cancelled')?.resultIssued).toBeUndefined();
-      expect(workflow.transitions.some((t) => t.code === 'close_issued')).toBe(true);
+      // Завершение выпуска разрешено только из выданных стадий (`sent_to_print`, `handed_over`, `state_review`)
+      // и только для owners (никаких `from: null` с ИЛИ-условием).
+      expect(
+        workflow.transitions.some(
+          (t) => t.code === 'close_from_print' && t.from === 'sent_to_print',
+        ),
+      ).toBe(true);
+      expect(
+        workflow.transitions.some(
+          (t) => t.code === 'close_from_handed_over' && t.from === 'handed_over',
+        ),
+      ).toBe(true);
+      expect(workflow.transitions.some((t) => t.code === 'close_issued')).toBe(false);
       expect(workflow.transitions.some((t) => t.code === 'cancel')).toBe(true);
     }
   });

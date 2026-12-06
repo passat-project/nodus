@@ -1,12 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
-  clearedRequiredKeys,
   CUSTOM_FIELD_LIMITS,
-  effectiveCreationForm,
   ErrorCode,
-  requiredCreateKeys,
   TASK_EVENTS,
-  type CreationFieldKey,
+  type AuthUser,
   type CustomFieldValue,
 } from '@nodus/contracts';
 
@@ -26,7 +23,8 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
-import { assertPatchedDatesNotInPast } from './task-create.policy.js';
+import { emitCascadeTaskNodeMove } from './task-branch.js';
+import { assertPatchedDatesNotInPast, assertTaskRequiredFieldsKept } from './task-create.policy.js';
 import { TaskFactsRepository } from './task-facts.repository.js';
 import {
   assertFieldLocks,
@@ -167,7 +165,10 @@ export class TaskFieldsWriter {
     // Формульная запись — не ручная правка: пустой результат/ошибка ячейки
     // не должны блокировать сохранение формулы проверкой обязательных полей
     // (Р13: ошибка живёт в ячейке, а не отменяет действие).
-    if (!opts.formulaWrite) await this.assertRequiredKept(row.typeId, patch);
+    if (!opts.formulaWrite) {
+      const type = await this.catalog.typeById(row.typeId);
+      if (type) assertTaskRequiredFieldsKept(type, patch);
+    }
     const data: TaskFieldsPatch = {};
     // Накопитель замков после разрешённой ручной правки (lastChange, Р4).
     if (lockResult) data.fieldLocks = lockResult.locks;
@@ -367,40 +368,35 @@ export class TaskFieldsWriter {
     return { customFieldChanges: fieldChanges };
   }
 
-  /**
-   * Обязательное при создании нельзя очистить (#432, Р5): срок, описание и
-   * атрибуты типа проверяются общим предикатом формы — одной точкой для
-   * PATCH карточки и окна перехода. Смена ответственного обязательной не
-   * бывает (`requiredAllowed`), поэтому её здесь нет.
-   */
-  private async assertRequiredKept(typeId: string, patch: TaskFieldsWrite): Promise<void> {
-    const values: Record<string, unknown> = {};
-    if (patch.description !== undefined) values.description = patch.description;
-    if (patch.deadline !== undefined) values.deadline = patch.deadline;
-    for (const [fieldId, value] of Object.entries(patch.customFields ?? {})) {
-      values[`cf.${fieldId}`] = value;
-    }
-    if (Object.keys(values).length === 0) return;
-    const type = await this.catalog.typeById(typeId);
-    if (!type) return;
-    const required: CreationFieldKey[] = requiredCreateKeys(
-      effectiveCreationForm(type.creationForm, type.category),
-    );
-    const cleared = clearedRequiredKeys(required, values);
-    if (cleared.length === 0) return;
-    throw new DomainException(
-      ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED,
-      'Required field cannot be cleared',
-      { typeId, fields: cleared, reason: 'clear' },
+  /** Публикует `task.updated` для подзадачи после каскадного переноса папки (#557). */
+  emitCascadeNodeMove(
+    tx: TransactionClient,
+    actor: Pick<AuthUser, 'id'>,
+    taskId: string,
+    previousNodeId: string | null,
+    nextNodeId: string | null,
+  ): Promise<void> {
+    return emitCascadeTaskNodeMove(
+      this.repo,
+      this.eventBus,
+      tx,
+      actor,
+      taskId,
+      previousNodeId,
+      nextNodeId,
     );
   }
 }
 
 /** Значение в событии: длинный текст обрезается, изменений — не больше лимита. */
-function eventSafeChange(change: RegistryFieldChange) {
-  const clip = (value: CustomFieldValue | null): CustomFieldValue | null =>
-    typeof value === 'string' && value.length > CUSTOM_FIELD_LIMITS.eventText
-      ? value.slice(0, CUSTOM_FIELD_LIMITS.eventText)
-      : value;
-  return { fieldId: change.fieldId, from: clip(change.from), to: clip(change.to) };
-}
+const eventSafeChange = (change: RegistryFieldChange) => ({
+  fieldId: change.fieldId,
+  from:
+    typeof change.from === 'string' && change.from.length > CUSTOM_FIELD_LIMITS.eventText
+      ? change.from.slice(0, CUSTOM_FIELD_LIMITS.eventText)
+      : change.from,
+  to:
+    typeof change.to === 'string' && change.to.length > CUSTOM_FIELD_LIMITS.eventText
+      ? change.to.slice(0, CUSTOM_FIELD_LIMITS.eventText)
+      : change.to,
+});

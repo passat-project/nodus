@@ -138,7 +138,12 @@ export class TaskEditService {
       if (body.parentId) {
         const nextParent = await this.tasks.assertCanEditParent(user, body.parentId);
         if (nextParent.systemState === 'closed') {
-          throw new DomainException(ErrorCode.TASK_PARENT_CLOSED, 'Parent task is closed', { parentId: body.parentId }, 409);
+          throw new DomainException(
+            ErrorCode.TASK_PARENT_CLOSED,
+            'Parent task is closed',
+            { parentId: body.parentId },
+            409,
+          );
         }
       }
       if (row.parentId) await this.tasks.assertCanEditParent(user, row.parentId);
@@ -191,9 +196,28 @@ export class TaskEditService {
       }
       if (fields.length > 0 || hasCustomFields) {
         await this.applyFields(tx, user, fresh, body, fields);
-        // Каскадный перенос живых подзадач в целевую папку с проверкой совместимости (#557).
+        // Каскадный перенос живых подзадач в целевую папку с проверкой прав, замков, scope и аудитом (#557).
         if (body.nodeId !== undefined && body.nodeId !== fresh.nodeId && !changingProject) {
-          await cascadeSubtasksNodeMove(tx, this.repo, this.scope, id, targetProjectId, body.nodeId);
+          const isProjectManagement = targetProjectId
+            ? (await this.projectRights.supplement(new Set(), user.id, targetProjectId)).has(
+                'creator',
+              )
+            : false;
+          await cascadeSubtasksNodeMove(
+            tx,
+            this.repo,
+            this.scope,
+            id,
+            targetProjectId,
+            body.nodeId,
+            {
+              actor: user,
+              isProjectManagement,
+              catalog: this.catalog,
+              emitMoved: (innerTx, childId, prevNodeId, nextId) =>
+                this.writer.emitCascadeNodeMove(innerTx, user, childId, prevNodeId, nextId),
+            },
+          );
         }
       }
       if (body.assigneeId && body.assigneeId !== fresh.assigneeId) {

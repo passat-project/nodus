@@ -232,7 +232,12 @@ export const TaskFields = memo(function TaskFields({
             icon: <Hourglass className="size-3.5" />,
             label: ui.tasks.plannedTime,
             labelAddon: lockAddon('plannedMinutes'),
-            render: () => <TaskPlannedField task={task} lock={lockOf('plannedMinutes')} />,
+            render: () => (
+              <TaskPlannedField
+                task={taskForField('plannedMinutes')}
+                lock={lockOf('plannedMinutes')}
+              />
+            ),
           },
         ]
       : []),

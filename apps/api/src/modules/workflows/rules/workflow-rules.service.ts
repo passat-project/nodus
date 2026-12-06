@@ -136,6 +136,13 @@ export class WorkflowRulesService {
     workflowId: string,
     user: Pick<AuthUser, 'permissions'>,
   ): Promise<void> {
+    // Отсекаем пользователей без прав настройки до запроса в БД (защита от 403/404-оракула).
+    if (
+      !user.permissions.includes(Permission.WORKFLOW_MANAGE) &&
+      !user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)
+    ) {
+      throw DomainException.forbidden('Missing workflow management permission');
+    }
     const workflow = await this.workflows.findMeta(workflowId);
     if (!workflow || !['task', 'letter', 'project'].includes(workflow.kind)) {
       throw DomainException.notFound('Workflow not found');

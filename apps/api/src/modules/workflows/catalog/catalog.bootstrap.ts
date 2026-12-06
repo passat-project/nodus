@@ -185,14 +185,6 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
         const typeId = typeIds.get(typeDef.code);
         // Тип пропущен (имя занято, #467) — маршрут ему тоже не нужен.
         if (!typeId) continue;
-        await seedTypeFieldBindings(
-          tx,
-          this.customFields,
-          typeId,
-          typeDef.fieldBindings,
-          baseRefs,
-          fieldNumbers,
-        );
         const workflow = await this.repo.ensureWorkflow(tx, {
           code: workflowDef.code,
           name: workflowDef.name,
@@ -237,6 +229,16 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
       fieldNumbers: ids.fieldNumbers,
       foreignTransition: (workflowCode, code) => this.foreignTransitionId(tx, workflowCode, code),
     });
+    // Привязки атрибутов сеются только внутри `seedOnce` (ADR-0021 «засев один раз»):
+    // если владелец настроил тип или ревизия уже применена — его отвязки и формулы не затираются.
+    await seedTypeFieldBindings(
+      tx,
+      this.customFields,
+      type.id,
+      type.def.fieldBindings,
+      typeRefs,
+      ids.fieldNumbers,
+    );
     const creationForm = await resolveTypeCreationForm(
       type.def.creationForm,
       typeRefs,

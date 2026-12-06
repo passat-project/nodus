@@ -116,17 +116,18 @@ export class WorkflowEditorService {
     if (category !== 'project') {
       await assertWorkflowVisible(this.types, this.membership, typeIds, user);
     }
-    const stageEntityCounts = await this.adapters
-      .get(category)
-      .countByStages(row.stages.map((s) => s.id));
-    const refs = workflow.publishedById
-      ? await this.profiles.findRefs([workflow.publishedById], undefined)
-      : [];
-    // Скрытые значения формы и настройка обхода проверок (#635, #856) — только
-    // настройщикам своей категории; читателю отдаются маскированными.
+    // Скрытые значения формы, настройка обхода проверок (#635, #856) и счётчики
+    // записей по стадиям — только настройщикам своей категории; обычному читателю
+    // счётчики не отдаются, чтобы не раскрывать число секретных проектов/задач.
     const editPermission =
       category === 'project' ? Permission.PROJECT_SETUP_MANAGE : Permission.WORKFLOW_MANAGE;
     const reader = !user.permissions.includes(editPermission);
+    const stageEntityCounts = reader
+      ? {}
+      : await this.adapters.get(category).countByStages(row.stages.map((s) => s.id));
+    const refs = workflow.publishedById
+      ? await this.profiles.findRefs([workflow.publishedById], undefined)
+      : [];
     return {
       id: workflowId,
       typeIds,
@@ -153,6 +154,8 @@ export class WorkflowEditorService {
     workflowId: string,
     body: PublishWorkflowBody,
   ): Promise<PublishWorkflowResult> {
+    // Отсекаем пользователей без прав настройки до открытия транзакции и FOR UPDATE (без 403/404-оракула).
+    assertHasAnyWorkflowManagePermission(user);
     return this.txRunner.run(async (tx) => {
       await this.workflows.lockForUpdate(tx, workflowId);
       const workflow = await this.findTypeWorkflow(workflowId, tx);
@@ -296,6 +299,7 @@ export class WorkflowEditorService {
     workflowId: string,
     body: SaveWorkflowLayoutBody,
   ): Promise<SaveWorkflowLayoutResult> {
+    assertHasAnyWorkflowManagePermission(user);
     return this.txRunner.run(async (tx) => {
       await this.workflows.lockForUpdate(tx, workflowId);
       const workflow = await this.findTypeWorkflow(workflowId, tx);
@@ -409,6 +413,20 @@ export class WorkflowEditorService {
       throw DomainException.notFound('Workflow not found');
     }
     return workflow;
+  }
+}
+
+/**
+ * Ранняя проверка до транзакции и запросов в БД (#856): без хотя бы одного
+ * права настройки процессов (`workflow.manage` или `project.setup.manage`)
+ * немедленно возвращаем 403 без захвата `FOR UPDATE` и без 403/404-оракула.
+ */
+function assertHasAnyWorkflowManagePermission(user: Pick<AuthUser, 'permissions'>): void {
+  if (
+    !user.permissions.includes(Permission.WORKFLOW_MANAGE) &&
+    !user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)
+  ) {
+    throw DomainException.forbidden('Missing workflow management permission');
   }
 }
 

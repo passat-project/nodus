@@ -104,7 +104,7 @@ describe('ProjectWorkflowAdapter (#856, G1)', () => {
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
   });
 
-  it('canOverrideGates открыт руководству, PROJECT_MANAGE и TASK_OVERRIDE_GATE (G1)', async () => {
+  it('canOverrideGates открыт руководству и PROJECT_MANAGE, но НЕ TASK_OVERRIDE_GATE (G1)', async () => {
     const { adapter } = makeAdapter();
     const asAssistant = await adapter.subject({} as never, PROJECT_ID, {
       id: ASSISTANT_ID,
@@ -117,7 +117,7 @@ describe('ProjectWorkflowAdapter (#856, G1)', () => {
       id: STRANGER_ID,
       permissions: [Permission.TASK_OVERRIDE_GATE],
     });
-    expect(asOverridePerm.canOverrideGates).toBe(true);
+    expect(asOverridePerm.canOverrideGates).toBe(false);
     expect(asOverridePerm.bypassConditions).toBe(false);
 
     const asAdmin = await adapter.subject({} as never, PROJECT_ID, {

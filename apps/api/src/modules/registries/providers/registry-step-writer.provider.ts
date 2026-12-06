@@ -23,7 +23,8 @@ import type {
   StepRegistryRowLookup,
   StepRegistryRowResult,
 } from '../ports/registry-step-writer.port.js';
-import { RegistriesRepository, type RegistryRecord } from '../registries.repository.js';
+import { RegistriesRepository } from '../registries.repository.js';
+import { mergeStepAddValues, requireActiveRegistry } from '../registry-rows-guards.js';
 import { RegistryAccessService } from '../registry-access.service.js';
 import { emitRegistryRowEvent, lockAndReloadRegistryRows } from '../registry-event-routing.js';
 import { materializeRegistryRowBindings } from '../events/registry-formula-recalc.handler.js';
@@ -65,16 +66,24 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     params: {
       registryId: string;
       values: Record<string, CustomFieldValue>;
+      userValues?: Record<string, CustomFieldValue>;
+      lockedFieldIds?: readonly string[];
       context: StepRegistryRowContext;
       trustedFieldIds?: readonly string[];
     },
   ): Promise<StepRegistryRowResult> {
-    const registry = await this.requireActiveRegistry(params.registryId, tx);
+    const registry = await requireActiveRegistry(this.registries, params.registryId, tx);
     const defs = await this.cfRegistry.definitions(
       { target: { kind: 'registry_kind', id: registry.id } },
       tx,
     );
-    const sanitizedValues = stripReadOnlyOnCreate(defs, params.values, registry.id);
+    const mergedValues = mergeStepAddValues(
+      registry.formJson,
+      params.values,
+      params.userValues,
+      params.lockedFieldIds,
+    );
+    const sanitizedValues = stripReadOnlyOnCreate(defs, mergedValues, registry.id);
     const stepActor = {
       id: params.context.actorId,
       permissions: params.context.actorPermissions ?? [],
@@ -163,7 +172,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       trustedFieldIds?: readonly string[];
     },
   ): Promise<StepRegistryRowResult[]> {
-    const registry = await this.requireActiveRegistry(params.registryId, tx);
+    const registry = await requireActiveRegistry(this.registries, params.registryId, tx);
     const targets = await findStepTargetRows(this.rows, tx, registry, params, this.access);
     if (targets.length === 0) return [];
 
@@ -265,7 +274,7 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     tx: TransactionClient,
     params: StepRegistryRowLookup,
   ): Promise<StepRegistryRowResult[]> {
-    const registry = await this.requireActiveRegistry(params.registryId, tx);
+    const registry = await requireActiveRegistry(this.registries, params.registryId, tx);
     if (registry.appendOnly) {
       throw new DomainException(
         ErrorCode.REGISTRY_APPEND_ONLY,
@@ -286,6 +295,8 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     if (freshTargets.length === 0) return [];
 
     for (const row of freshTargets) {
+      // Аннулированные строки защищены от физического удаления даже шагом автоматизации (#557).
+      if (row.annulledAt) continue;
       const cf = (row.customFields ?? {}) as Record<string, CustomFieldValue>;
       if (this.formulaCells) await this.formulaCells.cleanupHost(tx, 'registry_row', row.id);
       await this.rows.deleteById(row.id, tx);
@@ -304,25 +315,5 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
       });
     }
     return results;
-  }
-
-  /** Проверяет, что целевой реестр существует и не архивирован. */
-  private async requireActiveRegistry(
-    registryId: string,
-    tx: TransactionClient,
-  ): Promise<RegistryRecord> {
-    const registry = await this.registries.findById(registryId, tx);
-    if (!registry) {
-      throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
-    }
-    if (registry.archivedAt) {
-      throw new DomainException(
-        ErrorCode.REGISTRY_ARCHIVED,
-        'Registry is archived',
-        undefined,
-        409,
-      );
-    }
-    return registry;
   }
 }

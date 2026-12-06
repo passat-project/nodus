@@ -16,7 +16,8 @@ import type { EventBus } from '../../core/events/event-bus.js';
 import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
 import type { FormulaCells } from '../custom-fields/ports/formula-cells.port.js';
 import { materializeRegistryRowBindings } from './events/registry-formula-recalc.handler.js';
-import type { RegistryRecord } from './registries.repository.js';
+import type { RegistriesRepository, RegistryRecord } from './registries.repository.js';
+import { parseRegistryForm } from './registries.service.js';
 import type { RegistryAccessService } from './registry-access.service.js';
 import { emitRegistryRowEvent, registryRowNotFound } from './registry-event-routing.js';
 import type { RegistryRowsHydrator } from './registry-rows-hydrator.js';
@@ -121,6 +122,68 @@ export function assertRegistryAllowsDelete(registry: RegistryRecord): void {
       409,
     );
   }
+}
+
+/** Проверяет, что целевой реестр существует и не архивирован (404 / 409). */
+export async function requireActiveRegistry(
+  registries: Pick<RegistriesRepository, 'findById'>,
+  registryId: string,
+  tx: TransactionClient,
+): Promise<RegistryRecord> {
+  const registry = await registries.findById(registryId, tx);
+  if (!registry) {
+    throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
+  }
+  if (registry.archivedAt) {
+    throw new DomainException(ErrorCode.REGISTRY_ARCHIVED, 'Registry is archived', undefined, 409);
+  }
+  return registry;
+}
+
+/** Перепроверяет `appendOnly` и архивность реестра внутри транзакции (защита от TOCTOU). */
+export async function assertFreshRegistryAllowsDelete(
+  tx: TransactionClient,
+  registry: RegistryRecord,
+): Promise<void> {
+  const freshMeta =
+    tx.registry && typeof tx.registry.findUnique === 'function'
+      ? await tx.registry.findUnique({
+          where: { id: registry.id },
+          select: { appendOnly: true, archivedAt: true },
+        })
+      : null;
+  if (freshMeta) assertRegistryAllowsDelete({ ...registry, ...freshMeta });
+}
+
+/**
+ * Сливает пользовательский ввод окна шага (`form: true`) и системные значения `step.writes`:
+ * пользовательские поля фильтруются по видимым слотам формы реестра и `lockedFieldIds`.
+ */
+export function mergeStepAddValues(
+  formJson: unknown,
+  values: Record<string, CustomFieldValue>,
+  userValues?: Record<string, CustomFieldValue>,
+  lockedFieldIds?: readonly string[],
+): Record<string, CustomFieldValue> {
+  const merged: Record<string, CustomFieldValue> = {};
+  if (userValues) {
+    const allowedUserIds = new Set(
+      parseRegistryForm(formJson)
+        .fields.filter(isFieldFormSlot)
+        .filter((slot) => slot.state !== 'hidden')
+        .map((slot) => slot.fieldId),
+    );
+    const lockedIds = new Set(lockedFieldIds ?? []);
+    for (const [fieldId, value] of Object.entries(userValues)) {
+      if (value === null || value === undefined) continue;
+      if (lockedIds.has(fieldId) || !allowedUserIds.has(fieldId)) continue;
+      merged[fieldId] = value;
+    }
+  }
+  for (const [fieldId, value] of Object.entries(values)) {
+    if (value !== null && value !== undefined) merged[fieldId] = value;
+  }
+  return merged;
 }
 
 /** Маскирует списки субъектов доступа реестра для обычного зрителя без `canManage`. */

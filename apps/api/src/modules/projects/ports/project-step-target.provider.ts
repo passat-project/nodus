@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
+  PROJECT_EVENTS,
   customFieldIdOfKey,
   type CustomFieldValue,
   type StepPeople,
@@ -8,6 +9,7 @@ import {
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { EventBus } from '../../../core/events/event-bus.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -18,6 +20,7 @@ import type {
   WorkflowStepTarget,
 } from '../../../core/ports/workflow-step-target.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
+import { projectAudience } from '../project-audience.js';
 import { ProjectNodesRepository } from '../project-nodes.repository.js';
 import { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import { ProjectValuesWriter } from '../project-values.writer.js';
@@ -48,6 +51,7 @@ export class ProjectStepTarget implements WorkflowStepTarget {
     @Optional() private readonly projects?: ProjectsRepository,
     @Optional() private readonly participants?: ProjectParticipantsRepository,
     @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
+    @Optional() private readonly eventBus?: EventBus,
   ) {}
 
   /** Люди источника в контексте проекта (#856): конкретные активные сотрудники,
@@ -126,8 +130,34 @@ export class ProjectStepTarget implements WorkflowStepTarget {
     assertNoDeadlinePriority(values, 'Project');
     if (values.system?.endDate !== undefined && this.projects) {
       await this.writer.lockProject(tx, recordId);
+      const current =
+        typeof this.projects.findById === 'function'
+          ? await this.projects.findById(recordId, tx)
+          : null;
+      if (current?.archivedAt) {
+        throw new DomainException(
+          ErrorCode.PROJECT_ARCHIVED,
+          'Archived project cannot be modified',
+          { projectId: recordId },
+        );
+      }
       const endsAt = values.system.endDate === null ? null : new Date(values.system.endDate);
       await this.projects.update(tx, recordId, { endsAt });
+      if (this.eventBus && current) {
+        const audience = this.participants
+          ? await projectAudience(this.participants, current, tx)
+          : undefined;
+        await this.eventBus.emit(
+          tx,
+          PROJECT_EVENTS.UPDATED,
+          {
+            projectId: recordId,
+            fields: ['endDate'],
+            ...(audience ? { audience } : {}),
+          },
+          { actorId: by.actorId, aggregateType: 'project', aggregateId: recordId },
+        );
+      }
     }
     const customFields = values.customFields ?? {};
     if (Object.keys(customFields).length === 0) return;
@@ -165,6 +195,7 @@ export class NodeStepTarget implements WorkflowStepTarget {
     @Optional() private readonly projects?: ProjectsRepository,
     @Optional() private readonly participants?: ProjectParticipantsRepository,
     @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
+    @Optional() private readonly eventBus?: EventBus,
   ) {}
 
   /** Люди источника в контексте папки (#865): конкретные активные сотрудники,

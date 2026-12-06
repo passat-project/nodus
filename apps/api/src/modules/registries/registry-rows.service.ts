@@ -46,6 +46,7 @@ import {
 } from './registry-row.helpers.js';
 import { RegistryRowsHydrator } from './registry-rows-hydrator.js';
 import {
+  assertFreshRegistryAllowsDelete,
   assertRegistryAllowsDelete,
   assertRegistryPatchMutable,
   assertRegistryRowNotAnnulled,
@@ -258,17 +259,23 @@ export class RegistryRowsService {
     });
   }
 
-  /** Удаление строки реестра (запрещено при `appendOnly`; номера счётчиков не освобождаются). */
+  /** Удаление строки реестра (запрещено при `appendOnly` и для аннулированных строк; номера счётчиков не освобождаются). */
   async deleteRow(user: AuthUser, registryId: string, rowId: string): Promise<void> {
     const { registry, viewer } = await this.query.requireRegistryAccess(user, registryId, 'view');
     assertRegistryAllowsDelete(registry);
     assertRegistryRowActionAllowed(registry, viewer.canDelete, 'No delete access to registry');
 
     await this.txRunner.run(async (tx) => {
-      const current = await this.rows.findById(registry.id, rowId, tx);
-      if (!current || !(await this.access.isRowContextVisible(current, user, { fresh: true }))) {
-        throw registryRowNotFound();
-      }
+      await assertFreshRegistryAllowsDelete(tx, registry);
+      const current = await lockVisibleRegistryRow(
+        this.rows,
+        this.access,
+        tx,
+        registry,
+        rowId,
+        user,
+      );
+      assertRegistryRowNotAnnulled(current, 'Annulled registry row cannot be deleted');
       await this.formulaCells.cleanupHost(tx, 'registry_row', rowId);
       await this.rows.deleteById(rowId, tx);
       await emitRegistryRowEvent(

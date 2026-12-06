@@ -109,10 +109,9 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
       roles: projectRoles,
       // Администратор с `project.manage` обходит условия «кто жмёт» (строго после проверки секретности).
       bypassConditions: hasManagePerm,
-      // Руководство проекта, `project.manage` и `task.override_gate` могут обходить
-      // проверки с обязательной причиной (кроме `override.mode = 'forbidden'`, G1).
-      canOverrideGates:
-        isMgmt || hasManagePerm || actor.permissions.includes(Permission.TASK_OVERRIDE_GATE),
+      // Руководство проекта и `project.manage` могут обходить проверки маршрута проекта
+      // с обязательной причиной (кроме `override.mode = 'forbidden'`, #856, G1).
+      canOverrideGates: isMgmt || hasManagePerm,
       // При пустых условиях кнопки её по умолчанию жмёт руководство проекта.
       actsWithoutConditions: isMgmt,
       projectRoles,
