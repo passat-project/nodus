@@ -86,3 +86,26 @@ export function assertFieldLocks(
     changed: affected.map((key) => ({ key, editors: locks[key]!.editors })),
   };
 }
+
+/**
+ * Проверка полей «только чтение» на текущем статусе маршрута (#557, ADR-0037 п.4):
+ * если патч фактически меняет поле из `readOnlyFields` стадии, операция
+ * отклоняется с 422 `STAGE_FIELD_READ_ONLY` без возможности обхода с причиной.
+ */
+export function assertStageReadOnlyFields(
+  readOnlyFields: readonly string[] | undefined,
+  values: LockableValues,
+  patch: LockablePatch,
+): void {
+  if (!readOnlyFields || readOnlyFields.length === 0) return;
+  const blockedSet = new Set(readOnlyFields);
+  const blocked = changedLockKeys(values, patch).filter((key) => blockedSet.has(key));
+  if (blocked.length > 0) {
+    throw new DomainException(
+      ErrorCode.STAGE_FIELD_READ_ONLY,
+      'Field is read-only at current stage',
+      { keys: blocked },
+      422,
+    );
+  }
+}

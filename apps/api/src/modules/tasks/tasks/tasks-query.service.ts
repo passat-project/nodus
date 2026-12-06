@@ -12,15 +12,20 @@ import type {
   TaskStageWithCount,
   ProjectRef,
 } from '@nodus/contracts';
-import { normalizeTypeConfig, requiredCreateKeys } from '@nodus/contracts';
+import {
+  customFieldIdOfKey,
+  isLockableKey,
+  normalizeTypeConfig,
+  requiredCreateKeys,
+} from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
-import type { Prisma } from '../../../generated/prisma/client.js';
 import { actorRoles, taskAccess } from '../access/task-access.js';
 import { ViewerResolver, visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { NODE_REF_READER, type NodeRefReader } from '../../projects/ports/node-ref-reader.port.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
@@ -34,7 +39,7 @@ import { selfChainNode, TaskDtoMapper } from './task-dto.mapper.js';
 import { buildTaskBranch } from './task-branch.js';
 import { withFormulaState } from './task-formula-state.js';
 import { stagesCatalog } from './task-stages-catalog.js';
-import { taskModeWhere } from './task-mode-where.js';
+import { taskModeWhere, taskStagesWhere } from './task-mode-where.js';
 import { TasksQueryRepository, type TaskOrder } from './tasks-query.repository.js';
 import { TasksRepository } from './tasks.repository.js';
 import { detailFieldLocks, detailLockKeys, detailLockUserIds } from './task-field-locks.dto.js';
@@ -82,6 +87,7 @@ export class TasksQueryService {
     @Optional() private readonly relations?: RelationsRepository,
     @Optional() @Inject(REGISTRY_READER) private readonly registries?: RegistryReader,
     @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    @Optional() @Inject(NODE_REF_READER) private readonly nodeRefs?: NodeRefReader,
   ) {}
 
   viewer(user: Pick<AuthUser, 'id' | 'permissions'>): Promise<Viewer> {
@@ -252,6 +258,16 @@ export class TasksQueryService {
       { registry: this.customFields, actor: user },
     );
     const [withFormulasParent, ...withFormulasChildren] = withFormulas;
+    const stageReadOnlyKeys = (catalog.stages.get(row.stageId)?.readOnlyFields ?? []).filter(
+      (key) => {
+        if (!isLockableKey(key)) return false;
+        const cfId = customFieldIdOfKey(key);
+        return cfId === null || boundFieldIds.has(cfId);
+      },
+    );
+    const visibleNodeId = visibleProjectId ? row.nodeId : null;
+    const nodeRefInfo =
+      visibleNodeId && this.nodeRefs ? (await this.nodeRefs.refs([visibleNodeId]))[0] : undefined;
     return {
       ...withFormulasParent!,
       // Свой маршрут задачи (по нему работают кнопки): тип может быть в
@@ -293,6 +309,10 @@ export class TasksQueryService {
         access.canEdit,
         (userId) => this.mapper.ref(refs, userId),
       ),
+      ...(stageReadOnlyKeys.length > 0 ? { stageReadOnlyKeys } : {}),
+      ...(visibleNodeId && nodeRefInfo
+        ? { nodeRef: { id: nodeRefInfo.id, name: nodeRefInfo.name } }
+        : { nodeRef: null }),
       access,
       press: await this.press.viewForRecord('task', full.id, full.stageId, user.id, access.canEdit),
       createdAt: full.createdAt.toISOString(),
@@ -305,14 +325,13 @@ export class TasksQueryService {
    *  исполнителю вне неё; security-гейт #37, р.2). */
   private async messageNode(messageId: string, viewerId: string): Promise<TaskChainNode> {
     const snap = await this.messages.snapshot(messageId, viewerId);
-    return snap
-      ? {
-          kind: 'chat_message',
-          ref: snap.conversationTitle ?? 'Чат',
-          label: snap.excerpt || 'Сообщение чата',
-          entityId: snap.conversationId,
-        }
-      : { kind: 'chat_message', ref: 'Чат', label: 'Сообщение чата' };
+    if (!snap) return { kind: 'chat_message', ref: 'Чат', label: 'Сообщение чата' };
+    return {
+      kind: 'chat_message',
+      ref: snap.conversationTitle ?? 'Чат',
+      label: snap.excerpt || 'Сообщение чата',
+      entityId: snap.conversationId,
+    };
   }
 
   /** Ветка от корневого предка; невидимые узлы маскируются: только номер,
@@ -328,27 +347,7 @@ export class TasksQueryService {
   async stages(user: AuthUser, q: TaskStagesQuery): Promise<TaskStageWithCount[]> {
     const viewer = await this.viewer(user);
     const now = new Date();
-    const and: Prisma.TaskWhereInput[] = taskModeWhere(viewer, user.id, q);
-    if (q.role === 'decider') {
-      and.push({ id: { in: [...(viewer.deciderTaskIds ?? [])] } });
-    } else if (q.role === 'assignee') {
-      and.push({ assigneeId: user.id });
-    } else if (q.role === 'creator') {
-      and.push({ creatorId: user.id });
-    } else if (q.role === 'coexecutor' || q.role === 'observer') {
-      and.push({ participants: { some: { userId: user.id, role: q.role } } });
-    }
-    if (q.projectId) and.push({ projectId: q.projectId });
-    if (q.typeId) and.push({ typeId: q.typeId });
-    if (q.recentClosedDays) {
-      const cutoff = new Date(now.getTime() - q.recentClosedDays * 86_400_000);
-      and.push({ OR: [{ systemState: { not: 'closed' } }, { completedAt: { gte: cutoff } }] });
-    }
-    return stagesCatalog(
-      this.catalog,
-      () => this.reads.stageCounts({ AND: and }, now),
-      q.typeId,
-      user.id,
-    );
+    const where = taskStagesWhere(viewer, user.id, q, now);
+    return stagesCatalog(this.catalog, () => this.reads.stageCounts(where, now), q.typeId, user.id);
   }
 }

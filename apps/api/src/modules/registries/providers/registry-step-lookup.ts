@@ -61,7 +61,7 @@ export async function findStepTargetRows(
   if (params.scope === 'ref_field') {
     if (!params.refRowId) return [];
     const row = await rows.findById(registry.id, params.refRowId, tx);
-    return row && (await isAllowedByContext(row)) ? [row] : [];
+    return row && !row.annulledAt && (await isAllowedByContext(row)) ? [row] : [];
   }
 
   const baseQuery: Omit<Parameters<RegistryRowsRepository['findActiveInScope']>[0], 'after'> = {

@@ -198,6 +198,8 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     if (freshTargets.length === 0) return [];
 
     for (const row of freshTargets) {
+      // Аннулированная строка заморожена и не изменяется шагами автоматизации (#557).
+      if (row.annulledAt) continue;
       if (this.formulaCells && patchKeys.length > 0) {
         const locked = await this.formulaCells.lockedFieldIds(
           tx,
@@ -264,6 +266,14 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     params: StepRegistryRowLookup,
   ): Promise<StepRegistryRowResult[]> {
     const registry = await this.requireActiveRegistry(params.registryId, tx);
+    if (registry.appendOnly) {
+      throw new DomainException(
+        ErrorCode.REGISTRY_APPEND_ONLY,
+        'Registry is append-only; rows cannot be deleted',
+        undefined,
+        409,
+      );
+    }
     const targets = await findStepTargetRows(this.rows, tx, registry, params, this.access);
     if (targets.length === 0) return [];
 

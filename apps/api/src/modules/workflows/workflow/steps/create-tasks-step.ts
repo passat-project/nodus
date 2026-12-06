@@ -43,6 +43,8 @@ export interface CreateTasksInput {
   /** Строки поручений (#463, режим `rows`): по задаче на строку — название,
    *  исполнитель и срок строки перекрывают значения шаблона. */
   rows?: CreateTasksRow[];
+  /** Значения колонок реестра для шага `add_registry_row` с `form: true` (#557). */
+  registryFields?: Record<string, unknown>;
 }
 
 /** Строка окна режима `rows` (#463): название обязательно, исполнитель и

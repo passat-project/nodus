@@ -3,6 +3,7 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   REGISTRY_EVENTS,
+  type AnnulRegistryRowBody,
   type AuthUser,
   type CreateRegistryRowBody,
   type CustomFieldValue,
@@ -45,6 +46,12 @@ import {
   stripReadOnlyOnCreate,
 } from './registry-row.helpers.js';
 import { RegistryRowsHydrator } from './registry-rows-hydrator.js';
+import {
+  assertRegistryAllowsDelete,
+  assertRegistryPatchMutable,
+  assertRegistryRowNotAnnulled,
+  lockVisibleRegistryRow,
+} from './registry-rows-guards.js';
 import { RegistryRowsQueryService } from './registry-rows-query.service.js';
 import { RegistryRowsRepository } from './registry-rows.repository.js';
 
@@ -188,54 +195,19 @@ export class RegistryRowsService {
     const defs = await this.cfRegistry.definitions({
       target: { kind: 'registry_kind', id: registry.id },
     });
-    const counterIds = new Set(defs.filter((d) => d.type === 'counter').map((d) => d.id));
-    const boundFormulaIds = new Set(
-      defs.filter((d) => Boolean(d.bindingFormulas?.[registry.id])).map((d) => d.id),
-    );
-    const patchKeys = Object.keys(body.customFields);
-    for (const key of patchKeys) {
-      if (counterIds.has(key)) {
-        throw new DomainException(
-          ErrorCode.NUMBER_CELL_IMMUTABLE,
-          'Counter cell is immutable',
-          { fieldId: key },
-          422,
-        );
-      }
-    }
-    const lockedBound = patchKeys.filter((k) => boundFormulaIds.has(k));
-    if (lockedBound.length > 0) {
-      throw new DomainException(
-        ErrorCode.FORMULA_CELL_LOCKED,
-        'Formula cell cannot be edited manually',
-        { fieldIds: lockedBound },
-        422,
-      );
-    }
+    assertRegistryPatchMutable(registry.id, defs, Object.keys(body.customFields));
 
     return this.txRunner.run(async (tx) => {
-      // DATA-03: блокируем строку реестра `FOR UPDATE` до чтения JSONB, чтобы
-      // конкурентные правки разных колонок не затирали значения друг друга.
-      if (typeof this.rows.lockForUpdate === 'function') {
-        const lockedRow = await this.rows.lockForUpdate(tx, registry.id, rowId);
-        if (!lockedRow) {
-          throw new DomainException(
-            ErrorCode.REGISTRY_NOT_FOUND,
-            'Registry row not found',
-            undefined,
-            404,
-          );
-        }
-      }
-      const current = await this.rows.findById(registry.id, rowId, tx);
-      if (!current || !(await this.access.isRowContextVisible(current, user, { fresh: true }))) {
-        throw new DomainException(
-          ErrorCode.REGISTRY_NOT_FOUND,
-          'Registry row not found',
-          undefined,
-          404,
-        );
-      }
+      // DATA-03: блокируем строку реестра `FOR UPDATE` до чтения JSONB.
+      const current = await lockVisibleRegistryRow(
+        this.rows,
+        this.access,
+        tx,
+        registry,
+        rowId,
+        user,
+      );
+      assertRegistryRowNotAnnulled(current, 'Annulled registry row cannot be edited');
 
       const locked = await this.formulaCells.lockedFieldIds(
         tx,
@@ -305,9 +277,10 @@ export class RegistryRowsService {
     });
   }
 
-  /** Удаление строки реестра (номер счётчика в `number_assignments` не освобождается). */
+  /** Удаление строки реестра (запрещено при `appendOnly`; номера счётчиков не освобождаются). */
   async deleteRow(user: AuthUser, registryId: string, rowId: string): Promise<void> {
     const { registry, viewer } = await this.query.requireRegistryAccess(user, registryId, 'view');
+    assertRegistryAllowsDelete(registry);
     assertRegistryRowActionAllowed(registry, viewer.canDelete, 'No delete access to registry');
 
     await this.txRunner.run(async (tx) => {
@@ -325,6 +298,52 @@ export class RegistryRowsService {
         current,
         user.id,
       );
+    });
+  }
+
+  /** Аннулирование строки реестра с обязательной причиной (#557): строка остаётся в журнале. */
+  async annulRow(
+    user: AuthUser,
+    registryId: string,
+    rowId: string,
+    body: AnnulRegistryRowBody,
+  ): Promise<RegistryRow> {
+    const { registry, viewer } = await this.query.requireRegistryAccess(user, registryId, 'view');
+    assertRegistryRowActionAllowed(
+      registry,
+      Boolean(viewer.canAnnul),
+      'No annul access to registry',
+    );
+    const defs = await this.cfRegistry.definitions({
+      target: { kind: 'registry_kind', id: registry.id },
+    });
+
+    return this.txRunner.run(async (tx) => {
+      const current = await lockVisibleRegistryRow(
+        this.rows,
+        this.access,
+        tx,
+        registry,
+        rowId,
+        user,
+      );
+      assertRegistryRowNotAnnulled(current, 'Registry row is already annulled');
+      const updated = await this.rows.annul(
+        rowId,
+        { annulledAt: new Date(), annulledBy: user.id, annulReason: body.reason },
+        tx,
+      );
+      await emitRegistryRowEvent(
+        this.eventBus,
+        tx,
+        REGISTRY_EVENTS.ROW_ANNULLED,
+        registry,
+        updated,
+        user.id,
+        { reason: body.reason },
+      );
+      const [dto] = await this.hydrator.hydrateMany(user, registry, [updated], defs, tx);
+      return dto!;
     });
   }
 }

@@ -37,7 +37,7 @@ export async function stepWriteValues(
   deps: StepWriteValuesDeps,
   tx: TransactionClient,
   writes: readonly StepFieldWrite[],
-  ctx: Pick<StepRunContext, 'host' | 'actor' | 'trustHost'>,
+  ctx: Pick<StepRunContext, 'host' | 'triggerHost' | 'state' | 'actor' | 'trustHost'>,
 ): Promise<StepFieldValues> {
   if (writes.length === 0) return {};
   const definitions = new Map(
@@ -49,8 +49,6 @@ export async function stepWriteValues(
   for (const write of writes) {
     const fieldId = customFieldIdOfKey(write.field);
     const definition = fieldId !== null ? definitions.get(fieldId) : undefined;
-    // Кастомный атрибут могли удалить после настройки кнопки/правила (BIZ-14):
-    // пропускаем запись в удалённое поле с предупреждением, чтобы не ломать переход 422.
     if (fieldId !== null && !definition) {
       stepWriteLogger.warn(
         `Пропущена запись в удалённый атрибут ${fieldId} при выполнении шага для ${ctx.host.kind}:${ctx.host.id}`,
@@ -61,18 +59,24 @@ export async function stepWriteValues(
     if (write.value.kind === 'value') {
       value = write.value.value;
     } else if (write.value.kind === 'actor') {
-      // «Нажавший» (#463): у правила — его владелец; системный актор
-      // человеком не является — поле очищается не им, а отказом шага.
       if (!ctx.actor.id || ctx.actor.id === NIL_ACTOR_ID) {
         throw await deps.fail('field_invalid');
       }
       value = ctx.actor.id;
+    } else if (write.value.kind === 'self_ref') {
+      value = ctx.host.id;
+    } else if (write.value.kind === 'previous_step_record') {
+      const prevId = ctx.state?.lastCreatedTask?.id;
+      if (!prevId) throw await deps.fail('field_invalid');
+      value = prevId;
     } else {
-      const hostData = formulaHostFromSnapshot(ctx.host);
-      const computed = await deps.cells.evaluate(ctx.host.kind, ctx.host.id, write.value.formula, {
+      const evalHost =
+        write.value.source === 'trigger' && ctx.triggerHost ? ctx.triggerHost : ctx.host;
+      const hostData = formulaHostFromSnapshot(evalHost);
+      const computed = await deps.cells.evaluate(evalHost.kind, evalHost.id, write.value.formula, {
         actor: ctx.actor,
         tx,
-        ...(ctx.trustHost ? { trustHost: true } : {}),
+        ...(ctx.trustHost || write.value.source === 'trigger' ? { trustHost: true } : {}),
         ...(definition ? { fieldId: definition.id, fieldType: definition.type } : {}),
         ...(hostData ? { hostData } : {}),
       });

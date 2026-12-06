@@ -266,7 +266,7 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     }
     await seedRules(ctx, def.rules ?? []);
 
-    const version = await this.repo.applyWorkflowRevision(tx, workflowId, def.revision);
+    const version = await this.repo.applyWorkflowRevision(tx, workflowId, def.revision, def.name);
     await this.eventBus.emit(
       tx,
       WORKFLOW_EVENTS.PUBLISHED,
@@ -307,6 +307,8 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
       sortOrder: index,
       systemState: s.systemState,
       outcome: s.outcome ?? null,
+      resultIssued: s.resultIssued ?? false,
+      readOnlyFields: [...(s.readOnlyFields ?? [])],
       isInitial: s.isInitial ?? false,
     };
     const found = await this.repo.findStage(tx, workflowId, s.code);
@@ -314,6 +316,9 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
       const created = await this.repo.createStage(tx, workflowId, s.code, want);
       return { id: created.id, restate: false };
     }
+    const foundReadOnly = Array.isArray(found.readOnlyFields)
+      ? found.readOnlyFields.filter((v): v is string => typeof v === 'string')
+      : [];
     const drift = stageDrift(
       {
         name: found.name,
@@ -321,6 +326,8 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
         sortOrder: found.sortOrder,
         systemState: found.systemState,
         outcome: found.outcome,
+        resultIssued: Boolean(found.resultIssued),
+        readOnlyFields: foundReadOnly,
         isInitial: found.isInitial,
       },
       want,
@@ -358,8 +365,6 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
       sortOrder: index,
       rules: parseRules(rules),
       form: parseForm(t.form ?? {}),
-      // Сбор отметок (#434): умолчания схемы (`order`, `excludeAuthor`)
-      // дозаполняет разбор — в БД ложится опубликованная настройка.
       press: parsePress(t.press ?? null),
     };
     if (row.exists) await this.repo.updateTransition(tx, row.id, data);

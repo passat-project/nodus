@@ -52,6 +52,10 @@ export interface CatalogStage {
   color: 'neutral' | 'info' | 'success' | 'warning' | 'danger';
   systemState: 'backlog' | 'active' | 'paused' | 'done' | 'closed';
   outcome?: StageOutcome;
+  /** «Результат выдан» (#635, #557). */
+  resultIssued?: boolean;
+  /** Поля «только чтение» на этом статусе (#557). */
+  readOnlyFields?: readonly string[];
   isInitial?: boolean;
 }
 
@@ -361,10 +365,6 @@ export function catalogPostFunctions(
   if (!target) return [...explicit];
   return [
     ...explicit,
-    {
-      kind: 'route_if',
-      when: t.routeWhen ?? 'creator_is_assignee',
-      toStageId: target,
-    },
+    { kind: 'route_if', when: t.routeWhen ?? 'creator_is_assignee', toStageId: target },
   ];
 }

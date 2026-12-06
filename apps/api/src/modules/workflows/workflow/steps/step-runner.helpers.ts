@@ -1,8 +1,15 @@
-import { ErrorCode, type AutomationVia, type StepFailureReason } from '@nodus/contracts';
+import {
+  ErrorCode,
+  type AutomationVia,
+  type StepFailureDetails,
+  type StepFailureReason,
+} from '@nodus/contracts';
 
 import { AutomationContext } from '../../../../core/automation/automation-context.js';
+import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../../core/errors/domain-exception.js';
 import type { ConditionRecordData } from '../../../custom-fields/ports/condition-records.port.js';
+import type { ConditionEvaluator } from '../conditions/evaluator.service.js';
 import type { StepRunContext } from './step-runner.service.js';
 
 /** Запись-заготовка для причины отказа (видимость считается по id). */
@@ -82,4 +89,40 @@ export function buildStepVia(
     // Сохраняем глубину цепочки правил, если шаг кнопки вызван из правила через `runTargetSteps`.
     ...(inheritedChain !== undefined ? { chain: inheritedChain } : {}),
   };
+}
+
+/** Формирует доменную ошибку `WORKFLOW_STEP_FAILED` с маскировкой невидимой записи (I9). */
+export async function buildStepFailure(
+  conditions: ConditionEvaluator,
+  tx: TransactionClient,
+  ctx: Pick<StepRunContext, 'host' | 'actor'>,
+  path: string,
+  kind: string,
+  reason: StepFailureReason,
+  record: ConditionRecordData | null,
+  cause?: DomainException,
+): Promise<DomainException> {
+  let visible = false;
+  if (record) {
+    const runtime = await conditions.runtime(tx, ctx.host, ctx.actor);
+    visible = (await runtime.visibleOf([record])).has(record.id);
+  }
+  const details: StepFailureDetails = {
+    step: path,
+    stepKind: kind,
+    reason,
+    record:
+      record && visible
+        ? {
+            id: record.id,
+            entityKind: record.kind as NonNullable<StepFailureDetails['record']>['entityKind'],
+            name: record.name,
+          }
+        : null,
+    hiddenRecord: record !== null && !visible,
+    ...(cause && visible ? { detail: detailOf(cause) } : {}),
+  };
+  return new DomainException(ErrorCode.WORKFLOW_STEP_FAILED, `Step ${path} failed: ${reason}`, {
+    ...details,
+  });
 }

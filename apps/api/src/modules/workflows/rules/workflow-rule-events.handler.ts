@@ -10,6 +10,7 @@ import {
 } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
+import { buildStageFlagIndex } from '../../../core/lists/stage-flag-index.js';
 import {
   CONDITION_RECORDS_READER,
   type ConditionRecordsReader,
@@ -33,6 +34,8 @@ interface RuleEventFacts {
   recordId: string;
   /** Создание записи (`record_created`). */
   created: boolean;
+  /** Исходная стадия события смены стадии (чтобы `result_issued` стрелял только при входе). */
+  fromStageId?: string | null;
   /** Целевая стадия события смены стадии (`stage_reached`, `result_issued`). */
   stageId: string | null;
   /** Изменённые ключи полей правки (`field_changed`): `cf.<id>`. */
@@ -139,13 +142,35 @@ export class RuleEventWriter {
     const rules = await this.repo.publishedRules(workflowId);
     if (rules.length === 0) return;
 
-    // Отметка «результат выдан» целевой стадии — один запрос на событие и
-    // только если такое правило в маршруте есть.
+    // Отметка «результат выдан» (#635, #557): триггер стреляет ТОЛЬКО при входе
+    // из невыданной стадии в выданную (исключая cancelled/rejected; без отметок — closed/success).
     let resultIssued: boolean | undefined;
     const issued = async (): Promise<boolean> => {
       if (resultIssued === undefined) {
-        const stage = facts.stageId ? await this.workflows.findStageById(facts.stageId) : null;
-        resultIssued = stage?.resultIssued === true;
+        if (!facts.stageId) {
+          resultIssued = false;
+        } else if (typeof this.workflows.findStages === 'function') {
+          const stages = await this.workflows.findStages(workflowId);
+          if (stages.length > 0) {
+            const index = buildStageFlagIndex(stages);
+            const toIssued = index.issuedStageIds.has(facts.stageId);
+            const fromIssued =
+              facts.fromStageId != null && index.issuedStageIds.has(facts.fromStageId);
+            resultIssued = toIssued && !fromIssued;
+          } else {
+            const stage = await this.workflows.findStageById(facts.stageId);
+            resultIssued =
+              stage?.resultIssued === true &&
+              stage.outcome !== 'cancelled' &&
+              stage.outcome !== 'rejected';
+          }
+        } else {
+          const stage = await this.workflows.findStageById(facts.stageId);
+          resultIssued =
+            stage?.resultIssued === true &&
+            stage.outcome !== 'cancelled' &&
+            stage.outcome !== 'rejected';
+        }
       }
       return resultIssued;
     };
@@ -300,6 +325,7 @@ function factsOf(event: DomainEvent<Record<string, unknown>>): RuleEventFacts | 
         recordKind: 'task',
         recordId,
         created: event.type === TASK_EVENTS.CREATED,
+        fromStageId: event.type === TASK_EVENTS.STAGE_CHANGED ? str(payload.fromStageId) : null,
         stageId: event.type === TASK_EVENTS.STAGE_CHANGED ? str(payload.toStageId) : null,
         changedFields: event.type === TASK_EVENTS.UPDATED ? taskFieldsOf(payload) : EMPTY_FIELDS,
       };
@@ -313,6 +339,10 @@ function factsOf(event: DomainEvent<Record<string, unknown>>): RuleEventFacts | 
         recordKind: 'letter',
         recordId,
         created: event.type === CORRESPONDENCE_EVENTS.LETTER_RECEIVED,
+        fromStageId:
+          event.type === CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED
+            ? str(payload.fromStageId)
+            : null,
         stageId:
           event.type === CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED ? str(payload.toStageId) : null,
         changedFields:
@@ -330,6 +360,7 @@ function factsOf(event: DomainEvent<Record<string, unknown>>): RuleEventFacts | 
         recordKind: 'project',
         recordId,
         created: event.type === PROJECT_EVENTS.CREATED,
+        fromStageId: event.type === PROJECT_EVENTS.STAGE_CHANGED ? str(payload.fromStageId) : null,
         stageId: event.type === PROJECT_EVENTS.STAGE_CHANGED ? str(payload.toStageId) : null,
         changedFields: event.type === PROJECT_EVENTS.UPDATED ? taskFieldsOf(payload) : EMPTY_FIELDS,
       };

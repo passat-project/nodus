@@ -329,6 +329,7 @@ describe('CatalogBootstrap — письма (#55, Р5)', () => {
       expect.anything(),
       wfId('task.default'),
       CATALOG_REVISION,
+      expect.any(String),
     );
   });
 });

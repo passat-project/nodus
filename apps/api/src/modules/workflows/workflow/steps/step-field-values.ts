@@ -18,8 +18,12 @@ export function isPriority(value: unknown): value is NonNullable<StepFieldValues
   return taskPrioritySchema.safeParse(value).success;
 }
 
-/** Данные окна кнопки цели из значений шага. */
-export function formOf(values: StepFieldValues, comment: string): TransitionFormInput | undefined {
+/** Данные окна кнопки цели из значений шага (включая комментарий и итог перевода, #557). */
+export function formOf(
+  values: StepFieldValues,
+  comment: string,
+  resultText?: string,
+): TransitionFormInput | undefined {
   const fields: NonNullable<TransitionFormInput['fields']> = {};
   if (values.deadline !== undefined) fields.deadline = values.deadline;
   if (values.system?.endDate !== undefined) fields.endDate = values.system.endDate;
@@ -31,6 +35,7 @@ export function formOf(values: StepFieldValues, comment: string): TransitionForm
   const form: TransitionFormInput = {
     ...(Object.keys(fields).length > 0 ? { fields } : {}),
     ...(comment.trim() ? { comment: comment.trim() } : {}),
+    ...(resultText?.trim() ? { result: { text: resultText.trim(), messageIds: [] } } : {}),
   };
   return Object.keys(form).length > 0 ? form : undefined;
 }

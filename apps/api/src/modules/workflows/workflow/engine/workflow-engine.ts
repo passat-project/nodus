@@ -15,6 +15,7 @@ import {
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../../core/errors/domain-exception.js';
+import { buildStageFlagIndex } from '../../../../core/lists/stage-flag-index.js';
 import type {
   WorkflowActor,
   WorkflowActorSubject,
@@ -184,7 +185,12 @@ export class WorkflowEngine implements WorkflowEnginePort {
       );
     }
 
-    const picked = exec.pickTransition(candidates, choice, opts.form);
+    const picked = exec.pickTransition(
+      candidates,
+      choice,
+      opts.form,
+      opts.automation !== undefined,
+    );
     // Коллективная кнопка (#434/#448): автоматика её не жмёт (отметки ставят
     // люди, шаг правила или кнопки получает отказ `blocked`), человек —
     // только через сбор отметок. Проверка — и на выбранной кнопке, и на
@@ -301,7 +307,9 @@ export class WorkflowEngine implements WorkflowEnginePort {
       opts.pressCompletion !== true &&
       subject0.bypassConditions &&
       !conditionsWithoutBypass(pick.t.rules, subject0, conditionGates.conditionsPass);
-    await adapter.applyStage(tx, entityId, target, actor.id, {
+    const stageIndex = buildStageFlagIndex(workflow.stages);
+    const targetStage = { ...target, isResultIssued: stageIndex.issuedStageIds.has(target.id) };
+    await adapter.applyStage(tx, entityId, targetStage, actor.id, {
       transitionId: pick.t.id,
       cause: 'transition',
       overriddenGates: pick.reasons.map((r) => r.kind),

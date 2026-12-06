@@ -144,6 +144,10 @@ export function stageDrift(
   if (found.sortOrder !== want.sortOrder) drift.sortOrder = want.sortOrder;
   if (found.systemState !== want.systemState) drift.systemState = want.systemState;
   if (found.outcome !== want.outcome) drift.outcome = want.outcome;
+  if (found.resultIssued !== want.resultIssued) drift.resultIssued = want.resultIssued;
+  if (JSON.stringify(found.readOnlyFields) !== JSON.stringify(want.readOnlyFields)) {
+    drift.readOnlyFields = want.readOnlyFields;
+  }
   if (found.isInitial !== want.isInitial) drift.isInitial = want.isInitial;
   return Object.keys(drift).length > 0 ? drift : null;
 }

@@ -17,6 +17,8 @@ export interface CatalogStageData {
   sortOrder: number;
   systemState: string;
   outcome: string | null;
+  resultIssued: boolean;
+  readOnlyFields: string[];
   isInitial: boolean;
 }
 
@@ -223,10 +225,15 @@ export class CatalogRepository {
     tx: TransactionClient,
     workflowId: string,
     revision: number,
+    name?: string,
   ): Promise<number> {
     const row = await tx.workflow.update({
       where: { id: workflowId },
-      data: { catalogRevision: revision, version: { increment: 1 } },
+      data: {
+        ...(name ? { name } : {}),
+        catalogRevision: revision,
+        version: { increment: 1 },
+      },
       select: { version: true },
     });
     return row.version;
@@ -347,24 +354,17 @@ export class CatalogRepository {
    *  шаблон обновляется телом каталога (таблица не различает правку руками). */
   async upsertTemplate(tx: TransactionClient, data: CatalogTemplateData): Promise<void> {
     const { id, typeId, sortOrder, body } = data;
+    const opt = (v: unknown) =>
+      v === null || v === undefined ? Prisma.DbNull : (v as Prisma.InputJsonValue);
     const row = {
       typeId,
       sortOrder,
       name: body.name,
       title: body.title as unknown as Prisma.InputJsonValue,
-      description:
-        body.description === null || body.description === undefined
-          ? Prisma.DbNull
-          : (body.description as unknown as Prisma.InputJsonValue),
+      description: opt(body.description),
       fields: body.fields as unknown as Prisma.InputJsonValue,
-      assignee:
-        body.assignee === null
-          ? Prisma.DbNull
-          : (body.assignee as unknown as Prisma.InputJsonValue),
-      deadline:
-        body.deadline === null
-          ? Prisma.DbNull
-          : (body.deadline as unknown as Prisma.InputJsonValue),
+      assignee: opt(body.assignee),
+      deadline: opt(body.deadline),
     };
     await tx.taskTemplate.upsert({ where: { id }, update: row, create: { id, ...row } });
   }

@@ -1,13 +1,10 @@
-/* eslint-disable nodus-internal/max-lines-warn -- исполнитель каталога шагов #634: семь видов шагов и общая обвязка отказа — одна точка правды порядка и видимости причин */
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   ErrorCode,
   STEP_LIMITS,
   isCatalogStep,
-  type AutomationVia,
   type CatalogStep,
   type RecordSelection,
-  type StepFailureDetails,
   type StepFailureReason,
   type StepFieldWrite,
   type StepPeople,
@@ -43,10 +40,16 @@ import {
   type ProcessCatalogReader,
 } from '../../ports/process-catalog-reader.port.js';
 import { ConditionEvaluator, type ConditionRuntime } from '../conditions/evaluator.service.js';
-import { formOf } from './step-field-values.js';
 import { WorkflowStepTargetRegistry } from './step-target.registry.js';
 import { stepWriteValues } from './step-write-values.js';
-import { buildStepVia, detailOf, entry, reasonOf } from './step-runner.helpers.js';
+import { buildStepFailure, buildStepVia, reasonOf } from './step-runner.helpers.js';
+import {
+  runForEachStep,
+  runLinkRecordsStep,
+  runSetFieldsStep,
+  runSetParticipantsStep,
+  runTransitionRecordsStep,
+} from './step-runner.mutations.js';
 import {
   createTasksStep,
   type CreateTasksInput,
@@ -85,6 +88,10 @@ export type StepOwner =
 export interface StepRunContext {
   /** Запись, у которой нажали кнопку (для вложенных — запись цикла). */
   host: ConditionHost;
+  /** Исходная запись-триггер всей цепочки шагов (сохраняется внутри `for_each`, #557). */
+  triggerHost?: ConditionHost;
+  /** Разделяемое состояние цепочки шагов (передача созданной задачи в следующий шаг, #557). */
+  state?: { lastCreatedTask?: { id: string; name: string } };
   /** Нажавший; у правила — его владелец. */
   actor: WorkflowActor;
   /** Системное чтение хоста формулами (правила #448 и вложенные шаги `for_each`). */
@@ -157,17 +164,23 @@ export class StepRunner {
     if (ctx.depth > STEP_LIMITS.cascadeDepth) {
       throw await this.failure(tx, ctx, '1', catalog[0]!.kind, 'cascade_too_deep', null);
     }
+    const runCtx: StepRunContext = {
+      ...ctx,
+      triggerHost: ctx.triggerHost ?? ctx.host,
+      state: ctx.state ?? {},
+    };
     const report: StepReportEntry[] = [];
     let index = 0;
     for (const step of steps) {
       if (!isCatalogStep(step)) continue;
       index += 1;
-      report.push(...(await this.runOne(tx, step, String(index), ctx)));
+      report.push(...(await this.runOne(tx, step, String(index), runCtx)));
     }
     return report;
   }
 
-  private async runOne(
+  /** @internal — вызывается из `runForEachStep` (`step-runner.mutations.ts`). */
+  async runOne(
     tx: TransactionClient,
     step: CatalogStep | WorkflowNestedStep,
     path: string,
@@ -183,24 +196,34 @@ export class StepRunner {
       return [{ step: path, kind: step.kind, skipped: true, records: [] }];
     }
     const via = buildStepVia(ctx, step.kind === 'transition' ? step.runTargetSteps : false);
+    const noticeDeps = {
+      events: this.events,
+      people: this.people.bind(this),
+      text: this.text.bind(this),
+      failure: this.failure.bind(this),
+    };
     return AutomationContext.run(via, async () => {
       switch (step.kind) {
         case 'set_fields':
-          return [await this.setFields(tx, step, path, ctx, runtime)];
+          return [await runSetFieldsStep(this, this.targets, tx, step, path, ctx, runtime)];
         case 'set_participants':
-          return [await this.setParticipants(tx, step, path, ctx, runtime)];
+          return [await runSetParticipantsStep(this, this.targets, tx, step, path, ctx, runtime)];
         case 'link_records':
-          return [await this.link(tx, step, path, ctx, runtime)];
+          return [await runLinkRecordsStep(this, this.targets, tx, step, path, ctx, runtime)];
         case 'transition':
-          return [await this.transitionRecords(tx, step, path, ctx, runtime)];
+          return [await runTransitionRecordsStep(this, tx, step, path, ctx, runtime)];
         case 'for_each':
-          return this.forEach(tx, step, path, ctx, runtime);
+          return runForEachStep(this, tx, step, path, ctx, runtime);
         case 'notify':
-          return [await this.notify(tx, step, path, ctx, via)];
+          return [await runNotifyStep(noticeDeps, tx, step, path, ctx, via)];
         case 'post_message':
-          return [await this.postMessage(tx, step, path, ctx, via)];
-        case 'create_tasks':
-          return [await createTasksStep(this, this.deps436, tx, step, path, ctx, runtime)];
+          return [await runPostMessageStep(noticeDeps, tx, step, path, ctx, via)];
+        case 'create_tasks': {
+          const created = await createTasksStep(this, this.deps436, tx, step, path, ctx, runtime);
+          const last = created.records[created.records.length - 1];
+          if (last && ctx.state) ctx.state.lastCreatedTask = { id: last.id, name: '' };
+          return [created];
+        }
         case 'add_registry_row':
           return [
             await runAddRegistryRowStep(
@@ -245,192 +268,11 @@ export class StepRunner {
     });
   }
 
-  // --- Шаги ------------------------------------------------------------------
-
-  private async setFields(
-    tx: TransactionClient,
-    step: Extract<CatalogStep, { kind: 'set_fields' }>,
-    path: string,
-    ctx: StepRunContext,
-    runtime: ConditionRuntime,
-  ): Promise<StepReportEntry> {
-    // Детерминированный порядок `id ASC` (без локали) перед захватом `FOR UPDATE` целей (защита от 40P01).
-    const records = sortByIdAsc(await this.select(tx, step.target, path, step.kind, ctx, runtime));
-    const values = await this.values(tx, step.writes, path, step.kind, ctx);
-    for (const record of records) {
-      const target = this.targets.find(record.kind);
-      if (!target) {
-        throw await this.failure(tx, ctx, path, step.kind, 'record_unsupported', record);
-      }
-      await this.guard(tx, ctx, path, step.kind, record, 'field_invalid', () =>
-        target.writeFields(tx, record.id, values, { actorId: ctx.actor.id }),
-      );
-    }
-    return entry(path, step.kind, records);
-  }
-
-  private async setParticipants(
-    tx: TransactionClient,
-    step: Extract<CatalogStep, { kind: 'set_participants' }>,
-    path: string,
-    ctx: StepRunContext,
-    runtime: ConditionRuntime,
-  ): Promise<StepReportEntry> {
-    // Детерминированный порядок `id ASC` (без локали) перед захватом `FOR UPDATE` целей (защита от 40P01).
-    const records = sortByIdAsc(await this.select(tx, step.target, path, step.kind, ctx, runtime));
-    const assignee = step.assignee ? await this.people(tx, ctx.host, step.assignee) : null;
-    if (assignee !== null && assignee.length === 0) {
-      throw await this.failure(tx, ctx, path, step.kind, 'people_empty', null);
-    }
-    const coexecutorIds = step.coexecutors ? await this.people(tx, ctx.host, step.coexecutors) : [];
-    const observerIds = step.observers ? await this.people(tx, ctx.host, step.observers) : [];
-    for (const record of records) {
-      const target = this.targets.find(record.kind);
-      if (!target?.changeParticipants) {
-        throw await this.failure(tx, ctx, path, step.kind, 'record_unsupported', record);
-      }
-      await this.guard(tx, ctx, path, step.kind, record, 'field_invalid', () =>
-        target.changeParticipants!(
-          tx,
-          record.id,
-          {
-            ...(assignee ? { assigneeId: assignee[0]! } : {}),
-            coexecutorIds,
-            observerIds,
-          },
-          { actorId: ctx.actor.id },
-        ),
-      );
-    }
-    return entry(path, step.kind, records);
-  }
-
-  private async link(
-    tx: TransactionClient,
-    step: Extract<CatalogStep, { kind: 'link_records' }>,
-    path: string,
-    ctx: StepRunContext,
-    runtime: ConditionRuntime,
-  ): Promise<StepReportEntry> {
-    const target = this.targets.find(ctx.host.kind);
-    if (ctx.host.kind !== 'task' || !target?.link) {
-      throw await this.failure(tx, ctx, path, step.kind, 'record_unsupported', null);
-    }
-    const records = (await this.select(tx, step.target, path, step.kind, ctx, runtime)).filter(
-      (record) => record.id !== ctx.host.id,
-    );
-    for (const record of records) {
-      if (record.kind !== 'task') {
-        throw await this.failure(tx, ctx, path, step.kind, 'record_unsupported', record);
-      }
-      const [from, to] =
-        step.direction === 'out' ? [ctx.host.id, record.id] : [record.id, ctx.host.id];
-      await target.link(tx, from, to, step.relation, { actorId: ctx.actor.id });
-    }
-    return entry(path, step.kind, records);
-  }
-
-  private async transitionRecords(
-    tx: TransactionClient,
-    step: Extract<CatalogStep, { kind: 'transition' }>,
-    path: string,
-    ctx: StepRunContext,
-    runtime: ConditionRuntime,
-  ): Promise<StepReportEntry> {
-    const selected = await this.select(tx, step.target, path, step.kind, ctx, runtime);
-    // Кнопка конкретного типа: записи других типов шаг не трогает. Закрытые
-    // записи пропускаются — им «закрываться» уже некуда.
-    const records: ConditionRecordData[] = [];
-    for (const record of selected) {
-      if (step.to.kind === 'button' && record.typeId !== step.to.typeId) continue;
-      if (await runtime.isClosed(record)) continue;
-      records.push(record);
-    }
-    // Детерминированный порядок `id ASC` перед `adapter.lock(FOR UPDATE)` внутри `transition` (защита от 40P01).
-    const orderedRecords = sortByIdAsc(records);
-    const values = await this.values(tx, step.writes, path, step.kind, ctx);
-    const form = formOf(values, step.comment);
-    const choice: TransitionChoice =
-      step.to.kind === 'button'
-        ? { transitionId: step.to.transitionId }
-        : { systemState: 'closed', outcome: step.to.outcome };
-    for (const record of orderedRecords) {
-      if (record.kind !== 'task' && record.kind !== 'letter' && record.kind !== 'project') {
-        throw await this.failure(tx, ctx, path, step.kind, 'record_unsupported', record);
-      }
-      const kind = record.kind;
-      const inheritedChain = ctx.chain ?? AutomationContext.current()?.chain;
-      await this.guard(tx, ctx, path, step.kind, record, 'blocked', () =>
-        ctx.transition(tx, { kind, id: record.id }, choice, {
-          ...(form ? { form } : {}),
-          depth: ctx.depth + 1,
-          runSteps: step.runTargetSteps,
-          ...(inheritedChain !== undefined ? { chain: inheritedChain } : {}),
-        }),
-      );
-    }
-    return entry(path, step.kind, orderedRecords);
-  }
-
-  private async forEach(
-    tx: TransactionClient,
-    step: Extract<CatalogStep, { kind: 'for_each' }>,
-    path: string,
-    ctx: StepRunContext,
-    runtime: ConditionRuntime,
-  ): Promise<StepReportEntry[]> {
-    // Детерминированный порядок `id ASC` (без локали) перед захватом `FOR UPDATE` целей (защита от 40P01).
-    const records = sortByIdAsc(await this.select(tx, step.target, path, step.kind, ctx, runtime));
-    const report: StepReportEntry[] = [entry(path, step.kind, records)];
-    for (const record of records) {
-      if (record.kind !== 'task' && record.kind !== 'letter' && record.kind !== 'project') {
-        throw await this.failure(tx, ctx, path, step.kind, 'record_unsupported', record);
-      }
-      // Окно спрашивает только шаги верхнего уровня: вложенным ввод не положен.
-      // Вложенные шаги идут по полной выборке (`conditionTasks`), поэтому читают
-      // запись цикла в системном контексте (`trustHost: true`), не кидая голый 404.
-      const host = { kind: record.kind, id: record.id };
-      const nested: StepRunContext = { ...ctx, host, trustHost: true, inputs: undefined };
-      for (const [index, child] of step.steps.entries()) {
-        report.push(...(await this.runOne(tx, child, `${path}.${index + 1}`, nested)));
-      }
-    }
-    return report;
-  }
-
-  private noticeDeps() {
-    return {
-      events: this.events,
-      people: this.people.bind(this),
-      text: this.text.bind(this),
-      failure: this.failure.bind(this),
-    };
-  }
-
-  private notify(
-    tx: TransactionClient,
-    step: Extract<CatalogStep, { kind: 'notify' }>,
-    path: string,
-    ctx: StepRunContext,
-    via: AutomationVia,
-  ): Promise<StepReportEntry> {
-    return runNotifyStep(this.noticeDeps(), tx, step, path, ctx, via);
-  }
-
-  private postMessage(
-    tx: TransactionClient,
-    step: Extract<CatalogStep, { kind: 'post_message' }>,
-    path: string,
-    ctx: StepRunContext,
-    via: AutomationVia,
-  ): Promise<StepReportEntry> {
-    return runPostMessageStep(this.noticeDeps(), tx, step, path, ctx, via);
-  }
-
   // --- Общие части ------------------------------------------------------------
 
-  /** Записи выборки шага; больше потолка — отказ, а не частичное выполнение. */
-  private async select(
+  /** Записи выборки шага; больше потолка — отказ, а не частичное выполнение.
+   *  @internal — общая обвязка шагов (`step-runner.mutations.ts`). */
+  async select(
     tx: TransactionClient,
     selection: RecordSelection,
     path: string,
@@ -454,7 +296,7 @@ export class StepRunner {
     writes: readonly StepFieldWrite[],
     path: string,
     kind: string,
-    ctx: Pick<StepRunContext, 'host' | 'actor' | 'trustHost'>,
+    ctx: Pick<StepRunContext, 'host' | 'triggerHost' | 'state' | 'actor' | 'trustHost'>,
   ): Promise<StepFieldValues> {
     return stepWriteValues(
       {
@@ -474,15 +316,16 @@ export class StepRunner {
     text: StepText,
     path: string,
     kind: string,
-    ctx: Pick<StepRunContext, 'host' | 'actor' | 'trustHost'>,
+    ctx: Pick<StepRunContext, 'host' | 'triggerHost' | 'actor' | 'trustHost'>,
     limit: number = STEP_LIMITS.text,
   ): Promise<string> {
     if (text.kind === 'text') return text.text.trim();
-    const hostData = formulaHostFromSnapshot(ctx.host);
-    const computed = await this.cells.evaluate(ctx.host.kind, ctx.host.id, text.formula, {
+    const evalHost = text.source === 'trigger' && ctx.triggerHost ? ctx.triggerHost : ctx.host;
+    const hostData = formulaHostFromSnapshot(evalHost);
+    const computed = await this.cells.evaluate(evalHost.kind, evalHost.id, text.formula, {
       actor: ctx.actor,
       tx,
-      ...(ctx.trustHost ? { trustHost: true } : {}),
+      ...(ctx.trustHost || text.source === 'trigger' ? { trustHost: true } : {}),
       ...(hostData ? { hostData } : {}),
     });
     if (computed.error !== null) {
@@ -501,8 +344,9 @@ export class StepRunner {
     return target?.resolvePeople ? target.resolvePeople(tx, host.id, source) : [];
   }
 
-  /** Ошибка владельца записи → понятный отказ шага с этой записью. */
-  private async guard(
+  /** Ошибка владельца записи → понятный отказ шага с этой записью.
+   *  @internal — общая обвязка шагов (`step-runner.mutations.ts`). */
+  async guard(
     tx: TransactionClient,
     ctx: StepRunContext,
     path: string,
@@ -526,7 +370,7 @@ export class StepRunner {
   }
 
   /** @internal — общая обвязка шагов (create-tasks-step.ts). */
-  async failure(
+  failure(
     tx: TransactionClient,
     ctx: Pick<StepRunContext, 'host' | 'actor'>,
     path: string,
@@ -535,36 +379,6 @@ export class StepRunner {
     record: ConditionRecordData | null,
     cause?: DomainException,
   ): Promise<DomainException> {
-    let visible = false;
-    if (record) {
-      const runtime = await this.conditions.runtime(tx, ctx.host, ctx.actor);
-      visible = (await runtime.visibleOf([record])).has(record.id);
-    }
-    const details: StepFailureDetails = {
-      step: path,
-      stepKind: kind,
-      reason,
-      record:
-        record && visible
-          ? {
-              id: record.id,
-              entityKind: record.kind as NonNullable<StepFailureDetails['record']>['entityKind'],
-              name: record.name,
-            }
-          : null,
-      hiddenRecord: record !== null && !visible,
-      ...(cause && visible ? { detail: detailOf(cause) } : {}),
-    };
-    return new DomainException(ErrorCode.WORKFLOW_STEP_FAILED, `Step ${path} failed: ${reason}`, {
-      ...details,
-    });
+    return buildStepFailure(this.conditions, tx, ctx, path, kind, reason, record, cause);
   }
-}
-
-/**
- * Детерминированная сортировка записей по `id ASC` без зависимости от локали ОС
- * (защита от deadlock `40P01` при захвате `FOR UPDATE` на множестве целей).
- */
-function sortByIdAsc<T extends { id: string }>(records: readonly T[]): T[] {
-  return [...records].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }

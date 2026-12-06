@@ -18,6 +18,10 @@ export interface CatalogStage {
   sortOrder: number;
   systemState: string;
   outcome: string | null;
+  /** «Результат выдан» (#635). */
+  resultIssued?: boolean;
+  /** Поля «только чтение» на этом статусе (#557). */
+  readOnlyFields?: string[];
   isInitial: boolean;
   archivedAt: Date | null;
 }

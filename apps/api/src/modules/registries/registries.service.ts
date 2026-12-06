@@ -27,6 +27,7 @@ import {
 } from '../custom-fields/ports/custom-field-registry.port.js';
 import { RegistriesRepository, type RegistryRecord } from './registries.repository.js';
 import { parseRegistryAccess, RegistryAccessService } from './registry-access.service.js';
+import { maskRegistryAccessForViewer } from './registry-rows-guards.js';
 
 const EMPTY_FORM: AttributeForm = { fields: [] };
 
@@ -71,7 +72,9 @@ export class RegistriesService {
     const rows = await this.repo.findAll({ includeArchived });
     const result: Registry[] = [];
     for (const row of rows) {
-      const viewer = this.access.viewerAccessFor(row.accessJson, accessActor);
+      const viewer = this.access.viewerAccessFor(row.accessJson, accessActor, {
+        appendOnly: row.appendOnly,
+      });
       if (viewer.canView) {
         result.push(this.toDto(row, viewer));
       }
@@ -86,7 +89,9 @@ export class RegistriesService {
       throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
     }
     const accessActor = await this.access.resolveActor(user);
-    const viewer = this.access.viewerAccessFor(row.accessJson, accessActor);
+    const viewer = this.access.viewerAccessFor(row.accessJson, accessActor, {
+      appendOnly: row.appendOnly,
+    });
     if (!viewer.canView || (row.archivedAt && !accessActor.canManage)) {
       throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
     }
@@ -143,6 +148,7 @@ export class RegistriesService {
           accessJson: (body.access ?? DEFAULT_REGISTRY_ACCESS) as Prisma.InputJsonValue,
           formJson: (body.form ?? EMPTY_FORM) as Prisma.InputJsonValue,
           titleFieldId: body.titleFieldId ?? null,
+          appendOnly: body.appendOnly ?? false,
           createdBy: user.id,
         },
         tx,
@@ -158,7 +164,9 @@ export class RegistriesService {
         },
       );
       const accessActor = await this.access.resolveActor(user, tx);
-      const viewer = this.access.viewerAccessFor(row.accessJson, accessActor);
+      const viewer = this.access.viewerAccessFor(row.accessJson, accessActor, {
+        appendOnly: row.appendOnly,
+      });
       return this.toDto(row, viewer);
     });
   }
@@ -195,6 +203,9 @@ export class RegistriesService {
       if (body.access !== undefined) patch.accessJson = body.access as Prisma.InputJsonValue;
       if (body.form !== undefined) patch.formJson = body.form as Prisma.InputJsonValue;
       if (body.titleFieldId !== undefined) patch.titleFieldId = body.titleFieldId;
+      if (body.appendOnly !== undefined) patch.appendOnly = body.appendOnly;
+      // Фиксируем ручную правку настроек реестра, чтобы повторный посев её не затёр (ADR-0021).
+      if (Object.keys(patch).length > 0) patch.customizedAt = new Date();
 
       const updated = await this.repo.update(id, patch, tx);
       await this.eventBus.emit(
@@ -208,7 +219,9 @@ export class RegistriesService {
         },
       );
       const accessActor = await this.access.resolveActor(user, tx);
-      const viewer = this.access.viewerAccessFor(updated.accessJson, accessActor);
+      const viewer = this.access.viewerAccessFor(updated.accessJson, accessActor, {
+        appendOnly: updated.appendOnly,
+      });
       return this.toDto(updated, viewer);
     });
   }
@@ -290,22 +303,18 @@ export class RegistriesService {
         },
       );
       const accessActor = await this.access.resolveActor(user, tx);
-      const viewer = this.access.viewerAccessFor(updated.accessJson, accessActor);
+      const viewer = this.access.viewerAccessFor(updated.accessJson, accessActor, {
+        appendOnly: updated.appendOnly,
+      });
       return this.toDto(updated, viewer);
     });
   }
 
   private toDto(row: RegistryRecord, viewer: Registry['viewer']): Registry {
-    const parsedAccess = parseRegistryAccess(row.accessJson);
-    // Обычным зрителям без `canManage` скрываем внутренние списки субъектов доступа.
-    const access = viewer.canManage
-      ? parsedAccess
-      : {
-          view: { mode: parsedAccess.view.mode, roleIds: [], departmentIds: [], userIds: [] },
-          create: { mode: parsedAccess.create.mode, roleIds: [], departmentIds: [], userIds: [] },
-          edit: { mode: parsedAccess.edit.mode, roleIds: [], departmentIds: [], userIds: [] },
-          delete: { mode: parsedAccess.delete.mode, roleIds: [], departmentIds: [], userIds: [] },
-        };
+    const access = maskRegistryAccessForViewer(
+      parseRegistryAccess(row.accessJson),
+      viewer.canManage,
+    );
     return {
       id: row.id,
       name: row.name,
@@ -315,6 +324,7 @@ export class RegistriesService {
       access,
       form: parseRegistryForm(row.formJson),
       titleFieldId: row.titleFieldId,
+      appendOnly: row.appendOnly,
       archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),

@@ -73,9 +73,11 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
     REGISTRY_EVENTS.ROW_CREATED,
     REGISTRY_EVENTS.ROW_UPDATED,
     REGISTRY_EVENTS.ROW_DELETED,
+    REGISTRY_EVENTS.ROW_ANNULLED,
     PROJECT_EVENTS.UPDATED,
     PROJECT_EVENTS.NODE_UPDATED,
     TASK_EVENTS.UPDATED,
+    TASK_EVENTS.STAGE_CHANGED,
     CORRESPONDENCE_EVENTS.LETTER_UPDATED,
   ] as const;
 
@@ -92,7 +94,8 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
     if (
       event.type === REGISTRY_EVENTS.ROW_CREATED ||
       event.type === REGISTRY_EVENTS.ROW_UPDATED ||
-      event.type === REGISTRY_EVENTS.ROW_DELETED
+      event.type === REGISTRY_EVENTS.ROW_DELETED ||
+      event.type === REGISTRY_EVENTS.ROW_ANNULLED
     ) {
       const registryId =
         typeof event.payload.registryId === 'string' ? event.payload.registryId : undefined;
@@ -114,10 +117,8 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
   }
 
   /** Синхронизирует `project_id`/`node_id` строк реестра при переносе задачи или письма (BIZ-09). */
-  private async syncMovedContexts(
-    eventType: string,
-    payload: Record<string, unknown>,
-  ): Promise<void> {
+  private async syncMovedContexts(eventType: string, payload: Record<string, unknown>) {
+    if (typeof this.rows.syncContextByHost !== 'function') return;
     if (eventType === TASK_EVENTS.UPDATED && typeof payload.taskId === 'string') {
       const projectMoved =
         'projectId' in payload &&
@@ -127,18 +128,14 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
         'nodeId' in payload &&
         'previousNodeId' in payload &&
         payload.nodeId !== payload.previousNodeId;
-      if ((projectMoved || nodeMoved) && typeof this.rows.syncContextByHost === 'function') {
-        const patch: { projectId?: string | null; nodeId?: string | null } = {};
-        if (projectMoved) {
-          patch.projectId = typeof payload.projectId === 'string' ? payload.projectId : null;
-        }
-        if (nodeMoved) {
-          patch.nodeId = typeof payload.nodeId === 'string' ? payload.nodeId : null;
-        }
-        await this.txRunner.run((tx) =>
-          this.rows.syncContextByHost({ taskId: payload.taskId as string }, patch, tx),
-        );
-      }
+      if (!projectMoved && !nodeMoved) return;
+      const patch: { projectId?: string | null; nodeId?: string | null } = {};
+      if (projectMoved)
+        patch.projectId = typeof payload.projectId === 'string' ? payload.projectId : null;
+      if (nodeMoved) patch.nodeId = typeof payload.nodeId === 'string' ? payload.nodeId : null;
+      await this.txRunner.run((tx) =>
+        this.rows.syncContextByHost({ taskId: payload.taskId as string }, patch, tx),
+      );
       return;
     }
     if (
@@ -149,16 +146,15 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
         ? (payload.changes as { field?: unknown; to?: unknown }[])
         : [];
       const projectChange = changes.find((c) => c.field === 'projectId');
-      if (projectChange && typeof this.rows.syncContextByHost === 'function') {
-        const nextProjectId = typeof projectChange.to === 'string' ? projectChange.to : null;
-        await this.txRunner.run((tx) =>
-          this.rows.syncContextByHost(
-            { letterId: payload.letterId as string },
-            { projectId: nextProjectId },
-            tx,
-          ),
-        );
-      }
+      if (!projectChange) return;
+      const nextProjectId = typeof projectChange.to === 'string' ? projectChange.to : null;
+      await this.txRunner.run((tx) =>
+        this.rows.syncContextByHost(
+          { letterId: payload.letterId as string },
+          { projectId: nextProjectId },
+          tx,
+        ),
+      );
     }
   }
 
@@ -213,9 +209,19 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
       targetKind: 'registry_kind',
       sourceKind: scope.sourceKind,
     });
-    if (targets.length === 0) return;
     for (const target of targets) {
       await this.recalcRegistryRows(target.targetId, scope.filter);
+    }
+    // Пересчёт `ref`-формул строк реестра, ссылающихся на изменившуюся задачу/письмо/папку через JSONB-поле (#557).
+    if (scope.refId && typeof this.rows.findIdsReferencingValue === 'function') {
+      const refTargets = await this.formulaCells.bindingTargetsForChange({
+        targetKind: 'registry_kind',
+        sourceKind: 'ref',
+      });
+      for (const target of refTargets) {
+        const ids = await this.rows.findIdsReferencingValue(target.targetId, scope.refId);
+        if (ids.length > 0) await this.recalcRowBatch(target.targetId, ids);
+      }
     }
   }
 
@@ -234,58 +240,73 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
         after,
       });
       if (batch.length === 0) break;
-      await this.txRunner.run(async (tx) => {
-        for (const row of batch) {
-          try {
-            if (typeof this.rows.lockForUpdate === 'function') {
-              const locked = await this.rows.lockForUpdate(tx, registryId, row.id);
-              if (!locked) continue;
-            }
-            const fresh = await this.rows.findById(registryId, row.id, tx);
-            if (!fresh) continue;
-            await materializeRegistryRowBindings(
-              tx,
-              this.rows,
-              this.formulaCells,
-              registryId,
-              fresh.id,
-              (fresh.customFields ?? {}) as Record<string, CustomFieldValue>,
-            );
-          } catch (error) {
-            this.log.warn(
-              `Формула строки реестра ${registryId}/${row.id} не пересчитана: ${
-                error instanceof Error ? error.message : String(error)
-              }`,
-            );
-          }
-        }
-      });
+      await this.recalcRowBatch(
+        registryId,
+        batch.map((r) => r.id),
+      );
       if (batch.length < RECALC_BATCH_SIZE) break;
       const last = batch[batch.length - 1]!;
       after = { createdAt: last.createdAt, id: last.id };
     }
   }
+
+  /** Материализует формулы пачки строк `rowIds` внутри транзакции с `FOR UPDATE`. */
+  private async recalcRowBatch(registryId: string, rowIds: readonly string[]): Promise<void> {
+    await this.txRunner.run(async (tx) => {
+      for (const rowId of rowIds) {
+        try {
+          if (typeof this.rows.lockForUpdate === 'function') {
+            if (!(await this.rows.lockForUpdate(tx, registryId, rowId))) continue;
+          }
+          const fresh = await this.rows.findById(registryId, rowId, tx);
+          if (!fresh || fresh.annulledAt) continue;
+          await materializeRegistryRowBindings(
+            tx,
+            this.rows,
+            this.formulaCells,
+            registryId,
+            fresh.id,
+            (fresh.customFields ?? {}) as Record<string, CustomFieldValue>,
+          );
+        } catch (error) {
+          this.log.warn(
+            `Формула строки реестра ${registryId}/${rowId} не пересчитана: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+      }
+    });
+  }
 }
 
-/** Определяет вид источника и SQL-рамку строк реестра по событию контекста. */
+/** Определяет вид источника, SQL-рамку и `refId` строк реестра по событию контекста. */
 function contextScopeOf(
   eventType: string,
   payload: Record<string, unknown>,
 ): {
   sourceKind: 'project' | 'folder' | 'parent' | 'ref';
   filter: { projectId?: string; nodeId?: string; taskId?: string; letterId?: string };
+  refId?: string;
 } | null {
   if (eventType === PROJECT_EVENTS.UPDATED && typeof payload.projectId === 'string') {
-    return { sourceKind: 'project', filter: { projectId: payload.projectId } };
+    return {
+      sourceKind: 'project',
+      filter: { projectId: payload.projectId },
+      refId: payload.projectId,
+    };
   }
   if (eventType === PROJECT_EVENTS.NODE_UPDATED && typeof payload.nodeId === 'string') {
-    return { sourceKind: 'folder', filter: { nodeId: payload.nodeId } };
+    return { sourceKind: 'folder', filter: { nodeId: payload.nodeId }, refId: payload.nodeId };
   }
-  if (eventType === TASK_EVENTS.UPDATED && typeof payload.taskId === 'string') {
-    return { sourceKind: 'parent', filter: { taskId: payload.taskId } };
+  if (
+    (eventType === TASK_EVENTS.UPDATED || eventType === TASK_EVENTS.STAGE_CHANGED) &&
+    typeof payload.taskId === 'string'
+  ) {
+    return { sourceKind: 'parent', filter: { taskId: payload.taskId }, refId: payload.taskId };
   }
   if (eventType === CORRESPONDENCE_EVENTS.LETTER_UPDATED && typeof payload.letterId === 'string') {
-    return { sourceKind: 'ref', filter: { letterId: payload.letterId } };
+    return { sourceKind: 'ref', filter: { letterId: payload.letterId }, refId: payload.letterId };
   }
   return null;
 }

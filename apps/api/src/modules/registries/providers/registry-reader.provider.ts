@@ -58,6 +58,14 @@ export class RegistryReaderProvider implements RegistryReader {
     return reg !== null && reg.archivedAt === null;
   }
 
+  /** Метаданные формы активного реестра для окна дозаполнения шага `add_registry_row` (#557). */
+  async findFormMeta(registryId: string, tx?: TransactionClient) {
+    if (!(await this.isModuleEnabled())) return null;
+    const reg = await this.registries.findById(registryId, tx);
+    if (!reg || reg.archivedAt) return null;
+    return { id: reg.id, name: reg.name, form: parseRegistryForm(reg.formJson) };
+  }
+
   async countRowsWithField(fieldId: string, tx?: TransactionClient): Promise<number> {
     if (!(await this.isModuleEnabled())) return 0;
     return this.rows.countWithField(fieldId, tx);

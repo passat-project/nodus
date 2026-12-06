@@ -23,6 +23,7 @@ export async function publishSnapshot(
       systemState: s.systemState,
       outcome: s.outcome,
       resultIssued: s.resultIssued,
+      readOnlyFields: s.readOnlyFields ?? [],
       isInitial: s.isInitial,
       sortOrder: s.sortOrder,
     })),

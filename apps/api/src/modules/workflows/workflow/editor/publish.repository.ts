@@ -45,7 +45,12 @@ export class WorkflowPublishRepository {
     stage: Omit<StageCreate, 'docId'>,
   ): Promise<string> {
     const created = await tx.workflowStage.create({
-      data: { workflowId, code: null, ...stage },
+      data: {
+        workflowId,
+        code: null,
+        ...stage,
+        readOnlyFields: (stage.readOnlyFields ?? []) as Prisma.InputJsonValue,
+      },
       select: { id: true },
     });
     return created.id;
@@ -60,6 +65,7 @@ export class WorkflowPublishRepository {
         systemState: update.systemState,
         outcome: update.outcome,
         resultIssued: update.resultIssued,
+        readOnlyFields: (update.readOnlyFields ?? []) as Prisma.InputJsonValue,
         isInitial: update.isInitial,
         sortOrder: update.sortOrder,
       },

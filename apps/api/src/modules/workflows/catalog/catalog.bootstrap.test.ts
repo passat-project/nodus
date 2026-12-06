@@ -52,6 +52,7 @@ describe('CatalogBootstrap — «засев один раз» (ADR-0021)', () =>
       tx,
       wfId(STANDARD.code),
       CATALOG_REVISION,
+      STANDARD.name,
     );
     // Группа on_control не менялась (done → done) — пересчитывать нечего.
     expect(eventBus.emit).toHaveBeenCalledWith(
@@ -154,6 +155,8 @@ describe('stageDrift', () => {
     sortOrder: 0,
     systemState: 'active',
     outcome: null,
+    resultIssued: false,
+    readOnlyFields: [] as string[],
     isInitial: false,
   };
   it('только разошедшиеся поля; совпадение — null', () => {

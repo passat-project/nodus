@@ -1,8 +1,12 @@
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import type { CustomFieldValues } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
 import type { FormulaRecordData } from '../../custom-fields/ports/record-values.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type {
@@ -58,6 +62,9 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
     private readonly access: RegistryAccessService,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
     @Optional() private readonly flags?: FeatureFlagService,
+    @Optional()
+    @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
+    private readonly cfRegistry?: CustomFieldRegistry,
   ) {}
 
   private async isModuleEnabled(): Promise<boolean> {
@@ -193,6 +200,15 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
     if (!(await this.isModuleEnabled())) return [];
     const reg = await this.registries.findById(registryId, tx);
     if (!reg || reg.archivedAt) return [];
+    // Определяем атрибут-номер строки: заголовочное поле реестра либо первый счётчик (#557).
+    let numberFieldId = reg.titleFieldId;
+    if (!numberFieldId && this.cfRegistry) {
+      const defs = await this.cfRegistry.definitions(
+        { target: { kind: 'registry_kind', id: registryId } },
+        tx,
+      );
+      numberFieldId = defs.find((d) => d.type === 'counter')?.id ?? null;
+    }
     const rows = await this.rows.findActiveInScope(
       { registryId, nodeId, limit: FORMULA_SCAN_PAGE, orderDir: 'desc' },
       tx,
@@ -203,18 +219,24 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
       // Защита от утечки контекста писем и конфиденциальных/ограниченных задач.
       if (row.letterId !== null) continue;
       if (row.taskId !== null && !openTaskIds.has(row.taskId)) continue;
+      const customFields =
+        row.customFields && typeof row.customFields === 'object' && !Array.isArray(row.customFields)
+          ? (row.customFields as Record<string, unknown>)
+          : {};
+      const rawNum = numberFieldId ? customFields[numberFieldId] : null;
+      const number =
+        typeof rawNum === 'string' && rawNum.trim().length > 0
+          ? rawNum.trim()
+          : typeof rawNum === 'number'
+            ? String(rawNum)
+            : null;
       result.push({
         id: row.id,
         registryId: row.registryId,
-        number: null,
+        number,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
-        customFields:
-          row.customFields &&
-          typeof row.customFields === 'object' &&
-          !Array.isArray(row.customFields)
-            ? (row.customFields as Record<string, unknown>)
-            : {},
+        customFields,
       });
     }
     return result;

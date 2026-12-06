@@ -18,6 +18,13 @@ export interface StageRow extends StageDef {
   outcome: string | null;
   /** «Результат выдан» (#635, §11). */
   resultIssued: boolean;
+  /** Поля «только чтение» на этом статусе (#557). */
+  readOnlyFields?: string[];
+}
+
+/** Безопасное чтение списка ключей «только чтение» стадии из JSONB. */
+export function parseReadOnlyFields(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
 }
 
 export interface LoadedWorkflow {
@@ -72,7 +79,7 @@ export class WorkflowRepository {
     ]);
     return {
       id: workflowId,
-      stages,
+      stages: stages.map((s) => ({ ...s, readOnlyFields: parseReadOnlyFields(s.readOnlyFields) })),
       transitions: transitions.map((t) => ({
         id: t.id,
         name: t.name,

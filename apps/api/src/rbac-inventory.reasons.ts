@@ -1,5 +1,6 @@
 import { KB_WITHOUT_PERMISSION } from './rbac-inventory.kb-reasons.js';
 import { REGISTRIES_WITHOUT_PERMISSION } from './rbac-inventory.registries.js';
+import { WORKFLOWS_WITHOUT_PERMISSION } from './rbac-inventory.workflows.js';
 
 /**
  * Данные RBAC-инвентаризации (I8, #320, #334): причины осознанных исключений
@@ -325,28 +326,10 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /tasks/timer/stop': SELF,
   'POST /tasks/timer/pause': SELF,
   'POST /tasks/timer/resume': SELF,
-  // База знаний (#1208) и реестры (#636): доступ уровня базы/реестра проверяют сервисы.
+  // База знаний (#1208), реестры (#636), действия папок (#865) и workflows (#856).
   ...KB_WITHOUT_PERMISSION,
   ...REGISTRIES_WITHOUT_PERMISSION,
-  // Действия папок без смены статуса (#865, ADR-0042) и маршруты workflows (#856).
-  'GET /projects/:projectId/nodes/:nodeId/actions':
-    'видимость проекта и deciders проверяет FolderActionsService (#865)',
-  'POST /projects/:projectId/nodes/:nodeId/actions/:actionId/execute':
-    'видимость проекта и deciders/validators проверяет FolderActionsService (#865)',
-  'GET /workflows/templates':
-    'WORKFLOW_MANAGE или PROJECT_SETUP_MANAGE — проверка в контроллере (#865)',
-  'POST /workflows/:id/publish':
-    'PROJECT_SETUP_MANAGE (project) или WORKFLOW_MANAGE (task/letter) (#856)',
-  'PUT /workflows/:id/layout':
-    'PROJECT_SETUP_MANAGE (project) или WORKFLOW_MANAGE (task/letter) (#856)',
-  'GET /workflows/stage-names':
-    'PROJECT_SETUP_MANAGE (project) или WORKFLOW_MANAGE (task/letter) (#856)',
-  'GET /workflows/:workflowId/rules/states':
-    'PROJECT_SETUP_MANAGE (project) или WORKFLOW_MANAGE (task/letter) (#856)',
-  'GET /workflows/:workflowId/rules/:ruleId/runs':
-    'PROJECT_SETUP_MANAGE (project) или WORKFLOW_MANAGE (task/letter) (#856)',
-  'POST /workflows/:workflowId/rules/:ruleId/enable':
-    'PROJECT_SETUP_MANAGE (project) или WORKFLOW_MANAGE (task/letter) (#856)',
+  ...WORKFLOWS_WITHOUT_PERMISSION,
 };
 
 /** Публичные маршруты (`@Public`: без аутентификации вообще) — реэкспорт по I5. */

@@ -21,7 +21,7 @@ import { STANDARD_PROCESS_TYPE } from '../catalog/system-catalog.js';
 import { processTypeDto } from '../types/process-type.mapper.js';
 import { ProcessTypesRepository } from '../types/process-types.repository.js';
 import { typeSubjectOf } from '../types/type-subject.js';
-import { WorkflowRepository } from '../workflow/workflow.repository.js';
+import { parseReadOnlyFields, WorkflowRepository } from '../workflow/workflow.repository.js';
 import type {
   CatalogStage,
   CatalogStageFlag,
@@ -121,17 +121,22 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
       }));
   }
 
-  liveStages(workflowId: string): Promise<CatalogStage[]> {
-    return this.workflows.findStages(workflowId);
+  async liveStages(workflowId: string): Promise<CatalogStage[]> {
+    const stages = await this.workflows.findStages(workflowId);
+    return stages.map((s) => ({ ...s, readOnlyFields: parseReadOnlyFields(s.readOnlyFields) }));
   }
 
-  stagesByIds(ids: readonly string[]): Promise<CatalogStage[]> {
-    return ids.length === 0 ? Promise.resolve([]) : this.workflows.stagesByIds(ids);
+  async stagesByIds(ids: readonly string[]): Promise<CatalogStage[]> {
+    if (ids.length === 0) return [];
+    const stages = await this.workflows.stagesByIds(ids);
+    return stages.map((s) => ({ ...s, readOnlyFields: parseReadOnlyFields(s.readOnlyFields) }));
   }
 
   async findLiveStage(stageId: string): Promise<CatalogStage | null> {
     const stage = await this.workflows.findStageById(stageId);
-    return stage && stage.archivedAt === null ? stage : null;
+    return stage && stage.archivedAt === null
+      ? { ...stage, readOnlyFields: parseReadOnlyFields(stage.readOnlyFields) }
+      : null;
   }
 
   async stagesCatalog(opts: {
@@ -145,7 +150,12 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
         ...(opts.viewerId ? { actorId: opts.viewerId } : {}),
       });
       const stages = await this.workflows.findStages(type.workflowId);
-      return stages.map((s) => ({ ...s, typeId: type.id, typeName: type.name }));
+      return stages.map((s) => ({
+        ...s,
+        readOnlyFields: parseReadOnlyFields(s.readOnlyFields),
+        typeId: type.id,
+        typeName: type.name,
+      }));
     }
     const types = await this.visibleTypes(opts.category, opts.viewerId);
     const workflowMap = await this.types.workflowMap();
@@ -154,7 +164,14 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
       const workflowId = workflowMap.get(type.id);
       if (!workflowId) continue;
       const stages = await this.workflows.findStages(workflowId);
-      result.push(...stages.map((s) => ({ ...s, typeId: type.id, typeName: type.name })));
+      result.push(
+        ...stages.map((s) => ({
+          ...s,
+          readOnlyFields: parseReadOnlyFields(s.readOnlyFields),
+          typeId: type.id,
+          typeName: type.name,
+        })),
+      );
     }
     return result;
   }

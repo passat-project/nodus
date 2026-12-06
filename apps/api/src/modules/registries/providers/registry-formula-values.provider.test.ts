@@ -39,6 +39,10 @@ function makeRegistry(openView = true): RegistryRecord {
     } as never,
     formJson: { fields: [] } as never,
     titleFieldId: null,
+    code: null,
+    appendOnly: false,
+    customizedAt: null,
+    catalogRevision: 0,
     archivedAt: null,
     createdBy: USER_ID,
     createdAt: NOW,
@@ -57,6 +61,9 @@ function makeRow(overrides: Partial<RegistryRowRecord> = {}): RegistryRowRecord 
     letterId: null,
     customFields: { [FIELD_ID]: 123 } as never,
     createdBy: USER_ID,
+    annulledAt: null,
+    annulledBy: null,
+    annulReason: null,
     createdAt: NOW,
     updatedAt: NOW,
     ...overrides,
@@ -263,5 +270,20 @@ describe('RegistryFormulaValuesProvider (#636)', () => {
       isolateHostProject: true,
     });
     expect(isolated.map((r) => r.id)).toEqual(['r2', 'r5']);
+  });
+
+  it('folderIndicatorRows: извлекает number строки из titleFieldId реестра (#557)', async () => {
+    const reg = { ...makeRegistry(), titleFieldId: FIELD_ID };
+    const row = makeRow({
+      id: 'r-num',
+      projectId: PROJ_A,
+      nodeId: NODE_ID,
+      taskId: null,
+      customFields: { [FIELD_ID]: 'ИНВ-12-3' } as never,
+    });
+    const { provider } = makeProvider({ registry: reg, rowsList: [row] });
+    const list = await provider.folderIndicatorRows(REG_ID, PROJ_A, NODE_ID, new Set());
+    expect(list).toHaveLength(1);
+    expect(list[0]!.number).toBe('ИНВ-12-3');
   });
 });

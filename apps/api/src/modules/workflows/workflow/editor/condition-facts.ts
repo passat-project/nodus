@@ -55,19 +55,24 @@ export async function conditionFactsOf(
     conditionStageFacts.set(typeId, new Set(stages.map((stage) => stage.id)));
   }
 
-  // Живые виды папок: архивный вид в выборке — ошибка (новые папки такого
-  // типа не появляются, настройка мертвеет).
-  const conditionNodeKindFacts = new Set(
-    kinds.filter((kind) => !kind.archived).map((kind) => kind.id),
-  );
+  // Живые виды папок и их показатели (#635, #557): архивный вид или удалённый показатель в выборке — ошибка.
+  const liveKinds = kinds.filter((kind) => !kind.archived);
+  const conditionNodeKindFacts = new Set(liveKinds.map((kind) => kind.id));
+  const conditionIndicatorFacts = new Set(liveKinds.flatMap((kind) => kind.indicatorIds ?? []));
 
-  return { conditionTypeFacts, conditionStageFacts, conditionNodeKindFacts };
+  return {
+    conditionTypeFacts,
+    conditionStageFacts,
+    conditionNodeKindFacts,
+    conditionIndicatorFacts,
+  };
 }
 
 export interface ConditionFacts {
   conditionTypeFacts: ReadonlySet<string>;
   conditionStageFacts: ReadonlyMap<string, ReadonlySet<string>>;
   conditionNodeKindFacts: ReadonlySet<string>;
+  conditionIndicatorFacts: ReadonlySet<string>;
 }
 
 /** Владелец выборок документа: кнопка-переход, действие (#633) или правило

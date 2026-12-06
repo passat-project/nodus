@@ -109,9 +109,13 @@ export class RegistryAccessService {
     };
   }
 
-  /** Права пользователя на конкретный реестр. */
-  viewerAccessFor(accessRaw: unknown, accessActor: RegistryAccessActor): RegistryViewerAccess {
-    return resolveRegistryViewerAccess(parseRegistryAccess(accessRaw), accessActor);
+  /** Права пользователя на конкретный реестр (с учётом режима `appendOnly`). */
+  viewerAccessFor(
+    accessRaw: unknown,
+    accessActor: RegistryAccessActor,
+    opts?: { appendOnly?: boolean },
+  ): RegistryViewerAccess {
+    return resolveRegistryViewerAccess(parseRegistryAccess(accessRaw), accessActor, opts);
   }
 
   /** Фильтр контекстной видимости (с TTL/single-flight кэшем при `!opts.fresh`, PERF-03). */

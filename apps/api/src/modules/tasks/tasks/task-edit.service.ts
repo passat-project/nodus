@@ -28,6 +28,7 @@ import {
   type FormulaTitleEvaluator,
 } from '../../custom-fields/ports/formula-title.port.js';
 import { recomputeHiddenTaskTitle } from './task-auto-title.js';
+import { cascadeSubtasksNodeMove } from './task-branch.js';
 import type { TaskListRow } from './task-row.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
@@ -134,10 +135,12 @@ export class TaskEditService {
       throw new DomainException(ErrorCode.TASK_PARENT_CYCLE, 'Task cannot be its own parent');
     }
     if (body.parentId !== undefined && body.parentId !== row.parentId) {
-      // Перепривязка трогает ОБА конца: новый родитель получает подзадачу,
-      // прежний — теряет (иначе отвязка обходила бы его гейт «нет открытых
-      // подзадач»). Права правки нужны на обоих (security-гейт #37, р.2).
-      if (body.parentId) await this.tasks.assertCanEditParent(user, body.parentId);
+      if (body.parentId) {
+        const nextParent = await this.tasks.assertCanEditParent(user, body.parentId);
+        if (nextParent.systemState === 'closed') {
+          throw new DomainException(ErrorCode.TASK_PARENT_CLOSED, 'Parent task is closed', { parentId: body.parentId }, 409);
+        }
+      }
       if (row.parentId) await this.tasks.assertCanEditParent(user, row.parentId);
     }
 
@@ -188,6 +191,10 @@ export class TaskEditService {
       }
       if (fields.length > 0 || hasCustomFields) {
         await this.applyFields(tx, user, fresh, body, fields);
+        // Каскадный перенос живых подзадач в целевую папку с проверкой совместимости (#557).
+        if (body.nodeId !== undefined && body.nodeId !== fresh.nodeId && !changingProject) {
+          await cascadeSubtasksNodeMove(tx, this.repo, this.scope, id, targetProjectId, body.nodeId);
+        }
       }
       if (body.assigneeId && body.assigneeId !== fresh.assigneeId) {
         // Сначала добавляем нового ответственного, затем снимаем прежнего (DATA-08),

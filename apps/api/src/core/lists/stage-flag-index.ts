@@ -50,7 +50,10 @@ export function buildStageFlagIndex(flags: readonly CatalogStageFlag[]): StageFl
     let issued = false;
     for (const stage of stages) {
       if (stage.resultIssued) issued = true;
-      if (issued) issuedStageIds.add(stage.id);
+      // Отменённые и отклонённые итоги после отметки не считаются выданным результатом (#557).
+      if (issued && stage.outcome !== 'cancelled' && stage.outcome !== 'rejected') {
+        issuedStageIds.add(stage.id);
+      }
     }
   }
   return { liveStageIds, outcomeStages, issuedStageIds };

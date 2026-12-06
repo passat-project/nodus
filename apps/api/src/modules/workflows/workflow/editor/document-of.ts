@@ -60,6 +60,7 @@ export function documentOf(
       systemState: s.systemState as WorkflowDocument['stages'][number]['systemState'],
       outcome: (s.outcome as WorkflowDocument['stages'][number]['outcome']) ?? null,
       resultIssued: s.resultIssued,
+      ...(s.readOnlyFields?.length ? { readOnlyFields: s.readOnlyFields } : {}),
       isInitial: s.isInitial,
       sortOrder: s.sortOrder,
     })),
