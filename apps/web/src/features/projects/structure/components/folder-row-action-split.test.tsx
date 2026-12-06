@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { FolderActionDef, FolderAvailableAction, ProjectNode } from '@nodus/contracts';
+import { ui, type FolderActionDef, type ProjectNode } from '@nodus/contracts';
 
 import { FolderRowActionSplit } from './folder-row-action-split.js';
 
@@ -15,65 +15,44 @@ const NODE = { id: 'node-1', name: 'Том КР-1' } as unknown as ProjectNode;
 
 const KIND_ACTIONS: FolderActionDef[] = [
   {
-    id: 'act-btn',
-    name: 'Второе действие',
-    display: 'button',
-    sortOrder: 0,
-    rules: { deciders: [], conditions: [], validators: [], steps: [] },
-    form: { enabled: false, fields: [], comment: 'hidden' },
-  },
-  {
     id: 'act-primary',
     name: 'Создать работу в папке',
     display: 'primary',
-    sortOrder: 1,
+    sortOrder: 0,
     rules: { deciders: [], conditions: [], validators: [], steps: [] },
     form: { enabled: false, fields: [], comment: 'hidden' },
   },
 ];
 
-const LIVE_PRIMARY: FolderAvailableAction = {
-  id: 'act-primary',
-  name: 'Создать работу в папке',
-  display: 'primary',
-  form: null,
-  blockedBy: [],
-  validators: [],
-  canOverride: false,
-};
-
-function renderSplit(onRunFolderAction = vi.fn()) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={client}>
-      <FolderRowActionSplit
-        projectId="proj-1"
-        node={NODE}
-        kindActions={KIND_ACTIONS}
-        onRunFolderAction={onRunFolderAction}
-      />
-    </QueryClientProvider>,
-  );
-  return { onRunFolderAction };
-}
-
-describe('FolderRowActionSplit (#865)', () => {
+describe('FolderRowActionSplit — кнопка-молния действий на строке папки (#865)', () => {
   afterEach(() => {
     cleanup();
     apiMock.mockReset();
   });
 
-  it('выбирает primary-действие для левой кнопки и запускает его по клику', async () => {
-    apiMock.mockResolvedValueOnce({ actions: [LIVE_PRIMARY] });
-    const { onRunFolderAction } = renderSplit();
+  it('рендерит компактную кнопку-молнию без фонового запроса до открытия', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const parentClick = vi.fn();
+    render(
+      <QueryClientProvider client={client}>
+        <div onClick={parentClick}>
+          <FolderRowActionSplit
+            projectId="proj-1"
+            node={NODE}
+            kindActions={KIND_ACTIONS}
+            onRunFolderAction={vi.fn()}
+          />
+        </div>
+      </QueryClientProvider>,
+    );
 
-    const btn = screen.getByRole('button', { name: 'Создать работу в папке' });
-    fireEvent.click(btn);
+    const trigger = screen.getByRole('button', { name: ui.nodeKinds.actions.menuGroupTitle });
+    expect(trigger).toBeTruthy();
+    expect(apiMock).not.toHaveBeenCalled();
 
-    await waitFor(() => {
-      expect(onRunFolderAction).toHaveBeenCalledWith(NODE, LIVE_PRIMARY);
-    });
-    expect(apiMock).toHaveBeenCalledWith('/projects/proj-1/nodes/node-1/actions');
+    // Глушит всплытие React-клика на строку (не открывает/не сворачивает папку).
+    fireEvent.click(trigger);
+    expect(parentClick).not.toHaveBeenCalled();
   });
 
   it('не рендерится, если у типа папки нет действий', () => {
