@@ -47,4 +47,20 @@ describe('letter-body-pdf.html (O(N) HTML-санитайзер без ReDoS, #12
     expect(printHtml('<p>No head</p>')).toMatch(/^<style>/);
     expect(plainHtml('<script>&"')).toContain('&lt;script&gt;&amp;&quot;');
   });
+
+  it('сохраняет точность индексов на Unicode-символах (İ U+0130), меняющих длину в toLowerCase() (#1264)', () => {
+    const prefix = '\u0130'.repeat(25);
+    const bypassAttempt = `${prefix}<script>alert(1)</script><p>hi</p>`;
+    expect(sanitizeMailHtmlForPdf(bypassAttempt)).toBe(`${prefix}<p>hi</p>`);
+
+    const istanbul = '<p>İstanbul</p><script>x</script><p>Important contract</p>';
+    expect(sanitizeMailHtmlForPdf(istanbul)).toBe('<p>İstanbul</p><p>Important contract</p>');
+
+    const withHead =
+      '<!-- İİİ --><head><title>x</title></head><body><meta http-equiv="refresh" content="0"><p>body</p></body>';
+    const printed = printHtml(withHead);
+    expect(printed).toContain('<head><style>');
+    expect(printed).toContain('<title>x</title></head><body><p>body</p></body>');
+    expect(printed).not.toContain('refresh');
+  });
 });

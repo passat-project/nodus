@@ -12,6 +12,14 @@ const escapeHtml = (value: string): string =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
 
+/**
+ * Понижает регистр строго для ASCII A–Z в O(N) (#1264): сохраняет 1-в-1 длину UTF-16,
+ * исключая сдвиг индексов на символах вроде `İ` (U+0130 → `i\u0307`) при slice по `html`.
+ */
+function toAsciiLower(input: string): string {
+  return input.replace(/[A-Z]+/g, (chunk) => chunk.toLowerCase());
+}
+
 /** Возвращает индекс закрывающего `>` тега с учётом кавычек, либо `-1` если тег не закрыт. */
 function findTagEnd(html: string, from: number): number {
   let quote = 0;
@@ -108,7 +116,7 @@ function findClosingTagEnd(lower: string, tag: string, from: number): number {
 export function sanitizeMailHtmlForPdf(html: string): string {
   const len = html.length;
   if (len === 0) return html;
-  const lower = html.toLowerCase();
+  const lower = toAsciiLower(html);
   const out: string[] = [];
   let copiedUpTo = 0;
   let pos = 0;
@@ -185,7 +193,7 @@ export function sanitizeMailHtmlForPdf(html: string): string {
 
 /** Ищет позицию сразу после открывающего `<head ...>` за O(N) без регекса. */
 function findAfterHeadTag(html: string): number {
-  const lower = html.toLowerCase();
+  const lower = toAsciiLower(html);
   let pos = 0;
   while (pos < lower.length) {
     const idx = lower.indexOf('<head', pos);

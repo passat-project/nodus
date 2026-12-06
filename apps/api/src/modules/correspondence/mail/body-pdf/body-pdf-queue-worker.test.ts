@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const bullMocks = vi.hoisted(() => {
@@ -47,6 +49,7 @@ vi.mock('../../../core/redis/redis-connection.js', () => ({
 
 import { MailPollJob } from '../mail-poll.job.js';
 import { LetterBodyPdfQueue } from './letter-body-pdf.queue.js';
+import { LetterBodyPdfService } from './letter-body-pdf.service.js';
 import { LetterBodyPdfWorker } from './letter-body-pdf.worker.js';
 
 describe('Очередь и воркеры почты: prepareJobIdForEnqueue и NODUS_WORKERS_DISABLED (#1264)', () => {
@@ -113,5 +116,71 @@ describe('Очередь и воркеры почты: prepareJobIdForEnqueue и
     expect(bullMocks.workerOn).toHaveBeenCalledWith('error', expect.any(Function));
     await worker.onModuleDestroy();
     await poll.onModuleDestroy();
+
+    // Без Gotenberg (isAvailable = false) воркер не поднимается даже без NODUS_WORKERS_DISABLED (#1264).
+    bullMocks.workerCtor.mockClear();
+    const disabledWorker = new LetterBodyPdfWorker(
+      {
+        isAvailable: false,
+        convert: vi.fn(),
+        markIssue: vi.fn(),
+        backlogLetterIds: vi.fn(),
+      } as never,
+      { enqueue: vi.fn() } as never,
+      logger as never,
+    );
+    await disabledWorker.onModuleInit();
+    expect(bullMocks.workerCtor).not.toHaveBeenCalled();
+  });
+
+  it('LetterBodyPdfService.convert отменяет вставку и удаляет файл, если письмо удалили во время рендера (#1264)', async () => {
+    const remove = vi.fn(async () => undefined);
+    const repo = {
+      findDetailById: vi
+        .fn()
+        .mockResolvedValueOnce({
+          id: 'l1',
+          deletedAt: null,
+          mailParseIssue: false,
+          mailBodyPdfIssue: false,
+          confidential: false,
+        })
+        .mockResolvedValueOnce({
+          id: 'l1',
+          deletedAt: new Date(),
+          mailParseIssue: false,
+          mailBodyPdfIssue: false,
+          confidential: false,
+        }),
+      attachments: vi.fn(async () => [
+        { fileId: 'f-body', role: 'body', inline: false, contentId: null, sortOrder: 0 },
+      ]),
+      lock: vi.fn(async () => undefined),
+      hasBodyPdf: vi.fn(async () => false),
+      addBodyPdf: vi.fn(async () => undefined),
+    };
+    const service = new LetterBodyPdfService(
+      repo as never,
+      { run: async (fn: (tx: unknown) => Promise<void>) => fn({}) } as never,
+      { emit: vi.fn() } as never,
+      {
+        get: vi.fn(async () => ({
+          stream: Readable.from([Buffer.from('plain text')]),
+          mime: 'text/plain',
+          name: 'body.txt',
+          size: 10,
+        })),
+        save: vi.fn(async () => ({ fileId: 'f-pdf' })),
+        remove,
+      } as never,
+      { refs: vi.fn(async () => [{ id: 'f-body', mime: 'text/plain', size: 10 }]) } as never,
+      { available: true, htmlToPdf: vi.fn(async () => Buffer.from('%PDF-1.4')) } as never,
+      { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() } as never,
+    );
+
+    expect(service.isAvailable).toBe(true);
+    expect(await service.convert('l1')).toBe('skipped');
+    expect(repo.addBodyPdf).not.toHaveBeenCalled();
+    expect(remove).toHaveBeenCalledWith(['f-pdf']);
   });
 });
