@@ -20,7 +20,7 @@
 #   foreground_foreign   - user is in another application, nothing to measure
 #
 # NOTE: keep this file ASCII-only. Windows PowerShell 5.1 reads a .ps1 without
-# a UTF-8 BOM as ANSI and mangles non-ASCII text (see docs/gotchas/desktop.md).
+# a UTF-8 BOM as ANSI and mangles non-ASCII text (see docs/gotchas/windows-host.md).
 param(
   [string]$ExeFilter = '*\AppData\Local\Nodus\*',
   [int]$Samples = 5,

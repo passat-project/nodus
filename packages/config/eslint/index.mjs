@@ -36,8 +36,8 @@ const boundariesConfig = {
     // категории внутри элемента api-module (v7: file-дескрипторы вместо
     // устаревшего `mode: 'file'` у элементов, #320).
     'boundaries/files': [
-      // Паттерн файла — от любого уровня (`**/`): путь целиком не матчится;
-      // область (только модули api) задаёт элемент в политике ниже.
+      // Ведущий `**/` делает паттерн независимым от `cwd` (в т.ч. в `tests/lint`,
+      // где не задан `boundaries/root-path`); область (модули api) задаёт политика ниже.
       { pattern: '**/*.port.ts', category: 'module-port' },
       { pattern: '**/*-ports.module.ts', category: 'module-port' },
     ],

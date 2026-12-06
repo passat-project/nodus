@@ -1,22 +1,13 @@
 /**
- * Предохранитель хостовых Prisma-команд (#943, инцидент 18.11.2026):
- * корневой `.env` указывает `DATABASE_URL` на ПРОД-БД `nodus` (опубликованный
- * порт `nodus_postgres`, working_dir `D:\NodusProd`), поэтому `prisma db
- * execute`/`migrate dev` с хоста молча пишут в прод. Песочница использует
- * `nodus_night` через live-stack, CI/прод-выкатка — `migrate deploy` в
- * контейнере; интерактивные и ad-hoc команды на проде запрещены.
+ * Предохранитель мутирующих Prisma CLI-команд на защищённой БД `nodus`:
+ * блокирует интерактивные и ad-hoc команды (`migrate dev/reset/push`,
+ * `db execute/push/seed`), если `DATABASE_URL` указывает на имя ПРОД-БД `nodus`
+ * без явного `ALLOW_PROD_DB=1`. Песочница использует `nodus_night` через
+ * live-stack, прод-выкатка — `migrate deploy` в контейнере.
  *
  * `migrate deploy`, `generate`, `status`, `diff` не блокируются: это штатные
  * пути выкатки и проверки. В CI (`CI=true`) проверка отключена: там БД —
- * эфемерный сервис-контейнер, а не прод.
- *
- * Источники: Prisma docs прямо требуют «migrate dev never in production» и
- * направляют прод-выкатку через `migrate deploy`, но не дают встроенной
- * защиты (prisma.io/docs/cli/v7/migrate/dev); Rails решает ту же задачу
- * ProtectedEnvironmentError — защищённое окружение + явный escape-hatch env
- * var (api.rubyonrails.org ActiveRecord::Tasks::DatabaseTasks); GitHub Actions
- * документирует `CI=true` как штатный признак «это не локальная машина»
- * (docs.github.com/en/actions/reference/workflows-and-actions/variables).
+ * эфемерный сервис-контейнер.
  */
 
 const MUTATING_COMMANDS: readonly (readonly [string, string])[] = [
@@ -66,8 +57,8 @@ export function assertSafeDbTarget(params: {
   if (!isMutatingPrismaCommand(params.argv)) return null;
   if (params.env?.ALLOW_PROD_DB === '1') return null;
   return [
-    'STOP: DATABASE_URL указывает на ПРОД-БД «nodus» (nodus_postgres, D:\\NodusProd).',
-    'Хостовая Prisma-команда изменила бы прод. Для песочницы используй nodus_night',
+    'STOP: DATABASE_URL указывает на имя ПРОД-БД «nodus».',
+    'Мутирующие Prisma-команды на «nodus» заблокированы. Для песочницы используй nodus_night',
     '(pnpm live-stack up), для выкатки — migrate deploy в контейнере.',
     'Осознанный обход: ALLOW_PROD_DB=1.',
   ].join(' ');

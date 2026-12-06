@@ -195,8 +195,9 @@ const homeRoute = createRoute({
  * на ПЕРВЫЙ модуль личного порядка рейки. У каждого раздела — канонический
  * адрес (Главная — '/home'): иначе сдвинутая с первого места Главная стала
  * бы недостижимой (best practice, подтверждено research — gotchas).
- * localStorage читается синхронно (вспышки нет); когда настройки переедут
- * на API, beforeLoad обязан ДОЖДАТЬСЯ их загрузки (gotchas).
+ * Персональный порядок читается синхронно из per-user `localStorage`-кэша
+ * (`ui-prefs-store.ts`, фоновая гидратация с сервера идёт в `ui-prefs-sync.ts`),
+ * поэтому переадресация выполняется без сетевой задержки и вспышки.
  */
 const indexRoute = createRoute({
   getParentRoute: () => shellRoute,
