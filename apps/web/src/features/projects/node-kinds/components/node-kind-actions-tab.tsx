@@ -1,24 +1,43 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { NODE_KIND_LIMITS, ui, type FolderActionDef, type NodeKind } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
-import { cn } from '@nodus/ui/lib/utils';
+import { Empty, EmptyDescription } from '@nodus/ui/components/empty';
 import { ArrowDown, ArrowUp, Plus, Trash2, Zap } from 'lucide-react';
 
+import { CardTabToolbar } from '../../../../shared/ui/entity-card/card-tab-toolbar.js';
+import type { FilterFieldDef } from '../../../../shared/views/list-filters.js';
+import { ListToolbar } from '../../../../shared/views/list-toolbar.js';
+import { useListToolbar } from '../../../../shared/views/use-list-toolbar.js';
 import { useUpdateNodeKind } from '../api/node-kinds-api.js';
-import { NodeKindActionPanel } from './node-kind-action-panel.js';
+import { NodeKindActionDialog } from './node-kind-action-dialog.js';
+
+const VIEW_KEY = 'processes.kind-actions';
 
 /**
  * Вкладка «Действия» экрана типа папки (#865, ADR-0042):
- * список кнопок-действий без смены статуса, порядок показа, удаление и
- * правая боковая панель настройки решающих, окна и шагов.
+ * каноничный тулбар с кнопкой создания слева и поиском (`CardTabToolbar` +
+ * `ListToolbar`), без дублирования заголовка вкладки, списочное представление
+ * действий и центральное окно настроек (`NodeKindActionDialog`).
  */
 export function NodeKindActionsTab({ kind, canSetup }: { kind: NodeKind; canSetup: boolean }) {
   const update = useUpdateNodeKind();
-  const [editing, setEditing] = useState<FolderActionDef | null>(null);
-  const actions = kind.actions ?? [];
+  const toolbar = useListToolbar(VIEW_KEY);
+  const [editing, setEditing] = useState<{ item: FolderActionDef; existing: boolean } | null>(null);
+  const actions = useMemo(() => kind.actions ?? [], [kind.actions]);
   const limitReached = actions.length >= NODE_KIND_LIMITS.actions;
   const s = ui.nodeKinds.actions;
+
+  const query = toolbar.query.trim().toLowerCase();
+  const visible = useMemo(
+    () =>
+      actions.filter(
+        (action) =>
+          !query ||
+          action.name.toLowerCase().includes(query) ||
+          actionSummary(action).toLowerCase().includes(query),
+      ),
+    [actions, query],
+  );
 
   function saveList(next: FolderActionDef[]) {
     const normalized = next.map((item, sortOrder) => ({ ...item, sortOrder }));
@@ -27,17 +46,20 @@ export function NodeKindActionsTab({ kind, canSetup }: { kind: NodeKind; canSetu
 
   function handleAdd() {
     setEditing({
-      id: crypto.randomUUID(),
-      name: '',
-      display: 'button',
-      sortOrder: actions.length,
-      rules: {
-        deciders: [{ kind: 'project_role', role: 'manager' }],
-        conditions: [],
-        validators: [],
-        steps: [],
+      existing: false,
+      item: {
+        id: crypto.randomUUID(),
+        name: '',
+        display: 'button',
+        sortOrder: actions.length,
+        rules: {
+          deciders: [{ kind: 'project_role', role: 'manager' }],
+          conditions: [],
+          validators: [],
+          steps: [],
+        },
+        form: { enabled: false, fields: [], comment: 'hidden' },
       },
-      form: { enabled: false, fields: [], comment: 'hidden' },
     });
   }
 
@@ -52,7 +74,7 @@ export function NodeKindActionsTab({ kind, canSetup }: { kind: NodeKind; canSetu
 
   function handleRemove(id: string) {
     saveList(actions.filter((entry) => entry.id !== id));
-    if (editing?.id === id) setEditing(null);
+    if (editing?.item.id === id) setEditing(null);
   }
 
   function handleMove(index: number, delta: -1 | 1) {
@@ -65,49 +87,53 @@ export function NodeKindActionsTab({ kind, canSetup }: { kind: NodeKind; canSetu
   }
 
   return (
-    <div className="relative flex h-full min-h-0">
-      <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto p-6">
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-foreground">{s.sectionTitle}</h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">{s.stepsEmptyHint}</p>
-          </div>
-          {canSetup ? (
-            <Button
-              size="sm"
-              disabled={limitReached}
-              onClick={handleAdd}
-              title={
-                limitReached
-                  ? s.limitReached.replace('{max}', String(NODE_KIND_LIMITS.actions))
-                  : undefined
-              }
-            >
-              <Plus className="size-3.5" />
-              {s.add}
-            </Button>
-          ) : null}
-        </div>
+    <div className="flex h-full min-h-0 flex-col">
+      <CardTabToolbar>
+        <ListToolbar
+          className="min-w-0 flex-1 px-0"
+          toolbar={toolbar}
+          defs={[] as FilterFieldDef<FolderActionDef>[]}
+          left={
+            canSetup ? (
+              <Button
+                disabled={limitReached}
+                onClick={handleAdd}
+                title={
+                  limitReached
+                    ? s.limitReached.replace('{max}', String(NODE_KIND_LIMITS.actions))
+                    : undefined
+                }
+              >
+                <Plus data-icon="inline-start" />
+                {s.add}
+              </Button>
+            ) : undefined
+          }
+        />
+      </CardTabToolbar>
 
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-6">
         {actions.length === 0 ? (
           <div className="flex flex-1 items-center justify-center rounded-xl border border-dashed border-border p-8">
             <Empty>
-              <EmptyTitle>{ui.nodeKinds.screen.actions}</EmptyTitle>
               <EmptyDescription>{ui.nodeKinds.screen.actionsEmpty}</EmptyDescription>
+            </Empty>
+          </div>
+        ) : visible.length === 0 ? (
+          <div className="flex flex-1 items-center justify-center p-8">
+            <Empty>
+              <EmptyDescription>{s.searchEmpty}</EmptyDescription>
             </Empty>
           </div>
         ) : (
           <ul className="flex flex-col gap-2">
-            {actions.map((action, index) => {
-              const active = editing?.id === action.id;
+            {visible.map((action) => {
+              const index = actions.findIndex((entry) => entry.id === action.id);
               return (
                 <li
                   key={action.id}
-                  onClick={() => setEditing(action)}
-                  className={cn(
-                    'flex cursor-pointer items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5 transition-colors hover:bg-accent/40',
-                    active && 'border-primary/50 bg-accent/50',
-                  )}
+                  onClick={() => setEditing({ item: action, existing: true })}
+                  className="flex cursor-pointer items-center gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5 transition-colors hover:bg-accent/40"
                 >
                   <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent text-muted-foreground">
                     <Zap className="size-4" strokeWidth={1.75} />
@@ -117,7 +143,7 @@ export function NodeKindActionsTab({ kind, canSetup }: { kind: NodeKind; canSetu
                       <span className="truncate text-sm font-medium text-foreground">
                         {action.name}
                       </span>
-                      <span className="inline-flex h-5 shrink-0 items-center rounded bg-muted px-1.5 text-xs leading-none text-muted-foreground">
+                      <span className="inline-flex h-5 shrink-0 items-center rounded bg-muted px-1.5 text-xs leading-none pt-px text-muted-foreground">
                         {displayLabel(action.display)}
                       </span>
                     </div>
@@ -130,24 +156,28 @@ export function NodeKindActionsTab({ kind, canSetup }: { kind: NodeKind; canSetu
                       className="flex shrink-0 items-center gap-0.5"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        disabled={index === 0}
-                        aria-label={s.moveUp}
-                        onClick={() => handleMove(index, -1)}
-                      >
-                        <ArrowUp className="size-3.5" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        disabled={index === actions.length - 1}
-                        aria-label={s.moveDown}
-                        onClick={() => handleMove(index, 1)}
-                      >
-                        <ArrowDown className="size-3.5" />
-                      </Button>
+                      {!query ? (
+                        <>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            disabled={index <= 0}
+                            aria-label={s.moveUp}
+                            onClick={() => handleMove(index, -1)}
+                          >
+                            <ArrowUp className="size-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            disabled={index >= actions.length - 1}
+                            aria-label={s.moveDown}
+                            onClick={() => handleMove(index, 1)}
+                          >
+                            <ArrowDown className="size-3.5" />
+                          </Button>
+                        </>
+                      ) : null}
                       <Button
                         variant="ghost"
                         size="icon-sm"
@@ -166,13 +196,17 @@ export function NodeKindActionsTab({ kind, canSetup }: { kind: NodeKind; canSetu
         )}
       </div>
 
-      <NodeKindActionPanel
-        action={editing}
-        canSetup={canSetup}
-        onClose={() => setEditing(null)}
-        onSave={handleSaveOne}
-        onDelete={handleRemove}
-      />
+      {editing ? (
+        <NodeKindActionDialog
+          key={editing.item.id}
+          action={editing.item}
+          isExisting={editing.existing}
+          canSetup={canSetup}
+          onClose={() => setEditing(null)}
+          onSave={handleSaveOne}
+          onDelete={handleRemove}
+        />
+      ) : null}
     </div>
   );
 }
@@ -188,10 +222,25 @@ function actionSummary(action: FolderActionDef): string {
   const s = ui.nodeKinds.actions;
   const parts: string[] = [];
   if (action.form.enabled) parts.push(s.fieldWindow);
+  if (action.rules.conditions.length > 0) {
+    parts.push(s.conditionsSummary.replace('{count}', String(action.rules.conditions.length)));
+  }
+  if (action.rules.validators.length > 0) {
+    parts.push(s.validatorsSummary.replace('{count}', String(action.rules.validators.length)));
+  }
   if (action.rules.steps.length === 0) {
     parts.push(s.stepNoSteps);
   } else {
-    parts.push(`${s.fieldSteps}: ${action.rules.steps.length}`);
+    parts.push(
+      action.rules.steps
+        .map((step) => {
+          if (step.kind === 'create_tasks') return s.stepSummaryCreateTask;
+          if (step.kind === 'set_fields') return s.stepSummarySetFields;
+          if (step.kind === 'add_registry_row') return s.stepSummaryRegistry;
+          return s.stepSummaryOther;
+        })
+        .join(', '),
+    );
   }
   return parts.join(' · ');
 }

@@ -62,6 +62,7 @@ export function SettingsSplitDialog({
   active,
   onActivate,
   danger,
+  actions,
   onClose,
   children,
 }: {
@@ -78,6 +79,8 @@ export function SettingsSplitDialog({
   onActivate: (id: string) => void;
   /** Опасное действие внизу слева (архив / возврат из архива). */
   danger?: ReactNode;
+  /** Пользовательские кнопки справа в футере (по умолчанию — «Закрыть»). */
+  actions?: ReactNode;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -180,9 +183,11 @@ export function SettingsSplitDialog({
 
         <DialogFooter className="shrink-0 items-center">
           {danger ? <div className="mr-auto">{danger}</div> : null}
-          <Button variant="ghost" onClick={onClose}>
-            {ui.common.close}
-          </Button>
+          {actions ?? (
+            <Button variant="ghost" onClick={onClose}>
+              {ui.common.close}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

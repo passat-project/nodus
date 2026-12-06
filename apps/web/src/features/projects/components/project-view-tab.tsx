@@ -79,23 +79,38 @@ export function ProjectViewTab({
   const { data: definitions } = useCustomFieldDefinitions(
     view.entity === 'folder' ? 'node' : view.entity === 'registry_row' ? 'registry' : view.entity,
   );
+  const { data: nodeKinds } = useNodeKinds();
+  const { data: taskDefsForInd } = useCustomFieldDefinitions('task');
+  const { data: regDefsForInd } = useCustomFieldDefinitions('registry');
+  const folderIndicators = useMemo(
+    () =>
+      view.entity === 'folder' ? (nodeKinds ?? []).flatMap((k) => k.indicators ?? []) : undefined,
+    [view.entity, nodeKinds],
+  );
+  const indicatorCfDefs = useMemo(
+    () => [...(taskDefsForInd ?? []), ...(regDefsForInd ?? [])],
+    [taskDefsForInd, regDefsForInd],
+  );
   const definitionList = useMemo(() => definitions ?? [], [definitions]);
-  const saved = useMemo(() => sanitizeSavedViewExt(view, definitionList), [view, definitionList]);
+  const saved = useMemo(
+    () => sanitizeSavedViewExt(view, definitionList, folderIndicators),
+    [view, definitionList, folderIndicators],
+  );
   const toolbar = useListToolbar(viewKey, view.entity === 'task' ? taskBuiltinPresets : []);
   const ext = useListExt();
   const search = useDebouncedValue(toolbar.query.trim(), 250);
 
-  // Применение сохранённой настройки — на монтирование вкладки и приход
-  // реестра атрибутов (до него предикаты cf.* не собрать); правки панели
-  // живут в сессии, refetch вида их не сбрасывает (ключ — состав реестра);
-  // правка настроек в окне (PATCH) применяется сразу — её содержание входит
-  // в ключ, refetch без изменений тот же ключ даёт.
   const savedRef = useRef(saved);
   savedRef.current = saved;
-  // Панель открывается только из того, что она выражает без потерь
-  // (`splitViewFilter`); остальное — база вида (#1076, ревью).
-  const viewFilterRef = useRef(splitViewFilter(saved.filter, definitionList));
-  viewFilterRef.current = splitViewFilter(saved.filter, definitionList);
+  const viewFilterRef = useRef(
+    splitViewFilter(saved.filter, definitionList, folderIndicators, indicatorCfDefs),
+  );
+  viewFilterRef.current = splitViewFilter(
+    saved.filter,
+    definitionList,
+    folderIndicators,
+    indicatorCfDefs,
+  );
   const savedSettingsKey = JSON.stringify([
     saved.filter,
     saved.sort,
@@ -103,7 +118,7 @@ export function ProjectViewTab({
     saved.totals,
     saved.columns.map((column) => column.field),
   ]);
-  const applyKey = `${view.id}|${savedSettingsKey}|${definitionList.map((d) => d.id).join(',')}`;
+  const applyKey = `${view.id}|${savedSettingsKey}|${definitionList.map((d) => d.id).join(',')}|${(folderIndicators ?? []).map((i) => i.id).join(',')}`;
   const fields = useFieldsOf(view.entity === 'registry_row' ? 'task' : view.entity);
   const fieldsRef = useRef(fields);
   fieldsRef.current = fields;
@@ -126,27 +141,26 @@ export function ProjectViewTab({
 
   const defs = useFilterDefsOfEntity(view.entity);
   const split = useMemo(
-    () => splitAttributeFilter(toolbar.filters, definitionList),
-    [toolbar.filters, definitionList],
+    () => splitAttributeFilter(toolbar.filters, definitionList, folderIndicators, indicatorCfDefs),
+    [toolbar.filters, definitionList, folderIndicators, indicatorCfDefs],
   );
-  // База вида (type_is и др., непереводимые панелью) + панельные предикаты
-  // (потолок конъюнкции — 10, как у выборки #635).
-  // Без дублей (#1076): панель открыта из сохранённого вида, поэтому
-  // представимое панелью (атрибуты, стадия, состояние) берётся из НЕЁ, а из
-  // вида — только база, которой в панели нет (тип записи и т.п.).
   const viewFilter = useMemo(
-    () => splitViewFilter(saved.filter, definitionList),
-    [saved.filter, definitionList],
+    () => splitViewFilter(saved.filter, definitionList, folderIndicators, indicatorCfDefs),
+    [saved.filter, definitionList, folderIndicators, indicatorCfDefs],
   );
   const basePredicates = viewFilter.base;
-  // Что сохранится в вид И что уходит в серверную выборку — один набор:
-  // база + атрибуты + стадия + состояние панели. Иначе стадия и состояние
-  // фильтровались бы только на клиенте, а итоги, группы, страницы и CSV
-  // считались бы по нефильтрованной выборке (#1076, ревью).
   const persistedFilter = useMemo(
     () =>
-      [...basePredicates, ...persistablePredicates(toolbar.filters, definitionList)].slice(0, 10),
-    [basePredicates, toolbar.filters, definitionList],
+      [
+        ...basePredicates,
+        ...persistablePredicates(
+          toolbar.filters,
+          definitionList,
+          folderIndicators,
+          indicatorCfDefs,
+        ),
+      ].slice(0, 10),
+    [basePredicates, toolbar.filters, definitionList, folderIndicators, indicatorCfDefs],
   );
   const filterPredicates = persistedFilter;
   const dirty =
@@ -166,12 +180,6 @@ export function ProjectViewTab({
     [ext.params, filterPredicates],
   );
 
-  const { data: nodeKinds } = useNodeKinds();
-  const folderIndicators = useMemo(
-    () =>
-      view.entity === 'folder' ? (nodeKinds ?? []).flatMap((k) => k.indicators ?? []) : undefined,
-    [view.entity, nodeKinds],
-  );
   const groupFields = useMemo(
     () => groupFieldOptions(view.entity, definitionList, folderIndicators),
     [view.entity, definitionList, folderIndicators],

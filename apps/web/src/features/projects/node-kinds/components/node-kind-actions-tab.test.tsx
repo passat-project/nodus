@@ -21,6 +21,9 @@ vi.mock('../../../../shared/api-client.js', () => ({
 vi.mock('../../../../shared/api/roles.js', () => ({
   useRoles: () => ({ data: [{ id: 'role-1', name: 'ГИП' }] }),
 }));
+vi.mock('../../../../shared/api/node-kinds.js', () => ({
+  useNodeKinds: () => ({ data: [] }),
+}));
 vi.mock('../../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({
     data: [{ id: 'cf-1', name: 'Номер', type: 'text', settings: {} }],
@@ -80,17 +83,28 @@ describe('NodeKindActionsTab (#865)', () => {
       target: { value: 'Отправить' },
     });
 
-    // Добавляем решающего «Все с доступом» и «Роль портала».
+    // Раздел «Кто может нажать»: добавляем решающего «Все участники проекта» и «Роль портала».
+    fireEvent.click(
+      screen.getByRole('tab', { name: new RegExp(ui.nodeKinds.actions.sectionDeciders) }),
+    );
     fireEvent.click(
       screen.getByRole('button', { name: ui.nodeKinds.actions.deciderProjectViewers }),
     );
     fireEvent.click(screen.getByRole('button', { name: ui.nodeKinds.actions.deciderPortalRole }));
 
-    // Включаем окно и выбираем поле.
+    // Разделы «Условия показа» и «Проверки» доступны в центральном диалоге.
+    fireEvent.click(screen.getByRole('tab', { name: ui.nodeKinds.actions.sectionConditions }));
+    expect(screen.getByText(ui.automation.settings.showConditionsEmpty)).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: ui.nodeKinds.actions.sectionValidators }));
+    expect(screen.getByText(ui.automation.settings.customEmpty)).toBeTruthy();
+
+    // Раздел «Окно»: включаем окно и выбираем поле.
+    fireEvent.click(screen.getByRole('tab', { name: ui.nodeKinds.actions.sectionWindow }));
     fireEvent.click(screen.getByRole('switch'));
     fireEvent.click(screen.getByRole('button', { name: 'Номер' }));
 
-    // Добавляем шаги: создать задачу и записать в реестр.
+    // Раздел «Шаги»: добавляем шаги создать задачу и записать в реестр.
+    fireEvent.click(screen.getByRole('tab', { name: ui.nodeKinds.actions.sectionSteps }));
     fireEvent.click(screen.getByRole('button', { name: ui.nodeKinds.actions.addStepCreateTask }));
     const addRegBtn = await screen.findByRole('button', {
       name: ui.nodeKinds.actions.addStepAddRegistryRow,

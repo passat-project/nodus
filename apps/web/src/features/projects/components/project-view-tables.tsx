@@ -11,6 +11,7 @@ import {
 import { useCustomFieldFilterDefs } from '../../../shared/custom-fields/filter-defs.js';
 import { DataTable } from '../../../shared/views/data-table.js';
 import { useFolderTableFields } from '../../../shared/views/folder-table-fields.js';
+import { useFolderIndicatorFilterDefs } from '../../../shared/views/folder-indicator-filter-defs.js';
 import type { ActiveListFilter, FilterState } from '../../../shared/views/list-filters.js';
 import {
   folderRowValue,
@@ -187,7 +188,9 @@ export function ProjectViewFoldersTable({
 }: ViewTableProps) {
   const query = useProjectFolderPages(projectId, extParams);
   const items = useMemo(() => query.data?.pages.flatMap((page) => page.items) ?? [], [query.data]);
-  const defs = useCustomFieldFilterDefs('node', customFieldValuesOf);
+  const fieldDefs = useCustomFieldFilterDefs('node', customFieldValuesOf);
+  const indicatorDefs = useFolderIndicatorFilterDefs();
+  const defs = useMemo(() => [...indicatorDefs, ...fieldDefs], [indicatorDefs, fieldDefs]);
   const filter = useMemo<ActiveListFilter<FolderListItem>>(
     () => ({
       defs: defs.filter((d) => clientDefs.some((c) => c.id === d.id)),

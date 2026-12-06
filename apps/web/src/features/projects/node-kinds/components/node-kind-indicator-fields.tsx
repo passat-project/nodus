@@ -1,11 +1,11 @@
 import {
   customFieldKey,
   ui,
-  type ConditionPredicate,
   type CustomFieldDefinition,
   type FolderIndicatorDef,
   type FolderIndicatorPointerMode,
   type FolderIndicatorTaskOrder,
+  type ProcessType,
 } from '@nodus/contracts';
 import {
   Select,
@@ -15,6 +15,7 @@ import {
   SelectValue,
 } from '@nodus/ui/components/select';
 
+import { PredicateListEditor } from '../../../../shared/conditions/predicate-list-editor.js';
 import { PanelField } from '../../../../shared/ui/panel/panel-kit.js';
 
 /** Секции специфических настроек указателя или сводки показателя (#865). */
@@ -23,16 +24,25 @@ export function NodeKindIndicatorModeFields({
   canSetup,
   taskFields,
   regFields,
+  taskTypes,
   onChange,
 }: {
   draft: FolderIndicatorDef;
   canSetup: boolean;
   taskFields: readonly CustomFieldDefinition[];
   regFields: readonly CustomFieldDefinition[];
+  taskTypes: readonly ProcessType[];
   onChange: (next: FolderIndicatorDef) => void;
 }) {
   const s = ui.nodeKinds.indicators;
-  const fieldsForSource = draft.source.kind === 'folder_tasks' ? taskFields : regFields;
+  const fieldsForSource =
+    draft.source.kind === 'folder_tasks'
+      ? taskFields
+      : regFields.filter((f) =>
+          f.bindings.registryIds.includes(
+            draft.source.kind === 'registry_rows' ? draft.source.registryId : '',
+          ),
+        );
   const numericFields = fieldsForSource.filter(
     (f) => f.type === 'number' || f.type === 'duration' || f.type === 'money' || f.type === 'date',
   );
@@ -192,29 +202,21 @@ export function NodeKindIndicatorModeFields({
       {(draft.aggregate.fn === 'ratio' || draft.aggregate.fn === 'all') &&
       draft.source.kind === 'folder_tasks' ? (
         <PanelField label={s.fieldMatch}>
-          <Select
-            value={matchPresetKey(draft.aggregate.match)}
-            disabled={!canSetup}
-            onValueChange={(preset) =>
+          <PredicateListEditor
+            predicates={draft.aggregate.match}
+            targetModule="task"
+            definitions={taskFields}
+            taskTypes={taskTypes}
+            contextTypeIds={draft.source.typeIds}
+            readOnly={!canSetup}
+            emptyHint={s.matchEmpty}
+            onChange={(match) =>
               onChange({
                 ...draft,
-                aggregate: {
-                  ...draft.aggregate,
-                  match: matchPredicatesFromPreset(preset),
-                } as typeof draft.aggregate,
+                aggregate: { ...draft.aggregate, match } as typeof draft.aggregate,
               })
             }
-          >
-            <SelectTrigger className="h-8 w-full text-sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper">
-              <SelectItem value="result_issued">{s.predicateResultIssued}</SelectItem>
-              <SelectItem value="closed">{s.predicateStateClosed}</SelectItem>
-              <SelectItem value="success">{s.predicateOutcomeSuccess}</SelectItem>
-              <SelectItem value="active">{s.predicateStateActive}</SelectItem>
-            </SelectContent>
-          </Select>
+          />
         </PanelField>
       ) : null}
 
@@ -250,27 +252,4 @@ export function NodeKindIndicatorModeFields({
       ) : null}
     </>
   );
-}
-
-function matchPresetKey(match: readonly ConditionPredicate[]): string {
-  const first = match[0];
-  if (!first) return 'result_issued';
-  if (first.kind === 'result_issued') return 'result_issued';
-  if (first.kind === 'system_state' && first.state === 'closed') return 'closed';
-  if (first.kind === 'system_state' && first.state === 'active') return 'active';
-  if (first.kind === 'outcome' && first.outcome === 'success') return 'success';
-  return 'result_issued';
-}
-
-function matchPredicatesFromPreset(preset: string): ConditionPredicate[] {
-  switch (preset) {
-    case 'closed':
-      return [{ kind: 'system_state', state: 'closed' }];
-    case 'active':
-      return [{ kind: 'system_state', state: 'active' }];
-    case 'success':
-      return [{ kind: 'outcome', outcome: 'success' }];
-    default:
-      return [{ kind: 'result_issued' }];
-  }
 }

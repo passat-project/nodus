@@ -71,19 +71,32 @@ describe('NodeKindIndicatorsTab (#865)', () => {
     mutate.mockClear();
   });
 
-  it('показывает пустое состояние, открывает панель создания и сохраняет новый показатель', () => {
+  it('показывает пустое состояние, открывает центральное окно создания, переключает разделы и сохраняет', () => {
     renderTab({ ...KIND, indicators: [] });
     expect(screen.getByText(ui.nodeKinds.screen.metricsEmpty)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: ui.nodeKinds.indicators.add }));
     const input = screen.getByPlaceholderText(ui.nodeKinds.indicators.namePlaceholder);
     fireEvent.change(input, { target: { value: 'Новый показатель' } });
+
+    // Проверяем разделы центрального SettingsSplitDialog: «Условия отбора» и «Отображение».
+    fireEvent.click(screen.getByRole('tab', { name: ui.nodeKinds.indicators.sectionWhere }));
+    expect(screen.getByText(ui.nodeKinds.indicators.whereEmpty)).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: ui.nodeKinds.indicators.sectionDisplay }));
+    fireEvent.click(screen.getByRole('switch'));
+
     fireEvent.click(screen.getByRole('button', { name: ui.nodeKinds.indicators.save }));
 
     expect(mutate).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 'kind-1',
-        indicators: [expect.objectContaining({ name: 'Новый показатель', kind: 'pointer' })],
+        indicators: [
+          expect.objectContaining({
+            name: 'Новый показатель',
+            kind: 'pointer',
+            showInTree: true,
+          }),
+        ],
       }),
     );
   });
