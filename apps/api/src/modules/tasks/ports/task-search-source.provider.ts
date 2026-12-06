@@ -44,11 +44,20 @@ export class TaskSearchSourceProvider implements SearchSourceProvider {
   constructor(private readonly prisma: PrismaService) {}
 
   async load(ids: string[]): Promise<SearchSourceDocument[]> {
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length === 0) return [];
     const rows = await this.prisma.task.findMany({
-      where: { id: { in: [...new Set(ids)] } },
+      where: { id: { in: uniqueIds } },
       select: taskSelect,
     });
-    return rows.map(toDocument);
+    const docs = rows.map(toDocument);
+    const foundIds = new Set(rows.map((row) => row.id));
+    for (const id of uniqueIds) {
+      if (!foundIds.has(id)) {
+        docs.push({ type: 'task', id, deleted: true, sourceUpdatedAt: new Date() });
+      }
+    }
+    return docs;
   }
 
   async scan(after: SearchScanCursor | null, limit: number): Promise<SearchScanPage> {

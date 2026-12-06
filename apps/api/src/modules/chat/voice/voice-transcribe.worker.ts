@@ -3,6 +3,7 @@ import { Worker } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
+import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import {
   VOICE_TRANSCRIBE_QUEUE,
@@ -20,7 +21,7 @@ import { VoiceTranscribeService } from './voice-transcribe.service.js';
  */
 @Injectable()
 export class VoiceTranscribeWorker implements OnModuleInit, OnModuleDestroy {
-  private readonly connection: Redis;
+  private connection?: Redis;
   private worker?: Worker<VoiceTranscribeJobData>;
 
   constructor(
@@ -28,6 +29,10 @@ export class VoiceTranscribeWorker implements OnModuleInit, OnModuleDestroy {
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(VoiceTranscribeWorker.name);
+  }
+
+  onModuleInit(): void {
+    if (isWorkersDisabled()) return;
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
     this.connection = createRedisClient(
@@ -36,9 +41,6 @@ export class VoiceTranscribeWorker implements OnModuleInit, OnModuleDestroy {
       { maxRetriesPerRequest: null },
       { heartbeat: false },
     );
-  }
-
-  onModuleInit(): void {
     this.worker = new Worker<VoiceTranscribeJobData>(
       VOICE_TRANSCRIBE_QUEUE,
       async (job) => {
@@ -81,6 +83,6 @@ export class VoiceTranscribeWorker implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
-    this.connection.disconnect();
+    this.connection?.disconnect();
   }
 }

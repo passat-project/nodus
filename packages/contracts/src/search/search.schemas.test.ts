@@ -60,8 +60,15 @@ describe('searchRequestSchema', () => {
     ).toBe(false);
   });
 
-  it('period — даты YYYY-MM-DD, sort — только два значения', () => {
+  it('period — даты YYYY-MM-DD или ISO-момент, sort — только два значения', () => {
     expect(searchRequestSchema.safeParse({ q: 'труба', from: '2026-11-01' }).success).toBe(true);
+    expect(
+      searchRequestSchema.safeParse({
+        q: 'труба',
+        from: '2026-12-04T21:00:00.000Z',
+        to: '2026-12-05T21:00:00.000Z',
+      }).success,
+    ).toBe(true);
     expect(searchRequestSchema.safeParse({ q: 'труба', from: '01.11.2026' }).success).toBe(false);
     expect(searchRequestSchema.safeParse({ q: 'труба', sort: 'popular' }).success).toBe(false);
   });

@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import type { SearchHit } from '@nodus/contracts';
 
-import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
+import { openCardViaBridge, replaceTopMessengerCard } from '../../../shared/lib/card-bridge.js';
 import {
   stageMessengerConversation,
   stageMessengerThread,
@@ -50,9 +50,13 @@ export function useOpenSearchHit() {
         case 'message': {
           const { conversationId, messageId, threadRootId } = hit.meta;
           stageMessengerConversation(conversationId);
-          if (threadRootId !== null) stageMessengerThread(conversationId, threadRootId);
           useJumpStore.getState().request(conversationId, messageId, threadRootId);
-          openCardViaBridge({ kind: 'messenger', id: conversationId });
+          // Если верхняя карточка — уже мессенджер, подменяем беседу на месте без второго слайдера;
+          // иначе пристаиваем threadRootId (включая null для сброса треда) и открываем карточку (#1264).
+          if (!replaceTopMessengerCard({ conversationId, threadRootId })) {
+            stageMessengerThread(conversationId, threadRootId);
+            openCardViaBridge({ kind: 'messenger', id: conversationId });
+          }
           return;
         }
       }

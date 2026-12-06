@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Calendar,
@@ -14,6 +14,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useProjectsList } from '../../../shared/api/projects-list.js';
+import { useAuthStore } from '../../../shared/auth-store.js';
 import { focusComposerWhenFree } from '../../../shared/chat/composer-focus.js';
 import { AnimatedPopoverBody } from '../../../shared/ui/animated-popover-body.js';
 import { ProjectIdentityIcon } from '../../../shared/ui/project-identity-icon.js';
@@ -46,14 +47,17 @@ export function SearchFiltersPopover() {
 
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<FilterView>('root');
+  const contentRef = useRef<HTMLDivElement | null>(null);
 
-  const hasProjects = projectsAvailable();
-  const projects = useProjectsList({ enabled: hasProjects });
+  // Реактивная подписка на модули пользователя + ленивая загрузка списка проектов (#1264).
+  const userModules = useAuthStore((state) => state.user?.modules);
+  const hasProjects = projectsAvailable('search', userModules);
+  const projects = useProjectsList({ enabled: hasProjects && (open || projectId !== null) });
   const projectItems = useMemo(() => projects.data?.items ?? [], [projects.data?.items]);
   const selectedProject = projectItems.find((item) => item.id === projectId);
   const periodLabel =
     PERIOD_OPTIONS.find(([value]) => value === period)?.[1] ?? ui.search.filters.anyPeriod;
-  const activeCount = (projectId ? 1 : 0) + (period !== 'any' ? 1 : 0);
+  const activeCount = (hasProjects && projectId ? 1 : 0) + (period !== 'any' ? 1 : 0);
 
   function handleOpenChange(next: boolean) {
     setOpen(next);
@@ -61,6 +65,26 @@ export function SearchFiltersPopover() {
       setView('root');
       focusComposerWhenFree('search:portal');
     }
+  }
+
+  /**
+   * Удерживает фокус внутри открытого поповера после смены шага или исчезновения кнопки:
+   * синхронный перевод + страховочный rAF не дают `document.activeElement` провалиться
+   * в `document.body` и запустить кражу фокуса в `composer-focus.ts` (#1264).
+   */
+  function focusPopoverContent() {
+    contentRef.current?.focus({ preventScroll: true });
+    requestAnimationFrame(() => {
+      if (contentRef.current && !contentRef.current.contains(document.activeElement)) {
+        contentRef.current.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  /** Возврат к корню фильтров с удержанием фокуса внутри поповера (без провала в document.body, #1264). */
+  function returnToRoot() {
+    setView('root');
+    focusPopoverContent();
   }
 
   const headerTitle =
@@ -71,7 +95,7 @@ export function SearchFiltersPopover() {
         : ui.search.filters.button;
 
   return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
+    <Popover modal open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <button
           type="button"
@@ -95,16 +119,18 @@ export function SearchFiltersPopover() {
       </PopoverTrigger>
 
       <PopoverContent
+        ref={contentRef}
+        tabIndex={-1}
         align="start"
         onEscapeKeyDown={(event) => {
           if (view !== 'root') {
             event.preventDefault();
-            setView('root');
+            returnToRoot();
           }
         }}
         className={cn(
           // Ширина меняется только для длинных названий проектов; для «Период» остаётся 280px.
-          'rounded-[14px] p-1.5 transition-[width] duration-200 ease-out',
+          'rounded-[14px] p-1.5 transition-[width] duration-200 ease-out focus:outline-none',
           view === 'project' ? 'w-[420px] max-w-[90vw]' : 'w-[280px]',
         )}
       >
@@ -115,7 +141,7 @@ export function SearchFiltersPopover() {
             {view !== 'root' ? (
               <button
                 type="button"
-                onClick={() => setView('root')}
+                onClick={returnToRoot}
                 aria-label={ui.search.filters.back}
                 className="absolute inset-0 cursor-pointer rounded-lg transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               />
@@ -148,7 +174,10 @@ export function SearchFiltersPopover() {
               {hasProjects ? (
                 <button
                   type="button"
-                  onClick={() => setView('project')}
+                  onClick={() => {
+                    contentRef.current?.focus({ preventScroll: true });
+                    setView('project');
+                  }}
                   className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors hover:bg-accent"
                 >
                   <FolderKanban className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -181,7 +210,10 @@ export function SearchFiltersPopover() {
 
               <button
                 type="button"
-                onClick={() => setView('period')}
+                onClick={() => {
+                  setView('period');
+                  focusPopoverContent();
+                }}
                 className="flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors hover:bg-accent"
               >
                 <Calendar className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -198,6 +230,7 @@ export function SearchFiltersPopover() {
                   onClick={() => {
                     setProjectId(null);
                     setPeriod('any');
+                    focusPopoverContent();
                   }}
                   className="mt-1 flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 >
@@ -214,7 +247,7 @@ export function SearchFiltersPopover() {
               selectedId={projectId}
               onSelect={(id) => {
                 setProjectId(id);
-                setView('root');
+                returnToRoot();
               }}
             />
           ) : null}
@@ -227,7 +260,7 @@ export function SearchFiltersPopover() {
                   type="button"
                   onClick={() => {
                     setPeriod(value);
-                    setView('root');
+                    returnToRoot();
                   }}
                   className={cn(
                     'flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[13px] whitespace-nowrap transition-colors hover:bg-accent',

@@ -73,13 +73,6 @@ export class SearchIndexRepository {
     `);
   }
 
-  /** `--rebuild`: окно неполной выдачи допустимо (только обслуживание). */
-  async clearType(type: SearchSourceType): Promise<void> {
-    await this.prisma.$executeRaw`
-      DELETE FROM search_documents WHERE source_type = ${type}
-    `;
-  }
-
   /** Удаляет все индексированные статьи указанной базы знаний (при архивации БЗ, #1208). */
   async removeBySpace(spaceId: string): Promise<void> {
     await this.prisma.$executeRaw(Prisma.sql`
@@ -92,10 +85,9 @@ export class SearchIndexRepository {
     return this.prisma.searchDocument.count();
   }
 
-  /** Пустой массив — `ARRAY[]::uuid[]` (Prisma.join на пустом списке дал бы
-   *  невалидный SQL). */
+  /** Единый array-параметр `$1::uuid[]` (#1264). */
   private uuidArray(ids: readonly string[]): Prisma.Sql {
     if (ids.length === 0) return Prisma.sql`ARRAY[]::uuid[]`;
-    return Prisma.sql`ARRAY[${Prisma.join(ids)}]::uuid[]`;
+    return Prisma.sql`${[...ids]}::uuid[]`;
   }
 }

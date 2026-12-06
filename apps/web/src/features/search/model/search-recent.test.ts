@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { clearRecentSearches, loadRecentSearches, pushRecentSearch } from './search-recent.js';
 
 describe('недавние запросы поиска (#952)', () => {
   beforeEach(() => localStorage.clear());
+  afterEach(() => vi.restoreAllMocks());
 
   it('хранятся на пользователя: чужой ключ не виден', () => {
     pushRecentSearch('user-a', 'труба');
@@ -42,5 +43,18 @@ describe('недавние запросы поиска (#952)', () => {
   it('битый JSON не роняет чтение', () => {
     localStorage.setItem('nodus-search-recent-v1:user-a', '{не json');
     expect(loadRecentSearches('user-a')).toEqual([]);
+  });
+
+  it('заблокированный localStorage (SecurityError) не роняет чтение, запись и очистку (#1264)', () => {
+    const blocked = () => {
+      throw new DOMException('Storage disabled', 'SecurityError');
+    };
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked);
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked);
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(blocked);
+
+    expect(loadRecentSearches('user-a')).toEqual([]);
+    expect(pushRecentSearch('user-a', 'смета')).toEqual(['смета']);
+    expect(() => clearRecentSearches('user-a')).not.toThrow();
   });
 });

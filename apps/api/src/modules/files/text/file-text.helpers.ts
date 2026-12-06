@@ -50,7 +50,9 @@ export function buildImageOcrData(
     chars += clipped.length;
     pages.push({ page: p.page, text: clipped, source: 'ocr', confidence: p.confidence });
   }
-  const ocrStatus: FileTextOcrStatus = pages.length > 0 ? 'ready' : 'failed';
+  const hasFailed = result.pages.some((p) => Boolean(p.error));
+  const ocrStatus: FileTextOcrStatus =
+    pages.length === 0 ? 'failed' : hasFailed ? 'partial' : 'ready';
   const totalPages = result.totalPages || pages.length || 1;
   const pageInputs: UpsertFileTextPageInput[] = result.pages.map((p) => ({
     page: p.page,
@@ -96,6 +98,27 @@ export function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<
     signal.addEventListener('abort', onAbort, { once: true });
     promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
   });
+}
+
+/** Собирает склеенные выдержки текста по `file_id` с обрезкой до `maxCharsPerFile` (#1264). */
+export function groupFileTextExcerpts(
+  rows: readonly { file_id: string; text: string }[],
+  maxCharsPerFile: number,
+): { fileId: string; excerpt: string }[] {
+  const byFile = new Map<string, string[]>();
+  for (const row of rows) {
+    const clean = row.text.trim();
+    if (!clean) continue;
+    const list = byFile.get(row.file_id) ?? [];
+    list.push(clean);
+    byFile.set(row.file_id, list);
+  }
+  const result: { fileId: string; excerpt: string }[] = [];
+  for (const [fileId, parts] of byFile) {
+    const joined = parts.join('\n').slice(0, maxCharsPerFile).trim();
+    if (joined.length > 0) result.push({ fileId, excerpt: joined });
+  }
+  return result;
 }
 
 /** Строка кэша `file_text_extracts` → ответ контракта `FileTextResponse`. */

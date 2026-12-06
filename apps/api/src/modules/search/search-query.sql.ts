@@ -68,11 +68,15 @@ export interface SearchSqlParams {
 
 const HEADLINE_OPTIONS = `StartSel=${SEARCH_SNIPPET_START},StopSel=${SEARCH_SNIPPET_END},MaxWords=24,MinWords=8,MaxFragments=2`;
 
-/** Фильтры строки до ног: типы модулей, проект, беседа, базы знаний, период, видимость. */
-export function baseFilter(p: SearchSqlParams): Prisma.Sql {
+/** Фильтры строки до ног: типы источников, проект, беседа, базы знаний, период, видимость. */
+export function baseFilter(
+  p: SearchSqlParams,
+  typesOverride?: readonly SearchSourceType[],
+): Prisma.Sql {
   const dates = p.from !== undefined || p.toExclusive !== undefined;
+  const scopeTypes = typesOverride ?? p.enabledTypes;
   return Prisma.sql`
-    doc.source_type = ANY(${[...p.enabledTypes]}::text[])
+    doc.source_type = ANY(${[...scopeTypes]}::text[])
     ${p.projectId ? Prisma.sql`AND doc.project_id = ${p.projectId}::uuid` : Prisma.empty}
     ${p.conversationId ? Prisma.sql`AND doc.conversation_id = ${p.conversationId}::uuid` : Prisma.empty}
     ${p.restrictToKbSpaces ? Prisma.sql`AND doc.source_type = 'kb_page'` : Prisma.empty}
@@ -85,31 +89,34 @@ export function baseFilter(p: SearchSqlParams): Prisma.Sql {
 }
 
 /** Точная нога: полное совпадение title/номера/рег. номера/шифра или префикс.
+ *  `lower(doc.title) LIKE lower(...)` совпадает с expression-индексом
+ *  `search_documents_title_prefix_idx (lower(title) text_pattern_ops)` (#1264);
  *  `regNumber`/`code` — равенство по выражению (btree P0); `lower()` здесь
  *  нельзя — выражение индекса перестанет совпадать (perf-замер P4).
- *  `ESCAPE '\\'` в шаблонной строке TS даёт SQL `ESCAPE '\'`: одинарный
- *  слэш-escape съедался JS-литералом и в SQL уходило `ESCAPE ''` (нашёл
- *  security-аудит #952) — тогда `\%`/`\_` из likePrefixPattern не
- *  экранировали wildcard. */
+ *  `ESCAPE '\\'` в шаблонной строке TS даёт SQL `ESCAPE '\'`. */
 export function exactCondition(
   p: Pick<SearchSqlParams, 'q' | 'likePrefix' | 'digits'>,
 ): Prisma.Sql {
   return Prisma.sql`(
     lower(doc.title) = lower(${p.q})
-    OR doc.title ILIKE ${p.likePrefix} ESCAPE '\\'
+    OR lower(doc.title) LIKE lower(${p.likePrefix}) ESCAPE '\\'
     ${p.digits ? Prisma.sql`OR (doc.source_type = 'task' AND doc.payload->>'number' = ${p.digits})` : Prisma.empty}
     OR doc.payload->>'regNumber' = ${p.q}
     OR doc.payload->>'code' = ${p.q}
   )`;
 }
 
-/** CTE ног и слияние по (source_type, source_id). */
+/** CTE ног и слияние по (source_type, source_id). Внутри ног фильтруем строго по `p.types` ДО `LIMIT` (#1264). */
 function ctePrefix(p: SearchSqlParams): Prisma.Sql {
-  const base = baseFilter(p);
+  const base = baseFilter(p, p.types);
   const attTrgmHits = p.attachmentTrgmHits ?? [];
   const attTrgmLeg = attachmentTrgmLegCteSql(attTrgmHits);
   const attTrgmUnion =
     attTrgmHits.length === 0 ? Prisma.empty : Prisma.sql`UNION ALL SELECT * FROM att_trgm_leg`;
+  const ftsWindowOrder =
+    p.sort === 'newest'
+      ? Prisma.sql`ORDER BY doc.source_created_at DESC, doc.source_id ASC`
+      : Prisma.sql`ORDER BY r DESC, doc.source_id ASC`;
   const counterpartyLeg =
     p.counterpartyIds.length === 0
       ? Prisma.empty
@@ -119,6 +126,7 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
           FROM search_documents doc
           WHERE ${base}
             AND doc.counterparty_id = ANY(${[...p.counterpartyIds]}::uuid[])
+          ORDER BY doc.source_created_at DESC, doc.source_id ASC
           LIMIT 300
         )`;
   const counterpartyUnion =
@@ -130,23 +138,23 @@ function ctePrefix(p: SearchSqlParams): Prisma.Sql {
       FROM search_documents doc
       WHERE ${base}
         AND ${exactCondition(p)}
-      ORDER BY doc.source_created_at DESC
+      ORDER BY doc.source_created_at DESC, doc.source_id ASC
       LIMIT 1000
     ),
     fts_leg AS (
       SELECT ranked.source_type, ranked.source_id,
-             (ranked.r / (ranked.r + 1.0))::float8 AS score_base, 'fts'::text AS leg
+             ranked.r::float8 AS score_base, 'fts'::text AS leg
       FROM (
         SELECT doc.source_type, doc.source_id,
                ts_rank_cd(search_tsv(doc.title, doc.body, doc.keywords), tsq.q, 32) AS r
         FROM search_documents doc, tsq
         WHERE ${base}
           AND search_tsv(doc.title, doc.body, doc.keywords) @@ tsq.q
-        ORDER BY r DESC
+        ${ftsWindowOrder}
         LIMIT 300
       ) ranked
     ),
-    ${filePagesLegSql(base)},
+    ${filePagesLegSql(base, p.sort)},
     trgm_leg AS (
       SELECT doc.source_type, doc.source_id,
              (word_similarity(${p.q}, doc.title) * 0.5)::float8 AS score_base,
@@ -232,7 +240,8 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
              doc.confidential, doc.attachment_file_ids,
              m.exact_leg, m.fts_leg, m.trgm_leg, m.cp_leg,
              LEAST(100000, GREATEST(0, round(
-               m.base
+               10000.0
+               * m.base
                * CASE doc.source_type
                    WHEN 'project' THEN 1.10 WHEN 'employee' THEN 1.10
                    WHEN 'task' THEN 1.05 WHEN 'letter' THEN 1.05 WHEN 'kb_page' THEN 1.05 ELSE 0.95
@@ -241,10 +250,10 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
                * CASE doc.source_type
                    WHEN 'employee' THEN 1.0
                    WHEN 'kb_page' THEN 1.0
-                   WHEN 'message' THEN 0.7 + 0.3 * exp(-EXTRACT(EPOCH FROM (now() - doc.source_created_at)) / 604800.0)
-                   WHEN 'task' THEN 0.7 + 0.3 * exp(-EXTRACT(EPOCH FROM (now() - doc.source_created_at)) / 2592000.0)
-                   WHEN 'letter' THEN 0.7 + 0.3 * exp(-EXTRACT(EPOCH FROM (now() - doc.source_created_at)) / 2592000.0)
-                   ELSE 0.7 + 0.3 * exp(-EXTRACT(EPOCH FROM (now() - doc.source_created_at)) / 7776000.0)
+                   WHEN 'message' THEN 0.7 + 0.3 * exp(-GREATEST(0, EXTRACT(EPOCH FROM (now() - doc.source_created_at))) / 604800.0)
+                   WHEN 'task' THEN 0.7 + 0.3 * exp(-GREATEST(0, EXTRACT(EPOCH FROM (now() - doc.source_created_at))) / 2592000.0)
+                   WHEN 'letter' THEN 0.7 + 0.3 * exp(-GREATEST(0, EXTRACT(EPOCH FROM (now() - doc.source_created_at))) / 2592000.0)
+                   ELSE 0.7 + 0.3 * exp(-GREATEST(0, EXTRACT(EPOCH FROM (now() - doc.source_created_at))) / 7776000.0)
                  END
                * CASE
                    WHEN doc.source_type IN ('task','letter') AND doc.participant_ids @> ARRAY[${p.actorId}]::uuid[]
@@ -260,7 +269,7 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
            s.exact_leg, s.fts_leg, s.trgm_leg, s.cp_leg,
            (
              lower(s.title) = lower(${p.q})
-             OR s.title ILIKE ${p.likePrefix} ESCAPE '\\'
+             OR lower(s.title) LIKE lower(${p.likePrefix}) ESCAPE '\\'
              OR to_tsvector('russian', s.title) @@ tsq.q
            ) AS title_hit,
            (to_tsvector('russian', s.body) @@ tsq.q) AS body_hit,

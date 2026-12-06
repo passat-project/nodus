@@ -60,7 +60,7 @@ export function SearchSortPopover() {
                 handleOpenChange(false);
               }}
               className={cn(
-                'flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13px] whitespace-nowrap transition-colors hover:bg-accent',
+                'flex h-8 w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[13px] whitespace-nowrap transition-colors hover:bg-accent',
                 sort === value && 'bg-accent/70 font-medium text-foreground',
               )}
             >

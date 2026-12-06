@@ -1,11 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { InfiniteData } from '@tanstack/react-query';
 import type { SearchHit, SearchResponse } from '@nodus/contracts';
 
-import { searchHits, searchMeta, searchPath, searchRequestOf } from './search-api.js';
+import {
+  periodToFrom,
+  SEARCH_SEMANTIC_PAGE_SIZE,
+  searchHits,
+  searchMeta,
+  searchPath,
+  searchRequestOf,
+} from './search-api.js';
 
-describe('запрос поиска: стор → wire (#952)', () => {
-  it('period переводится в from по UTC-дню, types — строкой через запятую', () => {
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('запрос поиска: стор → wire (#952, #1264)', () => {
+  it('period переводится в ISO-момент локальной полуночи, types — строкой через запятую', () => {
     const request = searchRequestOf({
       q: '  труба  ',
       types: ['task', 'letter'],
@@ -16,7 +27,7 @@ describe('запрос поиска: стор → wire (#952)', () => {
     expect(request.q).toBe('труба');
     expect(request.types).toEqual(['task', 'letter']);
     expect(request.sort).toBe('newest');
-    expect(request.from).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(request.from).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     const params = new URLSearchParams(searchPath(request).split('?')[1]);
     expect(params.get('types')).toBe('task,letter');
     expect(params.get('projectId')).toBe('40000000-0000-4000-8000-000000000001');
@@ -36,12 +47,37 @@ describe('запрос поиска: стор → wire (#952)', () => {
     expect(searchPath({ ...request, cursor: '20' })).toContain('cursor=20');
   });
 
-  it('mode=semantic и spaceIds передаются в query string (#1252)', () => {
+  it('mode=semantic передаёт limit=25 (весь топ реранкера за 1 запрос) и spaceIds (#1252, #1264)', () => {
     const spaceId = '50000000-0000-4000-8000-000000000001';
     const request = searchRequestOf({ q: 'пожарная', mode: 'semantic', spaceIds: [spaceId] });
+    expect(request.limit).toBe(SEARCH_SEMANTIC_PAGE_SIZE);
     const params = new URLSearchParams(searchPath(request).split('?')[1]);
     expect(params.get('mode')).toBe('semantic');
+    expect(params.get('limit')).toBe('25');
     expect(params.get('spaceIds')).toBe(spaceId);
+  });
+
+  it('period=day («Сегодня») в 00:30 возвращает ISO-момент локальной полуночи (корректно в UTC+3 и UTC, #1264)', () => {
+    vi.useFakeTimers();
+    // 00:30 локального времени: в UTC+3 это ещё 21:30 предыдущего UTC-дня, поэтому
+    // фильтр «Сегодня» передаёт точную локальную полночь в UTC (21:00Z при UTC+3), а не календарную дату.
+    const halfPastMidnight = new Date(2026, 11, 5, 0, 30, 0);
+    const localMidnight = new Date(2026, 11, 5, 0, 0, 0);
+    vi.setSystemTime(halfPastMidnight);
+
+    const request = searchRequestOf({ q: 'смета', period: 'day' });
+    expect(request.from).toBe(localMidnight.toISOString());
+    expect(periodToFrom('day', halfPastMidnight)).toBe(localMidnight.toISOString());
+    expect(periodToFrom('any', halfPastMidnight)).toBeUndefined();
+
+    // Сообщение из 00:15 локального «сегодня» попадает в интервал, а из 23:59 «вчера» — нет.
+    const fromMs = Date.parse(request.from!);
+    expect(new Date(2026, 11, 5, 0, 15, 0).getTime()).toBeGreaterThanOrEqual(fromMs);
+    expect(new Date(2026, 11, 4, 23, 59, 59).getTime()).toBeLessThan(fromMs);
+    // В Минске (UTC+3, offset = -180) локальная полночь 5 дек соответствует 2026-12-04T21:00:00.000Z.
+    if (localMidnight.getTimezoneOffset() === -180) {
+      expect(request.from).toBe('2026-12-04T21:00:00.000Z');
+    }
   });
 
   it('conversationId попадает в путь поиска внутри чата (#956)', () => {
@@ -111,5 +147,37 @@ describe('запрос поиска: стор → wire (#952)', () => {
       totalCapped: false,
       tookMs: null,
     });
+
+    // Деградация на второй странице также поднимает degradedToInstant (#1264).
+    const multiPage = {
+      pages: [
+        {
+          items: [],
+          nextCursor: 'c2',
+          total: 25,
+          totalCapped: false,
+          facets: { types: {} },
+          tookMs: 120,
+          hint: null,
+          mode: 'semantic',
+          semanticAvailable: true,
+          degradedToInstant: false,
+        },
+        {
+          items: [],
+          nextCursor: null,
+          total: 25,
+          totalCapped: false,
+          facets: { types: {} },
+          tookMs: 40,
+          hint: null,
+          mode: 'instant',
+          semanticAvailable: true,
+          degradedToInstant: true,
+        },
+      ],
+      pageParams: [null, 'c2'],
+    } as unknown as InfiniteData<SearchResponse>;
+    expect(searchMeta(multiPage).degradedToInstant).toBe(true);
   });
 });

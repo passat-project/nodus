@@ -1,7 +1,12 @@
+import { createHash } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { SearchSourceType } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
+import {
+  AI_SEARCH_TIMEOUTS,
+  type AiSearchTimeouts,
+} from '../../../core/ports/ai-search-priority-gate.port.js';
 import {
   EMBEDDING_PROVIDER,
   type EmbeddingProvider,
@@ -33,22 +38,57 @@ export interface ProcessSourceEmbedResult {
 
 /** Максимальное число автоматических перезапусков при конкурентном изменении документа во время расчёта векторов. */
 const MAX_TOCTOU_RETRIES = 1;
+/** Интерактивный таймаут эмбеддинга запроса RAG Базы знаний (`searchKbChunks`, мс, #1264). */
+const KB_SEMANTIC_EMBED_TIMEOUT_MS = 5_000;
 
 /** Составной ключ чанка внутри одного источника `(file_id | root) + chunk_index`. */
 function chunkIdentityKey(fileId: string | null, chunkIndex: number): string {
   return `${fileId ?? 'root'}:${chunkIndex}`;
 }
 
-/** Проверяет, не изменились ли версия или список вложений источника за время расчёта эмбеддингов. */
+/** Вычисляет контрольный отпечаток текстового контента источника (ловит voice transcript / OCR без смены updatedAt, #1264). */
+function snapshotContentDigest(doc: {
+  title?: string;
+  body?: string;
+  chunkPrimaryText?: string | null;
+  chunkMarkdown?: string | null;
+}): string {
+  return createHash('sha256')
+    .update(doc.title ?? '')
+    .update('\0')
+    .update(doc.body ?? '')
+    .update('\0')
+    .update(doc.chunkPrimaryText ?? '')
+    .update('\0')
+    .update(doc.chunkMarkdown ?? '')
+    .digest('hex');
+}
+
+/** Проверяет, не изменились ли версия, список вложений или контент источника за время расчёта эмбеддингов (#1264). */
 function isSameSourceSnapshot(
-  prev: { sourceUpdatedAt: Date; attachmentFileIds?: readonly string[] },
-  next: { sourceUpdatedAt: Date; attachmentFileIds?: readonly string[] },
+  prev: {
+    sourceUpdatedAt: Date;
+    attachmentFileIds?: readonly string[];
+    title?: string;
+    body?: string;
+    chunkPrimaryText?: string | null;
+    chunkMarkdown?: string | null;
+  },
+  next: {
+    sourceUpdatedAt: Date;
+    attachmentFileIds?: readonly string[];
+    title?: string;
+    body?: string;
+    chunkPrimaryText?: string | null;
+    chunkMarkdown?: string | null;
+  },
 ): boolean {
   if (prev.sourceUpdatedAt.getTime() !== next.sourceUpdatedAt.getTime()) return false;
   const prevFiles = [...new Set(prev.attachmentFileIds ?? [])].sort();
   const nextFiles = [...new Set(next.attachmentFileIds ?? [])].sort();
   if (prevFiles.length !== nextFiles.length) return false;
-  return prevFiles.every((id, idx) => id === nextFiles[idx]);
+  if (!prevFiles.every((id, idx) => id === nextFiles[idx])) return false;
+  return snapshotContentDigest(prev) === snapshotContentDigest(next);
 }
 
 /**
@@ -69,6 +109,7 @@ export class SearchEmbedService implements KbSemanticChunkReader {
     @Inject(EMBEDDING_PROVIDER) private readonly embeddings: EmbeddingProvider,
     private readonly logger: PinoLogger,
     @Optional() @Inject(FILE_TEXT_READER) private readonly fileTexts?: FileTextReader,
+    @Optional() @Inject(AI_SEARCH_TIMEOUTS) private readonly timeouts?: AiSearchTimeouts,
   ) {
     this.logger.setContext(SearchEmbedService.name);
   }
@@ -83,6 +124,7 @@ export class SearchEmbedService implements KbSemanticChunkReader {
     sourceId: string,
     signal?: AbortSignal,
     attempt = 0,
+    vectorCache = new Map<string, number[]>(),
   ): Promise<ProcessSourceEmbedResult> {
     const provider = this.registry.get(sourceType);
     if (!provider) {
@@ -117,13 +159,17 @@ export class SearchEmbedService implements KbSemanticChunkReader {
       return { status: 'unchanged', embedded: 0, skipped, deleted: 0 };
     }
 
-    const vectors =
-      toEmbed.length > 0
-        ? await this.embeddings.embedDocuments(
-            toEmbed.map((chunk) => chunk.embeddingInput),
-            signal,
-          )
-        : [];
+    // При TOCTOU-повторе переиспользуем уже посчитанные векторы с тем же SHA-256 (#1264).
+    const uncached = toEmbed.filter((chunk) => !vectorCache.has(chunk.contentSha256));
+    if (uncached.length > 0) {
+      const computed = await this.embeddings.embedDocuments(
+        uncached.map((chunk) => chunk.embeddingInput),
+        signal,
+      );
+      for (let i = 0; i < uncached.length; i++) {
+        vectorCache.set(uncached[i]!.contentSha256, computed[i]!);
+      }
+    }
 
     // Защита от TOCTOU (ADR-0050): пока шёл расчёт эмбеддингов, источник мог стать
     // конфиденциальным, удалиться или сменить список вложений — перепроверяем строго ДО записи.
@@ -135,16 +181,19 @@ export class SearchEmbedService implements KbSemanticChunkReader {
       }
       if (!isSameSourceSnapshot(doc, fresh)) {
         if (attempt < MAX_TOCTOU_RETRIES) {
-          return this.processSource(sourceType, sourceId, signal, attempt + 1);
+          return this.processSource(sourceType, sourceId, signal, attempt + 1, vectorCache);
         }
-        return { status: 'unchanged', embedded: 0, skipped, deleted: 0 };
+        // Не теряем правку молча: бросаем ошибку, чтобы BullMQ повторил задачу с backoff (#1264).
+        throw new Error(
+          `Concurrent source update during embedding for ${sourceType}:${sourceId} after ${attempt + 1} attempts`,
+        );
       }
     }
 
-    const upserts: SearchChunkUpsertItem[] = toEmbed.map((chunk, idx) => ({
+    const upserts: SearchChunkUpsertItem[] = toEmbed.map((chunk) => ({
       ...chunk,
       embeddingModel: activeModel,
-      embedding: vectors[idx]!,
+      embedding: vectorCache.get(chunk.contentSha256)!,
     }));
 
     await this.chunksRepo.syncSourceChunks(upserts, deleteIds);
@@ -173,7 +222,12 @@ export class SearchEmbedService implements KbSemanticChunkReader {
     if (!query || input.readableSpaceIds.length === 0 || !this.embeddings.isAvailable()) {
       return [];
     }
-    const queryVector = await this.embeddings.embedQuery(query, input.signal);
+    const embedTimeoutMs = this.timeouts?.embedQueryTimeoutMs ?? KB_SEMANTIC_EMBED_TIMEOUT_MS;
+    const timeoutSignal = AbortSignal.timeout(embedTimeoutMs);
+    const effectiveSignal = input.signal
+      ? AbortSignal.any([input.signal, timeoutSignal])
+      : timeoutSignal;
+    const queryVector = await this.embeddings.embedQuery(query, effectiveSignal);
     return this.chunksRepo.searchKbChunksByVector({
       queryVector,
       spaceIds: input.readableSpaceIds,

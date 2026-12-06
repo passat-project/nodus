@@ -2,7 +2,9 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import { ErrorCode, type FileTextResponse } from '@nodus/contracts';
 
+import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { FileAccessRegistry } from '../../../core/ports/file-access.registry.js';
 import { OCR_PROVIDER, type OcrProvider } from '../../../core/ports/ocr-provider.port.js';
 import { FilesRepository, type FileObjectRow } from '../files.repository.js';
 import { OfficeSessionService } from '../office/office-session.service.js';
@@ -21,6 +23,7 @@ import {
   readLimitedBuffer,
 } from './file-text.helpers.js';
 import { FileTextPagesRepository } from './file-text-pages.repository.js';
+import { persistImageTextExtract, persistNativeTextExtract } from './file-text-persist.helpers.js';
 import { detectOcrFileKind, magicMatchesImage } from './file-text.triage.js';
 
 /**
@@ -55,6 +58,8 @@ export class FileTextService {
     private readonly logger: PinoLogger,
     @Optional() private readonly pagesRepo?: FileTextPagesRepository,
     @Optional() @Inject(OCR_PROVIDER) private readonly ocr?: OcrProvider,
+    @Optional() private readonly txRunner?: TransactionRunner,
+    @Optional() private readonly accessRegistry?: FileAccessRegistry,
   ) {
     this.logger.setContext(FileTextService.name);
   }
@@ -69,7 +74,13 @@ export class FileTextService {
       throw new DomainException(ErrorCode.FILE_QUARANTINED, 'File is quarantined', undefined, 410);
     }
     const cached = await this.repo.findTextExtract(file.id);
-    if (cached && cached.version === file.version) return extractRowToResponse(file, cached);
+    // Пустая запись `ocrStatus = 'failed'` после временного сбоя фонового triage не должна
+    // отравлять on-demand извлечение для ИИ-ассистента (#1264).
+    const isEmptyFailedStub =
+      cached?.ocrStatus === 'failed' && Array.isArray(cached.pages) && cached.pages.length === 0;
+    if (cached && cached.version === file.version && !isEmptyFailedStub) {
+      return extractRowToResponse(file, cached);
+    }
     if (file.size > FILE_TEXT_LIMITS.maxBytes) {
       throw new DomainException(
         ErrorCode.FILE_TEXT_TOO_LARGE,
@@ -193,30 +204,26 @@ export class FileTextService {
     const extracted = await extractAttachmentText(buffer, attachmentKind!, signal);
     // Перепроверяем конфиденциальность после разбора: письмо могли скрыть во время работы.
     if ((await this.office.resolveAccess(file.id, userId)).textDenied) throw this.forbiddenError();
-    await this.repo.saveTextExtract({
-      fileId: file.id,
-      version: file.version,
-      kind: extracted.kind,
-      pages: extracted.pages,
-      totalPages: extracted.totalPages,
-      chars: extracted.chars,
-      truncated: extracted.truncated,
-      scannedPages: extracted.scannedPages,
-    });
-    if (this.pagesRepo) {
-      const scannedSet = new Set(extracted.scannedPages);
-      await this.pagesRepo.upsertPages(
-        file.id,
-        file.version,
-        extracted.pages.map((p) => ({
-          page: p.page,
-          text: p.text,
-          source: 'native' as const,
-          confidence: null,
-          ocrStatus: scannedSet.has(p.page) ? ('skipped' as const) : ('ready' as const),
-        })),
-      );
-    }
+    const scannedSet = new Set(extracted.scannedPages);
+    const nativePages = extracted.pages.map((p) => ({
+      page: p.page,
+      text: p.text,
+      source: 'native' as const,
+      confidence: null,
+      ocrStatus: scannedSet.has(p.page) ? ('skipped' as const) : ('ready' as const),
+    }));
+    await persistNativeTextExtract(
+      {
+        repo: this.repo,
+        pagesRepo: this.pagesRepo,
+        txRunner: this.txRunner,
+        accessRegistry: this.accessRegistry,
+        onDenied: () => this.forbiddenError(),
+      },
+      file,
+      extracted,
+      nativePages,
+    );
     this.logger.info(
       {
         fileId: file.id,
@@ -271,21 +278,18 @@ export class FileTextService {
       throw error;
     }
     if ((await this.office.resolveAccess(file.id, userId)).textDenied) throw this.forbiddenError();
-    const { response, pageInputs, ocrStatus } = buildImageOcrData(file, result);
-    if (this.pagesRepo) {
-      await this.pagesRepo.upsertPages(file.id, file.version, pageInputs);
-      await this.pagesRepo.saveExtractSummary({
-        fileId: file.id,
-        version: file.version,
-        kind: 'image',
-        pages: response.pages,
-        totalPages: response.totalPages,
-        chars: response.chars,
-        truncated: response.truncated,
-        scannedPages: response.scannedPages,
-        ocrStatus,
-      });
-    }
+    const imageData = buildImageOcrData(file, result);
+    await persistImageTextExtract(
+      {
+        pagesRepo: this.pagesRepo,
+        txRunner: this.txRunner,
+        accessRegistry: this.accessRegistry,
+        onDenied: () => this.forbiddenError(),
+      },
+      file,
+      imageData,
+    );
+    const { response } = imageData;
     this.logger.info(
       {
         fileId: file.id,

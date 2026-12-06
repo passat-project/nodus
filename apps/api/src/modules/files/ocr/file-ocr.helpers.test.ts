@@ -30,7 +30,7 @@ describe('file-ocr.helpers', () => {
     expect(partial.ocrStatus).toBe('partial');
     expect(partial.scannedPages).toEqual([2]);
 
-    const ready = buildExtractSummaryFromPages({
+    const partialFailed = buildExtractSummaryFromPages({
       fileId: 'f1',
       version: 1,
       kind: 'pdf',
@@ -40,8 +40,22 @@ describe('file-ocr.helpers', () => {
         { page: 2, text: '', source: 'ocr', confidence: null, ocrStatus: 'failed' },
       ],
     });
-    expect(ready.ocrStatus).toBe('ready');
-    expect(ready.scannedPages).toEqual([2]);
+    // С #1264 документ с частью упавших страниц остаётся в `partial`, чтобы бэкфилл добил failed-страницы.
+    expect(partialFailed.ocrStatus).toBe('partial');
+    expect(partialFailed.scannedPages).toEqual([2]);
+
+    const allReady = buildExtractSummaryFromPages({
+      fileId: 'f1',
+      version: 1,
+      kind: 'pdf',
+      totalPages: 2,
+      pages: [
+        { page: 1, text: 'Страница 1', source: 'ocr', confidence: 0.95, ocrStatus: 'ready' },
+        { page: 2, text: 'Страница 2', source: 'ocr', confidence: 0.92, ocrStatus: 'ready' },
+      ],
+    });
+    expect(allReady.ocrStatus).toBe('ready');
+    expect(allReady.scannedPages).toEqual([]);
   });
 
   it('cloneDuplicatePages и classifyPdfPages корректно готовят страницы к записи', () => {

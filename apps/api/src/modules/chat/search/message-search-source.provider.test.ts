@@ -256,4 +256,56 @@ describe('MessageSearchSourceProvider (#1241)', () => {
       expect(doc.body).not.toContain('Секретный расчёт');
     }
   });
+
+  it('исключает из обычного чата ранее пересланный файл, ставший запрещённым по FileAccessRegistry (ADR-0050, #1264)', async () => {
+    const now = new Date('2026-12-05T12:00:00.000Z');
+    const deniedFileId = '88888888-8888-4888-8888-888888888888';
+    const prisma = {
+      message: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'msg-forwarded',
+            conversationId: 'conv-group',
+            seq: 5n,
+            authorId: 'user-1',
+            text: 'Переслал договор в общий чат',
+            threadRootId: null,
+            createdAt: now,
+            editedAt: null,
+            deletedAt: null,
+            obliterated: false,
+            conversation: { type: 'group', letterId: null, taskId: null },
+            attachments: [
+              {
+                fileId: deniedFileId,
+                name: 'dogovor.pdf',
+                kind: 'file',
+                mime: 'application/pdf',
+                transcriptText: null,
+              },
+            ],
+          },
+        ]),
+      },
+    };
+    const fileTexts = { excerpts: vi.fn(async () => []) };
+    const fileAccess = { filterTextDenied: vi.fn(async () => new Set([deniedFileId])) };
+
+    const provider = new MessageSearchSourceProvider(
+      prisma as never,
+      fileTexts as never,
+      undefined,
+      undefined,
+      fileAccess as never,
+    );
+    const docs = await provider.load(['msg-forwarded']);
+    expect(fileAccess.filterTextDenied).toHaveBeenCalledWith([deniedFileId]);
+    expect(fileTexts.excerpts).not.toHaveBeenCalled();
+    const doc = docs[0]!;
+    expect('deleted' in doc).toBe(false);
+    if (!('deleted' in doc)) {
+      expect(doc.attachmentFileIds).toEqual([]);
+      expect(doc.payload['primaryTextLen']).toBe('Переслал договор в общий чат'.length);
+    }
+  });
 });

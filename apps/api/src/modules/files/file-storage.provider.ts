@@ -96,7 +96,12 @@ export class FileStorageProvider implements FileStorage {
 
   async remove(fileIds: string[]): Promise<void> {
     const { keys, ids } = await this.repository.findForRemoval(fileIds);
-    await this.driver.remove(keys);
-    await this.repository.deleteMany(ids);
+    // Даже при сбое MinIO строки БД (и каскадом file_text_pages/file_text_extracts)
+    // обязаны быть удалены, чтобы конфиденциальный текст не завис at rest (#1264).
+    try {
+      await this.driver.remove(keys);
+    } finally {
+      await this.repository.deleteMany(ids);
+    }
   }
 }

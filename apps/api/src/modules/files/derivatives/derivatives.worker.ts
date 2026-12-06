@@ -1,10 +1,12 @@
-import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { Worker } from 'bullmq';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 
+import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import { PinoLogger } from 'nestjs-pino';
 
+import { DERIVATIVES_CONFIG, type DerivativesConfig } from './derivatives.config.js';
 import { DERIVATIVES_QUEUE, DERIVATIVES_QUEUE_PREFIX } from './derivatives.queue.js';
 import { DerivativesService } from './derivatives.service.js';
 
@@ -17,22 +19,28 @@ import { DerivativesService } from './derivatives.service.js';
  */
 @Injectable()
 export class DerivativesWorker implements OnModuleInit, OnModuleDestroy {
-  private readonly connection: Redis;
+  private connection?: Redis;
   private worker?: Worker<{ fileId: string; version: number }>;
 
   constructor(
     private readonly service: DerivativesService,
+    @Inject(DERIVATIVES_CONFIG) private readonly config: DerivativesConfig,
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(DerivativesWorker.name);
-    const url = process.env.REDIS_URL;
-    if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = createRedisClient(url, 'api:bull:derivatives:worker', {
-      maxRetriesPerRequest: null,
-    });
   }
 
   onModuleInit(): void {
+    // Без Gotenberg (или в CLI-процессе) воркер не поднимаем: иначе он выедал бы очередь впустую (#1264).
+    if (isWorkersDisabled() || !this.config.gotenbergUrl) return;
+    const url = process.env.REDIS_URL;
+    if (!url) throw new Error('REDIS_URL не задан');
+    this.connection = createRedisClient(
+      url,
+      'api:bull:derivatives:worker',
+      { maxRetriesPerRequest: null },
+      { heartbeat: false },
+    );
     this.worker = new Worker<{ fileId: string; version: number }>(
       DERIVATIVES_QUEUE,
       async (job) => {
@@ -40,6 +48,9 @@ export class DerivativesWorker implements OnModuleInit, OnModuleDestroy {
       },
       { connection: this.connection, concurrency: 1, prefix: DERIVATIVES_QUEUE_PREFIX },
     );
+    this.worker.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка соединения воркера PDF-производных');
+    });
     this.worker.on('failed', (job, error) => {
       this.logger.warn(
         {
@@ -59,6 +70,6 @@ export class DerivativesWorker implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
-    this.connection.disconnect();
+    this.connection?.disconnect();
   }
 }

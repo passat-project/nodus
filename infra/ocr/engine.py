@@ -211,7 +211,10 @@ class OcrEngine:
                 # Сравниваем повёрнутую и исходную ориентацию: защищаемся от ложных поворотов
                 # (например на плотных графических схемах или бланках с крупным логотипом).
                 rotated_img = img.rotate(predicted_rot, expand=True)
-                rot_text, rot_conf = self._run_page_ocr(rotated_img)
+                try:
+                    rot_text, rot_conf = self._run_page_ocr(rotated_img)
+                finally:
+                    rotated_img.close()
                 if rot_conf >= 0.85 and len(rot_text) >= 40:
                     return OcrPageResult(
                         page=prepared.page,

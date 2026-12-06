@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import type { TaskRef } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+
 import { TaskDecidersRepository } from '../access/task-deciders.repository.js';
 import { TaskDeciders } from '../access/task-deciders.service.js';
 import { ViewerResolver, visibleTasksWhere } from '../access/task-visibility.js';
@@ -74,8 +76,15 @@ export class TaskChatReaderProvider implements TaskChatReader {
     return this.reads.visibleIds(candidates, visibleTasksWhere(viewer, 'all'));
   }
 
-  /** Возвращает id конфиденциальных или удалённых задач из пачки (ADR-0050, #1251). */
-  confidentialTaskIds(taskIds: readonly string[]): Promise<Set<string>> {
-    return this.reads.findConfidentialIds(taskIds);
+  /** Возвращает id конфиденциальных, удалённых или отсутствующих задач из пачки (ADR-0050, #1251, #1264). */
+  confidentialTaskIds(taskIds: readonly string[], tx?: TransactionClient): Promise<Set<string>> {
+    return tx
+      ? this.reads.findConfidentialIds(taskIds, tx)
+      : this.reads.findConfidentialIds(taskIds);
+  }
+
+  /** Возвращает id мягко удалённых или отсутствующих задач из пачки (#1264). */
+  deletedTaskIds(taskIds: readonly string[]): Promise<Set<string>> {
+    return this.reads.findDeletedIds(taskIds);
   }
 }

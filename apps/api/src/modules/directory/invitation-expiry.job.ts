@@ -4,6 +4,7 @@ import { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
 import { AuditRepository } from '../../core/audit/audit.repository.js';
+import { isWorkersDisabled } from '../../core/redis/bullmq-helpers.js';
 import { createRedisClient, duplicateRedisClient } from '../../core/redis/redis-connection.js';
 import { InvitationsService } from './invitations.service.js';
 
@@ -43,6 +44,7 @@ export class InvitationExpiryJob implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
+    if (isWorkersDisabled()) return;
     // Идемпотентная регистрация расписания (Job Scheduler API BullMQ 6).
     await this.queue.upsertJobScheduler(
       'invitation-expiry-hourly',

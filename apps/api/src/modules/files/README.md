@@ -69,7 +69,7 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
     и проверкой приватности `FileAccessRegistry.isTextDenied` до и после OCR (ADR-0050).
   - Новые маршруты: `GET /api/v1/files/:id/text/search` и `GET /api/v1/files/:id/text/pages`
     (для инструментов ИИ-агента `files.search_in_file` и `files.read_pages`).
-  - CLI-бэкфилл существующих вложений писем и чатов: `pnpm --filter @nodus/api ocr:backfill -- --dry-run [--include-chat]`.
+  - CLI-бэкфилл существующих вложений писем, БЗ и чатов: `pnpm --filter @nodus/api ocr:backfill -- --dry-run [--include-chat] [--include-kb] [--include-failed] [--after-id=<uuid>]`.
 - **Производные писем:** обработчик `correspondence.letter_received`
   (`events/letter-received.handler.ts`) ставит офисные вложения в очередь
   PDF-копий — тяжёлая работа вне HTTP-запроса.

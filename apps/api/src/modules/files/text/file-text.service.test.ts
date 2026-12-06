@@ -239,4 +239,40 @@ describe('FileTextService.extract (#922)', () => {
       httpStatus: 504,
     });
   });
+
+  it('под lockFile сохраняет native-текст и не затирает уже готовый фоновый OCR (#1264)', async () => {
+    const pagesRepo = {
+      lockFile: vi.fn(async () => undefined),
+      findByFileVersion: vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          { page: 1, text: 'OCR', source: 'ocr', confidence: 0.95, ocrStatus: 'ready' },
+        ]),
+      upsertPages: vi.fn(async () => undefined),
+      saveExtractSummary: vi.fn(async () => undefined),
+    };
+    const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<void>) => fn({})) };
+    const { repo, driver, office } = build();
+    const service = new FileTextService(
+      repo as never,
+      driver as never,
+      office as never,
+      { setContext: vi.fn(), info: vi.fn() } as never,
+      pagesRepo as never,
+      undefined,
+      txRunner as never,
+    );
+
+    extract.mockResolvedValueOnce(EXTRACTED);
+    await service.extract(FILE.id, 'u-1');
+    expect(pagesRepo.lockFile).toHaveBeenCalledTimes(1);
+    expect(pagesRepo.upsertPages).toHaveBeenCalledTimes(1);
+    expect(pagesRepo.saveExtractSummary).toHaveBeenCalledTimes(1);
+
+    extract.mockResolvedValueOnce(EXTRACTED);
+    await service.extract(FILE.id, 'u-1');
+    // Второй вызов увидел source='ocr', ocrStatus='ready' — перезапись пропущена.
+    expect(pagesRepo.upsertPages).toHaveBeenCalledTimes(1);
+  });
 });

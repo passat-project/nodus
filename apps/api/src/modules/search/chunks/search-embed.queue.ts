@@ -8,6 +8,7 @@ import {
   EMBEDDING_PROVIDER,
   type EmbeddingProvider,
 } from '../../../core/ports/embedding-provider.port.js';
+import { prepareJobIdForEnqueue } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 
 /** Имя очереди BullMQ для фоновой векторизации чанков (без двоеточий — ограничение BullMQ). */
@@ -74,24 +75,20 @@ export class SearchEmbedQueue implements OnModuleDestroy {
       removeOnFail: 200,
     };
     try {
-      const existing =
-        typeof this.queue.getJob === 'function' ? await this.queue.getJob(jobId) : undefined;
-      if (existing) {
-        const state = await existing.getState();
-        if (state === 'active') {
-          // Основной джоб уже вычисляет эмбеддинги: ставим отложенный дедуплицированный повтор,
-          // чтобы не потерять правку документа/вложений, пришедшую во время инференса.
-          await this.queue.add(
-            'embed-source',
-            { sourceType, sourceId },
-            { ...baseOpts, jobId: `embed-rerun-${sourceType}-${sourceId}`, delay: 500 },
-          );
-          return true;
-        }
-        if (state === 'failed') {
-          // Очищаем упавший джоб с тем же jobId, иначе BullMQ молча проигнорирует новую постановку.
-          await existing.remove().catch(() => undefined);
-        }
+      const state = await prepareJobIdForEnqueue(this.queue, jobId, { priority });
+      if (state === 'reused') return true;
+      if (state === 'active') {
+        // Основной джоб уже вычисляет эмбеддинги: ставим отложенный дедуплицированный повтор,
+        // предварительно очистив возможный старый `failed` у `embed-rerun-*` (#1264).
+        const rerunJobId = `embed-rerun-${sourceType}-${sourceId}`;
+        const rerunState = await prepareJobIdForEnqueue(this.queue, rerunJobId, { priority });
+        if (rerunState === 'reused') return true;
+        await this.queue.add(
+          'embed-source',
+          { sourceType, sourceId },
+          { ...baseOpts, jobId: rerunJobId, delay: 500 },
+        );
+        return true;
       }
       await this.queue.add('embed-source', { sourceType, sourceId }, { ...baseOpts, jobId });
       return true;

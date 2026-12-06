@@ -38,8 +38,7 @@ test.describe('живой поиск по порталу (#952)', () => {
     const search = page.locator('[data-slot="command"]');
     await expect(search).toBeVisible();
 
-    // Поле поиска — не единственный combobox в окне (у Select проекта роль
-    // combobox тоже), поэтому якорь — слот cmdk-поля.
+    // Поле поиска — якорь слота command-input внутри окна Ctrl+K.
     const input = search.locator('[data-slot="command-input"]');
     await input.fill('Администратор');
 
@@ -66,20 +65,34 @@ test.describe('живой поиск по порталу (#952)', () => {
     await expect(page.locator('[data-card-surface]')).toBeVisible();
   });
 
-  test('крестик очищает запрос, Escape закрывает окно', async ({ page }) => {
+  test('крестик очищает запрос, сбрасывает серые фасеты, Escape закрывает окно', async ({
+    page,
+  }) => {
     await loginUi(page, ADMIN.email, ADMIN.password);
     await page.keyboard.press('Control+k');
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
+    // Единый якорь окна Ctrl+K: data-slot="command" не конфликтует с role="dialog" карточек (#1264).
+    const search = page.locator('[data-slot="command"]');
+    await expect(search).toBeVisible();
 
-    const input = dialog.locator('[data-slot="command-input"]');
+    const input = search.locator('[data-slot="command-input"]');
     await input.fill('Админ');
-    await dialog.getByRole('button', { name: 'Очистить запрос' }).click();
+    // Дожидаемся реальной выдачи и фасетов до очистки, чтобы проверить сброс серых пилюль (#1264).
+    await expect(search.getByRole('option').first()).toBeVisible({ timeout: 10_000 });
+    const pills = search.getByRole('checkbox');
+    await expect(pills.first()).toBeVisible();
+
+    await search.getByRole('button', { name: 'Очистить запрос' }).click();
     await expect(input).toHaveValue('');
-    // Окно осталось открытым — очистка не закрывает поиск.
-    await expect(dialog).toBeVisible();
+    // Окно осталось открытым — очистка не закрывает поиск; выдача и приглушённые фасеты сброшены.
+    await expect(search).toBeVisible();
+    await expect(search.getByRole('option')).toHaveCount(0);
+    const pillCount = await pills.count();
+    expect(pillCount).toBeGreaterThan(0);
+    for (let i = 0; i < pillCount; i += 1) {
+      await expect(pills.nth(i)).not.toHaveClass(/text-muted-foreground\/55/);
+    }
 
     await page.keyboard.press('Escape');
-    await expect(dialog).toBeHidden();
+    await expect(search).toBeHidden();
   });
 });

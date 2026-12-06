@@ -192,9 +192,11 @@ services:
     networks:
       nodus_net:
         aliases: [nodus-api]
-      # Egress-изоляция конвертера (#56, Р10): api ходит в Gotenberg только
-      # по внутренней сети без выхода наружу.
+      # Внутренний контур локальных ИИ-сервисов (OCR/STT/embed/rerank) без выхода наружу.
       nodus_internal:
+      # Выделенный egress-изолированный контур конвертера (#1264): Gotenberg рендерит
+      # внешний HTML писем и не имеет сетевого доступа к ИИ-сервисам на nodus_internal.
+      nodus_converter_internal:
 
   gateway:
     build:
@@ -423,23 +425,31 @@ services:
     networks: [nodus_net]
 
   gotenberg:
-    image: gotenberg/gotenberg:8
+    # Закреплённый digest Gotenberg 8 (совпадает с кэшем прода, #1264).
+    image: gotenberg/gotenberg:8@sha256:53073e798c8ef39ea2187e44cb67bab77894ea2509100b94c4fe3b461f7b2996
     container_name: nodus_gotenberg
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     logging: *default-logging
-    # Вторая линия обороны конвертера (security #56): Chromium-роуту разрешены
-    # только локальные схемы и рабочая папка формы — чужие http(s)/file:// в
-    # недоверенном HTML письма (включая file:///etc/…) не открываются вовсе.
+    # Вторая линия обороны конвертера (security #56, #1264): Gotenberg 8 принимает
+    # единый регекс (dlclark/regexp2, через `|`, не `;`) + отключаем JS в Chromium-рендере.
     command:
       - gotenberg
-      - --chromium-allow-list=about:*;blob:*;data:*;file:*/tmp/*;fontsize:*
+      - --chromium-allow-list=^(about:|blob:|data:|file:///tmp/)
+      - --chromium-disable-javascript=true
+    healthcheck:
+      test: ['CMD', 'curl', '-sf', 'http://127.0.0.1:3000/health']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     # Конвейер производных #139; офисные вложения ВНЕШНИХ отправителей
     # приходят почтой (#56) — SSRF-поверхность конвертера закрыта
-    # egress-изоляцией: ТОЛЬКО внутренняя сеть без выхода наружу и без
-    # опубликованных портов (Р10, долг security-ревью #55; Docker на
-    # internal-сети не публикует порты и не пускает хост — проба #56).
+    # egress-изоляцией: ТОЛЬКО выделенная внутренняя сеть без выхода наружу,
+    # без доступа к ИИ-сервисам (`nodus_internal`) и без опубликованных портов.
     # Прод-api ходит по ней: GOTENBERG_URL=http://gotenberg:3000.
-    networks: [nodus_internal]
+    networks: [nodus_converter_internal]
 
   # Эфемерный конвертер песочницы live-stack (план-Б #56, Р10): api песочницы
   # живёт на хосте, до internal-сети не достучаться — отдельный экземпляр с
@@ -447,14 +457,17 @@ services:
   # (scripts/live-stack.mjs), живёт только пока песочница. Изоляция прода
   # не ослабляется: прод-конвертер остаётся без egress и без портов.
   gotenberg-sandbox:
-    image: gotenberg/gotenberg:8
+    image: gotenberg/gotenberg:8@sha256:53073e798c8ef39ea2187e44cb67bab77894ea2509100b94c4fe3b461f7b2996
     container_name: nodus_gotenberg_sandbox
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     logging: *default-logging
-    # Тот же allow-list, что у прода (security #56) — единая защита конвертера.
+    # Тот же allow-list и запрет JS, что у прода (security #56, #1264).
     command:
       - gotenberg
-      - --chromium-allow-list=about:*;blob:*;data:*;file:*/tmp/*;fontsize:*
+      - --chromium-allow-list=^(about:|blob:|data:|file:///tmp/)
+      - --chromium-disable-javascript=true
     ports:
       - '127.0.0.1:${NODUS_GOTENBERG_PORT:-3100}:3000'
     networks: [nodus_net]
@@ -576,6 +589,8 @@ services:
       OCR_LIMIT_SIDE_LEN: ${OCR_LIMIT_SIDE_LEN:-2048}
       OCR_OMP_THREADS: ${OCR_OMP_THREADS:-4}
       OCR_DEVICE: ${OCR_DEVICE:-cpu}
+      # Потолок загружаемого PDF/изображения в OCR-сервис (#1264): синхронизирован с OCR_MAX_FILE_BYTES (120 МБ + запас).
+      OCR_MAX_UPLOAD_BYTES: ${OCR_MAX_UPLOAD_BYTES:-157286400}
     healthcheck:
       test:
         [
@@ -699,10 +714,14 @@ services:
 networks:
   nodus_net:
     name: nodus_net
-  # Внутренний контур без выхода в интернет (#56, Р10): конвертер чужих
-  # документов не может ходить наружу; входящие извне недоступны.
+  # Внутренний контур локальных ИИ-сервисов (OCR/STT/embed/rerank) без выхода в интернет.
   nodus_internal:
     name: nodus_internal
+    internal: true
+  # Отдельный изолированный контур Gotenberg (#1264): отсекает недоверенный рендер HTML
+  # и от интернета, и от локальных ИИ-сервисов на nodus_internal.
+  nodus_converter_internal:
+    name: nodus_converter_internal
     internal: true
 
 volumes:

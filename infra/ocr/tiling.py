@@ -28,9 +28,9 @@ except Exception:
     # На хосте без pillow-heif сервис продолжает работать со стандартными форматами.
     pass
 
-# Фиксированный глобальный потолок пикселей Pillow задаётся один раз на уровне модуля
-# (без небезопасной мутации из рабочих потоков).
-DEFAULT_MAX_IMAGE_PIXELS = 45_000_000
+# Глобальный потолок пикселей Pillow синхронизирован с верхним порогом config.py (120M);
+# фактический лимит `max_pixels` проверяется ДО декодирования каждого кадра (#1264).
+DEFAULT_MAX_IMAGE_PIXELS = 120_000_000
 Image.MAX_IMAGE_PIXELS = DEFAULT_MAX_IMAGE_PIXELS
 
 
@@ -104,16 +104,25 @@ def iter_image_pages(
     """
     yielded = 0
     with Image.open(io.BytesIO(data)) as img:
+        # Многокадровую обработку допускаем только для многостраничных сканов TIFF/HEIC (#1264);
+        # анимированные WebP/GIF/PNG отдают только первый кадр.
+        fmt = (img.format or "").upper()
+        frame_limit = max_pages if fmt in ("TIFF", "HEIF", "HEIC") else 1
         for idx, frame in enumerate(ImageSequence.Iterator(img), start=1):
-            if idx > max_pages:
+            if idx > frame_limit:
                 break
             w, h = frame.size
             if w <= 0 or h <= 0 or (w * h) > max_pixels:
                 raise Image.DecompressionBombError(
                     f"Изображение {w}x{h} превышает лимит {max_pixels} пикселей"
                 )
-            rgb = ImageOps.exif_transpose(frame).convert("RGB")
+            transposed = ImageOps.exif_transpose(frame)
+            rgb = None
             try:
+                rgb = transposed.convert("RGB")
+                if transposed is not frame and transposed is not rgb:
+                    transposed.close()
+                    transposed = None
                 clamped = clamp_image_size(rgb, max_side)
                 if clamped is not rgb:
                     rgb.close()
@@ -121,7 +130,10 @@ def iter_image_pages(
                 yielded += 1
                 yield PreparedPage(page=idx, image=rgb)
             finally:
-                rgb.close()
+                if rgb is not None:
+                    rgb.close()
+                if transposed is not None and transposed is not frame and transposed is not rgb:
+                    transposed.close()
     if yielded == 0:
         raise ValueError("Файл изображения не содержит кадров")
 
@@ -140,7 +152,11 @@ def iter_pdf_pages(
     if pdfium is None:
         raise RuntimeError("Пакет pypdfium2 не установлен в текущем окружении")
     doc = pdfium.PdfDocument(data)
-    total_pages = len(doc)
+    try:
+        total_pages = len(doc)
+    except Exception:
+        doc.close()
+        raise
 
     def _gen() -> Iterator[tuple[int, PreparedPage | None, str | None]]:
         try:
@@ -150,6 +166,7 @@ def iter_pdf_pages(
                     continue
                 page_obj = None
                 bitmap = None
+                raw_pil = None
                 pil_img = None
                 try:
                     page_obj = doc[page_num - 1]
@@ -163,7 +180,17 @@ def iter_pdf_pages(
                     if max_dim > max_render_side:
                         scale = max_render_side / max(w_pt, h_pt)
                     bitmap = page_obj.render(scale=scale)
-                    pil_img = bitmap.to_pil().convert("RGB")
+                    raw_pil = bitmap.to_pil()
+                    pil_img = raw_pil.convert("RGB")
+                    if raw_pil is not pil_img:
+                        raw_pil.close()
+                    raw_pil = None
+                    # Освобождаем нативный RGBA-буфер pypdfium2 (~70 МБ на A4) и page_obj ДО yield,
+                    # чтобы они не держали RAM на время ONNX-инференса (#1264).
+                    bitmap.close()
+                    bitmap = None
+                    page_obj.close()
+                    page_obj = None
                     yield (
                         page_num,
                         PreparedPage(page=page_num, image=pil_img, width_pt=w_pt, height_pt=h_pt),
@@ -174,6 +201,8 @@ def iter_pdf_pages(
                 finally:
                     if pil_img is not None:
                         pil_img.close()
+                    if raw_pil is not None:
+                        raw_pil.close()
                     if bitmap is not None:
                         bitmap.close()
                     if page_obj is not None:

@@ -3,6 +3,7 @@ import {
   CHAT_EVENTS,
   CORRESPONDENCE_EVENTS,
   DIRECTORY_EVENTS,
+  FILE_EVENTS,
   KB_EVENTS,
   PROJECT_EVENTS,
   TASK_EVENTS,
@@ -33,6 +34,7 @@ const runnerWith = () => {
     indexIds: vi.fn().mockResolvedValue(undefined),
     removeIds: vi.fn().mockResolvedValue(undefined),
     removeByFileIds: vi.fn().mockResolvedValue(undefined),
+    indexByFile: vi.fn().mockResolvedValue(undefined),
     indexByDepartment: vi.fn().mockResolvedValue(undefined),
     indexByPosition: vi.fn().mockResolvedValue(undefined),
     indexBySpace: vi.fn().mockResolvedValue(undefined),
@@ -163,13 +165,19 @@ describe('обработчики outbox → проекция поиска (#952)
     expect(index.removeByFileIds.mock.calls).toEqual([[['f-1', 'f-2']], [['f-3']]]);
   });
 
-  it('удаление или пометка задачи конфиденциальной переиндексирует сообщения беседы задачи (ADR-0050, #1251)', async () => {
+  it('смена конфиденциальности (вкл./выкл.) или удаление задачи переиндексирует беседу, а file.text_purged чистит чанки и переиндексирует по fileIds (#1251, #1264)', async () => {
     const { index, runner } = runnerWith();
     await runner.run(event(TASK_EVENTS.UPDATED, { taskId: 't-1', fields: ['title'] }));
     expect(index.indexMessagesByTask).not.toHaveBeenCalled();
 
     await runner.run(event(TASK_EVENTS.UPDATED, { taskId: 't-2', fields: ['confidential'] }));
+    await runner.run(event(TASK_EVENTS.UPDATED, { taskId: 't-open', confidential: false }));
     await runner.run(event(TASK_EVENTS.DELETED, { taskId: 't-3' }));
-    expect(index.indexMessagesByTask.mock.calls).toEqual([['t-2'], ['t-3']]);
+    expect(index.indexMessagesByTask.mock.calls).toEqual([['t-2'], ['t-open'], ['t-3']]);
+
+    expect(SearchIndexLetterHandler.eventTypes).toContain(FILE_EVENTS.TEXT_PURGED);
+    await runner.run(event(FILE_EVENTS.TEXT_PURGED, { fileIds: ['f-a', 'f-b'] }));
+    expect(index.removeByFileIds).toHaveBeenCalledWith(['f-a', 'f-b']);
+    expect(index.indexByFile.mock.calls).toEqual([['f-a'], ['f-b']]);
   });
 });

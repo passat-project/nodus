@@ -19,6 +19,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { EventBus } from '../../../core/events/event-bus.js';
 import type { LetterChatReader } from '../../correspondence/ports/letter-chat-reader.port.js';
+import type { TaskChatReader } from '../../tasks/ports/task-chat-reader.port.js';
 import type { ConversationsRepository } from '../conversations/conversations.repository.js';
 import type { StickersRepository, StickerWithPackRow } from '../stickers/stickers.repository.js';
 import type { MessageRow } from './message-row.js';
@@ -186,18 +187,80 @@ export async function emitAttachmentsOcrRequested(
   }
 }
 
+/** Черновик пересылаемого сообщения (комментарий или копия оригинала). */
+export interface ForwardMessageDraft {
+  text: string;
+  fwd: {
+    conversationId: string;
+    messageId: string;
+    authorId: string;
+    threadRootId: string | null;
+  } | null;
+  sourceId: string | null;
+}
+
+/** Собирает упорядоченный список черновиков пересылки: сопроводительный комментарий + копии источников. */
+export function buildForwardDrafts(
+  sources: readonly Pick<
+    MessageRow,
+    'id' | 'conversationId' | 'authorId' | 'threadRootId' | 'text'
+  >[],
+  comment: string | undefined,
+): ForwardMessageDraft[] {
+  const drafts: ForwardMessageDraft[] = [];
+  if (comment !== undefined) {
+    drafts.push({ text: comment, fwd: null, sourceId: null });
+  }
+  for (const source of sources) {
+    drafts.push({
+      text: source.text,
+      fwd: {
+        conversationId: source.conversationId,
+        messageId: source.id,
+        authorId: source.authorId,
+        threadRootId: source.threadRootId,
+      },
+      sourceId: source.id,
+    });
+  }
+  return drafts;
+}
+
 /**
  * Проверяет ДО транзакции, принадлежит ли беседа конфиденциальному или удалённому
- * письму (ADR-0050, #1250): в таких чатах постановка вложений в фоновый OCR запрещена.
+ * письму или конфиденциальной/удалённой задаче (ADR-0050, #1250, #1264): в таких чатах
+ * запрещены постановка вложений в фоновый OCR и пересылка сообщений наружу.
+ */
+export async function isConfidentialConversation(
+  conversations: Partial<Pick<ConversationsRepository, 'findLetterId' | 'findTaskId'>>,
+  letterChat: Pick<LetterChatReader, 'textDeniedLetterIds'> | undefined,
+  taskChat: Pick<TaskChatReader, 'confidentialTaskIds'> | undefined,
+  conversationId: string,
+): Promise<boolean> {
+  if (letterChat && typeof conversations.findLetterId === 'function') {
+    const letterId = await conversations.findLetterId(conversationId);
+    if (letterId) {
+      const denied = await letterChat.textDeniedLetterIds([letterId]);
+      if (denied.has(letterId)) return true;
+    }
+  }
+  if (taskChat?.confidentialTaskIds && typeof conversations.findTaskId === 'function') {
+    const taskId = await conversations.findTaskId(conversationId);
+    if (taskId) {
+      const denied = await taskChat.confidentialTaskIds([taskId]);
+      if (denied.has(taskId)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Обратно совместимый алиас для проверки конфиденциальности беседы письма (ADR-0050, #1250).
  */
 export async function isConfidentialLetterConversation(
   conversations: Pick<ConversationsRepository, 'findLetterId'>,
   letterChat: Pick<LetterChatReader, 'textDeniedLetterIds'> | undefined,
   conversationId: string,
 ): Promise<boolean> {
-  if (!letterChat || typeof conversations.findLetterId !== 'function') return false;
-  const letterId = await conversations.findLetterId(conversationId);
-  if (!letterId) return false;
-  const denied = await letterChat.textDeniedLetterIds([letterId]);
-  return denied.has(letterId);
+  return isConfidentialConversation(conversations, letterChat, undefined, conversationId);
 }

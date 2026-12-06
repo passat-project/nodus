@@ -242,4 +242,56 @@ describe('search-chunker (#1251): единый Parent-Child чанкер', () =>
     ]);
     expect(bounded).toHaveLength(MAX_CHUNKS_PER_SOURCE);
   });
+
+  it('обрезает длинную шапку родителя в buildParentLabel без потери имени файла и номера страницы (#1264)', () => {
+    const longTitle = 'Очень длинное наименование объекта капитального строительства '.repeat(4);
+    const letter = baseDoc({
+      type: 'letter',
+      title: longTitle,
+      body: 'Письмо для проверки шапки вложения.',
+      payload: { regNumber: 'ВХ-2026/99' },
+    });
+    const chunks = buildDocumentChunks(letter, [
+      {
+        fileId: FILE_PDF,
+        fileName: 'приложение_договор.pdf',
+        kind: 'pdf',
+        totalPages: 20,
+        pages: [{ page: 14, text: 'Текст четырнадцатой страницы приложения к договору.' }],
+      },
+    ]);
+    const att = chunks.find((c) => c.fileId === FILE_PDF);
+    expect(att?.contextPrefix).toContain('приложение_договор.pdf');
+    expect(att?.contextPrefix).toContain('стр. 14/20');
+    expect(att!.contextPrefix.length).toBeLessThanOrEqual(160);
+
+    // Проверяем остальные типы в buildParentLabel (project, employee, task без номера, kb_page).
+    const project = buildDocumentChunks(
+      baseDoc({
+        type: 'project',
+        title: 'Корпус А',
+        body: 'Описание объекта строительства',
+        payload: { code: 'ПР-7' },
+      }),
+    );
+    expect(project[0]?.contextPrefix).toBe('[Проект ПР-7 · Корпус А]');
+    const employee = buildDocumentChunks(
+      baseDoc({
+        type: 'employee',
+        title: 'Иванов И.И.',
+        body: 'Главный инженер проекта',
+        payload: {},
+      }),
+    );
+    expect(employee[0]?.contextPrefix).toBe('[Сотрудник · Иванов И.И.]');
+    const kbNoPath = buildDocumentChunks(
+      baseDoc({
+        type: 'kb_page',
+        title: 'Инструкция',
+        body: 'Подробный текст инструкции.',
+        payload: {},
+      }),
+    );
+    expect(kbNoPath[0]?.contextPrefix).toBe('[БЗ · Инструкция]');
+  });
 });

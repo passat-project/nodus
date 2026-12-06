@@ -1,6 +1,9 @@
 import type { OnModuleDestroy } from '@nestjs/common';
 
-import type { AiSearchPriorityGatePort } from '../ports/ai-search-priority-gate.port.js';
+import type {
+  AiSearchPriorityGatePort,
+  RunInteractiveOptions,
+} from '../ports/ai-search-priority-gate.port.js';
 
 /** Защитное окно после успешного интерактивного поиска, пока фон не стартует новый батч (мс). */
 export const DEFAULT_INTERACTIVE_COOLDOWN_MS = 2_000;
@@ -52,17 +55,17 @@ export class AiSearchPriorityGate implements AiSearchPriorityGatePort, OnModuleD
     return this.cooldownUntil > this.now();
   }
 
-  async runInteractive<T>(work: () => Promise<T>): Promise<T> {
+  async runInteractive<T>(work: () => Promise<T>, opts?: RunInteractiveOptions<T>): Promise<T> {
     if (this.destroyed) {
       return work();
     }
     this.activeInteractive += 1;
     this.clearCooldownTimer();
     this.cooldownUntil = 0;
-    let succeeded = false;
+    let applyCooldown = false;
     try {
       const result = await work();
-      succeeded = true;
+      applyCooldown = opts?.shouldCooldown ? opts.shouldCooldown(result) : true;
       return result;
     } finally {
       this.activeInteractive = Math.max(0, this.activeInteractive - 1);
@@ -71,7 +74,7 @@ export class AiSearchPriorityGate implements AiSearchPriorityGatePort, OnModuleD
         this.clearCooldownTimer();
         this.flushWaiters();
       } else if (this.activeInteractive === 0) {
-        if (succeeded && this.cooldownMs > 0) {
+        if (applyCooldown && this.cooldownMs > 0) {
           this.cooldownUntil = this.now() + this.cooldownMs;
           this.scheduleCooldownRelease(this.cooldownMs);
         } else {

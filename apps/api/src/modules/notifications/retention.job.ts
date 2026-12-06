@@ -2,6 +2,7 @@ import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/com
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 
+import { isWorkersDisabled } from '../../core/redis/bullmq-helpers.js';
 import { createRedisClient, duplicateRedisClient } from '../../core/redis/redis-connection.js';
 import { PinoLogger } from 'nestjs-pino';
 
@@ -42,6 +43,7 @@ export class BackgroundRetentionJob implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
+    if (isWorkersDisabled()) return;
     // Идемпотентная регистрация расписания: Job Scheduler API BullMQ 6
     // (опция repeat у add удалена) — upsert по стабильному id.
     await this.queue.upsertJobScheduler(

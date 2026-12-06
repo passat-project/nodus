@@ -20,9 +20,15 @@ function safeParse(raw: string | null): string[] {
   }
 }
 
+/** Загружает недавние запросы пользователя; при запрещённом localStorage возвращает пустой список (#1264). */
 export function loadRecentSearches(userId: string | null | undefined): string[] {
   if (!userId || typeof window === 'undefined') return [];
-  return safeParse(window.localStorage.getItem(storageKey(userId)));
+  try {
+    return safeParse(window.localStorage.getItem(storageKey(userId)));
+  } catch {
+    // Заблокированный/приватный localStorage (SecurityError) не должен ронять <AppShell />.
+    return [];
+  }
 }
 
 export function pushRecentSearch(userId: string | null | undefined, query: string): string[] {

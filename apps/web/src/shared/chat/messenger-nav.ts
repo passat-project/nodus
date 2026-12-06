@@ -21,9 +21,14 @@ export function stageMessengerThread(conversationId: string, threadRootId: strin
   for (const fn of listeners) fn();
 }
 
-/** Тред для беседы, если он пристоен к ней; забирает порцию (одноразово). */
-export function takeMessengerThread(conversationId: string): string | null {
-  if (!staged || staged.conversationId !== conversationId) return null;
+/**
+ * Тред для беседы, если он пристоен к ней; забирает порцию одноразово:
+ * - `undefined` — пристойки для этой беседы нет;
+ * - `null` — явный сброс треда обратно в основную ленту (#1264);
+ * - `string` — открыть указанный тред.
+ */
+export function takeMessengerThread(conversationId: string): string | null | undefined {
+  if (!staged || staged.conversationId !== conversationId) return undefined;
   const threadRootId = staged.threadRootId;
   staged = null;
   return threadRootId;
@@ -31,13 +36,50 @@ export function takeMessengerThread(conversationId: string): string | null {
 
 /**
  * Подписка на пристойку треда (#300): живая карточка мессенджера открывает
- * тред сразу — включая случай «клик по уведомлению, когда карточка той же
- * беседы уже верхняя» (openCard на той же карточке — no-op, без подписки
- * тред зависал бы непотреблённым).
+ * или сбрасывает тред сразу — включая случай «клик по уведомлению/поиску,
+ * когда карточка той же беседы уже верхняя» (`openCard`/`replaceTopCard` там no-op).
  */
 export function subscribeMessengerThread(fn: () => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);
+}
+
+/**
+ * Принудительная навигация уже открытой верхней карточки мессенджера (#1264):
+ * если пользователь переключил беседу ВНУТРИ слайдера (`?cards=messenger:C1`,
+ * но локальный state уже `C2`), `replaceTopCard({ id: C1 })` окажется no-op.
+ * Активный `MessengerEntry` подписан на этот канал и гарантированно переходит
+ * в целевую беседу с нужным `threadRootId` (включая `null`).
+ */
+export interface MessengerNavigationTarget {
+  conversationId: string;
+  threadRootId: string | null;
+}
+
+let stagedNavigation: MessengerNavigationTarget | null = null;
+const navigationListeners = new Set<() => void>();
+
+/** Запланировать переключение живой карточки мессенджера на беседу и тред (вкл. `null`). */
+export function stageMessengerNavigation(
+  conversationId: string,
+  threadRootId: string | null,
+): void {
+  stagedNavigation = { conversationId, threadRootId };
+  for (const fn of navigationListeners) fn();
+}
+
+/** Забрать отложенную навигацию живой карточки мессенджера (одноразово); `null` — цели нет. */
+export function takeMessengerNavigation(): MessengerNavigationTarget | null {
+  if (!stagedNavigation) return null;
+  const target = stagedNavigation;
+  stagedNavigation = null;
+  return target;
+}
+
+/** Подписка активной карточки мессенджера на внешнюю смену беседы/треда. */
+export function subscribeMessengerNavigation(fn: () => void): () => void {
+  navigationListeners.add(fn);
+  return () => navigationListeners.delete(fn);
 }
 
 /**

@@ -1,8 +1,10 @@
 import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { Worker } from 'bullmq';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
+import { isWorkersDisabled } from '../../../../core/redis/bullmq-helpers.js';
+import { createRedisClient } from '../../../../core/redis/redis-connection.js';
 import {
   BODY_PDF_QUEUE,
   BODY_PDF_QUEUE_PREFIX,
@@ -20,7 +22,7 @@ import { LetterBodyPdfService } from './letter-body-pdf.service.js';
  */
 @Injectable()
 export class LetterBodyPdfWorker implements OnModuleInit, OnModuleDestroy {
-  private readonly connection: Redis;
+  private connection?: Redis;
   private worker?: Worker<{ letterId: string }>;
 
   constructor(
@@ -29,12 +31,19 @@ export class LetterBodyPdfWorker implements OnModuleInit, OnModuleDestroy {
     private readonly logger: PinoLogger,
   ) {
     this.logger.setContext(LetterBodyPdfWorker.name);
-    const url = process.env.REDIS_URL;
-    if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = new Redis(url, { maxRetriesPerRequest: null });
   }
 
   async onModuleInit(): Promise<void> {
+    // Без Gotenberg (или в CLI-процессе) воркер не поднимаем: иначе он впустую выедает очередь (#1264).
+    if (isWorkersDisabled() || !this.service.isAvailable) return;
+    const url = process.env.REDIS_URL;
+    if (!url) throw new Error('REDIS_URL не задан');
+    this.connection = createRedisClient(
+      url,
+      'api:bull:body-pdf:worker',
+      { maxRetriesPerRequest: null },
+      { heartbeat: false },
+    );
     this.worker = new Worker<{ letterId: string }>(
       BODY_PDF_QUEUE,
       async (job) => {
@@ -42,6 +51,9 @@ export class LetterBodyPdfWorker implements OnModuleInit, OnModuleDestroy {
       },
       { connection: this.connection, concurrency: 1, prefix: BODY_PDF_QUEUE_PREFIX },
     );
+    this.worker.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка соединения воркера PDF-копий тела');
+    });
     this.worker.on('failed', (job, error) => {
       this.logger.warn(
         { letterId: job?.data.letterId, attempts: job?.attemptsMade, err: error },
@@ -70,6 +82,6 @@ export class LetterBodyPdfWorker implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
-    this.connection.disconnect();
+    this.connection?.disconnect();
   }
 }

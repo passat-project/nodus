@@ -63,11 +63,10 @@ describe('FileTextPagesRepository, FileTextReaderProvider и FileTextController'
     expect(prisma.fileTextPage.deleteMany).toHaveBeenCalledWith({
       where: { fileId: 'f1', version: { not: 2 } },
     });
-    expect(prisma.fileTextPage.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        create: expect.objectContaining({ text: 'Текст с маркерами\nстрока' }),
-      }),
-    );
+    // Батчевый unnest + ON CONFLICT через $executeRaw (#1264): санитизирует C0-байты.
+    expect(prisma.$executeRaw).toHaveBeenCalledOnce();
+    const upsertSql = prisma.$executeRaw.mock.calls[0]?.[0] as { values?: unknown[] };
+    expect(upsertSql.values).toContainEqual(['Текст с маркерами\nстрока']);
 
     expect(await repo.countByFileVersion('f1', 2)).toBe(2);
     await repo.markPagesFailed('f1', 2, [3, 4]);
@@ -76,7 +75,7 @@ describe('FileTextPagesRepository, FileTextReaderProvider и FileTextController'
       data: { ocrStatus: 'failed' },
     });
     await repo.lockFile('f1', prisma as never);
-    expect(prisma.$executeRaw).toHaveBeenCalledOnce();
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
 
     await repo.saveExtractSummary({
       fileId: 'f1',
@@ -124,6 +123,7 @@ describe('FileTextPagesRepository, FileTextReaderProvider и FileTextController'
       version: 1,
       kind: 'pdf',
       totalPages: 1,
+      file: { version: 1 },
     });
     prisma.fileTextPage.findMany.mockResolvedValueOnce([
       { page: 1, text: 'Дубль', source: 'ocr', confidence: 0.97, ocrStatus: 'ready' },
@@ -131,9 +131,20 @@ describe('FileTextPagesRepository, FileTextReaderProvider и FileTextController'
     const dup = await repo.findReadyDuplicateBySha256('sha', 'f-cur');
     expect(dup?.fileId).toBe('f-dup');
 
-    prisma.fileTextPage.findMany.mockResolvedValueOnce([
-      { fileId: 'f1', text: 'Первая страница' },
-      { fileId: 'f1', text: 'Вторая страница' },
+    // Несовпадение версии file_text_extracts и file_objects отбрасывает устаревший дубль (#1264).
+    prisma.fileTextExtract.findFirst.mockResolvedValueOnce({
+      fileId: 'f-stale',
+      version: 1,
+      kind: 'pdf',
+      totalPages: 1,
+      file: { version: 2 },
+    });
+    expect(await repo.findReadyDuplicateBySha256('sha', 'f-cur')).toBeNull();
+
+    // findExcerptsByFileIds теперь идёт через $queryRaw с JOIN file_objects (deleted_at/scan_status/version).
+    prisma.$queryRaw.mockResolvedValueOnce([
+      { file_id: 'f1', text: 'Первая страница' },
+      { file_id: 'f1', text: 'Вторая страница' },
     ]);
     const reader = new FileTextReaderProvider(repo, prisma as never);
     const excerpts = await reader.excerpts(['f1'], 100);

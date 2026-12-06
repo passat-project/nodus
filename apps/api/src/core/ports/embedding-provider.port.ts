@@ -17,7 +17,7 @@ export interface EmbeddingProvider {
   /** Идентификатор активной модели (пишется в `search_chunks.embedding_model`). */
   modelName(): string;
 
-  /** Целевая размерность выходных векторов (соответствует `search_chunks.embedding vector(N)`). */
+  /** Целевая размерность выходных векторов (соответствует `search_chunks.embedding halfvec(N)`). */
   dimensions(): number;
 
   /**

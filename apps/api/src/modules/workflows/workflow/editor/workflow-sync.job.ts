@@ -3,6 +3,7 @@ import type { ProcessCategory } from '@nodus/contracts';
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 
+import { isWorkersDisabled } from '../../../../core/redis/bullmq-helpers.js';
 import {
   createRedisClient,
   duplicateRedisClient,
@@ -50,6 +51,7 @@ export class WorkflowSyncJob implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
+    if (isWorkersDisabled()) return;
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
     this.connection = createRedisClient(url, 'api:bull:workflow-sync', {

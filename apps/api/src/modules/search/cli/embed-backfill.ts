@@ -5,7 +5,10 @@ import { searchSourceTypeSchema, type SearchSourceType } from '@nodus/contracts'
 import { Queue } from 'bullmq';
 import pg from 'pg';
 
+import { DEFAULT_EMBEDDING_MODEL } from '../../../core/ai-search/ai-search.module.js';
+import { prepareJobIdForEnqueue } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
+import { CHAT_MIN_VECTOR_CHARS } from '../chunks/search-chunker.js';
 import {
   SEARCH_EMBED_PRIORITY,
   SEARCH_EMBED_QUEUE,
@@ -55,7 +58,10 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const dryRun = args.includes('--dry-run');
   const typeArg = parseFlagString(args, 'type');
-  const modelFilter = parseFlagString(args, 'model') ?? process.env.EMBEDDING_MODEL?.trim();
+  const modelFilter =
+    parseFlagString(args, 'model') ??
+    process.env.EMBEDDING_MODEL?.trim() ??
+    DEFAULT_EMBEDDING_MODEL;
   const batchSize = Math.min(500, parseFlagInt(args, 'batch', 64));
   const limit = parseFlagInt(args, 'limit', 50_000);
 
@@ -102,20 +108,22 @@ async function main(): Promise<void> {
         FROM search_documents doc
         WHERE doc.confidential = false
           AND ($1::text IS NULL OR doc.source_type = $1::text)
+          AND NOT (
+            doc.source_type = 'message'
+            AND COALESCE((doc.payload->>'primaryTextLen')::int, char_length(btrim(doc.body))) < $6
+            AND cardinality(doc.attachment_file_ids) = 0
+          )
           AND (doc.source_type, doc.source_id) > ($2::text, $3::uuid)
-          AND (
-            $4::text IS NULL
-            OR NOT EXISTS (
-              SELECT 1 FROM search_chunks sc
-              WHERE sc.source_type = doc.source_type
-                AND sc.source_id = doc.source_id
-                AND sc.embedding_model = $4::text
-            )
+          AND NOT EXISTS (
+            SELECT 1 FROM search_chunks sc
+            WHERE sc.source_type = doc.source_type
+              AND sc.source_id = doc.source_id
+              AND sc.embedding_model = $4::text
           )
         ORDER BY doc.source_type ASC, doc.source_id ASC
         LIMIT $5
         `,
-        [sourceType ?? null, cursorType, cursorId, modelFilter ?? null, take],
+        [sourceType ?? null, cursorType, cursorId, modelFilter, take, CHAT_MIN_VECTOR_CHARS],
       );
 
       if (rows.length === 0) break;
@@ -125,21 +133,32 @@ async function main(): Promise<void> {
       cursorId = last.source_id;
 
       if (queue) {
-        await queue.addBulk(
-          rows.map((row) => ({
-            name: 'embed-source',
-            data: { sourceType: row.source_type, sourceId: row.source_id },
-            opts: {
-              jobId: `embed-${row.source_type}-${row.source_id}`,
-              priority: SEARCH_EMBED_PRIORITY.backfill,
-              attempts: 3,
-              backoff: { type: 'exponential', delay: 5_000 },
-              removeOnComplete: true,
-              removeOnFail: 200,
-            },
-          })),
-        );
-        totalEnqueued += rows.length;
+        // Очищаем возможные старые failed-джобы, чтобы BullMQ не проигнорировал повторную постановку (#1264).
+        const toAdd = [];
+        for (const row of rows) {
+          const jobId = `embed-${row.source_type}-${row.source_id}`;
+          const state = await prepareJobIdForEnqueue(queue, jobId, {
+            priority: SEARCH_EMBED_PRIORITY.backfill,
+          });
+          if (state === 'ready') {
+            toAdd.push({
+              name: 'embed-source',
+              data: { sourceType: row.source_type, sourceId: row.source_id },
+              opts: {
+                jobId,
+                priority: SEARCH_EMBED_PRIORITY.backfill,
+                attempts: 3,
+                backoff: { type: 'exponential', delay: 5_000 },
+                removeOnComplete: true,
+                removeOnFail: 200,
+              },
+            });
+          }
+        }
+        if (toAdd.length > 0) {
+          await queue.addBulk(toAdd);
+          totalEnqueued += toAdd.length;
+        }
       }
     }
 

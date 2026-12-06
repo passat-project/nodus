@@ -1,8 +1,10 @@
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { Queue, Worker } from 'bullmq';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
+import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
+import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import { MailInboxService } from './mail-inbox.service.js';
 import { MAIL_RECEPTION_CONFIG, type MailReceptionConfig } from './mail-reception.config.js';
 
@@ -20,6 +22,7 @@ const PREFIX = 'nodus';
 export class MailPollJob implements OnModuleInit, OnModuleDestroy {
   private readonly connection: Redis;
   private readonly queue: Queue<Record<string, never>>;
+  private workerConnection?: Redis;
   private worker?: Worker<Record<string, never>>;
 
   constructor(
@@ -30,11 +33,12 @@ export class MailPollJob implements OnModuleInit, OnModuleDestroy {
     this.logger.setContext(MailPollJob.name);
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
-    this.connection = new Redis(url, { maxRetriesPerRequest: null });
+    this.connection = createRedisClient(url, 'api:bull:mail-poll', { maxRetriesPerRequest: null });
     this.queue = new Queue(MAIL_POLL_QUEUE, { connection: this.connection, prefix: PREFIX });
   }
 
   async onModuleInit(): Promise<void> {
+    if (isWorkersDisabled()) return;
     await this.queue.upsertJobScheduler(
       'mail-poll',
       { every: this.config.pollMinutes * 60_000 },
@@ -44,6 +48,13 @@ export class MailPollJob implements OnModuleInit, OnModuleDestroy {
         opts: { removeOnComplete: 10, removeOnFail: 50 },
       },
     );
+    const url = process.env.REDIS_URL!;
+    this.workerConnection = createRedisClient(
+      url,
+      'api:bull:mail-poll:worker',
+      { maxRetriesPerRequest: null },
+      { heartbeat: false },
+    );
     this.worker = new Worker<Record<string, never>>(
       MAIL_POLL_QUEUE,
       async () => {
@@ -52,12 +63,16 @@ export class MailPollJob implements OnModuleInit, OnModuleDestroy {
           this.logger.warn({ err: error }, 'Фолбэк-опрос не удался');
         });
       },
-      { connection: this.connection.duplicate(), prefix: PREFIX, concurrency: 1 },
+      { connection: this.workerConnection, prefix: PREFIX, concurrency: 1 },
     );
+    this.worker.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка соединения воркера опроса почты');
+    });
   }
 
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
+    this.workerConnection?.disconnect();
     await this.queue.close();
     this.connection.disconnect();
   }

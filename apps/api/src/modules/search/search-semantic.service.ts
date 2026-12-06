@@ -116,9 +116,11 @@ export class SearchSemanticService {
     externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
     try {
-      // Удерживаем приоритет GPU на всём интерактивном пайплайне (embedQuery + rerank) + cooldown (#1262).
+      // Удерживаем приоритет GPU на всём интерактивном пайплайне; при деградации/отмене cooldown не нужен (#1262, #1264).
       return this.priorityGate
-        ? await this.priorityGate.runInteractive(() => this.runPipeline(params, controller))
+        ? await this.priorityGate.runInteractive(() => this.runPipeline(params, controller), {
+            shouldCooldown: (outcome) => !outcome.degraded && !controller.signal.aborted,
+          })
         : await this.runPipeline(params, controller);
     } finally {
       controller.abort();

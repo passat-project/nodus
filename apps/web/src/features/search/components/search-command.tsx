@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog'
 import { cn } from '@nodus/ui/lib/utils';
 
 import { ApiError } from '../../../shared/api-client.js';
+import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import {
@@ -29,69 +30,113 @@ import { SearchDegradedBanner, SearchFooter } from './search-states.js';
 const INSTANT_DEBOUNCE_MS = 200;
 
 /**
- * Современное воздушное окно корпоративного поиска `Ctrl+K` (#952, #1253, #1259):
- * - цельная геометрия `min(960px, 92vw)` × `min(78vh, 700px)` без тяжёлого сайдбара;
+ * Современное воздушное окно корпоративного поиска `Ctrl+K` (#952, #1253, #1259, #1264):
+ * - цельная геометрия `min(900px, 94vw)` × `min(78vh, 700px)` без тяжёлого сайдбара (863px ряд пилюль + ~37px мягкого буфера под счётчики фасетов);
  * - крупная строка поиска с круглым `×` очистки и кнопкой действия «Умный поиск ✨»;
  * - одна компактная полоса круглых пилюль источников + поповеры «Фильтры» и «Сортировка»;
  * - при вводе текста всегда работает предсказуемый быстрый поиск без мерцаний;
  * - в умном поиске самым правым столбцом идёт строго коэффициент `0.00–0.99`, правее ничего нет.
  */
 export function SearchCommand() {
-  const store = useSearchStore();
-  const { open, close: closeSearch, query, types, projectId, period, sort } = store;
+  const {
+    open,
+    close: closeSearch,
+    query,
+    types,
+    projectId,
+    period,
+    sort,
+    semanticAvailable: cachedSemanticAvailable,
+    setSemanticAvailable,
+    setQuery,
+    resetFilters,
+  } = useSearchStore();
 
   const openHit = useOpenSearchHit();
   const userId = useAuthStore((state) => state.user?.id);
+  const userModules = useAuthStore((state) => state.user?.modules);
+  const hasProjects = projectsAvailable('search', userModules);
+  // При отключённом модуле «Проекты» скрытый `projectId` не фильтрует выдачу (#1264).
+  const effectiveProjectId = hasProjects ? projectId : undefined;
   const recent = useRecentSearches(userId);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  /** Прокручиваем строку в видимую область только при навигации стрелками (не при hover). */
+  const keyboardNavRef = useRef(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [immediateQuery, setImmediateQuery] = useState<string | null>(null);
   /** Запрос, для которого пользователь вручную запустил «Умный поиск». */
   const [smartQuery, setSmartQuery] = useState<string | null>(null);
 
   const trimmedQuery = query.trim();
-  const debounced = useDebouncedValue(trimmedQuery, INSTANT_DEBOUNCE_MS);
-  const effectiveQuery = immediateQuery === trimmedQuery ? trimmedQuery : debounced;
   const queryReady = searchQueryReady(query);
-  const canSearch = queryReady && effectiveQuery.length >= 2;
+  // Немедленный сброс дебаунса при закрытии окна или очистке (< 2 символов) не даёт старым
+  // фасетам/выдаче «всплыть» при быстром вводе нового слова быстрее 200 мс (#1264).
+  const debounced = useDebouncedValue(open && queryReady ? trimmedQuery : '', INSTANT_DEBOUNCE_MS, {
+    immediateWhenEmpty: true,
+  });
+  const effectiveQuery = open && immediateQuery === trimmedQuery ? trimmedQuery : debounced;
+  const canSearch = open && queryReady && effectiveQuery.length >= 2;
   const isSmartForCurrent =
-    smartQuery !== null && smartQuery === trimmedQuery && trimmedQuery.length >= 2;
+    open && smartQuery !== null && smartQuery === trimmedQuery && trimmedQuery.length >= 2;
   const activeMode: SearchMode = isSmartForCurrent ? 'semantic' : 'instant';
 
-  const {
-    data,
-    isFetching,
-    isError,
-    error,
-    refetch,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
-  } = useSearchResults({ q: effectiveQuery, mode: activeMode, types, projectId, period, sort });
+  const result = useSearchResults(
+    {
+      q: effectiveQuery,
+      mode: activeMode,
+      types,
+      projectId: effectiveProjectId,
+      period,
+      sort,
+    },
+    { enabled: open && queryReady },
+  );
+  const { data, isFetching, isPlaceholderData, isError, error } = result;
 
-  const hits = queryReady ? searchHits(data) : [];
-  const facets = searchFacets(data);
-  const hint = searchHint(data);
-  const meta = searchMeta(data);
-  const semanticAvailable = meta.semanticAvailable !== false;
+  const hits = canSearch ? searchHits(data) : [];
+  const facets = canSearch ? searchFacets(data) : {};
+  const hint = canSearch ? searchHint(data) : null;
+  const meta = searchMeta(canSearch ? data : undefined);
+  const rawSemanticAvailable = meta.semanticAvailable;
+
+  // Кешируем доступность умного поиска на время сессии: при очистке поля или сетевой ошибке
+  // кнопка «Умный поиск» не мигает (#1264).
+  useEffect(() => {
+    if (canSearch && !isError && !isPlaceholderData && rawSemanticAvailable !== undefined) {
+      setSemanticAvailable(rawSemanticAvailable);
+    }
+  }, [canSearch, isError, isPlaceholderData, rawSemanticAvailable, setSemanticAvailable]);
+
+  const semanticAvailable =
+    canSearch && !isError && rawSemanticAvailable !== undefined
+      ? rawSemanticAvailable
+      : cachedSemanticAvailable;
   const canRunSmart = semanticAvailable && trimmedQuery.length >= 2;
   const showScore = isSmartForCurrent && meta.mode === 'semantic';
   const showDegraded = isSmartForCurrent && meta.degradedToInstant;
   const timeout = error instanceof ApiError && error.code === 'SEARCH_TIMEOUT';
   const showTopHit =
-    queryReady && sort === 'relevance' && hits.length > 0 && isConfidentTopHit(hits, meta.mode);
+    canSearch && sort === 'relevance' && hits.length > 0 && isConfidentTopHit(hits, meta.mode);
   const hasActiveFilters =
-    types.length > 0 || projectId !== null || period !== 'any' || sort !== 'relevance';
+    types.length > 0 ||
+    (hasProjects && projectId !== null) ||
+    period !== 'any' ||
+    sort !== 'relevance';
 
-  // Спиннер вместо лупы и скелетон умного поиска показываем только если запрос реально длится > 300 мс.
-  const smartLoading = canSearch && isSmartForCurrent && isFetching && meta.mode !== 'semantic';
+  // Спиннер и скелетон умного поиска включаются как при первом переходе из instant, так и при
+  // смене фильтра внутри semantic (когда данные удерживаются через placeholderData), но только > 300 мс.
+  const smartLoading =
+    canSearch &&
+    isSmartForCurrent &&
+    isFetching &&
+    (meta.mode !== 'semantic' || Boolean(isPlaceholderData));
   const showInputSpinner = useDelayedFlag(isFetching && !smartLoading, SMART_SKELETON_DELAY_MS);
   const showSmartSpinner = useDelayedFlag(smartLoading, SMART_SKELETON_DELAY_MS);
   const showSemanticSkeleton = showSmartSpinner;
   const smartButtonActive = showScore || smartLoading;
 
-  // При продолжении ввода keepPreviousData держит прошлый ответ (`data !== undefined`),
+  // Условный placeholderData удерживает прошлый ответ при активном вводе (`data !== undefined`),
   // поэтому «Ничего не найдено» не пропадает и не мерцает между нажатиями клавиш.
   const showEmptyState =
     canSearch &&
@@ -99,15 +144,19 @@ export function SearchCommand() {
     !showSemanticSkeleton &&
     hits.length === 0 &&
     (data !== undefined || !isFetching);
-  const suggestSmart = !isSmartForCurrent && semanticAvailable && hint !== 'index_empty';
+  // Подсказываем «Нажмите „Умный поиск“», пока активная выдача не semantic: при смене фильтра
+  // внутри уже активного Умного поиска (`meta.mode === 'semantic'`) текст не прыгает на 300 мс (#1264).
+  const suggestSmart =
+    (!isSmartForCurrent || meta.mode !== 'semantic') && semanticAvailable && hint !== 'index_empty';
 
-  const safeIndex = hits.length === 0 ? -1 : Math.min(activeIndex, hits.length - 1);
-  const activeHit = safeIndex >= 0 ? (hits[safeIndex] ?? null) : null;
+  const hasVisibleHits = !isError && !showSemanticSkeleton && hits.length > 0;
+  const safeIndex = hasVisibleHits ? Math.min(activeIndex, hits.length - 1) : -1;
+  const activeHit = hasVisibleHits && safeIndex >= 0 ? (hits[safeIndex] ?? null) : null;
   const activeOptionId = activeHit ? `search-opt-${activeHit.type}-${activeHit.id}` : undefined;
 
   useEffect(() => {
     setActiveIndex(0);
-  }, [trimmedQuery, activeMode]);
+  }, [trimmedQuery, activeMode, types, effectiveProjectId, period, sort]);
 
   useEffect(() => {
     if (!open) {
@@ -117,15 +166,22 @@ export function SearchCommand() {
   }, [open]);
 
   useEffect(() => {
-    if (!activeHit) return;
+    if (!activeHit || !keyboardNavRef.current) return;
+    keyboardNavRef.current = false;
     optionRefs.current
       .get(`${activeHit.type}:${activeHit.id}`)
       ?.scrollIntoView?.({ block: 'nearest' });
   }, [activeHit]);
 
-  /** Явный запуск умного поиска по текущему введённому запросу (кнопка или `Ctrl+Enter`). */
+  /** Явный запуск умного поиска по текущему запросу (кнопка или `Ctrl+Enter`); при откате/ошибке — повторный запрос. */
   function runSmartSearch() {
     if (!canRunSmart) return;
+    if (isSmartForCurrent && (meta.degradedToInstant || isError)) {
+      // Не обрываем уже летящий тяжёлый GPU-запрос при двойном клике / Ctrl+Enter (#1264).
+      if (isFetching) return;
+      void result.refetch();
+      return;
+    }
     setSmartQuery(trimmedQuery);
     setImmediateQuery(trimmedQuery);
   }
@@ -134,7 +190,27 @@ export function SearchCommand() {
   function handleQueryChange(value: string) {
     setImmediateQuery(null);
     setSmartQuery(null);
-    store.setQuery(value);
+    setQuery(value);
+  }
+
+  /** Клик по недавнему запросу запускает быстрый поиск сразу без ожидания дебаунса и возвращает фокус в поле. */
+  function handlePickRecent(value: string) {
+    setSmartQuery(null);
+    setImmediateQuery(value.trim());
+    setQuery(value);
+    inputRef.current?.focus();
+  }
+
+  /** Очистка поля по кнопке «×» сбрасывает ввод и возвращает фокус в строку поиска. */
+  function handleClearQuery() {
+    handleQueryChange('');
+    inputRef.current?.focus();
+  }
+
+  /** Наведение мышью подсвечивает строку без принудительного `scrollIntoView`. */
+  function handleHoverIndex(index: number) {
+    keyboardNavRef.current = false;
+    setActiveIndex(index);
   }
 
   function pick(hit: SearchHit) {
@@ -149,19 +225,23 @@ export function SearchCommand() {
       return;
     }
     if (event.key === 'ArrowDown') {
-      if (hits.length === 0) return;
+      if (!hasVisibleHits) return;
       event.preventDefault();
+      keyboardNavRef.current = true;
       setActiveIndex((prev) => (prev + 1) % hits.length);
       return;
     }
     if (event.key === 'ArrowUp') {
-      if (hits.length === 0) return;
+      if (!hasVisibleHits) return;
       event.preventDefault();
+      keyboardNavRef.current = true;
       setActiveIndex((prev) => (prev <= 0 ? hits.length - 1 : prev - 1));
       return;
     }
     if (event.key === 'Enter' && activeHit) {
       event.preventDefault();
+      // Не открываем устаревший результат, пока дебаунс или placeholderData не догнали текущий текст.
+      if (isPlaceholderData || effectiveQuery !== trimmedQuery) return;
       pick(activeHit);
     }
   }
@@ -170,9 +250,11 @@ export function SearchCommand() {
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : closeSearch())}>
       <DialogContent
         showCloseButton={false}
+        aria-describedby={undefined}
         data-smart-active={showScore ? 'true' : undefined}
         className={cn(
-          'flex h-[min(78vh,700px)] min-h-[460px] w-[min(1120px,94vw)] max-w-none flex-col gap-0 overflow-hidden rounded-[18px] p-0 text-popover-foreground transition-[box-shadow,border-color] duration-300 sm:max-w-[min(1120px,94vw)]',
+          // Точечный [transition-duration:300ms] не перебивает --tw-duration:100ms у animate-in/animate-out (#1264).
+          'flex h-[min(78vh,700px)] min-h-[min(460px,calc(100dvh-2rem))] w-[min(900px,94vw)] max-w-none flex-col gap-0 overflow-hidden rounded-[18px] p-0 text-popover-foreground ring-0 transition-[border-color,box-shadow] [transition-duration:300ms] sm:max-w-[min(900px,94vw)]',
           showScore ? 'search-smart-frame' : 'frame-shadow border border-border bg-popover',
         )}
       >
@@ -188,11 +270,12 @@ export function SearchCommand() {
             smartActive={smartButtonActive}
             smartLoading={showSmartSpinner}
             showInputSpinner={showInputSpinner}
+            expanded={hasVisibleHits}
             activeOptionId={activeOptionId}
             onQueryChange={handleQueryChange}
             onKeyDown={handleInputKeyDown}
             onRunSmartSearch={runSmartSearch}
-            onClearQuery={() => handleQueryChange('')}
+            onClearQuery={handleClearQuery}
           />
 
           <SearchFilterBar facets={facets} />
@@ -214,18 +297,20 @@ export function SearchCommand() {
             hint={hint}
             recentItems={recent.items}
             safeIndex={safeIndex}
-            hasNextPage={Boolean(hasNextPage)}
-            isFetchingNextPage={isFetchingNextPage}
+            hasNextPage={
+              Boolean(result.hasNextPage) && !isPlaceholderData && effectiveQuery === trimmedQuery
+            }
+            isFetchingNextPage={result.isFetchingNextPage}
             setOptionRef={(key, el) => {
               if (el) optionRefs.current.set(key, el);
               else optionRefs.current.delete(key);
             }}
-            onPickRecent={handleQueryChange}
-            onResetFilters={store.resetFilters}
-            onRetry={() => void refetch()}
-            onHoverIndex={setActiveIndex}
+            onPickRecent={handlePickRecent}
+            onResetFilters={resetFilters}
+            onRetry={() => void result.refetch()}
+            onHoverIndex={handleHoverIndex}
             onSelectHit={pick}
-            onFetchNextPage={() => void fetchNextPage()}
+            onFetchNextPage={() => void result.fetchNextPage()}
           />
 
           <SearchFooter

@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
+import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
 import type { SearchFacets, SearchHit, SearchRequest, SearchResponse } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
@@ -37,19 +37,28 @@ export const searchKeys = {
 };
 
 /**
- * Выдача поиска: бесконечный запрос по курсору. `keepPreviousData` — старые
- * результаты остаются до ответа на новый запрос: выдача не мелькает при вводе.
- * Общий для окна поиска (features/search) и панели сообщений открытого чата.
+ * Выдача поиска: бесконечный запрос по курсору.
+ * Предыдущие данные удерживаются только пока запрос включён (`enabled`) и
+ * относится к той же области (`conversationId`): выдача не мелькает при вводе,
+ * но при очистке поля, закрытии окна или смене беседы старые строки, фасеты и
+ * `hasNextPage` сбрасываются сразу (#1264).
+ * Общий для окна поиска (`features/search`) и панели сообщений открытого чата.
  */
 export function useSearchHits(request: SearchRequest, options: { enabled?: boolean } = {}) {
+  const enabled = options.enabled ?? true;
   return useInfiniteQuery({
     queryKey: searchKeys.results(request),
     queryFn: ({ pageParam, signal }) =>
       api<SearchResponse>(searchPath({ ...request, cursor: pageParam ?? undefined }), { signal }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
-    enabled: options.enabled ?? true,
-    placeholderData: keepPreviousData,
+    enabled,
+    placeholderData: (previousData, previousQuery) => {
+      if (!enabled) return undefined;
+      const prevReq = previousQuery?.queryKey[2] as SearchRequest | undefined;
+      if (prevReq?.conversationId !== request.conversationId) return undefined;
+      return previousData;
+    },
     staleTime: 30_000,
   });
 }
@@ -81,13 +90,13 @@ export function searchHint(data: InfiniteData<SearchResponse> | undefined) {
   return data?.pages[0]?.hint ?? null;
 }
 
-/** Сводные метаданные первой страницы выдачи поиска (`mode`, доступность семантики, деградация, итог). */
+/** Сводные метаданные выдачи поиска (`mode`, доступность семантики, деградация на любой странице, итог). */
 export function searchMeta(data: InfiniteData<SearchResponse> | undefined) {
   const first = data?.pages[0];
   return {
     mode: first?.mode ?? 'instant',
     semanticAvailable: first?.semanticAvailable,
-    degradedToInstant: first?.degradedToInstant === true,
+    degradedToInstant: data?.pages.some((page) => page.degradedToInstant === true) ?? false,
     total: first?.total ?? 0,
     totalCapped: first?.totalCapped ?? false,
     tookMs: first?.tookMs ?? null,

@@ -163,9 +163,28 @@ function scoreDocument(
   return { doc, base, match, reasons: [...reasons] };
 }
 
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Переводит границу периода (`YYYY-MM-DD` или ISO-datetime) в миллисекунды UTC (#1264). */
+function parsePeriodBoundaryMs(raw: string, bound: 'from' | 'to'): number {
+  if (DATE_ONLY_RE.test(raw)) {
+    return Date.parse(bound === 'from' ? `${raw}T00:00:00.000Z` : `${raw}T23:59:59.999Z`);
+  }
+  return Date.parse(raw);
+}
+
+/** Проверяет попадание `sourceCreatedAt` документа в интервал `from`..`to` (дата или ISO-момент). */
 function inPeriod(doc: MockDocument, request: SearchRequest): boolean {
-  if (request.from && doc.sourceCreatedAt.slice(0, 10) < request.from) return false;
-  if (request.to && doc.sourceCreatedAt.slice(0, 10) > request.to) return false;
+  const docMs = Date.parse(doc.sourceCreatedAt);
+  if (Number.isNaN(docMs)) return true;
+  if (request.from) {
+    const fromMs = parsePeriodBoundaryMs(request.from, 'from');
+    if (!Number.isNaN(fromMs) && docMs < fromMs) return false;
+  }
+  if (request.to) {
+    const toMs = parsePeriodBoundaryMs(request.to, 'to');
+    if (!Number.isNaN(toMs) && docMs > toMs) return false;
+  }
   return true;
 }
 

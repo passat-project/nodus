@@ -234,4 +234,54 @@ describe('PDF-копия тела письма («Основной докуме�
       mailBodyPdfIssue: true,
     });
   });
+
+  it('вырезает опасные теги HTML перед рендером и не эмитит OCR для конфиденциального письма (#1264)', async () => {
+    const fakes = makeFakes({
+      html: '<html><head><meta http-equiv="refresh" content="0;url=http://x"></head><body><script>alert(1)</script><iframe src="http://x"></iframe>Текст</body></html>',
+    });
+    fakes.repo.findDetailById.mockResolvedValue({
+      id: UUID,
+      deletedAt: null,
+      mailParseIssue: false,
+      mailBodyPdfIssue: false,
+      confidential: true,
+    });
+    await fakes.serviceRef.convert(UUID);
+    const [html] = (fakes.converter.htmlToPdf as unknown as ReturnType<typeof vi.fn>).mock
+      .calls[0] as [string, HtmlPdfAsset[]];
+    expect(html).not.toContain('<script');
+    expect(html).not.toContain('<iframe');
+    expect(html).not.toContain('http-equiv="refresh"');
+    expect(html).toContain('Текст');
+    expect(fakes.ocrRequests).toHaveLength(0);
+  });
+
+  it('обрывает поток и бросает ошибку, если тело превышает 10 МБ, а слишком большой ассет заменяет заглушкой (#1264)', async () => {
+    const fakes = makeFakes({
+      html: '<img src="cid:big">',
+      inline: [{ fileId: 'file-img-big', contentId: 'big' }],
+    });
+    const bigBody = Buffer.alloc(11 * 1024 * 1024, 0x61);
+    fakes.storage.get.mockResolvedValueOnce({
+      stream: Readable.from([bigBody]),
+      mime: 'text/html',
+      name: 'body.html',
+      size: bigBody.length,
+    });
+    await expect(fakes.serviceRef.convert(UUID)).rejects.toThrow('Body too large');
+
+    fakes.storage.get
+      .mockResolvedValueOnce(contentOf('<img src="cid:big">'))
+      .mockResolvedValueOnce({
+        stream: Readable.from([Buffer.alloc(11 * 1024 * 1024, 0x62)]),
+        mime: 'image/png',
+        name: 'big.png',
+        size: 100,
+      });
+    await fakes.serviceRef.convert(UUID);
+    const [html, assets] = (fakes.converter.htmlToPdf as unknown as ReturnType<typeof vi.fn>).mock
+      .calls[0] as [string, HtmlPdfAsset[]];
+    expect(html).toContain('data:image/png;base64,');
+    expect(assets).toHaveLength(0);
+  });
 });

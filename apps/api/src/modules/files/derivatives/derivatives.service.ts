@@ -3,6 +3,7 @@ import { PinoLogger } from 'nestjs-pino';
 import { Readable } from 'node:stream';
 import { fileExtension } from '@nodus/contracts';
 
+import { readErrorBodySnippet } from '../../../core/redis/bullmq-helpers.js';
 import { FilesRepository } from '../files.repository.js';
 import { MinioStorageDriver } from '../storage/minio-storage.driver.js';
 import { DERIVATIVES_CONFIG, type DerivativesConfig } from './derivatives.config.js';
@@ -41,7 +42,7 @@ export class DerivativesService {
       return;
     }
     const file = await this.files.findById(fileId);
-    if (!file || file.scanStatus === 'infected') return;
+    if (!file || file.scanStatus === 'infected' || file.version !== version) return;
     if (!this.shouldGeneratePdf(file.name)) return;
 
     const previous = await this.derivatives.find(fileId, version, 'pdf');
@@ -73,19 +74,30 @@ export class DerivativesService {
   async convertToPdf(source: Readable, fileName: string): Promise<Buffer> {
     const chunks: Buffer[] = [];
     let total = 0;
-    for await (const chunk of source) {
-      total += (chunk as Buffer).length;
-      if (total > CONVERT_CAP_BYTES) throw new Error(`source exceeds cap for ${fileName}`);
-      chunks.push(Buffer.from(chunk));
+    try {
+      for await (const chunk of source) {
+        total += (chunk as Buffer).length;
+        if (total > CONVERT_CAP_BYTES) {
+          source.destroy();
+          throw new Error(`source exceeds cap for ${fileName}`);
+        }
+        chunks.push(Buffer.from(chunk));
+      }
+    } finally {
+      if (!source.destroyed) source.destroy();
     }
     const form = new FormData();
-    form.append('files', new Blob([Buffer.concat(chunks)]), fileName);
+    form.append('files', new Blob([Buffer.concat(chunks, total)]), fileName);
     const response = await fetch(`${this.config.gotenbergUrl}/forms/libreoffice/convert`, {
       method: 'POST',
       body: form,
+      signal: AbortSignal.timeout(60_000),
     });
     if (!response.ok) {
-      throw new Error(`Gotenberg convert failed (${response.status}) for ${fileName}`);
+      const detail = await readErrorBodySnippet(response);
+      throw new Error(
+        `Gotenberg convert failed (${response.status}) for ${fileName}${detail ? `: ${detail}` : ''}`,
+      );
     }
     const bytes = Buffer.from(await response.arrayBuffer());
     if (bytes.length === 0) throw new Error(`Gotenberg returned empty PDF for ${fileName}`);

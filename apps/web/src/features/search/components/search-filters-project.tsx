@@ -45,8 +45,12 @@ export function SearchProjectFilterStep({
         </div>
       </div>
 
-      {/* Фиксированная высота зоны списка — окно поповера не прыгает при фильтрации. */}
-      <div className="h-[232px] overflow-y-auto px-0.5">
+      {/* Фиксированная высота зоны списка — окно поповера не прыгает при фильтрации;
+          stopPropagation на wheel защищает прокрутку от блокировки scroll-lock родительского Dialog (#1264). */}
+      <div
+        onWheel={(event) => event.stopPropagation()}
+        className="h-[232px] overflow-y-auto px-0.5"
+      >
         {q === '' ? (
           <button
             type="button"

@@ -91,6 +91,7 @@ const kbHit = {
 const results = (overrides: Record<string, unknown> = {}) => ({
   data: undefined,
   isFetching: false,
+  isPlaceholderData: false,
   isError: false,
   error: null,
   refetch: vi.fn(),
@@ -125,6 +126,7 @@ beforeEach(() => {
     projectId: null,
     period: 'any',
     sort: 'relevance',
+    semanticAvailable: true,
   });
 });
 
@@ -188,6 +190,7 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     fireEvent.click(screen.getByTestId('search-smart-button'));
     expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
       expect.objectContaining({ q: 'эвакуация', mode: 'semantic' }),
+      { enabled: true },
     );
     expect(document.querySelector('[data-smart-active="true"]')).not.toBeNull();
     const scoreBadge = screen.getByText('0.78');
@@ -199,12 +202,14 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     fireEvent.change(input, { target: { value: 'эвакуация выход' } });
     expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
       expect.objectContaining({ q: 'эвакуация выход', mode: 'instant' }),
+      { enabled: true },
     );
     expect(screen.queryByText('0.95')).toBeNull();
 
     fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
     expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
       expect.objectContaining({ q: 'эвакуация выход', mode: 'semantic' }),
+      { enabled: true },
     );
   });
 
@@ -223,6 +228,7 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     });
     expect(mocks.useSearchResults).toHaveBeenLastCalledWith(
       expect.objectContaining({ q: 'расторжение договора', mode: 'instant' }),
+      { enabled: true },
     );
   });
 
@@ -322,9 +328,10 @@ describe('окно поиска Ctrl+K (#952, #1253, #1259)', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.search.showMore }));
     expect(fetchNextPage).toHaveBeenCalled();
 
-    // Круглый крестик очистки сбрасывает строку, не закрывая окно; закрытие — Esc / клик мимо.
+    // Круглый крестик очистки сбрасывает строку, не закрывая окно, и возвращает фокус в поле.
     fireEvent.click(screen.getByRole('button', { name: ui.search.clear }));
     expect(useSearchStore.getState().query).toBe('');
     expect(useSearchStore.getState().open).toBe(true);
+    expect(document.activeElement).toBe(input);
   });
 });

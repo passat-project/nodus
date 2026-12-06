@@ -1,4 +1,5 @@
 import type { RerankerProvider } from '../ports/reranker-provider.port.js';
+import { readErrorBodySnippet } from '../redis/bullmq-helpers.js';
 import { normalizeRerankScore, readBoundedResponseText } from './vector-math.js';
 
 /** Потолок размера HTTP-ответа `/v1/rerank` (2 МБ — на 25–100 кандидатов это ~4 КБ). */
@@ -79,7 +80,10 @@ export class HttpLlamaRerankerProvider implements RerankerProvider {
     });
 
     if (!response.ok) {
-      throw new Error(`Reranker server responded with HTTP ${response.status}`);
+      const detail = await readErrorBodySnippet(response);
+      throw new Error(
+        `Reranker server responded with HTTP ${response.status}${detail ? `: ${detail}` : ''}`,
+      );
     }
 
     const rawText = await readBoundedResponseText(

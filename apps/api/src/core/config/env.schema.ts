@@ -305,7 +305,7 @@ const envSchema = z
     EMBEDDING_MODEL: z
       .preprocess(emptyToUndefined, z.string().min(1).max(160).optional())
       .default('Qwen3-Embedding-4B-Q4_K_M'),
-    /** Размерность вектора Matryoshka (фиксирована `1024` под `vector(1024)`). */
+    /** Размерность вектора Matryoshka (фиксирована `1024` под `halfvec(1024)`). */
     EMBEDDING_DIM: z.coerce.number().int().min(64).max(4096).default(1024),
     /** Инструкция Qwen3-Embedding, добавляемая ТОЛЬКО на запросах (`embedQuery`), не на документах. */
     EMBEDDING_QUERY_INSTRUCTION: z

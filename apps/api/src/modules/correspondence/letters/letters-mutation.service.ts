@@ -184,7 +184,7 @@ export class LettersMutationService {
           // Включение конфиденциальности: подписчики (files) удаляют кэш
           // текста вложений — ИИ больше не должен получать его даже из БД.
           ...(body.confidential === true
-            ? { confidential: true, fileIds: await this.repo.fileIds(id) }
+            ? { confidential: true, fileIds: await this.repo.fileIds(id, tx) }
             : body.confidential === false
               ? { confidential: false }
               : {}),
@@ -204,9 +204,10 @@ export class LettersMutationService {
     if (!letterAccessOf(user, row, false).canDeleteSpam) {
       throw new DomainException(ErrorCode.LETTER_NOT_DELETABLE, 'Letter is not deletable');
     }
-    const fileIds = await this.repo.fileIds(id);
+    let fileIds: string[] = [];
     await this.txRunner.run(async (tx) => {
       await this.repo.lock(tx, id);
+      fileIds = await this.repo.fileIds(id, tx);
       await this.repo.tombstone(tx, id);
       await this.eventBus.emit(
         tx,

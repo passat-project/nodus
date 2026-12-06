@@ -40,10 +40,26 @@ describe('мок поиска: контракт и правила фильтро
     );
   });
 
-  it('период по дате источника: будущий from — пусто', () => {
-    const response = runMockSearch(request({ q: 'труба', from: '2099-01-01' }), actor);
-    expect(response.items).toEqual([]);
-    expect(response.facets.types).toEqual({});
+  it('период по дате источника: поддерживает и YYYY-MM-DD, и ISO-datetime границы (#1264)', () => {
+    const future = runMockSearch(request({ q: 'труба', from: '2099-01-01' }), actor);
+    expect(future.items).toEqual([]);
+    expect(future.facets.types).toEqual({});
+
+    const all = runMockSearch(request({ q: 'разраб' }), actor);
+    const sample = all.items[0];
+    expect(sample).toBeDefined();
+    const exactMs = Date.parse(sample!.sourceCreatedAt);
+    const oneSecAfter = new Date(exactMs + 1000).toISOString();
+    const oneSecBefore = new Date(exactMs - 1000).toISOString();
+
+    const included = runMockSearch(
+      request({ q: 'разраб', from: oneSecBefore, to: oneSecAfter }),
+      actor,
+    );
+    expect(included.items.some((item) => item.id === sample!.id)).toBe(true);
+
+    const excluded = runMockSearch(request({ q: 'разраб', from: oneSecAfter }), actor);
+    expect(excluded.items.some((item) => item.id === sample!.id)).toBe(false);
   });
 
   it('стоп-слова — подсказка stopwords и пустая выдача', () => {

@@ -2,8 +2,14 @@ import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import { Prisma } from '../../../generated/prisma/client.js';
-import { buildSubstringSnippet, escapeLike, sanitizePageText } from './file-text.helpers.js';
+import {
+  buildSubstringSnippet,
+  escapeLike,
+  groupFileTextExcerpts,
+  sanitizePageText,
+} from './file-text.helpers.js';
 import { normalizeOcrText } from './file-text.normalize.js';
+import { markExtractFailedInDb } from './file-text-persist.helpers.js';
 
 /** Одна страница текста для записи в `file_text_pages`. */
 export interface UpsertFileTextPageInput {
@@ -149,7 +155,7 @@ export class FileTextPagesRepository {
     return ftsRows.slice(0, limit);
   }
 
-  /** Идемпотентная запись пачки страниц в `file_text_pages` с чисткой старой версии и C0. */
+  /** Идемпотентная батчевая запись пачки страниц в `file_text_pages` с чисткой старой версии и C0 (#1264). */
   async upsertPages(
     fileId: string,
     version: number,
@@ -157,23 +163,38 @@ export class FileTextPagesRepository {
     tx?: Prisma.TransactionClient,
   ): Promise<void> {
     if (pages.length === 0) return;
+    // Дедуплицируем по номеру страницы (last-wins), чтобы единый INSERT ... ON CONFLICT DO UPDATE
+    // не падал с PostgreSQL ERROR 21000 при дублях в ответе OCR или JSONB (#1264).
+    const deduped = [...new Map(pages.map((item) => [item.page, item])).values()];
     const db = tx ?? this.prisma;
     await db.fileTextPage.deleteMany({ where: { fileId, version: { not: version } } });
-    for (const item of pages) {
-      const fields = {
-        version,
-        // Для OCR-страниц дополнительно склеиваем переносы строк и нормализуем омоглифы (#1250).
-        text: item.source === 'ocr' ? normalizeOcrText(item.text) : sanitizePageText(item.text),
-        source: item.source,
-        confidence: item.confidence,
-        ocrStatus: item.ocrStatus,
-      };
-      await db.fileTextPage.upsert({
-        where: { fileId_page: { fileId, page: item.page } },
-        create: { fileId, page: item.page, ...fields },
-        update: fields,
-      });
-    }
+    const pageNums = deduped.map((item) => item.page);
+    const texts = deduped.map((item) =>
+      // Для OCR-страниц дополнительно склеиваем переносы строк и нормализуем омоглифы (#1250).
+      item.source === 'ocr' ? normalizeOcrText(item.text) : sanitizePageText(item.text),
+    );
+    const sources = deduped.map((item) => item.source);
+    const confidences = deduped.map((item) => item.confidence);
+    const statuses = deduped.map((item) => item.ocrStatus);
+    await db.$executeRaw(Prisma.sql`
+      INSERT INTO file_text_pages (id, file_id, version, page, text, source, confidence, ocr_status, created_at, updated_at)
+      SELECT gen_random_uuid(), ${fileId}::uuid, ${version},
+             u.page, u.text, u.source, u.confidence, u.ocr_status, now(), now()
+      FROM unnest(
+        ${pageNums}::int[],
+        ${texts}::text[],
+        ${sources}::text[],
+        ${confidences}::double precision[],
+        ${statuses}::text[]
+      ) AS u(page, text, source, confidence, ocr_status)
+      ON CONFLICT (file_id, page) DO UPDATE SET
+        version = EXCLUDED.version,
+        text = EXCLUDED.text,
+        source = EXCLUDED.source,
+        confidence = EXCLUDED.confidence,
+        ocr_status = EXCLUDED.ocr_status,
+        updated_at = now()
+    `);
   }
 
   /** Переводит указанные незавершённые (`pending`) страницы пачки в `failed` (#1246). */
@@ -225,16 +246,27 @@ export class FileTextPagesRepository {
     tx?: Prisma.TransactionClient,
   ): Promise<number> {
     if (fileIds.length === 0) return 0;
-    const db = tx ?? this.prisma;
-    const ids = [...fileIds];
-    await db.fileTextPage.deleteMany({ where: { fileId: { in: ids } } });
-    const res = await db.fileTextExtract.deleteMany({ where: { fileId: { in: ids } } });
-    return res.count;
+    const ids = [...new Set(fileIds)];
+    const run = async (db: Prisma.TransactionClient | PrismaService): Promise<number> => {
+      if (!tx && typeof db.$queryRaw === 'function') {
+        await db.$queryRaw(Prisma.sql`
+          SELECT id FROM file_objects WHERE id = ANY(${ids}::uuid[]) ORDER BY id FOR UPDATE
+        `);
+      }
+      await db.fileTextPage.deleteMany({ where: { fileId: { in: ids } } });
+      const res = await db.fileTextExtract.deleteMany({ where: { fileId: { in: ids } } });
+      return res.count;
+    };
+    if (tx) return run(tx);
+    if (typeof this.prisma.$transaction === 'function') {
+      return this.prisma.$transaction((innerTx) => run(innerTx));
+    }
+    return run(this.prisma);
   }
 
   /**
-   * Ищет уже полностью распознанный файл с тем же SHA-256 содержимого
-   * для мгновенной контентной дедупликации (одинаковый скан в нескольких письмах).
+   * Ищет уже полностью распознанный живой незаражённый файл с тем же SHA-256 содержимого
+   * для мгновенной контентной дедупликации (одинаковый скан в нескольких письмах, #1264).
    */
   async findReadyDuplicateBySha256(
     contentSha256: string,
@@ -251,55 +283,73 @@ export class FileTextPagesRepository {
         contentSha256,
         fileId: { not: excludeFileId },
         ocrStatus: { in: ['ready', 'none'] },
+        file: { deletedAt: null, scanStatus: { not: 'infected' } },
       },
       orderBy: { updatedAt: 'desc' },
-      select: { fileId: true, version: true, kind: true, totalPages: true },
+      select: {
+        fileId: true,
+        version: true,
+        kind: true,
+        totalPages: true,
+        file: { select: { version: true } },
+      },
     });
-    if (!extract) return null;
+    if (!extract || extract.version !== extract.file.version) return null;
     const pages = await this.findByFileVersion(extract.fileId, extract.version);
     if (pages.length === 0) return null;
-    return { ...extract, pages };
+    return {
+      fileId: extract.fileId,
+      version: extract.version,
+      kind: extract.kind,
+      totalPages: extract.totalPages,
+      pages,
+    };
   }
 
   /**
-   * Батчевое чтение первых готовых страниц файлов для подмешивания в `search_documents.body`.
-   * Читает только первые 3 страницы каждого файла, чтобы не тащить 100-страничные PDF в память.
+   * Батчевое чтение первых готовых страниц актуальных незаражённых файлов для `search_documents.body`.
+   * Читает только первые 3 страницы каждого файла, фильтруя `deleted_at`/`scan_status`/`version` (#1264).
    */
   async findExcerptsByFileIds(
     fileIds: readonly string[],
     maxCharsPerFile: number,
   ): Promise<{ fileId: string; excerpt: string }[]> {
-    if (fileIds.length === 0) return [];
-    const rows = await this.prisma.fileTextPage.findMany({
-      where: {
-        fileId: { in: [...new Set(fileIds)] },
-        ocrStatus: 'ready',
-        page: { lte: 3 },
-      },
-      orderBy: [{ fileId: 'asc' }, { page: 'asc' }],
-      select: { fileId: true, text: true },
-    });
-    const byFile = new Map<string, string[]>();
-    for (const row of rows) {
-      const clean = row.text.trim();
-      if (!clean) continue;
-      const list = byFile.get(row.fileId) ?? [];
-      list.push(clean);
-      byFile.set(row.fileId, list);
-    }
-    const result: { fileId: string; excerpt: string }[] = [];
-    for (const [fileId, parts] of byFile) {
-      const joined = parts.join('\n').slice(0, maxCharsPerFile).trim();
-      if (joined.length > 0) result.push({ fileId, excerpt: joined });
-    }
-    return result;
+    const unique = [...new Set(fileIds)];
+    if (unique.length === 0) return [];
+    const rows = await this.prisma.$queryRaw<{ file_id: string; text: string }[]>(Prisma.sql`
+      SELECT p.file_id, p.text
+      FROM file_text_pages p
+      JOIN file_objects fo ON fo.id = p.file_id
+        AND fo.version = p.version AND fo.deleted_at IS NULL AND fo.scan_status <> 'infected'
+      WHERE p.file_id = ANY(${unique}::uuid[]) AND p.ocr_status = 'ready' AND p.page <= 3
+      ORDER BY p.file_id ASC, p.page ASC
+    `);
+    return groupFileTextExcerpts(rows, maxCharsPerFile);
   }
 
-  /** Помечает статус ошибки OCR в `file_text_extracts` (с опциональным фильтром по версии). */
-  async markExtractFailed(fileId: string, errorMessage: string, version?: number): Promise<void> {
-    await this.prisma.fileTextExtract.updateMany({
-      where: { fileId, ...(version !== undefined ? { version } : {}) },
-      data: { ocrStatus: 'failed', ocrError: errorMessage.slice(0, 300) },
+  /** Возвращает сохранённое `totalPages` из `file_text_extracts` для текущей версии (#1264). */
+  async findExtractTotalPages(
+    fileId: string,
+    version: number,
+    tx?: Prisma.TransactionClient,
+  ): Promise<number | null> {
+    const row = await (tx ?? this.prisma).fileTextExtract.findUnique({
+      where: { fileId },
+      select: { version: true, totalPages: true },
     });
+    return row && row.version === version ? row.totalPages : null;
+  }
+
+  /**
+   * Фиксирует ошибку OCR в `file_text_extracts` через upsert в переданной транзакции `tx` (#1264):
+   * использует реальный `kind` файла и сбрасывает устаревшие поля при смене версии ONLYOFFICE.
+   */
+  markExtractFailed(
+    fileId: string,
+    errorMessage: string,
+    version?: number,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    return markExtractFailedInDb(tx ?? this.prisma, fileId, errorMessage, version);
   }
 }

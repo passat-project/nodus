@@ -214,4 +214,25 @@ describe('AiSearchPriorityGate (#1262)', () => {
     await expect(waiting).resolves.toBeUndefined();
     expect(gate.isInteractiveBusy()).toBe(false);
   });
+
+  it('не удерживает cooldown, если shouldCooldown вернул false (деградация/отмена, #1264)', async () => {
+    vi.useFakeTimers();
+    const gate = new AiSearchPriorityGate(5_000, () => Date.now());
+    let bgDone = false;
+
+    const degraded = await gate.runInteractive(
+      async () => {
+        void gate.waitForBackgroundTurn().then(() => {
+          bgDone = true;
+        });
+        return { degraded: true };
+      },
+      { shouldCooldown: (res) => !res.degraded },
+    );
+
+    expect(degraded).toEqual({ degraded: true });
+    await Promise.resolve();
+    expect(gate.isInteractiveBusy()).toBe(false);
+    expect(bgDone).toBe(true);
+  });
 });

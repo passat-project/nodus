@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { Readable } from 'node:stream';
 
-import type { FileTextKind, FileTextOcrStatus } from '@nodus/contracts';
+import { FILE_EVENTS, type FileTextKind, type FileTextOcrStatus } from '@nodus/contracts';
 
+import type { EventBus } from '../../../core/events/event-bus.js';
 import type { OcrRecognizedPage } from '../../../core/ports/ocr-provider.port.js';
 import type {
   FileTextPageRow,
@@ -10,6 +11,66 @@ import type {
   UpsertFileTextPageInput,
 } from '../text/file-text-pages.repository.js';
 import { triagePageText } from '../text/file-text.triage.js';
+import { priorityForSource, type FileOcrConfig, type OcrSourceKind } from './file-ocr.config.js';
+import type { FileOcrQueue } from './file-ocr.queue.js';
+
+/** Ставит в очередь Fast-Track и хвостовые пачки страниц PDF (#1246, #1264). */
+export async function enqueuePdfOcrChunks(
+  queue: Pick<FileOcrQueue, 'enqueueChunk'>,
+  config: FileOcrConfig,
+  params: {
+    fileId: string;
+    version: number;
+    sourceKind: OcrSourceKind;
+    contentSha256: string;
+    pages: readonly number[];
+  },
+): Promise<void> {
+  const plan = splitOcrChunks(params.pages, config.fastTrackPages, config.chunkSize);
+  const base = {
+    fileId: params.fileId,
+    version: params.version,
+    fileKind: 'pdf' as const,
+    sourceKind: params.sourceKind,
+    contentSha256: params.contentSha256,
+  };
+  if (plan.fastTrack.length > 0) {
+    await queue.enqueueChunk(
+      { ...base, pages: plan.fastTrack },
+      priorityForSource(config, params.sourceKind),
+    );
+  }
+  for (const chunk of plan.tailChunks) {
+    await queue.enqueueChunk({ ...base, pages: chunk }, config.priorities.tail);
+  }
+}
+
+/** Публикует доменное событие `file.text_extracted` через outbox в текущей транзакции (I9). */
+export async function emitFileTextExtracted(
+  eventBus: Pick<EventBus, 'emit'>,
+  tx: Parameters<EventBus['emit']>[0],
+  params: {
+    fileId: string;
+    version: number;
+    kind: 'pdf' | 'docx' | 'image';
+    summary: { ocrStatus: string; totalPages: number | null };
+    pages: readonly { ocrStatus: string }[];
+  },
+): Promise<void> {
+  await eventBus.emit(
+    tx,
+    FILE_EVENTS.TEXT_EXTRACTED,
+    {
+      fileId: params.fileId,
+      version: params.version,
+      kind: params.kind,
+      ocrStatus: params.summary.ocrStatus,
+      pagesReady: params.pages.filter((p) => p.ocrStatus === 'ready').length,
+      totalPages: params.summary.totalPages,
+    },
+    { actorId: null, aggregateType: 'file', aggregateId: params.fileId },
+  );
+}
 
 /** Потолок знаков в JSONB-сводке `file_text_extracts.pages` (полный текст лежит в `file_text_pages`). */
 export const SUMMARY_JSON_MAX_CHARS = 120_000;
@@ -23,6 +84,32 @@ export function cloneDuplicatePages(pages: readonly FileTextPageRow[]): UpsertFi
     confidence: p.confidence,
     ocrStatus: p.ocrStatus === 'ready' ? 'ready' : 'skipped',
   }));
+}
+
+/** Запись пропущенной 1-й страницы растрового изображения (префильтр/битые magic bytes, #1264). */
+export function skippedSinglePage(): UpsertFileTextPageInput[] {
+  return [{ page: 1, text: '', source: 'ocr', confidence: null, ocrStatus: 'skipped' }];
+}
+
+/**
+ * При повторном triage PDF (`partial`/`failed` из бэкфилла, #1264) сохраняет уже готовые
+ * OCR-страницы текущей версии: не перезатирает их обратно в `pending` и ставит в очередь
+ * только недостающие/незавершённые страницы.
+ */
+export function mergePdfTriageWithExisting(
+  initialPages: readonly UpsertFileTextPageInput[],
+  ocrNeeded: readonly number[],
+  existingPages: readonly FileTextPageRow[],
+): { pagesToWrite: UpsertFileTextPageInput[]; remainingOcrPages: number[]; hasReady: boolean } {
+  const readyPageNums = new Set(
+    existingPages.filter((p) => p.ocrStatus === 'ready').map((p) => p.page),
+  );
+  const pagesToWrite = initialPages.filter(
+    (p) => !(p.ocrStatus === 'pending' && readyPageNums.has(p.page)),
+  );
+  const remainingOcrPages = ocrNeeded.filter((pageNum) => !readyPageNums.has(pageNum));
+  const hasReady = pagesToWrite.some((p) => p.ocrStatus === 'ready') || readyPageNums.size > 0;
+  return { pagesToWrite, remainingOcrPages, hasReady };
 }
 
 /** Классифицирует страницы нативного PDF через `triagePageText`: цифровые (`ready`) vs сканы (`pending`). */
@@ -55,9 +142,9 @@ export function classifyPdfPages(pages: readonly { page: number; text: string }[
   return { initialPages, ocrNeeded };
 }
 
-/** Преобразует ответ `OcrProvider` в пачку страниц для `file_text_pages` (недостающие PDF-страницы → `failed`). */
+/** Преобразует ответ `OcrProvider` в пачку страниц для `file_text_pages` (недостающие страницы → `failed`, #1264). */
 export function mapOcrResultPages(
-  fileKind: 'pdf' | 'image',
+  _fileKind: 'pdf' | 'image',
   expectedPages: readonly number[],
   resultPages: readonly OcrRecognizedPage[],
 ): UpsertFileTextPageInput[] {
@@ -73,12 +160,10 @@ export function mapOcrResultPages(
       ocrStatus: p.error ? 'failed' : 'ready',
     };
   });
-  if (fileKind === 'pdf') {
-    const returned = new Set(recognized.map((r) => r.page));
-    for (const page of expectedPages) {
-      if (!returned.has(page)) {
-        recognized.push({ page, text: '', source: 'ocr', confidence: null, ocrStatus: 'failed' });
-      }
+  const returned = new Set(recognized.map((r) => r.page));
+  for (const page of expectedPages) {
+    if (!returned.has(page)) {
+      recognized.push({ page, text: '', source: 'ocr', confidence: null, ocrStatus: 'failed' });
     }
   }
   return recognized;
@@ -207,8 +292,9 @@ export function buildExtractSummaryFromPages(params: {
     ocrStatus = 'none';
   } else if (hasPending) {
     ocrStatus = readyOcrCount > 0 || summaryPages.length > 0 ? 'partial' : 'pending';
-  } else if (hasFailed && readyOcrCount === 0 && summaryPages.length === 0) {
-    ocrStatus = 'failed';
+  } else if (hasFailed) {
+    // Частично упавший документ остаётся в `partial` (а не `ready`), чтобы бэкфилл добил failed-страницы (#1264).
+    ocrStatus = readyOcrCount > 0 || summaryPages.length > 0 ? 'partial' : 'failed';
   } else if (hasSkipped && readyOcrCount === 0 && summaryPages.length === 0) {
     ocrStatus = 'skipped';
   } else {

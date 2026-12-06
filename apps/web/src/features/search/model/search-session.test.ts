@@ -18,13 +18,14 @@ beforeEach(() => {
     projectId: 'project-1',
     period: 'year',
     sort: 'newest',
+    semanticAvailable: false,
   });
   // Подписку на смену пользователя в приложении включает оболочка.
   startSearchSession();
 });
 
 describe('сессия поиска (#952)', () => {
-  it('смена пользователя очищает строку, фильтры и открытое окно', () => {
+  it('смена пользователя очищает строку, фильтры, открытое окно и сбрасывает semanticAvailable', () => {
     resetSessionState('user-a');
     expect(useSearchStore.getState()).toMatchObject({
       open: false,
@@ -33,6 +34,7 @@ describe('сессия поиска (#952)', () => {
       projectId: null,
       period: 'any',
       sort: 'relevance',
+      semanticAvailable: true,
     });
   });
 });

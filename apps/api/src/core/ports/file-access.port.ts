@@ -1,3 +1,5 @@
+import type { TransactionClient } from '../database/transaction-runner.js';
+
 /**
  * Порт проверки права на файл ПО КОНТЕКСТУ потребителя (I8, #138).
  *
@@ -48,6 +50,7 @@ export interface FileAccessContributor {
    * Системная проверка запрета хранения/извлечения текста для фонового OCR (#1246, ADR-0050):
    * возвращает `true`, если файл относится к конфиденциальному контексту (например,
    * конфиденциальному письму), чей текст нельзя сохранять at rest.
+   * Опциональный `tx` исключает захват второго соединения пула внутри `lockFile`-транзакции (#1264).
    */
-  isTextDenied?(fileId: string): Promise<boolean>;
+  isTextDenied?(fileId: string, tx?: TransactionClient): Promise<boolean>;
 }

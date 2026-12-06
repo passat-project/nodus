@@ -7,6 +7,7 @@ import {
   EMBEDDING_PROVIDER,
   type EmbeddingProvider,
 } from '../../../core/ports/embedding-provider.port.js';
+import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import {
   SEARCH_EMBED_QUEUE,
@@ -28,6 +29,8 @@ const EMBED_WORKER_LOCK_DURATION_MS = 60_000;
 export class SearchEmbedWorker implements OnModuleInit, OnModuleDestroy {
   private connection: Redis | null = null;
   private worker: Worker<SearchEmbedJobData> | null = null;
+  /** Контроллер отмены активного батча при graceful shutdown (#1264). */
+  private shutdownController = new AbortController();
 
   constructor(
     @Inject(EMBEDDING_PROVIDER) private readonly embeddings: EmbeddingProvider,
@@ -39,7 +42,8 @@ export class SearchEmbedWorker implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     const redisUrl = process.env.REDIS_URL;
-    if (!this.embeddings.isAvailable() || !redisUrl) return;
+    if (isWorkersDisabled() || !this.embeddings.isAvailable() || !redisUrl) return;
+    this.shutdownController = new AbortController();
 
     this.connection = createRedisClient(
       redisUrl,
@@ -57,6 +61,9 @@ export class SearchEmbedWorker implements OnModuleInit, OnModuleDestroy {
         lockDuration: EMBED_WORKER_LOCK_DURATION_MS,
       },
     );
+    this.worker.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка Redis/соединения воркера search-embed');
+    });
     this.worker.on('failed', (job, error) => {
       this.logger.warn(
         {
@@ -71,10 +78,15 @@ export class SearchEmbedWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   private async handleJob(job: Job<SearchEmbedJobData>): Promise<void> {
-    await this.embedService.processSource(job.data.sourceType, job.data.sourceId);
+    await this.embedService.processSource(
+      job.data.sourceType,
+      job.data.sourceId,
+      this.shutdownController.signal,
+    );
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.shutdownController.abort();
     if (this.worker) await this.worker.close();
     if (this.connection) this.connection.disconnect();
   }

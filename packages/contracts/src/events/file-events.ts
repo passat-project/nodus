@@ -7,11 +7,13 @@ import { fileTextKindSchema, fileTextOcrStatusSchema } from '../files/file-text.
  * через outbox; префикс = модуль-владелец в ед. числе).
  * - `file.version_created` — версии файлов из сохранений ONLYOFFICE (#138);
  * - `file.text_extracted` — извлечение текста / завершение шага фонового OCR (#1246);
+ * - `file.text_purged` — удаление кэша текста и OCR-страниц при приватности/удалении (#1264, ADR-0050);
  * - `file.ocr_requested` — постановка файла в фоновый конвейер OCR (#1246, #1250).
  */
 export const FILE_EVENTS = {
   VERSION_CREATED: 'file.version_created',
   TEXT_EXTRACTED: 'file.text_extracted',
+  TEXT_PURGED: 'file.text_purged',
   OCR_REQUESTED: 'file.ocr_requested',
 } as const;
 
@@ -46,3 +48,9 @@ export const fileTextExtractedPayloadSchema = z.object({
   totalPages: z.number().int().positive().nullable(),
 });
 export type FileTextExtractedPayload = z.infer<typeof fileTextExtractedPayloadSchema>;
+
+/** Событие очистки текста вложений (ADR-0050, #1264) для синхронной чистки `search_chunks` и переиндексации. */
+export const fileTextPurgedPayloadSchema = z.object({
+  fileIds: z.array(z.uuid()).min(1),
+});
+export type FileTextPurgedPayload = z.infer<typeof fileTextPurgedPayloadSchema>;

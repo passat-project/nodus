@@ -22,6 +22,7 @@ export function SearchFilterBar({ facets }: { facets: SearchFacetsValue['types']
   return (
     <div
       role="toolbar"
+      data-no-scrollbar
       aria-label={ui.search.filters.panel}
       className="flex shrink-0 flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-border/70 px-5 pb-3"
     >
@@ -63,7 +64,10 @@ export function SearchFilterBar({ facets }: { facets: SearchFacetsValue['types']
         );
       })}
 
-      <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-border/80" />
+      {/* mx-auto центрирует разделитель и выравнивает правый край «Сортировки» ровно по правому
+          краю кнопки «Умный поиск» с симметричными отступами px-5, мягко сжимаясь без переноса
+          при появлении счётчиков фасетов (#1264). */}
+      <span aria-hidden className="mx-auto h-4 w-px shrink-0 bg-border/80" />
 
       <SearchFiltersPopover />
       <SearchSortPopover />

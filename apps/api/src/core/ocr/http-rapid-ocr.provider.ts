@@ -44,6 +44,8 @@ interface RawOcrResponse {
 async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string> {
   const contentLength = Number(response.headers?.get?.('content-length'));
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    // Отменяем поток до броска, чтобы undici освободил keep-alive сокет (#1264).
+    await response.body?.cancel().catch(() => undefined);
     throw new Error(`OCR response exceeds ${maxBytes} bytes`);
   }
 
@@ -197,7 +199,8 @@ export class HttpRapidOcrProvider implements OcrProvider {
     });
 
     if (!response.ok) {
-      // Не включаем тело ответа в ошибку (может содержать внутренние детали/пути).
+      // Отменяем поток ответа для возврата сокета в пул undici, не раскрывая тело в ошибке (#1264).
+      await response.body?.cancel().catch(() => undefined);
       throw new Error(`OCR server responded with HTTP ${response.status}`);
     }
 

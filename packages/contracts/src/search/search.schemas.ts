@@ -144,6 +144,13 @@ const searchSpaceIdsParam = z.preprocess(
 );
 
 /**
+ * Граница периода поиска (#1264): календарная дата `YYYY-MM-DD` (трактуется как
+ * UTC-день) или точный ISO-момент (например, локальная полночь пользователя в UTC,
+ * чтобы фильтр «Сегодня» работал корректно с 00:00 до 02:59 в часовых поясах UTC+N).
+ */
+const searchBoundarySchema = z.union([z.iso.datetime({ offset: true }), z.iso.date()]);
+
+/**
  * Запрос `GET /api/v1/search`. `q` обязателен (2..256, trim);
  * `types` — фильтр по источникам (`types=task,letter`), `projectId` — по
  * проекту (задачи, письма, проекты; сообщения в v1 проектом не фильтруются —
@@ -152,8 +159,8 @@ const searchSpaceIdsParam = z.preprocess(
  * выдачу не попадают; `spaceIds` — фильтр по конкретным базам знаний (#1250,
  * пересекается с правами `KB_VISIBILITY_READER` в pre-filter: при передаче без
  * `types` сужает выдачу до этих БЗ, при явном выборе нескольких `types` сужает
- * ветку `kb_page`); `from`/`to` — по `sourceCreatedAt` включительно
- * (дни UTC), `cursor` — из `nextCursor`.
+ * ветку `kb_page`); `from`/`to` — по `sourceCreatedAt` (день UTC или ISO-момент),
+ * `cursor` — из `nextCursor`.
  */
 export const searchRequestSchema = z.object({
   q: z.string().trim().min(SEARCH_LIMITS.queryMin).max(SEARCH_LIMITS.queryMax),
@@ -164,8 +171,8 @@ export const searchRequestSchema = z.object({
   conversationId: z.uuid().optional(),
   /** Фильтр по конкретным базам знаний (#1250); пересекается с доступными БЗ в pre-filter. */
   spaceIds: searchSpaceIdsParam,
-  from: z.iso.date().optional(),
-  to: z.iso.date().optional(),
+  from: searchBoundarySchema.optional(),
+  to: searchBoundarySchema.optional(),
   /** Режим поиска (#1252): `instant` (< 80 мс) по умолчанию или `semantic` (FTS + pgvector + RRF + реранкер). */
   mode: searchModeSchema.default('instant'),
   sort: searchSortSchema.default('relevance'),

@@ -13,21 +13,23 @@ import type { SearchSourceRow } from '../../../core/ports/search-source.port.js'
  *
  * Правила нарезки:
  * - Конфиденциальные сущности (`confidential === true`, ADR-0050) → всегда `[]`;
- * - Статьи БЗ (`kb_page`): `splitMarkdownIntoSections`, глава ≤ 1500 → 1 чанк,
- *   длиннее → рекурсивная нарезка до ~1200 знаков с overlap 150, шапка `[БЗ · ...]`,
+ * - Статьи БЗ (`kb_page`): `splitMarkdownIntoSections`, глава ≤ 1 000 → 1 чанк,
+ *   длиннее → рекурсивная нарезка до ~900 знаков с overlap 150, шапка `[БЗ · ...]`,
  *   сохранение `headingSlug` и `headingPath`;
- * - Вложения PDF/DOCX (`file_text_pages`): якорь = страница; ≤ 1500 → 1 чанк,
- *   длиннее → рекурсивно до ~1200 с overlap 150, шапка `[<родитель> · Имя · стр. N/M]`;
+ * - Вложения PDF/DOCX (`file_text_pages`): якорь = страница; ≤ 1 000 → 1 чанк,
+ *   длиннее → рекурсивно до ~900 с overlap 150, шапка `[<родитель> · Имя · стр. N/M]`;
  * - Скриншоты (`kind === 'image'`): шапка `[Скриншот · Имя · <родитель>]`;
  * - Сообщения чата (`message`): короткие реплики `< 25` знаков не векторизуются
  *   (остаются в FTS), приложенные PDF/скриншоты векторизуются отдельно по `fileId`;
- * - Задачи, проекты, письма, сотрудники: ≤ 1500 → 1 чанк, длиннее → рекурсивно с overlap 150.
+ * - Задачи, проекты, письма, сотрудники: ≤ 1 000 → 1 чанк, длиннее → рекурсивно с overlap 150.
  */
 
-/** Порог, до которого глава/страница/описание не дробится и идёт одним чанком. */
-export const CHUNK_SINGLE_MAX_CHARS = 1_500;
+/** Порог, до которого глава/страница/описание не дробится (с запасом под `--ubatch-size 2048` × батч 2, #1264). */
+export const CHUNK_SINGLE_MAX_CHARS = 1_000;
 /** Целевой размер дочернего чанка при дроблении длинных страниц/глав. */
-export const CHUNK_TARGET_CHARS = 1_200;
+export const CHUNK_TARGET_CHARS = 900;
+/** Максимальная длина контекстной шапки чанка (защита от переполнения контекста модели, #1264). */
+const MAX_CONTEXT_PREFIX_CHARS = 160;
 /** Перекрытие соседних дочерних чанков (1–2 строки) для сохранения связности контекста. */
 export const CHUNK_OVERLAP_CHARS = 150;
 /** Минимальная длина текста сообщения чата для векторизации («ок», «+» остаются только в FTS). */
@@ -60,14 +62,7 @@ function stripTrailingHorizontalSpaces(input: string): string {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     let end = line.length;
-    while (end > 0) {
-      const code = line.charCodeAt(end - 1);
-      if (code === 32 || code === 9) {
-        end -= 1;
-      } else {
-        break;
-      }
-    }
+    while (end > 0 && (line.charCodeAt(end - 1) === 32 || line.charCodeAt(end - 1) === 9)) end--;
     if (end !== line.length) lines[i] = line.slice(0, end);
   }
   return lines.join('\n');
@@ -168,7 +163,11 @@ function makeChunk(params: {
   contextPrefix: string;
   content: string;
 }): PreparedSearchChunk {
-  const contextPrefix = params.contextPrefix.trim();
+  const trimmedPrefix = params.contextPrefix.trim();
+  const contextPrefix =
+    trimmedPrefix.length > MAX_CONTEXT_PREFIX_CHARS
+      ? `${trimmedPrefix.slice(0, MAX_CONTEXT_PREFIX_CHARS - 1).trimEnd()}]`
+      : trimmedPrefix;
   const content = normalizeChunkText(params.content);
   const embeddingInput = contextPrefix ? `${contextPrefix}\n${content}` : content;
   return {
@@ -180,38 +179,60 @@ function makeChunk(params: {
   };
 }
 
+/** Максимальная длина сегмента родительской шапки, чтобы имя файла и `стр. N/M` не срезались (#1264). */
+const MAX_PARENT_LABEL_CHARS = 84;
+/** Максимальная длина имени файла в шапке чанка вложения. */
+const MAX_FILE_NAME_IN_PREFIX = 50;
+
+/** Обрезает строку до `max` символов с многоточием без разрыва контекстных суффиксов. */
+function clipLabel(value: string, max: number): string {
+  const clean = value.trim();
+  return clean.length > max ? `${clean.slice(0, max - 1).trimEnd()}…` : clean;
+}
+
 /** Формирует лаконичную человекочитаемую шапку родительской сущности для контекста чанка. */
 function buildParentLabel(doc: SearchSourceRow): string {
   const payload = doc.payload ?? {};
+  const title = doc.title.trim();
+  let raw: string;
   switch (doc.type) {
     case 'kb_page': {
       const pathLabel = typeof payload['pathLabel'] === 'string' ? payload['pathLabel'].trim() : '';
-      const title = doc.title.trim();
-      if (!pathLabel) return title ? `БЗ · ${title}` : 'БЗ';
-      if (!title || pathLabel.endsWith(title)) return `БЗ · ${pathLabel}`;
-      return `БЗ · ${pathLabel} → ${title}`;
+      raw = !pathLabel
+        ? title
+          ? `БЗ · ${title}`
+          : 'БЗ'
+        : !title || pathLabel.endsWith(title)
+          ? `БЗ · ${pathLabel}`
+          : `БЗ · ${pathLabel} → ${title}`;
+      break;
     }
     case 'letter': {
       const reg = typeof payload['regNumber'] === 'string' ? payload['regNumber'].trim() : '';
       const base = reg ? `Письмо №${reg}` : 'Письмо';
-      return doc.title.trim() ? `${base} · ${doc.title.trim().slice(0, 120)}` : base;
+      raw = title ? `${base} · ${title}` : base;
+      break;
     }
     case 'task': {
       const num = payload['number'];
       const prefix =
         typeof num === 'number' || typeof num === 'string' ? `Задача ПП-${num}` : 'Задача';
-      return doc.title.trim() ? `${prefix} · ${doc.title.trim().slice(0, 120)}` : prefix;
+      raw = title ? `${prefix} · ${title}` : prefix;
+      break;
     }
     case 'project': {
       const code = typeof payload['code'] === 'string' ? payload['code'].trim() : '';
       const prefix = code ? `Проект ${code}` : 'Проект';
-      return doc.title.trim() ? `${prefix} · ${doc.title.trim().slice(0, 120)}` : prefix;
+      raw = title ? `${prefix} · ${title}` : prefix;
+      break;
     }
     case 'message':
       return 'Чат';
     case 'employee':
-      return doc.title.trim() ? `Сотрудник · ${doc.title.trim()}` : 'Сотрудник';
+      raw = title ? `Сотрудник · ${title}` : 'Сотрудник';
+      break;
   }
+  return clipLabel(raw, MAX_PARENT_LABEL_CHARS);
 }
 
 /** Нарезает Markdown-статью БЗ по главам (`splitMarkdownIntoSections`), сохраняя `headingSlug`. */
@@ -300,13 +321,14 @@ function chunkAttachments(
       const normalized = normalizeChunkText(page.text);
       if (normalized.length < MIN_MEANINGFUL_CHUNK_CHARS) continue;
 
+      const safeFileName = clipLabel(file.fileName, MAX_FILE_NAME_IN_PREFIX);
       const pageSuffix =
         file.totalPages && file.totalPages > 0
           ? `стр. ${page.page}/${file.totalPages}`
           : `стр. ${page.page}`;
       const contextPrefix = isImage
-        ? `[Скриншот · ${file.fileName} · ${parentLabel}]`
-        : `[${parentLabel} · ${file.fileName} · ${pageSuffix}]`;
+        ? `[Скриншот · ${safeFileName} · ${parentLabel}]`
+        : `[${parentLabel} · ${safeFileName} · ${pageSuffix}]`;
 
       for (const piece of splitTextRecursively(normalized)) {
         if (piece.length < MIN_MEANINGFUL_CHUNK_CHARS) continue;

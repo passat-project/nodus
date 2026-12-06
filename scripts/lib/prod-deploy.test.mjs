@@ -6,11 +6,15 @@ import assert from 'node:assert/strict';
 import {
   buildComposeArgs,
   buildSmokeArgs,
+  hasServiceHealthcheck,
   isAbsoluteHostPath,
+  mergeDigestMap,
   parseEnv,
   replaceEnvValue,
+  resolveDeployServices,
   resolveHealthContainers,
   validateProdEnv,
+  verifyDigestMap,
 } from './prod-deploy.mjs';
 import { imageLabelFormat, sanitizeEnv } from './prod-deploy-io.mjs';
 
@@ -162,18 +166,56 @@ test('validateProdEnv требует абсолютный NODUS_CADDYFILE тол
   );
 });
 
-test('resolveHealthContainers добавляет nodus_caddy при профиле caddy', () => {
+test('resolveHealthContainers включает инфраструктуру и активные профили (caddy, ИИ)', () => {
   assert.deepEqual(resolveHealthContainers(['office', 'tunnel']), [
+    'nodus_postgres',
+    'nodus_redis',
+    'nodus_minio',
+    'nodus_gotenberg',
     'nodus_web',
     'nodus_api',
     'nodus_gateway',
   ]);
-  assert.deepEqual(resolveHealthContainers(['office', 'caddy']), [
+  assert.deepEqual(resolveHealthContainers(['office', 'caddy', 'ai-ocr', 'ai-stt', 'ai-search']), [
+    'nodus_postgres',
+    'nodus_redis',
+    'nodus_minio',
+    'nodus_gotenberg',
     'nodus_web',
     'nodus_api',
     'nodus_gateway',
     'nodus_caddy',
+    'nodus_ocr',
+    'nodus_stt',
+    'nodus_embed',
+    'nodus_rerank',
   ]);
+  assert.deepEqual(resolveHealthContainers(['office'], { hasGotenbergHealth: false }), [
+    'nodus_postgres',
+    'nodus_redis',
+    'nodus_minio',
+    'nodus_web',
+    'nodus_api',
+    'nodus_gateway',
+  ]);
+});
+
+test('resolveDeployServices включает postgres и ocr по профилям и поддерживает откат на старый kit', () => {
+  assert.deepEqual(
+    resolveDeployServices(['office', 'caddy', 'ai-ocr']).map((s) => s.image),
+    ['web', 'api', 'gateway', 'postgres', 'ocr'],
+  );
+  assert.deepEqual(
+    resolveDeployServices(['office', 'caddy']).map((s) => s.image),
+    ['web', 'api', 'gateway', 'postgres'],
+  );
+  // Старый compose.prod.yaml без nodus-postgres и nodus-ocr
+  assert.deepEqual(
+    resolveDeployServices(['office', 'ai-ocr'], 'nodus-web:1\nnodus-api:1\nnodus-gateway:1').map(
+      (s) => s.image,
+    ),
+    ['web', 'api', 'gateway'],
+  );
 });
 
 test('buildSmokeArgs учитывает CLI-флаг, NODUS_PUBLIC_URL и --allow-no-desktop', () => {
@@ -197,5 +239,83 @@ test('buildSmokeArgs учитывает CLI-флаг, NODUS_PUBLIC_URL и --allo
       envPublicUrl: 'https://nodus.example.by',
     }),
     ['/srv/nodus/kit/v1.0.0/prod-smoke.mjs', '--base', 'https://test.nodus.by'],
+  );
+});
+
+test('hasServiceHealthcheck не путает GOTENBERG_URL и api.healthcheck с healthcheck gotenberg (#1264)', () => {
+  const v0241Compose = [
+    'services:',
+    '  api:',
+    '    environment:',
+    '      GOTENBERG_URL: ${GOTENBERG_URL:-http://gotenberg:3000}',
+    '    healthcheck:',
+    '      test: ["CMD", "curl", "-sf", "http://127.0.0.1:3000/health"]',
+    '  gotenberg:',
+    '    image: gotenberg/gotenberg:8',
+    '    networks: [nodus_internal]',
+    '  gotenberg-sandbox:',
+    '    image: gotenberg/gotenberg:8',
+  ].join('\n');
+  assert.equal(hasServiceHealthcheck(v0241Compose, 'gotenberg'), false);
+  assert.equal(hasServiceHealthcheck(v0241Compose, 'api'), true);
+
+  const v0242Compose = [
+    'services:',
+    '  api:',
+    '    environment:',
+    '      GOTENBERG_URL: http://gotenberg:3000',
+    '  gotenberg:',
+    '    image: gotenberg/gotenberg:8',
+    '    healthcheck:',
+    '      test: ["CMD", "curl", "-sf", "http://127.0.0.1:3000/health"]',
+    '    networks: [nodus_converter_internal]',
+    'networks:',
+    '  nodus_converter_internal:',
+  ].join('\n');
+  assert.equal(hasServiceHealthcheck(v0242Compose, 'gotenberg'), true);
+});
+
+test('verifyDigestMap и mergeDigestMap совместимы со старым digests.json на откате и при добавлении ai-ocr (#1264)', () => {
+  const services = resolveDeployServices(['office', 'ai-ocr']);
+  const legacyPinned = {
+    web: 'ghcr.io/passat-project/nodus-web@sha256:aaa',
+    api: 'ghcr.io/passat-project/nodus-api@sha256:bbb',
+    gateway: 'ghcr.io/passat-project/nodus-gateway@sha256:ccc',
+  };
+  const actual = {
+    ...legacyPinned,
+    postgres: 'ghcr.io/passat-project/nodus-postgres@sha256:ddd',
+    ocr: 'ghcr.io/passat-project/nodus-ocr@sha256:eee',
+  };
+  // Откат на v0.24.1 со старым digests.json без postgres/ocr не падает
+  assert.doesNotThrow(() =>
+    verifyDigestMap({ pinned: legacyPinned, actual, services, target: '0.24.1' }),
+  );
+  // Дозапись новых ключей не затирает старые
+  const merged = mergeDigestMap({ existing: legacyPinned, actual, services });
+  assert.equal(merged.changed, true);
+  assert.equal(merged.next.postgres, actual.postgres);
+  assert.equal(merged.next.ocr, actual.ocr);
+  // Подмена уже запиненного образа ловится жёстко
+  assert.throws(
+    () =>
+      verifyDigestMap({
+        pinned: merged.next,
+        actual: { ...actual, postgres: 'ghcr.io/passat-project/nodus-postgres@sha256:evil' },
+        services,
+        target: '0.24.2',
+      }),
+    /подменён/,
+  );
+  // Отсутствие базового образа (api) в pinned всегда падает
+  assert.throws(
+    () =>
+      verifyDigestMap({
+        pinned: { web: legacyPinned.web, gateway: legacyPinned.gateway },
+        actual,
+        services,
+        target: '0.24.1',
+      }),
+    /не прочитан/,
   );
 });

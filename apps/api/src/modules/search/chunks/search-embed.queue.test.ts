@@ -157,7 +157,11 @@ describe('SearchEmbedQueue и SearchEmbedWorker (#1251)', () => {
 
     const processor = bullMocks.getWorkerProcessor()!;
     await processor({ data: { sourceType: 'kb_page', sourceId: 'page-1' } });
-    expect(service.processSource).toHaveBeenCalledWith('kb_page', 'page-1');
+    expect(service.processSource).toHaveBeenCalledWith(
+      'kb_page',
+      'page-1',
+      expect.any(AbortSignal),
+    );
 
     const failedHandler = bullMocks.workerHandlers.get('failed')!;
     failedHandler(

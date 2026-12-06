@@ -3,6 +3,7 @@ import { Queue } from 'bullmq';
 import type { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
 
+import { prepareJobIdForEnqueue } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
 import {
   FILE_OCR_CONFIG,
@@ -65,9 +66,15 @@ export class FileOcrQueue implements OnModuleDestroy {
 
   /** Best-effort постановка первичного анализа и маршрутизации файла. */
   async enqueueTriage(fileId: string, sourceKind: OcrSourceKind, version?: number): Promise<void> {
-    const jobId = version ? `ocr-triage-${fileId}-v${version}` : `ocr-triage-${fileId}`;
+    const jobId =
+      version !== undefined ? `ocr-triage-${fileId}-v${version}` : `ocr-triage-${fileId}`;
     const priority = priorityForSource(this.config, sourceKind);
     try {
+      const action = await prepareJobIdForEnqueue(this.queue, jobId, {
+        removeCompleted: true,
+        priority,
+      });
+      if (action !== 'ready') return;
       await this.queue.add(
         'triage',
         { kind: 'triage', fileId, ...(version !== undefined ? { version } : {}), sourceKind },
@@ -94,6 +101,11 @@ export class FileOcrQueue implements OnModuleDestroy {
     const last = data.pages[data.pages.length - 1] ?? first;
     const jobId = `ocr-chunk-${data.fileId}-v${data.version}-p${first}-${last}`;
     try {
+      const action = await prepareJobIdForEnqueue(this.queue, jobId, {
+        removeCompleted: true,
+        priority,
+      });
+      if (action !== 'ready') return;
       await this.queue.add(
         'chunk',
         { kind: 'chunk', ...data },

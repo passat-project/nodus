@@ -13,6 +13,8 @@ const UPSERT_BATCH_SIZE = 50;
 const SYNC_TX_TIMEOUT_MS = 30_000;
 /** Параметр точности итеративного HNSW-сканирования `pgvector` (#1251). */
 export const DEFAULT_HNSW_EF_SEARCH = 100;
+/** Потолок просматриваемых узлов HNSW при селективных фильтрах (`kb_page`, проект, беседа, #1264). */
+export const DEFAULT_HNSW_MAX_SCAN_TUPLES = 60_000;
 /** Защитный таймаут векторного HNSW-поиска внутри транзакции (мс). */
 const VECTOR_SEARCH_TIMEOUT_MS = 4_000;
 
@@ -117,7 +119,7 @@ export class SearchChunksRepository {
               ${item.content},
               ${item.contentSha256},
               ${item.embeddingModel},
-              ${vectorLiteral}::vector,
+              ${vectorLiteral}::halfvec,
               now()
             )`;
           });
@@ -254,28 +256,55 @@ export class SearchChunksRepository {
       await tx.$executeRaw(
         Prisma.sql`SELECT set_config('hnsw.ef_search', ${String(safeEf)}, true)`,
       );
+      await tx.$executeRaw(
+        Prisma.sql`SELECT set_config('hnsw.max_scan_tuples', ${String(DEFAULT_HNSW_MAX_SCAN_TUPLES)}, true)`,
+      );
 
+      // Требование pgvector 0.8 + PG 18 для `relaxed_order`: материализованный CTE + `distance + 0`
+      // снаружи, чтобы планировщик не протаскивал приблизительный pathkey из HNSW (#1264).
       return tx.$queryRaw<KbChunkRawRow[]>(Prisma.sql`
-        SELECT sc.source_id AS page_id,
-               doc.space_id,
-               doc.title,
-               sc.heading_slug,
-               sc.heading_path,
-               sc.context_prefix,
-               sc.content,
-               GREATEST(0.0, LEAST(1.0, 1.0 - (sc.embedding <=> ${vectorLiteral}::vector)))::float8 AS similarity
-        FROM search_chunks sc
-        JOIN search_documents doc
-          ON doc.source_type = sc.source_type
-         AND doc.source_id = sc.source_id
-        WHERE sc.source_type = 'kb_page'
-          AND doc.source_type = 'kb_page'
-          AND doc.confidential = false
-          AND doc.space_id = ANY(${uniqueSpaces}::uuid[])
-          AND (sc.file_id IS NULL OR sc.file_id = ANY(doc.attachment_file_ids))
-          ${modelClause}
-        ORDER BY sc.embedding <=> ${vectorLiteral}::vector ASC
-        LIMIT ${safeLimit}
+        WITH candidates AS MATERIALIZED (
+          SELECT sc.source_id AS page_id,
+                 doc.space_id,
+                 doc.title,
+                 sc.heading_slug,
+                 sc.heading_path,
+                 sc.context_prefix,
+                 sc.content,
+                 (sc.embedding <=> ${vectorLiteral}::halfvec)::float8 AS distance
+          FROM search_chunks sc
+          JOIN search_documents doc
+            ON doc.source_type = sc.source_type
+           AND doc.source_id = sc.source_id
+          LEFT JOIN file_objects fo
+            ON fo.id = sc.file_id
+          WHERE sc.source_type = 'kb_page'
+            AND doc.source_type = 'kb_page'
+            AND doc.confidential = false
+            AND doc.space_id = ANY(${uniqueSpaces}::uuid[])
+            AND (
+              sc.file_id IS NULL
+              OR (
+                sc.file_id = ANY(doc.attachment_file_ids)
+                AND fo.id IS NOT NULL
+                AND fo.deleted_at IS NULL
+                AND fo.scan_status <> 'infected'
+              )
+            )
+            ${modelClause}
+          ORDER BY sc.embedding <=> ${vectorLiteral}::halfvec ASC
+          LIMIT ${safeLimit}
+        )
+        SELECT c.page_id,
+               c.space_id,
+               c.title,
+               c.heading_slug,
+               c.heading_path,
+               c.context_prefix,
+               c.content,
+               GREATEST(0.0, LEAST(1.0, 1.0 - c.distance))::float8 AS similarity
+        FROM candidates c
+        ORDER BY c.distance + 0 ASC, c.page_id ASC
       `);
     });
 
