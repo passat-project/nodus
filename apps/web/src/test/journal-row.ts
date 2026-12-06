@@ -1,9 +1,9 @@
 import { fireEvent, screen, within } from '@testing-library/react';
 import { ui } from '@nodus/contracts';
 
-/** Строка журнала (`DataTable`, role=row) по тексту в одной из её ячеек. */
+/** Строка журнала (`DataTable`, role=row) или списка карточек (`EntityCardList`, role=listitem). */
 export function rowOf(name: string): HTMLElement {
-  return screen.getByText(name).closest('[role="row"]') as HTMLElement;
+  return screen.getByText(name).closest('[role="row"], [role="listitem"]') as HTMLElement;
 }
 
 /** Открыть «⋯» строки журнала и вернуть меню (Radix DropdownMenu открывается

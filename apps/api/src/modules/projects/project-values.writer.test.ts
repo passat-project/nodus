@@ -58,12 +58,14 @@ function stubs(
   const registry = {
     prepareUpdate: vi.fn(async () => ({ changes, next: { [FIELD]: 1 } })),
   };
+  const formulaCells = { lockedFieldIds: vi.fn(async () => new Set<string>()) };
   const writer = new ProjectValuesWriter(
     projects as never,
     nodes as never,
     participants as never,
     eventBus as never,
     registry as never,
+    formulaCells as never,
   );
   return { writer, projects, nodes, participants, eventBus, registry };
 }

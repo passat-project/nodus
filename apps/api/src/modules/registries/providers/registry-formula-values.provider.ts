@@ -6,6 +6,7 @@ import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.ser
 import type { FormulaRecordData } from '../../custom-fields/ports/record-values.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type {
+  FolderIndicatorRegistrySource,
   RegistryFormulaReadOptions,
   RegistryFormulaValues,
   RegistryLookupHostContext,
@@ -180,6 +181,43 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
 
     // Возвращаем в порядке возрастания createdAt (последняя — самая свежая для evaluateRegistryLookup).
     return collected.reverse().map(toFormulaRecord);
+  }
+
+  async folderIndicatorRows(
+    registryId: string,
+    projectId: string,
+    nodeId: string,
+    openTaskIds: ReadonlySet<string>,
+    tx?: TransactionClient,
+  ): Promise<FolderIndicatorRegistrySource[]> {
+    if (!(await this.isModuleEnabled())) return [];
+    const reg = await this.registries.findById(registryId, tx);
+    if (!reg || reg.archivedAt) return [];
+    const rows = await this.rows.findActiveInScope(
+      { registryId, nodeId, limit: FORMULA_SCAN_PAGE, orderDir: 'desc' },
+      tx,
+    );
+    const result: FolderIndicatorRegistrySource[] = [];
+    for (const row of rows) {
+      if (row.projectId !== null && row.projectId !== projectId) continue;
+      // Защита от утечки контекста писем и конфиденциальных/ограниченных задач.
+      if (row.letterId !== null) continue;
+      if (row.taskId !== null && !openTaskIds.has(row.taskId)) continue;
+      result.push({
+        id: row.id,
+        registryId: row.registryId,
+        number: null,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        customFields:
+          row.customFields &&
+          typeof row.customFields === 'object' &&
+          !Array.isArray(row.customFields)
+            ? (row.customFields as Record<string, unknown>)
+            : {},
+      });
+    }
+    return result;
   }
 
   /** Строит предикат видимости строки для выбранного режима (`unrestricted` / `actor` / фон). */

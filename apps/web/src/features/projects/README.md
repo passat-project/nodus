@@ -244,7 +244,25 @@ kind.id`, запись через `useUpdateTypeCreation`, создание ти
     проекта и сводке папок строки, справа сводка «Проекты · N» и настройка
     колонок). Имя/значок/
     цвет, возможности и архив — КОМПАКТНОЕ окно `node-kind-settings-dialog.tsx`
-    из `⋯` и шестерёнки; «Показатели»/«Действия» скрыты до #865.
+    из `⋯` и шестерёнки (переключатель `document_changes` снят в #865).
+    Вкладки **«Показатели»** (`node-kind-indicators-tab.tsx` +
+    `node-kind-indicator-panel.tsx` + `node-kind-indicator-fields.tsx`) и
+    **«Действия»** (`node-kind-actions-tab.tsx` + `node-kind-action-panel.tsx` +
+    `node-kind-action-deciders.tsx` + `node-kind-action-steps.tsx`) задают
+    вычисляемые показатели (указатели и сводки по задачам и строкам реестров
+    папки) и действия без смены статуса (#865, ADR-0042).
+  - **Показатели и действия папки в структуре и списках** (#865):
+    в дереве (`structure-cells.tsx`) выводятся строчные чипы показателей с
+    `showInTree` (`FolderIndicatorCell` в режиме `tree`, `h-5 leading-none` без
+    прыжка высоты); в контекстном меню ПКМ (`structure-menus.tsx`) доступные
+    действия папки подгружаются лениво; в панели «Свойства папки»
+    (`node-properties-panel.tsx`) — развёрнутые показатели и кнопки действий,
+    запуск через общий `TransitionWindow` (`folder-action-runner.tsx`); во
+    вкладке-списке папок (`shared/views/folder-table-fields.tsx`,
+    `list-field-options.ts`) показатели работают как колонки с серверной
+    сортировкой, группировкой и числовыми итогами; в ленте «История» проекта
+    (`lib/project-history.ts`, `project-history-tab.tsx`) фиксируются события
+    `node_action` с автором, комментарием и пометкой обхода администратором.
   - **Форма создания с автосохранением** (#857): хук живёт в раме типа
     (`useProjectTypeForm` / `useNodeKindForm`, общее —
     `shared/forms/builder/form-autosave.ts`): правка уходит через 600 мс

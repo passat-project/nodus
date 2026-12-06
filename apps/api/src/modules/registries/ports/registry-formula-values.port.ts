@@ -7,10 +7,12 @@ import type {
 } from '../../custom-fields/ports/record-values.port.js';
 
 /**
- * Порт чтения строк реестров для движка формул (#632/#636) и общей выборки (#635):
+ * Порт чтения строк реестров для движка формул (#632/#636), общей выборки (#635)
+ * и показателей типа папки (#865):
  * - `record` — читает одну строку реестра (как хост или цель `ref_field`);
  * - `rowsInScope` — возвращает строки реестра в рамке (`all` | `project` | `folder` | `self`),
- *   используется ВПР (`registry_lookup`) и субъектом `registry_rows` общей выборки.
+ *   используется ВПР (`registry_lookup`) и субъектом `registry_rows` общей выборки;
+ * - `folderIndicatorRows` — строки активного реестра в рамке папки без скрытых контекстов.
  */
 export const REGISTRY_FORMULA_VALUES: InjectionToken = 'REGISTRY_FORMULA_VALUES';
 
@@ -29,6 +31,16 @@ export interface RegistryFormulaReadOptions extends RecordReadOptions {
   isolateHostProject?: boolean;
 }
 
+/** Минимальная проекция строки реестра для вычисления показателей папки (#865). */
+export interface FolderIndicatorRegistrySource {
+  id: string;
+  registryId: string;
+  number: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  customFields: Record<string, unknown>;
+}
+
 export interface RegistryFormulaValues {
   /** Одна строка реестра в формате `FormulaRecordData`; невидимая → null. */
   record(
@@ -45,4 +57,14 @@ export interface RegistryFormulaValues {
     opts?: RegistryFormulaReadOptions & { limit?: number },
     tx?: TransactionClient,
   ): Promise<FormulaRecordData[]>;
+
+  /** Строки активного реестра в рамке папки для показателей (#865):
+   *  строго `nodeId + projectId`, без привязки к письму или скрытой задаче. */
+  folderIndicatorRows?(
+    registryId: string,
+    projectId: string,
+    nodeId: string,
+    openTaskIds: ReadonlySet<string>,
+    tx?: TransactionClient,
+  ): Promise<FolderIndicatorRegistrySource[]>;
 }

@@ -1,6 +1,7 @@
 import {
   SYSTEM_FIELD_IDS,
   type CustomFieldValues,
+  type FolderIndicatorValues,
   type ProjectNode,
   type ProjectNodeRollup,
 } from '@nodus/contracts';
@@ -27,6 +28,7 @@ export function nodeToDto(
   row: ProjectNodeRow,
   rollup: ProjectNodeRollup | null,
   state?: FormulaHostState,
+  indicatorValues?: FolderIndicatorValues,
 ): ProjectNode {
   const values: CustomFieldValues = {
     ...((row.customFields ?? {}) as CustomFieldValues),
@@ -40,6 +42,7 @@ export function nodeToDto(
     code: nodeCodeOf(values),
     customFields: values,
     ...(state ? { customFieldFormulas: state.formulas } : {}),
+    ...(indicatorValues && Object.keys(indicatorValues).length > 0 ? { indicatorValues } : {}),
     rollup: rollup ?? EMPTY_ROLLUP,
     createdAt: row.createdAt.toISOString(),
   };

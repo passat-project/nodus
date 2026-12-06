@@ -124,6 +124,25 @@ export function solveCardWidths(input: SolveCardWidthsInput): SolveCardWidthsRes
   const total = () =>
     branchW + dataW + panelW + gaps() + live.reduce((sum, entry) => sum + entry.width, 0);
 
+  // Контейнер ещё не измерен (`rowWidth === 0` до `useLayoutEffect` / на скелетоне):
+  // НЕ запускаем цикл аварийных уступок, иначе на первом кадре левая панель
+  // сжималась до минимума 320px (и скрывалась правая панель), а через кадр при
+  // измерении 1400px запускался 240ms CSS-переход расширения 320 → dataPref
+  // прямо поверх FLIP-раскрытия карточки. Сразу отдаём запомненные предпочтения.
+  if (rowWidth === 0) {
+    const groupW = allGroups.map(() => 0);
+    for (const entry of live) groupW[entry.index] = Math.round(entry.width);
+    return {
+      dataW: Math.round(dataW),
+      groupW,
+      panelW: Math.round(panelW),
+      branchW: Math.round(branchW),
+      collapsedGroupId: null,
+      panelRendered,
+      totalW: Math.round(total()),
+    };
+  }
+
   // Ограниченное число проходов: каждая уступка монотонно уменьшает сумму.
   for (let pass = 0; pass < 12; pass += 1) {
     const over = total() - rowWidth;

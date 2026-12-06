@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { customFieldKeySchema } from '../custom-fields/custom-field-key.js';
 import { customFieldValueSchema } from '../custom-fields/custom-field-values.js';
+import { indicatorFieldKeySchema } from '../projects/indicator-field-key.js';
 import {
   formulaRelationDirectionSchema,
   formulaRelationKindSchema,
@@ -136,10 +137,10 @@ export type ConditionFieldOp = z.infer<typeof conditionFieldOpSchema>;
 export const conditionPredicateSchema = z.discriminatedUnion('kind', [
   /** Запись этого типа. */
   z.object({ kind: z.literal('type_is'), typeId: z.uuid() }),
-  /** Значение поля записи (атрибут `cf.<uuid>`). `value: null` — «пусто». */
+  /** Значение поля записи (атрибут `cf.<uuid>` или показатель папки `ind.<uuid>`). `value: null` — «пусто». */
   z.object({
     kind: z.literal('field'),
-    field: customFieldKeySchema,
+    field: z.union([customFieldKeySchema, indicatorFieldKeySchema]),
     op: conditionFieldOpSchema,
     value: customFieldValueSchema.nullable().optional(),
   }),

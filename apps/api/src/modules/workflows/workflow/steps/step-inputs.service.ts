@@ -86,39 +86,40 @@ export class StepInputs implements WorkflowStepInputsReader {
       ...loaded.transitions.map((transition) => [transition.id, transition.rules.steps] as const),
       ...loaded.actions.map((action) => [action.id, action.rules.steps] as const),
     ]);
-    return {
-      transitions: await Promise.all(
-        buttons.transitions.map(async (button) => {
-          const stepInputs = await this.stepInputsFor(
-            tx,
-            stepsById.get(button.id) ?? [],
-            source,
-            actor,
-            entity,
-          );
-          return stepInputs.length > 0 ? { ...button, stepInputs } : button;
-        }),
-      ),
-      actions: await Promise.all(
-        buttons.actions.map(async (action) => {
-          const stepInputs = await this.stepInputsFor(
-            tx,
-            stepsById.get(action.id) ?? [],
-            source,
-            actor,
-            entity,
-          );
-          return stepInputs.length > 0 ? { ...action, stepInputs } : action;
-        }),
-      ),
+    const withInputs = async <T extends { id: string }>(item: T) => {
+      const stepInputs = await this.stepInputsFor(
+        tx,
+        stepsById.get(item.id) ?? [],
+        source,
+        actor,
+        entity,
+      );
+      return stepInputs.length > 0 ? { ...item, stepInputs } : item;
     };
+    return {
+      transitions: await Promise.all(buttons.transitions.map(withInputs)),
+      actions: await Promise.all(buttons.actions.map(withInputs)),
+    };
+  }
+
+  /** Дескрипторы шагов создания задач для папки (`host.kind === 'node'`, #865). */
+  async inputsForHost(
+    tx: TransactionClient,
+    host: { kind: 'node'; id: string },
+    actor: WorkflowActor,
+    steps: readonly WorkflowStep[],
+  ): Promise<StepInputDescriptor[]> {
+    if (!steps.some((step) => step.kind === 'create_tasks')) return [];
+    const source = await this.sourceOf(tx, host, actor);
+    if (!source) return [];
+    return this.stepInputsFor(tx, steps, source, actor, host);
   }
 
   /** Исходная запись кнопки (папка, проект, родитель) — та же выборка `self`,
    *  что у исполнителя шагов. */
   private async sourceOf(
     tx: TransactionClient,
-    entity: { kind: 'task' | 'letter'; id: string },
+    entity: { kind: 'task' | 'letter' | 'node'; id: string },
     actor: ProjectActor,
   ): Promise<ConditionRecordData | null> {
     const runtime = await this.conditions.runtime(tx, entity, actor);
@@ -133,7 +134,7 @@ export class StepInputs implements WorkflowStepInputsReader {
     steps: readonly WorkflowStep[],
     source: ConditionRecordData,
     actor: ProjectActor,
-    entity: { kind: 'task' | 'letter'; id: string },
+    entity: { kind: 'task' | 'letter' | 'node'; id: string },
   ): Promise<StepInputDescriptor[]> {
     const descriptors: StepInputDescriptor[] = [];
     for (const step of steps) {
@@ -213,7 +214,7 @@ export class StepInputs implements WorkflowStepInputsReader {
    */
   private async formOf(
     tx: TransactionClient,
-    entity: { kind: 'task' | 'letter'; id: string },
+    entity: { kind: 'task' | 'letter' | 'node'; id: string },
     actor: WorkflowActor,
     template: TaskTemplate,
     defaults: ReadonlyMap<string, StepDefaultAssignee>,
@@ -339,7 +340,7 @@ export class StepInputs implements WorkflowStepInputsReader {
     );
     if (byValue.size === 0) return new Map();
     const visible = await this.tasks.visibleForMany(
-      [...byValue.values()].map((origin) => origin.taskId),
+      [...byValue.values()].map((o) => o.taskId),
       actor,
     );
     return new Map(

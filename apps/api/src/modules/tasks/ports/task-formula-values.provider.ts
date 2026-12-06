@@ -28,7 +28,7 @@ import type {
   FormulaRecordData,
   RecordReadOptions,
 } from '../../custom-fields/ports/record-values.port.js';
-import type { TaskFormulaValues } from './task-formula-values.port.js';
+import type { FolderIndicatorTaskSource, TaskFormulaValues } from './task-formula-values.port.js';
 
 /** Выборка записи-источника формулы (#632, Р7): значения + системные поля. */
 const taskSelect = {
@@ -197,6 +197,49 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
       take: FORMULA_LIMITS.selection + 1,
     });
     return this.toRecords(rows);
+  }
+
+  async folderIndicatorTasks(
+    nodeId: string,
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<FolderIndicatorTaskSource[]> {
+    // Security (#865, ADR-0042, «видимость одна»): материализованный показатель
+    // папки виден всем участникам проекта — конфиденциальные задачи и задачи
+    // ограниченных типов (`taskVisibility: 'restricted'`) строго исключены.
+    const restricted = await this.restrictedTypeIds();
+    const rows = await (tx ?? this.prisma).task.findMany({
+      where: {
+        nodeId,
+        projectId,
+        deletedAt: null,
+        confidential: false,
+        ...(restricted.length > 0 ? { typeId: { notIn: restricted } } : {}),
+      },
+      select: {
+        id: true,
+        number: true,
+        title: true,
+        typeId: true,
+        stageId: true,
+        systemState: true,
+        assigneeId: true,
+        deadline: true,
+        createdAt: true,
+        updatedAt: true,
+        stateChangedAt: true,
+        customFields: true,
+      },
+      orderBy: [{ number: 'desc' }, { id: 'desc' }],
+      take: FORMULA_LIMITS.selection,
+    });
+    return rows.map((row) => ({
+      ...row,
+      customFields:
+        row.customFields && typeof row.customFields === 'object' && !Array.isArray(row.customFields)
+          ? (row.customFields as Record<string, unknown>)
+          : {},
+    }));
   }
 
   async conditionTasks(

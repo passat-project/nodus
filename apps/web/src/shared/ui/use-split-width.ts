@@ -33,10 +33,16 @@ export function useSplitWidth(
   const widthRef = useRef(width);
   widthRef.current = width;
 
-  const containerW = useCallback(
-    () => panelRef.current?.parentElement?.getBoundingClientRect().width ?? 0,
-    [panelRef],
-  );
+  // Layout-ширина (`offsetWidth`), а не `getBoundingClientRect().width`: во
+  // время FLIP-раскрытия карточки предок масштабирован через `transform: scale`,
+  // и rect возвращал уменьшенную ширину источника — эффект на маунте сжимал
+  // сохранённую ширину до минимума и затирал localStorage. Fallback на rect
+  // оставлен для jsdom-окружения, где offsetWidth не замокан (= 0).
+  const containerW = useCallback(() => {
+    const parent = panelRef.current?.parentElement;
+    if (!parent) return 0;
+    return parent.offsetWidth || parent.getBoundingClientRect().width;
+  }, [panelRef]);
   const clamp = useCallback(
     (value: number, total: number) =>
       Math.max(min, Math.min(value, Math.max(min, total - minOther))),

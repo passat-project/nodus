@@ -1,8 +1,17 @@
-import { Inject, Injectable } from '@nestjs/common';
-import { ErrorCode, type CustomFieldValue } from '@nodus/contracts';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import {
+  ErrorCode,
+  customFieldIdOfKey,
+  type CustomFieldValue,
+  type StepPeople,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
 import type {
   StepExecutor,
   StepFieldValues,
@@ -10,7 +19,9 @@ import type {
 } from '../../../core/ports/workflow-step-target.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import { ProjectNodesRepository } from '../project-nodes.repository.js';
+import { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import { ProjectValuesWriter } from '../project-values.writer.js';
+import { ProjectsRepository } from '../projects.repository.js';
 
 /**
  * Цели шагов кнопок для проекта и папки дерева (#634, ADR-0037 п.6): движок
@@ -78,7 +89,61 @@ export class NodeStepTarget implements WorkflowStepTarget {
     private readonly writer: ProjectValuesWriter,
     private readonly nodes: ProjectNodesRepository,
     @Inject(FORMULA_CELLS) private readonly formulaCells: Pick<FormulaCells, 'lockedFieldIds'>,
+    @Optional() private readonly projects?: ProjectsRepository,
+    @Optional() private readonly participants?: ProjectParticipantsRepository,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
   ) {}
+
+  /** Люди источника в контексте папки (#865): конкретные активные сотрудники,
+   *  роль в проекте папки или атрибут-сотрудник папки (`cf.<uuid>`). Ролей задачи
+   *  (`creator`/`assignee`) у папки нет → `[]`. */
+  async resolvePeople(
+    tx: TransactionClient,
+    recordId: string,
+    source: StepPeople,
+  ): Promise<string[]> {
+    const filterActive = async (ids: readonly string[]): Promise<string[]> => {
+      const unique = [...new Set(ids.filter((id) => typeof id === 'string' && id.length > 0))];
+      if (unique.length === 0) return [];
+      return this.profiles ? this.profiles.filterActiveUserIds(unique, tx) : unique;
+    };
+
+    switch (source.kind) {
+      case 'users':
+        return filterActive(source.userIds);
+      case 'field': {
+        const node = await this.nodes.findById(recordId, tx);
+        if (!node) return [];
+        const fieldId = customFieldIdOfKey(source.field);
+        if (!fieldId) return [];
+        const raw = (node.customFields as Record<string, unknown> | null)?.[fieldId];
+        if (typeof raw === 'string') return filterActive([raw]);
+        if (Array.isArray(raw)) {
+          return filterActive(raw.filter((v): v is string => typeof v === 'string'));
+        }
+        return [];
+      }
+      case 'project_role': {
+        const node = await this.nodes.findById(recordId, tx);
+        if (!node || !this.projects || !this.participants) return [];
+        const project = await this.projects.findById(node.projectId, tx);
+        if (!project) return [];
+        if (source.role === 'manager') return filterActive([project.managerId]);
+        const rows = await this.participants.rowsOfProject(node.projectId, tx);
+        if (source.role === 'assistant') {
+          return filterActive(rows.filter((r) => r.source === 'assistant').map((r) => r.userId));
+        }
+        if (source.role === 'observer') {
+          return filterActive(rows.filter((r) => r.source === 'observer').map((r) => r.userId));
+        }
+        return filterActive(
+          rows.filter((r) => r.source === 'member' || r.source === 'task').map((r) => r.userId),
+        );
+      }
+      default:
+        return [];
+    }
+  }
 
   async writeFields(
     tx: TransactionClient,

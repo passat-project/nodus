@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   type AuthUser,
   type FolderListItem,
@@ -23,6 +23,9 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
+import { buildFolderIndicatorSqlDefs } from './indicators/folder-indicator-defs.js';
+import { FolderIndicatorHydratorService } from './indicators/folder-indicator-hydrator.service.js';
+import { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { ProjectsService } from './projects.service.js';
 import {
   folderListSqlContext,
@@ -43,6 +46,8 @@ export class ProjectFoldersService {
     private readonly repo: ProjectFoldersRepository,
     private readonly projects: ProjectsService,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
+    @Optional() private readonly kinds?: NodeKindsRepository,
+    @Optional() private readonly indicatorHydrator?: FolderIndicatorHydratorService,
   ) {}
 
   async list(
@@ -52,8 +57,16 @@ export class ProjectFoldersService {
   ): Promise<ListResult<FolderListItem>> {
     await this.projects.assertVisible(user, projectId);
     const ext = toListQueryExt(q);
-    const defs = await this.customFields.definitions();
-    const ctx = folderListSqlContext(new Map(defs.map((d) => [d.id, d])));
+    const [defs, kinds] = await Promise.all([
+      this.customFields.definitions(),
+      this.kinds ? this.kinds.list() : Promise.resolve([]),
+    ]);
+    const cfMap = new Map(defs.map((d) => [d.id, d]));
+    const hiddenIndicators = this.indicatorHydrator
+      ? await this.indicatorHydrator.hiddenIndicatorIds(user, kinds)
+      : new Set<string>();
+    const indicatorDefs = buildFolderIndicatorSqlDefs(kinds, cfMap, hiddenIndicators);
+    const ctx = folderListSqlContext(cfMap, indicatorDefs);
     this.assertFields(ext, ctx);
     // Предикаты этапа/типа/состояния у папок ложны (нет маршрута) —
     // индекс стадий пуст и не нужен.
@@ -85,20 +98,36 @@ export class ProjectFoldersService {
     const nextCursor =
       hasMore && last >= 0 ? encodeCursor({ o: values[last], id: ids[last]! }) : null;
 
-    const byId = new Map((await this.repo.rowsByIds(ids)).map((row) => [row.id, row]));
+    const rawRows = await this.repo.rowsByIds(ids);
+    const indicatorsByNode = this.indicatorHydrator
+      ? await this.indicatorHydrator.hydrateMany(
+          user,
+          rawRows.map((row) => ({
+            id: row.id,
+            kindId: row.kindId,
+            indicatorValues: row.indicatorValues ?? {},
+          })),
+          kinds,
+        )
+      : undefined;
+    const byId = new Map(rawRows.map((row) => [row.id, row]));
     const items: FolderListItem[] = ids
       .map((id) => byId.get(id))
       .filter((row): row is FolderRow => row !== undefined)
-      .map((row) => ({
-        id: row.id,
-        projectId: row.projectId,
-        parentId: row.parentId,
-        kindId: row.kindId,
-        name: row.name,
-        code: row.code,
-        customFields: (row.customFields ?? {}) as FolderListItem['customFields'],
-        createdAt: row.createdAt.toISOString(),
-      }));
+      .map((row) => {
+        const indVals = indicatorsByNode?.get(row.id);
+        return {
+          id: row.id,
+          projectId: row.projectId,
+          parentId: row.parentId,
+          kindId: row.kindId,
+          name: row.name,
+          code: row.code,
+          customFields: (row.customFields ?? {}) as FolderListItem['customFields'],
+          ...(indVals && Object.keys(indVals).length > 0 ? { indicatorValues: indVals } : {}),
+          createdAt: row.createdAt.toISOString(),
+        };
+      });
 
     const groups: ListGroupBucket[] | undefined = groupsRow
       ? groupsRow.map((bucket) => ({

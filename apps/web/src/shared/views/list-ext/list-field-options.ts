@@ -1,5 +1,5 @@
-import type { CustomFieldDefinition, ListEntity } from '@nodus/contracts';
-import { listSystemFieldLabel } from '@nodus/contracts';
+import type { CustomFieldDefinition, FolderIndicatorDef, ListEntity } from '@nodus/contracts';
+import { indicatorFieldKey, listSystemFieldLabel } from '@nodus/contracts';
 
 import { GROUPABLE_SYSTEM_FIELDS } from './list-ext-query.js';
 
@@ -10,13 +10,13 @@ export interface ListFieldOption {
 }
 
 /**
- * Поля группировки панели (#435): системные, чьё значение есть в DTO строк
- * (GROUPABLE_SYSTEM_FIELDS), и атрибуты места. Поля сортировки не
- * перечисляются — сортировка задаётся кликом по заголовку колонки.
+ * Поля группировки панели (#435, #865): системные, чьё значение есть в DTO строк
+ * (GROUPABLE_SYSTEM_FIELDS), атрибуты места и показатели типов папок (`ind.*`).
  */
 export function groupFieldOptions(
   entity: ListEntity,
   definitions: readonly CustomFieldDefinition[] | undefined,
+  indicators?: readonly FolderIndicatorDef[],
 ): ListFieldOption[] {
   const system = GROUPABLE_SYSTEM_FIELDS[entity].map((field) => ({
     value: field,
@@ -28,14 +28,20 @@ export function groupFieldOptions(
       label: definition.name,
     }))
     .filter((option, index, all) => all.findIndex((o) => o.value === option.value) === index);
-  return [...system, ...attributes];
+  const indOptions: ListFieldOption[] =
+    entity === 'folder'
+      ? (indicators ?? [])
+          .map<ListFieldOption>((ind) => ({ value: indicatorFieldKey(ind.id), label: ind.name }))
+          .filter((option, index, all) => all.findIndex((o) => o.value === option.value) === index)
+      : [];
+  return [...system, ...indOptions, ...attributes];
 }
 
-/** Поля числовых итогов: системный «Номер» (порядковый) и числовые атрибуты
- *  (число/деньги/длительность — сервер: sum только числовые). */
+/** Поля числовых итогов: системные, числовые атрибуты и числовые сводки папок (#865). */
 export function numericFieldOptions(
   entity: ListEntity,
   definitions: readonly CustomFieldDefinition[] | undefined,
+  indicators?: readonly FolderIndicatorDef[],
 ): ListFieldOption[] {
   const system: ListFieldOption[] =
     entity === 'task'
@@ -57,5 +63,20 @@ export function numericFieldOptions(
       value: `cf.${definition.id}`,
       label: definition.name,
     }));
-  return [...system, ...attributes];
+  const indOptions: ListFieldOption[] =
+    entity === 'folder'
+      ? (indicators ?? [])
+          .filter(
+            (ind) =>
+              ind.kind === 'summary' &&
+              (ind.aggregate.fn === 'count' ||
+                ind.aggregate.fn === 'ratio' ||
+                ind.aggregate.fn === 'sum' ||
+                ind.aggregate.fn === 'min' ||
+                ind.aggregate.fn === 'max'),
+          )
+          .map<ListFieldOption>((ind) => ({ value: indicatorFieldKey(ind.id), label: ind.name }))
+          .filter((option, index, all) => all.findIndex((o) => o.value === option.value) === index)
+      : [];
+  return [...system, ...indOptions, ...attributes];
 }

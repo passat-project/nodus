@@ -1,14 +1,14 @@
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
-/** Скелетон карточки по форме реальной раскладки (та же ширина правой зоны —
- *  без скачка при подстановке данных; полоса вкладок и замоноличенный бар
- *  действий внизу — как у загруженной карточки): читается как «карточка
- *  прогружается», а не как единый тёмный прямоугольник. */
-export function TaskCardSkeleton({ chatW }: { chatW: number }) {
+/** Скелетон карточки по форме реальной раскладки (та же запомненная ширина
+ *  левой панели данных — без скачка границы при подстановке данных; полоса
+ *  вкладок и замоноличенный бар действий внизу — как у загруженной карточки):
+ *  читается как «карточка прогружается», а не как единый тёмный прямоугольник. */
+export function TaskCardSkeleton({ dataW }: { dataW: number }) {
   return (
     <div
       className="grid h-full min-h-0"
-      style={{ gridTemplateColumns: `minmax(0,1fr) ${chatW}px` }}
+      style={{ gridTemplateColumns: `${dataW}px minmax(0,1fr)` }}
     >
       <div className="flex min-h-0 flex-col border-r border-border">
         <div className="min-h-0 flex-1 space-y-6 overflow-hidden p-6">

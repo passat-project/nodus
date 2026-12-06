@@ -35,6 +35,12 @@ export const PROJECT_EVENTS = {
   NODE_UPDATED: 'project.node_updated',
   NODE_MOVED: 'project.node_moved',
   NODE_DELETED: 'project.node_deleted',
+  /** Показатели папки пересчитались и изменились (#865): адресная рассылка
+   *  участникам проекта для обновления дерева, панели и списка папок без F5. */
+  NODE_INDICATORS_UPDATED: 'project.node_indicators_updated',
+  /** Выполнено действие папки без смены статуса (#865): попадает в историю
+   *  проекта и доставляется участникам проекта по WS. */
+  NODE_ACTION_EXECUTED: 'project.node_action_executed',
   /** Каталог видов папок (#556): форма и возможности вида изменились.
    *  Каталожное событие — gateway рассылает всем в presence (О6). */
   NODE_KIND_CHANGED: 'project.node_kind_changed',
@@ -72,6 +78,8 @@ export const PROJECT_AUDIENCE_EVENTS = [
   PROJECT_EVENTS.PARTICIPANTS_CHANGED,
   PROJECT_EVENTS.ROSTER_SYNCED,
   PROJECT_EVENTS.NODE_UPDATED,
+  PROJECT_EVENTS.NODE_INDICATORS_UPDATED,
+  PROJECT_EVENTS.NODE_ACTION_EXECUTED,
 ] as const;
 
 export type ProjectAudienceEventType = (typeof PROJECT_AUDIENCE_EVENTS)[number];
@@ -206,6 +214,37 @@ export const projectNodeDeletedPayloadSchema = z.object({
   parentId: z.uuid().nullable(),
 });
 export type ProjectNodeDeletedPayload = z.infer<typeof projectNodeDeletedPayloadSchema>;
+
+/** Показатели папки пересчитались и изменились (#865). */
+export const projectNodeIndicatorsUpdatedPayloadSchema = z.object({
+  projectId: z.uuid(),
+  nodeId: z.uuid(),
+  indicatorIds: z.array(z.uuid()),
+  /** Кому доставить событие (участники проекта); gateway снимает. */
+  audience: z.array(z.uuid()).optional(),
+});
+export type ProjectNodeIndicatorsUpdatedPayload = z.infer<
+  typeof projectNodeIndicatorsUpdatedPayloadSchema
+>;
+
+/** Действие папки выполнено (#865): запись в истории проекта и WS-инвалидация. */
+export const projectNodeActionExecutedPayloadSchema = z.object({
+  projectId: z.uuid(),
+  nodeId: z.uuid(),
+  nodeName: z.string(),
+  actionId: z.uuid(),
+  actionName: z.string(),
+  comment: z.string().nullable().optional(),
+  overrideReason: z.string().max(1000).nullable().optional(),
+  overriddenGates: z.array(z.string()).max(10).optional(),
+  createdTaskIds: z.array(z.uuid()).default([]),
+  adminBypass: z.boolean().optional(),
+  /** Кому доставить событие (участники проекта); gateway снимает. */
+  audience: z.array(z.uuid()).optional(),
+});
+export type ProjectNodeActionExecutedPayload = z.infer<
+  typeof projectNodeActionExecutedPayloadSchema
+>;
 
 /** Вид папки изменился (#556, Р10): форма или возможности. `fields` —
  *  изменённые ключи (`form`, `capabilities`, `name`, `icon`, `color`,

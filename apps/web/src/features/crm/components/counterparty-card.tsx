@@ -18,6 +18,7 @@ import { useCloseCard } from '../../../app/shell/use-card-stack.js';
 import { isDomainMocked } from '../../../shared/api/api-mock-config.js';
 import { useClientProjects } from '../../../shared/api/counterparty-relations.js';
 import { useSplitWidth } from '../../../shared/ui/use-split-width.js';
+import { usePanelExpanded } from '../../../shared/lib/panel-expanded.js';
 import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.js';
 import { useCounterpartyCard } from '../../../shared/counterparties/queries.js';
 import { useCanManageCounterparties } from '../../../shared/counterparties/use-crm-permissions.js';
@@ -202,6 +203,7 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
   // Перегородка «данные | вкладки»: дефолт 50/50, ширина помнится (закон
   // выдвижных поверхностей — разделитель всегда тянется, вердикт 25.10.2026).
   const dataRef = useRef<HTMLDivElement>(null);
+  const panelExpanded = usePanelExpanded();
   const split = useSplitWidth(dataRef, {
     storeKey: 'nodus-card-counterparty-split-v1',
     min: 360,
@@ -239,7 +241,7 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
         style={split.style}
         className={cn(
           'relative flex h-full shrink-0 flex-col border-r border-border @container',
-          !split.dragging && DRAWER_WIDTH_TRANSITION,
+          !split.dragging && panelExpanded && DRAWER_WIDTH_TRANSITION,
         )}
       >
         <div className="content-fade min-h-0 flex-1 overflow-y-auto p-6">

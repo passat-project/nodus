@@ -42,7 +42,7 @@ describe('Виды папок как настраиваемые типы (#556)'
       formSlots(set!.form).find((slot) => slot.fieldId === SYSTEM_FIELD_IDS.nodeCode)?.state,
     ).toBe('required');
     expect(markSlot?.state).toBe('required');
-    expect(set!.capabilities).toEqual(['document_changes', 'pulse_row', 'schema_row']);
+    expect(set!.capabilities).toEqual(['pulse_row', 'schema_row']);
 
     const mark = (await f.definitions()).find((field) => field.id === markSlot!.fieldId);
     expect(mark?.name).toBe('Марка');
@@ -50,7 +50,7 @@ describe('Виды папок как настраиваемые типы (#556)'
   });
 
   it('конфигурация вида: возможности в порядке enum, чужой атрибут — 422', async () => {
-    expect(f.kindB.capabilities).toEqual(['document_changes', 'schema_row']);
+    expect(f.kindB.capabilities).toEqual(['pulse_row', 'schema_row']);
     expect(
       formSlots(f.kindA.form).find((slot) => slot.fieldId === SYSTEM_FIELD_IDS.nodeCode)?.state,
     ).toBe('optional');

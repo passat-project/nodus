@@ -38,6 +38,7 @@ export function DataTableHeader({
   hasActions,
   style,
   afterLeading,
+  headerPaddingLeft,
   showSelection = true,
   onToggleAll,
   onResize,
@@ -54,6 +55,9 @@ export function DataTableHeader({
   style: { gridTemplateColumns: string };
   /** Слот между ведущей колонкой и полями (спейсер колонки графа дерева). */
   afterLeading?: ReactNode;
+  /** Доп. левый отступ подписи заголовка по id колонки (например, ширина
+   *  шеврона дерева в «Структуре», чтобы «НАЗВАНИЕ» шло ровно над иконкой папки). */
+  headerPaddingLeft?: Readonly<Record<string, number>>;
   /** Показывать «выбрать все»: в read-only режиме ведущая ячейка пустая
    *  (структура архивного проекта — только просмотр). */
   showSelection?: boolean;
@@ -290,6 +294,11 @@ export function DataTableHeader({
               'relative flex min-w-0 cursor-grab items-center gap-1 select-none',
               sortable && 'hover:text-foreground',
             )}
+            style={
+              headerPaddingLeft?.[field.id]
+                ? { paddingLeft: headerPaddingLeft[field.id] }
+                : undefined
+            }
           >
             <NodeLabel label={field.label} className="truncate" />
             {sorted === 'asc' ? <ArrowUp className="size-3 shrink-0 text-foreground" /> : null}

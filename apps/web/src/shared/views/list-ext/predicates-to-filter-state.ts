@@ -1,5 +1,5 @@
 import type { ConditionFieldOp, ListFilter } from '@nodus/contracts';
-import { customFieldIdOfKey } from '@nodus/contracts';
+import { customFieldIdOfKey, indicatorIdOfKey } from '@nodus/contracts';
 
 import type { FilterState } from '../list-filters.js';
 
@@ -48,7 +48,7 @@ export function predicatesToFilterState(filter: ListFilter): FilterState {
     parts.set(predicate.field, current);
   }
   for (const [field, part] of parts) {
-    if (customFieldIdOfKey(field) === null) continue;
+    if (customFieldIdOfKey(field) === null && indicatorIdOfKey(field) === null) continue;
     if (part.from !== undefined || part.to !== undefined) {
       const range: { from?: unknown; to?: unknown } = {};
       if (part.from !== undefined) range.from = part.from;
@@ -61,8 +61,8 @@ export function predicatesToFilterState(filter: ListFilter): FilterState {
         if (typeof part.value === 'string') state[field] = part.value;
         break;
       case 'eq':
-        if (part.value === null)
-          state[field] = 'false'; // eq null = «не заполнено»
+        if (part.value === null || part.value === false)
+          state[field] = 'false'; // eq null / eq false = «нет»
         else if (part.value === true) state[field] = 'true';
         else if (typeof part.value === 'string' || typeof part.value === 'number')
           state[field] = String(part.value);

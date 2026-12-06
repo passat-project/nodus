@@ -56,4 +56,13 @@ export const rulesUiStrings = {
     error: 'ошибка',
   },
   hiddenRecord: 'запись недоступна',
+  dialogTitle: 'Правило',
+  sectionMain: 'Основное',
+  sectionConditions: 'Условия',
+  sectionSteps: 'Шаги',
+  sectionJournal: 'Журнал',
+  disabledBadge: 'Выключено',
+  summaryConditions: 'условий: {count}',
+  summarySteps: 'шагов: {count}',
+  summaryCount: 'Правил: {count}',
 } as const;

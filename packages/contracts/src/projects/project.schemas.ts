@@ -478,6 +478,7 @@ export const projectHistoryKindSchema = z.enum([
   'updated',
   'participants_changed',
   'status_changed',
+  'node_action',
 ]);
 export type ProjectHistoryKind = z.infer<typeof projectHistoryKindSchema>;
 
@@ -535,6 +536,12 @@ export const projectHistoryEntrySchema = z.object({
   automatic: z.boolean(),
   /** Название на момент события (`created`). */
   name: z.string().nullable(),
+  /** Поля события действия папки (`node_action`, #865). */
+  nodeId: z.uuid().nullable().optional(),
+  nodeName: z.string().nullable().optional(),
+  actionName: z.string().nullable().optional(),
+  comment: z.string().nullable().optional(),
+  adminBypass: z.boolean().optional(),
 });
 
 export type ProjectHistoryEntry = z.infer<typeof projectHistoryEntrySchema>;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { formSlots } from '../custom-fields/field-form.schemas.js';
+import { indicatorFieldKey, indicatorIdOfKey } from './indicator-field-key.js';
 import {
   clearedNodeFields,
   DEFAULT_NODE_KIND_CONFIG,
@@ -43,12 +44,12 @@ describe('normalizeNodeKindConfig', () => {
     ).toEqual(DEFAULT_NODE_KIND_CONFIG.form);
   });
 
-  it('возможности нормализуются: без дублей, в порядке enum', () => {
+  it('возможности нормализуются: без дублей, в порядке enum, legacy document_changes отбрасывается', () => {
     expect(
       normalizeNodeKindConfig({
-        capabilities: ['schema_row', 'document_changes', 'schema_row', 'unknown'],
+        capabilities: ['schema_row', 'document_changes', 'pulse_row', 'schema_row', 'unknown'],
       }).capabilities,
-    ).toEqual(['document_changes', 'schema_row']);
+    ).toEqual(['pulse_row', 'schema_row']);
   });
 
   it('лишние ключи конфигурации отбрасываются', () => {
@@ -176,5 +177,13 @@ describe('nodeKindHas / nodeKindCapabilitiesOf', () => {
     expect(nodeKindCapabilitiesOf({ capabilities: ['schema_row', 'schema_row'] })).toEqual([
       'schema_row',
     ]);
+  });
+
+  it('indicatorFieldKey / indicatorIdOfKey и nodeKindUpdateBodySchema с indicators/actions (#865)', () => {
+    expect(indicatorFieldKey(MARKA)).toBe(`ind.${MARKA}`);
+    expect(indicatorIdOfKey(`ind.${MARKA}`)).toBe(MARKA);
+    expect(indicatorIdOfKey(`cf.${MARKA}`)).toBeNull();
+    expect(indicatorIdOfKey('ind.not-a-uuid')).toBeNull();
+    expect(nodeKindUpdateBodySchema.safeParse({ indicators: [], actions: [] }).success).toBe(true);
   });
 });

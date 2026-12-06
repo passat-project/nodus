@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TaskDetail } from '@nodus/contracts';
 
+import { PanelExpandedContext } from '../../../shared/lib/panel-expanded.js';
 import { TaskCard } from './task-card.js';
 
 const task = {
@@ -65,7 +66,7 @@ afterEach(cleanup);
 
 describe('карточка задачи', () => {
   it('рендерит данные/вкладки и переключает ветку и «О задаче» с плавным переходом ширины (#1266)', () => {
-    const spy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1400);
+    const spy = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1400);
     try {
       const { container } = render(<TaskCard taskId="task-1" />);
       const animated = [...container.querySelectorAll<HTMLElement>('[aria-hidden]')];
@@ -82,6 +83,29 @@ describe('карточка задачи', () => {
       expect(screen.getByRole('button', { name: 'о задаче' })).not.toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'о задаче' }));
       expect(screen.getByText('о задаче', { selector: 'div' })).not.toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('не включает transition ширины во время FLIP-раскрытия слайдера (PanelExpandedContext=false)', () => {
+    const spy = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1400);
+    try {
+      const { container, rerender } = render(
+        <PanelExpandedContext.Provider value={false}>
+          <TaskCard taskId="task-1" />
+        </PanelExpandedContext.Provider>,
+      );
+      expect(container.querySelectorAll('[class*="duration-[240ms]"]').length).toBe(0);
+
+      rerender(
+        <PanelExpandedContext.Provider value={true}>
+          <TaskCard taskId="task-1" />
+        </PanelExpandedContext.Provider>,
+      );
+      expect(
+        container.querySelectorAll('[class*="duration-[240ms]"]').length,
+      ).toBeGreaterThanOrEqual(3);
     } finally {
       spy.mockRestore();
     }

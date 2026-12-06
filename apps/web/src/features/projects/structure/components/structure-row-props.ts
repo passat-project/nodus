@@ -1,4 +1,9 @@
-import type { CustomFieldRef, NodeKind } from '@nodus/contracts';
+import type {
+  CustomFieldRef,
+  FolderAvailableAction,
+  NodeKind,
+  ProjectNode,
+} from '@nodus/contracts';
 
 import type { RowMenuItem } from '../../../../shared/views/row-menu.js';
 import type { StructureNodeRow, StructureTaskRow } from '../lib/structure-tree.js';
@@ -44,6 +49,8 @@ export interface StructureNodeRowProps {
   grid: { templateColumns: string };
   showSelection: boolean;
   readOnly: boolean;
+  projectId?: string;
+  onRunFolderAction?: (node: ProjectNode, action: FolderAvailableAction) => void;
 }
 
 export interface StructureTaskRowProps {

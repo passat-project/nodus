@@ -15,6 +15,7 @@ import { NotesSourcesPane, type NotesSourceId } from './notes-sources-pane.js';
 import { VaultWindow } from './vault-window.js';
 
 import { useAuthStore } from '../auth-store.js';
+import { usePanelExpanded } from '../lib/panel-expanded.js';
 import { DRAWER_WIDTH_TRANSITION } from '../ui/panel/drawer-motion.js';
 import { useFrameReady } from '../ui/use-frame-ready.js';
 import { uiPx } from '../ui/ui-scale.js';
@@ -133,11 +134,16 @@ export function ChatSidePanel({
   );
   // Плавное ПЕРВОЕ открытие: монтируемся в покое (w-0), класс раскрытия —
   // после двух кадров (useFrameReady), transition идёт с первого кадра.
+  // Но если карточка-слайдер ещё в FLIP-раскрытии (`!panelExpanded`), а панель
+  // уже открыта по сохранённым настройкам — она сразу стоит в целевой ширине
+  // без transition поверх FLIP-анимации.
+  const panelExpanded = usePanelExpanded();
   const ready = useFrameReady();
   // Контент панели монтируется ВМЕСТЕ с панелью — ещё в свёрнутом виде: НИ
   // один выезд колонки не платит маунтом в кадрах анимации (ленивый маунт
   // первого открытия давал «гармошку» выезда, 04.10 р.6).
   const columnOpen = open || view !== 'files';
+  const shown = columnOpen && (ready || !panelExpanded);
   // Окно категории персонально беседе и виду: смена беседы (карточка
   // подменяет без ремаунта), свёртка колонки и чужие виды сбрасывают.
   useEffect(() => {
@@ -153,10 +159,11 @@ export function ChatSidePanel({
         // Единый плавный выезд во всех хостах (мессенджер, карточки сотрудника,
         // письма и проекта, #1266): в карточках с областями вкладок `CardTabAreas`
         // синхронно следует за текущей шириной контейнера без двойного ресайза.
-        DRAWER_WIDTH_TRANSITION,
-        !widthPx && (columnOpen && ready ? 'w-[18.75rem]' : 'w-0'),
+        // Во время FLIP-раскрытия слайдера transition выключен.
+        panelExpanded && DRAWER_WIDTH_TRANSITION,
+        !widthPx && (shown ? 'w-[18.75rem]' : 'w-0'),
       )}
-      style={widthPx ? { width: columnOpen && ready ? widthPx : 0 } : undefined}
+      style={widthPx ? { width: shown ? widthPx : 0 } : undefined}
     >
       <aside
         className={cn(

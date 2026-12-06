@@ -11,11 +11,28 @@ import type {
   ListTotal,
   MoneyValue,
 } from '@nodus/contracts';
-import { customFieldIdOfKey, LIST_SYSTEM_FIELDS_BY_ENTITY } from '@nodus/contracts';
+import {
+  customFieldIdOfKey,
+  indicatorIdOfKey,
+  LIST_SYSTEM_FIELDS_BY_ENTITY,
+} from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { escapeLikePattern } from '../database/like-pattern.js';
 import { DomainException } from '../errors/domain-exception.js';
+import {
+  indicatorFieldSql,
+  indicatorPredicateSql,
+  type ListIndicatorDef,
+} from './list-indicator-sql.js';
+import {
+  buildStageFlagIndex,
+  type CatalogStageFlag,
+  type StageFlagIndex,
+} from './stage-flag-index.js';
+
+export { buildStageFlagIndex, type CatalogStageFlag, type StageFlagIndex };
+export type { ListIndicatorDef };
 
 /**
  * SQL-перевод расширения списков (#435): предикаты общей выборки #635,
@@ -35,63 +52,6 @@ import { DomainException } from '../errors/domain-exception.js';
 
 /** Определение атрибута для перевода (типа и id достаточно). */
 export type ListCfDef = Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'>;
-
-/** Флаги живой стадии маршрута — индекс предикатов этапа/итога/выдачи. */
-export interface CatalogStageFlag {
-  id: string;
-  workflowId: string;
-  code?: string | null;
-  sortOrder: number;
-  systemState: string;
-  outcome: string | null;
-  resultIssued: boolean;
-}
-
-/** Индекс стадий для перевода предикатов (строится из живых стадий). */
-export interface StageFlagIndex {
-  liveStageIds: ReadonlySet<string>;
-  /** outcome → множества stage_id (живые стадии с этим итогом). */
-  outcomeStages: ReadonlyMap<string, ReadonlySet<string>>;
-  /** Стадии, на которых «результат выдан» (§11: отметка и все позже; без
-   * отметок в маршруте — закрытые успешно). */
-  issuedStageIds: ReadonlySet<string>;
-}
-
-export function buildStageFlagIndex(flags: readonly CatalogStageFlag[]): StageFlagIndex {
-  const liveStageIds = new Set<string>();
-  const outcomeStages = new Map<string, Set<string>>();
-  const byWorkflow = new Map<string, CatalogStageFlag[]>();
-  for (const flag of flags) {
-    liveStageIds.add(flag.id);
-    if (flag.outcome !== null) {
-      const set = outcomeStages.get(flag.outcome) ?? new Set<string>();
-      set.add(flag.id);
-      outcomeStages.set(flag.outcome, set);
-    }
-    const list = byWorkflow.get(flag.workflowId) ?? [];
-    list.push(flag);
-    byWorkflow.set(flag.workflowId, list);
-  }
-  const issuedStageIds = new Set<string>();
-  for (const stages of byWorkflow.values()) {
-    stages.sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
-    const marked = stages.filter((s) => s.resultIssued);
-    if (marked.length === 0) {
-      for (const stage of stages) {
-        if (stage.systemState === 'closed' && stage.outcome === 'success') {
-          issuedStageIds.add(stage.id);
-        }
-      }
-      continue;
-    }
-    let issued = false;
-    for (const stage of stages) {
-      if (stage.resultIssued) issued = true;
-      if (issued) issuedStageIds.add(stage.id);
-    }
-  }
-  return { liveStageIds, outcomeStages, issuedStageIds };
-}
 
 /** Выражение поля списка для ORDER BY/сравнений: SQL + каст параметра
  * (значение курсора/фильтра приводится к типу выражения). */
@@ -115,6 +75,10 @@ export interface ListSqlContext {
   systemExpr: Readonly<Partial<Record<ListSystemField, FieldSql>>>;
   /** JSONB-колонка атрибутов (алиас таблицы внутри). */
   cfColumn: Prisma.Sql;
+  /** JSONB-колонка материализованных показателей папки (`n.indicator_values`, #865). */
+  indicatorColumn?: Prisma.Sql;
+  /** Описания показателей папки, доступных смотрящему (`ind.<uuid>` → тип SQL-каста). */
+  indicatorDefs?: ReadonlyMap<string, ListIndicatorDef>;
   /** id строки — детерминированный tie-break и хвост курсора. */
   idExpr: Prisma.Sql;
   systemPredicates: SystemPredicateColumns;
@@ -138,6 +102,11 @@ function invalid(field: ListField, reason: string): never {
  * с удалённым атрибутом — фильтр такого поля клиент помечает «удалён» и не
  * шлёт, колонки терпимы к пустым значениям). */
 export function assertListField(field: ListField, ctx: ListSqlContext): void {
+  const indId = indicatorIdOfKey(field);
+  if (indId !== null) {
+    if (!ctx.indicatorColumn || !ctx.indicatorDefs?.has(indId)) invalid(field, 'unknown_indicator');
+    return;
+  }
   const cfId = customFieldIdOfKey(field);
   if (cfId === null) {
     if (!(LIST_SYSTEM_FIELDS_BY_ENTITY[ctx.entity] as readonly string[]).includes(field)) {
@@ -185,6 +154,12 @@ function cfFieldSql(def: ListCfDef, ctx: ListSqlContext): FieldSql {
 
 /** Выражение поля (системное или атрибут) — после assertListField. */
 export function fieldSql(field: ListField, ctx: ListSqlContext): FieldSql {
+  const indId = indicatorIdOfKey(field);
+  if (indId !== null) {
+    const def = ctx.indicatorDefs?.get(indId);
+    if (!ctx.indicatorColumn || !def) invalid(field, 'unknown_indicator');
+    return indicatorFieldSql(ctx.indicatorColumn, def);
+  }
   const cfId = customFieldIdOfKey(field);
   if (cfId === null) {
     const expr = ctx.systemExpr[field as ListSystemField];
@@ -238,6 +213,12 @@ function fieldPredicateSql(
   predicate: Extract<ConditionPredicate, { kind: 'field' }>,
   ctx: ListSqlContext,
 ): Prisma.Sql {
+  const indId = indicatorIdOfKey(predicate.field);
+  if (indId !== null) {
+    const indDef = ctx.indicatorDefs?.get(indId);
+    if (!ctx.indicatorColumn || !indDef) return FALSE;
+    return indicatorPredicateSql(ctx.indicatorColumn, indDef, predicate);
+  }
   const fieldId = customFieldIdOfKey(predicate.field);
   if (fieldId === null || !ctx.defs.has(fieldId)) {
     // Удалённый атрибут в сохранённой настройке: предикат ложен — как
@@ -475,6 +456,11 @@ export function totalSelectSql(total: ListTotal, ctx: ListSqlContext): Prisma.Sq
 
 /** Поле суммируемо: системное числовое (`number`, `assignmentsCount`, `spentMinutes`) или числовой атрибут. */
 function isNumericTotal(field: ListField, ctx: ListSqlContext): boolean {
+  const indId = indicatorIdOfKey(field);
+  if (indId !== null) {
+    const indDef = ctx.indicatorDefs?.get(indId);
+    return indDef?.valueKind === 'numeric' || indDef?.valueKind === 'money';
+  }
   const cfId = customFieldIdOfKey(field);
   if (cfId === null) {
     return field === 'number' || ctx.systemExpr[field as ListSystemField]?.cast === 'numeric';

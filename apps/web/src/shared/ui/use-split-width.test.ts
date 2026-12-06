@@ -125,4 +125,21 @@ describe('useSplitWidth — ширина из памяти проверяетс�
     );
     expect(result.current.width).toBe(500);
   });
+
+  it('во время FLIP-масштабирования (маленький rect, нормальный offsetWidth) сохранённая ширина не сбрасывается', () => {
+    localStorage.setItem(KEY, '600');
+    const flippedPanel = {
+      current: {
+        parentElement: {
+          offsetWidth: 1200,
+          getBoundingClientRect: () => ({ width: 360 }),
+        },
+      } as unknown as HTMLDivElement,
+    } as React.RefObject<HTMLDivElement | null>;
+    const { result } = renderHook(() =>
+      useSplitWidth(flippedPanel, { storeKey: KEY, min: 360, minOther: 420 }),
+    );
+    expect(result.current.width).toBe(600);
+    expect(localStorage.getItem(KEY)).toBe('600');
+  });
 });

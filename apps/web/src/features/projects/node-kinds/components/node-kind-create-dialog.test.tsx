@@ -23,7 +23,9 @@ const BASE = {
   color: 'blue',
   archivedAt: null,
   form: { fields: [] },
-  capabilities: ['document_changes'],
+  capabilities: ['pulse_row'],
+  indicators: [],
+  actions: [],
 } as unknown as NodeKind;
 const ARCHIVED = {
   id: '70000000-0000-4000-8000-000000000002',

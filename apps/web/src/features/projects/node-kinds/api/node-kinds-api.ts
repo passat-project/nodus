@@ -63,6 +63,8 @@ export function useCreateNodeKind() {
         archivedAt: null,
         form: DEFAULT_NODE_KIND_CONFIG.form,
         capabilities: [],
+        indicators: [],
+        actions: [],
         ...body,
       };
       patchKinds(queryClient, (kinds) => [...kinds, temp]);
@@ -103,6 +105,8 @@ export function useUpdateNodeKind({ quiet = false }: { quiet?: boolean } = {}) {
                 ...(vars.color !== undefined ? { color: vars.color } : {}),
                 ...(vars.form !== undefined ? { form: vars.form } : {}),
                 ...(vars.capabilities !== undefined ? { capabilities: vars.capabilities } : {}),
+                ...(vars.indicators !== undefined ? { indicators: vars.indicators } : {}),
+                ...(vars.actions !== undefined ? { actions: vars.actions } : {}),
               }
             : entry,
         ),

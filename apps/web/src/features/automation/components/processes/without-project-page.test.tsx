@@ -151,23 +151,16 @@ describe('страница «Без проекта» — список связе
     expect(openCardSpy.mock.calls).toEqual([[{ kind: 'process-type', id: 't9' }]]);
   });
 
-  it('журнал сортируется по имени и описанию; клик по строке открывает карточку типа задачи', () => {
+  it('список фильтруется поиском по имени и описанию; клик по карточке открывает тип задачи', () => {
     setup([
       TASK('t8', true, { name: 'Быстрая', description: 'Для мелочей' }),
       TASK('t9', true, { name: 'Медленная', description: '' }),
     ]);
-    const headers = screen.getAllByRole('columnheader');
-    const nameHeader = headers.find(
-      (header) => header.getAttribute('title') === ui.projects.fieldName,
-    )!;
-    fireEvent.keyDown(nameHeader, { key: 'Enter' });
-    expect(nameHeader.getAttribute('aria-sort')).toBe('ascending');
-
-    const descriptionHeader = headers.find(
-      (header) => header.getAttribute('title') === ui.projects.fieldDescription,
-    )!;
-    fireEvent.keyDown(descriptionHeader, { key: 'Enter' });
-    expect(descriptionHeader.getAttribute('aria-sort')).toBe('ascending');
+    expect(screen.queryByRole('columnheader')).toBeNull();
+    const search = screen.getByPlaceholderText(ui.common.search);
+    fireEvent.change(search, { target: { value: 'мелоч' } });
+    expect(screen.getByText('Быстрая')).toBeTruthy();
+    expect(screen.queryByText('Медленная')).toBeNull();
 
     fireEvent.click(screen.getByText('Быстрая'));
     expect(openCardSpy.mock.calls[0]![0]).toEqual({ kind: 'process-type', id: 't8' });

@@ -28,6 +28,8 @@ export function pushProjectKeys(
     batcher.push(projectsKeys.members(projectId), 'list');
     batcher.push(projectsKeys.history(projectId), 'list');
     batcher.push(projectsKeys.structure(projectId), 'list');
+    batcher.push(projectsKeys.folders(projectId), 'list');
+    batcher.push(projectsKeys.nodeActionsAll(projectId), 'list');
   }
   // Правка атрибутов проекта/папки меняет формульные значения записей-
   // наследников (шифры читают атрибуты папки/проекта): списки задач и канбан

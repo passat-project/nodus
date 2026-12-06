@@ -15,7 +15,10 @@ import {
 
 /** SQL-контекст папок проекта для билдеров core/lists: системных предикатов
  * (тип/стадия/состояние) у папок нет — field/stage/system_state ложны. */
-export function folderListSqlContext(defs: ListSqlContext['defs']): ListSqlContext {
+export function folderListSqlContext(
+  defs: ListSqlContext['defs'],
+  indicatorDefs?: ListSqlContext['indicatorDefs'],
+): ListSqlContext {
   const ts = (expr: Prisma.Sql) => ({ expr, cast: 'timestamptz' as const });
   const text = (expr: Prisma.Sql) => ({ expr, cast: 'text' as const });
   return {
@@ -27,6 +30,8 @@ export function folderListSqlContext(defs: ListSqlContext['defs']): ListSqlConte
       createdAt: ts(Prisma.sql`n.created_at`),
     },
     cfColumn: Prisma.sql`n.custom_fields`,
+    indicatorColumn: Prisma.sql`n.indicator_values`,
+    ...(indicatorDefs ? { indicatorDefs } : {}),
     idExpr: Prisma.sql`n.id`,
     systemPredicates: {},
   };
@@ -135,6 +140,7 @@ export class ProjectFoldersRepository {
         name: true,
         code: true,
         customFields: true,
+        indicatorValues: true,
         order: true,
         createdAt: true,
       },
@@ -164,6 +170,7 @@ export class ProjectFoldersRepository {
       name: string;
       code: string | null;
       customFields: unknown;
+      indicatorValues: unknown;
       createdAt: Date;
     }[];
     next: ListExtCursor | null;
@@ -172,7 +179,7 @@ export class ProjectFoldersRepository {
     const keyset = cursor ? keysetAfterSql(cursor, sorts, ctx) : null;
     const rows = await this.prisma.$queryRaw<Record<string, unknown>[]>`
       SELECT n.id AS id, n.kind_id AS "kindId", n.name AS name, n.code AS code,
-        n.custom_fields AS "customFields", n.created_at AS "createdAt"${
+        n.custom_fields AS "customFields", n.indicator_values AS "indicatorValues", n.created_at AS "createdAt"${
           sorts.length > 0
             ? Prisma.sql`, ${Prisma.join(
                 sorts.map(
@@ -199,6 +206,7 @@ export class ProjectFoldersRepository {
         name: String(row.name),
         code: row.code === null ? null : String(row.code),
         customFields: row.customFields,
+        indicatorValues: row.indicatorValues,
         createdAt: row.createdAt instanceof Date ? row.createdAt : new Date(String(row.createdAt)),
       })),
       next:
@@ -219,6 +227,7 @@ export interface FolderRow {
   name: string;
   code: string | null;
   customFields: Prisma.JsonValue;
+  indicatorValues?: Prisma.JsonValue;
   order: string;
   createdAt: Date;
 }

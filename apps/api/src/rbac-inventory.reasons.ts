@@ -320,6 +320,14 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   // База знаний (#1208) и реестры (#636): доступ уровня базы/реестра проверяют сервисы.
   ...KB_WITHOUT_PERMISSION,
   ...REGISTRIES_WITHOUT_PERMISSION,
+  // Действия папок без смены статуса (#865, ADR-0042): видимость проекта (404 чужому)
+  // и правила решающих/условий/валидаторов действия проверяет FolderActionsService.
+  'GET /projects/:projectId/nodes/:nodeId/actions':
+    'видимость проекта и доступные действия папки по deciders проверяет сервис (#865)',
+  'POST /projects/:projectId/nodes/:nodeId/actions/:actionId/execute':
+    'видимость проекта и право нажатия действия папки по deciders/validators проверяет сервис (#865)',
+  'GET /workflows/templates':
+    'требует WORKFLOW_MANAGE или PROJECT_SETUP_MANAGE (OR-проверка в контроллере для настройки действий папок, #865)',
 };
 
 /** Публичные маршруты (`@Public`: без аутентификации вообще) — реэкспорт по I5. */

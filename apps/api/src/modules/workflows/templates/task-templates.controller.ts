@@ -8,17 +8,21 @@ import {
 } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
+  ErrorCode,
   Permission,
   createTaskTemplateBodySchema,
   taskTemplateSchema,
   updateTaskTemplateBodySchema,
+  type AuthUser,
   type CreateTaskTemplateBody,
   type TaskTemplate,
   type UpdateTaskTemplateBody,
 } from '@nodus/contracts';
 
 import { Audit } from '../../../core/decorators/audit.decorator.js';
+import { GetUser } from '../../../core/decorators/get-user.decorator.js';
 import { RequirePermissions } from '../../../core/decorators/require-permissions.decorator.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
@@ -41,6 +45,25 @@ type TemplateListQuery = z.infer<typeof templateListQuerySchema>;
 @Controller('workflows')
 export class TaskTemplatesController {
   constructor(private readonly templates: TaskTemplatesService) {}
+
+  @Get('templates')
+  @ApiOperation({ summary: 'Все живые шаблоны задач (для настройки действий папок и процессов)' })
+  @ApiOkResponse({ standardSchema: z.array(taskTemplateSchema) })
+  @ApiErrors(401, 403)
+  listAll(@GetUser() user: AuthUser): Promise<TaskTemplate[]> {
+    if (
+      !user.permissions.includes(Permission.WORKFLOW_MANAGE) &&
+      !user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)
+    ) {
+      throw new DomainException(
+        ErrorCode.FORBIDDEN,
+        'Insufficient permissions',
+        { requiredAny: [Permission.WORKFLOW_MANAGE, Permission.PROJECT_SETUP_MANAGE] },
+        403,
+      );
+    }
+    return this.templates.listAllLive();
+  }
 
   @Get('types/:typeId/templates')
   @RequirePermissions(Permission.WORKFLOW_MANAGE)

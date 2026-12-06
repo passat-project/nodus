@@ -183,6 +183,15 @@ export class ProjectsQueryService {
         visibility: visibilityOf(row.payload),
         automatic: payload.automatic === true,
         name: typeof payload.name === 'string' ? payload.name : null,
+        ...(kind === 'node_action'
+          ? {
+              nodeId: typeof payload.nodeId === 'string' ? payload.nodeId : null,
+              nodeName: typeof payload.nodeName === 'string' ? payload.nodeName : null,
+              actionName: typeof payload.actionName === 'string' ? payload.actionName : null,
+              comment: typeof payload.comment === 'string' ? payload.comment : null,
+              adminBypass: payload.adminBypass === true,
+            }
+          : {}),
       };
     });
     const last = page[page.length - 1];

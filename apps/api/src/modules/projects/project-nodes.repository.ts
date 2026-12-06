@@ -13,6 +13,7 @@ export const nodeSelect = {
   kindId: true,
   name: true,
   customFields: true,
+  indicatorValues: true,
   order: true,
   createdAt: true,
 } as const;
@@ -32,6 +33,7 @@ export interface ProjectNodePatch {
   name?: string;
   kindId?: string;
   customFields?: Prisma.InputJsonValue;
+  indicatorValues?: Prisma.InputJsonValue;
   parentId?: string | null;
   order?: string;
 }
@@ -111,6 +113,23 @@ export class ProjectNodesRepository {
     return (tx ?? this.prisma).projectNode.findMany({
       select: { id: true, projectId: true },
       where: { kindId },
+    });
+  }
+
+  /** Страница узлов вида по keyset-курсору `id` (массовый пересчёт показателей, #865). */
+  async listByKindPage(
+    kindId: string,
+    afterId: string | null,
+    limit: number,
+  ): Promise<{ id: string; projectId: string }[]> {
+    return this.prisma.projectNode.findMany({
+      select: { id: true, projectId: true },
+      where: {
+        kindId,
+        ...(afterId ? { id: { gt: afterId } } : {}),
+      },
+      orderBy: { id: 'asc' },
+      take: limit,
     });
   }
 

@@ -7,6 +7,7 @@ import {
   customFieldValuesPatchSchema,
   customFieldValuesSchema,
 } from '../custom-fields/custom-field-values.js';
+import { folderIndicatorValuesSchema } from './folder-indicator.schemas.js';
 import { nodeKindListSchema } from './node-kind.schemas.js';
 
 /**
@@ -67,11 +68,21 @@ export const projectNodeSchema = z.object({
   customFields: customFieldValuesSchema,
   /** Формульные ячейки узла (#632): своя/типовая формула и ошибка. */
   customFieldFormulas: customFieldFormulasSchema.optional(),
+  /** Материализованные показатели папки (#865, ADR-0042): только чтение. */
+  indicatorValues: folderIndicatorValuesSchema.optional(),
   rollup: projectNodeRollupSchema,
   createdAt: z.iso.datetime(),
 });
 
 export type ProjectNode = z.infer<typeof projectNodeSchema>;
+
+/** Ответ выполнения действия папки (`POST /projects/:id/nodes/:nodeId/actions/:actionId/execute`). */
+export const executeFolderActionResponseSchema = z.object({
+  node: projectNodeSchema,
+  createdTaskIds: z.array(z.uuid()),
+  adminBypass: z.boolean(),
+});
+export type ExecuteFolderActionResponse = z.infer<typeof executeFolderActionResponseSchema>;
 
 /** GET /projects/:id/structure: папки (плоский список, клиент собирает
  *  дерево) + виды папок (ярлыки и форма) + ссылки значений одним срезом
