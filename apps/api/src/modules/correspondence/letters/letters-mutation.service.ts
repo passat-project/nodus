@@ -17,7 +17,7 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { companyDate } from '../../../core/time/company-time.js';
-import { canRegisterLetters, letterAccessOf } from '../access/letter-access.js';
+import { canRegisterLetters, canViewLetter, letterAccessOf } from '../access/letter-access.js';
 import {
   LetterAttachedRefsRepository,
   type LetterAttachedRefInput,
@@ -93,6 +93,15 @@ export class LettersMutationService {
       await this.repo.lock(tx, id);
       const fresh = await this.repo.findDetailById(id, tx);
       if (!fresh || fresh.deletedAt !== null) throw DomainException.notFound('Letter not found');
+      // Повторная проверка видимости под FOR UPDATE (защита от TOCTOU, ADR-0050, #1275):
+      // пока запрос ждал замок, другой регистратор мог зарегистрировать письмо как
+      // конфиденциальное — посторонний регистратор обязан получить 404, а не снять гриф.
+      const freshParticipants = fresh.confidential
+        ? new Set((await this.repo.participants(id, tx)).map((participant) => participant.userId))
+        : undefined;
+      if (!canViewLetter(user, fresh, freshParticipants)) {
+        throw DomainException.notFound('Letter not found');
+      }
       if (body.addresseeId !== undefined && fresh.registeredAt !== null) {
         throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Addressee is not editable');
       }
@@ -149,7 +158,9 @@ export class LettersMutationService {
         }
       }
       // «Конфиденциально» (#461, Р4): флаг в карточке; история — «Да/Нет».
-      if (body.confidential !== undefined && body.confidential !== fresh.confidential) {
+      const confidentialChanged =
+        body.confidential !== undefined && body.confidential !== fresh.confidential;
+      if (confidentialChanged) {
         changes.push({
           field: 'confidential',
           from: String(fresh.confidential),
@@ -183,8 +194,10 @@ export class LettersMutationService {
           ...(signerChange ? { signerId: signerChange.to as string | null } : {}),
           // Включение конфиденциальности: подписчики (files) удаляют кэш
           // текста вложений — ИИ больше не должен получать его даже из БД.
-          ...(body.confidential === true
-            ? { confidential: true, fileIds: await this.repo.fileIds(id, tx) }
+          // Явное снятие конфиденциальности (#1275): передаём `fileIds`, чтобы
+          // `files` автоматически вернул вложения в OCR и поисковый индекс.
+          ...(body.confidential === true || (confidentialChanged && body.confidential === false)
+            ? { confidential: body.confidential, fileIds: await this.repo.fileIds(id, tx) }
             : body.confidential === false
               ? { confidential: false }
               : {}),

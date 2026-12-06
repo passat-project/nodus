@@ -4,6 +4,7 @@ import type { SearchCursor } from './search-query.sql.js';
 import {
   calibrateRelevanceScore,
   resolveMatchSourceAndMeta,
+  SEMANTIC_CONFIDENCE_GATE,
   type RerankedCandidate,
   type RrfFusedCandidate,
   type VectorCandidateChunk,
@@ -104,7 +105,43 @@ export function buildSemanticFacetCounts(
   );
 }
 
-/** Обогащает кандидатов калиброванным `relevanceScore`, метаданными совпадения и сниппетом. */
+/** Минимальное косинусное сходство `Qwen3-Embedding-4B` для спасения синонима без общих слов (#1275). */
+export const SEMANTIC_VEC_RESCUE_MIN_SIM = 0.54;
+/** Верхняя граница линейной шкалы векторного спасения `Qwen3-Embedding-4B` (#1275). */
+export const SEMANTIC_VEC_RESCUE_FULL_SIM = 0.82;
+/** Минимальный скор `bge-reranker-v2-m3` (`sigmoid`, ~logit > -7.6) для допуска векторного спасения: отсекает явный мусор (#1275). */
+export const SEMANTIC_VEC_RESCUE_MIN_RERANK = 0.0005;
+
+/**
+ * Объединяет скор кросс-энкодера `bge-reranker-v2-m3` и косинусное сходство би-энкодера
+ * `Qwen3-Embedding-4B` (#1275):
+ * - монотонно по обеим осям (`rerankRaw` и `vecSimilarity`) без разрыва на границе `0.35`:
+ *   при сильном векторном сигнале (`similarity >= 0.54` и `rerankRaw >= 0.0005`) вычисляет
+ *   компенсирующую оценку `rescued ∈ [0.35, 0.80]` и берёт `Math.max(safeRerank, rescued)` —
+ *   это спасает русские синонимы без общих слов и сохраняет Парето-порядок реранкера, не искажая
+ *   точные хиты (`>= 0.80`) и документы без сильного вектора (`< 0.54`);
+ * - шум и полу-шум (`similarity < 0.54`) и явные противоречия (`rerankRaw < 0.0005`) отсекаются.
+ */
+export function combineRerankAndVectorScore(rerankRaw: number, vecSimilarity?: number): number {
+  const safeRerank = Number.isFinite(rerankRaw) ? rerankRaw : 0;
+  if (
+    vecSimilarity !== undefined &&
+    Number.isFinite(vecSimilarity) &&
+    vecSimilarity >= SEMANTIC_VEC_RESCUE_MIN_SIM &&
+    safeRerank >= SEMANTIC_VEC_RESCUE_MIN_RERANK
+  ) {
+    const normalized = Math.min(
+      1,
+      (vecSimilarity - SEMANTIC_VEC_RESCUE_MIN_SIM) /
+        (SEMANTIC_VEC_RESCUE_FULL_SIM - SEMANTIC_VEC_RESCUE_MIN_SIM),
+    );
+    const rescued = SEMANTIC_CONFIDENCE_GATE + normalized * 0.4 + Math.min(0.05, safeRerank * 0.15);
+    return calibrateRelevanceScore(Math.max(safeRerank, rescued));
+  }
+  return calibrateRelevanceScore(safeRerank);
+}
+
+/** Обогащает кандидатов гибридно калиброванным `relevanceScore`, метаданными совпадения и сниппетом (#1252, #1275). */
 export function buildScoredSemanticEntries(
   resolved: readonly ResolvedSemanticCandidate[],
   rawScores: readonly number[],
@@ -112,7 +149,10 @@ export function buildScoredSemanticEntries(
   query: string,
 ): RerankedCandidate<SearchResultRow>[] {
   return resolved.map((item, idx) => {
-    const relevanceScore = calibrateRelevanceScore(rawScores[idx] ?? 0);
+    const relevanceScore = combineRerankAndVectorScore(
+      rawScores[idx] ?? 0,
+      item.vecChunk?.similarity,
+    );
     const { matchSource, matchMeta } = resolveMatchSourceAndMeta(item.row, {
       vecChunk: item.vecChunk,
       rankLex: item.entry.rankLex,

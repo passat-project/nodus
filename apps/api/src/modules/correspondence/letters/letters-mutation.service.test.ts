@@ -46,6 +46,7 @@ function setup(letter: LetterDetailRow) {
     addParticipant: vi.fn(async () => true),
     markViewed: vi.fn(async () => void 0),
     update: vi.fn(async () => void 0),
+    fileIds: vi.fn(async () => ['file-1', 'file-2']),
     attachments: vi.fn(
       async (): Promise<
         {
@@ -240,5 +241,56 @@ describe('PATCH письма: синхронный пересчёт формул
       LETTER,
       [fieldId],
     );
+  });
+});
+
+describe('PATCH письма: смена конфиденциальности и fileIds (ADR-0050, #1275)', () => {
+  it('снятие confidential: true → false передаёт fileIds для авто-восстановления OCR', async () => {
+    const kit = setup({ ...row(null), confidential: true });
+    await kit.service.update(REGISTRAR, LETTER, { confidential: false });
+    expect(kit.repo.fileIds).toHaveBeenCalledWith(LETTER, expect.anything());
+    expect(kit.eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      'correspondence.letter_updated',
+      expect.objectContaining({
+        letterId: LETTER,
+        confidential: false,
+        fileIds: ['file-1', 'file-2'],
+        changes: [{ field: 'confidential', from: 'true', to: 'false' }],
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('правка темы с неизменённым confidential: false не запрашивает fileIds и не запускает OCR', async () => {
+    const kit = setup({ ...row(null), confidential: false });
+    kit.validator.patch.mockResolvedValueOnce({
+      data: { subject: 'Новая тема' },
+      changes: [{ field: 'subject', from: null, to: 'Новая тема' }] as never,
+    });
+    await kit.service.update(REGISTRAR, LETTER, { subject: 'Новая тема', confidential: false });
+    expect(kit.repo.fileIds).not.toHaveBeenCalled();
+    const payload = (kit.eventBus.emit.mock.calls as unknown as unknown[][])[0]?.[2] as Record<
+      string,
+      unknown
+    >;
+    expect(payload).toMatchObject({ confidential: false });
+    expect(payload['fileIds']).toBeUndefined();
+  });
+
+  it('гонка TOCTOU: письмо стало конфиденциальным чужого регистратора под замком — 404 без записи и событий (#1275)', async () => {
+    const kit = setup({ ...row(null), confidential: false });
+    // До замка `visibleRow` вернул незарегистрированное письмо, а под FOR UPDATE оно уже
+    // зарегистрировано как конфиденциальное другим регистратором (`COLLEAGUE`).
+    kit.repo.findDetailById.mockResolvedValueOnce({
+      ...row(new Date()),
+      confidential: true,
+      registrarId: COLLEAGUE,
+    });
+    await expect(
+      kit.service.update(REGISTRAR, LETTER, { confidential: false }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(kit.repo.update).not.toHaveBeenCalled();
+    expect(kit.eventBus.emit).not.toHaveBeenCalled();
   });
 });

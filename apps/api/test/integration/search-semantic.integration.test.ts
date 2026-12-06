@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { searchRequestSchema, searchResponseSchema } from '@nodus/contracts';
 
 import { AppModule } from '../../src/app.module.js';
+import { truncateAndNormalizeVector } from '../../src/core/ai-search/vector-math.js';
 import { PrismaService } from '../../src/core/database/prisma.service.js';
 import { FeatureFlagService } from '../../src/core/feature-flags/feature-flag.service.js';
 import {
@@ -25,12 +26,20 @@ import {
 } from './search-semantic.integration.helper.js';
 import { ensureTestDatabase } from './test-db.js';
 
+/** Строит нормированный 1024-вектор с заданным косинусным сходством `cos` к оси `axis` (#1275). */
+function vecWithCos(axis: number, cos: number, orthoAxis: number): number[] {
+  const raw = new Array<number>(1024).fill(0);
+  raw[axis] = cos;
+  raw[orthoAxis] = Math.sqrt(Math.max(0, 1 - cos * cos));
+  return truncateAndNormalizeVector(raw, 1024);
+}
+
 /**
- * Интеграционный тест гибридного поиска `mode=instant|semantic` на реальном PostgreSQL 18 + pgvector (#1252):
+ * Интеграционный тест гибридного поиска `mode=instant|semantic` на реальном PostgreSQL 18 + pgvector (#1252, #1275):
  * - сущность без вектора в `search_chunks` не пропадает и получает `relevanceScore` от реранкера;
  * - pre-filter прав доступа и ADR-0050 (чужие БЗ/чаты/задачи и конфиденциальные письма исключены из выдачи и фасетов);
- * - Confidence Gate (`< 0.35` без лексического попадания) и мягкий fallback `degradedToInstant: true` без HTTP 500;
- * - запись `mode` и `took_ms` в `search_queries` + проверка латентности `mode=instant`.
+ * - Confidence Gate (`< 0.35` без лексического попадания) отсекает шум (`cos=0.40`), а синоним (`cos=0.65`) спасается;
+ * - мягкий fallback `degradedToInstant: true` без HTTP 500 + запись `mode` и `took_ms` в `search_queries`.
  */
 describe('Двухрежимный гибридный поиск mode=instant|semantic (#1252)', () => {
   let module: TestingModule;
@@ -54,7 +63,9 @@ describe('Двухрежимный гибридный поиск mode=instant|se
       embedDocuments: async (texts) => texts.map(() => semanticUnitVec(0)),
       embedQuery: async (query) => {
         if (failEmbed) throw new Error('embed unavailable');
-        return query.includes('абракадабра') ? semanticUnitVec(2) : semanticUnitVec(0);
+        if (query.includes('абракадабра')) return vecWithCos(2, 0.4, 3);
+        if (query.includes('синоним')) return vecWithCos(0, 0.65, 4);
+        return semanticUnitVec(0);
       },
     };
     const fakeReranker: RerankerProvider = {
@@ -65,6 +76,7 @@ describe('Двухрежимный гибридный поиск mode=instant|se
         rerankSeenPassages.length = 0;
         rerankSeenPassages.push(...passages);
         if (query.includes('абракадабра')) return passages.map(() => 0.12);
+        if (query.includes('синоним')) return passages.map(() => 0.004);
         return passages.map((text) => {
           if (text.includes('эвакуационного выхода')) return 0.94;
           if (ctx && text.includes(`маркер${ctx.run}`)) return 0.83;
@@ -150,6 +162,16 @@ describe('Двухрежимный гибридный поиск mode=instant|se
     expect(noiseRes.mode).toBe('semantic');
     expect(noiseRes.items).toEqual([]);
     expect(noiseRes.total).toBe(0);
+
+    // Гибридная калибровка (#1275): сильный синоним Qwen3-4B (`cos=0.65`) спасается при консервативном скоре реранкера (`0.004`).
+    const synonymRes = await search.search(
+      ctx.alice,
+      searchRequestSchema.parse({ q: `синоним${ctx.run}`, mode: 'semantic' }),
+    );
+    expect(synonymRes.mode).toBe('semantic');
+    expect(synonymRes.items.map((i) => i.id)).toEqual([ctx.kbFirePage]);
+    expect(synonymRes.items[0]?.relevanceScore).toBeGreaterThanOrEqual(0.35);
+    expect(synonymRes.items[0]?.relevanceScore).toBeLessThan(0.8);
 
     failEmbed = true;
     const degradedEmbed = await search.search(

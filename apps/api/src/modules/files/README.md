@@ -154,7 +154,10 @@ fileAccessContext` (`chat`, `letter`), DiscoveryService находит его с
   `file_text_extracts` по версии файла (новая версия пересчитывает), параллельные
   запросы дедуплицируются; последний ушедший клиент убивает общий разбор; при
   включении конфиденциальности или удалении письма строки кэша снимаются
-  (события `correspondence.letter_updated`/`letter_deleted`). Ответ —
+  (события `correspondence.letter_updated`/`letter_deleted`), а при явном снятии
+  конфиденциальности (`confidential: true → false`, #1275) поддерживаемые вложения
+  автоматически возвращаются в очередь `file-ocr` (с fail-closed проверкой `isTextDenied`
+  внутри `FileOcrService`). Ответ —
   `Cache-Control: no-store`; чтение пишется в `audit_logs` (`files.text_read`,
   без текста). Текст в логи/аудит/журнал прогона не пишется — только шапка
   файла в превью.
