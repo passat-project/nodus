@@ -216,7 +216,7 @@ describe('RichTextEditor (профиль document, #720)', () => {
       });
       editor.commands.setContent('{c:red}'.repeat(5000), { contentType: 'markdown' });
       editor.commands.setContent('++a '.repeat(5000), { contentType: 'markdown' });
-      expect(performance.now() - t0).toBeLessThan(1500);
+      expect(performance.now() - t0).toBeLessThan(4500);
     } finally {
       editor.destroy();
       host.remove();

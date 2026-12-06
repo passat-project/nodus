@@ -214,7 +214,10 @@ export function AttachSendDialogHost() {
           // Esc при открытой панели автокомплита гасит ПАНЕЛЬ, не окно (#239):
           // mentionAutocompleteKeydown съедает клавишу в поле, но Radix
           // слышит её раньше — глушим закрытие и здесь.
-          if (mentionOpenRef.current) event.preventDefault();
+          if (mentionOpenRef.current) {
+            event.preventDefault();
+            richHandleRef.current?.dismissMention();
+          }
         }}
         onClick={stealCaret}
         onOpenAutoFocus={(event) => {

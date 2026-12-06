@@ -28,6 +28,8 @@ export interface RichChatFieldHandle {
   insertText: (value: string) => void;
   /** Передаёт фокус в конец текста редактора. */
   focus: () => void;
+  /** Скрывает открытую панель автокомплита `@упоминаний` (для Esc в модальном окне). */
+  dismissMention: () => void;
 }
 
 /**
@@ -255,6 +257,7 @@ export function RichChatField({
       editor,
       insertText: (val) => editor.chain().focus().insertContent(val).run(),
       focus: () => editor.commands.focus('end'),
+      dismissMention: () => setDismissedStart(mentionRef.current.hit?.start ?? null),
     });
     return () => {
       if (registerFocusOwner) unregisterComposer(focusId, dom);
