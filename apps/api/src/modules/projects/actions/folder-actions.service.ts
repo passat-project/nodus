@@ -94,6 +94,10 @@ export class FolderActionsService {
       this.resolveProjectRoles(projectId, user.id),
       this.roles.effectiveRoleIds(user.id),
     ]);
+    // В секретном проекте действия папок доступны только его участникам (#856, read-only надзор не жмёт).
+    if (project.visibility === 'secret' && projectRoles.size === 0) {
+      return { actions: [] };
+    }
     const portalRoleIds = new Set(portalRoleList);
     const customFields = asJsonRecord(node.customFields);
     const canOverrideGates = user.permissions.includes(Permission.TASK_OVERRIDE_GATE);
@@ -169,12 +173,11 @@ export class FolderActionsService {
       const lockedProject = await this.projectsRepo.findById(projectId, tx);
       if (!lockedProject) throw DomainException.notFound('Project not found');
       const projectRoles = await this.resolveProjectRoles(projectId, user.id, tx);
-      if (
-        lockedProject.visibility === 'secret' &&
-        projectRoles.size === 0 &&
-        !user.permissions.includes(Permission.PROJECT_VIEW_SECRET)
-      ) {
-        throw DomainException.notFound('Project not found');
+      if (lockedProject.visibility === 'secret' && projectRoles.size === 0) {
+        if (!user.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {
+          throw DomainException.notFound('Project not found');
+        }
+        throw DomainException.forbidden('Only secret project members can run folder actions');
       }
       if (Boolean(lockedProject.archivedAt) || lockedProject.status === 'archived') {
         throw new DomainException(

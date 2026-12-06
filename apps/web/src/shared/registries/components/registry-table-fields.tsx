@@ -47,7 +47,7 @@ export function buildRegistryRowMenu(opts: {
         onSelect: () => opts.onAnnul!(row),
       });
     }
-    if (opts.canDelete) {
+    if (opts.canDelete && !isAnnulled) {
       items.push({
         id: 'delete',
         icon: <Trash2 className="size-3.5" strokeWidth={1.75} />,

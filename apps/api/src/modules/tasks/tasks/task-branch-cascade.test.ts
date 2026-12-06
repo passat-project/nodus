@@ -19,6 +19,7 @@ const childRow = (
     stageId: string;
     creatorId: string;
     assigneeId: string;
+    confidential: boolean;
     fieldLocks: unknown;
   }> = {},
 ) => ({
@@ -29,6 +30,7 @@ const childRow = (
   stageId: 'st-1',
   creatorId: 'u1',
   assigneeId: 'u1',
+  confidential: false,
   fieldLocks: {},
   ...overrides,
 });
@@ -117,6 +119,27 @@ describe('cascadeSubtasksNodeMove (#557, #665)', () => {
     await expect(
       cascadeSubtasksNodeMove(tx, repo, scope, 'root', PROJECT_A, NODE_NEW),
     ).rejects.toThrow('FOLDER_KIND_FORBIDDEN');
+    expect(repo.updateNodesBulk).not.toHaveBeenCalled();
+  });
+
+  it('отклоняет 403 при наличии невидимой или конфиденциальной подзадачи даже для руководителя проекта', async () => {
+    const repo = {
+      findLiveDescendants: vi.fn(async () => [
+        childRow('c-conf', { creatorId: 'u-other', assigneeId: 'u-other', confidential: true }),
+      ]),
+      updateNodesBulk: vi.fn(async () => undefined),
+    };
+    const scope = { assertChange: vi.fn(async () => undefined) };
+
+    await expect(
+      cascadeSubtasksNodeMove(tx, repo, scope, 'root', PROJECT_A, NODE_NEW, {
+        actor: ACTOR,
+        isProjectManagement: true,
+        catalog: { stagesByIds: vi.fn(async () => []) } as never,
+        visibleIds: vi.fn(async () => []),
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    expect(scope.assertChange).not.toHaveBeenCalled();
     expect(repo.updateNodesBulk).not.toHaveBeenCalled();
   });
 });

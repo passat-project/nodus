@@ -156,9 +156,9 @@ export class TaskEditService {
       // первым шагом, до строки задачи (единый порядок, иначе deadlock 40P01).
       const lockProjectId = body.projectId !== undefined ? body.projectId : row.projectId;
       if (lockProjectId) await this.projects.lockProject(tx, lockProjectId);
-      // DATA-01: advisory-лок дерева задач берём ДО построчного лока задачи (единый
-      // порядок с TaskFieldsWriter — исключает AB-BA deadlock 40P01).
-      if (body.parentId !== undefined) await this.repo.lockTree(tx);
+      // DATA-01: advisory-лок дерева задач берём ДО построчного лока задачи при смене
+      // `parentId` или `nodeId` (каскад подзадач) — исключает AB-BA deadlock 40P01.
+      if (body.parentId !== undefined || body.nodeId !== undefined) await this.repo.lockTree(tx);
       // При привязке к родителю блокируем текущую задачу и родителя в порядке `id ASC`
       // и перепроверяем `parent.systemState === 'closed'` под замком (защита от TOCTOU).
       if (
@@ -235,6 +235,9 @@ export class TaskEditService {
               actor: user,
               isProjectManagement,
               catalog: this.catalog,
+              ...(typeof this.query.visibleIdsAmong === 'function'
+                ? { visibleIds: (childIds) => this.query.visibleIdsAmong(user, childIds) }
+                : {}),
               emitMoved: (innerTx, childId, prevNodeId, nextId) =>
                 this.writer.emitCascadeNodeMove(innerTx, user, childId, prevNodeId, nextId),
             },

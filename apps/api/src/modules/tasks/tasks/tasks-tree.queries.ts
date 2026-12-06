@@ -10,6 +10,7 @@ export interface LiveTaskDescendantRow {
   stageId: string;
   creatorId: string;
   assigneeId: string;
+  confidential: boolean;
   fieldLocks: unknown;
 }
 
@@ -22,15 +23,16 @@ export async function findLiveTaskDescendants(
     WITH RECURSIVE sub AS (
       SELECT id, type_id AS "typeId", project_id AS "projectId", node_id AS "nodeId",
              stage_id AS "stageId", creator_id AS "creatorId", assignee_id AS "assigneeId",
-             field_locks AS "fieldLocks"
+             confidential, field_locks AS "fieldLocks"
       FROM tasks WHERE parent_id = ${rootId}::uuid AND deleted_at IS NULL
       UNION
       SELECT t.id, t.type_id AS "typeId", t.project_id AS "projectId", t.node_id AS "nodeId",
              t.stage_id AS "stageId", t.creator_id AS "creatorId", t.assignee_id AS "assigneeId",
-             t.field_locks AS "fieldLocks"
+             t.confidential, t.field_locks AS "fieldLocks"
       FROM tasks t JOIN sub ON t.parent_id = sub.id
       WHERE t.deleted_at IS NULL
-    ) SELECT id, "typeId", "projectId", "nodeId", "stageId", "creatorId", "assigneeId", "fieldLocks"
+    ) SELECT id, "typeId", "projectId", "nodeId", "stageId", "creatorId", "assigneeId",
+             confidential, "fieldLocks"
       FROM sub ORDER BY id ASC`);
 }
 

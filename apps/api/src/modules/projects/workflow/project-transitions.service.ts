@@ -83,17 +83,23 @@ export class ProjectTransitionsService {
     );
   }
 
-  /** Доступные переходы видимого проекта (в архивном проекте всегда пусто). */
+  /** Доступные переходы видимого проекта (в архивном или секретном без участия — пусто). */
   async listTransitions(user: AuthUser, projectId: string): Promise<WorkflowTransition[]> {
     const row = await this.projects.assertVisible(user, projectId);
     if (row.archivedAt !== null) return [];
+    if (row.visibility === 'secret' && !(await this.isSecretProjectMember(row, user.id))) {
+      return [];
+    }
     return this.txRunner.run((tx) => this.transitionsInTx(tx, projectId, user));
   }
 
-  /** Доступные действия без смены статуса видимого проекта (в архивном — пусто). */
+  /** Доступные действия без смены статуса видимого проекта (в архивном или секретном без участия — пусто). */
   async listActions(user: AuthUser, projectId: string): Promise<WorkflowAction[]> {
     const row = await this.projects.assertVisible(user, projectId);
     if (row.archivedAt !== null) return [];
+    if (row.visibility === 'secret' && !(await this.isSecretProjectMember(row, user.id))) {
+      return [];
+    }
     return this.txRunner.run((tx) => this.actionsInTx(tx, projectId, user));
   }
 
@@ -254,6 +260,19 @@ export class ProjectTransitionsService {
       actions: prefilled,
     });
     return decorated.actions;
+  }
+
+  /** Проверяет членство в секретном проекте (руководитель, помощник или строка участника). */
+  private async isSecretProjectMember(
+    row: { id: string; managerId: string; assistantIds: unknown },
+    userId: string,
+  ): Promise<boolean> {
+    if (row.managerId === userId) return true;
+    const assistants = Array.isArray(row.assistantIds) ? (row.assistantIds as string[]) : [];
+    if (assistants.includes(userId)) return true;
+    return typeof this.participants.hasRow === 'function'
+      ? this.participants.hasRow(row.id, userId)
+      : (await this.participants.rowsOfProject(row.id)).some((entry) => entry.userId === userId);
   }
 
   /** Вычисление формул-префиллов для раздела «Поля» окна перехода/действия. */

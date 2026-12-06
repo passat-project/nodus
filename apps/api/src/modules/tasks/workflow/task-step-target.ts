@@ -173,8 +173,11 @@ export class TaskStepTarget implements WorkflowStepTarget {
       const current = task.participants.find((person) => person.userId === userId);
       if (current?.role === role) continue;
       // Замок состава (#496, Р4): закреплённые соисполнители/наблюдатели
-      // шагом не меняются — системная запись без прав и причины.
+      // шагом не меняются — при переводе роли проверяем и новую, и снимаемую `current.role`.
       await this.participants.assertParticipantLocked(tx, task, role, systemActor(by));
+      if (current) {
+        await this.participants.assertParticipantLocked(tx, task, current.role, systemActor(by));
+      }
       await this.participantsRepo.assignRole(tx, recordId, userId, role);
       // Живой состав раунда (#965): при смене роли убираем из старого источника
       // и добираем в новый, если он его включает.

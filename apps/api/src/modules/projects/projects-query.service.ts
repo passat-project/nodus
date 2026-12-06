@@ -34,7 +34,7 @@ import { ProjectsRepository, type ProjectListCursor } from './projects.repositor
 
 const historyCursorSchema = z.object({ seq: z.string().regex(/^\d+$/) });
 const activityCursorSchema = z.object({ at: z.iso.datetime(), id: z.uuid() });
-const offsetCursorSchema = z.object({ offset: z.number().int().min(0) });
+const offsetCursorSchema = z.object({ offset: z.number().int().min(0).max(100_000) });
 
 /**
  * Журнал и карточка проектов (чтение, #52): вынесено из ProjectsService

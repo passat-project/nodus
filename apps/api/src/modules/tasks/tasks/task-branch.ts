@@ -76,6 +76,8 @@ export interface CascadeNodeMoveContext {
   actor: AuthUser;
   isProjectManagement: boolean;
   catalog: ProcessCatalogReader;
+  /** Возвращает ID видимых актёру задач среди переданного набора (`visibleTasksWhere`). */
+  visibleIds?: (ids: readonly string[]) => Promise<string[]>;
   emitMoved?: (
     tx: TransactionClient,
     taskId: string,
@@ -126,16 +128,20 @@ export async function cascadeSubtasksNodeMove(
       ? new Map((await ctx.catalog.stagesByIds(stageIds)).map((s) => [s.id, s]))
       : new Map<string, { readOnlyFields?: readonly string[] }>();
 
+  const visibleSet = ctx?.visibleIds ? new Set(await ctx.visibleIds(ids)) : null;
+
   for (const child of descendants) {
     if (ctx) {
+      // Невидимые актёру (конфиденциальные/ограниченные) потомки не могут быть изменены
+      // или раскрыты: немедленный нейтральный 403 до проверок замков/стадий/scope (IDOR).
+      if (visibleSet !== null && !visibleSet.has(child.id)) {
+        throw DomainException.forbidden('Cannot move subtasks without edit permission');
+      }
+      const isDirectEditor = child.creatorId === ctx.actor.id || child.assigneeId === ctx.actor.id;
       const canManageAny = ctx.actor.permissions.includes(Permission.TASK_MANAGE_ANY);
-      const canEditChild =
-        canManageAny ||
-        ctx.isProjectManagement ||
-        child.creatorId === ctx.actor.id ||
-        child.assigneeId === ctx.actor.id;
-      // Без права редактирования потомка отказываем 403 до проверки scope —
-      // чужие и конфиденциальные подзадачи не меняются и не раскрываются (IDOR/оракул).
+      const canEditChild = child.confidential
+        ? isDirectEditor
+        : isDirectEditor || canManageAny || ctx.isProjectManagement;
       if (!canEditChild) {
         throw DomainException.forbidden('Cannot move subtasks without edit permission');
       }
@@ -198,7 +204,8 @@ export async function emitCascadeTaskNodeMove(
     {
       taskId,
       number: after.number,
-      audience: audienceIds(after, [after.assigneeId, actor.id]),
+      // Не добавляем `actor.id` насильно: событие уходит только участникам самой подзадачи.
+      audience: audienceIds(after, [after.assigneeId]),
       fields: ['nodeId'],
       nodeId: nextNodeId,
       previousNodeId,

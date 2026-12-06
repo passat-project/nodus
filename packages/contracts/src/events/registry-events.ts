@@ -29,6 +29,12 @@ export const registryChangedEventPayloadSchema = z
   .strict();
 export type RegistryChangedEventPayload = z.infer<typeof registryChangedEventPayloadSchema>;
 
+/** Маршрутные поля рассылки события строки реестра (выставляются `emitRegistryRowEvent`). */
+const registryRowRoutingFields = {
+  audience: z.array(z.uuid()).optional(),
+  realtimeBroadcast: z.literal(true).optional(),
+} as const;
+
 /** Payload создания строки реестра (триггер правил #448). */
 export const registryRowCreatedEventPayloadSchema = z
   .object({
@@ -39,6 +45,7 @@ export const registryRowCreatedEventPayloadSchema = z
     taskId: z.uuid().nullable(),
     letterId: z.uuid().nullable(),
     via: automationViaSchema.optional(),
+    ...registryRowRoutingFields,
   })
   .strict();
 export type RegistryRowCreatedEventPayload = z.infer<typeof registryRowCreatedEventPayloadSchema>;
@@ -54,6 +61,7 @@ export const registryRowUpdatedEventPayloadSchema = z
     letterId: z.uuid().nullable(),
     fields: z.array(z.string()),
     via: automationViaSchema.optional(),
+    ...registryRowRoutingFields,
   })
   .strict();
 export type RegistryRowUpdatedEventPayload = z.infer<typeof registryRowUpdatedEventPayloadSchema>;
@@ -68,6 +76,7 @@ export const registryRowDeletedEventPayloadSchema = z
     taskId: z.uuid().nullable(),
     letterId: z.uuid().nullable(),
     via: automationViaSchema.optional(),
+    ...registryRowRoutingFields,
   })
   .strict();
 export type RegistryRowDeletedEventPayload = z.infer<typeof registryRowDeletedEventPayloadSchema>;
@@ -83,6 +92,7 @@ export const registryRowAnnulledEventPayloadSchema = z
     letterId: z.uuid().nullable(),
     reason: z.string(),
     via: automationViaSchema.optional(),
+    ...registryRowRoutingFields,
   })
   .strict();
 export type RegistryRowAnnulledEventPayload = z.infer<typeof registryRowAnnulledEventPayloadSchema>;

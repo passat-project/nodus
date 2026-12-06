@@ -182,11 +182,12 @@ export async function createTaskInTx(
     }
   }
   const form = effectiveCreationForm(type.creationForm, type.category);
-  // Для пользовательской двери (`assertProjectVisible === true`) скрытое название
-  // всегда собирается сервером поверх присланного `title` (как скрытые пресеты Р4,
-  // I8); системный шаг «Создать по шаблону» сохраняет свой шаблонный `title`, если он не пуст.
+  // Для пользовательской двери (`assertProjectVisible === true`) или типа со скрытым
+  // заголовком и формулой названия (`titleFormula`, #557) заголовок вычисляется сервером
+  // поверх присланного/шаблонного `title`; для типа без формулы шаг сохраняет свой `title`.
   const needsAutoTitle =
-    isTitleHidden(form) && (plan.assertProjectVisible || body.title.trim().length === 0);
+    isTitleHidden(form) &&
+    (plan.assertProjectVisible || Boolean(form.titleFormula) || body.title.trim().length === 0);
   const createBody = needsAutoTitle ? { ...body, title: type.name.slice(0, 200) } : body;
   const stageOrder = await deps.repo.stageKeyAt(tx, plan.initial.id, 0);
   const created = await deps.repo.create(

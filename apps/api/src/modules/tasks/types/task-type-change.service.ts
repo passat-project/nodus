@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
+  fieldLocksOf,
   TASK_EVENTS,
   type AuthUser,
   type ChangeTaskTypeBody,
@@ -10,6 +11,7 @@ import {
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import { buildStageFlagIndex } from '../../../core/lists/stage-flag-index.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
@@ -65,15 +67,8 @@ export class TaskTypeChangeService {
     const row = await this.query.visibleRow(user, taskId);
     const access = taskAccess(actorRoles(row, user.id), user.permissions);
     if (!access.canEdit) throw DomainException.forbidden('Task edit not allowed');
-    // У закрытой задачи тип процесса зафиксирован (#557).
-    if (row.systemState === 'closed') {
-      throw new DomainException(
-        ErrorCode.TASK_CLOSED_TYPE_CHANGE,
-        'Cannot change type of a closed task',
-        { taskId },
-        409,
-      );
-    }
+    // У закрытой задачи, задачи с выданным результатом или замороженными полями тип зафиксирован (#557).
+    await this.assertTypeChangeAllowed(taskId, row);
     const nextType = await this.catalog.typeById(body.typeId);
     if (!nextType || nextType.archivedAt || nextType.category !== 'task') {
       throw DomainException.notFound('Process type not found');
@@ -103,14 +98,7 @@ export class TaskTypeChangeService {
     await this.txRunner.run(async (tx) => {
       await this.tasks.lock(tx, taskId);
       const task = await this.tasks.findWithParticipants(taskId, tx);
-      if (task.systemState === 'closed') {
-        throw new DomainException(
-          ErrorCode.TASK_CLOSED_TYPE_CHANGE,
-          'Cannot change type of a closed task',
-          { taskId },
-          409,
-        );
-      }
+      await this.assertTypeChangeAllowed(taskId, task);
       // «Где создаётся» (#665): тип, запрещённый в текущем проекте/папке,
       // не ставится и существующей задаче (старые записи живут).
       await this.scope.assertCreate(nextType, {
@@ -140,7 +128,17 @@ export class TaskTypeChangeService {
       await this.tasks.setType(tx, taskId, { typeId: nextType.id, workflowId });
       // Статус есть и в новом маршруте — стадия не меняется (без шума событий).
       if (freshTarget.id !== task.stageId) {
-        await this.mover.apply(tx, task, freshTarget, user.id, {
+        const isResultIssued = buildStageFlagIndex(
+          stages.map((s) => ({
+            id: s.id,
+            workflowId,
+            sortOrder: s.sortOrder,
+            systemState: s.systemState,
+            outcome: s.outcome,
+            resultIssued: s.resultIssued ?? false,
+          })),
+        ).issuedStageIds.has(freshTarget.id);
+        await this.mover.apply(tx, task, { ...freshTarget, isResultIssued }, user.id, {
           transitionId: null,
           cause: 'type_change',
         });
@@ -192,5 +190,43 @@ export class TaskTypeChangeService {
       if (this.holders) await this.holders.recompute(tx, taskId);
     });
     return this.taskService.listItem(user, taskId);
+  }
+
+  /**
+   * Запрещает смену типа для закрытой, выданной (`resultIssued` / `resultIssuedAt`)
+   * или имеющей замороженные поля (`readOnlyFields` стадии / `fieldLocks`) задачи (#557).
+   */
+  private async assertTypeChangeAllowed(
+    taskId: string,
+    task: {
+      systemState: string;
+      stageId: string;
+      resultIssuedAt?: Date | null;
+      fieldLocks?: unknown;
+    },
+  ): Promise<void> {
+    if (
+      task.systemState === 'closed' ||
+      task.resultIssuedAt != null ||
+      Object.keys(fieldLocksOf(task.fieldLocks)).length > 0
+    ) {
+      throw new DomainException(
+        ErrorCode.TASK_CLOSED_TYPE_CHANGE,
+        'Cannot change type of a closed, issued, or field-locked task',
+        { taskId },
+        409,
+      );
+    }
+    if (typeof this.catalog.stagesByIds === 'function') {
+      const [stage] = await this.catalog.stagesByIds([task.stageId]);
+      if (stage?.resultIssued || (stage?.readOnlyFields?.length ?? 0) > 0) {
+        throw new DomainException(
+          ErrorCode.TASK_CLOSED_TYPE_CHANGE,
+          'Cannot change type of an issued or read-only stage task',
+          { taskId },
+          409,
+        );
+      }
+    }
   }
 }

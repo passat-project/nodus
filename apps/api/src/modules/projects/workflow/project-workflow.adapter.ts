@@ -87,15 +87,15 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
     const project = await this.projects.findById(projectId, tx);
     if (!project) throw DomainException.notFound('Project not found');
     const participantRows = await this.participants.rowsOfProject(projectId, tx);
-    // Секретный проект не-участнику без `project.view_secret` — 404 без оракула (I8).
-    if (
-      project.visibility === 'secret' &&
-      !participantRows.some((entry) => entry.userId === actor.id) &&
-      !actor.permissions.includes(Permission.PROJECT_VIEW_SECRET)
-    ) {
-      throw DomainException.notFound('Project not found');
-    }
     const projectRoles = rolesOfProjectActor(project, participantRows, actor.id);
+    // Секретный проект (#856): не-участнику без `project.view_secret` — 404 без оракула;
+    // надзору (`project.view_secret`, не участнику) нажатие кнопок маршрута запрещено (403).
+    if (project.visibility === 'secret' && projectRoles.size === 0) {
+      if (!actor.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {
+        throw DomainException.notFound('Project not found');
+      }
+      throw DomainException.forbidden('Only secret project members can run workflow actions');
+    }
     const isMgmt = projectRoles.has('manager') || projectRoles.has('assistant');
     const hasManagePerm = actor.permissions.includes(Permission.PROJECT_MANAGE);
     const definitions = await this.customFields.definitions(

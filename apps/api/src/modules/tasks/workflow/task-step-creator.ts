@@ -24,6 +24,11 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
+import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
+import {
+  FORMULA_TITLE_EVALUATOR,
+  type FormulaTitleEvaluator,
+} from '../../custom-fields/ports/formula-title.port.js';
 import { NUMBER_ISSUE, type NumberIssue } from '../../custom-fields/ports/number-issue.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
@@ -73,6 +78,10 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     @Inject(NUMBER_ISSUE) private readonly numberIssues: NumberIssue,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Optional() private readonly holders?: TaskHoldersService,
+    @Optional() @Inject(FORMULA_CELLS) private readonly formulas?: FormulaCells,
+    @Optional()
+    @Inject(FORMULA_TITLE_EVALUATOR)
+    private readonly titleEvaluator?: FormulaTitleEvaluator,
   ) {}
 
   async create(
@@ -136,6 +145,8 @@ export class TaskStepCreator implements WorkflowTaskCreator {
       policy: this.policy,
       events: this.eventBus,
       ...(this.holders ? { holders: this.holders } : {}),
+      ...(this.formulas ? { formulas: this.formulas } : {}),
+      ...(this.titleEvaluator ? { titleEvaluator: this.titleEvaluator } : {}),
     };
     const task = await createTaskInTx(deps, tx, {
       authorId: input.creatorId,

@@ -95,13 +95,27 @@ export class ParticipantsService {
       // без лишней записи истории и повторного уведомления (#440, security).
       const currentRole = fresh.participants.find((p) => p.userId === body.userId)?.role;
       if (currentRole === body.role) return;
-      // Поле «Соисполнители»/«Наблюдатели» может быть заморожено на текущей стадии (#557).
+      // Поле «Соисполнители»/«Наблюдатели» может быть заморожено на текущей стадии (#557):
+      // при переводе участника между ролями проверяем и новую, и снимаемую `currentRole`.
       await this.assertStageParticipantMutable(fresh.stageId, body.role);
+      if (currentRole && currentRole !== body.role) {
+        await this.assertStageParticipantMutable(fresh.stageId, currentRole);
+      }
       // Замок записи (#496, Р4): закреплённые «Соисполнители»/«Наблюдатели»
       // меняет только постановщик (или task.edit_locked) с причиной.
       await this.assertParticipantLocked(tx, fresh, body.role, user, body.lockReason);
+      if (currentRole && currentRole !== body.role) {
+        await this.assertParticipantLocked(tx, fresh, currentRole, user, body.lockReason);
+      }
       await this.repo.assignRole(tx, taskId, body.userId, body.role);
       if (currentRole && currentRole !== body.role) {
+        // Нельзя перевести последнего обязательного участника в другую роль (#432).
+        await this.assertRequiredKept(
+          tx,
+          fresh.typeId,
+          taskId,
+          currentRole as 'coexecutor' | 'observer',
+        );
         await this.press.syncRemoved(tx, 'task', taskId, [body.userId], user);
       }
       // Открытый раунд сбора (#434): добавленный участник входит в снимок
