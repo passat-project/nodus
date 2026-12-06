@@ -1,3 +1,4 @@
+import type { MessageTextFormat } from '@nodus/contracts';
 import type { SendChatVars } from './send-message.js';
 import type { EditDraft, PendingAttachment, ReplyDraft } from './chat-drafts.js';
 import type { StickerSubmitPayload } from './sticker-api.js';
@@ -15,6 +16,8 @@ import { toReplyPreview } from './reply-snapshot.js';
  *  (I5-сплит из chat-composer.tsx, #294). */
 export interface ComposerSubmit {
   text: string;
+  /** Формат текста (#720, ADR-0063): по умолчанию markdown из визуального композера. */
+  textFormat?: MessageTextFormat;
   attachments: PendingAttachment[];
   reply: ReplyDraft | null;
   edit: EditDraft | null;
@@ -69,6 +72,7 @@ export function toSendVars(submit: ComposerSubmit): SendChatVars {
   });
   return {
     text: submit.text,
+    textFormat: submit.textFormat,
     attachmentIds: ready.map(({ attachment }) => attachment.id),
     attachmentRenames: renames.length > 0 ? renames : undefined,
     // attachments — СЕРВЕРНЫЕ имена (возврат упавшей отправки не теряет

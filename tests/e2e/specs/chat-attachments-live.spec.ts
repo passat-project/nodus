@@ -109,7 +109,7 @@ test.describe('живые вложения чата (#57)', () => {
     await expect(sendButton).toBeEnabled({ timeout: 20_000 });
 
     // Подпись — поле окна (текст черновика), отправка — кнопкой окна.
-    await dialog.getByPlaceholder('Добавить подпись').fill(CAPTION);
+    await dialog.getByRole('textbox', { name: 'Добавить подпись' }).fill(CAPTION);
     await sendButton.click();
 
     // У себя: подпись + галерея; <img> реально загрузил подписанный url

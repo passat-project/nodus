@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useState } from 'react';
 import { ui } from '@nodus/contracts';
 
 import { messageLimitState, type ComposerSubmit } from './composer-submit.js';
@@ -9,31 +9,27 @@ import {
   type PendingAttachment,
 } from './chat-drafts.js';
 import { cancelUpload, removePending } from './composer-files.js';
-import type { DraftMention } from './composer-mention-registry.js';
 import { cancelMessageEdit } from './message-edit.js';
 import { useAttachSendDialog } from './dialog-stores.js';
 import type { ReplyDraft } from './reply-snapshot.js';
 import { useScrollEndStore } from './scroll-end-store.js';
 import { submitForScope } from './submit-registry.js';
-import { captionWireOf } from './use-caption-mentions.js';
 
 /**
- * Отправка/отмена окна вложений (#144/#248): снапшоты состава и ответа на
+ * Отправка/отмена окна вложений (#144/#248/#720): снапшоты состава и ответа на
  * полёте, гейт кнопки, автозакрытие при опустевшем составе, возврат подписи
- * черновиком. Разметка окна — attach-send-dialog.tsx.
+ * черновиком (подпись уже хранится в wire-Markdown с `@[Имя](user:uuid)`).
  */
 export function useAttachSend({
   scope,
   draft,
   caption,
   close,
-  mentionListRef,
 }: {
   scope: string | null;
   draft: ChatDraft;
   caption: string;
   close: () => void;
-  mentionListRef: RefObject<DraftMention[]>;
 }) {
   // Строки на полёте отправки (#248): хост чистит черновик на САБМИТЕ — окно
   // держит снятый ДО отправки состав (кнопка нажата, отмена выключена) до
@@ -59,14 +55,14 @@ export function useAttachSend({
   useEffect(() => {
     if (scope && items.length === 0 && !editMode) {
       if (!sending) {
-        // Возврат неотправленной подписи — wire-текстом (#239: чипы живы).
-        const leftover = captionWireOf(mentionListRef);
+        // Возврат неотправленной подписи — wire-Markdown (#239/#720).
+        const leftover = useAttachSendDialog.getState().caption;
         if (leftover) useChatDrafts.getState().restoreFromWire(scope, leftover);
       }
       setSending(false);
       close();
     }
-  }, [scope, items.length, editMode, sending, close, mentionListRef]);
+  }, [scope, items.length, editMode, sending, close]);
 
   const uploading = items.some((item) => item.status === 'uploading');
   // Тело принято, ответа ещё нет (#717): id вложения не выдан — отправлять
@@ -74,7 +70,7 @@ export function useAttachSend({
   const processing = items.some((item) => item.status === 'processing');
   const errored = items.some((item) => item.status === 'error');
   // Лимит — по WIRE-длине (отправляемое = измеряемое, канон композера #228).
-  const limit = messageLimitState(captionWireOf(mentionListRef).length);
+  const limit = messageLimitState(caption.length);
   const readyCount = items.filter((item) => item.status === 'ready').length;
   const canSend =
     (editMode ? caption.trim().length > 0 || readyCount > 0 : items.length > 0) &&
@@ -104,9 +100,8 @@ export function useAttachSend({
       close();
       return;
     }
-    // Возврат подписи черновику — WIRE-текстом через restoreFromWire (#239):
-    // чипы упоминаний восстанавливаются в реестр композера, не теряются.
-    const wire = captionWireOf(mentionListRef);
+    // Возврат подписи черновику — WIRE-текстом через restoreFromWire (#239/#720).
+    const wire = useAttachSendDialog.getState().caption;
     if (wire) useChatDrafts.getState().restoreFromWire(scope, wire);
     const current = (useChatDrafts.getState().drafts[scope] ?? EMPTY_DRAFT).attachments;
     for (const item of current) {
@@ -120,8 +115,9 @@ export function useAttachSend({
   async function send() {
     if (!scope || !canSend) return;
     const payload: ComposerSubmit = {
-      // Wire-текст (#239): чипы подписи уходят токенами @[имя](user:id).
-      text: captionWireOf(mentionListRef).trim(),
+      // Wire-текст (#239) в формате расширенного Markdown (#720).
+      text: useAttachSendDialog.getState().caption.trim(),
+      textFormat: 'markdown',
       attachments: items,
       reply: draft.reply,
       edit: draft.edit,

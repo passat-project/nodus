@@ -56,6 +56,8 @@ describe('resolveViewerRoute — реестр просмотрщика (#138)', 
   it('текст → читалка (txt-вложение письма открывается до регистрации)', () => {
     // mime от клиента не доверяем: решают и mime, и расширение.
     expect(resolveViewerRoute('ФОП.txt', 'text/plain', 1000, ON).kind).toBe('text');
+    expect(resolveViewerRoute('README.md', 'application/octet-stream', 1000, ON).kind).toBe('text');
+    expect(resolveViewerRoute('notes.markdown', '', 1000, ON).kind).toBe('text');
     expect(resolveViewerRoute('ответ.json', 'application/json', 1000, ON).kind).toBe('text');
     expect(resolveViewerRoute('без-расширения', 'text/plain', 1000, ON).kind).toBe('text');
     // Таблица — офисный движок; без движка те же строки читаются текстом.

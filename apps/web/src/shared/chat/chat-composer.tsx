@@ -1,5 +1,7 @@
-import { Mic, Paperclip, Smile } from 'lucide-react';
+import { Paperclip } from 'lucide-react';
+import type { Editor } from '@tiptap/react';
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -12,15 +14,19 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { RichTextToolbar } from '../rich-text/rich-text-toolbar.js';
+import { ComposerFormatToggleButton, useChatToolbarOpen } from './chat-composer-format-toggle.js';
+import { addFiles } from './composer-files.js';
+import { RichChatField, type RichChatFieldHandle } from './rich-chat-field.js';
+
 import { useComposerInputActions, useGrown } from './composer-input-utils.js';
 import { useSelectionPhase } from './selection-phase.js';
 import { EMPTY_DRAFT, useChatDrafts } from './chat-drafts.js';
-import { MediaPickerButton } from './media-picker.js';
 import { ComposerUrgentButton } from './composer-urgent.js';
 import { useComposerSendError } from './composer-errors.js';
 import { ComposerBanner } from './composer-banner.js';
 import { ComposerClipMenu } from './composer-clip-menu.js';
-import { ComposerSendButton } from './composer-send-button.js';
+import { ComposerMediaSlot, ComposerSendButton } from './composer-send-button.js';
 import { ComposerStatusLine } from './composer-status-line.js';
 import { ComposerTextField } from './composer-text-field.js';
 import { MentionInviteBanner } from './mention-invite-banner.js';
@@ -32,6 +38,7 @@ import { invalidateConversationLists } from './conversation-list-invalidation.js
 import { SelectionToolbar } from './selection-island.js';
 import { StickerSuggestPanel, useStickerSuggest } from './composer-sticker-suggest-panel.js';
 import { useComposerMentions } from './composer-mention-autocomplete.js';
+import { toWireText } from './composer-mention-registry.js';
 import { composerKeyDown } from './composer-keydown.js';
 import type { MentionHit } from './composer-mention-overlay.js';
 import { registerScopeConversation } from './scope-conversations.js';
@@ -90,6 +97,7 @@ export function ChatComposer({
   urgentEnabled = true,
   pollEnabled = true,
   emojiPicker = true,
+  formattingEnabled = true,
   alwaysShowSend = false,
   running = false,
   onStop,
@@ -125,6 +133,9 @@ export function ChatComposer({
   pollEnabled?: boolean;
   /** Пикер эмодзи/стикеров: false — в его слоте микрофон. */
   emojiPicker?: boolean;
+  /** Визуальное форматирование Tiptap v3 + кнопка Aa (#720, ADR-0063):
+   *  true во всех чатах и каналах, false — в ИИ-ассистенте. */
+  formattingEnabled?: boolean;
   /** Отправка видна всегда, даже на пустом поле. */
   alwaysShowSend?: boolean;
   /** Активный прогон хоста: слот отправки — «Остановить». */
@@ -141,6 +152,12 @@ export function ChatComposer({
 }) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const islandRef = useRef<HTMLSpanElement>(null);
+  const richHandleRef = useRef<RichChatFieldHandle | null>(null);
+  const richDomRef = useRef<HTMLElement | null>(null);
+  const [richEditor, setRichEditor] = useState<Editor | null>(null);
+  const [richGrown, setRichGrown] = useState(false);
+  const [richPlainCaret, setRichPlainCaret] = useState({ plain: '', caret: 0 });
+  const [toolbarOpen, toggleToolbar] = useChatToolbarOpen();
 
   // Хост-разрешение на вложения (панельные исключения передают false);
   // файловое хранилище (#57) сняло гейт живого режима — скрепка работает
@@ -149,10 +166,12 @@ export function ChatComposer({
 
   const draft = useChatDrafts((s) => s.drafts[focusId] ?? EMPTY_DRAFT);
   const setText = useChatDrafts((s) => s.setText);
+  const setRichText = useChatDrafts((s) => s.setRichText);
   const pending = useForwardPending((s) => s.pendings[focusId] ?? null);
   const sel = selection && selection.count > 0 ? selection : null;
   const text = draft.text;
-  const grown = useGrown(inputRef);
+  const textareaGrown = useGrown(inputRef);
+  const grown = formattingEnabled ? richGrown : textareaGrown;
 
   // @упоминания (#176): каретка + запрос — useComposerMentions; клик по чипу
   // поля — поповер правки (composer-mention-overlay).
@@ -205,13 +224,32 @@ export function ChatComposer({
   // тексту+каретке; скрыта, когда стикеры недоступны, идёт правка
   // (стикер в правке — бессмыслица) или открыт медиа-пикер.
   const suggest = useStickerSuggest({
-    text,
-    caret: mentions.caret,
+    text: formattingEnabled ? richPlainCaret.plain : text,
+    caret: formattingEnabled ? richPlainCaret.caret : mentions.caret,
     suppressed: stickersDisabled || draft.edit !== null || mediaPickerOpen,
     focusId,
     setText,
     submitSticker: pickSticker,
   });
+
+  const handleEmojiPick = useCallback(
+    (emoji: string) => {
+      if (formattingEnabled && richHandleRef.current) {
+        richHandleRef.current.insertText(emoji);
+        return;
+      }
+      insertEmoji(emoji);
+    },
+    [formattingEnabled, insertEmoji],
+  );
+
+  const handleRichPasteFiles = useCallback(
+    (files: File[]) => {
+      if (!attachmentsEnabled) return;
+      addFiles(focusId, files);
+    },
+    [attachmentsEnabled, focusId],
+  );
 
   // «Вечный курсор» (реф-колбэк поля, каретка в конец черновика) —
   // use-composer-focus.ts.
@@ -251,6 +289,7 @@ export function ChatComposer({
     pending,
     onSubmit,
     requestScrollEnd,
+    richText: formattingEnabled,
   });
   const voice = useComposerVoice({
     focusId,
@@ -418,6 +457,9 @@ export function ChatComposer({
                 Рядом — инлайн-ошибка 409 политики важных (#177). */}
             <ComposerStatusLine limit={limit} sendError={sendError} />
             <MentionInviteBanner scope={focusId} conversationId={conversationId} />
+            {formattingEnabled && toolbarOpen && !voice.isRecording ? (
+              <RichTextToolbar editor={richEditor} profile="chat" />
+            ) : null}
             {voice.isRecording ? (
               <VoiceRecordingRow
                 durationMs={voice.durationMs}
@@ -470,22 +512,70 @@ export function ChatComposer({
                   метрически 1:1 с подчёркиванием чипов. Каретка НАТИВНАЯ
                   (caret-foreground) — стоит там, где ввод; клики по
                   подчёркнутому имени открывают поповер правки. */}
-                <ComposerTextField
-                  focusId={focusId}
-                  conversationId={conversationId}
-                  typingThreadRootId={typingThreadRootId}
-                  text={text}
-                  draftMentions={draftMentions}
-                  mentions={mentions}
-                  inputRef={inputRef}
-                  registerInput={registerInput}
-                  editToken={editToken}
-                  onEditToken={setEditToken}
-                  onInputFocus={onInputFocus}
-                  onKeyDown={onKeyDown}
-                  onPaste={onPaste}
-                  placeholder={placeholder}
-                />
+                {formattingEnabled ? (
+                  <RichChatField
+                    focusId={focusId}
+                    conversationId={conversationId}
+                    typingThreadRootId={typingThreadRootId}
+                    value={draftMentions.length > 0 ? toWireText(text, draftMentions) : text}
+                    onChange={(md, plain, caret) => {
+                      setRichText(focusId, md);
+                      setRichPlainCaret({ plain, caret });
+                    }}
+                    onSubmit={() => {
+                      if (voice.hasDraft) {
+                        if (!limit.over) void voice.sendVoice();
+                      } else submit();
+                    }}
+                    onPasteFiles={handleRichPasteFiles}
+                    onEditLast={onEditLast}
+                    hasReply={draft.reply !== null}
+                    hasEdit={draft.edit !== null}
+                    pendingForward={pending !== null}
+                    placeholder={placeholder}
+                    showBubbleMenu={!toolbarOpen}
+                    registerHandle={(h) => {
+                      richHandleRef.current = h;
+                    }}
+                    onEditorReady={(ed) => {
+                      setRichEditor(ed);
+                      richDomRef.current = ed?.view.dom ?? null;
+                    }}
+                    onGrownChange={setRichGrown}
+                    stickerSuggest={{
+                      open: suggest.open,
+                      count: suggest.matches.length,
+                      active: suggest.active,
+                      setActive: suggest.setActive,
+                      pick: suggest.pick,
+                      dismiss: suggest.dismiss,
+                    }}
+                  />
+                ) : (
+                  <ComposerTextField
+                    focusId={focusId}
+                    conversationId={conversationId}
+                    typingThreadRootId={typingThreadRootId}
+                    text={text}
+                    draftMentions={draftMentions}
+                    mentions={mentions}
+                    inputRef={inputRef}
+                    registerInput={registerInput}
+                    editToken={editToken}
+                    onEditToken={setEditToken}
+                    onInputFocus={onInputFocus}
+                    onKeyDown={onKeyDown}
+                    onPaste={onPaste}
+                    placeholder={placeholder}
+                  />
+                )}
+                {formattingEnabled && disabledPlaceholder === null ? (
+                  <ComposerFormatToggleButton
+                    open={toolbarOpen}
+                    onToggle={toggleToolbar}
+                    align={align}
+                  />
+                ) : null}
                 {/* Молния «Важное» (#177, ревизия 05.10 — тоггл с бейджем
                   зарядов): слева от смайликов; в правке, пересылке, селекте
                   и без права поста — выключена; в Заметках — скрыта. */}
@@ -496,45 +586,18 @@ export function ChatComposer({
                     disabled={draft.edit !== null || pending !== null || selPhase !== 'normal'}
                   />
                 ) : null}
-                {/* Медиа-пикер (#130 → #143): вкладки «Эмодзи | Стикеры»,
-                  вставка эмодзи в каретку, стикер — мгновенная отправка;
-                  попап не крадёт «вечный курсор». Стикеры недоступны в
-                  режиме селекта/пересылки и без права поста. */}
-                {emojiPicker ? (
-                  <MediaPickerButton
-                    onPickEmoji={insertEmoji}
-                    onPickSticker={pickSticker}
-                    closeOnStickerPick /* #288: стикер ушёл — панель закрыта, каретка в поле */
-                    finalFocusRef={inputRef}
-                    stickersDisabled={stickersDisabled}
-                    onOpenChange={setMediaPickerOpen}
-                  >
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className={cn('shrink-0 text-muted-foreground', align)}
-                      aria-label={ui.chat.emoji}
-                      title={ui.chat.emoji}
-                    >
-                      <Smile strokeWidth={1.75} />
-                    </Button>
-                  </MediaPickerButton>
-                ) : (
-                  /* Голос вместо смайлов (вердикт владельца 17.11.2026, #1172). */
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    disabled={!voiceAllowed}
-                    className={cn('shrink-0 text-muted-foreground hover:text-info', align)}
-                    aria-label={ui.chat.voiceRecordStart}
-                    title={ui.chat.voiceRecordStart}
-                    onClick={() => void voice.start()}
-                  >
-                    <Mic strokeWidth={1.75} />
-                  </Button>
-                )}
+                {/* Медиа-пикер (#130 → #143) или кнопка голоса (#1172). */}
+                <ComposerMediaSlot
+                  emojiPicker={emojiPicker}
+                  align={align}
+                  onPickEmoji={handleEmojiPick}
+                  onPickSticker={pickSticker}
+                  finalFocusRef={formattingEnabled ? richDomRef : inputRef}
+                  stickersDisabled={stickersDisabled}
+                  onOpenChange={setMediaPickerOpen}
+                  voiceAllowed={voiceAllowed}
+                  onStartVoice={() => void voice.start()}
+                />
                 <ComposerSendButton
                   sendVisible={sendVisible || (voice.hasDraft && !limit.over)}
                   editing={draft.edit !== null}

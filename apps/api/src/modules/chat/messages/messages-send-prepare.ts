@@ -76,6 +76,7 @@ export async function loadReplyQuote(
     {
       authorId: replyOriginalRow.authorId,
       text: replyOriginalRow.text,
+      textFormat: replyOriginalRow.textFormat === 'markdown' ? 'markdown' : 'plain',
       deleted: replyOriginalRow.deletedAt !== null,
       attachmentKind:
         (firstAttachment?.kind as 'image' | 'video' | 'voice' | 'file' | 'sticker') ?? null,
@@ -190,6 +191,8 @@ export async function emitAttachmentsOcrRequested(
 /** Черновик пересылаемого сообщения (комментарий или копия оригинала). */
 export interface ForwardMessageDraft {
   text: string;
+  /** Формат текста черновика пересылки (#720, ADR-0063). */
+  textFormat: string;
   fwd: {
     conversationId: string;
     messageId: string;
@@ -203,17 +206,24 @@ export interface ForwardMessageDraft {
 export function buildForwardDrafts(
   sources: readonly Pick<
     MessageRow,
-    'id' | 'conversationId' | 'authorId' | 'threadRootId' | 'text'
+    'id' | 'conversationId' | 'authorId' | 'threadRootId' | 'text' | 'textFormat'
   >[],
   comment: string | undefined,
+  commentFormat?: string,
 ): ForwardMessageDraft[] {
   const drafts: ForwardMessageDraft[] = [];
   if (comment !== undefined) {
-    drafts.push({ text: comment, fwd: null, sourceId: null });
+    drafts.push({
+      text: comment,
+      textFormat: commentFormat ?? 'plain',
+      fwd: null,
+      sourceId: null,
+    });
   }
   for (const source of sources) {
     drafts.push({
       text: source.text,
+      textFormat: source.textFormat ?? 'plain',
       fwd: {
         conversationId: source.conversationId,
         messageId: source.id,

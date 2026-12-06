@@ -34,6 +34,7 @@ export function useComposerSubmit({
   pending,
   onSubmit,
   requestScrollEnd,
+  richText = false,
 }: {
   focusId: string;
   draft: ChatDraft;
@@ -41,6 +42,8 @@ export function useComposerSubmit({
   pending: ForwardPending | null;
   onSubmit: (submit: ComposerSubmit) => void;
   requestScrollEnd: () => void;
+  /** Визуальный режим расширенного Markdown (#720, ADR-0063). */
+  richText?: boolean;
 }) {
   const forward = useForwardMessages();
   const text = draft.text;
@@ -76,6 +79,7 @@ export function useComposerSubmit({
       // выше выгоды — черновик/режим чистит хост по onSuccess (#124).
       onSubmit({
         text: toWireText(text, draftMentions).trim(),
+        ...(richText ? { textFormat: 'markdown' as const } : {}),
         attachments: [],
         reply: null,
         edit: draft.edit,
@@ -95,6 +99,7 @@ export function useComposerSubmit({
             sourceConversationId: target.sourceConversationId,
             messageIds: target.messageIds,
             comment: comment || undefined,
+            ...(comment && richText ? { commentFormat: 'markdown' as const } : {}),
             threadRootId: target.threadRootId,
           },
         },
@@ -124,6 +129,7 @@ export function useComposerSubmit({
     }
     onSubmit({
       text: toWireText(text, draftMentions).trim(),
+      ...(richText ? { textFormat: 'markdown' as const } : {}),
       attachments: readyAttachments,
       reply: draft.reply,
       edit: null,

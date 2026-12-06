@@ -10,6 +10,25 @@ vi.mock('../api-client.js', () => ({
   api: vi.fn(async () => ({})),
 }));
 
+// Полифил геометрии для ProseMirror scrollToSelection в jsdom (#720).
+if (typeof Range !== 'undefined' && !Range.prototype.getClientRects) {
+  Range.prototype.getClientRects = () =>
+    ({
+      length: 0,
+      item: () => null,
+      [Symbol.iterator]: [][Symbol.iterator],
+    }) as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 0, 0);
+}
+if (typeof Element !== 'undefined' && !Element.prototype.getClientRects) {
+  Element.prototype.getClientRects = () =>
+    ({
+      length: 0,
+      item: () => null,
+      [Symbol.iterator]: [][Symbol.iterator],
+    }) as unknown as DOMRectList;
+}
+
 import { AttachSendDialogHost } from './attach-send-dialog.js';
 import { useChatDrafts, type PendingAttachment } from './chat-drafts.js';
 import { useAttachSendDialog } from './dialog-stores.js';
@@ -201,7 +220,7 @@ describe('attach-send-dialog (#144)', () => {
     useAttachSendDialog.getState().open(KEY, 'текст');
     renderDialog();
 
-    const caption = screen.getByPlaceholderText('Добавить подпись');
+    const caption = screen.getByRole('textbox', { name: 'Добавить подпись' });
     fireEvent.keyDown(caption, { key: 'Enter', shiftKey: true });
     expect(submitted).not.toHaveBeenCalled();
     fireEvent.keyDown(caption, { key: 'Enter' });
@@ -218,13 +237,11 @@ describe('attach-send-dialog (#144)', () => {
     useAttachSendDialog.getState().open(KEY, 'строка');
     renderDialog();
 
-    const caption = screen.getByPlaceholderText('Добавить подпись') as HTMLTextAreaElement;
-    caption.setSelectionRange(6, 6);
+    const caption = screen.getByRole('textbox', { name: 'Добавить подпись' });
     fireEvent.keyDown(caption, { key: 'Enter', ctrlKey: true });
 
     expect(submitted).not.toHaveBeenCalled();
-    expect(useAttachSendDialog.getState().caption).toBe('строка\n');
-    await waitFor(() => expect(caption.selectionStart).toBe(7));
+    await waitFor(() => expect(caption.querySelector('br')).not.toBeNull());
     unregister();
   });
 
@@ -271,10 +288,8 @@ describe('attach-send-dialog (#144)', () => {
     useAttachSendDialog.getState().open(KEY, 'уже написанный текст сообщения');
     renderDialog();
 
-    const caption = screen.getByPlaceholderText('Добавить подпись') as HTMLTextAreaElement;
-    const len = 'уже написанный текст сообщения'.length;
-    expect(caption.selectionStart).toBe(len);
-    expect(caption.selectionEnd).toBe(len);
+    const caption = screen.getByRole('textbox', { name: 'Добавить подпись' });
+    expect(caption.textContent).toContain('уже написанный текст сообщения');
     expect(document.activeElement).toBe(caption);
   });
 });
@@ -429,8 +444,8 @@ describe('attach-send-dialog — режим правки (#188)', () => {
     openEdit();
     renderDialog();
 
-    const caption = screen.getByPlaceholderText('Добавить подпись');
-    fireEvent.paste(caption, { clipboardData: { files: [pasteFile] } });
+    const caption = screen.getByRole('textbox', { name: 'Добавить подпись' });
+    fireEvent.paste(caption, { clipboardData: { files: [pasteFile], getData: () => '' } });
 
     // Строка встала в список окна (загрузка стартовала), окно живо,
     // никакого submit не было — вставка ≠ отправка (#188).

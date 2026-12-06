@@ -209,7 +209,13 @@ describe('вкладка «Форма создания»: правки идут 
     openSettings('Описание');
     fireEvent.click(screen.getByRole('switch', { name: new RegExp(c.hideTitle) }));
     expect(commits()).toHaveLength(1);
-    fireEvent.change(screen.getByLabelText(c.preset), { target: { value: 'По умолчанию' } });
+    // Описание теперь рендерится визуальным RichTextEditor (#720) — вставляем текст через paste.
+    const presetEditor = screen.getByLabelText(c.preset);
+    fireEvent.paste(presetEditor, {
+      clipboardData: {
+        getData: (type: string) => (type === 'text/plain' ? 'По умолчанию' : ''),
+      },
+    });
     expect(commits()).toHaveLength(2);
     expect(lastCommit().fields).toContainEqual(
       expect.objectContaining({ key: 'description', preset: 'По умолчанию', required: false }),

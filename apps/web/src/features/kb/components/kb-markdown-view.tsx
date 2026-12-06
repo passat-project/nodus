@@ -3,15 +3,20 @@ import Markdown, { defaultUrlTransform } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import {
+  isRichTextColor,
   KB_FILE_TOKEN_PREFIX,
   KB_HEADING_SLUG_MAX,
   slugifyKbText,
   type KbCalloutKind,
   type KbPageAttachment,
+  type RichTextColor,
 } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
+import { remarkNodusRichText } from '../../../shared/rich-text/remark-nodus-rich-text.js';
+import { NODUS_RICH_TEXT_SANITIZE_SCHEMA } from '../../../shared/rich-text/rich-text-view.js';
+import '../../../shared/rich-text/rich-text.css';
 import {
   extractMarkdownNodeText as extractText,
   KB_CALLOUT_STYLES as CALLOUT_STYLES,
@@ -99,8 +104,8 @@ export const KbMarkdownView = memo(function KbMarkdownView({
       className="min-w-0 text-[15px] leading-[1.68] break-words text-foreground"
     >
       <Markdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeSanitize]}
+        remarkPlugins={[remarkGfm, [remarkNodusRichText, { enableMentions: false, breaks: false }]]}
+        rehypePlugins={[[rehypeSanitize, NODUS_RICH_TEXT_SANITIZE_SCHEMA]]}
         urlTransform={urlTransform}
         components={{
           h1: ({ children }) => {
@@ -222,6 +227,19 @@ export const KbMarkdownView = memo(function KbMarkdownView({
               </code>
             ),
           hr: () => <hr className="my-5 border-border" />,
+          u: ({ children }) => <u data-rt-u="">{children}</u>,
+          mark: (props: { children?: ReactNode; 'data-rt-bg'?: string }) => {
+            const rawTone = props['data-rt-bg'];
+            const tone: RichTextColor = rawTone && isRichTextColor(rawTone) ? rawTone : 'yellow';
+            return <mark data-rt-bg={tone}>{props.children}</mark>;
+          },
+          span: (props: { children?: ReactNode; 'data-rt-color'?: string }) => {
+            const rawTone = props['data-rt-color'];
+            if (rawTone && isRichTextColor(rawTone)) {
+              return <span data-rt-color={rawTone}>{props.children}</span>;
+            }
+            return <span>{props.children}</span>;
+          },
           a: ({ href, children }) => {
             if (!href) return <span>{children}</span>;
             const kbPageMatch = /^\/company\/kb\/pages\/([0-9a-f-]{36})$/i.exec(href);

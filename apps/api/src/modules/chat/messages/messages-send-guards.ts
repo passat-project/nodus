@@ -1,11 +1,18 @@
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, type EditMessageBody } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import type { EventBus } from '../../../core/events/event-bus.js';
 import type { ProjectChatReader } from '../../projects/ports/project-reader.port.js';
 import type { MemberRow } from '../conversations/conversations.repository.js';
 import { can, parsePermissions } from '../permissions.js';
+import type { ThreadParticipantsRepository } from './thread-participants.repository.js';
+import type { VaultAttachmentDelta } from '../vault/vault-kinds.js';
+import type { VaultWriteRepository } from '../vault/vault-write.repository.js';
+import { emitMessageEditedEvent } from './messages-edit-attachments.js';
+import { addMentionWatchers } from './mentions.js';
 import type { MessageRow } from './message-row.js';
+import type { MessagesLifecycleRepository } from './messages-lifecycle.repository.js';
 import type { MessagesRepository } from './messages.repository.js';
 
 /**
@@ -58,4 +65,75 @@ export function assertReplaySameConversation(
       'Idempotency-Key already used for another message',
     );
   }
+}
+
+/** Применяет текстовую правку сообщения: витрина, обновление строки, наблюдатели треда и событие (#188, #720). */
+export async function applyMessageEditMutation(
+  deps: {
+    vault: Pick<VaultWriteRepository, 'applyMessageEdited'>;
+    lifecycle: Pick<MessagesLifecycleRepository, 'updateEditText'>;
+    threadParticipants: ThreadParticipantsRepository;
+    eventBus: Pick<EventBus, 'emit'>;
+  },
+  tx: TransactionClient,
+  input: {
+    conversationId: string;
+    messageId: string;
+    userId: string;
+    message: MessageRow;
+    body: EditMessageBody;
+    attachmentsChanged: { changed: boolean; delta: VaultAttachmentDelta };
+    mentionMatches: string[];
+    nextMentioned: string[];
+    previousEver: string[];
+    everMentioned: string[];
+    directNewMentioned: string[];
+  },
+): Promise<MessageRow> {
+  const {
+    conversationId,
+    messageId,
+    userId,
+    message,
+    body,
+    attachmentsChanged,
+    mentionMatches,
+    nextMentioned,
+    previousEver,
+    everMentioned,
+    directNewMentioned,
+  } = input;
+  await deps.vault.applyMessageEdited(tx, message, body, attachmentsChanged);
+  const editArgs = [
+    conversationId,
+    messageId,
+    userId,
+    body.text,
+    nextMentioned,
+    everMentioned,
+    tx,
+  ] as const;
+  const updated =
+    body.textFormat !== undefined
+      ? await deps.lifecycle.updateEditText(...editArgs, body.textFormat)
+      : await deps.lifecycle.updateEditText(...editArgs);
+  if (message.text !== body.text) {
+    await addMentionWatchers(
+      deps.threadParticipants,
+      tx,
+      message.threadRootId ?? messageId,
+      mentionMatches,
+      userId,
+    );
+  }
+  await emitMessageEditedEvent(deps.eventBus, tx, {
+    conversationId,
+    messageId,
+    userId,
+    updated,
+    nextMentioned,
+    previousEver,
+    directNewMentioned,
+  });
+  return updated;
 }

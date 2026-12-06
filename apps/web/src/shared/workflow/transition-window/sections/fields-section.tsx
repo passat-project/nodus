@@ -1,9 +1,10 @@
 import type { EffectiveSection, TransitionWindowFieldKey } from '@nodus/contracts';
 import { customFieldIdOfKey, formFieldWidth, isFormDecor, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Textarea } from '@nodus/ui/components/textarea';
 
 import { CustomFieldEditor } from '../../../custom-fields/value-editor.js';
+import { RichTextEditor } from '../../../rich-text/rich-text-editor.js';
+import { RichTextView } from '../../../rich-text/rich-text-view.js';
 import { DateTimePicker } from '../../../ui/date-time-picker.js';
 import type { WindowDraft } from '../use-window-draft.js';
 import type { TransitionWindowContext, WindowFieldValues } from '../window-context.js';
@@ -178,15 +179,25 @@ function FieldEditor({
 }) {
   switch (field) {
     case 'description':
+      if (!editable) {
+        return (
+          <div className="rounded-lg border border-border bg-muted/30 px-3 py-2">
+            {value.description ? (
+              <RichTextView markdown={value.description} density="card" />
+            ) : (
+              <span className="text-sm text-muted-foreground">{ui.common.notSet}</span>
+            )}
+          </div>
+        );
+      }
       return (
-        <Textarea
+        <RichTextEditor
           value={value.description}
-          disabled={!editable}
           maxLength={5000}
-          onChange={(e) => onChange({ description: e.target.value })}
+          onChange={(next) => onChange({ description: next })}
           placeholder={ui.tasks.descriptionPlaceholder}
-          aria-label={ui.tasks.description}
-          className="min-h-16 text-sm [field-sizing:content]"
+          ariaLabel={ui.tasks.description}
+          minHeightClass="min-h-20"
         />
       );
     case 'deadline':

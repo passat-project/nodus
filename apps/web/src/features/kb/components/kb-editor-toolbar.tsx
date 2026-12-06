@@ -9,10 +9,13 @@ import {
   List,
   ListOrdered,
   Redo2,
+  Underline,
   Undo2,
 } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+
+import { RichTextColorPopover } from '../../../shared/rich-text/rich-text-color-popover.js';
 
 import {
   KbCalloutMenu,
@@ -85,6 +88,15 @@ export function KbEditorToolbar({
       >
         <Italic className="size-4" />
       </ToolBtn>
+      <ToolBtn
+        title={ui.richText.underline}
+        active={Boolean(editor?.isActive('underline'))}
+        disabled={disabled}
+        onClick={() => editor?.chain().focus().toggleUnderline().run()}
+      >
+        <Underline className="size-4" />
+      </ToolBtn>
+      <RichTextColorPopover editor={editor} disabled={disabled} />
       <ToolBtn
         title={t.toolbar.link}
         active={Boolean(editor?.isActive('link'))}

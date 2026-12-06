@@ -74,7 +74,7 @@ export const chatSendTool = defineTool({
   build: (input) => ({
     method: 'POST',
     path: `/chat/conversations/${input.conversationId}/messages`,
-    body: { text: input.text },
+    body: { text: input.text, textFormat: 'markdown' },
   }),
   project: (data: ChatMessage, input) => {
     const message = asTyped<ChatMessage>(data);
@@ -156,7 +156,7 @@ export const chatDirectMessageTool = defineTool({
       ? {
           method: 'POST',
           path: `/chat/conversations/${conversationId}/messages`,
-          body: { text: String(input.text) },
+          body: { text: String(input.text), textFormat: 'markdown' },
         }
       : null;
   },

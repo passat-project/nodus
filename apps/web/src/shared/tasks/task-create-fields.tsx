@@ -7,13 +7,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@nodus/ui/components/select';
-import { Textarea } from '@nodus/ui/components/textarea';
 import { cn } from '@nodus/ui/lib/utils';
 import { Plus, X } from 'lucide-react';
 
 import { projectsAvailable } from '../api/projects-available.js';
 import { useActiveUsersList } from '../api/users-list.js';
 import { CustomFieldEditor } from '../custom-fields/value-editor.js';
+import { RichTextEditor } from '../rich-text/rich-text-editor.js';
 import { AbsenceBadge } from '../absences/absence-badge.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { DateTimePicker } from '../ui/date-time-picker.js';
@@ -64,16 +64,16 @@ export function SlotControl({
   switch (slot.key) {
     case 'description':
       return (
-        <Textarea
+        <RichTextEditor
           value={typeof value === 'string' ? value : ''}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(next) => onChange(next)}
           placeholder={
             slot.label ? ui.taskCreate.valuePlaceholder : ui.tasks.descriptionPlaceholder
           }
-          aria-label={label}
-          aria-invalid={invalid || undefined}
-          rows={3}
-          className={cn('text-sm', invalid && 'border-danger')}
+          ariaLabel={label}
+          maxLength={5000}
+          minHeightClass="min-h-24"
+          className={cn(invalid && 'border-danger')}
         />
       );
     case 'assignee':

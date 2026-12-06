@@ -3,10 +3,10 @@ import { useState } from 'react';
 import type { TaskDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Textarea } from '@nodus/ui/components/textarea';
 
-import { LinkifiedText } from '../../../shared/chat/message-text.js';
 import { TaskLockBadge, useFieldLock } from '../../../shared/forms/field-lock-ui.js';
+import { RichTextEditor } from '../../../shared/rich-text/rich-text-editor.js';
+import { RichTextView } from '../../../shared/rich-text/rich-text-view.js';
 import { useUpdateTask } from '../api/task-edit-api.js';
 
 /** Описание задачи — правка на месте (модель Jira): клик по тексту
@@ -35,25 +35,19 @@ export function TaskDescription({ task }: { task: TaskDetail }) {
   if (draft !== null) {
     return (
       <div className="flex flex-col gap-2">
-        <Textarea
+        <RichTextEditor
           autoFocus
           value={draft}
           maxLength={5000}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save();
-            if (e.key === 'Escape') {
-              e.preventDefault();
-              e.stopPropagation();
-              setDraft(null);
-            }
-          }}
+          onChange={setDraft}
+          onSubmitShortcut={save}
+          onCancelShortcut={() => setDraft(null)}
           placeholder={ui.tasks.descriptionPlaceholder}
-          aria-label={ui.tasks.description}
-          className="min-h-24 text-sm leading-relaxed [field-sizing:content]"
+          ariaLabel={ui.tasks.description}
+          minHeightClass="min-h-24"
         />
         <div className="flex items-center gap-2">
-          <Button size="sm" onClick={save}>
+          <Button size="sm" onClick={save} disabled={draft.length > 5000}>
             {ui.common.save}
           </Button>
           <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>
@@ -99,14 +93,14 @@ export function TaskDescription({ task }: { task: TaskDetail }) {
           onKeyDown={(e) => {
             if (e.key === 'Enter') setDraft(task.description);
           }}
-          className="-mx-2 cursor-text rounded-md px-2 py-1 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-foreground/90 transition-colors hover:bg-accent/40"
+          className="-mx-2 cursor-text rounded-md px-2 py-1 text-foreground/90 transition-colors hover:bg-accent/40"
         >
-          <LinkifiedText text={task.description} />
+          <RichTextView markdown={task.description} density="card" />
         </div>
       ) : (
-        <p className="text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap text-foreground/90">
-          <LinkifiedText text={task.description} />
-        </p>
+        <div className="text-foreground/90">
+          <RichTextView markdown={task.description} density="card" />
+        </div>
       )}
       {field.dialog}
     </div>

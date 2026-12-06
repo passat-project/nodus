@@ -6,6 +6,7 @@ import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { CustomFieldsBlock } from '../../../shared/custom-fields/custom-fields-block.js';
 import { CardDataColumn } from '../../../shared/ui/entity-card/card-data-column.js';
 import { EntityFields } from '../../../shared/ui/entity-fields.js';
+import { RichTextView } from '../../../shared/rich-text/rich-text-view.js';
 import { useUpdateProjectCustomField } from '../api/project-member-mutations.js';
 import { projectPassportDefs } from '../lib/project-passport.js';
 
@@ -24,9 +25,13 @@ export function ProjectAboutPanel({ project }: { project: ProjectDetail }) {
   return (
     <CardDataColumn className="@container">
       <NodeLabel label={ui.projects.fieldDescription} />
-      <p className="mt-1 text-sm whitespace-pre-wrap text-foreground">
-        {project.description || <span className="text-muted-foreground">{ui.common.notSet}</span>}
-      </p>
+      <div className="mt-1 text-foreground">
+        {project.description ? (
+          <RichTextView markdown={project.description} density="card" />
+        ) : (
+          <span className="text-sm text-muted-foreground">{ui.common.notSet}</span>
+        )}
+      </div>
 
       <EntityFields
         defs={projectPassportDefs(project, openCard)}

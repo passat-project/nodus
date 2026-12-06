@@ -503,6 +503,7 @@ describe.skipIf(!process.env.DATABASE_URL)('chat: сообщения (integratio
       // #189: правка несёт автора/текст/seq — fanout уведомления без рефеча.
       authorId: alice.id,
       text: 'событийное (правка)',
+      textFormat: 'plain',
       seq: Number(message.seq),
       // #239: дифф-множества упоминаний правки (текст без тэгов — пустые).
       mentionedUserIds: [],

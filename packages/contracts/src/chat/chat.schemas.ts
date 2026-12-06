@@ -6,6 +6,7 @@ import { projectRefSchema } from '../projects/project.schemas.js';
 import { taskRefSchema } from '../tasks/task.schemas.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 import { chatMessageBlockSchema, chatMessageKindSchema } from './chat-block.schemas.js';
+import { messageTextFormatSchema } from '../rich-text/rich-text.schemas.js';
 import { attachmentRenameSchema, messageAttachmentSchema } from './chat-attachment.schemas.js';
 import { messageMentionInviteSchema } from './mention-invite.schema.js';
 import { pollCreateSchema, pollViewSchema } from './poll.schemas.js';
@@ -158,6 +159,10 @@ export const messageSchema = z.object({
   /** Динамическое состояние опроса (#1121); null/undefined — не опрос.
    *  Optional — толерантность к старым записям events-лога и кэшам. */
   poll: pollViewSchema.nullable().optional(),
+  /** Формат текста сообщения (#720, ADR-0063): plain (исторические и простые
+   *  отправители) | markdown (расширенный безопасный Markdown). Optional —
+   *  толерантность к старым записям events-лога и кэшам (`undefined` = `plain`). */
+  textFormat: messageTextFormatSchema.optional(),
   createdAt: z.iso.datetime(),
 });
 
@@ -443,6 +448,9 @@ export const sendMessageBodySchema = z
      *  валидно, канон Telegram): отсутствие нормализуется в пустую строку,
      *  иначе refine ниже недостижим для этого сценария. */
     text: z.string().trim().max(4000).default(''),
+    /** Формат текста (#720, ADR-0063): дефолт на сервере `plain` для обратной
+     *  совместимости; визуальный композер и ИИ-ассистент передают `markdown`. */
+    textFormat: messageTextFormatSchema.optional(),
     attachmentIds: z.array(z.uuid()).max(20).optional(),
     attachmentRenames: z.array(attachmentRenameSchema).max(20).optional(),
     /** Стикер из пака (доступного отправителю): сервер клеймит вложение
@@ -496,6 +504,9 @@ export type SendMessageBody = z.infer<typeof sendMessageBodySchema>;
 export const editMessageBodySchema = z
   .object({
     text: z.string().trim().max(4000),
+    /** Формат текста после правки (#720, ADR-0063): необязателен (если не
+     *  передан — сохраняется прежний формат строки). */
+    textFormat: messageTextFormatSchema.optional(),
     attachmentIds: z.array(z.uuid()).max(20).optional(),
     attachmentRenames: z.array(attachmentRenameSchema).max(20).optional(),
   })
@@ -503,15 +514,9 @@ export const editMessageBodySchema = z
     message: 'text or attachmentIds required',
   })
   // Дубликаты id недетерминировали бы sort_order (UPDATE … FROM ordinal).
-  .refine(
-    (v) => {
-      const ids = v.attachmentIds;
-      return ids === undefined || new Set(ids).size === ids.length;
-    },
-    {
-      message: 'attachmentIds must be unique',
-    },
-  );
+  .refine((v) => !v.attachmentIds || new Set(v.attachmentIds).size === v.attachmentIds.length, {
+    message: 'attachmentIds must be unique',
+  });
 
 export type EditMessageBody = z.infer<typeof editMessageBodySchema>;
 
@@ -540,6 +545,8 @@ export const forwardMessagesBodySchema = z.object({
   sourceConversationId: z.uuid(),
   messageIds: z.array(z.uuid()).min(1).max(100),
   comment: z.string().trim().max(4000).optional(),
+  /** Формат текста комментария пересылки (#720, ADR-0063). */
+  commentFormat: messageTextFormatSchema.optional(),
   threadRootId: z.uuid().nullable().optional(),
 });
 

@@ -354,7 +354,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
                   hasReactionsRow && 'pb-[2px]',
                 )}
               >
-                {textSlot ?? <MessageText text={message.text} />}
+                {textSlot ?? <MessageText text={message.text} textFormat={message.textFormat} />}
                 {hasReactionsRow || entityRow || linkRow ? null : (
                   <MetaGhost message={message} mine={mine} noReceipts={receiptsHidden} />
                 )}

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { stripRichTextToPlain } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type {
@@ -93,7 +94,7 @@ export class ProjectSearchSourceProvider implements SearchSourceProvider {
             type: 'project',
             id: row.id,
             title: row.name,
-            body: row.description,
+            body: stripRichTextToPlain(row.description),
             keywords: codes.get(row.id) ?? '',
             projectId: row.id,
             conversationId: null,

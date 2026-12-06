@@ -55,6 +55,7 @@ import { MessagesWriteRepository } from './messages-write.repository.js';
 import { MessagesLifecycleRepository } from './messages-lifecycle.repository.js';
 import { MessagesReadStateRepository } from './messages-read-state.repository.js';
 import {
+  applyMessageEditMutation,
   assertCanPostRoot,
   assertReplaySameConversation,
   loadValidatedThreadRoot,
@@ -76,7 +77,6 @@ import { VaultWriteRepository } from '../vault/vault-write.repository.js';
 import {
   assertMessageEditable,
   attachSendFiles,
-  emitMessageEditedEvent,
   emitMessageSentEvent,
   purgeOrphanAttachmentsAfterEdit,
   syncEditAttachments,
@@ -300,7 +300,13 @@ export class MessagesService {
     // Опрос (#1121) — не текст с упоминаниями: разбор не нужен.
     const mentionMatches = body.poll
       ? []
-      : await this.resolveMentions(conversationId, body.text, userId);
+      : await resolveMentionTargets(
+          this.userProfiles,
+          this.conversations,
+          conversationId,
+          body.text,
+          userId,
+        );
     const everMentioned = body.poll
       ? []
       : everMentionedFromMatches(body.text, userId, mentionMatches);
@@ -375,6 +381,7 @@ export class MessagesService {
           authorId: userId,
           clientMessageId,
           text: pollDraft?.question ?? body.text,
+          textFormat: pollDraft === null ? (body.textFormat ?? 'plain') : 'plain',
           replyToId: pollDraft === null ? (body.replyToId ?? null) : null,
           replySnapshot,
           threadRootId,
@@ -525,7 +532,13 @@ export class MessagesService {
     messageId: string,
     body: EditMessageBody,
   ): Promise<{ message: MessageRow; members: MemberRow[] }> {
-    const mentionMatches = await this.resolveMentions(conversationId, body.text, userId);
+    const mentionMatches = await resolveMentionTargets(
+      this.userProfiles,
+      this.conversations,
+      conversationId,
+      body.text,
+      userId,
+    );
     const skipOcr =
       body.attachmentIds === undefined
         ? false
@@ -566,42 +579,35 @@ export class MessagesService {
       const tokenIds = everMentionedFromMatches(body.text, userId, mentionMatches);
       const directNewMentioned = tokenIds.filter((id) => id !== MENTION_ALL_ID);
       let updated = message;
-      if (message.text !== body.text || attachmentsChanged.changed) {
+      const formatChanged =
+        body.textFormat !== undefined && body.textFormat !== (message.textFormat ?? 'plain');
+      if (message.text !== body.text || formatChanged || attachmentsChanged.changed) {
         // Витрина #211: смена текста — замена строк ссылок, состав — Δ видов.
         const nextMentioned =
           message.text !== body.text ? mentionMatches : readMentionedUserIds(message);
         const everMentioned = Array.from(new Set([...previousEver, ...tokenIds]));
-        await this.vault.applyMessageEdited(tx, message, body, attachmentsChanged);
-        updated = await this.lifecycle.updateEditText(
-          conversationId,
-          messageId,
-          userId,
-          body.text,
-          nextMentioned,
-          everMentioned,
+        updated = await applyMessageEditMutation(
+          {
+            vault: this.vault,
+            lifecycle: this.lifecycle,
+            threadParticipants: this.threadParticipants,
+            eventBus: this.eventBus,
+          },
           tx,
-        );
-        // Новые упомянутые — наблюдатели трэда (#176), как отправка.
-        if (message.text !== body.text) {
-          await addMentionWatchers(
-            this.threadParticipants,
-            tx,
-            message.threadRootId ?? messageId,
-            mentionMatches,
+          {
+            conversationId,
+            messageId,
             userId,
-          );
-        }
-        // readAt сбрасывается выводно (editedAt > last_read_at читателей) —
-        // «повторный пуш прочитавшим» (#41); дифф упоминаний (#239) и якорь треда (#974).
-        await emitMessageEditedEvent(this.eventBus, tx, {
-          conversationId,
-          messageId,
-          userId,
-          updated,
-          nextMentioned,
-          previousEver,
-          directNewMentioned,
-        });
+            message,
+            body,
+            attachmentsChanged,
+            mentionMatches,
+            nextMentioned,
+            previousEver,
+            everMentioned,
+            directNewMentioned,
+          },
+        );
       }
       return {
         message: updated,
@@ -615,16 +621,5 @@ export class MessagesService {
       removedFileIds,
     );
     return result;
-  }
-
-  /** Упоминания send/edit (#176): токены → активные участники, ДО tx. */
-  private resolveMentions(conversationId: string, text: string, authorId: string) {
-    return resolveMentionTargets(
-      this.userProfiles,
-      this.conversations,
-      conversationId,
-      text,
-      authorId,
-    );
   }
 }

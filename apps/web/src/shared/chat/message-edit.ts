@@ -1,4 +1,9 @@
-import type { ChatMessage, MessageAttachment } from '@nodus/contracts';
+import {
+  escapePlainTextToMarkdown,
+  type ChatMessage,
+  type MessageAttachment,
+  type MessageTextFormat,
+} from '@nodus/contracts';
 
 import {
   EMPTY_DRAFT,
@@ -16,6 +21,8 @@ import { focusComposer } from './composer-focus.js';
 export interface EditMessageVars {
   messageId: string;
   text: string;
+  /** Формат текста после правки (#720, ADR-0063). */
+  textFormat?: MessageTextFormat;
   attachmentIds?: string[];
   attachmentRenames?: Array<{ id: string; name: string }>;
   /** Оптимистичный состав для кэша ленты (I4): DTO с именами окна. */
@@ -36,9 +43,11 @@ export function startMessageEdit(scope: string, message: ChatMessage): void {
   }
   useChatDrafts.getState().setEdit(scope, message);
   if (message.attachments.length > 0) {
-    // Канон #144: текст живёт в подписи окна, композер чист (отмена окна
-    // вернёт preEditText через cancelEdit).
-    useAttachSendDialog.getState().open(scope, message.text);
+    // Канон #144 + #720: текст живёт в подписи окна; исторический plain экранируем
+    // для визуального редактора, чтобы `> 500 кПа` не превратился в цитату.
+    const initialCaption =
+      message.textFormat === 'markdown' ? message.text : escapePlainTextToMarkdown(message.text);
+    useAttachSendDialog.getState().open(scope, initialCaption);
     useChatDrafts.getState().setText(scope, '');
   } else {
     focusComposer(scope);
@@ -69,12 +78,17 @@ export function cancelMessageEdit(scope: string): void {
  *  порядке списка; переименования — где имя окна отличается от серверного. */
 export function toEditVars(submit: {
   text: string;
+  textFormat?: MessageTextFormat;
   attachments: PendingAttachment[];
   edit: EditDraft | null;
   editComposition?: boolean;
 }): EditMessageVars | null {
   if (!submit.edit) return null;
-  const vars: EditMessageVars = { messageId: submit.edit.messageId, text: submit.text };
+  const vars: EditMessageVars = {
+    messageId: submit.edit.messageId,
+    text: submit.text,
+    ...(submit.textFormat !== undefined ? { textFormat: submit.textFormat } : {}),
+  };
   if (submit.editComposition) {
     const ready = submit.attachments.flatMap((item) =>
       item.attachment ? [{ item, attachment: item.attachment }] : [],

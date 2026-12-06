@@ -309,6 +309,23 @@
      фиолетовые; графические токены поверх любых поверхностей сообщения. */
   --file-pdf: #d64541;
   --file-doc: #3b6fd4;
+  /* Палитра rich-text форматирования (ADR-0063, #720): 7 семантических оттенков
+     текста и маркера-подсветки (модель Notion), контраст WCAG AA на светлых
+     карточках и пузырях чата. */
+  --rt-text-gray: #6b6d72;
+  --rt-text-red: #c0392b;
+  --rt-text-orange: #b45309;
+  --rt-text-yellow: #8f6a10;
+  --rt-text-green: #237a4b;
+  --rt-text-blue: #2b5ea7;
+  --rt-text-purple: #6a4fb3;
+  --rt-bg-gray: rgb(107 109 114 / 0.14);
+  --rt-bg-red: rgb(192 57 43 / 0.15);
+  --rt-bg-orange: rgb(217 119 6 / 0.16);
+  --rt-bg-yellow: rgb(234 179 8 / 0.28);
+  --rt-bg-green: rgb(46 125 87 / 0.16);
+  --rt-bg-blue: rgb(61 107 166 / 0.16);
+  --rt-bg-purple: rgb(106 79 179 / 0.16);
   --file-sheet: #3f9142;
   --file-archive: #d97706;
   --file-media: #8250df;
@@ -470,6 +487,22 @@
   --bubble-out: #2b5278;
   --bubble-out-foreground: #e8e8e6;
   --bubble-out-accent: #9ec7e8;
+  /* Палитра rich-text форматирования (ADR-0063, #720): осветлённые оттенки
+     под тёмную тему (контраст на --card, --bubble-in и --bubble-out). */
+  --rt-text-gray: #9b9ba0;
+  --rt-text-red: #f08074;
+  --rt-text-orange: #f0a868;
+  --rt-text-yellow: #e6c367;
+  --rt-text-green: #78c29b;
+  --rt-text-blue: #86b7ec;
+  --rt-text-purple: #bca9f7;
+  --rt-bg-gray: rgb(155 155 160 / 0.22);
+  --rt-bg-red: rgb(224 92 78 / 0.28);
+  --rt-bg-orange: rgb(224 148 76 / 0.26);
+  --rt-bg-yellow: rgb(220 178 62 / 0.28);
+  --rt-bg-green: rgb(88 176 128 / 0.26);
+  --rt-bg-blue: rgb(96 156 224 / 0.28);
+  --rt-bg-purple: rgb(158 134 236 / 0.28);
   /* Цвета типов файлов — осветлённые тона под тёмные пузыри (#144). */
   --file-pdf: #ff6b61;
   --file-doc: #7aa2f7;

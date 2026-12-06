@@ -210,7 +210,7 @@ export function MediaMessage({
             >
               {hasText ? (
                 <span className="block">
-                  <MessageText text={message.text} />
+                  <MessageText text={message.text} textFormat={message.textFormat} />
                   {hasReactionsRow || entityRow || linkRow ? null : (
                     <MetaGhost message={message} mine={mine} noReceipts={receiptsHidden} />
                   )}

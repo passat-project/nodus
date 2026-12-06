@@ -252,6 +252,7 @@ export function AssistantBody() {
                  микрофон (аудиозапись в будущем); отправка видна всегда, во
                  время прогона в том же слоте — красный «Остановить». */
             emojiPicker={false}
+            formattingEnabled={false}
             alwaysShowSend
             running={running}
             onStop={stop}

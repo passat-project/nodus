@@ -491,6 +491,9 @@ model Message {
   authorId             String    @map("author_id") @db.Uuid
   clientMessageId      String    @map("client_message_id")
   text                 String    @default("")
+  /// Формат текста сообщения (ADR-0063, #720): plain | markdown.
+  /// По умолчанию plain — исторические инженерные сообщения не искажаются.
+  textFormat           String    @default("plain") @map("text_format")
   /// Вид сообщения (#380): text | task_transition | letter_transition | task_action.
   kind                 String    @default("text")
   /// Данные блока по виду сообщения (task_transition: TaskTransitionBlock,

@@ -86,9 +86,22 @@ function renderWindow(open: boolean) {
   );
 }
 
-/** Значение поля «Описание» (формульный слот формы). */
+/** Значение поля «Описание» (визуальный RichTextEditor, #720). */
 function description(): string {
-  return (screen.getByLabelText('Описание') as HTMLTextAreaElement).value;
+  return (screen.getByLabelText('Описание').textContent ?? '').trim();
+}
+
+/** Заменяет текст в визуальном редакторе описания через команды ProseMirror. */
+function setDescription(next: string): void {
+  const el = screen.getByLabelText('Описание');
+  fireEvent.keyDown(el, { key: 'a', ctrlKey: true });
+  if (!next) {
+    fireEvent.keyDown(el, { key: 'Backspace' });
+    return;
+  }
+  fireEvent.paste(el, {
+    clipboardData: { getData: (type: string) => (type === 'text/plain' ? next : '') },
+  });
 }
 
 describe('TaskCreateWindow — формульный префилл (#632, Р12)', () => {
@@ -102,7 +115,7 @@ describe('TaskCreateWindow — формульный префилл (#632, Р12)'
     const { rerender } = renderWindow(true);
     expect(description()).toBe('Из формулы');
 
-    fireEvent.change(screen.getByLabelText('Описание'), { target: { value: '' } });
+    setDescription('');
     expect(description()).toBe('');
 
     // Смена проекта: новый посчитанный префилл приходит новой версией.
@@ -120,7 +133,7 @@ describe('TaskCreateWindow — формульный префилл (#632, Р12)'
   it('переоткрытие окна: прежние метки не мешают префиллу (A8-4)', () => {
     h.prefill = { values: { description: 'Из формулы' }, version: 1 };
     const { rerender } = renderWindow(true);
-    fireEvent.change(screen.getByLabelText('Описание'), { target: { value: 'Ручное' } });
+    setDescription('Ручное');
     expect(description()).toBe('Ручное');
 
     const view = (open: boolean) => (

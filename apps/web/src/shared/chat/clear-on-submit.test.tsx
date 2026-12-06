@@ -371,6 +371,7 @@ describe('пересылка с комментарием — чистка на �
           placeholder: 'Поле ввода',
           focusId: SCOPE,
           conversationId: CONV,
+          formattingEnabled: false,
           onSubmit: () => {},
         }),
       ),

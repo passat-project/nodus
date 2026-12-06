@@ -46,4 +46,10 @@ describe('extractMessageUrls', () => {
     const text = Array.from({ length: 120 }, () => 'https://example.com').join(' ');
     expect(extractMessageUrls(text)).toHaveLength(50);
   });
+
+  it('игнорирует URL внутри inline-кода и fenced-блоков кода (#720)', () => {
+    const text =
+      'Смотри [сайт](https://ok.example.com) и `https://inline.example.com`\n```\nhttps://block.example.com\n```';
+    expect(extractMessageUrls(text)).toEqual(['https://ok.example.com']);
+  });
 });

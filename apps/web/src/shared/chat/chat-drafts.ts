@@ -1,4 +1,10 @@
-import type { ChatMessage, MessageAttachment, ReplyPreview } from '@nodus/contracts';
+import {
+  escapePlainTextToMarkdown,
+  type ChatMessage,
+  type MessageAttachment,
+  type MessageTextFormat,
+  type ReplyPreview,
+} from '@nodus/contracts';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
@@ -51,6 +57,8 @@ export interface PendingAttachment {
 export interface EditDraft {
   messageId: string;
   originalText: string;
+  /** Формат исходного сообщения для чистого превью баннера правки (#720). */
+  originalTextFormat?: MessageTextFormat;
   /** Вложения правимого сообщения на момент входа в правку (#188): отличить
    *  строки сообщения (крестик — локальный detach) от новых загрузок
    *  (крестик — отмена на сервере). */
@@ -90,6 +98,8 @@ export const EMPTY_DRAFT: ChatDraft = {
 export interface DraftsState {
   drafts: Record<string, ChatDraft>;
   setText: (key: string, text: string) => void;
+  /** Обновление текста из визуального редактора (wire-Markdown со встроенными @-чипами, #720). */
+  setRichText: (key: string, text: string) => void;
   /** Вставка чипа упоминания (#228): замена @запроса + регистрация привязки. */
   insertMention: (
     key: string,
@@ -175,6 +185,8 @@ export const useChatDrafts = create<DraftsState>()(
             text,
           })),
         })),
+      setRichText: (key, text) =>
+        set((s) => ({ drafts: patchDraft(s.drafts, key, (d) => ({ ...d, text, mentions: [] })) })),
       insertMention: (key, atStart, atEnd, id, label) => {
         let caret: number | null = null;
         set((s) => ({
@@ -240,14 +252,20 @@ export const useChatDrafts = create<DraftsState>()(
             edit: {
               messageId: message.id,
               originalText: message.text,
+              originalTextFormat: message.textFormat,
               originalIds: message.attachments.map((a) => a.id),
             },
             preEditText: d.edit ? d.preEditText : d.text,
             preEditMentions: d.edit ? d.preEditMentions : (d.mentions ?? []),
-            // Правка открывается ВИДИМЫМ текстом (#228): токены сообщения
-            // разбираются в display + реестр, отправка пересоберёт wire.
-            text: fromWireText(message.text).text,
-            mentions: fromWireText(message.text).mentions,
+            // Правка открывается в расширенном Markdown (#720):
+            // - для markdown-сообщений сохраняется исходная разметка и `@[Имя](user:uuid)`;
+            // - для исторических plain-сообщений спецсимволы экранируются, чтобы
+            //   `> 500 кПа` или `- 150 мм` сохранили буквальный вид.
+            text:
+              message.textFormat === 'markdown'
+                ? message.text
+                : escapePlainTextToMarkdown(message.text),
+            mentions: [],
             // Вложения правимого сообщения — строки окна правки (#188):
             // ready-карточки с серверным DTO (id строки = localId).
             attachments: message.attachments.map((a) => pendingRowFromAttachment(a)),
@@ -320,10 +338,7 @@ export const useChatDrafts = create<DraftsState>()(
             // окна — файлы никуда не ушли) ревочит весь состав.
             const gone = d.attachments.find((a) => a.localId === localId);
             if (gone?.objectUrl) URL.revokeObjectURL(gone.objectUrl);
-            return {
-              ...d,
-              attachments: d.attachments.filter((a) => a.localId !== localId),
-            };
+            return { ...d, attachments: d.attachments.filter((a) => a.localId !== localId) };
           }),
         })),
       reorderAttachments: (key, from, to) =>
@@ -339,16 +354,12 @@ export const useChatDrafts = create<DraftsState>()(
       clearAttachments: (key) =>
         set((s) => ({
           drafts: patchDraft(s.drafts, key, (d) => {
-            for (const gone of d.attachments) {
-              if (gone.objectUrl) URL.revokeObjectURL(gone.objectUrl);
-            }
+            d.attachments.forEach((g) => g.objectUrl && URL.revokeObjectURL(g.objectUrl));
             return { ...d, attachments: [] };
           }),
         })),
       setUrgent: (key, urgent) =>
-        set((s) => ({
-          drafts: patchDraft(s.drafts, key, (d) => ({ ...d, urgent })),
-        })),
+        set((s) => ({ drafts: patchDraft(s.drafts, key, (d) => ({ ...d, urgent })) })),
       restoreFailedSend: (key, failed) =>
         set((s) => ({
           drafts: patchDraft(s.drafts, key, (d) => restoreFailedIntoDraft(d, failed)),

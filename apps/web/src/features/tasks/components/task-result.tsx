@@ -4,10 +4,10 @@ import type { TaskDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
-import { Textarea } from '@nodus/ui/components/textarea';
 
 import { useTaskConversation } from '../../../shared/chat/chat-queries.js';
 import { formatDateTime, withoutPatronymic } from '../../../shared/lib/format.js';
+import { RichTextEditor } from '../../../shared/rich-text/rich-text-editor.js';
 import { TaskResultView } from '../../../shared/tasks/task-result-view.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { useSaveTaskResult } from '../api/task-edit-api.js';
@@ -52,25 +52,19 @@ export function TaskResultSection({ task }: { task: TaskDetail }) {
       </div>
       {draft !== null ? (
         <div className="mt-2 flex flex-col gap-2">
-          <Textarea
+          <RichTextEditor
             autoFocus
             value={draft}
             maxLength={5000}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit();
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                e.stopPropagation();
-                setDraft(null);
-              }
-            }}
+            onChange={setDraft}
+            onSubmitShortcut={submit}
+            onCancelShortcut={() => setDraft(null)}
             placeholder={ui.tasks.resultPlaceholder}
-            aria-label={ui.tasks.result}
-            className="max-h-48 min-h-20 resize-none overflow-y-auto text-sm leading-relaxed"
+            ariaLabel={ui.tasks.result}
+            minHeightClass="min-h-20"
           />
           <div className="flex items-center gap-2">
-            <Button size="sm" onClick={submit} disabled={save.isPending}>
+            <Button size="sm" onClick={submit} disabled={save.isPending || draft.length > 5000}>
               {ui.common.save}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>
