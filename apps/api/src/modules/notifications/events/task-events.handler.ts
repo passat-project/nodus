@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { TASK_EVENTS, type DomainEvent } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
@@ -9,6 +9,7 @@ import { KIND_PRIORITY } from '../priority-resolver.js';
 import { NotificationsRepository } from '../notifications.repository.js';
 import { NotificationsService } from '../notifications.service.js';
 import { taskNotices } from '../task-notifications.js';
+import { UrgentRepeatQueue } from '../urgent-repeat.queue.js';
 import { dispatchCreatedNotifications } from './dispatch-batch.helper.js';
 
 /**
@@ -25,6 +26,7 @@ class TaskNotificationWriter {
     private readonly eventBus: EventBus,
     private readonly featureFlags: FeatureFlagService,
     private readonly notifications: NotificationsService,
+    @Optional() private readonly repeats?: UrgentRepeatQueue,
   ) {}
 
   async write(event: DomainEvent<Record<string, unknown>>): Promise<void> {
@@ -33,7 +35,7 @@ class TaskNotificationWriter {
     if (typeof taskId !== 'string') return;
     const notices = taskNotices(event.type, event.payload, event.actorId);
     if (notices.length === 0) return;
-    await this.txRunner.run(async (tx) => {
+    const urgentIds = await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
         notices.map((n) => ({
           id: randomUUID(),
@@ -54,7 +56,7 @@ class TaskNotificationWriter {
         })),
         tx,
       );
-      await dispatchCreatedNotifications({
+      return dispatchCreatedNotifications({
         tx,
         created,
         service: this.notifications,
@@ -66,6 +68,9 @@ class TaskNotificationWriter {
         aggregateId: taskId,
       });
     });
+    for (const notificationId of urgentIds) {
+      await this.repeats?.enqueue(notificationId);
+    }
   }
 }
 

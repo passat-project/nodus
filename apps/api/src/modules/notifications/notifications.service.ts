@@ -132,32 +132,38 @@ export class NotificationsService {
     return !isDndActive(await this.settingsForDelivery(userId), at);
   }
 
-  /** Пакетный гейт DND (#1278): кэш в памяти, промахи грузятся одним `readSettingsBatch`. */
+  /** Пакетный гейт DND (#1278): кэш-хиты и промахи фиксируются в локальной Map до `await`. */
   async shouldDeliverBatch(
     items: ReadonlyArray<{ userId: string; priority: string }>,
     at: Date = new Date(),
   ): Promise<boolean[]> {
     const now = Date.now();
-    const missIds: string[] = [];
+    const resolved = new Map<string, NotificationSettings>();
+    const missSet = new Set<string>();
     for (const item of items) {
-      if (item.priority === 'urgent') continue;
+      if (item.priority === 'urgent' || resolved.has(item.userId)) continue;
       const cached = this.settingsCache.get(item.userId);
-      if (!cached || cached.until <= now) missIds.push(item.userId);
+      if (cached && cached.until > now) resolved.set(item.userId, cached.settings);
+      else missSet.add(item.userId);
     }
-    if (missIds.length > 0) {
-      const loaded = await this.repo.readSettingsBatch(missIds);
-      if (this.settingsCache.size >= SETTINGS_CACHE_MAX) this.settingsCache.clear();
-      for (const uid of new Set(missIds)) {
-        this.settingsCache.set(uid, {
-          until: now + SETTINGS_TTL_MS,
-          settings: loaded.get(uid) ?? DEFAULT_SETTINGS,
-        });
+    if (missSet.size > 0) {
+      const uniqueMisses = [...missSet];
+      const loaded = await this.repo.readSettingsBatch(uniqueMisses);
+      if (this.settingsCache.size + uniqueMisses.length > SETTINGS_CACHE_MAX) {
+        this.settingsCache.clear();
+      }
+      for (const uid of uniqueMisses) {
+        const settings = loaded.get(uid) ?? DEFAULT_SETTINGS;
+        resolved.set(uid, settings);
+        if (this.settingsCache.size < SETTINGS_CACHE_MAX) {
+          this.settingsCache.set(uid, { until: now + SETTINGS_TTL_MS, settings });
+        }
       }
     }
     return items.map((item) =>
       item.priority === 'urgent'
         ? true
-        : !isDndActive(this.settingsCache.get(item.userId)?.settings ?? DEFAULT_SETTINGS, at),
+        : !isDndActive(resolved.get(item.userId) ?? DEFAULT_SETTINGS, at),
     );
   }
 

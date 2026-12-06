@@ -303,6 +303,29 @@ describe('routeEnvelope', () => {
     });
   });
 
+  it('notification.dispatch_batch (#1278): ограничивает обход 200 элементами и отбрасывает массивы', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const items = [
+      [],
+      { snapshot: [], attempt: 0, seq: 1 },
+      ...Array.from({ length: 205 }, (_, i) => ({
+        snapshot: { notificationId: `n-${i}`, userId: USER_A, priority: 'low' },
+        attempt: 0,
+        seq: i + 10,
+      })),
+    ];
+    try {
+      await routeEnvelope(io, store, envelope('notification.dispatch_batch', { items }));
+      // Первые 2 элемента из 200 невалидны (массивы) → доставлены строго оставшиеся 198, лишние >200 обрезаны.
+      expect(calls).toHaveLength(198);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   it('notification.read/acked: user-комната из payload.userId', async () => {
     const { io, calls } = fakeIo();
     const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };

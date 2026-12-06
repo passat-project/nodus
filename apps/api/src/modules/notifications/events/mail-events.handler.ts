@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { CORRESPONDENCE_EVENTS, Permission, type DomainEvent } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
@@ -12,6 +12,7 @@ import {
 import { KIND_PRIORITY } from '../priority-resolver.js';
 import { NotificationsRepository } from '../notifications.repository.js';
 import { NotificationsService } from '../notifications.service.js';
+import { UrgentRepeatQueue } from '../urgent-repeat.queue.js';
 import { dispatchCreatedNotifications } from './dispatch-batch.helper.js';
 
 /**
@@ -31,6 +32,7 @@ class MailNotificationWriter {
     private readonly featureFlags: FeatureFlagService,
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
     private readonly notifications: NotificationsService,
+    @Optional() private readonly repeats?: UrgentRepeatQueue,
   ) {}
 
   async write(
@@ -45,7 +47,7 @@ class MailNotificationWriter {
     if (!(await this.featureFlags.isEnabled('notifications'))) return;
     const holders = await this.membership.holdersOf(Permission.CORRESPONDENCE_REGISTER);
     if (holders.length === 0) return;
-    await this.txRunner.run(async (tx) => {
+    const urgentIds = await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(
         holders.map((holder) => ({
           id: randomUUID(),
@@ -66,7 +68,7 @@ class MailNotificationWriter {
         })),
         tx,
       );
-      await dispatchCreatedNotifications({
+      return dispatchCreatedNotifications({
         tx,
         created,
         service: this.notifications,
@@ -78,6 +80,9 @@ class MailNotificationWriter {
         aggregateId: notice.sourceId,
       });
     });
+    for (const notificationId of urgentIds) {
+      await this.repeats?.enqueue(notificationId);
+    }
   }
 }
 

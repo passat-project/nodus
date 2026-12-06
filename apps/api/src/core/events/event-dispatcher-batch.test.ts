@@ -131,4 +131,31 @@ describe('EventDispatcher: пакетный дедуп и drain-цикл (#1278)
     expect(failSetup.prisma.event.findMany).toHaveBeenCalledTimes(1);
     expect(failSetup.prisma.event.updateMany).not.toHaveBeenCalled();
   });
+
+  it('упавшее событие исключается из следующих страниц того же drain-прохода (не сжигает FREE_RETRIES за 1 мс)', async () => {
+    const failing = new BatchTaskHandler();
+    failing.handle.mockRejectedValue(new Error('transient'));
+    const page1 = [
+      { ...BASE_EVENT, id: 'fail-1', type: 'task.created' },
+      ...Array.from({ length: 99 }, (_, i) => ({
+        ...BASE_EVENT,
+        id: `ok-${i}`,
+        type: 'notification.dispatch_batch',
+      })),
+    ];
+    let call = 0;
+    const prisma = createBatchPrisma(() => (call++ === 0 ? page1 : []));
+    const { dispatcher } = createDispatcher([failing], prisma);
+
+    await dispatcher.dispatchPending();
+
+    expect(failing.handle).toHaveBeenCalledTimes(1);
+    expect(prisma.event.findMany).toHaveBeenCalledTimes(2);
+    // Вторая страница drain-прохода явно исключила упавшее событие `fail-1`.
+    expect(prisma.event.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: { publishedAt: null, id: { notIn: ['fail-1'] } },
+      }),
+    );
+  });
 });

@@ -56,10 +56,10 @@ export async function preflightChatEpisodeDocs(
       hasProjectionLag: false,
     };
   }
-  const status = await chunksRepo.findDocIndexStatus(
-    'message',
-    toEmbed.map((chunk) => chunk.sourceId),
-  );
+  // Проверяем `confidential` по всем сообщениям кластера (не только по якорному `sourceId`),
+  // чтобы в микро-окне смены приватности текст не попал даже в `embedDocuments` (ADR-0050, #1278).
+  const checkIds = toEmbed.flatMap((chunk) => [chunk.sourceId, ...(chunk.clusterMessageIds ?? [])]);
+  const status = await chunksRepo.findDocIndexStatus('message', checkIds);
   if (status.confidential.size > 0) return { confidential: true };
   const readyToEmbed = toEmbed.filter((chunk) => status.ready.has(chunk.sourceId));
   if (readyToEmbed.length === 0) {

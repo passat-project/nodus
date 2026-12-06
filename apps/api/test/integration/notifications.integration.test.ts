@@ -156,6 +156,13 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(envelope).not.toBeNull();
       publishedIds.push(envelope!.id);
 
+      // #1278: 2 получателя (Bob + Carol) ушли одним пакетным событием `notification.dispatch_batch`,
+      // а в `notification_deliveries` (D6/C11) первичная ws-доставка записана обоим.
+      const batchEvents = await prisma.event.count({
+        where: { type: 'notification.dispatch_batch', actorId: alice.id },
+      });
+      expect(batchEvents).toBeGreaterThanOrEqual(1);
+
       // D6/C11: журнал доставок фиксирует канал ws.
       const notifId = (envelope!.envelope.payload as { snapshot: { notificationId: string } })
         .snapshot.notificationId;

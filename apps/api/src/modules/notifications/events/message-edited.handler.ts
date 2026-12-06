@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import type { DomainEvent, DomainEventHandler } from '@nodus/contracts';
 
 import { EventBus } from '../../../core/events/event-bus.js';
@@ -7,6 +7,7 @@ import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.ser
 import { PinoLogger } from 'nestjs-pino';
 import { NotificationsRepository } from '../notifications.repository.js';
 import { NotificationsService } from '../notifications.service.js';
+import { UrgentRepeatQueue } from '../urgent-repeat.queue.js';
 import { dispatchCreatedNotifications } from './dispatch-batch.helper.js';
 
 interface MessageEditedPayload {
@@ -43,6 +44,7 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
     private readonly eventBus: EventBus,
     private readonly featureFlags: FeatureFlagService,
     private readonly logger: PinoLogger,
+    @Optional() private readonly repeats?: UrgentRepeatQueue,
   ) {
     this.logger.setContext(MessageEditedHandler.name);
   }
@@ -85,13 +87,13 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
     if (inserts.length === 0) return;
     const actorName = await this.service.actorName(payload.authorId);
 
-    await this.txRunner.run(async (tx) => {
+    const urgentIds = await this.txRunner.run(async (tx) => {
       const created = await this.repo.createFromEvent(inserts, tx);
       if (created.length === 0) {
         this.logger.debug({ eventId: event.id }, 'message_edited: all duplicates skipped');
-        return;
+        return [];
       }
-      await dispatchCreatedNotifications({
+      return dispatchCreatedNotifications({
         tx,
         created,
         service: this.service,
@@ -102,5 +104,8 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
         aggregateId: payload.messageId!,
       });
     });
+    for (const notificationId of urgentIds) {
+      await this.repeats?.enqueue(notificationId);
+    }
   }
 }

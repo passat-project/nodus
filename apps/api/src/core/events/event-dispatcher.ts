@@ -104,10 +104,13 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
    * `event_deliveries` и пакетной пометкой `publishedAt`.
    */
   private async runPass(): Promise<void> {
+    // События, упавшие в текущем проходе, не повторяем мгновенно внутри drain-цикла —
+    // их FREE_RETRIES отработают на следующих тиках поллера (250 мс), не сгорая за 1 мс (#1278).
+    const failedInPass = new Set<string>();
     for (let batchIndex = 0; batchIndex < DISPATCHER_MAX_DRAIN_BATCHES; batchIndex += 1) {
-      const deferred = this.deferredIds(Date.now());
+      const excluded = [...new Set([...this.deferredIds(Date.now()), ...failedInPass])];
       const pending = await this.prisma.event.findMany({
-        where: { publishedAt: null, ...(deferred.length > 0 ? { id: { notIn: deferred } } : {}) },
+        where: { publishedAt: null, ...(excluded.length > 0 ? { id: { notIn: excluded } } : {}) },
         // Детерминированный порядок (I7): глобальная последовательность БД.
         orderBy: { seq: 'asc' },
         take: DISPATCHER_BATCH_SIZE,
@@ -131,6 +134,7 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
           deliveredByEvent?.get(event.id) ?? null,
         );
         if (done) completedIds.push(event.id);
+        else failedInPass.add(event.id);
       }
 
       await this.markPublished(completedIds);

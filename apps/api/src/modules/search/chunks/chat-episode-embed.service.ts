@@ -22,7 +22,10 @@ import {
 } from './chat-episode-embed.helpers.js';
 import { preflightChatEpisodeDocs, selectReusableChatChunks } from './chat-episode-preflight.js';
 import type { PreparedSearchChunk } from './search-chunker.js';
-import { SearchChunksRepository } from './search-chunks.repository.js';
+import {
+  SearchChunkProjectionLagError,
+  SearchChunksRepository,
+} from './search-chunks.repository.js';
 import type { ProcessSourceEmbedResult } from './search-embed.service.js';
 
 /** Максимум автоматических TOCTOU-повторов при конкурентном обновлении беседы без готовых окон. */
@@ -240,15 +243,24 @@ export class ChatEpisodeEmbedService {
         chatReader: this.chatReader,
         logger: this.logger,
         computeVectors: (toEmbed, cache, sig) => this.computeVectors(toEmbed, cache, sig),
-        processThread: (convId, rootId, sig) =>
-          this.processChatEpisode(
+        processThread: async (convId, rootId, sig) => {
+          const res = await this.processChatEpisode(
             {
               conversationId: convId,
               threadRootId: rootId,
               maxChunksPerPass: Number.POSITIVE_INFINITY,
             },
             sig,
-          ),
+          );
+          // При неполном проходе треда (лаг проекции или TOCTOU) не даём бэкфиллу поставить
+          // постоянный водяной знак `markChatBackfillCompleted` — повторяем через BullMQ (#1278).
+          if (res.hasMore) {
+            throw new SearchChunkProjectionLagError(
+              `Chat thread backfill incomplete for ${convId}:${rootId}, retrying without watermark`,
+            );
+          }
+          return res;
+        },
       },
       conversationId,
       signal,

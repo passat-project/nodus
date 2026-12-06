@@ -213,4 +213,37 @@ describe('NotificationsService.shouldDeliver: DND (#1142)', () => {
     expect(second).toEqual([false, true]);
     expect(batchRepo.readSettingsBatch).toHaveBeenCalledTimes(1);
   });
+
+  it('#1278: shouldDeliverBatch сохраняет DND кэш-хитов при конкурентном updateSettings и переполнении кэша', async () => {
+    const HIT_DND = '99999999-9999-9999-9999-999999999901';
+    const MISS_U = '99999999-9999-9999-9999-999999999902';
+    const dndAllDay = { dndEnabled: true, dndStart: '00:00', dndEnd: '23:59' };
+    const batchRepo = {
+      readSettings: vi.fn().mockResolvedValue(dndAllDay),
+      upsertSettings: vi.fn().mockResolvedValue(dndAllDay),
+      readSettingsBatch: vi.fn(),
+    };
+    const batchSvc = new NotificationsService(
+      batchRepo as never,
+      txRunner as never,
+      { emit: vi.fn() } as never,
+      {} as never,
+      {} as never,
+    );
+
+    // Прогреваем кэш для HIT_DND с включённым DND.
+    await expect(batchSvc.shouldDeliver(HIT_DND, 'high')).resolves.toBe(false);
+
+    // Во время `await readSettingsBatch` происходит конкурентный PATCH (удаляет HIT_DND из кэша).
+    batchRepo.readSettingsBatch.mockImplementationOnce(async () => {
+      await batchSvc.updateSettings(HIT_DND, { dndEnabled: true });
+      return new Map();
+    });
+    const flags = await batchSvc.shouldDeliverBatch([
+      { userId: HIT_DND, priority: 'high' },
+      { userId: MISS_U, priority: 'high' },
+    ]);
+    // HIT_DND НЕ потерял DND (не скатился в DEFAULT_SETTINGS) даже после очистки записи кэша.
+    expect(flags).toEqual([false, true]);
+  });
 });

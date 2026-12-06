@@ -405,20 +405,21 @@ export class NotificationsRepository {
     `);
   }
 
-  /** Пакетная запись доставок в журнал (1 multi-row INSERT вместо N транзакций, #1278). */
+  /** Пакетная запись доставок в журнал через UNNEST (3 bind-параметра на любой размер батча, #1278). */
   async recordDeliveriesBatch(
     items: ReadonlyArray<{ notificationId: string; channel: 'ws' | 'repeat'; attempt: number }>,
     tx?: TransactionClient,
   ): Promise<void> {
     if (items.length === 0) return;
     const client = tx ?? this.prisma;
-    const values = items.map(
-      (item) =>
-        Prisma.sql`(gen_random_uuid(), ${item.notificationId}::uuid, ${item.channel}, ${item.attempt})`,
-    );
+    const ids = items.map((item) => item.notificationId);
+    const channels = items.map((item) => item.channel);
+    const attempts = items.map((item) => item.attempt);
     await client.$executeRaw(Prisma.sql`
       INSERT INTO notification_deliveries (id, notification_id, channel, attempt)
-      VALUES ${Prisma.join(values)}
+      SELECT gen_random_uuid(), t.notification_id, t.channel, t.attempt
+      FROM UNNEST(${ids}::uuid[], ${channels}::text[], ${attempts}::int[])
+        AS t(notification_id, channel, attempt)
     `);
   }
 
