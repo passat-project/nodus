@@ -67,16 +67,28 @@ export function EmployeesPageHeader({
     );
   }
 
+  if (isMobile) {
+    return (
+      <div className="shrink-0">
+        <ListToolbar
+          className="min-w-0 flex-1"
+          toolbar={toolbar}
+          defs={filterDefs}
+          mobileSecondary={null}
+          mobileCount={staffCount}
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="flex min-h-14 shrink-0 items-center gap-2 px-3 py-2 md:h-14 md:gap-3 md:pr-0 md:pl-6 md:py-0">
-      {!isMobile ? (
-        <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
-          {ui.employees.title}
-          <span className="ml-2 align-middle font-mono text-label-lg font-normal text-muted-foreground tabular-nums">
-            {staffCount}
-          </span>
-        </h1>
-      ) : null}
+    <div className="flex h-14 shrink-0 items-center gap-3 pr-0 pl-6">
+      <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
+        {ui.employees.title}
+        <span className="ml-2 align-middle font-mono text-label-lg font-normal text-muted-foreground tabular-nums">
+          {staffCount}
+        </span>
+      </h1>
       <ListToolbar
         className="min-w-0 flex-1 px-0"
         toolbar={toolbar}
@@ -89,7 +101,7 @@ export function EmployeesPageHeader({
             </Button>
           ) : undefined
         }
-        right={!isMobile ? <ViewSettings viewKey="directory.employees" defs={defs} /> : undefined}
+        right={<ViewSettings viewKey="directory.employees" defs={defs} />}
       />
     </div>
   );

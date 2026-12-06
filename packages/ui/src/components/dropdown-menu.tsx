@@ -2,6 +2,7 @@ import * as React from 'react';
 import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui';
 
 import { cn } from '#lib/utils';
+import { useMobileSheetMode } from '#lib/use-mobile-sheet';
 import { CheckIcon, ChevronRightIcon } from 'lucide-react';
 
 function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
@@ -24,20 +25,32 @@ function DropdownMenuContent({
   className,
   align = 'start',
   sideOffset = 4,
+  children,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
+  const mobileSheet = useMobileSheetMode();
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
-        sideOffset={sideOffset}
+        data-mobile-sheet={mobileSheet ? 'true' : undefined}
+        sideOffset={mobileSheet ? 0 : sideOffset}
         align={align}
         className={cn(
           'z-[70] max-h-(--radix-dropdown-menu-content-available-height) w-(--radix-dropdown-menu-trigger-width) min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-xl bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:overflow-hidden data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          mobileSheet && 'flex flex-col gap-0.5 p-2',
           className,
         )}
         {...props}
-      />
+      >
+        {mobileSheet ? (
+          <div
+            aria-hidden
+            className="mx-auto mt-1.5 mb-2 h-1 w-9 shrink-0 rounded-full bg-border"
+          />
+        ) : null}
+        {children}
+      </DropdownMenuPrimitive.Content>
     </DropdownMenuPrimitive.Portal>
   );
 }

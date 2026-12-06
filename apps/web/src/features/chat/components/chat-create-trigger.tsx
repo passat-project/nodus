@@ -11,17 +11,23 @@ import {
 
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
+import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import type { CreateConversationKind } from './chat-create-dialog.js';
 
 /**
  * Кнопка создания нового чата/канала в списке бесед (#96, #1283):
- * на десктопе — компактный `DropdownMenu`, на телефоне (`< 768px`) —
- * полноширинный Bottom Sheet снизу экрана с крупными пунктами (≥ 48px).
+ * - на десктопе — компактный `DropdownMenu` справа от поиска;
+ * - на телефоне (`< 768px`) — полупрозрачный FAB `+` в правом нижнем углу
+ *   (или кнопка-триггер, если передан `variant="inline"`), открывающий
+ *   полноширинный Bottom Sheet снизу экрана с крупными пунктами (≥ 48px).
  */
 export function ChatCreateTrigger({
   onSelectKind,
+  variant = 'inline',
 }: {
   onSelectKind: (kind: CreateConversationKind) => void;
+  /** `fab` — полупрозрачная кнопка `+` внизу справа; `inline` — кнопка в шапке. */
+  variant?: 'inline' | 'fab';
 }) {
   const isMobile = useIsMobile();
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -49,7 +55,11 @@ export function ChatCreateTrigger({
   if (isMobile) {
     return (
       <>
-        {button}
+        {variant === 'fab' ? (
+          <MobileFab label={ui.chat.createChat} onClick={() => setSheetOpen(true)} />
+        ) : (
+          button
+        )}
         <AdaptiveSheet
           open={sheetOpen}
           onOpenChange={setSheetOpen}

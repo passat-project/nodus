@@ -1,9 +1,8 @@
 import { useMemo } from 'react';
-import { CalendarOff, ChevronLeft, ChevronRight, Plus, Search } from 'lucide-react';
+import { CalendarOff, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
 import { ABSENCE_TYPES, ui, type Absence, type UserListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@nodus/ui/components/empty';
-import { Input } from '@nodus/ui/components/input';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -11,6 +10,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { ABSENCE_ICONS, absenceTone } from '../../../shared/absences/absence-visual.js';
 import { formatDate } from '../../../shared/lib/format.js';
+import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import type { TimelineGroup } from '../lib/timeline-rows.js';
 
@@ -166,60 +166,68 @@ export function MobileAbsencesView({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {/* Шапка: навигация периода + кнопка «Создать» + поиск */}
-      <div className="flex shrink-0 flex-col gap-2 border-b border-border bg-card px-3 py-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={ui.absences.prevPeriod}
-              className="size-9 shrink-0"
-              onClick={() => onShiftPeriod(-1)}
-            >
-              <ChevronLeft className="size-4" />
-            </Button>
-            <button
-              type="button"
-              onClick={onToday}
-              className="min-w-0 truncate rounded-md px-2 py-1 text-sm font-medium text-foreground hover:bg-accent"
-            >
-              {periodLabel}
-            </button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={ui.absences.nextPeriod}
-              className="size-9 shrink-0"
-              onClick={() => onShiftPeriod(1)}
-            >
-              <ChevronRight className="size-4" />
-            </Button>
-          </div>
-
-          <Button type="button" size="sm" onClick={onCreate} className="h-9 shrink-0">
-            <Plus data-icon="inline-start" />
-            {ui.common.create}
+    <div className="relative flex h-full min-h-0 flex-col">
+      {/* Компактная 1-строчная шапка: навигация периода + полноценная строка поиска */}
+      <div className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-2">
+        <div className="flex shrink-0 items-center gap-0.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={ui.absences.prevPeriod}
+            className="size-9 shrink-0"
+            onClick={() => onShiftPeriod(-1)}
+          >
+            <ChevronLeft className="size-4" />
+          </Button>
+          <button
+            type="button"
+            onClick={onToday}
+            className="max-w-32 truncate rounded-lg px-1.5 py-1.5 text-sm font-medium text-foreground active:bg-accent"
+          >
+            {periodLabel}
+          </button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={ui.absences.nextPeriod}
+            className="size-9 shrink-0"
+            onClick={() => onShiftPeriod(1)}
+          >
+            <ChevronRight className="size-4" />
           </Button>
         </div>
 
-        <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
+        <div
+          className={cn(
+            'flex h-10 min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-input bg-background/50 pr-1 pl-2.5 transition-colors',
+            'focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/30',
+          )}
+        >
+          <Search className="pointer-events-none size-4 shrink-0 text-muted-foreground" />
+          <input
             value={query}
             onChange={(event) => onQueryChange(event.target.value)}
             placeholder={ui.common.search}
             aria-label={ui.common.search}
-            className="h-9 pl-8"
+            className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           />
+          {query ? (
+            <button
+              type="button"
+              onClick={() => onQueryChange('')}
+              aria-label={ui.filters.reset}
+              className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground active:bg-accent active:text-foreground"
+            >
+              <X className="size-4" strokeWidth={1.75} />
+            </button>
+          ) : null}
         </div>
       </div>
 
       {/* Список отсутствий */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-24">
         {isLoading ? (
           <div className="flex flex-col gap-2.5">
             {[0, 1, 2, 3].map((i) => (
@@ -260,6 +268,7 @@ export function MobileAbsencesView({
           </div>
         )}
       </div>
+      <MobileFab label={ui.common.create} onClick={onCreate} />
     </div>
   );
 }

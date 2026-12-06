@@ -9,6 +9,7 @@ import { toast } from 'sonner';
 import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { ApiError } from '../../../../shared/api-client.js';
 import { lettersKeys } from '../../../../shared/api/letters-keys.js';
+import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { gateReasonsText } from '../../../../shared/tasks/transition-error.js';
 import { stageTone } from '../../../../shared/ui/board/stage-tone.js';
 import {
@@ -71,6 +72,7 @@ export function LetterActionBar({
   onInvite: () => void;
   onDeleteSpam: () => void;
 }) {
+  const isMobile = useIsMobile();
   const { data: transitions } = useLetterTransitions(letter.id);
   const runner = useLetterTransitionRunner(letter);
   const actionRunner = useLetterActionRunner(letter);
@@ -182,7 +184,10 @@ export function LetterActionBar({
         className={cn(
           btn,
           main
-            ? 'min-w-0 bg-primary text-primary-foreground hover:bg-primary-hover'
+            ? cn(
+                'min-w-0 bg-primary text-primary-foreground hover:bg-primary-hover',
+                isMobile && 'h-10 flex-1 justify-center rounded-lg',
+              )
             : 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground @max-[580px]:hidden',
           dimmed(t) && 'opacity-50',
         )}
@@ -199,12 +204,13 @@ export function LetterActionBar({
   return (
     // gap-1: при типовой ширине левой зоны (1600px экрана) в бар влезают все
     // подписи маршрута без обрезки — замер живого DOM (#56 редизайн).
-    <div className="flex w-full min-w-0 items-center gap-1">
+    <div className={cn('flex w-full min-w-0 items-center', isMobile ? 'gap-2' : 'gap-1')}>
       {runner.dialog}
       {closed ? (
         <span
           className={cn(
-            'inline-flex h-8 shrink-0 items-center gap-2 rounded-md border px-3 text-sm font-medium',
+            'inline-flex shrink-0 items-center gap-2 rounded-md border px-3 text-sm font-medium',
+            isMobile ? 'h-10 flex-1 justify-center rounded-lg' : 'h-8',
             stageTone[letter.stage.color].chip,
           )}
         >
@@ -245,7 +251,7 @@ export function LetterActionBar({
         onInvite={onInvite}
         onDeleteSpam={onDeleteSpam}
       />
-      <span className="ml-auto" />
+      {!isMobile ? <span className="ml-auto" /> : null}
       {letter.access.canReply ? (
         <button
           type="button"
@@ -253,11 +259,15 @@ export function LetterActionBar({
           title={ui.letters.outgoing.replyButton}
           className={cn(
             btn,
-            'border border-border text-foreground hover:bg-accent @max-[580px]:px-2',
+            isMobile
+              ? 'size-10 justify-center rounded-lg border border-border px-0 text-foreground active:bg-accent'
+              : 'border border-border text-foreground hover:bg-accent @max-[580px]:px-2',
           )}
         >
           <Reply className="size-4 shrink-0" strokeWidth={1.75} />
-          <span className="@max-[640px]:hidden">{ui.letters.outgoing.replyButton}</span>
+          {!isMobile ? (
+            <span className="@max-[640px]:hidden">{ui.letters.outgoing.replyButton}</span>
+          ) : null}
         </button>
       ) : null}
       <LetterActionModals

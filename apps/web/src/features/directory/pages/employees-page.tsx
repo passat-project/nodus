@@ -9,6 +9,7 @@ import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placeholder.js';
+import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { DataTable } from '../../../shared/views/data-table.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import {
@@ -198,6 +199,11 @@ export function EmployeesPage() {
     openCard({ kind: 'employee', id: user.id }, rowEl.getBoundingClientRect());
   }
 
+  const openInvite = (departmentId: string | null = null) => {
+    setInviteDepartmentId(departmentId);
+    setInviteOpen(true);
+  };
+
   // На мобильном граф оргструктуры заменяем понятной заглушкой со ссылкой на список сотрудников (#1283).
   if (isMobile && tab === 'structure') {
     return <DesktopOnlyPlaceholder sectionTitle={ui.employees.structure} showEmployeesLink />;
@@ -216,10 +222,7 @@ export function EmployeesPage() {
         toolbar={toolbar}
         filterDefs={filterDefs}
         defs={defs}
-        onInvite={() => {
-          setInviteDepartmentId(null);
-          setInviteOpen(true);
-        }}
+        onInvite={() => openInvite()}
         onTogglePositions={togglePositions}
         onPickDepartment={pickDepartment}
         onPickEmployee={pickEmployee}
@@ -276,10 +279,7 @@ export function EmployeesPage() {
           activeDepartmentIds={activeIds}
           highlightUserId={highlightUserId}
           topShift={topShift}
-          onInvite={(departmentId) => {
-            setInviteDepartmentId(departmentId);
-            setInviteOpen(true);
-          }}
+          onInvite={(departmentId) => openInvite(departmentId)}
           onEdit={(node) => setDeptDialog({ open: true, parentId: null, editing: node })}
           onTransfer={setTransferNode}
           onDelete={setDeleteNode}
@@ -295,6 +295,9 @@ export function EmployeesPage() {
           canManage={canManage}
           onClose={() => setRightPanel('dept')}
         />
+      ) : null}
+      {isMobile && tab === 'list' && canManage ? (
+        <MobileFab label={ui.employees.invite} onClick={() => openInvite()} />
       ) : null}
       <InviteDialog
         open={inviteOpen}

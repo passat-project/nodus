@@ -66,7 +66,7 @@ export function MobileTaskListView({
   }
 
   return (
-    <div ref={containerRef} className="h-full overflow-y-auto px-3 py-2.5">
+    <div ref={containerRef} className="h-full overflow-y-auto px-3 pt-2.5 pb-24">
       <div className="flex flex-col gap-2.5">
         {tasks.map((task) => {
           const tone = stageTone[task.stage.color] ?? stageTone.neutral;
@@ -106,9 +106,9 @@ export function MobileTaskListView({
                 {task.title}
               </p>
 
-              {/* Нижняя мета-строка: исполнитель, срок, время и счётчик чата */}
-              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 pt-0.5">
-                <div className="flex min-w-0 items-center gap-2">
+              {/* Нижняя мета-строка: исполнитель (без искусственного потолка ширины), срок, время и чат */}
+              <div className="flex min-w-0 items-center justify-between gap-2 pt-0.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
                   {task.assignee ? (
                     <span className="flex min-w-0 items-center gap-1.5">
                       <PersonAvatar
@@ -117,7 +117,7 @@ export function MobileTaskListView({
                         decorative
                         className="size-6 shrink-0"
                       />
-                      <span className="max-w-32 truncate text-xs text-muted-foreground">
+                      <span className="min-w-0 truncate text-xs text-muted-foreground">
                         {task.assignee.displayName}
                       </span>
                     </span>

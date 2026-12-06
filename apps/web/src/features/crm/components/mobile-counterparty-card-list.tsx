@@ -72,7 +72,7 @@ export function MobileCounterpartyCardList({
   }
 
   return (
-    <div ref={containerRef} className="h-full overflow-y-auto px-3 py-2.5">
+    <div ref={containerRef} className="h-full overflow-y-auto px-3 pt-2.5 pb-24">
       <div className="flex flex-col gap-2">
         {items.map((item) => (
           <button

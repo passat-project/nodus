@@ -9,6 +9,7 @@ import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { CardTabToolbar } from '../../../shared/ui/entity-card/card-tab-toolbar.js';
+import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import type { ActiveListFilter } from '../../../shared/views/list-filters.js';
 import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
@@ -56,16 +57,17 @@ export function ProjectTasksTab({ projectId }: { projectId: string }) {
   );
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
       {/* БЕЗ border-b (канон раунда 6 + вердикт владельца 12.09.2026): линия
           под тулбаром читалась «полоской под поиском»; вкладки-списки
           карточек и журналы — одинаково без неё. */}
       <CardTabToolbar>
         <ListToolbar
-          className="min-w-0 flex-1 px-0"
+          className={isMobile ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-0'}
           toolbar={toolbar}
           defs={defs}
           builtinPresets={taskBuiltinPresets}
+          mobileSecondary={null}
           left={
             <div className="flex items-center gap-2">
               {/* Закон кнопки создания (вердикт 15.09.2026): первичное действие
@@ -108,12 +110,15 @@ export function ProjectTasksTab({ projectId }: { projectId: string }) {
         />
       </CardTabToolbar>
       <div className="min-h-0 flex-1">
-        {view === 'list' ? (
+        {isMobile || view === 'list' ? (
           <ProjectTaskList projectId={projectId} filter={filter} search={search} />
         ) : (
           <ProjectKanban projectId={projectId} filter={filter} search={search} />
         )}
       </div>
+      {isMobile ? (
+        <MobileFab label={ui.tasks.createTask} onClick={() => openTaskCreate({ projectId })} />
+      ) : null}
     </div>
   );
 }

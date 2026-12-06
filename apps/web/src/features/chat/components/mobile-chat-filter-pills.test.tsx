@@ -29,4 +29,35 @@ describe('MobileChatFilterPills', () => {
     fireEvent.click(screen.getByRole('tab', { name: new RegExp(ui.chat.tabTaskChats) }));
     expect(onTabChange).toHaveBeenCalledWith('tasks');
   });
+
+  it('рендерит полноценную строку поиска под вкладками и очищает ввод кнопкой сброса', () => {
+    const onQueryChange = vi.fn();
+    const { rerender } = render(
+      <MobileChatFilterPills
+        tab="chats"
+        chatsUnread={0}
+        entitiesUnread={0}
+        onTabChange={vi.fn()}
+        query=""
+        onQueryChange={onQueryChange}
+      />,
+    );
+
+    const input = screen.getByPlaceholderText(ui.common.search);
+    fireEvent.change(input, { target: { value: 'Анна' } });
+    expect(onQueryChange).toHaveBeenCalledWith('Анна');
+
+    rerender(
+      <MobileChatFilterPills
+        tab="chats"
+        chatsUnread={0}
+        entitiesUnread={0}
+        onTabChange={vi.fn()}
+        query="Анна"
+        onQueryChange={onQueryChange}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: ui.filters.reset }));
+    expect(onQueryChange).toHaveBeenCalledWith('');
+  });
 });

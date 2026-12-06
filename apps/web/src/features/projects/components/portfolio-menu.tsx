@@ -87,6 +87,7 @@ export function PortfolioMenu({
       ? ui.projects.portfoliosTitle
       : folderLabel(tree, selection, { all: allLabel, none: ui.projects.portfolioNone });
 
+  const hasSelection = selection !== tree.all.id;
   const triggerButton = (
     <button
       type="button"
@@ -94,10 +95,20 @@ export function PortfolioMenu({
       aria-expanded={open}
       title={triggerLabel}
       onClick={isMobile ? () => setOpen(true) : undefined}
-      className="flex h-8 min-w-0 shrink-0 items-center gap-1.5 rounded-lg border border-input px-2.5 text-sm text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30"
+      className={cn(
+        'flex min-w-0 shrink-0 items-center whitespace-nowrap transition-colors focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30',
+        isMobile
+          ? cn(
+              'h-10 max-w-full gap-1.5 rounded-xl border px-3 text-sm font-medium',
+              hasSelection
+                ? 'border-primary/40 bg-primary/10 text-primary'
+                : 'border-input bg-card text-foreground active:bg-accent',
+            )
+          : 'h-8 gap-1.5 rounded-lg border border-input px-2.5 text-sm text-muted-foreground hover:bg-accent/40 hover:text-foreground',
+      )}
     >
-      <FolderTree className="size-3.5 shrink-0" aria-hidden />
-      <span className="max-w-52 truncate">{triggerLabel}</span>
+      <FolderTree className={cn('shrink-0', isMobile ? 'size-4' : 'size-3.5')} aria-hidden />
+      <span className={cn('min-w-0 truncate', !isMobile && 'max-w-52')}>{triggerLabel}</span>
       <ChevronDown
         className={cn('size-3.5 shrink-0 transition-transform duration-150', open && 'rotate-180')}
         aria-hidden

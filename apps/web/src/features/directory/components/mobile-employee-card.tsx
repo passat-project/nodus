@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Mail, MessageSquare, Phone } from 'lucide-react';
+import { Mail, MessageSquare, Pencil, Phone } from 'lucide-react';
 import {
   ui,
   type PresenceStatus,
@@ -12,7 +12,7 @@ import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { ChatPanelToggle, ChatSidePanel } from '../../../shared/chat/chat-side-panel.js';
-import { EmployeeProfileBar } from './employee-actions-menu.js';
+import { EmployeeActionsMenu } from './employee-actions-menu.js';
 import { EmployeeProjectsTab, EmployeeTasksTab } from './employee-journal-tabs.js';
 import { EmployeeProfileDialog } from './employee-profile-dialog.js';
 import { EmployeeProfileTab } from './employee-profile-tab.js';
@@ -134,7 +134,7 @@ export function MobileEmployeeCard({
                 aria-selected={selected}
                 onClick={() => selectTab(item.id)}
                 className={cn(
-                  'flex h-10 shrink-0 items-center gap-1.5 border-b-2 px-2.5 text-sm font-medium whitespace-nowrap transition-colors',
+                  'flex h-10 shrink-0 items-center gap-1 border-b-2 px-2 text-sm font-medium whitespace-nowrap transition-colors',
                   selected
                     ? 'border-primary text-foreground'
                     : 'border-transparent text-muted-foreground hover:text-foreground',
@@ -172,16 +172,25 @@ export function MobileEmployeeCard({
               />
             </div>
 
-            <EmployeeProfileBar
-              card={card}
-              canManage={canManage}
-              onEdit={() => setEditOpen(true)}
-              onCloseCard={onCloseCard}
-            />
-
-            {/* Кнопки связи живут внизу экрана в зоне большого пальца и скрыты
-                в собственном профиле (незачем писать или звонить самому себе, #1283). */}
-            {!isOwnCard && !isInvited ? (
+            {/* Единая нижняя панель профиля в зоне большого пальца (#1283):
+                - свой профиль: кнопка «Редактировать профиль» + шторка действий (если админ);
+                - чужой активный профиль: «Написать» / «Позвонить» / «Почта» + «⋯» (с правкой для админа);
+                - приглашённый: правка и управление приглашением для админа. */}
+            {isOwnCard || (isInvited && canManage) ? (
+              <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-4 py-2.5 pb-[max(env(safe-area-inset-bottom,0px),10px)]">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  className="h-11 flex-1 gap-2"
+                  onClick={() => setEditOpen(true)}
+                >
+                  <Pencil className="size-4" strokeWidth={1.75} />
+                  {ui.employees.editProfile}
+                </Button>
+                {canManage ? <EmployeeActionsMenu card={card} onCloseCard={onCloseCard} /> : null}
+              </div>
+            ) : !isInvited ? (
               <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-4 py-2.5 pb-[max(env(safe-area-inset-bottom,0px),10px)]">
                 <Button
                   type="button"
@@ -207,6 +216,13 @@ export function MobileEmployeeCard({
                       <Mail className="size-4" strokeWidth={1.75} />
                     </a>
                   </Button>
+                ) : null}
+                {canManage ? (
+                  <EmployeeActionsMenu
+                    card={card}
+                    onEdit={() => setEditOpen(true)}
+                    onCloseCard={onCloseCard}
+                  />
                 ) : null}
               </div>
             ) : null}

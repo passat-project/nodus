@@ -5,6 +5,7 @@ import { ui } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useIsMobile } from '../lib/use-mobile.js';
 import {
   formatDateRu,
   monthGridCells,
@@ -13,6 +14,7 @@ import {
   quickOptionDate,
   type QuickOptionId,
 } from './date-time-grid.js';
+import { MobileDateTimeSheet } from './mobile-date-time-sheet.js';
 import { TimeSelect } from './time-select.js';
 
 const dayMonthFmt = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' });
@@ -90,6 +92,7 @@ export function DateTimePicker({
   /** Нижняя граница выбора дня (`YYYY-MM-DD`, #437): дни раньше неё недоступны. */
   minDate?: string;
 }) {
+  const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
   // «Сейчас» — на момент открытия поповера (подсветка today, быстрые варианты).
   const [now, setNow] = useState(() => new Date());
@@ -172,43 +175,92 @@ export function DateTimePicker({
   const childHasAriaLabel =
     isValidElement<{ 'aria-label'?: string }>(children) && Boolean(children.props['aria-label']);
 
+  const defaultTrigger = (
+    <button
+      type="button"
+      aria-label={ariaLabel}
+      onClick={isMobile ? () => setOpen(true) : undefined}
+      className={cn(
+        'flex w-full items-center gap-2 border border-input bg-transparent text-sm transition-colors hover:bg-accent/40 dark:bg-transparent',
+        isMobile ? 'h-11 rounded-xl px-3' : 'h-8 rounded-lg px-2.5',
+      )}
+    >
+      <Calendar className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+      <span className={cn('min-w-0 flex-1 truncate text-left', !value && 'text-muted-foreground')}>
+        {value
+          ? withTime
+            ? `${dayMonthFmt.format(value)} ${valueTime(value)}`
+            : format === 'full'
+              ? formatDateRu(value)
+              : dayMonthFmt.format(value)
+          : placeholder}
+      </span>
+      {value ? (
+        <span
+          role="button"
+          tabIndex={-1}
+          aria-label={ui.filters.reset}
+          onClick={(e) => {
+            e.stopPropagation();
+            onChange(null);
+          }}
+          className="rounded p-0.5 text-muted-foreground hover:text-foreground"
+        >
+          <X className="size-3" strokeWidth={1.75} />
+        </span>
+      ) : null}
+    </button>
+  );
+
+  if (isMobile) {
+    return (
+      <>
+        {children ? (
+          <span
+            className="contents"
+            onClick={() => setOpen(true)}
+            aria-label={!childHasAriaLabel ? ariaLabel : undefined}
+          >
+            {children}
+          </span>
+        ) : (
+          defaultTrigger
+        )}
+        <MobileDateTimeSheet
+          open={open}
+          onOpenChange={setOpen}
+          title={ariaLabel || ui.mobile.sheet.pickDateTitle}
+          value={value}
+          now={now}
+          view={view}
+          yearMode={yearMode}
+          onToggleYearMode={() => setYearMode((mode) => !mode)}
+          yearBlockStart={yearBlockStart}
+          years={years}
+          cells={cells}
+          withTime={withTime}
+          timeStr={timeStr}
+          minuteOptions={minuteOptions}
+          minDate={minDate}
+          clearLabel={clearLabel}
+          onShiftMonth={shiftMonth}
+          onShiftYearBlock={shiftYearBlock}
+          onPickYear={(year) => {
+            setView((v) => ({ ...v, year }));
+            setYearMode(false);
+          }}
+          onCommitDay={commit}
+          onApplyTime={applyTime}
+          onClear={() => onChange(null)}
+        />
+      </>
+    );
+  }
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild aria-label={children && !childHasAriaLabel ? ariaLabel : undefined}>
-        {children ?? (
-          <button
-            type="button"
-            aria-label={ariaLabel}
-            className="flex h-8 w-full items-center gap-2 rounded-lg border border-input bg-transparent px-2.5 text-sm transition-colors hover:bg-accent/40 dark:bg-transparent"
-          >
-            <Calendar className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-            <span
-              className={cn('min-w-0 flex-1 truncate text-left', !value && 'text-muted-foreground')}
-            >
-              {value
-                ? withTime
-                  ? `${dayMonthFmt.format(value)} ${valueTime(value)}`
-                  : format === 'full'
-                    ? formatDateRu(value)
-                    : dayMonthFmt.format(value)
-                : placeholder}
-            </span>
-            {value ? (
-              <span
-                role="button"
-                tabIndex={-1}
-                aria-label={ui.filters.reset}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onChange(null);
-                }}
-                className="rounded p-0.5 text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-3" strokeWidth={1.75} />
-              </span>
-            ) : null}
-          </button>
-        )}
+        {children ?? defaultTrigger}
       </PopoverTrigger>
       <PopoverContent align="start" className="w-auto p-3">
         <div className="flex gap-3">

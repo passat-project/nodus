@@ -63,17 +63,32 @@ export function TaskTypePicker({
       aria-expanded={open}
       title={triggerLabel}
       onClick={isMobile ? () => setOpen(true) : undefined}
-      className="flex h-8 min-w-0 shrink-0 items-center gap-1.5 rounded-lg border border-input px-2.5 text-sm text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30"
+      className={cn(
+        'flex min-w-0 shrink-0 items-center rounded-lg border whitespace-nowrap transition-colors focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30',
+        isMobile
+          ? cn(
+              'h-9 gap-1.5 rounded-xl px-3 text-sm font-medium',
+              selected
+                ? 'border-primary/40 bg-primary/10 text-primary'
+                : 'border-input bg-card text-foreground active:bg-accent',
+            )
+          : 'h-8 gap-1.5 border-input px-2.5 text-sm text-muted-foreground hover:bg-accent/40 hover:text-foreground',
+      )}
     >
       {selected ? (
         <ProcessTypeGlyph
           icon={selected.icon}
-          className={cn('size-3.5 shrink-0', stageTone[selected.color].glyph)}
+          className={cn(
+            'size-3.5 shrink-0',
+            isMobile ? 'text-primary' : stageTone[selected.color].glyph,
+          )}
         />
       ) : (
         <Layers className="size-3.5 shrink-0" aria-hidden />
       )}
-      <span className="max-w-44 truncate leading-none pt-px">{triggerLabel}</span>
+      <span className={cn('truncate leading-none pt-px', isMobile ? 'max-w-44' : 'max-w-44')}>
+        {triggerLabel}
+      </span>
       <ChevronDown
         className={cn('size-3.5 shrink-0 transition-transform duration-150', open && 'rotate-180')}
         aria-hidden

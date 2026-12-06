@@ -25,11 +25,12 @@ vi.mock('../../../shared/chat/chat-side-panel.js', () => ({
     ) : null,
 }));
 vi.mock('./employee-actions-menu.js', () => ({
-  EmployeeProfileBar: ({ onEdit }: { onEdit: () => void }) => (
-    <button type="button" onClick={onEdit}>
-      edit-profile
-    </button>
-  ),
+  EmployeeActionsMenu: ({ onEdit }: { onEdit?: () => void }) =>
+    onEdit ? (
+      <button type="button" onClick={onEdit}>
+        edit-profile
+      </button>
+    ) : null,
 }));
 vi.mock('./employee-profile-tab.js', () => ({
   EmployeeProfileTab: () => <div data-testid="emp-profile" />,

@@ -8,6 +8,7 @@ import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { letterRows, useLettersInfinite } from '../../../shared/api/letters-list.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import { DataTable } from '../../../shared/views/data-table.js';
@@ -151,42 +152,48 @@ export function LettersTable({ box }: { box: LetterBox }) {
   const failed = activeQuery.isError && !activeQuery.data;
   const pristine = activeQuery.isSuccess && rows.length === 0 && !hasActiveServerFilter;
 
+  const countLabel = activeQuery.isSuccess
+    ? `${rows.length}${activeQuery.hasNextPage ? '+' : ''}`
+    : undefined;
+
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <LettersHeader
-        count={
-          activeQuery.isSuccess ? `${rows.length}${activeQuery.hasNextPage ? '+' : ''}` : undefined
-        }
-      >
+    <div className="relative flex h-full min-h-0 flex-col">
+      <LettersHeader count={countLabel}>
         <ListToolbar
-          className="min-w-0 flex-1 px-0"
+          className={isMobile ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-0'}
           toolbar={toolbar}
           defs={defs}
           builtinPresets={builtinPresets}
           searchPlaceholder={ui.letters.list.searchPlaceholder}
-          ext={{
-            sections: (
-              <FilterPanelExtSections
-                state={ext}
-                groupFields={groupFields}
-                numericFields={numericFields}
-              />
-            ),
-            onExportCsv: () =>
-              void exportCsv({
-                entity: 'letter',
-                scope: { kind: 'journal' },
-                filter: split.predicates,
-                sort: ext.sort,
-                columns: visibleLetterColumnsOf(fields),
-                letterJournal: { box, ...serverFilters },
-              }),
-            removedFieldIds: [...split.removedFieldIds],
-            onReset: () => {
-              ext.reset();
-              setClosedUnregistered(false);
-            },
-          }}
+          mobileSecondary={null}
+          mobileCount={countLabel}
+          ext={
+            !isMobile
+              ? {
+                  sections: (
+                    <FilterPanelExtSections
+                      state={ext}
+                      groupFields={groupFields}
+                      numericFields={numericFields}
+                    />
+                  ),
+                  onExportCsv: () =>
+                    void exportCsv({
+                      entity: 'letter',
+                      scope: { kind: 'journal' },
+                      filter: split.predicates,
+                      sort: ext.sort,
+                      columns: visibleLetterColumnsOf(fields),
+                      letterJournal: { box, ...serverFilters },
+                    }),
+                  removedFieldIds: [...split.removedFieldIds],
+                  onReset: () => {
+                    ext.reset();
+                    setClosedUnregistered(false);
+                  },
+                }
+              : undefined
+          }
           left={
             box === 'new' ? (
               <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -194,19 +201,15 @@ export function LettersTable({ box }: { box: LetterBox }) {
                   <FilePlus2 data-icon="inline-start" />
                   {ui.common.create}
                 </Button>
-                {/* На мобильном скрываем узкоканцелярский переключатель «Закрытые без регистрации»,
-                    чтобы не перегружать верхнюю строку экрана (#1283). */}
-                {!isMobile ? (
-                  <NewBoxModeToggle
-                    closedUnregistered={closedUnregistered}
-                    onChange={setClosedUnregistered}
-                  />
-                ) : null}
+                <NewBoxModeToggle
+                  closedUnregistered={closedUnregistered}
+                  onChange={setClosedUnregistered}
+                />
               </div>
             ) : box === 'outgoing' ? (
               <Button onClick={() => setOutgoingOpen(true)} className="shrink-0">
                 <FilePlus2 data-icon="inline-start" />
-                {isMobile ? ui.common.create : ui.letters.outgoing.createButton}
+                {ui.letters.outgoing.createButton}
               </Button>
             ) : undefined
           }
@@ -271,6 +274,12 @@ export function LettersTable({ box }: { box: LetterBox }) {
           />
         )}
       </div>
+      {isMobile && (box === 'new' || box === 'outgoing') ? (
+        <MobileFab
+          label={box === 'outgoing' ? ui.letters.outgoing.createButton : ui.common.create}
+          onClick={() => (box === 'outgoing' ? setOutgoingOpen(true) : setManualOpen(true))}
+        />
+      ) : null}
       {box === 'new' ? (
         <ManualLetterDialog
           open={manualOpen}

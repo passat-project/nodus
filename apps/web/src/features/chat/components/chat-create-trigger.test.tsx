@@ -31,6 +31,17 @@ describe('ChatCreateTrigger', () => {
     expect(onSelectKind).toHaveBeenCalledWith('project_channel');
   });
 
+  it('в режиме fab рендерит плавающую кнопку создания и открывает шторку', () => {
+    const onSelectKind = vi.fn();
+    render(<ChatCreateTrigger variant="fab" onSelectKind={onSelectKind} />);
+
+    const fab = screen.getByRole('button', { name: ui.chat.createChat });
+    expect(fab.hasAttribute('data-mobile-fab')).toBe(true);
+    fireEvent.click(fab);
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.createGroupChat }));
+    expect(onSelectKind).toHaveBeenCalledWith('group');
+  });
+
   it('на десктопе рендерит штатный DropdownMenu-триггер', () => {
     h.isMobile = false;
     render(<ChatCreateTrigger onSelectKind={vi.fn()} />);

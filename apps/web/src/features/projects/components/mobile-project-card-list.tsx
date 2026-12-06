@@ -77,7 +77,7 @@ export function MobileProjectCardList({
   }
 
   return (
-    <div ref={containerRef} className="h-full overflow-y-auto px-3 py-2.5">
+    <div ref={containerRef} className="h-full overflow-y-auto px-3 pt-2.5 pb-24">
       <div className="flex flex-col gap-2.5">
         {projects.map((project) => {
           const hasRole = primaryProjectRole(project.myMembership) !== null;
@@ -117,17 +117,17 @@ export function MobileProjectCardList({
                 {project.name}
               </p>
 
-              {/* Нижняя строка: руководитель, моя роль и срок окончания */}
-              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 pt-0.5">
+              {/* Нижняя строка: руководитель (без искусственного потолка ширины), роль и срок */}
+              <div className="flex min-w-0 items-center justify-between gap-2 pt-0.5">
                 {project.manager ? (
-                  <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5">
                     <PersonAvatar
                       name={project.manager.displayName}
                       avatarUrl={project.manager.avatarUrl}
                       decorative
                       className="size-6 shrink-0"
                     />
-                    <span className="max-w-36 truncate text-xs text-muted-foreground">
+                    <span className="min-w-0 truncate text-xs text-muted-foreground">
                       {project.manager.displayName}
                     </span>
                   </span>

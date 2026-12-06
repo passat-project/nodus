@@ -27,6 +27,8 @@ export interface AdaptiveSheetProps {
   headerActions?: ReactNode;
   /** Содержимое шторки. */
   children: ReactNode;
+  /** Опциональный липкий футер внизу шторки (вне скролла, с учётом safe-area). */
+  footer?: ReactNode;
   /** Дополнительный класс на контейнер контента. */
   className?: string;
   /** Если true — скрывает текстовый заголовок визуально, оставляя его для скринридеров. */
@@ -48,6 +50,7 @@ export function AdaptiveSheet({
   description,
   headerActions,
   children,
+  footer,
   className,
   srOnlyTitle = false,
 }: AdaptiveSheetProps) {
@@ -92,7 +95,7 @@ export function AdaptiveSheet({
         }
         className={cn(
           'flex max-h-[92dvh] flex-col gap-0 overflow-hidden rounded-t-2xl border-t border-border bg-card p-0 text-card-foreground overscroll-contain',
-          'pb-[max(env(safe-area-inset-bottom,0px),16px)]',
+          !footer && 'pb-[max(env(safe-area-inset-bottom,0px),16px)]',
           className,
         )}
       >
@@ -146,6 +149,13 @@ export function AdaptiveSheet({
 
         {/* Прокручиваемое тело шторки */}
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
+
+        {/* Опциональный липкий футер с учётом системного нижнего отступа */}
+        {footer ? (
+          <div className="shrink-0 border-t border-border bg-card px-4 pt-3 pb-[max(env(safe-area-inset-bottom,0px),12px)]">
+            {footer}
+          </div>
+        ) : null}
       </SheetContent>
     </Sheet>
   );

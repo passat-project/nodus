@@ -8,6 +8,7 @@ import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { openProjectCreate } from '../../../shared/projects/project-create-store.js';
+import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/segmented-control.js';
 import { DataTable } from '../../../shared/views/data-table.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
@@ -180,9 +181,43 @@ export function ProjectsPage() {
     return [...base, ...actions];
   }
 
+  const openCreate = () =>
+    openProjectCreate(
+      selection !== 'all' && selection !== 'none' ? { portfolioId: selection } : {},
+    );
+
+  const portfolioControl = (
+    <PortfolioMenu
+      tree={folders}
+      selection={selection}
+      canCreate={canCreate}
+      canManage={canManageAny}
+      allLabel={scope === 'mine' ? ui.projects.portfolioMyProjects : undefined}
+      onCreate={(name) => createFolder.mutate(name)}
+      onSelect={selectFolder}
+      onRename={setRenameFolderTarget}
+      onDelete={setDeleteFolderTarget}
+    />
+  );
+
+  const scopeControl = (
+    <SegmentedControl
+      size="sm"
+      ariaLabel={ui.projects.title}
+      value={scope}
+      options={[
+        { value: 'all', label: ui.projects.scopeAll },
+        { value: 'mine', label: ui.projects.scopeMine },
+      ]}
+      onChange={setScope}
+      activeClassName={SEGMENTED_ACTIVE_TONAL}
+      className={isMobile ? 'w-24 shrink-0' : 'w-32 shrink-0'}
+    />
+  );
+
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-col">
-      <div className="flex min-h-14 shrink-0 items-center gap-2 px-3 py-2 md:h-14 md:gap-3 md:px-6 md:py-0">
+      <div className={isMobile ? 'shrink-0' : 'flex h-14 shrink-0 items-center gap-3 px-6'}>
         {!isMobile ? (
           <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
             {ui.projects.title}
@@ -193,55 +228,28 @@ export function ProjectsPage() {
           </h1>
         ) : null}
         <ListToolbar
-          className="min-w-0 flex-1 px-0"
+          className={isMobile ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-0'}
           toolbar={toolbar}
           defs={filterDefs}
           builtinPresets={projectBuiltinPresets}
           // Имя выбранной папки носит кнопка «Портфели» — чип в строке фильтров
-          // не дублирует её (вердикт владельца 13.11.2026).
+          // не дублирует её (вердикт владельца 13.11.2026). На мобильном
+          // мелкий переключатель «Все/Мои» убран, «Портфели» стоят в одной строке с поиском (#1283).
           hiddenChips={['portfolio']}
+          mobileInlineStart={portfolioControl}
+          mobileSecondary={null}
           left={
             <>
-              <Button
-                type="button"
-                onClick={() =>
-                  openProjectCreate(
-                    selection !== 'all' && selection !== 'none' ? { portfolioId: selection } : {},
-                  )
-                }
-              >
+              <Button type="button" onClick={openCreate}>
                 <Plus data-icon="inline-start" />
                 {ui.common.create}
               </Button>
-              {/* Как в Битрикс24: папки-портфели — сразу после «Создать»,
-                  перед фильтрами и строкой поиска. */}
-              <PortfolioMenu
-                tree={folders}
-                selection={selection}
-                canCreate={canCreate}
-                canManage={canManageAny}
-                allLabel={scope === 'mine' ? ui.projects.portfolioMyProjects : undefined}
-                onCreate={(name) => createFolder.mutate(name)}
-                onSelect={selectFolder}
-                onRename={setRenameFolderTarget}
-                onDelete={setDeleteFolderTarget}
-              />
+              {portfolioControl}
             </>
           }
           right={
             <>
-              <SegmentedControl
-                size="sm"
-                ariaLabel={ui.projects.title}
-                value={scope}
-                options={[
-                  { value: 'all', label: ui.projects.scopeAll },
-                  { value: 'mine', label: ui.projects.scopeMine },
-                ]}
-                onChange={setScope}
-                activeClassName={SEGMENTED_ACTIVE_TONAL}
-                className="w-32 shrink-0"
-              />
+              {scopeControl}
               {!isMobile ? <ViewSettings viewKey="projects.list" defs={fields} /> : null}
             </>
           }
@@ -278,6 +286,8 @@ export function ProjectsPage() {
           />
         )}
       </div>
+
+      {isMobile ? <MobileFab label={ui.common.create} onClick={openCreate} /> : null}
 
       <ProjectArchiveDialog
         name={archiveTarget?.name ?? null}

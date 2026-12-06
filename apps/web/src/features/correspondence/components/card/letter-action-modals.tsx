@@ -17,12 +17,14 @@ import {
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { PressRing } from '../../../../shared/ui/press-ring.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { TransitionWindow } from '../../../../shared/workflow/transition-window/transition-window.js';
 import { letterWindowContextOf } from '../letter-transition-runner.js';
 import { ConfirmActorSection } from '../outgoing/confirm-actor-section.js';
 import { OutgoingLetterDialog } from '../outgoing/outgoing-letter-dialog.js';
+import { MobileLetterMoreSheet } from './mobile-letter-more-sheet.js';
 
 /** Кнопка коллективного сбора отметок (#463/#464) с кольцом прогресса «n/m». */
 export function LetterPressButton({
@@ -171,11 +173,29 @@ export function LetterActionMoreMenu({
   onInvite: () => void;
   onDeleteSpam: () => void;
 }) {
+  const isMobile = useIsMobile();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [isNarrow, setIsNarrow] = useState(false);
   const hasAlwaysMenu = menu.length > 0 || canDeleteSpam || canInvite;
   const hasOverflowMenu = visible.length > 0 || slotActions.length > 0;
   if (!hasAlwaysMenu && !hasOverflowMenu) return null;
+
+  if (isMobile) {
+    return (
+      <MobileLetterMoreSheet
+        visible={visible}
+        slotActions={slotActions}
+        menu={menu}
+        canInvite={canInvite}
+        canDeleteSpam={canDeleteSpam}
+        iconOf={iconOf}
+        onSelectTransition={onSelectTransition}
+        onSelectAction={onSelectAction}
+        onInvite={onInvite}
+        onDeleteSpam={onDeleteSpam}
+      />
+    );
+  }
 
   const showOverflow = isNarrow && hasOverflowMenu;
 

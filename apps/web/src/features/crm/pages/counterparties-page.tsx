@@ -16,6 +16,8 @@ import {
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { MobileFab } from '../../../shared/ui/mobile-fab.js';
+import { cn } from '@nodus/ui/lib/utils';
 import { useCounterpartiesPages } from '../../../shared/counterparties/queries.js';
 import {
   useCanCreateCounterparties,
@@ -79,7 +81,7 @@ export function CounterpartiesPage() {
 
   return (
     <div className="relative flex h-full flex-col">
-      <div className="flex min-h-14 shrink-0 items-center gap-2 px-3 py-2 md:h-14 md:gap-3 md:px-6 md:py-0">
+      <div className={isMobile ? 'shrink-0' : 'flex h-14 shrink-0 items-center gap-3 px-6'}>
         {!isMobile ? (
           <h1 className="flex shrink-0 items-baseline gap-2 text-xl font-semibold text-balance text-foreground">
             {ui.counterparties.title}
@@ -90,10 +92,26 @@ export function CounterpartiesPage() {
           </h1>
         ) : null}
         <ListToolbar
-          className="min-w-0 flex-1 px-0"
+          className={isMobile ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-0'}
           toolbar={toolbar}
           defs={[]}
           searchPlaceholder={ui.counterparties.searchPlaceholder}
+          mobileInlineStart={
+            <button
+              type="button"
+              aria-pressed={includeArchived}
+              onClick={() => setIncludeArchived((v) => !v)}
+              className={cn(
+                'flex h-10 shrink-0 items-center rounded-xl border px-3 text-sm font-medium whitespace-nowrap transition-colors',
+                includeArchived
+                  ? 'border-primary/40 bg-primary/10 text-primary'
+                  : 'border-input bg-card text-foreground active:bg-accent',
+              )}
+            >
+              {ui.counterparties.showArchived}
+            </button>
+          }
+          mobileSecondary={null}
           left={
             canCreate ? (
               <Button onClick={() => setCreateOpen(true)}>
@@ -158,6 +176,9 @@ export function CounterpartiesPage() {
           />
         )}
       </div>
+      {isMobile && canCreate ? (
+        <MobileFab label={ui.common.create} onClick={() => setCreateOpen(true)} />
+      ) : null}
       <CounterpartyBulkIsland
         selectedIds={selectedRows.map((row) => row.id)}
         hasActive={hasActive}

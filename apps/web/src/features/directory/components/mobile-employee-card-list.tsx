@@ -52,7 +52,7 @@ export function MobileEmployeeCardList({
   }
 
   return (
-    <div className="h-full overflow-y-auto px-3 py-2.5">
+    <div className="h-full overflow-y-auto px-3 pt-2.5 pb-24">
       <div className="flex flex-col gap-2">
         {users.map((user) => (
           <div

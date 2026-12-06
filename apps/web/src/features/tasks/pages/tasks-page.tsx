@@ -61,6 +61,7 @@ import { TaskTypePicker } from '../components/task-type-picker.js';
 import { TasksExtTable } from '../components/tasks-ext-table.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
+import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 
 /** Задачи (#438): единый битриксовый селект роли «Все мои ▾» (Делаю / Поручил /
  *  Помогаю / Наблюдаю) + селект типа «Все типы ▾» слева от поиска + пресеты
@@ -259,14 +260,36 @@ function TasksSection({
       ? { field: ext.sort[0].field, dir: ext.sort[0].dir }
       : null;
 
-  return (
-    <>
-      <div
+  const overdueChip =
+    overdueTotal > 0 ? (
+      <button
+        type="button"
+        onClick={() => toolbar.setFilter('overdue', overdueActive ? undefined : 'yes')}
+        aria-pressed={overdueActive}
+        title={ui.tasks.showOverdue}
         className={cn(
-          'flex shrink-0 items-center',
-          isMobile ? 'h-auto border-b border-border px-0 py-0' : 'h-14 gap-3 px-6',
+          'flex shrink-0 items-center gap-1.5 whitespace-nowrap transition-colors',
+          isMobile
+            ? cn(
+                'h-8 rounded-lg border px-2.5 text-xs font-medium',
+                overdueActive
+                  ? 'border-danger/50 bg-danger/15 text-danger'
+                  : 'border-danger/30 bg-danger/5 text-danger active:bg-danger/15',
+              )
+            : cn(
+                'rounded-md px-2 py-1 text-label-sm font-semibold tracking-wide uppercase',
+                overdueActive ? 'bg-danger/15 text-danger' : 'text-danger/80 hover:bg-danger/10',
+              ),
         )}
       >
+        <span className="font-semibold tabular-nums leading-none pt-px">{overdueTotal}</span>
+        <span className="leading-none pt-px">{ui.tasks.summaryOverdue}</span>
+      </button>
+    ) : null;
+
+  return (
+    <>
+      <div className={cn('flex shrink-0 items-center', isMobile ? 'block' : 'h-14 gap-3 px-6')}>
         {!isMobile ? (
           <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
             {ui.tasks.title}
@@ -279,6 +302,25 @@ function TasksSection({
           builtinPresets={presets}
           // Выбранный тип показывает кнопка «Все типы ▾» — чип в строке поиска не дублируем.
           hiddenChips={['type']}
+          mobileSecondary={
+            <>
+              <TaskTypePicker
+                value={filterTypeId}
+                totalCount={totalTypesCount}
+                countsByType={countsByType}
+                onChange={(nextTypeId) => toolbar.setFilter('type', nextTypeId)}
+              />
+              {!deciderActive ? (
+                <TaskModeSwitch
+                  mode={effectiveMode}
+                  role={role}
+                  onChangeMode={handleChangeMode}
+                  onChangeRole={onChangeRole}
+                />
+              ) : null}
+              {overdueChip}
+            </>
+          }
           ext={
             !isMobile && effectiveView === 'list'
               ? {
@@ -340,25 +382,7 @@ function TasksSection({
                   когда в одном режиме просроченные есть, а в другом 0 (или идёт
                   первая загрузка), переключатель и шестерёнка вида остаются
                   прибиты к правому краю и не прыгают под курсором. */}
-              {overdueTotal > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => toolbar.setFilter('overdue', overdueActive ? undefined : 'yes')}
-                  aria-pressed={overdueActive}
-                  title={ui.tasks.showOverdue}
-                  className={cn(
-                    'flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-label-sm font-semibold tracking-wide uppercase transition-colors',
-                    overdueActive
-                      ? 'bg-danger/15 text-danger'
-                      : 'text-danger/80 hover:bg-danger/10',
-                  )}
-                >
-                  <span className="font-semibold tabular-nums leading-none pt-px">
-                    {overdueTotal}
-                  </span>
-                  <span className="leading-none pt-px">{ui.tasks.summaryOverdue}</span>
-                </button>
-              ) : null}
+              {overdueChip}
               {!deciderActive ? (
                 <TaskModeSwitch
                   mode={effectiveMode}
@@ -420,6 +444,12 @@ function TasksSection({
           />
         )}
       </div>
+      {isMobile ? (
+        <MobileFab
+          label={ui.tasks.createTask}
+          onClick={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}
+        />
+      ) : null}
     </>
   );
 }

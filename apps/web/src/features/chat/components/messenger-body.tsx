@@ -14,6 +14,7 @@ import { invalidateConversationLists } from '../../../shared/chat/conversation-l
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placeholder.js';
+import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import {
   useActiveConversation,
   useChatUnreadSummary,
@@ -234,7 +235,7 @@ export function MessengerBody({
         {showList ? (
           <aside
             className={cn(
-              'flex flex-col bg-card',
+              'relative flex flex-col bg-card',
               isMobile ? 'min-w-0 flex-1' : 'w-80 shrink-0 border-r border-border',
             )}
           >
@@ -244,52 +245,51 @@ export function MessengerBody({
                 chatsUnread={unread?.chats ?? 0}
                 entitiesUnread={unread?.entities ?? 0}
                 onTabChange={onTabChange}
+                query={query}
+                onQueryChange={setQuery}
               />
             ) : null}
-            {/* Шапка списка бесед — ВЫСОТОЙ h-14, как шапка беседы справа. */}
-            <div className="flex h-14 shrink-0 items-center border-b border-border px-2">
-              <div className="relative min-w-0 flex-1">
-                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={ui.common.searchPlaceholder}
-                  aria-label={ui.common.search}
-                  className="h-8 pr-7 pl-8 text-sm"
-                />
-                {query ? (
-                  <button
+            {/* Десктопная шапка списка бесед (на мобильном поиск встроен в строку вкладок,
+                а кнопка создания вынесена в полупрозрачный FAB снизу справа, #1283). */}
+            {!isMobile ? (
+              <div className="flex h-14 shrink-0 items-center border-b border-border px-2">
+                <div className="relative min-w-0 flex-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={ui.common.searchPlaceholder}
+                    aria-label={ui.common.search}
+                    className="h-8 pr-7 pl-8 text-sm"
+                  />
+                  {query ? (
+                    <button
+                      type="button"
+                      onClick={() => setQuery('')}
+                      aria-label={ui.filters.reset}
+                      className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="size-3.5" strokeWidth={1.75} />
+                    </button>
+                  ) : null}
+                </div>
+                {tab === 'chats' ? (
+                  <ChatCreateTrigger onSelectKind={setCreateKind} />
+                ) : (
+                  <Button
                     type="button"
-                    onClick={() => setQuery('')}
-                    aria-label={ui.filters.reset}
-                    className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                    variant="ghost"
+                    size="icon"
+                    className="ml-1.5 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    aria-label={ui.tasks.createTask}
+                    title={ui.tasks.createTask}
+                    onClick={() => openTaskCreate()}
                   >
-                    <X className="size-3.5" strokeWidth={1.75} />
-                  </button>
-                ) : null}
+                    <Plus className="size-4" strokeWidth={1.75} />
+                  </Button>
+                )}
               </div>
-              {/* Кнопка СПРАВА от поиска — СВОЯ у каждой вкладки (#96, вердикт
-              владельца 24.09.2026): на «Чатах» попап команд «Групповой чат»/
-              «Канал» (реф Bitrix24, #91; команда открывает окно настройки
-              чата), на «Чатах задач и писем» — создание ЗАДАЧИ (обсуждения
-              сущностей рождаются с сущностью, попап мессенджера там неуместен).
-              Вкладка «Настройка» уходит выше и кнопки не имеет. */}
-              {tab === 'chats' ? (
-                <ChatCreateTrigger onSelectKind={setCreateKind} />
-              ) : (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="ml-1.5 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
-                  aria-label={ui.tasks.createTask}
-                  title={ui.tasks.createTask}
-                  onClick={() => openTaskCreate()}
-                >
-                  <Plus className="size-4" strokeWidth={1.75} />
-                </Button>
-              )}
-            </div>
+            ) : null}
             {createKind ? (
               <ChatCreateDialog
                 kind={createKind}
@@ -323,6 +323,13 @@ export function MessengerBody({
               }
             />
             <VoiceMessengerExitGuard />
+            {isMobile ? (
+              tab === 'chats' ? (
+                <ChatCreateTrigger variant="fab" onSelectKind={setCreateKind} />
+              ) : (
+                <MobileFab label={ui.tasks.createTask} onClick={() => openTaskCreate()} />
+              )
+            ) : null}
           </aside>
         ) : null}
 
