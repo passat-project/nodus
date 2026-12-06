@@ -68,6 +68,9 @@ export function emptyDraft(
       case 'deadline':
         if (typeof value === 'string') fields.deadline = value;
         break;
+      case 'endDate':
+        if (typeof value === 'string') fields.endDate = value.slice(0, 10);
+        break;
       case 'assignee':
         if (typeof value === 'string') fields.assigneeId = value;
         break;
@@ -125,6 +128,7 @@ export function useWindowDraft(
           fields: {
             description: '',
             deadline: null,
+            endDate: null,
             assigneeId: null,
             plannedMinutes: null,
             customFields: {},

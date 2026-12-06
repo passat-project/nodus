@@ -11,6 +11,7 @@ import type {
 } from '@nodus/contracts';
 
 import { useNodeKinds } from '../../../shared/api/node-kinds.js';
+import { useProjectTypes } from '../../../shared/api/projects-list.js';
 import { workflowDetailOptions } from '../../../shared/workflow/workflow-api.js';
 import { useProcessTypes } from './automation-api.js';
 
@@ -27,14 +28,20 @@ export function useConditionFacts(document: WorkflowDraftDocument): {
   conditionNodeKindFacts?: ReadonlySet<string>;
 } {
   const needed = hasConditionRules(document);
-  // Оба списка по умолчанию — только живые (архив фильтрует сервер).
+  // Живые типы задач/писем, проектов и папок (архив фильтрует сервер).
   const typesQuery = useProcessTypes();
+  const projectTypesQuery = useProjectTypes();
   const nodeKindsQuery = useNodeKinds();
 
   const types = useMemo(() => typesQuery.data ?? [], [typesQuery.data]);
+  const projectTypes = useMemo(() => projectTypesQuery.data ?? [], [projectTypesQuery.data]);
   const workflowByType = useMemo(
-    () => new Map(types.map((type) => [type.id, type.workflowId])),
-    [types],
+    () =>
+      new Map([
+        ...types.map((type) => [type.id, type.workflowId] as const),
+        ...projectTypes.map((type) => [type.id, type.workflowId] as const),
+      ]),
+    [types, projectTypes],
   );
   // type_is этой выборки → стадии маршрутов этих типов (для stage_is).
   const typeIsIds = useMemo(() => {
@@ -70,7 +77,10 @@ export function useConditionFacts(document: WorkflowDraftDocument): {
     });
     const nodeKinds = nodeKindsQuery.data;
     return {
-      conditionTypeFacts: typesQuery.data ? new Set(types.map((type) => type.id)) : undefined,
+      conditionTypeFacts:
+        typesQuery.data && projectTypesQuery.data
+          ? new Set([...types.map((type) => type.id), ...projectTypes.map((type) => type.id)])
+          : undefined,
       conditionNodeKindFacts: nodeKinds
         ? new Set(nodeKinds.filter((kind) => kind.archivedAt === null).map((kind) => kind.id))
         : undefined,
@@ -78,7 +88,16 @@ export function useConditionFacts(document: WorkflowDraftDocument): {
       // мёртвую ссылку stage_is.
       ...(typeIsIds.length === 0 || stagesReady ? { conditionStageFacts } : {}),
     };
-  }, [needed, typeIsIds, stageQueries, types, typesQuery.data, nodeKindsQuery.data]);
+  }, [
+    needed,
+    typeIsIds,
+    stageQueries,
+    types,
+    projectTypes,
+    typesQuery.data,
+    projectTypesQuery.data,
+    nodeKindsQuery.data,
+  ]);
 }
 
 function collectTypeIs(where: readonly ConditionPredicate[], ids: Set<string>): void {

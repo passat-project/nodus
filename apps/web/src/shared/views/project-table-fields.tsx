@@ -1,12 +1,14 @@
 import { useMemo } from 'react';
-import { Lock } from 'lucide-react';
+import { Archive, Lock } from 'lucide-react';
 import type { CustomFieldDefinition, ProjectListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { NodeChip } from '@nodus/ui/components/node-chip';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
 import { formatDate, formatDateTimeShort } from '../lib/format.js';
 import { primaryProjectRole } from '../lib/project-role.js';
+import { stageTone } from '../ui/board/stage-tone.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { monoCell, PersonCell } from '../ui/person-cell.js';
 import { ProjectIdentityIcon } from '../ui/project-identity-icon.js';
@@ -36,14 +38,31 @@ export function ProjectVisibilityChip({ project }: { project: ProjectListItem })
   );
 }
 
-/** Статус — чип: действует — success, завершён — info, архив — muted. */
+/** Статус маршрута проекта (#856): цвет и название стадии из маршрута типа;
+ *  для проектов в системном архиве рядом тихая иконка архива (без замены статуса). */
 export function ProjectStatusChip({ project }: { project: ProjectListItem }) {
-  const tone =
-    project.status === 'active' ? 'success' : project.status === 'completed' ? 'info' : 'muted';
+  const tone = stageTone[project.stage.color];
   return (
-    <NodeChip tone={tone} className="shrink-0">
-      {ui.projects.status[project.status]}
-    </NodeChip>
+    <span className="inline-flex shrink-0 items-center gap-1.5">
+      <span
+        className={cn(
+          'inline-flex h-5 shrink-0 items-center gap-1.5 rounded border px-1.5 font-mono text-label font-medium tracking-[0.06em]',
+          tone.chip,
+        )}
+      >
+        <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', tone.dot)} />
+        <span className="leading-none pt-px whitespace-nowrap">{project.stage.name}</span>
+      </span>
+      {project.archivedAt !== null ? (
+        <span
+          className="inline-flex shrink-0 items-center text-muted-foreground"
+          title={ui.projects.status.archived}
+        >
+          <Archive className="size-3.5" strokeWidth={1.75} aria-hidden />
+          <span className="sr-only">{ui.projects.status.archived}</span>
+        </span>
+      ) : null}
+    </span>
   );
 }
 
@@ -200,10 +219,10 @@ const projectSystemFields: DataTableField<ProjectListItem>[] = [
     id: 'status',
     label: ui.projects.fieldStatus,
     defaultVisible: true,
-    defaultWidth: 96,
-    minWidth: 104,
+    defaultWidth: 160,
+    minWidth: 120,
     render: (project) => <ProjectStatusChip project={project} />,
-    sortValue: (project) => project.status,
+    sortValue: (project) => project.stage.order,
   },
   {
     id: 'members',

@@ -40,6 +40,7 @@ export class WorkflowPublishedPressHandler implements DomainEventHandler<Workflo
 
   async handle(event: DomainEvent<WorkflowPublishedPayload>): Promise<void> {
     const { workflowId, category } = event.payload;
+    if (category !== 'task' && category !== 'letter') return;
     if (!this.hosts.has(category)) return;
     const host = this.hosts.get(category);
     const stageIds = await this.reader.pressStageIds(workflowId);

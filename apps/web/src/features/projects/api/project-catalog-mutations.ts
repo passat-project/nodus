@@ -65,6 +65,7 @@ export function useCreateProjectType() {
       const temp: ProjectType = {
         id: `temp-${crypto.randomUUID()}`,
         name: body.name,
+        workflowId: '',
         icon: body.icon ?? 'file-text',
         color: body.color ?? 'blue',
         form: body.form ?? DEFAULT_PROJECT_TYPE_FORM,

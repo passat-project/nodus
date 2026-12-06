@@ -1,4 +1,13 @@
-import { Activity, FolderPlus, Pencil, Users, Zap } from 'lucide-react';
+import {
+  Activity,
+  Archive,
+  ArrowRightLeft,
+  FolderPlus,
+  Pencil,
+  RotateCcw,
+  Users,
+  Zap,
+} from 'lucide-react';
 import { useMemo, useRef } from 'react';
 import { ui } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
@@ -30,6 +39,10 @@ const ICONS = {
   created: FolderPlus,
   updated: Pencil,
   status_changed: Activity,
+  stage_changed: ArrowRightLeft,
+  action_pressed: Zap,
+  archived: Archive,
+  unarchived: RotateCcw,
   participants_changed: Users,
   node_action: Zap,
 } as const;
@@ -103,6 +116,26 @@ export function ProjectHistoryTab({ projectId }: { projectId: string }) {
                     <p className="text-sm text-foreground">
                       {projectHistoryTitle(entry, fieldLabel)}
                     </p>
+                    {entry.comment && entry.kind !== 'node_action' ? (
+                      <p className="mt-0.5 text-xs text-muted-foreground">{entry.comment}</p>
+                    ) : null}
+                    {entry.overrideReason ? (
+                      <p className="mt-0.5 text-xs text-warning">
+                        {ui.projects.history.overrideReason}: {entry.overrideReason}
+                      </p>
+                    ) : null}
+                    {entry.adminBypass ? (
+                      <p className="mt-0.5 text-xs text-warning">
+                        {ui.projects.history.adminBypass}
+                      </p>
+                    ) : null}
+                    {entry.via ? (
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {entry.via.kind === 'rule'
+                          ? `${ui.automation.steps.history.viaRule} «${entry.via.ruleName}»`
+                          : `${ui.automation.steps.history.viaStep} «${entry.via.buttonName}»`}
+                      </p>
+                    ) : null}
                     <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                       {entry.automatic ? (
                         <>

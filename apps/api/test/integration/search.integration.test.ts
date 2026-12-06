@@ -135,7 +135,11 @@ describe('Поиск по порталу (#952, P2)', () => {
     dave = actor(d, [Permission.DIRECTORY_READ]);
 
     await prisma.projectType.create({
-      data: { id: ids.projectType, name: `Тип ${RUN}` },
+      data: {
+        id: ids.projectType,
+        name: `Тип ${RUN}`,
+        workflowId: '51000000-0000-4000-8000-000000000001',
+      },
     });
     await prisma.project.create({
       data: {
@@ -143,6 +147,8 @@ describe('Поиск по порталу (#952, P2)', () => {
         name: `Открытый проект ${RUN}`,
         description: 'Объект строительства',
         typeId: ids.projectType,
+        workflowId: '51000000-0000-4000-8000-000000000001',
+        stageId: '51000000-0000-4000-8100-000000000001',
         managerId: alice.id,
         creatorId: alice.id,
         visibility: 'open',
@@ -153,6 +159,8 @@ describe('Поиск по порталу (#952, P2)', () => {
         id: ids.secretProject,
         name: `Секретный проект ${RUN}`,
         typeId: ids.projectType,
+        workflowId: '51000000-0000-4000-8000-000000000001',
+        stageId: '51000000-0000-4000-8100-000000000001',
         managerId: bob.id,
         creatorId: bob.id,
         visibility: 'secret',

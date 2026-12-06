@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { isPersonalTabId, isPinnedTabId, ui, type SavedView } from '@nodus/contracts';
+import { isPersonalTabId, isPinnedTabId, ui } from '@nodus/contracts';
 
 import { CardHeaderActionsPortal } from '../../../app/shell/card-header-actions.js';
 import { kbAvailableForModules } from '../../../shared/api/kb-available.js';
+import { useReadEntityNotifications } from '../../../shared/api/read-entity-notifications.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { CardAddTabDialog } from '../../../shared/card-tabs/card-add-tab-dialog.js';
 import { CardSourceTabBody } from '../../../shared/card-tabs/card-source-tab-body.js';
@@ -20,7 +21,6 @@ import {
   splitActiveTab,
   toggleTabInGroup,
 } from '../../../shared/ui/entity-card/card-tabs-actions.js';
-import type { CardTabsState } from '../../../shared/ui/entity-card/card-tabs-types.js';
 import { useCardTabs } from '../../../shared/ui/entity-card/use-card-tabs.js';
 import { CARD_TAB_WIDTH, solveCardWidths } from '../../../shared/ui/entity-card/card-tabs-width.js';
 import { useElementWidth } from '../../../shared/ui/use-element-width.js';
@@ -35,33 +35,17 @@ import {
 import { ProjectAboutPanel } from './project-about-panel.js';
 import { ProjectAddListTabDialog } from './project-add-list-tab-dialog.js';
 import { ProjectHeaderActions } from './project-action-bar.js';
+import { sideOfTab, stableTabsOf } from './project-card-helpers.js';
 import { ProjectCardSkeleton } from './project-card-skeleton.js';
 import { ProjectChannelTab } from './project-channel-tab.js';
 import { ProjectHistoryTab } from './project-history-tab.js';
 import { ProjectMembersTab } from './project-members-tab.js';
+import { ProjectProcessBar } from './project-process-bar.js';
 import { PROJECT_TAB_DEFS, ProjectTabsTrailing, projectViewTabDefs } from './project-tab-strip.js';
 import { ProjectTasksTab } from './project-tasks-tab.js';
 import { ProjectViewTab } from './project-view-tab.js';
 import { StructureTab } from '../structure/components/structure-tab.js';
 import { isProjectParticipant } from './project-chat.js';
-
-/** Системные вкладки + закреплённые типом + динамические списки + личные (#435, #637). */
-function stableTabsOf(
-  availableTabIds: readonly ProjectTabId[],
-  viewTabs: readonly SavedView[],
-  pinnedIds: readonly string[],
-  personalIds: readonly string[],
-): string[] {
-  const views = projectViewTabDefs(viewTabs).map((tab) => tab.id);
-  const at = availableTabIds.indexOf('tasks') + 1;
-  return [
-    ...availableTabIds.slice(0, at),
-    ...pinnedIds,
-    ...views,
-    ...personalIds,
-    ...availableTabIds.slice(at),
-  ];
-}
 
 /**
  * Карточка проекта (#52, ADR-0009; раскладка — вердикт владельца 10.11.2026,
@@ -86,6 +70,7 @@ export function ProjectCard({
   renderKbTab?: (projectId: string) => ReactNode;
 }) {
   const { data: project, isLoading } = useProjectDetail(projectId);
+  useReadEntityNotifications('project', projectId);
   const participant = project ? isProjectParticipant(project) : false;
   const { data: conversation } = useProjectConversation(projectId, participant);
   const savedViews = useProjectSavedViews(projectId);
@@ -191,7 +176,7 @@ export function ProjectCard({
           <StructureTab
             projectId={project.id}
             canManage={project.access.canManage}
-            readOnly={project.status === 'archived'}
+            readOnly={project.archivedAt !== null}
           />
         );
       case 'tasks':
@@ -212,80 +197,85 @@ export function ProjectCard({
   };
 
   return (
-    <div ref={rowRef} className="flex h-full min-w-0">
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        <CardTabAreas
-          label={ui.projects.tabsLabel}
-          tabs={tabDefs}
-          state={state}
-          onStateChange={cardTabs.setState}
-          onSplitTab={cardTabs.splitIntoTwo}
-          renderPanel={panel}
-          groupW={solved.groupW}
-          collapsedGroupId={solved.collapsedGroupId}
-          onGroupWidthsChange={cardTabs.setGroupWidths}
-          groupMin={(group) =>
-            group.tabs.includes('channel') ? (solved.panelRendered ? 280 : 420) : 280
-          }
-          onCloseTab={(tabId) => {
-            if (isPersonalTabId(tabId)) cardTabs.removeCustomTab(tabId);
-          }}
-          onHideTab={cardTabs.toggleHidden}
-          canHideTab={(id) =>
-            !isPinnedTabId(id) &&
-            !isPersonalTabId(id) &&
-            (isProjectViewTabId(id) || availableTabIds.includes(id as ProjectTabId))
-          }
-          trailing={(group) => (
-            <ProjectTabsTrailing
-              groupTabs={group.tabs}
-              sideOf={(tabId) => sideOfTab(state, group.id, tabId)}
-              canToggle={(tabId) =>
-                toggleTabInGroup(state, cardTabs.hidden, group.id, tabId) !== null
-              }
-              viewTabs={viewTabs}
-              availableIds={availableTabIds}
-              onToggle={(tabId) => cardTabs.toggleInGroup(group.id, tabId)}
-              onAddList={() => setAddListGroup(group.id)}
-              onAddRegistry={() => setAddRegistryGroup(group.id)}
-            />
-          )}
-          actions={(group, active) =>
-            active?.id === 'channel' && conversationId ? (
-              <ChatPanelToggle
-                open={cardTabs.panelOpen}
-                onToggle={() => cardTabs.setPanelOpen(!cardTabs.panelOpen)}
+    <div className="flex h-full min-w-0 flex-col">
+      <div ref={rowRef} className="flex min-h-0 min-w-0 flex-1">
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          <CardTabAreas
+            label={ui.projects.tabsLabel}
+            tabs={tabDefs}
+            state={state}
+            onStateChange={cardTabs.setState}
+            onSplitTab={cardTabs.splitIntoTwo}
+            renderPanel={panel}
+            groupW={solved.groupW}
+            collapsedGroupId={solved.collapsedGroupId}
+            onGroupWidthsChange={cardTabs.setGroupWidths}
+            groupMin={(group) =>
+              group.tabs.includes('channel') ? (solved.panelRendered ? 280 : 420) : 280
+            }
+            onCloseTab={(tabId) => {
+              if (isPersonalTabId(tabId)) cardTabs.removeCustomTab(tabId);
+            }}
+            onHideTab={cardTabs.toggleHidden}
+            canHideTab={(id) =>
+              !isPinnedTabId(id) &&
+              !isPersonalTabId(id) &&
+              (isProjectViewTabId(id) || availableTabIds.includes(id as ProjectTabId))
+            }
+            trailing={(group) => (
+              <ProjectTabsTrailing
+                groupTabs={group.tabs}
+                sideOf={(tabId) => sideOfTab(state, group.id, tabId)}
+                canToggle={(tabId) =>
+                  toggleTabInGroup(state, cardTabs.hidden, group.id, tabId) !== null
+                }
+                viewTabs={viewTabs}
+                availableIds={availableTabIds}
+                onToggle={(tabId) => cardTabs.toggleInGroup(group.id, tabId)}
+                onAddList={() => setAddListGroup(group.id)}
+                onAddRegistry={() => setAddRegistryGroup(group.id)}
               />
-            ) : null
-          }
-          hintText={panelRequested && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined}
-          layoutButton={
-            <CardLayoutButton
-              groupCount={state.groups.length}
-              onSplit={() =>
-                cardTabs.splitIntoTwo(
-                  splitActiveTab(state),
-                  solved.groupW.reduce((sum, width) => sum + width, 0),
-                )
-              }
-              onMerge={() => cardTabs.setState(mergeAllGroups(state))}
-            />
-          }
-          className="bg-card"
-        />
+            )}
+            actions={(group, active) =>
+              active?.id === 'channel' && conversationId ? (
+                <ChatPanelToggle
+                  open={cardTabs.panelOpen}
+                  onToggle={() => cardTabs.setPanelOpen(!cardTabs.panelOpen)}
+                />
+              ) : null
+            }
+            hintText={panelRequested && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined}
+            layoutButton={
+              <CardLayoutButton
+                groupCount={state.groups.length}
+                onSplit={() =>
+                  cardTabs.splitIntoTwo(
+                    splitActiveTab(state),
+                    solved.groupW.reduce((sum, width) => sum + width, 0),
+                  )
+                }
+                onMerge={() => cardTabs.setState(mergeAllGroups(state))}
+              />
+            }
+            className="bg-card"
+          />
+        </div>
+
+        {conversation ? (
+          <ChatSidePanel
+            conversationId={conversation.id}
+            conversation={conversation}
+            open={solved.panelRendered}
+            onClose={() => cardTabs.setPanelOpen(false)}
+            title={ui.chat.aboutProject}
+            headerClass="h-10"
+            widthPx={CARD_TAB_WIDTH.panelW}
+          />
+        ) : null}
       </div>
 
-      {conversation ? (
-        <ChatSidePanel
-          conversationId={conversation.id}
-          conversation={conversation}
-          open={solved.panelRendered}
-          onClose={() => cardTabs.setPanelOpen(false)}
-          title={ui.chat.aboutProject}
-          headerClass="h-10"
-          widthPx={CARD_TAB_WIDTH.panelW}
-        />
-      ) : null}
+      {/* Нижняя полоса кнопок маршрута на всю ширину карточки (#856): при 0 кнопок — 0 px. */}
+      <ProjectProcessBar project={project} />
 
       {addListGroup ? (
         <ProjectAddListTabDialog
@@ -316,18 +306,10 @@ export function ProjectCard({
         />
       ) : null}
 
-      {/* Действия проекта (✎ и ⋯) — рядом с названием слева (#1199);
-          кнопка разделения вкладок перенесена на полосу вкладок. */}
+      {/* Статус, бейдж архива и действия проекта (✎ и ⋯) — рядом с названием (#856, #1199). */}
       <CardHeaderActionsPortal>
         <ProjectHeaderActions project={project} />
       </CardHeaderActionsPortal>
     </div>
   );
-}
-
-/** Где вкладка, если она в СОСЕДНЕЙ области (#1076): «слева»/«справа» в «+». */
-function sideOfTab(state: CardTabsState, groupId: string, tabId: string): string | null {
-  const index = state.groups.findIndex((group) => group.tabs.includes(tabId));
-  if (index < 0 || state.groups[index]!.id === groupId) return null;
-  return index === 0 ? ui.projects.tabsSideLeft : ui.projects.tabsSideRight;
 }

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type {
   ConditionSubject,
   RecordSelection,
@@ -8,6 +8,10 @@ import type {
 } from '@nodus/contracts';
 
 import type { ProjectActor } from '../../../projects/ports/project-reader.port.js';
+import {
+  FIELD_BINDING_TARGET_READER,
+  type FieldBindingTargetReader,
+} from '../../../projects/ports/field-binding-targets.port.js';
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import {
   CONDITION_RECORDS_READER,
@@ -78,6 +82,9 @@ export class ConditionEvaluator {
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly registry: CustomFieldRegistry,
     private readonly types: ProcessTypesRepository,
     private readonly workflows: WorkflowRepository,
+    @Optional()
+    @Inject(FIELD_BINDING_TARGET_READER)
+    private readonly bindingTargets?: FieldBindingTargetReader,
   ) {}
 
   async runtime(
@@ -104,14 +111,24 @@ export class ConditionEvaluator {
       return selection;
     };
 
+    let projectWorkflowByType: Map<string, string> | null = null;
     const ensureStages = async (typeIds: readonly string[]): Promise<void> => {
       for (const typeId of typeIds) {
         if (typeStages.has(typeId)) continue;
-        // Выборка может содержать записи без маршрута (проект, папка: их
-        // typeId — тип проекта/вид папки, схемы этапов у них нет, #856):
-        // предикаты этапа/итога/«результат выдан» по ним ложны, а не 404
-        // всей кнопочной панели записи.
-        const workflowId = await this.types.workflowIdOf(typeId).catch(() => null);
+        // Ищем маршрут в типах процессов (`task`/`letter`), а при отсутствии —
+        // в типах проектов (`project`, #856). Папки маршрута не имеют → пусто.
+        let workflowId = await this.types.workflowIdOf(typeId).catch(() => null);
+        if (!workflowId && this.bindingTargets) {
+          if (projectWorkflowByType === null) {
+            const pTypes = await this.bindingTargets.projectTypes().catch(() => []);
+            const entries: [string, string][] = [];
+            for (const pt of pTypes) {
+              if (pt.workflowId) entries.push([pt.id, pt.workflowId]);
+            }
+            projectWorkflowByType = new Map(entries);
+          }
+          workflowId = projectWorkflowByType.get(typeId) ?? null;
+        }
         const stages = workflowId ? await this.workflows.findStages(workflowId, tx) : [];
         typeStages.set(
           typeId,

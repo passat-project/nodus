@@ -48,11 +48,15 @@ function definition(id: string, isCompany = false): CustomFieldDefinition {
   };
 }
 
+const WF = '51000000-0000-4000-8000-000000000001';
+const WF_COPY = '51000000-0000-4000-8000-000000000002';
+
 function makeDeps(definitions: CustomFieldDefinition[]) {
   const order: string[] = [];
   const row = (): ProjectType => ({
     id: 'type-1',
     name: 'Тендер',
+    workflowId: WF,
     icon: 'flag',
     color: 'blue',
     form: { fields: [] },
@@ -74,9 +78,13 @@ function makeDeps(definitions: CustomFieldDefinition[]) {
     definitions: vi.fn(async () => definitions),
     syncPlaceBindings: vi.fn(async () => undefined),
   };
+  const workflowBridge = {
+    createSimpleProjectWorkflow: vi.fn(async () => ({ workflowId: WF, initialStageId: 'st-1' })),
+    copyProjectWorkflow: vi.fn(async () => ({ workflowId: WF_COPY, initialStageId: 'st-2' })),
+  };
   const nodeKinds = { activeByIds: vi.fn(async (ids: string[]) => ids) };
   const eventBus = { emit: vi.fn(async () => undefined) };
-  return { types, registry, nodeKinds, eventBus, order };
+  return { types, registry, workflowBridge, nodeKinds, eventBus, order };
 }
 
 describe('форма типа проекта (#631, #646)', () => {
@@ -146,6 +154,7 @@ describe('создание типа проекта копией (#857)', () => {
   const source = (overrides: Partial<ProjectType>): ProjectType => ({
     id: 'source-1',
     name: 'Основа',
+    workflowId: WF,
     icon: 'flag',
     color: 'blue',
     form: { fields: [{ fieldId: FIELD, state: 'required' }] },
@@ -201,7 +210,7 @@ describe('создание типа проекта копией (#857)', () => {
       {
         typeId: 'type-1',
         change: 'created',
-        fields: ['name', 'form', 'kindIds', 'defaultTabs'],
+        fields: ['name', 'workflowId', 'form', 'kindIds', 'defaultTabs'],
         sourceTypeId: 'source-1',
       },
       { actorId: 'user-1', aggregateType: 'project_type', aggregateId: 'type-1' },
@@ -260,6 +269,7 @@ describe('создание типа проекта копией (#857)', () => {
     const typeWithTabs: ProjectType = {
       id: 'pt-1',
       name: 'Проект',
+      workflowId: WF,
       icon: 'flag',
       color: 'blue',
       form: { fields: [] },
@@ -275,6 +285,7 @@ describe('создание типа проекта копией (#857)', () => {
     };
     const ctrl = new ProjectCatalogsController(
       { list: vi.fn(async () => [typeWithTabs]) } as never,
+      {} as never,
       {} as never,
       {} as never,
       {} as never,

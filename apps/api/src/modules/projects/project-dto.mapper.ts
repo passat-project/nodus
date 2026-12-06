@@ -8,6 +8,7 @@ import {
   type ProjectTypeRef,
   type ProjectVisibility,
   type ProjectStatus,
+  type TaskSystemState,
   type UserRef,
 } from '@nodus/contracts';
 
@@ -32,6 +33,11 @@ import {
   type TaskProjectReader,
 } from '../tasks/ports/task-project-reader.port.js';
 import { SAVED_VIEW_READER, type SavedViewReader } from '../views/ports/saved-view-reader.port.js';
+import {
+  PROJECT_WORKFLOW_BRIDGE,
+  type ProjectWorkflowBridge,
+  type ProjectWorkflowStage,
+} from '../workflows/ports/project-workflow-bridge.port.js';
 import { ProjectNodesRepository } from './project-nodes.repository.js';
 import {
   myMembership,
@@ -60,6 +66,23 @@ function toFacts(row: ProjectRow): ProjectFacts {
     assistantIds: Array.isArray(row.assistantIds) ? (row.assistantIds as string[]) : [],
     visibility: row.visibility as ProjectVisibility,
     status: row.status as ProjectStatus,
+    systemState: row.systemState as TaskSystemState,
+    archivedAt: row.archivedAt,
+  };
+}
+
+/** Приведение стадии маршрута из порта к DTO карточки/строки журнала (#856). */
+function toStageRef(
+  row: ProjectRow,
+  stage: ProjectWorkflowStage | undefined,
+): ProjectListItem['stage'] {
+  return {
+    id: stage?.id ?? row.stageId,
+    name: stage?.name ?? '',
+    color: stage?.color ?? 'neutral',
+    order: stage?.sortOrder ?? 0,
+    systemState: stage?.systemState ?? (row.systemState as TaskSystemState),
+    outcome: stage?.outcome ?? null,
   };
 }
 
@@ -81,6 +104,10 @@ export class ProjectDtoMapper {
     // Проверка прав источников закреплённых вкладок карточки (#637).
     @Optional() @Inject(REGISTRY_READER) private readonly registries?: RegistryReader,
     @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    // Гидратация стадии маршрута проекта (#856, ADR-0012).
+    @Optional()
+    @Inject(PROJECT_WORKFLOW_BRIDGE)
+    private readonly workflowBridge?: ProjectWorkflowBridge,
   ) {}
 
   async toListItems(inputs: ProjectDtoInput[]): Promise<ProjectListItem[]> {
@@ -110,9 +137,12 @@ export class ProjectDtoMapper {
         inputs.map((i) => clientOf(effectiveOf(i.row))).filter((id): id is string => id !== null),
       ),
     ];
-    const [userRefs, clientRefs] = await Promise.all([
+    const [userRefs, clientRefs, stages] = await Promise.all([
       this.profiles.findRefs([...userIds]),
       this.counterparties.refs(clientIds),
+      this.workflowBridge
+        ? this.workflowBridge.stagesByIds(inputs.map(({ row }) => row.stageId))
+        : Promise.resolve(new Map<string, ProjectWorkflowStage>()),
     ]);
     const users = new Map(userRefs.map((ref) => [ref.id, ref]));
     const clients = new Map(clientRefs.map((ref) => [ref.id, ref]));
@@ -129,7 +159,7 @@ export class ProjectDtoMapper {
       inputs[0]!.viewer,
     );
     return inputs.map(({ row, participants, viewer }) =>
-      this.listItem(row, participants, viewer, users, clients, {
+      this.listItem(row, participants, viewer, users, clients, stages.get(row.stageId), {
         refs: attributeRefs,
         ...(states.has(row.id) ? { state: states.get(row.id)! } : {}),
       }),
@@ -162,16 +192,17 @@ export class ProjectDtoMapper {
       userIds.add(id);
     }
     const clientId = clientOf(effective);
-    const [refs, creatorRefs, observerRefs, userRefs, clientRefs] = await Promise.all([
+    const [refs, creatorRefs, observerRefs, userRefs, clientRefs, stage] = await Promise.all([
       this.customFields.refs(effective, viewer),
       this.profiles.findRefs([row.creatorId]),
       this.profiles.findRefs(observerIds),
       this.profiles.findRefs([...userIds]),
       clientId ? this.counterparties.refs([clientId]) : Promise.resolve([]),
+      this.workflowBridge ? this.workflowBridge.findStage(row.stageId) : Promise.resolve(null),
     ]);
     const users = new Map(userRefs.map((ref) => [ref.id, ref]));
     const clients = new Map(clientRefs.map((ref) => [ref.id, ref]));
-    const item = this.listItem(row, participants, viewer, users, clients, {
+    const item = this.listItem(row, participants, viewer, users, clients, stage ?? undefined, {
       refs,
       ...(state ? { state } : {}),
     });
@@ -221,6 +252,7 @@ export class ProjectDtoMapper {
     viewer: ProjectViewer,
     users: Map<string, UserRef>,
     clients: Map<string, { id: string; name: string }>,
+    stage: ProjectWorkflowStage | undefined,
     attributes?: { refs: readonly CustomFieldRef[]; state?: FormulaHostState },
   ): ProjectListItem {
     const facts = toFacts(row);
@@ -243,6 +275,9 @@ export class ProjectDtoMapper {
       myMembership: membership,
       visibility: facts.visibility,
       status: facts.status,
+      workflowId: row.workflowId,
+      stage: toStageRef(row, stage),
+      archivedAt: row.archivedAt?.toISOString() ?? null,
       type: row.type ? ({ id: row.type.id, name: row.type.name } satisfies ProjectTypeRef) : null,
       portfolio: row.portfolio ? { id: row.portfolio.id, name: row.portfolio.name } : null,
       client: (() => {

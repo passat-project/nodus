@@ -83,7 +83,7 @@ export type WorkflowLayoutChangedPayload = z.infer<typeof workflowLayoutChangedP
 /** Шаг «Уведомить» (#634): получатели уже развёрнуты движком шагов (активные
  *  сотрудники); запись — источник уведомления (ссылка в колокольчике). */
 export const workflowStepNoticePayloadSchema = z.object({
-  recordKind: z.enum(['task', 'letter']),
+  recordKind: z.enum(['task', 'letter', 'project']),
   recordId: z.uuid(),
   recipientIds: z.array(z.uuid()).min(1),
   text: z.string().min(1),
@@ -94,7 +94,7 @@ export type WorkflowStepNoticePayload = z.infer<typeof workflowStepNoticePayload
 /** Шаг «Написать в чат» (#634): автор — нажавший (или владелец правила). */
 export const workflowStepMessagePayloadSchema = z.object({
   to: z.enum(['record_chat', 'project_channel']),
-  recordKind: z.enum(['task', 'letter']),
+  recordKind: z.enum(['task', 'letter', 'project']),
   recordId: z.uuid(),
   authorId: z.uuid(),
   text: z.string().min(1),

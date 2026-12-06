@@ -13,40 +13,66 @@ import { buildRouteGraph } from '../flow/route-graph.js';
 import { replaceProcessesSurface } from './processes-surface-search.js';
 import { useWorkflowDetail } from './workflow-api.js';
 
+/** Данные сущности для просмотра схемы маршрута (задача или проект, #378, #856). */
+interface RouteViewTarget {
+  workflowId: string;
+  stageId: string;
+  typeName: string;
+  /** Если задан — маршрут типа проекта (право `project_setup.manage`, поверхность `ptype`). */
+  projectTypeId?: string;
+}
+
 /**
- * «Схема маршрута» задачи (#378): большой диалог (~1200×80vh) с холстом
- * только для чтения — расстановка общая (как её оставил настройщик),
+ * «Схема маршрута» задачи или проекта (#378, #856): большой диалог (~1200×80vh)
+ * с холстом только для чтения — расстановка общая (как её оставил настройщик),
  * текущий статус светится, кнопки, доступные пользователю, — в силе,
  * остальные приглушены. Холст вписывается после раскрытия диалога.
- * «Открыть в редакторе» — только с правом `workflow.manage`.
+ * «Открыть в редакторе» — с правом `workflow.manage` (или `project_setup.manage`
+ * для маршрута проекта).
  */
 export function RouteViewDialog({
   open,
   onClose,
   task,
+  target,
   transitions,
 }: {
   open: boolean;
   onClose: () => void;
-  task: TaskDetail;
+  /** Устаревший алиас для задач — сохраняет обратную совместимость `TaskStageField`. */
+  task?: TaskDetail;
+  /** Универсальная цель просмотра маршрута (используется в карточке проекта). */
+  target?: RouteViewTarget;
   transitions: readonly WorkflowTransition[] | undefined;
 }) {
-  const workflow = useWorkflowDetail(open ? task.workflowId : null);
-  const navigate = useNavigate();
-  const canManage = (useAuthStore((s) => s.user?.permissions) ?? []).includes(
-    Permission.WORKFLOW_MANAGE,
+  const resolved = useMemo<RouteViewTarget | null>(
+    () =>
+      target ??
+      (task
+        ? { workflowId: task.workflowId, stageId: task.stage.id, typeName: task.type.name }
+        : null),
+    [target, task],
   );
+  const workflow = useWorkflowDetail(open && resolved ? resolved.workflowId : null);
+  const navigate = useNavigate();
+  const permissions = useAuthStore((s) => s.user?.permissions) ?? [];
+  const isProjectRoute = Boolean(resolved?.projectTypeId);
+  const canManage = isProjectRoute
+    ? permissions.includes(Permission.PROJECT_SETUP_MANAGE) ||
+      permissions.includes(Permission.WORKFLOW_MANAGE)
+    : permissions.includes(Permission.WORKFLOW_MANAGE);
 
   const graph = useMemo(() => {
-    if (!workflow.data) return null;
+    if (!workflow.data || !resolved) return null;
     return buildRouteGraph(workflow.data.document, {
       readOnly: true,
-      currentStageId: task.stage.id,
+      currentStageId: resolved.stageId,
       highlightedTransitionIds: new Set(transitions?.map((t) => t.id) ?? []),
     });
-  }, [workflow.data, task.stage.id, transitions]);
+  }, [workflow.data, resolved, transitions]);
 
   const typeId = workflow.data?.typeIds[0];
+  const canOpenEditor = canManage && Boolean(resolved?.projectTypeId ?? typeId);
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
@@ -59,10 +85,10 @@ export function RouteViewDialog({
             владельца 22.10, скриншот «крестик выше надписей»). */}
         <DialogHeader className="flex-row items-center justify-between gap-3 space-y-0">
           <DialogTitle>
-            {ui.automation.routeViewOfType} «{task.type.name}»
+            {ui.automation.routeViewOfType} «{resolved?.typeName ?? ''}»
           </DialogTitle>
           <span className="flex shrink-0 items-center gap-1">
-            {canManage && typeId ? (
+            {canOpenEditor ? (
               <Button
                 variant="ghost"
                 size="sm"
@@ -71,7 +97,12 @@ export function RouteViewDialog({
                   void navigate({
                     to: '/automation',
                     search: (prev) =>
-                      replaceProcessesSurface({ ...prev, tab: 'processes' }, { type: typeId }),
+                      replaceProcessesSurface(
+                        { ...prev, tab: 'processes' },
+                        resolved?.projectTypeId
+                          ? { ptype: resolved.projectTypeId }
+                          : { type: typeId },
+                      ),
                   });
                 }}
               >

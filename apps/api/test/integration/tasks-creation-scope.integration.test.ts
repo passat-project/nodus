@@ -59,10 +59,20 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks: где создаётся (#6
     };
     const suffix = fx.runId;
     const allowedType = await fx.prisma.projectType.create({
-      data: { name: `Разрешённый тип ${suffix}`, icon: 'file-text', color: 'blue' },
+      data: {
+        name: `Разрешённый тип ${suffix}`,
+        workflowId: '51000000-0000-4000-8000-000000000001',
+        icon: 'file-text',
+        color: 'blue',
+      },
     });
     const excludedType = await fx.prisma.projectType.create({
-      data: { name: `Чужой тип ${suffix}`, icon: 'file-text', color: 'blue' },
+      data: {
+        name: `Чужой тип ${suffix}`,
+        workflowId: '51000000-0000-4000-8000-000000000001',
+        icon: 'file-text',
+        color: 'blue',
+      },
     });
     allowedTypeId = allowedType.id;
     excludedTypeId = excludedType.id;
@@ -72,6 +82,8 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks: где создаётся (#6
           data: {
             name,
             typeId,
+            workflowId: '51000000-0000-4000-8000-000000000001',
+            stageId: '51000000-0000-4000-8100-000000000001',
             managerId: alice.id,
             creatorId: alice.id,
             visibility: 'open',

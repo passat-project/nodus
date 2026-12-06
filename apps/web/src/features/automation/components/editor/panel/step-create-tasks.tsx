@@ -1,6 +1,7 @@
 import type {
   CatalogStep,
   CustomFieldDefinition,
+  ProcessCategory,
   ProcessType,
   WorkflowNestedStep,
 } from '@nodus/contracts';
@@ -48,7 +49,7 @@ export function CreateTasksRows({
   onChange,
 }: {
   step: CreateTasks;
-  category: 'task' | 'letter';
+  category: ProcessCategory;
   types: readonly ProcessType[];
   readOnly: boolean;
   onChange: (step: CreateTasks) => void;
@@ -59,9 +60,13 @@ export function CreateTasksRows({
   const folderFields = definitions.filter((d) => d.type === 'node');
   const pickFields = definitions.filter((d) => PICK_TYPES.has(d.type));
   const taskTypes = types.filter((type) => type.category === 'task');
-  const places = PLACES.filter(
-    (kind) => category === 'task' || (kind !== 'subtask' && kind !== 'related'),
-  );
+  const places = PLACES.filter((kind) => {
+    if (category === 'task') return true;
+    if (category === 'project') {
+      return kind !== 'same_folder' && kind !== 'subtask' && kind !== 'related';
+    }
+    return kind !== 'subtask' && kind !== 'related';
+  });
   const setPlace = (kind: Place['kind']) =>
     onChange({
       ...step,

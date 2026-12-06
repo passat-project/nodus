@@ -76,17 +76,21 @@ export function checkActionProblems(
       problems.push(error('no_roles', { actionId: a.id }));
     } else if (
       (a.intent ?? 'service') === 'action' &&
-      category !== 'letter' &&
+      category === 'task' &&
       a.rules.conditions.every((c) => c.kind === 'permission')
     ) {
       // Тот же смысл, что у кнопки-перехода (#430/#438): если действие помечено
       // «ждёт нажатия», но видно только по праву, держателем станет ответственный.
       problems.push(warning('action_without_visibility', { actionId: a.id }));
     }
-    // Решающие (#433/#634) есть только у задач: у письма нет ни фактов
-    // актора, ни видимости решающего — условие никогда не пройдёт, поэтому
+    // Решающие (#433/#634) есть только у задач: у письма и проекта (#856) нет
+    // фактов актора и видимости решающего — условие никогда не пройдёт, поэтому
     // публикация отклоняет его и у действия (как у перехода, #55).
-    if (category === 'letter' && a.rules.conditions.some((c) => c.kind === 'decider_in')) {
+    if (
+      category !== undefined &&
+      category !== 'task' &&
+      a.rules.conditions.some((c) => c.kind === 'decider_in')
+    ) {
       problems.push(error('decider_not_in_category', { actionId: a.id }));
     }
   }

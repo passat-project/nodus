@@ -178,11 +178,7 @@ export function RuleEditor({
                 id: kind,
                 label: ui.automation.steps.kinds[kind],
                 title: ui.automation.steps.kindHints[kind],
-                onSelect: () =>
-                  setSteps([
-                    ...steps,
-                    newCatalogStep(kind, category === 'letter' ? 'letter' : 'task'),
-                  ]),
+                onSelect: () => setSteps([...steps, newCatalogStep(kind, category)]),
               }))}
             />
           )}

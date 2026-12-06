@@ -62,5 +62,10 @@ describe('источник-маршрут: правило отключилось
   it('у записей с карточкой раздела нет — они открываются карточкой', () => {
     expect(sourceSectionOf({ sourceType: 'task' })).toBeNull();
     expect(sourceSectionOf({ sourceType: 'letter' })).toBeNull();
+    expect(sourceSectionOf({ sourceType: 'project' })).toBeNull();
+    expect(sourceCardOf({ sourceId: TASK, sourceType: 'project', conversationId: null })).toEqual({
+      kind: 'project',
+      id: TASK,
+    });
   });
 });

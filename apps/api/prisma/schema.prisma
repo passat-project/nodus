@@ -1267,7 +1267,8 @@ model TaskTemplate {
   @@map("task_templates")
 }
 
-/// Маршрут: стадии + переходы. kind: task (маршрут типа задачи) | personal
+/// Маршрут: стадии + переходы. kind: task (маршрут типа задачи) | letter
+/// (маршрут типа письма) | project (маршрут типа проекта, #856) | personal
 /// (личный «Мой план», ownerId; шаблон — isTemplate без владельца).
 /// Один личный маршрут на сотрудника — частичный unique в миграции.
 model Workflow {
@@ -2094,20 +2095,24 @@ model CounterpartyUsage {
 // (частичный unique — Trimble-паттерн «number previously used»).
 
 /// Тип проекта — справочник раздела «Автоматизация» (сид-миграция: «Договор»,
-/// «Тема»); шаблоны уровней дерева и схемы — следующие issues (ADR-0030).
+/// «Тема»); маршрут типа — `workflowId` (plain UUID на `workflows.id`, I3, #856).
 model ProjectType {
-  id         String    @id @default(uuid()) @db.Uuid
-  name       String    @unique
+  id              String    @id @default(uuid()) @db.Uuid
+  /// Системный код для идемпотентного «засева один раз» (`contract`, `topic`, #856).
+  code            String?   @unique
+  name            String    @unique
+  /// Маршрут типа проекта в движке «Процессы» (`workflows.id`, `kind = 'project'`, plain UUID, I3).
+  workflowId      String    @map("workflow_id") @db.Uuid
   /// ЗАМОРОЖЕНА (#631 Р9): бывшая политика «Шифра», значение перенесено в
   /// слот формы `form`; колонка не читается кодом, удаляется отдельным chore.
-  codeField  String    @default("optional") @map("code_field")
+  codeField       String    @default("optional") @map("code_field")
   /// Форма типа (Р10 #631): слоты атрибутов {fields:[{fieldId, state}]} —
   /// зеркало формы вида папки; посев миграции переносит code_field сюда.
-  form       Json?
+  form            Json?
   /// Значок и цвет плитки типа (#556, вердикт владельца 02.11) — ключи закрытых
   /// реестров contracts (processTypeIconSchema, projectColorSchema).
-  icon       String    @default("file-text")
-  color      String    @default("blue")
+  icon            String    @default("file-text")
+  color           String    @default("blue")
   /// Допустимые виды папок типа (#556): null — все виды справочника,
   /// массив — только перечисленные (id строк node_kinds, ≤50 — контракт).
   /// Снятый с типа вид живёт у уже созданных папок; создание/смена вида
@@ -2115,12 +2120,17 @@ model ProjectType {
   kindIds         Json?     @map("kind_ids")
   /// Закреплённые типом проекта вкладки карточки (#637, ADR-0037 п.10).
   defaultTabsJson Json      @default("[]") @map("default_tabs_json")
+  /// Правился руками (редактор): бутстрап «засев один раз» не перезаписывает (#856).
+  customizedAt    DateTime? @map("customized_at") @db.Timestamptz()
+  /// Ревизия системного посева типа проекта (ADR-0021, #856).
+  catalogRevision Int       @default(0) @map("catalog_revision")
   archivedAt      DateTime? @map("archived_at") @db.Timestamptz()
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
   projects Project[]
 
+  @@index([workflowId])
   @@map("project_types")
 }
 
@@ -2162,12 +2172,21 @@ model Project {
   assistantIds Json      @default("[]") @map("assistant_ids")
   /// open | secret (CHECK в миграции): секретный видят только участники
   /// (+ project.view_secret — системный надзор).
-  visibility   String    @default("open")
-  /// active | completed | archived (CHECK в миграции): completed — метка,
-  /// archived — заморозка (создание задач в проекте — 422).
-  status       String    @default("active")
-  completedAt  DateTime? @map("completed_at") @db.Timestamptz()
-  archivedAt   DateTime? @map("archived_at") @db.Timestamptz()
+  visibility     String    @default("open")
+  /// Производный статус (`active | completed | archived`, #856): вычисляется из
+  /// `(archivedAt, systemState)` и поддерживается синхронно для обратной
+  /// совместимости (`kb`, `dashboard`, `search`, `PROJECT_READER`).
+  status         String    @default("active")
+  /// Маршрут проекта (`workflows.id`, plain UUID, I3, #856).
+  workflowId     String    @map("workflow_id") @db.Uuid
+  /// Текущая стадия маршрута (`workflow_stages.id`, plain UUID, I3, #856).
+  stageId        String    @map("stage_id") @db.Uuid
+  /// Системная группа текущей стадии (`backlog|active|paused|done|closed`, #856).
+  systemState    String    @default("active") @map("system_state")
+  /// Момент последней смены стадии маршрута (#856).
+  stateChangedAt DateTime  @default(now()) @map("state_changed_at") @db.Timestamptz()
+  completedAt    DateTime? @map("completed_at") @db.Timestamptz()
+  archivedAt     DateTime? @map("archived_at") @db.Timestamptz()
   startedAt    DateTime? @map("started_at") @db.Date
   endsAt       DateTime? @map("ends_at") @db.Date
   /// Кастомные атрибуты области `project` (ADR-0029); GIN — в миграции.
@@ -2183,6 +2202,10 @@ model Project {
 
   /// Журнал: keyset по (updated_at DESC, id) — активность = updatedAt.
   @@index([status, updatedAt(sort: Desc), id])
+  /// Фильтрация по статусу маршрута и системному архиву (#856).
+  @@index([stageId])
+  @@index([typeId, stageId])
+  @@index([archivedAt, updatedAt(sort: Desc), id])
   /// Видимый срез для видимости задач: открытые проекты одним индексом.
   @@index([visibility, id])
   @@index([typeId])

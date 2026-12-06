@@ -17,7 +17,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 export const REGISTRY_STEP_WRITER: InjectionToken = 'REGISTRY_STEP_WRITER';
 
 export interface StepRegistryRowContext {
-  hostKind: 'task' | 'letter' | 'node';
+  hostKind: 'task' | 'letter' | 'project' | 'node';
   hostId: string;
   projectId: string | null;
   nodeId: string | null;

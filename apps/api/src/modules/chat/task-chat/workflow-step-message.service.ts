@@ -94,6 +94,10 @@ export class WorkflowStepMessageService {
 
   /** Беседа шага: чат записи или канал проекта; null — писать некуда. */
   private async conversationFor(payload: WorkflowStepMessagePayload): Promise<string | null> {
+    // Для проекта чат записи и канал проекта совпадают — пишем в канал этого проекта (#856).
+    if (payload.recordKind === 'project') {
+      return this.projectChat.sync(payload.recordId, payload.authorId);
+    }
     if (payload.to === 'record_chat') {
       const conversationId =
         payload.recordKind === 'task'

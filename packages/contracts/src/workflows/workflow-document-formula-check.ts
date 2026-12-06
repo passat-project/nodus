@@ -26,9 +26,11 @@ import type { WorkflowDraftDocument, WorkflowProblem } from './workflow-document
  * `@nodus/formula-engine`) — код проблемы тот же, `formula_invalid`.
  */
 
-/** Носитель формулы слота по категории маршрута: у письма — письмо. */
+/** Носитель формулы слота по категории маршрута: задача, письмо или проект (#856). */
 function formulaHostOf(category: ProcessCategory): FormulaHostKind {
-  return category === 'letter' ? 'letter' : 'task';
+  if (category === 'letter') return 'letter';
+  if (category === 'project') return 'project';
+  return 'task';
 }
 
 export function checkFormulaSlots(

@@ -180,9 +180,9 @@ export function checkWorkflowDocument(
     }
     // Кнопка-действие, у которой «кто видит» задан только правом (#430):
     // в «Мои действия» держателем станет ответственный — предупреждаем.
-    // У писем «Моих действий» нет — не шумим на системном маршруте письма.
+    // У писем и проектов «Моих действий» нет — не шумим.
     if (
-      opts.category !== 'letter' &&
+      (opts.category === undefined || opts.category === 'task') &&
       t.intent === 'action' &&
       t.rules.conditions.length > 0 &&
       t.rules.conditions.every((c) => c.kind === 'permission')
@@ -330,7 +330,7 @@ export function checkWorkflowDocument(
       }),
     );
   }
-  if (doc.creation && opts.category && fields) {
+  if (doc.creation && opts.category && opts.category !== 'project' && fields) {
     problems.push(
       ...checkCreationForm(doc.creation, {
         category: opts.category,

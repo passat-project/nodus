@@ -23,6 +23,7 @@ import {
 } from '@nodus/ui/components/select';
 
 import { useNodeKinds } from '../../../../../shared/api/node-kinds.js';
+import { useProjectTypes } from '../../../../../shared/api/projects-list.js';
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
 import { workflowDetailOptions } from '../../../../../shared/workflow/workflow-api.js';
 import { useProcessTypes } from '../../../api/automation-api.js';
@@ -72,8 +73,9 @@ export function ConditionQueryRows({
 }) {
   const t = ui.automation.condition;
   const s = ui.automation.settings;
-  // Оба списка по умолчанию — только живые (архив фильтрует сервер).
+  // Живые типы задач/писем, проектов и папок (архив фильтрует сервер).
   const typesQuery = useProcessTypes();
+  const projectTypesQuery = useProjectTypes();
   const nodeKindsQuery = useNodeKinds();
   const { data: ownDefinitions = [] } = useCustomFieldDefinitions(category);
   const nodeKinds = useMemo(
@@ -83,7 +85,10 @@ export function ConditionQueryRows({
   const refFields = ownDefinitions.filter(
     (definition) =>
       REF_FIELD_TYPES.has(definition.type) &&
-      (!typeId || bindingsOf(definition).processTypeIds.includes(typeId)),
+      (!typeId ||
+        (category === 'project'
+          ? bindingsOf(definition).projectTypeIds.includes(typeId)
+          : bindingsOf(definition).processTypeIds.includes(typeId))),
   );
   const subjectField = query.subject.kind === 'ref_field' ? query.subject.field : null;
   const refFieldDef = ownDefinitions.find((d) => customFieldKey(d.id) === subjectField);
@@ -107,8 +112,15 @@ export function ConditionQueryRows({
     [module, moduleDefinitions, targetRegistryId],
   );
   const types = useMemo(
-    () => (typesQuery.data ?? []).filter((type) => type.category === module),
-    [typesQuery.data, module],
+    () =>
+      module === 'project'
+        ? (projectTypesQuery.data ?? []).map((type) => ({
+            id: type.id,
+            name: type.name,
+            workflowId: type.workflowId,
+          }))
+        : (typesQuery.data ?? []).filter((type) => type.category === module),
+    [typesQuery.data, projectTypesQuery.data, module],
   );
 
   // Стадии для «Статус»: активные маршруты типов из «Тип записи» ЭТОЙ

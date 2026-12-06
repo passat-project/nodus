@@ -23,7 +23,9 @@ export function PublishAffected({
     inFlight,
     category === 'letter'
       ? ui.automation.publishAffectedLetters
-      : ui.automation.publishAffectedTasks,
+      : category === 'project'
+        ? ui.automation.publishAffectedProjects
+        : ui.automation.publishAffectedTasks,
   );
   return (
     <section className="flex flex-col gap-2 rounded-lg bg-accent/40 px-3 py-2.5">
@@ -47,7 +49,9 @@ export function PublishAffected({
             <span className="text-muted-foreground">
               {category === 'letter'
                 ? ui.automation.publishAffectedNoLetters
-                : ui.automation.publishAffectedNoTasks}
+                : category === 'project'
+                  ? ui.automation.publishAffectedNoProjects
+                  : ui.automation.publishAffectedNoTasks}
             </span>
           )}
         </dd>

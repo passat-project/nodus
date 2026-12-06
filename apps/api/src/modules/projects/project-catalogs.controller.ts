@@ -55,6 +55,10 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
+import {
+  PROJECT_WORKFLOW_BRIDGE,
+  type ProjectWorkflowBridge,
+} from '../workflows/ports/project-workflow-bridge.port.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { ProjectGroupsRepository } from './project-groups.repository.js';
 import { ProjectTypesRepository } from './project-types.repository.js';
@@ -88,6 +92,7 @@ export class ProjectCatalogsController {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
+    @Inject(PROJECT_WORKFLOW_BRIDGE) private readonly workflowBridge: ProjectWorkflowBridge,
   ) {}
 
   // ===== Типы проектов («Автоматизация», Р6) =====
@@ -130,7 +135,12 @@ export class ProjectCatalogsController {
   ): Promise<ProjectType> {
     return this.txRunner.run((tx) =>
       createProjectType(
-        { types: this.types, registry: this.customFields, eventBus: this.eventBus },
+        {
+          types: this.types,
+          registry: this.customFields,
+          eventBus: this.eventBus,
+          workflowBridge: this.workflowBridge,
+        },
         tx,
         dto,
         actor.id,

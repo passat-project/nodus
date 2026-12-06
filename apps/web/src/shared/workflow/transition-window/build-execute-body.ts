@@ -48,6 +48,15 @@ export function buildExecuteBody({
         fields.deadline = draft.fields.deadline;
       }
     }
+    if (allowed.has('endDate')) {
+      const nextEndDate = draft.fields.endDate ?? null;
+      const prevEndDate = context.fields.endDate ?? null;
+      if (nextEndDate !== prevEndDate) {
+        fields.endDate = nextEndDate;
+      } else if (formulaKeys.has('endDate') && nextEndDate !== null) {
+        fields.endDate = nextEndDate;
+      }
+    }
     if (
       allowed.has('assignee') &&
       (draft.fields.assigneeId !== context.fields.assigneeId || formulaKeys.has('assignee'))

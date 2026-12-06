@@ -74,7 +74,7 @@ export function StepsSection({
   const types = lookups.types.filter((type) => type.archivedAt === null);
 
   const add = (stepKind: CatalogStepKind) => {
-    const step = newCatalogStep(stepKind, category === 'letter' ? 'letter' : 'task');
+    const step = newCatalogStep(stepKind, category);
     setFresh(step.id ?? null);
     patch(addCatalogStep(owner.rules, step));
   };
@@ -96,7 +96,7 @@ export function StepsSection({
             typeId={typeId}
           />
         </div>
-      ) : category === 'task' ? (
+      ) : category === 'task' || category === 'project' ? (
         <div className="flex min-w-0 flex-col gap-3">
           <NodeLabel label={s.before} />
           <AssignNumberRule

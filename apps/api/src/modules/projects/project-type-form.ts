@@ -12,6 +12,7 @@ import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
 import { assertDefaultTabsForHost } from '../../core/lists/card-default-tabs.helper.js';
 import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
+import type { ProjectWorkflowBridge } from '../workflows/ports/project-workflow-bridge.port.js';
 import type { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { emitProjectTypeChanged, emitProjectTypeCopied } from './project-type-events.js';
 import type { ProjectTypesRepository } from './project-types.repository.js';
@@ -62,7 +63,12 @@ export function syncProjectTypeForm(
  *  (#857) форма и допустимые виды папок — глубокая копия живой основы:
  *  слоты — те же атрибуты, привязки копии создаёт `syncProjectTypeForm`. */
 export async function createProjectType(
-  deps: { types: ProjectTypesRepository; registry: CustomFieldRegistry; eventBus: EventBus },
+  deps: {
+    types: ProjectTypesRepository;
+    registry: CustomFieldRegistry;
+    eventBus: EventBus;
+    workflowBridge: ProjectWorkflowBridge;
+  },
   tx: TransactionClient,
   dto: ProjectTypeCreateBody,
   actorId: string,
@@ -81,8 +87,14 @@ export async function createProjectType(
     dto.base?.kind === 'copy' ? await liveBaseOf(deps.types, tx, dto.base.typeId) : null;
   const form = dto.form ?? (source ? structuredClone(source.form) : undefined);
   if (form !== undefined) await assertProjectTypeForm(deps.registry, tx, form);
+  // Маршрут типа проекта (#856): при копировании наследуется целиком (стадии,
+  // кнопки, действия, раскладка, правила); при простом создании — «Действует → Завершён».
+  const { workflowId } = source
+    ? await deps.workflowBridge.copyProjectWorkflow(tx, source.workflowId, dto.name)
+    : await deps.workflowBridge.createSimpleProjectWorkflow(tx, dto.name);
   const input = {
     name: dto.name,
+    workflowId,
     ...(dto.icon !== undefined ? { icon: dto.icon } : {}),
     ...(dto.color !== undefined ? { color: dto.color } : {}),
     ...(form !== undefined ? { form } : {}),

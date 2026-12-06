@@ -4,10 +4,12 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { overflowText } from '../../tasks/transition-error.js';
 import {
   gateDetailText,
   MissingFields,
   OpenSubtasksList,
+  RecordRefsList,
   type GateDetailsHost,
 } from './gate-details.js';
 import type { WindowConditionLine } from './window-conditions.js';
@@ -52,6 +54,18 @@ export function ConditionsList({
           !line.ok && kind === 'fields_required' ? (
             <MissingFields fields={reason?.fields} definitions={gate?.definitions ?? []} />
           ) : null;
+        const records =
+          !line.ok && kind === 'records' && reason ? (
+            reason.overflow === true ? (
+              <p className="text-xs text-muted-foreground">{overflowText()}</p>
+            ) : (
+              <RecordRefsList
+                refs={reason.records ?? []}
+                hiddenCount={reason.hiddenCount ?? 0}
+                totalCount={reason.totalCount}
+              />
+            )
+          ) : null;
         const action =
           kind === 'checklist_complete' && !line.ok
             ? { label: ui.tasks.window.openChecklist, onClick: onOpenChecklist }
@@ -91,10 +105,11 @@ export function ConditionsList({
                 ) : null}
               </span>
             </div>
-            {subtasks || fields ? (
+            {subtasks || fields || records ? (
               <div className="ml-5 flex flex-col gap-1">
                 {subtasks}
                 {fields}
+                {records}
               </div>
             ) : null}
           </li>

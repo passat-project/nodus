@@ -27,22 +27,36 @@ export async function conditionFactsOf(
   document: WorkflowDocument,
   tx?: TransactionClient,
 ): Promise<ConditionFacts> {
-  const liveTypes = await deps.types.list('exclude');
-  const conditionTypeFacts = new Set(liveTypes.map((type) => type.id));
+  const [liveTypes, projectTypes, kinds] = await Promise.all([
+    deps.types.list('exclude'),
+    deps.nodeKinds.projectTypes?.() ?? Promise.resolve([]),
+    deps.nodeKinds.nodeKinds(),
+  ]);
+  const liveProjectTypes = projectTypes.filter((type) => !type.archived);
+  const projectWorkflowByType = new Map(
+    projectTypes
+      .filter((type): type is typeof type & { workflowId: string } => Boolean(type.workflowId))
+      .map((type) => [type.id, type.workflowId] as const),
+  );
+  // Живые типы для предиката `type_is`: типы процессов (задачи/письма) и типы проектов (#856).
+  const conditionTypeFacts = new Set([
+    ...liveTypes.map((type) => type.id),
+    ...liveProjectTypes.map((type) => type.id),
+  ]);
 
   // Стадии маршрутов типов из предикатов type_is: stage_is обязан указывать
-  // на живой статус активного маршрута этого типа.
+  // на живой статус активного маршрута этого типа (процесса или проекта).
   const typeIds = [...new Set(typeIsIdsOf(document))];
   const conditionStageFacts = new Map<string, Set<string>>();
   for (const typeId of typeIds) {
-    const workflowId = await deps.types.workflowIdOf(typeId);
+    const workflowId =
+      (await deps.types.workflowIdOf(typeId)) ?? projectWorkflowByType.get(typeId) ?? null;
     const stages = workflowId ? await deps.workflows.findStages(workflowId, tx) : [];
     conditionStageFacts.set(typeId, new Set(stages.map((stage) => stage.id)));
   }
 
   // Живые виды папок: архивный вид в выборке — ошибка (новые папки такого
   // типа не появляются, настройка мертвеет).
-  const kinds = await deps.nodeKinds.nodeKinds();
   const conditionNodeKindFacts = new Set(
     kinds.filter((kind) => !kind.archived).map((kind) => kind.id),
   );

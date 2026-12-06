@@ -2,6 +2,7 @@ import type {
   CatalogStep,
   CatalogStepKind,
   ConditionQuery,
+  ProcessCategory,
   RecordSelection,
   StepCondition,
   WorkflowDraftTransition,
@@ -74,8 +75,8 @@ function newId(): string {
   return globalThis.crypto.randomUUID();
 }
 
-/** Новый шаг вида: разумная заготовка, которую остаётся донастроить. */
-export function newCatalogStep(kind: CatalogStepKind, category: 'task' | 'letter'): CatalogStep {
+/** Новый шаг вида: разумная заготовка с учётом категории процесса (#634, #856). */
+export function newCatalogStep(kind: CatalogStepKind, category: ProcessCategory): CatalogStep {
   const base = { id: newId(), condition: null } as const;
   switch (kind) {
     case 'set_fields':
@@ -117,18 +118,26 @@ export function newCatalogStep(kind: CatalogStepKind, category: 'task' | 'letter
       return {
         kind,
         ...base,
-        recipients: [{ kind: 'record', role: category === 'letter' ? 'creator' : 'assignee' }],
+        recipients:
+          category === 'project'
+            ? [{ kind: 'project_role', role: 'manager' }]
+            : [{ kind: 'record', role: category === 'letter' ? 'creator' : 'assignee' }],
         text: { kind: 'text', text: '' },
       };
     case 'post_message':
-      return { kind, ...base, to: 'record_chat', text: { kind: 'text', text: '' } };
+      return {
+        kind,
+        ...base,
+        to: category === 'project' ? 'project_channel' : 'record_chat',
+        text: { kind: 'text', text: '' },
+      };
     case 'create_tasks':
       return {
         kind,
         id: base.id,
         condition: null,
         templateId: '',
-        place: { kind: 'same_folder' },
+        place: { kind: category === 'project' ? 'project_root' : 'same_folder' },
         mode: { kind: 'single' },
         untilClosed: true,
       };
@@ -174,7 +183,7 @@ export const NESTED_STEP_KINDS = [
 
 export function newNestedStep(
   kind: (typeof NESTED_STEP_KINDS)[number],
-  category: 'task' | 'letter' = 'task',
+  category: ProcessCategory = 'task',
 ): WorkflowNestedStep {
   return newCatalogStep(kind, category) as WorkflowNestedStep;
 }

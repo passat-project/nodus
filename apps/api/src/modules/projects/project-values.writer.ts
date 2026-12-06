@@ -93,6 +93,11 @@ export class ProjectValuesWriter {
       {
         projectId,
         fields: prepared.changes.map((change) => `cf.${change.fieldId}`),
+        customFieldChanges: prepared.changes.map((change) => ({
+          fieldId: change.fieldId,
+          from: eventValue(change.from),
+          to: eventValue(change.to),
+        })),
         // Пересчёт формулы — не правка человека: история пометит строку
         // «Автоматически» (#699).
         automatic: true,

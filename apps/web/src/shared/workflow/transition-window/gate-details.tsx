@@ -32,6 +32,7 @@ const SYSTEM_FIELD_LABELS: Record<string, string> = {
   assignee: ui.tasks.assignee,
   plannedMinutes: ui.tasks.plannedTime,
   result: ui.tasks.result,
+  endDate: ui.projects.endDate,
 };
 
 /** Подпись поля гейта: системное или поле процесса по id определения. */

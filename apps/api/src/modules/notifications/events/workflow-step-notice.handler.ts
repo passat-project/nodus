@@ -20,6 +20,7 @@ import {
   LETTER_VISIBILITY_READER,
   type LetterVisibilityReader,
 } from '../../correspondence/ports/letter-visibility.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
   TASK_FORMULA_VALUES,
   type TaskFormulaValues,
@@ -52,6 +53,9 @@ export class WorkflowStepNoticeHandler {
     @Optional()
     @Inject(LETTER_VISIBILITY_READER)
     private readonly letters?: LetterVisibilityReader,
+    @Optional()
+    @Inject(PROJECT_READER)
+    private readonly projects?: ProjectReader,
   ) {
     this.logger.setContext(WorkflowStepNoticeHandler.name);
   }
@@ -137,14 +141,15 @@ export class WorkflowStepNoticeHandler {
    * чтобы шаг «Уведомить» не раскрывал текст и ID конфиденциальных писем/задач.
    */
   private async filterVisibleRecipients(
-    recordKind: 'task' | 'letter',
+    recordKind: 'task' | 'letter' | 'project',
     recordId: string,
     candidates: readonly string[],
   ): Promise<string[]> {
     if (!this.roles) return [...candidates];
     const checkTask = recordKind === 'task' && this.tasks?.visibleTaskIds;
     const checkLetter = recordKind === 'letter' && this.letters?.visibleLetterIds;
-    if (!checkTask && !checkLetter) return [...candidates];
+    const checkProject = recordKind === 'project' && this.projects?.refsFor;
+    if (!checkTask && !checkLetter && !checkProject) return [...candidates];
 
     const allowed: string[] = [];
     for (const userId of candidates) {
@@ -156,6 +161,9 @@ export class WorkflowStepNoticeHandler {
       } else if (recordKind === 'letter' && this.letters?.visibleLetterIds) {
         const visible = await this.letters.visibleLetterIds([recordId], actor);
         if (visible.has(recordId)) allowed.push(userId);
+      } else if (recordKind === 'project' && this.projects?.refsFor) {
+        const refs = await this.projects.refsFor(actor, [recordId]);
+        if (refs.some((ref) => ref.id === recordId)) allowed.push(userId);
       }
     }
     return allowed;

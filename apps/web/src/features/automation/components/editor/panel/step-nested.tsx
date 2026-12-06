@@ -14,16 +14,19 @@ import { StepCard, type StepCardProps } from './step-card.js';
 type ForEach = Extract<CatalogStep, { kind: 'for_each' }>;
 
 /** Хозяин вложенного шага — запись выборки (как проверка публикации): поле-
- *  ссылка на письмо даёт письма, остальные выборки — задачи. */
+ *  ссылка на письмо/проект или субъект «Сам проект» задают категорию, остальное — задачи. */
 function nestedCategory(
   step: ForEach,
   definitions: readonly CustomFieldDefinition[],
 ): ProcessCategory {
   const subject = step.target.subject;
+  if (subject.kind === 'project') return 'project';
   if (subject.kind !== 'ref_field') return 'task';
   const id = customFieldIdOfKey(subject.field);
   const definition = id !== null ? definitions.find((d) => d.id === id) : undefined;
-  return definition?.type === 'letter' ? 'letter' : 'task';
+  if (definition?.type === 'letter') return 'letter';
+  if (definition?.type === 'project') return 'project';
+  return 'task';
 }
 
 /** Вложенные шаги «для каждой записи» (#634): та же карточка шага, хозяин

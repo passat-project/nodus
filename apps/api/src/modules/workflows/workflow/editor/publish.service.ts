@@ -108,21 +108,25 @@ export class WorkflowEditorService {
     user: Pick<AuthUser, 'id' | 'permissions'>,
   ): Promise<WorkflowDetail> {
     const workflow = await this.findTypeWorkflow(workflowId);
-    const [row, typeIds, category] = await Promise.all([
+    const [row, category] = await Promise.all([
       this.workflows.load(workflowId),
-      this.workflows.typeIdsOf(workflowId),
       this.workflows.categoryOf(workflowId),
     ]);
-    await assertWorkflowVisible(this.types, this.membership, typeIds, user);
+    const typeIds = await this.typeIdsFor(workflowId, category);
+    if (category !== 'project') {
+      await assertWorkflowVisible(this.types, this.membership, typeIds, user);
+    }
     const stageEntityCounts = await this.adapters
       .get(category)
       .countByStages(row.stages.map((s) => s.id));
     const refs = workflow.publishedById
       ? await this.profiles.findRefs([workflow.publishedById], undefined)
       : [];
-    // Скрытые значения формы и настройка обхода проверок (#635) — только
-    // настройщикам процессов; читателю отдаются маскированными.
-    const reader = !user.permissions.includes(Permission.WORKFLOW_MANAGE);
+    // Скрытые значения формы и настройка обхода проверок (#635, #856) — только
+    // настройщикам своей категории; читателю отдаются маскированными.
+    const editPermission =
+      category === 'project' ? Permission.PROJECT_SETUP_MANAGE : Permission.WORKFLOW_MANAGE;
+    const reader = !user.permissions.includes(editPermission);
     return {
       id: workflowId,
       typeIds,
@@ -152,9 +156,13 @@ export class WorkflowEditorService {
     return this.txRunner.run(async (tx) => {
       await this.workflows.lockForUpdate(tx, workflowId);
       const workflow = await this.findTypeWorkflow(workflowId, tx);
+      const category = await this.workflows.categoryOf(workflowId, tx);
+      // Право на публикацию зависит от категории маршрута (#856): проекты —
+      // `project.setup.manage`, задачи и письма — `workflow.manage`.
+      assertCanEditWorkflow(category, user);
       // Каталог писем — только просмотр до #463/#464 (Р4).
       assertLetterCatalogEditable({
-        category: await this.workflows.categoryOf(workflowId, tx),
+        category,
         direction: await this.workflows.letterDirectionOf(workflowId, tx),
       });
       if (workflow.version !== body.baseVersion) {
@@ -164,13 +172,10 @@ export class WorkflowEditorService {
           { currentVersion: workflow.version },
         );
       }
-      // Неизвестное поле в окне/гейте — ошибка публикации, скрытое в ОКНЕ —
-      // предупреждение (в условии скрытое допустимо, Р7).
-      const category = await this.workflows.categoryOf(workflowId, tx);
-      // Форма создания проверяется против типа этого маршрута (#432): форма
-      // ссылается на атрибуты, привязанные к типу, а пресеты — на живых.
-      const typeIds = await this.workflows.typeIdsOf(workflowId, tx);
-      const typeRows = typeIds.length > 0 ? await this.types.findByIds(typeIds) : [];
+      // Форма создания и привязки атрибутов проверяются против типов маршрута (#432, #856).
+      const typeIds = await this.typeIdsFor(workflowId, category, tx);
+      const typeRows =
+        category !== 'project' && typeIds.length > 0 ? await this.types.findByIds(typeIds) : [];
       // Маршрут может обслуживать несколько типов: привязки проверяются по
       // всем (пересечение), нумерация нужна каждому типу, который реально
       // пойдёт по маршруту (#646).
@@ -258,7 +263,7 @@ export class WorkflowEditorService {
         WORKFLOW_EVENTS.PUBLISHED,
         {
           workflowId,
-          typeIds: await this.workflows.typeIdsOf(workflowId, tx),
+          typeIds,
           version,
           category,
           moves,
@@ -294,9 +299,11 @@ export class WorkflowEditorService {
     return this.txRunner.run(async (tx) => {
       await this.workflows.lockForUpdate(tx, workflowId);
       const workflow = await this.findTypeWorkflow(workflowId, tx);
+      const category = await this.workflows.categoryOf(workflowId, tx);
+      assertCanEditWorkflow(category, user);
       // Расстановка холста письма — тоже правка каталога (Р4).
       assertLetterCatalogEditable({
-        category: await this.workflows.categoryOf(workflowId, tx),
+        category,
         direction: await this.workflows.letterDirectionOf(workflowId, tx),
       });
       const loaded = await this.workflows.load(workflowId, tx);
@@ -380,17 +387,40 @@ export class WorkflowEditorService {
     return { stages, transitions, resolve };
   }
 
-  /** Редактору доступны только маршруты типов — allow-list `task | letter`:
-   *  личные доски «Моего плана» и шаблон — 404 (security #378; uuid
-   *  personal-маршрутов API не отдаёт, гвард добивает), а любой новый `kind`
-   *  не становится доступным молча. Личные маршруты — временное исключение
-   *  модуля задач до #438/#439 (ADR-0024). */
+  /** Типы-владельцы маршрута: для проектов читаем `projectTypes()` через порт (I3),
+   *  для задач и писем — таблицу `workflow_scheme_entries`. */
+  private async typeIdsFor(
+    workflowId: string,
+    category: 'task' | 'letter' | 'project',
+    tx?: TransactionClient,
+  ): Promise<string[]> {
+    if (category === 'project') {
+      const projectTypes = await this.nodeKinds.projectTypes();
+      return projectTypes.filter((type) => type.workflowId === workflowId).map((type) => type.id);
+    }
+    return this.workflows.typeIdsOf(workflowId, tx);
+  }
+
+  /** Редактору доступны только маршруты типов — allow-list `task | letter | project`:
+   *  личные доски «Моего плана» и шаблон — 404 (security #378, #856). */
   private async findTypeWorkflow(workflowId: string, tx?: TransactionClient) {
     const workflow = await this.workflows.findMeta(workflowId, tx);
-    if (!workflow || !['task', 'letter'].includes(workflow.kind)) {
+    if (!workflow || !['task', 'letter', 'project'].includes(workflow.kind)) {
       throw DomainException.notFound('Workflow not found');
     }
     return workflow;
+  }
+}
+
+/** Проверяет право редактирования маршрута по его категории (#856). */
+function assertCanEditWorkflow(
+  category: 'task' | 'letter' | 'project',
+  user: Pick<AuthUser, 'permissions'>,
+): void {
+  const required =
+    category === 'project' ? Permission.PROJECT_SETUP_MANAGE : Permission.WORKFLOW_MANAGE;
+  if (!user.permissions.includes(required)) {
+    throw DomainException.forbidden(`Missing required permission: ${required}`);
   }
 }
 

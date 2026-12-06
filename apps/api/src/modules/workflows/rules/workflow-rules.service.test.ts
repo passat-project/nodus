@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { Permission } from '@nodus/contracts';
 
 import type { RuleRunRow } from './workflow-rules.repository.js';
 import { WorkflowRulesService } from './workflow-rules.service.js';
@@ -12,7 +13,7 @@ const RECORD = '00000000-0000-4000-8000-0000000000a1';
 const FAILED = '00000000-0000-4000-8000-0000000000b1';
 const EVENT = '00000000-0000-4000-8000-0000000000e1';
 
-const USER = { id: 'u1', permissions: [] as string[] };
+const USER = { id: 'u1', permissions: [Permission.WORKFLOW_MANAGE] as string[] };
 
 const row = (reason: unknown): RuleRunRow => ({
   id: 'run-1',

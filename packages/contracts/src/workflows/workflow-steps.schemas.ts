@@ -81,7 +81,8 @@ export type StepValue = z.infer<typeof stepValueSchema>;
 
 /** Системные поля, которые пишет шаг (кроме атрибутов `cf.<uuid>`): у
  *  задачи — срок и приоритет; ответственный и участники — отдельный шаг.
- *  У письма (#463) — срок, реквизиты резолюции и люди письма. */
+ *  У письма (#463) — срок, реквизиты резолюции и люди письма.
+ *  У проекта (#856) — крайний срок (шифр и заказчик — кастомные поля). */
 export const STEP_SYSTEM_FIELDS = [
   'deadline',
   'priority',
@@ -89,15 +90,17 @@ export const STEP_SYSTEM_FIELDS = [
   'executor',
   'resolver',
   'addressee',
+  'endDate',
 ] as const;
 export type StepSystemField = (typeof STEP_SYSTEM_FIELDS)[number];
 
-/** Системные поля шага по категории записи-цели (#463): чужое —
+/** Системные поля шага по категории записи-цели (#463, #856): чужое —
  *  `step_field_not_in_category`. Поля-люди — те, куда можно писать «нажавший». */
 export const STEP_SYSTEM_FIELDS_BY_CATEGORY = {
   task: ['deadline', 'priority'],
   letter: ['deadline', 'resolution', 'executor', 'resolver', 'addressee'],
-} as const satisfies Record<'task' | 'letter', readonly StepSystemField[]>;
+  project: ['endDate'],
+} as const satisfies Record<ProcessCategory, readonly StepSystemField[]>;
 export const STEP_PERSON_SYSTEM_FIELDS = [
   'executor',
   'resolver',
@@ -482,6 +485,18 @@ export const WORKFLOW_STEPS_BY_CATEGORY = {
     'update_registry_row',
     'delete_registry_row',
   ],
+  project: [
+    'assign_number',
+    'set_fields',
+    'transition',
+    'for_each',
+    'notify',
+    'post_message',
+    'create_tasks',
+    'add_registry_row',
+    'update_registry_row',
+    'delete_registry_row',
+  ],
 } as const satisfies Record<ProcessCategory, readonly WorkflowStepKind[]>;
 
 /** Шаги, которые есть только у перехода (решают цель до смены статуса). */
@@ -490,50 +505,8 @@ export const TRANSITION_ONLY_STEP_KINDS = [
   'route_if_accept_required',
 ] as const satisfies readonly WorkflowStepKind[];
 
-/** Запись в истории, сделанная системой за человека (#634/#448): кто нажал
- *  и какой кнопкой (или каким правилом). Кладётся в payload события
- *  (`via`) — по ней история показывает «сделано шагом кнопки „…“, нажал …»,
- *  а правила (#448) отличают сделанное автоматикой (защита от каскада).
- *
- *  `cascade` — только про шаги кнопки цели («запускать» у перехода): правила
- *  этот флаг не касается, их запуск решают `onAutomation` и глубина цепочки
- *  `chain` (сколько правил подряд привело к изменению). */
-export const automationViaSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('step'),
-    /** Кнопка-хозяин шага. */
-    buttonKind: z.enum(['transition', 'action']),
-    buttonId: z.uuid(),
-    buttonName: z.string(),
-    /** Запись, у которой нажали кнопку (папка и строка реестра кнопок не имеют —
-     *  общая форма отметки с правилом). */
-    sourceKind: z.enum(['task', 'letter', 'node', 'registry_row']),
-    sourceId: z.uuid(),
-    /** Нажавший. */
-    actorId: z.uuid(),
-    /** Запускать шаги кнопки цели (отметка «запускать» перехода). */
-    cascade: z.boolean(),
-    /** Наследованная глубина цепочки правил (если кнопка цели запущена шагом
-     *  правила с `runTargetSteps: true` — не даёт обнулить лимит `RULE_LIMITS.chain`). */
-    chain: z.number().int().min(1).max(10).optional(),
-  }),
-  z.object({
-    kind: z.literal('rule'),
-    ruleId: z.uuid(),
-    ruleName: z.string(),
-    /** Запись-хозяин правила: задача/письмо, папка дерева проекта
-     *  (`node_created`/`node_field_changed`, #448/#38) или строка реестра (#636). */
-    sourceKind: z.enum(['task', 'letter', 'node', 'registry_row']),
-    sourceId: z.uuid(),
-    /** Запускать шаги кнопки цели — как у шага кнопки. */
-    cascade: z.boolean(),
-    /** Сколько правил подряд привело к изменению: 1 — сработало первое.
-     *  Цепочка длиннее `RULE_LIMITS.chain` останавливается (журнал —
-     *  `chain`), иначе правила запускали бы друг друга без конца. */
-    chain: z.number().int().min(1).max(10).default(1),
-  }),
-]);
-export type AutomationVia = z.infer<typeof automationViaSchema>;
+// Метка автоматического выполнения вынесена в отдельный примитив без циклов импортов.
+export { automationViaSchema, type AutomationVia } from './automation-via.schemas.js';
 
 /** Причина отказа шага при нажатии (`WORKFLOW_STEP_FAILED`, details): номер
  *  и вид шага, причина и (если видна нажавшему) запись, на которой упал. */

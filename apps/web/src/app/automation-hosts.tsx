@@ -3,21 +3,28 @@ import { useNavigate } from '@tanstack/react-router';
 import { Permission } from '@nodus/contracts';
 
 import { useProcessTypes } from '../features/automation/api/automation-api.js';
+import { RouteEditor } from '../features/automation/components/editor/route-editor.js';
+import { RulesTab } from '../features/automation/components/editor/rules/rules-tab.js';
 import { FieldDialog } from '../features/automation/components/fields/field-dialog.js';
 import { ProcessTypeSettingsDialog } from '../features/automation/components/processes/process-type-settings-dialog.js';
 import { ProcessTypeCreateDialog } from '../features/automation/components/types/type-create-dialog.js';
 import { ProjectTypeCreateDialog } from '../features/projects/components/project-type-create-dialog.js';
 import { ProjectTypeSettingsDialog } from '../features/projects/components/project-type-settings-dialog.js';
-import { ProjectTypeWorkspace } from '../features/projects/components/project-type-workspace.js';
+import {
+  ProjectTypeWorkspace,
+  type ProjectRouteEditorSlot,
+} from '../features/projects/components/project-type-workspace.js';
 import { NodeKindCreateDialog } from '../features/projects/node-kinds/components/node-kind-create-dialog.js';
 import { NodeKindScreen } from '../features/projects/node-kinds/components/node-kind-screen.js';
 import { NodeKindSettingsDialog } from '../features/projects/node-kinds/components/node-kind-settings-dialog.js';
 import { useNodeKinds } from '../shared/api/node-kinds.js';
 import { useProjectTypes } from '../shared/api/projects-list.js';
+import { useCanManageWorkflows } from '../shared/api/use-can-manage-workflows.js';
 import { useAuthStore } from '../shared/auth-store.js';
 import { useCanManageFields } from '../shared/custom-fields/use-can-manage-fields.js';
 import { useCustomFieldDefinitions } from '../shared/custom-fields/queries.js';
 import { useTypeSettingsStore, type TypeSettingsTarget } from '../shared/ui/type-settings-store.js';
+import { useWorkflowDetail } from '../shared/workflow/workflow-api.js';
 import { parseCardStack, serializeCardStack } from './shell/card-stack.js';
 
 /** Слот окна создания типа (фича-потребитель не импортирует владельца окна, I6). */
@@ -75,15 +82,63 @@ export function useFieldDialogSlots() {
   return { renderCreateField, canManage };
 }
 
+/** Редактор маршрута и правил для типа проекта (#856): композиция `features/automation`
+ *  внутри `ProjectTypeWorkspace` на уровне `app/` (соблюдение I6). */
+function ProjectRouteEditorHost({ slot }: { slot: ProjectRouteEditorSlot }) {
+  const workflow = useWorkflowDetail(slot.type.workflowId);
+  const canManage = useCanManageWorkflows('project');
+  if (!workflow.data) return null;
+  return (
+    <RouteEditor
+      type={{ id: slot.type.id, category: 'project', isSystem: false }}
+      workflow={workflow.data}
+      barHosts={slot.barHosts}
+      onOpenForm={slot.onOpenForm}
+      onOpenRule={slot.onOpenRule}
+      form={
+        slot.tab === 'rules' ? (
+          <RulesTab
+            workflowId={workflow.data.id}
+            category="project"
+            typeId={slot.type.id}
+            readOnly={!canManage}
+            selectedRuleId={slot.selectedRuleId}
+            onSelectRule={slot.onSelectRule}
+          />
+        ) : undefined
+      }
+    />
+  );
+}
+
 /**
- * Хосты тел карточек типов «Процессов» (ревизия UI v3, #857): ОДНИ слоты для
- * рамы рабочей области (`AutomationRoute`) и для карточек стека
- * (`card-type-entries`, ленивый кусок каркаса `card-type-entry`) — окна создания и окно атрибута открываются и из
- * карточек тоже. Композиция фич — только на уровне app (I6).
+ * Хосты тел карточек типов «Процессов» (ревизия UI v3, #857, #856): ОДНИ слоты для
+ * рамы рабочей области (`AutomationRoute`) и для карточек стека (`card-type-entries`).
+ * Композиция фич — только на уровне app (I6).
  */
-export function ProjectTypeWorkspaceHost({ id }: { id: string }) {
+export function ProjectTypeWorkspaceHost({
+  id,
+  suspended = false,
+  idPrefix,
+}: {
+  id: string;
+  suspended?: boolean;
+  idPrefix?: string;
+}) {
   const fields = useFieldDialogSlots();
-  return <ProjectTypeWorkspace typeId={id} renderCreateField={fields.renderCreateField} />;
+  const renderRouteEditor = useCallback(
+    (slot: ProjectRouteEditorSlot) => <ProjectRouteEditorHost slot={slot} />,
+    [],
+  );
+  return (
+    <ProjectTypeWorkspace
+      typeId={id}
+      suspended={suspended}
+      idPrefix={idPrefix}
+      renderCreateField={fields.renderCreateField}
+      renderRouteEditor={renderRouteEditor}
+    />
+  );
 }
 
 export function NodeKindScreenHost({

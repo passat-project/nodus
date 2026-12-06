@@ -328,6 +328,14 @@ export const ErrorCode = {
   /** Форма типа проекта ссылается на негодные атрибуты (`details.reason`:
    *  unknown_field | not_bindable; 422; #631 Р10). */
   PROJECT_TYPE_FORM_INVALID: 'PROJECT_TYPE_FORM_INVALID',
+  /** Проект в системном архиве: кнопки маршрута и изменения заблокированы (422; #856). */
+  PROJECT_ARCHIVED: 'PROJECT_ARCHIVED',
+  /** В системный архив можно перенести только завершённый проект (422; #856). */
+  PROJECT_NOT_COMPLETED: 'PROJECT_NOT_COMPLETED',
+  /** Проект уже находится в системном архиве (409; #856). */
+  PROJECT_ALREADY_ARCHIVED: 'PROJECT_ALREADY_ARCHIVED',
+  /** Проект не находится в системном архиве — возвращать нечего (409; #856). */
+  PROJECT_NOT_ARCHIVED: 'PROJECT_NOT_ARCHIVED',
   /** ИИ-агент (#889): не настроен провайдер/модель — ассистент отвечать не
    *  может (409: запрос корректен, состояние портала не позволяет). */
   ASSISTANT_PROVIDER_NOT_CONFIGURED: 'ASSISTANT_PROVIDER_NOT_CONFIGURED',

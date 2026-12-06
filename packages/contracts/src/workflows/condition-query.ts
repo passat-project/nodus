@@ -112,6 +112,15 @@ export const CONDITION_SUBJECTS_BY_CATEGORY = {
     'replies',
     'registry_rows',
   ],
+  project: [
+    'self',
+    'project_tasks',
+    'project_folders',
+    'folder_type_tasks',
+    'ref_field',
+    'created_from_this',
+    'registry_rows',
+  ],
 } as const satisfies Record<ProcessCategory, readonly ConditionSubjectKind[]>;
 
 /** Операторы сравнения значения поля. Совместимость оператора с типом

@@ -73,7 +73,7 @@ export class StepInputs implements WorkflowStepInputsReader {
    *  здесь же (шаги — настройка «Процессов», не DTO движка). */
   async decorate(
     tx: TransactionClient,
-    entity: { kind: 'task' | 'letter'; id: string },
+    entity: { kind: 'task' | 'letter' | 'project'; id: string },
     actor: WorkflowActor,
     buttons: WorkflowButtons,
   ): Promise<WorkflowButtons> {
@@ -119,7 +119,7 @@ export class StepInputs implements WorkflowStepInputsReader {
    *  что у исполнителя шагов. */
   private async sourceOf(
     tx: TransactionClient,
-    entity: { kind: 'task' | 'letter' | 'node'; id: string },
+    entity: { kind: 'task' | 'letter' | 'project' | 'node'; id: string },
     actor: ProjectActor,
   ): Promise<ConditionRecordData | null> {
     const runtime = await this.conditions.runtime(tx, entity, actor);
@@ -134,7 +134,7 @@ export class StepInputs implements WorkflowStepInputsReader {
     steps: readonly WorkflowStep[],
     source: ConditionRecordData,
     actor: ProjectActor,
-    entity: { kind: 'task' | 'letter' | 'node'; id: string },
+    entity: { kind: 'task' | 'letter' | 'project' | 'node'; id: string },
   ): Promise<StepInputDescriptor[]> {
     const descriptors: StepInputDescriptor[] = [];
     for (const step of steps) {
@@ -214,7 +214,7 @@ export class StepInputs implements WorkflowStepInputsReader {
    */
   private async formOf(
     tx: TransactionClient,
-    entity: { kind: 'task' | 'letter' | 'node'; id: string },
+    entity: { kind: 'task' | 'letter' | 'project' | 'node'; id: string },
     actor: WorkflowActor,
     template: TaskTemplate,
     defaults: ReadonlyMap<string, StepDefaultAssignee>,

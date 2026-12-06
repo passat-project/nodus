@@ -22,6 +22,7 @@ export const demoProjectTypes: ProjectType[] = [
   {
     id: demoProjectTypeIds.contract,
     name: 'Договор',
+    workflowId: '51000000-0000-4000-8000-000000000001',
     icon: 'file-text',
     color: 'blue',
     // Слоты формы типа (Р10 #631): «Шифр» — бывшая политика codeField
@@ -40,6 +41,7 @@ export const demoProjectTypes: ProjectType[] = [
   {
     id: demoProjectTypeIds.topic,
     name: 'Тема',
+    workflowId: '52000000-0000-4000-8000-000000000001',
     icon: 'star',
     color: 'amber',
     // У «Темы» шифра нет (бывший codeField hidden): миграция #631 всё равно
@@ -57,6 +59,7 @@ export const demoProjectTypes: ProjectType[] = [
   {
     id: demoProjectTypeIds.procurement,
     name: 'Госзакупки',
+    workflowId: '53000000-0000-4000-8000-000000000001',
     icon: 'shield-check',
     color: 'green',
     form: {

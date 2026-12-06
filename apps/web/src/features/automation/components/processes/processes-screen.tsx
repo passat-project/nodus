@@ -25,6 +25,8 @@ import { WithoutProjectPage } from './without-project-page.js';
  *  создания и окно атрибута открываются и из карточек стека (I6). */
 export interface ProjectWorkspaceSlot {
   typeId: string;
+  /** Приостановить редактор маршрута рамы, когда в стеке открыта карточка типа. */
+  suspended?: boolean;
 }
 export interface FolderCardSlot {
   kindId: string;
@@ -130,13 +132,21 @@ export function ProcessesScreen(slots: ProcessesScreenSlots) {
   const editorWorkflowId = useRouteDocStore((s) => s.workflowId);
   const dirtyTypeIds = useMemo(() => {
     if (!editorDirty) return new Set<string>();
-    const drafted = alive.find((t) => t.workflowId === editorWorkflowId);
-    return new Set(drafted ? [drafted.id] : []);
-  }, [editorDirty, editorWorkflowId, alive]);
+    const draftedProcess = alive.find((t) => t.workflowId === editorWorkflowId);
+    const draftedProject = projectTypes.find(
+      (t) => t.archivedAt === null && t.workflowId === editorWorkflowId,
+    );
+    const ids: string[] = [];
+    if (draftedProcess) ids.push(draftedProcess.id);
+    if (draftedProject) ids.push(draftedProject.id);
+    return new Set(ids);
+  }, [editorDirty, editorWorkflowId, alive, projectTypes]);
 
-  // В стеке есть карточка типа процесса — её редактор единственный.
+  // В стеке есть карточка типа процесса или проекта — её редактор единственный (#856).
   const stack = useCardStack();
-  const suspended = stack.some((card) => card.kind === 'process-type');
+  const suspended = stack.some(
+    (card) => card.kind === 'process-type' || card.kind === 'project-type',
+  );
 
   // Выбор в колонке заменяет поверхность ЦЕЛИКОМ (все четыре ключа), иначе
   // тип папки — он в адресе главнее остальных — «заклинивал» колонку.
@@ -221,7 +231,7 @@ export function ProcessesScreen(slots: ProcessesScreenSlots) {
       }
       return (
         <main className="flex min-w-0 flex-1 flex-col">
-          {slots.renderProjectWorkspace({ typeId: surface.typeId })}
+          {slots.renderProjectWorkspace({ typeId: surface.typeId, suspended })}
         </main>
       );
     }

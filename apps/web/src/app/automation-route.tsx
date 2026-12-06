@@ -39,7 +39,9 @@ export function AutomationRoute() {
   return (
     <>
       <AutomationPage
-        renderProjectWorkspace={(slot) => <ProjectTypeWorkspaceHost id={slot.typeId} />}
+        renderProjectWorkspace={(slot) => (
+          <ProjectTypeWorkspaceHost id={slot.typeId} suspended={slot.suspended} />
+        )}
         renderFolderCard={(slot) => (
           <NodeKindScreenHost
             id={slot.kindId}

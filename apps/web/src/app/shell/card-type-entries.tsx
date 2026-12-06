@@ -131,7 +131,7 @@ export function TypeCardBody(props: TypeCardPartProps) {
     case 'process-type':
       return <ProcessTypeBody {...props} />;
     case 'project-type':
-      return <ProjectTypeBody id={props.id} />;
+      return <ProjectTypeBody {...props} />;
   }
 }
 
@@ -191,6 +191,34 @@ function ProcessTypeBody({ id, top, panel }: TypeCardPartProps) {
   );
 }
 
-function ProjectTypeBody({ id }: { id: string }) {
-  return <ProjectTypeWorkspaceHost id={id} />;
+/** Карточка типа проекта в стеке (#856): то же правило одного редактора
+ *  маршрута и страж несохранённого черновика при закрытии, что у `ProcessTypeBody`. */
+function ProjectTypeBody({ id, top, panel }: TypeCardPartProps) {
+  const dirty = useRouteDocStore((s) => s.dirty);
+  const [askLeave, setAskLeave] = useState(false);
+  const leavingRef = useRef(false);
+  const closeGuard = (): boolean => {
+    if (leavingRef.current || !top || !dirty) return true;
+    setAskLeave(true);
+    return false;
+  };
+  useEffect(() => {
+    panel.setCloseGuard(closeGuard);
+    return () => panel.setCloseGuard(null);
+  });
+  return (
+    <>
+      <ProjectTypeWorkspaceHost id={id} suspended={!top} idPrefix={`project-type-card-${id}`} />
+      <UnsavedDialog
+        open={askLeave}
+        confirmLabel={ui.common.close}
+        onCancel={() => setAskLeave(false)}
+        onDiscard={() => {
+          leavingRef.current = true;
+          setAskLeave(false);
+          panel.close();
+        }}
+      />
+    </>
+  );
 }

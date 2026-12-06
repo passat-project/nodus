@@ -8,8 +8,13 @@ import { FieldBindingTargetsProvider } from './field-binding-targets.provider.js
  * вид допустим в привязке: его формы живут).
  */
 
-const PT = { id: 'pt-1', name: 'Договор', archivedAt: null };
-const PT_ARCHIVED = { id: 'pt-2', name: 'Обследование', archivedAt: new Date('2026-10-01') };
+const PT = { id: 'pt-1', name: 'Договор', workflowId: 'wf-1', archivedAt: null };
+const PT_ARCHIVED = {
+  id: 'pt-2',
+  name: 'Обследование',
+  workflowId: 'wf-2',
+  archivedAt: new Date('2026-10-01'),
+};
 const NK = { id: 'nk-1', name: 'Комплект', archivedAt: null };
 
 function make() {
@@ -22,14 +27,14 @@ function make() {
 }
 
 describe('FieldBindingTargetsProvider (Р3 #631)', () => {
-  it('типы проектов — по имени asc, архивность из archivedAt', async () => {
+  it('типы проектов — по имени asc, архивность из archivedAt и workflowId (#856)', async () => {
     const { provider, prisma } = make();
     expect(await provider.projectTypes()).toEqual([
-      { id: 'pt-1', name: 'Договор', archived: false },
-      { id: 'pt-2', name: 'Обследование', archived: true },
+      { id: 'pt-1', name: 'Договор', workflowId: 'wf-1', archived: false },
+      { id: 'pt-2', name: 'Обследование', workflowId: 'wf-2', archived: true },
     ]);
     expect(prisma.projectType.findMany).toHaveBeenCalledWith({
-      select: { id: true, name: true, archivedAt: true },
+      select: { id: true, name: true, workflowId: true, archivedAt: true },
       orderBy: { name: 'asc' },
     });
   });

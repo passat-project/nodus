@@ -44,11 +44,17 @@ describe.skipIf(!process.env.DATABASE_URL)('письма и папки: спис
       ),
     };
 
-    const projectType = (await prisma.projectType.findFirstOrThrow()).id;
+    const projectTypeRow = await prisma.projectType.findFirstOrThrow();
+    const projectStage = await prisma.workflowStage.findFirstOrThrow({
+      where: { workflowId: projectTypeRow.workflowId, isInitial: true },
+    });
     const project = await prisma.project.create({
       data: {
         name: `Письма списков ${w.runId}`,
-        typeId: projectType,
+        typeId: projectTypeRow.id,
+        workflowId: projectTypeRow.workflowId,
+        stageId: projectStage.id,
+        systemState: projectStage.systemState,
         managerId: w.alice.id,
         creatorId: w.alice.id,
       },

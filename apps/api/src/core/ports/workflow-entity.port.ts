@@ -53,9 +53,12 @@ export interface WorkflowGateFacts {
    *  допустим, а неизвестный/удалённый ключ перехода не блокирует. */
   activeCustomFieldIds: ReadonlySet<string>;
   /** Заполненность полей категории сверх задачных (письмо, #463: текст
-   *  резолюции, исполнитель письма, проект, получатели, адресат). */
+   *  резолюции, исполнитель письма, проект, получатели, адресат; проект, #856:
+   *  плановый срок завершения `endDate`). */
   filledFields?: Readonly<
-    Partial<Record<'resolution' | 'executor' | 'project' | 'readers' | 'addressee', boolean>>
+    Partial<
+      Record<'resolution' | 'executor' | 'project' | 'readers' | 'addressee' | 'endDate', boolean>
+    >
   >;
 }
 
@@ -156,6 +159,8 @@ export interface WorkflowStageChangeMeta {
    *  полей события, зависящих от «было/стало». Задача берёт отсюда прежнего
    *  ответственного (`previousAssigneeId`, #741), письма не используют. */
   fieldChanges?: Readonly<Record<string, { from: unknown; to: unknown }>>;
+  /** Переход выполнен в обход условий «кто» по администраторскому праву (`bypassConditions`, #856). */
+  adminBypass?: boolean;
 }
 
 /** Что применило окно перехода (#380): дифф полей, запись времени, ревизия

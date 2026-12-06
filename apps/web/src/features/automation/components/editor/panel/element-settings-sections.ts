@@ -51,9 +51,29 @@ const LETTER_ACTION: readonly SettingsSection[] = [
   'window',
 ];
 
+/** У проекта решающих и коллективного нажатия нет — только роли, условия, проверки, шаги и окно (#856). */
+const PROJECT_TRANSITION: readonly SettingsSection[] = [
+  'roles',
+  'conditions',
+  'checks',
+  'steps',
+  'window',
+];
+const PROJECT_ACTION: readonly SettingsSection[] = [
+  'roles',
+  'conditions',
+  'checks',
+  'steps',
+  'window',
+];
+
 export function sectionsOf(owner: SettingsOwner, category: ProcessCategory) {
-  if (owner === 'action') return category === 'task' ? TASK_ACTION : LETTER_ACTION;
-  return category === 'task' ? TASK_TRANSITION : LETTER_TRANSITION;
+  if (owner === 'action') {
+    if (category === 'task') return TASK_ACTION;
+    return category === 'project' ? PROJECT_ACTION : LETTER_ACTION;
+  }
+  if (category === 'task') return TASK_TRANSITION;
+  return category === 'project' ? PROJECT_TRANSITION : LETTER_TRANSITION;
 }
 
 export const SECTION_ICON: Record<SettingsSection, LucideIcon> = {

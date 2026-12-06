@@ -273,20 +273,16 @@ export function TransitionPanel({
             onClick={() => onOpenSection('press')}
           />
         ) : null}
-        {category === 'task' ? (
-          <SectionLink
-            title={ui.automation.settings.showConditions}
-            summary={summaries.conditions}
-            onClick={() => onOpenSection('conditions')}
-          />
-        ) : null}
-        {category === 'task' ? (
-          <SectionLink
-            title={ui.automation.settings.checks}
-            summary={summaries.checks}
-            onClick={() => onOpenSection('checks')}
-          />
-        ) : null}
+        <SectionLink
+          title={ui.automation.settings.showConditions}
+          summary={summaries.conditions}
+          onClick={() => onOpenSection('conditions')}
+        />
+        <SectionLink
+          title={ui.automation.settings.checks}
+          summary={summaries.checks}
+          onClick={() => onOpenSection('checks')}
+        />
         <SectionLink
           title={ui.automation.steps.section}
           summary={summaries.steps}

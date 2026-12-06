@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   customFieldKey,
   ErrorCode,
+  isFinalState,
   Permission,
   PROJECT_EVENTS,
   PROJECT_LIMITS,
@@ -13,6 +14,7 @@ import {
   type CreateProjectBody,
   type ProjectDetail,
   type ProjectSecretPreview,
+  type TaskSystemState,
   type UpdateProjectBody,
 } from '@nodus/contracts';
 
@@ -44,6 +46,10 @@ import {
   numberingFailureException,
   type NumberIssue,
 } from '../custom-fields/ports/number-issue.port.js';
+import {
+  PROJECT_WORKFLOW_BRIDGE,
+  type ProjectWorkflowBridge,
+} from '../workflows/ports/project-workflow-bridge.port.js';
 
 const DEFAULT_VISIBILITY = 'open' as const;
 
@@ -71,6 +77,7 @@ export class ProjectsService {
     private readonly formulaRecalc: ProjectFormulaRecalcService,
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
     private readonly secretPreviewService: ProjectSecretPreviewService,
+    @Inject(PROJECT_WORKFLOW_BRIDGE) private readonly workflowBridge: ProjectWorkflowBridge,
   ) {}
 
   async create(user: AuthUser, body: CreateProjectBody): Promise<ProjectDetail> {
@@ -155,12 +162,23 @@ export class ProjectsService {
         },
       );
       if (!numberPlan.ok) throw numberingFailureException(numberPlan.failure);
+      // Начальный статус маршрута типа проекта (#856): при создании проект
+      // встаёт на стартовую стадию маршрута с синхронным производным `status`.
+      const initialStage = await this.workflowBridge.initialStageOf(type.workflowId, tx);
+      const now = new Date();
+      const initialFinal = isFinalState(initialStage.systemState);
       const row = await this.repo.create(
         {
           name: body.name,
           description: body.description ?? '',
           color: body.color ?? 'blue',
           typeId: body.typeId,
+          workflowId: type.workflowId,
+          stageId: initialStage.id,
+          systemState: initialStage.systemState,
+          stateChangedAt: now,
+          status: initialFinal ? 'completed' : 'active',
+          completedAt: initialFinal ? now : null,
           portfolioId: body.portfolioId ?? null,
           managerId,
           assistantIds: assistantIds as Prisma.InputJsonValue,
@@ -320,6 +338,9 @@ export class ProjectsService {
                   previousClientId: clientOf(fresh.customFields),
                 }
               : {}),
+            ...(built.customFieldChanges.length > 0
+              ? { customFieldChanges: built.customFieldChanges }
+              : {}),
             audience: [
               ...new Set([...(await projectAudience(this.participantsRepo, next, tx)), user.id]),
             ],
@@ -341,6 +362,8 @@ export class ProjectsService {
       assistantIds: Array.isArray(row.assistantIds) ? (row.assistantIds as string[]) : [],
       visibility: row.visibility as ProjectFacts['visibility'],
       status: row.status as ProjectFacts['status'],
+      systemState: row.systemState as TaskSystemState,
+      archivedAt: row.archivedAt,
     };
   }
 

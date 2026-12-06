@@ -1,5 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- #463 расширил реестр одной ответственности; разрез — долг #785 */
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   PROJECT_EVENTS,
@@ -14,6 +14,10 @@ import {
   CONDITION_RECORDS_READER,
   type ConditionRecordsReader,
 } from '../../custom-fields/ports/condition-records.port.js';
+import {
+  FIELD_BINDING_TARGET_READER,
+  type FieldBindingTargetReader,
+} from '../../projects/ports/field-binding-targets.port.js';
 import { ProcessTypesRepository } from '../types/process-types.repository.js';
 import {
   TASK_ORIGIN_READER,
@@ -25,7 +29,7 @@ import { WorkflowRulesRepository } from './workflow-rules.repository.js';
 
 /** Что событие outbox говорит о записи-хозяине правила. */
 interface RuleEventFacts {
-  recordKind: 'task' | 'letter';
+  recordKind: 'task' | 'letter' | 'project';
   recordId: string;
   /** Создание записи (`record_created`). */
   created: boolean;
@@ -83,6 +87,9 @@ export class RuleEventWriter {
     @Inject(CONDITION_RECORDS_READER) private readonly records: ConditionRecordsReader,
     @Inject(TASK_ORIGIN_READER) private readonly origins: TaskOriginReader,
     private readonly logger: PinoLogger,
+    @Optional()
+    @Inject(FIELD_BINDING_TARGET_READER)
+    private readonly bindingTargets?: FieldBindingTargetReader,
   ) {
     this.logger.setContext(RuleEventWriter.name);
   }
@@ -112,7 +119,7 @@ export class RuleEventWriter {
     }
   }
 
-  /** Событие задачи/письма: правила маршрута её типа. */
+  /** Событие задачи/письма/проекта: правила маршрута её типа (#448, #856). */
   private async writeRecord(
     event: DomainEvent<Record<string, unknown>>,
     facts: RuleEventFacts,
@@ -123,7 +130,11 @@ export class RuleEventWriter {
     );
     const record = selection.records[0];
     if (!record?.typeId) return;
-    const workflowId = await this.types.workflowIdOf(record.typeId).catch(() => null);
+    const workflowId =
+      facts.recordKind === 'project'
+        ? ((await this.bindingTargets?.projectTypes())?.find((type) => type.id === record.typeId)
+            ?.workflowId ?? null)
+        : await this.types.workflowIdOf(record.typeId).catch(() => null);
     if (!workflowId) return;
     const rules = await this.repo.publishedRules(workflowId);
     if (rules.length === 0) return;
@@ -168,7 +179,12 @@ export class RuleEventWriter {
     if (!taskId) return;
     if (event.type === TASK_EVENTS.DELETED) {
       const origin = await this.origins.originOf(taskId);
-      if (!origin || (origin.kind !== 'letter' && origin.kind !== 'task')) return;
+      if (
+        !origin ||
+        (origin.kind !== 'letter' && origin.kind !== 'task' && origin.kind !== 'project')
+      ) {
+        return;
+      }
       if (!this.origins.statsForSource) return;
       const stats = await this.origins.statsForSource(origin);
       // BIZ-06.2: остались живые поручения и все они уже закрыты → запускаем `created_closed`.
@@ -187,7 +203,12 @@ export class RuleEventWriter {
     const kind = closedChangeOf(event.payload);
     if (!kind) return;
     const origin = await this.origins.originOf(taskId);
-    if (!origin || (origin.kind !== 'letter' && origin.kind !== 'task')) return;
+    if (
+      !origin ||
+      (origin.kind !== 'letter' && origin.kind !== 'task' && origin.kind !== 'project')
+    ) {
+      return;
+    }
     await this.writeRecord(event, {
       recordKind: origin.kind,
       recordId: origin.id,
@@ -298,6 +319,19 @@ function factsOf(event: DomainEvent<Record<string, unknown>>): RuleEventFacts | 
           event.type === CORRESPONDENCE_EVENTS.LETTER_UPDATED
             ? letterFieldsOf(payload)
             : EMPTY_FIELDS,
+      };
+    }
+    case PROJECT_EVENTS.CREATED:
+    case PROJECT_EVENTS.STAGE_CHANGED:
+    case PROJECT_EVENTS.UPDATED: {
+      const recordId = str(payload.projectId);
+      if (!recordId) return null;
+      return {
+        recordKind: 'project',
+        recordId,
+        created: event.type === PROJECT_EVENTS.CREATED,
+        stageId: event.type === PROJECT_EVENTS.STAGE_CHANGED ? str(payload.toStageId) : null,
+        changedFields: event.type === PROJECT_EVENTS.UPDATED ? taskFieldsOf(payload) : EMPTY_FIELDS,
       };
     }
     default:
@@ -453,6 +487,12 @@ export class LetterStageChangedRuleHandler extends handlerFor(
 ) {}
 @Injectable()
 export class LetterUpdatedRuleHandler extends handlerFor(CORRESPONDENCE_EVENTS.LETTER_UPDATED) {}
+@Injectable()
+export class ProjectCreatedRuleHandler extends handlerFor(PROJECT_EVENTS.CREATED) {}
+@Injectable()
+export class ProjectStageChangedRuleHandler extends handlerFor(PROJECT_EVENTS.STAGE_CHANGED) {}
+@Injectable()
+export class ProjectUpdatedRuleHandler extends handlerFor(PROJECT_EVENTS.UPDATED) {}
 @Injectable()
 export class NodeCreatedRuleHandler extends handlerFor(PROJECT_EVENTS.NODE_CREATED) {}
 @Injectable()

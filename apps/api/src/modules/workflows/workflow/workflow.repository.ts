@@ -240,7 +240,13 @@ export class WorkflowRepository {
   }
 
   async categoryOf(workflowId: string, tx?: TransactionClient): Promise<ProcessCategory> {
-    const entry = await (tx ?? this.prisma).workflowSchemeEntry.findFirst({
+    const db = tx ?? this.prisma;
+    const wf = await db.workflow.findUnique({
+      where: { id: workflowId },
+      select: { kind: true },
+    });
+    if (wf?.kind === 'project' || wf?.kind === 'letter') return wf.kind;
+    const entry = await db.workflowSchemeEntry.findFirst({
       where: { workflowId },
       orderBy: { processTypeId: 'asc' },
       select: { processType: { select: { category: true } } },

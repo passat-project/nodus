@@ -22,6 +22,7 @@ export function isPriority(value: unknown): value is NonNullable<StepFieldValues
 export function formOf(values: StepFieldValues, comment: string): TransitionFormInput | undefined {
   const fields: NonNullable<TransitionFormInput['fields']> = {};
   if (values.deadline !== undefined) fields.deadline = values.deadline;
+  if (values.system?.endDate !== undefined) fields.endDate = values.system.endDate;
   if (values.customFields && Object.keys(values.customFields).length > 0) {
     fields.customFields = values.customFields as NonNullable<
       NonNullable<TransitionFormInput['fields']>['customFields']
@@ -41,6 +42,11 @@ export function isLetterSystemField(
   return (
     field === 'resolution' || field === 'executor' || field === 'resolver' || field === 'addressee'
   );
+}
+
+/** ISO-дата `YYYY-MM-DD` или `null` (крайний срок проекта `endDate`, #856). */
+export function isIsoDate(value: unknown): value is string | null {
+  return value === null || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value));
 }
 
 /** Системный актор правил без владельца (`workflow-rules.worker.ts`). */

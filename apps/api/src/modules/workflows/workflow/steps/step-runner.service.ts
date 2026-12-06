@@ -72,7 +72,7 @@ import { runNotifyStep, runPostMessageStep } from './step-runner.notices.js';
 /** Перевод записи шагом: движок исполняет кнопку цели от имени системы. */
 export type StepTransitionFn = (
   tx: TransactionClient,
-  record: { kind: 'task' | 'letter'; id: string },
+  record: { kind: 'task' | 'letter' | 'project'; id: string },
   choice: TransitionChoice,
   opts: { form?: TransitionFormInput; depth: number; runSteps: boolean; chain?: number },
 ) => Promise<void>;
@@ -355,7 +355,7 @@ export class StepRunner {
         ? { transitionId: step.to.transitionId }
         : { systemState: 'closed', outcome: step.to.outcome };
     for (const record of orderedRecords) {
-      if (record.kind !== 'task' && record.kind !== 'letter') {
+      if (record.kind !== 'task' && record.kind !== 'letter' && record.kind !== 'project') {
         throw await this.failure(tx, ctx, path, step.kind, 'record_unsupported', record);
       }
       const kind = record.kind;
@@ -383,7 +383,7 @@ export class StepRunner {
     const records = sortByIdAsc(await this.select(tx, step.target, path, step.kind, ctx, runtime));
     const report: StepReportEntry[] = [entry(path, step.kind, records)];
     for (const record of records) {
-      if (record.kind !== 'task' && record.kind !== 'letter') {
+      if (record.kind !== 'task' && record.kind !== 'letter' && record.kind !== 'project') {
         throw await this.failure(tx, ctx, path, step.kind, 'record_unsupported', record);
       }
       // Окно спрашивает только шаги верхнего уровня: вложенным ввод не положен.

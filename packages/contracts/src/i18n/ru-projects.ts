@@ -124,10 +124,14 @@ export const projectsStrings = {
   transferTo: 'Новый руководитель',
   statusComplete: 'Завершить',
   statusArchive: 'В архив',
+  statusUnarchive: 'Вернуть из архива',
   statusReactivate: 'Вернуть в работу',
   archiveConfirmTitle: 'Архивировать проект?',
   archiveConfirmBody:
-    'Проект замораживается: создание задач в нём запрещено, состав и канал сохраняются. Вернуть в работу может руководитель.',
+    'Проект замораживается: кнопки маршрута и создание задач блокируются, статус, состав и канал сохраняются. Вернуть из архива может руководитель.',
+  unarchiveConfirmTitle: 'Вернуть проект из архива?',
+  unarchiveConfirmBody:
+    'Статус маршрута останется прежним, но снова станут доступны кнопки, структура и создание задач.',
   // Тост-подтверждения
   createdDone: 'Проект создан',
   updatedDone: 'Проект сохранён',
@@ -139,7 +143,18 @@ export const projectsStrings = {
   observerRemovedDone: 'Наблюдатель убран из проекта',
   transferDone: 'Руководство передано',
   statusChangedDone: 'Статус проекта изменён',
+  transitionDone: 'Статус проекта обновлён',
+  actionDone: 'Действие выполнено',
+  archivedDone: 'Проект перенесён в архив',
+  unarchivedDone: 'Проект возвращён из архива',
   savedDone: 'Сохранено',
+  processBarAria: 'Кнопки маршрута проекта',
+  filterArchived: 'Архив',
+  archivedOptions: {
+    exclude: 'Без архивных',
+    only: 'Только в архиве',
+    all: 'Все, включая архив',
+  },
   // Окно создания
   createTitle: 'Новый проект',
   createSubmit: 'Создать',
@@ -154,6 +169,12 @@ export const projectsStrings = {
     created: 'Проект создан',
     updated: 'Изменены поля',
     statusChanged: 'Статус изменён',
+    stageChanged: 'Статус изменён',
+    actionPressed: 'Выполнено действие',
+    archived: 'Перенесён в архив',
+    unarchived: 'Возвращён из архива',
+    overrideReason: 'Причина обхода',
+    adminBypass: 'Обход администратором',
     participantsChanged: 'Изменён состав',
     system: 'Система',
     // #699: строки состава с действием и ролью (без «было → стало»)
@@ -189,6 +210,7 @@ export const projectsStrings = {
    *  общая строка `ui.automation.entry.formTab`). */
   schemasTabsAria: 'Разделы типа проекта',
   schemasTabSchema: 'Схема',
+  schemasTabRules: 'Правила',
   /** Вкладка «Схема»: холст, узел «Создание проекта» и пояснение. */
   schemasCreationNode: 'Создание проекта',
   schemasCreationNodeHint: 'Показать форму создания проекта этого типа',

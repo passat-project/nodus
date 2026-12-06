@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import type {
   CustomFieldModule,
-  ProcessType,
   WorkflowDraftAction,
   WorkflowDraftDocument,
   WorkflowDraftTransition,
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+
+import type { RouteEditorTypeRef } from '../route-editor.js';
 
 import { SettingsSplitDialog } from '../../../../../shared/ui/settings-split-dialog.js';
 import { TransitionWindowBuilder } from '../window-builder/transition-window-builder.js';
@@ -51,7 +52,7 @@ export function ElementSettingsDialog({
 }: {
   target: SettingsTarget;
   document: WorkflowDraftDocument;
-  type: ProcessType;
+  type: RouteEditorTypeRef;
   scope: CustomFieldModule;
   readOnly: boolean;
   section: SettingsSection;

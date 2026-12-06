@@ -86,12 +86,20 @@ describe('Поиск: видимость задач по типу (#437)', () =>
     outsider = { ...o, permissions: [Permission.TASK_VIEW_ALL] };
     hrUser = { ...h, permissions: [] };
 
-    await prisma.projectType.create({ data: { id: ids.projectType, name: `Тип ${RUN}` } });
+    await prisma.projectType.create({
+      data: {
+        id: ids.projectType,
+        name: `Тип ${RUN}`,
+        workflowId: '51000000-0000-4000-8000-000000000001',
+      },
+    });
     await prisma.project.create({
       data: {
         id: ids.openProject,
         name: `Открытый проект ${RUN}`,
         typeId: ids.projectType,
+        workflowId: '51000000-0000-4000-8000-000000000001',
+        stageId: '51000000-0000-4000-8100-000000000001',
         managerId: l.id,
         creatorId: l.id,
         visibility: 'open',

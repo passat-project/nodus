@@ -44,7 +44,7 @@ import {
   type AvailableBundle,
 } from './available-bundle-batch.js';
 import { assertGateOverride, engineGates } from './gate-runtime.js';
-import { canShow, vacancyReasons } from './transition-availability.js';
+import { canShow, conditionsWithoutBypass, vacancyReasons } from './transition-availability.js';
 import * as exec from './transition-execution-helpers.js';
 import { WorkflowEntityRegistry } from './entity-adapter.registry.js';
 import { StepRunner } from '../steps/step-runner.service.js';
@@ -296,11 +296,17 @@ export class WorkflowEngine implements WorkflowEnginePort {
     const fromStage =
       workflow.stages.find((s) => s.id === subject0.stageId) ??
       (await this.workflows.findStageById(subject0.stageId, tx));
+    const adminBypass =
+      opts.automation === undefined &&
+      opts.pressCompletion !== true &&
+      subject0.bypassConditions &&
+      !conditionsWithoutBypass(pick.t.rules, subject0, conditionGates.conditionsPass);
     await adapter.applyStage(tx, entityId, target, actor.id, {
       transitionId: pick.t.id,
       cause: 'transition',
       overriddenGates: pick.reasons.map((r) => r.kind),
       overrideReason: pick.reasons.length > 0 ? opts.reason?.trim() : undefined,
+      ...(adminBypass ? { adminBypass: true } : {}),
       ...(opts.form?.pressReturnUserIds
         ? { pressReturnUserIds: opts.form.pressReturnUserIds }
         : {}),
@@ -397,6 +403,9 @@ export class WorkflowEngine implements WorkflowEnginePort {
     fields: Record<string, unknown>;
     commentLabel?: string;
     result?: { resultId: string; fileCount: number; messageCount: number };
+    overriddenGates?: string[];
+    overrideReason?: string;
+    adminBypass?: boolean;
   }> {
     const adapter = this.adapters.get(category);
     await adapter.lock(tx, entityId);
@@ -524,6 +533,9 @@ export class WorkflowEngine implements WorkflowEnginePort {
       0,
       opts.form?.steps,
     );
+    const adminBypass =
+      subject.bypassConditions &&
+      !conditionsWithoutBypass(action.rules, subject, conditionGates.conditionsPass);
     return {
       actionName: action.name,
       stageName: this.stage(workflow, subject.stageId).name,
@@ -533,6 +545,13 @@ export class WorkflowEngine implements WorkflowEnginePort {
         ? { commentLabel: exec.commentLabelOf(asTransition) }
         : {}),
       ...(applied.result ? { result: applied.result } : {}),
+      ...(gateReasons.length > 0
+        ? {
+            overriddenGates: gateReasons.map((r) => r.kind),
+            ...(opts.reason?.trim() ? { overrideReason: opts.reason.trim() } : {}),
+          }
+        : {}),
+      ...(adminBypass ? { adminBypass: true } : {}),
     };
   }
 

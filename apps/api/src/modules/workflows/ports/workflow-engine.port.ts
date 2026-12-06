@@ -125,6 +125,11 @@ export interface WorkflowEnginePort {
     fields: Record<string, unknown>;
     commentLabel?: string;
     result?: { resultId: string; fileCount: number; messageCount: number };
+    /** Пройденные обходом проверки и причина (для истории действия, #856). */
+    overriddenGates?: string[];
+    overrideReason?: string;
+    /** Действие нажато в обход условий «кто» по админскому праву (#856). */
+    adminBypass?: boolean;
   }>;
 }
 

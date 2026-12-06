@@ -189,6 +189,10 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     }
     if (source.kind === 'node') {
       await tx.$executeRaw`SELECT 1 FROM project_nodes WHERE id = ${source.id}::uuid FOR UPDATE`;
+      return;
+    }
+    if (source.kind === 'project') {
+      await tx.$executeRaw`SELECT 1 FROM projects WHERE id = ${source.id}::uuid FOR UPDATE`;
     }
   }
 

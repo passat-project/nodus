@@ -45,6 +45,7 @@ export const automationStrings = {
   fieldCategory: 'Что это',
   categoryTask: 'Задача',
   categoryLetter: 'Письмо',
+  categoryProject: 'Проект',
   fieldDirection: 'Направление',
   directionIncoming: 'Входящее',
   directionOutgoing: 'Исходящее',
@@ -136,7 +137,8 @@ export const automationStrings = {
   fromStage: 'Откуда',
   toStage: 'Куда',
   whoSeesHint: 'Сотрудники с правом «Управлять любой задачей» видят все кнопки',
-  /** Роли условий «кто» по категориям (#55, Р6): задачи и письма. */
+  whoSeesHintProject: 'Сотрудники с правом «Управлять проектами» видят все кнопки',
+  /** Роли условий «кто» по категориям (#55, Р6, #856): задачи, письма и проекты. */
   roles: {
     creator: 'Постановщик',
     assignee: 'Исполнитель',
@@ -149,6 +151,8 @@ export const automationStrings = {
     author: 'Автор',
     participant: 'Участники обсуждения',
     reader: 'Получатели ознакомления',
+    manager: 'Руководитель проекта',
+    assistant: 'Помощники',
   },
   /** Решающие (#433): строки вынесены в ru-automation-deciders.ts. */
   ...deciderStrings,
@@ -186,6 +190,8 @@ export const automationStrings = {
     observers: 'Наблюдатели',
     readers: 'Получатели ознакомления',
     addressee: 'Адресат',
+    // Поля проекта (#856).
+    endDate: 'Крайний срок',
   },
   /** Раздел «Окно перехода» инспектора кнопки (#380). */
   window: {

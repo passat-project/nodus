@@ -1,11 +1,8 @@
 import { useCallback, useState } from 'react';
-import type {
-  CustomFieldModule,
-  ProcessType,
-  WorkflowDetail,
-  WorkflowStageName,
-} from '@nodus/contracts';
+import type { CustomFieldModule, WorkflowDetail, WorkflowStageName } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+
+import type { RouteEditorTypeRef } from '../route-editor.js';
 
 import { useRouteDocStore, type SelectionRef } from '../../../model/route-doc-store.js';
 import { ActionPanel } from './action-panel.js';
@@ -36,8 +33,8 @@ export function EditorPanel({
   stageNameLoading = false,
 }: {
   workflow: WorkflowDetail;
-  /** Тип процесса: категория полей, форма создания, названия ролей (#432). */
-  type: ProcessType;
+  /** Тип процесса/проекта: категория полей, названия ролей (#432, #856). */
+  type: RouteEditorTypeRef;
   /** Область кастомных полей по категории маршрута (#431, Р7). */
   scope: CustomFieldModule;
   readOnly: boolean;

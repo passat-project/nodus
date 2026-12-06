@@ -18,6 +18,9 @@ vi.mock('@tanstack/react-query', async (importOriginal) => ({
 vi.mock('../../../../../shared/api/node-kinds.js', () => ({
   useNodeKinds: () => ({ data: [] }),
 }));
+vi.mock('../../../../../shared/api/projects-list.js', () => ({
+  useProjectTypes: () => ({ data: [] }),
+}));
 vi.mock('../../../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({ data: state.definitions }),
 }));

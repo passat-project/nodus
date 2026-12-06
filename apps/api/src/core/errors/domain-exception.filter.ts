@@ -194,6 +194,12 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   // понятной причиной, а не общая валидация формы.
   [ErrorCode.PROJECT_MEMBER_HAS_TASKS]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.PROJECT_MEMBER_ALREADY_PARTICIPANT]: HttpStatus.UNPROCESSABLE_ENTITY,
+  // Маршрут и системный архив проекта (#856): архивный/незавершённый — 422,
+  // повторная архивация или возврат неархивного — 409 Conflict.
+  [ErrorCode.PROJECT_ARCHIVED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.PROJECT_NOT_COMPLETED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.PROJECT_ALREADY_ARCHIVED]: HttpStatus.CONFLICT,
+  [ErrorCode.PROJECT_NOT_ARCHIVED]: HttpStatus.CONFLICT,
   [ErrorCode.DICTIONARY_SYSTEM_LOCKED]: HttpStatus.CONFLICT,
   [ErrorCode.DICTIONARY_ITEM_NAME_TAKEN]: HttpStatus.CONFLICT,
   // Права доступа модулей (#379, ADR-0034): неизменяемая роль администратора —

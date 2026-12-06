@@ -97,6 +97,7 @@ export * from './absences/absence.schemas.js';
 export * from './absences/absence-access.js';
 export * from './absences/vacation-adjust.js';
 export * from './projects/project.schemas.js';
+export * from './projects/project-transitions.schemas.js';
 export * from './projects/indicator-field-key.js';
 export * from './projects/folder-indicator.schemas.js';
 export * from './projects/folder-action.schemas.js';

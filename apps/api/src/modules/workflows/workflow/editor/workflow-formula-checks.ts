@@ -42,6 +42,7 @@ const WINDOW_SLOT_TYPES: Readonly<Partial<Record<TransitionWindowField, CustomFi
   deadline: 'datetime',
   assignee: 'user',
   plannedMinutes: 'number',
+  endDate: 'date',
 };
 
 /** Тип стандартного поля формы создания (#432, Р2). */
@@ -97,7 +98,8 @@ export function checkWorkflowFormulas(
 ): WorkflowProblem[] {
   const problems: WorkflowProblem[] = [];
   const { definitions } = facts;
-  const hostKind: FormulaHostKind = facts.category === 'letter' ? 'letter' : 'task';
+  const hostKind: FormulaHostKind =
+    facts.category === 'letter' ? 'letter' : facts.category === 'project' ? 'project' : 'task';
   const meta = registryMetaOf(definitions);
 
   const check = (

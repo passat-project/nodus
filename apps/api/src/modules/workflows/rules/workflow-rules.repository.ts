@@ -36,7 +36,7 @@ export interface RuleStateRow {
 export interface RuleRunWrite {
   workflowId: string;
   ruleId: string;
-  recordKind: 'task' | 'letter' | 'node' | 'registry_row';
+  recordKind: 'task' | 'letter' | 'project' | 'node' | 'registry_row';
   recordId: string;
   eventId: string;
   status: WorkflowRuleRunStatus;

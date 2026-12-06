@@ -11,8 +11,10 @@ export const publishPreviewStrings = {
   publishAffectedInFlight: 'В полёте',
   publishAffectedNoTasks: 'Нет задач',
   publishAffectedNoLetters: 'Нет писем',
+  publishAffectedNoProjects: 'Нет проектов',
   publishAffectedTasks: ['задача', 'задачи', 'задач'],
   publishAffectedLetters: ['письмо', 'письма', 'писем'],
+  publishAffectedProjects: ['проект', 'проекта', 'проектов'],
   /** Подсказки имён статусов (#430). */
   stageNameSuggestTitle: 'Имена из других маршрутов',
   stageNameSuggestEmpty: 'В этом этапе пока нет других имён',

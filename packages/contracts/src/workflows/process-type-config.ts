@@ -273,9 +273,9 @@ export function typeConfigOf(type: { config?: unknown }): NormalizedProcessTypeC
 
 export function typeCreationFormOf(type: {
   creationForm?: unknown;
-  category: 'task' | 'letter';
+  category: 'task' | 'letter' | 'project';
 }): CreationForm {
-  return effectiveCreationForm(type.creationForm, type.category);
+  return effectiveCreationForm(type.creationForm, type.category === 'letter' ? 'letter' : 'task');
 }
 
 export function typeViewerOf(type: {

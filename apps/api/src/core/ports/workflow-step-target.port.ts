@@ -30,10 +30,10 @@ export type StepFieldValues = Readonly<{
   deadline?: string | null;
   priority?: TaskPriority;
   customFields?: Readonly<Record<string, unknown>>;
-  /** Системные поля письма (#463): текст резолюции и люди письма (id
-   *  сотрудника; null — очистить). Чужой категории цель отказывает. */
+  /** Системные поля письма (#463) и проекта (#856): текст резолюции, люди
+   *  письма и крайний срок проекта (`endDate` в формате YYYY-MM-DD; null — очистить). */
   system?: Readonly<
-    Partial<Record<'resolution' | 'executor' | 'resolver' | 'addressee', string | null>>
+    Partial<Record<'resolution' | 'executor' | 'resolver' | 'addressee' | 'endDate', string | null>>
   >;
   /** Идентификаторы атрибутов, чьи значения-ссылки получены самим шагом (например,
    *  только что созданная строка реестра для `saveToField`): для них проверяется

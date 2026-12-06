@@ -75,6 +75,7 @@ import { ProjectTypeFormTab, useProjectTypeForm } from './project-type-form-tab.
 const TYPE: ProjectType = {
   id: TYPE_ID,
   name: 'Договор',
+  workflowId: '51000000-0000-4000-8000-000000000001',
   icon: 'file-text',
   color: 'blue',
   kindIds: null,

@@ -133,7 +133,12 @@ export async function checkDocumentForPublish(
     tx: TransactionClient;
   },
 ): Promise<void> {
-  const customFields = await customFieldFactsOf(deps.registry, ctx.tx, ctx.typeIds ?? ctx.typeId);
+  const customFields = await customFieldFactsOf(
+    deps.registry,
+    ctx.tx,
+    ctx.typeIds ?? ctx.typeId,
+    ctx.category === 'project' ? 'project_type' : 'process_type',
+  );
   // Цель «Присвоить номер» (#630): поле обязано быть у типа и быть счётчиком
   // с правилом серии. Без этих фактов проверка contracts — мёртвый код.
   const customFieldIds = customFields.inType ? [...customFields.inType] : undefined;
@@ -260,7 +265,11 @@ function ruleOwnerIdsOf(document: WorkflowDocument): string[] {
  * записи») — ни одного запроса.
  */
 async function stepTransitionFactsOf(
-  deps: { types: ProcessTypesRepository; workflows: WorkflowRepository },
+  deps: {
+    types: ProcessTypesRepository;
+    workflows: WorkflowRepository;
+    nodeKinds: FieldBindingTargetReader;
+  },
   document: WorkflowDocument,
   tx: TransactionClient,
 ): Promise<
@@ -272,10 +281,17 @@ async function stepTransitionFactsOf(
 > {
   const typeIds = buttonTypeIdsOf(document);
   if (typeIds.length === 0) return undefined;
+  const projectTypes = (await deps.nodeKinds.projectTypes?.()) ?? [];
+  const projectWorkflowByType = new Map(
+    projectTypes
+      .filter((type): type is typeof type & { workflowId: string } => Boolean(type.workflowId))
+      .map((type) => [type.id, type.workflowId] as const),
+  );
   const byType = new Map<string, ReadonlySet<string>>();
   const collective = new Set<string>();
   for (const typeId of typeIds) {
-    const workflowId = await deps.types.workflowIdOf(typeId);
+    const workflowId =
+      (await deps.types.workflowIdOf(typeId)) ?? projectWorkflowByType.get(typeId) ?? null;
     const workflow = workflowId ? await deps.workflows.load(workflowId, tx) : null;
     byType.set(typeId, new Set((workflow?.transitions ?? []).map((transition) => transition.id)));
     for (const transition of workflow?.transitions ?? []) {

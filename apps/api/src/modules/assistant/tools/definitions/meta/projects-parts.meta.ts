@@ -2,19 +2,39 @@ import type { ToolStandard } from '../../tool-definition.js';
 
 /** Стандарт описания действий проекта (#931): завершение, участие, папки. */
 export const projectsPartsMeta = {
-  'projects.set_status': {
-    why: 'Завершить проект или вернуть его в работу (без архивации).',
-    whenToUse: '«Заверши проект», «отметь проект завершённым», «верни проект в работу».',
+  'projects.transitions': {
+    why: 'Узнать доступные кнопки переходов маршрута проекта и их требования.',
+    whenToUse:
+      'Перед сменой статуса проекта: «заверши проект», «переведи проект в работу», «сдай заказчику», «какие переходы доступны».',
     whenNotToUse:
-      'Не для архивации (через ассистента недоступна) и не для переименования (projects.update).',
+      'Не для выполнения самого перехода (projects.transition) и не для правки полей (projects.update).',
+    subject: 'проект',
+    effect: 'read',
+    example: {
+      input: { id: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d' },
+      note: 'id проекта из projects.list',
+    },
+    returns: 'Список кнопок маршрута: название, целевой статус, id перехода, ограничения.',
+    nextStep: 'Возьми transitionId и вызови projects.transition.',
+    intent: 'transitions',
+  },
+  'projects.transition': {
+    why: 'Перевести проект в другой статус по кнопке его маршрута (включая завершение и возврат в работу).',
+    whenToUse:
+      '«Заверши проект», «переведи проект в проектирование», «верни проект в работу» — после projects.transitions.',
+    whenNotToUse:
+      'Не для архивации (через ассистента недоступна), не для переименования (projects.update) и не для чтения кнопок (projects.transitions).',
     subject: 'проект',
     effect: 'irreversible',
     example: {
-      input: { projectId: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', status: 'completed' },
-      note: 'status: completed или active; archived — только в интерфейсе',
+      input: {
+        projectId: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
+        transitionId: '51000000-0000-4000-8200-000000000006',
+      },
+      note: 'transitionId берётся строго из projects.transitions',
     },
-    returns: 'Карточка подтверждения; после выполнения — статус проекта и ссылка.',
-    nextStep: 'Покажи карточку проекта или список проектов.',
+    returns: 'Карточка подтверждения; после выполнения — новый статус маршрута и ссылка.',
+    nextStep: 'Покажи обновлённый статус проекта.',
     intent: 'transition',
   },
   'projects.join': {

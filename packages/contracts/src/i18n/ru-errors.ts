@@ -161,6 +161,10 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.PROJECT_FIELDS_REQUIRED]: 'Заполните обязательные атрибуты проекта',
   [ErrorCode.PROJECT_NODE_KIND_FORM_INVALID]: 'Форма типа папки ссылается на негодные атрибуты',
   [ErrorCode.PROJECT_TYPE_FORM_INVALID]: 'Форма типа проекта ссылается на негодные атрибуты',
+  [ErrorCode.PROJECT_ARCHIVED]: 'Проект в архиве — сначала верните его из архива',
+  [ErrorCode.PROJECT_NOT_COMPLETED]: 'В архив можно убрать только завершённый проект',
+  [ErrorCode.PROJECT_ALREADY_ARCHIVED]: 'Проект уже находится в архиве',
+  [ErrorCode.PROJECT_NOT_ARCHIVED]: 'Проект не находится в архиве',
   [ErrorCode.PROJECT_NODE_KIND_NOT_ALLOWED]: 'Этот тип папки не назначен типу проекта',
   [ErrorCode.ASSISTANT_PROVIDER_NOT_CONFIGURED]:
     'ИИ-агент не настроен: добавьте провайдера и модель в настройках',

@@ -45,7 +45,76 @@ export class ProjectStepTarget implements WorkflowStepTarget {
   constructor(
     private readonly writer: ProjectValuesWriter,
     @Inject(FORMULA_CELLS) private readonly formulaCells: Pick<FormulaCells, 'lockedFieldIds'>,
+    @Optional() private readonly projects?: ProjectsRepository,
+    @Optional() private readonly participants?: ProjectParticipantsRepository,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
   ) {}
+
+  /** Люди источника в контексте проекта (#856): конкретные активные сотрудники,
+   *  роль проекта (`project_role` и `role`), либо атрибут-сотрудник проекта (`cf.<uuid>`). */
+  async resolvePeople(
+    tx: TransactionClient,
+    recordId: string,
+    source: StepPeople,
+  ): Promise<string[]> {
+    const filterActive = async (ids: readonly string[]): Promise<string[]> => {
+      const unique = [...new Set(ids.filter((id) => typeof id === 'string' && id.length > 0))];
+      if (unique.length === 0) return [];
+      return this.profiles ? this.profiles.filterActiveUserIds(unique, tx) : unique;
+    };
+
+    switch (source.kind) {
+      case 'users':
+        return filterActive(source.userIds);
+      case 'field': {
+        if (!this.projects) return [];
+        const project = await this.projects.findById(recordId, tx);
+        if (!project) return [];
+        const fieldId = customFieldIdOfKey(source.field);
+        if (!fieldId) return [];
+        const raw = (project.customFields as Record<string, unknown> | null)?.[fieldId];
+        if (typeof raw === 'string') return filterActive([raw]);
+        if (Array.isArray(raw)) {
+          return filterActive(raw.filter((v): v is string => typeof v === 'string'));
+        }
+        return [];
+      }
+      case 'project_role':
+        return this.resolveProjectRoles(tx, recordId, [source.role], filterActive);
+      case 'role':
+        return this.resolveProjectRoles(tx, recordId, source.roles, filterActive);
+      default:
+        return [];
+    }
+  }
+
+  /** Сбор участников проекта по ролям (`manager`, `assistant`, `participant`, `observer`). */
+  private async resolveProjectRoles(
+    tx: TransactionClient,
+    projectId: string,
+    roles: readonly string[],
+    filterActive: (ids: readonly string[]) => Promise<string[]>,
+  ): Promise<string[]> {
+    if (!this.projects || !this.participants) return [];
+    const project = await this.projects.findById(projectId, tx);
+    if (!project) return [];
+    const rows = await this.participants.rowsOfProject(projectId, tx);
+    const ids: string[] = [];
+    for (const role of roles) {
+      if (role === 'manager') {
+        ids.push(project.managerId);
+      } else if (role === 'assistant') {
+        ids.push(...rows.filter((r) => r.source === 'assistant').map((r) => r.userId));
+      } else if (role === 'observer') {
+        ids.push(...rows.filter((r) => r.source === 'observer').map((r) => r.userId));
+      } else if (role === 'participant') {
+        ids.push(
+          ...rows.filter((r) => r.source === 'member' || r.source === 'task').map((r) => r.userId),
+        );
+      }
+    }
+    return filterActive(ids);
+  }
 
   async writeFields(
     tx: TransactionClient,
@@ -53,9 +122,13 @@ export class ProjectStepTarget implements WorkflowStepTarget {
     values: StepFieldValues,
     by: StepExecutor,
   ): Promise<void> {
-    // Срока и приоритета у проекта нет: шаг с таким полем — ошибка настройки,
-    // а не тихий пропуск (каталог шагов общий для всех записей).
+    // Срока задачи и приоритета у проекта нет: шаг с таким полем — ошибка настройки.
     assertNoDeadlinePriority(values, 'Project');
+    if (values.system?.endDate !== undefined && this.projects) {
+      await this.writer.lockProject(tx, recordId);
+      const endsAt = values.system.endDate === null ? null : new Date(values.system.endDate);
+      await this.projects.update(tx, recordId, { endsAt });
+    }
     const customFields = values.customFields ?? {};
     if (Object.keys(customFields).length === 0) return;
     // Формульная ячейка руками не пишется (#632/#660): шаг пишет от имени

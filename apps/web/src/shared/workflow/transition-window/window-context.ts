@@ -19,6 +19,8 @@ export interface WindowFieldValues {
   description: string;
   /** ISO datetime; null — срока нет. */
   deadline: string | null;
+  /** Плановый срок завершения проекта (`YYYY-MM-DD`, #856). */
+  endDate?: string | null;
   assigneeId: string | null;
   plannedMinutes: number | null;
   customFields: CustomFieldValues;

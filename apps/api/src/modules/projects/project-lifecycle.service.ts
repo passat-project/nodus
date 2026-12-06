@@ -1,10 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  ErrorCode,
+  isFinalState,
   Permission,
   PROJECT_EVENTS,
   type AuthUser,
   type ProjectDetail,
-  type ProjectStatus,
 } from '@nodus/contracts';
 
 import type { Prisma } from '../../generated/prisma/client.js';
@@ -16,11 +17,7 @@ import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/us
 import { projectAudience } from './project-audience.js';
 import { ProjectMembersService } from './project-members.service.js';
 import { ProjectParticipantsRepository } from './project-participants.repository.js';
-import {
-  ProjectsRepository,
-  type ProjectFieldsPatch,
-  type ProjectRow,
-} from './projects.repository.js';
+import { ProjectsRepository, type ProjectRow } from './projects.repository.js';
 import { ProjectsQueryService } from './projects-query.service.js';
 import { ProjectsService } from './projects.service.js';
 
@@ -44,38 +41,76 @@ export class ProjectLifecycleService {
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
   ) {}
 
-  /** Статусные действия (Р1): завершение — метка, архив — заморозка,
-   *  возврат в работу — руководитель или project.manage (Т6). */
-  async setStatus(user: AuthUser, id: string, status: ProjectStatus): Promise<ProjectDetail> {
-    const { row } = await this.projects.loadForManage(user, id);
-    // Повтор того же статуса — не событие: иначе лента «История» шумит
-    // «status_changed → тот же статус» (замечание ревью).
-    if (row.status === status) return this.queries.detail(user, id);
-    if (
-      row.status === 'archived' &&
-      row.managerId !== user.id &&
-      !user.permissions.includes(Permission.PROJECT_MANAGE)
-    ) {
-      throw DomainException.forbidden('Only the manager can restore an archived project');
-    }
-    const patch: ProjectFieldsPatch = {
-      status,
-      completedAt: status === 'completed' ? new Date() : null,
-      archivedAt: status === 'archived' ? new Date() : null,
-    };
+  /**
+   * Отправка завершённого проекта в системный архив (#856):
+   * разрешена только когда текущий статус маршрута итоговый (`isFinalState`)
+   * и проект ещё не в архиве. Стадия маршрута и `completedAt` сохраняются,
+   * выставляется `archivedAt` и производный `status = 'archived'`.
+   */
+  async archive(user: AuthUser, id: string): Promise<ProjectDetail> {
+    await this.projects.loadForManage(user, id);
     await this.txRunner.run(async (tx) => {
       const fresh = await this.lockFresh(tx, id);
-      // Параллельный запрос уже применил тот же статус — повтора нет.
-      if (fresh.status === status) return;
-      this.assertCanSetStatus(user, fresh);
-      await this.repo.update(tx, id, patch);
+      this.assertManagement(user, fresh);
+      if (fresh.archivedAt !== null) {
+        throw new DomainException(
+          ErrorCode.PROJECT_ALREADY_ARCHIVED,
+          'Project is already archived',
+        );
+      }
+      if (!isFinalState(fresh.systemState)) {
+        throw new DomainException(
+          ErrorCode.PROJECT_NOT_COMPLETED,
+          'Only a completed project can be archived',
+        );
+      }
+      await this.repo.update(tx, id, { archivedAt: new Date(), status: 'archived' });
       await this.eventBus.emit(
         tx,
         PROJECT_EVENTS.UPDATED,
         {
           projectId: id,
-          fields: ['status'],
-          status,
+          fields: ['archivedAt'],
+          status: 'archived',
+          archived: true,
+          audience: await projectAudience(this.participantsRepo, fresh, tx),
+        },
+        { actorId: user.id, aggregateType: 'project', aggregateId: id },
+      );
+    });
+    return this.queries.detail(user, id);
+  }
+
+  /**
+   * Возврат проекта из системного архива (#856):
+   * доступен только руководителю проекта или обладателю `project.manage`.
+   * Снимает `archivedAt` и восстанавливает производный `status` по текущей стадии
+   * маршрута (`completed` / `active`), не меняя саму стадию маршрута.
+   */
+  async unarchive(user: AuthUser, id: string): Promise<ProjectDetail> {
+    const { row } = await this.projects.loadForManage(user, id);
+    if (row.managerId !== user.id && !user.permissions.includes(Permission.PROJECT_MANAGE)) {
+      throw DomainException.forbidden('Only the manager can restore an archived project');
+    }
+    await this.txRunner.run(async (tx) => {
+      const fresh = await this.lockFresh(tx, id);
+      this.assertManagement(user, fresh);
+      if (fresh.managerId !== user.id && !user.permissions.includes(Permission.PROJECT_MANAGE)) {
+        throw DomainException.forbidden('Only the manager can restore an archived project');
+      }
+      if (fresh.archivedAt === null) {
+        throw new DomainException(ErrorCode.PROJECT_NOT_ARCHIVED, 'Project is not archived');
+      }
+      const nextStatus = isFinalState(fresh.systemState) ? 'completed' : 'active';
+      await this.repo.update(tx, id, { archivedAt: null, status: nextStatus });
+      await this.eventBus.emit(
+        tx,
+        PROJECT_EVENTS.UPDATED,
+        {
+          projectId: id,
+          fields: ['archivedAt'],
+          status: nextStatus,
+          archived: false,
           audience: await projectAudience(this.participantsRepo, fresh, tx),
         },
         { actorId: user.id, aggregateType: 'project', aggregateId: id },
@@ -166,19 +201,6 @@ export class ProjectLifecycleService {
     const isManagement = fresh.managerId === user.id || assistantIds.includes(user.id);
     if (!isManagement && !user.permissions.includes(Permission.PROJECT_MANAGE)) {
       throw DomainException.forbidden('Only project management can edit the project');
-    }
-  }
-
-  /** Статусное действие по свежей строке: управление + заморозка архива
-   *  (возврат в работу — только руководитель или project.manage, Т6). */
-  private assertCanSetStatus(user: AuthUser, fresh: ProjectRow): void {
-    this.assertManagement(user, fresh);
-    if (
-      fresh.status === 'archived' &&
-      fresh.managerId !== user.id &&
-      !user.permissions.includes(Permission.PROJECT_MANAGE)
-    ) {
-      throw DomainException.forbidden('Only the manager can restore an archived project');
     }
   }
 }

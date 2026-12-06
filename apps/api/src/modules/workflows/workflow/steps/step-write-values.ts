@@ -10,7 +10,13 @@ import type { CustomFieldRegistry } from '../../../custom-fields/ports/custom-fi
 import { formulaHostFromSnapshot } from '../../../custom-fields/ports/condition-records.port.js';
 import type { FormulaCells } from '../../../custom-fields/ports/formula-cells.port.js';
 import { companyDayEnd } from '../../../../core/time/company-time.js';
-import { NIL_ACTOR_ID, isDeadline, isLetterSystemField, isPriority } from './step-field-values.js';
+import {
+  NIL_ACTOR_ID,
+  isDeadline,
+  isIsoDate,
+  isLetterSystemField,
+  isPriority,
+} from './step-field-values.js';
 import type { StepFieldWrite } from '@nodus/contracts';
 import type { StepRunContext } from './step-runner.service.js';
 
@@ -86,6 +92,7 @@ export async function stepWriteValues(
     if (fieldId !== null) customFields[fieldId] = value;
     else if (write.field === 'deadline' && isDeadline(value)) result.deadline = value;
     else if (write.field === 'priority' && isPriority(value)) result.priority = value;
+    else if (write.field === 'endDate' && isIsoDate(value)) system.endDate = value;
     else if (isLetterSystemField(write.field) && (value === null || typeof value === 'string')) {
       system[write.field] = value;
     } else throw await deps.fail('field_invalid');

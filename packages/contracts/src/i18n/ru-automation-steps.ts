@@ -111,6 +111,7 @@ export const stepsStrings = {
       executor: 'Исполнитель письма',
       resolver: 'Расписавший',
       addressee: 'Адресат',
+      endDate: 'Крайний срок',
     },
     priorities: {
       low: 'Низкий',

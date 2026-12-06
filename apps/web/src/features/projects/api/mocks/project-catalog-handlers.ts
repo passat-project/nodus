@@ -135,6 +135,7 @@ export const projectCatalogHandlers = [
     const type: ProjectType = {
       id: crypto.randomUUID(),
       name: parsed.data.name,
+      workflowId: source?.workflowId ?? crypto.randomUUID(),
       icon: parsed.data.icon ?? 'file-text',
       color: parsed.data.color ?? 'blue',
       form: form ?? DEFAULT_PROJECT_TYPE_FORM,

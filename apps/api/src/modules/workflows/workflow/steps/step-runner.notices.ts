@@ -39,16 +39,16 @@ export interface StepNoticeRunnerDeps {
   ) => Promise<DomainException>;
 }
 
-/** Проверяет, что хост поддерживает уведомления/сообщения (только задача и письмо). */
+/** Проверяет, что хост поддерживает уведомления/сообщения (задача, письмо или проект, #856). */
 async function noticeHost(
   deps: StepNoticeRunnerDeps,
   tx: TransactionClient,
   ctx: StepRunContext,
   path: string,
   kind: string,
-): Promise<'task' | 'letter'> {
+): Promise<'task' | 'letter' | 'project'> {
   const host = ctx.host.kind;
-  if (host === 'task' || host === 'letter') return host;
+  if (host === 'task' || host === 'letter' || host === 'project') return host;
   throw await deps.failure(tx, ctx, path, kind, 'record_unsupported', null);
 }
 

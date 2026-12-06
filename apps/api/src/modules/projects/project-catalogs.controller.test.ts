@@ -33,6 +33,7 @@ function makeController() {
     txRunner as never,
     {} as never,
     {} as never,
+    {} as never,
   );
   return { controller, groups, queries, tx };
 }

@@ -158,12 +158,17 @@ describe('правило одного редактора маршрута (#857,
     expect(screen.getByTestId('process-type-card').dataset.suspended).toBe('no');
   });
 
-  it('карточка типа процесса в стеке — редактор рамы приостановлен', () => {
-    stackState.value = [{ kind: 'project-type', id: 'p1' }];
+  it('карточка типа процесса или проекта в стеке — редактор рамы приостановлен (#856)', () => {
+    // Другие виды карточек (например, задача) редактора не содержат — рама активна.
+    stackState.value = [{ kind: 'task', id: 'task-1' }];
     setup({ tab: 'processes', type: 't1' });
     expect(screen.getByTestId('process-type-card').dataset.suspended).toBe('no');
     cleanup();
-    // Другие виды карточек редактора не содержат — рама не приостанавливается.
+    // Карточка типа проекта теперь тоже несёт RouteEditor — рама приостановлена.
+    stackState.value = [{ kind: 'project-type', id: 'p1' }];
+    setup({ tab: 'processes', type: 't1' });
+    expect(screen.getByTestId('process-type-card').dataset.suspended).toBe('yes');
+    cleanup();
     stackState.value = [{ kind: 'process-type', id: 't2' }];
     setup({ tab: 'processes', type: 't1' });
     expect(screen.getByTestId('process-type-card').dataset.suspended).toBe('yes');

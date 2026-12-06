@@ -17,6 +17,9 @@ vi.mock('../../../../../shared/api/node-kinds.js', () => ({
     data: [{ id: 'nk1', name: 'Комплект', archivedAt: null }],
   }),
 }));
+vi.mock('../../../../../shared/api/projects-list.js', () => ({
+  useProjectTypes: () => ({ data: [] }),
+}));
 /** Атрибуты по виду записей: у задач — ссылка на папку, у проекта — свой. */
 const DEFINITIONS = vi.hoisted((): Record<string, unknown[]> => ({
   task: [{ id: 'f1', name: 'Комплект по ссылке', type: 'node', bindings: null }],
@@ -108,7 +111,7 @@ describe('конструктор условий и проверок (#635, ок�
     expect(stage.getAttribute('data-disabled')).not.toBeNull();
   });
 
-  it('«Сам проект»: только «Значение поля» и атрибуты проекта, условия задач сброшены', () => {
+  it('«Сам проект»: предикаты маршрута и атрибуты проекта (без «Результат выдан»), условия задач сброшены', () => {
     const live = renderLive(
       rulesWithQuery({
         conditions: [
@@ -125,7 +128,13 @@ describe('конструктор условий и проверок (#635, ок�
     expect(query.where).toEqual([]);
     openMenu(s.addPredicate);
     const items = screen.getAllByRole('menuitem').map((item) => item.textContent);
-    expect(items).toEqual([t.predicates.field]);
+    expect(items).toEqual([
+      t.predicates.type_is,
+      t.predicates.field,
+      t.predicates.stage_is,
+      t.predicates.system_state,
+      t.predicates.outcome,
+    ]);
     fireEvent.click(screen.getByRole('menuitem', { name: t.predicates.field }));
     fireEvent.click(screen.getByRole('combobox', { name: t.predicateField }));
     expect(screen.getByRole('option', { name: 'Сметная документация' })).toBeTruthy();

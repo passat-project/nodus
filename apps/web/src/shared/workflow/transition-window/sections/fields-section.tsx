@@ -157,6 +157,8 @@ function labelOf(field: TransitionWindowFieldKey): string {
       return ui.tasks.description;
     case 'deadline':
       return ui.tasks.deadline;
+    case 'endDate':
+      return ui.projects.endDate;
     case 'assignee':
       return ui.tasks.assignee;
     case 'plannedMinutes':
@@ -217,6 +219,24 @@ function FieldEditor({
           </Button>
         </DateTimePicker>
       );
+    case 'endDate':
+      return (
+        <DateTimePicker
+          value={fromLocalIsoDate(value.endDate ?? null)}
+          onChange={(date) => onChange({ endDate: toLocalIsoDate(date) })}
+          ariaLabel={ui.projects.endDate}
+          clearLabel={ui.tasks.removeDeadline}
+          withTime={false}
+        >
+          <Button type="button" variant="outline" disabled={!editable} className="justify-start">
+            {value.endDate
+              ? new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short' }).format(
+                  new Date(`${value.endDate}T00:00:00`),
+                )
+              : ui.projects.endDate}
+          </Button>
+        </DateTimePicker>
+      );
     case 'assignee':
       return <AssigneeField value={value.assigneeId} editable={editable} onChange={onChange} />;
     case 'plannedMinutes':
@@ -230,4 +250,17 @@ function FieldEditor({
     default:
       return null;
   }
+}
+
+/** Локальная дата → ISO-дата контракта (`YYYY-MM-DD`, без сдвига в UTC). */
+function toLocalIsoDate(date: Date | null): string | null {
+  if (!date) return null;
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/** ISO-дата контракта (`YYYY-MM-DD`) → локальная полночь для пикера. */
+function fromLocalIsoDate(value: string | null): Date | null {
+  return value ? new Date(`${value}T00:00:00`) : null;
 }

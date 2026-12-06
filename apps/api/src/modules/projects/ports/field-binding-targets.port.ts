@@ -13,6 +13,8 @@ export interface FieldBindingTarget {
   name: string;
   /** Архивный вид допустим в привязке: формы архивных видов живут. */
   archived: boolean;
+  /** Маршрут типа проекта (`workflows.id`, #856); задан только у `projectTypes()`. */
+  workflowId?: string;
 }
 
 export interface FieldBindingTargetReader {

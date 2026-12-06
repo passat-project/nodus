@@ -14,19 +14,18 @@ export async function customFieldFactsOf(
   registry: CustomFieldRegistry,
   tx: TransactionClient,
   typeIdOrIds?: string | readonly string[],
+  targetKind: 'process_type' | 'project_type' = 'process_type',
 ): Promise<WorkflowCustomFieldFacts> {
   // active — весь реестр (атрибут существует), inType — привязанные к типу
-  // процесса. Иначе `custom_field_not_in_type` недостижим: непривязанный
-  // существующий атрибут получал бы `custom_field_unknown` (#646).
+  // процесса или типу проекта (#856). Иначе `custom_field_not_in_type` недостижим:
+  // непривязанный существующий атрибут получал бы `custom_field_unknown` (#646).
   const all = await registry.definitions({}, tx);
   const typeIds = typeof typeIdOrIds === 'string' ? [typeIdOrIds] : (typeIdOrIds ?? []);
   // Маршрут с несколькими типами: слот формы создания должен быть привязан
   // к КАЖДОМУ типу, который идёт по маршруту (пересечение), иначе у одного
   // из типов поле невидимо (#646).
   const perType = await Promise.all(
-    typeIds.map((typeId) =>
-      registry.definitions({ target: { kind: 'process_type', id: typeId } }, tx),
-    ),
+    typeIds.map((typeId) => registry.definitions({ target: { kind: targetKind, id: typeId } }, tx)),
   );
   let inType: Set<string> | null = null;
   if (perType.length > 0) {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, Permission } from '@nodus/contracts';
 
 import type { RuleRunRow } from './workflow-rules.repository.js';
 import { WorkflowRulesService } from './workflow-rules.service.js';
@@ -13,7 +13,8 @@ const OTHER = '00000000-0000-4000-8000-0000000000a2';
 const LETTER = '00000000-0000-4000-8000-0000000000b1';
 const NODE = '00000000-0000-4000-8000-0000000000c1';
 const EVENT = '00000000-0000-4000-8000-0000000000e1';
-const USER = { id: 'u1', permissions: [] as string[] };
+const USER = { id: 'u1', permissions: [Permission.WORKFLOW_MANAGE] as string[] };
+const PROJECT_ADMIN = { id: 'u2', permissions: [Permission.PROJECT_SETUP_MANAGE] as string[] };
 
 const row = (patch: Partial<RuleRunRow> = {}): RuleRunRow => ({
   id: 'run-1',
@@ -75,7 +76,7 @@ describe('WorkflowRulesService — состояния правил (#448)', () =
   it('список состояний: сбои и время автоотключения', async () => {
     const { service } = makeService();
 
-    await expect(service.states(WF)).resolves.toEqual([
+    await expect(service.states(USER, WF)).resolves.toEqual([
       { ruleId: 'r1', failures: 3, disabledAt: '2026-11-20T10:00:00.000Z' },
       { ruleId: 'r2', failures: 0, disabledAt: null },
     ]);
@@ -86,7 +87,7 @@ describe('WorkflowRulesService — состояния правил (#448)', () =
       state: { ruleId: 'r1', failures: 0, disabledAt: null },
     });
 
-    await expect(service.enable(WF, 'r1')).resolves.toEqual({
+    await expect(service.enable(USER, WF, 'r1')).resolves.toEqual({
       ruleId: 'r1',
       failures: 0,
       disabledAt: null,
@@ -97,7 +98,7 @@ describe('WorkflowRulesService — состояния правил (#448)', () =
   it('состояния ещё нет — включение отвечает «сбоев нет»', async () => {
     const { service } = makeService();
 
-    await expect(service.enable(WF, 'r2')).resolves.toEqual({
+    await expect(service.enable(USER, WF, 'r2')).resolves.toEqual({
       ruleId: 'r2',
       failures: 0,
       disabledAt: null,
@@ -107,9 +108,17 @@ describe('WorkflowRulesService — состояния правил (#448)', () =
   it('правила нет в опубликованном документе — 404', async () => {
     const { service } = makeService();
 
-    await expect(service.enable(WF, 'нет-такого')).rejects.toMatchObject({
+    await expect(service.enable(USER, WF, 'нет-такого')).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
     });
+  });
+
+  it('маршрут проекта требует project.setup.manage, а не workflow.manage (#856)', async () => {
+    const projectWf = makeService([], { workflow: { kind: 'project' } });
+    await expect(projectWf.service.states(USER, WF)).rejects.toMatchObject({
+      code: ErrorCode.FORBIDDEN,
+    });
+    await expect(projectWf.service.states(PROJECT_ADMIN, WF)).resolves.toHaveLength(2);
   });
 
   it('журнал личной доски и неизвестного маршрута — 404', async () => {
@@ -119,7 +128,9 @@ describe('WorkflowRulesService — состояния правил (#448)', () =
     });
 
     const unknown = makeService([], { workflow: null });
-    await expect(unknown.service.states(WF)).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+    await expect(unknown.service.states(USER, WF)).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND,
+    });
   });
 });
 

@@ -101,15 +101,15 @@ export class ProjectFormulaValuesProvider implements ProjectFormulaValues {
   }
 }
 
-/** Проект записи общей выборки (#635). */
+/** Проект записи общей выборки (#635, #856). */
 function toConditionProject(row: ProjectRow): ConditionRecordData {
   return {
     kind: 'project',
     id: row.id,
     name: row.name,
     typeId: row.typeId,
-    // Статусов у проекта пока нет (#856): предикаты этапа/итога/«выдан» ложны.
-    stageId: null,
+    // Стадия маршрута проекта (#856): предикаты этапа/группы/исхода работают по живой стадии.
+    stageId: row.stageId,
     values: (row.customFields ?? {}) as CustomFieldValues,
     projectId: row.id,
     parentId: null,

@@ -1,7 +1,6 @@
 import type {
   ConditionPredicate,
   CustomFieldDefinition,
-  ProcessType,
   StageOutcome,
   TaskSystemState,
 } from '@nodus/contracts';
@@ -44,7 +43,7 @@ export function ConditionPredicateRow({
   /** Условия, осмысленные у вида записей выборки. */
   kinds: readonly ConditionPredicate['kind'][];
   /** Живые типы вида записей (пикер «Тип записи»). */
-  types: readonly ProcessType[];
+  types: readonly { id: string; name: string }[];
   /** Типы из «Тип записи» этой выборки: статус выбирается по ним. */
   typeIsIds: readonly string[];
   stagesByType: ReadonlyMap<string, readonly { id: string; name: string }[]>;

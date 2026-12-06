@@ -67,10 +67,10 @@ export function numberContainerKey(container: NumberContainer): string {
 export const numberHostKindSchema = z.enum(['task', 'letter', 'node', 'project', 'registry_row']);
 export type NumberHostKind = z.infer<typeof numberHostKindSchema>;
 
-/** У кого есть кнопки процесса (`processCategorySchema` — task|letter).
- *  Папкам, проектам и строкам реестра номер выдаётся при создании. */
+/** У кого есть кнопки процесса (`processCategorySchema` — task|letter|project, #856).
+ *  Папкам и строкам реестра номер выдаётся при создании. */
 export function numberHostHasButtons(host: NumberHostKind): boolean {
-  return host === 'task' || host === 'letter';
+  return host === 'task' || host === 'letter' || host === 'project';
 }
 
 /** Может ли запись этого вида вообще лежать внутри такого условия. «Нет» —

@@ -83,15 +83,16 @@ export const notificationSourceSchema = z.enum([
   'message',
   'task',
   'letter',
+  'project',
   'workflow',
   /** Ящик приёма почты (#56): клика нет — источник «почта молчит». */
   'mail',
 ]);
 export type NotificationSource = z.infer<typeof notificationSourceSchema>;
 
-/** Прочитать все уведомления сущности (открыта карточка задачи, #252). */
+/** Прочитать все уведомления сущности (открыта карточка задачи/письма/проекта, #252, #856). */
 export const readNotificationsBySourceBodySchema = z.object({
-  sourceType: z.enum(['task', 'letter']),
+  sourceType: z.enum(['task', 'letter', 'project']),
   sourceId: z.uuid(),
 });
 export type ReadNotificationsBySourceBody = z.infer<typeof readNotificationsBySourceBodySchema>;

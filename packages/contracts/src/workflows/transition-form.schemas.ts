@@ -14,6 +14,7 @@ import {
   CUSTOM_FIELD_LIMITS,
 } from '../custom-fields/custom-field-values.js';
 import { formLocksSchema } from '../forms/field-lock.js';
+import type { ProcessCategory } from './process-type.schemas.js';
 import {
   FORM_LAYOUT_LIMITS,
   formDecorSchema,
@@ -51,14 +52,17 @@ export const transitionWindowFieldSchema = z.enum([
   'observers',
   'readers',
   'addressee',
+  /** Крайний срок проекта (#856): системное поле проекта в окне кнопки. */
+  'endDate',
 ]);
 export type TransitionWindowField = z.infer<typeof transitionWindowFieldSchema>;
 
-/** Системные поля окна по категории типа: у письма свой набор (#463). */
+/** Системные поля окна по категории типа: у письма и проекта свои наборы (#463, #856). */
 export const WORKFLOW_WINDOW_FIELDS_BY_CATEGORY = {
   task: ['description', 'deadline', 'assignee', 'plannedMinutes'],
   letter: ['resolution', 'executor', 'deadline', 'project', 'observers', 'readers', 'addressee'],
-} as const satisfies Record<'task' | 'letter', readonly TransitionWindowField[]>;
+  project: ['description', 'endDate'],
+} as const satisfies Record<ProcessCategory, readonly TransitionWindowField[]>;
 
 /** Ключ поля раздела: системное поле или кастомное `cf.<uuid>` (#431, Р7).
  *  Union — надмножество: документы маршрутов до #431 остаются валидными. */
@@ -400,6 +404,8 @@ export const transitionFormInputSchema = z
         observerIds: z.array(z.uuid()).max(50).optional(),
         readerIds: z.array(z.uuid()).max(500).optional(),
         addresseeId: z.uuid().optional(),
+        /** Крайний срок проекта (#856): `null` очищает дату. */
+        endDate: z.iso.date().nullable().optional(),
         customFields: customFieldValuesInputSchema.optional(),
       })
       .strict()
@@ -416,6 +422,7 @@ export const transitionFormInputSchema = z
             v.observerIds,
             v.readerIds,
             v.addresseeId,
+            v.endDate,
           ].some((value) => value !== undefined) ||
           (v.customFields !== undefined && Object.keys(v.customFields).length > 0),
         { message: 'empty fields' },

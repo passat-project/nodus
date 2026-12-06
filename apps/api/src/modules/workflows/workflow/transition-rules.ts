@@ -135,6 +135,7 @@ function missingFields(fields: WorkflowFieldKey[], facts: WorkflowGateFacts): Wo
     project: extra.project ?? false,
     readers: extra.readers ?? false,
     addressee: extra.addressee ?? false,
+    endDate: extra.endDate ?? false,
   };
   return fields.filter((f) => {
     const fieldId = customFieldIdOfKey(f);

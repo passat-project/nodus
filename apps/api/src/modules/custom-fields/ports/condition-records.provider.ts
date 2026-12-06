@@ -279,11 +279,9 @@ export class ConditionRecordsProvider implements ConditionRecordsReader {
       const { records } = await this.tasks.conditionTasks({ kind: 'one', id: host.id }, tx);
       return records[0] ?? null;
     }
-    if (host.kind === 'node') {
-      // Папка-хозяин: запись дерева читает владелец таблиц (I3), её вид
-      // (`typeId`) — вид папки, проекта — `projectId` (по нему считаются
-      // project_tasks/project_folders/folder_type_tasks).
-      const [row] = await this.projects.conditionRecords('node', [host.id], tx);
+    if (host.kind === 'node' || host.kind === 'project') {
+      // Папка-хозяин или проект-хозяин (#856): запись читает владелец таблиц (I3).
+      const [row] = await this.projects.conditionRecords(host.kind, [host.id], tx);
       return row ?? null;
     }
     if (host.kind === 'registry_row') {

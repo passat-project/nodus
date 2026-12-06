@@ -80,15 +80,23 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /projects/:id': PROJECT_VISIBILITY,
   'GET /projects/:id/history': PROJECT_VISIBILITY,
   'GET /projects/types': PROJECTS_CATALOG,
+  'GET /projects/stages': PROJECTS_CATALOG,
   'GET /projects/groups': PROJECTS_CATALOG,
   'GET /projects/groups/counts': PROJECTS_CATALOG,
   'GET /projects/node-kinds': PROJECTS_CATALOG,
   'GET /projects/:id/members': PROJECT_MEMBERSHIP,
+  // Кнопки маршрута и действия проекта (#856): видимость проекта (404 чужому)
+  // и права нажатия проверяют ProjectTransitionsService и движок workflows.
+  'GET /projects/:id/transitions': PROJECT_VISIBILITY,
+  'POST /projects/:id/transitions/:transitionId': PROJECT_VISIBILITY,
+  'GET /projects/:id/actions': PROJECT_VISIBILITY,
+  'POST /projects/:id/actions/:actionId/press': PROJECT_VISIBILITY,
   // Превью перевода в секретный (#541): руководство проекта в сервисе.
   'GET /projects/:id/secret-preview': PROJECT_MEMBERSHIP,
-  // Действия с проверкой в сервисе (#52)
+  // Действия с проверкой в сервисе (#52, #856)
   'PATCH /projects/:id': PROJECT_MANAGE,
-  'POST /projects/:id/status': PROJECT_MANAGE,
+  'POST /projects/:id/archive': PROJECT_MANAGE,
+  'POST /projects/:id/unarchive': PROJECT_MANAGE,
   'POST /projects/:id/transfer': PROJECT_MANAGE,
   'POST /projects/:id/members': PROJECT_MEMBERSHIP,
   'DELETE /projects/:id/members/:userId': PROJECT_MEMBERSHIP,
@@ -320,14 +328,25 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   // База знаний (#1208) и реестры (#636): доступ уровня базы/реестра проверяют сервисы.
   ...KB_WITHOUT_PERMISSION,
   ...REGISTRIES_WITHOUT_PERMISSION,
-  // Действия папок без смены статуса (#865, ADR-0042): видимость проекта (404 чужому)
-  // и правила решающих/условий/валидаторов действия проверяет FolderActionsService.
+  // Действия папок без смены статуса (#865, ADR-0042) и маршруты workflows (#856).
   'GET /projects/:projectId/nodes/:nodeId/actions':
-    'видимость проекта и доступные действия папки по deciders проверяет сервис (#865)',
+    'видимость проекта и deciders проверяет FolderActionsService (#865)',
   'POST /projects/:projectId/nodes/:nodeId/actions/:actionId/execute':
-    'видимость проекта и право нажатия действия папки по deciders/validators проверяет сервис (#865)',
+    'видимость проекта и deciders/validators проверяет FolderActionsService (#865)',
   'GET /workflows/templates':
-    'требует WORKFLOW_MANAGE или PROJECT_SETUP_MANAGE (OR-проверка в контроллере для настройки действий папок, #865)',
+    'WORKFLOW_MANAGE или PROJECT_SETUP_MANAGE — проверка в контроллере (#865)',
+  'POST /workflows/:id/publish':
+    'PROJECT_SETUP_MANAGE (project) или WORKFLOW_MANAGE (task/letter) (#856)',
+  'PUT /workflows/:id/layout':
+    'PROJECT_SETUP_MANAGE (project) или WORKFLOW_MANAGE (task/letter) (#856)',
+  'GET /workflows/stage-names':
+    'PROJECT_SETUP_MANAGE (project) или WORKFLOW_MANAGE (task/letter) (#856)',
+  'GET /workflows/:workflowId/rules/states':
+    'PROJECT_SETUP_MANAGE (project) или WORKFLOW_MANAGE (task/letter) (#856)',
+  'GET /workflows/:workflowId/rules/:ruleId/runs':
+    'PROJECT_SETUP_MANAGE (project) или WORKFLOW_MANAGE (task/letter) (#856)',
+  'POST /workflows/:workflowId/rules/:ruleId/enable':
+    'PROJECT_SETUP_MANAGE (project) или WORKFLOW_MANAGE (task/letter) (#856)',
 };
 
 /** Публичные маршруты (`@Public`: без аутентификации вообще) — реэкспорт по I5. */

@@ -297,7 +297,7 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
       return (
         <CreateTasksRows
           step={step}
-          category={category === 'letter' ? 'letter' : 'task'}
+          category={category}
           types={types}
           readOnly={readOnly}
           onChange={onChange}

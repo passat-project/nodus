@@ -64,34 +64,34 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т1/Т2/Т2b 
   }, 120_000);
 
   afterAll(async () => {
-    if (fx) {
-      const userIds = Object.values(fx.users).map((u) => u.id);
-      const projects = await fx.prisma.project.findMany({
+    if (!fx) return;
+    const userIds = Object.values(fx.users).map((u) => u.id);
+    const projectIds = (
+      await fx.prisma.project.findMany({
         where: { creatorId: { in: userIds } },
         select: { id: true },
+      })
+    ).map((p) => p.id);
+    if (projectIds.length > 0) {
+      await fx.prisma.task.updateMany({
+        where: { projectId: { in: projectIds } },
+        data: { projectId: null },
       });
-      const projectIds = projects.map((p) => p.id);
-      if (projectIds.length > 0) {
-        await fx.prisma.task.updateMany({
-          where: { projectId: { in: projectIds } },
-          data: { projectId: null },
-        });
-        await fx.prisma.conversation.deleteMany({
-          where: { projectId: { in: projectIds }, type: 'project_channel' },
-        });
-        await fx.prisma.counterpartyUsage.deleteMany({
-          where: { sourceId: { in: projectIds }, sourceKind: 'project' },
-        });
-        await fx.prisma.project.deleteMany({ where: { id: { in: projectIds } } });
-        await fx.prisma.event.deleteMany({
-          where: { aggregateType: 'project', aggregateId: { in: projectIds } },
-        });
-      }
-      await fx.prisma.task.deleteMany({
-        where: { creatorId: { in: userIds } },
+      await fx.prisma.conversation.deleteMany({
+        where: { projectId: { in: projectIds }, type: 'project_channel' },
+      });
+      await fx.prisma.counterpartyUsage.deleteMany({
+        where: { sourceId: { in: projectIds }, sourceKind: 'project' },
+      });
+      await fx.prisma.project.deleteMany({ where: { id: { in: projectIds } } });
+      await fx.prisma.event.deleteMany({
+        where: { aggregateType: 'project', aggregateId: { in: projectIds } },
       });
     }
-    await fx?.cleanup();
+    await fx.prisma.task.deleteMany({
+      where: { creatorId: { in: userIds } },
+    });
+    await fx.cleanup();
   });
 
   async function createProject(
@@ -470,11 +470,23 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т1/Т2/Т2b 
       expect(second.status, await second.clone().text()).toBe(201);
       expect(projectDetailSchema.parse(await second.json()).code).toBe(code);
 
-      // Архивируем первый — уникальности нет вовсе: шифр стал обычным
+      // Завершаем и архивируем первый — уникальности нет вовсе: шифр стал обычным
       // атрибутом (Trimble-паттерн «один шифр у подрядчика» больше не ограничен).
-      const archive = await fx.api(alice, 'POST', `/projects/${first.id}/status`, {
-        body: { status: 'archived' },
-      });
+      for (let step = 0; step < 6; step += 1) {
+        const cur = projectDetailSchema.parse(
+          await (await fx.api(alice, 'GET', `/projects/${first.id}`)).json(),
+        );
+        if (cur.stage.systemState === 'closed') break;
+        const trs = (await (
+          await fx.api(alice, 'GET', `/projects/${first.id}/transitions`)
+        ).json()) as { id: string; intent: string; toStageState: string; toStageOrder: number }[];
+        const next =
+          trs.find((t) => t.toStageState === 'closed') ??
+          trs.find((t) => t.intent === 'action' && t.toStageOrder > cur.stage.order) ??
+          trs[0]!;
+        await fx.api(alice, 'POST', `/projects/${first.id}/transitions/${next.id}`, { body: {} });
+      }
+      const archive = await fx.api(alice, 'POST', `/projects/${first.id}/archive`);
       expect(archive.status).toBe(200);
       const third = await fx.api(alice, 'POST', '/projects', {
         body: { name: `Третий ${fx.runId}`, code, typeId },
