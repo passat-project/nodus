@@ -38,6 +38,7 @@ export function CardTabPanelLayer({
   baseId: string;
   renderPanel: (tabId: string) => ReactNode;
 }) {
+  const singleGroup = groups.length === 1;
   // Координаты КАЖДОЙ области (колонки карточки) и вкладка → её область.
   // Неактивная панель паркуется по координатам СВОЕЙ области, а не левой:
   // при переключении React в одном коммите переставляет панели, и браузер
@@ -83,7 +84,11 @@ export function CardTabPanelLayer({
               !active && 'pointer-events-none invisible opacity-0',
             )}
             style={
-              area ? { left: area.left, width: area.width } : { left: 0, width: widths[0] ?? 0 }
+              singleGroup
+                ? { left: 0, width: '100%' }
+                : area
+                  ? { left: area.left, width: area.width }
+                  : { left: 0, width: widths[0] ?? 0 }
             }
           >
             {/* Неактивная вкладка остаётся СМОНТИРОВАННОЙ (скролл/зум живы),

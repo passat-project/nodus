@@ -7,6 +7,7 @@ import { identityTone } from '../../../shared/ui/identity-tone.js';
 import { CommitInput } from '../../../shared/ui/panel/commit-field.js';
 import { PanelDanger, PanelField, SectionLink } from '../../../shared/ui/panel/panel-kit.js';
 import { SidePanel } from '../../../shared/ui/panel/side-panel.js';
+import { usePresenceValue } from '../../../shared/ui/panel/drawer-motion.js';
 import { ProcessTypeGlyph } from '../../../shared/workflow/process-type-icon.js';
 import {
   useSetProjectTypeArchived,
@@ -48,7 +49,11 @@ export function ProjectTypeSettingsPanel({
   onClose: () => void;
   onOpenKind: (id: string) => void;
 }) {
-  if (!type) {
+  // Удерживаем тип проекта и активный раздел на время закрытия SidePanel,
+  // чтобы панель схлопывалась с тем же экраном, а не прыгала в корень (#1266).
+  const shownType = usePresenceValue(open ? type : null);
+  const shownSection = usePresenceValue(open ? section : null) ?? 'root';
+  if (!shownType) {
     return (
       <SidePanel open={false} title={ui.projects.schemasTypeSettings} onClose={onClose}>
         {null}
@@ -58,27 +63,27 @@ export function ProjectTypeSettingsPanel({
 
   return (
     <SidePanel
-      open={open}
-      title={section === 'root' ? ui.projects.schemasTypeSettings : ui.projects.schemasKinds}
+      open={open && type !== null}
+      title={shownSection === 'root' ? ui.projects.schemasTypeSettings : ui.projects.schemasKinds}
       leading={
         <span
           aria-hidden
           className={cn(
             'flex size-6 items-center justify-center rounded border',
-            identityTone[type.color].tile,
+            identityTone[shownType.color].tile,
           )}
         >
-          <ProcessTypeGlyph icon={type.icon} className="size-3.5" />
+          <ProcessTypeGlyph icon={shownType.icon} className="size-3.5" />
         </span>
       }
       onClose={onClose}
-      onBack={section === 'root' ? undefined : () => onSection('root')}
+      onBack={shownSection === 'root' ? undefined : () => onSection('root')}
     >
-      {section === 'root' ? (
-        <TypeRoot type={type} kinds={kinds} canSetup={canSetup} onSection={onSection} />
+      {shownSection === 'root' ? (
+        <TypeRoot type={shownType} kinds={kinds} canSetup={canSetup} onSection={onSection} />
       ) : (
         <ProjectTypeKindsSection
-          type={type}
+          type={shownType}
           kinds={kinds}
           canSetup={canSetup}
           onOpenKind={onOpenKind}

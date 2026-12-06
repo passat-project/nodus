@@ -20,6 +20,10 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useFrameReady } from '../../../../shared/ui/use-frame-ready.js';
+import {
+  DRAWER_WIDTH_TRANSITION,
+  usePresenceValue,
+} from '../../../../shared/ui/panel/drawer-motion.js';
 import { useNodePanelEscape } from '../lib/use-node-panel-escape.js';
 import { CommitInput } from '../../../../shared/ui/panel/commit-field.js';
 import { PanelField } from '../../../../shared/ui/panel/panel-kit.js';
@@ -30,7 +34,7 @@ import { NodePanelFields } from './node-form-fields.js';
 
 /**
  * Правая панель «Свойства папки» (#556, В5, §4c): вталкивающая колонка
- * «Структуры» (обёртка монтирована всегда, ширина 200 мс). Название, вид
+ * «Структуры» (обёртка монтирована всегда, ширина 240 мс `DRAWER_WIDTH_TRANSITION`). Название, вид
  * и атрибуты формы с правкой на месте — код папки слотом «Код» (ревизия
  * #631), оптимистично. Смена вида:
  * недостающие обязательные нового вида собираются встроенным шагом «Для
@@ -56,6 +60,9 @@ export function NodePropertiesPanel({
   onClose: () => void;
 }) {
   const ready = useFrameReady();
+  // Удерживаем папку на время схлопывания ширины — панель уезжает с
+  // содержимым, а не пустой рамкой (#1266).
+  const shownNode = usePresenceValue(node);
   const update = useUpdateNode(projectId);
   const [pendingKindId, setPendingKindId] = useState<string | null>(null);
   // Смена выбранной папки сбрасывает незавершённый шаг смены вида.
@@ -68,7 +75,7 @@ export function NodePropertiesPanel({
     resetKind: () => setPendingKindId(null),
   });
 
-  const kind = node ? kinds.find((entry) => entry.id === node.kindId) : undefined;
+  const kind = shownNode ? kinds.find((entry) => entry.id === shownNode.kindId) : undefined;
   const targetKind = pendingKindId ? kinds.find((entry) => entry.id === pendingKindId) : undefined;
 
   function patchValue(fieldId: string, value: CustomFieldValue | null, picked?: CustomFieldRef[]) {
@@ -95,7 +102,8 @@ export function NodePropertiesPanel({
       aria-hidden={node === null}
       inert={node === null}
       className={cn(
-        'h-full shrink-0 overflow-hidden transition-[width] duration-200 ease-out',
+        'h-full shrink-0 overflow-hidden',
+        DRAWER_WIDTH_TRANSITION,
         node && ready ? 'w-80' : 'w-0',
       )}
     >
@@ -103,13 +111,15 @@ export function NodePropertiesPanel({
         <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3">
           {kind ? <NodeKindTile icon={kind.icon} color={kind.color} /> : null}
           <span className="min-w-0 flex-1 truncate text-sm font-medium">
-            {node?.name ?? ui.structure.propertiesEmpty}
+            {shownNode?.name ?? ui.structure.propertiesEmpty}
           </span>
           {/* Код в шапке — только когда он ДОБАВЛЯЕТ информацию: у папки
               «ОВ1.1» с кодом «ОВ1.1» он дублировал название (замечание
               владельца). Правится ниже — слотом атрибута «Код». */}
-          {node?.code && node.code !== node.name ? (
-            <span className="shrink-0 font-mono text-xs text-muted-foreground">{node.code}</span>
+          {shownNode?.code && shownNode.code !== shownNode.name ? (
+            <span className="shrink-0 font-mono text-xs text-muted-foreground">
+              {shownNode.code}
+            </span>
           ) : null}
           <Button
             variant="ghost"
@@ -122,18 +132,18 @@ export function NodePropertiesPanel({
           </Button>
         </div>
 
-        {node ? (
+        {shownNode ? (
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto p-4 *:min-w-0">
             {/* Метки полей — той же ступенью, что в панели вида папки
                 (13px muted, не капсом): капс остаётся заголовку раздела
                 «Атрибуты» ниже. */}
             <PanelField label={ui.structure.nodeName}>
               <CommitInput
-                value={node.name}
+                value={shownNode.name}
                 required
                 disabled={!canEdit}
                 aria-label={ui.structure.nodeName}
-                onCommit={(name) => update.mutate({ nodeId: node.id, name })}
+                onCommit={(name) => update.mutate({ nodeId: shownNode.id, name })}
                 className="h-8 text-sm"
               />
             </PanelField>
@@ -141,7 +151,7 @@ export function NodePropertiesPanel({
             {kind ? (
               <PanelField label={ui.structure.nodeKind}>
                 <Select
-                  value={pendingKindId ?? node.kindId}
+                  value={pendingKindId ?? shownNode.kindId}
                   disabled={!canEdit}
                   onValueChange={chooseKind}
                 >
@@ -150,7 +160,7 @@ export function NodePropertiesPanel({
                   </SelectTrigger>
                   <SelectContent position="popper">
                     {kinds
-                      .filter((entry) => entry.archivedAt === null || entry.id === node.kindId)
+                      .filter((entry) => entry.archivedAt === null || entry.id === shownNode.kindId)
                       .map((entry) => (
                         <SelectItem key={entry.id} value={entry.id}>
                           <NodeKindTile
@@ -170,12 +180,12 @@ export function NodePropertiesPanel({
               <NodeKindChangeStep
                 kind={targetKind}
                 definitions={definitions}
-                node={node}
+                node={shownNode}
                 refs={refs}
                 onCancel={() => setPendingKindId(null)}
                 onApply={(body) => {
                   update.mutate(
-                    { nodeId: node.id, kindId: targetKind.id, ...body },
+                    { nodeId: shownNode.id, kindId: targetKind.id, ...body },
                     { onSuccess: () => setPendingKindId(null) },
                   );
                 }}
@@ -194,12 +204,16 @@ export function NodePropertiesPanel({
                     kind={kind}
                     definitions={definitions}
                     disabled={!canEdit}
-                    values={node.customFields}
+                    values={shownNode.customFields}
                     refs={refs}
                     onChange={patchValue}
-                    host={{ kind: 'node', id: node.id, projectId }}
-                    hostContext={{ parentId: node.parentId, projectId, nodeId: node.id }}
-                    formulas={node.customFieldFormulas}
+                    host={{ kind: 'node', id: shownNode.id, projectId }}
+                    hostContext={{
+                      parentId: shownNode.parentId,
+                      projectId,
+                      nodeId: shownNode.id,
+                    }}
+                    formulas={shownNode.customFieldFormulas}
                   />
                 ) : null}
               </section>

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import {
   DASHBOARD_METRIC_CATALOG,
   ui,
@@ -251,5 +251,50 @@ describe('WidgetInspectorPanel (#1201)', () => {
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({ layout: { x: 4, y: 2, w: 6, h: 8 } }),
     );
+  });
+
+  it('удерживает содержимое на время закрытия и размонтирует после завершения анимации (#1266)', () => {
+    vi.useFakeTimers();
+    try {
+      const widget: DashboardWidget = {
+        id: 'w-close',
+        kind: 'banner',
+        title: 'Важное объявление',
+        layout: baseLayout,
+        body: 'Текст',
+        tone: 'chart-1',
+      };
+      const { rerender, container } = render(
+        <WidgetInspectorPanel
+          widget={widget}
+          sources={mockSources}
+          onChange={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+      expect(screen.getByDisplayValue('Важное объявление')).not.toBeNull();
+
+      // Закрываем инспектор: обёртка уходит в w-0, но поля остаются на время анимации.
+      rerender(
+        <WidgetInspectorPanel
+          widget={null}
+          sources={mockSources}
+          onChange={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+      const aside = container.querySelector('aside')!;
+      expect(aside.getAttribute('aria-hidden')).toBe('true');
+      expect(aside.className).toContain('w-0');
+      expect(screen.getByDisplayValue('Важное объявление')).not.toBeNull();
+
+      // По завершении transition содержимое чисто размонтируется.
+      act(() => {
+        vi.advanceTimersByTime(260);
+      });
+      expect(screen.queryByDisplayValue('Важное объявление')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

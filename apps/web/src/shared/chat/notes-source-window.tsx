@@ -26,6 +26,7 @@ import { useOptimisticFavoriteLabels } from './optimistic-favorite-labels.js';
 import { useBoxSelection } from './use-box-selection.js';
 import { useSelectionStore } from './selection-store.js';
 import { useFeedSelection } from './use-feed-selection.js';
+import { DRAWER_WIDTH_TRANSITION } from '../ui/panel/drawer-motion.js';
 import { useFrameReady } from '../ui/use-frame-ready.js';
 
 /**
@@ -95,8 +96,8 @@ export function NotesSourceWindow({
   );
   const entries = useMemo(() => mergeNotesFlow(messages, feedCards), [messages, feedCards]);
   const filtered = useMemo(
-    () => (source !== null && meId ? filterNotesFlowBySource(entries, source, meId) : []),
-    [entries, source, meId],
+    () => (shown !== null && meId ? filterNotesFlowBySource(entries, shown, meId) : []),
+    [entries, shown, meId],
   );
   const items = useMemo(
     () =>
@@ -158,7 +159,8 @@ export function NotesSourceWindow({
     >
       <div
         className={cn(
-          'pointer-events-auto flex h-full min-w-0 flex-col overflow-hidden border-l border-border bg-card transition-[width] duration-200 ease-out',
+          'pointer-events-auto flex h-full min-w-0 flex-col overflow-hidden border-l border-border bg-card',
+          DRAWER_WIDTH_TRANSITION,
           source !== null && ready ? 'w-full' : 'w-0',
         )}
       >

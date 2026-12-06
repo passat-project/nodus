@@ -4,6 +4,7 @@ import { isFormDecor, projectTypeFormOf, ui, withProjectSystemElements } from '@
 import { LayoutTemplate } from 'lucide-react';
 
 import { SidePanel } from '../../../shared/ui/panel/side-panel.js';
+import { usePresenceValue } from '../../../shared/ui/panel/drawer-motion.js';
 import { PanelNote, SectionLink } from '../../../shared/ui/panel/panel-kit.js';
 import type { RenderCreateField } from '../node-kinds/types.js';
 import { ProjectWindowBuilder } from './project-window-builder.js';
@@ -31,16 +32,19 @@ export function ProjectWindowPanel({
   onClose: () => void;
 }) {
   const [builderOpen, setBuilderOpen] = useState(false);
+  // Удерживаем тип проекта на время закрытия SidePanel, чтобы панель
+  // схлопывалась с содержимым, а не пустой рамкой (#1266).
+  const shownType = usePresenceValue(open ? type : null);
   const form = useMemo(
-    () => (type ? withProjectSystemElements(projectTypeFormOf(type)) : null),
-    [type],
+    () => (shownType ? withProjectSystemElements(projectTypeFormOf(shownType)) : null),
+    [shownType],
   );
   const fields = useMemo(
     () => (form ? form.fields.filter((element) => !isFormDecor(element)).length : 0),
     [form],
   );
 
-  if (!type || !form) {
+  if (!shownType || !form) {
     return (
       <SidePanel open={false} title={ui.projects.schemasWindowPanel} onClose={onClose}>
         {null}
@@ -50,7 +54,7 @@ export function ProjectWindowPanel({
 
   return (
     <SidePanel
-      open={open}
+      open={open && type !== null}
       title={ui.projects.schemasWindowPanel}
       leading={
         <span className="flex size-6 items-center justify-center rounded border border-border text-muted-foreground">
@@ -62,7 +66,7 @@ export function ProjectWindowPanel({
         onClose();
       }}
     >
-      {projectTypeFormOf(type).fields.length === 0 ? (
+      {projectTypeFormOf(shownType).fields.length === 0 ? (
         <PanelNote title={ui.projects.schemasWindowNote}>
           {ui.projects.schemasWindowNoteHint}
         </PanelNote>
@@ -74,7 +78,7 @@ export function ProjectWindowPanel({
       />
       <ProjectWindowBuilder
         open={builderOpen}
-        type={type}
+        type={shownType}
         canSetup={canSetup}
         canCreateField={canCreateField}
         renderCreateField={renderCreateField}
