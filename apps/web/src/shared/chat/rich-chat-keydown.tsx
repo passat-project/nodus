@@ -63,7 +63,8 @@ export function resolveMentionClickTarget(
 
 /** Обновляет подпись или удаляет узел `nodusMention` по позиции в документе. */
 export function applyMentionNodeEdit(editor: Editor, pos: number, nextLabel: string | null): void {
-  const trimmed = nextLabel?.trim() ?? '';
+  // Вырезаем `]` и переводы строк: иначе сломается грамматика `@[label](user:id)` (security-ревью #720).
+  const trimmed = (nextLabel ?? '').replace(/[\]\r\n]+/g, ' ').trim();
   if (!trimmed) {
     editor
       .chain()

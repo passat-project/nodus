@@ -1,5 +1,7 @@
 # features/tasks
 
+**Форматирование описаний и результатов (#720, ADR-0063):** описание и результат задачи (`TaskDescription`, `TaskResultSection`, `TaskResultView`, `TaskCreateFields`, окно переходов `FieldsSection`/`ResultSection`) используют единый визуальный редактор `RichTextEditor` (`profile="document"`) и безопасный рендерер `RichTextView` из `shared/rich-text/`.
+
 Задачи в теме «Инструмент»: канбан задач («Канбан»; колонки = **личные стадии**
 пользователя из его личной workflow-схемы — ADR-0008: цветные чипы, меню
 управления, создание инлайн; привязка колонки к системному состоянию даёт

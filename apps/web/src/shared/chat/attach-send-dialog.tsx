@@ -1,5 +1,6 @@
 import { Paperclip } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { Editor } from '@tiptap/react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -9,23 +10,21 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@nodus/ui/components/dialog';
-import { Textarea } from '@nodus/ui/components/textarea';
 
 import { plural } from '../lib/format.js';
+import { RichTextToolbar } from '../rich-text/rich-text-toolbar.js';
 import { attachPreviewImages, hasAttachPreview } from './attach-preview.js';
 import { AttachSendRow } from './attach-send-row.js';
 import { EMPTY_DRAFT, useChatDrafts } from './chat-drafts.js';
+import { ComposerFormatToggleButton } from './chat-composer-format-toggle.js';
 import { addFiles, replaceFile } from './composer-files.js';
-import { MentionFieldOverlay } from './composer-mention-overlay.js';
-import { MentionAutocompletePanel } from './composer-mention-autocomplete.js';
 import { useAttachSendDialog } from './dialog-stores.js';
 import { ImageLightbox } from './image-lightbox.js';
 import { ComposerBanner } from './composer-banner.js';
 import { FileDropOverlay, useFileDrop } from './feed-dropzone.js';
-import { isImeComposing, isNewlineShortcut, isSendShortcut } from './send-keys.js';
+import { RichChatField, type RichChatFieldHandle } from './rich-chat-field.js';
+import { scopeConversationOf } from './scope-conversations.js';
 import { useAttachSend } from './use-attach-send.js';
-import { useCaptionMentions } from './use-caption-mentions.js';
-import { suppressShellContextMenu } from '../desktop/shell-context-menu.js';
 
 /**
  * Окно отправки вложений (#144, референсы Telegram/Bitrix, вердикт владельца
@@ -78,17 +77,25 @@ export function AttachSendDialogHost() {
   // не мгновенно, а rAF-возврат каретки успевал кадром раньше и выдёргивал
   // фокус из поля имени — blur применял старое имя. ref ставим ДО setState.
   const draggingRef = useRef<string | null>(null);
-  const captionRef = useRef<HTMLTextAreaElement>(null);
+  const richHandleRef = useRef<RichChatFieldHandle | null>(null);
+  const mentionOpenRef = useRef(false);
+  const [captionEditor, setCaptionEditor] = useState<Editor | null>(null);
+  const [toolbarOpen, setToolbarOpen] = useState(false);
+  // Супер-курсор окна (#241): как только Tiptap-редактор подписи готов,
+  // ставим DOM-фокус и каретку в конец уже переехавшего текста синхронно.
+  useEffect(() => {
+    if (captionEditor && !captionEditor.isDestroyed && !renameActiveRef.current) {
+      captionEditor.view.dom.focus({ preventScroll: true });
+      captionEditor.commands.setTextSelection(captionEditor.state.doc.content.size);
+    }
+  }, [captionEditor]);
   const fileRef = useRef<HTMLInputElement>(null);
-  const captionMentions = useCaptionMentions({ scope, caption, setCaption, captionRef });
-  const { mentions, mentionList, editToken } = captionMentions;
   const { items, shownReply, editMode, sending, sendHint, limit, canSend, cancelAll, send } =
     useAttachSend({
       scope,
       draft,
       caption,
       close,
-      mentionListRef: captionMentions.mentionListRef,
     });
   // Дроп файлов прямо в открытое окно (#716, канон Telegram/Discord): тот же
   // приём, что у ленты (guard внутренних драгов #242), но обработчики — на
@@ -111,23 +118,6 @@ export function AttachSendDialogHost() {
   const previewIndex = (localId: string) => previewImages.findIndex((p) => p.id === localId);
 
   if (!scope) return null;
-
-  /** Клавиатура подписи (#239): упоминания (чипы/автокомплит) — хук
-   *  подписи; модифицированный Enter — перенос строки (#777), чистый —
-   *  отправка (канон композера). IME-композиция клавиши не отбирает. */
-  function handleCaptionKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (isImeComposing(event)) return;
-    if (isNewlineShortcut(event)) {
-      event.preventDefault();
-      captionMentions.insertNewline();
-      return;
-    }
-    if (captionMentions.handleMentionKeyDown(event)) return;
-    if (isSendShortcut(event)) {
-      event.preventDefault();
-      void send();
-    }
-  }
 
   // Живой реордер БЕЗ dnd-kit (вердикт 29.09.2026): PointerSensor dnd-kit
   // подавляет каретку/выделение в полях на всё время drag — супер-курсор
@@ -152,10 +142,13 @@ export function AttachSendDialogHost() {
    *  переносить курсор, чтобы продолжить писать. Единая точка для всех
    *  возвратов фокуса (открытие, кража клика, drag-сортировка, лайтбокс). */
   function focusCaption() {
-    const el = captionRef.current;
-    if (!el) return;
-    el.focus({ preventScroll: true });
-    el.setSelectionRange(el.value.length, el.value.length);
+    const ed = captionEditor ?? richHandleRef.current?.editor ?? null;
+    if (!ed || ed.isDestroyed) return;
+    ed.view.dom.focus({ preventScroll: true });
+    // Не сбрасываем активное выделение текста (для повторного форматирования, #720).
+    if (ed.state.selection.empty) {
+      ed.commands.setTextSelection(ed.state.doc.content.size);
+    }
   }
 
   /** Страховка супер-курсора: каретка вернётся в подпись, если фокус ушёл
@@ -179,7 +172,14 @@ export function AttachSendDialogHost() {
   function stealCaret(event: React.MouseEvent) {
     if (renameActiveRef.current) return;
     const target = event.target as HTMLElement;
-    if (target.closest('textarea, input, [contenteditable="true"]')) return;
+    // Не перехватываем клики по полю ввода, тулбарам форматирования и их поповерам (#720).
+    if (
+      target.closest(
+        'textarea, input, [contenteditable="true"], [role="toolbar"], [data-slot="popover-content"]',
+      )
+    ) {
+      return;
+    }
     focusCaption();
   }
 
@@ -214,7 +214,7 @@ export function AttachSendDialogHost() {
           // Esc при открытой панели автокомплита гасит ПАНЕЛЬ, не окно (#239):
           // mentionAutocompleteKeydown съедает клавишу в поле, но Radix
           // слышит её раньше — глушим закрытие и здесь.
-          if (mentions.open) event.preventDefault();
+          if (mentionOpenRef.current) event.preventDefault();
         }}
         onClick={stealCaret}
         onOpenAutoFocus={(event) => {
@@ -295,93 +295,54 @@ export function AttachSendDialogHost() {
             />
           ))}
         </ul>
-        {/* @упоминания подписи (#239): та же машинерия, что в композере —
-            в поле ВИДИМЫЙ текст (имена без разметки), зеркальный оверлей
-            подчёркивает чипы, панель автокомплита всплывает над полем.
-            Метрика зеркала = поле (px-1.5 py-1.5, канон композера #228).
-            min-w-0 (#277, канон обёртки композера): без него grid-элемент
-            сетки окна получает авто-минимум = min-content поля, а поле с
-            field-sizing-content в min-content = вся набранная строка —
-            длинная подпись растягивала окно и футер за границы. */}
-        <span className="relative block min-w-0">
-          {mentions.open ? (
-            <MentionAutocompletePanel
-              candidates={mentions.autocomplete.candidates}
-              active={mentions.autocomplete.active}
-              onHover={mentions.autocomplete.setActive}
-              onPick={mentions.pick}
-              anchorRef={captionRef}
+        {/* Визуальная подпись с форматированием и @упоминаниями (#720, ADR-0063):
+            чистое поле ввода без лишних кнопок внутри рамки; плавающая панель
+            всплывает на выделении, а кнопка Aa живёт в футере рядом с «Добавить». */}
+        <div className="relative flex min-w-0 flex-col rounded-lg border border-input bg-transparent">
+          {toolbarOpen && captionEditor ? (
+            <RichTextToolbar
+              editor={captionEditor}
+              profile="chat"
+              className="rounded-t-lg border-b border-border/60 bg-transparent px-1.5 py-1"
             />
           ) : null}
-          <MentionFieldOverlay
-            text={caption}
-            mentions={mentionList}
-            textareaRef={captionRef}
-            editToken={editToken}
-            // У поля подписи ВИДИМАЯ рамка (border-input, 1px) — зеркало
-            // повторяет её прозрачной: иначе content-box зеркала на 1px
-            // выше/левее, и выделенный текст «двоится»/размывается (#409).
-            className="border border-transparent"
-            onRename={captionMentions.renameMention}
-            onRemove={captionMentions.removeMention}
-            onEditClose={() => {
-              captionMentions.setEditToken(null);
-              const el = captionRef.current;
-              if (el) mentions.syncCaret(el);
-            }}
-          />
-          <Textarea
-            ref={captionRef}
+          <RichChatField
+            focusId={scope}
+            conversationId={scopeConversationOf(scope)}
             value={caption}
-            onChange={(event) => {
-              captionMentions.handleCaptionChange(event.target.value);
-              mentions.syncCaret(event.target);
-            }}
-            onPaste={(event) => {
-              // Ctrl+V в окне добавляет вложение (в правке — НЕ новое
-              // сообщение, #188; в отправке — тот же канон Telegram).
-              const files = Array.from(event.clipboardData.files);
-              if (files.length === 0) return;
-              event.preventDefault();
-              addFiles(scope, files);
-            }}
-            onKeyUp={(event) => mentions.syncCaret(event.currentTarget)}
-            // Клик по чипу — поповер правки label (#228, как композер).
-            onClick={(event) => captionMentions.handleCaptionClick(event.currentTarget)}
-            onKeyDown={handleCaptionKeyDown}
-            // Оболочка: меню гейтится по версии (нативный фильтр с 1.0.26) — #1081, #1131.
-            onContextMenu={suppressShellContextMenu}
+            onChange={(md) => setCaption(md)}
+            onSubmit={() => void send()}
+            onPasteFiles={(files) => addFiles(scope, files)}
             placeholder={ui.chat.attachCaption}
-            rows={2}
-            /* Канон чатов: спокойная рамка поля ЕСТЬ, но фокус НЕ подсвечивает
-               зону (ни белого бордера, ни кольца) — супер-курсор без подсветки
-               (вердикты 29.09.2026: и подсветка, и голое поле без рамки — нет).
-               Текст прозрачен — видно зеркало оверлея с чипами (#239);
-               паддинги = метрике зеркала (px-1.5 py-1.5, канон композера). */
-            /* max-h-[45vh] — канон композера 15.09 (#277): field-sizing-рост
-               поля по вертикали ограничен высотой зоны (габарит окна не прыгает,
-               §39), дальше скролл внутри поля (оверлей синхронит scrollTop).
-               Скроллбар скрыт: его 3px сужали контентную ширину поля, а
-               зеркало (overflow-hidden) ширину не меняло — переносы
-               расходились, каретка уезжала на строку (#409). */
-            className="min-h-16 max-h-[45vh] resize-none border-input bg-transparent px-1.5 py-1.5 text-transparent caret-foreground shadow-none [scrollbar-width:none] focus-visible:border-input focus-visible:ring-0 dark:bg-transparent [&::-webkit-scrollbar]:hidden"
+            registerHandle={(h) => {
+              richHandleRef.current = h;
+            }}
+            onEditorReady={setCaptionEditor}
+            onMentionOpenChange={(open) => {
+              mentionOpenRef.current = open;
+            }}
+            registerFocusOwner={false}
+            showBubbleMenu={!toolbarOpen}
+            className="min-h-14"
           />
-        </span>
+        </div>
         {limit.counter ? (
           <p className={limit.over ? 'text-xs text-danger' : 'text-xs text-muted-foreground'}>
             {limit.counter}
           </p>
         ) : null}
         <DialogFooter>
-          <Button
-            type="button"
-            variant="ghost"
-            className="sm:mr-auto"
-            onClick={() => fileRef.current?.click()}
-          >
-            <Paperclip />
-            {ui.common.add}
-          </Button>
+          <div className="flex items-center gap-1 sm:mr-auto">
+            <Button type="button" variant="ghost" onClick={() => fileRef.current?.click()}>
+              <Paperclip />
+              {ui.common.add}
+            </Button>
+            <ComposerFormatToggleButton
+              open={toolbarOpen}
+              onToggle={() => setToolbarOpen((v) => !v)}
+              align=""
+            />
+          </div>
           <Button type="button" variant="ghost" onClick={cancelAll}>
             {ui.common.cancel}
           </Button>

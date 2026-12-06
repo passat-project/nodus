@@ -1,4 +1,9 @@
-import type { ChatMessage, MessageAttachment, MessageTextFormat } from '@nodus/contracts';
+import {
+  escapePlainTextToMarkdown,
+  type ChatMessage,
+  type MessageAttachment,
+  type MessageTextFormat,
+} from '@nodus/contracts';
 
 import {
   EMPTY_DRAFT,
@@ -38,9 +43,11 @@ export function startMessageEdit(scope: string, message: ChatMessage): void {
   }
   useChatDrafts.getState().setEdit(scope, message);
   if (message.attachments.length > 0) {
-    // Канон #144: текст живёт в подписи окна, композер чист (отмена окна
-    // вернёт preEditText через cancelEdit).
-    useAttachSendDialog.getState().open(scope, message.text);
+    // Канон #144 + #720: текст живёт в подписи окна; исторический plain экранируем
+    // для визуального редактора, чтобы `> 500 кПа` не превратился в цитату.
+    const initialCaption =
+      message.textFormat === 'markdown' ? message.text : escapePlainTextToMarkdown(message.text);
+    useAttachSendDialog.getState().open(scope, initialCaption);
     useChatDrafts.getState().setText(scope, '');
   } else {
     focusComposer(scope);

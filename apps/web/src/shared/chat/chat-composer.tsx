@@ -38,6 +38,7 @@ import { invalidateConversationLists } from './conversation-list-invalidation.js
 import { SelectionToolbar } from './selection-island.js';
 import { StickerSuggestPanel, useStickerSuggest } from './composer-sticker-suggest-panel.js';
 import { useComposerMentions } from './composer-mention-autocomplete.js';
+import { toWireText } from './composer-mention-registry.js';
 import { composerKeyDown } from './composer-keydown.js';
 import type { MentionHit } from './composer-mention-overlay.js';
 import { registerScopeConversation } from './scope-conversations.js';
@@ -152,6 +153,7 @@ export function ChatComposer({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const islandRef = useRef<HTMLSpanElement>(null);
   const richHandleRef = useRef<RichChatFieldHandle | null>(null);
+  const richDomRef = useRef<HTMLElement | null>(null);
   const [richEditor, setRichEditor] = useState<Editor | null>(null);
   const [richGrown, setRichGrown] = useState(false);
   const [richPlainCaret, setRichPlainCaret] = useState({ plain: '', caret: 0 });
@@ -164,6 +166,7 @@ export function ChatComposer({
 
   const draft = useChatDrafts((s) => s.drafts[focusId] ?? EMPTY_DRAFT);
   const setText = useChatDrafts((s) => s.setText);
+  const setRichText = useChatDrafts((s) => s.setRichText);
   const pending = useForwardPending((s) => s.pendings[focusId] ?? null);
   const sel = selection && selection.count > 0 ? selection : null;
   const text = draft.text;
@@ -513,17 +516,15 @@ export function ChatComposer({
                     focusId={focusId}
                     conversationId={conversationId}
                     typingThreadRootId={typingThreadRootId}
-                    value={text}
+                    value={draftMentions.length > 0 ? toWireText(text, draftMentions) : text}
                     onChange={(md, plain, caret) => {
-                      setText(focusId, md);
+                      setRichText(focusId, md);
                       setRichPlainCaret({ plain, caret });
                     }}
                     onSubmit={() => {
                       if (voice.hasDraft) {
                         if (!limit.over) void voice.sendVoice();
-                      } else {
-                        submit();
-                      }
+                      } else submit();
                     }}
                     onPasteFiles={handleRichPasteFiles}
                     onEditLast={onEditLast}
@@ -531,10 +532,14 @@ export function ChatComposer({
                     hasEdit={draft.edit !== null}
                     pendingForward={pending !== null}
                     placeholder={placeholder}
+                    showBubbleMenu={!toolbarOpen}
                     registerHandle={(h) => {
                       richHandleRef.current = h;
                     }}
-                    onEditorReady={setRichEditor}
+                    onEditorReady={(ed) => {
+                      setRichEditor(ed);
+                      richDomRef.current = ed?.view.dom ?? null;
+                    }}
                     onGrownChange={setRichGrown}
                     stickerSuggest={{
                       open: suggest.open,
@@ -589,7 +594,7 @@ export function ChatComposer({
                     onPickEmoji={handleEmojiPick}
                     onPickSticker={pickSticker}
                     closeOnStickerPick /* #288: стикер ушёл — панель закрыта, каретка в поле */
-                    finalFocusRef={inputRef}
+                    finalFocusRef={formattingEnabled ? richDomRef : inputRef}
                     stickersDisabled={stickersDisabled}
                     onOpenChange={setMediaPickerOpen}
                   >

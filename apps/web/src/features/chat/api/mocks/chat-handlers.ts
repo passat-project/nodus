@@ -413,6 +413,7 @@ const conversationHandlers = [
       clientMessageId: idempotencyKey ?? crypto.randomUUID(),
       author: actorUserRef(),
       text: parsed.data.text,
+      textFormat: parsed.data.textFormat ?? 'plain',
       replyToId: parsed.data.replyToId ?? null,
       reply: parsed.data.replyToId
         ? buildReplyPreview(parsed.data.replyToId, parsed.data.quoteText)

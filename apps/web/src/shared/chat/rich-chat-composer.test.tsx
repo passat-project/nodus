@@ -204,4 +204,21 @@ describe('ChatComposer — визуальный Tiptap v3 режим (#720)', ()
       ),
     );
   });
+
+  it('восстанавливает @упоминания после restoreFromWire и сохраняет их в RichChatField (#720)', async () => {
+    const uid = '550e8400-e29b-41d4-a716-446655440000';
+    useChatDrafts.getState().restoreFromWire(KEY, `Посмотри @[Анна](user:${uid}) пожалуйста`);
+    const onSubmit = vi.fn();
+    mountRichComposer(onSubmit);
+
+    const textbox = await screen.findByRole('textbox');
+    await waitFor(() =>
+      expect(textbox.querySelector('.rt-mention-chip')?.textContent).toBe('Анна'),
+    );
+
+    fireEvent.keyDown(textbox, { key: 'Enter' });
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const payload = onSubmit.mock.calls[0]![0] as ComposerSubmit;
+    expect(payload.text).toContain(`@[Анна](user:${uid})`);
+  });
 });

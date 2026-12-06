@@ -2,6 +2,7 @@ import {
   escapePlainTextToMarkdown,
   type ChatMessage,
   type MessageAttachment,
+  type MessageTextFormat,
   type ReplyPreview,
 } from '@nodus/contracts';
 import { create } from 'zustand';
@@ -56,6 +57,8 @@ export interface PendingAttachment {
 export interface EditDraft {
   messageId: string;
   originalText: string;
+  /** Формат исходного сообщения для чистого превью баннера правки (#720). */
+  originalTextFormat?: MessageTextFormat;
   /** Вложения правимого сообщения на момент входа в правку (#188): отличить
    *  строки сообщения (крестик — локальный detach) от новых загрузок
    *  (крестик — отмена на сервере). */
@@ -95,6 +98,8 @@ export const EMPTY_DRAFT: ChatDraft = {
 export interface DraftsState {
   drafts: Record<string, ChatDraft>;
   setText: (key: string, text: string) => void;
+  /** Обновление текста из визуального редактора (wire-Markdown со встроенными @-чипами, #720). */
+  setRichText: (key: string, text: string) => void;
   /** Вставка чипа упоминания (#228): замена @запроса + регистрация привязки. */
   insertMention: (
     key: string,
@@ -180,6 +185,8 @@ export const useChatDrafts = create<DraftsState>()(
             text,
           })),
         })),
+      setRichText: (key, text) =>
+        set((s) => ({ drafts: patchDraft(s.drafts, key, (d) => ({ ...d, text, mentions: [] })) })),
       insertMention: (key, atStart, atEnd, id, label) => {
         let caret: number | null = null;
         set((s) => ({
@@ -245,6 +252,7 @@ export const useChatDrafts = create<DraftsState>()(
             edit: {
               messageId: message.id,
               originalText: message.text,
+              originalTextFormat: message.textFormat,
               originalIds: message.attachments.map((a) => a.id),
             },
             preEditText: d.edit ? d.preEditText : d.text,
@@ -330,10 +338,7 @@ export const useChatDrafts = create<DraftsState>()(
             // окна — файлы никуда не ушли) ревочит весь состав.
             const gone = d.attachments.find((a) => a.localId === localId);
             if (gone?.objectUrl) URL.revokeObjectURL(gone.objectUrl);
-            return {
-              ...d,
-              attachments: d.attachments.filter((a) => a.localId !== localId),
-            };
+            return { ...d, attachments: d.attachments.filter((a) => a.localId !== localId) };
           }),
         })),
       reorderAttachments: (key, from, to) =>
@@ -354,9 +359,7 @@ export const useChatDrafts = create<DraftsState>()(
           }),
         })),
       setUrgent: (key, urgent) =>
-        set((s) => ({
-          drafts: patchDraft(s.drafts, key, (d) => ({ ...d, urgent })),
-        })),
+        set((s) => ({ drafts: patchDraft(s.drafts, key, (d) => ({ ...d, urgent })) })),
       restoreFailedSend: (key, failed) =>
         set((s) => ({
           drafts: patchDraft(s.drafts, key, (d) => restoreFailedIntoDraft(d, failed)),

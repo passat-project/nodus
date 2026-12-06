@@ -1,4 +1,10 @@
-import type { ChatMessage, ReplyPreview, UserRef } from '@nodus/contracts';
+import {
+  stripRichTextToPlain,
+  truncateMentionText,
+  type ChatMessage,
+  type ReplyPreview,
+  type UserRef,
+} from '@nodus/contracts';
 
 /**
  * Клиентский снапшот цитаты (A2, #87): черновик ответа хранится ПЛОСКИМ
@@ -30,10 +36,15 @@ export interface ReplyDraft {
 
 export function replyDraftFrom(message: ChatMessage, quoteText?: string | null): ReplyDraft {
   const first = message.attachments[0];
+  // Сниппет цитаты-ответа: очищаем разметку markdown-сообщений до усечения (#720).
+  const cleanSnippet =
+    message.textFormat === 'markdown'
+      ? stripRichTextToPlain(message.text).slice(0, REPLY_SNIPPET_MAX)
+      : truncateMentionText(message.text, REPLY_SNIPPET_MAX);
   return {
     messageId: message.id,
     author: message.author,
-    snippet: message.text.slice(0, REPLY_SNIPPET_MAX),
+    snippet: cleanSnippet,
     quoteText: quoteText ? quoteText.slice(0, REPLY_SNIPPET_MAX) : null,
     attachmentKind: first?.kind ?? null,
     voiceDurationMs: first?.kind === 'voice' ? (first.durationMs ?? null) : null,

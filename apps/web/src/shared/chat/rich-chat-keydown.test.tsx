@@ -64,7 +64,7 @@ function keyEvt(key: string, init: KeyboardEventInit = {}): KeyboardEvent {
 afterEach(() => {
   cleanup();
   useChatDrafts.setState({ drafts: {} });
-  useForwardPending.setState({ byTarget: {} });
+  useForwardPending.setState({ pendings: {} });
 });
 
 describe('handleRichChatKeyDown — клавиатура визуального чат-композера (#720)', () => {

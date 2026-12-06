@@ -1,5 +1,5 @@
 import { Pencil, X } from 'lucide-react';
-import { stripRichTextToPlain, ui } from '@nodus/contracts';
+import { stripMentionTokens, stripRichTextToPlain, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -93,7 +93,9 @@ export function ComposerBanner({
             {ui.chat.editBanner}
           </span>
           <span className="truncate text-xs text-muted-foreground">
-            {stripRichTextToPlain(draft.edit?.originalText ?? '')}
+            {draft.edit?.originalTextFormat === 'markdown'
+              ? stripRichTextToPlain(draft.edit.originalText)
+              : stripMentionTokens(draft.edit?.originalText ?? '')}
           </span>
         </span>
       ) : onJump ? (

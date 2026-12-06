@@ -51,8 +51,10 @@ export function RichChatField({
   registerHandle,
   onEditorReady,
   onGrownChange,
+  onMentionOpenChange,
   stickerSuggest,
   registerFocusOwner = true,
+  showBubbleMenu = true,
   className,
 }: {
   focusId: string;
@@ -70,6 +72,7 @@ export function RichChatField({
   registerHandle?: (handle: RichChatFieldHandle | null) => void;
   onEditorReady?: (editor: Editor | null) => void;
   onGrownChange?: (grown: boolean) => void;
+  onMentionOpenChange?: (open: boolean) => void;
   stickerSuggest?: {
     open: boolean;
     count: number;
@@ -79,6 +82,8 @@ export function RichChatField({
     dismiss: () => void;
   };
   registerFocusOwner?: boolean;
+  /** Показывать плавающую панель на выделении (выключается при раскрытой верхней панели `Aa`). */
+  showBubbleMenu?: boolean;
   className?: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -193,9 +198,13 @@ export function RichChatField({
     onUpdate: ({ editor: current }) => {
       const md = current.getMarkdown().trimEnd();
       const plain = current.getText();
+      // Смещение каретки в координатах plain (не ProseMirror +1) — иначе стикеры-подсказки не открываются (#720).
+      const caret = current.state.selection.empty
+        ? current.state.doc.textBetween(0, current.state.selection.from, '\n').length
+        : -1;
       lastEmittedRef.current = md;
       setMentionHit(detectEditorMentionQuery(current));
-      callbacksRef.current.onChange(md, plain, current.state.selection.from);
+      callbacksRef.current.onChange(md, plain, caret);
       if (callbacksRef.current.conversationId && md.length > 0) {
         emitTyping(callbacksRef.current.conversationId, callbacksRef.current.typingThreadRootId);
       }
@@ -222,6 +231,10 @@ export function RichChatField({
     [editor],
   );
   pickMentionRef.current = pickMention;
+
+  useEffect(() => {
+    onMentionOpenChange?.(mentionOpen);
+  }, [mentionOpen, onMentionOpenChange]);
 
   useEffect(() => {
     if (!editor || value === lastEmittedRef.current) return;
@@ -290,7 +303,7 @@ export function RichChatField({
       ) : null}
 
       <EditorContent editor={editor} />
-      <RichTextBubbleMenu editor={editor} />
+      {showBubbleMenu ? <RichTextBubbleMenu editor={editor} /> : null}
 
       {editMention ? (
         <RichMentionEditPopover

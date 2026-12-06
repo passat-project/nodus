@@ -1,4 +1,3 @@
-import { Type } from 'lucide-react';
 import { useState } from 'react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -51,9 +50,14 @@ export function ComposerFormatToggleButton({
       title={ui.richText.toggleFormatting}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onToggle}
-      className={cn('shrink-0 text-muted-foreground', open && 'bg-accent text-foreground', align)}
+      className={cn(
+        'shrink-0 text-muted-foreground/80 hover:text-foreground',
+        open && 'bg-accent text-foreground',
+        align,
+      )}
     >
-      <Type strokeWidth={1.75} />
+      {/* Компактный глиф Aa (модель Slack / Apple Notes): визуально тише и меньше кнопки смайлов (#720). */}
+      <span className="text-[12px] leading-none font-medium tracking-tight">Aa</span>
     </Button>
   );
 }

@@ -1,4 +1,5 @@
 import type { Editor } from '@tiptap/react';
+import { createPortal } from 'react-dom';
 import {
   Bold,
   Code,
@@ -20,9 +21,10 @@ const t = ui.kb;
 interface BubblePosition {
   top: number;
   left: number;
+  placement: 'top' | 'bottom';
 }
 
-/** Вычисляет безопасную позицию плавающей панели над активным текстовым выделением. */
+/** Вычисляет безопасную позицию плавающей панели над активным текстовым выделением (12px зазор). */
 function computeBubblePosition(editor: Editor): BubblePosition | null {
   const { selection } = editor.state;
   if (selection.empty || editor.isActive('codeBlock')) return null;
@@ -35,13 +37,16 @@ function computeBubblePosition(editor: Editor): BubblePosition | null {
     const centerX = (start.left + end.right) / 2;
     const minLeft = 12;
     const maxLeft =
-      typeof window !== 'undefined' ? Math.max(minLeft, window.innerWidth - 260) : 600;
+      typeof window !== 'undefined' ? Math.max(minLeft, window.innerWidth - 280) : 600;
+    const topAnchor = Math.min(start.top, end.top) - 12;
+    const fitsAbove = topAnchor >= 56;
     return {
-      top: Math.max(12, Math.min(start.top, end.top) - 44),
-      left: Math.min(maxLeft, Math.max(minLeft, centerX - 115)),
+      top: fitsAbove ? topAnchor : Math.max(start.bottom, end.bottom) + 12,
+      left: Math.min(maxLeft, Math.max(minLeft, centerX - 130)),
+      placement: fitsAbove ? 'top' : 'bottom',
     };
   } catch {
-    return { top: 64, left: 64 };
+    return { top: 64, left: 64, placement: 'bottom' };
   }
 }
 
@@ -117,13 +122,22 @@ export function KbBubbleMenu({ editor }: { editor: Editor }) {
     },
   ];
 
-  return (
+  const panel = (
     <div
       role="toolbar"
       aria-label={t.modeVisual}
       data-testid="kb-bubble-menu"
-      style={{ top: pos.top, left: pos.left }}
-      className="fixed z-40 flex items-center gap-0.5 rounded-lg border border-border bg-popover p-1 shadow-md"
+      onPointerDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      style={{
+        top: pos.top,
+        left: pos.left,
+        transform: pos.placement === 'top' ? 'translateY(-100%)' : undefined,
+      }}
+      className="pointer-events-auto fixed z-[80] flex items-center gap-0.5 rounded-xl border border-border bg-popover p-1 shadow-md"
     >
       {actions.map((action) => {
         const Icon = action.icon;
@@ -147,4 +161,6 @@ export function KbBubbleMenu({ editor }: { editor: Editor }) {
       <RichTextColorPopover editor={editor} compact />
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(panel, document.body) : panel;
 }
