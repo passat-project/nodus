@@ -8,9 +8,11 @@
 # ничего не собирается: тег версии собрал CI один раз, хост забирает готовое.
 # `!reset null` убирает build-секцию базового compose (Compose ≥ 2.24).
 # Лимиты памяти по умолчанию рассчитаны на корпоративный хост 32 ГБ ОЗУ со всеми
-# активными профилями (office, caddy, ai-stt, ai-ocr, ai-search — 30.0 ГБ суммарный
-# потолок всех 13 контейнеров, реальное потребление ~14–18 ГБ, запас ОС 2.0 ГБ на Linux cgroup v2)
-# и настраиваются переменными NODUS_*_MEM_LIMIT в .env (#1264, #1269).
+# активными профилями (office, caddy, ai-stt, ai-ocr, ai-search — 31.5 ГБ суммарный
+# потолок всех 13 контейнеров при реальном потреблении ~14–18 ГБ; перезапускаемые
+# AI-воркеры stt/ocr/embed/rerank помечены `oom_score_adj: 500`, чтобы при нехватке ОЗУ
+# хостовый OOM-killer завершал их раньше ядра postgres/api/redis) и настраиваются
+# переменными NODUS_*_MEM_LIMIT в .env (#1264, #1269, #1275).
 services:
   web:
     build: !reset null
@@ -107,6 +109,7 @@ services:
           memory: ${NODUS_CADDY_MEM_LIMIT:-512m}
 
   stt:
+    oom_score_adj: 500
     deploy:
       resources:
         limits:
@@ -116,6 +119,7 @@ services:
     build: !reset null
     image: ${NODUS_REGISTRY:-ghcr.io/passat-project}/nodus-ocr:${NODUS_VERSION:?задайте NODUS_VERSION в .env прода}
     pull_policy: missing
+    oom_score_adj: 500
     deploy:
       resources:
         limits:
@@ -123,6 +127,7 @@ services:
           memory: ${NODUS_OCR_MEM_LIMIT:-4g}
 
   embed:
+    oom_score_adj: 500
     deploy:
       resources:
         limits:
@@ -130,6 +135,7 @@ services:
           memory: ${NODUS_EMBED_MEM_LIMIT:-4g}
 
   rerank:
+    oom_score_adj: 500
     deploy:
       resources:
         limits:

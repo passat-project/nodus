@@ -115,17 +115,15 @@ export const SEMANTIC_VEC_RESCUE_MIN_RERANK = 0.0005;
 /**
  * Объединяет скор кросс-энкодера `bge-reranker-v2-m3` и косинусное сходство би-энкодера
  * `Qwen3-Embedding-4B` (#1275):
- * - при уверенном реранкере (`>= 0.35`) доверяем кросс-энкодеру без искажений;
- * - на русских синонимах без общих слов, где `bge-reranker-v2-m3` консервативно роняет логит
- *   ниже нуля, сильный векторный сигнал (`similarity >= 0.54` и `rerankRaw >= 0.0005`) спасает
- *   результат в диапазон `[0.35, 0.80]`, сохраняя tie-breaking реранкера и не обгоняя точные хиты;
+ * - монотонно по обеим осям (`rerankRaw` и `vecSimilarity`) без разрыва на границе `0.35`:
+ *   при сильном векторном сигнале (`similarity >= 0.54` и `rerankRaw >= 0.0005`) вычисляет
+ *   компенсирующую оценку `rescued ∈ [0.35, 0.80]` и берёт `Math.max(safeRerank, rescued)` —
+ *   это спасает русские синонимы без общих слов и сохраняет Парето-порядок реранкера, не искажая
+ *   точные хиты (`>= 0.80`) и документы без сильного вектора (`< 0.54`);
  * - шум и полу-шум (`similarity < 0.54`) и явные противоречия (`rerankRaw < 0.0005`) отсекаются.
  */
 export function combineRerankAndVectorScore(rerankRaw: number, vecSimilarity?: number): number {
   const safeRerank = Number.isFinite(rerankRaw) ? rerankRaw : 0;
-  if (safeRerank >= SEMANTIC_CONFIDENCE_GATE) {
-    return calibrateRelevanceScore(safeRerank);
-  }
   if (
     vecSimilarity !== undefined &&
     Number.isFinite(vecSimilarity) &&

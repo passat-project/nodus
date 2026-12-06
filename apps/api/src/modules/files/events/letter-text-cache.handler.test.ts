@@ -87,6 +87,13 @@ describe('LetterConfidentialTextHandler', () => {
         mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         version: 1,
       },
+      {
+        id: 'f-infected',
+        name: 'Вирус.pdf',
+        mime: 'application/pdf',
+        version: 1,
+        scanStatus: 'infected',
+      },
     ]);
     const queue = queueMock();
     const handler = new LetterConfidentialTextHandler(
@@ -97,16 +104,16 @@ describe('LetterConfidentialTextHandler', () => {
       queue,
     );
 
-    // Строковый формат changes от LettersMutationService + дубликат id.
+    // Строковый формат changes от LettersMutationService + дубликат id + карантинный файл.
     await handler.handle(
       event({
         letterId: 'l-1',
         confidential: false,
         changes: [{ field: 'confidential', from: 'true', to: 'false' }],
-        fileIds: ['f-pdf', 'f-docx', 'f-xlsx', 'f-pdf'],
+        fileIds: ['f-pdf', 'f-docx', 'f-xlsx', 'f-infected', 'f-pdf'],
       }),
     );
-    expect(files.findByIds).toHaveBeenCalledWith(['f-pdf', 'f-docx', 'f-xlsx']);
+    expect(files.findByIds).toHaveBeenCalledWith(['f-pdf', 'f-docx', 'f-xlsx', 'f-infected']);
     expect(queue.enqueueTriage).toHaveBeenCalledTimes(2);
     expect(queue.enqueueTriage).toHaveBeenCalledWith('f-pdf', 'letter', 2);
     expect(queue.enqueueTriage).toHaveBeenCalledWith('f-docx', 'letter', 1);

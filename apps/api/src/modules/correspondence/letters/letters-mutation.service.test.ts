@@ -277,4 +277,20 @@ describe('PATCH письма: смена конфиденциальности и
     expect(payload).toMatchObject({ confidential: false });
     expect(payload['fileIds']).toBeUndefined();
   });
+
+  it('гонка TOCTOU: письмо стало конфиденциальным чужого регистратора под замком — 404 без записи и событий (#1275)', async () => {
+    const kit = setup({ ...row(null), confidential: false });
+    // До замка `visibleRow` вернул незарегистрированное письмо, а под FOR UPDATE оно уже
+    // зарегистрировано как конфиденциальное другим регистратором (`COLLEAGUE`).
+    kit.repo.findDetailById.mockResolvedValueOnce({
+      ...row(new Date()),
+      confidential: true,
+      registrarId: COLLEAGUE,
+    });
+    await expect(
+      kit.service.update(REGISTRAR, LETTER, { confidential: false }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(kit.repo.update).not.toHaveBeenCalled();
+    expect(kit.eventBus.emit).not.toHaveBeenCalled();
+  });
 });

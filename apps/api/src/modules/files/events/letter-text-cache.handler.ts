@@ -126,6 +126,7 @@ async function restoreTextCache(
   const found = await files.findByIds(fileIds);
   let queued = 0;
   for (const file of found) {
+    if (file.scanStatus === 'infected') continue;
     if (!detectOcrFileKind(file.name, file.mime)) continue;
     await ocrQueue.enqueueTriage(file.id, 'letter', file.version);
     queued += 1;

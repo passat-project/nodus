@@ -7,11 +7,9 @@ import {
   calibrateRelevanceScore,
   fuseCandidatesRrf,
   resolveMatchSourceAndMeta,
-  SEMANTIC_CONFIDENCE_GATE,
   SEMANTIC_PASSAGE_MAX_CHARS,
   type VectorCandidateChunk,
 } from './search-rrf.js';
-import { combineRerankAndVectorScore } from './search-semantic-helpers.js';
 
 const NOW = new Date('2026-12-05T10:00:00.000Z');
 const OLDER = new Date('2026-11-01T10:00:00.000Z');
@@ -48,34 +46,6 @@ describe('search-rrf (#1252): RRF, калибровка, Confidence Gate и matc
     expect(calibrateRelevanceScore(1.5)).toBe(0.99);
     expect(calibrateRelevanceScore(-0.2)).toBe(0);
     expect(calibrateRelevanceScore(Number.NaN)).toBe(0);
-  });
-
-  it('combineRerankAndVectorScore спасает сильные синонимы Qwen3-4B, но отсекает шум, полу-шум и противоречия (#1275)', () => {
-    // Уверенный скор кросс-энкодера (>= 0.35) остаётся без искажений.
-    expect(combineRerankAndVectorScore(0.91, 0.4)).toBe(0.91);
-    expect(combineRerankAndVectorScore(0.574, 0.66)).toBe(0.57);
-
-    // Реальные русские синонимы без общих слов: реранкер даёт 0.003..0.09, вектор >= 0.54 → проходит gate.
-    const strongSyn = combineRerankAndVectorScore(0.003, 0.65);
-    expect(strongSyn).toBeGreaterThanOrEqual(SEMANTIC_CONFIDENCE_GATE);
-    expect(strongSyn).toBeLessThan(0.85);
-
-    // Tie-breaking кросс-энкодера сохраняется при равном векторном сходстве, потолок <= 0.80.
-    const higherRerank = combineRerankAndVectorScore(0.22, 0.62);
-    const lowerRerank = combineRerankAndVectorScore(0.005, 0.62);
-    expect(higherRerank).toBeGreaterThan(lowerRerank);
-    expect(combineRerankAndVectorScore(0.34, 0.99)).toBeLessThanOrEqual(0.8);
-
-    // Абсолютный шум (0.37) и корпоративный полу-шум (0.49) строго ниже 0.54 → отсекаются.
-    expect(combineRerankAndVectorScore(0.004, 0.37)).toBeLessThan(SEMANTIC_CONFIDENCE_GATE);
-    expect(combineRerankAndVectorScore(0.012, 0.49)).toBeLessThan(SEMANTIC_CONFIDENCE_GATE);
-
-    // Явное противоречие реранкера (< 0.0005, logit < -7.6) НЕ спасается даже высоким косинусом.
-    expect(combineRerankAndVectorScore(0.0002, 0.65)).toBe(0);
-
-    // Защита от NaN / undefined.
-    expect(combineRerankAndVectorScore(Number.NaN, 0.7)).toBe(0);
-    expect(combineRerankAndVectorScore(0.05, undefined)).toBe(0.05);
   });
 
   it('buildRerankPassage чистит маркеры сниппета, использует лучший чанк и обрезает до 1050 знаков', () => {

@@ -17,7 +17,7 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import { companyDate } from '../../../core/time/company-time.js';
-import { canRegisterLetters, letterAccessOf } from '../access/letter-access.js';
+import { canRegisterLetters, canViewLetter, letterAccessOf } from '../access/letter-access.js';
 import {
   LetterAttachedRefsRepository,
   type LetterAttachedRefInput,
@@ -93,6 +93,15 @@ export class LettersMutationService {
       await this.repo.lock(tx, id);
       const fresh = await this.repo.findDetailById(id, tx);
       if (!fresh || fresh.deletedAt !== null) throw DomainException.notFound('Letter not found');
+      // Повторная проверка видимости под FOR UPDATE (защита от TOCTOU, ADR-0050, #1275):
+      // пока запрос ждал замок, другой регистратор мог зарегистрировать письмо как
+      // конфиденциальное — посторонний регистратор обязан получить 404, а не снять гриф.
+      const freshParticipants = fresh.confidential
+        ? new Set((await this.repo.participants(id, tx)).map((participant) => participant.userId))
+        : undefined;
+      if (!canViewLetter(user, fresh, freshParticipants)) {
+        throw DomainException.notFound('Letter not found');
+      }
       if (body.addresseeId !== undefined && fresh.registeredAt !== null) {
         throw new DomainException(ErrorCode.LETTER_NOT_EDITABLE, 'Addressee is not editable');
       }
