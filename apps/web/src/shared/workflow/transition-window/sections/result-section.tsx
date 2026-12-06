@@ -1,7 +1,9 @@
 import { ui } from '@nodus/contracts';
-import { Textarea } from '@nodus/ui/components/textarea';
 
-/** «Итог»: текст отчёта с автоувеличением; префилл — последняя ревизия. */
+import { RichTextEditor } from '../../../rich-text/rich-text-editor.js';
+import { RichTextView } from '../../../rich-text/rich-text-view.js';
+
+/** «Итог»: визуальный редактор расширенного Markdown; префилл — последняя ревизия (#720). */
 export function ResultSection({
   value,
   onChange,
@@ -13,16 +15,26 @@ export function ResultSection({
   disabled: boolean;
   autoFocus?: boolean;
 }) {
+  if (disabled) {
+    return (
+      <div className="rounded-lg border border-border bg-muted/30 px-3 py-2">
+        {value ? (
+          <RichTextView markdown={value} density="card" />
+        ) : (
+          <span className="text-sm text-muted-foreground">{ui.common.notSet}</span>
+        )}
+      </div>
+    );
+  }
   return (
-    <Textarea
+    <RichTextEditor
       autoFocus={autoFocus}
       value={value}
-      disabled={disabled}
       maxLength={5000}
-      onChange={(e) => onChange(e.target.value)}
+      onChange={onChange}
       placeholder={ui.tasks.window.resultPlaceholder}
-      aria-label={ui.tasks.window.resultLabel}
-      className="max-h-48 min-h-20 resize-none overflow-y-auto text-sm leading-relaxed"
+      ariaLabel={ui.tasks.window.resultLabel}
+      minHeightClass="min-h-20"
     />
   );
 }

@@ -1,7 +1,13 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
-import { parseMentionSegments, type MentionSegment } from '@nodus/contracts';
+import {
+  parseMentionSegments,
+  type MentionSegment,
+  type MessageTextFormat,
+} from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
+
+import { RichTextView } from '../rich-text/rich-text-view.js';
 
 import { parseEntityLinks, type MessageSegment } from './entity-links.js';
 import { httpUrlSegments } from './link-preview-card.js';
@@ -98,7 +104,15 @@ function InlineContent({ segments }: { segments: MentionSegment[] }) {
   );
 }
 
-export function MessageText({ text }: { text: string }) {
+export function MessageText({
+  text,
+  textFormat = 'plain',
+}: {
+  text: string;
+  /** Формат текста сообщения (#720, ADR-0063): plain — старый plain-рендер;
+   *  markdown — расширенный безопасный Markdown через единый RichTextView. */
+  textFormat?: MessageTextFormat;
+}) {
   // Упоминания — первыми: токен цельный, entity-ссылки ищутся в текстовых
   // кусках между чипами (токен не может содержать portal://).
   const segments = useMemo(() => parseMentionSegments(text), [text]);
@@ -114,6 +128,10 @@ export function MessageText({ text }: { text: string }) {
       ),
     [segments],
   );
+  const renderMention = useCallback(
+    (id: string, label: string) => <MentionChip id={id} label={label} />,
+    [],
+  );
   // Строка без превью-карточек: сырой текст + чипы (portal:// неизвестных
   // видов остаётся текстом — прежняя семантика).
   const inlineRaw = segments;
@@ -124,6 +142,48 @@ export function MessageText({ text }: { text: string }) {
     return (
       <span data-slot="message-text" className="inline-block">
         <SingleEmoji emoji={text.trim()} />
+      </span>
+    );
+  }
+
+  if (textFormat === 'markdown') {
+    if (entities.length === 0) {
+      return (
+        <span data-slot="message-text" className="inline-block max-w-full align-bottom">
+          <RichTextView
+            markdown={text}
+            density="chat"
+            enableMentions
+            renderMention={renderMention}
+          />
+        </span>
+      );
+    }
+    const strippedMarkdown = segments
+      .map((s) =>
+        s.kind === 'mention'
+          ? `@[${s.label}](user:${s.id})`
+          : parseEntityLinks(s.value)
+              .map((e) => (e.kind === 'text' ? e.value : ''))
+              .join(''),
+      )
+      .join('')
+      .trim();
+
+    return (
+      <span data-slot="message-text" className="flex min-w-0 flex-col gap-1.5">
+        {strippedMarkdown ? (
+          <RichTextView
+            markdown={strippedMarkdown}
+            density="chat"
+            enableMentions
+            renderMention={renderMention}
+          />
+        ) : null}
+        {entities.map((segment) => {
+          const Preview = linkPreviewFor(segment.entity);
+          return Preview ? <Preview key={`${segment.entity}:${segment.id}`} id={segment.id} /> : null;
+        })}
       </span>
     );
   }

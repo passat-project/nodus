@@ -1,7 +1,18 @@
 import type { Editor } from '@tiptap/react';
-import { Bold, Code, Heading2, Heading3, Italic, Link2, Strikethrough } from 'lucide-react';
+import {
+  Bold,
+  Code,
+  Heading2,
+  Heading3,
+  Italic,
+  Link2,
+  Strikethrough,
+  Underline,
+} from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
+
+import { RichTextColorPopover } from '../../../shared/rich-text/rich-text-color-popover.js';
 
 const t = ui.kb;
 
@@ -69,6 +80,12 @@ export function KbBubbleMenu({ editor }: { editor: Editor }) {
       run: () => editor.chain().focus().toggleItalic().run(),
     },
     {
+      label: ui.richText.underline,
+      active: editor.isActive('underline'),
+      icon: Underline,
+      run: () => editor.chain().focus().toggleUnderline().run(),
+    },
+    {
       label: t.toolbar.strike,
       active: editor.isActive('strike'),
       icon: Strikethrough,
@@ -127,6 +144,7 @@ export function KbBubbleMenu({ editor }: { editor: Editor }) {
           </button>
         );
       })}
+      <RichTextColorPopover editor={editor} compact />
     </div>
   );
 }

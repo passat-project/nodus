@@ -151,7 +151,13 @@ describe('редактор окна создания: настройки сло�
     openSettings('Описание');
     const hide = screen.getByRole('switch', { name: new RegExp(c.hideTitle) });
     fireEvent.click(hide);
-    fireEvent.change(screen.getByLabelText(c.preset), { target: { value: 'По умолчанию' } });
+    // Описание теперь рендерится визуальным RichTextEditor (#720) — вставляем текст через paste.
+    const presetEditor = screen.getByLabelText(c.preset);
+    fireEvent.paste(presetEditor, {
+      clipboardData: {
+        getData: (type: string) => (type === 'text/plain' ? 'По умолчанию' : ''),
+      },
+    });
 
     const next = done();
     expect(next.fields).toContainEqual(

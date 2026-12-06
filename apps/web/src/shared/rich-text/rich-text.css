@@ -1,0 +1,340 @@
+/*
+ * Стили единого текстового редактора и рендерера Nodus (ADR-0063, #720).
+ * Все цвета берутся строго из CSS-токенов темы «Инструмент» (--rt-text-*, --rt-bg-*),
+ * поэтому форматированный текст гарантированно читаем в светлой и тёмной темах.
+ */
+
+/* Семантические цвета текста (7 токенов модели Notion). */
+.rt-color-gray,
+[data-rt-color='gray'] {
+  color: var(--rt-text-gray);
+}
+.rt-color-red,
+[data-rt-color='red'] {
+  color: var(--rt-text-red);
+}
+.rt-color-orange,
+[data-rt-color='orange'] {
+  color: var(--rt-text-orange);
+}
+.rt-color-yellow,
+[data-rt-color='yellow'] {
+  color: var(--rt-text-yellow);
+}
+.rt-color-green,
+[data-rt-color='green'] {
+  color: var(--rt-text-green);
+}
+.rt-color-blue,
+[data-rt-color='blue'] {
+  color: var(--rt-text-blue);
+}
+.rt-color-purple,
+[data-rt-color='purple'] {
+  color: var(--rt-text-purple);
+}
+
+/* Семантические маркеры-подсветки (мягкая полупрозрачная подложка). */
+.rt-bg-gray,
+[data-rt-bg='gray'],
+.rt-bg-red,
+[data-rt-bg='red'],
+.rt-bg-orange,
+[data-rt-bg='orange'],
+.rt-bg-yellow,
+[data-rt-bg='yellow'],
+.rt-bg-green,
+[data-rt-bg='green'],
+.rt-bg-blue,
+[data-rt-bg='blue'],
+.rt-bg-purple,
+[data-rt-bg='purple'] {
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.rt-bg-gray,
+[data-rt-bg='gray'] {
+  background-color: var(--rt-bg-gray);
+}
+.rt-bg-red,
+[data-rt-bg='red'] {
+  background-color: var(--rt-bg-red);
+}
+.rt-bg-orange,
+[data-rt-bg='orange'] {
+  background-color: var(--rt-bg-orange);
+}
+.rt-bg-yellow,
+[data-rt-bg='yellow'] {
+  background-color: var(--rt-bg-yellow);
+}
+.rt-bg-green,
+[data-rt-bg='green'] {
+  background-color: var(--rt-bg-green);
+}
+.rt-bg-blue,
+[data-rt-bg='blue'] {
+  background-color: var(--rt-bg-blue);
+}
+.rt-bg-purple,
+[data-rt-bg='purple'] {
+  background-color: var(--rt-bg-purple);
+}
+
+/* Подчёркивание — аккуратное смещение, не режет выносные элементы кириллицы. */
+[data-rt-u],
+.rt-prosemirror u {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Общие правила ProseMirror для профилей chat и document. */
+.rt-prosemirror {
+  outline: none;
+  color: var(--foreground);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.rt-prosemirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--muted-foreground);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+/* Компактный профиль мессенджера (ChatComposer / подпись вложений). */
+.rt-prosemirror-chat {
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.rt-prosemirror-chat p {
+  margin: 0;
+}
+
+.rt-prosemirror-chat p + p {
+  margin-top: 0.25rem;
+}
+
+.rt-prosemirror-chat ul,
+.rt-prosemirror-chat ol {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}
+
+.rt-prosemirror-chat ul {
+  list-style-type: disc;
+}
+
+.rt-prosemirror-chat ol {
+  list-style-type: decimal;
+}
+
+.rt-prosemirror-chat li > p {
+  margin: 0;
+}
+
+.rt-prosemirror-chat blockquote {
+  margin: 0.25rem 0;
+  border-left: 2px solid var(--border);
+  padding-left: 0.625rem;
+  color: var(--muted-foreground);
+}
+
+.rt-prosemirror-chat code {
+  border-radius: 4px;
+  background: var(--muted);
+  padding: 0.05rem 0.3rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+}
+
+.rt-prosemirror-chat pre {
+  margin: 0.35rem 0;
+  overflow-x: auto;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--muted);
+  padding: 0.45rem 0.65rem;
+}
+
+.rt-prosemirror-chat pre code {
+  background: transparent;
+  padding: 0;
+  font-size: 0.85em;
+}
+
+.rt-prosemirror-chat a {
+  color: var(--info);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Инлайн-чип @упоминания внутри Tiptap-композера чата. */
+.rt-mention-chip {
+  display: inline;
+  cursor: pointer;
+  border-radius: 4px;
+  background-color: var(--info-soft);
+  padding: 0 3px;
+  color: var(--info);
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
+
+.rt-mention-chip:hover {
+  filter: brightness(0.95);
+}
+
+/* Профиль описаний задач, результатов и проектов (document). */
+.rt-prosemirror-doc {
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.rt-prosemirror-doc p {
+  margin: 0.35rem 0;
+}
+
+.rt-prosemirror-doc p:first-child {
+  margin-top: 0;
+}
+
+.rt-prosemirror-doc p:last-child {
+  margin-bottom: 0;
+}
+
+.rt-prosemirror-doc h2 {
+  margin: 0.9rem 0 0.4rem;
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.rt-prosemirror-doc h3 {
+  margin: 0.75rem 0 0.35rem;
+  font-size: 0.975rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.rt-prosemirror-doc h2:first-child,
+.rt-prosemirror-doc h3:first-child {
+  margin-top: 0;
+}
+
+.rt-prosemirror-doc ul {
+  margin: 0.35rem 0;
+  list-style-type: disc;
+  padding-left: 1.35rem;
+}
+
+.rt-prosemirror-doc ol {
+  margin: 0.35rem 0;
+  list-style-type: decimal;
+  padding-left: 1.35rem;
+}
+
+.rt-prosemirror-doc ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 0;
+}
+
+.rt-prosemirror-doc ul[data-type='taskList'] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+}
+
+.rt-prosemirror-doc ul[data-type='taskList'] li > label {
+  margin-top: 0.15rem;
+  display: inline-flex;
+  align-items: center;
+  user-select: none;
+}
+
+.rt-prosemirror-doc ul[data-type='taskList'] li > label input[type='checkbox'] {
+  width: 0.95rem;
+  height: 0.95rem;
+  accent-color: var(--primary);
+}
+
+.rt-prosemirror-doc ul[data-type='taskList'] li > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rt-prosemirror-doc li > p {
+  margin: 0.1rem 0;
+}
+
+.rt-prosemirror-doc blockquote {
+  margin: 0.5rem 0;
+  border-left: 3px solid var(--border);
+  padding-left: 0.75rem;
+  color: var(--muted-foreground);
+}
+
+.rt-prosemirror-doc code {
+  border-radius: 4px;
+  background: var(--muted);
+  padding: 0.08rem 0.3rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.87em;
+}
+
+.rt-prosemirror-doc pre {
+  margin: 0.5rem 0;
+  overflow-x: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--muted);
+  padding: 0.65rem 0.85rem;
+}
+
+.rt-prosemirror-doc pre code {
+  background: transparent;
+  padding: 0;
+  font-size: 0.85em;
+}
+
+.rt-prosemirror-doc hr {
+  margin: 0.75rem 0;
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
+.rt-prosemirror-doc a {
+  color: var(--info);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.rt-prosemirror-doc table {
+  margin: 0.6rem 0;
+  width: 100%;
+  border-collapse: collapse;
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.rt-prosemirror-doc th,
+.rt-prosemirror-doc td {
+  border: 1px solid var(--border);
+  padding: 0.35rem 0.55rem;
+  vertical-align: top;
+  text-align: left;
+}
+
+.rt-prosemirror-doc th {
+  background: var(--muted);
+  font-weight: 600;
+}

@@ -1,7 +1,10 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ui } from '@nodus/contracts';
+import { fileExtension, ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 import { Spinner } from '@nodus/ui/components/spinner';
 
+import { RichTextView } from '../rich-text/rich-text-view.js';
 import { DownloadCard } from './download-card.js';
 
 /** Потолок чтения текста в память вкладки: больше — карточка скачивания. */
@@ -94,6 +97,8 @@ export function TextViewer({
   size: number;
   fit?: 'width';
 }) {
+  const isMarkdown = ['md', 'markdown'].includes(fileExtension(name));
+  const [sourceMode, setSourceMode] = useState(false);
   const query = useQuery({
     queryKey: ['files', 'text', url],
     queryFn: () => fetchText(url),
@@ -115,6 +120,48 @@ export function TextViewer({
     return (
       <div className="grid size-full place-items-center">
         <Spinner className="size-5" />
+      </div>
+    );
+  }
+
+  if (isMarkdown) {
+    return (
+      <div className="flex size-full flex-col">
+        <div className="flex shrink-0 items-center justify-end gap-1 border-b border-border bg-card px-4 py-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant={!sourceMode ? 'secondary' : 'ghost'}
+            onClick={() => setSourceMode(false)}
+            className="h-7 px-2.5 text-xs"
+          >
+            {ui.richText.mdViewDocument}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={sourceMode ? 'secondary' : 'ghost'}
+            onClick={() => setSourceMode(true)}
+            className="h-7 px-2.5 text-xs"
+          >
+            {ui.richText.mdViewSource}
+          </Button>
+        </div>
+        <div
+          className={
+            fit ? 'min-h-0 flex-1 overflow-auto px-6 py-5' : 'min-h-0 flex-1 overflow-auto p-6'
+          }
+        >
+          {sourceMode ? (
+            <pre className="mx-auto max-w-3xl font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground wrap-anywhere">
+              {query.data.text}
+            </pre>
+          ) : (
+            <div className="mx-auto max-w-3xl">
+              <RichTextView markdown={query.data.text} density="article" />
+            </div>
+          )}
+        </div>
       </div>
     );
   }

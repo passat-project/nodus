@@ -176,7 +176,11 @@ describe('TaskDescription: закреплённое описание (#496)', ()
 
     fireEvent.click(screen.getByRole('button', { name: new RegExp(ui.tasks.addDescription) }));
     const area = screen.getByRole('textbox', { name: ui.tasks.description });
-    fireEvent.change(area, { target: { value: '  Сначала грунт ' } });
+    fireEvent.paste(area, {
+      clipboardData: {
+        getData: (type: string) => (type === 'text/plain' ? '  Сначала грунт ' : ''),
+      },
+    });
     fireEvent.keyDown(area, { key: 'Enter', ctrlKey: true });
     expect(spies.update).toHaveBeenCalledWith({ description: 'Сначала грунт' });
   });
@@ -216,8 +220,10 @@ describe('TaskDescription: закреплённое описание (#496)', ()
     );
 
     fireEvent.click(screen.getByTitle(ui.tasks.descriptionEdit));
-    fireEvent.change(screen.getByRole('textbox', { name: ui.tasks.description }), {
-      target: { value: 'Новый текст' },
+    const area = screen.getByRole('textbox', { name: ui.tasks.description });
+    fireEvent.keyDown(area, { key: 'a', ctrlKey: true });
+    fireEvent.paste(area, {
+      clipboardData: { getData: (type: string) => (type === 'text/plain' ? 'Новый текст' : '') },
     });
     fireEvent.click(screen.getByRole('button', { name: ui.common.save }));
     expect(spies.update).not.toHaveBeenCalled();
