@@ -127,7 +127,10 @@ export function MobileBottomNav() {
       ref={navRef}
       data-mobile-bottom-nav=""
       aria-label={ui.mobile.nav.ariaLabel}
-      className="z-40 flex shrink-0 items-stretch bg-background pb-[max(env(safe-area-inset-bottom,0px),4px)]"
+      // Прозрачный фон (#1283): кнопки-модули лежат прямо на общем фоне `bg-background`
+      // периметра — непрозрачная заливка обрубала бы мягкую тень `frame-shadow` островка
+      // резкой горизонтальной линией, создавая видимость отдельного прямоугольника.
+      className="z-40 flex shrink-0 items-stretch bg-transparent pb-[max(env(safe-area-inset-bottom,0px),4px)]"
     >
       {items.map((item) => {
         const Icon = item.icon;
