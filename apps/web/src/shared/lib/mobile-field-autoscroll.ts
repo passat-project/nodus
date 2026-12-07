@@ -2,8 +2,12 @@
 const TOP_MARGIN_PX = 20;
 const BOTTOM_MARGIN_PX = 24;
 
-/** Порог верхней кромки: если шторка занимает < 58% высоты экрана (1–2 поля), её мягко поднимаем над клавиатурой. */
-const COMPACT_SHEET_TOP_RATIO = 0.42;
+/** Порог верхней кромки: поднимаем только крошечные 1–2-польные диалоги (< 45% высоты экрана),
+ *  которые иначе целиком ушли бы под клавиатуру; все полноценные формы стоят на месте (`0px` сдвига). */
+const COMPACT_SHEET_TOP_RATIO = 0.55;
+
+/** Плавный доезд короткого диалога — гасит двухэтапный скачок при появлении полосы автозаполнения клавиатуры. */
+const COMPACT_LIFT_TRANSITION = 'translate 160ms cubic-bezier(0.23, 1, 0.32, 1)';
 
 /** Минимальный безопасный зазор сверху при подъёме короткой шторки. */
 const COMPACT_SHEET_TOP_GAP_PX = 16;
@@ -20,6 +24,7 @@ interface ActiveSheetLock {
   basePaddingBottom: number;
   prevSheetHeight: string;
   prevSheetTranslate: string;
+  prevSheetTransition: string;
   prevScrollerPaddingBottom: string;
   liftCompact: boolean;
 }
@@ -80,11 +85,18 @@ export function createSheetKeyboardController() {
 
   const release = () => {
     if (!active) return;
-    const { sheet, scroller, prevSheetHeight, prevSheetTranslate, prevScrollerPaddingBottom } =
-      active;
+    const {
+      sheet,
+      scroller,
+      prevSheetHeight,
+      prevSheetTranslate,
+      prevSheetTransition,
+      prevScrollerPaddingBottom,
+    } = active;
     if (sheet.isConnected) {
       sheet.style.height = prevSheetHeight;
       sheet.style.translate = prevSheetTranslate;
+      sheet.style.transition = prevSheetTransition;
     }
     if (scroller?.isConnected) {
       scroller.style.paddingBottom = prevScrollerPaddingBottom;
@@ -128,6 +140,7 @@ export function createSheetKeyboardController() {
         basePaddingBottom,
         prevSheetHeight: targetSheet.style.height,
         prevSheetTranslate: targetSheet.style.translate,
+        prevSheetTransition: targetSheet.style.transition,
         prevScrollerPaddingBottom: scroller ? scroller.style.paddingBottom : '',
         liftCompact: layoutHeight > 0 && rect.top > layoutHeight * COMPACT_SHEET_TOP_RATIO,
       };
@@ -138,6 +151,7 @@ export function createSheetKeyboardController() {
         insetPx,
         Math.max(0, Math.round(active.baseTop - COMPACT_SHEET_TOP_GAP_PX)),
       );
+      active.sheet.style.transition = COMPACT_LIFT_TRANSITION;
       active.sheet.style.translate = lift > 0 ? `0 -${lift}px` : active.prevSheetTranslate;
       return;
     }
@@ -176,8 +190,20 @@ export function scrollFocusedFieldIntoView(field: HTMLElement): boolean {
   if (targetRect.height <= 0) return false;
 
   const vv = window.visualViewport;
+  const vkHeight =
+    typeof navigator !== 'undefined'
+      ? ((
+          navigator as Navigator & {
+            virtualKeyboard?: { boundingRect?: { height?: number } };
+          }
+        ).virtualKeyboard?.boundingRect?.height ?? 0)
+      : 0;
   const viewportTop = vv ? vv.offsetTop : 0;
-  const viewportBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+  const rawBottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+  const viewportBottom =
+    vkHeight > 80
+      ? Math.min(rawBottom, document.documentElement.clientHeight - vkHeight)
+      : rawBottom;
   const container = findScrollParent(field);
 
   if (!container) {

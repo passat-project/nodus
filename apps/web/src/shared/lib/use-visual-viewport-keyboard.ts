@@ -14,6 +14,19 @@ const RESIZES_CONTENT_THRESHOLD_PX = 120;
 /** Порог pinch-zoom, при котором маленький visualViewport — это зум, а не клавиатура. */
 const PINCH_ZOOM_THRESHOLD = 1.01;
 
+/** Минимальное описание Chromium VirtualKeyboard API (Chrome / Samsung Internet / Yandex Browser). */
+interface VirtualKeyboardApi extends EventTarget {
+  overlaysContent: boolean;
+  readonly boundingRect: DOMRectReadOnly;
+}
+
+/** Возвращает VirtualKeyboard API, если браузер его поддерживает (Chromium Android в HTTPS). */
+function getVirtualKeyboard(): VirtualKeyboardApi | null {
+  if (typeof navigator === 'undefined') return null;
+  const vk = (navigator as Navigator & { virtualKeyboard?: VirtualKeyboardApi }).virtualKeyboard;
+  return vk && typeof vk.addEventListener === 'function' ? vk : null;
+}
+
 /**
  * Проверяет, находится ли фокус сейчас в текстовом поле ввода.
  */
@@ -43,11 +56,12 @@ export function isEditableElement(el: Element | null): boolean {
 }
 
 /**
- * Вычисляет геометрию экранной клавиатуры кросс-платформенно в режиме `interactive-widget=resizes-visual`
- * (одинаково на Android Chrome/Firefox/Samsung и iOS Safari):
- * - layout viewport остаётся стабильным (0 скачков/overshoot у нижних шторок);
- * - `insetPx = layoutHeight - vv.height - vv.offsetTop` точно равен видимой высоте клавиатуры;
- * - если сторонний WebView всё-таки сжимает layout viewport, `resizedOpen` всё равно определяет клавиатуру.
+ * Вычисляет геометрию экранной клавиатуры кросс-платформенно (#1283):
+ * - Chromium Android (`overlaysContent = true`): браузер не сжимает viewport и не панит
+ *   экран при фокусе (0 рывков нижних шторок даже при появлении панели автозаполнения),
+ *   а высота клавиатуры приходит из `virtualKeyboardHeight` (`navigator.virtualKeyboard.boundingRect.height`);
+ * - iOS Safari / Firefox Android (`resizes-visual`): `insetPx = layoutHeight - vv.height - vv.offsetTop`;
+ * - WebView со сжатием layout viewport: резервный детект по `baselineHeight - visualHeight`.
  */
 export function computeKeyboardState(params: {
   layoutHeight: number;
@@ -56,6 +70,8 @@ export function computeKeyboardState(params: {
   visualScale: number;
   baselineHeight: number;
   editableFocused: boolean;
+  /** Высота клавиатуры из `navigator.virtualKeyboard.boundingRect.height` (Chromium Android). */
+  virtualKeyboardHeight?: number;
 }): { insetPx: number; open: boolean } {
   const {
     layoutHeight,
@@ -64,27 +80,31 @@ export function computeKeyboardState(params: {
     visualScale,
     baselineHeight,
     editableFocused,
+    virtualKeyboardHeight = 0,
   } = params;
   // При pinch-zoom уменьшение visualViewport не означает появление клавиатуры.
   if (visualScale > PINCH_ZOOM_THRESHOLD) {
     return { insetPx: 0, open: false };
   }
+  const vkInset = Math.max(0, Math.round(virtualKeyboardHeight));
   const rawInset = Math.max(0, Math.round(layoutHeight - visualHeight - visualOffsetTop));
-  const overlayOpen = rawInset > KEYBOARD_INSET_THRESHOLD_PX;
+  const bestInset = Math.max(vkInset, rawInset);
+  const overlayOpen = bestInset > KEYBOARD_INSET_THRESHOLD_PX;
   const resizedOpen =
     editableFocused && baselineHeight - visualHeight > RESIZES_CONTENT_THRESHOLD_PX;
   return {
-    insetPx: overlayOpen ? rawInset : 0,
+    insetPx: overlayOpen ? bestInset : 0,
     open: overlayOpen || resizedOpen,
   };
 }
 
 /**
  * Хук отслеживания экранной клавиатуры, фиксации нижних шторок и автоскролла на мобильных (#1283):
- * - в режиме `resizes-visual` выставляет `--keyboard-inset`, `--visual-viewport-height` и `data-keyboard-open`;
- * - помечает `data-mobile-shell="true"` для блокировки скролла корня внутри AppShell (без пана страницы);
- * - удерживает нижние шторки-формы неподвижными (без прыжка вверх и сужения обратно),
- *   добавляя внутреннему скроллеру место под клавиатуру и плавно поднимая активное поле в видимую зону.
+ * - на Android Chromium включает `navigator.virtualKeyboard.overlaysContent = true`, полностью
+ *   отключая браузерный авто-пан и дёрганье нижних шторок (в т.ч. при панели Яндекс.Клавиатуры);
+ * - выставляет `--keyboard-inset`, `--visual-viewport-height`, `data-keyboard-open`, `data-mobile-shell`;
+ * - удерживает нижние шторки-формы неподвижными, давая их скролл-телу запас снизу под клавиатуру
+ *   и плавно прокручивая активное поле в видимую область.
  */
 export function useVisualViewportKeyboard(enabled: boolean): void {
   useEffect(() => {
@@ -99,10 +119,21 @@ export function useVisualViewportKeyboard(enabled: boolean): void {
 
     root.dataset.mobileShell = 'true';
     const vv = window.visualViewport;
+    const vk = getVirtualKeyboard();
+    const prevOverlaysContent = vk?.overlaysContent;
+    if (vk) {
+      try {
+        // Запрещаем Chromium панить и ресайзить экран при появлении клавиатуры и полосы автозаполнения.
+        vk.overlaysContent = true;
+      } catch {
+        /* игнорируем среды с read-only virtualKeyboard */
+      }
+    }
+
     const sheetController = createSheetKeyboardController();
     let baselineHeight = Math.max(root.clientHeight, vv.height);
     let lastWidth = window.innerWidth;
-    let lastVisualHeight = vv.height;
+    let lastVisibleBottom = vv.offsetTop + vv.height;
     let frameId = 0;
     const scrollTimers = new Set<number>();
 
@@ -120,10 +151,8 @@ export function useVisualViewportKeyboard(enabled: boolean): void {
         baselineHeight = vv.height;
       }
 
-      const shrank = vv.height < lastVisualHeight - 40;
-      lastVisualHeight = vv.height;
-
       const layoutHeight = root.clientHeight;
+      const vkHeight = vk?.boundingRect?.height ?? 0;
       const { insetPx, open } = computeKeyboardState({
         layoutHeight,
         visualHeight: vv.height,
@@ -131,13 +160,22 @@ export function useVisualViewportKeyboard(enabled: boolean): void {
         visualScale: vv.scale || 1,
         baselineHeight,
         editableFocused: isEditableElement(document.activeElement),
+        virtualKeyboardHeight: vkHeight,
       });
 
+      // Реальная нижняя видимая кромка над клавиатурой (учитывает и VirtualKeyboard API, и visualViewport).
+      const visibleHeight =
+        vkHeight > KEYBOARD_INSET_THRESHOLD_PX
+          ? Math.max(0, Math.min(vv.height, layoutHeight - insetPx))
+          : vv.height;
+      const visualBottom = vv.offsetTop + visibleHeight;
+      const shrank = visualBottom < lastVisibleBottom - 40;
+      lastVisibleBottom = visualBottom;
+
       root.style.setProperty('--keyboard-inset', `${insetPx}px`);
-      root.style.setProperty('--visual-viewport-height', `${Math.round(vv.height)}px`);
+      root.style.setProperty('--visual-viewport-height', `${Math.round(visibleHeight)}px`);
       if (open) {
         root.dataset.keyboardOpen = 'true';
-        // Защита от пана документа при фокусе в `resizes-visual`.
         if (window.scrollY !== 0) window.scrollTo(0, 0);
       } else {
         delete root.dataset.keyboardOpen;
@@ -146,7 +184,7 @@ export function useVisualViewportKeyboard(enabled: boolean): void {
       sheetController.sync({
         insetPx,
         layoutHeight,
-        visualBottom: vv.offsetTop + vv.height,
+        visualBottom,
         activeElement: document.activeElement,
       });
 
@@ -183,7 +221,7 @@ export function useVisualViewportKeyboard(enabled: boolean): void {
     const onFocusIn = (e: FocusEvent) => {
       schedule();
       if (isEditableElement(e.target as Element | null)) {
-        // Два прохода: быстрый (переключение полей при уже открытой клавиатуре) и после выезда клавиатуры.
+        // Два прохода: при переключении полей с открытой клавиатурой и после полного выезда клавиатуры.
         scheduleFieldScroll([120, 320]);
       }
     };
@@ -196,6 +234,7 @@ export function useVisualViewportKeyboard(enabled: boolean): void {
     apply();
     vv.addEventListener('resize', schedule);
     vv.addEventListener('scroll', schedule);
+    vk?.addEventListener('geometrychange', schedule);
     window.addEventListener('focusin', onFocusIn);
     window.addEventListener('focusout', onFocusOut);
 
@@ -205,6 +244,14 @@ export function useVisualViewportKeyboard(enabled: boolean): void {
       sheetController.release();
       vv.removeEventListener('resize', schedule);
       vv.removeEventListener('scroll', schedule);
+      vk?.removeEventListener('geometrychange', schedule);
+      if (vk && typeof prevOverlaysContent === 'boolean') {
+        try {
+          vk.overlaysContent = prevOverlaysContent;
+        } catch {
+          /* игнорируем */
+        }
+      }
       window.removeEventListener('focusin', onFocusIn);
       window.removeEventListener('focusout', onFocusOut);
       root.style.removeProperty('--keyboard-inset');

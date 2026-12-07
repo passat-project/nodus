@@ -1,4 +1,4 @@
-import { Camera, Plus, X } from 'lucide-react';
+import { Camera, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ConversationListItem, UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -18,7 +18,10 @@ import { useActiveUsersList } from '../../../shared/api/users-list.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
-import { MobilePeopleChoice } from '../../../shared/ui/mobile-people-choice.js';
+import {
+  MobilePeopleAvatarStack,
+  MobilePeopleChoice,
+} from '../../../shared/ui/mobile-people-choice.js';
 import { avatarIssueMessage, validateAvatarFile } from '../../../shared/chat/avatar-upload.js';
 import { useSetConversationAvatar } from '../../../shared/chat/manage-api.js';
 import { PersonAvatar, PersonAvatarById } from '../../../shared/ui/person-avatar.js';
@@ -145,56 +148,39 @@ export function ChatCreateDialog({
     }
   }
 
+  const mobileAvatarPeople = useMemo(() => {
+    const all = users?.items ?? [];
+    const byId = new Map(all.map((u) => [u.id, u]));
+    const picked = memberIds
+      .map((id) => byId.get(id))
+      .filter((u): u is UserListItem => u !== undefined);
+    if (!me) return picked;
+    const meUser = byId.get(me.id) ?? {
+      id: me.id,
+      displayName: me.displayName,
+      avatarUrl: null,
+    };
+    return [meUser, ...picked];
+  }, [users, memberIds, me]);
+
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      {/* #694: карточка не выходит за экран — шапка и футер закреплены,
+    <>
+      <Dialog open onOpenChange={(open) => !open && onClose()}>
+        {/* #694: карточка не выходит за экран — шапка и футер закреплены,
           прокручивается только тело (оба раскрытых раздела дают ~900px). */}
-      <DialogContent
-        showCloseButton={!isMobile}
-        onInteractOutside={isMobile ? (e) => e.preventDefault() : undefined}
-        onEscapeKeyDown={
-          picking
-            ? (e) => {
-                e.preventDefault();
-                setPicking(null);
-                setPickQuery('');
-              }
-            : undefined
-        }
-        className={
-          isMobile && picking
-            ? 'h-[80dvh] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-2xl'
-            : 'grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-2xl'
-        }
-      >
-        <DialogHeader className="px-5 pt-4 pr-12 pb-2">
-          <DialogTitle>
-            {isMobile && picking
-              ? ui.chat.participants
-              : kind === 'group'
-                ? ui.chat.createGroupChat
-                : ui.chat.createChannel}
-          </DialogTitle>
-        </DialogHeader>
-        {/* min-w-0 (#277, ловушка field-sizing+grid): без него прямые grid-дети
+        <DialogContent
+          showCloseButton={!isMobile}
+          onInteractOutside={isMobile ? (e) => e.preventDefault() : undefined}
+          className="grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-2xl"
+        >
+          <DialogHeader className="px-5 pt-4 pr-12 pb-2">
+            <DialogTitle>
+              {kind === 'group' ? ui.chat.createGroupChat : ui.chat.createChannel}
+            </DialogTitle>
+          </DialogHeader>
+          {/* min-w-0 (#277, ловушка field-sizing+grid): без него прямые grid-дети
             DialogContent получают авто-минимум = min-content Textarea, и
             длинная однострочная подпись/описание распирает окно. */}
-        {isMobile && picking ? (
-          <MobilePeopleChoice
-            people={candidates}
-            selectedIds={picking}
-            query={pickQuery}
-            loading={usersPending && candidates.length === 0}
-            onQuery={setPickQuery}
-            onPick={(person) =>
-              setPicking(
-                picking.includes(person.id)
-                  ? picking.filter((id) => id !== person.id)
-                  : [...picking, person.id],
-              )
-            }
-          />
-        ) : (
           <div
             data-mobile-form-body=""
             className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto px-5 pb-2"
@@ -259,67 +245,64 @@ export function ChatCreateDialog({
                   <span className="text-xs text-muted-foreground">{ui.chat.participantsHint}</span>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border px-2 py-1.5">
-                {me ? (
-                  <span className="flex items-center gap-1.5 rounded-md bg-accent px-1.5 py-1 text-xs font-medium">
-                    <PersonAvatarById
-                      userId={me.id}
-                      name={me.displayName}
-                      decorative
-                      className="size-4"
-                    />
-                    {withoutPatronymic(me.displayName)}
-                  </span>
-                ) : null}
-                {memberIds.map((id) => {
-                  const person = users?.items.find((u: UserListItem) => u.id === id);
-                  if (!person) return null;
-                  return (
-                    <span
-                      key={id}
-                      className="flex items-center gap-1.5 rounded-md bg-accent px-1.5 py-1 text-xs font-medium"
-                    >
-                      <PersonAvatar
-                        name={person.displayName}
-                        avatarUrl={person.avatarUrl}
+              {isMobile ? (
+                <MobilePeopleAvatarStack
+                  people={mobileAvatarPeople}
+                  placeholder={ui.chat.membersAddMore}
+                  ariaLabel={ui.chat.participants}
+                  onClick={() => {
+                    setPickQuery('');
+                    setPicking([...memberIds]);
+                  }}
+                />
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border px-2 py-1.5">
+                  {me ? (
+                    <span className="flex items-center gap-1.5 rounded-md bg-accent px-1.5 py-1 text-xs font-medium">
+                      <PersonAvatarById
+                        userId={me.id}
+                        name={me.displayName}
                         decorative
                         className="size-4"
                       />
-                      {withoutPatronymic(person.displayName)}
-                      <button
-                        type="button"
-                        data-compact-btn=""
-                        onClick={() => setMemberIds(memberIds.filter((m) => m !== id))}
-                        aria-label={ui.chat.removeParticipant}
-                        className="flex size-5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
-                      >
-                        <X className="size-3" strokeWidth={2} />
-                      </button>
+                      {withoutPatronymic(me.displayName)}
                     </span>
-                  );
-                })}
-                {isMobile ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="min-h-12 w-full justify-start gap-2"
-                    onClick={() => {
-                      setPickQuery('');
-                      setPicking([...memberIds]);
-                    }}
-                  >
-                    <Plus />
-                    {ui.chat.membersAddMore}
-                  </Button>
-                ) : (
+                  ) : null}
+                  {memberIds.map((id) => {
+                    const person = users?.items.find((u: UserListItem) => u.id === id);
+                    if (!person) return null;
+                    return (
+                      <span
+                        key={id}
+                        className="flex items-center gap-1.5 rounded-md bg-accent px-1.5 py-1 text-xs font-medium"
+                      >
+                        <PersonAvatar
+                          name={person.displayName}
+                          avatarUrl={person.avatarUrl}
+                          decorative
+                          className="size-4"
+                        />
+                        {withoutPatronymic(person.displayName)}
+                        <button
+                          type="button"
+                          data-compact-btn=""
+                          onClick={() => setMemberIds(memberIds.filter((m) => m !== id))}
+                          aria-label={ui.chat.removeParticipant}
+                          className="flex size-5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+                        >
+                          <X className="size-3" strokeWidth={2} />
+                        </button>
+                      </span>
+                    );
+                  })}
                   <ChatCreatePersonPopover
                     pickQuery={pickQuery}
                     setPickQuery={setPickQuery}
                     candidates={candidates}
                     onPick={(id) => setMemberIds([...memberIds, id])}
                   />
-                )}
-              </div>
+                </div>
+              )}
             </div>
 
             <ChatCreateOptions
@@ -332,31 +315,7 @@ export function ChatCreateDialog({
               setPermissions={setPermissions}
             />
           </div>
-        )}
-        {isMobile && picking ? (
-          <DialogFooter>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setPicking(null);
-                setPickQuery('');
-              }}
-            >
-              {ui.common.cancel}
-            </Button>
-            <Button
-              onClick={() => {
-                setMemberIds(picking);
-                setPicking(null);
-                setPickQuery('');
-              }}
-            >
-              {ui.mobile.sheet.confirmSelection}
-              {picking.length > 0 && ` (${picking.length})`}
-            </Button>
-          </DialogFooter>
-        ) : (
-          <DialogFooter className="px-5 pb-4 pt-3">
+          <DialogFooter className="px-5 pt-3 pb-4">
             <Button variant="ghost" onClick={onClose}>
               {ui.common.cancel}
             </Button>
@@ -368,8 +327,64 @@ export function ChatCreateDialog({
               {ui.chat.createSubmit}
             </Button>
           </DialogFooter>
-        )}
-      </DialogContent>
-    </Dialog>
+        </DialogContent>
+      </Dialog>
+
+      {/* Вложенный слайдер выбора участников поверх открытого окна чата: при свайпе вниз
+          уезжает только верхний лист, а форма создания чата спокойно остаётся сзади (#1283). */}
+      {isMobile ? (
+        <Dialog
+          open={picking !== null}
+          onOpenChange={(next) => {
+            if (!next) {
+              setPicking(null);
+              setPickQuery('');
+            }
+          }}
+        >
+          <DialogContent
+            overlay={false}
+            showCloseButton={false}
+            aria-describedby={undefined}
+            className="h-[80dvh]"
+          >
+            <DialogHeader>
+              <DialogTitle>{ui.chat.participants}</DialogTitle>
+            </DialogHeader>
+            {picking ? (
+              <MobilePeopleChoice
+                people={candidates}
+                allPeople={users?.items ?? []}
+                selectedIds={picking}
+                query={pickQuery}
+                multiple
+                loading={usersPending && candidates.length === 0}
+                onQuery={setPickQuery}
+                onPick={(person) =>
+                  setPicking(
+                    picking.includes(person.id)
+                      ? picking.filter((id) => id !== person.id)
+                      : [...picking, person.id],
+                  )
+                }
+              />
+            ) : null}
+            <DialogFooter>
+              <Button
+                type="button"
+                onClick={() => {
+                  if (picking) setMemberIds(picking);
+                  setPicking(null);
+                  setPickQuery('');
+                }}
+              >
+                {ui.mobile.sheet.confirmSelection}
+                {picking && picking.length > 0 ? ` (${picking.length})` : ''}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+    </>
   );
 }

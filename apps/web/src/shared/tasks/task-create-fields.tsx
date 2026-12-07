@@ -15,6 +15,8 @@ import { useActiveUsersList } from '../api/users-list.js';
 import { CustomFieldEditor } from '../custom-fields/value-editor.js';
 import { RichTextEditor } from '../rich-text/rich-text-editor.js';
 import { AbsenceBadge } from '../absences/absence-badge.js';
+import { useIsMobile } from '../lib/use-mobile.js';
+import { MobilePeopleAvatarStack } from '../ui/mobile-people-choice.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { DateTimePicker } from '../ui/date-time-picker.js';
 import { PeoplePicker } from '../ui/people-picker.js';
@@ -159,7 +161,7 @@ function AssigneeField({
   );
 }
 
-/** Соисполнители и наблюдатели: выбранные — чипами, добавление — поповером. */
+/** Соисполнители и наблюдатели: на десктопе — чипами, на телефоне — компактным стеком аватарок (#1283). */
 function PeopleField({
   value,
   invalid,
@@ -171,11 +173,30 @@ function PeopleField({
   label: string;
   onChange: (value: unknown) => void;
 }) {
+  const isMobile = useIsMobile();
   const { data: users } = useActiveUsersList();
   const selected = Array.isArray(value) ? (value as string[]) : [];
   const byId = new Map((users?.items ?? []).map((user) => [user.id, user]));
   const toggle = (id: string) =>
     onChange(selected.includes(id) ? selected.filter((entry) => entry !== id) : [...selected, id]);
+
+  if (isMobile) {
+    const selectedPeople = selected.map((id) => ({
+      id,
+      displayName: byId.get(id)?.displayName ?? id,
+      avatarUrl: byId.get(id)?.avatarUrl ?? null,
+    }));
+    return (
+      <PeoplePicker selectedIds={selected} multiple ariaLabel={label} onToggle={(id) => toggle(id)}>
+        <MobilePeopleAvatarStack
+          people={selectedPeople}
+          placeholder={ui.common.notSet}
+          ariaLabel={label}
+          invalid={invalid}
+        />
+      </PeoplePicker>
+    );
+  }
 
   return (
     <div

@@ -113,32 +113,69 @@ export function AddMembersDialog({
             />
           </div>
           {picked.length > 0 ? (
-            <div className="flex shrink-0 flex-wrap gap-1.5">
-              {picked.map((person) => (
-                <span
-                  key={person.id}
-                  className="flex items-center gap-1.5 rounded-full bg-accent py-0.5 pr-1 pl-0.5 text-xs font-medium"
-                >
-                  <PersonAvatar
-                    name={person.displayName}
-                    avatarUrl={person.avatarUrl}
-                    decorative
-                    className="size-5"
-                  />
-                  {withoutPatronymic(person.displayName)}
-                  <button
-                    type="button"
-                    data-compact-btn=""
-                    onClick={() => toggle(person)}
-                    aria-label={`${ui.chat.removeParticipant}: ${withoutPatronymic(person.displayName)}`}
-                    title={ui.chat.removeParticipant}
-                    className="flex size-5 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+            isMobile ? (
+              <div className="shrink-0 rounded-2xl border border-border bg-card/50 px-3 py-2.5">
+                <div className="flex gap-3 overflow-x-auto pb-0.5" data-no-scrollbar>
+                  {picked.map((person) => {
+                    const parts = person.displayName.trim().split(/\s+/).filter(Boolean);
+                    const firstName =
+                      parts.length >= 2 ? parts[1]! : (parts[0] ?? person.displayName);
+                    return (
+                      <div
+                        key={person.id}
+                        className="flex w-14 shrink-0 flex-col items-center gap-1 text-center"
+                      >
+                        <div className="relative">
+                          <PersonAvatar
+                            name={person.displayName}
+                            avatarUrl={person.avatarUrl}
+                            decorative
+                            className="size-12"
+                          />
+                          <button
+                            type="button"
+                            data-compact-btn=""
+                            onClick={() => toggle(person)}
+                            aria-label={`${ui.chat.removeParticipant}: ${withoutPatronymic(person.displayName)}`}
+                            className="absolute -top-1 -right-1 flex size-5 items-center justify-center rounded-full border border-border bg-secondary text-secondary-foreground"
+                          >
+                            <X className="size-3" strokeWidth={2.2} aria-hidden />
+                          </button>
+                        </div>
+                        <span className="w-full truncate text-xs text-foreground">{firstName}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="flex shrink-0 flex-wrap gap-1.5">
+                {picked.map((person) => (
+                  <span
+                    key={person.id}
+                    className="flex items-center gap-1.5 rounded-full bg-accent py-0.5 pr-1 pl-0.5 text-xs font-medium"
                   >
-                    <X className="size-3" strokeWidth={2} aria-hidden />
-                  </button>
-                </span>
-              ))}
-            </div>
+                    <PersonAvatar
+                      name={person.displayName}
+                      avatarUrl={person.avatarUrl}
+                      decorative
+                      className="size-5"
+                    />
+                    {withoutPatronymic(person.displayName)}
+                    <button
+                      type="button"
+                      data-compact-btn=""
+                      onClick={() => toggle(person)}
+                      aria-label={`${ui.chat.removeParticipant}: ${withoutPatronymic(person.displayName)}`}
+                      title={ui.chat.removeParticipant}
+                      className="flex size-5 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+                    >
+                      <X className="size-3" strokeWidth={2} aria-hidden />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )
           ) : null}
           {/* Зона списка — фиксированной высоты на десктопе, flex-1 на телефоне без двойного скролла. */}
           <div

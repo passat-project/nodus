@@ -87,12 +87,15 @@ export function PeoplePicker({
           {children}
         </DialogTrigger>
         <DialogContent
+          overlay={false}
           className="h-[80dvh]"
           aria-describedby={undefined}
           showCloseButton={false}
           onOpenAutoFocus={(e) => {
             e.preventDefault();
-            if (e.currentTarget instanceof HTMLElement) e.currentTarget.focus();
+            if (e.currentTarget instanceof HTMLElement) {
+              e.currentTarget.focus({ preventScroll: true });
+            }
           }}
         >
           <DialogHeader>
@@ -100,8 +103,10 @@ export function PeoplePicker({
           </DialogHeader>
           <MobilePeopleChoice
             people={people}
+            allPeople={activeUsers.data?.items ?? []}
             selectedIds={selectedIds}
             query={text}
+            multiple={multiple}
             loading={activeUsers.isPending && people.length === 0}
             onQuery={setText}
             onPick={(u) => {
@@ -109,11 +114,14 @@ export function PeoplePicker({
               if (!multiple) setOpen(false);
             }}
           />
-          <DialogFooter>
-            <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
-              {multiple ? ui.mobile.sheet.confirmSelection : ui.common.cancel}
-            </Button>
-          </DialogFooter>
+          {multiple ? (
+            <DialogFooter>
+              <Button type="button" onClick={() => setOpen(false)}>
+                {ui.mobile.sheet.confirmSelection}
+                {selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
+              </Button>
+            </DialogFooter>
+          ) : null}
         </DialogContent>
       </Dialog>
     );

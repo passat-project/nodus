@@ -2,6 +2,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
+import { ui } from '@nodus/contracts';
+
 import { PeoplePicker } from './people-picker.js';
 
 const mobileFlag = vi.hoisted(() => ({ current: false }));
@@ -64,6 +66,25 @@ describe('PeoplePicker: поиск при повторном открытии', 
     fireEvent.change(search, { target: { value: 'ГИП' } });
     expect(screen.queryByRole('button', { name: /Петров Пётр/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Иванов Иван/ }));
+    expect(onToggle).toHaveBeenCalledWith('u1', expect.objectContaining({ id: 'u1' }));
+  });
+
+  it('в множественном режиме на телефоне показывает ленту выбранных аватарок и одну кнопку Выбрать', () => {
+    mobileFlag.current = true;
+    const onToggle = vi.fn();
+    render(
+      <PeoplePicker selectedIds={['u1']} multiple onToggle={onToggle} ariaLabel="Соисполнители">
+        <button type="button">Открыть список</button>
+      </PeoplePicker>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Соисполнители' }));
+    // Сверху — лента выбранных аватарок с именем и кнопкой снятия.
+    expect(screen.getByText('Иван')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: `${ui.mobile.sheet.confirmSelection} (1)` }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: `${ui.common.remove}: Иванов Иван` }));
     expect(onToggle).toHaveBeenCalledWith('u1', expect.objectContaining({ id: 'u1' }));
   });
 });

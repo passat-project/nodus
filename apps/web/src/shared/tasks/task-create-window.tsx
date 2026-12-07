@@ -234,16 +234,14 @@ export function TaskCreateWindow({
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent
-        mobileSheet={false}
         data-mobile-form-actions=""
+        data-mobile-expanded={isMobile && !compact ? '' : undefined}
         className={cn(
           'gap-0 overflow-hidden p-0',
           wideWindow(form) ? 'max-w-2xl' : 'max-w-lg',
           isMobile &&
-            'inset-x-0 top-auto bottom-0 flex w-screen max-w-none translate-x-0 translate-y-0 flex-col border-0 sm:max-w-none',
-          isMobile &&
             (compact
-              ? 'max-h-[88dvh] rounded-t-2xl rounded-b-none'
+              ? 'max-h-[88dvh]'
               : 'h-dvh max-h-dvh rounded-none pt-[env(safe-area-inset-top,0px)]'),
         )}
         aria-describedby={undefined}

@@ -10,7 +10,7 @@ describe('AdaptiveSheet', () => {
     cleanup();
   });
 
-  it('рендерит заголовок, описание, содержимое и закрывается по кнопке закрытия и ручке', () => {
+  it('рендерит заголовок и содержимое без лишнего крестика X и закрывается по ручке', () => {
     const onOpenChange = vi.fn();
     render(
       <AdaptiveSheet
@@ -26,30 +26,30 @@ describe('AdaptiveSheet', () => {
     expect(screen.getByText('Фильтры')).toBeTruthy();
     expect(screen.getByText('Выберите параметры')).toBeTruthy();
     expect(screen.getByText('Содержимое шторки')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: ui.common.close }));
-    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(screen.queryByRole('button', { name: ui.common.close })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.dragHandleLabel }));
-    expect(onOpenChange).toHaveBeenCalledTimes(2);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it('закрывается свайпом вниз за верхнюю ручку при смещении >= 72px', async () => {
+  it('закрывается свайпом вниз за верхнюю ручку и из нижней части тела шторки', async () => {
     const onOpenChange = vi.fn();
     render(
       <AdaptiveSheet open onOpenChange={onOpenChange} title="Действия">
-        <span>Контент</span>
+        <div>Нижний пункт меню</div>
       </AdaptiveSheet>,
     );
 
-    const handleBtn = screen.getByRole('button', { name: ui.mobile.sheet.dragHandleLabel });
-    const dragArea = handleBtn.parentElement!;
+    // Свайп вниз прямо из тела шторки (под большим пальцем, не дотягиваясь до верха).
+    const bodyItem = screen.getByText('Нижний пункт меню');
+    const t1 = [{ clientX: 150, clientY: 500 }];
+    const t2 = [{ clientX: 150, clientY: 520 }];
+    const t3 = [{ clientX: 150, clientY: 620 }];
+    fireEvent.touchStart(bodyItem, { touches: t1, changedTouches: t1 });
+    fireEvent.touchMove(bodyItem, { touches: t2, changedTouches: t2 });
+    fireEvent.touchMove(bodyItem, { touches: t3, changedTouches: t3 });
+    fireEvent.touchEnd(bodyItem, { touches: [], changedTouches: t3 });
 
-    fireEvent.pointerDown(dragArea, { clientY: 100, pointerId: 1 });
-    fireEvent.pointerMove(dragArea, { clientY: 190, pointerId: 1 });
-    fireEvent.pointerUp(dragArea, { clientY: 190, pointerId: 1 });
-
-    // Лист доезжает вниз от пальца и только потом закрывается.
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 });

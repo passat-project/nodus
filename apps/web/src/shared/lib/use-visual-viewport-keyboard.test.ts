@@ -38,6 +38,19 @@ describe('use-visual-viewport-keyboard', () => {
     expect(isEditableElement(div)).toBe(false);
   });
 
+  it('определяет открытую клавиатуру через VirtualKeyboard API (overlaysContent) на Chromium Android', () => {
+    const state = computeKeyboardState({
+      layoutHeight: 844,
+      visualHeight: 844,
+      visualOffsetTop: 0,
+      visualScale: 1,
+      baselineHeight: 844,
+      editableFocused: true,
+      virtualKeyboardHeight: 330,
+    });
+    expect(state).toEqual({ insetPx: 330, open: true });
+  });
+
   it('определяет открытую клавиатуру в режиме resizes-visual (Android Chrome и iOS Safari)', () => {
     const state = computeKeyboardState({
       layoutHeight: 844,

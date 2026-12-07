@@ -101,7 +101,7 @@ function DialogContent({
         data-mobile-form={mobile ? '' : undefined}
       >
         {children}
-        {showCloseButton && (
+        {showCloseButton && !mobile && (
           <DialogPrimitive.Close data-slot="dialog-close" data-dialog-close-x="" asChild>
             <Button variant="ghost" className="absolute top-2 right-2" size="icon-sm">
               <XIcon />

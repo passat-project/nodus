@@ -52,6 +52,12 @@
     border-radius: 16px 16px 0 0;
     background: var(--popover);
   }
+  /* Полноэкранный режим формы (например, раскрытое окно создания задачи, #1283). */
+  html:not([data-desktop-shell]) [data-mobile-form][data-mobile-expanded] {
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
   /* При выделенном скролл-теле внешний лист не скроллится — шапка и футер не дёргаются на клавиатуре (#1283). */
   html:not([data-desktop-shell]) [data-mobile-form]:has([data-mobile-form-body]) {
     overflow-y: hidden;
@@ -122,6 +128,25 @@
     :is([data-mobile-form], [data-mobile-form-actions])
     [data-slot='dialog-footer']
     > button:only-child {
+    grid-column: 1 / -1;
+  }
+  /* В формах создания и выбора на телефоне закрытие — свайп вниз и системная «Назад»:
+     дублирующая ghost-кнопка «Отмена» скрывается, а главная кнопка действия растягивается
+     на всю ширину (подтверждения с destructive-кнопкой сохраняют обе кнопки, #1283). */
+  html:not([data-desktop-shell])
+    :is([data-mobile-form], [data-mobile-form-actions])
+    [data-slot='dialog-footer']:not(:has(> [data-variant='destructive'])):has(
+      > [data-slot='button']:not([data-variant='ghost'])
+    )
+    > [data-slot='button'][data-variant='ghost'] {
+    display: none;
+  }
+  html:not([data-desktop-shell])
+    :is([data-mobile-form], [data-mobile-form-actions])
+    [data-slot='dialog-footer']:has(> [data-slot='button'][data-variant='ghost']):not(
+      :has(> [data-variant='destructive'])
+    )
+    > [data-slot='button']:not([data-variant='ghost']) {
     grid-column: 1 / -1;
   }
   html:not([data-desktop-shell]) [data-mobile-people-rows] > button {
