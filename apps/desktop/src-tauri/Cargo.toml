@@ -57,13 +57,18 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # Детектор активности пользователя (#254, модель Telegram): WH_KEYBOARD_LL +
 # WH_MOUSE_LL — клики и клавиши БЕЗ движения мыши (GetLastInputInfo движение
 # не различает). Только флаг «был ввод», ничего не логируется.
-# `Win32_UI_Input_KeyboardAndMouse` нужен ради `SetFocus` — возврат клавиатуры
-# в главный webview после попапа (#709, focus.rs).
+# `Win32_UI_Input_KeyboardAndMouse` — `SetFocus` (#709, focus.rs) и
+# `GetLastInputInfo` (системный таймер бездействия ПК, #1316).
+# `Win32_System_SystemInformation` — `GetTickCount` для расчёта простоя.
+# `Win32_System_RemoteDesktop` — `WTSQuerySessionInformationW` для мгновенного
+# определения блокировки экрана (`Win+L`) и отключения RDP (#1316).
 windows = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_UI_WindowsAndMessaging",
   "Win32_Graphics_Dwm",
   "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_System_SystemInformation",
+  "Win32_System_RemoteDesktop",
 ] }
 # Прогресс скачиваний (#1069): webview2-com уже в дереве (через wry/tauri) —
 # прямая зависимость ради ICoreWebView2DownloadOperation/DownloadStarting,
