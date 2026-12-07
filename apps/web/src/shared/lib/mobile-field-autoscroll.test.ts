@@ -133,7 +133,7 @@ describe('mobile-field-autoscroll', () => {
     controller.release();
   });
 
-  it('высокую форму ужимает над клавиатурой через GPU-подъём футера, а затем бесшовно фиксирует высоту', () => {
+  it('высокую форму ужимает через GPU-подъём футера без clip-path и не теряет фиксацию высоты при sync()', () => {
     vi.useFakeTimers();
     const controller = createSheetKeyboardController({ layoutHeight: () => 800, pan: () => 0 });
     const { sheet, input } = makeSheet(20, 780);
@@ -141,17 +141,19 @@ describe('mobile-field-autoscroll', () => {
     footer.setAttribute('data-slot', 'dialog-footer');
     sheet.appendChild(footer);
 
-    controller.focusIn(input, true, 480);
-    // Во время 220ms движения height остаётся 780px (0 layout-лагов), а верх, clip-path и футер
-    // едут на GPU синхронно: 780 - 468 = 312px.
+    // Тап до выезда клавиатуры (фаза predicted, предсказание 0.56 * 800 = 448 → высота 436).
+    controller.focusIn(input, false, null);
     expect(sheet.style.getPropertyValue('translate')).toBe('0 -8px');
-    expect(sheet.style.getPropertyValue('clip-path')).toBe('inset(0 0 312px 0)');
-    expect(footer.style.getPropertyValue('transform')).toBe('translate3d(0, -312px, 0)');
-
-    // После окончания движения высота фиксируется в 468px, а временные clip-path/transform очищаются.
-    vi.advanceTimersByTime(250);
-    expect(sheet.style.getPropertyValue('height')).toBe('468px');
     expect(sheet.style.getPropertyValue('clip-path')).toBe('');
+    expect(footer.style.getPropertyValue('transform')).toBe('translate3d(0, -344px, 0)');
+
+    // Клавиатура начинает выезжать (sync переводит фазу в open) — commitTimer не должен убиться.
+    vi.advanceTimersByTime(50);
+    controller.sync(450);
+
+    // После окончания движения высота фиксируется в 436px, а transform футера очищается.
+    vi.advanceTimersByTime(220);
+    expect(sheet.style.getPropertyValue('height')).toBe('436px');
     expect(footer.style.getPropertyValue('transform')).toBe('');
 
     controller.release();

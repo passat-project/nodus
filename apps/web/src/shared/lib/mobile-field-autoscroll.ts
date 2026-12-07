@@ -8,7 +8,7 @@ import {
   type SavedStyle,
 } from './mobile-field-scroll.js';
 
-// Прокрутка поля к видимой зоне живёт в mobile-field-scroll.ts (I5); здесь — контроллер шторок.
+// Прокрутка поля к видимой зоне и утилиты живут в mobile-field-scroll.ts (I5); здесь — контроллер шторок.
 export {
   BOTTOM_SHEET_SELECTOR,
   findScrollParent,
@@ -33,21 +33,13 @@ const PREDICT_TIMEOUT_MS = 900;
 const DEFAULT_KEYBOARD_TOP_RATIO = 0.56;
 /** Плавный доезд по кривой, близкой к анимации клавиатуры Android/iOS. */
 const MOVE_EASE = 'cubic-bezier(0.2, 0.8, 0.2, 1)';
-/** Чистый GPU-переход шторки: `height` НЕ анимируется на CPU, чтобы кнопка внизу не пропадала. */
-const SHEET_MOVE_TRANSITION = `translate ${MOVE_MS}ms ${MOVE_EASE}, clip-path ${MOVE_MS}ms ${MOVE_EASE}`;
+/** Чистый GPU-переход: ни `height`, ни `clip-path` не анимируются — кнопка в футере никогда не пропадает. */
+const SHEET_MOVE_TRANSITION = `translate ${MOVE_MS}ms ${MOVE_EASE}`;
 const FOOTER_MOVE_TRANSITION = `transform ${MOVE_MS}ms ${MOVE_EASE}`;
 
 /** Свойства инлайн-стиля, которые контроллер временно перехватывает у шторки и её футера. */
-const LOCKED_PROPS = [
-  'top',
-  'bottom',
-  'height',
-  'max-height',
-  'translate',
-  'clip-path',
-  'transition',
-] as const;
-const FOOTER_LOCKED_PROPS = ['transform', 'transition', 'z-index'] as const;
+const LOCKED_PROPS = ['top', 'bottom', 'height', 'max-height', 'translate', 'transition'] as const;
+const FOOTER_LOCKED_PROPS = ['transform', 'transition', 'z-index', 'will-change'] as const;
 const FOOTER_SELECTOR = '[data-slot="dialog-footer"], [data-sheet-footer]';
 
 /** Состояние шторки на время сеанса клавиатуры. */
@@ -59,8 +51,10 @@ interface SheetLock {
   /** Верх и исходная высота шторки в покое (до клавиатуры), экранные px. */
   screenTop: number;
   height: number;
-  /** Текущая целевая высота шторки (для бесшовной фиксации после GPU-доезда). */
-  currentHeight: number;
+  /** Фактическая высота, стоящая сейчас в `el.style.height` (обновляется только при фиксации). */
+  domHeight: number;
+  /** Целевая высота, к которой сейчас идёт или уже пришёл футер. */
+  targetHeight: number;
   /** Высота layout viewport до тапа — по её возврату панель браузера вернулась. */
   baselineLayout: number;
   prevStyle: SavedStyle;
@@ -71,6 +65,7 @@ interface SheetLock {
   pendingKbTop: number | null;
   timers: Set<number>;
   settleTimer: number;
+  /** Отдельный таймер фиксации `height` после GPU-доезда — не сбрасывается при смене `predicted → open`. */
   commitTimer: number;
 }
 
@@ -90,11 +85,10 @@ const browserEnv: SheetKeyboardEnv = {
  * клавиатура плавно толкает шторку вверх, высокая форма ужимается до места над клавиатурой,
  * а активное поле прокручивается в видимую зону тела формы.
  *
- * Чтобы главная кнопка в футере («Создать» и т.п.) не пропадала и не мерцала при сжатии высокой
- * формы, `height` НЕ анимируется на CPU: во время 220ms движения на GPU синхронно анимируются
- * `translate` шторки, `clip-path` её нижней кромки и `transform` футера — кнопка плавно едет
- * вверх прямо над клавиатурой на 60fps, а по окончании движения `height` фиксируется с нулевым
- * сдвигом (0px) для честного скролла тела формы.
+ * Кнопка в футере («Создать» и т.п.) поднимается ТОЛЬКО на GPU (`translate` шторки + `transform`
+ * футера, без `height`-анимации на CPU и без `clip-path`, обрезавшего кнопку): она остаётся
+ * видимой на каждом кадре пути, а по завершении движения `height` фиксируется с нулевым сдвигом
+ * (`0px`) для честного скролла тела формы.
  */
 export function createSheetKeyboardController(env: SheetKeyboardEnv = browserEnv) {
   let lock: SheetLock | null = null;
@@ -107,19 +101,18 @@ export function createSheetKeyboardController(env: SheetKeyboardEnv = browserEnv
     l.timers.add(id);
   };
 
-  const clearTimers = (l: SheetLock) => {
+  /** Очищает таймеры фазы (predictTimeout / release / autoscroll), не трогая `commitTimer`. */
+  const clearPhaseTimers = (l: SheetLock) => {
     for (const id of l.timers) window.clearTimeout(id);
     l.timers.clear();
     window.clearTimeout(l.settleTimer);
-    window.clearTimeout(l.commitTimer);
   };
 
   const set = (el: HTMLElement, prop: string, value: string) =>
     el.style.setProperty(prop, value, 'important');
 
-  /** Сбрасывает временный GPU-сдвиг футера и clip-path, оставляя шторку в честной высоте. */
-  const clearFooterLift = (l: SheetLock) => {
-    l.el.style.removeProperty('clip-path');
+  /** Сбрасывает временный GPU-сдвиг футера, оставляя его на своей честной позиции внизу формы. */
+  const restoreFooter = (l: SheetLock) => {
     if (l.footer) restoreStyle(l.footer, FOOTER_LOCKED_PROPS, l.prevFooterStyle);
   };
 
@@ -128,9 +121,10 @@ export function createSheetKeyboardController(env: SheetKeyboardEnv = browserEnv
     const l = lock;
     if (!l) return;
     lock = null;
-    clearTimers(l);
+    clearPhaseTimers(l);
+    window.clearTimeout(l.commitTimer);
     restoreStyle(l.el, LOCKED_PROPS, l.prevStyle);
-    if (l.footer) restoreStyle(l.footer, FOOTER_LOCKED_PROPS, l.prevFooterStyle);
+    restoreFooter(l);
   };
 
   /** Компенсация пана visualViewport (мгновенно): шторка остаётся на своей экранной позиции. */
@@ -152,8 +146,8 @@ export function createSheetKeyboardController(env: SheetKeyboardEnv = browserEnv
 
   /**
    * Ставит шторку над клавиатурой с кромкой `kbTop` (экранные px) или возвращает в покой.
-   * При изменении высоты делает бесшовный GPU-переход (FLIP): `translate` + `clip-path` + подъём
-   * футера на `transform`, а `height` фиксирует атомарно по окончании анимации (0px сдвига).
+   * При изменении высоты делает чистый GPU-переход: верх едет через `translate`, футер — через
+   * `transform` (ничем не обрезается), а по окончании движения `height` фиксируется с 0px сдвигом.
    */
   const applyGeometry = (l: SheetLock, kbTop: number | null) => {
     l.appliedKbTop = kbTop;
@@ -161,59 +155,77 @@ export function createSheetKeyboardController(env: SheetKeyboardEnv = browserEnv
     window.clearTimeout(l.commitTimer);
 
     let top = l.screenTop;
-    let targetHeight = l.height;
+    let nextHeight = l.height;
     if (kbTop !== null) {
       const available = kbTop - SAFE_TOP_PX;
       if (l.height <= available) {
         top = Math.min(l.screenTop, kbTop - l.height);
       } else {
-        targetHeight = Math.max(MIN_SHEET_HEIGHT_PX, available);
-        top = kbTop - targetHeight;
+        nextHeight = Math.max(MIN_SHEET_HEIGHT_PX, available);
+        top = kbTop - nextHeight;
       }
     }
 
-    const fromHeight = l.currentHeight;
-    const targetRounded = Math.round(targetHeight);
-    l.currentHeight = targetRounded;
+    const targetRounded = Math.round(nextHeight);
+    l.targetHeight = targetRounded;
     const translateValue = `0 ${Math.round(top - l.screenTop)}px`;
 
-    if (targetRounded === fromHeight) {
+    // Высота уже совпадает с DOM — едет только шторка целиком (чистый GPU `translate`).
+    if (targetRounded === l.domHeight) {
       set(l.el, 'transition', SHEET_MOVE_TRANSITION);
       set(l.el, 'translate', translateValue);
+      if (l.footer && l.footer.style.getPropertyValue('transform')) {
+        set(l.footer, 'transition', FOOTER_MOVE_TRANSITION);
+        set(l.footer, 'transform', 'translate3d(0, 0px, 0)');
+        l.commitTimer = window.setTimeout(() => {
+          if (lock !== l) return;
+          restoreFooter(l);
+        }, MOVE_MS + 16);
+      }
       if (kbTop !== null) scrollActiveField(l, MOVE_MS + 20);
       return;
     }
 
-    const bigHeight = Math.max(fromHeight, targetRounded);
-    const startClip = bigHeight - fromHeight;
-    const endClip = bigHeight - targetRounded;
-
-    // 1. Атомарно ставим большую высоту и компенсируем её clip-path + transform футера (0px сдвига).
-    set(l.el, 'transition', 'none');
-    set(l.el, 'height', `${bigHeight}px`);
-    set(l.el, 'clip-path', `inset(0 0 ${startClip}px 0)`);
-    if (l.footer) {
-      set(l.footer, 'transition', 'none');
-      set(l.footer, 'z-index', '3');
-      set(l.footer, 'transform', `translate3d(0, ${-startClip}px, 0)`);
-    }
-    void l.el.offsetHeight;
-
-    // 2. Едем ТОЛЬКО на GPU: верх (translate), нижняя кромка (clip-path) и кнопка (transform).
-    set(l.el, 'transition', SHEET_MOVE_TRANSITION);
-    set(l.el, 'translate', translateValue);
-    set(l.el, 'clip-path', `inset(0 0 ${endClip}px 0)`);
-    if (l.footer) {
-      set(l.footer, 'transition', FOOTER_MOVE_TRANSITION);
-      set(l.footer, 'transform', `translate3d(0, ${-endClip}px, 0)`);
-    }
-
-    // 3. По окончании движения фиксируем честную высоту (для скролла тела) со сдвигом 0px.
-    l.commitTimer = window.setTimeout(() => {
-      if (lock !== l) return;
+    // Если новая высота БОЛЬШЕ текущей в DOM (например, клавиатура закрывается), расширяем DOM
+    // заранее и удерживаем футер на текущей экранной позиции (сдвиг 0px), затем опускаем на GPU.
+    if (targetRounded > l.domHeight) {
+      const startLift = targetRounded - l.domHeight;
       set(l.el, 'transition', 'none');
       set(l.el, 'height', `${targetRounded}px`);
-      clearFooterLift(l);
+      l.domHeight = targetRounded;
+      if (l.footer) {
+        set(l.footer, 'transition', 'none');
+        set(l.footer, 'z-index', '5');
+        set(l.footer, 'will-change', 'transform');
+        set(l.footer, 'transform', `translate3d(0, ${-startLift}px, 0)`);
+      }
+      void l.el.offsetHeight;
+    } else if (l.footer && !l.footer.style.getPropertyValue('transform')) {
+      // Старт сжатия с места: фиксируем нулевой transform футера, чтобы transition точно пошёл плавно.
+      set(l.footer, 'transition', 'none');
+      set(l.footer, 'z-index', '5');
+      set(l.footer, 'will-change', 'transform');
+      set(l.footer, 'transform', 'translate3d(0, 0px, 0)');
+      void l.footer.offsetHeight;
+    }
+
+    const endLift = l.domHeight - targetRounded;
+    set(l.el, 'transition', SHEET_MOVE_TRANSITION);
+    set(l.el, 'translate', translateValue);
+    if (l.footer) {
+      set(l.footer, 'transition', FOOTER_MOVE_TRANSITION);
+      set(l.footer, 'transform', `translate3d(0, ${-endLift}px, 0)`);
+    }
+
+    // По завершении GPU-движения фиксируем честную высоту в DOM со сдвигом 0px.
+    l.commitTimer = window.setTimeout(() => {
+      if (lock !== l) return;
+      if (l.domHeight !== l.targetHeight) {
+        set(l.el, 'transition', 'none');
+        set(l.el, 'height', `${l.targetHeight}px`);
+        l.domHeight = l.targetHeight;
+      }
+      restoreFooter(l);
       void l.el.offsetHeight;
       set(l.el, 'transition', SHEET_MOVE_TRANSITION);
       if (l.appliedKbTop !== null) scrollActiveField(l, 0);
@@ -226,13 +238,15 @@ export function createSheetKeyboardController(env: SheetKeyboardEnv = browserEnv
     // offsetTop/offsetHeight не учитывают transform (анимация выезда, свайп) — «чистая» геометрия.
     const height = el.offsetHeight;
     if (height <= 0) return null;
+    const rounded = Math.round(height);
     const footer = el.querySelector<HTMLElement>(FOOTER_SELECTOR);
     const l: SheetLock = {
       el,
       footer,
       screenTop: el.offsetTop - env.pan(),
       height,
-      currentHeight: Math.round(height),
+      domHeight: rounded,
+      targetHeight: rounded,
       baselineLayout: env.layoutHeight(),
       prevStyle: captureStyle(el, LOCKED_PROPS),
       prevFooterStyle: footer ? captureStyle(footer, FOOTER_LOCKED_PROPS) : {},
@@ -246,7 +260,7 @@ export function createSheetKeyboardController(env: SheetKeyboardEnv = browserEnv
     set(el, 'transition', 'none');
     set(el, 'bottom', 'auto');
     set(el, 'max-height', 'none');
-    set(el, 'height', `${l.currentHeight}px`);
+    set(el, 'height', `${rounded}px`);
     set(el, 'translate', '0 0');
     applyTop(l);
     // Фиксируем стартовый кадр до запуска transition, чтобы первый подъём тоже шёл плавно (#1283).
@@ -281,7 +295,7 @@ export function createSheetKeyboardController(env: SheetKeyboardEnv = browserEnv
     if (lock && lock.el !== host) release();
 
     if (lock) {
-      clearTimers(lock);
+      clearPhaseTimers(lock);
       if (keyboardOpen && kbTopNow !== null) {
         lock.phase = 'open';
         if (lock.appliedKbTop === null) applyGeometry(lock, kbTopNow);
@@ -341,7 +355,7 @@ export function createSheetKeyboardController(env: SheetKeyboardEnv = browserEnv
     }
 
     if (l.phase !== 'open') {
-      clearTimers(l);
+      clearPhaseTimers(l);
       l.phase = 'open';
     }
     if (l.pendingKbTop !== null && Math.abs(l.pendingKbTop - kbTop) <= 2) return;
