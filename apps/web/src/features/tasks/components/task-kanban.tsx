@@ -22,12 +22,9 @@ import { isFilteringActive, type ActiveListFilter } from '../../../shared/views/
 import { useTaskCardFields } from '../../../shared/views/task-card-fields.js';
 import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
 import { useViewFields } from '../../../shared/views/use-view-fields.js';
-import {
-  KANBAN_RECENT_CLOSED_DAYS,
-  tasksBoardFeedUrl,
-  tasksBoardKey,
-} from '../api/tasks-board-prefetch.js';
+import { tasksBoardFeedUrl, tasksBoardKey } from '../api/tasks-board-prefetch.js';
 import { bumpCountDelta } from '../lib/kanban-count.js';
+import { useKanbanDropTargets } from '../lib/use-kanban-drop-targets.js';
 import { TaskKanbanCard } from './task-kanban-card.js';
 import type { MyTaskRole } from './task-mode-switch.js';
 import { TasksEmpty } from './tasks-empty.js';
@@ -88,7 +85,6 @@ export function TaskKanban({
     mode,
     role: effectiveRole,
     typeId: filterTypeId,
-    recentClosedDays: KANBAN_RECENT_CLOSED_DAYS,
   });
   const stagesReady = Boolean(rawStages && !stagesPlaceholder);
 
@@ -112,6 +108,7 @@ export function TaskKanban({
 
   const query = search?.trim() ?? '';
   const actions = useKanbanActions(columns);
+  const allowedDropRef = useRef<ReadonlySet<string> | null>(null);
 
   const board = useKanbanBoard({
     axis,
@@ -135,7 +132,6 @@ export function TaskKanban({
         cursor,
         limit,
         search: query,
-        recentClosedDays: col?.systemState === 'closed' ? KANBAN_RECENT_CLOSED_DAYS : undefined,
         includePrimaryAction: true,
       });
     },
@@ -145,7 +141,11 @@ export function TaskKanban({
     },
     onMoveCommitted: (fromId, toId) => bump(fromId, toId, 1),
     onMoveRolledBack: (fromId, toId) => bump(fromId, toId, -1),
+    canDropToStage: (stageId) => !allowedDropRef.current || allowedDropRef.current.has(stageId),
   });
+
+  const allowedDropColumns = useKanbanDropTargets(board.activeTask, columns);
+  allowedDropRef.current = allowedDropColumns;
 
   const signature = board.stageList.map((s) => `${s.id}:${s.count}`).join('|');
   const [prevSignature, setPrevSignature] = useState(signature);
@@ -252,7 +252,6 @@ export function TaskKanban({
               stage={stage}
               count={filtering ? cards.length : totalCount}
               total={filtering ? totalCount : undefined}
-              headerHint={stage.systemState === 'closed' ? ui.tasks.recentClosedHint : undefined}
               cardIds={cards.map((t) => t.id)}
               hasNext={
                 display.cursors[stage.id] !== null && display.cursors[stage.id] !== undefined
@@ -261,6 +260,7 @@ export function TaskKanban({
               onLoadMore={board.loadMore}
               emptyLabel={ui.tasks.emptyColumn}
               dropLabel={ui.tasks.dropHere}
+              dropDisabled={Boolean(allowedDropColumns && !allowedDropColumns.has(stage.id))}
               quickAdd={
                 !display.isAllTypes && singleStageId && stage.systemState !== 'closed'
                   ? {

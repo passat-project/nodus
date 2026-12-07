@@ -14,20 +14,17 @@ import { EntityCardList } from '../../../../shared/ui/entity-card-list.js';
 import { CardTabToolbar } from '../../../../shared/ui/entity-card/card-tab-toolbar.js';
 import { identityTone } from '../../../../shared/ui/identity-tone.js';
 import { useTypeSettingsStore } from '../../../../shared/ui/type-settings-store.js';
-import { BulkIsland } from '../../../../shared/views/bulk-island.js';
 import type { FilterFieldDef } from '../../../../shared/views/list-filters.js';
 import { ListToolbar, ListToolbarSummary } from '../../../../shared/views/list-toolbar.js';
 import { useListToolbar } from '../../../../shared/views/use-list-toolbar.js';
-import { useRowSelection } from '../../../../shared/views/use-row-selection.js';
 import { ProcessTypeGlyph } from '../../../../shared/workflow/process-type-icon.js';
 
 const VIEW_KEY = 'processes.type-scope';
 
 /**
- * Вкладка «Где создаётся» типа задачи/письма (#665, ADR-0041 п.9):
+ * Вкладка «Применение» типа задачи/письма (#665, ADR-0041 п.9):
  * список подключённых типов проектов в едином карточном стиле (`EntityCardList`),
- * с пикером подключения, пакетным отключением (`BulkIsland`) и сводкой папок
- * под названием — без лишней таблицы и шестерёнки настройки колонок.
+ * с пикером подключения и сводкой папок — без чекбоксов и нижнего островка.
  */
 export function ProcessTypeCreationTab({ type, canSave }: { type: ProcessType; canSave: boolean }) {
   const projectTypes = useProjectTypes();
@@ -59,8 +56,6 @@ export function ProcessTypeCreationTab({ type, canSave }: { type: ProcessType; c
     () => (projectTypes.data ?? []).filter((item) => item.archivedAt === null && connectedTo(item)),
     [projectTypes.data, connectedTo],
   );
-  const selection = useRowSelection(rows.map((item) => item.id));
-  const selectedRows = rows.filter((item) => selection.selected.has(item.id));
   const [pickerOpen, setPickerOpen] = useState(false);
   const q = toolbar.query.trim().toLowerCase();
   const filtered = useMemo(
@@ -118,7 +113,6 @@ export function ProcessTypeCreationTab({ type, canSave }: { type: ProcessType; c
         itemKey={(projectType) => projectType.id}
         label={ui.automation.creationScope.sectionTitle}
         emptyTitle={q ? ui.automation.entry.searchEmpty : ui.automation.entry.connectedEmpty}
-        selection={selection}
         onOpen={(projectType, rowEl) =>
           openCard({ kind: 'project-type', id: projectType.id }, rowEl.getBoundingClientRect())
         }
@@ -158,23 +152,6 @@ export function ProcessTypeCreationTab({ type, canSave }: { type: ProcessType; c
         ]}
       />
 
-      <BulkIsland
-        visible={canSave && selectedRows.length > 0}
-        count={selectedRows.length}
-        ariaLabel={ui.automation.creationScope.sectionTitle}
-        onClear={selection.clear}
-      >
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            for (const item of selectedRows) setAllowed(item.id, false);
-            selection.clear();
-          }}
-        >
-          {ui.automation.entry.disconnectSelected}
-        </Button>
-      </BulkIsland>
       <CatalogPicker
         title={ui.automation.entry.connectProjectType}
         groups={[{ id: 'project', label: ui.automation.entry.groups.project, items: connectable }]}

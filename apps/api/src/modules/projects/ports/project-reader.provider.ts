@@ -343,9 +343,9 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     }
   }
 
-  async visibilityOf(projectId: string): Promise<'open' | 'secret' | null> {
+  async visibilityOf(projectId: string, tx?: TransactionClient): Promise<'open' | 'secret' | null> {
     if (!(await this.enabled())) return null;
-    const project = await this.projects.findById(projectId);
+    const project = await this.projects.findById(projectId, tx);
     return project ? (project.visibility as 'open' | 'secret') : null;
   }
 

@@ -183,22 +183,14 @@ describe('вкладка «Где создаётся» типа процесса
     expect(screen.getByText(ui.automation.entry.searchEmpty)).toBeTruthy();
   });
 
-  it('чекбоксы вернулись (пакетное отключение), тумблеров и команд «над всеми» нет', () => {
+  it('в списке связей нет чекбоксов, тумблеров и массовых команд — отключение через меню строки', () => {
     setup({ excluded: [P1] });
-    // Строчные чекбоксы есть (заголовочный «выбрать все» + строки).
-    expect(screen.getAllByRole('checkbox').length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
     expect(screen.queryAllByRole('switch')).toHaveLength(0);
     expect(screen.queryAllByRole('button', { name: /^Разрешить|^Запретить/ })).toHaveLength(0);
-    // Пачка: выделили «Тему» — островок с «Отключить выбранные» пишет исключение.
-    fireEvent.click(within(rowOf('Тема')).getByRole('checkbox'));
-    fireEvent.click(screen.getByRole('button', { name: ui.automation.entry.disconnectSelected }));
-    // Исключение ДОПОЛНЯЕТ список: P1 уже был исключён настройкой сета.
-    expect(api.mutate).toHaveBeenCalledWith({
-      typeId: 't1',
-      creation: expect.objectContaining({
-        excludedProjectTypeIds: ['11111111-1111-4111-8111-111111111111', P2],
-      }),
-    });
+    expect(
+      screen.queryByRole('button', { name: ui.automation.entry.disconnectSelected }),
+    ).toBeNull();
   });
 
   it('клик по строке кладёт карточку типа проекта ПОВЕРХ с прямоугольником строки', () => {

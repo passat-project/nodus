@@ -8,9 +8,6 @@ import { kanbanColumnKey } from '../../../shared/lib/board/kanban-column-key.js'
 import { buildSystemStateColumns } from '../../../shared/lib/board/merged-columns.js';
 import { KANBAN_FEED_LIMIT } from '../../../shared/ui/board/kanban-feed-limit.js';
 
-/** Срез этапа «Итог» на канбане (дней с момента завершения, #438). */
-export const KANBAN_RECENT_CLOSED_DAYS = 14;
-
 /** Ключ кэша доски задач по режиму, уточнению роли, типу и поиску (#438). */
 export function tasksBoardKey(params: {
   mode: TaskListMode;
@@ -63,10 +60,7 @@ export function tasksBoardFeedUrl(params: {
  * снятый `prefetchPersonalBoard` (эндпоинты «Моего плана» больше не вызываются).
  */
 export async function prefetchTasksBoard(queryClient: QueryClient): Promise<void> {
-  const stageFilter = {
-    mode: 'all_mine' as const,
-    recentClosedDays: KANBAN_RECENT_CLOSED_DAYS,
-  };
+  const stageFilter = { mode: 'all_mine' as const };
   const stages = await queryClient.fetchQuery(taskStagesOptions(stageFilter)).catch(() => []);
   const columns = buildSystemStateColumns(stages, { hideEmptyClosed: false });
   const board = tasksBoardKey({ mode: 'all_mine' });
@@ -84,8 +78,6 @@ export async function prefetchTasksBoard(queryClient: QueryClient): Promise<void
                   mode: 'all_mine',
                   cursor: null,
                   limit: KANBAN_FEED_LIMIT,
-                  recentClosedDays:
-                    col.systemState === 'closed' ? KANBAN_RECENT_CLOSED_DAYS : undefined,
                   includePrimaryAction: true,
                 }),
               ),

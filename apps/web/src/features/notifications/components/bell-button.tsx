@@ -46,7 +46,7 @@ export function NotificationsBellButton({
           count={attentionCount}
           size="xs"
           tone="danger"
-          className="absolute -top-0.5 -right-0.5"
+          className="absolute -top-1 -right-1"
         />
       ) : null}
       {attentionCount === 0 && lowCount > 0 ? (

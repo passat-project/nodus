@@ -11,11 +11,26 @@ const ROW = {
   id: 't1',
   creatorId: 'alice',
   assigneeId: 'alice',
-  projectId: null,
+  projectId: null as string | null,
   participants: [],
 };
 
-function setup() {
+function setup(
+  overrides: {
+    row?: Partial<typeof ROW>;
+    projects?: Record<string, unknown>;
+  } = {},
+) {
+  const activeRow = { ...ROW, ...overrides.row };
+  const projects = {
+    visibilityOf: vi.fn(async () => 'open'),
+    projectTaskRights: vi.fn(async () => ({ supervisor: false })),
+    assertTaskProjectVisible: vi.fn(async () => void 0),
+    assertProjectAttachable: vi.fn(async () => void 0),
+    assertMembersAllowed: vi.fn(async () => void 0),
+    lockProject: vi.fn(async () => ({ visibility: 'open', status: 'active' })),
+    ...overrides.projects,
+  };
   const engine = {
     execute: vi.fn(async () => ({
       stage: { id: 's2', systemState: 'active', outcome: null },
@@ -27,7 +42,7 @@ function setup() {
     stageKeyAt: vi.fn(async () => 'k1'),
     setStageOrder: vi.fn(async () => void 0),
     lock: vi.fn(async () => void 0),
-    findWithParticipants: vi.fn(async () => ROW),
+    findWithParticipants: vi.fn(async () => activeRow),
   };
   const catalog = {
     findLiveStage: vi.fn(async () => ({
@@ -66,7 +81,7 @@ function setup() {
     { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn(TX)) } as never,
     repo as never,
     {
-      visibleRow: vi.fn(async () => ROW),
+      visibleRow: vi.fn(async () => activeRow),
     } as never,
     {
       listItem: vi.fn(async () => ({ id: 't1' })),
@@ -76,13 +91,13 @@ function setup() {
     writerMock as never,
     formulasMock as never,
     { supplement: vi.fn(async (roles: Set<string>) => roles) } as never,
-    {} as never,
+    projects as never,
     engine as never,
     catalog as never,
     press as never,
     { assertChange: vi.fn(async () => void 0) } as never,
   );
-  return { service, repo, engine, catalog, formulasMock, press, roster: press };
+  return { service, repo, engine, catalog, formulasMock, press, roster: press, projects };
 }
 
 describe('TaskEditService.update: перенос стадии (#402)', () => {
@@ -158,6 +173,55 @@ describe('TaskEditService.update: синхронный пересчёт форм
     expect(order).toEqual(['added', 'removed']);
     expect(kit.press.syncAdded).toHaveBeenCalledWith(TX, 'task', 't1', 'bob');
     expect(kit.press.syncRemoved).toHaveBeenCalledWith(TX, 'task', 't1', ['alice'], USER);
+  });
+});
+
+describe('TaskEditService.update: смена и отвязка проекта (security TOCTOU и архив)', () => {
+  it('лочит исходный и целевой проекты в детерминированном порядке id ASC', async () => {
+    const lockedOrder: string[] = [];
+    const kit = setup({
+      row: { projectId: 'p-b' },
+      projects: {
+        lockProject: vi.fn(async (_tx: unknown, pid: string) => {
+          lockedOrder.push(pid);
+          return { visibility: 'open', status: 'active' };
+        }),
+      },
+    });
+
+    await kit.service.update(USER, 't1', { projectId: 'p-a' });
+    expect(lockedOrder).toEqual(['p-a', 'p-b']);
+  });
+
+  it('TOCTOU: если исходный проект стал секретным к моменту лока в tx — 403 для не-руководителя', async () => {
+    const kit = setup({
+      row: { projectId: 'p-secret' },
+      projects: {
+        // До транзакции проект ещё был open, но под локом в tx уже secret.
+        visibilityOf: vi.fn(async () => 'open'),
+        lockProject: vi.fn(async () => ({ visibility: 'secret', status: 'active' })),
+        projectTaskRights: vi.fn(async () => ({ supervisor: false })),
+      },
+    });
+
+    await expect(kit.service.update(USER, 't1', { projectId: null })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    expect(kit.projects.projectTaskRights).toHaveBeenCalledWith('alice', 'p-secret', TX);
+  });
+
+  it('запрещает отвязку/вынос задачи из архивного проекта (422 VALIDATION_FAILED)', async () => {
+    const kit = setup({
+      row: { projectId: 'p-arch' },
+      projects: {
+        lockProject: vi.fn(async () => ({ visibility: 'open', status: 'archived' })),
+      },
+    });
+
+    await expect(kit.service.update(USER, 't1', { projectId: null })).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED',
+      details: { projectId: 'p-arch' },
+    });
   });
 });
 

@@ -74,7 +74,7 @@ function ChatRailRow({
             size="xs"
             tone="danger"
             aria-label={`${conversation.unreadCount} ${ui.chat.unreadHint}`}
-            className="absolute -top-0.5 -right-0.5 ring-[1.5px] ring-background"
+            className="absolute -top-1 -right-1 ring-[1.5px] ring-background"
           />
         ) : null}
         {peer ? <UserPresenceDot userId={peer.id} size="sm" ring="background" /> : null}

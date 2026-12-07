@@ -51,6 +51,7 @@ export interface TargetPickerState {
   task: TaskListItem;
   stages: TaskStageWithCount[];
   index: number;
+  fromStageId?: string;
   dnd: MoveCallbacks;
 }
 

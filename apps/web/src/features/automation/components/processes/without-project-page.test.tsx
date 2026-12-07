@@ -114,16 +114,13 @@ describe('страница «Без проекта» — список связе
     ).toBeNull();
   });
 
-  it('чекбоксы вернулись (пакетное отключение), тумблеров нет', () => {
-    const { mutate } = setup([TASK('t6', true, { name: 'Быстрая' })]);
-    expect(screen.getAllByRole('checkbox').length).toBeGreaterThan(0);
+  it('в списке связей нет чекбоксов и тумблеров — отключение через меню строки', () => {
+    setup([TASK('t6', true, { name: 'Быстрая' })]);
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
     expect(screen.queryAllByRole('switch')).toHaveLength(0);
-    fireEvent.click(within(rowOf('Быстрая')).getByRole('checkbox'));
-    fireEvent.click(screen.getByRole('button', { name: ui.automation.entry.disconnectSelected }));
-    expect(mutate).toHaveBeenCalledWith({
-      typeId: 't6',
-      creation: expect.objectContaining({ withoutProject: false }),
-    });
+    expect(
+      screen.queryByRole('button', { name: ui.automation.entry.disconnectSelected }),
+    ).toBeNull();
   });
 
   it('клик по строке кладёт карточку типа задачи ПОВЕРХ с прямоугольником строки', () => {

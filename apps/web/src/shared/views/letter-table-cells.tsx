@@ -72,13 +72,16 @@ export function ResponseDeadline({
 }
 
 /** Метка строки «Требует моего действия» (#465): совпадает 1:1 со счётчиком раздела. */
-export function RequiresActionDot() {
+export function RequiresActionDot({ className }: { className?: string } = {}) {
   return (
     <span
       data-testid="letter-action-dot"
       title={ui.letters.journals.requiresMyAction}
       aria-label={ui.letters.journals.requiresMyAction}
-      className="mr-2 inline-block size-2 shrink-0 rounded-full bg-warning align-middle ring-2 ring-warning/25"
+      className={cn(
+        'mr-2 inline-block size-2 shrink-0 rounded-full bg-warning align-middle ring-2 ring-warning/25',
+        className,
+      )}
     />
   );
 }

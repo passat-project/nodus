@@ -59,7 +59,7 @@ export const tasksStrings = {
   fieldNumber: '№',
   fieldType: 'Тип',
   fieldTitle: 'Название',
-  fieldStage: 'Стадия',
+  fieldStage: 'Статус',
   fieldPriority: 'Приоритет',
   fieldUpdated: 'Активность',
   fieldSource: 'Источник',
@@ -256,7 +256,7 @@ export const tasksStrings = {
   /** Системные колонки канбана в режиме «Все типы» (#438): единый строй
    *  состояний («где сейчас задачи»). */
   systemColumns: {
-    backlog: 'В ожидании',
+    backlog: 'Ожидание',
     active: 'В работе',
     paused: 'На паузе',
     done: 'На утверждении',
@@ -271,7 +271,7 @@ export const tasksStrings = {
   scopeMine: 'Мои',
   scopeAll: 'Все доступные',
   scopeHint: 'Все доступные — ваши задачи и задачи подчинённых по оргструктуре',
-  bulkStage: 'Стадия',
+  bulkStage: 'Статус',
   bulkAssignee: 'Ответственный',
   bulkDeadline: 'Срок',
   bulkPriority: 'Приоритет',

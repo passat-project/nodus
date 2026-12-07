@@ -1,15 +1,20 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TaskDetail, WorkflowTransition } from '@nodus/contracts';
+import type { TaskDetail, TaskListItem, WorkflowTransition } from '@nodus/contracts';
 
-const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
+const { apiMock, toastErrorMock } = vi.hoisted(() => ({
+  apiMock: vi.fn(),
+  toastErrorMock: vi.fn(),
+}));
 vi.mock('../../../shared/api-client.js', () => ({ api: apiMock }));
+vi.mock('sonner', () => ({ toast: { error: toastErrorMock, success: vi.fn() } }));
 
-import { runKanbanTransition } from './kanban-action-exec.js';
+import { runKanbanStageMove, runKanbanTransition } from './kanban-action-exec.js';
 
 /** Unit-тесты маршрутизации переходов с канбана (#438): окно, диалог блокировки/обхода, прямой POST. */
 afterEach(() => {
   apiMock.mockReset();
+  toastErrorMock.mockReset();
 });
 
 const DETAIL = {
@@ -90,5 +95,97 @@ describe('runKanbanTransition (#438)', () => {
       body: {},
     });
     expect(refresh).toHaveBeenCalledWith('task-1');
+  });
+});
+
+describe('runKanbanStageMove (DnD по колонкам, #438)', () => {
+  const makeTask = (stageId: string): TaskListItem =>
+    ({
+      id: 'task-1',
+      stage: { id: stageId, name: 'Статус', order: 0, systemState: 'active', color: 'info' },
+    }) as unknown as TaskListItem;
+
+  it('учитывает исходную стадию fromStageId даже после оптимистичной мутации task.stage.id и открывает окно перехода', async () => {
+    const transition = baseTransition({
+      toStageId: 'st-2',
+      form: { enabled: true, sections: [{ kind: 'comment', required: true }] },
+    });
+    apiMock.mockResolvedValueOnce([transition]);
+    const openWindow = vi.fn();
+    const dnd = { onError: vi.fn(), onSettled: vi.fn() };
+
+    // task.stage.id уже оптимистично переписан на st-2, но исходная колонка была st-1.
+    await runKanbanStageMove(
+      makeTask('st-2'),
+      'st-2',
+      0,
+      dnd,
+      {
+        loadDetail: vi.fn().mockResolvedValue(DETAIL),
+        openWindow,
+        openBlockedDialog: vi.fn(),
+        refresh: vi.fn(),
+      },
+      'st-1',
+    );
+
+    expect(apiMock).toHaveBeenCalledWith('/tasks/task-1/transitions');
+    expect(openWindow).toHaveBeenCalledWith({
+      kind: 'transition',
+      task: DETAIL,
+      transition,
+      dnd,
+    });
+    expect(dnd.onError).not.toHaveBeenCalled();
+  });
+
+  it('при перестановке внутри той же стадии шлёт PATCH stageId + index', async () => {
+    apiMock.mockResolvedValueOnce({});
+    const refresh = vi.fn();
+    const dnd = { onError: vi.fn(), onSettled: vi.fn() };
+
+    await runKanbanStageMove(
+      makeTask('st-1'),
+      'st-1',
+      2,
+      dnd,
+      {
+        loadDetail: vi.fn(),
+        openWindow: vi.fn(),
+        openBlockedDialog: vi.fn(),
+        refresh,
+      },
+      'st-1',
+    );
+
+    expect(apiMock).toHaveBeenCalledWith('/tasks/task-1', {
+      method: 'PATCH',
+      body: { stageId: 'st-1', index: 2 },
+    });
+    expect(refresh).toHaveBeenCalledWith('task-1');
+    expect(dnd.onSettled).toHaveBeenCalledTimes(1);
+  });
+
+  it('если перехода в целевую колонку нет — откатывает перенос и показывает ошибку', async () => {
+    apiMock.mockResolvedValueOnce([]);
+    const dnd = { onError: vi.fn(), onSettled: vi.fn() };
+
+    await runKanbanStageMove(
+      makeTask('st-2'),
+      'st-2',
+      0,
+      dnd,
+      {
+        loadDetail: vi.fn(),
+        openWindow: vi.fn(),
+        openBlockedDialog: vi.fn(),
+        refresh: vi.fn(),
+      },
+      'st-1',
+    );
+
+    expect(toastErrorMock).toHaveBeenCalledTimes(1);
+    expect(dnd.onError).toHaveBeenCalledTimes(1);
+    expect(dnd.onSettled).toHaveBeenCalledTimes(1);
   });
 });

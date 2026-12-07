@@ -164,12 +164,14 @@ export function assertTaskRequiredFieldsKept(
   patch: {
     description?: string;
     deadline?: string | Date | null;
+    projectId?: string | null;
     customFields?: Record<string, unknown>;
   },
 ): void {
   const values: Record<string, unknown> = {};
   if (patch.description !== undefined) values.description = patch.description;
   if (patch.deadline !== undefined) values.deadline = patch.deadline;
+  if (patch.projectId !== undefined) values.project = patch.projectId;
   for (const [fieldId, value] of Object.entries(patch.customFields ?? {})) {
     values[`cf.${fieldId}`] = value;
   }

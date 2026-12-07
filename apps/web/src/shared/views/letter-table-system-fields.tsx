@@ -143,13 +143,27 @@ export function makeLetterTableFields({
         const needsAction = !fresh && Boolean(letter.requiresMyAction);
         const glyph = typeGlyphs?.get(letter.typeId) ?? null;
         return (
-          <span className="min-w-0 truncate text-sm" title={letter.subject ?? undefined}>
-            {needsAction ? <RequiresActionDot /> : null}
+          <span className="flex min-w-0 items-center text-sm" title={letter.subject ?? undefined}>
+            {/* Фиксированный слот индикатора (точка непрочитанного / «требует действия»):
+                все значки типов и темы стоят строго на одной вертикали, без сдвига. */}
+            <span
+              aria-hidden={!needsAction && !unread}
+              className="mr-1.5 flex w-2.5 shrink-0 items-center justify-center"
+            >
+              {needsAction ? (
+                <RequiresActionDot className="mr-0" />
+              ) : unread ? (
+                <span
+                  title={ui.letters.list.unreadDot}
+                  className="inline-block size-2 rounded-full bg-info"
+                />
+              ) : null}
+            </span>
             {/* Тип письма — значком перед темой, как тип задачи в её списке. */}
             {glyph ? (
               <ProcessTypeGlyph
                 icon={glyph.icon as ProcessTypeIcon}
-                className="mr-1.5 inline size-3.5 shrink-0 align-middle text-muted-foreground"
+                className="mr-1.5 size-3.5 shrink-0 text-muted-foreground"
                 label={glyph.name}
               />
             ) : null}
@@ -158,19 +172,13 @@ export function makeLetterTableFields({
             {letter.confidential ? (
               <Lock
                 aria-label={ui.letters.confidential.badge}
-                className="mr-1.5 inline size-3 shrink-0 align-middle text-muted-foreground"
+                className="mr-1.5 size-3 shrink-0 text-muted-foreground"
                 strokeWidth={1.75}
-              />
-            ) : null}
-            {unread ? (
-              <span
-                title={ui.letters.list.unreadDot}
-                className="mr-2 inline-block size-2 shrink-0 rounded-full bg-info align-middle"
               />
             ) : null}
             <span
               className={cn(
-                'truncate',
+                'min-w-0 truncate',
                 letter.subject
                   ? unread || needsAction
                     ? 'font-semibold'

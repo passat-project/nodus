@@ -241,12 +241,27 @@ describe('makeLetterTableFields: системные колонки (#632, Р9)',
     ).toBe('Курьер');
   });
 
-  it('тема: замок у конфиденциального, точка и полужирная у непрочитанного «нового»', () => {
-    const fields = makeLetterTableFields({ box: 'new' });
+  it('тема: замок у конфиденциального, фиксированный слот точки слева от значка у «нового»', () => {
+    const fields = makeLetterTableFields({
+      box: 'new',
+      typeGlyphs: new Map([[LETTER_TYPE, { icon: 'file-text', name: letterType.name }]]),
+    });
     const subject = fields.find((field) => field.id === 'subject')!;
-    const unread = subject.render(letterOf({ viewed: false }));
-    expect(render(unread).container.textContent).toContain('О согласовании АР');
-    expect(render(unread).container.querySelector('span.bg-info')).not.toBeNull();
+    const { container: unreadContainer } = render(subject.render(letterOf({ viewed: false })));
+    expect(unreadContainer.textContent).toContain('О согласовании АР');
+    const dot = unreadContainer.querySelector('span.bg-info');
+    const icon = unreadContainer.querySelector('svg');
+    expect(dot).not.toBeNull();
+    expect(icon).not.toBeNull();
+    // Точка непрочитанного письма стоит строго ЛЕВЕЕ значка документа.
+    expect(Boolean(dot!.compareDocumentPosition(icon!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
+      true,
+    );
+    // У прочитанного письма слот ширины w-2.5 сохраняется, чтобы значки всех строк стояли ровно.
+    const { container: readContainer } = render(subject.render(letterOf({ viewed: true })));
+    expect(readContainer.querySelector('span.bg-info')).toBeNull();
+    expect(readContainer.querySelector('span.w-2\\.5')).not.toBeNull();
+
     const confidential = subject.render(letterOf({ confidential: true }));
     expect(render(confidential).container.querySelector('svg[aria-label]')).not.toBeNull();
     expect(textOf('subject', letterOf({ subject: null }))).toBe(ui.letters.noSubject);

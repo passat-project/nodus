@@ -128,6 +128,7 @@ const reopen = (): CatalogTransition => ({
   from: 'cancelled',
   to: 'new',
   display: 'button',
+  intent: 'service',
   rules: { conditions: [creator] },
 });
 
@@ -236,6 +237,7 @@ const STANDARD_WORKFLOW: CatalogWorkflow = {
       from: 'done',
       to: 'in_progress',
       display: 'button',
+      intent: 'service',
       rules: { conditions: [owners] },
     },
     cancel(),

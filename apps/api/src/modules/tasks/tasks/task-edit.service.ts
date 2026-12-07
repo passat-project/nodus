@@ -1,11 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import {
-  ErrorCode,
-  Permission,
-  type AuthUser,
-  type TaskListItem,
-  type TaskUpdateBody,
-} from '@nodus/contracts';
+import { ErrorCode, type AuthUser, type TaskListItem, type TaskUpdateBody } from '@nodus/contracts';
 
 import {
   TransactionRunner,
@@ -29,6 +23,7 @@ import {
 } from '../../custom-fields/ports/formula-title.port.js';
 import { recomputeHiddenTaskTitle } from './task-auto-title.js';
 import { cascadeSubtasksNodeMove } from './task-branch.js';
+import { assertCanLeaveProject, lockAffectedProjects } from './task-project-move.guard.js';
 import type { TaskListRow } from './task-row.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
@@ -109,16 +104,8 @@ export class TaskEditService {
     // Перенос между проектами (#52 Р5): видимость проекту актёру, состав
     // секретного (все люди задачи после правки — участники), не-архивность.
     if (body.projectId !== undefined && body.projectId !== row.projectId) {
-      // Вынос из СЕКРЕТНОГО проекта открывает содержимое всему порталу —
-      // только руководство проекта или project.manage (иначе — эксфильтрация).
       if (row.projectId) {
-        const previous = await this.projects.visibilityOf(row.projectId);
-        if (previous === 'secret') {
-          const rights = await this.projects.projectTaskRights(user.id, row.projectId);
-          if (!rights.supervisor && !user.permissions.includes(Permission.PROJECT_MANAGE)) {
-            throw DomainException.forbidden('Only project management can move a secret task out');
-          }
-        }
+        await assertCanLeaveProject(this.projects, user, row.projectId);
       }
       if (body.projectId) {
         await this.projects.assertTaskProjectVisible(user, body.projectId);
@@ -150,12 +137,10 @@ export class TaskEditService {
     }
 
     await this.txRunner.run(async (tx) => {
-      // Состав перепроверяется под локом проекта (#541) — только когда правка
-      // реально меняет ответственного/проект: заголовок/срок в «наследном»
-      // секретном проекте не должны упираться в чужую роль 422. Лок проекта —
-      // первым шагом, до строки задачи (единый порядок, иначе deadlock 40P01).
-      const lockProjectId = body.projectId !== undefined ? body.projectId : row.projectId;
-      if (lockProjectId) await this.projects.lockProject(tx, lockProjectId);
+      const lockedProjects = await lockAffectedProjects(this.projects, tx, [
+        row.projectId,
+        body.projectId,
+      ]);
       // DATA-01: advisory-лок дерева задач берём ДО построчного лока задачи при смене
       // `parentId` или `nodeId` (каскад подзадач) — исключает AB-BA deadlock 40P01.
       if (body.parentId !== undefined || body.nodeId !== undefined) await this.repo.lockTree(tx);
@@ -196,6 +181,16 @@ export class TaskEditService {
       const changingProject = body.projectId !== undefined && body.projectId !== fresh.projectId;
       const changingAssignee =
         body.assigneeId !== undefined && body.assigneeId !== fresh.assigneeId;
+      // Покидаемый проект перепроверяем ПОД ЛОКОМ внутри tx (защита от TOCTOU и архива).
+      if (changingProject && fresh.projectId) {
+        await assertCanLeaveProject(
+          this.projects,
+          user,
+          fresh.projectId,
+          lockedProjects.get(fresh.projectId),
+          tx,
+        );
+      }
       if (targetProjectId && (changingProject || changingAssignee)) {
         // DATA-02: передаём tx внутрь проверок под FOR UPDATE — не занимаем 2-е соединение пула.
         if (changingProject) {

@@ -115,7 +115,12 @@ describe('TaskKanban — серверный поиск и режимы коло�
 
   it('search уходит в фид колонки и в ветку ключа доски', () => {
     state.stages = sampleStages;
-    render(<TaskKanban mode="my_actions" search="Смета" />);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <TaskKanban mode="my_actions" search="Смета" />
+      </QueryClientProvider>,
+    );
     expect(state.captured).not.toBeNull();
 
     expect(state.captured?.queryKey).toEqual(tasksKeys.kanban('board:my_actions', 'Смета'));
@@ -126,7 +131,12 @@ describe('TaskKanban — серверный поиск и режимы коло�
 
   it('без поиска — канонический ключ и URL без search; для пустой системной колонки возвращает null', () => {
     state.stages = sampleStages;
-    render(<TaskKanban mode="my_actions" />);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <TaskKanban mode="my_actions" />
+      </QueryClientProvider>,
+    );
 
     expect(state.captured?.queryKey).toEqual(tasksKeys.kanban('board:my_actions'));
     expect(state.captured?.feedUrl('system:backlog', 'c-1', 50)).toBe(
@@ -175,8 +185,8 @@ describe('TaskKanban — серверный поиск и режимы коло�
         <TaskKanban mode="my_actions" />
       </QueryClientProvider>,
     );
-    // Системная колонка «В ожидании», а реальный статус «На согласовании» — бейджем на карточке.
-    expect(container.textContent).toContain('В ожидании');
+    // Системная колонка «Ожидание», а реальный статус «На согласовании» — бейджем на карточке.
+    expect(container.textContent).toContain('Ожидание');
     expect(container.querySelector('[data-card-stage-badge]')?.textContent).toContain(
       'На согласовании',
     );

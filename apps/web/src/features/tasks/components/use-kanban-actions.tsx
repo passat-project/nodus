@@ -90,13 +90,26 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
 
   /** Выполнить переход к конкретной стадии (используется DnD). */
   const executeStageMove = useCallback(
-    (task: TaskListItem, targetStageId: string, index: number, dnd: MoveCallbacks) =>
-      runKanbanStageMove(task, targetStageId, index, dnd, {
-        loadDetail,
-        openWindow: openActionWindow,
-        openBlockedDialog: setBlockedDialog,
-        refresh: refreshAfterMutation,
-      }),
+    (
+      task: TaskListItem,
+      targetStageId: string,
+      index: number,
+      dnd: MoveCallbacks,
+      fromStageId?: string,
+    ) =>
+      runKanbanStageMove(
+        task,
+        targetStageId,
+        index,
+        dnd,
+        {
+          loadDetail,
+          openWindow: openActionWindow,
+          openBlockedDialog: setBlockedDialog,
+          refresh: refreshAfterMutation,
+        },
+        fromStageId,
+      ),
     [loadDetail, openActionWindow, refreshAfterMutation],
   );
 
@@ -104,7 +117,7 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
   const handleBoardMove = useCallback(
     (
       task: TaskListItem | undefined,
-      vars: { taskId: string; stageId: string; index: number },
+      vars: { taskId: string; stageId: string; fromStageId?: string; index: number },
       opts: MoveCallbacks,
     ) => {
       if (!task) {
@@ -126,10 +139,16 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
         return;
       }
       if (candidates.length > 1) {
-        setTargetPicker({ task, stages: candidates, index: vars.index, dnd: opts });
+        setTargetPicker({
+          task,
+          stages: candidates,
+          index: vars.index,
+          fromStageId: vars.fromStageId,
+          dnd: opts,
+        });
         return;
       }
-      void executeStageMove(task, candidates[0]!.id, vars.index, opts);
+      void executeStageMove(task, candidates[0]!.id, vars.index, opts, vars.fromStageId);
     },
     [columns, executeStageMove],
   );
@@ -288,7 +307,7 @@ export function useKanbanActions(columns: readonly MergedKanbanColumn[]) {
 
   const pickTargetStage = (picked: TargetPickerState, stageId: string) => {
     setTargetPicker(null);
-    void executeStageMove(picked.task, stageId, picked.index, picked.dnd);
+    void executeStageMove(picked.task, stageId, picked.index, picked.dnd, picked.fromStageId);
   };
 
   const dialogs = (

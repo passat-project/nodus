@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, type CreationFieldSlot, type ProcessType } from '@nodus/contracts';
 
-import { TaskCreatePolicy } from './task-create.policy.js';
+import { assertTaskRequiredFieldsKept, TaskCreatePolicy } from './task-create.policy.js';
 
 /**
  * Политика создания по типу (#432, Р4/Р5): скрытые значения формы важнее
@@ -150,5 +150,20 @@ describe('TaskCreatePolicy.assertComplete (#432, Р5)', () => {
       creationForm: { fields: [], chips: [], hideTitle: true },
     };
     expect(() => policy.assertComplete(hiddenTitleType, { title: '' } as never)).not.toThrow();
+  });
+
+  it('assertTaskRequiredFieldsKept: запрещает очистку обязательного проекта (projectId: null)', () => {
+    const reqProjectType = type([slot({ key: 'project', required: true })]);
+    expect(() => assertTaskRequiredFieldsKept(reqProjectType, { projectId: null })).toThrow(
+      expect.objectContaining({
+        code: ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED,
+        details: { typeId: 'type-1', fields: ['project'], reason: 'clear' },
+      }),
+    );
+    expect(() =>
+      assertTaskRequiredFieldsKept(reqProjectType, {
+        projectId: '33333333-3333-4333-8333-333333333333',
+      }),
+    ).not.toThrow();
   });
 });

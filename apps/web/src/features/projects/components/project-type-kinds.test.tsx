@@ -129,14 +129,14 @@ describe('вкладка «Какие папки здесь бывают» — �
     expect(useTypeSettingsStore.getState().target).toEqual({ kind: 'node-kind', id: KIND_A });
   });
 
-  it('чекбоксы вернулись (пакетное отключение), тумблеров и команд «над всеми» нет', () => {
-    const { update } = setup([KIND_A], true, [], kindsThree);
-    expect(screen.getAllByRole('checkbox').length).toBeGreaterThan(0);
+  it('в списке связей нет чекбоксов, тумблеров и массовых команд — отключение через меню строки', () => {
+    setup([KIND_A], true, [], kindsThree);
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
     expect(screen.queryAllByRole('switch')).toHaveLength(0);
     expect(screen.queryByRole('button', { name: /^Включить все/ })).toBeNull();
-    fireEvent.click(within(rowOf('Комплект')).getByRole('checkbox'));
-    fireEvent.click(screen.getByRole('button', { name: ui.automation.entry.disconnectSelected }));
-    expect(update.mutate).toHaveBeenCalledWith({ id: P1, kindIds: [] });
+    expect(
+      screen.queryByRole('button', { name: ui.automation.entry.disconnectSelected }),
+    ).toBeNull();
   });
 
   it('«⋯» строки: «Настройки типа…» и «Отключить» — тот же стор, что и клик по строке', async () => {

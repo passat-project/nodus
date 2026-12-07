@@ -180,15 +180,13 @@ describe('вкладка «Что здесь можно создавать» —
     );
   });
 
-  it('чекбоксы + островок: «Отключить выбранные» пишет исключения пачкой', () => {
-    const { mutate } = setup(true, [TASK, OFF_TASK]);
-    // Выделим строку «Комплект» чекбоксом строки.
-    fireEvent.click(within(rowOf('Комплект')).getByRole('checkbox'));
-    fireEvent.click(screen.getByRole('button', { name: ui.automation.entry.disconnectSelected }));
-    expect(mutate).toHaveBeenCalledWith({
-      typeId: TASK.id,
-      creation: expect.objectContaining({ excludedProjectTypeIds: [PROJECT_TYPE_ID] }),
-    });
+  it('в списке связей нет чекбоксов и массового островка — отключение через меню строки', () => {
+    setup(true, [TASK, OFF_TASK]);
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+    expect(screen.queryAllByRole('switch')).toHaveLength(0);
+    expect(
+      screen.queryByRole('button', { name: ui.automation.entry.disconnectSelected }),
+    ).toBeNull();
   });
 
   it('без права настройки нет ни пикера, ни «Отключить» в меню', async () => {

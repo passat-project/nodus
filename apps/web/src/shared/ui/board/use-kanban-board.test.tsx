@@ -63,6 +63,7 @@ function stubFeeds(nextPage: () => Promise<Response>) {
 function renderBoard(
   onMove = vi.fn(),
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  canDropToStage?: (stageId: string) => boolean,
 ) {
   return renderHook(
     () =>
@@ -73,6 +74,7 @@ function renderBoard(
         feedUrl: (stageId, cursor, limit) =>
           `/feed?stage=${stageId}&limit=${limit}${cursor ? `&cursor=${cursor}` : ''}`,
         onMove,
+        canDropToStage,
       }),
     { wrapper: makeWrapper(client) },
   );
@@ -110,9 +112,40 @@ describe('useKanbanBoard', () => {
       }),
     ).not.toThrow();
     expect(onMove).toHaveBeenCalledWith(
-      { taskId: 't1', stageId: 'b', index: 0 },
+      { taskId: 't1', fromStageId: 'a', stageId: 'b', index: 0 },
       expect.objectContaining({ onError: expect.any(Function) }),
     );
+  });
+
+  it('canDropToStage: при запрете сброса в колонку B перенос не применяется и onMove не вызывается', async () => {
+    stubFeeds(async () => jsonResponse(200, { items: [], nextCursor: null }));
+    const onMove = vi.fn();
+    const { result } = renderBoard(
+      onMove,
+      new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+      (stageId) => stageId !== 'b',
+    );
+    await waitFor(() => expect(result.current.ready).toBe(true));
+
+    act(() => {
+      result.current.dndHandlers.onDragStart({ active: { id: 't1' } } as unknown as DragStartEvent);
+    });
+    const over = { id: 'b', rect: { top: 0, height: 100 } };
+    act(() => {
+      result.current.dndHandlers.onDragOver({
+        active: { id: 't1', rect: { current: { translated: null } } },
+        over,
+      } as unknown as DragOverEvent);
+    });
+    act(() => {
+      result.current.dndHandlers.onDragEnd({
+        active: { id: 't1' },
+        over,
+      } as unknown as DragEndEvent);
+    });
+
+    expect(onMove).not.toHaveBeenCalled();
+    expect(result.current.items.find((t) => t.id === 't1')?.stage.id).toBe('a');
   });
 
   it('loadMore стабилен между рендерами при инлайн-feedUrl (observer колонки не пересоздаётся)', async () => {

@@ -20,10 +20,13 @@ const tones = {
   bubble: 'bg-bubble-out text-bubble-out-foreground',
 } as const;
 
+// Размеры в px соразмерно px-типографике (globals.css): при --ui-scale 1.25
+// бейджи не раздуваются в огромные квадраты, а (высота - 7px глиф 10px) всегда
+// чётная (и с border 2px, и без него) — сверху и снизу строго равный отступ.
 const sizes = {
-  xs: 'h-[0.875rem] min-w-[0.75rem] px-[3px] text-[10px]',
-  sm: 'h-4 min-w-[0.875rem] px-1 text-[11px]',
-  md: 'h-[1.125rem] min-w-4 px-1 text-xs',
+  xs: 'h-[15px] min-w-[15px] px-[3.5px] text-[10px]',
+  sm: 'h-[17px] min-w-[15px] px-[4px] text-[10px]',
+  md: 'h-[20px] min-w-[18px] px-[5px] text-[12px]',
 } as const;
 
 export function CountBadge({

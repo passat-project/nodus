@@ -33,9 +33,13 @@ export async function runKanbanStageMove(
   index: number,
   dnd: MoveCallbacks,
   ctx: KanbanExecContext,
+  fromStageId?: string,
 ): Promise<void> {
   // Перестановка внутри той же стадии — обычный PATCH stageOrder.
-  if (task.stage.id === targetStageId) {
+  // Сравниваем с исходной стадией до оптимистичного перемещения (`fromStageId`),
+  // иначе `task.stage.id` из обновлённого `board.items` уже равен `targetStageId`.
+  const originStageId = fromStageId ?? task.stage.id;
+  if (originStageId === targetStageId) {
     try {
       await api(`/tasks/${task.id}`, { method: 'PATCH', body: { stageId: targetStageId, index } });
       ctx.refresh(task.id);
@@ -66,7 +70,12 @@ export async function runKanbanStageMove(
       detail.press.entries.length > 0 &&
       match.toStageId === detail.press.stageId,
     );
-    if (route === 'window' || pressReturn) {
+    const needsWindow =
+      route === 'window' ||
+      pressReturn ||
+      Boolean(match.form?.enabled) ||
+      (match.stepInputs?.length ?? 0) > 0;
+    if (needsWindow) {
       ctx.openWindow({ kind: 'transition', task: detail, transition: match, dnd });
       return;
     }

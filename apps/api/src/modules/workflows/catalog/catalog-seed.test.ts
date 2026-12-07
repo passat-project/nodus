@@ -5,7 +5,12 @@ import { catalogUuid } from './catalog-ids.js';
 import { createCatalogRefs } from './catalog-refs.js';
 import type { CatalogRepository } from './catalog.repository.js';
 import { seedActions, seedRules, seedTemplates, type CatalogSeedContext } from './catalog-seed.js';
-import type { CatalogAction, CatalogRule, CatalogTemplate } from './system-catalog.js';
+import {
+  CATALOG_PROCESS_TYPES,
+  type CatalogAction,
+  type CatalogRule,
+  type CatalogTemplate,
+} from './system-catalog.js';
 
 /** Чистая БД-мока засева содержимого каталога (#463): строк нет, всё
  *  создаётся; ссылки по кодам — свой маршрут письма. */
@@ -241,5 +246,18 @@ describe('засев шаблонов задач типа (#436)', () => {
       },
     });
     expect(repo.upsertTemplate.mock.calls[1]![1]).toEqual(first);
+  });
+});
+
+describe('системный каталог задач: переходы возврата из архива (#377)', () => {
+  it('в стандартном и быстром маршрутах «Возобновить» (return_done) и «Восстановить» (reopen) — служебные', () => {
+    for (const code of ['task.default', 'task.quick'] as const) {
+      const entry = CATALOG_PROCESS_TYPES.find((item) => item.workflow.code === code);
+      expect(entry).toBeDefined();
+      const returnDone = entry!.workflow.transitions.find((t) => t.code === 'return_done');
+      const reopen = entry!.workflow.transitions.find((t) => t.code === 'reopen');
+      expect(returnDone?.intent).toBe('service');
+      expect(reopen?.intent).toBe('service');
+    }
   });
 });

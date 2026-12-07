@@ -31,9 +31,7 @@ export function CardDataColumn({
       )}
     >
       {gutter ? <div className="absolute top-6 left-[1.625rem]">{gutter}</div> : null}
-      <div className={cn('mx-auto max-w-4xl pb-4 @max-[55rem]:max-w-[28rem]', gutter && 'pl-16')}>
-        {children}
-      </div>
+      <div className={cn('mx-auto max-w-4xl pb-4', gutter && 'pl-16')}>{children}</div>
     </div>
   );
 }

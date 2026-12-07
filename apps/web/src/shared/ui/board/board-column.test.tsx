@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { BoardColumn } from './board-column.js';
 
-function renderColumn(props: { count: number; cardIds: string[] }) {
+function renderColumn(props: { count: number; cardIds: string[]; dropDisabled?: boolean }) {
   return render(
     <DndContext>
       <BoardColumn
@@ -15,6 +15,7 @@ function renderColumn(props: { count: number; cardIds: string[] }) {
         hasNext={false}
         loadingMore={false}
         onLoadMore={() => undefined}
+        dropDisabled={props.dropDisabled}
         emptyLabel="Нет задач"
         dropLabel="Отпустите здесь"
       >
@@ -38,6 +39,14 @@ describe('BoardColumn — заглушка пустой колонки', () => {
     renderColumn({ count: 0, cardIds: ['t1'] });
     expect(screen.getByText('t1')).not.toBeNull();
     expect(screen.queryByText('Нет задач')).toBeNull();
+  });
+
+  it('при dropDisabled колонка визуально приглушена и не принимает сброс карточки', () => {
+    const { container } = renderColumn({ count: 1, cardIds: ['t1'], dropDisabled: true });
+    const column = container.firstElementChild as HTMLElement;
+    expect(column.className).toContain('opacity-40');
+    expect(column.className).toContain('grayscale');
+    expect(column.className).toContain('pointer-events-none');
   });
 });
 

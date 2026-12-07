@@ -15,20 +15,18 @@ import { EntityCardList } from '../../../../shared/ui/entity-card-list.js';
 import { PanelNote } from '../../../../shared/ui/panel/panel-kit.js';
 import { TypeCardFrame } from '../../../../shared/ui/type-card-frame.js';
 import { useTypeSettingsStore } from '../../../../shared/ui/type-settings-store.js';
-import { BulkIsland } from '../../../../shared/views/bulk-island.js';
 import type { FilterFieldDef } from '../../../../shared/views/list-filters.js';
 import { ListToolbar, ListToolbarSummary } from '../../../../shared/views/list-toolbar.js';
 import { useListToolbar } from '../../../../shared/views/use-list-toolbar.js';
-import { useRowSelection } from '../../../../shared/views/use-row-selection.js';
 import { ProcessTypeGlyph } from '../../../../shared/workflow/process-type-icon.js';
 import { typeToneOf } from '../../../../shared/workflow/type-tone.js';
 
 const VIEW_KEY = 'processes.no-project';
 
 /**
- * «Без проекта» в разделе «Процессы» (#857, единый карточный стиль
+ * «Вне проекта» в разделе «Процессы» (#857, единый карточный стиль
  * списочных сущностей): список подключённых типов задач (`EntityCardList`),
- * с пикером подключения, пакетным отключением (`BulkIsland`) и меню строки.
+ * с пикером подключения и меню строки — без чекбоксов и нижнего островка.
  */
 export function WithoutProjectPage({ canManage }: { canManage: boolean }) {
   const tasks = useLiveProcessTypes('task');
@@ -42,8 +40,6 @@ export function WithoutProjectPage({ canManage }: { canManage: boolean }) {
     () => rows.filter((type) => typeConfigOf(type).creation.withoutProject),
     [rows],
   );
-  const selection = useRowSelection(connected.map((type) => type.id));
-  const selectedRows = connected.filter((type) => selection.selected.has(type.id));
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const connectable = useMemo(
@@ -115,7 +111,6 @@ export function WithoutProjectPage({ canManage }: { canManage: boolean }) {
           itemKey={(type) => type.id}
           label={ui.automation.creationScope.tasksGroup}
           emptyTitle={q ? ui.automation.entry.searchEmpty : ui.automation.entry.connectedEmpty}
-          selection={selection}
           onOpen={(type, rowEl) =>
             openCard({ kind: 'process-type', id: type.id }, rowEl.getBoundingClientRect())
           }
@@ -155,23 +150,6 @@ export function WithoutProjectPage({ canManage }: { canManage: boolean }) {
           ]}
         />
 
-        <BulkIsland
-          visible={canManage && selectedRows.length > 0}
-          count={selectedRows.length}
-          ariaLabel={ui.automation.creationScope.tasksGroup}
-          onClear={selection.clear}
-        >
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              for (const item of selectedRows) setAllowed(item, false);
-              selection.clear();
-            }}
-          >
-            {ui.automation.entry.disconnectSelected}
-          </Button>
-        </BulkIsland>
         <CatalogPicker
           title={ui.automation.entry.connectTaskType}
           groups={[{ id: 'task', label: ui.automation.entry.groups.task, items: connectable }]}

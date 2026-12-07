@@ -87,6 +87,11 @@ export function awaitingTargets(
   const pressIds = options.pressTransitionIds ?? new Set<string>();
   const stageStates = new Map(workflow.stages.map((s) => [s.id, s.systemState]));
   const currentState = stageStates.get(stageId);
+  // Завершённая/отменённая запись никогда не должна требовать действия пользователя
+  // (кнопки «Возобновить» / «Восстановить» — возврат из архива, не входящее действие).
+  if (currentState && isFinalState(currentState)) {
+    return { roles: [], deciderSources: [] };
+  }
   const roles = new Set<WorkflowActorRole>();
   const deciderSources: DeciderSource[] = [];
 

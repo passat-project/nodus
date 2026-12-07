@@ -130,8 +130,8 @@ export interface ProjectReader {
     projectId: string,
   ): Promise<{ visibility: 'open' | 'secret'; status: string } | null>;
 
-  /** Видимость проекта (для гейта выноса задачи из секретного). */
-  visibilityOf(projectId: string): Promise<'open' | 'secret' | null>;
+  /** Видимость проекта (для гейта выноса задачи и фильтрации аудитории событий секретного проекта). */
+  visibilityOf(projectId: string, tx?: TransactionClient): Promise<'open' | 'secret' | null>;
 
   /** Роли сотрудника в проектах (#433): источник решающих «роль в проекте».
    *  `participant` объединяет `task` и `member`; нет строки — роли нет. */

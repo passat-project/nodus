@@ -52,6 +52,8 @@ const BOARD_AUTO_SCROLL: AutoScrollOptions = {
 export interface KanbanMoveVars {
   taskId: string;
   stageId: string;
+  /** Исходный id стадии задачи до оптимистичного перемещения по доске. */
+  fromStageId?: string;
   index: number;
 }
 
@@ -75,6 +77,8 @@ interface UseKanbanBoardParams<S extends TaskStage> {
    *  переносе и его откате; проектная доска не передаёт). */
   onMoveCommitted?: (fromStageId: string, toStageId: string) => void;
   onMoveRolledBack?: (fromStageId: string, toStageId: string) => void;
+  /** Проверка допустимости колонки для сброса текущей перетаскиваемой карточки. */
+  canDropToStage?: (stageId: string) => boolean;
 }
 
 /**
@@ -102,6 +106,7 @@ export function useKanbanBoard<S extends TaskStage>({
   onMove,
   onMoveCommitted,
   onMoveRolledBack,
+  canDropToStage,
 }: UseKanbanBoardParams<S>) {
   const queryClient = useQueryClient();
   const [board, setBoard] = useState<TaskListItem[] | null>(null);
@@ -222,6 +227,7 @@ export function useKanbanBoard<S extends TaskStage>({
     if (!over) return;
     const overStage = stageOf(over.id);
     if (!overStage) return;
+    if (canDropToStage && !canDropToStage(overStage.id)) return;
     const activeStage = stageOf(active.id);
     const crossColumn = activeStage?.id !== overStage.id;
     const column = childrenOf(overStage.id);
@@ -309,7 +315,12 @@ export function useKanbanBoard<S extends TaskStage>({
       syncLock();
     };
     onMove(
-      { taskId: task.id, stageId: finalStage.id, index },
+      {
+        taskId: task.id,
+        stageId: finalStage.id,
+        fromStageId: before?.stage.id ?? task.stage.id,
+        index,
+      },
       {
         onError: () => {
           settle();

@@ -216,7 +216,7 @@ export function TransitionPanel({
       <PanelField label={ui.automation.panel.display}>
         <Segmented
           layout="grid"
-          className="[&_button]:px-4"
+          className="w-full"
           value={displayValue}
           disabled={readOnly}
           options={DISPLAYS.map((d) => ({

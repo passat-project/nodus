@@ -18,17 +18,16 @@ import { memo, useState } from 'react';
 import type { TaskDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { TaskLockBadge } from '../../../shared/forms/field-lock-ui.js';
 import { formatDateTime } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { EntityFields, type EntityFieldDef } from '../../../shared/ui/entity-fields.js';
-import { identityTone } from '../../../shared/ui/identity-tone.js';
 import type { TaskCardLayoutView } from '../lib/task-card-type-layout.js';
 import { TaskDeadlineField, TaskPlannedField, TaskPriorityField } from './task-field-editors.js';
 import { TaskChangeTypeDialog } from './task-change-type-dialog.js';
 import { TaskAssigneeField, TaskPeopleField } from './task-people-field.js';
+import { TaskProjectField } from './task-project-field.js';
 import { TaskStageField } from './task-stage-controls.js';
 import { TaskSpentField } from './task-time.js';
 
@@ -52,7 +51,6 @@ export const TaskFields = memo(function TaskFields({
   /** Переход к подзадаче из окна причин перехода (#391). */
   onOpenSubtask?: (id: string) => void;
 }) {
-  const openCard = useOpenCard();
   const stageReadOnlySet = new Set(task.stageReadOnlyKeys ?? []);
   /** Задача с выключенной правкой конкретного поля, если оно read-only на статусе (#557). */
   const taskForField = (key: string): TaskDetail =>
@@ -83,23 +81,14 @@ export const TaskFields = memo(function TaskFields({
     key: 'project',
     icon: <FolderKanban className="size-3.5" />,
     label: ui.tasks.project,
-    render: () =>
-      task.project ? (
-        <button
-          type="button"
-          title={task.project.name}
-          className="flex min-w-0 items-center gap-1.5 text-sm text-info hover:underline"
-          onClick={() => openCard({ kind: 'project', id: task.project?.id ?? '' })}
-        >
-          <span
-            aria-hidden
-            className={`size-1.5 shrink-0 rounded-full ${identityTone[task.project.color].dot}`}
-          />
-          <span className="truncate">{task.project.name}</span>
-        </button>
-      ) : (
-        ui.common.notSet
-      ),
+    labelAddon: lockAddon('project'),
+    render: () => (
+      <TaskProjectField
+        task={taskForField('project')}
+        required={layout.isRequired('project')}
+        lock={lockOf('project')}
+      />
+    ),
   };
   // Тип задачи (ADR-0020): ступень 1 — один системный «Задача»; смена типа
   // = смена маршрута — придёт со ступенью 2 вместе с редактором схем.

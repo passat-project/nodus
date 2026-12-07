@@ -7,12 +7,7 @@ import { taskStagesOptions } from '../../../shared/api/task-stages.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { kanbanColumnKey } from '../../../shared/lib/board/kanban-column-key.js';
 import { KANBAN_FEED_LIMIT } from '../../../shared/ui/board/kanban-feed-limit.js';
-import {
-  KANBAN_RECENT_CLOSED_DAYS,
-  prefetchTasksBoard,
-  tasksBoardFeedUrl,
-  tasksBoardKey,
-} from './tasks-board-prefetch.js';
+import { prefetchTasksBoard, tasksBoardFeedUrl, tasksBoardKey } from './tasks-board-prefetch.js';
 
 vi.mock('../../../shared/api-client.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../shared/api-client.js')>()),
@@ -56,7 +51,6 @@ const stages: TaskStageWithCount[] = [
 
 const stageFilter = {
   mode: 'all_mine' as const,
-  recentClosedDays: KANBAN_RECENT_CLOSED_DAYS,
 };
 
 /** Ключ кэша первой страницы колонки доски «Все мои». */
@@ -95,12 +89,8 @@ describe('предзагрузка канбана «Все мои» (#438, #1051
       client.getQueryData<{ items: { id: string }[] }>(columnKey('system:active'))?.items[0]?.id,
     ).toBe(s1Url);
     expect(client.getQueryData(columnKey('system:done'))).toBeDefined();
-    // Колонки грузятся после каталога стадий, с единым фильтром режима all_mine.
-    expect(urls()).toEqual([
-      `/tasks/stages?mode=all_mine&recentClosedDays=${KANBAN_RECENT_CLOSED_DAYS}`,
-      s1Url,
-      s2Url,
-    ]);
+    // Колонки грузятся после каталога стадий, с единым фильтром режима all_mine без скрытого среза по дням.
+    expect(urls()).toEqual(['/tasks/stages?mode=all_mine', s1Url, s2Url]);
   });
 
   it('свежие данные не перезапрашиваются: повторный прогрев ничего не стоит', async () => {

@@ -101,7 +101,7 @@ describe('бар рамы маршрута: «слева добавлять, с�
     expect(host('tools').contains(transition)).toBe(true);
   });
 
-  it('две ступени: полная подпись от 1120px, ниже — знак действия; имя и title всегда полные', () => {
+  it('две ступени: полная подпись от 860px, ниже — знак действия; имя и title всегда полные', () => {
     setup({ dirty: true });
     const stage = screen.getByRole('button', { name: ui.automation.addStage });
     const transition = screen.getByRole('button', { name: ui.automation.addTransitionLabel });
@@ -111,11 +111,10 @@ describe('бар рамы маршрута: «слева добавлять, с�
     ] as const) {
       expect(tool.getAttribute('aria-label')).toBe(full);
       expect(tool.getAttribute('title')).toBe(full);
-      // Подпись — только от 1120px: на рабочей ширине владельца (1536, рама
-      // 766px) подпись со знаком отрезала третью вкладку.
+      // Подпись видна, пока кнопки помещаются с короткими вкладками (от 860px).
       expect(
         [...tool.querySelectorAll('span')].map((span) => [span.textContent, span.className]),
-      ).toEqual([[full, 'hidden @min-[1120px]:inline']]);
+      ).toEqual([[full, 'hidden @min-[860px]:inline']]);
     }
     // У каждого инструмента строго ОДНА иконка: «+» — новый статус, «⇄» — переход
     // (никаких двойных иконок на узкой или широкой ступени).

@@ -43,6 +43,7 @@ export function BoardColumn({
   quickAdd,
   emptyLabel,
   dropLabel,
+  dropDisabled = false,
   children,
 }: {
   stage: BoardColumnStage;
@@ -67,11 +68,14 @@ export function BoardColumn({
   };
   emptyLabel: string;
   dropLabel: string;
+  /** Колонка недоступна для сброса текущей перетаскиваемой карточки — приглушается. */
+  dropDisabled?: boolean;
   children: ReactNode;
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: stage.id });
+  const { setNodeRef, isOver } = useDroppable({ id: stage.id, disabled: dropDisabled });
   const { over } = useDndContext();
-  const overInColumn = isOver || (over !== null && cardIds.includes(String(over.id)));
+  const overInColumn =
+    !dropDisabled && (isOver || (over !== null && cardIds.includes(String(over.id))));
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const [addingCard, setAddingCard] = useState(false);
@@ -104,10 +108,11 @@ export function BoardColumn({
       ref={setNodeRef}
       aria-label={stage.name}
       className={cn(
-        'flex h-full flex-col rounded-lg transition-colors',
+        'flex h-full flex-col rounded-lg transition-[background-color,opacity,filter]',
         BOARD_COLUMN_CLASS,
         tone.tint,
         overInColumn && 'bg-accent/25',
+        dropDisabled && 'pointer-events-none opacity-40 grayscale',
       )}
     >
       {/* Фиксированная высота шапки (h-7 shrink-0): наличие/отсутствие кнопки «+»

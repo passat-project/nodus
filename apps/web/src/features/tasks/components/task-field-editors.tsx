@@ -1,6 +1,6 @@
 import { Check, ChevronDown } from 'lucide-react';
 import { useState } from 'react';
-import type { TaskDetail, TaskPriority } from '@nodus/contracts';
+import type { StageColor, TaskDetail, TaskPriority } from '@nodus/contracts';
 import { isOpenState, taskPrioritySchema, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -17,16 +17,16 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
-import { NodeChip } from '@nodus/ui/components/node-chip';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useFieldLock } from '../../../shared/forms/field-lock-ui.js';
 import { formatDuration } from '../../../shared/lib/minutes.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
+import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
 import { DeadlineChip } from '../../../shared/ui/deadline-chip.js';
 import { DurationInput } from '../../../shared/ui/duration-input.js';
-import { priorityTone } from '../../../shared/views/task-table-fields.js';
 import { useShiftSubtaskDeadlines, useUpdateTask } from '../api/task-edit-api.js';
 import type { TaskFieldLock } from '@nodus/contracts';
 
@@ -34,6 +34,18 @@ import type { TaskFieldLock } from '@nodus/contracts';
  *  канон полей-строк карточки). */
 const valueButton =
   '-mx-1 inline-flex h-6 max-w-full items-center gap-1 rounded-md px-1 transition-colors hover:bg-accent';
+
+/** Единый крупный чип в рамочке для полей-перечислений карточки (как у «Статуса»). */
+const valueChip =
+  'inline-flex h-6 max-w-full items-center gap-1.5 rounded border px-1.5 font-mono text-label font-medium tracking-[0.08em] transition-colors';
+
+/** Цвет приоритета в общей палитре чипов/точек `stageTone`. */
+const priorityStageColor: Record<TaskPriority, StageColor> = {
+  low: 'neutral',
+  normal: 'info',
+  high: 'warning',
+  urgent: 'danger',
+};
 
 /** Срок: чип — триггер календаря (DateTimePicker). Сдвиг срока родителя
  *  предлагает сдвинуть сроки открытых подзадач на тот же интервал (каскад
@@ -120,16 +132,29 @@ export function TaskPriorityField({ task, lock }: { task: TaskDetail; lock?: Tas
   const [sheetOpen, setSheetOpen] = useState(false);
   const update = useUpdateTask(task.id);
   const { editable, request, dialog } = useFieldLock(lock);
-  const chip = (
-    <NodeChip tone={priorityTone[task.priority]}>{ui.tasks.priority[task.priority]}</NodeChip>
-  );
-  if (!task.access.canEdit || !editable) return chip;
+  const tone = stageTone[priorityStageColor[task.priority]];
+  const label = ui.tasks.priority[task.priority];
+
+  if (!task.access.canEdit || !editable) {
+    return (
+      <span className={cn(valueChip, tone.chip)}>
+        <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', tone.dot)} />
+        <span className="truncate">{label}</span>
+      </span>
+    );
+  }
 
   const pickPriority = (p: TaskPriority) => {
     setSheetOpen(false);
     if (p === task.priority) return;
     request((reason) => update.mutate({ priority: p, ...(reason ? { lockReason: reason } : {}) }));
   };
+
+  const triggerClass = cn(
+    valueChip,
+    tone.chip,
+    'cursor-pointer hover:brightness-125 data-[state=open]:brightness-125',
+  );
 
   if (isMobile) {
     return (
@@ -139,10 +164,11 @@ export function TaskPriorityField({ task, lock }: { task: TaskDetail; lock?: Tas
           type="button"
           aria-label={ui.tasks.fieldPriority}
           onClick={() => setSheetOpen(true)}
-          className={valueButton}
+          className={triggerClass}
         >
-          {chip}
-          <ChevronDown className="size-3 text-muted-foreground" strokeWidth={1.75} />
+          <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', tone.dot)} />
+          <span className="truncate">{label}</span>
+          <ChevronDown className="size-3 shrink-0 opacity-70" strokeWidth={1.75} />
         </button>
         <AdaptiveSheet
           open={sheetOpen}
@@ -150,17 +176,23 @@ export function TaskPriorityField({ task, lock }: { task: TaskDetail; lock?: Tas
           title={ui.mobile.sheet.priorityTitle}
         >
           <div className="flex flex-col gap-0.5 p-2">
-            {taskPrioritySchema.options.map((p: TaskPriority) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => pickPriority(p)}
-                className="flex min-h-12 w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left active:bg-accent"
-              >
-                <NodeChip tone={priorityTone[p]}>{ui.tasks.priority[p]}</NodeChip>
-                {p === task.priority ? <Check className="size-4 text-primary" /> : null}
-              </button>
-            ))}
+            {taskPrioritySchema.options.map((p: TaskPriority) => {
+              const pTone = stageTone[priorityStageColor[p]];
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => pickPriority(p)}
+                  className="flex min-h-12 w-full items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
+                >
+                  <span aria-hidden className={cn('size-2 shrink-0 rounded-full', pTone.dot)} />
+                  <span className="min-w-0 flex-1 truncate">{ui.tasks.priority[p]}</span>
+                  {p === task.priority ? (
+                    <Check className="size-4 shrink-0 text-primary" strokeWidth={2} />
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
         </AdaptiveSheet>
       </>
@@ -171,16 +203,24 @@ export function TaskPriorityField({ task, lock }: { task: TaskDetail; lock?: Tas
     <>
       {dialog}
       <DropdownMenu>
-        <DropdownMenuTrigger aria-label={ui.tasks.fieldPriority} className={valueButton}>
-          {chip}
-          <ChevronDown className="size-3 text-muted-foreground" strokeWidth={1.75} />
+        <DropdownMenuTrigger aria-label={ui.tasks.fieldPriority} className={triggerClass}>
+          <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', tone.dot)} />
+          <span className="truncate">{label}</span>
+          <ChevronDown className="size-3 shrink-0 opacity-70" strokeWidth={1.75} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-44">
-          {taskPrioritySchema.options.map((p: TaskPriority) => (
-            <DropdownMenuItem key={p} onSelect={() => pickPriority(p)}>
-              <NodeChip tone={priorityTone[p]}>{ui.tasks.priority[p]}</NodeChip>
-            </DropdownMenuItem>
-          ))}
+          {taskPrioritySchema.options.map((p: TaskPriority) => {
+            const pTone = stageTone[priorityStageColor[p]];
+            return (
+              <DropdownMenuItem key={p} onSelect={() => pickPriority(p)}>
+                <span aria-hidden className={cn('size-2 shrink-0 rounded-full', pTone.dot)} />
+                <span className="truncate">{ui.tasks.priority[p]}</span>
+                {p === task.priority ? (
+                  <Check className="ml-auto size-3.5 shrink-0 text-port" strokeWidth={2} />
+                ) : null}
+              </DropdownMenuItem>
+            );
+          })}
         </DropdownMenuContent>
       </DropdownMenu>
     </>

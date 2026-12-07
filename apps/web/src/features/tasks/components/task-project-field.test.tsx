@@ -1,0 +1,132 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { TaskDetail, TaskFieldLock } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
+
+const { openCardMock, updateMock } = vi.hoisted(() => ({
+  openCardMock: vi.fn(),
+  updateMock: vi.fn(),
+}));
+
+vi.mock('../../../app/shell/use-card-stack.js', () => ({
+  useOpenCard: () => openCardMock,
+}));
+
+vi.mock('../api/task-edit-api.js', () => ({
+  useUpdateTask: () => ({ mutate: updateMock, isPending: false }),
+}));
+
+vi.mock('../../../shared/ui/project-picker.js', () => ({
+  ProjectPicker: ({
+    children,
+    onChange,
+  }: {
+    children: React.ReactNode;
+    onChange: (next: string | undefined) => void;
+  }) => (
+    <div>
+      {children}
+      <button type="button" onClick={() => onChange('proj-2')}>
+        pick-project-2
+      </button>
+      <button type="button" onClick={() => onChange(undefined)}>
+        clear-project
+      </button>
+    </div>
+  ),
+}));
+
+import { TaskProjectField } from './task-project-field.js';
+
+/** Unit-тесты поля «Проект» в карточке задачи: просмотр, выбор, смена, отвязка и блокировка поля. */
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+const PROJECT_A = { id: 'proj-1', name: 'Договор «Пассат»', color: 'blue' as const };
+
+/** Собирает минимальную карточку задачи для тестов поля проекта. */
+function makeTask(overrides: Record<string, unknown> = {}): TaskDetail {
+  return {
+    id: 'task-1',
+    project: PROJECT_A,
+    access: { canEdit: true },
+    ...overrides,
+  } as unknown as TaskDetail;
+}
+
+/** Создаёт описание замка поля проекта с возможностью правки по причине. */
+const makeLock = (overrides: Partial<TaskFieldLock> = {}): TaskFieldLock => ({
+  key: 'project',
+  editors: 'owners',
+  lockedAt: '2026-12-01T10:00:00.000Z',
+  lockedBy: null,
+  source: { kind: 'creation' },
+  canEdit: true,
+  ...overrides,
+});
+
+describe('TaskProjectField', () => {
+  it('без права правки открывает карточку проекта по клику, без пикера и кнопки сброса', () => {
+    render(<TaskProjectField task={makeTask({ access: { canEdit: false } })} />);
+
+    fireEvent.click(screen.getByRole('button', { name: PROJECT_A.name }));
+    expect(openCardMock).toHaveBeenCalledWith({ kind: 'project', id: PROJECT_A.id });
+    expect(screen.queryByRole('button', { name: 'pick-project-2' })).toBeNull();
+    expect(screen.queryByRole('button', { name: ui.filters.reset })).toBeNull();
+  });
+
+  it('без права правки и без проекта показывает «Не задано» текстом', () => {
+    render(<TaskProjectField task={makeTask({ project: null, access: { canEdit: false } })} />);
+
+    expect(screen.getByText(ui.common.notSet)).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('у задачи без проекта позволяет выбрать проект; выбор того же пустого значения не шлёт запрос', () => {
+    render(<TaskProjectField task={makeTask({ project: null })} />);
+
+    expect(screen.getByText(ui.common.notSet)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'clear-project' }));
+    expect(updateMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'pick-project-2' }));
+    expect(updateMock).toHaveBeenCalledWith({ projectId: 'proj-2' });
+  });
+
+  it('у задачи с проектом позволяет сменить проект и отвязать его, если поле не обязательно', () => {
+    render(<TaskProjectField task={makeTask()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'pick-project-2' }));
+    expect(updateMock).toHaveBeenCalledWith({ projectId: 'proj-2' });
+
+    fireEvent.click(screen.getByRole('button', { name: ui.filters.reset }));
+    expect(updateMock).toHaveBeenLastCalledWith({ projectId: null });
+  });
+
+  it('при required=true скрывает кнопку отвязки и игнорирует очистку из пикера', () => {
+    render(<TaskProjectField task={makeTask()} required />);
+
+    expect(screen.queryByRole('button', { name: ui.filters.reset })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'clear-project' }));
+    expect(updateMock).not.toHaveBeenCalled();
+  });
+
+  it('при замке поля с правом обхода запрашивает причину и передаёт lockReason', () => {
+    render(<TaskProjectField task={makeTask()} lock={makeLock()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'pick-project-2' }));
+    expect(updateMock).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByRole('textbox', { name: ui.forms.locks.reasonTitle }), {
+      target: { value: 'перенос в другой договор' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: ui.forms.locks.reasonSave }));
+    expect(updateMock).toHaveBeenCalledWith({
+      projectId: 'proj-2',
+      lockReason: 'перенос в другой договор',
+    });
+  });
+});

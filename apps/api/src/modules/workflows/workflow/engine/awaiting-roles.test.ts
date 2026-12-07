@@ -94,12 +94,27 @@ describe('awaitingRoles (#463, ADR-0026)', () => {
     const closedTargets = awaitingTargets(
       {
         stages,
-        transitions: [transitions[0]!],
+        transitions: [
+          transitions[0]!,
+          // Даже если из финального статуса по ошибке задан action-переход («Возобновить»),
+          // завершённая/отменённая запись не должна попадать в «Мои действия».
+          transition({
+            id: 't-reopen',
+            fromStageId: 's-done',
+            toStageId: STAGE,
+            intent: 'action',
+            rules: {
+              conditions: [{ kind: 'role_in', roles: ['creator', 'assignee'] }],
+              validators: [],
+              steps: [],
+            },
+          }),
+        ],
         actions: [{ ...actions[0]!, stageId: null } as never],
       },
       's-done',
       { defaultActionRole: 'assignee' },
     );
-    expect(closedTargets.roles).toEqual([]);
+    expect(closedTargets).toEqual({ roles: [], deciderSources: [] });
   });
 });

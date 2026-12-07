@@ -25,6 +25,7 @@ import {
 } from '../../workflows/ports/process-catalog-reader.port.js';
 import { emitCascadeTaskNodeMove } from './task-branch.js';
 import { assertPatchedDatesNotInPast, assertTaskRequiredFieldsKept } from './task-create.policy.js';
+import { filterSecretProjectAudience } from './task-project-move.guard.js';
 import { TaskFactsRepository } from './task-facts.repository.js';
 import {
   assertFieldLocks,
@@ -271,21 +272,16 @@ export class TaskFieldsWriter {
     await this.repo.updateFields(tx, row.id, data);
     const after = await this.repo.findWithParticipants(row.id, tx);
     // deadlineChanged посчитан ДО записи (флаг #1031, комментарий выше).
-    const base = {
-      taskId: row.id,
-      number: row.number,
-      // Актёр правки — в аудитории СВОЕЙ записи (#632): редактор-не-участник
-      // (руководитель проекта, task.manage_any) иначе не получает ни одного
-      // события по собственной правке и его карточка «отстаёт на шаг». Но
-      // каскадный пересчёт ЧУЖИХ хостов (foreignWrite) актёра-источника в
-      // аудиторию не добавляет: он может не иметь доступа к записи-приёмнику
-      // (конфиденциальная подзадача, секретный проект) — fanout только
-      // получателям (security #632).
-      audience: audienceIds(
-        after,
-        opts.foreignWrite ? [row.assigneeId] : [row.assigneeId, actor.id],
-      ),
-    };
+    // Актёр правки — в аудитории СВОЕЙ записи (#632); для секретного проекта
+    // внешние наблюдатели исключаются через filterSecretProjectAudience.
+    const audience = await filterSecretProjectAudience(
+      this.projects,
+      after.projectId,
+      audienceIds(after, opts.foreignWrite ? [row.assigneeId] : [row.assigneeId, actor.id]),
+      tx,
+      opts.foreignWrite ? [] : [actor.id],
+    );
+    const base = { taskId: row.id, number: row.number, audience };
     const meta = { actorId: actor.id, aggregateType: 'task', aggregateId: row.id };
     if (reassigned) {
       await this.eventBus.emit(
@@ -389,14 +385,14 @@ export class TaskFieldsWriter {
 }
 
 /** Значение в событии: длинный текст обрезается, изменений — не больше лимита. */
-const eventSafeChange = (change: RegistryFieldChange) => ({
-  fieldId: change.fieldId,
-  from:
-    typeof change.from === 'string' && change.from.length > CUSTOM_FIELD_LIMITS.eventText
-      ? change.from.slice(0, CUSTOM_FIELD_LIMITS.eventText)
-      : change.from,
-  to:
-    typeof change.to === 'string' && change.to.length > CUSTOM_FIELD_LIMITS.eventText
-      ? change.to.slice(0, CUSTOM_FIELD_LIMITS.eventText)
-      : change.to,
+const clipText = (v: unknown) =>
+  typeof v === 'string' && v.length > CUSTOM_FIELD_LIMITS.eventText
+    ? v.slice(0, CUSTOM_FIELD_LIMITS.eventText)
+    : v;
+
+/** Преобразует изменение кастомного поля в безопасный для события формат. */
+const eventSafeChange = (c: RegistryFieldChange) => ({
+  fieldId: c.fieldId,
+  from: clipText(c.from),
+  to: clipText(c.to),
 });

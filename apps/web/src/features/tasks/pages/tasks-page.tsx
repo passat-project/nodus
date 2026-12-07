@@ -55,7 +55,6 @@ import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { useViewStore } from '../../../shared/views/view-store.js';
 import { useTaskListFields as useTreeFields } from '../lib/task-fields.js';
 import { TaskKanban } from '../components/task-kanban.js';
-import { KANBAN_RECENT_CLOSED_DAYS } from '../api/tasks-board-prefetch.js';
 import { TaskList } from '../components/task-list.js';
 import { TaskModeSwitch, type MyTaskRole } from '../components/task-mode-switch.js';
 import { TaskTypePicker } from '../components/task-type-picker.js';
@@ -154,7 +153,6 @@ function TasksSection({
   const { data: allTypeStages } = useTaskStages({
     mode: effectiveMode,
     role: deciderActive ? 'decider' : effectiveMode === 'all_mine' ? role : undefined,
-    recentClosedDays: view === 'kanban' ? KANBAN_RECENT_CLOSED_DAYS : undefined,
   });
   const { countsByType, totalTypesCount, overdueTotal } = useMemo(() => {
     const byType: Record<string, number> = {};

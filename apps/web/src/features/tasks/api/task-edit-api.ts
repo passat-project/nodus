@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient, type InfiniteData } from '@tanstack/react-query';
 import type {
+  ErrorCode,
   Paginated,
   TaskBulkBody,
   TaskBulkResult,
@@ -9,10 +10,10 @@ import type {
   TaskResultCreateBody,
   TaskUpdateBody,
 } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { errorMessages, ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
-import { api } from '../../../shared/api-client.js';
+import { api, ApiError } from '../../../shared/api-client.js';
 import {
   applyServerTask,
   publishTaskFace,
@@ -28,7 +29,10 @@ import { secretProjectMembersText } from '../../../shared/tasks/secret-project-m
 
 /** Правка полей карточки — подмножество PATCH без переноса по осям. */
 export type TaskFieldsPatch = Partial<
-  Pick<TaskUpdateBody, 'title' | 'description' | 'priority' | 'deadline' | 'plannedMinutes'>
+  Pick<
+    TaskUpdateBody,
+    'title' | 'description' | 'priority' | 'deadline' | 'plannedMinutes' | 'projectId'
+  >
 > & {
   /** Причина правки закреплённого поля (#496): сервер требует 3..500. */
   lockReason?: string;
@@ -59,8 +63,12 @@ export function useUpdateTask(taskId: string) {
       });
       const row = listPatch(patch);
       const previousItem = publishTaskFace(taskId, row);
-      if (previous)
-        queryClient.setQueryData<TaskDetail>(tasksKeys.detail(taskId), { ...previous, ...patch });
+      if (previous) {
+        queryClient.setQueryData<TaskDetail>(
+          tasksKeys.detail(taskId),
+          applyDetailPatch(previous, patch),
+        );
+      }
       queryClient.setQueriesData<InfiniteData<Paginated<TaskListItem>>>(
         { queryKey: tasksKeys.listPages() },
         (old) => mapTaskInPages(old, taskId, (t) => ({ ...t, ...row })),
@@ -73,15 +81,36 @@ export function useUpdateTask(taskId: string) {
         queryClient.setQueryData(key, data);
       }
       restoreTaskOverlay(context?.previousItem);
-      toast.error(secretProjectMembersText(error) ?? fieldLockedText(error) ?? ui.common.saveError);
+      const domainMessage =
+        error instanceof ApiError ? errorMessages[error.code as ErrorCode] : undefined;
+      toast.error(
+        secretProjectMembersText(error) ??
+          fieldLockedText(error) ??
+          domainMessage ??
+          ui.common.saveError,
+      );
     },
     onSuccess: (server) => applyServerTask(queryClient, server),
     onSettled: (_data, _error, patch) =>
       invalidateAfterTaskMutation(queryClient, taskId, {
         deadline: patch.deadline !== undefined,
         plannedMinutes: patch.plannedMinutes !== undefined,
+        structure: patch.projectId !== undefined,
       }),
   });
+}
+
+/** Поля, которые оптимистично применяются к кэшу карточки `TaskDetail`. */
+function applyDetailPatch(previous: TaskDetail, patch: TaskFieldsPatch): TaskDetail {
+  return {
+    ...previous,
+    ...(patch.title !== undefined ? { title: patch.title } : {}),
+    ...(patch.description !== undefined ? { description: patch.description } : {}),
+    ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+    ...(patch.deadline !== undefined ? { deadline: patch.deadline } : {}),
+    ...(patch.plannedMinutes !== undefined ? { plannedMinutes: patch.plannedMinutes } : {}),
+    ...(patch.projectId === null ? { project: null, nodeId: null, nodeRef: null } : {}),
+  };
 }
 
 /** Поля, которые есть и у строки журнала (описания/плана там нет). */
