@@ -14,7 +14,7 @@ const buttonVariants = cva(
   // Практики: shadcn #10481, MUI #29965. Все кнопки портала — через примитив.
   // БЕЗ `[&_svg]:block`: прямые дети `<svg>` в `inline-flex` и так блочные,
   // а `[&_svg]:block` со специфичностью (0,1,1) перебивает `hidden` и
-  // `@min-[...]:hidden` на иконках (порождало двойные иконки в тулбарах).
+  // контейнерные/брейкпоинт-классы скрытия на иконках (двойные иконки в тулбарах).
   "group/button inline-flex shrink-0 items-center justify-center rounded-lg border border-transparent bg-clip-padding optical-center text-sm font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
