@@ -1,6 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { LetterBox, LetterDetail, LetterListItem } from '@nodus/contracts';
+import type {
+  ExecuteLetterTransitionResult,
+  ExecuteTransitionBody,
+  LetterBox,
+  LetterDetail,
+  LetterListItem,
+} from '@nodus/contracts';
 import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
+import { toast } from 'sonner';
 
 import { ApiError } from '../../../shared/api-client.js';
 import { lettersKeys } from '../../../shared/api/letters-keys.js';
@@ -169,4 +176,25 @@ export function alreadyRegisteredNumber(error: unknown): string | null {
 export function letterErrorText(error: unknown): string {
   const code = error instanceof ApiError ? error.code : undefined;
   return (code ? errorMessages[code as ErrorCode] : undefined) ?? ui.common.sendError;
+}
+
+/** Тост успеха перехода письма: регистрация с номером, закрытие нового или отправка исходящего. */
+export function toastLetterTransition(
+  result: ExecuteLetterTransitionResult,
+  wasUnregistered: boolean,
+  body?: ExecuteTransitionBody,
+) {
+  if (body?.form?.deliveryMail) {
+    toast.success(ui.letters.outgoing.sentQueuedToast);
+    return;
+  }
+  if (body?.form?.deliveryOther) {
+    toast.success(ui.letters.outgoing.sentOtherToast);
+    return;
+  }
+  if (wasUnregistered && result.letter.regNumber) {
+    toast.success(`${ui.letters.pipeline.registeredToast} ${result.letter.regNumber}`);
+  } else if (wasUnregistered && result.letter.direction === 'incoming') {
+    toast.success(ui.letters.pipeline.closedToast);
+  }
 }

@@ -8,6 +8,7 @@ import type { WorkflowCheckOptions } from './workflow-document-check.js';
 import type { WorkflowDraftDocument, WorkflowProblem } from './workflow-document.schemas.js';
 import {
   RECORD_RULE_EVENTS,
+  WORKFLOW_RULE_EVENTS_BY_CATEGORY,
   type WorkflowRule,
   type WorkflowRuleEvent,
 } from './workflow-rules.schemas.js';
@@ -37,7 +38,8 @@ export function checkRuleProblems(
     (opts.definitions ?? []).map((definition) => [definition.id, definition]),
   );
   const stageIds = new Set(doc.stages.map((stage) => stage.id as string));
-  const host: FormulaHostKind = opts.category === 'letter' ? 'letter' : 'task';
+  const host: FormulaHostKind =
+    opts.category === 'letter' ? 'letter' : opts.category === 'project' ? 'project' : 'task';
 
   for (const rule of rules) {
     const refs = { ruleId: rule.id };
@@ -97,18 +99,30 @@ interface RuleEventContext {
 function checkRuleEvent(rule: WorkflowRule, ctx: RuleEventContext): void {
   const event = rule.event;
   const refs = { ruleId: rule.id };
-  // Проектные события (#38/#856) в маршруте задачи/письма исполнить нечем —
-  // источников у них нет: настройка, которую движок принял бы, но не
-  // исполнил, — ошибка публикации (unified-model §7).
-  if (!(RECORD_RULE_EVENTS as readonly string[]).includes(event.kind)) {
+  // Проверяем допустимость события по категории маршрута (#448, #856):
+  // настройка, которую движок принял бы, но не исполнил, — ошибка публикации.
+  const allowedEvents: readonly string[] = ctx.opts.category
+    ? WORKFLOW_RULE_EVENTS_BY_CATEGORY[ctx.opts.category]
+    : RECORD_RULE_EVENTS;
+  if (!allowedEvents.includes(event.kind)) {
     ctx.problems.push({ code: 'rule_event_not_in_category', severity: 'error', ...refs });
     return;
   }
   if (event.kind === 'stage_reached' && !ctx.stageIds.has(event.stageId)) {
     ctx.problems.push({ code: 'rule_stage_unknown', severity: 'error', ...refs });
   }
-  if (event.kind === 'field_changed' && !fieldKnown(event.field, ctx)) {
+  if (
+    (event.kind === 'field_changed' || event.kind === 'node_field_changed') &&
+    !fieldKnown(event.field, ctx)
+  ) {
     ctx.problems.push({ code: 'rule_field_unknown', severity: 'error', ...refs });
+  }
+  if (
+    (event.kind === 'node_created' || event.kind === 'node_field_changed') &&
+    ctx.opts.conditionNodeKindFacts &&
+    !ctx.opts.conditionNodeKindFacts.has(event.kindId)
+  ) {
+    ctx.problems.push({ code: 'condition_folder_type_unknown', severity: 'error', ...refs });
   }
   if (
     (event.kind === 'registry_row_created' ||

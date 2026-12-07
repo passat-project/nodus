@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   ErrorCode,
   PROJECT_EVENTS,
@@ -20,7 +20,16 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
-import { assertFolderActionsValid } from './folder-action-config.validator.js';
+import { REGISTRY_READER, type RegistryReader } from '../registries/ports/registry-reader.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../workflows/ports/process-catalog-reader.port.js';
+import {
+  assertFolderActionsValid,
+  assertNodeKindRegistriesAllowed,
+} from './folder-action-config.validator.js';
+import type { ProjectActor } from './ports/project-reader.port.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
 
 /**
@@ -41,13 +50,21 @@ export class NodeKindsService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly registry: CustomFieldRegistry,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
+    @Optional()
+    @Inject(forwardRef(() => PROCESS_CATALOG_READER))
+    private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   list(): Promise<NodeKind[]> {
     return this.kinds.list();
   }
 
-  async create(dto: NodeKindCreateBody, actorId: string): Promise<NodeKind> {
+  async create(dto: NodeKindCreateBody, actor: string | ProjectActor): Promise<NodeKind> {
+    const actorId = typeof actor === 'string' ? actor : actor.id;
+    const actorObj = typeof actor === 'string' ? undefined : actor;
     return this.txRunner.run(async (tx) => {
       if (dto.base?.kind === 'copy') {
         // Реестр атрибутов → формы видов (#646): локи берутся ДО чтения основы копии.
@@ -58,7 +75,21 @@ export class NodeKindsService {
       // (архивный сначала восстанавливают, 404 без спецкода).
       const source = dto.base?.kind === 'copy' ? await this.liveBase(tx, dto.base.kindId) : null;
       if (await this.kinds.nameTaken(dto.name, null, tx)) throw nameTaken(dto.name);
-      if (source) await this.assertForm(tx, source.form);
+      if (source) {
+        await this.assertForm(tx, source.form);
+        await assertNodeKindRegistriesAllowed(
+          this.registries,
+          tx,
+          {
+            actions: source.actions,
+            indicators: source.indicators,
+            customFields: this.registry,
+            sourceBindingPlaceId: source.id,
+            catalog: this.catalog,
+          },
+          actorObj,
+        );
+      }
       const created = await this.kinds.create(tx, {
         name: dto.name,
         icon: dto.icon,
@@ -72,6 +103,7 @@ export class NodeKindsService {
                 capabilities: [...source.capabilities],
                 indicators: structuredClone(source.indicators ?? []),
                 actions: structuredClone(source.actions ?? []),
+                titleFormula: source.titleFormula ?? null,
               },
             }
           : {}),
@@ -99,7 +131,13 @@ export class NodeKindsService {
     });
   }
 
-  async update(id: string, dto: NodeKindUpdateBody, actorId: string): Promise<NodeKind> {
+  async update(
+    id: string,
+    dto: NodeKindUpdateBody,
+    actor: string | ProjectActor,
+  ): Promise<NodeKind> {
+    const actorId = typeof actor === 'string' ? actor : actor.id;
+    const actorObj = typeof actor === 'string' ? undefined : actor;
     return this.txRunner.run(async (tx) => {
       // Реестр атрибутов → формы видов (#646): удаление определения между
       // проверкой формы и записью привязок иначе даёт P2003 → 400.
@@ -127,12 +165,43 @@ export class NodeKindsService {
       if (dto.actions !== undefined) {
         assertFolderActionsValid(dto.actions);
       }
+      if (dto.actions !== undefined || dto.indicators !== undefined) {
+        // Защита целостности: редактор без `workflow.manage` не может перезаписывать
+        // действия/показатели вида папки, если у вида уже есть скрытые от него элементы.
+        if (actorObj) {
+          await assertNodeKindRegistriesAllowed(
+            this.registries,
+            tx,
+            {
+              actions: dto.actions !== undefined ? current.actions : undefined,
+              indicators: dto.indicators !== undefined ? current.indicators : undefined,
+              existingIndicators: current.indicators,
+              customFields: this.registry,
+              catalog: this.catalog,
+            },
+            actorObj,
+          );
+        }
+        await assertNodeKindRegistriesAllowed(
+          this.registries,
+          tx,
+          {
+            actions: dto.actions,
+            indicators: dto.indicators,
+            existingIndicators: current.indicators,
+            customFields: this.registry,
+            catalog: this.catalog,
+          },
+          actorObj,
+        );
+      }
 
       const configChanged =
         dto.form !== undefined ||
         dto.capabilities !== undefined ||
         dto.indicators !== undefined ||
-        dto.actions !== undefined;
+        dto.actions !== undefined ||
+        dto.titleFormula !== undefined;
 
       const updated = await this.kinds.update(tx, id, {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
@@ -148,9 +217,15 @@ export class NodeKindsService {
                     : current.capabilities,
                 indicators: dto.indicators ?? current.indicators ?? [],
                 actions: dto.actions ?? current.actions ?? [],
+                titleFormula:
+                  dto.titleFormula !== undefined
+                    ? dto.titleFormula
+                    : (current.titleFormula ?? null),
               },
             }
           : {}),
+        // Ручная правка вида папки защищает его от перезаписи повторным посевом (ADR-0021).
+        customizedAt: new Date(),
       });
       if (!updated) throw DomainException.notFound('Node kind not found');
       await this.emit(tx, id, 'updated', Object.keys(dto), actorId);

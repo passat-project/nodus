@@ -35,6 +35,7 @@ describe.skipIf(!process.env.DATABASE_URL)('копия типа проекта (
     const source = await prisma.projectType.create({
       data: {
         name: `Основа копии ${runId}`,
+        workflowId: '51000000-0000-4000-8000-000000000001',
         form: { fields: [{ fieldId, state: 'required' }] },
         kindIds: [f.kindA.id, f.kindB.id],
       },
@@ -87,7 +88,10 @@ describe.skipIf(!process.env.DATABASE_URL)('копия типа проекта (
     const { prisma, runId } = f.fx.fx;
     const api = f.fx.fx.api;
     const source = await prisma.projectType.create({
-      data: { name: `Основа исключений ${runId}` },
+      data: {
+        name: `Основа исключений ${runId}`,
+        workflowId: '51000000-0000-4000-8000-000000000001',
+      },
     });
     f.typeIds.push(source.id);
     const scope = (excludedProjectTypeIds: string[]) => ({

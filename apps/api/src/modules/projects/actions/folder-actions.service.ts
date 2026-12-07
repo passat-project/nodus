@@ -82,7 +82,9 @@ export class FolderActionsService {
   ): Promise<FolderAvailableActionsResponse> {
     await this.projects.assertVisible(user, projectId);
     const project = await this.projectsRepo.findById(projectId);
-    if (!project || project.status === 'archived') return { actions: [] };
+    if (!project || Boolean(project.archivedAt) || project.status === 'archived') {
+      return { actions: [] };
+    }
     const node = await this.nodes.findInProject(projectId, nodeId);
     if (!node) throw DomainException.notFound('Folder not found');
     const kind = await this.kinds.findById(node.kindId);
@@ -92,6 +94,10 @@ export class FolderActionsService {
       this.resolveProjectRoles(projectId, user.id),
       this.roles.effectiveRoleIds(user.id),
     ]);
+    // В секретном проекте действия папок доступны только его участникам (#856, read-only надзор не жмёт).
+    if (project.visibility === 'secret' && projectRoles.size === 0) {
+      return { actions: [] };
+    }
     const portalRoleIds = new Set(portalRoleList);
     const customFields = asJsonRecord(node.customFields);
     const canOverrideGates = user.permissions.includes(Permission.TASK_OVERRIDE_GATE);
@@ -134,6 +140,7 @@ export class FolderActionsService {
           id: action.id,
           name: action.name,
           display: action.display,
+          ...(action.form.submitLabel ? { submitLabel: action.form.submitLabel } : {}),
           form,
           ...(formPrefill ? { formPrefill } : {}),
           ...(stepInputs.length > 0 ? { stepInputs } : {}),
@@ -166,14 +173,13 @@ export class FolderActionsService {
       const lockedProject = await this.projectsRepo.findById(projectId, tx);
       if (!lockedProject) throw DomainException.notFound('Project not found');
       const projectRoles = await this.resolveProjectRoles(projectId, user.id, tx);
-      if (
-        lockedProject.visibility === 'secret' &&
-        projectRoles.size === 0 &&
-        !user.permissions.includes(Permission.PROJECT_VIEW_SECRET)
-      ) {
-        throw DomainException.notFound('Project not found');
+      if (lockedProject.visibility === 'secret' && projectRoles.size === 0) {
+        if (!user.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {
+          throw DomainException.notFound('Project not found');
+        }
+        throw DomainException.forbidden('Only secret project members can run folder actions');
       }
-      if (lockedProject.status === 'archived') {
+      if (Boolean(lockedProject.archivedAt) || lockedProject.status === 'archived') {
         throw new DomainException(
           ErrorCode.VALIDATION_FAILED,
           'Project is archived',
@@ -302,7 +308,7 @@ export class FolderActionsService {
 
     const hydrated = await this.indicatorHydrator.hydrateMany(user, [freshNode], [kind]);
     return {
-      node: nodeToDto(freshNode, null, undefined, hydrated.get(freshNode.id)),
+      node: nodeToDto(freshNode, null, undefined, hydrated.get(freshNode.id), kind.titleFormula),
       createdTaskIds,
       adminBypass,
     };

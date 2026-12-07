@@ -101,12 +101,17 @@ export const nodeKindCapabilitiesSchema = z
   .refine((values) => new Set(values).size === values.length, { message: 'duplicate capability' });
 export type NodeKindCapabilities = z.infer<typeof nodeKindCapabilitiesSchema>;
 
+/** Шаблон отображаемой подписи папки (например `{name}[ · Изм. {ind.<id>}]`, #557). */
+export const folderTitleFormulaSchema = z.string().trim().max(500);
+
 export const nodeKindConfigSchema = z
   .object({
     form: nodeKindFormSchema,
     capabilities: nodeKindCapabilitiesSchema,
     indicators: folderIndicatorListSchema.default([]),
     actions: folderActionListSchema.default([]),
+    /** Шаблон отображаемой подписи папки (из полей и показателей папки, #557). */
+    titleFormula: folderTitleFormulaSchema.nullable().optional(),
   })
   .strict();
 export type NodeKindConfig = z.infer<typeof nodeKindConfigSchema>;
@@ -119,6 +124,7 @@ export const DEFAULT_NODE_KIND_CONFIG: NodeKindConfig = {
   capabilities: [],
   indicators: [],
   actions: [],
+  titleFormula: null,
 };
 
 function parseOr<T>(schema: z.ZodType<T>, raw: unknown, fallback: T): T {
@@ -144,6 +150,10 @@ export function normalizeNodeKindConfig(raw: unknown): NodeKindConfig {
     capabilities: normalizeNodeKindCapabilities(source.capabilities),
     indicators: parseOr(folderIndicatorListSchema, source.indicators, []),
     actions: parseOr(folderActionListSchema, source.actions, []),
+    titleFormula:
+      source.titleFormula === null || source.titleFormula === undefined
+        ? null
+        : parseOr(folderTitleFormulaSchema.nullable(), source.titleFormula, null),
   };
 }
 
@@ -160,6 +170,7 @@ export const nodeKindSchema = z.object({
   capabilities: nodeKindCapabilitiesSchema,
   indicators: folderIndicatorListSchema.optional(),
   actions: folderActionListSchema.optional(),
+  titleFormula: folderTitleFormulaSchema.nullable().optional(),
 });
 export type NodeKind = z.infer<typeof nodeKindSchema>;
 
@@ -196,6 +207,7 @@ export const nodeKindUpdateBodySchema = z
     capabilities: nodeKindCapabilitiesSchema.optional(),
     indicators: folderIndicatorListSchema.optional(),
     actions: folderActionListSchema.optional(),
+    titleFormula: folderTitleFormulaSchema.nullable().optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
@@ -217,6 +229,11 @@ export function nodeKindIndicatorsOf(kind: { indicators?: unknown }): FolderIndi
 
 export function nodeKindActionsOf(kind: { actions?: unknown }): FolderActionDef[] {
   return parseOr(folderActionListSchema, kind.actions, []);
+}
+
+/** Шаблон отображаемой подписи вида папки (null — используется обычное имя папки, #557). */
+export function nodeKindTitleFormulaOf(kind: { titleFormula?: unknown }): string | null {
+  return parseOr(folderTitleFormulaSchema.nullable(), kind.titleFormula, null);
 }
 
 /** Есть ли у вида возможность (потребители #557/#469/#38 читают только это). */

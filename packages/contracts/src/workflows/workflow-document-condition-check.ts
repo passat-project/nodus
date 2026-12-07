@@ -3,6 +3,7 @@ import type {
   CustomFieldDefinition,
   CustomFieldType,
 } from '../custom-fields/custom-field.schemas.js';
+import { indicatorIdOfKey } from '../projects/indicator-field-key.js';
 import type { ConditionFieldOp, ConditionQuery } from './condition-query.js';
 import { CONDITION_SUBJECTS_BY_CATEGORY } from './condition-query.js';
 import type { WorkflowDraftDocument, WorkflowProblem } from './workflow-document.schemas.js';
@@ -245,6 +246,15 @@ export function checkQuery(
       continue;
     }
     if (predicate.kind === 'field') {
+      const indId = indicatorIdOfKey(predicate.field);
+      if (indId !== null) {
+        if (query.subject.kind !== 'project_folders' && query.subject.kind !== 'self') {
+          problems.push({ code: 'custom_field_unknown', severity: 'error', ...refs });
+        } else if (opts.conditionIndicatorFacts && !opts.conditionIndicatorFacts.has(indId)) {
+          problems.push({ code: 'custom_field_unknown', severity: 'error', ...refs });
+        }
+        continue;
+      }
       checkFieldKey(predicate.field, refs, opts, false, definitionsById, problems);
       const fieldId = customFieldIdOfKey(predicate.field);
       const definition = fieldId !== null ? definitionsById.get(fieldId) : undefined;

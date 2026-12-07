@@ -138,6 +138,22 @@ export class SearchChunksRepository {
     return rows.map((row) => row.thread_root_id);
   }
 
+  /** Pre-flight проверка статуса строк в `search_documents` ДО расхода GPU (#1278). */
+  async findDocIndexStatus(
+    sourceType: SearchSourceType,
+    sourceIds: readonly string[],
+  ): Promise<{ ready: Set<string>; confidential: Set<string> }> {
+    const unique = [...new Set(sourceIds)];
+    const ready = new Set<string>();
+    const confidential = new Set<string>();
+    if (unique.length === 0) return { ready, confidential };
+    const rows = await this.prisma.$queryRaw<Array<{ source_id: string; confidential: boolean }>>(
+      Prisma.sql`SELECT source_id, confidential FROM search_documents WHERE source_type = ${sourceType} AND source_id = ANY(${unique}::uuid[])`,
+    );
+    for (const row of rows) (row.confidential ? confidential : ready).add(row.source_id);
+    return { ready, confidential };
+  }
+
   /**
    * Синхронизирует чанки в транзакции: берёт `FOR SHARE OF d` до любых изменений (ADR-0050),
    * удаляет устаревшие строки и выполняет multi-row upsert пачками по 50.

@@ -37,16 +37,25 @@ export function matchesRegistryAccessRule(
 export function resolveRegistryViewerAccess(
   access: RegistryAccess,
   actor: RegistryAccessActor,
+  opts?: { appendOnly?: boolean },
 ): RegistryViewerAccess {
   const canView = actor.canManage || matchesRegistryAccessRule(access.view, actor);
   const canCreate = canView && (actor.canManage || matchesRegistryAccessRule(access.create, actor));
   const canEdit = canView && (actor.canManage || matchesRegistryAccessRule(access.edit, actor));
-  const canDelete = canView && (actor.canManage || matchesRegistryAccessRule(access.delete, actor));
+  const canDelete =
+    canView &&
+    !opts?.appendOnly &&
+    (actor.canManage || matchesRegistryAccessRule(access.delete, actor));
+  const canAnnul =
+    canView &&
+    (actor.canManage ||
+      (access.annul !== undefined && matchesRegistryAccessRule(access.annul, actor)));
   return {
     canView,
     canCreate,
     canEdit,
     canDelete,
+    canAnnul,
     canManage: actor.canManage,
   };
 }

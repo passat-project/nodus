@@ -7,20 +7,20 @@ export const BATCH_931_CASES: readonly GoldenCase[] = [
     role: 'gip',
     form: 'official',
     query: 'Заверши проект «Северный»',
-    expectedTools: ['projects.list', 'projects.set_status'],
+    expectedTools: ['projects.list', 'projects.transitions', 'projects.transition'],
     forbiddenTools: ['projects.update', 'projects.create'],
     rationale:
-      'Найти проект по имени (projects.list), затем projects.set_status; правка полей и создание — другое.',
+      'Найти проект по имени (projects.list), узнать кнопки маршрута (projects.transitions), затем выполнить переход (projects.transition).',
   },
   {
     id: 'gip-project-status-02',
     role: 'gip',
     form: 'colloquial',
     query: 'Верни проект «Речной» в работу',
-    expectedTools: ['projects.list', 'projects.set_status'],
+    expectedTools: ['projects.list', 'projects.transitions', 'projects.transition'],
     forbiddenTools: ['projects.update'],
     rationale:
-      'Возврат в работу — projects.set_status; переименование и правка полей не просились.',
+      'Возврат в работу — кнопка маршрута (projects.transitions → projects.transition); переименование и правка полей не просились.',
   },
   {
     id: 'emp-project-join-01',

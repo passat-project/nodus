@@ -136,13 +136,16 @@ export interface ConditionRecordData {
   /** Запись видна только участникам (#463): поручение из конфиденциального
    *  письма наследует видимость источника. У проекта и папки признака нет. */
   confidential?: boolean;
+  /** Задача ограниченного типа (`taskVisibility === 'restricted'`, #856): используется
+   *  как defense-in-depth при итерации `for_each` из контекста проекта/папки. */
+  restricted?: boolean;
 }
 
-/** Запись-хост выборки: категория сущности движка маршрутов. `node` — папка
- *  дерева проекта (`node_created`/`node_field_changed`, #448/#38),
+/** Запись-хост выборки: категория сущности движка маршрутов (`task | letter | project`),
+ *  `node` — папка дерева проекта (`node_created`/`node_field_changed`, #448/#38),
  *  `registry_row` — строка реестра (`registry_row_created/updated/deleted`, #636). */
 export interface ConditionHost {
-  kind: 'task' | 'letter' | 'node' | 'registry_row';
+  kind: 'task' | 'letter' | 'project' | 'node' | 'registry_row';
   id: string;
   /** Снимок контекста удалённой строки из payload события `registry.row_deleted` (#636). */
   snapshot?: Pick<

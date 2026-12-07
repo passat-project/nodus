@@ -5,6 +5,11 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { keyBetween } from '../../../core/lib/fractional-index.js';
+import {
+  findLiveTaskDescendants,
+  lockTasksMany,
+  type LiveTaskDescendantRow,
+} from './tasks-tree.queries.js';
 import { taskListInclude } from './task-row.js';
 export type { NewTaskData, TaskFieldsPatch, TaskStageMove } from './task-write.types.js';
 import type { NewTaskData, TaskFieldsPatch, TaskStageMove } from './task-write.types.js';
@@ -307,6 +312,26 @@ export class TasksRepository {
         UNION SELECT t.id FROM tasks t JOIN sub ON t.parent_id = sub.id
       ) SELECT id FROM sub WHERE id = ${candidateId}::uuid LIMIT 1`);
     return rows.length > 0;
+  }
+
+  /** Все живые потомки задачи в порядке `id ASC` (для каскадного переноса в папку, #557). */
+  findLiveDescendants(tx: TransactionClient, rootId: string): Promise<LiveTaskDescendantRow[]> {
+    return findLiveTaskDescendants(tx, rootId);
+  }
+
+  /** Блокирует набор задач `FOR UPDATE` в каноническом порядке `id ASC` (защита от дедлоков). */
+  lockMany(tx: TransactionClient, ids: readonly string[]): Promise<void> {
+    return lockTasksMany(tx, ids);
+  }
+
+  /** Массово обновляет папку `node_id` у набора подзадач (каскад переноса, #557). */
+  async updateNodesBulk(
+    tx: TransactionClient,
+    ids: readonly string[],
+    nodeId: string | null,
+  ): Promise<void> {
+    if (ids.length === 0) return;
+    await tx.task.updateMany({ where: { id: { in: [...ids] } }, data: { nodeId } });
   }
 
   /** Своё время задачи + всех ЖИВЫХ подзадач на любую глубину (#463): один

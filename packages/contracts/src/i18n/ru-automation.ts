@@ -45,6 +45,7 @@ export const automationStrings = {
   fieldCategory: 'Что это',
   categoryTask: 'Задача',
   categoryLetter: 'Письмо',
+  categoryProject: 'Проект',
   fieldDirection: 'Направление',
   directionIncoming: 'Входящее',
   directionOutgoing: 'Исходящее',
@@ -124,19 +125,22 @@ export const automationStrings = {
   /** «Результат выдан» (#635, §11): отметка статуса в редакторе. */
   resultIssued: 'Результат выдан',
   resultIssuedHint: 'С этого статуса результат считается выданным, хотя работа ещё не закрыта',
+  /** Поля «только чтение» на статусе (#557, ADR-0037 п.4). */
+  readOnlyFields: 'Поля только для чтения',
+  readOnlyFieldsHint:
+    'Выбранные поля нельзя изменить вручную, пока запись находится в этом статусе',
   addTransitionTitle: 'Новая кнопка перехода',
   addTransitionSubmit: 'Добавить',
   deleteStage: 'Удалить статус',
   deleteStageTasksNote: 'карточек — при публикации выберете, куда их перенести',
-  previewTitle: 'Как увидят в карточке',
   layoutSaveFailed: 'Не удалось сохранить расстановку схемы — повторим при следующем изменении',
-  previewNote: 'Условия проверяются на конкретной карточке',
   /** Инспектор кнопки. */
   transitionName: 'Название кнопки',
   fromStage: 'Откуда',
   toStage: 'Куда',
   whoSeesHint: 'Сотрудники с правом «Управлять любой задачей» видят все кнопки',
-  /** Роли условий «кто» по категориям (#55, Р6): задачи и письма. */
+  whoSeesHintProject: 'Сотрудники с правом «Управлять проектами» видят все кнопки',
+  /** Роли условий «кто» по категориям (#55, Р6, #856): задачи, письма и проекты. */
   roles: {
     creator: 'Постановщик',
     assignee: 'Исполнитель',
@@ -149,6 +153,8 @@ export const automationStrings = {
     author: 'Автор',
     participant: 'Участники обсуждения',
     reader: 'Получатели ознакомления',
+    manager: 'Руководитель проекта',
+    assistant: 'Помощники',
   },
   /** Решающие (#433): строки вынесены в ru-automation-deciders.ts. */
   ...deciderStrings,
@@ -186,6 +192,8 @@ export const automationStrings = {
     observers: 'Наблюдатели',
     readers: 'Получатели ознакомления',
     addressee: 'Адресат',
+    // Поля проекта (#856).
+    endDate: 'Крайний срок',
   },
   /** Раздел «Окно перехода» инспектора кнопки (#380). */
   window: {
@@ -262,13 +270,12 @@ export const automationStrings = {
     noButtons: 'Нет кнопок',
     moreButtons: 'ещё',
     fromAnyStatus: 'из любого статуса',
-    previewAs: 'Смотреть как',
     display: 'Как показывать',
-    displaySegments: { primary: 'Главная', button: 'Кнопка', menu: 'В «Ещё»' },
+    displaySegments: { primary: 'Главная', button: 'Обычная', menu: 'Редкая' },
     displayHints: {
-      primary: 'Заметная кнопка панели процесса — одна на статус',
+      primary: 'Заметная кнопка — одна на статус',
       button: 'Обычная кнопка рядом с главной',
-      menu: 'Спрятана в меню «Ещё»',
+      menu: 'Редкая кнопка — в конце выпадающего списка, под чертой',
     },
     sectionWhoSees: 'Кто видит',
     sectionConditions: 'Условия перехода',
@@ -282,7 +289,7 @@ export const automationStrings = {
     noRules: 'Нет',
     /** Действие — кнопка без смены статуса (#633). */
     sectionActions: 'Действия',
-    actionsLead: 'Кнопки, которые не меняют статус задачи',
+    actionsLead: 'Кнопки, которые не меняют статус',
     noActions: 'Нет действий',
     addActionLabel: 'Добавить действие',
     moreActions: 'ещё',

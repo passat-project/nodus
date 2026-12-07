@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   customFieldIdOfKey,
   ErrorCode,
@@ -36,6 +36,7 @@ import {
 } from '../participants/participants.repository.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TaskFieldsWriter, type TaskFieldsWrite } from '../tasks/task-fields.writer.js';
+import { TaskFormulaService } from '../tasks/task-formula.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 
 /** Актёр системной записи шага (#634): права нажавшего не наследуются —
@@ -72,6 +73,7 @@ export class TaskStepTarget implements WorkflowStepTarget {
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Inject(ORG_STRUCTURE_READER) private readonly org: OrgStructureReader,
+    @Optional() private readonly formulas?: TaskFormulaService,
   ) {}
 
   /** Поля шага — общим писателем правки (#380): замки, проверка типа и
@@ -104,7 +106,7 @@ export class TaskStepTarget implements WorkflowStepTarget {
       values.trustedFieldIds && values.trustedFieldIds.length > 0
         ? new Set(values.trustedFieldIds)
         : undefined;
-    await this.writer.apply(
+    const written = await this.writer.apply(
       tx,
       systemActor(by),
       task,
@@ -112,6 +114,14 @@ export class TaskStepTarget implements WorkflowStepTarget {
       fields,
       trustedFieldIds ? { trustedFieldIds } : {},
     );
+    if (this.formulas && written.customFieldChanges.length > 0) {
+      await this.formulas.recalcOwnAfterValuesChange(
+        tx,
+        by.actorId,
+        recordId,
+        written.customFieldChanges.map((change) => change.fieldId),
+      );
+    }
   }
 
   /** Ответственный — тем же писателем (событие `task.assigned`, пересборка
@@ -162,9 +172,19 @@ export class TaskStepTarget implements WorkflowStepTarget {
       if (userId === task.assigneeId) continue;
       const current = task.participants.find((person) => person.userId === userId);
       if (current?.role === role) continue;
-      // Замок состава (#496, Р4): закреплённые соисполнители/наблюдатели
-      // шагом не меняются — системная запись без прав и причины.
+      // Замок состава (#496, Р4) и запрет стадии `readOnlyFields` (#557):
+      // закреплённые соисполнители/наблюдатели шагом не меняются — при переводе
+      // роли проверяем и новую, и снимаемую `current.role`.
+      if (typeof this.participants.assertStageParticipantMutable === 'function') {
+        await this.participants.assertStageParticipantMutable(task.stageId, role);
+        if (current) {
+          await this.participants.assertStageParticipantMutable(task.stageId, current.role);
+        }
+      }
       await this.participants.assertParticipantLocked(tx, task, role, systemActor(by));
+      if (current) {
+        await this.participants.assertParticipantLocked(tx, task, current.role, systemActor(by));
+      }
       await this.participantsRepo.assignRole(tx, recordId, userId, role);
       // Живой состав раунда (#965): при смене роли убираем из старого источника
       // и добираем в новый, если он его включает.

@@ -62,7 +62,7 @@ export class TaskTemplatesController {
         403,
       );
     }
-    return this.templates.listAllLive();
+    return this.templates.listAllLive(user);
   }
 
   @Get('types/:typeId/templates')

@@ -3,10 +3,10 @@ import {
   ErrorCode,
   hasConditionFormulas,
   hasConditionRules,
+  Permission,
   type ProcessCategory,
   type WorkflowDocument,
   type WorkflowMigration,
-  type WorkflowStep,
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
@@ -14,13 +14,16 @@ import { DomainException } from '../../../../core/errors/domain-exception.js';
 import type { UserProfileReader } from '../../../../core/ports/user-profile.port.js';
 import type { CustomFieldRegistry } from '../../../custom-fields/ports/custom-field-registry.port.js';
 import type { FieldBindingTargetReader } from '../../../projects/ports/field-binding-targets.port.js';
+import type { ProjectActor } from '../../../projects/ports/project-reader.port.js';
 import type { RegistryReader } from '../../../registries/ports/registry-reader.port.js';
+import type { ProcessCatalogReader } from '../../ports/process-catalog-reader.port.js';
 import { creationFactsOf } from './creation-facts.js';
 import { customFieldFactsOf } from './custom-field-facts.js';
 import { checkWorkflowFormulas, hasSlotFormulas } from './workflow-formula-checks.js';
 import { conditionFactsOf } from './condition-facts.js';
 import { checkWorkflowRegistries } from './publish-registry-checks.js';
 import { publishRejectionMessage } from './publish-rejection.js';
+import { stepTemplateFactsOf, stepTransitionFactsOf } from './publish-step-facts.js';
 import { ProcessTypesRepository } from '../../types/process-types.repository.js';
 import { TaskTemplatesRepository } from '../../templates/task-templates.repository.js';
 import type { LoadedWorkflow } from '../workflow.repository.js';
@@ -120,6 +123,8 @@ export async function checkDocumentForPublish(
     templates: TaskTemplatesRepository;
     /** Реестры (#636): проверка, что реестры в шагах и правилах существуют и не в архиве. */
     registries?: RegistryReader;
+    /** Каталог процессов: проверка доступа к шаблонам задач в `create_tasks` без `workflow.manage`. */
+    catalog?: Pick<ProcessCatalogReader, 'canUseTaskTemplate'>;
   },
   ctx: {
     document: WorkflowDocument;
@@ -130,10 +135,17 @@ export async function checkDocumentForPublish(
     /** У типа настроена серия номеров (#55): маршрут письма с
      *  `assign_number` без неё публиковать нельзя. */
     numberingConfigured?: boolean;
+    /** Актор публикации: проверяется на доступ к реестрам при настройке маршрута проекта (#856). */
+    actor?: ProjectActor;
     tx: TransactionClient;
   },
 ): Promise<void> {
-  const customFields = await customFieldFactsOf(deps.registry, ctx.tx, ctx.typeIds ?? ctx.typeId);
+  const customFields = await customFieldFactsOf(
+    deps.registry,
+    ctx.tx,
+    ctx.typeIds ?? ctx.typeId,
+    ctx.category === 'project' ? 'project_type' : 'process_type',
+  );
   // Цель «Присвоить номер» (#630): поле обязано быть у типа и быть счётчиком
   // с правилом серии. Без этих фактов проверка contracts — мёртвый код.
   const customFieldIds = customFields.inType ? [...customFields.inType] : undefined;
@@ -153,20 +165,35 @@ export async function checkDocumentForPublish(
     ctx.document.creation,
     ctx.tx,
   );
+  // Сначала проверяем границы прав редактора маршрута проекта и ссылки на реестры (403 до загрузки фактов, #856).
+  const registryProblems = await checkWorkflowRegistries(deps.registries, ctx.document, ctx.tx, {
+    category: ctx.category,
+    actor: ctx.actor,
+    customFields: deps.registry,
+    nodeKinds: deps.nodeKinds,
+    catalog: deps.catalog,
+  });
+  const projectTypesOnly =
+    ctx.category === 'project' &&
+    ctx.actor !== undefined &&
+    !ctx.actor.permissions.includes(Permission.WORKFLOW_MANAGE);
   // Живые сотрудники проверки документа: пресеты формы создания и владельцы
   // правил (#448) — уволенный владелец правила не публикуется.
   const activeUserIds = await activeUserIdsOf(creation.activeUserIds, ctx.document, deps, ctx.tx);
-  // Факты общей выборки (#635): живые типы, стадии маршрутов типов, виды папок.
+  // Факты общей выборки (#635): для редактора проекта без `workflow.manage` — только типы проектов (без оракула скрытых типов задач).
   const conditionFacts = hasConditionRules(ctx.document)
     ? await conditionFactsOf(
         { types: deps.types, workflows: deps.workflows, nodeKinds: deps.nodeKinds },
         ctx.document,
         ctx.tx,
+        { projectTypesOnly },
       )
     : undefined;
   // Шаги (#634): цель «Перевести по кнопке» обязана быть живой кнопкой
   // опубликованного маршрута своего типа. Без таких шагов — без чтений.
-  const stepTransitionFacts = await stepTransitionFactsOf(deps, ctx.document, ctx.tx);
+  const stepTransitionFacts = await stepTransitionFactsOf(deps, ctx.document, ctx.tx, {
+    projectTypesOnly,
+  });
   // Шаблоны задач (#436): шаг «Создать задачи по шаблону» публикуется только
   // с живым шаблоном — удалённый или архивный ловится здесь, а не на нажатии.
   const stepTemplateFacts = await stepTemplateFactsOf(deps, ctx.document, ctx.tx);
@@ -194,7 +221,7 @@ export async function checkDocumentForPublish(
     const definitions = await deps.registry.definitions({}, ctx.tx);
     problems.push(...checkWorkflowFormulas(ctx.document, { category: ctx.category, definitions }));
   }
-  problems.push(...(await checkWorkflowRegistries(deps.registries, ctx.document, ctx.tx)));
+  problems.push(...registryProblems);
   if (problems.some((problem) => problem.severity === 'error')) {
     throw new DomainException(
       ErrorCode.WORKFLOW_INVALID,
@@ -246,121 +273,6 @@ function ruleOwnerIdsOf(document: WorkflowDocument): string[] {
   const ids = new Set<string>();
   for (const rule of document.rules ?? []) {
     if (rule.ownerId) ids.add(rule.ownerId);
-  }
-  return [...ids];
-}
-
-/**
- * Факты шагов (#634): для каждого типа из цели «Перевести по кнопке» — id
- * живых переходов его опубликованного маршрута и отдельно id коллективных
- * кнопок (#434): отметки ставит человек, шаг такую кнопку не нажимает
- * (#448). Документ с шагом на кнопку чужого/удалённого маршрута ловится
- * здесь (`step_transition_unknown`), а не в рантайме нажатия. Читается один
- * раз на публикацию; без таких шагов (в том числе вложенных в «для каждой
- * записи») — ни одного запроса.
- */
-async function stepTransitionFactsOf(
-  deps: { types: ProcessTypesRepository; workflows: WorkflowRepository },
-  document: WorkflowDocument,
-  tx: TransactionClient,
-): Promise<
-  | {
-      byType: ReadonlyMap<string, ReadonlySet<string>>;
-      collective: ReadonlySet<string>;
-    }
-  | undefined
-> {
-  const typeIds = buttonTypeIdsOf(document);
-  if (typeIds.length === 0) return undefined;
-  const byType = new Map<string, ReadonlySet<string>>();
-  const collective = new Set<string>();
-  for (const typeId of typeIds) {
-    const workflowId = await deps.types.workflowIdOf(typeId);
-    const workflow = workflowId ? await deps.workflows.load(workflowId, tx) : null;
-    byType.set(typeId, new Set((workflow?.transitions ?? []).map((transition) => transition.id)));
-    for (const transition of workflow?.transitions ?? []) {
-      if (transition.press) collective.add(transition.id);
-    }
-  }
-  return { byType, collective };
-}
-
-/** typeId кнопок-целей шагов `transition` документа (вложенные — тоже). */
-function buttonTypeIdsOf(document: WorkflowDocument): string[] {
-  const ids = new Set<string>();
-  const collect = (steps: readonly WorkflowStep[]): void => {
-    for (const step of steps) {
-      if (step.kind === 'for_each') {
-        collect(step.steps);
-      } else if (step.kind === 'transition' && step.to.kind === 'button' && step.to.typeId) {
-        ids.add(step.to.typeId);
-      }
-    }
-  };
-  for (const steps of stepListsOf(document)) {
-    collect(steps);
-  }
-  return [...ids];
-}
-
-/** Шаги всех владельцев документа: кнопки-переходы, действия (#633) и
- *  правила (#448) — факты шагов собираются по всем. */
-function stepListsOf(document: WorkflowDocument): readonly (readonly WorkflowStep[])[] {
-  return [
-    ...document.transitions.map((transition) => transition.rules.steps),
-    ...(document.actions ?? []).map((action) => action.rules.steps),
-    ...(document.rules ?? []).map((rule) => rule.steps),
-  ];
-}
-
-/** Факт шаблона задачи (#436) — форма `WorkflowStepFacts['templates']`. */
-interface TemplateFact {
-  typeId: string;
-  archived: boolean;
-  assigneeKind: 'people' | 'picked' | 'picked_head' | 'ask' | null;
-}
-
-/**
- * Факты шаблонов задач (#436): id шаблона → его тип, архив и вид
- * исполнителя. Удалённый шаблон в карту не попадает — проверка называет шаг
- * неопубликованным (`step_template_unknown`), а не «архивным». Читается один
- * раз на публикацию; без шагов «Создать задачи по шаблону» (в том числе
- * вложенных в «для каждой записи») — ни одного запроса.
- */
-async function stepTemplateFactsOf(
-  deps: { templates: TaskTemplatesRepository },
-  document: WorkflowDocument,
-  tx: TransactionClient,
-): Promise<ReadonlyMap<string, TemplateFact> | undefined> {
-  const ids = templateIdsOf(document);
-  if (ids.length === 0) return undefined;
-  const facts = new Map<string, TemplateFact>();
-  for (const id of ids) {
-    const template = await deps.templates.findById(id, tx);
-    if (!template) continue;
-    facts.set(id, {
-      typeId: template.typeId,
-      archived: template.archivedAt !== null,
-      assigneeKind: template.assignee?.kind ?? null,
-    });
-  }
-  return facts;
-}
-
-/** id шаблонов шагов `create_tasks` документа (вложенные — тоже). */
-function templateIdsOf(document: WorkflowDocument): string[] {
-  const ids = new Set<string>();
-  const collect = (steps: readonly WorkflowStep[]): void => {
-    for (const step of steps) {
-      if (step.kind === 'for_each') {
-        collect(step.steps);
-      } else if (step.kind === 'create_tasks' && step.templateId) {
-        ids.add(step.templateId);
-      }
-    }
-  };
-  for (const steps of stepListsOf(document)) {
-    collect(steps);
   }
   return [...ids];
 }

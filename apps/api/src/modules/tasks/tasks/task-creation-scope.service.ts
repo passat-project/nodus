@@ -94,7 +94,7 @@ export class TaskCreationScope {
         ? await this.projects.nodeKindOf(place.projectId, place.nodeId)
         : null;
     const violation = creationScopeViolation(scope, {
-      category: type.category,
+      category: type.category === 'letter' ? 'letter' : 'task',
       projectTypeId,
       nodeKindId,
     });

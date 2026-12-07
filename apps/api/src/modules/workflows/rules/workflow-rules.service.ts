@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
+  Permission,
   workflowRuleRunReasonSchema,
   workflowRuleRunStatusSchema,
   type AuthUser,
@@ -8,60 +9,44 @@ import {
   type WorkflowRuleRunsQuery,
   type WorkflowRuleState,
 } from '@nodus/contracts';
-import { z } from 'zod';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
 import {
   LETTER_REF_READER,
   type LetterRefReader,
 } from '../../correspondence/ports/letter-ref-reader.port.js';
 import {
+  FIELD_BINDING_TARGET_READER,
+  type FieldBindingTargetReader,
+} from '../../projects/ports/field-binding-targets.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import {
   REGISTRY_READER,
   type RegistryReader,
 } from '../../registries/ports/registry-reader.port.js';
 import { TASK_REF_READER, type TaskRefReader } from '../../tasks/ports/task-ref-reader.port.js';
-import { WorkflowRepository } from '../workflow/workflow.repository.js';
 import {
-  WorkflowRulesRepository,
-  type RuleRunRow,
-  type RuleStateRow,
-} from './workflow-rules.repository.js';
-
-/** Что шаг записал в журнал: номер шага и затронутые записи (без имён). */
-const storedReportSchema = z.array(
-  z.object({
-    step: z.string(),
-    kind: z.string(),
-    skipped: z.boolean(),
-    records: z.array(z.object({ kind: z.string(), id: z.uuid() })),
-  }),
-);
-
-/** Имена записей журнала: «имя или null» — невидимое смотрящему не раскрывается. */
-interface RecordNames {
-  task: Map<string, string>;
-  letter: Map<string, string>;
-  registryRow: Map<string, string>;
-}
-
-/** Запись в деталях отказа шага (`reason.details.record` журнала). */
-interface StepReasonRecord {
-  id: string;
-  entityKind: string;
-  name: string;
-}
-
-/** Запись отказа шага из деталей причины: без неё причина — только текст. */
-function stepRecordOf(details: Record<string, unknown>): StepReasonRecord | null {
-  const record = details['record'];
-  if (typeof record !== 'object' || record === null) return null;
-  const { id, entityKind, name } = record as Record<string, unknown>;
-  if (typeof id !== 'string' || typeof entityKind !== 'string' || typeof name !== 'string') {
-    return null;
-  }
-  return { id, entityKind, name };
-}
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../ports/process-catalog-reader.port.js';
+import {
+  assertProjectEditorRegistryAccess,
+  collectWorkflowRegistryRefs,
+} from '../workflow/editor/publish-registry-checks.js';
+import { WorkflowRepository } from '../workflow/workflow.repository.js';
+import { WorkflowRulesRepository, type RuleRunRow } from './workflow-rules.repository.js';
+import {
+  namesOfKind,
+  stateOf,
+  stepRecordOf,
+  storedReportSchema,
+  type RecordNames,
+} from './workflow-rules.service.helpers.js';
 
 /**
  * Журнал правил и их включение (#448): последние запуски («почему не
@@ -80,8 +65,20 @@ export class WorkflowRulesService {
     @Inject(TASK_REF_READER) private readonly tasks: TaskRefReader,
     @Inject(LETTER_REF_READER) private readonly letters: LetterRefReader,
     @Optional()
+    @Inject(PROJECT_READER)
+    private readonly projects?: ProjectReader,
+    @Optional()
     @Inject(forwardRef(() => REGISTRY_READER))
     private readonly registries?: RegistryReader,
+    @Optional()
+    @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
+    private readonly customFields?: CustomFieldRegistry,
+    @Optional()
+    @Inject(forwardRef(() => FIELD_BINDING_TARGET_READER))
+    private readonly nodeKinds?: FieldBindingTargetReader,
+    @Optional()
+    @Inject(forwardRef(() => PROCESS_CATALOG_READER))
+    private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   /** `GET /workflows/:id/rules/:ruleId/runs` — последние запуски правила. */
@@ -91,39 +88,94 @@ export class WorkflowRulesService {
     ruleId: string,
     query: WorkflowRuleRunsQuery,
   ): Promise<WorkflowRuleRun[]> {
-    await this.assertWorkflow(workflowId);
+    await this.assertWorkflow(workflowId, user);
     const rows = await this.repo.runs(workflowId, ruleId, query.limit);
     const names = await this.namesOf(user, rows);
-    return rows.map((row) => this.runOf(row, names));
+    // Скрываем строки журнала по невидимым смотрящему записям всех видов, чтобы журнал
+    // не раскрывал UUID, таймстемпы и исход условий по секретным/чужим сущностям (#856).
+    return rows
+      .filter((row) => namesOfKind(names, row.recordKind).has(row.recordId))
+      .map((row) => this.runOf(row, names));
   }
 
   /** `GET /workflows/:id/rules/states` — сбои и автоотключение правил. */
-  async states(workflowId: string): Promise<WorkflowRuleState[]> {
-    await this.assertWorkflow(workflowId);
+  async states(
+    user: Pick<AuthUser, 'id' | 'permissions'>,
+    workflowId: string,
+  ): Promise<WorkflowRuleState[]> {
+    const kind = await this.assertWorkflow(workflowId, user);
+    // Счётчики сбоев по маршруту проекта агрегируются по всем проектам типа, включая секретные;
+    // без `project.view_secret` и `workflow.manage` скрываем их, чтобы исключить side-channel oracle (#856).
+    if (
+      kind === 'project' &&
+      !user.permissions.includes(Permission.WORKFLOW_MANAGE) &&
+      !user.permissions.includes(Permission.PROJECT_VIEW_SECRET)
+    ) {
+      return [];
+    }
     return (await this.repo.statesOf(workflowId)).map(stateOf);
   }
 
   /** `POST /workflows/:id/rules/:ruleId/enable` — сброс сбоев и
    *  автоотключения. Правило обязано быть в опубликованном документе: иначе
    *  включать нечего. */
-  async enable(workflowId: string, ruleId: string): Promise<WorkflowRuleState> {
-    await this.assertWorkflow(workflowId);
+  async enable(
+    user: Pick<AuthUser, 'id' | 'permissions'>,
+    workflowId: string,
+    ruleId: string,
+  ): Promise<WorkflowRuleState> {
+    const kind = await this.assertWorkflow(workflowId, user);
     const rules = await this.repo.publishedRules(workflowId);
-    if (!rules.some((rule) => rule.id === ruleId)) {
+    const rule = rules.find((item) => item.id === ruleId);
+    if (!rule) {
       throw DomainException.notFound('Rule not found');
     }
-    await this.txRunner.run((tx) => this.repo.resetState(tx, workflowId, ruleId));
+    await this.txRunner.run(async (tx) => {
+      // Редактор без `workflow.manage` не может реактивировать админское/системное правило проекта (#856).
+      if (kind === 'project' && !user.permissions.includes(Permission.WORKFLOW_MANAGE)) {
+        const refs = collectWorkflowRegistryRefs({ transitions: [], actions: [], rules: [rule] });
+        await assertProjectEditorRegistryAccess(this.registries, refs, user, tx, {
+          customFields: this.customFields,
+          nodeKinds: this.nodeKinds,
+          catalog: this.catalog,
+        });
+      }
+      await this.repo.resetState(tx, workflowId, ruleId);
+    });
     const state = await this.repo.stateOf(workflowId, ruleId);
     return stateOf(state ?? { ruleId, failures: 0, disabledAt: null });
   }
 
-  /** Маршрут журнала — маршрут типа (как редактор): личные доски и шаблон
-   *  недоступны, неизвестный маршрут — 404. */
-  private async assertWorkflow(workflowId: string): Promise<void> {
+  /** Маршрут журнала — маршрут типа (`task | letter | project`, #856) + проверка
+   *  права редактирования категории (`project.setup.manage` или `workflow.manage`). */
+  private async assertWorkflow(
+    workflowId: string,
+    user: Pick<AuthUser, 'permissions'>,
+  ): Promise<string> {
+    // Отсекаем пользователей без прав настройки до запроса в БД (защита от 403/404-оракула).
+    if (
+      !user.permissions.includes(Permission.WORKFLOW_MANAGE) &&
+      !user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)
+    ) {
+      throw DomainException.forbidden('Missing workflow management permission');
+    }
     const workflow = await this.workflows.findMeta(workflowId);
-    if (!workflow || !['task', 'letter'].includes(workflow.kind)) {
+    if (!workflow || !['task', 'letter', 'project'].includes(workflow.kind)) {
       throw DomainException.notFound('Workflow not found');
     }
+    if (workflow.kind === 'project') {
+      if (!user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)) {
+        throw DomainException.forbidden(
+          `Missing required permission: ${Permission.PROJECT_SETUP_MANAGE}`,
+        );
+      }
+      return workflow.kind;
+    }
+    // Для маршрутов задач/писем без `workflow.manage` возвращаем 404 (без 403/404-оракула скрытых типов).
+    if (!user.permissions.includes(Permission.WORKFLOW_MANAGE)) {
+      throw DomainException.notFound('Workflow not found');
+    }
+    return workflow.kind;
   }
 
   private runOf(row: RuleRunRow, names: RecordNames): WorkflowRuleRun {
@@ -142,20 +194,26 @@ export class WorkflowRulesService {
           ? (names.task.get(row.recordId) ?? null)
           : recordKind === 'letter'
             ? (names.letter.get(row.recordId) ?? null)
-            : recordKind === 'registry_row'
-              ? (names.registryRow.get(row.recordId) ?? null)
-              : null,
+            : recordKind === 'project'
+              ? (names.project.get(row.recordId) ?? null)
+              : recordKind === 'node'
+                ? (names.node.get(row.recordId) ?? null)
+                : recordKind === 'registry_row'
+                  ? (names.registryRow.get(row.recordId) ?? null)
+                  : null,
       eventId: row.eventId,
       status: status.success ? status.data : 'failed',
       reason: reason && reason.success ? this.reasonOf(reason.data, names) : null,
       report: report.success
         ? report.data.map((entry) => ({
             ...entry,
-            records: entry.records.map((record) => ({
-              kind: record.kind,
-              id: record.id,
-              name: namesOfKind(names, record.kind).get(record.id) ?? null,
-            })),
+            records: entry.records
+              .filter((record) => namesOfKind(names, record.kind).has(record.id))
+              .map((record) => ({
+                kind: record.kind,
+                id: record.id,
+                name: namesOfKind(names, record.kind).get(record.id) ?? null,
+              })),
           }))
         : [],
       createdAt: row.createdAt.toISOString(),
@@ -192,10 +250,14 @@ export class WorkflowRulesService {
   ): Promise<RecordNames> {
     const taskIds = new Set<string>();
     const letterIds = new Set<string>();
+    const projectIds = new Set<string>();
+    const nodeIds = new Set<string>();
     const registryRowIds = new Set<string>();
     const collect = (kind: string, id: string): void => {
       if (kind === 'task') taskIds.add(id);
       else if (kind === 'letter') letterIds.add(id);
+      else if (kind === 'project') projectIds.add(id);
+      else if (kind === 'node') nodeIds.add(id);
       else if (kind === 'registry_row') registryRowIds.add(id);
     };
     for (const row of rows) {
@@ -212,39 +274,47 @@ export class WorkflowRulesService {
       }
     }
     const viewer = { id: user.id, permissions: user.permissions };
-    const [taskRefs, taskVisible, letterRefs, letterVisible, rowRefs] = await Promise.all([
-      taskIds.size > 0 ? this.tasks.refs([...taskIds]) : [],
-      taskIds.size > 0 ? this.tasks.visibleForMany([...taskIds], viewer) : new Set<string>(),
-      letterIds.size > 0 ? this.letters.refs([...letterIds]) : [],
-      letterIds.size > 0 ? this.letters.visibleForMany([...letterIds], viewer) : new Set<string>(),
-      registryRowIds.size > 0 && this.registries
-        ? this.registries.rowRefsFor(viewer, [...registryRowIds])
-        : [],
-    ]);
-    const names: RecordNames = { task: new Map(), letter: new Map(), registryRow: new Map() };
+    // Для папок (`node`) определяем проект через порт и проверяем видимость проекта глазами viewer.
+    const nodeMeta =
+      nodeIds.size > 0 && this.projects && typeof this.projects.numberContext === 'function'
+        ? (await this.projects.numberContext([], [...nodeIds])).nodes
+        : [];
+    for (const node of nodeMeta) projectIds.add(node.projectId);
+    const [taskRefs, taskVisible, letterRefs, letterVisible, projectRefs, rowRefs] =
+      await Promise.all([
+        taskIds.size > 0 ? this.tasks.refs([...taskIds]) : [],
+        taskIds.size > 0 ? this.tasks.visibleForMany([...taskIds], viewer) : new Set<string>(),
+        letterIds.size > 0 ? this.letters.refs([...letterIds]) : [],
+        letterIds.size > 0
+          ? this.letters.visibleForMany([...letterIds], viewer)
+          : new Set<string>(),
+        projectIds.size > 0 && this.projects ? this.projects.refsFor(viewer, [...projectIds]) : [],
+        registryRowIds.size > 0 && this.registries
+          ? this.registries.rowRefsFor(viewer, [...registryRowIds])
+          : [],
+      ]);
+    const names: RecordNames = {
+      task: new Map(),
+      letter: new Map(),
+      project: new Map(),
+      node: new Map(),
+      registryRow: new Map(),
+    };
     for (const ref of taskRefs) {
       if (taskVisible.has(ref.id)) names.task.set(ref.id, ref.name);
     }
     for (const ref of letterRefs) {
       if (letterVisible.has(ref.id)) names.letter.set(ref.id, ref.name);
     }
+    for (const ref of projectRefs) {
+      names.project.set(ref.id, ref.name);
+    }
+    for (const node of nodeMeta) {
+      if (names.project.has(node.projectId)) names.node.set(node.id, node.name);
+    }
     for (const ref of rowRefs) {
       names.registryRow.set(ref.id, ref.name);
     }
     return names;
   }
-}
-
-function namesOfKind(names: RecordNames, kind: string): Map<string, string> {
-  if (kind === 'letter') return names.letter;
-  if (kind === 'registry_row') return names.registryRow;
-  return names.task;
-}
-
-function stateOf(row: RuleStateRow): WorkflowRuleState {
-  return {
-    ruleId: row.ruleId,
-    failures: row.failures,
-    disabledAt: row.disabledAt?.toISOString() ?? null,
-  };
 }

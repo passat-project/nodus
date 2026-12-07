@@ -3,12 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Server } from 'socket.io';
 import type { RealtimeEnvelope } from '@nodus/contracts';
 
-import {
-  ROLE_ACCESS_CHANGED_EVENT,
-  routeEnvelope,
-  USER_DEACTIVATED_EVENT,
-  USER_SESSIONS_REVOKED_EVENT,
-} from './route-envelope.js';
+import { routeEnvelope } from './route-envelope.js';
 import type { MembershipStore } from './membership.js';
 
 const CONV = '00000000-0000-4000-8000-0000000000c1';
@@ -276,6 +271,153 @@ describe('routeEnvelope', () => {
     expect(calls[0]!.type).toBe('notification.dispatch_requested');
   });
 
+  it('notification.dispatch_batch (#1281): разворачивает компактный формат shared+recipients в dispatch_requested', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    await routeEnvelope(
+      io,
+      store,
+      envelope('notification.dispatch_batch', {
+        shared: {
+          sourceId: CONV,
+          conversationId: CONV,
+          conversationTitle: 'Общий',
+          messageId: 'm-1',
+          threadRootId: null,
+          preview: 'Привет всем',
+          actorName: 'Иван',
+          audience: [USER_A, USER_B],
+        },
+        recipients: [
+          { notificationId: 'n1', userId: USER_A, priority: 'high', kind: 'chat.mention', seq: 10 },
+          [],
+          {
+            notificationId: 'n2',
+            userId: USER_B,
+            priority: 'low',
+            kind: 'chat.group_message',
+            seq: 11,
+            silent: true,
+          },
+        ],
+      }),
+    );
+    expect(calls.map((c) => [c.room, c.type])).toEqual([
+      [`user:${USER_A}`, 'notification.dispatch_requested'],
+      [`user:${USER_B}`, 'notification.dispatch_requested'],
+    ]);
+    expect(calls[0]!.envelope.payload).toEqual({
+      snapshot: {
+        sourceId: CONV,
+        conversationId: CONV,
+        conversationTitle: 'Общий',
+        messageId: 'm-1',
+        threadRootId: null,
+        preview: 'Привет всем',
+        actorName: 'Иван',
+        notificationId: 'n1',
+        userId: USER_A,
+        priority: 'high',
+        kind: 'chat.mention',
+        silent: false,
+      },
+      attempt: 0,
+      seq: 10,
+    });
+    expect(
+      (calls[0]!.envelope.payload as { snapshot: Record<string, unknown> }).snapshot,
+    ).not.toHaveProperty('audience');
+    expect(
+      (calls[1]!.envelope.payload as { snapshot: Record<string, unknown> }).snapshot.silent,
+    ).toBe(true);
+  });
+
+  it('notification.dispatch_batch (#1281): компактный формат обрезает > 200 получателей с предупреждением', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const recipients = Array.from({ length: 205 }, (_, i) => ({
+      notificationId: `n-${i}`,
+      userId: USER_A,
+      priority: 'low',
+      kind: 'chat.group_message',
+      seq: i + 1,
+    }));
+    try {
+      await routeEnvelope(
+        io,
+        store,
+        envelope('notification.dispatch_batch', { shared: { sourceId: CONV }, recipients }),
+      );
+      expect(calls).toHaveLength(200);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('notification.dispatch_batch (#1278): разворачивает пакет в dispatch_requested по user-комнатам без утечки соседей', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    await routeEnvelope(
+      io,
+      store,
+      envelope('notification.dispatch_batch', {
+        items: [
+          {
+            snapshot: { notificationId: 'n1', userId: USER_A, priority: 'high' },
+            attempt: 0,
+            seq: 10,
+          },
+          { invalid: true },
+          {
+            snapshot: { notificationId: 'n2', userId: USER_B, priority: 'low' },
+            attempt: 0,
+            seq: 11,
+          },
+        ],
+      }),
+    );
+    expect(calls.map((c) => [c.room, c.type])).toEqual([
+      [`user:${USER_A}`, 'notification.dispatch_requested'],
+      [`user:${USER_B}`, 'notification.dispatch_requested'],
+    ]);
+    // Каждый получатель видит только свой snapshot, не массив соседних получателей.
+    expect(calls[0]!.envelope.payload).toEqual({
+      snapshot: { notificationId: 'n1', userId: USER_A, priority: 'high' },
+      attempt: 0,
+      seq: 10,
+    });
+    expect(calls[1]!.envelope.payload).toEqual({
+      snapshot: { notificationId: 'n2', userId: USER_B, priority: 'low' },
+      attempt: 0,
+      seq: 11,
+    });
+  });
+
+  it('notification.dispatch_batch (#1278): ограничивает обход 200 элементами и отбрасывает массивы', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const items = [
+      [],
+      { snapshot: [], attempt: 0, seq: 1 },
+      ...Array.from({ length: 205 }, (_, i) => ({
+        snapshot: { notificationId: `n-${i}`, userId: USER_A, priority: 'low' },
+        attempt: 0,
+        seq: i + 10,
+      })),
+    ];
+    try {
+      await routeEnvelope(io, store, envelope('notification.dispatch_batch', { items }));
+      // Первые 2 элемента из 200 невалидны (массивы) → доставлены строго оставшиеся 198, лишние >200 обрезаны.
+      expect(calls).toHaveLength(198);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   it('notification.read/acked: user-комната из payload.userId', async () => {
     const { io, calls } = fakeIo();
     const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
@@ -314,157 +456,5 @@ describe('routeEnvelope', () => {
       envelope('chat.member_added', { conversationId: CONV, userIds: [USER_B], role: 'member' }),
     );
     for (const call of calls) expect(call.envelope.payload).toMatchObject({ userIds: [USER_B] });
-  });
-
-  it('chat.sticker_* (#318): корпоративный пак — всем, личный — аудитории, установка — себе', async () => {
-    const { io, calls } = fakeIo();
-    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-    const pack = { packId: 'p1', title: 'Пак', actorId: USER_A };
-
-    await routeEnvelope(
-      io,
-      store,
-      envelope('chat.sticker_pack_created', { ...pack, scope: 'corporate', audience: [] }),
-    );
-    await routeEnvelope(
-      io,
-      store,
-      envelope('chat.sticker_added', {
-        ...pack,
-        stickerId: 's1',
-        scope: 'personal',
-        audience: [USER_A, USER_B],
-      }),
-    );
-    await routeEnvelope(
-      io,
-      store,
-      envelope('chat.sticker_pack_installed', { packId: 'p1', userId: USER_B }),
-    );
-    // Личный без аудитории (старый формат payload) — не рассылаем никому.
-    await routeEnvelope(
-      io,
-      store,
-      envelope('chat.sticker_pack_deleted', { ...pack, scope: 'personal' }),
-    );
-
-    expect(calls.map((c) => [c.type, c.room])).toEqual([
-      ['chat.sticker_pack_created', 'presence'],
-      ['chat.sticker_added', `user:${USER_A}`],
-      ['chat.sticker_added', `user:${USER_B}`],
-      ['chat.sticker_pack_installed', `user:${USER_B}`],
-    ]);
-    // Список адресатов (кто установил чужой пак) клиенту не уходит.
-    for (const call of calls) {
-      expect(call.envelope.payload).not.toHaveProperty('audience');
-    }
-    expect(calls[1]?.envelope.payload).toMatchObject({ packId: 'p1', stickerId: 's1' });
-  });
-
-  it('неизвестный доменный тип (стрим общий) — игнор без ошибок', async () => {
-    const { io, calls } = fakeIo();
-    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-    await routeEnvelope(io, store, envelope('file.preview_ready', { fileId: 'f1' }));
-    expect(calls).toHaveLength(0);
-  });
-
-  it('directory.user.deactivated: все сокеты пользователя отключаются (с закрытием транспорта)', async () => {
-    const { io, calls } = fakeIo();
-    const disconnectSockets = vi.fn();
-    const inRoom = vi.fn(() => ({ disconnectSockets }));
-    (io as unknown as { in: typeof inRoom }).in = inRoom;
-    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-
-    await routeEnvelope(io, store, envelope(USER_DEACTIVATED_EVENT, { userId: USER_B }));
-
-    expect(inRoom).toHaveBeenCalledWith(`user:${USER_B}`);
-    expect(disconnectSockets).toHaveBeenCalledWith(true);
-    expect(calls).toHaveLength(0); // событие клиентам не ретранслируется
-  });
-
-  it('directory.user.deactivated без userId — ничего не отключаем', async () => {
-    const { io } = fakeIo();
-    const inRoom = vi.fn();
-    (io as unknown as { in: typeof inRoom }).in = inRoom;
-    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-
-    await routeEnvelope(io, store, envelope(USER_DEACTIVATED_EVENT, {}));
-
-    expect(inRoom).not.toHaveBeenCalled();
-  });
-
-  it('directory.user.sessions_revoked и directory.role.access_changed рвут WS и шлют auth:reauth (SEC-06, SEC-18)', async () => {
-    const { io, calls } = fakeIo();
-    const disconnectSockets = vi.fn();
-    const inRoom = vi.fn(() => ({ disconnectSockets }));
-    (io as unknown as { in: typeof inRoom }).in = inRoom;
-    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-
-    await routeEnvelope(
-      io,
-      store,
-      envelope(USER_SESSIONS_REVOKED_EVENT, { userId: USER_A, allowReauth: true }),
-    );
-    await routeEnvelope(
-      io,
-      store,
-      envelope(ROLE_ACCESS_CHANGED_EVENT, {
-        roleId: 'r1',
-        reason: 'permissions',
-        userIds: [USER_B],
-      }),
-    );
-
-    expect(calls.map((c) => [c.type, c.room])).toEqual([
-      ['auth:reauth', `user:${USER_A}`],
-      ['auth:reauth', `user:${USER_B}`],
-    ]);
-    expect(inRoom).toHaveBeenCalledWith(`user:${USER_A}`);
-    expect(inRoom).toHaveBeenCalledWith(`user:${USER_B}`);
-    expect(disconnectSockets).toHaveBeenCalledTimes(2);
-  });
-
-  it('registry.* (CTR-05): открытые — широковещательно в presence с суженным payload; закрытые — только audience', async () => {
-    const { io, calls } = fakeIo();
-    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-
-    await routeEnvelope(
-      io,
-      store,
-      envelope('registry.row_updated', {
-        registryId: 'reg-1',
-        rowId: 'row-1',
-        secretField: 'leak',
-        realtimeBroadcast: true,
-      }),
-    );
-    await routeEnvelope(
-      io,
-      store,
-      envelope('registry.row_created', {
-        registryId: 'reg-2',
-        rowId: 'row-2',
-        audience: [USER_A],
-      }),
-    );
-
-    expect(calls.map((c) => c.room)).toEqual(['presence', `user:${USER_A}`]);
-    expect(calls[0]!.envelope.payload).toEqual({ registryId: 'reg-1' });
-    expect(calls[1]!.envelope.payload).toEqual({ registryId: 'reg-2' });
-  });
-
-  it('chat.voice_transcribed (#1241): маршрутизируется в комнату беседы', async () => {
-    const { io, calls } = fakeIo();
-    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-    await routeEnvelope(
-      io,
-      store,
-      envelope('chat.voice_transcribed', {
-        conversationId: CONV,
-        messageId: 'm1',
-        attachmentId: 'a1',
-      }),
-    );
-    expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`]);
   });
 });

@@ -4,6 +4,7 @@ import {
   type CustomFieldDefinition,
   type FolderIndicatorDef,
   type FolderIndicatorPointerMode,
+  type FolderIndicatorRegistryOrder,
   type FolderIndicatorTaskOrder,
   type ProcessType,
 } from '@nodus/contracts';
@@ -125,7 +126,53 @@ export function NodeKindIndicatorModeFields({
               </Select>
             </PanelField>
           </>
-        ) : null}
+        ) : (
+          <>
+            <PanelField label={s.fieldOrder}>
+              <Select
+                value={pointerSource.order}
+                disabled={!canSetup}
+                onValueChange={(order) =>
+                  onChange({
+                    ...draft,
+                    source: { ...pointerSource, order: order as FolderIndicatorRegistryOrder },
+                  })
+                }
+              >
+                <SelectTrigger className="h-8 w-full text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="newest">{s.orderNewest}</SelectItem>
+                  <SelectItem value="latest_updated">{s.orderLatestUpdated}</SelectItem>
+                  <SelectItem value="oldest">{s.orderOldest}</SelectItem>
+                </SelectContent>
+              </Select>
+            </PanelField>
+
+            <PanelField label={s.fieldExtract}>
+              <Select
+                value={pointerSource.extract.kind}
+                disabled={!canSetup}
+                onValueChange={(kind) => {
+                  const nextExtract =
+                    kind === 'field'
+                      ? { kind: 'field' as const, fieldId: fieldsForSource[0]?.id ?? '' }
+                      : { kind: 'row_number' as const };
+                  onChange({ ...draft, source: { ...pointerSource, extract: nextExtract } });
+                }}
+              >
+                <SelectTrigger className="h-8 w-full text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent position="popper">
+                  <SelectItem value="row_number">{s.extractRowNumber}</SelectItem>
+                  <SelectItem value="field">{s.extractField}</SelectItem>
+                </SelectContent>
+              </Select>
+            </PanelField>
+          </>
+        )}
 
         {pointerSource.extract.kind === 'field' ? (
           <PanelField label={s.fieldAttribute}>
@@ -225,14 +272,14 @@ export function NodeKindIndicatorModeFields({
       draft.aggregate.fn === 'max' ? (
         <PanelField label={s.fieldAttribute}>
           <Select
-            value={draft.aggregate.field.startsWith('cf.') ? draft.aggregate.field.slice(3) : ''}
+            value={draft.aggregate.field}
             disabled={!canSetup}
-            onValueChange={(fieldId) =>
+            onValueChange={(field) =>
               onChange({
                 ...draft,
                 aggregate: {
                   fn: draft.aggregate.fn as 'sum' | 'min' | 'max',
-                  field: customFieldKey(fieldId),
+                  field: field as typeof draft.aggregate.field,
                 },
               })
             }
@@ -241,8 +288,14 @@ export function NodeKindIndicatorModeFields({
               <SelectValue placeholder={s.attributePlaceholder} />
             </SelectTrigger>
             <SelectContent position="popper">
+              {draft.source.kind === 'folder_tasks' ? (
+                <>
+                  <SelectItem value="spentMinutes">{s.fieldSpentMinutes}</SelectItem>
+                  <SelectItem value="plannedMinutes">{s.fieldPlannedMinutes}</SelectItem>
+                </>
+              ) : null}
               {numericFields.map((f) => (
-                <SelectItem key={f.id} value={f.id}>
+                <SelectItem key={f.id} value={customFieldKey(f.id)}>
                   {f.name}
                 </SelectItem>
               ))}

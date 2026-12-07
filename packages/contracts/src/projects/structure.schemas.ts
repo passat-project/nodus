@@ -70,6 +70,8 @@ export const projectNodeSchema = z.object({
   customFieldFormulas: customFieldFormulasSchema.optional(),
   /** Материализованные показатели папки (#865, ADR-0042): только чтение. */
   indicatorValues: folderIndicatorValuesSchema.optional(),
+  /** Вычисленная формульная подпись папки (если у вида задана `titleFormula`, #557). */
+  displayTitle: z.string().nullable().optional(),
   rollup: projectNodeRollupSchema,
   createdAt: z.iso.datetime(),
 });

@@ -157,30 +157,52 @@ export function NodeKindActionStepsSection({
                     onChange(next);
                   }}
                 />
-              </>
-            ) : step.kind === 'add_registry_row' ? (
-              <PanelField label={s.stepRegistry}>
-                <Select
-                  value={step.registryId}
+                <SwitchRow
+                  title={s.stepTaskForm}
+                  checked={Boolean(step.form)}
                   disabled={!canSetup}
-                  onValueChange={(registryId) => {
+                  onChange={(form) => {
                     const next = [...steps];
-                    next[idx] = { ...step, registryId };
+                    next[idx] = { ...step, ...(form ? { form: true } : { form: undefined }) };
                     onChange(next);
                   }}
-                >
-                  <SelectTrigger className="h-8 w-full text-sm">
-                    <SelectValue placeholder={s.stepRegistry} />
-                  </SelectTrigger>
-                  <SelectContent position="popper">
-                    {registries.map((r) => (
-                      <SelectItem key={r.id} value={r.id}>
-                        {r.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </PanelField>
+                />
+              </>
+            ) : step.kind === 'add_registry_row' ? (
+              <>
+                <PanelField label={s.stepRegistry}>
+                  <Select
+                    value={step.registryId}
+                    disabled={!canSetup}
+                    onValueChange={(registryId) => {
+                      const next = [...steps];
+                      next[idx] = { ...step, registryId };
+                      onChange(next);
+                    }}
+                  >
+                    <SelectTrigger className="h-8 w-full text-sm">
+                      <SelectValue placeholder={s.stepRegistry} />
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      {registries.map((r) => (
+                        <SelectItem key={r.id} value={r.id}>
+                          {r.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </PanelField>
+                <SwitchRow
+                  title={s.stepRegistryForm}
+                  checked={Boolean(step.form)}
+                  disabled={!canSetup}
+                  onChange={(form) => {
+                    const next = [...steps];
+                    next[idx] = { ...step, ...(form ? { form: true } : { form: undefined }) };
+                    onChange(next);
+                  }}
+                />
+              </>
             ) : null}
           </section>
         );

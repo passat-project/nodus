@@ -26,34 +26,59 @@ export async function conditionFactsOf(
   },
   document: WorkflowDocument,
   tx?: TransactionClient,
+  opts?: { projectTypesOnly?: boolean },
 ): Promise<ConditionFacts> {
-  const liveTypes = await deps.types.list('exclude');
-  const conditionTypeFacts = new Set(liveTypes.map((type) => type.id));
+  const projectTypesOnly = opts?.projectTypesOnly === true;
+  const [liveTypes, projectTypes, kinds] = await Promise.all([
+    projectTypesOnly ? Promise.resolve([]) : deps.types.list('exclude'),
+    deps.nodeKinds.projectTypes?.() ?? Promise.resolve([]),
+    deps.nodeKinds.nodeKinds(),
+  ]);
+  const liveProjectTypes = projectTypes.filter((type) => !type.archived);
+  const projectWorkflowByType = new Map(
+    projectTypes
+      .filter((type): type is typeof type & { workflowId: string } => Boolean(type.workflowId))
+      .map((type) => [type.id, type.workflowId] as const),
+  );
+  // Живые типы для предиката `type_is`: типы процессов (задачи/письма) и типы проектов (#856).
+  const conditionTypeFacts = new Set([
+    ...liveTypes.map((type) => type.id),
+    ...liveProjectTypes.map((type) => type.id),
+  ]);
 
   // Стадии маршрутов типов из предикатов type_is: stage_is обязан указывать
-  // на живой статус активного маршрута этого типа.
+  // на живой статус активного маршрута этого типа (процесса или проекта).
   const typeIds = [...new Set(typeIsIdsOf(document))];
   const conditionStageFacts = new Map<string, Set<string>>();
   for (const typeId of typeIds) {
-    const workflowId = await deps.types.workflowIdOf(typeId);
+    // Типы проектов живут в `projectWorkflowByType`; `workflowIdOf` бросает
+    // 404 для отсутствующего типа процесса, поэтому обязательно `.catch(() => null)`.
+    const workflowId = projectTypesOnly
+      ? (projectWorkflowByType.get(typeId) ?? null)
+      : (projectWorkflowByType.get(typeId) ??
+        (await deps.types.workflowIdOf(typeId).catch(() => null)));
     const stages = workflowId ? await deps.workflows.findStages(workflowId, tx) : [];
     conditionStageFacts.set(typeId, new Set(stages.map((stage) => stage.id)));
   }
 
-  // Живые виды папок: архивный вид в выборке — ошибка (новые папки такого
-  // типа не появляются, настройка мертвеет).
-  const kinds = await deps.nodeKinds.nodeKinds();
-  const conditionNodeKindFacts = new Set(
-    kinds.filter((kind) => !kind.archived).map((kind) => kind.id),
-  );
+  // Живые виды папок и их показатели (#635, #557): архивный вид или удалённый показатель в выборке — ошибка.
+  const liveKinds = kinds.filter((kind) => !kind.archived);
+  const conditionNodeKindFacts = new Set(liveKinds.map((kind) => kind.id));
+  const conditionIndicatorFacts = new Set(liveKinds.flatMap((kind) => kind.indicatorIds ?? []));
 
-  return { conditionTypeFacts, conditionStageFacts, conditionNodeKindFacts };
+  return {
+    conditionTypeFacts,
+    conditionStageFacts,
+    conditionNodeKindFacts,
+    conditionIndicatorFacts,
+  };
 }
 
 export interface ConditionFacts {
   conditionTypeFacts: ReadonlySet<string>;
   conditionStageFacts: ReadonlyMap<string, ReadonlySet<string>>;
   conditionNodeKindFacts: ReadonlySet<string>;
+  conditionIndicatorFacts: ReadonlySet<string>;
 }
 
 /** Владелец выборок документа: кнопка-переход, действие (#633) или правило

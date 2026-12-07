@@ -24,6 +24,11 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
+import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
+import {
+  FORMULA_TITLE_EVALUATOR,
+  type FormulaTitleEvaluator,
+} from '../../custom-fields/ports/formula-title.port.js';
 import { NUMBER_ISSUE, type NumberIssue } from '../../custom-fields/ports/number-issue.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
@@ -73,6 +78,10 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     @Inject(NUMBER_ISSUE) private readonly numberIssues: NumberIssue,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Optional() private readonly holders?: TaskHoldersService,
+    @Optional() @Inject(FORMULA_CELLS) private readonly formulas?: FormulaCells,
+    @Optional()
+    @Inject(FORMULA_TITLE_EVALUATOR)
+    private readonly titleEvaluator?: FormulaTitleEvaluator,
   ) {}
 
   async create(
@@ -136,6 +145,8 @@ export class TaskStepCreator implements WorkflowTaskCreator {
       policy: this.policy,
       events: this.eventBus,
       ...(this.holders ? { holders: this.holders } : {}),
+      ...(this.formulas ? { formulas: this.formulas } : {}),
+      ...(this.titleEvaluator ? { titleEvaluator: this.titleEvaluator } : {}),
     };
     const task = await createTaskInTx(deps, tx, {
       authorId: input.creatorId,
@@ -175,9 +186,9 @@ export class TaskStepCreator implements WorkflowTaskCreator {
    *  записи» запись цикла движком не залочена, а пара «прочитал открытые
    *  происхождения → создал задачу» обязана быть атомарной — иначе два
    *  параллельных нажатия выдали бы дубль. Задача — замок репозитория;
-   *  письмо — та же форма запроса, что у `LettersRepository.lock` (своего
-   *  репозитория писем у модуля задач нет, а межмодульный порт замка не
-   *  заводится ради одной строки). Папка и проект — не задачи: лок не нужен. */
+   *  письмо, папка (#865) и проект (#856) — та же форма запроса, что у
+   *  `LettersRepository.lock` / `ProjectsRepository.lock` (отдельный
+   *  межмодульный порт замка ради одной строки не заводится). */
   async lockSource(tx: TransactionClient, source: { kind: string; id: string }): Promise<void> {
     if (source.kind === 'task') {
       await this.tasks.lock(tx, source.id);
@@ -189,6 +200,10 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     }
     if (source.kind === 'node') {
       await tx.$executeRaw`SELECT 1 FROM project_nodes WHERE id = ${source.id}::uuid FOR UPDATE`;
+      return;
+    }
+    if (source.kind === 'project') {
+      await tx.$executeRaw`SELECT 1 FROM projects WHERE id = ${source.id}::uuid FOR UPDATE`;
     }
   }
 

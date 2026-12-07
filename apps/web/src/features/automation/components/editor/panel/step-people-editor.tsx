@@ -1,4 +1,4 @@
-import type { CustomFieldKey, StepPeople } from '@nodus/contracts';
+import type { CustomFieldKey, ProcessCategory, StepPeople } from '@nodus/contracts';
 import { WORKFLOW_ROLES_BY_CATEGORY, ui, type WorkflowActorRole } from '@nodus/contracts';
 import {
   Select,
@@ -15,19 +15,22 @@ const KINDS = ['record', 'role', 'field', 'project_role', 'manager_of', 'users']
 const NONE = '__none__';
 const RECORD_ROLES = ['assignee', 'creator', 'coexecutors', 'observers'] as const;
 
-/** Виды источников и роли записи, которые есть у категории: у письма нет
- *  постановщика/соисполнителей/наблюдателей и руководителя автора. */
-function kindsOf(category: 'task' | 'letter' | undefined): readonly StepPeople['kind'][] {
+/** Виды источников и роли записи, которые есть у категории (#634, #856):
+ *  у письма нет руководителя автора; у проекта роли выбираются через `role` и `project_role`. */
+function kindsOf(category: ProcessCategory | undefined): readonly StepPeople['kind'][] {
+  if (category === 'project') {
+    return KINDS.filter((kind) => kind !== 'manager_of' && kind !== 'record');
+  }
   return category === 'letter' ? KINDS.filter((kind) => kind !== 'manager_of') : KINDS;
 }
 
-/** Роли записи категории для источника «Роль в записи» (#463). */
-function categoryRolesOf(category: 'task' | 'letter' | undefined): readonly WorkflowActorRole[] {
+/** Роли записи категории для источника «Роль в записи» (#463, #856). */
+function categoryRolesOf(category: ProcessCategory | undefined): readonly WorkflowActorRole[] {
   return WORKFLOW_ROLES_BY_CATEGORY[category ?? 'task'];
 }
 
 function recordRolesOf(
-  category: 'task' | 'letter' | undefined,
+  category: ProcessCategory | undefined,
 ): readonly (typeof RECORD_ROLES)[number][] {
   return category === 'letter' ? ['creator'] : RECORD_ROLES;
 }
@@ -35,7 +38,7 @@ function recordRolesOf(
 function defaultPeople(
   kind: StepPeople['kind'],
   userFieldKey: CustomFieldKey | null,
-  category: 'task' | 'letter' | undefined,
+  category: ProcessCategory | undefined,
 ): StepPeople {
   switch (kind) {
     case 'users':
@@ -71,7 +74,7 @@ export function StepPeopleEditor({
   readOnly: boolean;
   allowNone?: boolean;
   ariaLabel: string;
-  category?: 'task' | 'letter';
+  category?: ProcessCategory;
   onChange: (people: StepPeople | null) => void;
 }) {
   const s = ui.automation.steps;

@@ -1,4 +1,11 @@
-import type { ProjectListItem, ProjectStatus, ProjectVisibility } from '@nodus/contracts';
+import type {
+  ProjectArchivedFilter,
+  ProjectListItem,
+  ProjectSortDir,
+  ProjectSortField,
+  ProjectStatus,
+  ProjectVisibility,
+} from '@nodus/contracts';
 
 import { primaryProjectRole, type ProjectRole } from '../../../shared/lib/project-role.js';
 import { inPortfolioFolder } from './portfolio-folders.js';
@@ -14,7 +21,20 @@ export interface ProjectJournalFilters {
   search?: string;
   role?: ProjectRoleFilter;
   visibility?: ProjectVisibility;
+  /** Устаревший агрегатный статус — сохранён для обратной совместимости URL/пресетов. */
   status?: ProjectStatus;
+  /** Тип проекта (UUID, #856). */
+  typeId?: string;
+  /** Конкретная стадия маршрута проекта (UUID, #856). */
+  stageId?: string;
+  /** Набор стадий маршрута (UUID[], #856). */
+  stageIds?: string[];
+  /** Фильтр системного архива (`exclude` по умолчанию, `only`, `all`, #856). */
+  archived?: ProjectArchivedFilter;
+  /** Поле серверной сортировки списка (#856). */
+  sortBy?: ProjectSortField;
+  /** Направление серверной сортировки списка (#856). */
+  sortDir?: ProjectSortDir;
   /** Папка-портфель: uuid портфеля или `none` — без портфеля (#559). */
   portfolioId?: string;
   /** Проекты сотрудника (вкладка «Проекты» карточки сотрудника). */
@@ -33,6 +53,12 @@ export function projectJournalParams(
     role: filters.role,
     visibility: filters.visibility,
     status: filters.status,
+    typeId: filters.typeId,
+    stageId: filters.stageId,
+    stageIds: filters.stageIds?.length ? filters.stageIds.join(',') : undefined,
+    archived: filters.archived,
+    sortBy: filters.sortBy,
+    sortDir: filters.sortDir,
     portfolioId: filters.portfolioId,
     memberId: filters.memberId,
     clientId: filters.clientId,
@@ -65,6 +91,12 @@ export function matchesProjectFilters(
   }
   if (filters.visibility && project.visibility !== filters.visibility) return false;
   if (filters.status && project.status !== filters.status) return false;
+  if (filters.typeId && project.type?.id !== filters.typeId) return false;
+  if (filters.stageId && project.stage.id !== filters.stageId) return false;
+  if (filters.stageIds?.length && !filters.stageIds.includes(project.stage.id)) return false;
+  const archived = filters.archived ?? 'exclude';
+  if (archived === 'exclude' && project.archivedAt !== null) return false;
+  if (archived === 'only' && project.archivedAt === null) return false;
   if (filters.portfolioId && !inPortfolioFolder(project, filters.portfolioId)) return false;
   if (filters.clientId && project.client?.id !== filters.clientId) return false;
   // Превью обрезано (≤5): для оптимистичной вставки этого достаточно —

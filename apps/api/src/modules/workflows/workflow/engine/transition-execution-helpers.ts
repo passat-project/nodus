@@ -101,9 +101,19 @@ export function assertCollectivePress(
 /** Сверка тела с эффективным окном кнопки (#380): лишнее/пропущенное
  *  обязательное — 422 (иначе обязательные разделы обходились бы пустым
  *  телом, а лишние поля писались мимо окна). */
-export function assertFormAllowed(t: TransitionDef, form: TransitionFormInput | undefined): void {
+export function assertFormAllowed(
+  t: TransitionDef,
+  form: TransitionFormInput | undefined,
+  automation = false,
+): void {
   const { sections } = windowOf(t.form, t.rules);
-  const { missing, unexpected } = checkFormInput(sections, form ?? {});
+  const checked = checkFormInput(sections, form ?? {});
+  const missing = checked.missing;
+  // Автоматический шаг перевода (#557) может записывать системный итог (`result`)
+  // и комментарий (`comment`) даже на служебном переходе без включённого окна.
+  const unexpected = automation
+    ? checked.unexpected.filter((key) => key !== 'result' && key !== 'comment')
+    : checked.unexpected;
   if (missing.length > 0 || unexpected.length > 0) {
     throw new DomainException(
       ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
@@ -114,18 +124,16 @@ export function assertFormAllowed(t: TransitionDef, form: TransitionFormInput | 
 }
 
 /** Выбор кнопки (#378): явная (transitionId) — она; DnD/«Мой план» — первая
- *  без обязательного окна, иначе 422 (жест окно не открывает). Форма,
- *  переданная с выбором «статус/исход» (шаг перевода #634), сверяется с
- *  окном выбранной кнопки так же, как у явной: лишнее — 422, а не тихая
- *  запись мимо окна. */
+ *  без обязательного окна, иначе 422 (жест окно не открывает). */
 export function pickTransition(
   candidates: readonly TransitionDef[],
   choice: TransitionChoice,
   form: TransitionFormInput | undefined,
+  automation = false,
 ): TransitionDef {
   if ('transitionId' in choice) {
     const picked = candidates[0]!;
-    assertFormAllowed(picked, form);
+    assertFormAllowed(picked, form, automation);
     return picked;
   }
   const ordered = [...candidates].sort(
@@ -141,9 +149,7 @@ export function pickTransition(
       { transitionId: picked.id, missing, unexpected: [] },
     );
   }
-  // Жест окна не открывает: пустая/отсутствующая форма — прежнее поведение
-  // DnD, непустая — обязана укладываться в окно исполняемой кнопки.
-  if (form && Object.keys(form).length > 0) assertFormAllowed(picked, form);
+  if (form && Object.keys(form).length > 0) assertFormAllowed(picked, form, automation);
   return picked;
 }
 

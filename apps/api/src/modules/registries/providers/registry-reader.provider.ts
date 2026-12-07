@@ -58,6 +58,14 @@ export class RegistryReaderProvider implements RegistryReader {
     return reg !== null && reg.archivedAt === null;
   }
 
+  /** Метаданные формы активного реестра для окна дозаполнения шага `add_registry_row` (#557). */
+  async findFormMeta(registryId: string, tx?: TransactionClient) {
+    if (!(await this.isModuleEnabled())) return null;
+    const reg = await this.registries.findById(registryId, tx);
+    if (!reg || reg.archivedAt) return null;
+    return { id: reg.id, name: reg.name, form: parseRegistryForm(reg.formJson) };
+  }
+
   async countRowsWithField(fieldId: string, tx?: TransactionClient): Promise<number> {
     if (!(await this.isModuleEnabled())) return 0;
     return this.rows.countWithField(fieldId, tx);
@@ -97,7 +105,9 @@ export class RegistryReaderProvider implements RegistryReader {
     const reg = await this.registries.findById(registryId, tx);
     if (!reg || reg.archivedAt) return false;
     const accessActor = await this.access.resolveActor(actor, tx);
-    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
+    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor, {
+      appendOnly: reg.appendOnly,
+    });
     if (!viewer.canView) return false;
     const row = await this.rows.findById(registryId, rowId, tx);
     if (!row) return false;
@@ -139,7 +149,9 @@ export class RegistryReaderProvider implements RegistryReader {
     const eligibleRows = foundRows.filter((row) => {
       const reg = regMap.get(row.registryId);
       if (!reg) return false;
-      const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
+      const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor, {
+        appendOnly: reg.appendOnly,
+      });
       return viewer.canView && (!reg.archivedAt || accessActor.canManage);
     });
     if (eligibleRows.length === 0) return [];
@@ -189,7 +201,30 @@ export class RegistryReaderProvider implements RegistryReader {
     const reg = await this.registries.findById(registryId);
     if (!reg) return false;
     const accessActor = await this.access.resolveActor(actor);
-    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
+    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor, {
+      appendOnly: reg.appendOnly,
+    });
     return viewer.canView && (!reg.archivedAt || accessActor.canManage);
+  }
+
+  /** Проверка права актора на конкретную операцию в неархивном реестре (шаги процессов/видов). */
+  async canAccessRegistryAction(
+    registryId: string,
+    action: 'view' | 'create' | 'edit' | 'delete',
+    actor: ProjectActor,
+    tx?: TransactionClient,
+  ): Promise<boolean> {
+    if (!(await this.isModuleEnabled())) return false;
+    const reg = await this.registries.findById(registryId, tx);
+    if (!reg || reg.archivedAt) return false;
+    const accessActor = await this.access.resolveActor(actor, tx);
+    if (accessActor.canManage) return true;
+    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor, {
+      appendOnly: reg.appendOnly,
+    });
+    if (action === 'view') return viewer.canView;
+    if (action === 'create') return viewer.canView && viewer.canCreate;
+    if (action === 'edit') return viewer.canView && viewer.canEdit;
+    return viewer.canView && viewer.canDelete;
   }
 }

@@ -31,7 +31,7 @@ import { useLetterTransitions, useReceiptMethods } from '../../api/letters-queri
 import { isAssignmentAction } from '../../lib/assignment-action.js';
 import { letterRegistrationInput } from '../../lib/registration-draft.js';
 import { useLetterActionRunner } from '../letter-action-runner.js';
-import { toastLetterTransition, useLetterTransitionRunner } from '../letter-transition-runner.js';
+import { useLetterTransitionRunner } from '../letter-transition-runner.js';
 import {
   LetterActionModals,
   LetterActionMoreMenu,
@@ -133,11 +133,15 @@ export function LetterActionBar({
     }
     setDirectId(t.id);
     execute.mutate(
-      { letterId: letter.id, transition: t, body: { form: { registration: input } } },
       {
-        onSuccess: (result) => {
+        letterId: letter.id,
+        transition: t,
+        body: { form: { registration: input } },
+        wasUnregistered: true,
+      },
+      {
+        onSuccess: () => {
           setDirectId(null);
-          toastLetterTransition(result, true);
         },
         onError: (error) => {
           setDirectId(null);

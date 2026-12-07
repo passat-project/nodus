@@ -57,6 +57,9 @@ function valueKindOf(
     case 'sum':
     case 'min':
     case 'max': {
+      if (ind.aggregate.field === 'spentMinutes' || ind.aggregate.field === 'plannedMinutes') {
+        return 'numeric';
+      }
       const cfId = customFieldIdOfKey(ind.aggregate.field);
       const cf = cfId ? cfDefs.get(cfId) : undefined;
       return cfTypeToValueKind(cf?.type);
@@ -88,6 +91,14 @@ export function formatIndicatorForCsv(
   if (!value) return null;
   switch (value.kind) {
     case 'pointer_task':
+      if (
+        value.v !== null &&
+        value.v !== value.stageId &&
+        value.v !== value.taskTitle &&
+        value.v !== value.assigneeId
+      ) {
+        return typeof value.v === 'number' ? value.v : String(value.v);
+      }
       if (value.stageName) return `${value.stageName} (#${value.taskNumber} ${value.taskTitle})`;
       return `#${value.taskNumber} ${value.taskTitle}`;
     case 'pointer_registry':

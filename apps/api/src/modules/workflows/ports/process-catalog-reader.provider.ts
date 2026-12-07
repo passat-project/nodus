@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   ErrorCode,
   hasUnrestrictedTaskTypeAccess,
@@ -12,16 +12,27 @@ import {
   type ProcessTypeRef,
 } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
   ROLE_MEMBERSHIP_READER,
   type RoleMembershipReader,
 } from '../../../core/ports/role-membership.port.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
 import { STANDARD_PROCESS_TYPE } from '../catalog/system-catalog.js';
+import { TaskTemplatesRepository } from '../templates/task-templates.repository.js';
+import { filterAllowedTaskTemplatesForEditor } from '../templates/template-access.helper.js';
 import { processTypeDto } from '../types/process-type.mapper.js';
 import { ProcessTypesRepository } from '../types/process-types.repository.js';
 import { typeSubjectOf } from '../types/type-subject.js';
-import { WorkflowRepository } from '../workflow/workflow.repository.js';
+import { parseReadOnlyFields, WorkflowRepository } from '../workflow/workflow.repository.js';
 import type {
   CatalogStage,
   CatalogStageFlag,
@@ -45,6 +56,13 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     private readonly types: ProcessTypesRepository,
     private readonly workflows: WorkflowRepository,
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
+    @Optional() private readonly templates?: TaskTemplatesRepository,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
+    @Optional()
+    @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
+    private readonly customFields?: CustomFieldRegistry,
   ) {}
 
   async resolveType(
@@ -121,17 +139,22 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
       }));
   }
 
-  liveStages(workflowId: string): Promise<CatalogStage[]> {
-    return this.workflows.findStages(workflowId);
+  async liveStages(workflowId: string): Promise<CatalogStage[]> {
+    const stages = await this.workflows.findStages(workflowId);
+    return stages.map((s) => ({ ...s, readOnlyFields: parseReadOnlyFields(s.readOnlyFields) }));
   }
 
-  stagesByIds(ids: readonly string[]): Promise<CatalogStage[]> {
-    return ids.length === 0 ? Promise.resolve([]) : this.workflows.stagesByIds(ids);
+  async stagesByIds(ids: readonly string[]): Promise<CatalogStage[]> {
+    if (ids.length === 0) return [];
+    const stages = await this.workflows.stagesByIds(ids);
+    return stages.map((s) => ({ ...s, readOnlyFields: parseReadOnlyFields(s.readOnlyFields) }));
   }
 
   async findLiveStage(stageId: string): Promise<CatalogStage | null> {
     const stage = await this.workflows.findStageById(stageId);
-    return stage && stage.archivedAt === null ? stage : null;
+    return stage && stage.archivedAt === null
+      ? { ...stage, readOnlyFields: parseReadOnlyFields(stage.readOnlyFields) }
+      : null;
   }
 
   async stagesCatalog(opts: {
@@ -145,7 +168,12 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
         ...(opts.viewerId ? { actorId: opts.viewerId } : {}),
       });
       const stages = await this.workflows.findStages(type.workflowId);
-      return stages.map((s) => ({ ...s, typeId: type.id, typeName: type.name }));
+      return stages.map((s) => ({
+        ...s,
+        readOnlyFields: parseReadOnlyFields(s.readOnlyFields),
+        typeId: type.id,
+        typeName: type.name,
+      }));
     }
     const types = await this.visibleTypes(opts.category, opts.viewerId);
     const workflowMap = await this.types.workflowMap();
@@ -154,7 +182,14 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
       const workflowId = workflowMap.get(type.id);
       if (!workflowId) continue;
       const stages = await this.workflows.findStages(workflowId);
-      result.push(...stages.map((s) => ({ ...s, typeId: type.id, typeName: type.name })));
+      result.push(
+        ...stages.map((s) => ({
+          ...s,
+          readOnlyFields: parseReadOnlyFields(s.readOnlyFields),
+          typeId: type.id,
+          typeName: type.name,
+        })),
+      );
     }
     return result;
   }
@@ -240,5 +275,28 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
       { config: normalizeTypeConfig(row.config), creatable: row.creatable },
       subject,
     );
+  }
+
+  /** Проверяет доступ редактора (без `workflow.manage`) к шаблону задачи в `create_tasks`. */
+  async canUseTaskTemplate(
+    templateId: string,
+    actor: { id: string; permissions: readonly string[] },
+    tx?: TransactionClient,
+  ): Promise<boolean> {
+    if (!this.templates) return false;
+    const tpl = await this.templates.findById(templateId, tx);
+    if (!tpl || tpl.archivedAt) return false;
+    const allowed = await filterAllowedTaskTemplatesForEditor(
+      {
+        types: this.types,
+        membership: this.membership,
+        registries: this.registries,
+        customFields: this.customFields,
+      },
+      [tpl],
+      actor,
+      tx,
+    );
+    return allowed.length === 1;
   }
 }

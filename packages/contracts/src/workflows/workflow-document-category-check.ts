@@ -31,10 +31,11 @@ import {
 type SectionKind = (typeof TRANSITION_FORM_SECTION_ORDER)[number];
 
 /** Разделы окна по категории: регистрация, доставка и подтверждение — только
- *  у писем; у писем есть причина/комментарий и с #463 «Поля». */
+ *  у писем; у проектов (#856) — поля и комментарий. */
 export const WORKFLOW_SECTIONS_BY_CATEGORY = {
   task: ['fields', 'time', 'result', 'result_files', 'result_messages', 'comment'],
   letter: ['registration', 'delivery_mail', 'delivery_other', 'confirm_actor', 'fields', 'comment'],
+  project: ['fields', 'comment'],
 } as const satisfies Record<ProcessCategory, readonly SectionKind[]>;
 
 /** Системные поля окна вне словаря категории (атрибуты `cf.*` — всегда свои). */
@@ -116,12 +117,12 @@ export function checkCategoryDictionary(
     }
 
     const assignsNumber = t.rules.steps.some((pf) => pf.kind === 'assign_number');
-    // Письмо: серия из конфига типа (#55). Задача: номер в counter-поле —
-    // конфиг типа не при чём (numbering_not_configured не проверяется).
+    // Письмо: серия из конфига типа (#55). Задача и проект (#856): номер в
+    // counter-поле — конфиг типа не при чём (numbering_not_configured не проверяется).
     if (category === 'letter' && assignsNumber && numberingConfigured === false) {
       problems.push({ code: 'numbering_not_configured', severity: 'error', ...refs });
     }
-    if (category === 'task' && customFieldIds !== undefined) {
+    if ((category === 'task' || category === 'project') && customFieldIds !== undefined) {
       for (const pf of t.rules.steps) {
         if (pf.kind !== 'assign_number') continue;
         if (!pf.fieldId || !customFieldIds.includes(pf.fieldId)) {

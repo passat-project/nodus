@@ -215,6 +215,13 @@ export const taskDetailSchema = taskListItemSchema.extend({
   /** Закреплённые поля (#496, Р10): только ключи текущего типа; `canEdit`
    *  считает сервер. Список и канбан замков не несут — отказ 422 тостом. */
   fieldLocks: z.array(taskFieldLockSchema).max(40),
+  /** Поля «только чтение» на текущем статусе маршрута (системные ключи и `cf.<uuid>`, #557). */
+  stageReadOnlyKeys: z.array(z.string()).max(60).optional(),
+  /** Ссылка на папку структуры проекта, в которой лежит задача (#557). */
+  nodeRef: z
+    .object({ id: z.uuid(), name: z.string().min(1) })
+    .nullable()
+    .optional(),
   /** Активный/последний раунд сбора отметок (#434): прогресс, моя отметка,
    *  права и настройка. null/нет — сбора нет. */
   press: pressRoundViewSchema.nullable().optional(),

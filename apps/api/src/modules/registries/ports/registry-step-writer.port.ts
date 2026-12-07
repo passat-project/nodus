@@ -17,7 +17,7 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 export const REGISTRY_STEP_WRITER: InjectionToken = 'REGISTRY_STEP_WRITER';
 
 export interface StepRegistryRowContext {
-  hostKind: 'task' | 'letter' | 'node';
+  hostKind: 'task' | 'letter' | 'project' | 'node';
   hostId: string;
   projectId: string | null;
   nodeId: string | null;
@@ -58,9 +58,14 @@ export interface RegistryStepWriter {
     tx: TransactionClient,
     params: {
       registryId: string;
+      /** Значения, вычисленные самим шагом (`step.writes`). */
       values: Record<string, CustomFieldValue>;
+      /** Ручной ввод пользователя из окна шага (`form: true`): фильтруется по видимым слотам формы реестра. */
+      userValues?: Record<string, CustomFieldValue>;
+      /** Поля, зарезервированные за `step.writes` (запрещены для переопределения из `userValues`). */
+      lockedFieldIds?: readonly string[];
       context: StepRegistryRowContext;
-      /** Поля, значения которых вычислены формулой шага (системная проверка существования). */
+      /** Поля, значения которых реально вычислены формулой/ссылкой шага (системная проверка существования). */
       trustedFieldIds?: readonly string[];
     },
   ): Promise<StepRegistryRowResult>;

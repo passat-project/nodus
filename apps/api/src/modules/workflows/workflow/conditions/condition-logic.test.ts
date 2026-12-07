@@ -237,8 +237,7 @@ describe('predicatePasses (#635): предикаты', () => {
     expect(
       predicatePasses(row({ id: '1', stageId: 'new' }), { kind: 'result_issued' }, index, defs),
     ).toBe(false);
-    // Отметки есть, но запись на стадии до отметки — не выдана, даже закрытая
-    // с другим итогом... закрытая успешно тоже не выдана: отметки заданы явно.
+    // Отменённая стадия (`cancelled`) НЕ считается выданной даже если стоит после отметки resultIssued (#557, §11).
     expect(
       predicatePasses(
         row({ id: '1', stageId: 'done', values: {} }),
@@ -246,7 +245,7 @@ describe('predicatePasses (#635): предикаты', () => {
         stagesOf({ printed: true, closedOutcome: 'cancelled' }),
         defs,
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('result_issued: без отметок — выдана = закрыта успешно', () => {
@@ -513,8 +512,9 @@ describe('result_issued (#635): отметка действует «с этог�
       ]),
     };
     expect(predicatePasses(rowAt('done'), { kind: 'result_issued' }, onlyPrinted, defs)).toBe(true);
+    // Отменённые и отклонённые стадии никогда не считаются выданными (#557, §11).
     expect(predicatePasses(rowAt('cancelled'), { kind: 'result_issued' }, onlyPrinted, defs)).toBe(
-      true,
+      false,
     );
     expect(predicatePasses(rowAt('draft'), { kind: 'result_issued' }, onlyPrinted, defs)).toBe(
       false,

@@ -185,7 +185,13 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
               onChange={(writes) => onChange({ ...step, writes })}
             />
             <Input
-              value={step.comment}
+              value={
+                typeof step.comment === 'string'
+                  ? step.comment
+                  : step.comment.kind === 'text'
+                    ? step.comment.text
+                    : ''
+              }
               disabled={readOnly}
               maxLength={2000}
               placeholder={s.commentPlaceholder}
@@ -297,7 +303,7 @@ export function StepBody<S extends CatalogStep | WorkflowNestedStep>(props: Step
       return (
         <CreateTasksRows
           step={step}
-          category={category === 'letter' ? 'letter' : 'task'}
+          category={category}
           types={types}
           readOnly={readOnly}
           onChange={onChange}

@@ -45,7 +45,8 @@ vi.mock('../api/project-catalog-mutations.js', () => ({
   useDeleteProjectGroup: () => ({ mutate: mocks.deleteGroup }),
 }));
 vi.mock('../api/project-mutations.js', () => ({
-  useProjectStatus: () => ({ mutate: mocks.statusMutate }),
+  useArchiveProject: () => ({ mutate: mocks.statusMutate }),
+  useUnarchiveProject: () => ({ mutate: mocks.statusMutate }),
 }));
 vi.mock('../../../shared/views/project-table-fields.js', () => {
   const fields = [

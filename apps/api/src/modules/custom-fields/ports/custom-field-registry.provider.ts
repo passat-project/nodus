@@ -14,7 +14,16 @@ import { DefinitionMapper } from '../definitions/definition.mapper.js';
 import { DefinitionsRepository } from '../definitions/definitions.repository.js';
 import { CustomFieldDefaults } from '../values/defaults.js';
 import { CustomFieldRefsHydrator } from '../values/refs-hydrator.js';
-import { CustomFieldValueValidator, type CustomFieldIssue } from '../values/value-validator.js';
+import { CustomFieldValueValidator } from '../values/value-validator.js';
+import {
+  assertNoInput,
+  canonical,
+  dashToNull,
+  dropIssues,
+  invalidValues,
+  unboundIssues,
+} from './custom-field-registry.helpers.js';
+export { invalidValues } from './custom-field-registry.helpers.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import type {
   CustomFieldRegistry,
@@ -252,6 +261,18 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
     await this.repository.ensureBindings(target.kind, target.id, fieldIds, tx);
   }
 
+  /** Идемпотентная допривязка атрибутов с опциональными `numberOnCreate` и `defaultFormula` (#557). */
+  async ensureBindingConfigs(
+    target: RegistryTarget,
+    configs: readonly { fieldId: string; numberOnCreate?: boolean; defaultFormula?: unknown }[],
+    tx?: TransactionClient,
+  ): Promise<void> {
+    if (target.kind === 'employee') {
+      throw new Error('employee card has no place bindings');
+    }
+    await this.repository.ensureBindingConfigs(target.kind, target.id, configs, tx);
+  }
+
   /** Копирует привязки места (включая `defaultFormula` и `numberOnCreate`) при копировании типа. */
   async copyPlaceBindings(
     from: PlaceTarget,
@@ -297,77 +318,4 @@ function valueDefinitions(
     return definitions.filter((definition) => !isEmployeeOnlyCard(definition));
   }
   return definitions.filter(boundTo(scoping.target));
-}
-
-/** Дефис-маркер «пусто» → null (очистка ключа), иначе значение как есть. */
-function dashToNull<T>(value: T): T | null {
-  return isDashOnlyMarker(value) ? null : value;
-}
-
-/** Значения СУЩЕСТВУЮЩИХ, но непривязанных к месту атрибутов — 422
- *  `not_in_type` (Р8, Р3). Неизвестный ключ сюда не попадает: его причина —
- *  `unknown`, иначе клиент не отличит опечатку в id от «атрибут есть, но не
- *  для этого места». */
-function unboundIssues(
-  all: readonly CustomFieldDefinition[],
-  bound: readonly CustomFieldDefinition[],
-  values: Readonly<Record<string, unknown>>,
-): CustomFieldIssue[] {
-  const boundIds = new Set(bound.map((definition) => definition.id));
-  const knownIds = new Set(all.map((definition) => definition.id));
-  return Object.entries(values)
-    .filter(
-      ([fieldId, value]) =>
-        value !== null && value !== undefined && knownIds.has(fieldId) && !boundIds.has(fieldId),
-    )
-    .map(([fieldId]) => ({
-      fieldId,
-      reason: 'not_in_type' as const,
-      message: 'Field is not bound to this place',
-    }));
-}
-
-/** Пустой ввод при отсутствии определений — это «чужой ключ». */
-function assertNoInput(input: CustomFieldValues): void {
-  const keys = Object.keys(input);
-  if (keys.length === 0) return;
-  throw invalidValues(
-    keys.map((fieldId) => ({
-      fieldId,
-      reason: 'unknown' as const,
-      message: 'Unknown custom field',
-    })),
-  );
-}
-
-/** Значения без полей, отвергнутых валидатором (умолчания). */
-function dropIssues(
-  values: CustomFieldValues,
-  issues: readonly CustomFieldIssue[],
-): CustomFieldValues {
-  if (issues.length === 0) return values;
-  const rejected = new Set(issues.map((issue) => issue.fieldId));
-  return Object.fromEntries(Object.entries(values).filter(([fieldId]) => !rejected.has(fieldId)));
-}
-
-/** 422 с перечнем полей (Р2): `details.issues[] = {fieldId, reason, message}`. */
-export function invalidValues(issues: readonly CustomFieldIssue[]): DomainException {
-  return new DomainException(
-    ErrorCode.CUSTOM_FIELD_VALUE_INVALID,
-    'Custom field value is invalid',
-    { issues },
-  );
-}
-
-/** Стабильная строка значения: ключи объектов сортируются. */
-function canonical(value: unknown): string {
-  if (value === null || value === undefined) return 'null';
-  if (Array.isArray(value)) return `[${value.map((item) => canonical(item)).join(',')}]`;
-  if (typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
-      a.localeCompare(b),
-    );
-    return `{${entries.map(([key, item]) => `${key}:${canonical(item)}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
 }

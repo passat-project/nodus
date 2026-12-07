@@ -122,6 +122,7 @@ export class RegistryRowsHydrator {
     const places = new Map<string, string | null>();
     for (const row of rows) {
       userIds.add(row.createdBy);
+      if (row.annulledBy) userIds.add(row.annulledBy);
       if (row.projectId) projectIds.add(row.projectId);
       if (row.nodeId) nodeIds.add(row.nodeId);
       if (row.taskId) taskIds.add(row.taskId);
@@ -240,6 +241,15 @@ export class RegistryRowsHydrator {
           ? { customFieldFormulas: formulaState.formulas }
           : {}),
         displayTitle: computeRegistryRowDisplayTitle(registry, cf, definitions, row.id),
+        annulledAt: row.annulledAt ? row.annulledAt.toISOString() : null,
+        annulledBy: row.annulledBy
+          ? (userMap.get(row.annulledBy) ?? {
+              id: row.annulledBy,
+              displayName: '',
+              avatarUrl: null,
+            })
+          : null,
+        annulReason: row.annulReason ?? null,
         createdBy,
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),

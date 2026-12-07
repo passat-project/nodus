@@ -156,4 +156,157 @@ describe('MessageSentHandler', () => {
     };
     expect(arg.payload.mentionedUserIds).toEqual([ALICE]);
   });
+
+  it('#1278: групповой чат (250 получателей) → 2 пакета dispatch_batch, 1 shouldDeliverBatch, 1 recordDeliveriesBatch и urgent-повторы после tx', async () => {
+    const repeats = { enqueue: vi.fn().mockResolvedValue(undefined) };
+    const batchRepo = {
+      ...repo,
+      recordDeliveriesBatch: vi.fn().mockResolvedValue(undefined),
+    };
+    const batchService = {
+      ...service,
+      shouldDeliverBatch: vi
+        .fn()
+        .mockImplementation(async (items: Array<{ userId: string }>) =>
+          items.map((_, idx) => idx % 2 === 0),
+        ),
+    };
+    const created = Array.from({ length: 250 }, (_, idx) => ({
+      id: `00000000-0000-4000-8000-${String(idx + 1).padStart(12, '0')}`,
+      seq: BigInt(idx + 1),
+      user_id: `10000000-0000-4000-8000-${String(idx + 1).padStart(12, '0')}`,
+      priority: idx === 0 ? 'urgent' : 'low',
+      kind: idx === 0 ? 'urgent.message' : 'chat.group_message',
+      source_type: 'conversation',
+      source_id: CONV,
+      source_seq: 5n,
+      actor_id: AUTHOR,
+      preview: 'Групповое сообщение',
+      urgent_text: null,
+      conversation_id: CONV,
+      conversation_title: 'Общий',
+      message_id: MSG,
+      thread_root_id: null,
+      event_id: EVENT_ID,
+      created_at: new Date(),
+      read_at: null,
+      ack_at: null,
+      repeats_stopped_at: null,
+    }));
+    batchService.buildInsertsFromMessageEvent.mockReturnValue(created);
+    batchRepo.createFromEvent.mockResolvedValue(created);
+
+    const batchHandler = new MessageSentHandler(
+      batchService as never,
+      batchRepo as never,
+      txRunner as never,
+      eventBus as never,
+      featureFlags as never,
+      { setContext: vi.fn(), debug: vi.fn() } as never,
+      repeats as never,
+    );
+
+    await batchHandler.handle(makeEvent({ urgent: true }));
+
+    expect(batchService.shouldDeliverBatch).toHaveBeenCalledTimes(1);
+    expect(batchRepo.recordDeliveriesBatch).toHaveBeenCalledTimes(1);
+    expect(batchRepo.recordDeliveriesBatch.mock.calls[0]![0]).toHaveLength(250);
+    // 250 получателей упакованы в 2 компактных события `notification.dispatch_batch` (200 + 50, #1281).
+    expect(eventBus.emit).toHaveBeenCalledTimes(2);
+    expect(eventBus.emit.mock.calls[0]![1]).toBe(NOTIFICATION_EVENTS.DISPATCH_BATCH);
+    const firstBatch = eventBus.emit.mock.calls[0]![2] as {
+      shared: { conversationId: string; preview: string };
+      recipients: Array<{ userId: string; silent?: boolean }>;
+    };
+    expect(firstBatch.shared.conversationId).toBe(CONV);
+    expect(firstBatch.shared.preview).toBe('Групповое сообщение');
+    expect(firstBatch.recipients).toHaveLength(200);
+    // silent опускается при false для экономии байтов в Redis Stream (#1281).
+    expect(firstBatch.recipients[0]).not.toHaveProperty('silent');
+    expect(firstBatch.recipients[1]!.silent).toBe(true);
+    expect(eventBus.emit.mock.calls[1]![1]).toBe(NOTIFICATION_EVENTS.DISPATCH_BATCH);
+    expect((eventBus.emit.mock.calls[1]![2] as { recipients: unknown[] }).recipients).toHaveLength(
+      50,
+    );
+    // Urgent-повтор поставлен строго для urgent-строки после завершения tx.
+    expect(repeats.enqueue).toHaveBeenCalledTimes(1);
+    expect(repeats.enqueue).toHaveBeenCalledWith(created[0]!.id);
+  });
+
+  it('при разнородных preview в одной пачке безопасно откатывается на полный формат items (#1281)', async () => {
+    const batchRepo = {
+      ...repo,
+      createFromEvent: vi.fn(),
+      recordDeliveriesBatch: vi.fn(async () => undefined),
+    };
+    const batchService = {
+      ...service,
+      buildInsertsFromMessageEvent: vi.fn(),
+      shouldDeliver: vi.fn(async () => true),
+      shouldDeliverBatch: vi.fn(async () => [true, false]),
+    };
+    const created = [
+      {
+        id: '00000000-0000-4000-8000-000000000001',
+        seq: 1n,
+        user_id: '10000000-0000-4000-8000-000000000001',
+        priority: 'low',
+        kind: 'chat.group_message',
+        source_type: 'conversation',
+        source_id: CONV,
+        source_seq: 5n,
+        actor_id: AUTHOR,
+        preview: 'Текст A',
+        urgent_text: null,
+        conversation_id: CONV,
+        conversation_title: 'Общий',
+        message_id: MSG,
+        thread_root_id: null,
+        event_id: EVENT_ID,
+        created_at: new Date(),
+        read_at: null,
+        ack_at: null,
+        repeats_stopped_at: null,
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000002',
+        seq: 2n,
+        user_id: '10000000-0000-4000-8000-000000000002',
+        priority: 'high',
+        kind: 'chat.mention',
+        source_type: 'conversation',
+        source_id: CONV,
+        source_seq: 5n,
+        actor_id: AUTHOR,
+        preview: 'Текст B',
+        urgent_text: null,
+        conversation_id: CONV,
+        conversation_title: 'Общий',
+        message_id: MSG,
+        thread_root_id: null,
+        event_id: EVENT_ID,
+        created_at: new Date(),
+        read_at: null,
+        ack_at: null,
+        repeats_stopped_at: null,
+      },
+    ];
+    batchService.buildInsertsFromMessageEvent.mockReturnValue(created);
+    batchRepo.createFromEvent.mockResolvedValue(created);
+    const handler = new MessageSentHandler(
+      batchService as never,
+      batchRepo as never,
+      txRunner as never,
+      eventBus as never,
+      featureFlags as never,
+      { setContext: vi.fn(), debug: vi.fn() } as never,
+    );
+    await handler.handle(makeEvent({}));
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      TX,
+      NOTIFICATION_EVENTS.DISPATCH_BATCH,
+      expect.objectContaining({ items: expect.any(Array) }),
+      expect.any(Object),
+    );
+  });
 });

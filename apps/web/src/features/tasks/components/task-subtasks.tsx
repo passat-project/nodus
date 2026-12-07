@@ -1,9 +1,10 @@
-import { AlertTriangle, Plus } from 'lucide-react';
+import { AlertTriangle, FolderOpen, Plus } from 'lucide-react';
 import type { TaskDetail } from '@nodus/contracts';
 import { isCompletedState, ui } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { openProjectFolderViaBridge } from '../../../shared/lib/card-bridge.js';
 import { formatDate, withoutPatronymic } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { TaskStatusBadge } from '../../../shared/ui/task-status-badge.js';
@@ -27,8 +28,10 @@ export function TaskSubtasks({ task, onOpen }: { task: TaskDetail; onOpen: (id: 
     isCompletedState(s.stage.systemState, s.stage.outcome),
   ).length;
   const parentDeadline = task.deadline ? Date.parse(task.deadline) : null;
+  const isClosed = task.stage?.systemState === 'closed';
+  const showClosedFolderLink = isClosed && Boolean(task.project && task.nodeRef);
 
-  if (total === 0 && !task.access.canEdit) return null;
+  if (total === 0 && (!task.access.canEdit || isClosed) && !showClosedFolderLink) return null;
 
   return (
     <section className="mt-7">
@@ -93,7 +96,7 @@ export function TaskSubtasks({ task, onOpen }: { task: TaskDetail; onOpen: (id: 
             </button>
           );
         })}
-        {task.access.canEdit ? (
+        {task.access.canEdit && !isClosed ? (
           <InlineAddRow
             label={ui.tasks.subtaskAdd}
             icon={<Plus className="size-3.5" strokeWidth={1.75} />}
@@ -106,6 +109,19 @@ export function TaskSubtasks({ task, onOpen }: { task: TaskDetail; onOpen: (id: 
               })
             }
           />
+        ) : null}
+        {showClosedFolderLink && task.project && task.nodeRef ? (
+          <p className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            <FolderOpen className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+            <span>{ui.tasks.closedFolderLinkHint}</span>
+            <button
+              type="button"
+              onClick={() => openProjectFolderViaBridge(task.project!.id, task.nodeRef!.id)}
+              className="font-medium text-foreground underline-offset-2 hover:text-primary hover:underline"
+            >
+              {task.nodeRef.name}
+            </button>
+          </p>
         ) : null}
       </div>
     </section>

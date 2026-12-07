@@ -30,12 +30,14 @@ export function CustomFieldChecks({
   const { data = [] } = useCustomFieldDefinitions(scope);
   const isSelected = (definition: CustomFieldDefinition) =>
     selected.some((key) => customFieldIdOfKey(key) === definition.id);
-  const typed = scope === 'task' || scope === 'letter';
+  const typed = scope === 'task' || scope === 'letter' || scope === 'project';
   const shown = data.filter(
     (definition) =>
       !typeId ||
       !typed ||
-      bindingsOf(definition).processTypeIds.includes(typeId) ||
+      (scope === 'project'
+        ? bindingsOf(definition).projectTypeIds.includes(typeId)
+        : bindingsOf(definition).processTypeIds.includes(typeId)) ||
       isSelected(definition),
   );
   // Удалённый атрибут: в реестре его уже нет, но ключ остался в документе

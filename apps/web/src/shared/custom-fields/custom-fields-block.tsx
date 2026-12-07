@@ -1,3 +1,4 @@
+import { Lock } from 'lucide-react';
 import { useMemo, type ReactNode } from 'react';
 import type {
   CustomFieldFormulas,
@@ -48,6 +49,7 @@ export function CustomFieldsBlock({
   hostContext,
   formulas,
   locks,
+  readOnlyKeys,
   title,
   className,
   heading,
@@ -69,6 +71,8 @@ export function CustomFieldsBlock({
   formulas?: CustomFieldFormulas;
   /** Замки полей задачи (#496): значок у метки и режим только для чтения. */
   locks?: readonly TaskFieldLock[];
+  /** Поля «только чтение» на текущем статусе маршрута (без возможности обхода, #557). */
+  readOnlyKeys?: readonly string[];
   /** Заголовок группы по умолчанию: у записей — канонический «Атрибуты».
    *  Если передан `heading`, он заменяет и заголовок, и счётчик. */
   title?: string;
@@ -136,14 +140,27 @@ export function CustomFieldsBlock({
       <div className="mt-1 grid grid-cols-1 gap-x-12 gap-y-0.5 @min-[55rem]:grid-cols-2">
         {definitions.map((definition) => {
           const hintId = `cf-hint-${definition.id}`;
-          const lock = locks?.find((entry) => entry.key === customFieldKey(definition.id));
-          const fieldEditable = canEdit && (!lock || lock.canEdit);
+          const fieldKey = customFieldKey(definition.id);
+          const lock = locks?.find((entry) => entry.key === fieldKey);
+          const stageReadOnly = readOnlyKeys?.includes(fieldKey) ?? false;
+          const fieldEditable = canEdit && !stageReadOnly && (!lock || lock.canEdit);
+          const labelAddon = stageReadOnly ? (
+            <span
+              title={ui.tasks.stageReadOnlyBadge}
+              aria-label={ui.tasks.stageReadOnlyBadge}
+              className="inline-flex text-muted-foreground/70"
+            >
+              <Lock className="size-3" strokeWidth={1.75} />
+            </span>
+          ) : lock ? (
+            <TaskLockBadge lock={lock} />
+          ) : undefined;
           return (
             <FieldRow
               key={definition.id}
               icon={<CustomFieldTypeIcon type={definition.type} className="size-3.5" />}
               label={definition.name}
-              labelAddon={lock ? <TaskLockBadge lock={lock} /> : undefined}
+              labelAddon={labelAddon}
               hint={definition.hint}
               hintId={hintId}
               wide={definition.type === 'long_text'}

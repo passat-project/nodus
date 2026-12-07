@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   applyCreationPresets,
+  clearedRequiredKeys,
   companyDate,
   CREATION_FORM_LIMITS,
   effectiveCreationForm,
@@ -8,6 +9,7 @@ import {
   isTitleHidden,
   missingCreateFields,
   pastDateCreateFields,
+  requiredCreateKeys,
   type CreateTaskBody,
   type CreationFieldKey,
   type CreationForm,
@@ -153,5 +155,31 @@ export function assertPatchedDatesNotInPast(
     ErrorCode.PROCESS_TYPE_DATE_IN_PAST,
     'Date fields cannot be earlier than company today',
     { typeId: type.id, fields: past, minDate: companyDate(now, timeZone) },
+  );
+}
+
+/** Обязательное при создании поле нельзя очистить (#432, Р5). */
+export function assertTaskRequiredFieldsKept(
+  type: ProcessType,
+  patch: {
+    description?: string;
+    deadline?: string | Date | null;
+    customFields?: Record<string, unknown>;
+  },
+): void {
+  const values: Record<string, unknown> = {};
+  if (patch.description !== undefined) values.description = patch.description;
+  if (patch.deadline !== undefined) values.deadline = patch.deadline;
+  for (const [fieldId, value] of Object.entries(patch.customFields ?? {})) {
+    values[`cf.${fieldId}`] = value;
+  }
+  if (Object.keys(values).length === 0) return;
+  const required: CreationFieldKey[] = requiredCreateKeys(formOf(type));
+  const cleared = clearedRequiredKeys(required, values);
+  if (cleared.length === 0) return;
+  throw new DomainException(
+    ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED,
+    'Required field cannot be cleared',
+    { typeId: type.id, fields: cleared, reason: 'clear' },
   );
 }

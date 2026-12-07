@@ -1,8 +1,22 @@
-import { ErrorCode, type AutomationVia, type StepFailureReason } from '@nodus/contracts';
+import {
+  ErrorCode,
+  STEP_LIMITS,
+  type AutomationVia,
+  type StepFailureDetails,
+  type StepFailureReason,
+  type StepText,
+} from '@nodus/contracts';
 
+import { Prisma } from '../../../../generated/prisma/client.js';
 import { AutomationContext } from '../../../../core/automation/automation-context.js';
+import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../../core/errors/domain-exception.js';
-import type { ConditionRecordData } from '../../../custom-fields/ports/condition-records.port.js';
+import {
+  formulaHostFromSnapshot,
+  type ConditionRecordData,
+} from '../../../custom-fields/ports/condition-records.port.js';
+import type { FormulaCells } from '../../../custom-fields/ports/formula-cells.port.js';
+import type { ConditionEvaluator } from '../conditions/evaluator.service.js';
 import type { StepRunContext } from './step-runner.service.js';
 
 /** Запись-заготовка для причины отказа (видимость считается по id). */
@@ -82,4 +96,82 @@ export function buildStepVia(
     // Сохраняем глубину цепочки правил, если шаг кнопки вызван из правила через `runTargetSteps`.
     ...(inheritedChain !== undefined ? { chain: inheritedChain } : {}),
   };
+}
+
+/** Формирует доменную ошибку `WORKFLOW_STEP_FAILED` с маскировкой невидимой записи (I9). */
+export async function buildStepFailure(
+  conditions: ConditionEvaluator,
+  tx: TransactionClient,
+  ctx: Pick<StepRunContext, 'host' | 'actor'>,
+  path: string,
+  kind: string,
+  reason: StepFailureReason,
+  record: ConditionRecordData | null,
+  cause?: DomainException,
+): Promise<DomainException> {
+  let visible = false;
+  if (record) {
+    const runtime = await conditions.runtime(tx, ctx.host, ctx.actor);
+    visible = (await runtime.visibleOf([record])).has(record.id);
+  }
+  const details: StepFailureDetails = {
+    step: path,
+    stepKind: kind,
+    reason,
+    record:
+      record && visible
+        ? {
+            id: record.id,
+            entityKind: record.kind as NonNullable<StepFailureDetails['record']>['entityKind'],
+            name: record.name,
+          }
+        : null,
+    hiddenRecord: record !== null && !visible,
+    ...(cause && visible ? { detail: detailOf(cause) } : {}),
+  };
+  return new DomainException(ErrorCode.WORKFLOW_STEP_FAILED, `Step ${path} failed: ${reason}`, {
+    ...details,
+  });
+}
+
+/** Вычисляет текстовое выражение шага (статический текст или формула по хосту/триггеру). */
+export async function evaluateStepText(
+  cells: FormulaCells,
+  fail: (reason: StepFailureReason) => Promise<DomainException>,
+  tx: TransactionClient,
+  text: StepText,
+  ctx: Pick<StepRunContext, 'host' | 'triggerHost' | 'actor' | 'trustHost'>,
+  limit: number = STEP_LIMITS.text,
+): Promise<string> {
+  if (text.kind === 'text') return text.text.trim();
+  const evalHost = text.source === 'trigger' && ctx.triggerHost ? ctx.triggerHost : ctx.host;
+  const hostData = formulaHostFromSnapshot(evalHost);
+  const computed = await cells.evaluate(evalHost.kind, evalHost.id, text.formula, {
+    actor: ctx.actor,
+    tx,
+    ...(ctx.trustHost || text.source === 'trigger' ? { trustHost: true } : {}),
+    ...(hostData ? { hostData } : {}),
+  });
+  if (computed.error !== null) throw await fail('formula_error');
+  const value = computed.value;
+  return (value === null || value === undefined ? '' : String(value)).trim().slice(0, limit);
+}
+
+/** Перехватывает доменную ошибку или ошибку валидации Prisma при мутации цели шага. */
+export async function guardStepRecord(
+  fail: (reason: StepFailureReason, cause?: DomainException) => Promise<DomainException>,
+  fallback: StepFailureReason,
+  fn: () => Promise<void>,
+): Promise<void> {
+  try {
+    await fn();
+  } catch (error) {
+    if (error instanceof DomainException) {
+      if (error.code === ErrorCode.WORKFLOW_STEP_FAILED) throw error;
+      throw await fail(reasonOf(error, fallback), error);
+    }
+    // Prisma-валидация (значение не того вида дошло до записи) — тот же отказ «поле негодно».
+    if (!(error instanceof Prisma.PrismaClientValidationError)) throw error;
+    throw await fail('field_invalid');
+  }
 }

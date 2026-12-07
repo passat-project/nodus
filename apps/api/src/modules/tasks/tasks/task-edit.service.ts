@@ -28,6 +28,7 @@ import {
   type FormulaTitleEvaluator,
 } from '../../custom-fields/ports/formula-title.port.js';
 import { recomputeHiddenTaskTitle } from './task-auto-title.js';
+import { cascadeSubtasksNodeMove } from './task-branch.js';
 import type { TaskListRow } from './task-row.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
 import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
@@ -134,10 +135,17 @@ export class TaskEditService {
       throw new DomainException(ErrorCode.TASK_PARENT_CYCLE, 'Task cannot be its own parent');
     }
     if (body.parentId !== undefined && body.parentId !== row.parentId) {
-      // Перепривязка трогает ОБА конца: новый родитель получает подзадачу,
-      // прежний — теряет (иначе отвязка обходила бы его гейт «нет открытых
-      // подзадач»). Права правки нужны на обоих (security-гейт #37, р.2).
-      if (body.parentId) await this.tasks.assertCanEditParent(user, body.parentId);
+      if (body.parentId) {
+        const nextParent = await this.tasks.assertCanEditParent(user, body.parentId);
+        if (nextParent.systemState === 'closed') {
+          throw new DomainException(
+            ErrorCode.TASK_PARENT_CLOSED,
+            'Parent task is closed',
+            { parentId: body.parentId },
+            409,
+          );
+        }
+      }
       if (row.parentId) await this.tasks.assertCanEditParent(user, row.parentId);
     }
 
@@ -148,13 +156,34 @@ export class TaskEditService {
       // первым шагом, до строки задачи (единый порядок, иначе deadlock 40P01).
       const lockProjectId = body.projectId !== undefined ? body.projectId : row.projectId;
       if (lockProjectId) await this.projects.lockProject(tx, lockProjectId);
-      // DATA-01: advisory-лок дерева задач берём ДО построчного лока задачи (единый
-      // порядок с TaskFieldsWriter — исключает AB-BA deadlock 40P01).
-      if (body.parentId !== undefined) await this.repo.lockTree(tx);
-      // Смена ответственного при открытом раунде (#434, security): проверка
-      // идёт под FOR UPDATE и по свежей строке — иначе параллельный старт
-      // раунда оставит старого ответственного в сборе.
-      await this.repo.lock(tx, id);
+      // DATA-01: advisory-лок дерева задач берём ДО построчного лока задачи при смене
+      // `parentId` или `nodeId` (каскад подзадач) — исключает AB-BA deadlock 40P01.
+      if (body.parentId !== undefined || body.nodeId !== undefined) await this.repo.lockTree(tx);
+      // При привязке к родителю блокируем текущую задачу и родителя в порядке `id ASC`
+      // и перепроверяем `parent.systemState === 'closed'` под замком (защита от TOCTOU).
+      if (
+        body.parentId &&
+        body.parentId !== row.parentId &&
+        typeof this.repo.lockMany === 'function'
+      ) {
+        await this.repo.lockMany(tx, [id, body.parentId]);
+        if (typeof this.repo.findWithParticipants === 'function') {
+          const freshParent = await this.repo.findWithParticipants(body.parentId, tx);
+          if (freshParent.systemState === 'closed') {
+            throw new DomainException(
+              ErrorCode.TASK_PARENT_CLOSED,
+              'Parent task is closed',
+              { parentId: body.parentId },
+              409,
+            );
+          }
+        }
+      } else {
+        // Смена ответственного при открытом раунде (#434, security): проверка
+        // идёт под FOR UPDATE и по свежей строке — иначе параллельный старт
+        // раунда оставит старого ответственного в сборе.
+        await this.repo.lock(tx, id);
+      }
       const fresh = await this.query.visibleRow(user, id);
       // «Где создаётся» (#665): перенос в проект/папку проверяется по
       // итоговому месту — до записи; смена проекта узел обнуляет.
@@ -188,6 +217,32 @@ export class TaskEditService {
       }
       if (fields.length > 0 || hasCustomFields) {
         await this.applyFields(tx, user, fresh, body, fields);
+        // Каскадный перенос живых подзадач в целевую папку с проверкой прав, замков, scope и аудитом (#557).
+        if (body.nodeId !== undefined && body.nodeId !== fresh.nodeId && !changingProject) {
+          const isProjectManagement = targetProjectId
+            ? (await this.projectRights.supplement(new Set(), user.id, targetProjectId)).has(
+                'creator',
+              )
+            : false;
+          await cascadeSubtasksNodeMove(
+            tx,
+            this.repo,
+            this.scope,
+            id,
+            targetProjectId,
+            body.nodeId,
+            {
+              actor: user,
+              isProjectManagement,
+              catalog: this.catalog,
+              ...(typeof this.query.visibleIdsAmong === 'function'
+                ? { visibleIds: (childIds) => this.query.visibleIdsAmong(user, childIds) }
+                : {}),
+              emitMoved: (innerTx, childId, prevNodeId, nextId) =>
+                this.writer.emitCascadeNodeMove(innerTx, user, childId, prevNodeId, nextId),
+            },
+          );
+        }
       }
       if (body.assigneeId && body.assigneeId !== fresh.assigneeId) {
         // Сначала добавляем нового ответственного, затем снимаем прежнего (DATA-08),

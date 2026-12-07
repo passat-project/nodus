@@ -1,16 +1,12 @@
-import { useCallback, useState } from 'react';
-import type {
-  CustomFieldModule,
-  ProcessType,
-  WorkflowDetail,
-  WorkflowStageName,
-} from '@nodus/contracts';
+import { useCallback, useEffect, useState } from 'react';
+import type { CustomFieldModule, WorkflowDetail, WorkflowStageName } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
+import type { RouteEditorTypeRef } from '../route-editor.js';
+
 import { useRouteDocStore, type SelectionRef } from '../../../model/route-doc-store.js';
-import { ActionPanel } from './action-panel.js';
 import { SidePanel } from '../../../../../shared/ui/panel/side-panel.js';
-import { ElementSettingsDialog } from './element-settings-dialog.js';
+import { ElementSettingsDialog, type SettingsTarget } from './element-settings-dialog.js';
 import type { SettingsSection } from './element-settings-sections.js';
 import { StagePanel } from './stage-panel.js';
 import { TransitionPanel } from './transition-panel.js';
@@ -18,14 +14,13 @@ import { TransitionPanel } from './transition-panel.js';
 const keyOf = (ref: SelectionRef) => (ref ? `${ref.kind}:${ref.id}` : null);
 
 /**
- * Правая панель редактора (#378 ред. 2; #1076 — «панель = навигация»): что
- * выделено на холсте — то и показано. Панель несёт поля элемента и строки
- * разделов со сводками; клик по строке открывает ОКНО НАСТРОЕК элемента по
- * центру экрана на этом разделе (`ElementSettingsDialog`) — вложенных
- * страниц со стрелкой «назад» в панели нет. Кнопки и действия статуса —
- * списком прямо в панели статуса (клик — переход к элементу). На время
- * закрытия держит последнее содержимое — ширина уезжает плавно, а не
- * пустой рамкой. Новый элемент — фокус сразу в названии.
+ * Правая панель редактора (#378 ред. 2; #1076 — «панель = навигация», #856):
+ * - в правой панели показываются только элементы на холсте (статус и переход);
+ * - действия без смены статуса настраиваются и создаются строго в большом
+ *   центральном окне (`ElementSettingsDialog`), не уводя пользователя со
+ *   статуса; при создании работают явные «Создать» и «Отмена»;
+ * - при переходе к действию из «Проблем схемы» (`selection.kind === 'action'`)
+ *   также открывается центральное окно, а закрытие возвращает к его статусу.
  */
 export function EditorPanel({
   workflow,
@@ -36,8 +31,8 @@ export function EditorPanel({
   stageNameLoading = false,
 }: {
   workflow: WorkflowDetail;
-  /** Тип процесса: категория полей, форма создания, названия ролей (#432). */
-  type: ProcessType;
+  /** Тип процесса/проекта: категория полей, названия ролей (#432, #856). */
+  type: RouteEditorTypeRef;
   /** Область кастомных полей по категории маршрута (#431, Р7). */
   scope: CustomFieldModule;
   readOnly: boolean;
@@ -48,90 +43,169 @@ export function EditorPanel({
   const selection = useRouteDocStore((s) => s.selection);
   const doc = useRouteDocStore((s) => s.document);
   const freshId = useRouteDocStore((s) => s.freshId);
+  const creatingAction = useRouteDocStore((s) => s.creatingAction);
   const [shown, setShown] = useState<SelectionRef>(selection);
   const [shownKey, setShownKey] = useState(keyOf(selection));
   const [windowSection, setWindowSection] = useState<SettingsSection | null>(null);
+  const [openedActionId, setOpenedActionId] = useState<string | null>(null);
 
-  // Смена выделения: окно настроек прежнего элемента закрывается; закрытие
-  // панели — последнее содержимое остаётся до конца анимации ширины
-  // (derive-during-render, без эффекта).
+  // При размонтировании панели (смена вкладки/маршрута) откатываем
+  // незавершённую сессию создания действия, чтобы стор не застрял без dirty.
+  useEffect(() => () => useRouteDocStore.getState().cancelCreateAction(), []);
+
+  // Смена выделения на холсте: закрывает окно прежнего элемента; при закрытии
+  // панели держит последнее содержимое до конца анимации ширины.
   const key = keyOf(selection);
   if (selection && selection !== shown) {
     setShown(selection);
     if (key !== shownKey) {
       setShownKey(key);
       setWindowSection(null);
+      setOpenedActionId(null);
     }
   }
 
-  const stage =
-    shown?.kind === 'stage' ? (doc.stages.find((s) => s.id === shown.id) ?? null) : null;
+  const actions = doc.actions ?? [];
+  const selectedAction =
+    selection?.kind === 'action' ? (actions.find((a) => a.id === selection.id) ?? null) : null;
+  const creatingDraftAction = creatingAction
+    ? (actions.find((a) => a.id === creatingAction.id) ?? null)
+    : null;
+  const openedAction = openedActionId
+    ? (actions.find((a) => a.id === openedActionId) ?? null)
+    : null;
+
+  // В правой панели показываем статус (либо родительский статус действия,
+  // выбранного из «Проблем схемы») или переход.
+  const sideStageId =
+    shown?.kind === 'stage'
+      ? shown.id
+      : shown?.kind === 'action'
+        ? (actions.find((a) => a.id === shown.id)?.stageId ?? null)
+        : null;
+  const stage = sideStageId ? (doc.stages.find((s) => s.id === sideStageId) ?? null) : null;
   const transition =
     shown?.kind === 'transition' ? (doc.transitions.find((t) => t.id === shown.id) ?? null) : null;
-  const action =
-    shown?.kind === 'action' ? ((doc.actions ?? []).find((a) => a.id === shown.id) ?? null) : null;
-  const open = selection !== null && (stage !== null || transition !== null || action !== null);
+  const sideOpen = selection !== null && (stage !== null || transition !== null);
 
-  const close = useCallback(() => useRouteDocStore.getState().select(null), []);
-  const title = stage
-    ? ui.automation.panel.kindStage
-    : action
-      ? ui.automation.panel.kindAction
-      : ui.automation.panel.kindTransition;
-  const target = transition
-    ? ({ kind: 'transition', transition } as const)
-    : action
-      ? ({ kind: 'action', action } as const)
-      : null;
+  const closeSide = useCallback(() => useRouteDocStore.getState().select(null), []);
+  const title = stage ? ui.automation.panel.kindStage : ui.automation.panel.kindTransition;
+
+  const openActionDialog = useCallback((actionId: string) => {
+    setOpenedActionId(actionId);
+    setWindowSection('general');
+  }, []);
+
+  const startCreateAction = useCallback((stageId: string | null) => {
+    useRouteDocStore.getState().beginCreateAction(stageId);
+    setOpenedActionId(null);
+    setWindowSection('general');
+  }, []);
+
+  // Центральное окно настроек: создание действия > открытое из статуса >
+  // действие из «Проблем схемы» > раздел перехода.
+  let dialogTarget: SettingsTarget | null = null;
+  let dialogCreating = false;
+  let onDialogClose = () => setWindowSection(null);
+  let onDialogConfirm: (() => void) | undefined;
+  let onDialogDelete: (() => void) | undefined;
+
+  if (creatingDraftAction) {
+    dialogTarget = { kind: 'action', action: creatingDraftAction };
+    dialogCreating = true;
+    onDialogClose = () => {
+      useRouteDocStore.getState().cancelCreateAction();
+      setWindowSection(null);
+    };
+    onDialogConfirm = () => {
+      useRouteDocStore.getState().commitCreateAction();
+      setWindowSection(null);
+    };
+  } else if (openedAction) {
+    dialogTarget = { kind: 'action', action: openedAction };
+    onDialogClose = () => {
+      setOpenedActionId(null);
+      setWindowSection(null);
+    };
+    onDialogDelete = () => {
+      useRouteDocStore.getState().removeAction(openedAction.id);
+      setOpenedActionId(null);
+      setWindowSection(null);
+    };
+  } else if (selectedAction) {
+    dialogTarget = { kind: 'action', action: selectedAction };
+    onDialogClose = () => {
+      const back = selectedAction.stageId
+        ? ({ kind: 'stage', id: selectedAction.stageId } as const)
+        : null;
+      useRouteDocStore.getState().select(back);
+      setWindowSection(null);
+    };
+    onDialogDelete = () => {
+      const back = selectedAction.stageId
+        ? ({ kind: 'stage', id: selectedAction.stageId } as const)
+        : null;
+      const store = useRouteDocStore.getState();
+      store.removeAction(selectedAction.id);
+      store.select(back);
+      setWindowSection(null);
+    };
+  } else if (transition && windowSection && sideOpen) {
+    dialogTarget = { kind: 'transition', transition };
+  }
+
+  // Пока открыто окно создания нового действия, скрываем временный черновик
+  // из списка действий статуса на фоне — он появится там только после «Создать».
+  const sideDoc = creatingAction
+    ? { ...doc, actions: actions.filter((a) => a.id !== creatingAction.id) }
+    : doc;
 
   return (
-    <SidePanel open={open} title={title} onClose={close}>
-      {stage ? (
-        <StagePanel
-          key={stage.id}
-          stage={stage}
-          document={doc}
-          taskCount={workflow.stageEntityCounts[stage.id] ?? 0}
-          readOnly={readOnly}
-          autoFocusName={freshId === stage.id}
-          stageNameSuggestions={stageNameSuggestions}
-          stageNameLoading={stageNameLoading}
-        />
-      ) : null}
-      {action ? (
-        <ActionPanel
-          key={action.id}
-          action={action}
-          document={doc}
-          readOnly={readOnly}
-          category={type.category}
-          autoFocusName={freshId === action.id}
-          onOpenSection={setWindowSection}
-        />
-      ) : null}
-      {transition ? (
-        <TransitionPanel
-          key={transition.id}
-          transition={transition}
-          document={doc}
-          readOnly={readOnly}
-          category={type.category}
-          autoFocusName={freshId === transition.id}
-          onOpenSection={setWindowSection}
-        />
-      ) : null}
-      {target && windowSection && open ? (
+    <>
+      <SidePanel open={sideOpen} title={title} onClose={closeSide}>
+        {stage ? (
+          <StagePanel
+            key={stage.id}
+            stage={stage}
+            document={sideDoc}
+            taskCount={workflow.stageEntityCounts[stage.id] ?? 0}
+            readOnly={readOnly}
+            autoFocusName={freshId === stage.id}
+            type={type}
+            stageNameSuggestions={stageNameSuggestions}
+            stageNameLoading={stageNameLoading}
+            onOpenAction={openActionDialog}
+            onCreateAction={() => startCreateAction(stage.id)}
+          />
+        ) : null}
+        {transition ? (
+          <TransitionPanel
+            key={transition.id}
+            transition={transition}
+            document={doc}
+            readOnly={readOnly}
+            category={type.category}
+            autoFocusName={freshId === transition.id}
+            onOpenSection={setWindowSection}
+          />
+        ) : null}
+      </SidePanel>
+
+      {dialogTarget ? (
         <ElementSettingsDialog
-          target={target}
+          target={dialogTarget}
           document={doc}
           type={type}
           scope={scope}
           readOnly={readOnly}
-          section={windowSection}
+          section={windowSection ?? 'general'}
           onSection={setWindowSection}
-          onClose={() => setWindowSection(null)}
+          creating={dialogCreating}
+          onConfirmCreate={onDialogConfirm}
+          onDelete={onDialogDelete}
+          onClose={onDialogClose}
         />
       ) : null}
-    </SidePanel>
+    </>
   );
 }

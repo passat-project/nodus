@@ -69,4 +69,59 @@ describe('FolderRowActionSplit — кнопка-молния действий н
     );
     expect(container.firstChild).toBeNull();
   });
+
+  it('при открытии второй молнии автоматически закрывает предыдущую без стопки попапов', async () => {
+    apiMock.mockResolvedValue({
+      actions: [
+        {
+          id: 'a1',
+          name: 'Создать работу в папке',
+          display: 'primary',
+          blockedBy: [],
+          validators: [],
+          form: null,
+        },
+      ],
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const nodeA = { id: 'node-a', name: 'Раздел 1' } as unknown as ProjectNode;
+    const nodeB = { id: 'node-b', name: 'Раздел 2' } as unknown as ProjectNode;
+    render(
+      <QueryClientProvider client={client}>
+        <div>
+          <FolderRowActionSplit
+            projectId="proj-1"
+            node={nodeA}
+            kindActions={KIND_ACTIONS}
+            onRunFolderAction={vi.fn()}
+          />
+          <FolderRowActionSplit
+            projectId="proj-1"
+            node={nodeB}
+            kindActions={KIND_ACTIONS}
+            onRunFolderAction={vi.fn()}
+          />
+        </div>
+      </QueryClientProvider>,
+    );
+
+    const [firstTrigger, secondTrigger] = screen.getAllByRole('button', {
+      name: ui.nodeKinds.actions.menuGroupTitle,
+    });
+    expect(firstTrigger).toBeTruthy();
+    expect(secondTrigger).toBeTruthy();
+
+    // Открываем первую молнию.
+    fireEvent.pointerDown(firstTrigger!, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(firstTrigger!);
+    expect(firstTrigger!.getAttribute('aria-expanded')).toBe('true');
+    expect(secondTrigger!.getAttribute('aria-expanded')).toBe('false');
+
+    // Кликаем вторую молнию — первая обязана сразу закрыться, а вторая открыться.
+    fireEvent.pointerDown(secondTrigger!, { button: 0, pointerType: 'mouse' });
+    fireEvent.click(secondTrigger!);
+    expect(firstTrigger!.getAttribute('aria-expanded')).toBe('false');
+    expect(secondTrigger!.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getAllByRole('menu')).toHaveLength(1);
+  });
 });

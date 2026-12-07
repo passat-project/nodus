@@ -5,7 +5,6 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   ErrorCode,
-  isFinalState,
   matchesDecider,
   type ProcessCategory,
   type TransitionFormInput,
@@ -15,6 +14,7 @@ import {
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../../core/errors/domain-exception.js';
+import { buildStageFlagIndex } from '../../../../core/lists/stage-flag-index.js';
 import type {
   WorkflowActor,
   WorkflowActorSubject,
@@ -44,11 +44,12 @@ import {
   type AvailableBundle,
 } from './available-bundle-batch.js';
 import { assertGateOverride, engineGates } from './gate-runtime.js';
-import { canShow, vacancyReasons } from './transition-availability.js';
+import { canShow, conditionsWithoutBypass, vacancyReasons } from './transition-availability.js';
 import * as exec from './transition-execution-helpers.js';
 import { WorkflowEntityRegistry } from './entity-adapter.registry.js';
 import { StepRunner } from '../steps/step-runner.service.js';
 import { runButtonSteps } from '../steps/run-button-steps.js';
+import { executeWorkflowAction } from './workflow-engine-action-exec.js';
 import { TransitionRecordsRepository } from './transition-records.repository.js';
 import { WorkflowRepository, type LoadedWorkflow, type StageRow } from '../workflow.repository.js';
 
@@ -184,7 +185,12 @@ export class WorkflowEngine implements WorkflowEnginePort {
       );
     }
 
-    const picked = exec.pickTransition(candidates, choice, opts.form);
+    const picked = exec.pickTransition(
+      candidates,
+      choice,
+      opts.form,
+      opts.automation !== undefined,
+    );
     // Коллективная кнопка (#434/#448): автоматика её не жмёт (отметки ставят
     // люди, шаг правила или кнопки получает отказ `blocked`), человек —
     // только через сбор отметок. Проверка — и на выбранной кнопке, и на
@@ -296,11 +302,19 @@ export class WorkflowEngine implements WorkflowEnginePort {
     const fromStage =
       workflow.stages.find((s) => s.id === subject0.stageId) ??
       (await this.workflows.findStageById(subject0.stageId, tx));
-    await adapter.applyStage(tx, entityId, target, actor.id, {
+    const adminBypass =
+      opts.automation === undefined &&
+      opts.pressCompletion !== true &&
+      subject0.bypassConditions &&
+      !conditionsWithoutBypass(pick.t.rules, subject0, conditionGates.conditionsPass);
+    const stageIndex = buildStageFlagIndex(workflow.stages);
+    const targetStage = { ...target, isResultIssued: stageIndex.issuedStageIds.has(target.id) };
+    await adapter.applyStage(tx, entityId, targetStage, actor.id, {
       transitionId: pick.t.id,
       cause: 'transition',
       overriddenGates: pick.reasons.map((r) => r.kind),
       overrideReason: pick.reasons.length > 0 ? opts.reason?.trim() : undefined,
+      ...(adminBypass ? { adminBypass: true } : {}),
       ...(opts.form?.pressReturnUserIds
         ? { pressReturnUserIds: opts.form.pressReturnUserIds }
         : {}),
@@ -397,143 +411,29 @@ export class WorkflowEngine implements WorkflowEnginePort {
     fields: Record<string, unknown>;
     commentLabel?: string;
     result?: { resultId: string; fileCount: number; messageCount: number };
+    overriddenGates?: string[];
+    overrideReason?: string;
+    adminBypass?: boolean;
   }> {
-    const adapter = this.adapters.get(category);
-    await adapter.lock(tx, entityId);
-    const subject = await this.subjectWithPermissions(tx, entityId, category, actor);
-    const workflow = await this.workflows.load(subject.workflowId, tx);
-    // Условия records/formula (#635) — до окна, как у перехода.
-    const conditionGates = await engineGates(
-      this.conditions,
-      tx,
-      workflow,
-      subject,
-      entityId,
-      category,
-      actor,
-      false,
-    );
-    // «В любом статусе» не работает в закрытой записи (решение 16.11):
-    // действие, привязанное к её статусу явно, — работает.
-    const currentStage = this.stage(workflow, subject.stageId);
-    const action = workflow.actions.find(
-      (a) =>
-        a.id === actionId &&
-        (a.stageId === null
-          ? !isFinalState(currentStage.systemState)
-          : a.stageId === subject.stageId),
-    );
-    if (!action || !canShow(action, subject, conditionGates.conditionsPass)) {
-      throw new DomainException(ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED, 'Action not allowed');
-    }
-    // Окно действия — та же граница, что у перехода: состав ввода сверяется
-    // с настройкой окна (иначе обязательные разделы обходились бы пустым
-    // телом, а лишние поля писались мимо окна).
-    const asTransition = action as unknown as TransitionDef;
-    exec.assertFormAllowed(asTransition, opts.form);
-    const applied = await exec.applyWindowForm(
-      adapter,
-      this.subjectWithPermissions.bind(this),
-      category,
-      tx,
-      entityId,
-      actor,
-      asTransition,
-      opts.form,
-      subject.facts,
-    );
-    // Гейты — ПОСЛЕ окна (как у перехода): данные, которые закрывают условие
-    // (итог, время, поля), пишет само окно. Перечитываем субъект в той же
-    // транзакции; отказ откатит окно вместе с записью.
-    const subjectAfter = await this.subjectWithPermissions(tx, entityId, category, actor);
-    const liveGates = await engineGates(
-      this.conditions,
-      tx,
-      workflow,
-      subjectAfter,
-      entityId,
-      category,
-      actor,
-      true,
-    );
-    const gateReasons = evaluateValidators(
-      action.rules,
-      subjectAfter.facts,
-      liveGates.validatorReason,
-    );
-    // Обход гейта с причиной — как у перехода (#635, единая модель): право
-    // task.override_gate + непустая причина. Без обхода — 409 с причинами.
-    if (gateReasons.length > 0) {
-      assertGateOverride(
-        gateReasons,
-        subjectAfter,
-        actor.id,
-        liveGates,
-        action.rules.validators,
-        opts,
-      );
-    }
-    if (action.form.enabled && action.form.locks?.length) {
-      await adapter.applyLocks?.(tx, entityId, actor.id, action.form.locks, {
-        transitionId: action.id,
-        transitionName: action.name,
-      });
-    }
-    // «Присвоить номер» действия (#634, CTR-04): пробрасываем `confirmEmptyNumberParts`.
-    await exec.issueButtonNumbers(
-      tx,
-      this.numberIssue,
-      adapter,
-      entityId,
-      asTransition,
-      { confirmEmptyNumberParts: opts.confirmEmptyNumberParts },
-      actor,
-    );
-    const recordId = randomUUID();
-    await this.records.insert(tx, {
-      id: recordId,
-      entityKind: category,
-      entityId,
-      transitionId: null,
-      actionId: action.id,
-      fromStageId: subject.stageId,
-      toStageId: subject.stageId,
-      actorId: actor.id,
-      rule: null,
-      recordKind: 'action',
-      participantId: null,
-      comment: opts.form?.comment ?? null,
-      resultId: applied.result?.resultId ?? null,
-      fields: applied.fields,
-      timeEntryId: applied.timeEntryId,
-    });
-    await runButtonSteps(
-      this.steps,
-      this,
-      tx,
-      entityId,
-      category,
-      actor,
-      action.rules.steps,
+    return executeWorkflowAction(
       {
-        kind: 'button',
-        buttonKind: 'action',
-        id: action.id,
-        name: action.name,
+        engine: this,
+        adapters: this.adapters,
+        workflows: this.workflows,
+        records: this.records,
+        conditions: this.conditions,
+        steps: this.steps,
+        numberIssue: this.numberIssue,
+        subjectWithPermissions: this.subjectWithPermissions.bind(this),
+        stage: this.stage.bind(this),
       },
-      0,
-      opts.form?.steps,
+      tx,
+      entityId,
+      category,
+      actor,
+      actionId,
+      opts,
     );
-    return {
-      actionName: action.name,
-      stageName: this.stage(workflow, subject.stageId).name,
-      recordId,
-      fields: applied.fields,
-      ...(exec.commentLabelOf(asTransition)
-        ? { commentLabel: exec.commentLabelOf(asTransition) }
-        : {}),
-      ...(applied.result ? { result: applied.result } : {}),
-    };
   }
 
   private matches(

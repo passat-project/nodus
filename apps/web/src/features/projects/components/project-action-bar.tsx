@@ -1,13 +1,4 @@
-import {
-  Archive,
-  CheckCircle2,
-  LogIn,
-  LogOut,
-  MoreHorizontal,
-  Pencil,
-  RotateCcw,
-  UserCog,
-} from 'lucide-react';
+import { Archive, LogIn, LogOut, MoreHorizontal, Pencil, RotateCcw, UserCog } from 'lucide-react';
 import { useState } from 'react';
 import type { ProjectDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -21,31 +12,47 @@ import {
 } from '@nodus/ui/components/dropdown-menu';
 
 import { useJoinProject, useLeaveProject } from '../api/project-member-mutations.js';
-import { useProjectStatus } from '../api/project-mutations.js';
+import { useArchiveProject, useUnarchiveProject } from '../api/project-mutations.js';
 import { ProjectArchiveDialog } from './project-archive-dialog.js';
 import { ProjectEditDialog } from './project-edit-dialog.js';
 import { ProjectTransferDialog } from './project-transfer-dialog.js';
 
 /**
- * Действия проекта рядом с названием в шапке карточки (#735, #1199):
- * нижнего бара в левой панели больше нет, «О проекте» — обычная вкладка.
- * Слева направо: тихая «Редактировать» (pencil, без primary-заливки) и меню
- * «⋯» (статусы, передача руководства, присоединиться/покинуть). Права серверные
- * (I8): UI только не показывает недоступное.
+ * Шапка карточки проекта рядом с названием (#856, #1199):
+ * остаётся максимально чистой, чтобы длинное название проекта не обрезалось —
+ * - тихий бейдж «В архиве» при системной архивации (`archivedAt !== null`);
+ * - тихая кнопка правки (pencil) при `canManage`;
+ * - меню «⋯»: «В архив» (только для завершённых по `canArchive`), «Вернуть из архива»
+ *   (`canUnarchive`), передача руководства, присоединиться/покинуть.
+ * Статус маршрута и действия живут в системном поле «Статус» во вкладке «О проекте».
  */
 export function ProjectHeaderActions({ project }: { project: ProjectDetail }) {
-  const status = useProjectStatus();
+  const archive = useArchiveProject();
+  const unarchive = useUnarchiveProject();
   const join = useJoinProject(project.id);
   const leave = useLeaveProject(project.id);
   const [editOpen, setEditOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
-  const management = project.access.canManage;
-  const canAct = management || project.access.canTransfer;
-  const hasMenu = canAct || project.access.canJoin || project.access.canLeave;
+
+  const hasArchiveAction = project.access.canArchive || project.access.canUnarchive;
+  const hasMembershipAction = project.access.canJoin || project.access.canLeave;
+  const hasMenu = hasArchiveAction || project.access.canTransfer || hasMembershipAction;
 
   return (
     <>
+      {project.archivedAt !== null ? (
+        <span
+          className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-border bg-muted/60 px-2 font-mono text-label font-medium tracking-[0.06em] text-muted-foreground"
+          title={ui.projects.status.archived}
+        >
+          <Archive className="size-3 shrink-0" strokeWidth={1.75} />
+          <span className="pt-px leading-none whitespace-nowrap">
+            {ui.projects.status.archived}
+          </span>
+        </span>
+      ) : null}
+
       {project.access.canManage ? (
         <Button
           type="button"
@@ -75,36 +82,33 @@ export function ProjectHeaderActions({ project }: { project: ProjectDetail }) {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-56">
-            {management && project.status === 'active' ? (
-              <DropdownMenuItem
-                onClick={() => status.mutate({ id: project.id, status: 'completed' })}
-              >
-                <CheckCircle2 className="size-3.5" strokeWidth={1.75} />
-                {ui.projects.statusComplete}
-              </DropdownMenuItem>
-            ) : null}
-            {management && project.status !== 'archived' ? (
+            {project.access.canArchive ? (
               <DropdownMenuItem variant="destructive" onClick={() => setArchiveOpen(true)}>
                 <Archive className="size-3.5" strokeWidth={1.75} />
                 {ui.projects.statusArchive}
               </DropdownMenuItem>
             ) : null}
-            {management && project.status === 'archived' ? (
-              <DropdownMenuItem onClick={() => status.mutate({ id: project.id, status: 'active' })}>
+            {project.access.canUnarchive ? (
+              <DropdownMenuItem
+                disabled={unarchive.isPending}
+                onClick={() => unarchive.mutate({ id: project.id })}
+              >
                 <RotateCcw className="size-3.5" strokeWidth={1.75} />
-                {ui.projects.statusReactivate}
+                {ui.projects.statusUnarchive}
               </DropdownMenuItem>
             ) : null}
             {project.access.canTransfer ? (
               <>
-                <DropdownMenuSeparator />
+                {hasArchiveAction ? <DropdownMenuSeparator /> : null}
                 <DropdownMenuItem onClick={() => setTransferOpen(true)}>
                   <UserCog className="size-3.5" strokeWidth={1.75} />
                   {ui.projects.transfer}
                 </DropdownMenuItem>
               </>
             ) : null}
-            {project.access.canJoin || project.access.canLeave ? <DropdownMenuSeparator /> : null}
+            {hasMembershipAction && (hasArchiveAction || project.access.canTransfer) ? (
+              <DropdownMenuSeparator />
+            ) : null}
             {project.access.canJoin ? (
               <DropdownMenuItem disabled={join.isPending} onClick={() => join.mutate()}>
                 <LogIn className="size-3.5" strokeWidth={1.75} />
@@ -126,7 +130,7 @@ export function ProjectHeaderActions({ project }: { project: ProjectDetail }) {
         open={archiveOpen}
         onCancel={() => setArchiveOpen(false)}
         onConfirm={() => {
-          status.mutate({ id: project.id, status: 'archived' });
+          archive.mutate({ id: project.id });
           setArchiveOpen(false);
         }}
       />

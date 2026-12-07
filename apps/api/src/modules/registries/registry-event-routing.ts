@@ -39,11 +39,12 @@ export async function emitRegistryRowEvent(
   type:
     | typeof REGISTRY_EVENTS.ROW_CREATED
     | typeof REGISTRY_EVENTS.ROW_UPDATED
-    | typeof REGISTRY_EVENTS.ROW_DELETED,
+    | typeof REGISTRY_EVENTS.ROW_DELETED
+    | typeof REGISTRY_EVENTS.ROW_ANNULLED,
   registry: { id: string; accessJson: unknown },
   row: RegistryRowEventMeta,
   actorId: string,
-  extra?: { fields?: readonly string[]; via?: unknown },
+  extra?: { fields?: readonly string[]; via?: unknown; reason?: string },
 ): Promise<void> {
   await eventBus.emit(
     tx,
@@ -56,6 +57,7 @@ export async function emitRegistryRowEvent(
       taskId: row.taskId,
       letterId: row.letterId,
       ...(extra?.fields ? { fields: extra.fields } : {}),
+      ...(extra?.reason !== undefined ? { reason: extra.reason } : {}),
       ...(extra?.via ? { via: extra.via } : {}),
       ...registryRowEventRouting(registry.accessJson, row, actorId),
     },

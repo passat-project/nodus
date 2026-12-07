@@ -20,6 +20,8 @@ export interface PlannerStage {
   outcome: string | null;
   /** «Результат выдан» (#635, §11). */
   resultIssued: boolean;
+  /** Поля «только чтение» на этом статусе (#557). */
+  readOnlyFields?: string[];
   isInitial: boolean;
   sortOrder: number;
 }
@@ -72,6 +74,8 @@ export interface StageCreate {
   outcome: string | null;
   /** «Результат выдан» (#635, §11). */
   resultIssued: boolean;
+  /** Поля «только чтение» на этом статусе (#557). */
+  readOnlyFields?: string[];
   isInitial: boolean;
   sortOrder: number;
 }
@@ -84,6 +88,8 @@ export interface StageUpdate {
   outcome: string | null;
   /** «Результат выдан» (#635, §11). */
   resultIssued: boolean;
+  /** Поля «только чтение» на этом статусе (#557). */
+  readOnlyFields?: string[];
   isInitial: boolean;
   sortOrder: number;
   /** Сменился этап — денормализация задач («Мой план» обновится). */
@@ -161,6 +167,7 @@ export function planWorkflowPublish(
       systemState: stage.systemState,
       outcome: stage.outcome,
       resultIssued: stage.resultIssued,
+      readOnlyFields: stage.readOnlyFields ?? [],
       isInitial: stage.isInitial,
       sortOrder: stage.sortOrder,
     };
@@ -176,6 +183,7 @@ export function planWorkflowPublish(
       existing.systemState === fields.systemState &&
       existing.outcome === fields.outcome &&
       existing.resultIssued === fields.resultIssued &&
+      JSON.stringify(existing.readOnlyFields ?? []) === JSON.stringify(fields.readOnlyFields) &&
       existing.isInitial === fields.isInitial &&
       existing.sortOrder === fields.sortOrder;
     if (!unchanged) stageUpdates.push({ stageId: stage.id, ...fields, restated });

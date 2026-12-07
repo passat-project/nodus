@@ -27,6 +27,7 @@ vi.mock('../api/registries-api.js', () => ({
       fetchNextPage: vi.fn(),
     };
   },
+  useAnnulRegistryRow: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock('../../lib/card-bridge.js', () => ({
@@ -76,6 +77,11 @@ vi.mock('./registry-row-dialog.js', () => ({
 vi.mock('./registry-delete-dialog.js', () => ({
   RegistryDeleteDialog: ({ open, rowId }: { open: boolean; rowId: string | null }) =>
     open ? <div data-testid="delete-dialog">{rowId}</div> : null,
+}));
+
+vi.mock('./registry-annul-dialog.js', () => ({
+  RegistryAnnulDialog: ({ open, rowId }: { open: boolean; rowId: string | null }) =>
+    open ? <div data-testid="annul-dialog">{rowId}</div> : null,
 }));
 
 import { registryRowValue } from '../../views/list-ext/list-field-values.js';

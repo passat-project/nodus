@@ -1,6 +1,8 @@
 import type { CustomFieldDefinition, CustomFieldRef, CustomFieldValue } from '@nodus/contracts';
+import { linkKindOf } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { PathValue } from './path-value.js';
 import { CustomFieldValueView, refsById } from './value-view.js';
 import { BoolEditor } from './editors/bool-editor.js';
 import { CounterpartyEditor } from './editors/counterparty-editor.js';
@@ -37,6 +39,26 @@ export interface CustomFieldEditorProps {
 export function CustomFieldEditor(props: CustomFieldEditorProps) {
   const disabled = props.disabled ?? false;
   if (disabled) {
+    // Для заблокированного поля-пути сохраняем кнопки «Открыть»/«Показать в папке»/«Скопировать»
+    // и явную текстовую подсказку в карточке (#558, #557).
+    if (
+      props.definition.type === 'link' &&
+      typeof props.value === 'string' &&
+      linkKindOf(props.value) === 'path'
+    ) {
+      const inline = props.variant === 'inline';
+      return (
+        <div
+          className={cn(
+            'flex min-h-7 min-w-0 items-center text-sm',
+            props.variant === 'form' &&
+              'min-h-8 w-full rounded-lg border border-input bg-muted/40 px-2.5 py-1',
+          )}
+        >
+          <PathValue path={props.value} stacked={inline} hint={inline ? 'text' : 'icon'} />
+        </div>
+      );
+    }
     return (
       <div
         className={cn(

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { bindingsOf, checkWorkflowDocument } from '@nodus/contracts';
-import type { ProcessType, WorkflowDetail, WorkflowProblem } from '@nodus/contracts';
+import type { ProcessCategory, WorkflowDetail, WorkflowProblem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { workflowKeys } from '../../../../shared/workflow/workflow-api.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
@@ -35,8 +35,15 @@ import { RouteBarPortals, type RouteBarHosts } from './route-toolbar.js';
  * полновысотные колонки, которые выезжают справа и СУЖАЮТ холст (граф стоит,
  * край обрезает). Живые проверки `checkWorkflowDocument`, публикация.
  */
+/** Минимальная ссылка на тип-владелец маршрута для редактора (`ProcessType` или тип проекта, #856). */
+export interface RouteEditorTypeRef {
+  id: string;
+  category: ProcessCategory;
+  isSystem?: boolean;
+}
+
 interface RouteEditorProps {
-  type: ProcessType;
+  type: RouteEditorTypeRef;
   workflow: WorkflowDetail;
   /** Панель «Настройки типа» (та же колонка справа, монтирована всегда) и
    *  открыта ли она сейчас — новый статус ставится в видимую часть холста. */
@@ -81,7 +88,7 @@ function RouteEditorInner({
   // Правка закрыта без права и пока после публикации не пришла свежая версия
   // (замок каталога писем снят в #463/#464).
   const locked = false;
-  const canManage = useCanManageWorkflows() && !pendingReload && !locked;
+  const canManage = useCanManageWorkflows(type.category) && !pendingReload && !locked;
   const publish = usePublishWorkflow(workflow.id);
   const queryClient = useQueryClient();
   const { screenToFlowPosition } = useReactFlow();
@@ -112,12 +119,16 @@ function RouteEditorInner({
             active: new Set(customFieldDefinitions.map((d) => d.id)),
             inType: new Set(
               customFieldDefinitions
-                .filter((d) => bindingsOf(d).processTypeIds.includes(type.id))
+                .filter((d) =>
+                  type.category === 'project'
+                    ? bindingsOf(d).projectTypeIds.includes(type.id)
+                    : bindingsOf(d).processTypeIds.includes(type.id),
+                )
                 .map((d) => d.id),
             ),
           }
         : undefined,
-    [customFieldDefinitions, type.id],
+    [customFieldDefinitions, type.category, type.id],
   );
   const definitions = useMemo(
     () =>
@@ -147,10 +158,20 @@ function RouteEditorInner({
   }, [baseline, doc.stages, type.isSystem]);
   // Живые типы/стадии/виды папок для проверок общей выборки (#635): мёртвая
   // ссылка ловится в редакторе теми же кодами, что и на публикации.
-  const conditionFacts = useConditionFacts(doc);
+  // Временный черновик создаваемого действия исключён до нажатия «Создать»,
+  // чтобы на фоне не мигали ошибки пустого окна и красная рамка статуса.
+  const creatingActionId = useRouteDocStore((s) => s.creatingAction?.id ?? null);
+  const checkedDoc = useMemo(
+    () =>
+      creatingActionId
+        ? { ...doc, actions: (doc.actions ?? []).filter((a) => a.id !== creatingActionId) }
+        : doc,
+    [doc, creatingActionId],
+  );
+  const conditionFacts = useConditionFacts(checkedDoc);
   const problems = useMemo(
     () =>
-      checkWorkflowDocument(doc, {
+      checkWorkflowDocument(checkedDoc, {
         customFields: customFieldFacts,
         category: type.category,
         definitions,
@@ -160,7 +181,7 @@ function RouteEditorInner({
         ...conditionFacts,
       }),
     [
-      doc,
+      checkedDoc,
       customFieldFacts,
       definitions,
       type.category,

@@ -16,6 +16,7 @@ import {
   FolderIndicatorsEventRunner,
   NodeKindChangedFolderIndicatorsHandler,
   ProcessTypeUpdatedFolderIndicatorsHandler,
+  RegistryRowAnnulledFolderIndicatorsHandler,
   RegistryRowCreatedFolderIndicatorsHandler,
   RegistryRowDeletedFolderIndicatorsHandler,
   RegistryRowUpdatedFolderIndicatorsHandler,
@@ -23,6 +24,7 @@ import {
   TaskCreatedFolderIndicatorsHandler,
   TaskDeletedFolderIndicatorsHandler,
   TaskStageChangedFolderIndicatorsHandler,
+  TaskTimeLoggedFolderIndicatorsHandler,
   TaskUpdatedFolderIndicatorsHandler,
   WorkflowPublishedFolderIndicatorsHandler,
 } from './events/folder-indicators.handler.js';
@@ -57,6 +59,7 @@ import {
   ProjectNodeDeletedFormulaHandler,
   ProjectNodeFormulaRecalcHandler,
   ProjectNodeKindFormulaHandler,
+  ProjectStageChangedFormulaHandler,
   ProjectStructureFormulaRecalcHandler,
   ProjectTypeFormulaHandler,
 } from './events/formula-recalc.handler.js';
@@ -84,6 +87,9 @@ import { ProjectStructureService } from './project-structure.service.js';
 import { ProjectStructureMoveService } from './project-structure-move.service.js';
 import { ProjectValuesWriter } from './project-values.writer.js';
 import { NodeStepTarget, ProjectStepTarget } from './ports/project-step-target.provider.js';
+import { ProjectTransitionsController } from './workflow/project-transitions.controller.js';
+import { ProjectTransitionsService } from './workflow/project-transitions.service.js';
+import { ProjectWorkflowAdapter } from './workflow/project-workflow.adapter.js';
 import {
   TaskAssignedProjectHandler,
   TaskCreatedProjectHandler,
@@ -111,6 +117,9 @@ import {
     forwardRef(() => WorkflowsPortsModule),
   ],
   controllers: [
+    // Регистрируется до ProjectsController, чтобы статический `GET /projects/stages`
+    // не перехватывался параметрическим `GET /projects/:id` (#856).
+    ProjectTransitionsController,
     ProjectsController,
     ProjectMembersController,
     ProjectCatalogsController,
@@ -161,6 +170,7 @@ import {
     ProjectFieldValuesCleanupHandler,
     // Пересчёт формул по зависимостям (#632, Р4/Р8): события хостов и реестра.
     ProjectFormulaRecalcHandler,
+    ProjectStageChangedFormulaHandler,
     ProjectNodeFormulaRecalcHandler,
     ProjectNodeCreatedFormulaHandler,
     ProjectStructureFormulaRecalcHandler,
@@ -196,13 +206,18 @@ import {
     TaskAssignedFolderIndicatorsHandler,
     TaskStageChangedFolderIndicatorsHandler,
     TaskDeletedFolderIndicatorsHandler,
+    TaskTimeLoggedFolderIndicatorsHandler,
     RegistryRowCreatedFolderIndicatorsHandler,
     RegistryRowUpdatedFolderIndicatorsHandler,
     RegistryRowDeletedFolderIndicatorsHandler,
+    RegistryRowAnnulledFolderIndicatorsHandler,
     NodeKindChangedFolderIndicatorsHandler,
     WorkflowPublishedFolderIndicatorsHandler,
     ProcessTypeUpdatedFolderIndicatorsHandler,
     FolderActionsService,
+    // Маршруты проектов (#856): адаптер категории `project` и кнопки переходов/действий.
+    ProjectWorkflowAdapter,
+    ProjectTransitionsService,
   ],
 })
 export class ProjectsModule {}

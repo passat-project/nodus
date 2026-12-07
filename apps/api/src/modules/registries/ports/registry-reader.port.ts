@@ -1,5 +1,5 @@
 import type { InjectionToken } from '@nestjs/common';
-import type { RegistryRef } from '@nodus/contracts';
+import type { AttributeForm, RegistryRef } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
@@ -68,4 +68,18 @@ export interface RegistryReader {
 
   /** Проверка права просмотра конкретного реестра для актора (views/export). */
   canViewRegistry(registryId: string, actor: ProjectActor): Promise<boolean>;
+
+  /** Проверка права актора на операцию в неархивном реестре (настройка шагов процессов/видов). */
+  canAccessRegistryAction?(
+    registryId: string,
+    action: 'view' | 'create' | 'edit' | 'delete',
+    actor: ProjectActor,
+    tx?: TransactionClient,
+  ): Promise<boolean>;
+
+  /** Метаданные формы активного реестра для окна дозаполнения шага `add_registry_row` (#557). */
+  findFormMeta?(
+    registryId: string,
+    tx?: TransactionClient,
+  ): Promise<{ id: string; name: string; form: AttributeForm } | null>;
 }

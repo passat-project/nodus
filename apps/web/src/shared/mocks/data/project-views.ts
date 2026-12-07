@@ -67,14 +67,17 @@ export function accessOf(
   permissions: readonly string[],
 ): ProjectAccess {
   const manager = membership.manager;
+  const archived = row.archivedAt !== null || row.status === 'archived';
   const canManage =
-    manager || membership.assistant || permissions.includes(Permission.PROJECT_MANAGE);
+    !archived &&
+    (manager || membership.assistant || permissions.includes(Permission.PROJECT_MANAGE));
+  const isCompleted = row.status === 'completed';
   return {
     canManage,
     canManageMembers: canManage,
     canJoin:
       row.visibility === 'open' &&
-      row.status !== 'archived' &&
+      !archived &&
       !membership.manager &&
       !membership.assistant &&
       !membership.participant &&
@@ -82,7 +85,9 @@ export function accessOf(
     canLeave: membership.observer && !membership.manager && !membership.assistant,
     canPostToChannel:
       manager || membership.assistant || permissions.includes(Permission.PROJECT_CHANNEL_POST),
-    canTransfer: manager,
+    canTransfer: !archived && manager,
+    canArchive: !archived && isCompleted && canManage,
+    canUnarchive: archived && (manager || permissions.includes(Permission.PROJECT_MANAGE)),
   };
 }
 
@@ -115,6 +120,26 @@ export function listItemOf(row: DemoProjectRow, actor: DemoActor): ProjectListIt
     myMembership: membership,
     visibility: row.visibility,
     status: row.status,
+    workflowId: type?.workflowId ?? '51000000-0000-4000-8000-000000000001',
+    stage:
+      row.status === 'active'
+        ? {
+            id: '51000000-0000-4000-8100-000000000002',
+            name: 'Проектирование',
+            order: 1,
+            systemState: 'active',
+            color: 'info',
+            outcome: null,
+          }
+        : {
+            id: '51000000-0000-4000-8100-000000000005',
+            name: 'Завершён',
+            order: 4,
+            systemState: 'closed',
+            color: 'success',
+            outcome: 'success',
+          },
+    archivedAt: row.archivedAt,
     type: type ? { id: type.id, name: type.name } : null,
     portfolio: portfolio ? { id: portfolio.id, name: portfolio.name } : null,
     client:

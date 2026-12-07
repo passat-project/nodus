@@ -161,6 +161,10 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.PROJECT_FIELDS_REQUIRED]: 'Заполните обязательные атрибуты проекта',
   [ErrorCode.PROJECT_NODE_KIND_FORM_INVALID]: 'Форма типа папки ссылается на негодные атрибуты',
   [ErrorCode.PROJECT_TYPE_FORM_INVALID]: 'Форма типа проекта ссылается на негодные атрибуты',
+  [ErrorCode.PROJECT_ARCHIVED]: 'Проект в архиве — сначала верните его из архива',
+  [ErrorCode.PROJECT_NOT_COMPLETED]: 'В архив можно убрать только завершённый проект',
+  [ErrorCode.PROJECT_ALREADY_ARCHIVED]: 'Проект уже находится в архиве',
+  [ErrorCode.PROJECT_NOT_ARCHIVED]: 'Проект не находится в архиве',
   [ErrorCode.PROJECT_NODE_KIND_NOT_ALLOWED]: 'Этот тип папки не назначен типу проекта',
   [ErrorCode.ASSISTANT_PROVIDER_NOT_CONFIGURED]:
     'ИИ-агент не настроен: добавьте провайдера и модель в настройках',
@@ -206,4 +210,10 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.REGISTRY_ARCHIVED]: 'Реестр в архиве — сначала восстановите его',
   [ErrorCode.REGISTRY_FIELDS_REQUIRED]: 'Заполните обязательные колонки строки реестра',
   [ErrorCode.REGISTRY_SCOPE_FORBIDDEN]: 'Выбранная рамка контекста недоступна',
+  [ErrorCode.REGISTRY_APPEND_ONLY]:
+    'Удаление строк запрещено настройками реестра — используйте аннулирование',
+  [ErrorCode.REGISTRY_ROW_ANNULLED]: 'Строка аннулирована — редактирование недоступно',
+  [ErrorCode.TASK_PARENT_CLOSED]: 'Нельзя добавить подзадачу к закрытой задаче',
+  [ErrorCode.TASK_CLOSED_TYPE_CHANGE]: 'Нельзя изменить тип закрытой задачи',
+  [ErrorCode.STAGE_FIELD_READ_ONLY]: 'Поле закрыто от редактирования на текущем статусе',
 };

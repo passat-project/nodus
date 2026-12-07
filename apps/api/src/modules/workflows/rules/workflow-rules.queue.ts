@@ -19,7 +19,7 @@ export interface RuleJobData {
   workflowId: string;
   /** id правил события — в порядке документа маршрута. */
   ruleIds: readonly string[];
-  recordKind: 'task' | 'letter' | 'node' | 'registry_row';
+  recordKind: 'task' | 'letter' | 'project' | 'node' | 'registry_row';
   recordId: string;
   eventId: string;
   /** «Запись события» (#463): задача, созданная из записи-хозяина, у правил

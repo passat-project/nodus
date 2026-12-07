@@ -62,7 +62,12 @@ function row(id: string, userId: string) {
 }
 
 function setup(
-  options: { created?: ReturnType<typeof row>[]; enabled?: boolean; shouldDeliver?: boolean } = {},
+  options: {
+    created?: ReturnType<typeof row>[];
+    enabled?: boolean;
+    shouldDeliver?: boolean;
+    failClosedNoPorts?: boolean;
+  } = {},
 ) {
   const createFromEvent = vi.fn<
     (rows: Array<Record<string, unknown>>, tx?: unknown) => Promise<unknown[]>
@@ -72,6 +77,12 @@ function setup(
   const notifications = {
     shouldDeliver: vi.fn(async () => options.shouldDeliver ?? true),
   };
+  const roles = { effectivePermissions: vi.fn(async () => []) };
+  const tasks = { visibleTaskIds: vi.fn(async (ids: readonly string[]) => new Set(ids)) };
+  const letters = { visibleLetterIds: vi.fn(async (ids: readonly string[]) => new Set(ids)) };
+  const projects = {
+    refsFor: vi.fn(async (_a: unknown, ids: readonly string[]) => ids.map((id) => ({ id }))),
+  };
   const handler = new WorkflowStepNoticeHandler(
     { createFromEvent } as never,
     { run: (fn: (tx: unknown) => unknown) => fn({}) } as never,
@@ -79,6 +90,9 @@ function setup(
     { isEnabled: vi.fn(async () => options.enabled ?? true) } as never,
     logger as never,
     notifications as never,
+    ...(options.failClosedNoPorts
+      ? []
+      : [roles as never, tasks as never, letters as never, projects as never]),
   );
   return { handler, createFromEvent, eventBus, logger, notifications };
 }
@@ -181,6 +195,12 @@ describe('шаг «Уведомить» (#634): уведомление по за
   it('нажавший — единственный получатель: журнал не пишется', async () => {
     const { handler, createFromEvent } = setup();
     await handler.handle(event({ recipientIds: [ACTOR] }));
+    expect(createFromEvent).not.toHaveBeenCalled();
+  });
+
+  it('fail-closed: без портов видимости уведомления не отправляются', async () => {
+    const { handler, createFromEvent } = setup({ failClosedNoPorts: true });
+    await handler.handle(event());
     expect(createFromEvent).not.toHaveBeenCalled();
   });
 });

@@ -1,14 +1,29 @@
-import { Injectable } from '@nestjs/common';
-import type {
-  CreateTaskTemplateBody,
-  TaskTemplate,
-  UpdateTaskTemplateBody,
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
+import {
+  Permission,
+  type CreateTaskTemplateBody,
+  type TaskTemplate,
+  type UpdateTaskTemplateBody,
 } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../../core/ports/role-membership.port.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
+import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
 import { ProcessTypesRepository } from '../types/process-types.repository.js';
 import { TaskTemplatesRepository } from './task-templates.repository.js';
+import { filterAllowedTaskTemplatesForEditor } from './template-access.helper.js';
 
 /**
  * Шаблоны задач у типа (#436, ADR-0037 п.6): раздел «Шаблоны» настройки
@@ -26,6 +41,13 @@ export class TaskTemplatesService {
     private readonly txRunner: TransactionRunner,
     private readonly repo: TaskTemplatesRepository,
     private readonly types: ProcessTypesRepository,
+    @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly membership?: RoleMembershipReader,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
+    @Optional()
+    @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
+    private readonly customFields?: CustomFieldRegistry,
   ) {}
 
   async list(typeId: string, archived: 'exclude' | 'include'): Promise<TaskTemplate[]> {
@@ -33,9 +55,28 @@ export class TaskTemplatesService {
     return this.repo.list(typeId, archived);
   }
 
-  /** Живые шаблоны всех живых типов задач (для настройки шагов действий папок, #865). */
-  listAllLive(): Promise<TaskTemplate[]> {
-    return this.repo.listAllLive();
+  /**
+   * Живые шаблоны живых типов задач (#865): для редактора без `workflow.manage`
+   * (например, `project.setup.manage`) фильтруются по `view`+`create` на тип задачи
+   * и правам на реестры в формулах шаблона (без утечки скрытых типов/реестров).
+   */
+  async listAllLive(actor?: ProjectActor): Promise<TaskTemplate[]> {
+    const all = await this.repo.listAllLive();
+    if (!actor) return all;
+    // Fail-closed: без порта ролей не раскрываем шаблоны задач редактору без `workflow.manage`.
+    if (!this.membership) {
+      return actor.permissions.includes(Permission.WORKFLOW_MANAGE) ? all : [];
+    }
+    return filterAllowedTaskTemplatesForEditor(
+      {
+        types: this.types,
+        membership: this.membership,
+        registries: this.registries,
+        customFields: this.customFields,
+      },
+      all,
+      actor,
+    );
   }
 
   async create(typeId: string, body: CreateTaskTemplateBody): Promise<TaskTemplate> {

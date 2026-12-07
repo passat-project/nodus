@@ -192,6 +192,7 @@ export class RegistryRowsQueryService {
       registryId: registry.id,
       visibility,
       search: q.search,
+      excludeAnnulled: true,
     });
     const page = await this.rows.page(where, [], undefined, q.limit, ctx);
     const ids = page.ids.slice(0, q.limit);
@@ -227,7 +228,9 @@ export class RegistryRowsQueryService {
       throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
     }
     const accessActor = await this.access.resolveActor(user);
-    const viewer = this.access.viewerAccessFor(registry.accessJson, accessActor);
+    const viewer = this.access.viewerAccessFor(registry.accessJson, accessActor, {
+      appendOnly: registry.appendOnly,
+    });
     if (!viewer.canView || (registry.archivedAt && !accessActor.canManage)) {
       throw new DomainException(ErrorCode.REGISTRY_NOT_FOUND, 'Registry not found', undefined, 404);
     }

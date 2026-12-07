@@ -24,7 +24,7 @@ export interface WorkflowStepInputsReader {
    *  Возвращаются те же кнопки в том же порядке. */
   decorate(
     tx: TransactionClient,
-    entity: { kind: 'task' | 'letter'; id: string },
+    entity: { kind: 'task' | 'letter' | 'project'; id: string },
     actor: WorkflowActor,
     buttons: WorkflowButtons,
   ): Promise<WorkflowButtons>;

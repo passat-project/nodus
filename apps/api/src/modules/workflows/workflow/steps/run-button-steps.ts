@@ -21,7 +21,7 @@ export async function runButtonSteps(
   inputs?: StepRunContext['inputs'],
   chain?: number,
 ): Promise<void> {
-  if (category !== 'task' && category !== 'letter') return;
+  if (category !== 'task' && category !== 'letter' && category !== 'project') return;
   await runner.run(tx, steps, {
     host: { kind: category, id: entityId },
     actor,

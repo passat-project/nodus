@@ -31,6 +31,7 @@ function type(overrides: Partial<ProjectType> = {}): ProjectType {
   return {
     id: '41000000-0000-4000-8000-000000000001',
     name: 'Договор',
+    workflowId: '51000000-0000-4000-8000-000000000001',
     icon: 'file-text',
     color: 'blue',
     form: { fields: [] },

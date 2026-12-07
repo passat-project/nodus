@@ -18,6 +18,13 @@ export interface StageRow extends StageDef {
   outcome: string | null;
   /** «Результат выдан» (#635, §11). */
   resultIssued: boolean;
+  /** Поля «только чтение» на этом статусе (#557). */
+  readOnlyFields?: string[];
+}
+
+/** Безопасное чтение списка ключей «только чтение» стадии из JSONB. */
+export function parseReadOnlyFields(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
 }
 
 export interface LoadedWorkflow {
@@ -72,7 +79,7 @@ export class WorkflowRepository {
     ]);
     return {
       id: workflowId,
-      stages,
+      stages: stages.map((s) => ({ ...s, readOnlyFields: parseReadOnlyFields(s.readOnlyFields) })),
       transitions: transitions.map((t) => ({
         id: t.id,
         name: t.name,
@@ -240,7 +247,13 @@ export class WorkflowRepository {
   }
 
   async categoryOf(workflowId: string, tx?: TransactionClient): Promise<ProcessCategory> {
-    const entry = await (tx ?? this.prisma).workflowSchemeEntry.findFirst({
+    const db = tx ?? this.prisma;
+    const wf = await db.workflow.findUnique({
+      where: { id: workflowId },
+      select: { kind: true },
+    });
+    if (wf?.kind === 'project' || wf?.kind === 'letter') return wf.kind;
+    const entry = await db.workflowSchemeEntry.findFirst({
       where: { workflowId },
       orderBy: { processTypeId: 'asc' },
       select: { processType: { select: { category: true } } },

@@ -7,7 +7,7 @@ import type {
 import { customFieldIdOfKey, isFinalState, isReviewState, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { openCardViaBridge } from '../../lib/card-bridge.js';
+import { openCardViaBridge, openProjectFolderViaBridge } from '../../lib/card-bridge.js';
 import { plural } from '../../lib/format.js';
 import { moreRecordsText, overflowText } from '../../tasks/transition-error.js';
 import { TaskStatusBadge } from '../../ui/task-status-badge.js';
@@ -32,6 +32,7 @@ const SYSTEM_FIELD_LABELS: Record<string, string> = {
   assignee: ui.tasks.assignee,
   plannedMinutes: ui.tasks.plannedTime,
   result: ui.tasks.result,
+  endDate: ui.projects.endDate,
 };
 
 /** Подпись поля гейта: системное или поле процесса по id определения. */
@@ -127,11 +128,11 @@ export function MissingFields({
   return <p className="text-xs leading-relaxed text-muted-foreground">{names.join(', ')}</p>;
 }
 
-/** Записи-нарушители проверки records (#635): кликабельные имена — задача,
- *  письмо и проект открывают карточку (стек карточек, ADR-0009); у папки
- *  карточки нет — имя без перехода (как у ссылок-значений, #655). Невидимые
- *  нажавшему записи не приходят с сервера — только счётчик «и ещё N»;
- *  нарушители сверх показанных — «и ещё N записей» (totalCount причины). */
+/** Записи-нарушители проверки records (#635, #856): кликабельные имена — задача,
+ *  письмо и проект открывают карточку (стек карточек, ADR-0009); папка с `projectId`
+ *  открывает её в дереве проекта через `openProjectFolderViaBridge`, а без `projectId`
+ *  выводится текстом. Невидимые нажавшему записи не приходят с сервера — только
+ *  счётчик «и ещё N»; нарушители сверх показанных — «и ещё N записей» (totalCount). */
 export function RecordRefsList({
   refs,
   hiddenCount,
@@ -146,7 +147,8 @@ export function RecordRefsList({
   return (
     <div className="flex min-w-0 flex-col gap-1">
       {refs.map((ref) => {
-        const openable = ref.entityKind !== 'node';
+        const openableNode = ref.entityKind === 'node' && Boolean(ref.projectId);
+        const openable = ref.entityKind !== 'node' || openableNode;
         const name = (
           <span className="min-w-0 break-words" title={ref.name}>
             {ref.name}
@@ -162,7 +164,11 @@ export function RecordRefsList({
               <button
                 type="button"
                 className="min-w-0 text-left underline-offset-2 hover:underline"
-                onClick={() => openCardViaBridge({ kind: ref.entityKind, id: ref.id })}
+                onClick={() =>
+                  openableNode
+                    ? openProjectFolderViaBridge(ref.projectId!, ref.id)
+                    : openCardViaBridge({ kind: ref.entityKind, id: ref.id })
+                }
               >
                 {name}
               </button>

@@ -1,5 +1,7 @@
 import type { InjectionToken } from '@nestjs/common';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+
 /**
  * Read-порт узлов структуры для ссылок-значений атрибутов (Р5 #631):
  * валидатор и гидратор модуля custom-fields проверяют цель-папку и читают
@@ -19,8 +21,9 @@ export interface NodeRefInfo {
 }
 
 export interface NodeRefReader {
-  /** Узлы по id (удалённого нет — пусто в ответе). */
-  refs(nodeIds: readonly string[]): Promise<NodeRefInfo[]>;
+  /** Узлы по id (удалённого нет — пусто в ответе). При передаче `tx`
+   *  читает в рамках текущей транзакции. */
+  refs(nodeIds: readonly string[], tx?: TransactionClient): Promise<NodeRefInfo[]>;
 
   /** Живой вид папки по точному имени (#665): системные типы «Комплект» и
    *  «Изменение» привязываются к виду «Комплект» при посеве. null — нет вида. */

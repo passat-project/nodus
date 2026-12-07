@@ -46,6 +46,10 @@ function makeRegistry(overrides: Partial<RegistryRecord> = {}): RegistryRecord {
     accessJson: DEFAULT_REGISTRY_ACCESS as never,
     formJson: { fields: [] } as never,
     titleFieldId: FIELD_TEXT,
+    code: null,
+    appendOnly: false,
+    customizedAt: null,
+    catalogRevision: 0,
     archivedAt: null,
     createdBy: USER_ID,
     createdAt: NOW,
@@ -63,6 +67,9 @@ function makeRow(overrides: Partial<RegistryRowRecord> = {}): RegistryRowRecord 
     taskId: null,
     letterId: null,
     customFields: { [FIELD_TEXT]: 'Запись 1', [FIELD_COUNTER]: '001' } as never,
+    annulledAt: null,
+    annulledBy: null,
+    annulReason: null,
     createdBy: USER_ID,
     createdAt: NOW,
     updatedAt: NOW,
@@ -79,6 +86,7 @@ function makeService(
       canCreate: boolean;
       canEdit: boolean;
       canDelete: boolean;
+      canAnnul: boolean;
     }>;
     visible?: boolean;
     locked?: Set<string>;
@@ -91,6 +99,7 @@ function makeService(
     canCreate: true,
     canEdit: true,
     canDelete: true,
+    canAnnul: true,
     canManage: false,
     ...opts.viewer,
   };
@@ -153,6 +162,10 @@ function makeService(
     ),
     updateCustomFields: vi.fn(async (_id: string, cf: unknown) =>
       makeRow({ ...(row ?? {}), customFields: cf as never }),
+    ),
+    annul: vi.fn(
+      async (_id: string, data: { annulledAt: Date; annulledBy: string; annulReason: string }) =>
+        makeRow({ ...(row ?? {}), ...data }),
     ),
     deleteById: vi.fn(async () => undefined),
   };
@@ -252,37 +265,18 @@ describe('RegistryRowsService (#636)', () => {
       lockedSvc.update(user, REG_ID, ROW_ID, { customFields: { [FIELD_TEXT]: 'X' } }),
     ).rejects.toMatchObject({ code: ErrorCode.FORMULA_CELL_LOCKED, httpStatus: 422 });
 
-    // Регрессия: формула привязки колонки (`bindingFormulas`) блокирует PATCH даже при пустом lockedFieldIds
-    // (например, restricted-реестр или строка с taskId, где фоновый record() вернул бы null).
-    const boundFormulaDef: CustomFieldDefinition = {
-      id: FIELD_TEXT,
-      number: 1,
-      type: 'text',
-      name: 'Вычисляемое',
-      hint: null,
-      settings: {},
-      dictionary: null,
-      defaultValue: null,
-      defaultRefs: [],
-      reportIndexed: false,
-      isCompany: false,
-      companyValue: null,
-      bindings: {
-        processTypeIds: [],
-        projectTypeIds: [],
-        nodeKindIds: [],
-        registryIds: [REG_ID],
-        employeeCard: false,
-      },
-      bindingFormulas: { [REG_ID]: { kind: 'literal', value: 'auto' } },
-      sortOrder: 0,
-      createdAt: NOW.toISOString(),
-      updatedAt: NOW.toISOString(),
-    };
+    // Регрессия: формула привязки колонки (`bindingFormulas`) блокирует PATCH даже при пустом lockedFieldIds.
     const { service: boundSvc, cfRegistry: boundCf } = makeService({
       row: makeRow({ taskId: '00000000-0000-4000-8000-000000000099' }),
     });
-    boundCf.definitions.mockResolvedValue([boundFormulaDef]);
+    const baseDefs = await boundCf.definitions();
+    boundCf.definitions.mockResolvedValue([
+      {
+        ...baseDefs[0]!,
+        name: 'Вычисляемое',
+        bindingFormulas: { [REG_ID]: { kind: 'literal', value: 'auto' } },
+      },
+    ]);
     await expect(
       boundSvc.update(user, REG_ID, ROW_ID, { customFields: { [FIELD_TEXT]: 'Подделка' } }),
     ).rejects.toMatchObject({ code: ErrorCode.FORMULA_CELL_LOCKED, httpStatus: 422 });

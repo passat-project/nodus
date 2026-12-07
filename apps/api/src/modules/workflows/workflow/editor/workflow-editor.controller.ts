@@ -2,7 +2,6 @@ import { Body, Controller, Get, HttpCode, Param, Post, Put } from '@nestjs/commo
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
-  Permission,
   publishWorkflowBodySchema,
   publishWorkflowResultSchema,
   saveWorkflowLayoutBodySchema,
@@ -18,7 +17,6 @@ import {
 
 import { Audit } from '../../../../core/decorators/audit.decorator.js';
 import { GetUser } from '../../../../core/decorators/get-user.decorator.js';
-import { RequirePermissions } from '../../../../core/decorators/require-permissions.decorator.js';
 import { ApiErrors } from '../../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../../core/pipes/zod-validation.pipe.js';
@@ -48,7 +46,6 @@ export class WorkflowEditorController {
 
   @Post(':id/publish')
   @HttpCode(200)
-  @RequirePermissions(Permission.WORKFLOW_MANAGE)
   @Audit({ action: 'workflow.publish', entity: 'workflow' })
   @ApiOperation({ summary: 'Публикация документа маршрута (оптимистичная версия)' })
   @ApiOkResponse({ standardSchema: publishWorkflowResultSchema })
@@ -68,7 +65,6 @@ export class WorkflowEditorController {
 
   @Put(':id/layout')
   @HttpCode(200)
-  @RequirePermissions(Permission.WORKFLOW_MANAGE)
   @Audit({ action: 'workflow.layout_save', entity: 'workflow' })
   @ApiOperation({ summary: 'Расстановка холста маршрута — без новой версии' })
   @ApiOkResponse({ standardSchema: saveWorkflowLayoutResultSchema })

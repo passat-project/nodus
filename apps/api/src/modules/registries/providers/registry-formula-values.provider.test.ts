@@ -39,6 +39,10 @@ function makeRegistry(openView = true): RegistryRecord {
     } as never,
     formJson: { fields: [] } as never,
     titleFieldId: null,
+    code: null,
+    appendOnly: false,
+    customizedAt: null,
+    catalogRevision: 0,
     archivedAt: null,
     createdBy: USER_ID,
     createdAt: NOW,
@@ -57,6 +61,9 @@ function makeRow(overrides: Partial<RegistryRowRecord> = {}): RegistryRowRecord 
     letterId: null,
     customFields: { [FIELD_ID]: 123 } as never,
     createdBy: USER_ID,
+    annulledAt: null,
+    annulledBy: null,
+    annulReason: null,
     createdAt: NOW,
     updatedAt: NOW,
     ...overrides,
@@ -134,8 +141,25 @@ function makeProvider(
 describe('RegistryFormulaValuesProvider (#636)', () => {
   it('record: проверяет права/видимость с актором, fail-closed в фоновом режиме (секретные проекты/папки) и фичефлаг', async () => {
     const { provider } = makeProvider();
-    // По умолчанию row имеет taskId — в фоновом режиме без актора fail-closed (null).
+    // По умолчанию row имеет taskId — в фоновом режиме без refHost fail-closed (null).
     expect(await provider.record(ROW_ID)).toBeNull();
+    // С refHost своей задачи (материализация формулы «Номер в книге» на «Изменении», #557) — разрешено,
+    // но для чужой задачи по-прежнему null (SEC-1).
+    expect(
+      await provider.record(ROW_ID, {
+        refHost: { kind: 'task', id: TASK_ID, projectId: PROJ_A, nodeId: NODE_ID },
+      }),
+    ).toMatchObject({ kind: 'registry_row', id: ROW_ID });
+    expect(
+      await provider.record(ROW_ID, {
+        refHost: {
+          kind: 'task',
+          id: '00000000-0000-4000-8000-000000000999',
+          projectId: PROJ_A,
+          nodeId: NODE_ID,
+        },
+      }),
+    ).toBeNull();
     // Без taskId/letterId/nodeId в открытом проекте и открытом реестре фоновый режим разрешён.
     const { provider: openRow } = makeProvider({
       rowById: makeRow({ taskId: null, letterId: null, nodeId: null }),
@@ -263,5 +287,55 @@ describe('RegistryFormulaValuesProvider (#636)', () => {
       isolateHostProject: true,
     });
     expect(isolated.map((r) => r.id)).toEqual(['r2', 'r5']);
+
+    // W11-1 + W12-1: при scope='project'/'folder' и scope='self' на project/node режет чужой проект (r3) и скрытые задачи (r4).
+    const projScope = await provider.rowsInScope(REG_ID, 'project', ctxProj, {
+      unrestricted: true,
+      isolateHostProject: true,
+    });
+    expect(projScope.map((r) => r.id)).toEqual(['r1', 'r2', 'r5', 'r6']);
+    const selfProjScope = await provider.rowsInScope(REG_ID, 'self', ctxProj, {
+      unrestricted: true,
+      isolateHostProject: true,
+    });
+    expect(selfProjScope.map((r) => r.id)).toEqual(['r1', 'r2', 'r5', 'r6']);
+    const ctxNode = { hostKind: 'node' as const, hostId: NODE_ID, projectId: PROJ_A, nodeId: null };
+    const selfNodeScope = await provider.rowsInScope(REG_ID, 'self', ctxNode, {
+      unrestricted: true,
+      isolateHostProject: true,
+    });
+    expect(selfNodeScope.map((r) => r.id)).toEqual(['r1', 'r2', 'r5', 'r6']);
+  });
+
+  it('record без актора: своя строка задачи в том же секретном проекте читается, из чужого — нет (#557)', async () => {
+    const secretRow = makeRow({ id: 'r-sec', projectId: PROJ_HIDDEN, taskId: TASK_ID });
+    const { provider } = makeProvider({ rowById: secretRow, secretProjectIds: [PROJ_HIDDEN] });
+    // Хост — та же задача в том же секретном проекте: фоновая материализация разрешена.
+    const own = await provider.record('r-sec', {
+      refHost: { kind: 'task', id: TASK_ID, projectId: PROJ_HIDDEN, nodeId: NODE_ID },
+    });
+    expect(own?.id).toBe('r-sec');
+    // Хост из другого проекта или письмо — секретный проект закрыт.
+    const foreign = await provider.record('r-sec', {
+      refHost: { kind: 'task', id: TASK_ID, projectId: PROJ_A, nodeId: NODE_ID },
+    });
+    expect(foreign).toBeNull();
+    const withoutHost = await provider.record('r-sec');
+    expect(withoutHost).toBeNull();
+  });
+
+  it('folderIndicatorRows: извлекает number строки из titleFieldId реестра (#557)', async () => {
+    const reg = { ...makeRegistry(), titleFieldId: FIELD_ID };
+    const row = makeRow({
+      id: 'r-num',
+      projectId: PROJ_A,
+      nodeId: NODE_ID,
+      taskId: null,
+      customFields: { [FIELD_ID]: 'ИНВ-12-3' } as never,
+    });
+    const { provider } = makeProvider({ registry: reg, rowsList: [row] });
+    const list = await provider.folderIndicatorRows(REG_ID, PROJ_A, NODE_ID, new Set());
+    expect(list).toHaveLength(1);
+    expect(list[0]!.number).toBe('ИНВ-12-3');
   });
 });

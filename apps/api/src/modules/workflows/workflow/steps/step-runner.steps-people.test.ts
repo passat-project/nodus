@@ -231,8 +231,8 @@ describe('StepRunner — «для каждой записи» (#634)', () => {
     );
   });
 
-  it('запись цикла не задача и не письмо — отказ record_unsupported', async () => {
-    const made = harness([record('p1', { kind: 'project' })]);
+  it('запись цикла не задача, не письмо и не проект (например папка) — отказ record_unsupported', async () => {
+    const made = harness([record('n1', { kind: 'node' })]);
     const loop = step({
       kind: 'for_each',
       target: { subject: { kind: 'project_tasks' } },

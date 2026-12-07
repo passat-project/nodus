@@ -7,11 +7,9 @@ RUN npm install --global turbo@2.11.7
 COPY . .
 RUN turbo prune @nodus/web --docker
 
-# --- Стадия 2: установка зависимостей и сборка SPA ---
+# --- Стадия 2: установка зависимостей и сборка SPA (любой vite build — без моков) ---
 FROM node:24-alpine AS builder
 WORKDIR /app
-# Демо-сборка по умолчанию на моках (ADR-0001); боевой режим — NODUS_WEB_MOCK=false
-ARG VITE_API_MOCK=true
 RUN npm install --global pnpm@11.25.0
 COPY --from=pruner /app/out/json/ .
 # prepare ставит git-хуки; в образе это no-op, но файл нужен (нет .git)

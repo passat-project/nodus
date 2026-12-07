@@ -18,6 +18,7 @@ const typeSelect = {
   name: true,
   icon: true,
   color: true,
+  workflowId: true,
   form: true,
   kindIds: true,
   defaultTabsJson: true,
@@ -36,6 +37,7 @@ export class ProjectTypesRepository {
       name: row.name,
       icon: row.icon as ProjectType['icon'],
       color: row.color as ProjectType['color'],
+      workflowId: row.workflowId,
       // Слоты атрибутов типа (Р10 #631): слот «Шифр» занял место политики
       // codeField; колонка code_field заморожена (не читается). Чтение
       // толерантное: битая форма → умолчание, а не TypeError (#646).
@@ -97,6 +99,8 @@ export class ProjectTypesRepository {
       name: string;
       icon?: string;
       color?: string;
+      /** Маршрут типа проекта (`Workflow.id`, kind = 'project', #856). */
+      workflowId: string;
       form?: ProjectTypeForm;
       /** Допустимые виды папок (#857 — копия основы; null — все виды).
        *  Валидность id видов — контроллер каталога (копия не перепроверяет:
@@ -148,6 +152,8 @@ export class ProjectTypesRepository {
     if (patch.defaultTabs !== undefined) {
       data.defaultTabsJson = patch.defaultTabs as unknown as Prisma.InputJsonValue;
     }
+    // Фиксируем ручную правку типа, чтобы идемпотентный посев не перезаписывал настройки (#856).
+    data.customizedAt = new Date();
     const result = await tx.projectType.updateMany({ where: { id }, data });
     if (result.count === 0) return null;
     const row = await tx.projectType.findUnique({ select: typeSelect, where: { id } });

@@ -328,6 +328,14 @@ export const ErrorCode = {
   /** Форма типа проекта ссылается на негодные атрибуты (`details.reason`:
    *  unknown_field | not_bindable; 422; #631 Р10). */
   PROJECT_TYPE_FORM_INVALID: 'PROJECT_TYPE_FORM_INVALID',
+  /** Проект в системном архиве: кнопки маршрута и изменения заблокированы (422; #856). */
+  PROJECT_ARCHIVED: 'PROJECT_ARCHIVED',
+  /** В системный архив можно перенести только завершённый проект (422; #856). */
+  PROJECT_NOT_COMPLETED: 'PROJECT_NOT_COMPLETED',
+  /** Проект уже находится в системном архиве (409; #856). */
+  PROJECT_ALREADY_ARCHIVED: 'PROJECT_ALREADY_ARCHIVED',
+  /** Проект не находится в системном архиве — возвращать нечего (409; #856). */
+  PROJECT_NOT_ARCHIVED: 'PROJECT_NOT_ARCHIVED',
   /** ИИ-агент (#889): не настроен провайдер/модель — ассистент отвечать не
    *  может (409: запрос корректен, состояние портала не позволяет). */
   ASSISTANT_PROVIDER_NOT_CONFIGURED: 'ASSISTANT_PROVIDER_NOT_CONFIGURED',
@@ -410,6 +418,16 @@ export const ErrorCode = {
   REGISTRY_FIELDS_REQUIRED: 'REGISTRY_FIELDS_REQUIRED',
   /** Рамка контекста строки недоступна пользователю или некорректна (404/422; #636/#637). */
   REGISTRY_SCOPE_FORBIDDEN: 'REGISTRY_SCOPE_FORBIDDEN',
+  /** Реестр работает в режиме «только добавление»: удаление строк запрещено (409; #557). */
+  REGISTRY_APPEND_ONLY: 'REGISTRY_APPEND_ONLY',
+  /** Строка реестра аннулирована и закрыта от изменений (409; #557). */
+  REGISTRY_ROW_ANNULLED: 'REGISTRY_ROW_ANNULLED',
+  /** Нельзя добавить подзадачу к закрытой задаче (409; #557). */
+  TASK_PARENT_CLOSED: 'TASK_PARENT_CLOSED',
+  /** Нельзя сменить тип закрытой задачи (409; #557). */
+  TASK_CLOSED_TYPE_CHANGE: 'TASK_CLOSED_TYPE_CHANGE',
+  /** Поле закрыто от редактирования на текущем статусе маршрута (422; #557). */
+  STAGE_FIELD_READ_ONLY: 'STAGE_FIELD_READ_ONLY',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

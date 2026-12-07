@@ -172,7 +172,7 @@ export class TaskFormApplier {
     }
 
     if (input.result) {
-      if (!access.canCheck && !meta?.pressCompletion) {
+      if (!access.canCheck && !meta?.pressCompletion && !meta?.automation) {
         throw DomainException.forbidden('Result change not allowed');
       }
       const messageIds = [...new Set(input.result.messageIds)];

@@ -1,0 +1,196 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { Server } from 'socket.io';
+import type { RealtimeEnvelope } from '@nodus/contracts';
+
+import {
+  ROLE_ACCESS_CHANGED_EVENT,
+  routeEnvelope,
+  USER_DEACTIVATED_EVENT,
+  USER_SESSIONS_REVOKED_EVENT,
+} from './route-envelope.js';
+import type { MembershipStore } from './membership.js';
+
+const CONV = '00000000-0000-4000-8000-0000000000c1';
+const USER_A = '00000000-0000-4000-8000-0000000000a1';
+const USER_B = '00000000-0000-4000-8000-0000000000a2';
+
+/** Фиктивный Socket.IO сервер для перехвата маршрутизации доменных конвертов. */
+function fakeIo() {
+  const calls: { room: string; type: string; envelope: RealtimeEnvelope; except?: string }[] = [];
+  const io = {
+    to(room: string) {
+      return {
+        emit(type: string, envelope: RealtimeEnvelope) {
+          calls.push({ room, type, envelope });
+        },
+        except(excluded: string) {
+          return {
+            emit(type: string, envelope: RealtimeEnvelope) {
+              calls.push({ room, type, envelope, except: excluded });
+            },
+          };
+        },
+      };
+    },
+  } as unknown as Server;
+  return { io, calls };
+}
+
+/** Фабрика тестового realtime-конверта с фиксированным seq и меткой времени. */
+function envelope(type: string, payload: Record<string, unknown>): RealtimeEnvelope {
+  return { type, payload, seq: 1, ts: '2026-09-25T00:00:00.000Z' };
+}
+
+describe('routeEnvelope (дополнительные домены: стикеры, отзывы, реестры, голос)', () => {
+  it('chat.sticker_* (#318): корпоративный пак — всем, личный — аудитории, установка — себе', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    const pack = { packId: 'p1', title: 'Пак', actorId: USER_A };
+
+    await routeEnvelope(
+      io,
+      store,
+      envelope('chat.sticker_pack_created', { ...pack, scope: 'corporate', audience: [] }),
+    );
+    await routeEnvelope(
+      io,
+      store,
+      envelope('chat.sticker_added', {
+        ...pack,
+        stickerId: 's1',
+        scope: 'personal',
+        audience: [USER_A, USER_B],
+      }),
+    );
+    await routeEnvelope(
+      io,
+      store,
+      envelope('chat.sticker_pack_installed', { packId: 'p1', userId: USER_B }),
+    );
+    // Личный без аудитории (старый формат payload) — не рассылаем никому.
+    await routeEnvelope(
+      io,
+      store,
+      envelope('chat.sticker_pack_deleted', { ...pack, scope: 'personal' }),
+    );
+
+    expect(calls.map((c) => [c.type, c.room])).toEqual([
+      ['chat.sticker_pack_created', 'presence'],
+      ['chat.sticker_added', `user:${USER_A}`],
+      ['chat.sticker_added', `user:${USER_B}`],
+      ['chat.sticker_pack_installed', `user:${USER_B}`],
+    ]);
+    // Список адресатов (кто установил чужой пак) клиенту не уходит.
+    for (const call of calls) {
+      expect(call.envelope.payload).not.toHaveProperty('audience');
+    }
+    expect(calls[1]?.envelope.payload).toMatchObject({ packId: 'p1', stickerId: 's1' });
+  });
+
+  it('неизвестный доменный тип (стрим общий) — игнор без ошибок', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    await routeEnvelope(io, store, envelope('file.preview_ready', { fileId: 'f1' }));
+    expect(calls).toHaveLength(0);
+  });
+
+  it('directory.user.deactivated: все сокеты пользователя отключаются (с закрытием транспорта)', async () => {
+    const { io, calls } = fakeIo();
+    const disconnectSockets = vi.fn();
+    const inRoom = vi.fn(() => ({ disconnectSockets }));
+    (io as unknown as { in: typeof inRoom }).in = inRoom;
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+
+    await routeEnvelope(io, store, envelope(USER_DEACTIVATED_EVENT, { userId: USER_B }));
+
+    expect(inRoom).toHaveBeenCalledWith(`user:${USER_B}`);
+    expect(disconnectSockets).toHaveBeenCalledWith(true);
+    expect(calls).toHaveLength(0); // событие клиентам не ретранслируется
+  });
+
+  it('directory.user.deactivated без userId — ничего не отключаем', async () => {
+    const { io } = fakeIo();
+    const inRoom = vi.fn();
+    (io as unknown as { in: typeof inRoom }).in = inRoom;
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+
+    await routeEnvelope(io, store, envelope(USER_DEACTIVATED_EVENT, {}));
+
+    expect(inRoom).not.toHaveBeenCalled();
+  });
+
+  it('directory.user.sessions_revoked и directory.role.access_changed рвут WS и шлют auth:reauth (SEC-06, SEC-18)', async () => {
+    const { io, calls } = fakeIo();
+    const disconnectSockets = vi.fn();
+    const inRoom = vi.fn(() => ({ disconnectSockets }));
+    (io as unknown as { in: typeof inRoom }).in = inRoom;
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+
+    await routeEnvelope(
+      io,
+      store,
+      envelope(USER_SESSIONS_REVOKED_EVENT, { userId: USER_A, allowReauth: true }),
+    );
+    await routeEnvelope(
+      io,
+      store,
+      envelope(ROLE_ACCESS_CHANGED_EVENT, {
+        roleId: 'r1',
+        reason: 'permissions',
+        userIds: [USER_B],
+      }),
+    );
+
+    expect(calls.map((c) => [c.type, c.room])).toEqual([
+      ['auth:reauth', `user:${USER_A}`],
+      ['auth:reauth', `user:${USER_B}`],
+    ]);
+    expect(inRoom).toHaveBeenCalledWith(`user:${USER_A}`);
+    expect(inRoom).toHaveBeenCalledWith(`user:${USER_B}`);
+    expect(disconnectSockets).toHaveBeenCalledTimes(2);
+  });
+
+  it('registry.* (CTR-05): открытые — широковещательно в presence с суженным payload; закрытые — только audience', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+
+    await routeEnvelope(
+      io,
+      store,
+      envelope('registry.row_updated', {
+        registryId: 'reg-1',
+        rowId: 'row-1',
+        secretField: 'leak',
+        realtimeBroadcast: true,
+      }),
+    );
+    await routeEnvelope(
+      io,
+      store,
+      envelope('registry.row_created', {
+        registryId: 'reg-2',
+        rowId: 'row-2',
+        audience: [USER_A],
+      }),
+    );
+
+    expect(calls.map((c) => c.room)).toEqual(['presence', `user:${USER_A}`]);
+    expect(calls[0]!.envelope.payload).toEqual({ registryId: 'reg-1' });
+    expect(calls[1]!.envelope.payload).toEqual({ registryId: 'reg-2' });
+  });
+
+  it('chat.voice_transcribed (#1241): маршрутизируется в комнату беседы', async () => {
+    const { io, calls } = fakeIo();
+    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
+    await routeEnvelope(
+      io,
+      store,
+      envelope('chat.voice_transcribed', {
+        conversationId: CONV,
+        messageId: 'm1',
+        attachmentId: 'a1',
+      }),
+    );
+    expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`]);
+  });
+});

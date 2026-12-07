@@ -151,7 +151,7 @@ export function MessengerBody({
       });
       // Беседа могла быть скрыта (архив): открытие из поиска людей возвращает
       // её в список ДО перехода (#103) — иначе рабочий экран не найдёт её
-      // в кэше списка (gotchas: find-or-create + navigate без инвалидации).
+      // в кэше списка (docs/gotchas/msw-query.md: find-or-create + navigate).
       await api(`/chat/conversations/${conversation.id}`, {
         method: 'PATCH',
         body: { hidden: false },

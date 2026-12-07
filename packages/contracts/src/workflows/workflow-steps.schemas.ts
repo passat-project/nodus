@@ -68,20 +68,31 @@ export const stepConditionSchema = z.discriminatedUnion('kind', [
 ]);
 export type StepCondition = z.infer<typeof stepConditionSchema>;
 
-/** Значение, которое пишет шаг: готовое значение (null — очистить) или
- *  формула, посчитанная по записи-хозяину шага (#632). */
+/** Значение, которое пишет шаг: готовое значение (null — очистить), формула,
+ *  нажавший, текущая дата компании, ссылка на текущую запись или на задачу из предыдущего шага `create_tasks`. */
 export const stepValueSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('value'), value: customFieldValueSchema.nullable() }),
-  z.object({ kind: z.literal('formula'), formula: formulaNodeSchema }),
-  /** Нажавший кнопку (у правила — его владелец), #463: «Расписавший =
-   *  нажавший». Только для полей-людей — проверяет публикация. */
+  z.object({
+    kind: z.literal('formula'),
+    formula: formulaNodeSchema,
+    /** Запись-источник формулы: текущая (`host`, по умолчанию) или запись-триггер (`trigger`, полезно внутри `for_each`). */
+    source: z.enum(['host', 'trigger']).optional(),
+  }),
+  /** Нажавший кнопку (у правила — его владелец), #463. Только для полей-людей. */
   z.object({ kind: z.literal('actor') }),
+  /** Текущая дата в часовом поясе компании (`YYYY-MM-DD`) на момент выполнения шага. */
+  z.object({ kind: z.literal('today') }),
+  /** UUID записи-хоста шага (папки, задачи, письма, проекта) — для полей-ссылок (#557). */
+  z.object({ kind: z.literal('self_ref') }),
+  /** UUID задачи, созданной предыдущим шагом `create_tasks` в этой же цепочке (#557). */
+  z.object({ kind: z.literal('previous_step_record') }),
 ]);
 export type StepValue = z.infer<typeof stepValueSchema>;
 
 /** Системные поля, которые пишет шаг (кроме атрибутов `cf.<uuid>`): у
  *  задачи — срок и приоритет; ответственный и участники — отдельный шаг.
- *  У письма (#463) — срок, реквизиты резолюции и люди письма. */
+ *  У письма (#463) — срок, реквизиты резолюции и люди письма.
+ *  У проекта (#856) — крайний срок (шифр и заказчик — кастомные поля). */
 export const STEP_SYSTEM_FIELDS = [
   'deadline',
   'priority',
@@ -89,15 +100,17 @@ export const STEP_SYSTEM_FIELDS = [
   'executor',
   'resolver',
   'addressee',
+  'endDate',
 ] as const;
 export type StepSystemField = (typeof STEP_SYSTEM_FIELDS)[number];
 
-/** Системные поля шага по категории записи-цели (#463): чужое —
+/** Системные поля шага по категории записи-цели (#463, #856): чужое —
  *  `step_field_not_in_category`. Поля-люди — те, куда можно писать «нажавший». */
 export const STEP_SYSTEM_FIELDS_BY_CATEGORY = {
   task: ['deadline', 'priority'],
   letter: ['deadline', 'resolution', 'executor', 'resolver', 'addressee'],
-} as const satisfies Record<'task' | 'letter', readonly StepSystemField[]>;
+  project: ['endDate'],
+} as const satisfies Record<ProcessCategory, readonly StepSystemField[]>;
 export const STEP_PERSON_SYSTEM_FIELDS = [
   'executor',
   'resolver',
@@ -134,10 +147,15 @@ export const stepPeopleSchema = z.discriminatedUnion('kind', [
 ]);
 export type StepPeople = z.infer<typeof stepPeopleSchema>;
 
-/** Текст уведомления или сообщения: готовый текст или формула (#632). */
+/** Текст уведомления, сообщения, комментария или итога: готовый текст или формула (#632, #557). */
 export const stepTextSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), text: z.string().max(STEP_LIMITS.text) }),
-  z.object({ kind: z.literal('formula'), formula: formulaNodeSchema }),
+  z.object({
+    kind: z.literal('formula'),
+    formula: formulaNodeSchema,
+    /** Запись-источник формулы: текущая (`host`, по умолчанию) или исходная запись-триггер (`trigger`). */
+    source: z.enum(['host', 'trigger']).optional(),
+  }),
 ]);
 export type StepText = z.infer<typeof stepTextSchema>;
 
@@ -200,8 +218,10 @@ const transitionStep = z.object({
   to: stepTransitionTargetSchema,
   /** Поля окна кнопки цели. */
   writes: z.array(stepFieldWriteSchema).max(STEP_LIMITS.writes).default([]),
-  /** Комментарий окна (если окно его просит). */
-  comment: z.string().max(2000).default(''),
+  /** Комментарий окна (строка для обратной совместимости или `StepText` с формулой). */
+  comment: z.union([z.string().max(2000), stepTextSchema]).default(''),
+  /** Текст итога перевода задачи (заполняет `form.result.text`, #557). */
+  result: stepTextSchema.optional(),
   /** Защита от каскада: по умолчанию перевод НЕ запускает шаги кнопки цели
    *  и правила по этому изменению; «запускать» — явная отметка. */
   runTargetSteps: z.boolean().default(false),
@@ -361,6 +381,10 @@ const addRegistryRowStep = z.object({
   registryId: z.union([z.uuid(), z.literal('')]),
   writes: z.array(stepFieldWriteSchema).max(STEP_LIMITS.writes).default([]),
   saveToField: customFieldKeySchema.nullable().optional(),
+  /** Куда писать ссылку `saveToField`: в запись-хост (`host`, по умолчанию) или в задачу предыдущего шага `create_tasks` (#557). */
+  saveTarget: z.enum(['host', 'last_created_task']).optional(),
+  /** Показать редактируемые колонки формы реестра в окне нажатия (`TransitionFormInput.steps[stepId].registryFields`, #557). */
+  form: z.boolean().optional(),
 });
 
 /** Изменить найденную строку реестра (#636): поиск по ссылке из поля записи или
@@ -482,6 +506,18 @@ export const WORKFLOW_STEPS_BY_CATEGORY = {
     'update_registry_row',
     'delete_registry_row',
   ],
+  project: [
+    'assign_number',
+    'set_fields',
+    'transition',
+    'for_each',
+    'notify',
+    'post_message',
+    'create_tasks',
+    'add_registry_row',
+    'update_registry_row',
+    'delete_registry_row',
+  ],
 } as const satisfies Record<ProcessCategory, readonly WorkflowStepKind[]>;
 
 /** Шаги, которые есть только у перехода (решают цель до смены статуса). */
@@ -490,50 +526,8 @@ export const TRANSITION_ONLY_STEP_KINDS = [
   'route_if_accept_required',
 ] as const satisfies readonly WorkflowStepKind[];
 
-/** Запись в истории, сделанная системой за человека (#634/#448): кто нажал
- *  и какой кнопкой (или каким правилом). Кладётся в payload события
- *  (`via`) — по ней история показывает «сделано шагом кнопки „…“, нажал …»,
- *  а правила (#448) отличают сделанное автоматикой (защита от каскада).
- *
- *  `cascade` — только про шаги кнопки цели («запускать» у перехода): правила
- *  этот флаг не касается, их запуск решают `onAutomation` и глубина цепочки
- *  `chain` (сколько правил подряд привело к изменению). */
-export const automationViaSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('step'),
-    /** Кнопка-хозяин шага. */
-    buttonKind: z.enum(['transition', 'action']),
-    buttonId: z.uuid(),
-    buttonName: z.string(),
-    /** Запись, у которой нажали кнопку (папка и строка реестра кнопок не имеют —
-     *  общая форма отметки с правилом). */
-    sourceKind: z.enum(['task', 'letter', 'node', 'registry_row']),
-    sourceId: z.uuid(),
-    /** Нажавший. */
-    actorId: z.uuid(),
-    /** Запускать шаги кнопки цели (отметка «запускать» перехода). */
-    cascade: z.boolean(),
-    /** Наследованная глубина цепочки правил (если кнопка цели запущена шагом
-     *  правила с `runTargetSteps: true` — не даёт обнулить лимит `RULE_LIMITS.chain`). */
-    chain: z.number().int().min(1).max(10).optional(),
-  }),
-  z.object({
-    kind: z.literal('rule'),
-    ruleId: z.uuid(),
-    ruleName: z.string(),
-    /** Запись-хозяин правила: задача/письмо, папка дерева проекта
-     *  (`node_created`/`node_field_changed`, #448/#38) или строка реестра (#636). */
-    sourceKind: z.enum(['task', 'letter', 'node', 'registry_row']),
-    sourceId: z.uuid(),
-    /** Запускать шаги кнопки цели — как у шага кнопки. */
-    cascade: z.boolean(),
-    /** Сколько правил подряд привело к изменению: 1 — сработало первое.
-     *  Цепочка длиннее `RULE_LIMITS.chain` останавливается (журнал —
-     *  `chain`), иначе правила запускали бы друг друга без конца. */
-    chain: z.number().int().min(1).max(10).default(1),
-  }),
-]);
-export type AutomationVia = z.infer<typeof automationViaSchema>;
+// Метка автоматического выполнения вынесена в отдельный примитив без циклов импортов.
+export { automationViaSchema, type AutomationVia } from './automation-via.schemas.js';
 
 /** Причина отказа шага при нажатии (`WORKFLOW_STEP_FAILED`, details): номер
  *  и вид шага, причина и (если видна нажавшему) запись, на которой упал. */

@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Permission, ui } from '@nodus/contracts';
 import type { NodeKind, ProjectType } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { Skeleton } from '@nodus/ui/components/skeleton';
-import { ClipboardList, FilePenLine, FolderTree, Workflow } from 'lucide-react';
+import { ClipboardList, FilePenLine, FolderTree, Workflow, Zap } from 'lucide-react';
 
 import { useNodeKinds } from '../../../shared/api/node-kinds.js';
 import { useProjectTypes } from '../../../shared/api/projects-list.js';
@@ -23,30 +23,50 @@ import { ProjectTypeCreationTab } from './project-type-creation.js';
 import { ProjectTypeFormTab, useProjectTypeForm } from './project-type-form-tab.js';
 import { ProjectTypeKindsTab } from './project-type-kinds.js';
 
-type WorkspaceTab = 'schema' | 'form' | 'creation' | 'kinds';
+type WorkspaceTab = 'schema' | 'form' | 'rules' | 'creation' | 'kinds';
 
-/** Окно создания типа задачи (слот фичи automation, I6) — из «Что здесь можно создавать». */
+/** Хосты единого бара рамы редактора маршрута (портал из `RouteEditor`, I6). */
+export interface ProjectRouteBarHosts {
+  tools: HTMLElement | null;
+  status: HTMLElement | null;
+  primary: HTMLElement | null;
+}
+
+/** Слот редактора маршрута и правил типа проекта (#856, композиция в `app/automation-hosts.tsx`, I6). */
+export interface ProjectRouteEditorSlot {
+  type: ProjectType;
+  tab: 'schema' | 'rules';
+  barHosts: ProjectRouteBarHosts;
+  selectedRuleId: string | null;
+  onSelectRule: (ruleId: string | null) => void;
+  onOpenForm: () => void;
+  onOpenRule: (ruleId: string) => void;
+}
+
 /**
- * Тип проекта в разделе «Процессы» (#857) — рабочая область в раме карточки
- * (вердикт владельца 26.11.2026; ревизия UI v3): полоса вкладок `Схема` ·
- * `Форма создания` · `Что здесь можно создавать` · `Какие папки здесь бывают`
- * — одна схема на все сущности: схема → форма → связи → мелочь в окне
- * настроек. Холст — ПЕРВАЯ вкладка (точечная сетка + узел «Создание проекта»),
- * а не отдельный «центр окна»: переключение вкладок меняет только
- * содержимое рамы. Бар — как у остальных карточек: вкладки, слева от
- * шестерёнки тихая строка автосохранения формы, справа шестерёнка настроек.
- * Связанные сущности (тип задачи, тип папки) открываются карточкой ПОВЕРХ
- * стека прямо из строк списков — рама никуда не переезжает, крошек «назад»
- * нет. Настройки типа рендерит общий хост уровня app (`TypeSettingsHost`) —
- * открываются и из карточки этого типа.
+ * Тип проекта в разделе «Процессы» (#857, #856) — рабочая область в раме карточки:
+ * полоса вкладок `Схема` · `Форма создания` · `Правила` · `Что здесь можно создавать` ·
+ * `Какие папки здесь бывают` — одна схема на все сущности.
+ * На вкладках «Схема» и «Правила» работает общий редактор маршрута (`RouteEditor` +
+ * `RulesTab`, композируется в `app/automation-hosts.tsx` по I6); если слот не передан
+ * (изолированные unit-тесты), рисуется фолбэк `ProjectSchemaCanvas`.
  */
 export function ProjectTypeWorkspace({
   typeId,
+  suspended = false,
+  idPrefix,
   renderCreateField,
+  renderRouteEditor,
 }: {
   typeId: string;
+  /** Правило одного редактора маршрута: под карточкой стека редактор приостановлен. */
+  suspended?: boolean;
+  /** Префикс id вкладок; у карточки стека свой, чтобы не дублировать раму. */
+  idPrefix?: string;
   /** Окно «Создать атрибут» из лотка формы (слот app, I6). */
   renderCreateField?: RenderCreateField;
+  /** Редактор маршрута и вкладка «Правила» (слот app из `features/automation`, I6). */
+  renderRouteEditor?: (slot: ProjectRouteEditorSlot) => ReactNode;
 }) {
   const typesQuery = useProjectTypes(true);
   const kindsQuery = useNodeKinds();
@@ -89,7 +109,10 @@ export function ProjectTypeWorkspace({
       type={type}
       kinds={kinds}
       canSetup={canSetup}
+      suspended={suspended}
+      idPrefix={idPrefix}
       renderCreateField={renderCreateField}
+      renderRouteEditor={renderRouteEditor}
     />
   );
 }
@@ -98,24 +121,40 @@ function ProjectTypeFrame({
   type,
   kinds,
   canSetup,
+  suspended,
+  idPrefix: customIdPrefix,
   renderCreateField,
+  renderRouteEditor,
 }: {
   type: ProjectType;
   kinds: NodeKind[];
   canSetup: boolean;
+  suspended: boolean;
+  idPrefix?: string;
   renderCreateField?: RenderCreateField;
+  renderRouteEditor?: (slot: ProjectRouteEditorSlot) => ReactNode;
 }) {
   const form = useProjectTypeForm(type);
   const canCreateField = useCanManageFields();
   const openSettings = useTypeSettingsStore((s) => s.openSettings);
   const [tab, setTab] = useState<WorkspaceTab>('schema');
+  const [selectedRuleId, setSelectedRuleId] = useState<string | null>(null);
+  const [toolsHost, setToolsHost] = useState<HTMLElement | null>(null);
+  const [statusHost, setStatusHost] = useState<HTMLElement | null>(null);
+  const [primaryHost, setPrimaryHost] = useState<HTMLElement | null>(null);
+
   const activate = (id: string) => {
     // Уходя с вкладки формы, сохраняем недавнюю правку сразу.
     if (tab === 'form' && id !== 'form') form.flush();
     setTab(id as WorkspaceTab);
   };
 
-  const idPrefix = `project-type-${type.id}`;
+  const openRule = (ruleId: string) => {
+    setSelectedRuleId(ruleId);
+    setTab('rules');
+  };
+
+  const idPrefix = customIdPrefix ?? `project-type-${type.id}`;
   const tabs: CardTabDef[] = [
     {
       id: 'schema',
@@ -127,6 +166,15 @@ function ProjectTypeFrame({
       label: ui.automation.entry.formTab,
       icon: <FilePenLine className="size-3.5" strokeWidth={1.75} />,
     },
+    ...(renderRouteEditor
+      ? [
+          {
+            id: 'rules',
+            label: ui.projects.schemasTabRules,
+            icon: <Zap className="size-3.5" strokeWidth={1.75} />,
+          },
+        ]
+      : []),
     {
       id: 'creation',
       label: ui.projects.schemasCreationPage,
@@ -139,8 +187,20 @@ function ProjectTypeFrame({
     },
   ];
 
+  const routeActive =
+    Boolean(renderRouteEditor) && !suspended && (tab === 'schema' || tab === 'rules');
+
   return (
     <TypeCardFrame
+      tools={
+        routeActive && tab === 'schema' ? (
+          <div ref={setToolsHost} className="flex items-center gap-0.5" />
+        ) : undefined
+      }
+      status={routeActive ? <div ref={setStatusHost} className="flex items-center" /> : undefined}
+      primaryAction={
+        routeActive ? <div ref={setPrimaryHost} className="flex items-center" /> : undefined
+      }
       quiet={<FormSaveState state={form.state} onRetry={form.retry} />}
       settingsAction={
         <FrameSettingsButton
@@ -154,13 +214,31 @@ function ProjectTypeFrame({
       idPrefix={idPrefix}
       tabsLabel={ui.projects.schemasTabsAria}
     >
-      {tab === 'schema' ? (
-        <TypeCardPanel idPrefix={idPrefix} tab="schema">
-          <ProjectSchemaCanvas
-            type={type}
-            canSetup={canSetup}
-            onOpenForm={() => activate('form')}
-          />
+      {tab === 'schema' || tab === 'rules' ? (
+        <TypeCardPanel idPrefix={idPrefix} tab={tab}>
+          {renderRouteEditor ? (
+            !suspended ? (
+              renderRouteEditor({
+                type,
+                tab,
+                barHosts: {
+                  tools: tab === 'schema' ? toolsHost : null,
+                  status: statusHost,
+                  primary: primaryHost,
+                },
+                selectedRuleId,
+                onSelectRule: setSelectedRuleId,
+                onOpenForm: () => activate('form'),
+                onOpenRule: openRule,
+              })
+            ) : null
+          ) : (
+            <ProjectSchemaCanvas
+              type={type}
+              canSetup={canSetup}
+              onOpenForm={() => activate('form')}
+            />
+          )}
         </TypeCardPanel>
       ) : null}
       {tab === 'form' ? (

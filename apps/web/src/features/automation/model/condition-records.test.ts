@@ -28,10 +28,16 @@ describe('вид записей выборки (#1076)', () => {
     expect(recordsModuleOf(ref, 'task')).toBeNull();
   });
 
-  it('у проекта, папок и реестров — только значения полей, у задач и писем — всё', () => {
+  it('у проекта — статусные предикаты и поля (#856), у папок и реестров — значения полей', () => {
     expect(predicateKindsOf('task')).toEqual(PREDICATE_KINDS);
     expect(predicateKindsOf('letter')).toEqual(PREDICATE_KINDS);
-    expect(predicateKindsOf('project')).toEqual(['field']);
+    expect(predicateKindsOf('project')).toEqual([
+      'type_is',
+      'field',
+      'stage_is',
+      'system_state',
+      'outcome',
+    ]);
     expect(predicateKindsOf('node')).toEqual(['field']);
     expect(predicateKindsOf('registry')).toEqual(['field']);
     expect(predicateKindsOf(null)).toEqual([]);

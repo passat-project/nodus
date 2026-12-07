@@ -4,19 +4,22 @@ import type {
   CustomFieldRef,
   CustomFieldValue,
   ExecuteLetterTransitionResult,
-  ExecuteTransitionBody,
   LetterDetail,
   TransitionBlockReason,
   WorkflowTransition,
 } from '@nodus/contracts';
-import { ErrorCode, OUTGOING_FIELD_IDS, errorMessages, ui } from '@nodus/contracts';
+import { ErrorCode, OUTGOING_FIELD_IDS, errorMessages } from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { ApiError } from '../../../shared/api-client.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { TransitionWindow } from '../../../shared/workflow/transition-window/transition-window.js';
 import type { TransitionWindowContext } from '../../../shared/workflow/transition-window/window-context.js';
-import { alreadyRegisteredNumber, registrationIssueOf } from '../api/letters-cache.js';
+import {
+  alreadyRegisteredNumber,
+  registrationIssueOf,
+  toastLetterTransition,
+} from '../api/letters-cache.js';
 import { useExecuteLetterTransition } from '../api/letters-mutations.js';
 import { LetterBlockedTransitionDialog } from './letter-blocked-dialog.js';
 import { ConfirmActorSection } from './outgoing/confirm-actor-section.js';
@@ -112,26 +115,7 @@ export function letterWindowContextOf(
   };
 }
 
-/** Тост успеха перехода письма: регистрация с номером или отправка исходящего. */
-export function toastLetterTransition(
-  result: ExecuteLetterTransitionResult,
-  wasUnregistered: boolean,
-  body?: ExecuteTransitionBody,
-) {
-  if (body?.form?.deliveryMail) {
-    toast.success(ui.letters.outgoing.sentQueuedToast);
-    return;
-  }
-  if (body?.form?.deliveryOther) {
-    toast.success(ui.letters.outgoing.sentOtherToast);
-    return;
-  }
-  if (wasUnregistered && result.letter.regNumber) {
-    toast.success(`${ui.letters.pipeline.registeredToast} ${result.letter.regNumber}`);
-  } else if (wasUnregistered && result.letter.direction === 'incoming') {
-    toast.success(ui.letters.pipeline.closedToast);
-  }
-}
+export { toastLetterTransition };
 
 /** Ошибка окна перехода письма (422 — недостающие разделы, 409 — причины гейтов). */
 function letterWindowError(
@@ -187,10 +171,9 @@ export function useLetterTransitionRunner(
       return;
     }
     execute.mutate(
-      { letterId: letter.id, transition, body: {} },
+      { letterId: letter.id, transition, body: {}, wasUnregistered: letter.registeredAt === null },
       {
         onSuccess: (result) => {
-          toastLetterTransition(result, letter.registeredAt === null);
           onDone?.(result);
         },
       },
@@ -212,10 +195,14 @@ export function useLetterTransitionRunner(
           onSubmit={(body, override) => {
             const payload = override ? { ...body, ...override } : body;
             execute.mutate(
-              { letterId: letter.id, transition: open, body: payload },
+              {
+                letterId: letter.id,
+                transition: open,
+                body: payload,
+                wasUnregistered: letter.registeredAt === null,
+              },
               {
                 onSuccess: (result) => {
-                  toastLetterTransition(result, letter.registeredAt === null, payload);
                   close();
                   onDone?.(result);
                 },
@@ -255,10 +242,10 @@ export function useLetterTransitionRunner(
               letterId: letter.id,
               transition,
               body: { override: true, reason },
+              wasUnregistered: letter.registeredAt === null,
             },
             {
               onSuccess: (result) => {
-                toastLetterTransition(result, letter.registeredAt === null);
                 close();
                 onDone?.(result);
               },

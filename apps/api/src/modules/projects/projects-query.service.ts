@@ -1,13 +1,16 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import {
+  automationViaSchema,
   Permission,
   projectParticipantChangeSchema,
   projectParticipantsReasonSchema,
   type AuthUser,
+  type AutomationVia,
   type ListProjectsQuery,
   type ProjectDetail,
   type ProjectHistoryEntry,
+  type ProjectHistoryKind,
   type ProjectHistoryMember,
   type ProjectListItem,
   type ProjectParticipantChange,
@@ -19,12 +22,19 @@ import {
 import { decodeCursor, encodeCursor } from '../../core/pagination/cursor.util.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
+import {
+  PROJECT_WORKFLOW_BRIDGE,
+  type ProjectWorkflowBridge,
+} from '../workflows/ports/project-workflow-bridge.port.js';
 import { ProjectDtoMapper } from './project-dto.mapper.js';
 import { ProjectHistoryRepository, PROJECT_EVENT_KINDS } from './project-history.repository.js';
 import { ProjectParticipantsRepository } from './project-participants.repository.js';
-import { ProjectsRepository } from './projects.repository.js';
+import { ProjectTypesRepository } from './project-types.repository.js';
+import { ProjectsRepository, type ProjectListCursor } from './projects.repository.js';
 
 const historyCursorSchema = z.object({ seq: z.string().regex(/^\d+$/) });
+const activityCursorSchema = z.object({ at: z.iso.datetime(), id: z.uuid() });
+const offsetCursorSchema = z.object({ offset: z.number().int().min(0).max(100_000) });
 
 /**
  * Журнал и карточка проектов (чтение, #52): вынесено из ProjectsService
@@ -39,6 +49,10 @@ export class ProjectsQueryService {
     private readonly historyRepo: ProjectHistoryRepository,
     private readonly mapper: ProjectDtoMapper,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    @Optional() private readonly typesRepo?: ProjectTypesRepository,
+    @Optional()
+    @Inject(PROJECT_WORKFLOW_BRIDGE)
+    private readonly workflowBridge?: ProjectWorkflowBridge,
   ) {}
 
   async list(
@@ -52,6 +66,22 @@ export class ProjectsQueryService {
         : query.role === 'participant'
           ? ['task', 'member']
           : [query.role];
+    const sortBy = query.sortBy ?? 'activity';
+    const sortDir =
+      query.sortDir ?? (sortBy === 'activity' || sortBy === 'createdAt' ? 'desc' : 'asc');
+    const useKeyset = sortBy === 'activity' && sortDir === 'desc';
+
+    // При сортировке по статусу маршрута берём упорядоченный список id стадий
+    // через порт workflows (I3 — без SQL-JOIN к чужим таблицам).
+    let orderedStageIds: string[] | undefined;
+    if (sortBy === 'stage' && this.typesRepo && this.workflowBridge) {
+      const liveTypes = await this.typesRepo.list(false);
+      const catalog = await this.workflowBridge.stagesCatalog(
+        liveTypes.map((type) => ({ id: type.id, name: type.name, workflowId: type.workflowId })),
+      );
+      orderedStageIds = catalog.map((stage) => stage.id);
+    }
+
     const filter = {
       participantOf: query.scope === 'mine' || query.role !== undefined ? user.id : null,
       roleSource,
@@ -60,12 +90,22 @@ export class ProjectsQueryService {
       search: query.search,
       visibility: query.visibility,
       status: query.status,
+      typeId: query.typeId,
+      stageId: query.stageId,
+      stageIds: query.stageIds,
+      archived: query.status === 'archived' ? ('all' as const) : (query.archived ?? 'exclude'),
+      sortBy,
+      sortDir,
+      orderedStageIds,
       portfolioId: query.portfolioId,
       clientId: query.clientId,
       memberId: query.memberId,
     };
-    const cursor = query.cursor
-      ? decodeCursor(query.cursor, z.object({ at: z.iso.datetime(), id: z.uuid() }))
+
+    const cursor: ProjectListCursor | null = query.cursor
+      ? useKeyset
+        ? { kind: 'activity', ...decodeCursor(query.cursor, activityCursorSchema) }
+        : { kind: 'offset', ...decodeCursor(query.cursor, offsetCursorSchema) }
       : null;
     const rows = await this.repo.findPage(filter, cursor, query.limit);
     const page = rows.slice(0, query.limit);
@@ -78,10 +118,15 @@ export class ProjectsQueryService {
       })),
     );
     const last = page[page.length - 1];
-    const nextCursor =
-      rows.length > query.limit && last
-        ? encodeCursor({ at: last.updatedAt.toISOString(), id: last.id })
-        : null;
+    let nextCursor: string | null = null;
+    if (rows.length > query.limit && last) {
+      if (useKeyset) {
+        nextCursor = encodeCursor({ at: last.updatedAt.toISOString(), id: last.id });
+      } else {
+        const currentOffset = cursor?.kind === 'offset' ? cursor.offset : 0;
+        nextCursor = encodeCursor({ offset: currentOffset + page.length });
+      }
+    }
     return { items, nextCursor };
   }
 
@@ -164,10 +209,17 @@ export class ProjectsQueryService {
     const items: ProjectHistoryEntry[] = page.map((row) => {
       const payload = (row.payload ?? {}) as Record<string, unknown>;
       const status = typeof payload.status === 'string' ? (payload.status as ProjectStatus) : null;
-      const kind = PROJECT_EVENT_KINDS[row.type] ?? 'updated';
+      const baseKind = PROJECT_EVENT_KINDS[row.type] ?? 'updated';
+      let kind: ProjectHistoryKind = baseKind;
+      if (baseKind === 'updated') {
+        if (payload.archived === true) kind = 'archived';
+        else if (payload.archived === false) kind = 'unarchived';
+        else if (status !== null) kind = 'status_changed';
+      }
+      const via = viaOf(payload);
       return {
         id: row.id,
-        kind: kind === 'updated' && status !== null ? 'status_changed' : kind,
+        kind,
         actor: row.actorId ? (refs.get(row.actorId) ?? null) : null,
         createdAt: row.createdAt.toISOString(),
         fields: Array.isArray(payload.fields)
@@ -181,14 +233,39 @@ export class ProjectsQueryService {
         }),
         reason: reasonOf(row.payload),
         visibility: visibilityOf(row.payload),
-        automatic: payload.automatic === true,
+        automatic: payload.automatic === true || via !== null,
         name: typeof payload.name === 'string' ? payload.name : null,
+        ...(via ? { via } : {}),
         ...(kind === 'node_action'
           ? {
               nodeId: typeof payload.nodeId === 'string' ? payload.nodeId : null,
               nodeName: typeof payload.nodeName === 'string' ? payload.nodeName : null,
               actionName: typeof payload.actionName === 'string' ? payload.actionName : null,
               comment: typeof payload.comment === 'string' ? payload.comment : null,
+              adminBypass: payload.adminBypass === true,
+            }
+          : {}),
+        ...(kind === 'stage_changed'
+          ? {
+              fromStageName:
+                typeof payload.fromStageName === 'string' ? payload.fromStageName : null,
+              toStageName: typeof payload.toStageName === 'string' ? payload.toStageName : null,
+              transitionName:
+                typeof payload.transitionName === 'string' ? payload.transitionName : null,
+              comment: typeof payload.comment === 'string' ? payload.comment : null,
+              overrideReason:
+                typeof payload.overrideReason === 'string' ? payload.overrideReason : null,
+              overriddenGates: stringArrayOf(payload.overriddenGates),
+              adminBypass: payload.adminBypass === true,
+            }
+          : {}),
+        ...(kind === 'action_pressed'
+          ? {
+              actionName: typeof payload.actionName === 'string' ? payload.actionName : null,
+              comment: typeof payload.comment === 'string' ? payload.comment : null,
+              overrideReason:
+                typeof payload.overrideReason === 'string' ? payload.overrideReason : null,
+              overriddenGates: stringArrayOf(payload.overriddenGates),
               adminBypass: payload.adminBypass === true,
             }
           : {}),
@@ -263,4 +340,17 @@ function visibilityOf(payload: unknown): ProjectVisibility | null {
   if (!payload || typeof payload !== 'object') return null;
   const value = (payload as { visibility?: unknown }).visibility;
   return value === 'open' || value === 'secret' ? value : null;
+}
+
+/** Метка автоматического запуска (`payload.via`) для отображения в истории (#856). */
+function viaOf(payload: Record<string, unknown>): AutomationVia | null {
+  const parsed = automationViaSchema.safeParse(payload.via);
+  return parsed.success ? parsed.data : null;
+}
+
+/** Безопасное чтение списка кодов обойдённых проверок из payload события. */
+function stringArrayOf(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const items = raw.filter((item): item is string => typeof item === 'string');
+  return items.length > 0 ? items : undefined;
 }

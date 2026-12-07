@@ -3,6 +3,7 @@ import { WORKFLOW_EVENTS } from '@nodus/contracts';
 
 import { automationKeys } from '../api/automation-keys.js';
 import { lettersKeys } from '../api/letters-keys.js';
+import { projectsKeys } from '../api/projects-list.js';
 import { tasksKeys } from '../api/tasks-keys.js';
 import { workflowKeys } from '../workflow/workflow-api.js';
 import type { KeyBatcher } from './invalidation-batcher.js';
@@ -46,11 +47,17 @@ export function pushWorkflowKeys(
     batcher.push(lettersKeys.types(), 'list');
     batcher.push([lettersKeys.all[0], 'transitions'], 'list');
     batcher.push([lettersKeys.all[0], 'actions'], 'list');
+    // Б9 (#856): публикация маршрута проекта меняет статусы, кнопки и список проектов.
+    batcher.push(projectsKeys.stages(), 'list');
+    batcher.push(projectsKeys.journals(), 'list');
+    batcher.push(projectsKeys.transitionsAll(), 'list');
+    batcher.push(projectsKeys.actionsAll(), 'list');
     // Настройки типа (#432) меняют состав карточки (`layout` в детали):
-    // открытые карточки задач и писем перечитываются, а не живут со старым составом.
-    if (type === WORKFLOW_EVENTS.TYPE_UPDATED) {
+    // открытые карточки задач, писем и проектов перечитываются, а не живут со старым составом.
+    if (type === WORKFLOW_EVENTS.TYPE_UPDATED || type === WORKFLOW_EVENTS.PUBLISHED) {
       batcher.push(tasksKeys.detailsAll(), 'list');
       batcher.push([lettersKeys.all[0], 'detail'], 'list');
+      batcher.push(projectsKeys.detailsAll(), 'list');
     }
     return true;
   }

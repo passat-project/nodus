@@ -44,7 +44,7 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
       LEFT JOIN workflow_scheme_entries se ON se.workflow_id = w.id
       LEFT JOIN process_types pt ON pt.id = se.process_type_id
       WHERE w.published_at IS NOT NULL
-        AND w.kind IN ('task', 'letter')
+        AND w.kind IN ('task', 'letter', 'project')
         ${opts.typeId ? Prisma.sql`AND se.process_type_id = ${opts.typeId}::uuid` : Prisma.empty}
         AND (
           EXISTS (
@@ -156,7 +156,7 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
       LEFT JOIN workflow_scheme_entries se ON se.workflow_id = w.id
       LEFT JOIN process_types pt ON pt.id = se.process_type_id
       CROSS JOIN LATERAL jsonb_array_elements(COALESCE(w.creation->'fields', '[]'::jsonb)) f
-      WHERE w.kind IN ('task', 'letter')
+      WHERE w.kind IN ('task', 'letter', 'project')
         AND f->>'key' = ${key}
       ORDER BY name
     `);
@@ -176,7 +176,7 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
             ))
         +
         (SELECT COUNT(*) FROM workflows w
-          WHERE w.kind IN ('task', 'letter')
+          WHERE w.kind IN ('task', 'letter', 'project')
             AND EXISTS (
               SELECT 1 FROM jsonb_array_elements(COALESCE(w.creation->'fields', '[]'::jsonb)) f
               WHERE f->>'key' = ${key} AND f->'formula' IS NOT NULL
@@ -196,7 +196,7 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
         ON t.workflow_id = w.id AND t.archived_at IS NULL
       JOIN workflow_scheme_entries se ON se.workflow_id = w.id
       WHERE w.published_at IS NOT NULL
-        AND w.kind IN ('task', 'letter')
+        AND w.kind IN ('task', 'letter', 'project')
         AND EXISTS (
           SELECT 1
           FROM jsonb_array_elements(COALESCE(t.rules->'steps', '[]'::jsonb)) pf

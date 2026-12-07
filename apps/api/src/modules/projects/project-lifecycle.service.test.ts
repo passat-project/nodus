@@ -19,6 +19,10 @@ function row(overrides: Record<string, unknown> = {}) {
     assistantIds: [HELPER],
     visibility: 'open',
     status: 'active',
+    workflowId: '51000000-0000-4000-8000-000000000001',
+    stageId: '51000000-0000-4000-8100-000000000001',
+    systemState: 'active',
+    stateChangedAt: new Date('2026-10-01T10:00:00.000Z'),
     completedAt: null,
     archivedAt: null,
     createdAt: new Date('2026-10-01T10:00:00.000Z'),
@@ -66,61 +70,84 @@ describe('ProjectLifecycleService (#52: статусы и передача, Т5/
     );
   });
 
-  describe('setStatus (Т6: архив — заморозка)', () => {
-    it('завершение — метка с таймстемпом; событие updated [status]', async () => {
-      await service.setStatus(user(MANAGER), ID, 'completed');
-      expect(repo.update).toHaveBeenCalledWith(
-        {},
-        ID,
-        expect.objectContaining({
-          status: 'completed',
-          completedAt: expect.any(Date),
-          archivedAt: null,
-        }),
-      );
-      expect(eventBus.emit).toHaveBeenCalledWith(
-        {},
-        PROJECT_EVENTS.UPDATED,
-        { projectId: ID, fields: ['status'], status: 'completed', audience: expect.any(Array) },
-        expect.anything(),
-      );
-    });
-
-    it('повтор того же статуса — без события (лента «История» не шумит)', async () => {
-      projects.loadForManage.mockResolvedValue({ row: row({ status: 'active' }) });
-      await service.setStatus(user(MANAGER), ID, 'active');
-      expect(repo.update).not.toHaveBeenCalled();
-      expect(eventBus.emit).not.toHaveBeenCalled();
-    });
-
-    it('возврат из архива — только руководитель или project.manage (помощник → 403)', async () => {
-      projects.loadForManage.mockResolvedValue({ row: row({ status: 'archived' }) });
-      // Гард — по свежей строке под FOR UPDATE: там тоже архив (#866, AUD-013).
-      repo.findById.mockResolvedValue(row({ status: 'archived' }));
-      await expect(service.setStatus(user(HELPER), ID, 'active')).rejects.toMatchObject({
-        code: ErrorCode.FORBIDDEN,
+  describe('archive / unarchive (#856: системный архив ортогонален маршруту)', () => {
+    it('архивация завершённого проекта ставит archivedAt и производный status=archived, не трогая stageId', async () => {
+      const completed = row({
+        status: 'completed',
+        systemState: 'closed',
+        completedAt: new Date('2026-10-02T10:00:00.000Z'),
       });
-      await service.setStatus(user(MANAGER), ID, 'active');
-      expect(repo.update).toHaveBeenCalledWith(
-        {},
-        ID,
-        expect.objectContaining({ status: 'active' }),
-      );
-      await service.setStatus(user(HELPER, ['project.manage']), ID, 'active');
-      expect(repo.update).toHaveBeenCalledTimes(2);
-    });
-
-    it('архив пишет archivedAt и чистит completedAt', async () => {
-      await service.setStatus(user(MANAGER), ID, 'archived');
+      projects.loadForManage.mockResolvedValue({ row: completed });
+      repo.findById.mockResolvedValue(completed);
+      await service.archive(user(MANAGER), ID);
       expect(repo.update).toHaveBeenCalledWith(
         {},
         ID,
         expect.objectContaining({
           status: 'archived',
           archivedAt: expect.any(Date),
-          completedAt: null,
         }),
       );
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        {},
+        PROJECT_EVENTS.UPDATED,
+        expect.objectContaining({
+          projectId: ID,
+          fields: ['archivedAt'],
+          status: 'archived',
+          archived: true,
+        }),
+        expect.anything(),
+      );
+    });
+
+    it('незавершённый проект в архив отправить нельзя (422 PROJECT_NOT_COMPLETED)', async () => {
+      await expect(service.archive(user(MANAGER), ID)).rejects.toMatchObject({
+        code: ErrorCode.PROJECT_NOT_COMPLETED,
+      });
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it('повторная архивация → 409 PROJECT_ALREADY_ARCHIVED', async () => {
+      const archived = row({
+        status: 'archived',
+        systemState: 'closed',
+        archivedAt: new Date('2026-10-03T10:00:00.000Z'),
+      });
+      projects.loadForManage.mockResolvedValue({ row: archived });
+      repo.findById.mockResolvedValue(archived);
+      await expect(service.archive(user(MANAGER), ID)).rejects.toMatchObject({
+        code: ErrorCode.PROJECT_ALREADY_ARCHIVED,
+      });
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it('возврат из архива — только руководитель или project.manage (помощник → 403)', async () => {
+      const archived = row({
+        status: 'archived',
+        systemState: 'closed',
+        archivedAt: new Date('2026-10-03T10:00:00.000Z'),
+      });
+      projects.loadForManage.mockResolvedValue({ row: archived });
+      repo.findById.mockResolvedValue(archived);
+      await expect(service.unarchive(user(HELPER), ID)).rejects.toMatchObject({
+        code: ErrorCode.FORBIDDEN,
+      });
+      await service.unarchive(user(MANAGER), ID);
+      expect(repo.update).toHaveBeenCalledWith(
+        {},
+        ID,
+        expect.objectContaining({ archivedAt: null, status: 'completed' }),
+      );
+      await service.unarchive(user(HELPER, ['project.manage']), ID);
+      expect(repo.update).toHaveBeenCalledTimes(2);
+    });
+
+    it('возврат неархивного проекта → 409 PROJECT_NOT_ARCHIVED', async () => {
+      await expect(service.unarchive(user(MANAGER), ID)).rejects.toMatchObject({
+        code: ErrorCode.PROJECT_NOT_ARCHIVED,
+      });
+      expect(repo.update).not.toHaveBeenCalled();
     });
   });
 
@@ -187,29 +214,44 @@ describe('ProjectLifecycleService (#52: статусы и передача, Т5/
   });
 
   describe('гард по свежей строке под FOR UPDATE (#866, AUD-013)', () => {
-    it('setStatus: снимок «активный», а под замком проект уже архивирован — помощник получает 403', async () => {
-      // Снимок до транзакции: активный проект. Параллельный запрос успел
-      // архивировать его до нашего замка — возвращать в работу помощнику нельзя.
-      repo.findById.mockResolvedValue(row({ status: 'archived' }));
-      await expect(service.setStatus(user(HELPER), ID, 'completed')).rejects.toMatchObject({
-        code: ErrorCode.FORBIDDEN,
+    it('archive: параллельный запрос уже архивировал проект — 409 без повторной записи', async () => {
+      const completed = row({ status: 'completed', systemState: 'closed', archivedAt: null });
+      projects.loadForManage.mockResolvedValue({ row: completed });
+      repo.findById.mockResolvedValue(
+        row({
+          status: 'archived',
+          systemState: 'closed',
+          archivedAt: new Date('2026-10-03T10:00:00.000Z'),
+        }),
+      );
+      await expect(service.archive(user(MANAGER), ID)).rejects.toMatchObject({
+        code: ErrorCode.PROJECT_ALREADY_ARCHIVED,
       });
       expect(repo.lockForUpdate).toHaveBeenCalledWith({}, ID);
       expect(repo.update).not.toHaveBeenCalled();
       expect(eventBus.emit).not.toHaveBeenCalled();
     });
 
-    it('setStatus: повтор статуса уже применён параллельным запросом — без записи и события', async () => {
-      repo.findById.mockResolvedValue(row({ status: 'archived' }));
-      await service.setStatus(user(MANAGER), ID, 'archived');
+    it('archive: актёра сняли с руководства параллельной передачей — 403', async () => {
+      // Снимок: MANAGER — руководитель; под замком руководство уже у HIP.
+      repo.findById.mockResolvedValue(
+        row({ managerId: HIP, assistantIds: [], systemState: 'closed' }),
+      );
+      await expect(service.archive(user(MANAGER), ID)).rejects.toMatchObject({
+        code: ErrorCode.FORBIDDEN,
+      });
       expect(repo.update).not.toHaveBeenCalled();
-      expect(eventBus.emit).not.toHaveBeenCalled();
     });
 
-    it('setStatus: актёра сняли с руководства параллельной передачей — 403', async () => {
-      // Снимок: MANAGER — руководитель; под замком руководство уже у HIP.
-      repo.findById.mockResolvedValue(row({ managerId: HIP, assistantIds: [] }));
-      await expect(service.setStatus(user(MANAGER), ID, 'completed')).rejects.toMatchObject({
+    it('unarchive: снимок «руководитель», но под замком руководство передано — 403', async () => {
+      const archived = row({
+        status: 'archived',
+        systemState: 'closed',
+        archivedAt: new Date('2026-10-03T10:00:00.000Z'),
+      });
+      projects.loadForManage.mockResolvedValue({ row: archived });
+      repo.findById.mockResolvedValue(row({ ...archived, managerId: HIP }));
+      await expect(service.unarchive(user(MANAGER), ID)).rejects.toMatchObject({
         code: ErrorCode.FORBIDDEN,
       });
       expect(repo.update).not.toHaveBeenCalled();
@@ -228,6 +270,17 @@ describe('ProjectLifecycleService (#52: статусы и передача, Т5/
       repo.findById.mockResolvedValue(row({ assistantIds: [HELPER, HIP] }));
       await service.transfer(user(MANAGER), ID, HIP);
       expect(repo.update).toHaveBeenCalledWith({}, ID, { managerId: HIP, assistantIds: [HELPER] });
+    });
+
+    it('archive: перевод open → secret под замком отсекает постороннего с 404', async () => {
+      repo.findById.mockResolvedValue(
+        row({ visibility: 'secret', managerId: HIP, assistantIds: [], systemState: 'closed' }),
+      );
+      participantsRepo.rowsOfProject.mockResolvedValue([{ userId: HIP, source: 'manager' }]);
+      await expect(service.archive(user(MANAGER, ['project.manage']), ID)).rejects.toMatchObject({
+        code: ErrorCode.NOT_FOUND,
+      });
+      expect(repo.update).not.toHaveBeenCalled();
     });
   });
 });

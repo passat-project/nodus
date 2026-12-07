@@ -1,5 +1,7 @@
 import type { ProcessCategory, ProcessType, ProcessTypeRef } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+
 /**
  * Read-порт «Процессов» для модулей-владельцев сущностей (ADR-0012,
  * ADR-0024): гидратация типов и стадий в DTO, разрешение типа в маршрут с
@@ -18,6 +20,10 @@ export interface CatalogStage {
   sortOrder: number;
   systemState: string;
   outcome: string | null;
+  /** «Результат выдан» (#635). */
+  resultIssued?: boolean;
+  /** Поля «только чтение» на этом статусе (#557). */
+  readOnlyFields?: string[];
   isInitial: boolean;
   archivedAt: Date | null;
 }
@@ -107,6 +113,13 @@ export interface ProcessCatalogReader {
 
   /** Виден ли тип процесса пользователю по настройке `config.access.view` (#432/#437). */
   isTypeVisibleFor?(typeId: string, userId: string): Promise<boolean>;
+
+  /** Доступен ли шаблон задачи редактору (без `workflow.manage`: `view`+`create` на тип + реестры в формулах). */
+  canUseTaskTemplate?(
+    templateId: string,
+    actor: { id: string; permissions: readonly string[] },
+    tx?: TransactionClient,
+  ): Promise<boolean>;
 }
 
 /** Срез видимости задач по типам для конкретного пользователя (#437). */

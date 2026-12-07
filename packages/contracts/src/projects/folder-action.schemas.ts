@@ -141,6 +141,8 @@ export const folderAvailableActionSchema = z.object({
   id: z.uuid(),
   name: z.string().min(1).max(FOLDER_ACTION_LIMITS.nameLength),
   display: transitionDisplaySchema,
+  /** Подпись кнопки подтверждения в окне действия (если настроена, #557). */
+  submitLabel: z.string().max(FOLDER_ACTION_LIMITS.nameLength).optional(),
   form: transitionFormSchema.nullable(),
   formPrefill: z.record(z.string(), customFieldValueSchema).optional(),
   stepInputs: z.array(stepInputDescriptorSchema).optional(),

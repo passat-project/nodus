@@ -21,6 +21,9 @@ vi.mock('../../../../../shared/api/node-kinds.js', () => ({
     data: [{ id: '00000000-0000-4000-8000-0000000000c1', name: 'Комплект', archivedAt: null }],
   }),
 }));
+vi.mock('../../../../../shared/api/projects-list.js', () => ({
+  useProjectTypes: () => ({ data: [] }),
+}));
 vi.mock('../../../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({ data: state.definitions }),
 }));

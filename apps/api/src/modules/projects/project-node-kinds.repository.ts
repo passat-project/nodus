@@ -35,6 +35,10 @@ export interface NodeKindPatch {
   color?: string;
   /** Конфигурация целиком: разделы заменяются вместе (Р2). */
   config?: NodeKindConfig;
+  /** Системный код вида и ревизия посева (ADR-0021, #557). */
+  code?: string | null;
+  customizedAt?: Date | null;
+  catalogRevision?: number;
 }
 
 /**
@@ -67,6 +71,7 @@ export class NodeKindsRepository {
       capabilities: config.capabilities,
       indicators: config.indicators,
       actions: config.actions,
+      titleFormula: config.titleFormula ?? null,
     };
   }
 
@@ -83,6 +88,15 @@ export class NodeKindsRepository {
     const row = await (tx ?? this.prisma).nodeKind.findUnique({
       select: kindSelect,
       where: { id },
+    });
+    return row ? this.toDto(row) : null;
+  }
+
+  /** Поиск системного/посевного вида папки по коду (`code`, ADR-0021). */
+  async findByCode(code: string, tx?: TransactionClient): Promise<NodeKind | null> {
+    const row = await (tx ?? this.prisma).nodeKind.findUnique({
+      select: kindSelect,
+      where: { code },
     });
     return row ? this.toDto(row) : null;
   }
@@ -104,6 +118,22 @@ export class NodeKindsRepository {
       where: { id, archivedAt: null },
     });
     return row ? this.toDto(row) : null;
+  }
+
+  /** Состояние вида папки по системному коду для «засева один раз» (ADR-0021, #557). */
+  async findCatalogSeedStateByCode(
+    tx: TransactionClient,
+    code: string,
+  ): Promise<{
+    id: string;
+    config: unknown;
+    customizedAt: Date | null;
+    catalogRevision: number;
+  } | null> {
+    return tx.nodeKind.findUnique({
+      where: { code },
+      select: { id: true, config: true, customizedAt: true, catalogRevision: true },
+    });
   }
 
   /** Живой вид с блокировкой строки до конца транзакции (`FOR SHARE`):
@@ -165,6 +195,9 @@ export class NodeKindsRepository {
     if (patch.icon !== undefined) data.icon = patch.icon;
     if (patch.color !== undefined) data.color = patch.color;
     if (patch.config !== undefined) data.config = patch.config as Prisma.InputJsonValue;
+    if (patch.code !== undefined) data.code = patch.code;
+    if (patch.customizedAt !== undefined) data.customizedAt = patch.customizedAt;
+    if (patch.catalogRevision !== undefined) data.catalogRevision = patch.catalogRevision;
     const updated = await tx.nodeKind.updateMany({ where: { id }, data });
     if (updated.count === 0) return null;
     const row = await tx.nodeKind.findUnique({ select: kindSelect, where: { id } });

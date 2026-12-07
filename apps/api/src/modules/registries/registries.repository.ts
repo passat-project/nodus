@@ -10,6 +10,7 @@ export type RegistryRecord = Prisma.RegistryGetPayload<Record<string, never>>;
 /** Данные создания реестра. */
 export interface RegistryCreateData {
   id: string;
+  code?: string | null;
   name: string;
   description: string | null;
   icon: string | null;
@@ -17,11 +18,15 @@ export interface RegistryCreateData {
   accessJson: Prisma.InputJsonValue;
   formJson: Prisma.InputJsonValue;
   titleFieldId: string | null;
+  appendOnly?: boolean;
+  customizedAt?: Date | null;
+  catalogRevision?: number;
   createdBy: string;
 }
 
 /** Данные обновления реестра. */
 export type RegistryUpdateData = Partial<{
+  code: string | null;
   name: string;
   description: string | null;
   icon: string | null;
@@ -29,6 +34,9 @@ export type RegistryUpdateData = Partial<{
   accessJson: Prisma.InputJsonValue;
   formJson: Prisma.InputJsonValue;
   titleFieldId: string | null;
+  appendOnly: boolean;
+  customizedAt: Date | null;
+  catalogRevision: number;
   archivedAt: Date | null;
 }>;
 
@@ -65,6 +73,11 @@ export class RegistriesRepository {
   /** Поиск реестра по UUID. */
   findById(id: string, tx?: TransactionClient): Promise<RegistryRecord | null> {
     return this.db(tx).registry.findUnique({ where: { id } });
+  }
+
+  /** Поиск системного/посевного реестра по стабильному коду (`code`, ADR-0021). */
+  findByCode(code: string, tx?: TransactionClient): Promise<RegistryRecord | null> {
+    return this.db(tx).registry.findUnique({ where: { code } });
   }
 
   /** Поиск активного реестра по названию без учёта регистра (проверка уникальности). */

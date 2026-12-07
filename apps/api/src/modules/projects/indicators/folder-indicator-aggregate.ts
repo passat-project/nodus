@@ -12,6 +12,25 @@ import type {
   FolderPredicateRow,
 } from '../../workflows/ports/folder-workflow-bridge.port.js';
 
+/** Агрегация `sum`/`min`/`max` по системному числовому полю задачи (`spentMinutes` / `plannedMinutes`, #557). */
+export function evalSystemNumericAggregate(
+  fn: 'sum' | 'min' | 'max',
+  field: 'spentMinutes' | 'plannedMinutes',
+  tasks: readonly { spentMinutes?: number | null; plannedMinutes?: number | null }[],
+): FolderIndicatorValue {
+  const nums = tasks
+    .map((task) => task[field])
+    .filter((n): n is number => typeof n === 'number' && Number.isFinite(n));
+  if (nums.length === 0) return { kind: 'summary_number', v: fn === 'sum' ? 0 : null, total: 0 };
+  const result =
+    fn === 'sum'
+      ? nums.reduce((acc, n) => acc + n, 0)
+      : fn === 'min'
+        ? Math.min(...nums)
+        : Math.max(...nums);
+  return { kind: 'summary_number', v: result, total: nums.length };
+}
+
 /** Агрегация `sum`/`min`/`max` по атрибуту задач или строк реестра папки (#865). */
 export function evalFieldAggregate(
   fn: 'sum' | 'min' | 'max',

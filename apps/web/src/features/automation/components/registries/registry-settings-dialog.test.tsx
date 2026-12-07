@@ -137,6 +137,7 @@ describe('RegistrySettingsDialog, RegistryFormEditor и RegistryColumnsEditor (#
           name: 'Новое имя',
           description: 'Новое описание',
           titleFieldId: null,
+          appendOnly: false,
           access: REGISTRY_FIXTURE.access,
           form: { fields: [] },
         },

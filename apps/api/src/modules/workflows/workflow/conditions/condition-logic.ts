@@ -53,6 +53,8 @@ export interface ConditionRow {
   name: string;
   typeId: string | null;
   stageId: string | null;
+  /** Проект записи (для перехода в карточку проекта к конкретной папке, #557). */
+  projectId?: string | null;
   values: Readonly<Record<string, unknown>>;
   /** Материализованные показатели папки (`ind.<uuid>`, #865). */
   indicatorValues?: Readonly<Record<string, { v?: unknown } | null>>;
@@ -124,7 +126,9 @@ function resultIssued(row: ConditionRow, index: ConditionStageIndex): boolean {
   let issued = false;
   for (const [stageId, stage] of stages) {
     if (stage.resultIssued) issued = true;
-    if (stageId === row.stageId) return issued;
+    if (stageId === row.stageId) {
+      return issued && stage.outcome !== 'cancelled' && stage.outcome !== 'rejected';
+    }
   }
   return false;
 }
@@ -271,9 +275,12 @@ export function recordsReason(
   visibleIds: ReadonlySet<string>,
 ): TransitionBlockReason {
   const visible = violators.filter((row) => visibleIds.has(row.id));
-  const shown = visible
-    .slice(0, CONDITION_LIMITS.reasonRecords)
-    .map((row): ConditionRecordRef => ({ id: row.id, entityKind: row.kind, name: row.name }));
+  const shown = visible.slice(0, CONDITION_LIMITS.reasonRecords).map((row): ConditionRecordRef => ({
+    id: row.id,
+    entityKind: row.kind,
+    name: row.name,
+    ...(row.kind === 'node' && row.projectId ? { projectId: row.projectId } : {}),
+  }));
   return {
     kind: 'records',
     title,

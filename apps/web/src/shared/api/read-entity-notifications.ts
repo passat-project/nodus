@@ -22,7 +22,10 @@ import { isDomainMocked } from './api-mock-config.js';
  *
  *  Модальный слой (#809): карточка под просмотрщиком/окном тоже не «на виду» —
  *  открытие слоя отменяет гашение, закрытие возвращает право дочитать. */
-export function useReadEntityNotifications(sourceType: 'task' | 'letter', sourceId: string) {
+export function useReadEntityNotifications(
+  sourceType: 'task' | 'letter' | 'project',
+  sourceId: string,
+) {
   const queryClient = useQueryClient();
   const surfaceVisible = useSurfaceVisible();
   // Одно гашение на открытие сущности: повторные переходы внимания и ререндеры

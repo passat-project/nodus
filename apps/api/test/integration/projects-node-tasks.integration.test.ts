@@ -211,8 +211,23 @@ describe.skipIf(!process.env.DATABASE_URL)(
       const root = await s.node(s.alice, project.id, { kindId: s.kindId, name: 'Корень' });
       const task = await s.createTask(s.alice, { projectId: project.id, nodeId: root.id });
 
-      const archived = await s.fx.api(s.alice, 'POST', `/projects/${project.id}/status`, {
-        body: { status: 'archived' },
+      for (let step = 0; step < 6; step += 1) {
+        const cur = (await (await s.fx.api(s.alice, 'GET', `/projects/${project.id}`)).json()) as {
+          stage: { systemState: string; order: number };
+        };
+        if (cur.stage.systemState === 'closed') break;
+        const trs = (await (
+          await s.fx.api(s.alice, 'GET', `/projects/${project.id}/transitions`)
+        ).json()) as { id: string; intent: string; toStageState: string; toStageOrder: number }[];
+        const next =
+          trs.find((t) => t.toStageState === 'closed') ??
+          trs.find((t) => t.intent === 'action' && t.toStageOrder > cur.stage.order) ??
+          trs[0]!;
+        await s.fx.api(s.alice, 'POST', `/projects/${project.id}/transitions/${next.id}`, {
+          body: {},
+        });
+      }
+      const archived = await s.fx.api(s.alice, 'POST', `/projects/${project.id}/archive`, {
         key: `st-${s.unique('k')}`,
       });
       expect(archived.status).toBe(200);

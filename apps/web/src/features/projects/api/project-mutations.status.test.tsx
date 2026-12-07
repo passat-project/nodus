@@ -13,7 +13,7 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 
-import { useProjectStatus, useTransferProject } from './project-mutations.js';
+import { useArchiveProject, useTransferProject, useUnarchiveProject } from './project-mutations.js';
 import { projectsKeys } from '../../../shared/api/projects-list.js';
 import { usersListKey } from '../../../shared/api/users-list.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
@@ -47,7 +47,17 @@ function listItem(extra: Partial<ProjectListItem> = {}): ProjectListItem {
     assistants: [userRef(ASSISTANT, 'Помощник')],
     myMembership: { manager: true, assistant: false, participant: false, observer: false },
     visibility: 'open',
-    status: 'active',
+    status: 'completed',
+    workflowId: '51000000-0000-4000-8000-000000000001',
+    stage: {
+      id: '51000000-0000-4000-8100-000000000005',
+      name: 'Завершён',
+      order: 4,
+      systemState: 'closed',
+      color: 'success',
+      outcome: 'success',
+    },
+    archivedAt: null,
     type: { id: TYPE_ID, name: 'Договор' },
     portfolio: null,
     client: null,
@@ -78,6 +88,8 @@ function detail(extra: Partial<ProjectDetail> = {}): ProjectDetail {
       canLeave: false,
       canPostToChannel: true,
       canTransfer: true,
+      canArchive: true,
+      canUnarchive: false,
     },
     structureSummary: { nodeCount: 0, hasTaskNodes: false },
     createdAt: '2026-11-01T09:00:00.000Z',
@@ -138,38 +150,15 @@ beforeAll(() => {
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
-describe('useProjectStatus: метки статусов (Т6)', () => {
+describe('useArchiveProject / useUnarchiveProject (#856)', () => {
   const ID = '10000000-0000-4000-8000-000000000001';
 
-  it('завершение помечает completedAt, архив — archivedAt (оптимистично)', async () => {
+  it('архивация оптимистично ставит archivedAt и заменяет кэш серверным DTO', async () => {
+    let resolveArchive!: (project: ProjectDetail) => void;
     server.use(
-      http.post('/api/v1/projects/:id/status', () =>
-        HttpResponse.json(detail({ id: ID, status: 'completed' })),
-      ),
-    );
-
-    const qc = makeClient();
-    seedJournal(qc, [listItem()]);
-    qc.setQueryData(projectsKeys.detail(ID), detail());
-
-    const { result } = hook(qc, () => useProjectStatus());
-    result.current.mutate({ id: ID, status: 'completed' });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-
-    // Успех заменяет оптимизм серверным DTO.
-    expect(qc.getQueryData<ProjectDetail>(projectsKeys.detail(ID))?.status).toBe('completed');
-    expect(
-      qc.getQueryData<JournalPages>(projectsKeys.journal({ scope: 'all' } as never))?.pages[0]
-        ?.items[0]?.status,
-    ).toBe('completed');
-  });
-
-  it('оптимистично: completedAt/archivedAt проставляются до ответа', async () => {
-    let resolveStatus!: (project: ProjectDetail) => void;
-    server.use(
-      http.post('/api/v1/projects/:id/status', () =>
+      http.post('/api/v1/projects/:id/archive', () =>
         new Promise<ProjectDetail>((resolve) => {
-          resolveStatus = resolve;
+          resolveArchive = resolve;
         }).then((project) => HttpResponse.json(project)),
       ),
     );
@@ -178,18 +167,45 @@ describe('useProjectStatus: метки статусов (Т6)', () => {
     seedJournal(qc, [listItem()]);
     qc.setQueryData(projectsKeys.detail(ID), detail());
 
-    const { result } = hook(qc, () => useProjectStatus());
-    result.current.mutate({ id: ID, status: 'archived' });
+    const { result } = hook(qc, () => useArchiveProject());
+    result.current.mutate({ id: ID });
 
     await waitFor(() => {
-      expect(qc.getQueryData<ProjectDetail>(projectsKeys.detail(ID))?.status).toBe('archived');
+      expect(qc.getQueryData<ProjectDetail>(projectsKeys.detail(ID))?.archivedAt).not.toBeNull();
     });
-    const pending = qc.getQueryData<ProjectDetail>(projectsKeys.detail(ID))!;
-    expect(pending.archivedAt).not.toBeNull();
-    expect(pending.completedAt).toBeNull();
+    expect(qc.getQueryData<ProjectDetail>(projectsKeys.detail(ID))?.status).toBe('archived');
 
-    resolveStatus(detail({ id: ID, status: 'archived' }));
+    const now = '2026-12-01T10:00:00.000Z';
+    resolveArchive(detail({ id: ID, status: 'archived', archivedAt: now }));
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(qc.getQueryData<ProjectDetail>(projectsKeys.detail(ID))?.archivedAt).toBe(now);
+    expect(
+      qc.getQueryData<JournalPages>(projectsKeys.journal({ scope: 'all' } as never))?.pages[0]
+        ?.items[0]?.archivedAt,
+    ).toBe(now);
+  });
+
+  it('возврат из архива снимает archivedAt и сохраняет статус маршрута', async () => {
+    server.use(
+      http.post('/api/v1/projects/:id/unarchive', () =>
+        HttpResponse.json(detail({ id: ID, status: 'completed', archivedAt: null })),
+      ),
+    );
+
+    const qc = makeClient();
+    seedJournal(qc, [listItem({ status: 'archived', archivedAt: '2026-11-10T10:00:00.000Z' })]);
+    qc.setQueryData(
+      projectsKeys.detail(ID),
+      detail({ status: 'archived', archivedAt: '2026-11-10T10:00:00.000Z' }),
+    );
+
+    const { result } = hook(qc, () => useUnarchiveProject());
+    result.current.mutate({ id: ID });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(qc.getQueryData<ProjectDetail>(projectsKeys.detail(ID))?.archivedAt).toBeNull();
+    expect(qc.getQueryData<ProjectDetail>(projectsKeys.detail(ID))?.status).toBe('completed');
   });
 });
 

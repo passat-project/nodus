@@ -112,6 +112,15 @@ export const CONDITION_SUBJECTS_BY_CATEGORY = {
     'replies',
     'registry_rows',
   ],
+  project: [
+    'self',
+    'project_tasks',
+    'project_folders',
+    'folder_type_tasks',
+    'ref_field',
+    'created_from_this',
+    'registry_rows',
+  ],
 } as const satisfies Record<ProcessCategory, readonly ConditionSubjectKind[]>;
 
 /** Операторы сравнения значения поля. Совместимость оператора с типом
@@ -188,5 +197,7 @@ export const conditionRecordRefSchema = z.object({
   entityKind: z.enum(['task', 'letter', 'project', 'node', 'registry_row']),
   /** Человекочитаемое имя на момент проверки. */
   name: z.string().min(1).max(300),
+  /** Проект папки (для перехода в карточку проекта к конкретной папке, #557). */
+  projectId: z.uuid().nullable().optional(),
 });
 export type ConditionRecordRef = z.infer<typeof conditionRecordRefSchema>;

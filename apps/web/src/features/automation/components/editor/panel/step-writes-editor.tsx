@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import type {
   CustomFieldDefinition,
-  CustomFieldValue,
   ProcessCategory,
   StepFieldKey,
   StepFieldWrite,
@@ -15,7 +14,6 @@ import {
   ui,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Input } from '@nodus/ui/components/input';
 import {
   Select,
   SelectContent,
@@ -27,8 +25,8 @@ import { Plus, X } from 'lucide-react';
 
 import { useCustomFieldDefinitions } from '../../../../../shared/custom-fields/queries.js';
 import { TypeFormulaControl } from '../../../../../shared/custom-fields/formula/type-formula-control.js';
-import { CustomFieldEditor } from '../../../../../shared/custom-fields/value-editor.js';
 import { PanelAction } from '../../../../../shared/ui/panel/panel-kit.js';
+import { StepWriteConstantValue } from './step-write-constant.js';
 
 type Mode = 'value' | 'formula' | 'actor';
 
@@ -71,11 +69,9 @@ export function StepWritesEditor({
   );
   const hostDefinitions = (useCustomFieldDefinitions(category).data ??
     []) as CustomFieldDefinition[];
-  // Системные поля категории (#463: у письма — резолюция и люди письма).
+  // Системные поля категории (#463, #856: у письма — резолюция и люди, у проекта — крайний срок).
   const systemKeys = includeSystemFields
-    ? STEP_SYSTEM_FIELDS_BY_CATEGORY[category === 'letter' ? 'letter' : 'task'].filter(
-        (key) => allowPriority || key !== 'priority',
-      )
+    ? STEP_SYSTEM_FIELDS_BY_CATEGORY[category].filter((key) => allowPriority || key !== 'priority')
     : [];
   const used = new Set(writes.map((write) => write.field));
   const update = (index: number, write: StepFieldWrite) =>
@@ -172,8 +168,19 @@ export function StepWritesEditor({
                 <TypeFormulaControl
                   hostKind={category}
                   definition={definition}
-                  targetType={write.field === 'deadline' ? 'datetime' : 'text'}
-                  label={definition?.name ?? s.systemFields.deadline}
+                  targetType={
+                    write.field === 'deadline'
+                      ? 'datetime'
+                      : write.field === 'endDate'
+                        ? 'date'
+                        : 'text'
+                  }
+                  label={
+                    definition?.name ??
+                    (write.field in s.systemFields
+                      ? s.systemFields[write.field as keyof typeof s.systemFields]
+                      : s.systemFields.deadline)
+                  }
                   ownDefinitions={hostDefinitions}
                   value={write.value.kind === 'formula' ? write.value.formula : null}
                   readOnly={readOnly}
@@ -185,7 +192,7 @@ export function StepWritesEditor({
                   }
                 />
               ) : (
-                <ConstantValue
+                <StepWriteConstantValue
                   write={write}
                   definition={definition}
                   readOnly={readOnly}
@@ -222,81 +229,5 @@ export function StepWritesEditor({
         </PanelAction>
       )}
     </div>
-  );
-}
-
-/** Готовое значение поля: атрибут — редактором карточки, срок — датой,
- *  приоритет — списком. */
-function ConstantValue({
-  write,
-  definition,
-  readOnly,
-  onChange,
-}: {
-  write: StepFieldWrite;
-  definition: CustomFieldDefinition | undefined;
-  readOnly: boolean;
-  onChange: (value: CustomFieldValue | null) => void;
-}) {
-  const s = ui.automation.steps;
-  const value = write.value.kind === 'value' ? write.value.value : null;
-  if (write.field === 'priority') {
-    return (
-      <Select
-        value={typeof value === 'string' ? value : undefined}
-        disabled={readOnly}
-        onValueChange={(next) => onChange(next)}
-      >
-        <SelectTrigger className="w-44 min-w-0" aria-label={s.systemFields.priority}>
-          <SelectValue placeholder={s.systemFields.priority} />
-        </SelectTrigger>
-        <SelectContent position="popper" className="nokey">
-          {(['low', 'normal', 'high', 'urgent'] as const).map((priority) => (
-            <SelectItem key={priority} value={priority}>
-              {s.priorities[priority]}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    );
-  }
-  if (write.field === 'deadline') {
-    return (
-      <Input
-        type="date"
-        className="h-8 w-44"
-        aria-label={s.systemFields.deadline}
-        disabled={readOnly}
-        value={typeof value === 'string' ? value.slice(0, 10) : ''}
-        onChange={(event) =>
-          onChange(
-            event.target.value ? new Date(`${event.target.value}T18:00:00`).toISOString() : null,
-          )
-        }
-      />
-    );
-  }
-  if (write.field === 'resolution') {
-    return (
-      <Input
-        className="h-8"
-        aria-label={s.systemFields.resolution}
-        disabled={readOnly}
-        maxLength={5000}
-        value={typeof value === 'string' ? value : ''}
-        onChange={(event) => onChange(event.target.value || null)}
-      />
-    );
-  }
-  if (!definition) return null;
-  return (
-    <CustomFieldEditor
-      definition={definition}
-      value={value ?? undefined}
-      refs={[]}
-      disabled={readOnly}
-      variant="form"
-      onCommit={(next: CustomFieldValue | null) => onChange(next ?? null)}
-    />
   );
 }

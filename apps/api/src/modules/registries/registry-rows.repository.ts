@@ -151,16 +151,12 @@ export class RegistryRowsRepository {
   }
 
   /** Поиск одной строки по UUID и реестру. */
-  findById(
-    registryId: string,
-    rowId: string,
-    tx?: TransactionClient,
-  ): Promise<RegistryRowRecord | null> {
+  findById(registryId: string, rowId: string, tx?: TransactionClient) {
     return this.db(tx).registryRow.findFirst({ where: { id: rowId, registryId } });
   }
 
   /** Поиск одной строки по UUID (без знания registryId — для портов формул/ссылок). */
-  findByRowId(rowId: string, tx?: TransactionClient): Promise<RegistryRowRecord | null> {
+  findByRowId(rowId: string, tx?: TransactionClient) {
     return this.db(tx).registryRow.findUnique({ where: { id: rowId } });
   }
 
@@ -198,28 +194,25 @@ export class RegistryRowsRepository {
       limit: number;
       orderDir?: 'asc' | 'desc';
       after?: { createdAt: Date; id: string };
+      /** Включать аннулированные строки (по умолчанию `false` — исключаются, #557). */
+      includeAnnulled?: boolean;
     },
     tx?: TransactionClient,
   ): Promise<RegistryRowRecord[]> {
     const dir = params.orderDir ?? 'asc';
+    const cmp = dir === 'desc' ? 'lt' : 'gt';
     const afterWhere = params.after
-      ? dir === 'desc'
-        ? {
-            OR: [
-              { createdAt: { lt: params.after.createdAt } },
-              { createdAt: params.after.createdAt, id: { lt: params.after.id } },
-            ],
-          }
-        : {
-            OR: [
-              { createdAt: { gt: params.after.createdAt } },
-              { createdAt: params.after.createdAt, id: { gt: params.after.id } },
-            ],
-          }
+      ? {
+          OR: [
+            { createdAt: { [cmp]: params.after.createdAt } },
+            { createdAt: params.after.createdAt, id: { [cmp]: params.after.id } },
+          ],
+        }
       : undefined;
     return this.db(tx).registryRow.findMany({
       where: {
         registryId: params.registryId,
+        ...(params.includeAnnulled ? {} : { annulledAt: null }),
         ...(params.projectId !== undefined ? { projectId: params.projectId } : {}),
         ...(params.nodeId !== undefined ? { nodeId: params.nodeId } : {}),
         ...(params.taskId !== undefined ? { taskId: params.taskId } : {}),
@@ -249,15 +242,31 @@ export class RegistryRowsRepository {
   }
 
   /** Обновление колонок `custom_fields` строки. */
-  updateCustomFields(
+  updateCustomFields(rowId: string, customFields: Prisma.InputJsonValue, tx?: TransactionClient) {
+    return this.db(tx).registryRow.update({ where: { id: rowId }, data: { customFields } });
+  }
+
+  /** Аннулирование строки реестра с сохранением в журнале и фиксацией причины (#557). */
+  annul(
     rowId: string,
-    customFields: Prisma.InputJsonValue,
+    data: { annulledAt: Date; annulledBy: string; annulReason: string },
     tx?: TransactionClient,
   ): Promise<RegistryRowRecord> {
-    return this.db(tx).registryRow.update({
-      where: { id: rowId },
-      data: { customFields },
-    });
+    return this.db(tx).registryRow.update({ where: { id: rowId }, data });
+  }
+
+  /** Строки реестра, ссылающиеся на запись `refId` через любое JSONB-поле (пересчёт `ref`-формул, #557). */
+  async findIdsReferencingValue(
+    registryId: string,
+    refId: string,
+    tx?: TransactionClient,
+  ): Promise<string[]> {
+    const rows = await this.db(tx).$queryRaw<{ id: string }[]>`
+      SELECT id::text AS id FROM registry_rows
+      WHERE registry_id = ${registryId}::uuid AND annulled_at IS NULL
+        AND EXISTS (SELECT 1 FROM jsonb_each_text(custom_fields) kv WHERE kv.value = ${refId})
+      LIMIT 500`;
+    return rows.map((r) => r.id);
   }
 
   /** Удаление строки реестра по UUID (выданные номера счётчиков в `number_assignments` сохраняются). */
@@ -267,20 +276,15 @@ export class RegistryRowsRepository {
 
   /** Подсчёт строк реестров с заполненным атрибутом (для окна удаления атрибута). */
   async countWithField(fieldId: string, tx?: TransactionClient): Promise<number> {
-    const db = this.db(tx);
-    const rows = await db.$queryRaw<{ count: number }[]>`
-      SELECT count(*)::int AS count
-      FROM registry_rows
-      WHERE custom_fields ? ${fieldId}`;
+    const rows = await this.db(tx).$queryRaw<{ count: number }[]>`
+      SELECT count(*)::int AS count FROM registry_rows WHERE custom_fields ? ${fieldId}`;
     return Number(rows[0]?.count ?? 0);
   }
 
   /** Удаление ключа удалённого атрибута из JSONB всех строк (фоновая уборка). */
   async removeFieldKey(fieldId: string, tx?: TransactionClient): Promise<number> {
-    const db = this.db(tx);
-    return db.$executeRaw`
-      UPDATE registry_rows
-      SET custom_fields = custom_fields - ${fieldId}
+    return this.db(tx).$executeRaw`
+      UPDATE registry_rows SET custom_fields = custom_fields - ${fieldId}
       WHERE custom_fields ? ${fieldId}`;
   }
 

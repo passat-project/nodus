@@ -12,6 +12,10 @@ import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
 import { assertDefaultTabsForHost } from '../../core/lists/card-default-tabs.helper.js';
 import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
+import type { RegistryReader } from '../registries/ports/registry-reader.port.js';
+import type { ProjectWorkflowBridge } from '../workflows/ports/project-workflow-bridge.port.js';
+import { assertNodeKindRegistriesAllowed } from './folder-action-config.validator.js';
+import type { ProjectActor } from './ports/project-reader.port.js';
 import type { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { emitProjectTypeChanged, emitProjectTypeCopied } from './project-type-events.js';
 import type { ProjectTypesRepository } from './project-types.repository.js';
@@ -62,11 +66,19 @@ export function syncProjectTypeForm(
  *  (#857) форма и допустимые виды папок — глубокая копия живой основы:
  *  слоты — те же атрибуты, привязки копии создаёт `syncProjectTypeForm`. */
 export async function createProjectType(
-  deps: { types: ProjectTypesRepository; registry: CustomFieldRegistry; eventBus: EventBus },
+  deps: {
+    types: ProjectTypesRepository;
+    registry: CustomFieldRegistry;
+    eventBus: EventBus;
+    workflowBridge: ProjectWorkflowBridge;
+    registries?: RegistryReader;
+  },
   tx: TransactionClient,
   dto: ProjectTypeCreateBody,
-  actorId: string,
+  actor: string | ProjectActor,
 ): Promise<ProjectType> {
+  const actorId = typeof actor === 'string' ? actor : actor.id;
+  const actorObj = typeof actor === 'string' ? undefined : actor;
   // Порядок локов: реестр атрибутов → справочник типов (#646). Иначе
   // определение, удалённое между проверкой формы и записью привязок, даёт
   // FK-ошибку (P2003 → 400) вместо 422/404.
@@ -81,8 +93,23 @@ export async function createProjectType(
     dto.base?.kind === 'copy' ? await liveBaseOf(deps.types, tx, dto.base.typeId) : null;
   const form = dto.form ?? (source ? structuredClone(source.form) : undefined);
   if (form !== undefined) await assertProjectTypeForm(deps.registry, tx, form);
+  if (source && actorObj) {
+    // Защита от наследования `defaultFormula` с `registry_lookup` в закрытый реестр.
+    await assertNodeKindRegistriesAllowed(
+      deps.registries,
+      tx,
+      { customFields: deps.registry, sourceBindingPlaceId: source.id },
+      actorObj,
+    );
+  }
+  // Маршрут типа проекта (#856): при копировании наследуется целиком (стадии,
+  // кнопки, действия, раскладка, правила); при простом создании — «Действует → Завершён».
+  const { workflowId } = source
+    ? await deps.workflowBridge.copyProjectWorkflow(tx, source.workflowId, dto.name, actorObj)
+    : await deps.workflowBridge.createSimpleProjectWorkflow(tx, dto.name);
   const input = {
     name: dto.name,
+    workflowId,
     ...(dto.icon !== undefined ? { icon: dto.icon } : {}),
     ...(dto.color !== undefined ? { color: dto.color } : {}),
     ...(form !== undefined ? { form } : {}),

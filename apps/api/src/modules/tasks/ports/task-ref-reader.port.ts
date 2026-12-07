@@ -1,5 +1,7 @@
 import type { InjectionToken } from '@nestjs/common';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+
 /**
  * Read-порт задач для ссылок-значений атрибутов (Р5 #631): валидатор
  * значений и гидратор ссылок модуля custom-fields проверяют цель-задачу и
@@ -29,8 +31,9 @@ export interface TaskRefInfo {
 
 export interface TaskRefReader {
   /** Задачи по id (включая мягко удалённые — различие «нет доступа» и
-   *  «запись удалена»); пустой список — быстрый выход. */
-  refs(taskIds: readonly string[]): Promise<TaskRefInfo[]>;
+   *  «запись удалена»); пустой список — быстрый выход. При передаче `tx`
+   *  читает в рамках текущей транзакции (видно задачи, созданные шагом). */
+  refs(taskIds: readonly string[], tx?: TransactionClient): Promise<TaskRefInfo[]>;
 
   /** Видима ли задача актёру (существует, не удалена; конфиденциальная —
    *  участник или надзор). */

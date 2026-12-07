@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
+  SYSTEM_FIELD_IDS,
   type AuthUser,
   type FolderListItem,
   type ListFoldersQuery,
@@ -24,6 +25,7 @@ import {
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
 import { buildFolderIndicatorSqlDefs } from './indicators/folder-indicator-defs.js';
+import { renderFolderDisplayTitle } from './indicators/folder-display-title.js';
 import { FolderIndicatorHydratorService } from './indicators/folder-indicator-hydrator.service.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { ProjectsService } from './projects.service.js';
@@ -111,19 +113,33 @@ export class ProjectFoldersService {
         )
       : undefined;
     const byId = new Map(rawRows.map((row) => [row.id, row]));
+    const kindFormulaById = new Map(kinds.map((k) => [k.id, k.titleFormula ?? null]));
     const items: FolderListItem[] = ids
       .map((id) => byId.get(id))
       .filter((row): row is FolderRow => row !== undefined)
       .map((row) => {
         const indVals = indicatorsByNode?.get(row.id);
+        const cf = (row.customFields ?? {}) as FolderListItem['customFields'];
+        const titleFormula = kindFormulaById.get(row.kindId);
+        const nodeCodeRaw = cf[SYSTEM_FIELD_IDS.nodeCode];
+        const code =
+          typeof nodeCodeRaw === 'string' && nodeCodeRaw.trim().length > 0 ? nodeCodeRaw : row.code;
+        const displayTitle = titleFormula
+          ? renderFolderDisplayTitle(
+              titleFormula,
+              { name: row.name, code, customFields: cf },
+              indVals,
+            )
+          : undefined;
         return {
           id: row.id,
           projectId: row.projectId,
           parentId: row.parentId,
           kindId: row.kindId,
           name: row.name,
+          ...(displayTitle !== undefined ? { displayTitle } : {}),
           code: row.code,
-          customFields: (row.customFields ?? {}) as FolderListItem['customFields'],
+          customFields: cf,
           ...(indVals && Object.keys(indVals).length > 0 ? { indicatorValues: indVals } : {}),
           createdAt: row.createdAt.toISOString(),
         };

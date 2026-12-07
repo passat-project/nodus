@@ -13,7 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@nodus/ui/components/select';
-import { ArrowRight } from 'lucide-react';
+import { ArrowLeft, ArrowRight } from 'lucide-react';
 
 import { useRouteDocStore } from '../../../model/route-doc-store.js';
 import { deciderSourcesOf, rolesOf } from '../../../model/transition-rules.js';
@@ -34,8 +34,7 @@ import {
 import { pressSummary } from './transition-press-section.js';
 
 const ANY = 'any';
-const DISPLAYS: readonly TransitionDisplay[] = ['primary', 'button', 'menu'];
-const INTENTS = ['action', 'service'] as const;
+const DISPLAYS: readonly Exclude<TransitionDisplay, 'menu'>[] = ['primary', 'button'];
 
 /** Сводка «Кто видит»: роли категории, решающие (#433) или «Никто». */
 export function rolesSummary(rules: WorkflowDraftTransition['rules'], category: ProcessCategory) {
@@ -121,11 +120,11 @@ export function sectionSummaries(
 
 /**
  * Панель кнопки-перехода (#378 ред. 2; #1076 — панель = навигация): сверху
- * «Откуда → Куда», название, показ и смысл сегментами, дальше строки разделов
- * со сводками («Кто видит», «Кто жмёт», «Кнопку жмут несколько», «Условия
- * показа», «Проверки», «Особые правила», «Окно перехода») — клик открывает
- * окно настроек кнопки на разделе; внизу удаление. Вид кнопок статуса в
- * карточке — в панели статуса (здесь не дублируется).
+ * ссылка возврата к исходному статусу, «Откуда → Куда», название и два режима
+ * показа (`Главная` / `Обычная`); редкие параметры (редкая кнопка под чертой,
+ * смысл кнопки для задач) вынесены в центральное окно настроек («Основное»).
+ * Далее — строки разделов со сводками, открывающие центральное окно на нужном
+ * разделе; внизу удаление.
  */
 export function TransitionPanel({
   transition: t,
@@ -150,9 +149,27 @@ export function TransitionPanel({
   const summaries = sectionSummaries(t, doc, category);
   const stageName = (id: string | null) =>
     id === null ? ui.automation.anyStatus : (doc.stages.find((s) => s.id === id)?.name ?? '');
+  const displayValue: 'primary' | 'button' = t.display === 'primary' ? 'primary' : 'button';
+  const generalExtras: string[] = [];
+  if (t.display === 'menu') generalExtras.push(ui.automation.panel.displaySegments.menu);
+  if (category === 'task' && t.intent === 'service') {
+    generalExtras.push(ui.automation.panel.intentSegments.service);
+  }
 
   return (
     <>
+      {t.fromStageId ? (
+        <button
+          type="button"
+          onClick={() => store().select({ kind: 'stage', id: t.fromStageId! })}
+          className="-mt-1 inline-flex w-fit max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <ArrowLeft className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+          <span className="truncate">
+            {`${ui.automation.panel.backToStage} «${stageName(t.fromStageId)}»`}
+          </span>
+        </button>
+      ) : null}
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-2">
         <PanelField label={ui.automation.fromStage}>
           <Select
@@ -222,7 +239,7 @@ export function TransitionPanel({
         hint={ui.automation.panel.displayHints[t.display]}
       >
         <Segmented
-          value={t.display}
+          value={displayValue}
           disabled={readOnly}
           options={DISPLAYS.map((d) => ({
             value: d,
@@ -234,26 +251,16 @@ export function TransitionPanel({
         />
       </PanelField>
 
-      <PanelField
-        label={ui.automation.panel.intent}
-        hint={
-          t.intent === 'action'
-            ? ui.automation.panel.intentActionHint
-            : ui.automation.panel.intentServiceHint
-        }
-      >
-        <Segmented
-          value={t.intent}
-          disabled={readOnly}
-          options={INTENTS.map((intent) => ({
-            value: intent,
-            label: ui.automation.panel.intentSegments[intent],
-          }))}
-          onChange={(intent) => patch({ intent })}
-        />
-      </PanelField>
-
       <div className="flex min-w-0 flex-col">
+        <SectionLink
+          title={ui.automation.panel.advancedSection}
+          summary={
+            generalExtras.length > 0
+              ? generalExtras.join(' · ')
+              : ui.automation.panel.advancedDefaultSummary
+          }
+          onClick={() => onOpenSection('general')}
+        />
         <SectionLink
           title={ui.automation.panel.sectionWhoSees}
           summary={summaries.roles}
@@ -273,20 +280,16 @@ export function TransitionPanel({
             onClick={() => onOpenSection('press')}
           />
         ) : null}
-        {category === 'task' ? (
-          <SectionLink
-            title={ui.automation.settings.showConditions}
-            summary={summaries.conditions}
-            onClick={() => onOpenSection('conditions')}
-          />
-        ) : null}
-        {category === 'task' ? (
-          <SectionLink
-            title={ui.automation.settings.checks}
-            summary={summaries.checks}
-            onClick={() => onOpenSection('checks')}
-          />
-        ) : null}
+        <SectionLink
+          title={ui.automation.settings.showConditions}
+          summary={summaries.conditions}
+          onClick={() => onOpenSection('conditions')}
+        />
+        <SectionLink
+          title={ui.automation.settings.checks}
+          summary={summaries.checks}
+          onClick={() => onOpenSection('checks')}
+        />
         <SectionLink
           title={ui.automation.steps.section}
           summary={summaries.steps}

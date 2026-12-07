@@ -127,6 +127,7 @@ describe('NodeKindsService (#556 Р7, #631)', () => {
           capabilities: ['pulse_row', 'schema_row'],
           indicators: [],
           actions: [],
+          titleFormula: null,
         },
       }),
     );
@@ -214,6 +215,7 @@ describe('NodeKindsService (#556 Р7, #631)', () => {
           capabilities: KIND.capabilities,
           indicators: [],
           actions: [],
+          titleFormula: null,
         },
       }),
     );
@@ -234,14 +236,19 @@ describe('NodeKindsService (#556 Р7, #631)', () => {
         capabilities: ['pulse_row', 'schema_row'],
         indicators: [],
         actions: [],
+        titleFormula: null,
       },
+      customizedAt: expect.any(Date),
     });
   });
 
   it('имя без разделов конфигурацию не трогает', async () => {
     const { service, kinds } = makeService();
     await service.update('kind-1', { name: 'Новое' }, 'user-1');
-    expect(kinds.update).toHaveBeenCalledWith({}, 'kind-1', { name: 'Новое' });
+    expect(kinds.update).toHaveBeenCalledWith({}, 'kind-1', {
+      name: 'Новое',
+      customizedAt: expect.any(Date),
+    });
   });
 
   it('архив и возврат: событие с полем archivedAt', async () => {

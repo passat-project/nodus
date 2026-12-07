@@ -1,5 +1,6 @@
 import { KB_WITHOUT_PERMISSION } from './rbac-inventory.kb-reasons.js';
 import { REGISTRIES_WITHOUT_PERMISSION } from './rbac-inventory.registries.js';
+import { WORKFLOWS_WITHOUT_PERMISSION } from './rbac-inventory.workflows.js';
 
 /**
  * Данные RBAC-инвентаризации (I8, #320, #334): причины осознанных исключений
@@ -80,15 +81,23 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /projects/:id': PROJECT_VISIBILITY,
   'GET /projects/:id/history': PROJECT_VISIBILITY,
   'GET /projects/types': PROJECTS_CATALOG,
+  'GET /projects/stages': PROJECTS_CATALOG,
   'GET /projects/groups': PROJECTS_CATALOG,
   'GET /projects/groups/counts': PROJECTS_CATALOG,
   'GET /projects/node-kinds': PROJECTS_CATALOG,
   'GET /projects/:id/members': PROJECT_MEMBERSHIP,
+  // Кнопки маршрута и действия проекта (#856): видимость проекта (404 чужому)
+  // и права нажатия проверяют ProjectTransitionsService и движок workflows.
+  'GET /projects/:id/transitions': PROJECT_VISIBILITY,
+  'POST /projects/:id/transitions/:transitionId': PROJECT_VISIBILITY,
+  'GET /projects/:id/actions': PROJECT_VISIBILITY,
+  'POST /projects/:id/actions/:actionId/press': PROJECT_VISIBILITY,
   // Превью перевода в секретный (#541): руководство проекта в сервисе.
   'GET /projects/:id/secret-preview': PROJECT_MEMBERSHIP,
-  // Действия с проверкой в сервисе (#52)
+  // Действия с проверкой в сервисе (#52, #856)
   'PATCH /projects/:id': PROJECT_MANAGE,
-  'POST /projects/:id/status': PROJECT_MANAGE,
+  'POST /projects/:id/archive': PROJECT_MANAGE,
+  'POST /projects/:id/unarchive': PROJECT_MANAGE,
   'POST /projects/:id/transfer': PROJECT_MANAGE,
   'POST /projects/:id/members': PROJECT_MEMBERSHIP,
   'DELETE /projects/:id/members/:userId': PROJECT_MEMBERSHIP,
@@ -321,17 +330,10 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /tasks/timer/stop': SELF,
   'POST /tasks/timer/pause': SELF,
   'POST /tasks/timer/resume': SELF,
-  // База знаний (#1208) и реестры (#636): доступ уровня базы/реестра проверяют сервисы.
+  // База знаний (#1208), реестры (#636), действия папок (#865) и workflows (#856).
   ...KB_WITHOUT_PERMISSION,
   ...REGISTRIES_WITHOUT_PERMISSION,
-  // Действия папок без смены статуса (#865, ADR-0042): видимость проекта (404 чужому)
-  // и правила решающих/условий/валидаторов действия проверяет FolderActionsService.
-  'GET /projects/:projectId/nodes/:nodeId/actions':
-    'видимость проекта и доступные действия папки по deciders проверяет сервис (#865)',
-  'POST /projects/:projectId/nodes/:nodeId/actions/:actionId/execute':
-    'видимость проекта и право нажатия действия папки по deciders/validators проверяет сервис (#865)',
-  'GET /workflows/templates':
-    'требует WORKFLOW_MANAGE или PROJECT_SETUP_MANAGE (OR-проверка в контроллере для настройки действий папок, #865)',
+  ...WORKFLOWS_WITHOUT_PERMISSION,
 };
 
 /** Публичные маршруты (`@Public`: без аутентификации вообще) — реэкспорт по I5. */

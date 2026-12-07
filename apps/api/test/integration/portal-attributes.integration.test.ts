@@ -226,6 +226,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       const type = await cf.fx.prisma.projectType.create({
         data: {
           name: `Тип-обязательный ${cf.fx.runId}`,
+          workflowId: '51000000-0000-4000-8000-000000000001',
           form: {
             fields: [
               { fieldId: SYSTEM_FIELD_IDS.projectCode, state: 'required' },

@@ -5,10 +5,12 @@ import {
   Get,
   HttpCode,
   Inject,
+  Optional,
   Param,
   Patch,
   Post,
   Query,
+  forwardRef,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -55,6 +57,11 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
+import { REGISTRY_READER, type RegistryReader } from '../registries/ports/registry-reader.port.js';
+import {
+  PROJECT_WORKFLOW_BRIDGE,
+  type ProjectWorkflowBridge,
+} from '../workflows/ports/project-workflow-bridge.port.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { ProjectGroupsRepository } from './project-groups.repository.js';
 import { ProjectTypesRepository } from './project-types.repository.js';
@@ -88,6 +95,10 @@ export class ProjectCatalogsController {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
+    @Inject(PROJECT_WORKFLOW_BRIDGE) private readonly workflowBridge: ProjectWorkflowBridge,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {}
 
   // ===== Типы проектов («Автоматизация», Р6) =====
@@ -130,10 +141,16 @@ export class ProjectCatalogsController {
   ): Promise<ProjectType> {
     return this.txRunner.run((tx) =>
       createProjectType(
-        { types: this.types, registry: this.customFields, eventBus: this.eventBus },
+        {
+          types: this.types,
+          registry: this.customFields,
+          eventBus: this.eventBus,
+          workflowBridge: this.workflowBridge,
+          registries: this.registries,
+        },
         tx,
         dto,
-        actor.id,
+        actor,
       ),
     );
   }

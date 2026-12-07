@@ -83,6 +83,8 @@ const FIELD_KEYS = {
   observerIds: 'observers',
   readerIds: 'readers',
   addresseeId: 'addressee',
+  // Поля проекта (#856): плановая дата окончания.
+  endDate: 'endDate',
 } satisfies Partial<Record<keyof NonNullable<TransitionFormInput['fields']>, string>>;
 
 /** Разрешённое и обязательное содержимое окна по эффективным разделам. */

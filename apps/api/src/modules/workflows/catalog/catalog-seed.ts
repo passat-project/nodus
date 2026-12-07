@@ -1,6 +1,17 @@
-import { taskTemplateBodySchema, workflowRuleSchema, type WorkflowRule } from '@nodus/contracts';
+import {
+  customFieldIdOfKey,
+  folderActionDefSchema,
+  folderIndicatorDefSchema,
+  isCreationSlot,
+  taskTemplateBodySchema,
+  workflowRuleSchema,
+  type CreationForm,
+  type WorkflowRule,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
+import type { NodeKindCatalogSeeder } from '../../projects/ports/node-kind-catalog-seeder.port.js';
 import { parseForm } from '../workflow/transition-form.js';
 import { parseRules } from '../workflow/transition-rules.js';
 import { catalogUuid } from './catalog-ids.js';
@@ -10,7 +21,13 @@ import type {
   CatalogRepository,
   CatalogStageData,
 } from './catalog.repository.js';
-import type { CatalogAction, CatalogRule, CatalogTemplate } from './system-catalog.js';
+import type {
+  CatalogAction,
+  CatalogFieldBinding,
+  CatalogNodeKindDef,
+  CatalogRule,
+  CatalogTemplate,
+} from './system-catalog.js';
 
 /**
  * Засев содержимого системного каталога сверх стадий и кнопок (#463):
@@ -111,9 +128,11 @@ async function actionData(
 export async function seedRules(
   ctx: CatalogSeedContext,
   defs: readonly CatalogRule[],
+  fieldNumbers?: ReadonlyMap<string, number>,
 ): Promise<void> {
   const rules: WorkflowRule[] = [];
   for (const def of defs) {
+    if (def.requiresFields?.some((id) => !fieldNumbers?.has(id))) continue;
     const event = await resolveCatalogRefs(def.event, ctx.refs);
     const conditions = await resolveCatalogRefs(def.conditions ?? [], ctx.refs);
     const steps = await resolveCatalogRefs(def.steps ?? [], ctx.refs);
@@ -133,6 +152,90 @@ export async function seedRules(
   await ctx.repo.saveRules(ctx.tx, ctx.workflowId, rules);
 }
 
+/** Разрешает форму создания типа процесса из каталога: подставляет `@field_number:`
+ *  в `titleFormula` и отбрасывает слоты отсутствующих в БД атрибутов (#557). */
+export async function resolveTypeCreationForm(
+  form: CreationForm | undefined,
+  refs: CatalogRefs,
+  fieldNumbers: ReadonlyMap<string, number>,
+): Promise<CreationForm | undefined> {
+  if (!form) return undefined;
+  const fields = form.fields.filter((el) => {
+    if (!isCreationSlot(el)) return true;
+    const fid = customFieldIdOfKey(el.key);
+    return fid === null || fieldNumbers.has(fid);
+  });
+  let titleFormula = form.titleFormula;
+  if (titleFormula) {
+    try {
+      titleFormula = await resolveCatalogRefs(titleFormula, refs);
+    } catch {
+      titleFormula = null;
+    }
+  }
+  return { ...form, fields, ...(titleFormula !== undefined ? { titleFormula } : {}) };
+}
+
+/** Идемпотентная допривязка системных атрибутов типа процесса (с формулами и счётчиками, #557). */
+export async function seedTypeFieldBindings(
+  tx: TransactionClient,
+  customFields: CustomFieldRegistry | undefined,
+  typeId: string,
+  bindings: readonly CatalogFieldBinding[] | undefined,
+  refs: CatalogRefs,
+  fieldNumbers: ReadonlyMap<string, number>,
+): Promise<void> {
+  if (!customFields?.ensureBindingConfigs || !bindings?.length) return;
+  const ready: { fieldId: string; numberOnCreate?: boolean; defaultFormula?: unknown }[] = [];
+  for (const item of bindings) {
+    if (!fieldNumbers.has(item.fieldId)) continue;
+    let defaultFormula: unknown = undefined;
+    if (
+      item.defaultFormula !== undefined &&
+      !item.requiresFields?.some((req) => !fieldNumbers.has(req))
+    ) {
+      defaultFormula = await resolveCatalogRefs(item.defaultFormula, refs);
+    }
+    ready.push({
+      fieldId: item.fieldId,
+      ...(item.numberOnCreate ? { numberOnCreate: true } : {}),
+      ...(defaultFormula !== undefined ? { defaultFormula } : {}),
+    });
+  }
+  if (ready.length > 0) {
+    await customFields.ensureBindingConfigs({ kind: 'process_type', id: typeId }, ready, tx);
+  }
+}
+
+/** «Засев один раз» системных видов папок (показатели, подпись, действия) через порт `projects` (#557). */
+export async function seedCatalogNodeKinds(
+  tx: TransactionClient,
+  seeder: NodeKindCatalogSeeder | undefined,
+  defs: readonly CatalogNodeKindDef[],
+  refs: CatalogRefs,
+): Promise<void> {
+  if (!seeder || defs.length === 0) return;
+  for (const def of defs) {
+    const resolvedIndicators = def.indicators
+      ? (await resolveCatalogRefs(def.indicators, refs)).map((item) =>
+          folderIndicatorDefSchema.parse(item),
+        )
+      : undefined;
+    const resolvedActions = def.actions
+      ? (await resolveCatalogRefs(def.actions, refs)).map((item) =>
+          folderActionDefSchema.parse(item),
+        )
+      : undefined;
+    await seeder.seedCatalogKind(tx, {
+      code: def.code,
+      revision: def.revision,
+      ...(def.titleFormula !== undefined ? { titleFormula: def.titleFormula } : {}),
+      ...(resolvedIndicators !== undefined ? { indicators: resolvedIndicators } : {}),
+      ...(resolvedActions !== undefined ? { actions: resolvedActions } : {}),
+    });
+  }
+}
+
 /** Поля системной стадии, разошедшиеся с каталогом (null — совпадает). */
 export function stageDrift(
   found: CatalogStageData,
@@ -144,6 +247,10 @@ export function stageDrift(
   if (found.sortOrder !== want.sortOrder) drift.sortOrder = want.sortOrder;
   if (found.systemState !== want.systemState) drift.systemState = want.systemState;
   if (found.outcome !== want.outcome) drift.outcome = want.outcome;
+  if (found.resultIssued !== want.resultIssued) drift.resultIssued = want.resultIssued;
+  if (JSON.stringify(found.readOnlyFields) !== JSON.stringify(want.readOnlyFields)) {
+    drift.readOnlyFields = want.readOnlyFields;
+  }
   if (found.isInitial !== want.isInitial) drift.isInitial = want.isInitial;
   return Object.keys(drift).length > 0 ? drift : null;
 }

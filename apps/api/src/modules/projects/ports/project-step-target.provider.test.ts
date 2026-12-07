@@ -37,7 +37,9 @@ describe('ProjectStepTarget: запись полей шага (#634)', () => {
       by,
     );
     expect(kit.writer.writeProject).toHaveBeenCalledTimes(2);
-    expect(kit.writer.writeProject).toHaveBeenNthCalledWith(1, {}, ACTOR, PROJECT, FIELD, 'П-1');
+    expect(kit.writer.writeProject).toHaveBeenNthCalledWith(1, {}, ACTOR, PROJECT, FIELD, 'П-1', {
+      trusted: false,
+    });
     expect(kit.writer.writeProject).toHaveBeenNthCalledWith(
       2,
       {},
@@ -45,6 +47,7 @@ describe('ProjectStepTarget: запись полей шага (#634)', () => {
       PROJECT,
       OTHER_FIELD,
       null,
+      { trusted: false },
     );
   });
 
@@ -72,7 +75,10 @@ describe('NodeStepTarget: запись полей шага (#634)', () => {
     const kit = setup();
     await kit.folder.writeFields({} as never, NODE, { customFields: { [FIELD]: 3 } }, by);
     expect(kit.nodes.findById).toHaveBeenCalledWith(NODE, {});
-    expect(kit.writer.writeNode).toHaveBeenCalledWith({}, ACTOR, PROJECT, NODE, FIELD, 3);
+    expect(kit.writer.writeNode).toHaveBeenCalledWith({}, ACTOR, PROJECT, NODE, FIELD, 3, {
+      includeActor: false,
+      trusted: false,
+    });
   });
 
   it('нет узла — писать нечего', async () => {

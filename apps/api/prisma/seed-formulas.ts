@@ -16,11 +16,12 @@
  * Включается только в песочной БД или явным `SEED_FORMULA_DEMO=1`: демо-задачи
  * и секретный проект в проде не нужны (данные песочницы — night-контур).
  */
-import type { CustomFieldType, FormulaNode } from '@nodus/contracts';
+import type { CustomFieldType } from '@nodus/contracts';
 import { SYSTEM_FIELD_IDS } from '@nodus/contracts';
 import type { FormulaFieldMeta } from '@nodus/formula-engine';
 
-import type { Prisma, PrismaClient } from '../src/generated/prisma/client.js';
+import type { PrismaClient } from '../src/generated/prisma/client.js';
+import { seedZeroDivisionDemo } from './seed-formulas-extras.js';
 import {
   addKindSlot,
   assertFormula,
@@ -82,7 +83,7 @@ export async function seedFormulaWorld(
   });
   const projectType = await prisma.projectType.findFirst({
     where: { name: 'Договор' },
-    select: { id: true },
+    select: { id: true, workflowId: true },
   });
   const marka = await prisma.fieldDefinition.findUnique({
     where: { id: DEMO.fields.marka.id },
@@ -167,6 +168,10 @@ export async function seedFormulaWorld(
     { ...DEMO.project, visibility: 'open' as const },
     { ...DEMO.secretProject, visibility: 'secret' as const },
   ]) {
+    const initialStage = await prisma.workflowStage.findFirstOrThrow({
+      where: { workflowId: projectType.workflowId, isInitial: true },
+      select: { id: true, systemState: true },
+    });
     const current = await prisma.project.findUnique({
       where: { id: project.id },
       select: { customFields: true },
@@ -183,7 +188,14 @@ export async function seedFormulaWorld(
     await prisma.project.upsert({
       where: { id: project.id },
       update: demo,
-      create: { id: project.id, creatorId: admin.id, ...demo },
+      create: {
+        id: project.id,
+        creatorId: admin.id,
+        workflowId: projectType.workflowId,
+        stageId: initialStage.id,
+        systemState: initialStage.systemState,
+        ...demo,
+      },
     });
     // Участие руководителя (проекция Р2): без строки секретный проект не
     // попадает в журнал даже его руководителю — видимость идёт по участию.
@@ -302,43 +314,7 @@ export async function seedFormulaWorld(
         : ''),
   );
 
-  // Демо ошибки ячейки (критерий 4): своя формула `=1/0` у одного комплекта —
-  // в карточке «!» с подсказкой, работа с карточкой не блокируется.
-  const zeroDivision: FormulaNode = {
-    kind: 'op',
-    op: 'div',
-    args: [
-      { kind: 'literal', value: 1 },
-      { kind: 'literal', value: 0 },
-    ],
-  };
-  assertFormula(zeroDivision, meta, 'number', false);
-  await prisma.formulaCell.upsert({
-    where: {
-      hostKind_hostId_fieldId: {
-        hostKind: 'task',
-        hostId: DEMO.tasks.komplektB.id,
-        fieldId: coefficient.id,
-      },
-    },
-    // Ре-сид возвращает демо-ошибку: если приёмка сняла или переписала
-    // формулу, критерий 4 снова воспроизводится (A10-04).
-    update: {
-      ast: zeroDivision as unknown as Prisma.InputJsonValue,
-      error: { code: 'division_by_zero', message: 'Деление на ноль' },
-    },
-    create: {
-      hostKind: 'task',
-      hostId: DEMO.tasks.komplektB.id,
-      fieldId: coefficient.id,
-      ast: zeroDivision as unknown as Prisma.InputJsonValue,
-      error: { code: 'division_by_zero', message: 'Деление на ноль' },
-      createdById: admin.id,
-    },
-  });
+  await seedZeroDivisionDemo(prisma, meta, coefficient.id, admin.id);
 
-  console.log(
-    'Формулы #632: демо-мир песочницы — «Комплект» с формулой шифра, здания 1/2, ' +
-      'окно «Изм.», конфиденциальный комплект и секретный проект',
-  );
+  console.log('Формулы #632: демо-мир песочницы посеян');
 }

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { customFieldKeySchema } from '../custom-fields/custom-field-key.js';
+import type { ProcessCategory } from './process-type.schemas.js';
 import { STEP_LIMITS, stepConditionSchema, workflowStepSchema } from './workflow-steps.schemas.js';
 
 /**
@@ -78,6 +79,25 @@ export const RECORD_RULE_EVENTS = [
   'registry_row_updated',
   'registry_row_deleted',
 ] as const satisfies readonly WorkflowRuleEventKind[];
+
+/** События правил по категории процесса (#448, #856): у проекта нет
+ *  отметки «результат выдан», но доступны события папок и проекта. */
+export const WORKFLOW_RULE_EVENTS_BY_CATEGORY = {
+  task: RECORD_RULE_EVENTS,
+  letter: RECORD_RULE_EVENTS,
+  project: [
+    'record_created',
+    'stage_reached',
+    'field_changed',
+    'created_closed',
+    'created_reopened',
+    'node_created',
+    'node_field_changed',
+    'registry_row_created',
+    'registry_row_updated',
+    'registry_row_deleted',
+  ],
+} as const satisfies Record<ProcessCategory, readonly WorkflowRuleEventKind[]>;
 
 /** События правил, у которых есть «запись события» — созданная задача (#463). */
 export const CREATED_RECORD_RULE_EVENTS = [

@@ -91,9 +91,15 @@ export function StructureToolbar({
   );
 }
 
-/** Пустое состояние структуры: на десктопе кнопка «Создать папку» по центру,
+/** Пустое состояние структуры: при праве правки на десктопе кнопка «Создать папку» по центру,
  *  на мобильном создание идёт через единый FAB `+` под правым пальцем (#1283). */
-export function StructureEmpty({ onCreateNode }: { onCreateNode: () => void }) {
+export function StructureEmpty({
+  canEdit = true,
+  onCreateNode,
+}: {
+  canEdit?: boolean;
+  onCreateNode: () => void;
+}) {
   const isMobile = useIsMobile();
   return (
     <Empty className="min-h-96 border-0">
@@ -102,9 +108,9 @@ export function StructureEmpty({ onCreateNode }: { onCreateNode: () => void }) {
       </EmptyMedia>
       <EmptyHeader>
         <EmptyTitle>{ui.structure.empty}</EmptyTitle>
-        <EmptyDescription>{ui.structure.emptyHint}</EmptyDescription>
+        {canEdit ? <EmptyDescription>{ui.structure.emptyHint}</EmptyDescription> : null}
       </EmptyHeader>
-      {!isMobile ? (
+      {canEdit && !isMobile ? (
         <EmptyContent>
           <Button type="button" onClick={onCreateNode}>
             <FolderPlus data-icon="inline-start" />

@@ -1,85 +1,23 @@
 import { Injectable } from '@nestjs/common';
-import type {
-  PressConfig,
-  TaskTemplateBody,
-  TransitionForm,
-  WorkflowRule,
-  WorkflowTransitionRules,
-} from '@nodus/contracts';
+import type { WorkflowRule } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { letterSeriesTemplate } from '../numbering/number-template.js';
-
-export interface CatalogStageData {
-  name: string;
-  color: string;
-  sortOrder: number;
-  systemState: string;
-  outcome: string | null;
-  isInitial: boolean;
-}
-
-/** Строка типа процесса (полная модель — как create/findUnique). */
-type ProcessTypeRow = NonNullable<
-  Awaited<ReturnType<TransactionClient['processType']['findUnique']>>
->;
-
-export interface CatalogTransitionData {
-  name: string;
-  fromStageId: string | null;
-  toStageId: string;
-  display: string;
-  /** Смысл кнопки (#430): action | service. */
-  intent: string;
-  sortOrder: number;
-  rules: WorkflowTransitionRules;
-  form: TransitionForm;
-  /** Сбор отметок (#434) — часть документа маршрута; null — обычная кнопка. */
-  press: PressConfig | null;
-}
-
-/** Действие маршрута (#633): та же строка `workflow_actions`, что пишет
- *  публикация документа; `stageId: null` — «в любом статусе». */
-export interface CatalogActionData {
-  name: string;
-  stageId: string | null;
-  display: string;
-  sortOrder: number;
-  rules: WorkflowTransitionRules;
-  form: TransitionForm;
-}
-
-/** Шаблон задачи типа (#436): id детерминирован от кодов каталога. */
-export interface CatalogTemplateData {
-  id: string;
-  typeId: string;
-  sortOrder: number;
-  body: TaskTemplateBody;
-}
-
-/** Правила, форма и сбор перехода/действия — JSONB (разобраны
- *  parseRules/parseForm/parsePress — закрытые реестры contracts); у кнопки без
- *  сбора колонка `press` пишется `Prisma.DbNull` — как публикация документа
- *  (`editor/publish.repository.ts`). */
-function json<
-  T extends {
-    rules: WorkflowTransitionRules;
-    form: TransitionForm;
-    press?: PressConfig | null;
-  },
->(data: T) {
-  const { press, ...rest } = data;
-  return {
-    ...rest,
-    rules: rest.rules as Prisma.InputJsonValue,
-    // AST формул слота (#632) несёт optional-поля — на границе БД это JSON.
-    form: rest.form as unknown as Prisma.InputJsonValue,
-    ...(press === undefined
-      ? {}
-      : { press: press === null ? Prisma.DbNull : (press as unknown as Prisma.InputJsonValue) }),
-  };
-}
+import {
+  catalogJsonFields as json,
+  type CatalogActionData,
+  type CatalogProcessTypeRow as ProcessTypeRow,
+  type CatalogStageData,
+  type CatalogTemplateData,
+  type CatalogTransitionData,
+} from './catalog-repo.types.js';
+export type {
+  CatalogActionData,
+  CatalogStageData,
+  CatalogTemplateData,
+  CatalogTransitionData,
+} from './catalog-repo.types.js';
 
 /**
  * Системный каталог маршрутов (ADR-0020/0021/0024): записи по `code` — типы
@@ -208,25 +146,42 @@ export class CatalogRepository {
   async applyTypeRevision(
     tx: TransactionClient,
     typeId: string,
-    def: { name: string; icon: string; color: string; description: string; sortOrder: number },
+    def: {
+      name: string;
+      icon: string;
+      color: string;
+      description: string;
+      sortOrder: number;
+    },
     revision: number,
   ): Promise<void> {
     await tx.processType.update({
       where: { id: typeId },
-      data: { ...def, catalogRevision: revision },
+      data: {
+        ...def,
+        catalogRevision: revision,
+      },
     });
   }
 
   /** Ревизия применена к маршруту: новая версия (системная публикация —
-   *  открытый у кого-то черновик получит конфликт версии, а не затрёт). */
+   *  открытый у кого-то черновик получит конфликт версии, а не затрёт).
+   *  Если каталог задал форму создания (`creation`), записываем её в `workflows.creation` (#557). */
   async applyWorkflowRevision(
     tx: TransactionClient,
     workflowId: string,
     revision: number,
+    name?: string,
+    creation?: unknown,
   ): Promise<number> {
     const row = await tx.workflow.update({
       where: { id: workflowId },
-      data: { catalogRevision: revision, version: { increment: 1 } },
+      data: {
+        ...(name ? { name } : {}),
+        ...(creation !== undefined ? { creation: creation as Prisma.InputJsonValue } : {}),
+        catalogRevision: revision,
+        version: { increment: 1 },
+      },
       select: { version: true },
     });
     return row.version;
@@ -347,24 +302,17 @@ export class CatalogRepository {
    *  шаблон обновляется телом каталога (таблица не различает правку руками). */
   async upsertTemplate(tx: TransactionClient, data: CatalogTemplateData): Promise<void> {
     const { id, typeId, sortOrder, body } = data;
+    const opt = (v: unknown) =>
+      v === null || v === undefined ? Prisma.DbNull : (v as Prisma.InputJsonValue);
     const row = {
       typeId,
       sortOrder,
       name: body.name,
       title: body.title as unknown as Prisma.InputJsonValue,
-      description:
-        body.description === null || body.description === undefined
-          ? Prisma.DbNull
-          : (body.description as unknown as Prisma.InputJsonValue),
+      description: opt(body.description),
       fields: body.fields as unknown as Prisma.InputJsonValue,
-      assignee:
-        body.assignee === null
-          ? Prisma.DbNull
-          : (body.assignee as unknown as Prisma.InputJsonValue),
-      deadline:
-        body.deadline === null
-          ? Prisma.DbNull
-          : (body.deadline as unknown as Prisma.InputJsonValue),
+      assignee: opt(body.assignee),
+      deadline: opt(body.deadline),
     };
     await tx.taskTemplate.upsert({ where: { id }, update: row, create: { id, ...row } });
   }

@@ -46,10 +46,15 @@ export function useExecuteFolderAction(projectId: string) {
       nodeId: string;
       action: FolderAvailableAction;
       body: ExecuteFolderActionBody;
+      idempotencyKey?: string;
     }) =>
       api<ExecuteFolderActionResponse>(
         `/projects/${projectId}/nodes/${vars.nodeId}/actions/${vars.action.id}/execute`,
-        { method: 'POST', body: vars.body },
+        {
+          method: 'POST',
+          body: vars.body,
+          ...(vars.idempotencyKey ? { headers: { 'Idempotency-Key': vars.idempotencyKey } } : {}),
+        },
       ),
     onSuccess: (res, vars) => {
       // Мгновенно подкладываем свежую папку с обновлёнными показателями в кэш структуры.

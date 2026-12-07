@@ -36,11 +36,18 @@ describe.skipIf(!process.env.DATABASE_URL)('ext-списки (#435)', () => {
     hoursId = w.field.get('hours')!;
     ownerId = w.field.get('owner')!;
 
-    const projectType = (await prisma.projectType.findFirstOrThrow()).id;
+    const projectTypeRow = await prisma.projectType.findFirstOrThrow();
+    const projectType = projectTypeRow.id;
+    const projectStage = await prisma.workflowStage.findFirstOrThrow({
+      where: { workflowId: projectTypeRow.workflowId, isInitial: true },
+    });
     const project = await prisma.project.create({
       data: {
         name: `Списки ${w.runId}`,
         typeId: projectType,
+        workflowId: projectTypeRow.workflowId,
+        stageId: projectStage.id,
+        systemState: projectStage.systemState,
         managerId: w.alice.id,
         creatorId: w.alice.id,
         visibility: 'secret',
@@ -52,6 +59,9 @@ describe.skipIf(!process.env.DATABASE_URL)('ext-списки (#435)', () => {
       data: {
         name: `Другой ${w.runId}`,
         typeId: projectType,
+        workflowId: projectTypeRow.workflowId,
+        stageId: projectStage.id,
+        systemState: projectStage.systemState,
         managerId: w.alice.id,
         creatorId: w.alice.id,
       },
@@ -401,10 +411,17 @@ describe.skipIf(!process.env.DATABASE_URL)('ext-списки (#435)', () => {
     expect(body.groups).toEqual([{ key: kind.id, count: 4, totals: [{ fn: 'count', value: 4 }] }]);
     expect(body.totals.find((t) => t.fn === 'count')?.value).toBe(4);
     // Чужой проект — 404 без оракула (несуществующий для постороннего).
+    const secretType = await prisma.projectType.findFirstOrThrow();
+    const secretStage = await prisma.workflowStage.findFirstOrThrow({
+      where: { workflowId: secretType.workflowId, isInitial: true },
+    });
     const secret = await prisma.project.create({
       data: {
         name: `Секрет ${runTag}`,
-        typeId: (await prisma.projectType.findFirstOrThrow()).id,
+        typeId: secretType.id,
+        workflowId: secretType.workflowId,
+        stageId: secretStage.id,
+        systemState: secretStage.systemState,
         managerId: w.alice.id,
         creatorId: w.alice.id,
         visibility: 'secret',

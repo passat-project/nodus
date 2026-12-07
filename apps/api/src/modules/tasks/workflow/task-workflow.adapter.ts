@@ -17,6 +17,7 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { buildStageFlagIndex } from '../../../core/lists/stage-flag-index.js';
 import {
   USER_PROFILE_READER,
   type UserProfileReader,
@@ -407,7 +408,22 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
           await this.tasks.lock(tx, id);
           const task = await this.tasks.findWithParticipants(id, tx);
           if (task.stageId !== fromStageId) return;
-          await this.mover.apply(tx, task, toStage, null, {
+          let resolvedStage = toStage;
+          if (resolvedStage.isResultIssued === undefined && this.catalog) {
+            const stages = await this.catalog.liveStages(task.workflowId);
+            const isResultIssued = buildStageFlagIndex(
+              stages.map((s) => ({
+                id: s.id,
+                workflowId: task.workflowId,
+                sortOrder: s.sortOrder,
+                systemState: s.systemState,
+                outcome: s.outcome,
+                resultIssued: s.resultIssued ?? false,
+              })),
+            ).issuedStageIds.has(toStage.id);
+            resolvedStage = { ...toStage, isResultIssued };
+          }
+          await this.mover.apply(tx, task, resolvedStage, null, {
             transitionId: null,
             cause: 'workflow_migration',
           });

@@ -15,6 +15,7 @@ export const REGISTRY_EVENTS = {
   ROW_CREATED: 'registry.row_created',
   ROW_UPDATED: 'registry.row_updated',
   ROW_DELETED: 'registry.row_deleted',
+  ROW_ANNULLED: 'registry.row_annulled',
 } as const;
 
 export type RegistryEventType = (typeof REGISTRY_EVENTS)[keyof typeof REGISTRY_EVENTS];
@@ -28,6 +29,12 @@ export const registryChangedEventPayloadSchema = z
   .strict();
 export type RegistryChangedEventPayload = z.infer<typeof registryChangedEventPayloadSchema>;
 
+/** Маршрутные поля рассылки события строки реестра (выставляются `emitRegistryRowEvent`). */
+const registryRowRoutingFields = {
+  audience: z.array(z.uuid()).optional(),
+  realtimeBroadcast: z.literal(true).optional(),
+} as const;
+
 /** Payload создания строки реестра (триггер правил #448). */
 export const registryRowCreatedEventPayloadSchema = z
   .object({
@@ -38,6 +45,7 @@ export const registryRowCreatedEventPayloadSchema = z
     taskId: z.uuid().nullable(),
     letterId: z.uuid().nullable(),
     via: automationViaSchema.optional(),
+    ...registryRowRoutingFields,
   })
   .strict();
 export type RegistryRowCreatedEventPayload = z.infer<typeof registryRowCreatedEventPayloadSchema>;
@@ -53,6 +61,7 @@ export const registryRowUpdatedEventPayloadSchema = z
     letterId: z.uuid().nullable(),
     fields: z.array(z.string()),
     via: automationViaSchema.optional(),
+    ...registryRowRoutingFields,
   })
   .strict();
 export type RegistryRowUpdatedEventPayload = z.infer<typeof registryRowUpdatedEventPayloadSchema>;
@@ -67,6 +76,23 @@ export const registryRowDeletedEventPayloadSchema = z
     taskId: z.uuid().nullable(),
     letterId: z.uuid().nullable(),
     via: automationViaSchema.optional(),
+    ...registryRowRoutingFields,
   })
   .strict();
 export type RegistryRowDeletedEventPayload = z.infer<typeof registryRowDeletedEventPayloadSchema>;
+
+/** Payload аннулирования строки реестра (мягкое выведение из строя с причиной, #557). */
+export const registryRowAnnulledEventPayloadSchema = z
+  .object({
+    registryId: z.uuid(),
+    rowId: z.uuid(),
+    projectId: z.uuid().nullable(),
+    nodeId: z.uuid().nullable(),
+    taskId: z.uuid().nullable(),
+    letterId: z.uuid().nullable(),
+    reason: z.string(),
+    via: automationViaSchema.optional(),
+    ...registryRowRoutingFields,
+  })
+  .strict();
+export type RegistryRowAnnulledEventPayload = z.infer<typeof registryRowAnnulledEventPayloadSchema>;

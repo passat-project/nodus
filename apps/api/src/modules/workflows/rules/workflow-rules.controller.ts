@@ -2,7 +2,6 @@ import { Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
-  Permission,
   workflowRuleRunsQuerySchema,
   workflowRuleRunsSchema,
   workflowRuleStateSchema,
@@ -16,7 +15,6 @@ import {
 
 import { Audit } from '../../../core/decorators/audit.decorator.js';
 import { GetUser } from '../../../core/decorators/get-user.decorator.js';
-import { RequirePermissions } from '../../../core/decorators/require-permissions.decorator.js';
 import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
 import { WorkflowRulesService } from './workflow-rules.service.js';
@@ -25,14 +23,13 @@ const uuid = new ZodValidationPipe(z.uuid());
 const ruleIdPipe = new ZodValidationPipe(z.string().min(1).max(64));
 
 /**
- * Журнал и включение правил процесса (#448): «почему не сработало» (последние
- * запуски с причиной и тем, что сделали шаги), сбои подряд и автоотключение,
- * ручное включение после исправления. Права — как на правку маршрута
- * (`workflow.manage`): журнал показывает настройку автоматизации.
+ * Журнал и включение правил процесса (#448, #856): «почему не сработало»,
+ * сбои подряд, автоотключение и ручное включение после исправления. Права
+ * проверяются в сервисе по категории маршрута (`project.setup.manage` для
+ * проектов, `workflow.manage` для задач и писем).
  */
 @ApiTags('workflows')
 @ApiBearerAuth()
-@RequirePermissions(Permission.WORKFLOW_MANAGE)
 @Controller('workflows')
 export class WorkflowRulesController {
   constructor(private readonly rules: WorkflowRulesService) {}
@@ -41,8 +38,11 @@ export class WorkflowRulesController {
   @ApiOperation({ summary: 'Состояния правил маршрута: сбои подряд и автоотключение' })
   @ApiOkResponse({ standardSchema: workflowRuleStatesSchema })
   @ApiErrors(400, 401, 403, 404)
-  states(@Param('workflowId', uuid) workflowId: string): Promise<WorkflowRuleStates> {
-    return this.rules.states(workflowId);
+  states(
+    @GetUser() user: AuthUser,
+    @Param('workflowId', uuid) workflowId: string,
+  ): Promise<WorkflowRuleStates> {
+    return this.rules.states(user, workflowId);
   }
 
   @Get(':workflowId/rules/:ruleId/runs')
@@ -69,9 +69,10 @@ export class WorkflowRulesController {
   @ApiOkResponse({ standardSchema: workflowRuleStateSchema })
   @ApiErrors(400, 401, 403, 404)
   enable(
+    @GetUser() user: AuthUser,
     @Param('workflowId', uuid) workflowId: string,
     @Param('ruleId', ruleIdPipe) ruleId: string,
   ): Promise<WorkflowRuleState> {
-    return this.rules.enable(workflowId, ruleId);
+    return this.rules.enable(user, workflowId, ruleId);
   }
 }

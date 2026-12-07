@@ -5,7 +5,6 @@ import { customFieldIdOfKey, customFieldKeySchema } from '../custom-fields/custo
 import { formulaNodeSchema } from '../custom-fields/formula.js';
 import {
   customFieldValueSchemaOf,
-  isCustomFieldValueFilled,
   moneyValueSchema,
 } from '../custom-fields/custom-field-values.js';
 import { formLocksSchema, isLockableKey } from '../forms/field-lock.js';
@@ -20,6 +19,8 @@ import {
 import { ui } from '../i18n/ru.js';
 import type { ProcessCategory } from './process-type.schemas.js';
 import type { WorkflowProblem } from './workflow-document.schemas.js';
+import { defaultCreationForm } from './creation-form-defaults.js';
+export { defaultCreationForm, isCreationValueFilled } from './creation-form-defaults.js';
 
 /**
  * Форма создания — окно узла «Создание» документа маршрута (#432, ADR-0024
@@ -171,34 +172,6 @@ export function creationSlots(form: Pick<CreationForm, 'fields'>): CreationField
   return form.fields.filter(isCreationSlot);
 }
 
-/** Форма по умолчанию: у задачи — экспресс-форма, у письма (#464) — поля
- *  исходящего без задачных блоков и чипов. */
-export function defaultCreationForm(category: ProcessCategory): CreationForm {
-  if (category === 'task') {
-    return {
-      fields: ['description', 'assignee', 'deadline', 'project'].map((key) => ({
-        key: key as CreationFieldKey,
-        label: null,
-        required: false,
-        preset: null,
-      })),
-      chips: ['checklist', 'planned'],
-    };
-  }
-  return {
-    fields: [
-      { key: 'counterparty', label: null, required: true, preset: null },
-      { key: 'signer', label: null, required: false, preset: null },
-      { key: 'project', label: null, required: false, preset: null },
-      { key: 'replyTo', label: null, required: false, preset: null },
-      { key: 'mainDocument', label: null, required: false, preset: null },
-      { key: 'attachments', label: null, required: false, preset: null },
-      { key: 'confidential', label: null, required: false, preset: null },
-    ],
-    chips: [],
-  };
-}
-
 /** Эффективная форма: опубликованная или форма по умолчанию. Битая
  *  читается толерантно — как умолчание (не ошибка экрана, Р2). */
 export function effectiveCreationForm(raw: unknown, category: ProcessCategory): CreationForm {
@@ -346,68 +319,56 @@ export function checkCreationForm(form: CreationForm, facts: CreationFormFacts):
         problems.push(creationProblem('custom_field_not_in_type', key));
       }
     } else {
-      // Системные ключи разделены по категориям (#464): задачный ключ у письма
-      // (или письменный у задачи) недопустим.
+      // Системные ключи разделены по категориям (#464, #856); у проекта форма живёт отдельно.
       const allowedSystem: readonly string[] =
-        facts.category === 'letter' ? LETTER_CREATION_SYSTEM_KEYS : TASK_CREATION_SYSTEM_KEYS;
-      if (!allowedSystem.includes(key)) {
-        problems.push(creationProblem('creation_field_unavailable', key));
-      } else if (key === 'project' && facts.projectsAvailable === false) {
+        facts.category === 'letter'
+          ? LETTER_CREATION_SYSTEM_KEYS
+          : facts.category === 'project'
+            ? []
+            : TASK_CREATION_SYSTEM_KEYS;
+      if (
+        !allowedSystem.includes(key) ||
+        (key === 'project' && facts.projectsAvailable === false)
+      ) {
         problems.push(creationProblem('creation_field_unavailable', key));
       }
     }
 
     if (slot.preset !== null) {
-      if (!presetAllowed(key)) {
-        problems.push(creationProblem('creation_preset_not_allowed', key));
-      } else if (slot.required) {
-        problems.push(creationProblem('creation_hidden_required', key));
-      } else if (!presetFits(key, slot.preset, facts)) {
-        problems.push(creationProblem('creation_preset_invalid', key));
-      }
+      const code = !presetAllowed(key)
+        ? 'creation_preset_not_allowed'
+        : slot.required
+          ? 'creation_hidden_required'
+          : !presetFits(key, slot.preset, facts)
+            ? 'creation_preset_invalid'
+            : null;
+      if (code) problems.push(creationProblem(code, key));
     } else if (slot.required && !requiredAllowed(key)) {
       problems.push(creationProblem('creation_required_not_allowed', key));
     }
 
     if (slot.minDate === 'today') {
-      const allowed =
+      const minDateOk =
         slot.preset === null &&
         (key === 'deadline' ||
-          (facts.definitions !== undefined
-            ? minDateAllowed(key, facts.definitions)
-            : fieldId !== null));
-      if (!allowed) {
-        problems.push(creationProblem('creation_min_date_not_allowed', key));
-      }
+          (facts.definitions ? minDateAllowed(key, facts.definitions) : fieldId !== null));
+      if (!minDateOk) problems.push(creationProblem('creation_min_date_not_allowed', key));
     }
   }
 
-  // Оформление (#496, Р8): пустой заголовок/пояснение не публикуется.
   for (const id of checkFormDecor(form.fields)) {
     problems.push(creationProblem('form_decor_empty', id));
   }
-  // Замки окна создания (#496, Р4/Р8): ключ — системное поле из списка или
-  // атрибут, привязанный к типу.
   for (const lock of form.locks ?? []) {
     const fieldId = customFieldIdOfKey(lock.key);
-    if (!isLockableKey(lock.key)) {
-      problems.push(creationProblem('form_lock_key_invalid', lock.key));
-    } else if (fieldId !== null && !facts.customFields.active.has(fieldId)) {
-      problems.push(creationProblem('custom_field_unknown', lock.key));
-    } else if (fieldId !== null && !facts.customFields.inType.has(fieldId)) {
-      problems.push(creationProblem('form_lock_field_not_in_type', lock.key));
-    }
+    const code = !isLockableKey(lock.key)
+      ? 'form_lock_key_invalid'
+      : fieldId !== null && !facts.customFields.active.has(fieldId)
+        ? 'custom_field_unknown'
+        : fieldId !== null && !facts.customFields.inType.has(fieldId)
+          ? 'form_lock_field_not_in_type'
+          : null;
+    if (code) problems.push(creationProblem(code, lock.key));
   }
-
   return problems;
-}
-
-/** «Заполнено» ли значение слота — общая грамматика с окном создания. */
-export function isCreationValueFilled(key: CreationFieldKey, value: unknown): boolean {
-  if (key === 'description') return typeof value === 'string' && value.trim().length > 0;
-  if (key === 'coexecutors' || key === 'observers') {
-    return Array.isArray(value) && value.length > 0;
-  }
-  if (customFieldIdOfKey(key) !== null) return isCustomFieldValueFilled(value);
-  return value !== null && value !== undefined && value !== '';
 }

@@ -63,15 +63,18 @@ export const workflowRequirableFieldSchema = z.enum([
   'project',
   'readers',
   'addressee',
+  /** Крайний срок проекта (#856): системное поле проекта (остальные — `cf.*`). */
+  'endDate',
 ]);
 
-/** Требуемые поля гейта «Заполнены поля» по категории (#463): чужое —
+/** Требуемые поля гейта «Заполнены поля» по категории (#463, #856): чужое —
  *  `gate_field_not_in_category`. */
 export const WORKFLOW_REQUIRABLE_FIELDS_BY_CATEGORY = {
   task: ['description', 'deadline', 'assignee', 'plannedMinutes', 'result'],
   letter: ['resolution', 'executor', 'deadline', 'project', 'readers', 'addressee'],
+  project: ['description', 'endDate'],
 } as const satisfies Record<
-  'task' | 'letter',
+  ProcessCategory,
   readonly z.infer<typeof workflowRequirableFieldSchema>[]
 >;
 export type WorkflowRequirableField = z.infer<typeof workflowRequirableFieldSchema>;
@@ -189,9 +192,9 @@ export {
 } from './workflow-steps.schemas.js';
 import { workflowStepSchema } from './workflow-steps.schemas.js';
 
-/** Гейты, допустимые в маршруте категории: у писем задачные факты (подзадачи,
- *  чек-лист, время, итог) не считаются — но проверки общей выборки (#635)
- *  доступны обеим категориям. */
+/** Гейты, допустимые в маршруте категории: у писем и проектов задачные факты
+ *  (подзадачи, чек-лист, время, итог) не считаются — но заполненность полей и
+ *  проверки общей выборки/формул (#635, #856) доступны всем категориям. */
 export const WORKFLOW_VALIDATORS_BY_CATEGORY = {
   task: [
     'no_open_subtasks',
@@ -204,6 +207,7 @@ export const WORKFLOW_VALIDATORS_BY_CATEGORY = {
     'formula',
   ],
   letter: ['fields_required', 'records', 'formula'],
+  project: ['fields_required', 'records', 'formula'],
 } as const satisfies Record<ProcessCategory, readonly WorkflowValidator['kind'][]>;
 
 /** Правила кнопки: кто видит и жмёт, проверки, шаги (#634 — один список

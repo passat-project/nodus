@@ -5,9 +5,13 @@
 export const settingsStrings = {
   settings: {
     sections: 'Разделы',
+    general: 'Основное',
     titleTransition: 'Кнопка',
     titleAction: 'Действие',
+    titleCreateAction: 'Новое действие',
     subtitle: 'Правки сразу попадают в черновик маршрута и вступают в силу после «Опубликовать»',
+    subtitleCreateAction: 'Настройте действие и нажмите «Создать» — при отмене схема не изменится',
+    createActionSubmit: 'Создать',
     subtitleReadOnly: 'Только просмотр',
     /** Раздел «Условия показа»: условия по записям и формулы прячут кнопку. */
     showConditions: 'Условия показа',

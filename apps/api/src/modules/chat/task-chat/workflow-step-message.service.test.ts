@@ -74,9 +74,15 @@ function setup(
   const projectChat = { sync: vi.fn(async () => CONVERSATION) };
   const tasks = {
     projectIdOf: vi.fn(async () => (options.projectId === undefined ? PROJECT : options.projectId)),
+    publicProjectIdOf: vi.fn(async () =>
+      options.projectId === undefined ? PROJECT : options.projectId,
+    ),
   };
   const letters = {
     projectIdOf: vi.fn(async () => (options.projectId === undefined ? PROJECT : options.projectId)),
+    publicProjectIdOf: vi.fn(async () =>
+      options.projectId === undefined ? PROJECT : options.projectId,
+    ),
   };
   const origins = { resultSnapshot: vi.fn(async () => options.snapshot ?? null) };
   const service = new WorkflowStepMessageService(
@@ -207,7 +213,7 @@ describe('шаг «Написать в чат» (#634)', () => {
   it('канал проекта: задача → проект записи → канал проекта', async () => {
     const { service, writes, projectChat, tasks } = setup();
     await service.post(event({ to: 'project_channel' }));
-    expect(tasks.projectIdOf).toHaveBeenCalledWith(TASK);
+    expect(tasks.publicProjectIdOf).toHaveBeenCalledWith(TASK);
     expect(projectChat.sync).toHaveBeenCalledWith(PROJECT, AUTHOR);
     expect(writes.insertMessage).toHaveBeenCalled();
   });
@@ -222,8 +228,8 @@ describe('шаг «Написать в чат» (#634)', () => {
   it('канал проекта письма: проект записи спрашивает read-порт письма', async () => {
     const { service, writes, projectChat, tasks, letters } = setup();
     await service.post(event({ to: 'project_channel', recordKind: 'letter' }));
-    expect(letters.projectIdOf).toHaveBeenCalledWith(TASK);
-    expect(tasks.projectIdOf).not.toHaveBeenCalled();
+    expect(letters.publicProjectIdOf).toHaveBeenCalledWith(TASK);
+    expect(tasks.publicProjectIdOf).not.toHaveBeenCalled();
     expect(projectChat.sync).toHaveBeenCalledWith(PROJECT, AUTHOR);
     expect(writes.insertMessage).toHaveBeenCalled();
   });
@@ -258,5 +264,32 @@ describe('шаг «Написать в чат» (#634)', () => {
     expect(kit.projectChat.sync).not.toHaveBeenCalled();
     expect(kit.writes.insertMessage).not.toHaveBeenCalled();
     expect(kit.logger.warn).toHaveBeenCalled();
+  });
+
+  it('SEC-11 (W13-3): eventResult из другого проекта не прикрепляется к каналу проекта A', async () => {
+    const OTHER_PROJECT = '00000000-0000-4000-8000-000000000999';
+    const kit = setup({
+      snapshot: {
+        taskId: EVENT_TASK,
+        number: 42,
+        title: 'Секретный итог',
+        stageName: 'Закрыта',
+        outcome: 'success',
+        text: 'Секретные детали',
+      },
+    });
+    (kit.tasks as Record<string, unknown>).publicProjectIdOf = vi.fn(async (id: string) =>
+      id === EVENT_TASK ? OTHER_PROJECT : PROJECT,
+    );
+    await kit.service.post(
+      event({
+        to: 'project_channel',
+        recordKind: 'project',
+        recordId: PROJECT,
+        eventRecord: { kind: 'task', id: EVENT_TASK },
+      }),
+    );
+    const insertedPayload = kit.writes.insertMessage.mock.calls[0]![0].payload;
+    expect(insertedPayload['eventResult']).toBeUndefined();
   });
 });

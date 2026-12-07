@@ -13,12 +13,25 @@ const PROJECT = {
   name: 'Проект',
   color: 'blue',
   status: 'active',
-  access: { canManage: true, canTransfer: false, canJoin: false, canLeave: false },
+  workflowId: 'wf-1',
+  stage: { id: 's1', name: 'Подготовка', order: 0, systemState: 'active', color: 'info' },
+  archivedAt: null,
+  access: {
+    canManage: true,
+    canTransfer: false,
+    canJoin: false,
+    canLeave: false,
+    canArchive: false,
+    canUnarchive: false,
+  },
   myMembership: { manager: true, assistant: false, participant: true },
 };
 
 vi.mock('../api/projects-api.js', () => ({
   useProjectDetail: () => ({ data: PROJECT, isLoading: false }),
+}));
+vi.mock('../../../shared/api/read-entity-notifications.js', () => ({
+  useReadEntityNotifications: () => undefined,
 }));
 vi.mock('../../../shared/chat/chat-queries.js', () => ({
   useProjectConversation: () => ({ data: undefined }),

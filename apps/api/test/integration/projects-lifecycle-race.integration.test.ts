@@ -89,27 +89,67 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: гонки статусо�
     return projectDetailSchema.parse(await res.json());
   }
 
-  it('архивация руководителем и завершение помощником: заморозку не перебить, итог — архив', async () => {
-    // carol — помощник без project.manage: вернуть из архива ей нельзя.
+  it('архивация руководителем и возврат в работу помощником: без рассинхрона архива и стадии', async () => {
+    // carol — помощник без project.manage: вернуть из архива ей нельзя, а в
+    // архивном проекте переход маршрута запрещён (422 PROJECT_ARCHIVED).
     const project = await createProject(bob, {
       name: `Гонка архива ${fx.runId}`,
       managerId: bob.id,
       assistantIds: [carol.id],
     });
-    for (let round = 0; round < ROUNDS; round += 1) {
-      if (round > 0) {
-        const reset = await fx.api(bob, 'POST', `/projects/${project.id}/status`, {
-          body: { status: 'active' },
-        });
-        expect(reset.status).toBe(200);
+    const advanceToCompleted = async () => {
+      for (let step = 0; step < 6; step += 1) {
+        const current = await detailOf(project.id);
+        if (current.archivedAt) {
+          const un = await fx.api(bob, 'POST', `/projects/${project.id}/unarchive`);
+          expect(un.status).toBe(200);
+          continue;
+        }
+        if (current.stage.systemState === 'closed') return;
+        const trRes = await fx.api(bob, 'GET', `/projects/${project.id}/transitions`);
+        const transitions = (await trRes.json()) as {
+          id: string;
+          intent: string;
+          toStageState: string;
+          toStageOrder: number;
+        }[];
+        const next =
+          transitions.find((t) => t.toStageState === 'closed') ??
+          transitions.find((t) => t.intent === 'action' && t.toStageOrder > current.stage.order) ??
+          transitions[0]!;
+        const execRes = await fx.api(
+          bob,
+          'POST',
+          `/projects/${project.id}/transitions/${next.id}`,
+          {
+            body: {},
+          },
+        );
+        expect(execRes.status).toBe(200);
       }
-      await Promise.all([
-        fx.api(bob, 'POST', `/projects/${project.id}/status`, { body: { status: 'archived' } }),
-        fx.api(carol, 'POST', `/projects/${project.id}/status`, { body: { status: 'completed' } }),
+    };
+    for (let round = 0; round < ROUNDS; round += 1) {
+      await advanceToCompleted();
+      const trRes = await fx.api(carol, 'GET', `/projects/${project.id}/transitions`);
+      const reopen = ((await trRes.json()) as { id: string; toStageState: string }[]).find(
+        (t) => t.toStageState !== 'closed',
+      )!;
+      expect(reopen).toBeTruthy();
+      const [archRes, reopenRes] = await Promise.all([
+        fx.api(bob, 'POST', `/projects/${project.id}/archive`),
+        fx.api(carol, 'POST', `/projects/${project.id}/transitions/${reopen.id}`, { body: {} }),
       ]);
-      // Если помощник успел завершить до архивации — руководитель всё равно
-      // архивирует; после архивации завершение помощнику запрещено.
-      expect((await detailOf(project.id)).status).toBe('archived');
+      // Ровно один запрос побеждает (200), второй отклоняется (422) —
+      // инвариант «активный проект никогда не в архиве» держится под гонкой.
+      expect([archRes.status, reopenRes.status].sort()).toEqual([200, 422]);
+      const after = await detailOf(project.id);
+      if (after.archivedAt !== null) {
+        expect(after.stage.systemState).toBe('closed');
+        expect(after.status).toBe('archived');
+      } else {
+        expect(after.stage.systemState).not.toBe('closed');
+        expect(after.status).toBe('active');
+      }
     }
   });
 

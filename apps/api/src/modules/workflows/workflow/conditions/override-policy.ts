@@ -64,15 +64,15 @@ export function overrideAllowed(
   }
   let policyAllows = true;
   if (gates.length > 0) {
-    policyAllows =
-      subject.canOverrideGates === true ||
-      isProjectManagement(subject) ||
-      gates.some((gate) => gate.override.extraUserIds.includes(actorId)) ||
-      gates.some(
-        (gate) =>
-          gate.override.projectRole !== undefined &&
-          subject.projectRoles?.has(gate.override.projectRole) === true,
-      );
+    // Актор должен иметь допуск обхода на КАЖДУЮ непройденную проверку, а не на одну из них.
+    policyAllows = gates.every(
+      (gate) =>
+        subject.canOverrideGates === true ||
+        isProjectManagement(subject) ||
+        gate.override.extraUserIds.includes(actorId) ||
+        (gate.override.projectRole !== undefined &&
+          subject.projectRoles?.has(gate.override.projectRole) === true),
+    );
   }
   const legacyAllows = !legacyFailed || subject.canOverrideGates === true;
   return { allowed: legacyAllows && policyAllows, forbidden: false };

@@ -1,4 +1,9 @@
-import type { ProjectRef } from '@nodus/contracts';
+import type {
+  ProjectArchivedFilter,
+  ProjectRef,
+  ProjectSortDir,
+  ProjectSortField,
+} from '@nodus/contracts';
 import type { Prisma } from '../../generated/prisma/client.js';
 
 /** Строка проекта для DTO и прав; участники — отдельно (mapper). */
@@ -8,6 +13,10 @@ export const projectSelect = {
   description: true,
   color: true,
   typeId: true,
+  workflowId: true,
+  stageId: true,
+  systemState: true,
+  stateChangedAt: true,
   portfolioId: true,
   managerId: true,
   assistantIds: true,
@@ -37,11 +46,10 @@ export interface ProjectRefRow {
   color: ProjectRef['color'];
 }
 
-/** Позиция keyset-курсора журнала: порядок (updated_at DESC, id DESC). */
-export interface ProjectListCursor {
-  at: string;
-  id: string;
-}
+/** Позиция курсора журнала: keyset для дефолтной оси (updated_at DESC, id DESC)
+ *  или числовое смещение для остальных осей серверной сортировки (#856). */
+export type ProjectListCursor =
+  { kind: 'activity'; at: string; id: string } | { kind: 'offset'; offset: number };
 
 export interface ProjectListFilter {
   /** Проекты, где актёр участвует (любой источник); null — весь видимый срез. */
@@ -53,6 +61,19 @@ export interface ProjectListFilter {
   search?: string;
   visibility?: 'open' | 'secret';
   status?: 'active' | 'completed' | 'archived';
+  /** Фильтр по типу проекта (#856). */
+  typeId?: string;
+  /** Фильтр по одному статусу маршрута (#856). */
+  stageId?: string;
+  /** Фильтр по набору статусов маршрута (#856). */
+  stageIds?: string[];
+  /** Фильтр системного архива (#856): exclude / only / all. */
+  archived?: ProjectArchivedFilter;
+  /** Серверная ось и направление сортировки (#856). */
+  sortBy?: ProjectSortField;
+  sortDir?: ProjectSortDir;
+  /** Упорядоченный каталог стадий для `sortBy = 'stage'` через `array_position` (I3). */
+  orderedStageIds?: readonly string[];
   portfolioId?: string;
   clientId?: string;
   memberId?: string;
@@ -63,6 +84,12 @@ export interface ProjectWriteData {
   description: string;
   color: string;
   typeId: string;
+  workflowId: string;
+  stageId: string;
+  systemState: string;
+  stateChangedAt?: Date;
+  status?: string;
+  completedAt?: Date | null;
   portfolioId: string | null;
   managerId: string;
   assistantIds: Prisma.InputJsonValue;

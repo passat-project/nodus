@@ -1,8 +1,12 @@
-import { Inject, Injectable, Optional } from '@nestjs/common';
-import type { CustomFieldValues } from '@nodus/contracts';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
+import { Permission, type CustomFieldValues } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
 import type { FormulaRecordData } from '../../custom-fields/ports/record-values.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import type {
@@ -17,6 +21,16 @@ import { RegistryRowsRepository, type RegistryRowRecord } from '../registry-rows
 
 /** Анонимный актор без прав: `viewScopeFor` отдаёт в `hiddenProjectIds` ровно все секретные проекты. */
 const PUBLIC_PROJECTS_PROBE = { id: '00000000-0000-0000-0000-000000000000', permissions: [] };
+
+/**
+ * Проба для изоляции `scope: 'project' | 'folder'` в общей выборке #635 (#856):
+ * `PROJECT_VIEW_SECRET` не прячет открытые задачи внутри собственного секретного проекта,
+ * но все `confidential`, `restricted`, личные и удалённые задачи попадают в `hiddenTaskIds`.
+ */
+const PROJECT_SCOPE_TASK_PROBE = {
+  id: '00000000-0000-0000-0000-000000000000',
+  permissions: [Permission.PROJECT_VIEW_SECRET],
+};
 
 /** Размер страницы keyset-обхода при выборке строк реестра для ВПР и общей выборки. */
 const FORMULA_SCAN_PAGE = 500;
@@ -58,6 +72,9 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
     private readonly access: RegistryAccessService,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
     @Optional() private readonly flags?: FeatureFlagService,
+    @Optional()
+    @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
+    private readonly cfRegistry?: CustomFieldRegistry,
   ) {}
 
   private async isModuleEnabled(): Promise<boolean> {
@@ -99,13 +116,36 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
       return toFormulaRecord(row);
     }
 
-    // Фоновый режим (без актора): только открытый неархивный реестр, без task/letter/node
-    // и без секретного проекта (SEC-1).
+    // Фоновый режим (без актора): только открытый неархивный реестр, без писем
+    // и без чужих секретных проектов (SEC-1). Привязка к задаче/папке разрешена лишь
+    // если строка принадлежит самому хосту (своя задача или папка без чужой задачи, #557).
     if (reg.archivedAt || parseRegistryAccess(reg.accessJson).view.mode !== 'all') return null;
-    if (row.taskId !== null || row.letterId !== null || row.nodeId !== null) return null;
+    if (row.letterId !== null) return null;
+    let isOwnHostRow = false;
+    if (row.taskId !== null || row.nodeId !== null) {
+      const refHost = opts?.refHost;
+      const ownTaskRow = refHost?.kind === 'task' && row.taskId === refHost.id;
+      const ownFolderRow =
+        row.taskId === null &&
+        row.nodeId !== null &&
+        refHost !== undefined &&
+        (refHost.kind === 'node' ? row.nodeId === refHost.id : row.nodeId === refHost.nodeId);
+      if (!ownTaskRow && !ownFolderRow) return null;
+      isOwnHostRow = true;
+    }
     if (row.projectId !== null) {
-      const secrets = await this.secretProjectIds();
-      if (!secrets || secrets.has(row.projectId)) return null;
+      const refHost = opts?.refHost;
+      // Внутри того же секретного проекта собственная строка задачи/папки доступна
+      // для фоновой материализации формул (например «Номер в книге», #557).
+      const sameSecretHost =
+        isOwnHostRow &&
+        refHost !== undefined &&
+        refHost.kind !== 'letter' &&
+        refHost.projectId === row.projectId;
+      if (!sameSecretHost) {
+        const secrets = await this.secretProjectIds();
+        if (!secrets || secrets.has(row.projectId)) return null;
+      }
     }
     return toFormulaRecord(row);
   }
@@ -156,7 +196,13 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
     }
 
     const hostProject = host.hostKind === 'project' ? host.hostId : host.projectId;
-    const predicate = await this.buildRowPredicate(registryId, scope, hostProject, opts);
+    const predicate = await this.buildRowPredicate(
+      registryId,
+      scope,
+      hostProject,
+      host.hostKind,
+      opts,
+    );
     if (!predicate) return [];
 
     // Потолок сканирования (защита от DoS при множестве скрытых строк).
@@ -193,6 +239,15 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
     if (!(await this.isModuleEnabled())) return [];
     const reg = await this.registries.findById(registryId, tx);
     if (!reg || reg.archivedAt) return [];
+    // Определяем атрибут-номер строки: заголовочное поле реестра либо первый счётчик (#557).
+    let numberFieldId = reg.titleFieldId;
+    if (!numberFieldId && this.cfRegistry) {
+      const defs = await this.cfRegistry.definitions(
+        { target: { kind: 'registry_kind', id: registryId } },
+        tx,
+      );
+      numberFieldId = defs.find((d) => d.type === 'counter')?.id ?? null;
+    }
     const rows = await this.rows.findActiveInScope(
       { registryId, nodeId, limit: FORMULA_SCAN_PAGE, orderDir: 'desc' },
       tx,
@@ -203,18 +258,24 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
       // Защита от утечки контекста писем и конфиденциальных/ограниченных задач.
       if (row.letterId !== null) continue;
       if (row.taskId !== null && !openTaskIds.has(row.taskId)) continue;
+      const customFields =
+        row.customFields && typeof row.customFields === 'object' && !Array.isArray(row.customFields)
+          ? (row.customFields as Record<string, unknown>)
+          : {};
+      const rawNum = numberFieldId ? customFields[numberFieldId] : null;
+      const number =
+        typeof rawNum === 'string' && rawNum.trim().length > 0
+          ? rawNum.trim()
+          : typeof rawNum === 'number'
+            ? String(rawNum)
+            : null;
       result.push({
         id: row.id,
         registryId: row.registryId,
-        number: null,
+        number,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
-        customFields:
-          row.customFields &&
-          typeof row.customFields === 'object' &&
-          !Array.isArray(row.customFields)
-            ? (row.customFields as Record<string, unknown>)
-            : {},
+        customFields,
       });
     }
     return result;
@@ -225,6 +286,7 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
     registryId: string,
     scope: 'self' | 'folder' | 'project' | 'all',
     hostProject: string | null,
+    hostKind: RegistryLookupHostContext['hostKind'],
     opts?: RegistryFormulaReadOptions,
   ): Promise<((row: RegistryRowRecord) => boolean) | null> {
     if (opts?.unrestricted) {
@@ -235,6 +297,23 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
           row.taskId === null &&
           row.letterId === null &&
           row.nodeId === null;
+      }
+      const isolateProjectOrNodeScope =
+        scope === 'project' ||
+        scope === 'folder' ||
+        (scope === 'self' && (hostKind === 'project' || hostKind === 'node'));
+      if (opts.isolateHostProject && isolateProjectOrNodeScope) {
+        // Изоляция оракула по строкам реестра, привязанным к письмам или конфиденциальным/restricted задачам (#856).
+        const visibility = await this.access.resolveVisibilityFilter(PROJECT_SCOPE_TASK_PROBE, {
+          registryId,
+        });
+        const hiddenTasks = new Set(visibility?.hiddenTaskIds ?? []);
+        return (row) => {
+          if (row.projectId !== null && row.projectId !== hostProject) return false;
+          if (row.letterId !== null) return false;
+          if (row.taskId !== null && hiddenTasks.has(row.taskId)) return false;
+          return true;
+        };
       }
       return () => true;
     }

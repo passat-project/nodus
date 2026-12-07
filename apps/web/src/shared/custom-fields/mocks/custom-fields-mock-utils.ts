@@ -51,7 +51,11 @@ function dto(definition: CustomFieldDefinition): CustomFieldDefinition {
   // видов; сервер считает то же по привязкам типов.
   const categories = new Set<'task' | 'letter'>();
   for (const type of mockTypes) {
-    if (type.archivedAt === null && definition.bindings.processTypeIds.includes(type.id)) {
+    if (
+      type.archivedAt === null &&
+      definition.bindings.processTypeIds.includes(type.id) &&
+      (type.category === 'task' || type.category === 'letter')
+    ) {
       categories.add(type.category);
     }
   }

@@ -13,6 +13,12 @@ export interface FieldBindingTarget {
   name: string;
   /** Архивный вид допустим в привязке: формы архивных видов живут. */
   archived: boolean;
+  /** Маршрут типа проекта (`workflows.id`, #856); задан только у `projectTypes()`. */
+  workflowId?: string;
+  /** Идентификаторы показателей вида папки (`node_kinds.config.indicators`, #557). */
+  indicatorIds?: readonly string[];
+  /** Привязка показателей реестрового источника `indicatorId → registryId` (для контроля прав). */
+  indicatorRegistryIds?: Readonly<Record<string, string>>;
 }
 
 export interface FieldBindingTargetReader {

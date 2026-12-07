@@ -47,6 +47,10 @@ function makeProvider(
     accessJson: DEFAULT_REGISTRY_ACCESS as never,
     formJson: { fields: [] } as never,
     titleFieldId: FIELD_ID,
+    code: null,
+    appendOnly: false,
+    customizedAt: null,
+    catalogRevision: 0,
     archivedAt: null,
     createdBy: VIA.actorId,
     createdAt: NOW,
@@ -295,5 +299,27 @@ describe('RegistryStepWriterProvider (#636)', () => {
     expect(
       await noAccess.provider.updateMatchingRowsFromStep({} as TransactionClient, lookup),
     ).toEqual([]);
+  });
+
+  it('scope=all и scope=ref_field из проекта не затрагивают общепортальные строки', async () => {
+    const row = { ...makeRow('00000000-0000-4000-8000-000000000088', 'Публ'), projectId: null };
+    const { provider, rows } = makeProvider({ rows: [row] });
+    const base = {
+      registryId: REG_ID,
+      where: [],
+      match: 'all' as const,
+      values: { [FIELD_ID]: 'X' },
+      context: CTX,
+    };
+    const tx = {} as TransactionClient;
+    expect(await provider.updateMatchingRowsFromStep(tx, { ...base, scope: 'all' })).toEqual([]);
+    expect(
+      await provider.updateMatchingRowsFromStep(tx, {
+        ...base,
+        scope: 'ref_field',
+        refRowId: row.id,
+      }),
+    ).toEqual([]);
+    expect(rows.updateCustomFields).not.toHaveBeenCalled();
   });
 });

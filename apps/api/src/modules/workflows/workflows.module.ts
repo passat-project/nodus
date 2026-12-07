@@ -18,6 +18,9 @@ import {
   LetterUpdatedRuleHandler,
   NodeCreatedRuleHandler,
   NodeUpdatedRuleHandler,
+  ProjectCreatedRuleHandler,
+  ProjectStageChangedRuleHandler,
+  ProjectUpdatedRuleHandler,
   RegistryRowCreatedRuleHandler,
   RegistryRowDeletedRuleHandler,
   RegistryRowUpdatedRuleHandler,
@@ -105,6 +108,10 @@ import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.mo
     LetterReceivedRuleHandler,
     LetterStageChangedRuleHandler,
     LetterUpdatedRuleHandler,
+    // События проектов (#856): создание, смена стадии маршрута и правка полей.
+    ProjectCreatedRuleHandler,
+    ProjectStageChangedRuleHandler,
+    ProjectUpdatedRuleHandler,
     // События дерева проекта (#448/#38): хозяин правила — папка вида.
     NodeCreatedRuleHandler,
     NodeUpdatedRuleHandler,

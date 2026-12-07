@@ -9,8 +9,14 @@ import type { StepFieldValues } from '../../../../core/ports/workflow-step-targe
 import type { CustomFieldRegistry } from '../../../custom-fields/ports/custom-field-registry.port.js';
 import { formulaHostFromSnapshot } from '../../../custom-fields/ports/condition-records.port.js';
 import type { FormulaCells } from '../../../custom-fields/ports/formula-cells.port.js';
-import { companyDayEnd } from '../../../../core/time/company-time.js';
-import { NIL_ACTOR_ID, isDeadline, isLetterSystemField, isPriority } from './step-field-values.js';
+import { companyDate, companyDayEnd } from '../../../../core/time/company-time.js';
+import {
+  NIL_ACTOR_ID,
+  isDeadline,
+  isIsoDate,
+  isLetterSystemField,
+  isPriority,
+} from './step-field-values.js';
 import type { StepFieldWrite } from '@nodus/contracts';
 import type { StepRunContext } from './step-runner.service.js';
 
@@ -31,7 +37,7 @@ export async function stepWriteValues(
   deps: StepWriteValuesDeps,
   tx: TransactionClient,
   writes: readonly StepFieldWrite[],
-  ctx: Pick<StepRunContext, 'host' | 'actor' | 'trustHost'>,
+  ctx: Pick<StepRunContext, 'host' | 'triggerHost' | 'state' | 'actor' | 'trustHost'>,
 ): Promise<StepFieldValues> {
   if (writes.length === 0) return {};
   const definitions = new Map(
@@ -43,8 +49,6 @@ export async function stepWriteValues(
   for (const write of writes) {
     const fieldId = customFieldIdOfKey(write.field);
     const definition = fieldId !== null ? definitions.get(fieldId) : undefined;
-    // Кастомный атрибут могли удалить после настройки кнопки/правила (BIZ-14):
-    // пропускаем запись в удалённое поле с предупреждением, чтобы не ломать переход 422.
     if (fieldId !== null && !definition) {
       stepWriteLogger.warn(
         `Пропущена запись в удалённый атрибут ${fieldId} при выполнении шага для ${ctx.host.kind}:${ctx.host.id}`,
@@ -55,18 +59,26 @@ export async function stepWriteValues(
     if (write.value.kind === 'value') {
       value = write.value.value;
     } else if (write.value.kind === 'actor') {
-      // «Нажавший» (#463): у правила — его владелец; системный актор
-      // человеком не является — поле очищается не им, а отказом шага.
       if (!ctx.actor.id || ctx.actor.id === NIL_ACTOR_ID) {
         throw await deps.fail('field_invalid');
       }
       value = ctx.actor.id;
+    } else if (write.value.kind === 'today') {
+      value = companyDate(new Date());
+    } else if (write.value.kind === 'self_ref') {
+      value = ctx.host.id;
+    } else if (write.value.kind === 'previous_step_record') {
+      const prevId = ctx.state?.lastCreatedTask?.id;
+      if (!prevId) throw await deps.fail('field_invalid');
+      value = prevId;
     } else {
-      const hostData = formulaHostFromSnapshot(ctx.host);
-      const computed = await deps.cells.evaluate(ctx.host.kind, ctx.host.id, write.value.formula, {
+      const evalHost =
+        write.value.source === 'trigger' && ctx.triggerHost ? ctx.triggerHost : ctx.host;
+      const hostData = formulaHostFromSnapshot(evalHost);
+      const computed = await deps.cells.evaluate(evalHost.kind, evalHost.id, write.value.formula, {
         actor: ctx.actor,
         tx,
-        ...(ctx.trustHost ? { trustHost: true } : {}),
+        ...(ctx.trustHost || write.value.source === 'trigger' ? { trustHost: true } : {}),
         ...(definition ? { fieldId: definition.id, fieldType: definition.type } : {}),
         ...(hostData ? { hostData } : {}),
       });
@@ -86,6 +98,7 @@ export async function stepWriteValues(
     if (fieldId !== null) customFields[fieldId] = value;
     else if (write.field === 'deadline' && isDeadline(value)) result.deadline = value;
     else if (write.field === 'priority' && isPriority(value)) result.priority = value;
+    else if (write.field === 'endDate' && isIsoDate(value)) system.endDate = value;
     else if (isLetterSystemField(write.field) && (value === null || typeof value === 'string')) {
       system[write.field] = value;
     } else throw await deps.fail('field_invalid');

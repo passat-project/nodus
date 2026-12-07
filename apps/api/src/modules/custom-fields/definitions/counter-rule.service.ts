@@ -25,10 +25,10 @@ import { DefinitionsRepository } from './definitions.repository.js';
 /** Хост привязки: тип процесса — по категории, тип проекта, вид папки и реестр — свои. */
 function hostOfBinding(
   targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
-  category: 'task' | 'letter' | null,
+  category: 'task' | 'letter' | 'project' | null,
 ): NumberHostKind {
   if (targetKind === 'node_kind') return 'node';
-  if (targetKind === 'project_type') return 'project';
+  if (targetKind === 'project_type' || category === 'project') return 'project';
   if (targetKind === 'registry_kind') return 'registry_row';
   return category === 'letter' ? 'letter' : 'task';
 }

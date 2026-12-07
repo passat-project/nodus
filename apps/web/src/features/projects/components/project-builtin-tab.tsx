@@ -27,7 +27,7 @@ export function ProjectBuiltinTab({
         <StructureTab
           projectId={project.id}
           canManage={project.access.canManage}
-          readOnly={project.status === 'archived'}
+          readOnly={project.archivedAt !== null}
         />
       );
     case 'tasks':

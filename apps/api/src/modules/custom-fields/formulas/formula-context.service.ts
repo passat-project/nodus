@@ -336,13 +336,19 @@ export class FormulaContextService {
     tx: TransactionClient | undefined,
     cache: FormulaContextCache,
     asHost = false,
+    refHost?: RecordReadOptions['refHost'],
   ): Promise<FormulaRecordData | null> {
-    const key = `${kind}:${id}:${actor?.id ?? '-'}:${asHost ? 'h' : 's'}`;
+    const refKey = refHost ? `${refHost.kind}:${refHost.id}` : '-';
+    const key = `${kind}:${id}:${actor?.id ?? '-'}:${asHost ? 'h' : 's'}:${refKey}`;
     const cached = cache.records.get(key);
     if (cached) return cached;
     const opts: RecordReadOptions | undefined =
-      actor || asHost
-        ? { ...(actor ? { actor } : {}), ...(asHost ? { asHost: true } : {}) }
+      actor || asHost || refHost
+        ? {
+            ...(actor ? { actor } : {}),
+            ...(asHost ? { asHost: true } : {}),
+            ...(refHost ? { refHost } : {}),
+          }
         : undefined;
     const promise = this.reader.record(kind, id, opts, tx);
     cache.records.set(key, promise);

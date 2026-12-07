@@ -31,7 +31,6 @@ import {
   projectHistoryEntrySchema,
   projectListItemSchema,
   projectSecretPreviewSchema,
-  projectStatusBodySchema,
   projectTransferBodySchema,
   updateProjectBodySchema,
   type AuthUser,
@@ -45,7 +44,6 @@ import {
   type ProjectHistoryEntry,
   type ProjectListItem,
   type ProjectSecretPreview,
-  type ProjectStatusBody,
   type ProjectTransferBody,
   type UpdateProjectBody,
 } from '@nodus/contracts';
@@ -232,26 +230,38 @@ export class ProjectsController {
     return this.projects.update(user, id, dto);
   }
 
-  @Post(':id/status')
+  @Post(':id/archive')
   @HttpCode(200)
-  @Audit({ action: 'project.status', entity: 'project' })
+  @Audit({ action: 'project.archive', entity: 'project' })
   @ApiParam({ name: 'id', description: 'UUID проекта', schema: { type: 'string', format: 'uuid' } })
   @ApiOperation({
-    summary: 'Статусные действия: завершение — метка, архив — заморозка, возврат — руководитель',
+    summary: 'Отправить завершённый проект в системный архив (руководство или project.manage)',
   })
   @ApiOkResponse({ standardSchema: projectDetailSchema })
-  @ApiErrors(400, 401, 403, 404, 422)
+  @ApiErrors(400, 401, 403, 404, 409, 422)
   @ApiIdempotencyKey()
-  setStatus(
+  archive(
     @Param('id', new ZodValidationPipe(idParamSchema)) id: string,
-    @Body({
-      schema: projectStatusBodySchema,
-      pipes: [new ZodValidationPipe(projectStatusBodySchema)],
-    })
-    dto: ProjectStatusBody,
     @GetUser() user: AuthUser,
   ): Promise<ProjectDetail> {
-    return this.lifecycle.setStatus(user, id, dto.status);
+    return this.lifecycle.archive(user, id);
+  }
+
+  @Post(':id/unarchive')
+  @HttpCode(200)
+  @Audit({ action: 'project.unarchive', entity: 'project' })
+  @ApiParam({ name: 'id', description: 'UUID проекта', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({
+    summary: 'Вернуть проект из системного архива (руководитель или project.manage)',
+  })
+  @ApiOkResponse({ standardSchema: projectDetailSchema })
+  @ApiErrors(400, 401, 403, 404, 409)
+  @ApiIdempotencyKey()
+  unarchive(
+    @Param('id', new ZodValidationPipe(idParamSchema)) id: string,
+    @GetUser() user: AuthUser,
+  ): Promise<ProjectDetail> {
+    return this.lifecycle.unarchive(user, id);
   }
 
   @Post(':id/transfer')

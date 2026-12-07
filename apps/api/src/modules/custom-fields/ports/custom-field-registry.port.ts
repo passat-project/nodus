@@ -142,6 +142,18 @@ export interface CustomFieldRegistry {
     tx?: TransactionClient,
   ): Promise<void>;
 
+  /** Идемпотентная допривязка атрибутов каталога с опциональными `numberOnCreate`
+   *  и `defaultFormula` (#557): не перезаписывает уже настроенную формулу. */
+  ensureBindingConfigs?(
+    target: RegistryTarget,
+    configs: readonly {
+      fieldId: string;
+      numberOnCreate?: boolean;
+      defaultFormula?: unknown;
+    }[],
+    tx?: TransactionClient,
+  ): Promise<void>;
+
   /** Копирует привязки места вместе с `defaultFormula` и `numberOnCreate` при копировании типа. */
   copyPlaceBindings?(from: PlaceTarget, to: PlaceTarget, tx?: TransactionClient): Promise<void>;
 }

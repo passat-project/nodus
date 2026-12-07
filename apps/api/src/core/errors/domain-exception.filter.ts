@@ -194,6 +194,12 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   // понятной причиной, а не общая валидация формы.
   [ErrorCode.PROJECT_MEMBER_HAS_TASKS]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.PROJECT_MEMBER_ALREADY_PARTICIPANT]: HttpStatus.UNPROCESSABLE_ENTITY,
+  // Маршрут и системный архив проекта (#856): архивный/незавершённый — 422,
+  // повторная архивация или возврат неархивного — 409 Conflict.
+  [ErrorCode.PROJECT_ARCHIVED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.PROJECT_NOT_COMPLETED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.PROJECT_ALREADY_ARCHIVED]: HttpStatus.CONFLICT,
+  [ErrorCode.PROJECT_NOT_ARCHIVED]: HttpStatus.CONFLICT,
   [ErrorCode.DICTIONARY_SYSTEM_LOCKED]: HttpStatus.CONFLICT,
   [ErrorCode.DICTIONARY_ITEM_NAME_TAKEN]: HttpStatus.CONFLICT,
   // Права доступа модулей (#379, ADR-0034): неизменяемая роль администратора —
@@ -270,6 +276,11 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.REGISTRY_ARCHIVED]: HttpStatus.CONFLICT,
   [ErrorCode.REGISTRY_FIELDS_REQUIRED]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.REGISTRY_SCOPE_FORBIDDEN]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.REGISTRY_APPEND_ONLY]: HttpStatus.CONFLICT,
+  [ErrorCode.REGISTRY_ROW_ANNULLED]: HttpStatus.CONFLICT,
+  [ErrorCode.TASK_PARENT_CLOSED]: HttpStatus.CONFLICT,
+  [ErrorCode.TASK_CLOSED_TYPE_CHANGE]: HttpStatus.CONFLICT,
+  [ErrorCode.STAGE_FIELD_READ_ONLY]: HttpStatus.UNPROCESSABLE_ENTITY,
 };
 
 /** Код для HTTP-исключений Nest/Fastify (400 у нас — всегда валидация входа). */

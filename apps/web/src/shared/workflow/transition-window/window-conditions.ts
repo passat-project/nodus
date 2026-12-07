@@ -37,6 +37,8 @@ function fieldsFilled(
         return draft.fields.description.trim().length > 0;
       case 'deadline':
         return draft.fields.deadline !== null;
+      case 'endDate':
+        return Boolean(draft.fields.endDate);
       case 'assignee':
         return draft.fields.assigneeId !== null;
       case 'plannedMinutes':

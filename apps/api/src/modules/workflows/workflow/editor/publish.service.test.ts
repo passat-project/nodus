@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, Permission } from '@nodus/contracts';
 
 import type { PublishWorkflowBody, WorkflowDocument } from '@nodus/contracts';
 import { parseRules } from '../transition-rules.js';
@@ -17,7 +17,12 @@ const S3 = '00000000-0000-4000-8000-000000000003';
 const T1 = '00000000-0000-4000-8000-000000000011';
 const T2 = '00000000-0000-4000-8000-000000000012';
 const CREATED = '00000000-0000-4000-8000-0000000000dd';
-const USER = { id: 'u1', email: 'a@b.c', displayName: 'A', permissions: [] } as never;
+const USER = {
+  id: 'u1',
+  email: 'a@b.c',
+  displayName: 'A',
+  permissions: [Permission.WORKFLOW_MANAGE],
+} as never;
 
 const rules = (extra: Record<string, unknown> = {}) =>
   parseRules({
@@ -312,15 +317,12 @@ describe('WorkflowEditorService.publish (#378)', () => {
       WID,
       body({ document: doc, migrations: [{ fromStageId: S3, toStageId: S1 }] }),
     );
-    const saved = (
-      calls.workflowUpdate.mock.calls.at(-1) as unknown as [
-        {
-          data: {
-            layout: { stages: Record<string, unknown>; transitions: Record<string, unknown> };
-          };
-        },
-      ]
-    )[0].data.layout;
+    type SavedCall = [
+      {
+        data: { layout: { stages: Record<string, unknown>; transitions: Record<string, unknown> } };
+      },
+    ];
+    const saved = (calls.workflowUpdate.mock.calls.at(-1) as unknown as SavedCall)[0].data.layout;
     expect(saved.stages[S1]).toEqual({ x: 500, y: 60 });
     expect(saved.transitions[T1]).toEqual({ labelT: 0.7 });
     // Место новой стадии — из документа публикации (new:ctrl → uuid).

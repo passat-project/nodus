@@ -7,6 +7,7 @@ import {
   DICTIONARY_CATALOG_EVENTS,
   DIRECTORY_EVENTS,
   HOME_BROADCAST_EVENTS,
+  NOTIFICATION_EVENTS,
   PROJECT_AUDIENCE_EVENTS,
   PROJECT_CATALOG_EVENTS,
   WORKFLOW_CATALOG_EVENTS,
@@ -14,6 +15,7 @@ import {
 } from '@nodus/contracts';
 
 import type { MembershipStore } from './membership.ts';
+import { routeNotificationDispatchBatch } from './route-notification-batch.ts';
 import { convRoom, PRESENCE_ROOM, revokeConvRoom, userRoom } from './rooms.ts';
 
 /** Деактивация сотрудника (directory, payload `{ userId }`) — каталог contracts. */
@@ -148,6 +150,12 @@ export async function routeEnvelope(
       io.to(room).emit('auth:reauth', { reason: 'role_access_changed' });
       io.in(room).disconnectSockets(true);
     }
+    return;
+  }
+
+  if (envelope.type === NOTIFICATION_EVENTS.DISPATCH_BATCH) {
+    // #1278/#1281: пакетный fan-out — разворот в штатные `notification.dispatch_requested`.
+    routeNotificationDispatchBatch(io, envelope, payload, withoutAudience);
     return;
   }
 

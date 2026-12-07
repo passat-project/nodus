@@ -327,6 +327,8 @@ export const folderListItemSchema = z.object({
   parentId: z.uuid().nullable(),
   kindId: z.uuid(),
   name: z.string(),
+  /** Вычисленная подпись папки по шаблону вида (`titleFormula`), если задана (#557). */
+  displayTitle: z.string().optional(),
   code: z.string().nullable(),
   customFields: customFieldValuesSchema,
   /** Материализованные показатели папки (#865, ADR-0042): только чтение. */

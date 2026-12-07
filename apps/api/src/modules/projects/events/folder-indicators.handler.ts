@@ -5,6 +5,7 @@ import {
   TASK_EVENTS,
   WORKFLOW_EVENTS,
   projectNodeKindChangedPayloadSchema,
+  registryRowAnnulledEventPayloadSchema,
   registryRowCreatedEventPayloadSchema,
   registryRowDeletedEventPayloadSchema,
   registryRowUpdatedEventPayloadSchema,
@@ -188,19 +189,31 @@ export class TaskDeletedFolderIndicatorsHandler {
   }
 }
 
+/** Списание времени на задаче обновляет сводку часов по папке (#557). */
+@Injectable()
+export class TaskTimeLoggedFolderIndicatorsHandler {
+  static readonly eventType = TASK_EVENTS.TIME_LOGGED;
+  constructor(private readonly runner: FolderIndicatorsEventRunner) {}
+  async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    const parsed = taskEventBaseSchema.safeParse(event.payload);
+    if (!parsed.success) return;
+    await this.runner.recalcForTask(parsed.data.taskId, [], event.actorId ?? null);
+  }
+}
+
 @Injectable()
 export class RegistryRowCreatedFolderIndicatorsHandler {
   static readonly eventType = REGISTRY_EVENTS.ROW_CREATED;
   constructor(private readonly runner: FolderIndicatorsEventRunner) {}
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    const parsed = registryRowCreatedEventPayloadSchema.safeParse(event.payload);
-    if (!parsed.success) return;
-    await this.runner.recalcForRegistryRow(
-      parsed.data.registryId,
-      parsed.data.nodeId,
-      parsed.data.projectId,
-      event.actorId ?? null,
-    );
+    const p = registryRowCreatedEventPayloadSchema.safeParse(event.payload);
+    if (p.success)
+      await this.runner.recalcForRegistryRow(
+        p.data.registryId,
+        p.data.nodeId,
+        p.data.projectId,
+        event.actorId ?? null,
+      );
   }
 }
 
@@ -209,14 +222,14 @@ export class RegistryRowUpdatedFolderIndicatorsHandler {
   static readonly eventType = REGISTRY_EVENTS.ROW_UPDATED;
   constructor(private readonly runner: FolderIndicatorsEventRunner) {}
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    const parsed = registryRowUpdatedEventPayloadSchema.safeParse(event.payload);
-    if (!parsed.success) return;
-    await this.runner.recalcForRegistryRow(
-      parsed.data.registryId,
-      parsed.data.nodeId,
-      parsed.data.projectId,
-      event.actorId ?? null,
-    );
+    const p = registryRowUpdatedEventPayloadSchema.safeParse(event.payload);
+    if (p.success)
+      await this.runner.recalcForRegistryRow(
+        p.data.registryId,
+        p.data.nodeId,
+        p.data.projectId,
+        event.actorId ?? null,
+      );
   }
 }
 
@@ -225,14 +238,31 @@ export class RegistryRowDeletedFolderIndicatorsHandler {
   static readonly eventType = REGISTRY_EVENTS.ROW_DELETED;
   constructor(private readonly runner: FolderIndicatorsEventRunner) {}
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    const parsed = registryRowDeletedEventPayloadSchema.safeParse(event.payload);
-    if (!parsed.success) return;
-    await this.runner.recalcForRegistryRow(
-      parsed.data.registryId,
-      parsed.data.nodeId,
-      parsed.data.projectId,
-      event.actorId ?? null,
-    );
+    const p = registryRowDeletedEventPayloadSchema.safeParse(event.payload);
+    if (p.success)
+      await this.runner.recalcForRegistryRow(
+        p.data.registryId,
+        p.data.nodeId,
+        p.data.projectId,
+        event.actorId ?? null,
+      );
+  }
+}
+
+/** Аннулирование строки реестра исключает её из показателей папки (#557). */
+@Injectable()
+export class RegistryRowAnnulledFolderIndicatorsHandler {
+  static readonly eventType = REGISTRY_EVENTS.ROW_ANNULLED;
+  constructor(private readonly runner: FolderIndicatorsEventRunner) {}
+  async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    const p = registryRowAnnulledEventPayloadSchema.safeParse(event.payload);
+    if (p.success)
+      await this.runner.recalcForRegistryRow(
+        p.data.registryId,
+        p.data.nodeId,
+        p.data.projectId,
+        event.actorId ?? null,
+      );
   }
 }
 

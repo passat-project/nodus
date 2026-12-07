@@ -35,6 +35,8 @@ export interface ProcessSourceEmbedResult {
   embedded: number;
   skipped: number;
   deleted: number;
+  /** Признак оставшейся работы (fair-бюджет, лаг проекции или append-only TOCTOU, #1278). */
+  hasMore?: boolean;
 }
 
 /** Максимальное число автоматических перезапусков при конкурентном изменении документа во время расчёта векторов. */

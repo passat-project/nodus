@@ -71,7 +71,7 @@ export class ProjectNodeKindsController {
   @ApiCreatedResponse({ standardSchema: nodeKindSchema })
   @ApiErrors(400, 401, 403, 404, 409)
   @ApiIdempotencyKey()
-  nodeKindCreate(
+  async nodeKindCreate(
     @Body({
       schema: nodeKindCreateBodySchema,
       pipes: [new ZodValidationPipe(nodeKindCreateBodySchema)],
@@ -79,7 +79,8 @@ export class ProjectNodeKindsController {
     dto: NodeKindCreateBody,
     @GetUser() user: AuthUser,
   ): Promise<NodeKind> {
-    return this.nodeKinds.create(dto, user.id);
+    const created = await this.nodeKinds.create(dto, user);
+    return (await this.indicatorHydrator.sanitizeKindsForUser(user, [created]))[0]!;
   }
 
   @Patch('projects/node-kinds/:id')
@@ -92,7 +93,7 @@ export class ProjectNodeKindsController {
   @ApiOkResponse({ standardSchema: nodeKindSchema })
   @ApiErrors(400, 401, 403, 404, 409, 422)
   @ApiIdempotencyKey()
-  nodeKindUpdate(
+  async nodeKindUpdate(
     @Param('id', new ZodValidationPipe(idParamSchema)) id: string,
     @Body({
       schema: nodeKindUpdateBodySchema,
@@ -101,7 +102,8 @@ export class ProjectNodeKindsController {
     dto: NodeKindUpdateBody,
     @GetUser() user: AuthUser,
   ): Promise<NodeKind> {
-    return this.nodeKinds.update(id, dto, user.id);
+    const updated = await this.nodeKinds.update(id, dto, user);
+    return (await this.indicatorHydrator.sanitizeKindsForUser(user, [updated]))[0]!;
   }
 
   @Delete('projects/node-kinds/:id')
@@ -111,11 +113,12 @@ export class ProjectNodeKindsController {
   @ApiOperation({ summary: 'Архивировать вид папки (папки такого вида больше не создаются)' })
   @ApiOkResponse({ standardSchema: nodeKindSchema })
   @ApiErrors(400, 401, 403, 404)
-  nodeKindArchive(
+  async nodeKindArchive(
     @Param('id', new ZodValidationPipe(idParamSchema)) id: string,
     @GetUser() user: AuthUser,
   ): Promise<NodeKind> {
-    return this.nodeKinds.archive(id, user.id);
+    const archived = await this.nodeKinds.archive(id, user.id);
+    return (await this.indicatorHydrator.sanitizeKindsForUser(user, [archived]))[0]!;
   }
 
   @Post('projects/node-kinds/:id/restore')
@@ -126,10 +129,11 @@ export class ProjectNodeKindsController {
   @ApiOkResponse({ standardSchema: nodeKindSchema })
   @ApiErrors(400, 401, 403, 404)
   @ApiIdempotencyKey()
-  nodeKindRestore(
+  async nodeKindRestore(
     @Param('id', new ZodValidationPipe(idParamSchema)) id: string,
     @GetUser() user: AuthUser,
   ): Promise<NodeKind> {
-    return this.nodeKinds.restore(id, user.id);
+    const restored = await this.nodeKinds.restore(id, user.id);
+    return (await this.indicatorHydrator.sanitizeKindsForUser(user, [restored]))[0]!;
   }
 }
