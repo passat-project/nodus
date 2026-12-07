@@ -12,6 +12,20 @@
   html[data-keyboard-open]:not([data-desktop-shell]) [data-mobile-floating-timer] {
     display: none;
   }
+  /* На телефоне пассивные зелёные подтверждения без кнопки действия не мелькают даже на 1 кадр,
+     а верхняя системная плашка ошибок/подсказок оформлена компактно под статусбаром (#1283). */
+  html:not([data-desktop-shell])
+    [data-sonner-toaster]
+    [data-sonner-toast][data-type='success']:not(:has([data-button])) {
+    display: none !important;
+  }
+  html:not([data-desktop-shell]) [data-sonner-toaster] [data-sonner-toast] {
+    border-radius: 14px;
+    padding: 10px 14px;
+    font-size: 13.5px;
+    line-height: 1.35;
+    box-shadow: 0 8px 24px -6px rgb(0 0 0 / 0.18);
+  }
 
   html:not([data-desktop-shell]) [data-slot='switch'] {
     width: 44px;

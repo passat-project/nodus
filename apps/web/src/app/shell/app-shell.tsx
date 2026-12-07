@@ -3,7 +3,6 @@ import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import type { OpenLetterEvent } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Skeleton } from '@nodus/ui/components/skeleton';
-import { Toaster } from '@nodus/ui/components/sonner';
 import { TooltipProvider } from '@nodus/ui/components/tooltip';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -46,6 +45,7 @@ import { PopupDebugBadge } from '../../shared/desktop/popup-diagnostics-badge.js
 import { FileServersSync } from '../../features/settings/components/file-servers-sync.js';
 import { CircuitFrame } from './circuit-frame.js';
 import { CardStackHost } from './card-stack-host.js';
+import { AppToaster } from './app-toaster.js';
 import { EdgeScrollbar } from './edge-scrollbar.js';
 import { LiveGraph } from './live-graph.js';
 import { startLayoutJitterLogger } from './layout-jitter-logger.js';
@@ -355,7 +355,7 @@ export function AppShell() {
           действия, выдающие номер (кнопка процесса, создание, смена типа). */}
         <NumberConfirmHost />
         <AttachmentViewer stripW={viewerStripW} />
-        <Toaster richColors theme={theme} />
+        <AppToaster theme={theme} isMobile={isMobile} />
       </TooltipProvider>
     </MobileChatLayout>
   );
