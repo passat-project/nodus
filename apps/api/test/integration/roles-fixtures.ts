@@ -76,9 +76,11 @@ export async function setupRolesFixture() {
     skipDuplicates: true,
   });
 
-  // #946: актор структурных правок, которого тесты НЕ назначают главой/замом.
-  // Перевод обесценивает access-токен сотрудника (directory.user.updated +
-  // departmentId, #866) — актор-субъект ловил бы 401 посреди набора.
+  // #946: актор структурных правок. По умолчанию тесты НЕ назначают его
+  // главой/замом: перевод обесценивает access-токен (directory.user.updated +
+  // departmentId, #866) — актор-субъект ловил бы 401 посреди набора. Набор,
+  // который всё же назначает его главой (проверка частичной правки #492),
+  // обязан не звать его API после назначения.
   const structureAdmin = await prisma.user.create({
     data: {
       email: `structure-admin-${runId}@test.local`,
@@ -141,8 +143,6 @@ export async function setupRolesFixture() {
     adminRoleId: admin.id,
     roleIds,
     api: chat.api,
-    /** Пересобрать access-токен по фактическим правам (после смены ролей). */
-    mint,
     /** Роль прогона через POST (боевой путь создания). */
     async createRole(name: string, permissions: Permission[]): Promise<string> {
       const response = await chat.api(fixture.users.manager, 'POST', '/directory/roles', {

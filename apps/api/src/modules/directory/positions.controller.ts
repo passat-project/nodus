@@ -41,7 +41,7 @@ export class PositionsController {
 
   @Get()
   @RequirePermissions(Permission.DIRECTORY_READ)
-  @ApiOperation({ summary: 'Список должностей вида структуры' })
+  @ApiOperation({ summary: 'Список управленческих должностей' })
   @ApiOkResponse({ standardSchema: positionSchema, isArray: true })
   @ApiErrors(400, 401, 403)
   list(

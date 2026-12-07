@@ -45,8 +45,9 @@ let positionState = demoPositions;
 let userState = demoUserListItems;
 
 export const directoryHandlers = [
-  // Должности (#441/#433/#768): справочник должностей; юридические — legacy
-  // до contract-миграции. Удаление/переназначение — как на сервере.
+  // Должности (#441/#433/#768, #1060): только управленческий справочник;
+  // kind=legal отклоняется контрактом, как на сервере. Удаление/переназначение
+  // — как на сервере.
   http.get('/api/v1/directory/positions', ({ request }) => {
     const url = new URL(request.url);
     const query = positionListQuerySchema.safeParse(Object.fromEntries(url.searchParams));

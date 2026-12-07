@@ -5,12 +5,11 @@ import { departmentIds } from './org-ids.js';
 import { userIds } from './users.js';
 
 /**
- * Демо-оргструктура (#84, модель M2 #18). Управленческая: ПассатПроект →
- * [Проектное → BIM-отдел, Административное]; руководитель BIM-отдела
- * подчиняется главе «Проектного» — с #923 (ADR-0053) подчинённость производна
- * от дерева, ручных «мимо дерева» связей нет. Юридическая структура остаётся
- * только как legacy-каталог (сотрудники в ней не состоят, #1060): она не
- * определяет руководителей и не участвует в фильтрах.
+ * Демо-оргструктура (#84, модель M2 #18). Только управленческая (#1060):
+ * ПассатПроект → [Проектное → BIM-отдел, Административное]; руководитель
+ * BIM-отдела подчиняется главе «Проектного» — с #923 (ADR-0053) подчинённость
+ * производна от дерева, ручных «мимо дерева» связей нет. Юридические
+ * справочники удалены и в демо-данных не заводятся.
  */
 export const demoDepartments: Department[] = [
   {
@@ -51,30 +50,6 @@ export const demoDepartments: Department[] = [
     headId: userIds.karpovich,
     deputyIds: [],
     sortOrder: 1,
-    isActive: true,
-  },
-  {
-    id: departmentIds.legalCompany,
-    name: 'ПассатПроект',
-    kind: 'legal',
-    parentId: null,
-    // #1032: глава — отдельный человек: один сотрудник не может быть главой
-    // двух узлов (UNIQUE head_id на сервере, #817).
-    headId: userIds.voronina,
-    deputyIds: [],
-    sortOrder: 0,
-    isActive: true,
-  },
-  {
-    id: departmentIds.legalGip,
-    name: 'Группа ГИПов',
-    kind: 'legal',
-    parentId: departmentIds.legalCompany,
-    // #1032: у главы и зама юридического узла — свои места: они не занимают
-    // руководящие роли управленческой структуры (сервер: «одно место», #946).
-    headId: userIds.polomar,
-    deputyIds: [userIds.matorin],
-    sortOrder: 0,
     isActive: true,
   },
 ];

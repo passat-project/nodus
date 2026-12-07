@@ -64,11 +64,16 @@ describe('оргструктура: частичная правка (#492)', () 
   });
 
   afterAll(async () => {
+    // Назначение главы/зама переводит сотрудника и эмитит user.updated (#946) —
+    // события этих сотрудников тоже убираем, иначе на чистой БД остаются
+    // осиротевшие aggregate-записи.
+    const assignedUserIds = [f.users.structureAdmin.id, f.users.limited.id];
     await f.prisma.event.deleteMany({
       where: {
         OR: [
           { aggregateType: 'department', aggregateId: { in: departmentIds } },
           { aggregateType: 'position', aggregateId: { in: positionIds } },
+          { aggregateType: 'user', aggregateId: { in: assignedUserIds } },
         ],
       },
     });
@@ -102,6 +107,77 @@ describe('оргструктура: частичная правка (#492)', () 
     expect(error.details).toMatchObject({ id: child.id });
     const stored = await f.prisma.department.findUniqueOrThrow({ where: { id: child.id } });
     expect(stored.parentId).toBe(parent.id);
+  });
+
+  // Глава/зам назначаются из пользователей, чьи токены не нужны дальше:
+  // назначение в управленческий узел переводит сотрудника и отзывает его
+  // access-токен (#946/#866), а токен `f.users.employee` используется ниже
+  // в тесте «правка без права → 403».
+  it('переименование дочернего подразделения сохраняет родителя, руководителя, зама и порядок', async () => {
+    const parent = await createDepartment({ name: `Орг-родитель ${f.runId}`, kind: 'management' });
+    const child = await createDepartment({
+      name: `Орг-ребёнок ${f.runId}`,
+      parentId: parent.id,
+      kind: 'management',
+      headId: f.users.structureAdmin.id,
+      deputyIds: [f.users.limited.id],
+      sortOrder: 3,
+    });
+
+    const response = await patch(`/directory/departments/${child.id}`, {
+      name: `Орг-ребёнок новый ${f.runId}`,
+    });
+    expect(response.status).toBe(200);
+    const updated = departmentNodeSchema.parse(await response.json());
+
+    const expected = {
+      parentId: parent.id,
+      kind: 'management',
+      headId: f.users.structureAdmin.id,
+      deputyIds: [f.users.limited.id],
+      sortOrder: 3,
+    };
+    expect(updated).toMatchObject(expected);
+    const stored = await f.prisma.department.findUniqueOrThrow({
+      where: { id: child.id },
+      include: { deputies: { select: { userId: true } } },
+    });
+    expect(stored).toMatchObject({
+      parentId: parent.id,
+      kind: 'management',
+      headId: f.users.structureAdmin.id,
+      sortOrder: 3,
+    });
+    expect(stored.deputies.map((deputy) => deputy.userId)).toEqual([f.users.limited.id]);
+
+    expect(await lastEventPayload('department', child.id, 'directory.department.updated')).toEqual(
+      expect.objectContaining({ changedFields: ['name'] }),
+    );
+  });
+
+  it('явный headId: null снимает руководителя, не трогая родителя и порядок', async () => {
+    const parent = await createDepartment({ name: `Орг-корень ${f.runId}`, kind: 'management' });
+    const child = await createDepartment({
+      name: `Орг-снятие-главы ${f.runId}`,
+      parentId: parent.id,
+      kind: 'management',
+      headId: f.users.structureAdmin.id,
+      sortOrder: 5,
+    });
+
+    // parentId: null для управленческого узла запрещён (#982) — проверяет
+    // тест выше; здесь важен именно частичный PATCH одного поля (#492).
+    const response = await patch(`/directory/departments/${child.id}`, { headId: null });
+    expect(response.status).toBe(200);
+    departmentNodeSchema.parse(await response.json());
+
+    const stored = await f.prisma.department.findUniqueOrThrow({ where: { id: child.id } });
+    expect(stored).toMatchObject({
+      parentId: parent.id,
+      headId: null,
+      kind: 'management',
+      sortOrder: 5,
+    });
   });
 
   it('переименование управленческой должности сохраняет вид и порядок', async () => {
