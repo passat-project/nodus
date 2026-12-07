@@ -205,6 +205,31 @@ describe('applyOwnReadEvent — прочтение на другом устро�
     expect(listRow(client)).toMatchObject({ unreadCount: 8, myLastReadSeq: 16 });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.unreadSummary() });
   });
+
+  it('летящий список отменяется и переспрашивается — старый ответ не ложится (#771)', async () => {
+    const stale = { items: [row(CONV)], nextCursor: null };
+    const fresh = { items: [row(CONV, { unreadCount: 0, myLastReadSeq: 20 })], nextCursor: null };
+    let releaseStale: (value: Paginated<ConversationListItem>) => void = () => undefined;
+    const queryFn = vi.fn<() => Promise<Paginated<ConversationListItem>>>(
+      () =>
+        new Promise<Paginated<ConversationListItem>>((resolve) => {
+          releaseStale = resolve;
+        }),
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(chatKeys.conversations(), stale);
+    const observer = new QueryObserver(client, { queryKey: chatKeys.conversations(), queryFn });
+    const unsubscribe = observer.subscribe(() => undefined);
+
+    applyOwnReadEvent(client, { conversationId: CONV, upToSeq: 20, unreadCount: 0 });
+    queryFn.mockImplementation(() => Promise.resolve(fresh));
+    await vi.waitFor(() => expect(queryFn).toHaveBeenCalledTimes(2));
+
+    releaseStale(stale);
+    await Promise.resolve();
+    expect(listRow(client)).toMatchObject({ unreadCount: 0, myLastReadSeq: 20 });
+    unsubscribe();
+  });
 });
 
 describe('applyReadReceipt — отставший ответ списка (#1127)', () => {

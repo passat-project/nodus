@@ -130,7 +130,8 @@ export async function desktopDismissPopups(
 ): Promise<void> {
   const bridge = getDesktopBridge();
   if (!bridge) return;
-  await bridge.dismissPopups(conversationId, upToSeq);
+  if (upToSeq === undefined) await bridge.dismissPopups(conversationId);
+  else await bridge.dismissPopups(conversationId, upToSeq);
 }
 
 /**

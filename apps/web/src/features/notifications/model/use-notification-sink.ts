@@ -31,8 +31,13 @@ export function useNotificationSink(): void {
         // прочитанное не всплывает; журнал/бейдж при этом обновляются.
         const readUpTo = snapshot.conversationId
           ? (cachedConversation(queryClient, snapshot.conversationId)?.myLastReadSeq ?? 0)
-          : 0;
-        const alreadyRead = snapshot.messageSeq !== undefined && snapshot.messageSeq <= readUpTo;
+          : null;
+        const alreadyRead =
+          readUpTo !== null &&
+          snapshot.sourceUpdatedAt === undefined &&
+          snapshot.messageSeq !== undefined &&
+          snapshot.messageSeq > 0 &&
+          snapshot.messageSeq <= readUpTo;
         // #1142: серверная тишина DND — журнал/бейдж обновляем, тост/попап нет.
         if (!snapshot.silent && !alreadyRead) {
           if (isDesktopShell()) {
@@ -48,6 +53,8 @@ export function useNotificationSink(): void {
         if (notificationIds) {
           useNotificationsToastStore.getState().dismissByNotificationIds(notificationIds);
         }
+        // #771: журнал другого устройства сходится без F5 — не только сводка.
+        void queryClient.invalidateQueries({ queryKey: notificationsKeys.all });
         void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary() });
       },
       messagesRead: ({ conversationId, upToSeq }) => {

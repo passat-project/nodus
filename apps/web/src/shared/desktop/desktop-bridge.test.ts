@@ -149,7 +149,7 @@ describe('команды на границе', () => {
   it('dismissPopups передаёт беседу (открыл чат — его попапы гаснут)', async () => {
     const { bridge } = installBridge();
     await desktopDismissPopups(CONV);
-    expect(bridge.dismissPopups).toHaveBeenCalledWith(CONV, undefined);
+    expect(bridge.dismissPopups).toHaveBeenCalledWith(CONV);
   });
 
   it('dismissPopups передаёт watermark прочтения (#771)', async () => {

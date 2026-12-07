@@ -155,6 +155,46 @@ describe('useNotificationSink: канал по контуру', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: notificationsKeys.all });
   });
 
+  it('задача/письмо с messageSeq: 0 не глушатся (#771, регрессия)', () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    mount();
+    sink?.dispatched(
+      {
+        ...snap(8),
+        kind: 'letter.arrived',
+        priority: 'medium',
+        conversationId: null,
+        sourceId: 'letter-1',
+        messageSeq: 0,
+      },
+      0,
+    );
+
+    expect(useNotificationsToastStore.getState().actions.count).toBe(1);
+    expect(notifyDesktopJournal).not.toHaveBeenCalled();
+  });
+
+  it('правка прочитанного сообщения не глушится read-гейтом (#771)', () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    const { queryClient } = mount();
+    queryClient.setQueryData(chatKeys.conversations(), {
+      items: [{ id: CONV, myLastReadSeq: 5 }],
+      nextCursor: null,
+    });
+    sink?.dispatched(
+      {
+        ...snap(9),
+        kind: 'chat.message_edited',
+        priority: 'high',
+        messageSeq: 3,
+        sourceUpdatedAt: '2026-12-01T10:00:00.000Z',
+      },
+      0,
+    );
+
+    expect(useNotificationsToastStore.getState().personal).toHaveLength(1);
+  });
+
   it('размонтирование снимает синк', () => {
     const { unmount } = mount();
     unmount();

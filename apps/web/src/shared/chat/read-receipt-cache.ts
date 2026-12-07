@@ -142,6 +142,20 @@ export function applyOwnReadEvent(
 ): boolean {
   const { conversationId, upToSeq, unreadCount } = payload;
   const bush = chatKeys.conversations();
+  // Квитанция с другого устройства обгоняет летящий список: ответ, начатый
+  // до неё, вернул бы старый курсор/счётчик — отменяем и переспрашиваем.
+  const flying = queryClient.getQueryCache().findAll({ queryKey: bush, fetchStatus: 'fetching' });
+  if (flying.length > 0) {
+    void Promise.all(
+      flying.map((query) => queryClient.cancelQueries({ queryKey: query.queryKey, exact: true })),
+    ).then(() =>
+      Promise.all(
+        flying.map((query) =>
+          queryClient.refetchQueries({ queryKey: query.queryKey, exact: true }),
+        ),
+      ),
+    );
+  }
   const counted = queryClient
     .getQueriesData<Cached>({ queryKey: bush })
     .flatMap(([, data]) => (data ? itemsOf(data) : []))

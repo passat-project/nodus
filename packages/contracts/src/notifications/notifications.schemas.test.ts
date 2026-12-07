@@ -59,6 +59,14 @@ describe('notificationSnapshotSchema: тихая доставка (#1142)', () =
     expect(parsed.success && parsed.data.messageSeq).toBe(12);
     expect(notificationSnapshotSchema.safeParse({ ...base, messageSeq: -1 }).success).toBe(false);
   });
+
+  it('sourceUpdatedAt — маркер правки источника (#771)', () => {
+    const parsed = notificationSnapshotSchema.safeParse({
+      ...base,
+      sourceUpdatedAt: '2026-12-01T10:00:00.000Z',
+    });
+    expect(parsed.success && parsed.data.sourceUpdatedAt).toBe('2026-12-01T10:00:00.000Z');
+  });
 });
 
 describe('notificationDispatchBatchPayloadSchema (#1278, #1281)', () => {

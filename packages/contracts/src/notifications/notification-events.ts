@@ -47,6 +47,9 @@ export const notificationSnapshotSchema = z.object({
   /** seq сообщения-источника (#771): гашение попапа/тоста по watermark
    *  прочтения с другого устройства; нет у не-чатовых видов. */
   messageSeq: z.number().int().min(0).optional(),
+  /** Момент правки источника (#771): событие о правке несёт её время, и
+   *  клиентский read-гейт не должен глушить «прочитал до правки». */
+  sourceUpdatedAt: z.iso.datetime().optional(),
   /** Имя актора для тоста (null — системное/повтор без имени). */
   actorName: z.string().nullable(),
   /** #1142: тихая доставка — окно «Не беспокоить». Клиент обновляет журнал
@@ -80,6 +83,8 @@ export const notificationBatchSharedSnapshotSchema = z.object({
   preview: z.string().nullable(),
   /** seq сообщения-источника (#771), общий для однородной пачки. */
   messageSeq: z.number().int().min(0).optional(),
+  /** Момент правки источника (#771), общий для пачки. */
+  sourceUpdatedAt: z.iso.datetime().optional(),
   actorName: z.string().nullable(),
 });
 export type NotificationBatchSharedSnapshot = z.infer<typeof notificationBatchSharedSnapshotSchema>;

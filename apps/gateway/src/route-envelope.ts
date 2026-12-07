@@ -230,7 +230,11 @@ export async function routeEnvelope(
   }
   if (envelope.type === 'chat.message_read') {
     if (conversationId) {
-      io.to(convRoom(conversationId)).emit(envelope.type, envelope);
+      // #771: unreadCount — личный остаток читателя, другим участникам он не
+      // нужен (галочки читают upToSeq); в user-комнату уходит полный payload.
+      const sharedPayload = { ...payload };
+      delete sharedPayload.unreadCount;
+      io.to(convRoom(conversationId)).emit(envelope.type, { ...envelope, payload: sharedPayload });
     }
     if (typeof payload.userId === 'string') {
       io.to(userRoom(payload.userId)).emit(envelope.type, envelope);

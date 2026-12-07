@@ -104,6 +104,7 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
         eventBus: this.eventBus,
         actorId: payload.authorId!,
         actorName,
+        sourceUpdatedAt: payload.editedAt,
         aggregateId: payload.messageId!,
       });
     });

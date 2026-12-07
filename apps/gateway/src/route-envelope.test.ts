@@ -149,15 +149,14 @@ describe('routeEnvelope', () => {
     expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`, `user:${USER_A}`]);
   });
 
-  it('message_read: комната беседы + user-комната читателя', async () => {
+  it('message_read: комната беседы без unreadCount + user-комната читателя с остатком (#771)', async () => {
     const { io, calls } = fakeIo();
     const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-    await routeEnvelope(
-      io,
-      store,
-      envelope('chat.message_read', { conversationId: CONV, userId: USER_A, upToSeq: 4 }),
-    );
+    const payload = { conversationId: CONV, userId: USER_A, upToSeq: 4, unreadCount: 3 };
+    await routeEnvelope(io, store, envelope('chat.message_read', payload));
     expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`, `user:${USER_A}`]);
+    expect(calls[0]!.envelope.payload).not.toHaveProperty('unreadCount');
+    expect(calls[1]!.envelope.payload).toMatchObject({ upToSeq: 4, unreadCount: 3 });
   });
 
   it('voice_listened (#1172): только user-комната прослушавшего (личное состояние)', async () => {
