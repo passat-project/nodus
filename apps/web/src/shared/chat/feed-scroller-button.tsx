@@ -2,6 +2,7 @@ import { ArrowDownIcon, ArrowUpIcon } from 'lucide-react';
 import { useRef, type RefObject } from 'react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { CountBadge } from '@nodus/ui/components/count-badge';
 import { MessageScrollerButton } from '@nodus/ui/components/message-scroller';
 
 import {
@@ -38,17 +39,15 @@ import type { FeedWindowApi } from './use-feed-window.js';
  * preventDefault выключает встроенный мгновенный scrollToEnd примитива во
  * всех ветках — прокрутку в конец ведёт наша анимация.
  */
-/** Цифровой бейдж-счётчик непрочитанных по центру верхней кромки кнопки (#132, #236). */
+/** Цифровой бейдж-счётчик непрочитанных по центру верхней кромки кнопки (#132, #236, #1195). */
 function UnreadCountBadge({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
     <span
       data-slot="feed-unread-badge"
-      className="absolute left-1/2 top-0 z-10 flex h-[17px] min-w-[17px] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-bubble-out px-[4px] font-mono text-[11px] leading-none font-semibold text-bubble-out-foreground tabular-nums"
+      className="absolute left-1/2 top-0 z-10 -translate-x-1/2 -translate-y-1/2"
     >
-      <span data-slot="feed-unread-badge-digit" className="translate-y-[0.5px]">
-        {count > 99 ? '99+' : count}
-      </span>
+      <CountBadge count={count} size="xs" tone="bubble" />
     </span>
   );
 }

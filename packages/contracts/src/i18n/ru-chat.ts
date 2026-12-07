@@ -3,7 +3,7 @@ import { pollStrings } from './ru-chat-poll.js';
 import { voiceTranscriptStrings } from './ru-chat-voice.js';
 
 export const chatStrings = {
-  newMessage: 'Написать сообщение…',
+  newMessage: 'Написать сообщение',
   edited: 'изменено',
   today: 'Сегодня',
   yesterday: 'Вчера',
@@ -117,8 +117,8 @@ export const chatStrings = {
   /** Тумблер треда в открытом состоянии: полоса поста ведёт ОБРАТНО к ленте
    *  (вердикт владельца 25.11.2026, #1061). */
   collapseThread: 'Свернуть',
-  newPostPlaceholder: 'Написать в канал…',
-  replyPlaceholder: 'Ответить в обсуждении…',
+  newPostPlaceholder: 'Написать в канал',
+  replyPlaceholder: 'Ответить в обсуждении',
   backToFeed: 'К ленте',
   feedEmpty: 'В канале пока нет сообщений',
   directEmpty: 'Сообщений пока нет — напишите первое',
@@ -242,7 +242,7 @@ export const chatStrings = {
   participants: 'Участники',
   participantsHint: 'Добавьте человека или целый отдел',
   addParticipant: 'Добавить',
-  participantSearch: 'Поиск сотрудника…',
+  participantSearch: 'Поиск сотрудника',
   chatSettingsSection: 'Настройки чата',
   chatTypeLabel: 'Тип чата',
   chatTypeClosed: 'Закрытый',
@@ -275,7 +275,7 @@ export const chatStrings = {
   titleSaveHint: 'Enter — сохранить, Esc — отменить',
   membersPanelTitle: 'Участники',
   membersBack: 'Вернуться к панели беседы',
-  membersSearchPlaceholder: 'Поиск участников…',
+  membersSearchPlaceholder: 'Поиск участников',
   membersEmpty: 'Никого не найдено',
   membersAddMore: 'Добавить участников',
   /** Главная кнопка окна добавления (#1084): число выбранных. */
@@ -331,8 +331,8 @@ export const chatStrings = {
   forwardSelected: 'Переслать выделенные',
   deleteSelected: 'Удалить выделенные',
   forwardTitle: 'Пересылка',
-  forwardSearchPlaceholder: 'Поиск беседы…',
-  forwardThreadSearchPlaceholder: 'Поиск по постам…',
+  forwardSearchPlaceholder: 'Поиск беседы',
+  forwardThreadSearchPlaceholder: 'Поиск по постам',
   forwardToFeed: 'В ленту — новым постом',
   forwardRecentThreads: 'Недавние обсуждения',
   forwardChannelStep: 'Куда поместить',
@@ -436,7 +436,7 @@ export const chatStrings = {
   /** Подзаголовок «Избранного» в пикере пересылки: выбор = автозвезда. */
   forwardFavoritesHint: 'Сообщения добавятся в ваше «Избранное»',
   notesEmpty: 'Здесь появятся ваши записи и избранное',
-  notesComposerPlaceholder: 'Написать запись…',
+  notesComposerPlaceholder: 'Написать запись',
   /** Личные эмодзи-метки (панель на карточке, мультивыбор). */
   favoriteLabelsTitle: 'Метки',
   favoriteLabelLimit: 'Не больше 20 меток',
@@ -444,9 +444,9 @@ export const chatStrings = {
   favoriteTombstone: 'Сообщение удалено',
   /** Кнопка-лупа поиска в шапке беседы (все чаты, канон Telegram). */
   searchMessages: 'Поиск',
-  searchPlaceholder: 'Поиск…',
+  searchPlaceholder: 'Поиск',
   /** Поиск сообщений открытого чата (#956): это НЕ поиск по избранному. */
-  searchMessagesPlaceholder: 'Поиск по сообщениям…',
+  searchMessagesPlaceholder: 'Поиск по сообщениям',
   searchMinChars: 'Введите минимум 2 символа',
   searchLoading: 'Ищем сообщения…',
   searchUnknownAuthor: 'Сотрудник',

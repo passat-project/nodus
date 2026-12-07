@@ -39,13 +39,32 @@ describe('CounterpartyEditor: сброс поиска при выборе', () =
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Контрагент' }));
-    fireEvent.change(screen.getByLabelText(ui.common.search), {
+    fireEvent.change(screen.getByLabelText(ui.counterparties.searchPlaceholder), {
       target: { value: 'Ромашка' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Ромашка/ }));
+    fireEvent.click(screen.getByRole('option', { name: /Ромашка/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Контрагент' }));
 
-    expect((screen.getByLabelText(ui.common.search) as HTMLInputElement).value).toBe('');
+    expect(
+      (screen.getByLabelText(ui.counterparties.searchPlaceholder) as HTMLInputElement).value,
+    ).toBe('');
     expect(screen.getByText('ООО «Василёк»')).toBeTruthy();
+  });
+
+  it('в форме список шириной по полю, не 22rem', () => {
+    render(
+      <CounterpartyEditor
+        definition={definition}
+        value={undefined}
+        refs={[]}
+        disabled={false}
+        variant="form"
+        onCommit={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Контрагент' }));
+    const panel = document.querySelector('[data-slot="popover-content"]');
+    expect(panel?.className).toContain('w-(--radix-popover-trigger-width)');
+    expect(panel?.className).not.toContain('w-[22rem]');
   });
 });

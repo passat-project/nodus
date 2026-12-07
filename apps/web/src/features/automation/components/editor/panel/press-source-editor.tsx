@@ -146,6 +146,7 @@ export function PressSourcesEditor({
                   multiple
                   selectedIds={source.userIds}
                   ariaLabel={ui.automation.press.sources.employees}
+                  width="inline"
                   onToggle={(userId) =>
                     update(index, {
                       kind: 'employees',

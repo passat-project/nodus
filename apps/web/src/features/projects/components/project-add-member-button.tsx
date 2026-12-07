@@ -36,6 +36,7 @@ export function AddProjectMemberButton({
       selectedIds={selectedIds}
       excludeIds={excludeIds}
       ariaLabel={label}
+      width="inline"
       onToggle={(userId) => {
         if (selectedIds.includes(userId)) remove.mutate({ userId, kind });
         else add.mutate({ userId, kind });

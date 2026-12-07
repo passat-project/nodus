@@ -252,13 +252,13 @@ describe('DepartmentDialog: фокус и списки (#768)', () => {
 
   it('глава не предлагается в списке заместителей (#817)', async () => {
     await mount({ ...editing, headId: 'u-1' });
-    const before = screen.queryAllByRole('button', { name: /Иванов Иван/ }).length;
+    const before = screen.queryAllByRole('option', { name: /Иванов Иван/ }).length;
 
     fireEvent.click(screen.getByLabelText(`${ui.common.add}: ${ui.employees.fieldDeputies}`));
 
     // Список открыт (Петров виден), а глава Иванов не продублирован пунктом.
-    expect(screen.getByRole('button', { name: /Петров Пётр/ })).toBeTruthy();
-    expect(screen.queryAllByRole('button', { name: /Иванов Иван/ }).length).toBe(before);
+    expect(screen.getByRole('option', { name: /Петров Пётр/ })).toBeTruthy();
+    expect(screen.queryAllByRole('option', { name: /Иванов Иван/ }).length).toBe(before);
   });
 
   it('клик по пустому месту поля замов не снимает чипы (#817)', async () => {

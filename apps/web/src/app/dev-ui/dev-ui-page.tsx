@@ -1,4 +1,5 @@
 import { DevUiHeader } from './dev-ui-header.js';
+import { AlignmentSection } from './sections/alignment-section.js';
 import { ChipsSection } from './sections/chips-section.js';
 import { ControlsSection } from './sections/controls-section.js';
 import { OverlaysSection } from './sections/overlays-section.js';
@@ -32,6 +33,7 @@ export function DevUiPage() {
           <TypographySection />
           <ControlsSection />
           <ChipsSection />
+          <AlignmentSection />
           <OverlaysSection />
           <StatesSection />
         </div>

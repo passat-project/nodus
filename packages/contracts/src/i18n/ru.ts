@@ -96,7 +96,7 @@ export const ui = {
     nextYears: 'Следующие годы',
     weekdaysShort: ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'],
     of: 'из',
-    searchPlaceholder: 'Поиск…',
+    searchPlaceholder: 'Поиск',
     sizeB: 'Б',
     sizeKb: 'КБ',
     sizeMb: 'МБ',
@@ -144,7 +144,7 @@ export const ui = {
   filters: {
     reset: 'Сбросить',
     save: 'Сохранить фильтр',
-    savePlaceholder: 'Название фильтра…',
+    savePlaceholder: 'Название фильтра',
     pin: 'Применять по умолчанию',
     unpin: 'Не применять по умолчанию',
     deletePreset: 'Удалить фильтр',

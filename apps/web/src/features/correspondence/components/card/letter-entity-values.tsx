@@ -251,6 +251,7 @@ export function ProjectValue({
           <ProjectPicker
             value={project?.id}
             ariaLabel={label}
+            width="inline"
             onChange={(projectId) => {
               if ((projectId ?? null) !== (project?.id ?? null)) onCommit(projectId ?? null);
             }}

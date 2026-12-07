@@ -73,7 +73,7 @@ export const BOARD_EDGE_CLASS = 'px-[0.8rem]';
  *  `overflow-x-auto` — edge-scroll для 7+ плиток; вертикальные отступы — дефолт
  *  проектной доски, «Мой план» переопределяет `pt-0` (верх колонок на линии
  *  зоны окна ассистента, вердикт 16.11.2026; перебивать ЯВНО, не удалением). */
-export const BOARD_ROW_CLASS = `flex h-full ${BOARD_GAP_CLASS} overflow-x-auto ${BOARD_EDGE_CLASS} pt-3 pb-4`;
+export const BOARD_ROW_CLASS = `flex h-full ${BOARD_GAP_CLASS} overflow-x-auto overflow-y-hidden ${BOARD_EDGE_CLASS} pt-3 pb-4`;
 
 /** Дефолтный корневой кегль интерфейса, px (`--ui-scale: 1.25` от базы 16). */
 const ROOT_PX = 20;
