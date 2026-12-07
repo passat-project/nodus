@@ -214,6 +214,10 @@ export const chatMessageReadPayloadSchema = z.object({
   /** Точный остаток непрочитанного после квитанции (#771): другое
    *  устройство того же сотрудника применяет число сервера, не угадывает. */
   unreadCount: z.number().int().min(0).optional(),
+  /** Последний seq беседы на момент расчёта `unreadCount` (#771): позволяет
+   *  применять остаток при частичном прочтении (`upToSeq < lastSeq`), если кэш
+   *  не знает сообщений новее `lastSeq`. */
+  lastSeq: z.number().int().min(0).optional(),
 });
 export type ChatMessageReadPayload = z.infer<typeof chatMessageReadPayloadSchema>;
 

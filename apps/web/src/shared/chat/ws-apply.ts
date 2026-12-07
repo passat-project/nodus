@@ -247,7 +247,7 @@ export function applyReadEvent(
   queryClient: QueryClient,
   payload: Pick<
     ChatMessageReadPayload,
-    'conversationId' | 'userId' | 'upToSeq' | 'readAt' | 'threadRootId'
+    'conversationId' | 'userId' | 'upToSeq' | 'readAt' | 'threadRootId' | 'unreadCount' | 'lastSeq'
   >,
 ): boolean {
   const meId = useAuthStore.getState().user?.id ?? null;

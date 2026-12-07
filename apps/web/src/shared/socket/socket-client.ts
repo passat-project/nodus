@@ -189,16 +189,17 @@ export function connectChatSocket(queryClient: QueryClient): void {
     void queryClient.invalidateQueries({ queryKey: chatKeys.conversations() });
     for (const conversationId of joinedConversations) {
       void queryClient.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
       emitJoin(conversationId);
     }
     void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-    void queryClient.invalidateQueries({ queryKey: chatKeys.all }); // #771: чат целиком
     // Таймер учёта времени (#1049): за обрыв его могли поставить на паузу
     // или продолжить с другого устройства (события личные и пропущены) —
     // табло и чип перечитывают состояние, не ждут staleTime.
     void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
     // Статусы отсутствий (#1097): догоняем пропущенные за обрыв `absence.*` события.
-    void queryClient.invalidateQueries({ queryKey: absencesKeys.all });
+    void queryClient.invalidateQueries({ queryKey: absencesKeys.current() });
+    void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
     // Реконнект = сервер жив и, возможно, уже обновлён: подписчики реестра
     // (#1038, детект версии портала) сверяют /version.json со сборкой.
     notifySocketReconnect();

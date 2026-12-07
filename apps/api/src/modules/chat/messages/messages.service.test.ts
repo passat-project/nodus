@@ -493,6 +493,7 @@ describe('MessagesService', () => {
           threadRootId: null,
           readAt: readAt.toISOString(),
           unreadCount: 0,
+          lastSeq: 10,
         },
         { actorId: ME, aggregateType: 'conversation', aggregateId: CONV },
       );

@@ -207,4 +207,22 @@ describe('toast-store dismiss: прочтение на другом устрой
       'd',
     ]);
   });
+
+  it('схлопнутый тост (+1) хранит maxMessageSeq из push и не гасится при прочтении только первого сообщения', () => {
+    useNotificationsToastStore.setState({ personal: [] });
+    const store = useNotificationsToastStore.getState();
+    store.push(snap(1, { messageSeq: 3 }), 0);
+    store.push(snap(2, { messageSeq: 7 }), 0);
+
+    const [stacked] = useNotificationsToastStore.getState().personal;
+    expect(stacked?.count).toBe(2);
+    expect(stacked?.snapshot.messageSeq).toBe(3);
+    expect(stacked?.maxMessageSeq).toBe(7);
+
+    store.dismissForRead(CONV, 5);
+    expect(useNotificationsToastStore.getState().personal).toHaveLength(1);
+
+    store.dismissForRead(CONV, 7);
+    expect(useNotificationsToastStore.getState().personal).toEqual([]);
+  });
 });

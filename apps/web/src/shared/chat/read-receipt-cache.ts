@@ -138,10 +138,18 @@ export async function applyReadReceipt(
  */
 export function applyOwnReadEvent(
   queryClient: QueryClient,
-  payload: Pick<ChatMessageReadPayload, 'conversationId' | 'upToSeq' | 'unreadCount'>,
+  payload: Pick<ChatMessageReadPayload, 'conversationId' | 'upToSeq' | 'unreadCount' | 'lastSeq'>,
 ): boolean {
-  const { conversationId, upToSeq, unreadCount } = payload;
+  const { conversationId, upToSeq, unreadCount, lastSeq } = payload;
   const bush = chatKeys.conversations();
+  if (typeof upToSeq !== 'number') {
+    void queryClient.invalidateQueries({ queryKey: bush });
+    return true;
+  }
+  // Верхняя граница известных серверу сообщений на момент расчёта unreadCount:
+  // при частичном прочтении (upToSeq < lastSeq) остаток валиден, пока кэш не
+  // знает сообщений новее lastSeq.
+  const knownSeq = lastSeq ?? upToSeq;
   // Квитанция с другого устройства обгоняет летящий список: ответ, начатый
   // до неё, вернул бы старый курсор/счётчик — отменяем и переспрашиваем.
   const flying = queryClient.getQueryCache().findAll({ queryKey: bush, fetchStatus: 'fetching' });
@@ -163,7 +171,7 @@ export function applyOwnReadEvent(
       (row) =>
         row.id === conversationId &&
         (row.myLastReadSeq ?? 0) <= upToSeq &&
-        (row.lastMessage?.seq ?? 0) <= upToSeq,
+        (row.lastMessage?.seq ?? 0) <= knownSeq,
     );
 
   queryClient.setQueriesData<Cached>({ queryKey: bush }, (data) => {
@@ -177,7 +185,7 @@ export function applyOwnReadEvent(
         const fresh =
           unreadCount !== undefined &&
           (row.myLastReadSeq ?? 0) <= upToSeq &&
-          (row.lastMessage?.seq ?? 0) <= upToSeq;
+          (row.lastMessage?.seq ?? 0) <= knownSeq;
         return {
           ...row,
           myLastReadSeq: Math.max(row.myLastReadSeq ?? 0, upToSeq),
@@ -188,6 +196,6 @@ export function applyOwnReadEvent(
   });
 
   if (counted && unreadCount !== undefined) adjustSummary(queryClient, counted, unreadCount);
-  else void queryClient.invalidateQueries({ queryKey: chatKeys.unreadSummary() });
+  else void queryClient.invalidateQueries({ queryKey: bush });
   return true;
 }

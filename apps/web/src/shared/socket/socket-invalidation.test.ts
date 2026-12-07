@@ -166,11 +166,11 @@ describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () =>
     const { client, invalidateQueries } = fakeQueryClient();
     const invalidator = createRealtimeInvalidator(client as never);
 
-    // Без unreadCount точное число неизвестно — сводка перечитывается, лента нет.
+    // Без upToSeq/unreadCount точное число неизвестно — список и сводка перечитываются префиксом, лента нет.
     invalidator.handle(envelope('chat.message_read', { conversationId: CONV, userId: ME }));
     flushWindows();
     expect(invalidateQueries).toHaveBeenCalledWith({
-      queryKey: ['chat', 'conversations', 'unread-summary'],
+      queryKey: ['chat', 'conversations'],
     });
     expect(invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ['chat', 'messages', CONV] });
 

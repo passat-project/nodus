@@ -239,8 +239,9 @@ export class MessagesService {
               !advanced && threadAdvanced
                 ? new Date().toISOString()
                 : (lastReadAt ?? new Date()).toISOString(),
-            // #771: точный остаток для синхронизации других устройств.
+            // #771: точный остаток и последний seq беседы для синхронизации других устройств.
             unreadCount,
+            lastSeq: Number(lastSeq),
           },
           { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
         );
