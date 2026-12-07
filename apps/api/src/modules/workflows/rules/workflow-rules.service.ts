@@ -163,10 +163,17 @@ export class WorkflowRulesService {
     if (!workflow || !['task', 'letter', 'project'].includes(workflow.kind)) {
       throw DomainException.notFound('Workflow not found');
     }
-    const required =
-      workflow.kind === 'project' ? Permission.PROJECT_SETUP_MANAGE : Permission.WORKFLOW_MANAGE;
-    if (!user.permissions.includes(required)) {
-      throw DomainException.forbidden(`Missing required permission: ${required}`);
+    if (workflow.kind === 'project') {
+      if (!user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)) {
+        throw DomainException.forbidden(
+          `Missing required permission: ${Permission.PROJECT_SETUP_MANAGE}`,
+        );
+      }
+      return workflow.kind;
+    }
+    // Для маршрутов задач/писем без `workflow.manage` возвращаем 404 (без 403/404-оракула скрытых типов).
+    if (!user.permissions.includes(Permission.WORKFLOW_MANAGE)) {
+      throw DomainException.notFound('Workflow not found');
     }
     return workflow.kind;
   }

@@ -22,6 +22,10 @@ import {
   ROLE_MEMBERSHIP_READER,
   type RoleMembershipReader,
 } from '../../../core/ports/role-membership.port.js';
+import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
 import type { WorkflowActor } from '../../../core/ports/workflow-entity.port.js';
 import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
@@ -93,6 +97,7 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     private readonly logger: PinoLogger,
     @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
     @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly roles?: RoleMembershipReader,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
   ) {
     this.logger.setContext(WorkflowRulesWorker.name);
   }
@@ -111,17 +116,8 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     );
     this.worker = new Worker<RuleJobData>(
       WORKFLOW_RULES_QUEUE,
-      async (job) => {
-        await this.run(job.data);
-      },
-      {
-        connection: this.connection,
-        prefix: WORKFLOW_RULES_PREFIX,
-        // Правила меняют записи: параллельность ограничена, чтобы пачка
-        // событий одного маршрута не выедала пул соединений БД. Порядок
-        // правил внутри события держит само задание (список по документу).
-        concurrency: 2,
-      },
+      async (job) => void (await this.run(job.data)),
+      { connection: this.connection, prefix: WORKFLOW_RULES_PREFIX, concurrency: 2 },
     );
     this.worker.on('failed', (job, error) => {
       this.logger.warn(
@@ -182,10 +178,8 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     }
     const enabled = rule!;
     // Защита секретных проектов (#856): правило с владельцем не исполняется на невидимом ему проекте/папке.
-    const hostDeps = { projects: this.projects, roles: this.roles };
-    if (!(await canOwnerRunOnProjectHost(data, enabled.ownerId, payload, hostDeps))) {
+    if (!(await canOwnerRunOnProjectHost(data, enabled.ownerId, payload, this.hostDeps())))
       return 'skipped';
-    }
     const actor = enabled.ownerId ? { id: enabled.ownerId, permissions: [] } : SYSTEM_ACTOR;
     const host = conditionHostOf(recordKind, recordId, enabled.event.kind, payload);
     // Цепочка правил (#448): изменение сделано предыдущим правилом — глубина
@@ -327,10 +321,7 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
       { ruleId, recordId: data.recordId, reason, err: error },
       'Правило не выполнилось',
     );
-    const notifyOwnerId = await safeDisabledOwnerId(data, rule.ownerId, payload, {
-      projects: this.projects,
-      roles: this.roles,
-    });
+    const notifyOwnerId = await safeDisabledOwnerId(data, rule.ownerId, payload, this.hostDeps());
     try {
       await this.txRunner.run(async (tx) => {
         await this.repo.insertRun(tx, {
@@ -364,6 +355,10 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
       if (failure instanceof RuleRunDuplicateError) return 'duplicate';
       throw failure;
     }
+  }
+
+  private hostDeps() {
+    return { projects: this.projects, roles: this.roles, profiles: this.profiles };
   }
 
   async onModuleDestroy(): Promise<void> {

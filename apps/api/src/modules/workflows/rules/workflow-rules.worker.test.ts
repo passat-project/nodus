@@ -1,6 +1,12 @@
 /* eslint-disable nodus-internal/max-lines-warn -- воркер правил (#448): дедуп, пропуски, успех, сбой, автоотключение и порядок правил события — один сценарий запуска */
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode, RULE_LIMITS, WORKFLOW_EVENTS, type WorkflowRule } from '@nodus/contracts';
+import {
+  ErrorCode,
+  Permission,
+  RULE_LIMITS,
+  WORKFLOW_EVENTS,
+  type WorkflowRule,
+} from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { WorkflowRulesWorker } from './workflow-rules.worker.js';
@@ -52,6 +58,8 @@ function makeWorker(
     payload?: Record<string, unknown>;
     projectVisible?: boolean;
     omitProjectPorts?: boolean;
+    ownerPermissions?: string[];
+    ownerActive?: boolean;
   } = {},
 ) {
   const inserted: Record<string, unknown>[] = [];
@@ -100,7 +108,12 @@ function makeWorker(
       })),
     })),
   };
-  const roles = { effectivePermissions: vi.fn(async () => []) };
+  const roles = { effectivePermissions: vi.fn(async () => opts.ownerPermissions ?? []) };
+  const profiles = {
+    filterActiveUserIds: vi.fn(async (ids: readonly string[]) =>
+      opts.ownerActive === false ? [] : [...ids],
+    ),
+  };
   const worker = new WorkflowRulesWorker(
     repo as never,
     txRunner as never,
@@ -109,7 +122,7 @@ function makeWorker(
     { execute: vi.fn(), lock: vi.fn(async () => undefined) } as never,
     events as never,
     logger as never,
-    ...(opts.omitProjectPorts ? [] : [projects as never, roles as never]),
+    ...(opts.omitProjectPorts ? [] : [projects as never, roles as never, profiles as never]),
   );
   return { worker, repo, steps, conditions, events, txRunner, inserted, logger };
 }
@@ -441,5 +454,23 @@ describe('WorkflowRulesWorker (#448)', () => {
     expect(await statuses(noPorts.worker, { ...DATA, recordKind: 'node' })).toEqual(['skipped']);
     expect(noPorts.conditions.runtime).not.toHaveBeenCalled();
     expect(noPorts.steps.run).not.toHaveBeenCalled();
+
+    // W15-1: read-only PROJECT_VIEW_SECRET не даёт мутировать чужой секретный проект.
+    const supervisor = makeWorker({
+      projectVisible: false,
+      ownerPermissions: [Permission.PROJECT_SETUP_MANAGE, Permission.PROJECT_VIEW_SECRET],
+    });
+    expect(await statuses(supervisor.worker, { ...DATA, recordKind: 'project' })).toEqual([
+      'skipped',
+    ]);
+    expect(supervisor.steps.run).not.toHaveBeenCalled();
+
+    // W15-2: деактивированный владелец не может запускать правила проекта даже с WORKFLOW_MANAGE.
+    const fired = makeWorker({
+      ownerActive: false,
+      ownerPermissions: [Permission.WORKFLOW_MANAGE],
+    });
+    expect(await statuses(fired.worker, { ...DATA, recordKind: 'project' })).toEqual(['skipped']);
+    expect(fired.steps.run).not.toHaveBeenCalled();
   });
 });

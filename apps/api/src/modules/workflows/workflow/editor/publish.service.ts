@@ -509,15 +509,22 @@ function assertHasAnyWorkflowManagePermission(user: Pick<AuthUser, 'permissions'
   }
 }
 
-/** Проверяет право редактирования маршрута по его категории (#856). */
+/** Проверяет право редактирования маршрута по его категории (#856): для скрытых
+ *  маршрутов задач/писем без `workflow.manage` отвечает 404 (без 403/404-оракула). */
 function assertCanEditWorkflow(
   category: 'task' | 'letter' | 'project',
   user: Pick<AuthUser, 'permissions'>,
 ): void {
-  const required =
-    category === 'project' ? Permission.PROJECT_SETUP_MANAGE : Permission.WORKFLOW_MANAGE;
-  if (!user.permissions.includes(required)) {
-    throw DomainException.forbidden(`Missing required permission: ${required}`);
+  if (category === 'project') {
+    if (!user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)) {
+      throw DomainException.forbidden(
+        `Missing required permission: ${Permission.PROJECT_SETUP_MANAGE}`,
+      );
+    }
+    return;
+  }
+  if (!user.permissions.includes(Permission.WORKFLOW_MANAGE)) {
+    throw DomainException.notFound('Workflow not found');
   }
 }
 
