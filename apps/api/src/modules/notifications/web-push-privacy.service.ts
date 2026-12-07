@@ -9,6 +9,7 @@ import {
   type LetterChatReader,
 } from '../correspondence/ports/letter-chat-reader.port.js';
 import { PROJECT_READER, type ProjectReader } from '../projects/ports/project-reader.port.js';
+import { TASK_CHAT_READER, type TaskChatReader } from '../tasks/ports/task-chat-reader.port.js';
 import {
   TASK_PROJECT_READER,
   type TaskProjectReader,
@@ -18,10 +19,9 @@ import type { NotificationRow } from './notifications.repository.js';
 /**
  * Определяет, нужно ли скрыть текст push-уведомления на экране блокировки (#1283, ADR-0064):
  * - конфиденциальные письма (и их чаты) — через `LETTER_CHAT_READER.textDeniedLetterIds`;
- * - секретные проекты (и их каналы/задачи) — через `PROJECT_READER.visibilityOf`;
- * - конфиденциальные/ограниченные задачи — через сравнение `projectIdOf` и `publicProjectIdOf`.
- * Политика fail-closed: при недоступности или ошибке порта для письма/проекта/связанного чата
- * содержимое маскируется.
+ * - конфиденциальные задачи (в т.ч. без проекта) — через `TASK_CHAT_READER.confidentialTaskIds`;
+ * - задачи ограниченных типов и секретные проекты (и их каналы) — через `TASK_PROJECT_READER` + `PROJECT_READER`.
+ * Политика строго fail-closed: при отсутствии или ошибке любого порта содержимое маскируется.
  */
 @Injectable()
 export class WebPushPrivacyService {
@@ -30,6 +30,7 @@ export class WebPushPrivacyService {
     @Optional() @Inject(TASK_PROJECT_READER) private readonly taskProjectReader?: TaskProjectReader,
     @Optional() @Inject(PROJECT_READER) private readonly projectReader?: ProjectReader,
     @Optional() @Inject(CHAT_MEMBERSHIP_READER) private readonly chatReader?: ChatMembershipReader,
+    @Optional() @Inject(TASK_CHAT_READER) private readonly taskChatReader?: TaskChatReader,
   ) {}
 
   /** Возвращает `true`, если текст уведомления нельзя показывать открыто на экране блокировки. */
@@ -70,9 +71,15 @@ export class WebPushPrivacyService {
     return visibility !== 'open';
   }
 
-  /** Проверяет принадлежность задачи к секретному проекту или конфиденциальность задачи. */
+  /**
+   * Проверяет конфиденциальность задачи (включая задачи без проекта, `projectId = null`),
+   * принадлежность к ограниченному типу и секретность проекта. При отсутствии портов — fail-closed.
+   */
   private async isRestrictedTask(taskId: string): Promise<boolean> {
-    if (!this.taskProjectReader) return false;
+    if (!this.taskChatReader?.confidentialTaskIds || !this.taskProjectReader) return true;
+    const confidential = await this.taskChatReader.confidentialTaskIds([taskId]);
+    if (confidential.has(taskId)) return true;
+
     const projectId = await this.taskProjectReader.projectIdOf(taskId);
     if (!projectId) return false;
     if (this.taskProjectReader.publicProjectIdOf) {
@@ -82,11 +89,14 @@ export class WebPushPrivacyService {
     return this.isSecretProject(projectId);
   }
 
-  /** Проверяет, привязана ли беседа к конфиденциальному письму, задаче или каналу проекта. */
+  /**
+   * Проверяет, привязана ли беседа к конфиденциальному письму, задаче или каналу проекта.
+   * При отсутствии порта или метаданных беседы — fail-closed (`true`).
+   */
   private async isRestrictedConversation(conversationId: string): Promise<boolean> {
-    if (!this.chatReader) return false;
+    if (!this.chatReader) return true;
     const [ref] = await this.chatReader.conversationRefs([conversationId]);
-    if (!ref) return false;
+    if (!ref) return true;
     if (ref.letterId) return this.isConfidentialLetter(ref.letterId);
     if (ref.taskId) return this.isRestrictedTask(ref.taskId);
     // Для канала проекта без projectId в ref применяем fail-closed маскирование.
