@@ -96,7 +96,7 @@ export function ProjectsPage({
 } = {}) {
   const isMobile = useIsMobile();
   const [savedScope, setScope] = useJournalScope();
-  // Телефон (#1283): без переключателя «Все/Мои» — только портфели.
+  // Телефон (#1283): без переключателя «Все/Мои» — весь видимый срез, а портфель выбирается в «Фильтрах».
   const scope = isMobile ? 'all' : savedScope;
   const toolbar = useListToolbar('projects.journal', projectBuiltinPresets);
   // Реестр колонок — хук: атрибуты портала (#632) приходят с сервера.
@@ -243,12 +243,12 @@ export function ProjectsPage({
           toolbar={toolbar}
           defs={filterDefs}
           builtinPresets={projectBuiltinPresets}
-          // Имя выбранной папки носит кнопка «Портфели» — чип в строке фильтров
-          // не дублирует её (вердикт владельца 13.11.2026). На мобильном
-          // мелкий переключатель «Все/Мои» убран, «Портфели» стоят в одной строке с поиском (#1283).
-          hiddenChips={['portfolio']}
+          // Десктоп: имя выбранной папки носит кнопка «Портфели» — чип в строке
+          // фильтров не дублирует её (вердикт 13.11.2026). Телефон (#1283):
+          // верхняя кнопка «Портфели» убрана, портфель выбирается внутри «Фильтров»
+          // и при выборе отображается чипом сброса и счётчиком.
+          hiddenChips={isMobile ? [] : ['portfolio']}
           mobileJournal
-          mobileInlineStart={portfolioControl}
           mobileControlsTarget={mobileOverlayHost}
           mobileShowControls={isActiveTab}
           left={

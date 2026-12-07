@@ -45,8 +45,8 @@ export interface AdaptiveSheetProps {
 
 /**
  * Мобильная шторка (Bottom Sheet, #1283) по канону NN/g и `nodus-ui-style`:
- * - высота учитывает `--visual-viewport-height` и `--keyboard-inset` (не уезжает под
- *   клавиатуру iOS Safari);
+ * - в режиме `resizes-visual` внешняя кромка шторки закреплена на `bottom: 0` и не
+ *   дёргается при выезде/скрытии клавиатуры, а скролл-тело поднимает активное поле;
  * - верхняя ручка-индикатор поддерживает плавный свайп вниз с учётом скорости (flick)
  *   и безопасный откат при `pointercancel`;
  * - явная кнопка закрытия `X`, `overscroll-behavior: contain`, `safe-area-inset-bottom`.
@@ -151,7 +151,7 @@ export function AdaptiveSheet({
               : undefined
         }
         className={cn(
-          'flex max-h-[min(92dvh,calc(var(--visual-viewport-height,100dvh)-max(env(safe-area-inset-top,0px),16px)))] flex-col gap-0 overflow-hidden rounded-t-2xl border-t border-border bg-popover p-0 text-popover-foreground overscroll-contain',
+          'flex max-h-[min(92dvh,calc(100dvh-max(env(safe-area-inset-top,0px),16px)))] flex-col gap-0 overflow-hidden rounded-t-2xl border-t border-border bg-popover p-0 text-popover-foreground overscroll-contain transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)]',
           !footer && 'pb-[max(env(safe-area-inset-bottom,0px),16px)]',
           className,
         )}
@@ -207,8 +207,9 @@ export function AdaptiveSheet({
 
         {/* Прокручиваемое тело шторки (или flex-контейнер при собственном скроллере) */}
         <div
+          data-mobile-form-body={noBodyScroll ? undefined : ''}
           className={cn(
-            'min-h-0 flex-1 overscroll-contain',
+            'min-h-0 flex-1 overscroll-contain [overflow-anchor:none]',
             noBodyScroll ? 'flex flex-col overflow-hidden' : 'overflow-y-auto',
           )}
         >

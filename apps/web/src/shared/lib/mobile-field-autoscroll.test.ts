@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { scrollFocusedFieldIntoView } from './mobile-field-autoscroll.js';
+import {
+  createSheetKeyboardController,
+  scrollFocusedFieldIntoView,
+} from './mobile-field-autoscroll.js';
 
 describe('mobile-field-autoscroll', () => {
   afterEach(() => {
@@ -60,5 +63,71 @@ describe('mobile-field-autoscroll', () => {
     document.body.appendChild(composer);
 
     expect(scrollFocusedFieldIntoView(input)).toBe(false);
+  });
+
+  it('замораживает высоту высокой шторки формы и добавляет скролл-запас снизу без движения рамки', () => {
+    const sheet = document.createElement('div');
+    sheet.setAttribute('data-mobile-form', '');
+    sheet.getBoundingClientRect = () =>
+      ({ top: 120, bottom: 800, height: 680, left: 0, right: 390, width: 390 }) as DOMRect;
+
+    const body = document.createElement('div');
+    body.setAttribute('data-mobile-form-body', '');
+    body.style.paddingBottom = '12px';
+    body.getBoundingClientRect = () =>
+      ({ top: 180, bottom: 726, height: 546, left: 0, right: 390, width: 390 }) as DOMRect;
+
+    const input = document.createElement('input');
+    body.appendChild(input);
+    sheet.appendChild(body);
+    document.body.appendChild(sheet);
+
+    const controller = createSheetKeyboardController();
+    controller.sync({
+      insetPx: 320,
+      layoutHeight: 800,
+      visualBottom: 480,
+      activeElement: input,
+    });
+
+    // Внешняя шторка заморожена по исходной высоте и не сдвигается.
+    expect(sheet.style.height).toBe('680px');
+    expect(sheet.style.translate).toBe('');
+    // Скролл-тело получило запас на реальное перекрытие (726 - 480 = 246) + 24 + исходные 12 = 282px.
+    expect(body.style.paddingBottom).toBe('282px');
+
+    // После закрытия клавиатуры стили чисто восстанавливаются.
+    controller.sync({
+      insetPx: 0,
+      layoutHeight: 800,
+      visualBottom: 800,
+      activeElement: input,
+    });
+    expect(sheet.style.height).toBe('');
+    expect(body.style.paddingBottom).toBe('12px');
+  });
+
+  it('поднимает короткий диалог (1 поле) через GPU translate ровно над клавиатурой', () => {
+    const sheet = document.createElement('div');
+    sheet.setAttribute('data-mobile-form', '');
+    sheet.getBoundingClientRect = () =>
+      ({ top: 560, bottom: 800, height: 240, left: 0, right: 390, width: 390 }) as DOMRect;
+    const input = document.createElement('input');
+    sheet.appendChild(input);
+    document.body.appendChild(sheet);
+
+    const controller = createSheetKeyboardController();
+    controller.sync({
+      insetPx: 320,
+      layoutHeight: 800,
+      visualBottom: 480,
+      activeElement: input,
+    });
+
+    expect(sheet.style.translate).toBe('0 -320px');
+    expect(sheet.style.height).toBe('');
+
+    controller.release();
+    expect(sheet.style.translate).toBe('');
   });
 });

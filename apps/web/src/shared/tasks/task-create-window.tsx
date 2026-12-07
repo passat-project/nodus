@@ -240,11 +240,11 @@ export function TaskCreateWindow({
           'gap-0 overflow-hidden p-0',
           wideWindow(form) ? 'max-w-2xl' : 'max-w-lg',
           isMobile &&
-            'inset-x-0 top-auto bottom-[var(--keyboard-inset,0px)] flex w-screen max-w-none translate-x-0 translate-y-0 flex-col border-0 sm:max-w-none',
+            'inset-x-0 top-auto bottom-0 flex w-screen max-w-none translate-x-0 translate-y-0 flex-col border-0 sm:max-w-none',
           isMobile &&
             (compact
-              ? 'max-h-[min(88dvh,calc(var(--visual-viewport-height,100dvh)-16px))] rounded-t-2xl rounded-b-none'
-              : 'h-[var(--visual-viewport-height,100dvh)] max-h-[var(--visual-viewport-height,100dvh)] rounded-none pt-[env(safe-area-inset-top,0px)]'),
+              ? 'max-h-[88dvh] rounded-t-2xl rounded-b-none'
+              : 'h-dvh max-h-dvh rounded-none pt-[env(safe-area-inset-top,0px)]'),
         )}
         aria-describedby={undefined}
         showCloseButton={false}
@@ -261,7 +261,10 @@ export function TaskCreateWindow({
             isMobile ? 'min-h-0 flex-1' : 'max-h-[80vh]',
           )}
         >
-          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-3">
+          <div
+            data-mobile-form-body=""
+            className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-3 [overflow-anchor:none]"
+          >
             <TaskCreateHead
               title={draft.title}
               hidden={isTitleHidden(form)}

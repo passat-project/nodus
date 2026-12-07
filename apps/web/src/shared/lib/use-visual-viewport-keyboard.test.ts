@@ -13,6 +13,8 @@ describe('use-visual-viewport-keyboard', () => {
     document.documentElement.style.removeProperty('--keyboard-inset');
     document.documentElement.style.removeProperty('--visual-viewport-height');
     delete document.documentElement.dataset.keyboardOpen;
+    delete document.documentElement.dataset.mobileShell;
+    document.body.innerHTML = '';
     vi.restoreAllMocks();
   });
 
@@ -36,7 +38,7 @@ describe('use-visual-viewport-keyboard', () => {
     expect(isEditableElement(div)).toBe(false);
   });
 
-  it('определяет открытую клавиатуру iOS Safari (overlay inset > 80px)', () => {
+  it('определяет открытую клавиатуру в режиме resizes-visual (Android Chrome и iOS Safari)', () => {
     const state = computeKeyboardState({
       layoutHeight: 844,
       visualHeight: 520,
@@ -48,7 +50,7 @@ describe('use-visual-viewport-keyboard', () => {
     expect(state).toEqual({ insetPx: 324, open: true });
   });
 
-  it('определяет открытую клавиатуру Android (resizes-content при фокусе в поле)', () => {
+  it('определяет открытую клавиатуру и в сторонних WebView, сжимающих layout viewport', () => {
     const state = computeKeyboardState({
       layoutHeight: 500,
       visualHeight: 500,
@@ -84,20 +86,7 @@ describe('use-visual-viewport-keyboard', () => {
     ).toEqual({ insetPx: 0, open: false });
   });
 
-  it('на Android (resizes-content) держит --keyboard-inset = 0px даже на промежуточных кадрах без дёрганья', () => {
-    const state = computeKeyboardState({
-      layoutHeight: 800,
-      visualHeight: 500,
-      visualOffsetTop: 0,
-      visualScale: 1,
-      baselineHeight: 800,
-      editableFocused: true,
-      overlayKeyboard: false,
-    });
-    expect(state).toEqual({ insetPx: 0, open: true });
-  });
-
-  it('выставляет CSS-переменные и data-keyboard-open на iOS Safari и Android и очищает при размонтировании', () => {
+  it('единообразно выставляет CSS-переменные, data-mobile-shell и data-keyboard-open и очищает их при размонтировании', () => {
     const listeners = new Map<string, Set<() => void>>();
     const mockVv = {
       height: 844,
@@ -124,25 +113,14 @@ describe('use-visual-viewport-keyboard', () => {
       return 1;
     });
 
-    // Режим Android (default UA jsdom): --keyboard-inset остаётся 0px (без скачка шторки).
-    const androidHook = renderHook(() => useVisualViewportKeyboard(true));
+    const hook = renderHook(() => useVisualViewportKeyboard(true));
+    expect(document.documentElement.dataset.mobileShell).toBe('true');
     expect(document.documentElement.style.getPropertyValue('--keyboard-inset')).toBe('0px');
+    expect(document.documentElement.style.getPropertyValue('--visual-viewport-height')).toBe(
+      '844px',
+    );
     expect(document.documentElement.dataset.keyboardOpen).toBeUndefined();
 
-    act(() => {
-      mockVv.height = 510;
-      for (const cb of listeners.get('resize') ?? []) cb();
-    });
-    expect(document.documentElement.style.getPropertyValue('--keyboard-inset')).toBe('0px');
-    expect(document.documentElement.dataset.keyboardOpen).toBe('true');
-    androidHook.unmount();
-
-    // Режим iOS Safari: выставляется точный --keyboard-inset и --visual-viewport-height.
-    const uaSpy = vi
-      .spyOn(window.navigator, 'userAgent', 'get')
-      .mockReturnValue('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)');
-    mockVv.height = 844;
-    const iosHook = renderHook(() => useVisualViewportKeyboard(true));
     act(() => {
       mockVv.height = 510;
       for (const cb of listeners.get('resize') ?? []) cb();
@@ -153,9 +131,17 @@ describe('use-visual-viewport-keyboard', () => {
     );
     expect(document.documentElement.dataset.keyboardOpen).toBe('true');
 
-    iosHook.unmount();
-    uaSpy.mockRestore();
-    expect(document.documentElement.style.getPropertyValue('--keyboard-inset')).toBe('');
+    act(() => {
+      mockVv.height = 844;
+      for (const cb of listeners.get('resize') ?? []) cb();
+    });
+    expect(document.documentElement.style.getPropertyValue('--keyboard-inset')).toBe('0px');
     expect(document.documentElement.dataset.keyboardOpen).toBeUndefined();
+
+    hook.unmount();
+    expect(document.documentElement.style.getPropertyValue('--keyboard-inset')).toBe('');
+    expect(document.documentElement.style.getPropertyValue('--visual-viewport-height')).toBe('');
+    expect(document.documentElement.dataset.keyboardOpen).toBeUndefined();
+    expect(document.documentElement.dataset.mobileShell).toBeUndefined();
   });
 });

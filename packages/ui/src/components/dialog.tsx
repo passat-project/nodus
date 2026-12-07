@@ -66,7 +66,8 @@ function DialogContent({
   // название, URL) — поля и футер уезжают за max-width карточки (#615, тот же
   // класс, что #277). С minmax(0,1fr) длинный текст ужимается и обрезается
   // своим truncate, а не распирает окно.
-  const mobile = useMobileSheetMode() && mobileSheet;
+  const isMobileViewport = useMobileSheetMode();
+  const mobile = isMobileViewport && mobileSheet;
   const { onOpenAutoFocus, ...restProps } = props;
   return (
     <DialogPortal>
@@ -85,10 +86,10 @@ function DialogContent({
         )}
         onOpenAutoFocus={
           onOpenAutoFocus ??
-          (mobile
+          (isMobileViewport
             ? (e) => {
-                // На телефоне не выкидываем клавиатуру принудительно в момент открытия формы —
-                // ставим фокус на сам лист, клавиатура открывается по тапу в поле (#1283).
+                // На телефоне не выкидываем клавиатуру во время анимации открытия формы (включая
+                // окна с `mobileSheet={false}` вроде создания задачи) — фокус на лист, ввод по тапу (#1283).
                 e.preventDefault();
                 if (e.currentTarget instanceof HTMLElement) {
                   e.currentTarget.focus({ preventScroll: true });

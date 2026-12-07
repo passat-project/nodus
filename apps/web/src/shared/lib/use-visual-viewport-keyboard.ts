@@ -1,28 +1,18 @@
 import { useEffect } from 'react';
 
-import { scrollFocusedFieldIntoView } from './mobile-field-autoscroll.js';
+import {
+  createSheetKeyboardController,
+  scrollFocusedFieldIntoView,
+} from './mobile-field-autoscroll.js';
 
-/** Порог разницы layout vs visual viewport, отличающий клавиатуру от панелей браузера (iOS Safari). */
+/** Порог разницы layout vs visual viewport, отличающий клавиатуру от адресной строки браузера. */
 const KEYBOARD_INSET_THRESHOLD_PX = 80;
 
-/** Порог сжатия visualViewport для Android с `interactive-widget=resizes-content`. */
+/** Резервный порог сжатия visualViewport для редких WebView, принудительно ресайзящих layout viewport. */
 const RESIZES_CONTENT_THRESHOLD_PX = 120;
 
 /** Порог pinch-zoom, при котором маленький visualViewport — это зум, а не клавиатура. */
 const PINCH_ZOOM_THRESHOLD = 1.01;
-
-/**
- * Определяет iOS / iPadOS WebKit, который не поддерживает `interactive-widget=resizes-content`
- * и накладывает клавиатуру поверх layout viewport (только там нужен `--keyboard-inset`).
- * На Android Chrome `resizes-content` сам сжимает `100dvh` и `bottom: 0`; выставление
- * `--keyboard-inset` на промежуточных кадрах анимации клавиатуры даёт скачок вверх-вниз.
- */
-export function isOverlayKeyboardPlatform(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent;
-  if (/iPad|iPhone|iPod/.test(ua)) return true;
-  return navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1;
-}
 
 /**
  * Проверяет, находится ли фокус сейчас в текстовом поле ввода.
@@ -53,12 +43,11 @@ export function isEditableElement(el: Element | null): boolean {
 }
 
 /**
- * Вычисляет геометрию экранной клавиатуры кросс-платформенно:
- * - iOS Safari (`overlayKeyboard = true`): клавиатура перекрывает layout viewport →
- *   `inset = clientHeight - vv.height - vv.offsetTop > 80`.
- * - Android Chrome/Firefox с `resizes-content` (`overlayKeyboard = false`): layout viewport
- *   сжимается сам, поэтому `insetPx` строго `0` (исключает double-offset дёрганье шторки),
- *   а открытие клавиатуры определяется по падению `vv.height` относительно базовой высоты.
+ * Вычисляет геометрию экранной клавиатуры кросс-платформенно в режиме `interactive-widget=resizes-visual`
+ * (одинаково на Android Chrome/Firefox/Samsung и iOS Safari):
+ * - layout viewport остаётся стабильным (0 скачков/overshoot у нижних шторок);
+ * - `insetPx = layoutHeight - vv.height - vv.offsetTop` точно равен видимой высоте клавиатуры;
+ * - если сторонний WebView всё-таки сжимает layout viewport, `resizedOpen` всё равно определяет клавиатуру.
  */
 export function computeKeyboardState(params: {
   layoutHeight: number;
@@ -67,8 +56,6 @@ export function computeKeyboardState(params: {
   visualScale: number;
   baselineHeight: number;
   editableFocused: boolean;
-  /** True только на iOS Safari (overlay-клавиатура). По умолчанию авто-эвристика для тестов. */
-  overlayKeyboard?: boolean;
 }): { insetPx: number; open: boolean } {
   const {
     layoutHeight,
@@ -77,30 +64,27 @@ export function computeKeyboardState(params: {
     visualScale,
     baselineHeight,
     editableFocused,
-    overlayKeyboard = true,
   } = params;
   // При pinch-zoom уменьшение visualViewport не означает появление клавиатуры.
   if (visualScale > PINCH_ZOOM_THRESHOLD) {
     return { insetPx: 0, open: false };
   }
   const rawInset = Math.max(0, Math.round(layoutHeight - visualHeight - visualOffsetTop));
-  const iosOverlayOpen = overlayKeyboard && rawInset > KEYBOARD_INSET_THRESHOLD_PX;
-  const androidResizedOpen =
-    (editableFocused || rawInset > KEYBOARD_INSET_THRESHOLD_PX) &&
-    baselineHeight - visualHeight > RESIZES_CONTENT_THRESHOLD_PX;
+  const overlayOpen = rawInset > KEYBOARD_INSET_THRESHOLD_PX;
+  const resizedOpen =
+    editableFocused && baselineHeight - visualHeight > RESIZES_CONTENT_THRESHOLD_PX;
   return {
-    insetPx: iosOverlayOpen ? rawInset : 0,
-    open: iosOverlayOpen || androidResizedOpen,
+    insetPx: overlayOpen ? rawInset : 0,
+    open: overlayOpen || resizedOpen,
   };
 }
 
 /**
- * Хук отслеживания экранной клавиатуры и автоскролла к активному полю на мобильных (#1283):
- * - на iOS Safari выставляет `--keyboard-inset` и `--visual-viewport-height`;
- * - на Android с `resizes-content` оставляет нативный 60fps `100dvh` и `--keyboard-inset: 0px`,
- *   устраняя дёрганье нижних шторок при появлении/скрытии клавиатуры;
- * - выставляет `data-keyboard-open="true"` при открытой клавиатуре (прячет нижнюю навигацию);
- * - при фокусе в поле и после сжатия viewport плавно прокручивает форму к активному полю.
+ * Хук отслеживания экранной клавиатуры, фиксации нижних шторок и автоскролла на мобильных (#1283):
+ * - в режиме `resizes-visual` выставляет `--keyboard-inset`, `--visual-viewport-height` и `data-keyboard-open`;
+ * - помечает `data-mobile-shell="true"` для блокировки скролла корня внутри AppShell (без пана страницы);
+ * - удерживает нижние шторки-формы неподвижными (без прыжка вверх и сужения обратно),
+ *   добавляя внутреннему скроллеру место под клавиатуру и плавно поднимая активное поле в видимую зону.
  */
 export function useVisualViewportKeyboard(enabled: boolean): void {
   useEffect(() => {
@@ -109,11 +93,13 @@ export function useVisualViewportKeyboard(enabled: boolean): void {
       root.style.removeProperty('--keyboard-inset');
       root.style.removeProperty('--visual-viewport-height');
       delete root.dataset.keyboardOpen;
+      delete root.dataset.mobileShell;
       return;
     }
 
+    root.dataset.mobileShell = 'true';
     const vv = window.visualViewport;
-    const overlayKeyboard = isOverlayKeyboardPlatform();
+    const sheetController = createSheetKeyboardController();
     let baselineHeight = Math.max(root.clientHeight, vv.height);
     let lastWidth = window.innerWidth;
     let lastVisualHeight = vv.height;
@@ -125,22 +111,7 @@ export function useVisualViewportKeyboard(enabled: boolean): void {
       scrollTimers.clear();
     };
 
-    const scheduleFieldScroll = (delays: readonly number[]) => {
-      clearScrollTimers();
-      for (const ms of delays) {
-        const id = window.setTimeout(() => {
-          scrollTimers.delete(id);
-          const active = document.activeElement;
-          if (isEditableElement(active)) {
-            scrollFocusedFieldIntoView(active as HTMLElement);
-          }
-        }, ms);
-        scrollTimers.add(id);
-      }
-    };
-
-    const apply = () => {
-      frameId = 0;
+    const syncCurrentState = () => {
       // При смене ориентации (ширины экрана) сбрасываем эталонную высоту.
       if (Math.abs(window.innerWidth - lastWidth) > 40) {
         lastWidth = window.innerWidth;
@@ -152,28 +123,53 @@ export function useVisualViewportKeyboard(enabled: boolean): void {
       const shrank = vv.height < lastVisualHeight - 40;
       lastVisualHeight = vv.height;
 
+      const layoutHeight = root.clientHeight;
       const { insetPx, open } = computeKeyboardState({
-        layoutHeight: root.clientHeight,
+        layoutHeight,
         visualHeight: vv.height,
         visualOffsetTop: vv.offsetTop,
         visualScale: vv.scale || 1,
         baselineHeight,
         editableFocused: isEditableElement(document.activeElement),
-        overlayKeyboard,
       });
 
       root.style.setProperty('--keyboard-inset', `${insetPx}px`);
-      if (overlayKeyboard) {
-        root.style.setProperty('--visual-viewport-height', `${Math.round(vv.height)}px`);
-      } else {
-        root.style.removeProperty('--visual-viewport-height');
-      }
+      root.style.setProperty('--visual-viewport-height', `${Math.round(vv.height)}px`);
       if (open) {
         root.dataset.keyboardOpen = 'true';
+        // Защита от пана документа при фокусе в `resizes-visual`.
+        if (window.scrollY !== 0) window.scrollTo(0, 0);
       } else {
         delete root.dataset.keyboardOpen;
       }
 
+      sheetController.sync({
+        insetPx,
+        layoutHeight,
+        visualBottom: vv.offsetTop + vv.height,
+        activeElement: document.activeElement,
+      });
+
+      return { shrank, open };
+    };
+
+    const scheduleFieldScroll = (delays: readonly number[]) => {
+      clearScrollTimers();
+      for (const ms of delays) {
+        const id = window.setTimeout(() => {
+          scrollTimers.delete(id);
+          const active = document.activeElement;
+          if (!isEditableElement(active)) return;
+          syncCurrentState();
+          scrollFocusedFieldIntoView(active as HTMLElement);
+        }, ms);
+        scrollTimers.add(id);
+      }
+    };
+
+    const apply = () => {
+      frameId = 0;
+      const { shrank } = syncCurrentState();
       if (shrank && isEditableElement(document.activeElement)) {
         scrollFocusedFieldIntoView(document.activeElement as HTMLElement);
       }
@@ -187,8 +183,8 @@ export function useVisualViewportKeyboard(enabled: boolean): void {
     const onFocusIn = (e: FocusEvent) => {
       schedule();
       if (isEditableElement(e.target as Element | null)) {
-        // Два прохода: быстрый (если клавиатура уже открыта при смене поля) и после анимации клавиатуры.
-        scheduleFieldScroll([100, 320]);
+        // Два прохода: быстрый (переключение полей при уже открытой клавиатуре) и после выезда клавиатуры.
+        scheduleFieldScroll([120, 320]);
       }
     };
 
@@ -199,20 +195,22 @@ export function useVisualViewportKeyboard(enabled: boolean): void {
 
     apply();
     vv.addEventListener('resize', schedule);
-    if (overlayKeyboard) vv.addEventListener('scroll', schedule);
+    vv.addEventListener('scroll', schedule);
     window.addEventListener('focusin', onFocusIn);
     window.addEventListener('focusout', onFocusOut);
 
     return () => {
       if (frameId !== 0) cancelAnimationFrame(frameId);
       clearScrollTimers();
+      sheetController.release();
       vv.removeEventListener('resize', schedule);
-      if (overlayKeyboard) vv.removeEventListener('scroll', schedule);
+      vv.removeEventListener('scroll', schedule);
       window.removeEventListener('focusin', onFocusIn);
       window.removeEventListener('focusout', onFocusOut);
       root.style.removeProperty('--keyboard-inset');
       root.style.removeProperty('--visual-viewport-height');
       delete root.dataset.keyboardOpen;
+      delete root.dataset.mobileShell;
     };
   }, [enabled]);
 }

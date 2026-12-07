@@ -755,12 +755,20 @@
   /* Мобильная адаптация (< 768px, вне десктопной оболочки Tauri, #1283):
      - возвращаем базовый масштаб 1 (1rem = 16px, h-14 = 56px, тач-цели ≥ 44px),
        сохраняя 1.25 на десктопе и в Tauri без сдвигов;
-     - запрещаем pull-to-refresh дёргание и задержку двойного тапа. */
+     - запрещаем pull-to-refresh дёргание и задержку двойного тапа;
+     - внутри AppShell (`data-mobile-shell`) блокируем скролл корня, чтобы
+       в режиме `resizes-visual` клавиатура не панила всю оболочку. */
   @media (max-width: 767.98px) {
     html:not([data-desktop-shell]),
     html:not([data-desktop-shell]) body {
       overscroll-behavior-y: contain;
       touch-action: manipulation;
+    }
+    html[data-mobile-shell]:not([data-desktop-shell]),
+    html[data-mobile-shell]:not([data-desktop-shell]) body {
+      height: 100%;
+      overflow: hidden;
+      overscroll-behavior: none;
     }
   }
   /* Едва заметный скроллбар (3px), не спорящий с контуром связи. */
@@ -1180,11 +1188,12 @@
     display: none;
   }
 
-  /* Полноширинный Bottom Sheet и тач-строки ≥ 48px для всех Radix Select и DropdownMenu (#1283) */
+  /* Полноширинный Bottom Sheet и тач-строки ≥ 48px для всех Radix Select и DropdownMenu (#1283).
+     В режиме `resizes-visual` нижняя кромка фиксирована на 0 без прыжков от клавиатуры. */
   html:not([data-desktop-shell])
     [data-radix-popper-content-wrapper]:has([data-mobile-sheet='true']) {
     position: fixed !important;
-    inset: auto 0 var(--keyboard-inset, 0px) 0 !important;
+    inset: auto 0 0 0 !important;
     transform: none !important;
     width: 100% !important;
     min-width: 100% !important;
@@ -1200,10 +1209,7 @@
   html:not([data-desktop-shell]) [data-mobile-sheet='true'] {
     width: 100% !important;
     max-width: 100% !important;
-    max-height: min(
-      75dvh,
-      calc(var(--visual-viewport-height, 100dvh) - max(env(safe-area-inset-top, 0px), 16px))
-    ) !important;
+    max-height: min(75dvh, calc(100dvh - max(env(safe-area-inset-top, 0px), 16px))) !important;
     border-radius: 1rem 1rem 0 0 !important;
     border-top: 1px solid var(--border);
     background-color: var(--popover) !important;

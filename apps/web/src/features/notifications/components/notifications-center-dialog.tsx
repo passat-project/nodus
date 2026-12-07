@@ -92,7 +92,7 @@ export function NotificationsCenterDialog() {
         className={cn(
           'flex h-[min(78vh,640px)] min-h-[380px] flex-col gap-0 overflow-hidden bg-popover p-0 text-popover-foreground sm:max-w-[740px]',
           isMobile &&
-            'inset-0 top-0 left-0 h-[var(--visual-viewport-height,100dvh)] max-h-[var(--visual-viewport-height,100dvh)] min-h-0 w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 pt-[env(safe-area-inset-top,0px)] pb-[max(var(--keyboard-inset,0px),env(safe-area-inset-bottom,0px))] sm:max-w-none',
+            'inset-0 top-0 left-0 h-dvh max-h-dvh min-h-0 w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 pt-[env(safe-area-inset-top,0px)] pb-[max(var(--keyboard-inset,0px),env(safe-area-inset-bottom,0px))] sm:max-w-none',
         )}
       >
         <DialogTitle className="sr-only">{ui.notifications.centerTitle}</DialogTitle>

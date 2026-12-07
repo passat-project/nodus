@@ -215,12 +215,7 @@ export function MediaPickerButton({
           </div>
           {/* Контент-зона фиксированной высоты — габарит панели не прыгает
               между вкладками (канон пикеров). */}
-          <div
-            className={cn(
-              'flex flex-col overflow-hidden',
-              mobile ? 'h-[min(60dvh,calc(var(--visual-viewport-height,100dvh)-80px))]' : 'h-80',
-            )}
-          >
+          <div className={cn('flex flex-col overflow-hidden', mobile ? 'h-[60dvh]' : 'h-80')}>
             {tab === 'emoji' ? <EmojiPanel onPick={onPickEmoji} /> : null}
             {stickersMounted ? (
               <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'stickers' && 'hidden')}>
