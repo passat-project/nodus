@@ -49,7 +49,13 @@ export function stepInputsComplete(
     if (descriptor.registryForm) {
       return isRegistryFormComplete(descriptor.registryForm, input.registryFields);
     }
-    if (descriptor.form) return isStepTaskFormComplete(descriptor.form, input.task);
+    if (descriptor.form) {
+      return isStepTaskFormComplete(
+        descriptor.form,
+        input.task,
+        descriptor.assignee === 'required',
+      );
+    }
     if (descriptor.rows) return filledRows(input.rows).length > 0;
     if (descriptor.picks) {
       const picked = new Set(input.picks ?? []);
@@ -137,6 +143,7 @@ export function StepInputsBlock({
               <StepTaskForm
                 form={descriptor.form}
                 task={input.task}
+                assigneeRequired={descriptor.assignee === 'required'}
                 disabled={disabled}
                 onChange={(task) => patch(descriptor.stepId, { task })}
               />

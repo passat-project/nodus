@@ -54,13 +54,15 @@ export function stepTaskValue(
   };
 }
 
-/** Проверка полноты формы задачи шага (`hideTitle`, системные и `cf.*` обязательные слоты, #557). */
+/** Проверка полноты формы задачи шага (`hideTitle`, `assigneeRequired`, системные и `cf.*` обязательные слоты, #557). */
 export function isStepTaskFormComplete(
   form: FormDescriptor,
   task: StepTaskInput | undefined,
+  assigneeRequired = false,
 ): boolean {
   const value = stepTaskValue(form, task);
   if (!isTitleHidden(form.creation) && !value.title?.trim()) return false;
+  if (assigneeRequired && !value.assigneeId) return false;
   const cf = value.customFields ?? {};
   for (const slot of creationSlots(form.creation)) {
     if (slot.preset !== null || !slot.required) continue;
@@ -81,11 +83,14 @@ export function isStepTaskFormComplete(
 export function StepTaskForm({
   form,
   task,
+  assigneeRequired = false,
   disabled,
   onChange,
 }: {
   form: FormDescriptor;
   task: StepTaskInput | undefined;
+  /** Шаблон задачи требует выбора исполнителя в окне (`assignee: { kind: 'ask' }`). */
+  assigneeRequired?: boolean;
   disabled: boolean;
   onChange: (task: StepTaskInput) => void;
 }) {
@@ -163,7 +168,9 @@ export function StepTaskForm({
       <div className="flex min-w-0 flex-col gap-1">
         <span className="text-xs text-muted-foreground">
           {assigneeSlot?.label ?? t.assignee}
-          {assigneeSlot?.required ? <span className="ml-0.5 text-danger">*</span> : null}
+          {assigneeSlot?.required || assigneeRequired ? (
+            <span className="ml-0.5 text-danger">*</span>
+          ) : null}
         </span>
         <PeopleField
           selectedIds={value.assigneeId ? [value.assigneeId] : []}

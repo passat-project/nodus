@@ -20,6 +20,10 @@ import {
   type RegistryReader,
 } from '../../registries/ports/registry-reader.port.js';
 import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from './process-catalog-reader.port.js';
+import {
   assertProjectEditorRegistryAccess,
   collectWorkflowRegistryRefs,
 } from '../workflow/editor/publish-registry-checks.js';
@@ -55,6 +59,9 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
     @Optional()
     @Inject(FIELD_BINDING_TARGET_READER)
     private readonly nodeKinds?: FieldBindingTargetReader,
+    @Optional()
+    @Inject(forwardRef(() => PROCESS_CATALOG_READER))
+    private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   async createSimpleProjectWorkflow(
@@ -93,6 +100,7 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
       await assertProjectEditorRegistryAccess(this.registries, refs, actor, tx, {
         customFields: this.customFields,
         nodeKinds: this.nodeKinds,
+        catalog: this.catalog,
       });
     }
 

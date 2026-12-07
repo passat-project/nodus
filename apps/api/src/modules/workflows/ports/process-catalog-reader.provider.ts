@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   ErrorCode,
   hasUnrestrictedTaskTypeAccess,
@@ -12,12 +12,23 @@ import {
   type ProcessTypeRef,
 } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
   ROLE_MEMBERSHIP_READER,
   type RoleMembershipReader,
 } from '../../../core/ports/role-membership.port.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
 import { STANDARD_PROCESS_TYPE } from '../catalog/system-catalog.js';
+import { TaskTemplatesRepository } from '../templates/task-templates.repository.js';
+import { filterAllowedTaskTemplatesForEditor } from '../templates/template-access.helper.js';
 import { processTypeDto } from '../types/process-type.mapper.js';
 import { ProcessTypesRepository } from '../types/process-types.repository.js';
 import { typeSubjectOf } from '../types/type-subject.js';
@@ -45,6 +56,13 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     private readonly types: ProcessTypesRepository,
     private readonly workflows: WorkflowRepository,
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
+    @Optional() private readonly templates?: TaskTemplatesRepository,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
+    @Optional()
+    @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
+    private readonly customFields?: CustomFieldRegistry,
   ) {}
 
   async resolveType(
@@ -257,5 +275,28 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
       { config: normalizeTypeConfig(row.config), creatable: row.creatable },
       subject,
     );
+  }
+
+  /** Проверяет доступ редактора (без `workflow.manage`) к шаблону задачи в `create_tasks`. */
+  async canUseTaskTemplate(
+    templateId: string,
+    actor: { id: string; permissions: readonly string[] },
+    tx?: TransactionClient,
+  ): Promise<boolean> {
+    if (!this.templates) return false;
+    const tpl = await this.templates.findById(templateId, tx);
+    if (!tpl || tpl.archivedAt) return false;
+    const allowed = await filterAllowedTaskTemplatesForEditor(
+      {
+        types: this.types,
+        membership: this.membership,
+        registries: this.registries,
+        customFields: this.customFields,
+      },
+      [tpl],
+      actor,
+      tx,
+    );
+    return allowed.length === 1;
   }
 }

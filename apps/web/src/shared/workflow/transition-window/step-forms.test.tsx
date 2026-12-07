@@ -175,6 +175,25 @@ describe('Формы шагов окна перехода/действия (#557
         customFields: { [F_TEXT]: 'Заполнено' },
       }),
     ).toBe(true);
+    // При `assigneeRequired = true` (шаблон с `assignee: { kind: 'ask' }`) без исполнителя форма не полна.
+    expect(
+      isStepTaskFormComplete(
+        form,
+        { description: 'Меняем вентиляцию', customFields: { [F_TEXT]: 'Заполнено' } },
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      isStepTaskFormComplete(
+        form,
+        {
+          description: 'Меняем вентиляцию',
+          assigneeId: 'u-1',
+          customFields: { [F_TEXT]: 'Заполнено' },
+        },
+        true,
+      ),
+    ).toBe(true);
 
     const onChange = vi.fn();
     wrap(<StepTaskForm form={form} task={{}} disabled={false} onChange={onChange} />);

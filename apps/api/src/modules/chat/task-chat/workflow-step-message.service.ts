@@ -236,6 +236,14 @@ export class WorkflowStepMessageService {
     tx: TransactionClient,
   ): Promise<StepMessageBlock['eventResult']> {
     if (payload.eventRecord?.kind !== 'task') return undefined;
+    // SEC-11: при публикации в канал проекта не прикрепляем итог конфиденциальной
+    // или `restricted`-задачи, чтобы закрытые данные не утекли в общий канал открытого проекта.
+    if (payload.recordKind === 'project' || payload.to === 'project_channel') {
+      const publicProjectId = this.tasks.publicProjectIdOf
+        ? await this.tasks.publicProjectIdOf(payload.eventRecord.id)
+        : null;
+      if (!publicProjectId) return undefined;
+    }
     const snapshot = await this.origins.resultSnapshot(payload.eventRecord.id, tx);
     if (!snapshot) return undefined;
     return {

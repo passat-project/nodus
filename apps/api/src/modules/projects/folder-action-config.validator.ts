@@ -10,6 +10,7 @@ import type { TransactionClient } from '../../core/database/transaction-runner.j
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
 import type { RegistryReader } from '../registries/ports/registry-reader.port.js';
+import type { ProcessCatalogReader } from '../workflows/ports/process-catalog-reader.port.js';
 import {
   collectFormulaRefFieldNumbers,
   collectFormulaRegistryLookupIds,
@@ -97,9 +98,24 @@ export async function assertNodeKindRegistriesAllowed(
     existingIndicators?: readonly FolderIndicatorDef[];
     customFields?: CustomFieldRegistry;
     sourceBindingPlaceId?: string;
+    catalog?: Pick<ProcessCatalogReader, 'canUseTaskTemplate'>;
   },
   actor?: ProjectActor,
 ): Promise<void> {
+  const restricted = actor !== undefined && !actor.permissions.includes(Permission.WORKFLOW_MANAGE);
+  if (restricted && cfg.catalog?.canUseTaskTemplate) {
+    const templateIds = new Set<string>();
+    for (const action of cfg.actions ?? []) {
+      for (const step of action.rules.steps) {
+        if (step.kind === 'create_tasks' && step.templateId) templateIds.add(step.templateId);
+      }
+    }
+    for (const templateId of templateIds) {
+      if (!(await cfg.catalog.canUseTaskTemplate(templateId, actor, tx))) {
+        throw DomainException.forbidden('Missing access to target task template');
+      }
+    }
+  }
   if (!registries) return;
   const checks: { registryId: string; action: 'create' | 'view' }[] = [];
   const refFieldIds = new Set<string>();
@@ -177,7 +193,6 @@ export async function assertNodeKindRegistriesAllowed(
   }
   for (const regId of formulaRegIds) checks.push({ registryId: regId, action: 'view' });
   if (checks.length === 0) return;
-  const restricted = actor !== undefined && !actor.permissions.includes(Permission.WORKFLOW_MANAGE);
   const seen = new Set<string>();
   for (const { registryId, action } of checks) {
     const key = `${registryId}:${action}`;

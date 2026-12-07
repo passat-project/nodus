@@ -22,6 +22,10 @@ import {
 } from '../custom-fields/ports/custom-field-registry.port.js';
 import { REGISTRY_READER, type RegistryReader } from '../registries/ports/registry-reader.port.js';
 import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../workflows/ports/process-catalog-reader.port.js';
+import {
   assertFolderActionsValid,
   assertNodeKindRegistriesAllowed,
 } from './folder-action-config.validator.js';
@@ -49,6 +53,9 @@ export class NodeKindsService {
     @Optional()
     @Inject(forwardRef(() => REGISTRY_READER))
     private readonly registries?: RegistryReader,
+    @Optional()
+    @Inject(forwardRef(() => PROCESS_CATALOG_READER))
+    private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   list(): Promise<NodeKind[]> {
@@ -78,6 +85,7 @@ export class NodeKindsService {
             indicators: source.indicators,
             customFields: this.registry,
             sourceBindingPlaceId: source.id,
+            catalog: this.catalog,
           },
           actorObj,
         );
@@ -158,6 +166,22 @@ export class NodeKindsService {
         assertFolderActionsValid(dto.actions);
       }
       if (dto.actions !== undefined || dto.indicators !== undefined) {
+        // Защита целостности: редактор без `workflow.manage` не может перезаписывать
+        // действия/показатели вида папки, если у вида уже есть скрытые от него элементы.
+        if (actorObj) {
+          await assertNodeKindRegistriesAllowed(
+            this.registries,
+            tx,
+            {
+              actions: dto.actions !== undefined ? current.actions : undefined,
+              indicators: dto.indicators !== undefined ? current.indicators : undefined,
+              existingIndicators: current.indicators,
+              customFields: this.registry,
+              catalog: this.catalog,
+            },
+            actorObj,
+          );
+        }
         await assertNodeKindRegistriesAllowed(
           this.registries,
           tx,
@@ -166,6 +190,7 @@ export class NodeKindsService {
             indicators: dto.indicators,
             existingIndicators: current.indicators,
             customFields: this.registry,
+            catalog: this.catalog,
           },
           actorObj,
         );

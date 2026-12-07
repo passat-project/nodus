@@ -15,6 +15,7 @@ import type { CustomFieldRegistry } from '../../../custom-fields/ports/custom-fi
 import type { FieldBindingTargetReader } from '../../../projects/ports/field-binding-targets.port.js';
 import type { ProjectActor } from '../../../projects/ports/project-reader.port.js';
 import type { RegistryReader } from '../../../registries/ports/registry-reader.port.js';
+import type { ProcessCatalogReader } from '../../ports/process-catalog-reader.port.js';
 import { creationFactsOf } from './creation-facts.js';
 import { customFieldFactsOf } from './custom-field-facts.js';
 import { checkWorkflowFormulas, hasSlotFormulas } from './workflow-formula-checks.js';
@@ -121,6 +122,8 @@ export async function checkDocumentForPublish(
     templates: TaskTemplatesRepository;
     /** Реестры (#636): проверка, что реестры в шагах и правилах существуют и не в архиве. */
     registries?: RegistryReader;
+    /** Каталог процессов: проверка доступа к шаблонам задач в `create_tasks` без `workflow.manage`. */
+    catalog?: Pick<ProcessCatalogReader, 'canUseTaskTemplate'>;
   },
   ctx: {
     document: WorkflowDocument;
@@ -208,6 +211,7 @@ export async function checkDocumentForPublish(
       actor: ctx.actor,
       customFields: deps.registry,
       nodeKinds: deps.nodeKinds,
+      catalog: deps.catalog,
     })),
   );
   if (problems.some((problem) => problem.severity === 'error')) {

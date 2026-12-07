@@ -28,7 +28,6 @@ import type {
   WorkflowEntityAdapter,
   WorkflowEntityStage,
   WorkflowFormApplied,
-  WorkflowFormMeta,
   WorkflowNumberTarget,
   WorkflowStageChangeMeta,
 } from '../../../core/ports/workflow-entity.port.js';
@@ -143,7 +142,6 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
     projectId: string,
     actor: WorkflowActor,
     input: TransitionFormInput,
-    meta?: WorkflowFormMeta,
   ): Promise<WorkflowFormApplied> {
     return applyProjectWorkflowForm(
       {
@@ -158,7 +156,6 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
       projectId,
       actor,
       input,
-      meta,
     );
   }
 

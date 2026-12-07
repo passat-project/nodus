@@ -44,6 +44,10 @@ import {
   type RegistryReader,
 } from '../../../registries/ports/registry-reader.port.js';
 import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../ports/process-catalog-reader.port.js';
+import {
   WORKFLOW_PRESS_ROUNDS_READER,
   type WorkflowPressRoundsReader,
 } from '../../ports/workflow-press-rounds.port.js';
@@ -99,6 +103,9 @@ export class WorkflowEditorService {
     @Optional()
     @Inject(forwardRef(() => REGISTRY_READER))
     private readonly registries?: RegistryReader,
+    @Optional()
+    @Inject(PROCESS_CATALOG_READER)
+    private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   /** GET /workflows/:id — документ живого маршрута + счётчики. Маршрут
@@ -198,6 +205,7 @@ export class WorkflowEditorService {
           nodeKinds: this.nodeKinds,
           templates: this.templates,
           registries: this.registries,
+          catalog: this.catalog,
         },
         {
           document: body.document,

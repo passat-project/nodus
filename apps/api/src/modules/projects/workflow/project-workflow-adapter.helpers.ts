@@ -14,7 +14,6 @@ import type { EventBus } from '../../../core/events/event-bus.js';
 import type {
   WorkflowActor,
   WorkflowFormApplied,
-  WorkflowFormMeta,
 } from '../../../core/ports/workflow-entity.port.js';
 import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
 import type { FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
@@ -44,7 +43,6 @@ export async function applyProjectWorkflowForm(
   projectId: string,
   actor: WorkflowActor,
   input: TransitionFormInput,
-  meta?: WorkflowFormMeta,
 ): Promise<WorkflowFormApplied> {
   const fields = input.fields ?? {};
   const unexpected = Object.keys(fields).filter((key) => !ALLOWED_PROJECT_FORM_FIELDS.has(key));
@@ -86,13 +84,14 @@ export async function applyProjectWorkflowForm(
     }
   }
   if (fields.customFields && Object.keys(fields.customFields).length > 0) {
+    // Без `trusted: true`: автоматический переход с константами `writes` обязан проверять
+    // видимость ссылочных UUID глазами актёра (исключает оракул секретных записей).
     const prepared = await deps.customFields.prepareUpdate(
       {
         current: asProjectRecord(project.customFields) as CustomFieldValues,
         patch: fields.customFields as Record<string, CustomFieldValue | null>,
         actor,
         target: { kind: 'project_type', id: project.typeId },
-        ...(meta?.automation ? { trusted: true } : {}),
       },
       tx,
     );

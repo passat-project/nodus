@@ -15,6 +15,7 @@ import type { CustomFieldRegistry } from '../../../custom-fields/ports/custom-fi
 import type { FieldBindingTargetReader } from '../../../projects/ports/field-binding-targets.port.js';
 import type { ProjectActor } from '../../../projects/ports/project-reader.port.js';
 import type { RegistryReader } from '../../../registries/ports/registry-reader.port.js';
+import type { ProcessCatalogReader } from '../../ports/process-catalog-reader.port.js';
 import {
   collectFormulaRefFieldNumbers,
   collectFormulaRegistryLookupIds,
@@ -74,6 +75,7 @@ export function collectWorkflowRegistryRefs(source: {
   refFieldNumbers: Set<number>;
   indicatorIds: Set<string>;
   formulaRegistryIds: Set<string>;
+  templateIds: Set<string>;
   hasExternalRefMutation: boolean;
 } {
   const stepRefs: RegistryStepRef[] = [];
@@ -83,6 +85,7 @@ export function collectWorkflowRegistryRefs(source: {
   const refFieldNumbers = new Set<number>();
   const indicatorIds = new Set<string>();
   const formulaRegistryIds = new Set<string>();
+  const templateIds = new Set<string>();
   let hasExternalRefMutation = false;
 
   const inspectSubject = (
@@ -103,25 +106,12 @@ export function collectWorkflowRegistryRefs(source: {
     }
   };
 
-  const collectConditions = (
-    conditions: readonly WorkflowCondition[] | undefined,
+  const collectQueries = (
+    items: readonly (WorkflowCondition | WorkflowValidator)[] | undefined,
     owner: RegistryStepRef['owner'],
   ): void => {
-    for (const cond of conditions ?? []) {
-      if (cond.kind === 'records') {
-        inspectSubject(cond.query.subject, cond.query.where, owner);
-      }
-    }
-  };
-
-  const collectValidators = (
-    validators: readonly WorkflowValidator[] | undefined,
-    owner: RegistryStepRef['owner'],
-  ): void => {
-    for (const val of validators ?? []) {
-      if (val.kind === 'records') {
-        inspectSubject(val.query.subject, val.query.where, owner);
-      }
+    for (const item of items ?? []) {
+      if (item.kind === 'records') inspectSubject(item.query.subject, item.query.where, owner);
     }
   };
 
@@ -132,16 +122,14 @@ export function collectWorkflowRegistryRefs(source: {
     if (stepsMutateExternalRefField(steps)) hasExternalRefMutation = true;
     for (const step of steps ?? []) {
       if ('condition' in step && step.condition) {
-        collectConditions([step.condition as WorkflowCondition], owner);
+        collectQueries([step.condition as WorkflowCondition], owner);
       }
-      // Любой шаг с выборкой цели (`for_each`, `set_fields`, `transition`, `set_participants`,
-      // `link_records`) обязан пройти проверку реестров, `ref_field` и `ind.<id>` в `target.where`.
       if ('target' in step && step.target) {
         inspectSubject(step.target.subject, step.target.where, owner);
       }
-      if (step.kind === 'for_each') {
-        collectSteps(step.steps, owner);
-      } else if (
+      if (step.kind === 'for_each') collectSteps(step.steps, owner);
+      else if (step.kind === 'create_tasks' && step.templateId) templateIds.add(step.templateId);
+      else if (
         step.kind === 'add_registry_row' ||
         step.kind === 'update_registry_row' ||
         step.kind === 'delete_registry_row'
@@ -153,19 +141,19 @@ export function collectWorkflowRegistryRefs(source: {
 
   for (const t of source.transitions) {
     const owner = { transitionId: t.id };
-    collectConditions(t.rules.conditions, owner);
-    collectValidators(t.rules.validators, owner);
+    collectQueries(t.rules.conditions, owner);
+    collectQueries(t.rules.validators, owner);
     collectSteps(t.rules.steps, owner);
   }
   for (const a of source.actions ?? []) {
     const owner = { actionId: a.id };
-    collectConditions(a.rules.conditions, owner);
-    collectValidators(a.rules.validators, owner);
+    collectQueries(a.rules.conditions, owner);
+    collectQueries(a.rules.validators, owner);
     collectSteps(a.rules.steps, owner);
   }
   for (const r of source.rules ?? []) {
     const owner = { ruleId: r.id };
-    collectConditions(r.conditions, owner);
+    collectQueries(r.conditions, owner);
     collectSteps(r.steps, owner);
     if (
       (r.event.kind === 'registry_row_created' ||
@@ -188,6 +176,7 @@ export function collectWorkflowRegistryRefs(source: {
     refFieldNumbers,
     indicatorIds,
     formulaRegistryIds,
+    templateIds,
     hasExternalRefMutation,
   };
 }
@@ -203,7 +192,11 @@ export async function assertProjectEditorRegistryAccess(
   refs: ReturnType<typeof collectWorkflowRegistryRefs>,
   actor: ProjectActor,
   tx: TransactionClient,
-  deps?: { customFields?: CustomFieldRegistry; nodeKinds?: FieldBindingTargetReader },
+  deps?: {
+    customFields?: CustomFieldRegistry;
+    nodeKinds?: FieldBindingTargetReader;
+    catalog?: Pick<ProcessCatalogReader, 'canUseTaskTemplate'>;
+  },
 ): Promise<void> {
   if (actor.permissions.includes(Permission.WORKFLOW_MANAGE)) return;
   if (refs.ruleRefs.length > 0) {
@@ -215,6 +208,13 @@ export async function assertProjectEditorRegistryAccess(
     throw DomainException.forbidden(
       'Cross-record ref_field mutations in project workflows require workflow.manage permission',
     );
+  }
+  if (refs.templateIds.size > 0 && deps?.catalog?.canUseTaskTemplate) {
+    for (const templateId of refs.templateIds) {
+      if (!(await deps.catalog.canUseTaskTemplate(templateId, actor, tx))) {
+        throw DomainException.forbidden('Missing access to target task template');
+      }
+    }
   }
   if (!registries) return;
 
@@ -277,6 +277,7 @@ export async function checkWorkflowRegistries(
     actor?: ProjectActor;
     customFields?: CustomFieldRegistry;
     nodeKinds?: FieldBindingTargetReader;
+    catalog?: Pick<ProcessCatalogReader, 'canUseTaskTemplate'>;
   },
 ): Promise<WorkflowProblem[]> {
   if (!registries) return [];
@@ -286,6 +287,7 @@ export async function checkWorkflowRegistries(
     await assertProjectEditorRegistryAccess(registries, refs, opts.actor, tx, {
       customFields: opts.customFields,
       nodeKinds: opts.nodeKinds,
+      catalog: opts.catalog,
     });
   }
 
