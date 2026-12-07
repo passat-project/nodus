@@ -200,6 +200,7 @@ export class WorkflowEditorService {
           category,
           typeIds,
           numberingConfigured,
+          actor: user,
           migrations: body.migrations,
           tx,
           load: () => this.workflows.load(workflowId, tx),

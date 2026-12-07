@@ -200,4 +200,23 @@ export class RegistryReaderProvider implements RegistryReader {
     const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
     return viewer.canView && (!reg.archivedAt || accessActor.canManage);
   }
+
+  /** Проверка права актора на конкретную операцию в неархивном реестре (шаги процессов/видов). */
+  async canAccessRegistryAction(
+    registryId: string,
+    action: 'view' | 'create' | 'edit' | 'delete',
+    actor: ProjectActor,
+    tx?: TransactionClient,
+  ): Promise<boolean> {
+    if (!(await this.isModuleEnabled())) return false;
+    const reg = await this.registries.findById(registryId, tx);
+    if (!reg || reg.archivedAt) return false;
+    const accessActor = await this.access.resolveActor(actor, tx);
+    if (accessActor.canManage) return true;
+    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
+    if (action === 'view') return viewer.canView;
+    if (action === 'create') return viewer.canView && viewer.canCreate;
+    if (action === 'edit') return viewer.canView && viewer.canEdit;
+    return viewer.canView && viewer.canDelete;
+  }
 }

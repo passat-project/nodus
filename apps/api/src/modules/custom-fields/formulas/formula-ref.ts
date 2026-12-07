@@ -89,7 +89,11 @@ export async function resolveRefSource(
       }
       if (target.projectId !== null) {
         const project = await context.record('project', target.projectId, actor, tx, cache);
-        if (!project || (!actor && project.confidential)) return null;
+        // Внутри того же секретного проекта задача/папка вправе материализовать ссылку
+        // на собственную строку реестра (симметрия с веткой `task`/`node`, #557).
+        const sameSecretProject =
+          hostProject !== null && hostProject === target.projectId && host.kind !== 'letter';
+        if (!project || (!actor && project.confidential && !sameSecretProject)) return null;
       }
       return target;
     }

@@ -134,6 +134,24 @@ describe('overrideAllowed (#635): политика проверок', () => {
     ).toBe(true);
   });
 
+  it('несколько непройденных проверок: допуск нужен на КАЖДУЮ проверку', () => {
+    const gateA = records({ mode: 'default', extraUserIds: [ACTOR] });
+    const gateB = records({ mode: 'default', extraUserIds: [] });
+    const reasons = [failed('records')];
+    // Актор есть только в gateA, но не в gateB — обход запрещён.
+    expect(overrideAllowed(reasons, [gateA, gateB], subject({}), ACTOR).allowed).toBe(false);
+    // Актор допущен в обе проверки (в первую по extraUserIds, во вторую по projectRole) — разрешено.
+    const gateBWithRole = records({ mode: 'default', extraUserIds: [], projectRole: 'observer' });
+    expect(
+      overrideAllowed(
+        reasons,
+        [gateA, gateBWithRole],
+        subject({ projectRoles: new Set(['observer']) }),
+        ACTOR,
+      ).allowed,
+    ).toBe(true);
+  });
+
   it('пройденные проверки политику не спрашивают', () => {
     const gates = [records({ mode: 'forbidden', extraUserIds: [] })];
     // Ни одной непройденной records/formula — только прежний гейт.

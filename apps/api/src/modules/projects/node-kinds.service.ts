@@ -1,8 +1,10 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   ErrorCode,
+  Permission,
   PROJECT_EVENTS,
   normalizeNodeKindCapabilities,
+  type FolderActionDef,
   type NodeKind,
   type NodeKindCreateBody,
   type NodeKindForm,
@@ -20,7 +22,9 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
+import { REGISTRY_READER, type RegistryReader } from '../registries/ports/registry-reader.port.js';
 import { assertFolderActionsValid } from './folder-action-config.validator.js';
+import type { ProjectActor } from './ports/project-reader.port.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
 
 /**
@@ -41,13 +45,18 @@ export class NodeKindsService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly registry: CustomFieldRegistry,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {}
 
   list(): Promise<NodeKind[]> {
     return this.kinds.list();
   }
 
-  async create(dto: NodeKindCreateBody, actorId: string): Promise<NodeKind> {
+  async create(dto: NodeKindCreateBody, actor: string | ProjectActor): Promise<NodeKind> {
+    const actorId = typeof actor === 'string' ? actor : actor.id;
+    const actorObj = typeof actor === 'string' ? undefined : actor;
     return this.txRunner.run(async (tx) => {
       if (dto.base?.kind === 'copy') {
         // Реестр атрибутов → формы видов (#646): локи берутся ДО чтения основы копии.
@@ -58,7 +67,12 @@ export class NodeKindsService {
       // (архивный сначала восстанавливают, 404 без спецкода).
       const source = dto.base?.kind === 'copy' ? await this.liveBase(tx, dto.base.kindId) : null;
       if (await this.kinds.nameTaken(dto.name, null, tx)) throw nameTaken(dto.name);
-      if (source) await this.assertForm(tx, source.form);
+      if (source) {
+        await this.assertForm(tx, source.form);
+        if (source.actions?.length) {
+          await this.assertActionRegistriesAllowed(tx, source.actions, actorObj);
+        }
+      }
       const created = await this.kinds.create(tx, {
         name: dto.name,
         icon: dto.icon,
@@ -100,7 +114,13 @@ export class NodeKindsService {
     });
   }
 
-  async update(id: string, dto: NodeKindUpdateBody, actorId: string): Promise<NodeKind> {
+  async update(
+    id: string,
+    dto: NodeKindUpdateBody,
+    actor: string | ProjectActor,
+  ): Promise<NodeKind> {
+    const actorId = typeof actor === 'string' ? actor : actor.id;
+    const actorObj = typeof actor === 'string' ? undefined : actor;
     return this.txRunner.run(async (tx) => {
       // Реестр атрибутов → формы видов (#646): удаление определения между
       // проверкой формы и записью привязок иначе даёт P2003 → 400.
@@ -127,6 +147,7 @@ export class NodeKindsService {
 
       if (dto.actions !== undefined) {
         assertFolderActionsValid(dto.actions);
+        await this.assertActionRegistriesAllowed(tx, dto.actions, actorObj);
       }
 
       const configChanged =
@@ -212,6 +233,44 @@ export class NodeKindsService {
         'Node kind form is invalid',
         { fieldIds: issues, reason: issues[0]!.reason },
       );
+    }
+  }
+
+  /**
+   * Проверяет целевые реестры шагов `add_registry_row` в действиях вида папки (#865):
+   * реестр обязан быть активным, а редактор без `workflow.manage` обязан иметь право
+   * на создание строк в этом реестре (иначе 403 без раскрытия закрытого реестра).
+   */
+  private async assertActionRegistriesAllowed(
+    tx: TransactionClient,
+    actions: readonly FolderActionDef[],
+    actor?: ProjectActor,
+  ): Promise<void> {
+    if (!this.registries) return;
+    const registryIds = new Set<string>();
+    for (const action of actions) {
+      for (const step of action.rules.steps) {
+        if (step.kind === 'add_registry_row') registryIds.add(step.registryId);
+      }
+    }
+    if (registryIds.size === 0) return;
+    const restricted =
+      actor !== undefined && !actor.permissions.includes(Permission.WORKFLOW_MANAGE);
+    for (const registryId of registryIds) {
+      if (restricted) {
+        const allowed =
+          typeof this.registries.canAccessRegistryAction === 'function'
+            ? await this.registries.canAccessRegistryAction(registryId, 'create', actor, tx)
+            : await this.registries.canViewRegistry(registryId, actor);
+        if (!allowed) throw DomainException.forbidden('Missing access to target registry');
+      } else if (!(await this.registries.existsActive(registryId, tx))) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Target registry does not exist or is archived',
+          { registryId },
+          422,
+        );
+      }
     }
   }
 

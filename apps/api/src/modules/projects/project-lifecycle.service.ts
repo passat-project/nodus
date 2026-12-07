@@ -51,7 +51,7 @@ export class ProjectLifecycleService {
     await this.projects.loadForManage(user, id);
     await this.txRunner.run(async (tx) => {
       const fresh = await this.lockFresh(tx, id);
-      this.assertManagement(user, fresh);
+      await this.assertManagement(tx, user, fresh);
       if (fresh.archivedAt !== null) {
         throw new DomainException(
           ErrorCode.PROJECT_ALREADY_ARCHIVED,
@@ -94,7 +94,7 @@ export class ProjectLifecycleService {
     }
     await this.txRunner.run(async (tx) => {
       const fresh = await this.lockFresh(tx, id);
-      this.assertManagement(user, fresh);
+      await this.assertManagement(tx, user, fresh);
       if (fresh.managerId !== user.id && !user.permissions.includes(Permission.PROJECT_MANAGE)) {
         throw DomainException.forbidden('Only the manager can restore an archived project');
       }
@@ -137,7 +137,7 @@ export class ProjectLifecycleService {
       // Права — по свежей строке под FOR UPDATE (#866, AUD-013): между
       // снимком и транзакцией руководство могли передать параллельно.
       const fresh = await this.lockFresh(tx, id);
-      this.assertManagement(user, fresh);
+      await this.assertManagement(tx, user, fresh);
       if (fresh.managerId !== user.id) {
         throw DomainException.forbidden('Only the manager can transfer management');
       }
@@ -194,11 +194,28 @@ export class ProjectLifecycleService {
     return fresh;
   }
 
-  /** Права руководства по свежей строке: руководитель, помощник или
-   *  project.manage — как `ProjectsService.loadForManage` до транзакции. */
-  private assertManagement(user: AuthUser, fresh: ProjectRow): void {
+  /**
+   * Права руководства и видимость секретного проекта по свежей строке под `FOR UPDATE`:
+   * перевод `open → secret` между снимком и транзакцией не пропускает постороннего
+   * к архивации, возврату или передаче руководства (симметрия с `ProjectsService.assertManageLocked`).
+   */
+  private async assertManagement(
+    tx: TransactionClient,
+    user: AuthUser,
+    fresh: ProjectRow,
+  ): Promise<void> {
     const assistantIds = Array.isArray(fresh.assistantIds) ? (fresh.assistantIds as string[]) : [];
     const isManagement = fresh.managerId === user.id || assistantIds.includes(user.id);
+    if (
+      fresh.visibility === 'secret' &&
+      !isManagement &&
+      !user.permissions.includes(Permission.PROJECT_VIEW_SECRET)
+    ) {
+      const rows = await this.participantsRepo.rowsOfProject(fresh.id, tx);
+      if (!rows.some((p) => p.userId === user.id)) {
+        throw DomainException.notFound('Project not found');
+      }
+    }
     if (!isManagement && !user.permissions.includes(Permission.PROJECT_MANAGE)) {
       throw DomainException.forbidden('Only project management can edit the project');
     }

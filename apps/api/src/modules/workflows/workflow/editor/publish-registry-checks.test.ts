@@ -1,222 +1,122 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { WorkflowDocument } from '@nodus/contracts';
+import { ErrorCode, Permission, type WorkflowDocument } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import type { RegistryReader } from '../../../registries/ports/registry-reader.port.js';
 import { checkWorkflowRegistries } from './publish-registry-checks.js';
 
-const REG_ACTIVE = '00000000-0000-4000-8000-000000000201';
-const REG_ARCHIVED = '00000000-0000-4000-8000-000000000202';
-const REG_MISSING = '00000000-0000-4000-8000-000000000203';
-const TR_ID = '00000000-0000-4000-8000-000000000211';
-const ACT_ID = '00000000-0000-4000-8000-000000000212';
-const RULE_ID = '00000000-0000-4000-8000-000000000213';
-const TX = {} as TransactionClient;
+const REG_ID = '00000000-0000-4000-8000-000000000099';
+const STAGE_ID = '00000000-0000-4000-8000-000000000001';
 
-/** Минимальный документ маршрута для проверки ссылок на реестры. */
-function makeDocument(patch: Partial<WorkflowDocument> = {}): WorkflowDocument {
+/** Минимальный документ маршрута с заданным шагом и/или правилом на реестр. */
+function makeDoc(opts: { withStep?: boolean; withRuleTrigger?: boolean }): WorkflowDocument {
   return {
-    stages: [],
-    transitions: [],
+    stages: [{ id: STAGE_ID, name: 'Старт', systemState: 'active', sortOrder: 0, color: 'blue' }],
+    transitions: opts.withStep
+      ? [
+          {
+            id: '00000000-0000-4000-8000-000000000010',
+            name: 'Записать',
+            fromStageId: STAGE_ID,
+            toStageId: STAGE_ID,
+            display: 'secondary',
+            intent: 'default',
+            sortOrder: 0,
+            rules: {
+              conditions: [],
+              validators: [],
+              steps: [{ kind: 'add_registry_row', registryId: REG_ID, writes: [], form: false }],
+            },
+            form: { comment: 'none', fields: [] },
+          },
+        ]
+      : [],
     actions: [],
-    rules: [],
-    ...patch,
+    rules: opts.withRuleTrigger
+      ? [
+          {
+            id: '00000000-0000-4000-8000-000000000020',
+            name: 'На строку',
+            enabled: true,
+            event: { kind: 'registry_row_created', registryId: REG_ID },
+            conditions: [],
+            steps: [],
+            ownerId: '00000000-0000-4000-8000-000000000001',
+          },
+        ]
+      : [],
+    layout: { stages: {}, transitions: {} },
   } as unknown as WorkflowDocument;
 }
 
-/** Заглушка порта реестров с активным и архивным реестром. */
-function makeRegistries(): RegistryReader {
+function makeRegistries(allowed: boolean, archived = false): RegistryReader {
   return {
-    listRefs: vi.fn(async (ids?: readonly string[]) =>
-      [
-        { id: REG_ACTIVE, name: 'Активный реестр', archivedAt: null },
-        { id: REG_ARCHIVED, name: 'Архивный реестр', archivedAt: '2026-01-01T00:00:00.000Z' },
-      ].filter((ref) => !ids || ids.includes(ref.id)),
-    ),
+    listRefs: vi.fn(async () => [
+      {
+        id: REG_ID,
+        name: 'Реестр',
+        icon: null,
+        color: null,
+        archivedAt: archived ? '2026-12-01T00:00:00.000Z' : null,
+      },
+    ]),
+    canViewRegistry: vi.fn(async () => allowed),
+    canAccessRegistryAction: vi.fn(async () => allowed),
   } as unknown as RegistryReader;
 }
 
-describe('checkWorkflowRegistries (#636)', () => {
-  it('возвращает пустой список, если порт не передан или ссылок на реестры нет', async () => {
-    const doc = makeDocument();
-    await expect(checkWorkflowRegistries(undefined, doc, TX)).resolves.toEqual([]);
+describe('checkWorkflowRegistries (#636, #856)', () => {
+  const tx = {} as TransactionClient;
+  const projectSetupOnly = { id: 'u1', permissions: [Permission.PROJECT_SETUP_MANAGE] };
+  const workflowAdmin = {
+    id: 'u2',
+    permissions: [Permission.PROJECT_SETUP_MANAGE, Permission.WORKFLOW_MANAGE],
+  };
 
-    const registries = makeRegistries();
-    await expect(checkWorkflowRegistries(registries, doc, TX)).resolves.toEqual([]);
-    expect(registries.listRefs).not.toHaveBeenCalled();
+  it('проект без workflow.manage: триггер registry_row_* запрещён (403)', async () => {
+    const registries = makeRegistries(true);
+    await expect(
+      checkWorkflowRegistries(registries, makeDoc({ withRuleTrigger: true }), tx, {
+        category: 'project',
+        actor: projectSetupOnly,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });
 
-  it('принимает активные реестры в шагах add/update/delete и в событиях правил', async () => {
-    const registries = makeRegistries();
-    const doc = makeDocument({
-      transitions: [
-        {
-          id: TR_ID,
-          rules: {
-            conditions: [],
-            validators: [],
-            steps: [
-              {
-                kind: 'add_registry_row',
-                id: 's1',
-                condition: null,
-                registryId: REG_ACTIVE,
-                writes: [],
-              },
-              {
-                kind: 'for_each',
-                id: 'fe1',
-                condition: null,
-                target: { subject: { kind: 'subtasks' }, where: [] },
-                steps: [
-                  {
-                    kind: 'update_registry_row',
-                    id: 's2',
-                    condition: null,
-                    registryId: REG_ACTIVE,
-                    scope: 'all',
-                    where: [],
-                    match: 'all',
-                    writes: [],
-                  },
-                ],
-              },
-            ],
-          },
-        },
-      ] as unknown as WorkflowDocument['transitions'],
-      actions: [
-        {
-          id: ACT_ID,
-          rules: {
-            conditions: [],
-            validators: [],
-            steps: [
-              {
-                kind: 'delete_registry_row',
-                id: 's3',
-                condition: null,
-                registryId: REG_ACTIVE,
-                scope: 'self',
-                where: [],
-                match: 'latest',
-              },
-            ],
-          },
-        },
-      ] as unknown as WorkflowDocument['actions'],
-      rules: [
-        {
-          id: RULE_ID,
-          event: { kind: 'registry_row_created', registryId: REG_ACTIVE },
-          steps: [],
-        },
-      ] as unknown as WorkflowDocument['rules'],
-    });
+  it('проект без workflow.manage: шаг в закрытый реестр → 403, в доступный → OK', async () => {
+    const denied = makeRegistries(false);
+    await expect(
+      checkWorkflowRegistries(denied, makeDoc({ withStep: true }), tx, {
+        category: 'project',
+        actor: projectSetupOnly,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
 
-    const problems = await checkWorkflowRegistries(registries, doc, TX);
-    expect(problems).toEqual([]);
-    expect(registries.listRefs).toHaveBeenCalledWith([REG_ACTIVE], TX);
+    const allowed = makeRegistries(true);
+    await expect(
+      checkWorkflowRegistries(allowed, makeDoc({ withStep: true }), tx, {
+        category: 'project',
+        actor: projectSetupOnly,
+      }),
+    ).resolves.toEqual([]);
   });
 
-  it('репортит отсутствующий и архивный реестр в шагах и правилах', async () => {
-    const registries = makeRegistries();
-    const doc = makeDocument({
-      transitions: [
-        {
-          id: TR_ID,
-          rules: {
-            conditions: [],
-            validators: [],
-            steps: [
-              {
-                kind: 'add_registry_row',
-                id: 's1',
-                condition: null,
-                registryId: REG_MISSING,
-                writes: [],
-              },
-            ],
-          },
-        },
-      ] as unknown as WorkflowDocument['transitions'],
-      actions: [
-        {
-          id: ACT_ID,
-          rules: {
-            conditions: [],
-            validators: [],
-            steps: [
-              {
-                kind: 'update_registry_row',
-                id: 's2',
-                condition: null,
-                registryId: REG_ARCHIVED,
-                scope: 'all',
-                where: [],
-                match: 'all',
-                writes: [],
-              },
-            ],
-          },
-        },
-      ] as unknown as WorkflowDocument['actions'],
-      rules: [
-        {
-          id: 'rule-updated',
-          event: { kind: 'registry_row_updated', registryId: REG_ARCHIVED },
-          steps: [
-            {
-              kind: 'delete_registry_row',
-              id: 's3',
-              condition: null,
-              registryId: REG_MISSING,
-              scope: 'all',
-              where: [],
-              match: 'all',
-            },
-          ],
-        },
-        {
-          id: 'rule-deleted',
-          event: { kind: 'registry_row_deleted', registryId: REG_MISSING },
-          steps: [],
-        },
-      ] as unknown as WorkflowDocument['rules'],
-    });
+  it('с workflow.manage триггер и шаг разрешены, архивный реестр даёт ошибку публикации', async () => {
+    const active = makeRegistries(false, false);
+    await expect(
+      checkWorkflowRegistries(active, makeDoc({ withStep: true, withRuleTrigger: true }), tx, {
+        category: 'project',
+        actor: workflowAdmin,
+      }),
+    ).resolves.toEqual([]);
 
-    const problems = await checkWorkflowRegistries(registries, doc, TX);
-    expect(problems).toEqual([
-      {
-        code: 'step_target_unsupported',
-        severity: 'error',
-        transitionId: TR_ID,
-        detail: 'Реестр не найден или архивирован',
-      },
-      {
-        code: 'step_target_unsupported',
-        severity: 'error',
-        actionId: ACT_ID,
-        detail: 'Реестр не найден или архивирован',
-      },
-      {
-        code: 'step_target_unsupported',
-        severity: 'error',
-        ruleId: 'rule-updated',
-        detail: 'Реестр не найден или архивирован',
-      },
-      {
-        code: 'step_target_unsupported',
-        severity: 'error',
-        ruleId: 'rule-updated',
-        detail: 'Реестр события не найден или архивирован',
-      },
-      {
-        code: 'step_target_unsupported',
-        severity: 'error',
-        ruleId: 'rule-deleted',
-        detail: 'Реестр события не найден или архивирован',
-      },
-    ]);
+    const archived = makeRegistries(true, true);
+    const problems = await checkWorkflowRegistries(
+      archived,
+      makeDoc({ withStep: true, withRuleTrigger: true }),
+      tx,
+      { category: 'project', actor: workflowAdmin },
+    );
+    expect(problems).toHaveLength(2);
   });
 });

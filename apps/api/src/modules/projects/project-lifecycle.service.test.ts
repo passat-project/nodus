@@ -271,5 +271,16 @@ describe('ProjectLifecycleService (#52: статусы и передача, Т5/
       await service.transfer(user(MANAGER), ID, HIP);
       expect(repo.update).toHaveBeenCalledWith({}, ID, { managerId: HIP, assistantIds: [HELPER] });
     });
+
+    it('archive: перевод open → secret под замком отсекает постороннего с 404', async () => {
+      repo.findById.mockResolvedValue(
+        row({ visibility: 'secret', managerId: HIP, assistantIds: [], systemState: 'closed' }),
+      );
+      participantsRepo.rowsOfProject.mockResolvedValue([{ userId: HIP, source: 'manager' }]);
+      await expect(service.archive(user(MANAGER, ['project.manage']), ID)).rejects.toMatchObject({
+        code: ErrorCode.NOT_FOUND,
+      });
+      expect(repo.update).not.toHaveBeenCalled();
+    });
   });
 });

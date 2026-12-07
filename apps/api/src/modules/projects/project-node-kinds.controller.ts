@@ -79,7 +79,7 @@ export class ProjectNodeKindsController {
     dto: NodeKindCreateBody,
     @GetUser() user: AuthUser,
   ): Promise<NodeKind> {
-    return this.nodeKinds.create(dto, user.id);
+    return this.nodeKinds.create(dto, user);
   }
 
   @Patch('projects/node-kinds/:id')
@@ -101,7 +101,7 @@ export class ProjectNodeKindsController {
     dto: NodeKindUpdateBody,
     @GetUser() user: AuthUser,
   ): Promise<NodeKind> {
-    return this.nodeKinds.update(id, dto, user.id);
+    return this.nodeKinds.update(id, dto, user);
   }
 
   @Delete('projects/node-kinds/:id')

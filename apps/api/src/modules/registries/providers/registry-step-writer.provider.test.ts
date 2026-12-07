@@ -300,4 +300,22 @@ describe('RegistryStepWriterProvider (#636)', () => {
       await noAccess.provider.updateMatchingRowsFromStep({} as TransactionClient, lookup),
     ).toEqual([]);
   });
+
+  it('scope=all из контекста проекта не затрагивает общепортальные строки без проекта', async () => {
+    const globalRow = {
+      ...makeRow('00000000-0000-4000-8000-000000000088', 'Публичная'),
+      projectId: null,
+    };
+    const { provider, rows } = makeProvider({ rows: [globalRow] });
+    const res = await provider.updateMatchingRowsFromStep({} as TransactionClient, {
+      registryId: REG_ID,
+      scope: 'all',
+      where: [{ fieldId: FIELD_ID, op: 'eq', value: 'Публичная' }],
+      match: 'all',
+      values: { [FIELD_ID]: 'Из секретного' },
+      context: CTX,
+    });
+    expect(res).toEqual([]);
+    expect(rows.updateCustomFields).not.toHaveBeenCalled();
+  });
 });

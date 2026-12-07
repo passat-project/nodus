@@ -219,11 +219,11 @@ export class ParticipantsService {
     if (next !== locks) await this.tasksRepo.updateFields(tx, task.id, { fieldLocks: next });
   }
 
-  /** Запрещает изменение соисполнителей/наблюдателей, если ключ в `readOnlyFields` стадии (#557). */
-  private async assertStageParticipantMutable(
-    stageId: string,
-    role: string | undefined,
-  ): Promise<void> {
+  /**
+   * Запрещает изменение соисполнителей/наблюдателей, если ключ в `readOnlyFields` стадии (#557).
+   * Публичный: используется и шагом `set_participants` (`TaskStepTarget`) для соблюдения запрета стадии.
+   */
+  async assertStageParticipantMutable(stageId: string, role: string | undefined): Promise<void> {
     if (role !== 'coexecutor' && role !== 'observer') return;
     if (typeof this.catalog.stagesByIds !== 'function') return;
     const key = participantLockKey(role);

@@ -289,6 +289,23 @@ describe('RegistryFormulaValuesProvider (#636)', () => {
     expect(isolated.map((r) => r.id)).toEqual(['r2', 'r5']);
   });
 
+  it('record без актора: своя строка задачи в том же секретном проекте читается, из чужого — нет (#557)', async () => {
+    const secretRow = makeRow({ id: 'r-sec', projectId: PROJ_HIDDEN, taskId: TASK_ID });
+    const { provider } = makeProvider({ rowById: secretRow, secretProjectIds: [PROJ_HIDDEN] });
+    // Хост — та же задача в том же секретном проекте: фоновая материализация разрешена.
+    const own = await provider.record('r-sec', {
+      refHost: { kind: 'task', id: TASK_ID, projectId: PROJ_HIDDEN, nodeId: NODE_ID },
+    });
+    expect(own?.id).toBe('r-sec');
+    // Хост из другого проекта или письмо — секретный проект закрыт.
+    const foreign = await provider.record('r-sec', {
+      refHost: { kind: 'task', id: TASK_ID, projectId: PROJ_A, nodeId: NODE_ID },
+    });
+    expect(foreign).toBeNull();
+    const withoutHost = await provider.record('r-sec');
+    expect(withoutHost).toBeNull();
+  });
+
   it('folderIndicatorRows: извлекает number строки из titleFieldId реестра (#557)', async () => {
     const reg = { ...makeRegistry(), titleFieldId: FIELD_ID };
     const row = makeRow({

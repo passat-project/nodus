@@ -24,7 +24,12 @@ import type {
   StepRegistryRowResult,
 } from '../ports/registry-step-writer.port.js';
 import { RegistriesRepository } from '../registries.repository.js';
-import { mergeStepAddValues, requireActiveRegistry } from '../registry-rows-guards.js';
+import {
+  assertFreshRegistryActive,
+  assertFreshRegistryAllowsDelete,
+  mergeStepAddValues,
+  requireActiveRegistry,
+} from '../registry-rows-guards.js';
 import { RegistryAccessService } from '../registry-access.service.js';
 import { emitRegistryRowEvent, lockAndReloadRegistryRows } from '../registry-event-routing.js';
 import { materializeRegistryRowBindings } from '../events/registry-formula-recalc.handler.js';
@@ -73,6 +78,8 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     },
   ): Promise<StepRegistryRowResult> {
     const registry = await requireActiveRegistry(this.registries, params.registryId, tx);
+    // Берём FOR SHARE на `registries` внутри tx — защита от TOCTOU-гонки с архивацией.
+    await assertFreshRegistryActive(tx, registry);
     const defs = await this.cfRegistry.definitions(
       { target: { kind: 'registry_kind', id: registry.id } },
       tx,
@@ -173,6 +180,8 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     },
   ): Promise<StepRegistryRowResult[]> {
     const registry = await requireActiveRegistry(this.registries, params.registryId, tx);
+    // Берём FOR SHARE на `registries` внутри tx — защита от TOCTOU-гонки с архивацией.
+    await assertFreshRegistryActive(tx, registry);
     const targets = await findStepTargetRows(this.rows, tx, registry, params, this.access);
     if (targets.length === 0) return [];
 
@@ -275,14 +284,8 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     params: StepRegistryRowLookup,
   ): Promise<StepRegistryRowResult[]> {
     const registry = await requireActiveRegistry(this.registries, params.registryId, tx);
-    if (registry.appendOnly) {
-      throw new DomainException(
-        ErrorCode.REGISTRY_APPEND_ONLY,
-        'Registry is append-only; rows cannot be deleted',
-        undefined,
-        409,
-      );
-    }
+    // Берём FOR SHARE на `registries` и перепроверяем `appendOnly` + `archivedAt` внутри tx.
+    await assertFreshRegistryAllowsDelete(tx, registry);
     const targets = await findStepTargetRows(this.rows, tx, registry, params, this.access);
     if (targets.length === 0) return [];
 

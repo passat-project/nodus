@@ -107,10 +107,11 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
     }
 
     // Фоновый режим (без актора): только открытый неархивный реестр, без писем
-    // и без секретного проекта (SEC-1). Привязка к задаче/папке разрешена лишь
+    // и без чужих секретных проектов (SEC-1). Привязка к задаче/папке разрешена лишь
     // если строка принадлежит самому хосту (своя задача или папка без чужой задачи, #557).
     if (reg.archivedAt || parseRegistryAccess(reg.accessJson).view.mode !== 'all') return null;
     if (row.letterId !== null) return null;
+    let isOwnHostRow = false;
     if (row.taskId !== null || row.nodeId !== null) {
       const refHost = opts?.refHost;
       const ownTaskRow = refHost?.kind === 'task' && row.taskId === refHost.id;
@@ -120,10 +121,21 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
         refHost !== undefined &&
         (refHost.kind === 'node' ? row.nodeId === refHost.id : row.nodeId === refHost.nodeId);
       if (!ownTaskRow && !ownFolderRow) return null;
+      isOwnHostRow = true;
     }
     if (row.projectId !== null) {
-      const secrets = await this.secretProjectIds();
-      if (!secrets || secrets.has(row.projectId)) return null;
+      const refHost = opts?.refHost;
+      // Внутри того же секретного проекта собственная строка задачи/папки доступна
+      // для фоновой материализации формул (например «Номер в книге», #557).
+      const sameSecretHost =
+        isOwnHostRow &&
+        refHost !== undefined &&
+        refHost.kind !== 'letter' &&
+        refHost.projectId === row.projectId;
+      if (!sameSecretHost) {
+        const secrets = await this.secretProjectIds();
+        if (!secrets || secrets.has(row.projectId)) return null;
+      }
     }
     return toFormulaRecord(row);
   }

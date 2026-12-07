@@ -172,8 +172,15 @@ export class TaskStepTarget implements WorkflowStepTarget {
       if (userId === task.assigneeId) continue;
       const current = task.participants.find((person) => person.userId === userId);
       if (current?.role === role) continue;
-      // Замок состава (#496, Р4): закреплённые соисполнители/наблюдатели
-      // шагом не меняются — при переводе роли проверяем и новую, и снимаемую `current.role`.
+      // Замок состава (#496, Р4) и запрет стадии `readOnlyFields` (#557):
+      // закреплённые соисполнители/наблюдатели шагом не меняются — при переводе
+      // роли проверяем и новую, и снимаемую `current.role`.
+      if (typeof this.participants.assertStageParticipantMutable === 'function') {
+        await this.participants.assertStageParticipantMutable(task.stageId, role);
+        if (current) {
+          await this.participants.assertStageParticipantMutable(task.stageId, current.role);
+        }
+      }
       await this.participants.assertParticipantLocked(tx, task, role, systemActor(by));
       if (current) {
         await this.participants.assertParticipantLocked(tx, task, current.role, systemActor(by));
