@@ -18,8 +18,7 @@ export function pushRegistryKeys(
   if (
     type === 'registry.row_created' ||
     type === 'registry.row_updated' ||
-    type === 'registry.row_deleted' ||
-    type === 'registry.row_annulled'
+    type === 'registry.row_deleted'
   ) {
     if (registryId) {
       batcher.push(registryKeys.rowsRoot(registryId), 'feed');

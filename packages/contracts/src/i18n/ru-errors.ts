@@ -211,8 +211,7 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.REGISTRY_FIELDS_REQUIRED]: 'Заполните обязательные колонки строки реестра',
   [ErrorCode.REGISTRY_SCOPE_FORBIDDEN]: 'Выбранная рамка контекста недоступна',
   [ErrorCode.REGISTRY_APPEND_ONLY]:
-    'Удаление строк запрещено настройками реестра — используйте аннулирование',
-  [ErrorCode.REGISTRY_ROW_ANNULLED]: 'Строка аннулирована — редактирование недоступно',
+    'Удаление строк запрещено настройками реестра — меняйте статус через атрибуты',
   [ErrorCode.TASK_PARENT_CLOSED]: 'Нельзя добавить подзадачу к закрытой задаче',
   [ErrorCode.TASK_CLOSED_TYPE_CHANGE]: 'Нельзя изменить тип закрытой задачи',
   [ErrorCode.STAGE_FIELD_READ_ONLY]: 'Поле закрыто от редактирования на текущем статусе',

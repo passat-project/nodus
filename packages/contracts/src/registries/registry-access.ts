@@ -46,16 +46,11 @@ export function resolveRegistryViewerAccess(
     canView &&
     !opts?.appendOnly &&
     (actor.canManage || matchesRegistryAccessRule(access.delete, actor));
-  const canAnnul =
-    canView &&
-    (actor.canManage ||
-      (access.annul !== undefined && matchesRegistryAccessRule(access.annul, actor)));
   return {
     canView,
     canCreate,
     canEdit,
     canDelete,
-    canAnnul,
     canManage: actor.canManage,
   };
 }

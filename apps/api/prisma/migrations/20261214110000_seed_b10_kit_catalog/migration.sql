@@ -12,7 +12,7 @@ VALUES (
   '55700000-0000-4000-8600-000000000001',
   'normocontrol',
   'Нормоконтроль',
-  'Контроль комплектов, правка и аннулирование записей в книге изменений',
+  'Контроль комплектов и ведение книги изменений',
   false,
   CURRENT_TIMESTAMP,
   CURRENT_TIMESTAMP
@@ -228,15 +228,14 @@ BEGIN
       reg_change_book_id,
       'change-book',
       'Книга изменений',
-      'Сквозная регистрация номеров изменений (NN-ГГ) по компании. Удаление запрещено; аннулирует нормоконтроль с причиной.',
+      'Сквозная регистрация номеров изменений (NN-ГГ) по компании. Удаление строк запрещено; статус записи меняется через атрибуты.',
       'book-open',
       'amber',
       jsonb_build_object(
         'view',   jsonb_build_object('mode', 'all', 'roleIds', '[]'::jsonb, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb),
         'create', jsonb_build_object('mode', 'all', 'roleIds', '[]'::jsonb, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb),
         'edit',   jsonb_build_object('mode', 'restricted', 'roleIds', normo_roles_json, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb),
-        'delete', jsonb_build_object('mode', 'restricted', 'roleIds', '[]'::jsonb, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb),
-        'annul',  jsonb_build_object('mode', 'restricted', 'roleIds', normo_roles_json, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb)
+        'delete', jsonb_build_object('mode', 'restricted', 'roleIds', '[]'::jsonb, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb)
       ),
       jsonb_build_object(
         'fields', jsonb_build_array(
@@ -356,8 +355,7 @@ BEGIN
         'view',   jsonb_build_object('mode', 'all', 'roleIds', '[]'::jsonb, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb),
         'create', jsonb_build_object('mode', 'all', 'roleIds', '[]'::jsonb, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb),
         'edit',   jsonb_build_object('mode', 'all', 'roleIds', '[]'::jsonb, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb),
-        'delete', jsonb_build_object('mode', 'restricted', 'roleIds', '[]'::jsonb, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb),
-        'annul',  jsonb_build_object('mode', 'restricted', 'roleIds', normo_roles_json, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb)
+        'delete', jsonb_build_object('mode', 'restricted', 'roleIds', '[]'::jsonb, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb)
       ),
       jsonb_build_object(
         'fields', jsonb_build_array(

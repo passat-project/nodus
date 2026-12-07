@@ -67,9 +67,6 @@ function makeRow(overrides: Partial<RegistryRowRecord> = {}): RegistryRowRecord 
     taskId: null,
     letterId: null,
     customFields: { [FIELD_TEXT]: 'Запись 1', [FIELD_COUNTER]: '001' } as never,
-    annulledAt: null,
-    annulledBy: null,
-    annulReason: null,
     createdBy: USER_ID,
     createdAt: NOW,
     updatedAt: NOW,
@@ -86,7 +83,6 @@ function makeService(
       canCreate: boolean;
       canEdit: boolean;
       canDelete: boolean;
-      canAnnul: boolean;
     }>;
     visible?: boolean;
     locked?: Set<string>;
@@ -99,7 +95,6 @@ function makeService(
     canCreate: true,
     canEdit: true,
     canDelete: true,
-    canAnnul: true,
     canManage: false,
     ...opts.viewer,
   };
@@ -162,10 +157,6 @@ function makeService(
     ),
     updateCustomFields: vi.fn(async (_id: string, cf: unknown) =>
       makeRow({ ...(row ?? {}), customFields: cf as never }),
-    ),
-    annul: vi.fn(
-      async (_id: string, data: { annulledAt: Date; annulledBy: string; annulReason: string }) =>
-        makeRow({ ...(row ?? {}), ...data }),
     ),
     deleteById: vi.fn(async () => undefined),
   };

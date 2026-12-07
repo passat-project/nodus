@@ -132,7 +132,6 @@ export const automationStrings = {
   addTransitionTitle: 'Новая кнопка перехода',
   addTransitionSubmit: 'Добавить',
   deleteStage: 'Удалить статус',
-  deleteStageTasksNote: 'карточек — при публикации выберете, куда их перенести',
   layoutSaveFailed: 'Не удалось сохранить расстановку схемы — повторим при следующем изменении',
   /** Инспектор кнопки. */
   transitionName: 'Название кнопки',
@@ -272,11 +271,6 @@ export const automationStrings = {
     fromAnyStatus: 'из любого статуса',
     display: 'Как показывать',
     displaySegments: { primary: 'Главная', button: 'Обычная', menu: 'Редкая' },
-    displayHints: {
-      primary: 'Заметная кнопка — одна на статус',
-      button: 'Обычная кнопка рядом с главной',
-      menu: 'Редкая кнопка — в конце выпадающего списка, под чертой',
-    },
     sectionWhoSees: 'Кто видит',
     sectionConditions: 'Условия перехода',
     /** Тот же раздел у действия (#633 + #635): статус не меняется — не

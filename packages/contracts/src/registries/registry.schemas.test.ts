@@ -49,17 +49,15 @@ describe('registry schemas and access (#636)', () => {
       canCreate: true,
       canEdit: true,
       canDelete: true,
-      canAnnul: false,
       canManage: false,
     });
 
     const appendOnlyEmployee = resolveRegistryViewerAccess(
-      { ...access, annul: { mode: 'restricted', roleIds: [R1], departmentIds: [], userIds: [] } },
+      access,
       { userId: U1, departmentId: D1, roleIds: [R1], canManage: false },
       { appendOnly: true },
     );
     expect(appendOnlyEmployee.canDelete).toBe(false);
-    expect(appendOnlyEmployee.canAnnul).toBe(true);
 
     const outsider = resolveRegistryViewerAccess(access, {
       userId: U2,
@@ -70,7 +68,6 @@ describe('registry schemas and access (#636)', () => {
     expect(outsider.canView).toBe(false);
     expect(outsider.canEdit).toBe(false);
     expect(outsider.canDelete).toBe(false);
-    expect(outsider.canAnnul).toBe(false);
 
     const manager = resolveRegistryViewerAccess(
       { ...DEFAULT_REGISTRY_ACCESS, view: EMPTY_REGISTRY_ACCESS_RULE },
@@ -81,7 +78,6 @@ describe('registry schemas and access (#636)', () => {
       canCreate: true,
       canEdit: true,
       canDelete: true,
-      canAnnul: true,
       canManage: true,
     });
   });

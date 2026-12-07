@@ -4,14 +4,15 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import type { WorkflowDraftDocument, WorkflowDraftStage } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-const { patchStage, toggleAny } = vi.hoisted(() => ({
+const { patchStage, toggleAny, removeStage } = vi.hoisted(() => ({
   patchStage: vi.fn(),
   toggleAny: vi.fn(),
+  removeStage: vi.fn(),
 }));
 
 vi.mock('../../../model/route-doc-store.js', () => ({
   useRouteDocStore: {
-    getState: () => ({ patchStage, toggleAny, removeStage: vi.fn() }),
+    getState: () => ({ patchStage, toggleAny, removeStage }),
   },
 }));
 
@@ -88,5 +89,26 @@ describe('StagePanel: отметка «Результат выдан» и раз
     const toggle = within(row).getByRole('switch');
     expect(toggle.getAttribute('data-state')).toBe('checked');
     expect(screen.getByText(ui.automation.resultIssuedHint)).toBeTruthy();
+  });
+
+  it('кнопка «Удалить статус» короткая, подтверждение показывает число карточек и удаляет статус', () => {
+    render(
+      <StagePanel
+        stage={stage}
+        document={document}
+        taskCount={4}
+        readOnly={false}
+        autoFocusName={false}
+      />,
+    );
+
+    const deleteBtn = screen.getByRole('button', { name: ui.automation.deleteStage });
+    expect(deleteBtn.textContent).toBe(ui.automation.deleteStage);
+
+    fireEvent.click(deleteBtn);
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(new RegExp('4'))).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: ui.automation.deleteStage }));
+    expect(removeStage).toHaveBeenCalledWith('s1');
   });
 });

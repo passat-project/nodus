@@ -13,8 +13,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@nodus/ui/components/select';
-import { ArrowLeft, ArrowRight } from 'lucide-react';
-
 import { useRouteDocStore } from '../../../model/route-doc-store.js';
 import { deciderSourcesOf, rolesOf } from '../../../model/transition-rules.js';
 import { pluralRu } from '../../../lib/plural-ru.js';
@@ -119,12 +117,11 @@ export function sectionSummaries(
 }
 
 /**
- * Панель кнопки-перехода (#378 ред. 2; #1076 — панель = навигация): сверху
- * ссылка возврата к исходному статусу, «Откуда → Куда», название и два режима
- * показа (`Главная` / `Обычная`); редкие параметры (редкая кнопка под чертой,
- * смысл кнопки для задач) вынесены в центральное окно настроек («Основное»).
- * Далее — строки разделов со сводками, открывающие центральное окно на нужном
- * разделе; внизу удаление.
+ * Панель кнопки-перехода (#378 ред. 2; #1076 — панель = навигация, #856):
+ * «Откуда» и «Куда» вертикально во всю ширину без обрезания названий,
+ * название кнопки, компактный переключатель `Главная / Обычная` по ширине
+ * содержимого и строки разделов со сводками, открывающие центральное окно.
+ * Возврат к исходному статусу — иконкой `←` в шапке `SidePanel`.
  */
 export function TransitionPanel({
   transition: t,
@@ -150,27 +147,10 @@ export function TransitionPanel({
   const stageName = (id: string | null) =>
     id === null ? ui.automation.anyStatus : (doc.stages.find((s) => s.id === id)?.name ?? '');
   const displayValue: 'primary' | 'button' = t.display === 'primary' ? 'primary' : 'button';
-  const generalExtras: string[] = [];
-  if (t.display === 'menu') generalExtras.push(ui.automation.panel.displaySegments.menu);
-  if (category === 'task' && t.intent === 'service') {
-    generalExtras.push(ui.automation.panel.intentSegments.service);
-  }
 
   return (
     <>
-      {t.fromStageId ? (
-        <button
-          type="button"
-          onClick={() => store().select({ kind: 'stage', id: t.fromStageId! })}
-          className="-mt-1 inline-flex w-fit max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <ArrowLeft className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
-          <span className="truncate">
-            {`${ui.automation.panel.backToStage} «${stageName(t.fromStageId)}»`}
-          </span>
-        </button>
-      ) : null}
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-2">
+      <div className="flex min-w-0 flex-col gap-3">
         <PanelField label={ui.automation.fromStage}>
           <Select
             value={t.fromStageId ?? ANY}
@@ -196,7 +176,6 @@ export function TransitionPanel({
             </SelectContent>
           </Select>
         </PanelField>
-        <ArrowRight className="mb-2 size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
         <PanelField label={ui.automation.toStage}>
           <Select
             value={t.toStageId}
@@ -234,11 +213,10 @@ export function TransitionPanel({
         />
       </PanelField>
 
-      <PanelField
-        label={ui.automation.panel.display}
-        hint={ui.automation.panel.displayHints[t.display]}
-      >
+      <PanelField label={ui.automation.panel.display}>
         <Segmented
+          layout="grid"
+          className="[&_button]:px-4"
           value={displayValue}
           disabled={readOnly}
           options={DISPLAYS.map((d) => ({
@@ -252,15 +230,13 @@ export function TransitionPanel({
       </PanelField>
 
       <div className="flex min-w-0 flex-col">
-        <SectionLink
-          title={ui.automation.panel.advancedSection}
-          summary={
-            generalExtras.length > 0
-              ? generalExtras.join(' · ')
-              : ui.automation.panel.advancedDefaultSummary
-          }
-          onClick={() => onOpenSection('general')}
-        />
+        {category === 'task' ? (
+          <SectionLink
+            title={ui.automation.panel.advancedSection}
+            summary={ui.automation.panel.intentSegments[t.intent]}
+            onClick={() => onOpenSection('general')}
+          />
+        ) : null}
         <SectionLink
           title={ui.automation.panel.sectionWhoSees}
           summary={summaries.roles}

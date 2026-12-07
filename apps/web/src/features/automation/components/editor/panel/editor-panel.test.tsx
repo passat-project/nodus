@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkflowDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { TooltipProvider } from '@nodus/ui/components/tooltip';
 
 vi.mock('./transition-sections.js', () => ({
   ShowConditionsSection: () => <p>условия</p>,
@@ -11,7 +12,10 @@ vi.mock('./transition-sections.js', () => ({
 }));
 vi.mock('./transition-roles-section.js', () => ({ RolesSection: () => <p>роли</p> }));
 vi.mock('./transition-deciders-section.js', () => ({ DecidersSection: () => <p>решающие</p> }));
-vi.mock('./transition-press-section.js', () => ({ TransitionPressSection: () => <p>сбор</p> }));
+vi.mock('./transition-press-section.js', () => ({
+  TransitionPressSection: () => <p>сбор</p>,
+  pressSummary: () => 'Нет',
+}));
 vi.mock('./steps-section.js', () => ({ StepsSection: () => <p>шаги</p> }));
 vi.mock('./window-section.js', () => ({ WindowSection: () => <p>окно</p> }));
 vi.mock('../window-builder/transition-window-builder.js', () => ({
@@ -22,6 +26,8 @@ import { useRouteDocStore } from '../../../model/route-doc-store.js';
 import { EditorPanel } from './editor-panel.js';
 
 const S1 = '00000000-0000-4000-8000-000000000001';
+const S2 = '00000000-0000-4000-8000-000000000002';
+const T1 = '00000000-0000-4000-8000-0000000000t9';
 const A1 = '00000000-0000-4000-8000-0000000000a1';
 
 const workflow = {
@@ -41,8 +47,32 @@ const workflow = {
         isInitial: true,
         sortOrder: 0,
       },
+      {
+        id: S2,
+        code: null,
+        name: 'Готово',
+        color: 'success',
+        systemState: 'closed',
+        outcome: 'success',
+        resultIssued: false,
+        isInitial: false,
+        sortOrder: 1,
+      },
     ],
-    transitions: [],
+    transitions: [
+      {
+        id: T1,
+        code: null,
+        name: 'Завершить',
+        fromStageId: S1,
+        toStageId: S2,
+        display: 'primary',
+        intent: 'action',
+        sortOrder: 0,
+        rules: { conditions: [], validators: [], steps: [] },
+        form: { enabled: false, sections: [] },
+      },
+    ],
     actions: [
       {
         id: A1,
@@ -140,5 +170,19 @@ describe('EditorPanel — действия в центральном окне (#
     expect(useRouteDocStore.getState().creatingAction).toBeNull();
     expect(useRouteDocStore.getState().document.actions ?? []).toHaveLength(1);
     expect(useRouteDocStore.getState().dirty).toBe(false);
+  });
+
+  it('в шапке панели перехода есть кнопка-стрелка «Назад», возвращающая на исходный статус', () => {
+    act(() => {
+      useRouteDocStore.getState().select({ kind: 'transition', id: T1 });
+    });
+    render(
+      <TooltipProvider>
+        <EditorPanel workflow={workflow} type={typeRef} scope="project" readOnly={false} />
+      </TooltipProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: ui.automation.panel.backToStage }));
+    expect(useRouteDocStore.getState().selection).toEqual({ kind: 'stage', id: S1 });
   });
 });

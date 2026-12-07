@@ -73,7 +73,6 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
     REGISTRY_EVENTS.ROW_CREATED,
     REGISTRY_EVENTS.ROW_UPDATED,
     REGISTRY_EVENTS.ROW_DELETED,
-    REGISTRY_EVENTS.ROW_ANNULLED,
     PROJECT_EVENTS.UPDATED,
     PROJECT_EVENTS.NODE_UPDATED,
     TASK_EVENTS.UPDATED,
@@ -94,8 +93,7 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
     if (
       event.type === REGISTRY_EVENTS.ROW_CREATED ||
       event.type === REGISTRY_EVENTS.ROW_UPDATED ||
-      event.type === REGISTRY_EVENTS.ROW_DELETED ||
-      event.type === REGISTRY_EVENTS.ROW_ANNULLED
+      event.type === REGISTRY_EVENTS.ROW_DELETED
     ) {
       const registryId =
         typeof event.payload.registryId === 'string' ? event.payload.registryId : undefined;
@@ -259,7 +257,7 @@ export class RegistryFormulaRecalcHandler implements DomainEventHandler<Record<s
             if (!(await this.rows.lockForUpdate(tx, registryId, rowId))) continue;
           }
           const fresh = await this.rows.findById(registryId, rowId, tx);
-          if (!fresh || fresh.annulledAt) continue;
+          if (!fresh) continue;
           await materializeRegistryRowBindings(
             tx,
             this.rows,

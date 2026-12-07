@@ -85,26 +85,11 @@ describe('registry-access-model (#636)', () => {
       create: true,
       edit: false,
       delete: false,
-      annul: false,
     });
 
     expect(next.view.departmentIds).toEqual(['dept-1']);
     expect(next.create.departmentIds).toEqual(['dept-1']);
     expect(extractAccessSubjects(next)).toHaveLength(1);
-  });
-
-  it('поддерживает отдельное право аннулирования строк (annul)', () => {
-    const next = applySubjectFlags(VIEW_ALL_ACCESS, 'role', 'role-1', {
-      view: true,
-      create: false,
-      edit: false,
-      delete: false,
-      annul: true,
-    });
-    expect(next.annul?.roleIds).toEqual(['role-1']);
-    const subjects = extractAccessSubjects(next);
-    expect(subjects).toHaveLength(1);
-    expect(describeGrantLevel(subjects[0]!.effectiveFlags)).toBe('Просмотр, Аннулирование');
   });
 
   it('удаляет субъект из всех правил доступа и корректно подписывает нестандартные комбинации', () => {

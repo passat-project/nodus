@@ -90,6 +90,10 @@ export function EditorPanel({
 
   const closeSide = useCallback(() => useRouteDocStore.getState().select(null), []);
   const title = stage ? ui.automation.panel.kindStage : ui.automation.panel.kindTransition;
+  const backStageId = transition?.fromStageId ?? null;
+  const backToStage = useCallback(() => {
+    if (backStageId) useRouteDocStore.getState().select({ kind: 'stage', id: backStageId });
+  }, [backStageId]);
 
   const openActionDialog = useCallback((actionId: string) => {
     setOpenedActionId(actionId);
@@ -162,7 +166,13 @@ export function EditorPanel({
 
   return (
     <>
-      <SidePanel open={sideOpen} title={title} onClose={closeSide}>
+      <SidePanel
+        open={sideOpen}
+        title={title}
+        onBack={backStageId ? backToStage : undefined}
+        backLabel={ui.automation.panel.backToStage}
+        onClose={closeSide}
+      >
         {stage ? (
           <StagePanel
             key={stage.id}

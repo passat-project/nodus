@@ -216,8 +216,6 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     if (freshTargets.length === 0) return [];
 
     for (const row of freshTargets) {
-      // Аннулированная строка заморожена и не изменяется шагами автоматизации (#557).
-      if (row.annulledAt) continue;
       if (this.formulaCells && patchKeys.length > 0) {
         const locked = await this.formulaCells.lockedFieldIds(
           tx,
@@ -298,8 +296,6 @@ export class RegistryStepWriterProvider implements RegistryStepWriter {
     if (freshTargets.length === 0) return [];
 
     for (const row of freshTargets) {
-      // Аннулированные строки защищены от физического удаления даже шагом автоматизации (#557).
-      if (row.annulledAt) continue;
       const cf = (row.customFields ?? {}) as Record<string, CustomFieldValue>;
       if (this.formulaCells) await this.formulaCells.cleanupHost(tx, 'registry_row', row.id);
       await this.rows.deleteById(row.id, tx);

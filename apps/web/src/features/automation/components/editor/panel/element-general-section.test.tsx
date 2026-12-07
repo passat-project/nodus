@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type {
   WorkflowDraftAction,
   WorkflowDraftDocument,
   WorkflowDraftTransition,
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { TooltipProvider } from '@nodus/ui/components/tooltip';
 
 const store = vi.hoisted(() => ({
   patchAction: vi.fn(),
@@ -64,14 +65,16 @@ beforeEach(() => vi.clearAllMocks());
 afterEach(cleanup);
 
 describe('ElementGeneralSection (#856)', () => {
-  it('для действия задачи даёт менять имя, показ, редкую кнопку и смысл кнопки; предупреждает о пустом окне', () => {
+  it('для действия задачи даёт менять имя, показ и рабочую кнопку; предупреждает о пустом окне', () => {
     render(
-      <ElementGeneralSection
-        target={{ kind: 'action', action: makeAction() }}
-        document={doc}
-        readOnly={false}
-        category="task"
-      />,
+      <TooltipProvider>
+        <ElementGeneralSection
+          target={{ kind: 'action', action: makeAction() }}
+          document={doc}
+          readOnly={false}
+          category="task"
+        />
+      </TooltipProvider>,
     );
 
     const p = ui.automation.panel;
@@ -86,43 +89,40 @@ describe('ElementGeneralSection (#856)', () => {
     fireEvent.click(screen.getByRole('radio', { name: p.displaySegments.primary }));
     expect(store.setActionPrimary).toHaveBeenCalledWith('a1');
 
-    const rareRow = screen.getByText(p.rareToggle).closest('label')!;
-    fireEvent.click(within(rareRow).getByRole('switch'));
-    expect(store.patchAction).toHaveBeenCalledWith('a1', { display: 'menu' });
-
-    const intentRow = screen.getByText(p.intent).closest('label')!;
-    fireEvent.click(within(intentRow).getByRole('switch'));
+    fireEvent.click(screen.getByRole('switch', { name: p.intent }));
     expect(store.patchAction).toHaveBeenCalledWith('a1', { intent: 'action' });
   });
 
-  it('для проекта скрывает «Считать рабочей кнопкой», но сохраняет редкую кнопку и предупреждение без окна/шагов', () => {
+  it('для проекта скрывает «Рабочую кнопку» и показывает предупреждение без окна/шагов', () => {
     render(
-      <ElementGeneralSection
-        target={{
-          kind: 'action',
-          action: makeAction({ stageId: null, form: { enabled: false, sections: [] } }),
-        }}
-        document={doc}
-        readOnly={false}
-        category="project"
-      />,
+      <TooltipProvider>
+        <ElementGeneralSection
+          target={{
+            kind: 'action',
+            action: makeAction({ stageId: null, form: { enabled: false, sections: [] } }),
+          }}
+          document={doc}
+          readOnly={false}
+          category="project"
+        />
+      </TooltipProvider>,
     );
 
     const p = ui.automation.panel;
-    expect(screen.queryByText(p.intent)).toBeNull();
-    expect(screen.getByText(p.rareToggle)).toBeTruthy();
+    expect(screen.queryByRole('switch', { name: p.intent })).toBeNull();
     expect(screen.getByText(p.actionNeedsFormOrSteps)).toBeTruthy();
-    expect(screen.getByText(p.actionAtAnyHint)).toBeTruthy();
   });
 
-  it('для перехода задачи меняет имя, показ, редкую кнопку и смысл кнопки', () => {
+  it('для перехода задачи меняет имя, показ и рабочую кнопку', () => {
     render(
-      <ElementGeneralSection
-        target={{ kind: 'transition', transition: makeTransition({ display: 'menu' }) }}
-        document={doc}
-        readOnly={false}
-        category="task"
-      />,
+      <TooltipProvider>
+        <ElementGeneralSection
+          target={{ kind: 'transition', transition: makeTransition() }}
+          document={doc}
+          readOnly={false}
+          category="task"
+        />
+      </TooltipProvider>,
     );
 
     const p = ui.automation.panel;
@@ -132,13 +132,7 @@ describe('ElementGeneralSection (#856)', () => {
     fireEvent.click(screen.getByRole('radio', { name: p.displaySegments.primary }));
     expect(store.setTransitionPrimary).toHaveBeenCalledWith('t1');
 
-    // Снятие тумблера редкой кнопки возвращает display: 'button'.
-    const rareRow = screen.getByText(p.rareToggle).closest('label')!;
-    fireEvent.click(within(rareRow).getByRole('switch'));
-    expect(store.patchTransition).toHaveBeenCalledWith('t1', { display: 'button' });
-
-    const intentRow = screen.getByText(p.intent).closest('label')!;
-    fireEvent.click(within(intentRow).getByRole('switch'));
+    fireEvent.click(screen.getByRole('switch', { name: p.intent }));
     expect(store.patchTransition).toHaveBeenCalledWith('t1', { intent: 'service' });
   });
 });

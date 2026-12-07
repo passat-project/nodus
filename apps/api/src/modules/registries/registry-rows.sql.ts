@@ -39,13 +39,8 @@ export function buildRegistryRowsWhereSql(params: {
   scope?: { kind: RegistryRowScopeKind; id: string };
   search?: string;
   extraFilter?: Prisma.Sql;
-  /** Исключать аннулированные строки (используется в lookup-пикерах, #557). */
-  excludeAnnulled?: boolean;
 }): Prisma.Sql {
   const parts: Prisma.Sql[] = [Prisma.sql`r.registry_id = ${params.registryId}::uuid`];
-  if (params.excludeAnnulled) {
-    parts.push(Prisma.sql`r.annulled_at IS NULL`);
-  }
 
   // Видимость контекста: строки секретных проектов, скрытых задач, закрытых писем
   // и недоступных папок исключаются на уровне SQL через `= ANY($1::uuid[])` (без лимита 32k параметров).

@@ -79,7 +79,7 @@ correspondence.letter_received / letter_registered / letter_closed_unregistered 
 correspondence.assignments_requested        # не вводится (ADR-0027 «Дополнение (16.11)»): поручения создаёт шаг «создать задачи по шаблону» (#436); имя не использовать
 correspondence.relation_changed / confidentiality_changed
 custom_field.definition_changed  # #431/#631: {definitionId, change: created|updated|deleted|reordered, fields?} — каталожное, без scope (одно определение на портал); значение атрибута — в событии изменения сущности (task.updated.customFieldChanges[{fieldId, from, to}], ≤ 50, long_text обрезан до 500)
-registry.created / updated / archived / row_created / row_updated / row_deleted / row_annulled  # #636/#557: реестры и их строки; row_annulled — аннулирование строки append-only реестра с причиной ({registryId, rowId, reason})
+registry.created / updated / archived / row_created / row_updated / row_deleted  # #636/#557: реестры и их строки; статус строки ведётся обычными атрибутами, системного аннулирования нет
 ```
 
 Поле `audience` в payload событий (`task.*`, `chat.sticker_*`, `project.created/updated/stage_changed/action_pressed/participants_changed/roster_synced`) — служебная адресация для gateway (user-комнаты); клиенту не доставляется — gateway вырезает его до отправки (#328, #646). Проектные события адресные: имя/шифр секретного проекта не уходят в общий presence.

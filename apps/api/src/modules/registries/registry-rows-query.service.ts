@@ -192,7 +192,6 @@ export class RegistryRowsQueryService {
       registryId: registry.id,
       visibility,
       search: q.search,
-      excludeAnnulled: true,
     });
     const page = await this.rows.page(where, [], undefined, q.limit, ctx);
     const ids = page.ids.slice(0, q.limit);

@@ -81,7 +81,6 @@ export function RegistryTableView({
   const [rowDialogOpen, setRowDialogOpen] = useState(false);
   const [editingRow, setEditingRow] = useState<RegistryRow | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RegistryRow | null>(null);
-  const [annulTarget, setAnnulTarget] = useState<RegistryRow | null>(null);
 
   const toolbar = useListToolbar(viewKey);
   const ext = useListExt();
@@ -129,7 +128,6 @@ export function RegistryTableView({
   const canEdit = !readOnly && registry.viewer.canEdit && !registry.archivedAt;
   const canDelete =
     !readOnly && !registry.appendOnly && registry.viewer.canDelete && !registry.archivedAt;
-  const canAnnul = !readOnly && Boolean(registry.viewer.canAnnul) && !registry.archivedAt;
 
   /** Пункты штатного контекстного меню строки (`RowMenu` — «шашка» слева). */
   const rowMenu = useMemo(
@@ -137,15 +135,13 @@ export function RegistryTableView({
       buildRegistryRowMenu({
         canEdit,
         canDelete,
-        canAnnul,
         onEdit: (row) => {
           setEditingRow(row);
           setRowDialogOpen(true);
         },
         onDelete: (row) => setDeleteTarget(row),
-        onAnnul: (row) => setAnnulTarget(row),
       }),
-    [canEdit, canDelete, canAnnul],
+    [canEdit, canDelete],
   );
 
   const viewFields = useViewFields(viewKey, fields);
@@ -295,7 +291,7 @@ export function RegistryTableView({
           isFetchingNextPage={rowsQuery.isFetchingNextPage}
           onLoadMore={() => void rowsQuery.fetchNextPage()}
           onOpenRow={(row) => {
-            if (canEdit && !row.annulledAt) {
+            if (canEdit) {
               setEditingRow(row);
               setRowDialogOpen(true);
             }
@@ -329,13 +325,11 @@ export function RegistryTableView({
         rowDialogOpen={rowDialogOpen}
         editingRow={editingRow}
         deleteTarget={deleteTarget}
-        annulTarget={annulTarget}
         onCloseRow={() => {
           setRowDialogOpen(false);
           setEditingRow(null);
         }}
         onCloseDelete={() => setDeleteTarget(null)}
-        onCloseAnnul={() => setAnnulTarget(null)}
       />
     </div>
   );

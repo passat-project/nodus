@@ -1,10 +1,9 @@
 import type { CustomFieldDefinition, Registry, RegistryRow } from '@nodus/contracts';
 
-import { RegistryAnnulDialog } from './registry-annul-dialog.js';
 import { RegistryDeleteDialog } from './registry-delete-dialog.js';
 import { RegistryRowDialog } from './registry-row-dialog.js';
 
-/** Модальные окна таблицы реестра: добавление/правка, удаление и аннулирование (#636, #557). */
+/** Модальные окна таблицы реестра: добавление/правка и удаление (#636). */
 export function RegistryTableDialogs({
   registry,
   definitions,
@@ -12,10 +11,8 @@ export function RegistryTableDialogs({
   rowDialogOpen,
   editingRow,
   deleteTarget,
-  annulTarget,
   onCloseRow,
   onCloseDelete,
-  onCloseAnnul,
 }: {
   registry: Registry;
   definitions: readonly CustomFieldDefinition[];
@@ -28,10 +25,8 @@ export function RegistryTableDialogs({
   rowDialogOpen: boolean;
   editingRow: RegistryRow | null;
   deleteTarget: RegistryRow | null;
-  annulTarget: RegistryRow | null;
   onCloseRow: () => void;
   onCloseDelete: () => void;
-  onCloseAnnul: () => void;
 }) {
   return (
     <>
@@ -49,13 +44,6 @@ export function RegistryTableDialogs({
         rowId={deleteTarget?.id ?? null}
         rowTitle={deleteTarget?.displayTitle ?? ''}
         onClose={onCloseDelete}
-      />
-      <RegistryAnnulDialog
-        open={annulTarget !== null}
-        registryId={registry.id}
-        rowId={annulTarget?.id ?? null}
-        rowTitle={annulTarget?.displayTitle ?? ''}
-        onClose={onCloseAnnul}
       />
     </>
   );

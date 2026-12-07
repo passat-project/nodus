@@ -9,7 +9,6 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import type {
-  AnnulRegistryRowBody,
   CreateRegistryBody,
   CreateRegistryRowBody,
   ListRegistryRowsQuery,
@@ -305,19 +304,6 @@ export function useDeleteRegistryRow(registryId: string) {
       for (const [key, data] of ctx?.prev ?? []) queryClient.setQueryData(key, data);
     },
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: registryKeys.rowsRoot(registryId) });
-      void queryClient.invalidateQueries({ queryKey: [...registryKeys.all, 'lookup', registryId] });
-    },
-  });
-}
-
-/** Аннулирование строки реестра с обязательной причиной (#557): строка остаётся в журнале. */
-export function useAnnulRegistryRow(registryId: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ rowId, body }: { rowId: string; body: AnnulRegistryRowBody }) =>
-      api<RegistryRow>(`/registries/${registryId}/rows/${rowId}/annul`, { method: 'POST', body }),
-    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: registryKeys.rowsRoot(registryId) });
       void queryClient.invalidateQueries({ queryKey: [...registryKeys.all, 'lookup', registryId] });
     },

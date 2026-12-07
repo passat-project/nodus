@@ -22,6 +22,4 @@ export const REGISTRIES_WITHOUT_PERMISSION: Record<string, string> = {
     'проверка права edit конкретного реестра в RegistryRowsService (#636)',
   'DELETE /registries/:registryId/rows/:rowId':
     'проверка права delete конкретного реестра в RegistryRowsService (#636)',
-  'POST /registries/:registryId/rows/:rowId/annul':
-    'проверка права annul конкретного реестра в RegistryRowsService (#557)',
 };
