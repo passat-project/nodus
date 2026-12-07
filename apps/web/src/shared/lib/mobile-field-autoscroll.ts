@@ -15,8 +15,8 @@ const MIN_SHEET_HEIGHT_PX = 160;
 const MIN_GEOMETRY_DELTA_PX = 10;
 /** Сколько мс высота клавиатуры должна не меняться, прежде чем шторка к ней подстроится. */
 const SETTLE_MS = 90;
-/** Длительность доезда шторки; после неё — автопрокрутка поля по итоговой геометрии. */
-const MOVE_MS = 240;
+/** Длительность доезда шторки (в такт анимации клавиатуры Android/iOS); после неё — автопрокрутка поля. */
+const MOVE_MS = 220;
 /** Предел ожидания возврата нижней панели браузера после скрытия клавиатуры. */
 const RELEASE_MAX_MS = 700;
 /** Если клавиатура так и не появилась после тапа (физическая клавиатура), снимаем предсказание. */
@@ -189,12 +189,17 @@ export function createSheetKeyboardController(env: SheetKeyboardEnv = browserEnv
       timers: new Set(),
       settleTimer: 0,
     };
+    set(l, 'transition', 'none');
     set(l, 'bottom', 'auto');
     set(l, 'max-height', 'none');
     set(l, 'height', `${height}px`);
     set(l, 'translate', '0 0');
-    set(l, 'transition', MOVE_TRANSITION);
     applyTop(l);
+    // Фиксируем стартовый кадр до старта transition: без reflow браузер переходил напрямую
+    // от height: auto / translate: none к целевым значениям без анимации (резкий скачок
+    // на первом тапе и мигание футера, #1283).
+    void el.offsetHeight;
+    set(l, 'transition', MOVE_TRANSITION);
     return l;
   };
 

@@ -100,4 +100,42 @@ describe('useMobileSheetGestures', () => {
     expect(sheet.style.transform).toBe('');
     unmount();
   });
+
+  it('защищает заполненную форму от короткого флика и при открытой клавиатуре сначала убирает её', () => {
+    vi.useFakeTimers();
+    const { unmount } = renderHook(() => useMobileSheetGestures(true));
+    const form = document.createElement('div');
+    form.setAttribute('data-mobile-form', '');
+    Object.defineProperty(form, 'offsetHeight', { configurable: true, value: 500 });
+    const input = document.createElement('input');
+    input.value = 'Важная задача';
+    form.appendChild(input);
+    document.body.appendChild(form);
+    const esc = vi.fn();
+    form.addEventListener('keydown', esc);
+
+    // Короткий быстрый флик по заполненной форме откатывается, Escape не отправляется.
+    form.dispatchEvent(makeTouch('touchstart', 150, 100, form, 1, 100));
+    document.dispatchEvent(makeTouch('touchmove', 150, 115, form, 1, 110));
+    document.dispatchEvent(makeTouch('touchmove', 150, 215, form, 1, 150));
+    document.dispatchEvent(makeTouch('touchend', 150, 215, form, 1, 160));
+    vi.advanceTimersByTime(300);
+    expect(esc).not.toHaveBeenCalled();
+    expect(form.style.transform).toBe('');
+
+    // При открытой клавиатуре свайп вниз снимает фокус с поля и возвращает шторку на экран.
+    input.focus();
+    document.documentElement.style.setProperty('--keyboard-inset', '320px');
+    form.dispatchEvent(makeTouch('touchstart', 150, 100, form, 1, 200));
+    document.dispatchEvent(makeTouch('touchmove', 150, 115, form, 1, 210));
+    document.dispatchEvent(makeTouch('touchmove', 150, 190, form, 1, 250));
+    document.dispatchEvent(makeTouch('touchend', 150, 190, form, 1, 260));
+    vi.advanceTimersByTime(300);
+    expect(document.activeElement).not.toBe(input);
+    expect(esc).not.toHaveBeenCalled();
+    expect(form.style.transform).toBe('');
+
+    document.documentElement.style.removeProperty('--keyboard-inset');
+    unmount();
+  });
 });

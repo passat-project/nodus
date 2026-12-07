@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 
+import { resolveSheetSwipeAction } from '../../shared/lib/mobile-sheet-swipe-policy.js';
+
 const SHEET_SELECTOR = '[data-mobile-form],[data-mobile-sheet="true"]';
 const SHEET_EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
 
@@ -23,6 +25,8 @@ export function useMobileSheetGestures(enabled: boolean) {
           el: HTMLElement;
           y: number;
           originY: number;
+          lastY: number;
+          lastStepDy: number;
           activeTime: number;
           dy: number;
           active: boolean;
@@ -64,6 +68,8 @@ export function useMobileSheetGestures(enabled: boolean) {
         el,
         y: t.clientY,
         originY: t.clientY,
+        lastY: t.clientY,
+        lastStepDy: 0,
         activeTime: e.timeStamp,
         dy: 0,
         active: false,
@@ -88,9 +94,13 @@ export function useMobileSheetGestures(enabled: boolean) {
         if (dy < 10) return;
         drag.active = true;
         drag.originY = t.clientY;
+        drag.lastY = t.clientY;
+        drag.lastStepDy = 0;
         drag.activeTime = e.timeStamp;
         drag.el.style.transition = 'none';
       }
+      drag.lastStepDy = t.clientY - drag.lastY;
+      drag.lastY = t.clientY;
       drag.dy = Math.max(0, t.clientY - drag.originY);
       drag.el.style.transform = `translate3d(0, ${drag.dy}px, 0)`;
     };
@@ -107,9 +117,19 @@ export function useMobileSheetGestures(enabled: boolean) {
       if (!d?.active) return;
       const dt = Math.max(1, e.timeStamp - d.activeTime);
       const velocity = d.dy / dt;
-      const fast = d.dy > 36 && velocity > 0.4;
       const { el } = d;
-      if (fast || d.dy > Math.min(140, el.offsetHeight * 0.3)) {
+      const action = resolveSheetSwipeAction({
+        sheet: el,
+        dy: d.dy,
+        velocity,
+        lastStepDy: d.lastStepDy,
+      });
+      if (action === 'dismiss-keyboard') {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        snapBack(el);
+        return;
+      }
+      if (action === 'close') {
         const remaining = Math.max(80, el.offsetHeight - d.dy);
         const duration = Math.max(
           140,

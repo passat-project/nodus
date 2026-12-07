@@ -9,10 +9,8 @@ import {
 } from '@nodus/ui/components/sheet';
 import { cn } from '@nodus/ui/lib/utils';
 
-/** Порог свайпа вниз (px), после которого шторка закрывается. */
-const SWIPE_DISMISS_PX = 72;
-/** Быстрый флик вниз (px/ms) закрывает шторку даже при коротком движении. */
-const SWIPE_DISMISS_VELOCITY = 0.45;
+import { resolveSheetSwipeAction } from '../lib/mobile-sheet-swipe-policy.js';
+
 /** Единая кривая закрытия листа (Vaul / iOS sheet). */
 const SHEET_EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
 
@@ -75,6 +73,8 @@ export function AdaptiveSheet({
   const dragRef = useRef<{
     y: number;
     originY: number;
+    lastY: number;
+    lastStepDy: number;
     time: number;
     dy: number;
     active: boolean;
@@ -138,6 +138,8 @@ export function AdaptiveSheet({
     dragRef.current = {
       y: clientY,
       originY: clientY,
+      lastY: clientY,
+      lastStepDy: 0,
       time: timeStamp,
       dy: 0,
       active: false,
@@ -159,9 +161,13 @@ export function AdaptiveSheet({
       if (rawDy < 8) return;
       drag.active = true;
       drag.originY = clientY;
+      drag.lastY = clientY;
+      drag.lastStepDy = 0;
       drag.time = timeStamp;
       el.style.transition = 'none';
     }
+    drag.lastStepDy = clientY - drag.lastY;
+    drag.lastY = clientY;
     drag.dy = Math.max(0, clientY - drag.originY);
     el.style.transform = `translate3d(0, ${drag.dy}px, 0)`;
   };
@@ -173,24 +179,31 @@ export function AdaptiveSheet({
     if (drag?.active) snapBack();
   };
 
-  /** Завершение свайпа: закрытие по дистанции или быстрому флику, иначе мягкий возврат. */
+  /** Завершение свайпа: скрытие клавиатуры, закрытие по безопасной политике или мягкий возврат. */
   const endDrag = (timeStamp: number) => {
     const drag = dragRef.current;
     dragRef.current = null;
-    if (!drag?.active) return;
+    const el = contentRef.current;
+    if (!drag?.active || !el) return;
     const dt = Math.max(1, timeStamp - drag.time);
     const velocity = drag.dy / dt;
-    const shouldClose =
-      drag.dy >= SWIPE_DISMISS_PX || (drag.dy >= 32 && velocity >= SWIPE_DISMISS_VELOCITY);
-    if (!shouldClose) {
+    const action = resolveSheetSwipeAction({
+      sheet: el,
+      dy: drag.dy,
+      velocity,
+      lastStepDy: drag.lastStepDy,
+    });
+    if (action === 'dismiss-keyboard') {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       snapBack();
       return;
     }
-    const el = contentRef.current;
-    if (el) {
-      el.style.transition = `transform 190ms ${SHEET_EASE}`;
-      el.style.transform = 'translate3d(0, 100%, 0)';
+    if (action !== 'close') {
+      snapBack();
+      return;
     }
+    el.style.transition = `transform 190ms ${SHEET_EASE}`;
+    el.style.transform = 'translate3d(0, 100%, 0)';
     setSwiped(true);
     clearCloseTimer();
     closeTimerRef.current = window.setTimeout(() => {

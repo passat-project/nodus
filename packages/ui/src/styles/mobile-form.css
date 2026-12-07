@@ -92,7 +92,8 @@
     flex: 1 1 auto;
     gap: 12px;
     padding: 8px 16px 12px;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     overflow-anchor: none;
     overscroll-behavior: contain;
   }
@@ -113,6 +114,15 @@
     padding: 10px 16px max(env(safe-area-inset-bottom, 0px), 12px);
     background: var(--popover);
     border-top: 1px solid var(--border);
+  }
+  /* В формах с выделенным скролл-телом футер уже прижат к низу flex-колонки (flex: none):
+     position: sticky там лишний и при анимации height + translate в Chromium Android вызывал
+     перекомпозицию слоя и мерцание главной кнопки (#1283). */
+  html:not([data-desktop-shell])
+    :is([data-mobile-form], [data-mobile-form-actions]):has([data-mobile-form-body])
+    [data-slot='dialog-footer'] {
+    position: relative;
+    bottom: auto;
   }
   html:not([data-desktop-shell])
     :is([data-mobile-form], [data-mobile-form-actions])
