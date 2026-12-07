@@ -301,21 +301,25 @@ describe('RegistryStepWriterProvider (#636)', () => {
     ).toEqual([]);
   });
 
-  it('scope=all из контекста проекта не затрагивает общепортальные строки без проекта', async () => {
-    const globalRow = {
-      ...makeRow('00000000-0000-4000-8000-000000000088', 'Публичная'),
-      projectId: null,
-    };
-    const { provider, rows } = makeProvider({ rows: [globalRow] });
-    const res = await provider.updateMatchingRowsFromStep({} as TransactionClient, {
+  it('scope=all и scope=ref_field из проекта не затрагивают общепортальные строки', async () => {
+    const row = { ...makeRow('00000000-0000-4000-8000-000000000088', 'Публ'), projectId: null };
+    const { provider, rows } = makeProvider({ rows: [row] });
+    const base = {
       registryId: REG_ID,
-      scope: 'all',
-      where: [{ fieldId: FIELD_ID, op: 'eq', value: 'Публичная' }],
-      match: 'all',
-      values: { [FIELD_ID]: 'Из секретного' },
+      where: [],
+      match: 'all' as const,
+      values: { [FIELD_ID]: 'X' },
       context: CTX,
-    });
-    expect(res).toEqual([]);
+    };
+    const tx = {} as TransactionClient;
+    expect(await provider.updateMatchingRowsFromStep(tx, { ...base, scope: 'all' })).toEqual([]);
+    expect(
+      await provider.updateMatchingRowsFromStep(tx, {
+        ...base,
+        scope: 'ref_field',
+        refRowId: row.id,
+      }),
+    ).toEqual([]);
     expect(rows.updateCustomFields).not.toHaveBeenCalled();
   });
 });

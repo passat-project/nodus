@@ -143,7 +143,7 @@ export class ProjectCatalogsController {
         },
         tx,
         dto,
-        actor.id,
+        actor,
       ),
     );
   }

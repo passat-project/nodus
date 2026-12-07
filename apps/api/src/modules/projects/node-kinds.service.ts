@@ -1,10 +1,8 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   ErrorCode,
-  Permission,
   PROJECT_EVENTS,
   normalizeNodeKindCapabilities,
-  type FolderActionDef,
   type NodeKind,
   type NodeKindCreateBody,
   type NodeKindForm,
@@ -23,7 +21,10 @@ import {
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
 import { REGISTRY_READER, type RegistryReader } from '../registries/ports/registry-reader.port.js';
-import { assertFolderActionsValid } from './folder-action-config.validator.js';
+import {
+  assertFolderActionsValid,
+  assertNodeKindRegistriesAllowed,
+} from './folder-action-config.validator.js';
 import type { ProjectActor } from './ports/project-reader.port.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
 
@@ -69,8 +70,13 @@ export class NodeKindsService {
       if (await this.kinds.nameTaken(dto.name, null, tx)) throw nameTaken(dto.name);
       if (source) {
         await this.assertForm(tx, source.form);
-        if (source.actions?.length) {
-          await this.assertActionRegistriesAllowed(tx, source.actions, actorObj);
+        if (source.actions?.length || source.indicators?.length) {
+          await assertNodeKindRegistriesAllowed(
+            this.registries,
+            tx,
+            { actions: source.actions, indicators: source.indicators },
+            actorObj,
+          );
         }
       }
       const created = await this.kinds.create(tx, {
@@ -147,7 +153,14 @@ export class NodeKindsService {
 
       if (dto.actions !== undefined) {
         assertFolderActionsValid(dto.actions);
-        await this.assertActionRegistriesAllowed(tx, dto.actions, actorObj);
+      }
+      if (dto.actions !== undefined || dto.indicators !== undefined) {
+        await assertNodeKindRegistriesAllowed(
+          this.registries,
+          tx,
+          { actions: dto.actions, indicators: dto.indicators },
+          actorObj,
+        );
       }
 
       const configChanged =
@@ -233,44 +246,6 @@ export class NodeKindsService {
         'Node kind form is invalid',
         { fieldIds: issues, reason: issues[0]!.reason },
       );
-    }
-  }
-
-  /**
-   * Проверяет целевые реестры шагов `add_registry_row` в действиях вида папки (#865):
-   * реестр обязан быть активным, а редактор без `workflow.manage` обязан иметь право
-   * на создание строк в этом реестре (иначе 403 без раскрытия закрытого реестра).
-   */
-  private async assertActionRegistriesAllowed(
-    tx: TransactionClient,
-    actions: readonly FolderActionDef[],
-    actor?: ProjectActor,
-  ): Promise<void> {
-    if (!this.registries) return;
-    const registryIds = new Set<string>();
-    for (const action of actions) {
-      for (const step of action.rules.steps) {
-        if (step.kind === 'add_registry_row') registryIds.add(step.registryId);
-      }
-    }
-    if (registryIds.size === 0) return;
-    const restricted =
-      actor !== undefined && !actor.permissions.includes(Permission.WORKFLOW_MANAGE);
-    for (const registryId of registryIds) {
-      if (restricted) {
-        const allowed =
-          typeof this.registries.canAccessRegistryAction === 'function'
-            ? await this.registries.canAccessRegistryAction(registryId, 'create', actor, tx)
-            : await this.registries.canViewRegistry(registryId, actor);
-        if (!allowed) throw DomainException.forbidden('Missing access to target registry');
-      } else if (!(await this.registries.existsActive(registryId, tx))) {
-        throw new DomainException(
-          ErrorCode.VALIDATION_FAILED,
-          'Target registry does not exist or is archived',
-          { registryId },
-          422,
-        );
-      }
     }
   }
 

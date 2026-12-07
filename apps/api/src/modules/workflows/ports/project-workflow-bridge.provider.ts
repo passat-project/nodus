@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   DEFAULT_TRANSITION_FORM,
   type ProjectStage,
@@ -12,6 +12,15 @@ import {
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
+import {
+  assertProjectEditorRegistryAccess,
+  collectWorkflowRegistryRefs,
+} from '../workflow/editor/publish-registry-checks.js';
 import { WorkflowRepository } from '../workflow/workflow.repository.js';
 import {
   remapBridgeJsonIds,
@@ -39,7 +48,12 @@ const DEFAULT_PROJECT_TRANSITION_RULES = {
  */
 @Injectable()
 export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
-  constructor(private readonly workflows: WorkflowRepository) {}
+  constructor(
+    private readonly workflows: WorkflowRepository,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
+  ) {}
 
   async createSimpleProjectWorkflow(
     tx: TransactionClient,
@@ -133,6 +147,7 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
     tx: TransactionClient,
     sourceWorkflowId: string,
     name: string,
+    actor?: ProjectActor,
   ): Promise<{ workflowId: string; initialStageId: string }> {
     const [meta, loaded] = await Promise.all([
       this.workflows.findMeta(sourceWorkflowId, tx),
@@ -140,6 +155,16 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
     ]);
     if (!meta || loaded.stages.length === 0) {
       return this.createSimpleProjectWorkflow(tx, name);
+    }
+    // Защита от эскалации `project.setup.manage`: нельзя скопировать маршрут с триггерами
+    // `registry_row_*` или шагами/выборками по закрытому реестру без `workflow.manage`.
+    if (actor) {
+      const refs = collectWorkflowRegistryRefs({
+        transitions: loaded.transitions as never,
+        actions: loaded.actions as never,
+        rules: (Array.isArray(meta.rules) ? meta.rules : []) as never,
+      });
+      await assertProjectEditorRegistryAccess(this.registries, refs, actor, tx);
     }
 
     const now = new Date();

@@ -37,9 +37,10 @@ export async function findStepTargetRows(
   /** Быстрая синхронная проверка жёстких границ проекта и безпроектной папки. */
   const passesHardBoundary = (row: RegistryRowRecord): boolean => {
     if (row.projectId !== null && row.projectId !== params.context.projectId) return false;
-    // Шаг из контекста проекта с `scope: 'all'` не затрагивает общепортальные строки
-    // без проекта — исключает запись данных секретного проекта в публичную строку.
-    if (params.scope === 'all' && params.context.projectId !== null && row.projectId === null) {
+    // Шаг из контекста проекта никогда не затрагивает общепортальные строки без проекта
+    // (в т.ч. через `scope: 'all'` и `scope: 'ref_field'`) — исключает запись данных
+    // секретного проекта в публичную строку и её удаление.
+    if (params.context.projectId !== null && row.projectId === null) {
       return false;
     }
     if (row.nodeId !== null && row.projectId === null && row.nodeId !== params.context.nodeId) {

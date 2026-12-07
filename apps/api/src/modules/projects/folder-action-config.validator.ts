@@ -1,6 +1,15 @@
-import { ErrorCode, customFieldIdOfKey, type FolderActionDef } from '@nodus/contracts';
+import {
+  ErrorCode,
+  Permission,
+  customFieldIdOfKey,
+  type FolderActionDef,
+  type FolderIndicatorDef,
+} from '@nodus/contracts';
 
+import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import type { RegistryReader } from '../registries/ports/registry-reader.port.js';
+import type { ProjectActor } from './ports/project-reader.port.js';
 
 /**
  * Строгая allowlist-проверка конфигурации действий типа папки (#865, ADR-0042):
@@ -63,5 +72,76 @@ export function assertFolderActionsValid(actions: readonly FolderActionDef[]): v
       { problems },
       422,
     );
+  }
+}
+
+/**
+ * Проверяет целевые реестры в действиях (шаги `add_registry_row`, условия/проверки
+ * `records` с `subject.kind === 'registry_rows'`) и показателях (`source.kind === 'registry_rows'`)
+ * вида папки (#865): реестр обязан быть активным, а редактор без `workflow.manage`
+ * обязан иметь право (`create` / `view`) на реестр (иначе 403 без оракула).
+ */
+export async function assertNodeKindRegistriesAllowed(
+  registries: RegistryReader | undefined,
+  tx: TransactionClient,
+  cfg: {
+    actions?: readonly FolderActionDef[];
+    indicators?: readonly FolderIndicatorDef[];
+  },
+  actor?: ProjectActor,
+): Promise<void> {
+  if (!registries) return;
+  const checks: { registryId: string; action: 'create' | 'view' }[] = [];
+  for (const action of cfg.actions ?? []) {
+    for (const cond of action.rules.conditions ?? []) {
+      if (cond.kind === 'records' && cond.query.subject.kind === 'registry_rows') {
+        checks.push({ registryId: cond.query.subject.registryId, action: 'view' });
+      }
+    }
+    for (const val of action.rules.validators ?? []) {
+      if (val.kind === 'records' && val.query.subject.kind === 'registry_rows') {
+        checks.push({ registryId: val.query.subject.registryId, action: 'view' });
+      }
+    }
+    for (const step of action.rules.steps) {
+      if (step.kind === 'add_registry_row') {
+        checks.push({ registryId: step.registryId, action: 'create' });
+      }
+      if (
+        'condition' in step &&
+        step.condition &&
+        step.condition.kind === 'records' &&
+        step.condition.query.subject.kind === 'registry_rows'
+      ) {
+        checks.push({ registryId: step.condition.query.subject.registryId, action: 'view' });
+      }
+    }
+  }
+  for (const ind of cfg.indicators ?? []) {
+    if (ind.source.kind === 'registry_rows') {
+      checks.push({ registryId: ind.source.registryId, action: 'view' });
+    }
+  }
+  if (checks.length === 0) return;
+  const restricted = actor !== undefined && !actor.permissions.includes(Permission.WORKFLOW_MANAGE);
+  const seen = new Set<string>();
+  for (const { registryId, action } of checks) {
+    const key = `${registryId}:${action}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (restricted) {
+      const allowed =
+        typeof registries.canAccessRegistryAction === 'function'
+          ? await registries.canAccessRegistryAction(registryId, action, actor, tx)
+          : await registries.canViewRegistry(registryId, actor);
+      if (!allowed) throw DomainException.forbidden('Missing access to target registry');
+    } else if (!(await registries.existsActive(registryId, tx))) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_FAILED,
+        'Target registry does not exist or is archived',
+        { registryId },
+        422,
+      );
+    }
   }
 }

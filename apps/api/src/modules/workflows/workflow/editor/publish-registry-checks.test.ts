@@ -119,4 +119,38 @@ describe('checkWorkflowRegistries (#636, #856)', () => {
     );
     expect(problems).toHaveLength(2);
   });
+
+  it('проект без workflow.manage: records-условие на закрытый реестр → 403', async () => {
+    const doc = makeDoc({ withStep: false });
+    doc.transitions.push({
+      id: '00000000-0000-4000-8000-000000000011',
+      name: 'Проверить',
+      fromStageId: STAGE_ID,
+      toStageId: STAGE_ID,
+      display: 'secondary',
+      intent: 'default',
+      sortOrder: 0,
+      rules: {
+        conditions: [
+          {
+            kind: 'records',
+            query: {
+              subject: { kind: 'registry_rows', registryId: REG_ID, scope: 'all' },
+              where: [],
+              quantifier: 'any',
+            },
+          },
+        ],
+        validators: [],
+        steps: [],
+      },
+      form: { comment: 'none', fields: [] },
+    } as never);
+    await expect(
+      checkWorkflowRegistries(makeRegistries(false), doc, tx, {
+        category: 'project',
+        actor: projectSetupOnly,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+  });
 });

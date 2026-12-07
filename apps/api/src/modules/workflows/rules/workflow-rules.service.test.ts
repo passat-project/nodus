@@ -110,4 +110,52 @@ describe('WorkflowRulesService — журнал запусков (#448)', () => 
     expect(run?.reason).toEqual({ kind: 'chain' });
     expect(made.tasks.visibleForMany).toHaveBeenCalledWith([RECORD], USER);
   });
+
+  it('журнал маршрута проекта: невидимые секретные проекты и их папки полностью скрыты (#856)', async () => {
+    const PROJ_OPEN = '00000000-0000-4000-8000-000000000101';
+    const PROJ_SECRET = '00000000-0000-4000-8000-000000000102';
+    const NODE_SECRET = '00000000-0000-4000-8000-000000000103';
+    const repo = {
+      runs: vi.fn(async () => [
+        {
+          ...row(null),
+          id: 'run-open',
+          recordKind: 'project',
+          recordId: PROJ_OPEN,
+          status: 'done',
+        },
+        {
+          ...row(null),
+          id: 'run-secret',
+          recordKind: 'project',
+          recordId: PROJ_SECRET,
+          status: 'skipped',
+        },
+        { ...row(null), id: 'run-node', recordKind: 'node', recordId: NODE_SECRET, status: 'done' },
+      ]),
+    };
+    const projects = {
+      refsFor: vi.fn(async () => [{ id: PROJ_OPEN, name: 'Открытый' }]),
+      numberContext: vi.fn(async () => ({
+        projects: [],
+        nodes: [{ id: NODE_SECRET, projectId: PROJ_SECRET, name: 'Секретная папка' }],
+      })),
+    };
+    const service = new WorkflowRulesService(
+      repo as never,
+      { findMeta: vi.fn(async () => ({ kind: 'project' })) } as never,
+      { run: async (fn: (tx: unknown) => Promise<unknown>) => fn({}) } as never,
+      { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
+      { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
+      projects as never,
+    );
+    const runs = await service.runs(
+      { id: 'u-setup', permissions: [Permission.PROJECT_SETUP_MANAGE] },
+      WF,
+      'r1',
+      { limit: 50 },
+    );
+    expect(runs.map((r) => r.id)).toEqual(['run-open']);
+    expect(runs[0]?.recordName).toBe('Открытый');
+  });
 });

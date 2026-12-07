@@ -2,6 +2,7 @@ import type { InjectionToken } from '@nestjs/common';
 import type { ProjectStage, StageColor, StageOutcome, TaskSystemState } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 
 /**
  * Порт управления маршрутами проектов (`PROJECT_WORKFLOW_BRIDGE`, #856, ADR-0012):
@@ -43,6 +44,7 @@ export interface ProjectWorkflowBridge {
     tx: TransactionClient,
     sourceWorkflowId: string,
     name: string,
+    actor?: ProjectActor,
   ): Promise<{ workflowId: string; initialStageId: string }>;
 
   /** Возвращает живую начальную стадию маршрута проекта. */
