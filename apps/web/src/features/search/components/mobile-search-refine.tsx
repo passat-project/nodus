@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowLeft, Check, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { ui } from '@nodus/contracts';
+import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
@@ -54,9 +55,12 @@ export function MobileSearchRefine() {
       >
         <SlidersHorizontal className="size-5" aria-hidden />
         {selected > 0 && (
-          <span className="absolute top-0.5 right-0 grid size-4 place-items-center rounded-full bg-primary text-[10px] text-primary-foreground">
-            {selected}
-          </span>
+          <CountBadge
+            count={selected}
+            tone="primary"
+            size="xs"
+            className="absolute top-0.5 right-0"
+          />
         )}
       </button>
       <AdaptiveSheet

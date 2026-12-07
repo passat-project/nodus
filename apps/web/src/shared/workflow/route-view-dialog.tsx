@@ -8,6 +8,7 @@ import { Button } from '@nodus/ui/components/button';
 import { Workflow, X } from 'lucide-react';
 
 import { useAuthStore } from '../auth-store.js';
+import { useIsMobile } from '../lib/use-mobile.js';
 import { FlowCanvas } from '../flow/flow-canvas.js';
 import { buildRouteGraph } from '../flow/route-graph.js';
 import { useWorkflowDetail } from './workflow-api.js';
@@ -54,6 +55,7 @@ export function RouteViewDialog({
   );
   const workflow = useWorkflowDetail(open && resolved ? resolved.workflowId : null);
   const navigate = useNavigate();
+  const isMobile = useIsMobile();
   const permissions = useAuthStore((s) => s.user?.permissions) ?? [];
   const isProjectRoute = Boolean(resolved?.projectTypeId);
   const canManage = isProjectRoute
@@ -71,7 +73,8 @@ export function RouteViewDialog({
   }, [workflow.data, resolved, transitions]);
 
   const typeId = workflow.data?.typeIds[0];
-  const canOpenEditor = canManage && Boolean(resolved?.projectTypeId ?? typeId);
+  // На телефоне редактора схем нет — кнопку «Открыть в редакторе» не показываем.
+  const canOpenEditor = !isMobile && canManage && Boolean(resolved?.projectTypeId ?? typeId);
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>

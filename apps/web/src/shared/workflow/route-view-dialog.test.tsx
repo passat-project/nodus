@@ -7,6 +7,7 @@ import { Permission, ui } from '@nodus/contracts';
 const navigateMock = vi.fn();
 const workflowDetailMock = vi.fn();
 let userPermissions: string[] = [];
+let mobileViewport = false;
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigateMock,
@@ -37,6 +38,10 @@ vi.mock('../flow/route-graph.js', () => ({
   buildRouteGraph: () => ({ nodes: [], edges: [] }),
 }));
 
+vi.mock('../lib/use-mobile.js', () => ({
+  useIsMobile: () => mobileViewport,
+}));
+
 vi.mock('./workflow-api.js', () => ({
   useWorkflowDetail: (...args: unknown[]) => workflowDetailMock(...args),
 }));
@@ -50,6 +55,7 @@ afterEach(() => {
   navigateMock.mockReset();
   workflowDetailMock.mockReset();
   userPermissions = [];
+  mobileViewport = false;
 });
 
 describe('RouteViewDialog (#856)', () => {
@@ -109,6 +115,33 @@ describe('RouteViewDialog (#856)', () => {
       />,
     );
     expect(getByText(`${ui.automation.routeViewOfType} «Задача»`)).toBeTruthy();
+    expect(queryByText(ui.automation.openInEditor)).toBeNull();
+  });
+
+  it('скрывает «Открыть в редакторе» на мобильном экране даже при наличии прав', () => {
+    mobileViewport = true;
+    userPermissions = [Permission.PROJECT_SETUP_MANAGE, Permission.WORKFLOW_MANAGE];
+    workflowDetailMock.mockReturnValue({
+      isLoading: false,
+      data: {
+        id: 'wf-1',
+        typeIds: [],
+        document: { stages: [], transitions: [], actions: [], rules: [] },
+      },
+    });
+    const { queryByText } = render(
+      <RouteViewDialog
+        open
+        onClose={vi.fn()}
+        target={{
+          workflowId: 'wf-1',
+          stageId: 'st-1',
+          typeName: 'Договор',
+          projectTypeId: 'pt-1',
+        }}
+        transitions={[]}
+      />,
+    );
     expect(queryByText(ui.automation.openInEditor)).toBeNull();
   });
 });

@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Search, SlidersHorizontal, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
+import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { FilterPanelExt } from './filter-panel.js';
@@ -115,9 +116,12 @@ export function MobileListToolbar<T>({
             >
               <SlidersHorizontal className="size-4" strokeWidth={1.75} />
               {activeDefs.length > 0 ? (
-                <span className="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-primary font-mono text-[10px] font-semibold text-primary-foreground tabular-nums">
-                  {activeDefs.length}
-                </span>
+                <CountBadge
+                  count={activeDefs.length}
+                  tone="primary"
+                  size="xs"
+                  className="absolute -top-0.5 -right-0.5"
+                />
               ) : null}
             </button>
           ) : null}

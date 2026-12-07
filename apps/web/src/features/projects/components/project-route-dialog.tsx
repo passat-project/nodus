@@ -13,6 +13,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { gateReasonsText } from '../../../shared/tasks/transition-error.js';
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { groupProcessButtons } from '../../../shared/workflow/process-buttons.js';
@@ -21,15 +22,15 @@ import {
   ProcessButtonSlot,
   ProcessSlotRow,
   processSlotLabels,
-  type ProcessSlotItem,
 } from '../../../shared/workflow/process-button-slot.js';
-import { transitionIconFor } from '../../../shared/workflow/transition-icon.js';
 import { useWorkflowDetail } from '../../../shared/workflow/workflow-api.js';
 import {
   autoRuleNamesForTransition,
   buildLocalRouteGeometry,
 } from '../lib/project-route-geometry.js';
+import { MobileProjectRouteSheet } from './mobile-project-route-sheet.js';
 import { ProjectRouteGraph } from './project-route-graph.js';
+import { buildProjectActionSlot, buildProjectTransitionSlot } from './project-route-slots.js';
 
 /** Короткая пауза для завершения визуального импульса при мгновенном переходе (мс). */
 const FIRE_CLOSE_DELAY_MS = 380;
@@ -74,6 +75,7 @@ export function ProjectRouteDialog({
 }) {
   // Документ маршрута нужен только опционально для бейджа автоправил — сама
   // локальная схема строится мгновенно из `project.stage` и `transitions`.
+  const isMobile = useIsMobile();
   const workflow = useWorkflowDetail(open && project.workflowId ? project.workflowId : null);
   const navigate = useNavigate();
   const permissions = useAuthStore((s) => s.user?.permissions) ?? [];
@@ -139,7 +141,8 @@ export function ProjectRouteDialog({
       },
       onInstantSuccess: () => {
         if (!mountedRef.current) return;
-        const rest = Math.max(0, FIRE_CLOSE_DELAY_MS - (Date.now() - firedAt));
+        // На мобильном графа нет — шторка закрывается сразу без задержки импульса.
+        const rest = isMobile ? 0 : Math.max(0, FIRE_CLOSE_DELAY_MS - (Date.now() - firedAt));
         clearCloseTimer();
         if (rest === 0) {
           setFiringId(null);
@@ -156,51 +159,49 @@ export function ProjectRouteDialog({
     });
   };
 
-  const toSlotItem = (transition: WorkflowTransition): ProcessSlotItem => {
-    const blocked = transition.blockedBy.length > 0;
-    const Icon = transitionIconFor(transition.toStageState, transition.toStageOutcome);
-    return {
-      id: transition.id,
-      name: transition.name,
-      icon: <Icon className="size-4 shrink-0" strokeWidth={1.75} />,
-      blocked,
-      ...(blocked
-        ? {
-            blockedText: `${ui.tasks.processBlockedMissing} ${gateReasonsText(transition.blockedBy)}`,
-          }
-        : {}),
+  const toSlotItem = (transition: WorkflowTransition) =>
+    buildProjectTransitionSlot({
+      transition,
       running: runningId === transition.id || firingId === transition.id,
-      title: `${transition.name}: ${transition.toStageName}`,
-      rare: transition.display === 'menu',
       onHoverChange: (hovered) => {
         if (firingId) return;
         setHoveredId((prev) => (hovered ? transition.id : prev === transition.id ? null : prev));
       },
       onSelect: () => handleSelect(transition),
-    };
-  };
+    });
 
-  const toActionSlotItem = (action: WorkflowAction): ProcessSlotItem => {
-    const blocked = action.blockedBy.length > 0;
-    return {
-      id: action.id,
-      name: action.name,
-      icon: <Zap className="size-4 shrink-0" strokeWidth={1.75} />,
-      blocked,
-      ...(blocked
-        ? { blockedText: `${ui.tasks.processBlockedMissing} ${gateReasonsText(action.blockedBy)}` }
-        : {}),
+  const toActionSlotItem = (action: WorkflowAction) =>
+    buildProjectActionSlot({
+      action,
       running: actionRunningId === action.id,
-      title: action.form ? `${action.name} — ${ui.tasks.actionOpensWindow}` : action.name,
-      rare: action.display === 'menu',
       onSelect: () => onSelectAction?.(action, { onDialogOpened: onClose }),
-    };
-  };
+    });
 
   const s = ui.projects.route;
   const currentTone = stageTone[project.stage.color];
   const heading = project.type?.name ? `${s.title} «${project.type.name}»` : s.title;
   const hasControls = Boolean(primary) || secondary.length > 0 || visibleActions.length > 0;
+
+  if (isMobile) {
+    return (
+      <MobileProjectRouteSheet
+        open={open}
+        onClose={onClose}
+        project={project}
+        transitions={visibleTransitions}
+        actions={visibleActions}
+        rules={workflow.data?.document.rules}
+        runningId={runningId ?? firingId}
+        actionRunningId={actionRunningId}
+        onSelectTransition={handleSelect}
+        onSelectAction={
+          onSelectAction
+            ? (action) => onSelectAction(action, { onDialogOpened: onClose })
+            : undefined
+        }
+      />
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>

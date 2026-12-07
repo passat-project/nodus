@@ -44,6 +44,7 @@ import { StructureBulkIsland } from './structure-bulk-island.js';
 import { StructureDragPlate } from './structure-drag-plate.js';
 import { StructureDialogHost, type StructureDialog } from './structure-dialog-host.js';
 import { NodePropertiesPanel } from './node-properties-panel.js';
+import { MobileStructureList } from './mobile-structure-list.js';
 import { useFolderActionRunner } from './folder-action-runner.js';
 import { StructureRowList } from './structure-row-list.js';
 import type { StructureMenuActions } from './structure-menus.js';
@@ -281,99 +282,129 @@ export function StructureTab({
             onCollapseAll={() => model.setCollapsed(new Set(model.branchIds))}
           />
         ) : null}
-        <DndContext {...dnd.context}>
-          <div
-            className="relative min-h-0 flex-1"
-            onPointerEnter={() => setHovered(true)}
-            onPointerLeave={() => setHovered(false)}
-          >
-            <div
-              ref={containerRef}
-              role="table"
-              aria-label={ui.projects.tabStructure}
-              className="h-full overflow-auto"
-              {...edge.handlers}
-            >
-              {model.nodes.length === 0 ? (
-                <StructureEmpty
-                  canEdit={canEdit}
-                  onCreateNode={() => setDialog({ kind: 'create', parent: null })}
-                />
-              ) : (attributeView ?? model.filtered).length === 0 ? (
-                <StructureSearchEmpty onReset={() => model.toolbar.setQuery('')} />
-              ) : (
-                <>
-                  <DataTableHeader
-                    fields={layoutFields}
-                    sort={model.sort}
-                    headerChecked={model.selection.headerChecked}
-                    hasActions={false}
-                    showSelection={canEdit}
-                    style={{ gridTemplateColumns }}
-                    headerPaddingLeft={{ name: uiPx(28) }}
-                    onToggleAll={model.selection.toggleAll}
-                    onResize={model.setWidth}
-                    onAutoFit={autoFitColumn}
-                    onCycleSort={model.cycleSort}
-                    onReorder={model.commitOrder}
-                  />
-                  <StructureRowList
-                    treeRows={treeRows}
-                    noNodeRow={noNodeRow}
-                    noNodeTasks={noNodeTasks}
-                    kindById={model.kindById}
-                    collapsed={model.collapsed}
-                    noNodeCollapsed={model.noNodeCollapsed}
-                    fields={layoutFields}
-                    attributes={model.attributeDefinitions}
-                    refs={model.nodeRefs}
-                    grid={{ templateColumns: gridTemplateColumns }}
-                    selection={model.selection}
-                    dnd={dnd}
-                    target={target}
-                    actions={actions}
-                    canEdit={canEdit}
-                    onToggleBranch={toggleBranch}
-                    onSelectNode={(id) => {
-                      setActiveNodeId(id);
-                      // На телефоне нет ПКМ-меню: тап по папке сразу открывает полноэкранную
-                      // панель свойств с показателями и кнопками действий папки (#865, #1283).
-                      if (isMobile) setPropertiesId(id);
-                    }}
-                    activeNodeId={activeNodeId}
-                    onToggleNoNode={() => model.setNoNodeCollapsed((prev) => !prev)}
-                    onOpenTask={(id, anchor) =>
-                      openCard({ kind: 'task', id }, anchor?.getBoundingClientRect())
-                    }
-                    onMoveTasks={(ids) => setDialog({ kind: 'moveTasks', taskIds: ids })}
-                    onRemoveFromStructure={(id) => moveTasks([id], null)}
-                    projectId={projectId}
-                    onRunFolderAction={folderActionRunner.run}
-                  />
-                </>
-              )}
-            </div>
-            <EdgeHints room={edge.room} hot={edge.hot} show={hovered} />
-            <StructureBulkIsland
-              selectedNodeIds={model.selectedNodeIds}
-              selectedTaskIds={model.selectedTaskIds}
-              pending={moveNode.isPending || moveTask.isPending || setTasksNode.isPending}
-              onClear={model.selection.clear}
-              onMoveTasks={(ids) => setDialog({ kind: 'moveTasks', taskIds: ids })}
-              onMoveNodes={(ids) => setDialog({ kind: 'moveNodes', nodeIds: ids })}
-            />
-          </div>
-          <DragOverlay>
-            {dnd.active ? (
-              <StructureDragPlate
-                active={dnd.active}
-                nodes={model.nodes}
-                kinds={model.kinds}
-                tasks={model.tasks}
+        {isMobile ? (
+          <div className="relative min-h-0 flex-1">
+            {model.nodes.length === 0 ? (
+              <StructureEmpty
+                canEdit={canEdit}
+                onCreateNode={() => setDialog({ kind: 'create', parent: null })}
               />
-            ) : null}
-          </DragOverlay>
-        </DndContext>
+            ) : (attributeView ?? model.filtered).length === 0 ? (
+              <StructureSearchEmpty onReset={() => model.toolbar.setQuery('')} />
+            ) : (
+              <MobileStructureList
+                projectId={projectId}
+                treeRows={treeRows}
+                noNodeRow={noNodeRow}
+                noNodeTasks={noNodeTasks}
+                kindById={model.kindById}
+                collapsed={model.collapsed}
+                noNodeCollapsed={model.noNodeCollapsed}
+                canEdit={canEdit}
+                actions={actions}
+                onToggleBranch={toggleBranch}
+                onToggleNoNode={() => model.setNoNodeCollapsed((prev) => !prev)}
+                onSelectNode={(id) => {
+                  setActiveNodeId(id);
+                  setPropertiesId(id);
+                }}
+                onOpenTask={(id) => openCard({ kind: 'task', id })}
+                onMoveTasks={(ids) => setDialog({ kind: 'moveTasks', taskIds: ids })}
+                onRemoveFromStructure={(id) => moveTasks([id], null)}
+                onRunFolderAction={folderActionRunner.run}
+              />
+            )}
+          </div>
+        ) : (
+          <DndContext {...dnd.context}>
+            <div
+              className="relative min-h-0 flex-1"
+              onPointerEnter={() => setHovered(true)}
+              onPointerLeave={() => setHovered(false)}
+            >
+              <div
+                ref={containerRef}
+                role="table"
+                aria-label={ui.projects.tabStructure}
+                className="h-full overflow-auto"
+                {...edge.handlers}
+              >
+                {model.nodes.length === 0 ? (
+                  <StructureEmpty
+                    canEdit={canEdit}
+                    onCreateNode={() => setDialog({ kind: 'create', parent: null })}
+                  />
+                ) : (attributeView ?? model.filtered).length === 0 ? (
+                  <StructureSearchEmpty onReset={() => model.toolbar.setQuery('')} />
+                ) : (
+                  <>
+                    <DataTableHeader
+                      fields={layoutFields}
+                      sort={model.sort}
+                      headerChecked={model.selection.headerChecked}
+                      hasActions={false}
+                      showSelection={canEdit}
+                      style={{ gridTemplateColumns }}
+                      headerPaddingLeft={{ name: uiPx(28) }}
+                      onToggleAll={model.selection.toggleAll}
+                      onResize={model.setWidth}
+                      onAutoFit={autoFitColumn}
+                      onCycleSort={model.cycleSort}
+                      onReorder={model.commitOrder}
+                    />
+                    <StructureRowList
+                      treeRows={treeRows}
+                      noNodeRow={noNodeRow}
+                      noNodeTasks={noNodeTasks}
+                      kindById={model.kindById}
+                      collapsed={model.collapsed}
+                      noNodeCollapsed={model.noNodeCollapsed}
+                      fields={layoutFields}
+                      attributes={model.attributeDefinitions}
+                      refs={model.nodeRefs}
+                      grid={{ templateColumns: gridTemplateColumns }}
+                      selection={model.selection}
+                      dnd={dnd}
+                      target={target}
+                      actions={actions}
+                      canEdit={canEdit}
+                      onToggleBranch={toggleBranch}
+                      onSelectNode={(id) => setActiveNodeId(id)}
+                      activeNodeId={activeNodeId}
+                      onToggleNoNode={() => model.setNoNodeCollapsed((prev) => !prev)}
+                      onOpenTask={(id, anchor) =>
+                        openCard({ kind: 'task', id }, anchor?.getBoundingClientRect())
+                      }
+                      onMoveTasks={(ids) => setDialog({ kind: 'moveTasks', taskIds: ids })}
+                      onRemoveFromStructure={(id) => moveTasks([id], null)}
+                      projectId={projectId}
+                      onRunFolderAction={folderActionRunner.run}
+                    />
+                  </>
+                )}
+              </div>
+              <EdgeHints room={edge.room} hot={edge.hot} show={hovered} />
+              <StructureBulkIsland
+                selectedNodeIds={model.selectedNodeIds}
+                selectedTaskIds={model.selectedTaskIds}
+                pending={moveNode.isPending || moveTask.isPending || setTasksNode.isPending}
+                onClear={model.selection.clear}
+                onMoveTasks={(ids) => setDialog({ kind: 'moveTasks', taskIds: ids })}
+                onMoveNodes={(ids) => setDialog({ kind: 'moveNodes', nodeIds: ids })}
+              />
+            </div>
+            <DragOverlay>
+              {dnd.active ? (
+                <StructureDragPlate
+                  active={dnd.active}
+                  nodes={model.nodes}
+                  kinds={model.kinds}
+                  tasks={model.tasks}
+                />
+              ) : null}
+            </DragOverlay>
+          </DndContext>
+        )}
         {dialog ? (
           <StructureDialogHost
             projectId={projectId}

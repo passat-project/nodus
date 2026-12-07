@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { ListTodo, Mail, MessageSquare } from 'lucide-react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
+import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useAssistantStore } from '../../features/assistant/model/assistant-store.js';
@@ -16,11 +17,6 @@ import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
 
 /** Вторичные маршруты подсвечивают вкладку «Меню». */
 const SECONDARY_PREFIXES = ['/company', '/crm', '/automation', '/settings'];
-
-/** Форматирует счётчик на бейдже нижней вкладки без раздувания ширины. */
-function formatBadgeCount(n: number): string {
-  return n > 99 ? '99+' : String(n);
-}
 
 /**
  * Плавно прокручивает активный скролл-контейнер страницы в начало при повторном
@@ -173,16 +169,14 @@ export function MobileBottomNav() {
         <span className="relative flex size-7 items-center justify-center">
           <Icon aria-hidden className="size-[26px]" strokeWidth={item.active ? 2.1 : 1.8} />
           {item.badge > 0 ? (
-            <span
+            <CountBadge
+              count={item.badge}
+              tone="danger"
+              size="xs"
               aria-label={`${item.label}: ${item.badge}`}
               data-mobile-nav-count=""
-              className={cn(
-                'absolute top-0 left-full ml-px grid place-items-center rounded-full bg-danger font-mono text-[10px] leading-none font-semibold text-destructive-foreground tabular-nums',
-                item.badge > 99 ? 'size-[20px]' : 'size-4',
-              )}
-            >
-              {formatBadgeCount(item.badge)}
-            </span>
+              className="absolute top-0 left-full ml-px"
+            />
           ) : null}
         </span>
         <span className="text-[13px] leading-tight font-medium whitespace-nowrap">
