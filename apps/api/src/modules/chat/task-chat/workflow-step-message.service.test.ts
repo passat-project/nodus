@@ -74,9 +74,15 @@ function setup(
   const projectChat = { sync: vi.fn(async () => CONVERSATION) };
   const tasks = {
     projectIdOf: vi.fn(async () => (options.projectId === undefined ? PROJECT : options.projectId)),
+    publicProjectIdOf: vi.fn(async () =>
+      options.projectId === undefined ? PROJECT : options.projectId,
+    ),
   };
   const letters = {
     projectIdOf: vi.fn(async () => (options.projectId === undefined ? PROJECT : options.projectId)),
+    publicProjectIdOf: vi.fn(async () =>
+      options.projectId === undefined ? PROJECT : options.projectId,
+    ),
   };
   const origins = { resultSnapshot: vi.fn(async () => options.snapshot ?? null) };
   const service = new WorkflowStepMessageService(
@@ -207,7 +213,7 @@ describe('шаг «Написать в чат» (#634)', () => {
   it('канал проекта: задача → проект записи → канал проекта', async () => {
     const { service, writes, projectChat, tasks } = setup();
     await service.post(event({ to: 'project_channel' }));
-    expect(tasks.projectIdOf).toHaveBeenCalledWith(TASK);
+    expect(tasks.publicProjectIdOf).toHaveBeenCalledWith(TASK);
     expect(projectChat.sync).toHaveBeenCalledWith(PROJECT, AUTHOR);
     expect(writes.insertMessage).toHaveBeenCalled();
   });
@@ -222,8 +228,8 @@ describe('шаг «Написать в чат» (#634)', () => {
   it('канал проекта письма: проект записи спрашивает read-порт письма', async () => {
     const { service, writes, projectChat, tasks, letters } = setup();
     await service.post(event({ to: 'project_channel', recordKind: 'letter' }));
-    expect(letters.projectIdOf).toHaveBeenCalledWith(TASK);
-    expect(tasks.projectIdOf).not.toHaveBeenCalled();
+    expect(letters.publicProjectIdOf).toHaveBeenCalledWith(TASK);
+    expect(tasks.publicProjectIdOf).not.toHaveBeenCalled();
     expect(projectChat.sync).toHaveBeenCalledWith(PROJECT, AUTHOR);
     expect(writes.insertMessage).toHaveBeenCalled();
   });

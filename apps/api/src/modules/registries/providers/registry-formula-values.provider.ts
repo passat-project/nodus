@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
-import type { CustomFieldValues } from '@nodus/contracts';
+import { Permission, type CustomFieldValues } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
@@ -21,6 +21,16 @@ import { RegistryRowsRepository, type RegistryRowRecord } from '../registry-rows
 
 /** Анонимный актор без прав: `viewScopeFor` отдаёт в `hiddenProjectIds` ровно все секретные проекты. */
 const PUBLIC_PROJECTS_PROBE = { id: '00000000-0000-0000-0000-000000000000', permissions: [] };
+
+/**
+ * Проба для изоляции `scope: 'project' | 'folder'` в общей выборке #635 (#856):
+ * `PROJECT_VIEW_SECRET` не прячет открытые задачи внутри собственного секретного проекта,
+ * но все `confidential`, `restricted`, личные и удалённые задачи попадают в `hiddenTaskIds`.
+ */
+const PROJECT_SCOPE_TASK_PROBE = {
+  id: '00000000-0000-0000-0000-000000000000',
+  permissions: [Permission.PROJECT_VIEW_SECRET],
+};
 
 /** Размер страницы keyset-обхода при выборке строк реестра для ВПР и общей выборки. */
 const FORMULA_SCAN_PAGE = 500;
@@ -280,6 +290,19 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
           row.taskId === null &&
           row.letterId === null &&
           row.nodeId === null;
+      }
+      if (opts.isolateHostProject && (scope === 'project' || scope === 'folder')) {
+        // Изоляция оракула по строкам реестра, привязанным к письмам или конфиденциальным/restricted задачам (#856).
+        const visibility = await this.access.resolveVisibilityFilter(PROJECT_SCOPE_TASK_PROBE, {
+          registryId,
+        });
+        const hiddenTasks = new Set(visibility?.hiddenTaskIds ?? []);
+        return (row) => {
+          if (row.projectId !== null && row.projectId !== hostProject) return false;
+          if (row.letterId !== null) return false;
+          if (row.taskId !== null && hiddenTasks.has(row.taskId)) return false;
+          return true;
+        };
       }
       return () => true;
     }

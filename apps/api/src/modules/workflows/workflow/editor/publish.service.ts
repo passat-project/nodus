@@ -55,6 +55,10 @@ import { assertLetterCatalogEditable } from '../../catalog/letter-lock.js';
 import { documentOf } from './document-of.js';
 import { applyActionPlan } from './publish-actions.js';
 import { assertPressPublishAllowed } from './press-publish-guard.js';
+import {
+  assertProjectEditorRegistryAccess,
+  collectWorkflowRegistryRefs,
+} from './publish-registry-checks.js';
 import { liveLayout, resolveLayout } from './layout.js';
 import { assertPublishable } from './publish-checks.js';
 import { publishSnapshot } from './publish-snapshot.js';
@@ -128,7 +132,20 @@ export class WorkflowEditorService {
     // счётчики не отдаются, чтобы не раскрывать число секретных проектов/задач.
     const editPermission =
       category === 'project' ? Permission.PROJECT_SETUP_MANAGE : Permission.WORKFLOW_MANAGE;
-    const reader = !user.permissions.includes(editPermission);
+    const existingRefs =
+      category === 'project' && !user.permissions.includes(Permission.WORKFLOW_MANAGE)
+        ? collectWorkflowRegistryRefs({
+            transitions: row.transitions as never,
+            actions: row.actions as never,
+            rules: (Array.isArray(workflow.rules) ? workflow.rules : []) as never,
+          })
+        : null;
+    const hasAdminOnlyElements =
+      existingRefs !== null &&
+      (existingRefs.ruleRefs.length > 0 ||
+        existingRefs.hasOutsideProjectMutation ||
+        existingRefs.hasOutsideProjectQuery);
+    const reader = !user.permissions.includes(editPermission) || hasAdminOnlyElements;
     const stageEntityCounts = reader
       ? {}
       : await this.adapters.get(category).countByStages(
@@ -218,6 +235,20 @@ export class WorkflowEditorService {
           load: () => this.workflows.load(workflowId, tx),
         },
       );
+      // Симметрично `NodeKindsService.update` (#856): редактор без `workflow.manage` не может
+      // перезаписать или стереть маршрут проекта, содержащий админские правила/шаги/реестры.
+      if (category === 'project' && !user.permissions.includes(Permission.WORKFLOW_MANAGE)) {
+        const existingRefs = collectWorkflowRegistryRefs({
+          transitions: loaded.transitions as never,
+          actions: loaded.actions as never,
+          rules: (Array.isArray(workflow.rules) ? workflow.rules : []) as never,
+        });
+        await assertProjectEditorRegistryAccess(this.registries, existingRefs, user, tx, {
+          customFields: this.customFields,
+          nodeKinds: this.nodeKinds,
+          catalog: this.catalog,
+        });
+      }
 
       const snapshot = await this.snapshotOf(tx, loaded, category);
       const plan = planWorkflowPublish(snapshot, body.document, body.migrations);

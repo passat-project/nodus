@@ -173,5 +173,19 @@ describe('FolderIndicatorHydratorService.sanitizeKindsForUser (#865)', () => {
       [tplKind as never],
     );
     expect(tplSanitized!.actions?.[0]?.rules.steps).toEqual([]);
+
+    // Fail-closed: без customFields действие с ref_field маскируется.
+    const noCfService = new FolderIndicatorHydratorService(
+      { stagesByIds: vi.fn(async () => []) } as never,
+      { findRefs: vi.fn(async () => []) } as never,
+      registries as never,
+    );
+    const [noCfSanitized] = await noCfService.sanitizeKindsForUser(
+      makeUser([Permission.PROJECT_SETUP_MANAGE]),
+      [makeKind()],
+    );
+    expect(
+      noCfSanitized!.actions?.find((a) => a.id === 'act-closed-ast')?.rules.conditions,
+    ).toEqual([]);
   });
 });

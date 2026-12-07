@@ -287,6 +287,13 @@ describe('RegistryFormulaValuesProvider (#636)', () => {
       isolateHostProject: true,
     });
     expect(isolated.map((r) => r.id)).toEqual(['r2', 'r5']);
+
+    // W11-1: при scope='project'/'folder' isolateHostProject режет чужой проект (r3) и скрытые задачи (r4), сохраняя открытые (r1).
+    const projScope = await provider.rowsInScope(REG_ID, 'project', ctxProj, {
+      unrestricted: true,
+      isolateHostProject: true,
+    });
+    expect(projScope.map((r) => r.id)).toEqual(['r1', 'r2', 'r5', 'r6']);
   });
 
   it('record без актора: своя строка задачи в том же секретном проекте читается, из чужого — нет (#557)', async () => {

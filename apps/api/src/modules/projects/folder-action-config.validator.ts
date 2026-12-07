@@ -215,7 +215,9 @@ export async function assertNodeKindRegistriesAllowed(
       const allowed =
         typeof registries.canAccessRegistryAction === 'function'
           ? await registries.canAccessRegistryAction(registryId, action, actor, tx)
-          : await registries.canViewRegistry(registryId, actor);
+          : action === 'view'
+            ? await registries.canViewRegistry(registryId, actor)
+            : false;
       if (!allowed) throw DomainException.forbidden('Missing access to target registry');
     } else if (!(await registries.existsActive(registryId, tx))) {
       throw new DomainException(

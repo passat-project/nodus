@@ -103,36 +103,20 @@ export class FolderIndicatorHydratorService {
     const hidden = await this.hiddenIndicatorIds(user, kinds);
     if (canManageSetup) {
       // Редактору без `workflow.manage` скрываем показатели закрытых реестров и маскируем
-      // внутренности действий, ссылающихся на недоступные реестры или скрытые показатели.
+      // внутренности действий, ссылающихся на недоступные реестры, шаблоны или скрытые показатели.
       const forbiddenActionIds = await this.forbiddenActionIdsForSetup(user, kinds, hidden);
       return kinds.map((kind) => ({
         ...kind,
         indicators: (kind.indicators ?? []).filter((ind) => !hidden.has(ind.id)),
-        actions: (kind.actions ?? []).map((action) =>
-          forbiddenActionIds.has(action.id)
-            ? {
-                id: action.id,
-                name: action.name,
-                display: action.display,
-                sortOrder: action.sortOrder,
-                rules: { deciders: [], conditions: [], validators: [], steps: [] },
-                form: { enabled: false, fields: [], comment: 'hidden' as const },
-              }
-            : action,
+        actions: (kind.actions ?? []).map((a) =>
+          forbiddenActionIds.has(a.id) ? maskFolderAction(a) : a,
         ),
       }));
     }
     return kinds.map((kind) => ({
       ...kind,
       indicators: (kind.indicators ?? []).filter((ind) => !hidden.has(ind.id)),
-      actions: (kind.actions ?? []).map((action) => ({
-        id: action.id,
-        name: action.name,
-        display: action.display,
-        sortOrder: action.sortOrder,
-        rules: { deciders: [], conditions: [], validators: [], steps: [] },
-        form: { enabled: false, fields: [], comment: 'hidden' as const },
-      })),
+      actions: (kind.actions ?? []).map(maskFolderAction),
     }));
   }
 
@@ -228,6 +212,7 @@ export class FolderIndicatorHydratorService {
     }
     const refIdToReg = new Map<string, string>();
     const refNumToReg = new Map<number, string>();
+    const missingCustomFields = (allRefIds.size > 0 || allRefNums.size > 0) && !this.customFields;
     if ((allRefIds.size > 0 || allRefNums.size > 0) && this.customFields) {
       const defs = await this.customFields.definitions({});
       for (const def of defs) {
@@ -243,6 +228,10 @@ export class FolderIndicatorHydratorService {
     const perActionRegs = new Map<string, Set<string>>();
     const forbiddenActions = new Set<string>();
     for (const { id, refs } of collected) {
+      // Fail-closed: без реестра пользовательских полей нельзя проверить, ссылается ли ref_field на закрытый реестр.
+      if (missingCustomFields && (refs.refFieldIds.size > 0 || refs.refFieldNumbers.size > 0)) {
+        forbiddenActions.add(id);
+      }
       for (const tid of refs.templateIds) allTemplateIds.add(tid);
       for (const indId of refs.indicatorIds) {
         if (hiddenIndicators.has(indId)) forbiddenActions.add(id);
@@ -300,6 +289,20 @@ export class FolderIndicatorHydratorService {
     }
     return forbiddenActions;
   }
+}
+
+/** Возвращает безопасную проекцию действия вида папки без чувствительных правил и формы. */
+function maskFolderAction(
+  action: NonNullable<NodeKind['actions']>[number],
+): NonNullable<NodeKind['actions']>[number] {
+  return {
+    id: action.id,
+    name: action.name,
+    display: action.display,
+    sortOrder: action.sortOrder,
+    rules: { deciders: [], conditions: [], validators: [], steps: [] },
+    form: { enabled: false, fields: [], comment: 'hidden' as const },
+  };
 }
 
 /** Извлекает из действия папки ссылки на реестры, шаблоны задач, показатели `ind.*` и `ref_field`. */

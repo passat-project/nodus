@@ -115,14 +115,15 @@ export class WorkflowStepMessageService {
     // и у письма свой read-порт (письмо проекта наружу иначе не отдаёт).
     // Для защиты от утечки в общий канал (SEC-11) конфиденциальные записи и
     // задачи ограниченных типов отсекаются через `publicProjectIdOf`.
+    // Fail-closed: без `publicProjectIdOf` канал проекта не публикуется (защита SEC-11).
     const projectId =
       payload.recordKind === 'task'
         ? this.tasks.publicProjectIdOf
           ? await this.tasks.publicProjectIdOf(payload.recordId)
-          : await this.tasks.projectIdOf(payload.recordId)
+          : null
         : this.letters.publicProjectIdOf
           ? await this.letters.publicProjectIdOf(payload.recordId)
-          : await this.letters.projectIdOf(payload.recordId);
+          : null;
     if (!projectId) {
       this.logger.warn(
         { recordKind: payload.recordKind, recordId: payload.recordId },
