@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { openInNewTab, openOrFocusTab } from '../../../shared/lib/tab-bridge.js';
 import { usePortalTabsStore } from './tabs-store.js';
-import { useTabsController } from './use-tabs-controller.js';
+import { isValidShellTabUrl, useTabsController } from './use-tabs-controller.js';
 
 /**
  * Контроллер вкладок (#1038): старт сессии (seed/restore), запись ВНЕШНИХ
@@ -22,6 +22,22 @@ const h = vi.hoisted(() => {
   const router = {
     state: { location: { pathname: '/tasks', searchStr: '?view=kanban' } },
     navigate,
+    getMatchedRoutes: vi.fn(
+      (
+        pathname: string,
+      ): [Array<{ id: string }>, Record<string, string>, { id: string } | undefined] => {
+        const dead = pathname.startsWith('/employees') || pathname.startsWith('/kb');
+        if (dead) return [[{ id: '__root__' }], {}, undefined];
+        if (pathname === '/login') {
+          return [[{ id: '__root__' }, { id: '/login' }], {}, { id: '/login' }];
+        }
+        return [
+          [{ id: '__root__' }, { id: '/shell' }, { id: `/shell${pathname}` }],
+          {},
+          { id: `/shell${pathname}` },
+        ];
+      },
+    ),
     subscribe: (
       type: string,
       fn: (event: { toLocation: { pathname: string; searchStr: string } }) => void,
@@ -227,5 +243,62 @@ describe('useTabsController: применение намерений (#1038)', (
     expect(state.tabs[1]!.url).toBe('/chat/bbb');
     expect(state.activeId).toBe(state.tabs[1]!.id);
     expect(h.navigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('useTabsController: защита от удалённых маршрутов (#1290)', () => {
+  it('isValidShellTabUrl отклоняет внешние ссылки, пустые пути, 404 и вне-shell маршруты', () => {
+    expect(isValidShellTabUrl(h.router, '/tasks?view=kanban')).toBe(true);
+    expect(isValidShellTabUrl(h.router, '/employees')).toBe(false);
+    expect(isValidShellTabUrl(h.router, '/kb/pages/1')).toBe(false);
+    expect(isValidShellTabUrl(h.router, '/login')).toBe(false);
+    expect(isValidShellTabUrl(h.router, 'https://evil.example')).toBe(false);
+    expect(isValidShellTabUrl(h.router, '')).toBe(false);
+  });
+
+  it('старт сессии с сохранённой единственной вкладкой /employees не уводит в 404, а санирует на текущий адрес', () => {
+    usePortalTabsStore.setState({
+      tabs: [{ id: 'old', url: '/employees', pinned: false }],
+      activeId: 'old',
+      histories: {},
+    });
+    renderHook(() => useTabsController());
+    const state = usePortalTabsStore.getState();
+    expect(h.navigate).not.toHaveBeenCalled();
+    expect(state.tabs).toHaveLength(1);
+    expect(state.tabs[0]!.url).toBe('/tasks?view=kanban');
+  });
+
+  it('старт сессии с активной /employees и живой /home удаляет мёртвую и ведёт на /home', () => {
+    usePortalTabsStore.setState({
+      tabs: [
+        { id: 't1', url: '/home', pinned: false },
+        { id: 't2', url: '/employees?view=structure', pinned: false },
+      ],
+      activeId: 't2',
+      histories: {},
+    });
+    renderHook(() => useTabsController());
+    const state = usePortalTabsStore.getState();
+    expect(state.tabs.map((t) => t.url)).toEqual(['/home']);
+    expect(state.activeId).toBe('t1');
+    expect(h.navigate).toHaveBeenCalledWith({ href: '/home', replace: true });
+  });
+
+  it('намерение навигации на мёртвый адрес санируется вместо перехода в 404', () => {
+    usePortalTabsStore.getState().seedFromLocation('/tasks?view=kanban');
+    renderHook(() => useTabsController());
+    h.navigate.mockClear();
+    usePortalTabsStore.getState().openTab('/employees');
+    expect(h.navigate).toHaveBeenCalledWith({ href: '/tasks?view=kanban', replace: true });
+    expect(usePortalTabsStore.getState().tabs.map((t) => t.url)).toEqual(['/tasks?view=kanban']);
+  });
+
+  it('onResolved с невалидным или вне-shell адресом не сохраняется во вкладку', () => {
+    usePortalTabsStore.getState().seedFromLocation('/tasks?view=kanban');
+    renderHook(() => useTabsController());
+    resolve('/employees');
+    resolve('/login');
+    expect(usePortalTabsStore.getState().tabs[0]!.url).toBe('/tasks?view=kanban');
   });
 });
