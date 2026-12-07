@@ -252,5 +252,34 @@ describe('checkWorkflowRegistries (#636, #856)', () => {
         actor: projectSetupOnly,
       }),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    // W10-SR-1/2/5: project_tasks в records-условии или for_each, а также отсутствие registries — 403.
+    const docTaskOracle = makeDoc({});
+    docTaskOracle.transitions.push({
+      id: '00000000-0000-4000-8000-000000000015',
+      name: 'Оракул задач',
+      fromStageId: STAGE_ID,
+      toStageId: STAGE_ID,
+      display: 'secondary',
+      intent: 'default',
+      sortOrder: 0,
+      rules: {
+        conditions: [
+          {
+            kind: 'records',
+            query: { subject: { kind: 'project_tasks' }, where: [], quantifier: 'any' },
+          },
+        ],
+        validators: [],
+        steps: [],
+      },
+      form: { comment: 'none', fields: [] },
+    } as never);
+    await expect(
+      checkWorkflowRegistries(undefined, docTaskOracle, tx, {
+        category: 'project',
+        actor: projectSetupOnly,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });
 });

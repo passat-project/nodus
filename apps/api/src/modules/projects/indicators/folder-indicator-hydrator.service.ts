@@ -239,9 +239,11 @@ export class FolderIndicatorHydratorService {
       }
     }
     const allRegIds = new Set<string>();
+    const allTemplateIds = new Set<string>();
     const perActionRegs = new Map<string, Set<string>>();
     const forbiddenActions = new Set<string>();
     for (const { id, refs } of collected) {
+      for (const tid of refs.templateIds) allTemplateIds.add(tid);
       for (const indId of refs.indicatorIds) {
         if (hiddenIndicators.has(indId)) forbiddenActions.add(id);
       }
@@ -256,6 +258,27 @@ export class FolderIndicatorHydratorService {
       }
       perActionRegs.set(id, regs);
       for (const regId of regs) allRegIds.add(regId);
+    }
+    // Fail-closed по шаблонам задач `create_tasks`: если у редактора нет доступа к шаблону,
+    // маскируем внутренности действия, чтобы не раскрывать конфиденциальные/закрытые типы задач.
+    if (allTemplateIds.size > 0) {
+      const forbiddenTemplates = new Set<string>();
+      if (typeof this.catalog.canUseTaskTemplate !== 'function') {
+        for (const tid of allTemplateIds) forbiddenTemplates.add(tid);
+      } else {
+        await Promise.all(
+          [...allTemplateIds].map(async (tid) => {
+            if (!(await this.catalog.canUseTaskTemplate!(tid, user))) {
+              forbiddenTemplates.add(tid);
+            }
+          }),
+        );
+      }
+      for (const { id, refs } of collected) {
+        for (const tid of refs.templateIds) {
+          if (forbiddenTemplates.has(tid)) forbiddenActions.add(id);
+        }
+      }
     }
     if (allRegIds.size === 0) return forbiddenActions;
     const forbiddenRegs = new Set<string>();
@@ -279,9 +302,10 @@ export class FolderIndicatorHydratorService {
   }
 }
 
-/** Извлекает из действия папки все ссылки на реестры, показатели `ind.*` и `ref_field`. */
+/** Извлекает из действия папки ссылки на реестры, шаблоны задач, показатели `ind.*` и `ref_field`. */
 function extractActionRegistryRefs(action: NonNullable<NodeKind['actions']>[number]) {
   const registryIds = new Set<string>();
+  const templateIds = new Set<string>();
   const indicatorIds = new Set<string>();
   const refFieldIds = new Set<string>();
   const refFieldNumbers = new Set<number>();
@@ -306,6 +330,7 @@ function extractActionRegistryRefs(action: NonNullable<NodeKind['actions']>[numb
   }
   for (const step of action.rules.steps ?? []) {
     if (step.kind === 'add_registry_row') registryIds.add(step.registryId);
+    if (step.kind === 'create_tasks' && step.templateId) templateIds.add(step.templateId);
     if ('target' in step && step.target) inspectSubject(step.target.subject, step.target.where);
     if ('condition' in step && step.condition && step.condition.kind === 'records') {
       inspectSubject(step.condition.query.subject, step.condition.query.where);
@@ -313,5 +338,5 @@ function extractActionRegistryRefs(action: NonNullable<NodeKind['actions']>[numb
   }
   collectFormulaRegistryLookupIds(action, registryIds);
   collectFormulaRefFieldNumbers(action, refFieldNumbers);
-  return { registryIds, indicatorIds, refFieldIds, refFieldNumbers };
+  return { registryIds, templateIds, indicatorIds, refFieldIds, refFieldNumbers };
 }

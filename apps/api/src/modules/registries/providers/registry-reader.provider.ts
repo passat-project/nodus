@@ -105,7 +105,9 @@ export class RegistryReaderProvider implements RegistryReader {
     const reg = await this.registries.findById(registryId, tx);
     if (!reg || reg.archivedAt) return false;
     const accessActor = await this.access.resolveActor(actor, tx);
-    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
+    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor, {
+      appendOnly: reg.appendOnly,
+    });
     if (!viewer.canView) return false;
     const row = await this.rows.findById(registryId, rowId, tx);
     if (!row) return false;
@@ -147,7 +149,9 @@ export class RegistryReaderProvider implements RegistryReader {
     const eligibleRows = foundRows.filter((row) => {
       const reg = regMap.get(row.registryId);
       if (!reg) return false;
-      const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
+      const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor, {
+        appendOnly: reg.appendOnly,
+      });
       return viewer.canView && (!reg.archivedAt || accessActor.canManage);
     });
     if (eligibleRows.length === 0) return [];
@@ -197,7 +201,9 @@ export class RegistryReaderProvider implements RegistryReader {
     const reg = await this.registries.findById(registryId);
     if (!reg) return false;
     const accessActor = await this.access.resolveActor(actor);
-    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
+    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor, {
+      appendOnly: reg.appendOnly,
+    });
     return viewer.canView && (!reg.archivedAt || accessActor.canManage);
   }
 
@@ -213,7 +219,9 @@ export class RegistryReaderProvider implements RegistryReader {
     if (!reg || reg.archivedAt) return false;
     const accessActor = await this.access.resolveActor(actor, tx);
     if (accessActor.canManage) return true;
-    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor);
+    const viewer = this.access.viewerAccessFor(reg.accessJson, accessActor, {
+      appendOnly: reg.appendOnly,
+    });
     if (action === 'view') return viewer.canView;
     if (action === 'create') return viewer.canView && viewer.canCreate;
     if (action === 'edit') return viewer.canView && viewer.canEdit;

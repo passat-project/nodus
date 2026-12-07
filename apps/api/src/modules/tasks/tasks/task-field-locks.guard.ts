@@ -104,7 +104,7 @@ export function assertStageReadOnlyFields(
     throw new DomainException(
       ErrorCode.STAGE_FIELD_READ_ONLY,
       'Field is read-only at current stage',
-      { keys: blocked },
+      { fields: blocked },
       422,
     );
   }

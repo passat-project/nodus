@@ -1,4 +1,10 @@
-import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Optional,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
 import { Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { PinoLogger } from 'nestjs-pino';
@@ -12,10 +18,14 @@ import {
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import {
+  ROLE_MEMBERSHIP_READER,
+  type RoleMembershipReader,
+} from '../../../core/ports/role-membership.port.js';
 import type { WorkflowActor } from '../../../core/ports/workflow-entity.port.js';
 import { isWorkersDisabled } from '../../../core/redis/bullmq-helpers.js';
 import { createRedisClient } from '../../../core/redis/redis-connection.js';
-import type { ConditionHost } from '../../custom-fields/ports/condition-records.port.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { WORKFLOW_ENGINE, type WorkflowEnginePort } from '../ports/workflow-engine.port.js';
 import { ConditionEvaluator } from '../workflow/conditions/evaluator.service.js';
 import { StepRunner, type StepReportEntry } from '../workflow/steps/step-runner.service.js';
@@ -25,7 +35,12 @@ import {
   type RuleJobData,
 } from './workflow-rules.queue.js';
 import { RuleRunDuplicateError, WorkflowRulesRepository } from './workflow-rules.repository.js';
-import { eventChainOf, failureReasonOf } from './workflow-rules.worker.helpers.js';
+import {
+  conditionHostOf,
+  eventChainOf,
+  failureReasonOf,
+  safeDisabledOwnerId,
+} from './workflow-rules.worker.helpers.js';
 
 export { failureReasonOf };
 
@@ -75,6 +90,8 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     @Inject(WORKFLOW_ENGINE) private readonly engine: Pick<WorkflowEnginePort, 'execute' | 'lock'>,
     private readonly events: EventBus,
     private readonly logger: PinoLogger,
+    @Optional() @Inject(PROJECT_READER) private readonly projects?: ProjectReader,
+    @Optional() @Inject(ROLE_MEMBERSHIP_READER) private readonly roles?: RoleMembershipReader,
   ) {
     this.logger.setContext(WorkflowRulesWorker.name);
   }
@@ -164,27 +181,7 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     }
     const enabled = rule!;
     const actor = enabled.ownerId ? { id: enabled.ownerId, permissions: [] } : SYSTEM_ACTOR;
-    const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
-    const host: ConditionHost = {
-      kind: recordKind,
-      id: recordId,
-      // Для `registry_row_deleted` строка уже удалена из БД — передаём снимок контекста из payload (#636).
-      // Для `created`/`updated` снимок не подставляется, чтобы формулы читали живую строку с `values` и правами актора.
-      ...(recordKind === 'registry_row' &&
-      enabled.event.kind === 'registry_row_deleted' &&
-      typeof payload.registryId === 'string'
-        ? {
-            snapshot: {
-              typeId: payload.registryId,
-              projectId: strOrNull(payload.projectId),
-              nodeId: strOrNull(payload.nodeId),
-              taskId: strOrNull(payload.taskId),
-              letterId: strOrNull(payload.letterId),
-              values: {},
-            },
-          }
-        : {}),
-    };
+    const host = conditionHostOf(recordKind, recordId, enabled.event.kind, payload);
     // Цепочка правил (#448): изменение сделано предыдущим правилом — глубина
     // на единицу больше; шаг кнопки цепочку не растит (у кнопок свой каскад).
     const chain = eventChainOf(payload) + 1;
@@ -256,7 +253,7 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
       // Строку запуска уже вставило другое задание: транзакция шагов
       // откатилась — ни эффектов, ни счёта сбоя, ни второй строки журнала.
       if (error instanceof RuleRunDuplicateError) return 'duplicate';
-      return this.fail(data, ruleId, enabled, error);
+      return this.fail(data, ruleId, enabled, error, payload);
     }
   }
 
@@ -316,6 +313,7 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
     ruleId: string,
     rule: WorkflowRule,
     error: unknown,
+    payload: Record<string, unknown>,
   ): Promise<'failed' | 'duplicate'> {
     const reason = failureReasonOf(error);
     // Журнал получает нейтральную причину, полный текст ошибки — только сюда.
@@ -323,6 +321,10 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
       { ruleId, recordId: data.recordId, reason, err: error },
       'Правило не выполнилось',
     );
+    const notifyOwnerId = await safeDisabledOwnerId(data, rule.ownerId, payload, {
+      projects: this.projects,
+      roles: this.roles,
+    });
     try {
       await this.txRunner.run(async (tx) => {
         await this.repo.insertRun(tx, {
@@ -346,7 +348,7 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
             workflowId: data.workflowId,
             ruleId,
             ruleName: rule.name,
-            ownerId: rule.ownerId,
+            ownerId: notifyOwnerId,
           },
           { actorId: null, aggregateType: 'workflow', aggregateId: data.workflowId },
         );

@@ -242,4 +242,24 @@ describe('Формы шагов окна перехода/действия (#557
     });
     expect(body.form?.fields?.endDate).toBe('2026-12-31T00:00:00.000Z');
   });
+
+  it('очистка предзаполненного поля из defaults не воскрешает дефолт в StepTaskForm и StepRegistryForm', () => {
+    const taskForm: NonNullable<StepInputDescriptor['form']> = {
+      typeId: 'type-1',
+      creation: {
+        hideTitle: true,
+        fields: [{ key: `cf.${F_TEXT}`, label: null, required: true, preset: null }],
+        chips: [],
+      },
+      defaults: { title: 'Авто', customFields: { [F_TEXT]: 'Дефолт' } },
+    };
+    expect(isStepTaskFormComplete(taskForm, undefined)).toBe(true);
+    // Очистка кастомного поля (customFields: {}) должна оставить поле пустым.
+    expect(stepTaskValue(taskForm, { customFields: {} }).customFields).toEqual({});
+    expect(isStepTaskFormComplete(taskForm, { customFields: {} })).toBe(false);
+
+    const regWithDefault = { ...registryForm, defaults: { [F_TEXT]: 'Дефолт' } };
+    expect(isRegistryFormComplete(regWithDefault, undefined)).toBe(true);
+    expect(isRegistryFormComplete(regWithDefault, {})).toBe(false);
+  });
 });

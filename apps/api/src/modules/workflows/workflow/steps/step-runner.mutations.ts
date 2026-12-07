@@ -225,7 +225,14 @@ export async function runForEachStep(
   ctx: StepRunContext,
   runtime: ConditionRuntime,
 ): Promise<StepReportEntry[]> {
-  const records = sortByIdAsc(await host.select(tx, step.target, path, step.kind, ctx, runtime));
+  const rawRecords = sortByIdAsc(await host.select(tx, step.target, path, step.kind, ctx, runtime));
+  // Defense-in-depth (#856): при запуске `for_each` из проекта или папки исключаем
+  // конфиденциальные и `restricted`-записи, чтобы вложенный `trustHost: true` не
+  // мог слить закрытые данные в открытую папку или реестр.
+  const isProjectOrNodeHost = ctx.host.kind === 'project' || ctx.host.kind === 'node';
+  const records = isProjectOrNodeHost
+    ? rawRecords.filter((rec) => !rec.confidential && !rec.restricted)
+    : rawRecords;
   const report: StepReportEntry[] = [entry(path, step.kind, records)];
   for (const record of records) {
     if (record.kind !== 'task' && record.kind !== 'letter' && record.kind !== 'project') {

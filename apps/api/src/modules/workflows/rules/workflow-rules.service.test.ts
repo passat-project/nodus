@@ -166,4 +166,29 @@ describe('WorkflowRulesService — журнал запусков (#448)', () => 
     const made = makeService([row({ kind: 'chain' })], []);
     expect(await made.service.runs(USER, WF, 'r1', { limit: 50 })).toEqual([]);
   });
+
+  it('states маршрута проекта скрыты без project.view_secret и workflow.manage (#856)', async () => {
+    const statesOf = vi.fn(async () => [{ ruleId: 'r1', failures: 3, disabledAt: null }]);
+    const service = new WorkflowRulesService(
+      { statesOf } as never,
+      { findMeta: vi.fn(async () => ({ kind: 'project' })) } as never,
+      { run: async (fn: (tx: unknown) => Promise<unknown>) => fn({}) } as never,
+      { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
+      { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
+    );
+    expect(
+      await service.states({ id: 'u1', permissions: [Permission.PROJECT_SETUP_MANAGE] }, WF),
+    ).toEqual([]);
+    expect(statesOf).not.toHaveBeenCalled();
+
+    expect(
+      await service.states(
+        {
+          id: 'u2',
+          permissions: [Permission.PROJECT_SETUP_MANAGE, Permission.PROJECT_VIEW_SECRET],
+        },
+        WF,
+      ),
+    ).toHaveLength(1);
+  });
 });

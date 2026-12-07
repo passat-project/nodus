@@ -26,13 +26,17 @@ describe('assertStageReadOnlyFields (#557) и taskStagesWhere (#438)', () => {
       assertStageReadOnlyFields([fieldKey], current, { title: 'Новое имя' }),
     ).not.toThrow();
 
-    // Попытка изменить заблокированный файл — 422 STAGE_FIELD_READ_ONLY.
+    // Попытка изменить заблокированный файл — 422 STAGE_FIELD_READ_ONLY с `details.fields`.
     expect(() =>
       assertStageReadOnlyFields([fieldKey], current, {
         customFields: { '55700000-0000-4000-8000-000000000001': '\\\\srv\\b.pdf' },
       }),
     ).toThrowError(
-      expect.objectContaining({ code: ErrorCode.STAGE_FIELD_READ_ONLY, httpStatus: 422 }),
+      expect.objectContaining({
+        code: ErrorCode.STAGE_FIELD_READ_ONLY,
+        httpStatus: 422,
+        details: { fields: [fieldKey] },
+      }),
     );
   });
 

@@ -24,6 +24,14 @@ function mergeFieldRefs(
   return [...byKey.values()];
 }
 
+/** Эффективные значения формы строки реестра: после правок дефолты не воскрешают очищенные поля. */
+export function stepRegistryValue(
+  descriptor: RegistryFormDescriptor,
+  values: Readonly<Record<string, CustomFieldValue>> | undefined,
+): Record<string, CustomFieldValue> {
+  return values !== undefined ? { ...values } : { ...(descriptor.defaults ?? {}) };
+}
+
 /**
  * Проверяет заполненность обязательных пользовательских полей формы строки реестра
  * в окне нажатия (`add_registry_row` с `form: true`, #557).
@@ -34,7 +42,7 @@ export function isRegistryFormComplete(
   values: Readonly<Record<string, CustomFieldValue>> | undefined,
 ): boolean {
   const locked = new Set(descriptor.lockedFieldIds);
-  const current = { ...(descriptor.defaults ?? {}), ...(values ?? {}) };
+  const current = stepRegistryValue(descriptor, values);
   for (const slot of descriptor.form.fields) {
     if (!isFieldFormSlot(slot)) continue;
     if (slot.state !== 'required' || locked.has(slot.fieldId)) continue;
@@ -91,10 +99,7 @@ export function StepRegistryForm({
     });
   }, [registryForm.form.fields, registryForm.registryId, locked, defById]);
 
-  const current: Record<string, CustomFieldValue> = {
-    ...(registryForm.defaults ?? {}),
-    ...(values ?? {}),
-  };
+  const current = stepRegistryValue(registryForm, values);
 
   if (visibleSlots.length === 0) return null;
 

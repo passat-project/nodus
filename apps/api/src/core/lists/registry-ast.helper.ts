@@ -70,23 +70,51 @@ export function refFieldIdOfSubject(subject: unknown): string | null {
   return customFieldIdOfKey(s.field);
 }
 
+/** Субъекты мутаций, допустимые для редактора маршрута проекта без `workflow.manage` (#856). */
+const PROJECT_EDITOR_MUTATION_SUBJECTS = new Set(['self', 'project', 'project_folders']);
+
+/** Субъекты `records`-выборок, допустимые для редактора без `workflow.manage` (#856). */
+const PROJECT_EDITOR_QUERY_SUBJECTS = new Set([
+  'self',
+  'project',
+  'project_folders',
+  'registry_rows',
+]);
+
+/** Извлекает `subject.kind`, если объект имеет строковый `kind`. */
+function subjectKindOf(subject: unknown): string | null {
+  if (!subject || typeof subject !== 'object') return null;
+  const kind = (subject as { kind?: unknown }).kind;
+  return typeof kind === 'string' ? kind : null;
+}
+
+/** Проверяет, выходит ли `records`-субъект за периметр проекта/папок/реестров (требует `workflow.manage`). */
+export function isOutsideProjectEditorQuerySubject(subject: unknown): boolean {
+  const kind = subjectKindOf(subject);
+  return kind !== null && !PROJECT_EDITOR_QUERY_SUBJECTS.has(kind);
+}
+
 /**
- * Проверяет, содержит ли список шагов мутацию чужой записи по `target.subject.kind === 'ref_field'`
- * (выход за пределы самого проекта и его собственных папок — требует `workflow.manage`, #856).
+ * Проверяет, содержит ли список шагов мутацию записей вне периметра самого проекта
+ * и его папок (`self | project | project_folders`): например `ref_field`, `project_tasks`,
+ * `folder_tasks`, `folder_type_tasks`, `created_from_this` — требует `workflow.manage` (#856).
  */
-export function stepsMutateExternalRefField(steps: readonly WorkflowStep[] | undefined): boolean {
+export function stepsMutateOutsideProjectScope(
+  steps: readonly WorkflowStep[] | undefined,
+): boolean {
   for (const step of steps ?? []) {
     if (step.kind === 'for_each') {
-      if (step.target.subject.kind === 'ref_field') return true;
-      if (stepsMutateExternalRefField(step.steps)) return true;
+      const kind = subjectKindOf(step.target.subject);
+      if (kind === null || !PROJECT_EDITOR_MUTATION_SUBJECTS.has(kind)) return true;
+      if (stepsMutateOutsideProjectScope(step.steps)) return true;
     } else if (
-      (step.kind === 'set_fields' ||
-        step.kind === 'transition' ||
-        step.kind === 'set_participants' ||
-        step.kind === 'link_records') &&
-      step.target.subject.kind === 'ref_field'
+      step.kind === 'set_fields' ||
+      step.kind === 'transition' ||
+      step.kind === 'set_participants' ||
+      step.kind === 'link_records'
     ) {
-      return true;
+      const kind = subjectKindOf(step.target.subject);
+      if (kind === null || !PROJECT_EDITOR_MUTATION_SUBJECTS.has(kind)) return true;
     }
   }
   return false;

@@ -305,7 +305,8 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
                 orderBy: [{ number: 'asc' }],
                 take,
               });
-        const capped = capSelection(linked.map((row) => toConditionRecord(row)));
+        const restricted = linked.length > 0 ? new Set(await this.restrictedTypeIds()) : undefined;
+        const capped = capSelection(linked.map((row) => toConditionRecord(row, restricted)));
         return {
           records: capped.records,
           overflowed: capped.overflowed || links.length > CONDITION_LIMITS.selection,
@@ -376,7 +377,8 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
         });
         break;
     }
-    return capSelection(rows.map((row) => toConditionRecord(row)));
+    const restricted = rows.length > 0 ? new Set(await this.restrictedTypeIds()) : undefined;
+    return capSelection(rows.map((row) => toConditionRecord(row, restricted)));
   }
 
   async conditionOrigin(
@@ -501,7 +503,7 @@ type TaskRow = {
 };
 
 /** Строка задачи → запись общей выборки #635 (предикаты и причины). */
-function toConditionRecord(row: TaskRow): ConditionRecordData {
+function toConditionRecord(row: TaskRow, restricted?: ReadonlySet<string>): ConditionRecordData {
   return {
     kind: 'task',
     id: row.id,
@@ -514,5 +516,6 @@ function toConditionRecord(row: TaskRow): ConditionRecordData {
     nodeId: row.nodeId,
     // Поручение из конфиденциального письма (#463) наследует видимость.
     confidential: row.confidential,
+    restricted: restricted?.has(row.typeId) ?? false,
   };
 }

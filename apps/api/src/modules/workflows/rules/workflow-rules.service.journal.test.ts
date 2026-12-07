@@ -118,7 +118,13 @@ describe('WorkflowRulesService — состояния правил (#448)', () =
     await expect(projectWf.service.states(USER, WF)).rejects.toMatchObject({
       code: ErrorCode.FORBIDDEN,
     });
-    await expect(projectWf.service.states(PROJECT_ADMIN, WF)).resolves.toHaveLength(2);
+    // Без project.view_secret счётчики сбоев скрываются (защита от оракула секретных проектов).
+    await expect(projectWf.service.states(PROJECT_ADMIN, WF)).resolves.toEqual([]);
+    const projectAdminSecret = {
+      ...PROJECT_ADMIN,
+      permissions: [...PROJECT_ADMIN.permissions, Permission.PROJECT_VIEW_SECRET],
+    };
+    await expect(projectWf.service.states(projectAdminSecret, WF)).resolves.toHaveLength(2);
   });
 
   it('журнал личной доски и неизвестного маршрута — 404', async () => {

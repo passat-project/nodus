@@ -35,22 +35,20 @@ function mergeFieldRefs(
   return [...byKey.values()];
 }
 
-/** Ввод формы задачи шага: введённое поверх значений шаблона. */
+/** Ввод формы задачи шага: после первого изменения `customFields` дефолты не подмешиваются повторно. */
 export function stepTaskValue(
   form: FormDescriptor,
   task: StepTaskInput | undefined,
 ): StepTaskInput {
+  const hasCustomFields = task?.customFields !== undefined;
   return {
     ...form.defaults,
     ...(task ?? {}),
-    ...(form.defaults.customFields || task?.customFields
-      ? {
-          customFields: {
-            ...(form.defaults.customFields ?? {}),
-            ...(task?.customFields ?? {}),
-          },
-        }
-      : {}),
+    ...(hasCustomFields
+      ? { customFields: task.customFields }
+      : form.defaults.customFields
+        ? { customFields: { ...form.defaults.customFields } }
+        : {}),
   };
 }
 

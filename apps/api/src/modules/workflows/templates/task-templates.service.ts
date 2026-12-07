@@ -1,8 +1,9 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
-import type {
-  CreateTaskTemplateBody,
-  TaskTemplate,
-  UpdateTaskTemplateBody,
+import {
+  Permission,
+  type CreateTaskTemplateBody,
+  type TaskTemplate,
+  type UpdateTaskTemplateBody,
 } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
@@ -61,7 +62,11 @@ export class TaskTemplatesService {
    */
   async listAllLive(actor?: ProjectActor): Promise<TaskTemplate[]> {
     const all = await this.repo.listAllLive();
-    if (!actor || !this.membership) return all;
+    if (!actor) return all;
+    // Fail-closed: без порта ролей не раскрываем шаблоны задач редактору без `workflow.manage`.
+    if (!this.membership) {
+      return actor.permissions.includes(Permission.WORKFLOW_MANAGE) ? all : [];
+    }
     return filterAllowedTaskTemplatesForEditor(
       {
         types: this.types,

@@ -145,11 +145,12 @@ export class WorkflowStepNoticeHandler {
     recordId: string,
     candidates: readonly string[],
   ): Promise<string[]> {
-    if (!this.roles) return [...candidates];
+    // Fail-closed: при отсутствии порта ролей или ридера сущности уведомления не рассылаются.
+    if (!this.roles) return [];
     const checkTask = recordKind === 'task' && this.tasks?.visibleTaskIds;
     const checkLetter = recordKind === 'letter' && this.letters?.visibleLetterIds;
     const checkProject = recordKind === 'project' && this.projects?.refsFor;
-    if (!checkTask && !checkLetter && !checkProject) return [...candidates];
+    if (!checkTask && !checkLetter && !checkProject) return [];
 
     const allowed: string[] = [];
     for (const userId of candidates) {

@@ -113,7 +113,16 @@ export class WorkflowRulesService {
     user: Pick<AuthUser, 'id' | 'permissions'>,
     workflowId: string,
   ): Promise<WorkflowRuleState[]> {
-    await this.assertWorkflow(workflowId, user);
+    const kind = await this.assertWorkflow(workflowId, user);
+    // Счётчики сбоев по маршруту проекта агрегируются по всем проектам типа, включая секретные;
+    // без `project.view_secret` и `workflow.manage` скрываем их, чтобы исключить side-channel oracle (#856).
+    if (
+      kind === 'project' &&
+      !user.permissions.includes(Permission.WORKFLOW_MANAGE) &&
+      !user.permissions.includes(Permission.PROJECT_VIEW_SECRET)
+    ) {
+      return [];
+    }
     return (await this.repo.statesOf(workflowId)).map(stateOf);
   }
 
@@ -140,7 +149,7 @@ export class WorkflowRulesService {
   private async assertWorkflow(
     workflowId: string,
     user: Pick<AuthUser, 'permissions'>,
-  ): Promise<void> {
+  ): Promise<string> {
     // Отсекаем пользователей без прав настройки до запроса в БД (защита от 403/404-оракула).
     if (
       !user.permissions.includes(Permission.WORKFLOW_MANAGE) &&
@@ -157,6 +166,7 @@ export class WorkflowRulesService {
     if (!user.permissions.includes(required)) {
       throw DomainException.forbidden(`Missing required permission: ${required}`);
     }
+    return workflow.kind;
   }
 
   private runOf(row: RuleRunRow, names: RecordNames): WorkflowRuleRun {

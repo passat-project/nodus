@@ -142,5 +142,36 @@ describe('FolderIndicatorHydratorService.sanitizeKindsForUser (#865)', () => {
     );
     expect(full!.indicators).toHaveLength(1);
     expect(full!.actions?.find((a) => a.id === 'act-closed-step')?.rules.steps).toHaveLength(1);
+
+    // Действие с create_tasks по недоступному шаблону маскируется (fail-closed без workflow.manage).
+    const tplKind = {
+      ...makeKind(),
+      actions: [
+        {
+          id: 'act-tpl-closed',
+          name: 'Создать закрытую',
+          display: 'primary' as const,
+          sortOrder: 0,
+          rules: {
+            deciders: [],
+            conditions: [],
+            validators: [],
+            steps: [
+              {
+                kind: 'create_tasks' as const,
+                templateId: '00000000-0000-4000-8000-000000000999',
+                place: { kind: 'same_folder' as const },
+              },
+            ],
+          },
+          form: { enabled: false, fields: [], comment: 'hidden' as const },
+        },
+      ],
+    };
+    const [tplSanitized] = await service.sanitizeKindsForUser(
+      makeUser([Permission.PROJECT_SETUP_MANAGE]),
+      [tplKind as never],
+    );
+    expect(tplSanitized!.actions?.[0]?.rules.steps).toEqual([]);
   });
 });

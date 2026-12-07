@@ -6,7 +6,11 @@ import { FileStack } from 'lucide-react';
 
 import { TaskCreateStructure, useTaskCreateStructure } from '../../tasks/task-create-structure.js';
 import { PeopleField } from '../../ui/people-field.js';
-import { isRegistryFormComplete, StepRegistryForm } from './step-registry-form.js';
+import {
+  isRegistryFormComplete,
+  StepRegistryForm,
+  stepRegistryValue,
+} from './step-registry-form.js';
 import { StepRowsInput, filledRows, type StepRow } from './step-rows-input.js';
 import { isStepTaskFormComplete, StepTaskForm, stepTaskValue } from './step-task-form.js';
 
@@ -278,10 +282,10 @@ export function stepInputsBody(
   const out: Record<string, StepInputValue> = { ...value };
   for (const descriptor of descriptors) {
     if (descriptor.registryForm) {
-      const merged = {
-        ...(descriptor.registryForm.defaults ?? {}),
-        ...(value[descriptor.stepId]?.registryFields ?? {}),
-      };
+      const merged = stepRegistryValue(
+        descriptor.registryForm,
+        value[descriptor.stepId]?.registryFields,
+      );
       const cleaned = Object.fromEntries(
         Object.entries(merged).filter(([, v]) => isCustomFieldValueFilled(v)),
       ) as Record<string, CustomFieldValue>;
