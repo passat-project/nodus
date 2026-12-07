@@ -52,7 +52,7 @@ export function CountBadge({
     <span
       data-slot="count-badge"
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded font-mono font-semibold tabular-nums select-none optical-center',
+        'inline-flex shrink-0 items-center justify-center rounded font-mono font-semibold tabular-nums select-none',
         icon && 'gap-1',
         sizes[size],
         tones[tone],
@@ -61,8 +61,12 @@ export function CountBadge({
       {...props}
     >
       {icon}
-      {prefix}
-      {display}
+      {/* Внутренний блочный flex-item: по CSS Inline 3 text-box-trim работает на
+          block/inline-боксе, но не на flex-контейнере — так Onest центрируется ровно. */}
+      <span className="optical-center">
+        {prefix}
+        {display}
+      </span>
     </span>
   );
 }

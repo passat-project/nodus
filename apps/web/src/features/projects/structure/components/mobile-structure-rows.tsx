@@ -102,7 +102,10 @@ export function MobileStructureTaskRow({
   onOpenMenu: () => void;
 }) {
   const tone = stageTone[task.stage.color];
-  const indent = Math.min(depth, MAX_MOBILE_DEPTH) * MOBILE_INDENT_PX;
+  // Папка на глубине d: 8 + d*16 (отступ) + 24 (стрелка) + 4 (gap) + 32 (иконка) = 68 + d*16.
+  // Задача внутри папки d имеет depth = d + 1, поэтому 52 + depth*16 = 68 + d*16 —
+  // задача всегда начинается строго правее иконки своей папки; в «Без папки» (depth = 0) — 16px.
+  const paddingLeft = depth > 0 ? 52 + Math.min(depth, MAX_MOBILE_DEPTH) * MOBILE_INDENT_PX : 16;
   const assignee = task.assignee ? withoutPatronymic(task.assignee.displayName) : null;
   const longPress = useLongPress(() => onOpenMenu(), { canStart: isNotRowControl });
 
@@ -114,7 +117,7 @@ export function MobileStructureTaskRow({
         event.preventDefault();
         onOpenMenu();
       }}
-      style={{ paddingLeft: `${12 + indent}px` }}
+      style={{ paddingLeft: `${paddingLeft}px` }}
       className="flex min-h-13 select-none items-center gap-2.5 border-b border-border/50 pr-2 py-2 transition-colors active:bg-accent/50"
     >
       <button

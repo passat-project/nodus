@@ -196,8 +196,13 @@ describe('MobileStructureList — мобильный просмотр вклад
     fireEvent.click(screen.getByText('Выпустить комплект'));
     expect(onRunFolderAction).toHaveBeenCalledWith(NODE, FOLDER_ACTION);
 
-    // Кнопка `⋯` на задаче открывает шторку задачи и закрывается по onOpenChange(false).
+    // Задача внутри папки (depth = 1) имеет отступ строго больше, чем родительская папка (depth = 0).
     const taskRow = document.querySelector('[data-mobile-structure-task="task-1"]') as HTMLElement;
+    expect(Number.parseInt(taskRow.style.paddingLeft, 10)).toBeGreaterThan(
+      Number.parseInt((nodeRow as HTMLElement).style.paddingLeft, 10) + 40,
+    );
+
+    // Кнопка `⋯` на задаче открывает шторку задачи и закрывается по onOpenChange(false).
     fireEvent.click(within(taskRow).getByRole('button', { name: ui.common.rowMenu }));
     expect(screen.getByRole('dialog', { name: 'Выпустить чертёж' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: ui.common.close }));

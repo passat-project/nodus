@@ -51,7 +51,7 @@ function MobileStructureNodeRow({
         onOpenMenu();
       }}
       style={{ paddingLeft: `${8 + indent}px` }}
-      className="flex min-h-14 select-none items-center gap-1.5 border-b border-border/60 py-2 pr-2 transition-colors active:bg-accent/50"
+      className="flex min-h-14 select-none items-center gap-1 border-b border-border/60 py-2 pr-2 transition-colors active:bg-accent/50"
     >
       {row.hasChildren ? (
         <button
@@ -63,7 +63,7 @@ function MobileStructureNodeRow({
             event.stopPropagation();
             onToggleBranch();
           }}
-          className="flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground active:bg-accent active:text-foreground"
+          className="flex h-9 w-6 shrink-0 items-center justify-center rounded-lg text-muted-foreground active:bg-accent active:text-foreground"
         >
           {isCollapsed ? (
             <ChevronRight className="size-4" strokeWidth={1.75} />
@@ -72,7 +72,7 @@ function MobileStructureNodeRow({
           )}
         </button>
       ) : (
-        <span className="w-3 shrink-0" aria-hidden />
+        <span className="w-6 shrink-0" aria-hidden />
       )}
 
       <button
