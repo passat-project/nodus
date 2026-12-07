@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CustomFieldRef } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -180,9 +180,18 @@ describe('место использования «Карточка сотруд�
     );
   });
 
-  it('обязательный атрибут: секция приглашения видна только с карточкой', () => {
+  it('обязательный атрибут: секция приглашения в общей сетке параметров', () => {
     const onChange = renderWith(employeeDraft);
-    expect(screen.getByText(ui.customFields.dialog.inviteSection)).not.toBeNull();
+    const inviteHeading = screen.getByText(ui.customFields.dialog.inviteSection);
+    const parameterGrid = inviteHeading.closest('.grid');
+    expect(parameterGrid).not.toBeNull();
+    expect(parameterGrid?.className).toContain('grid-cols-2');
+    expect(
+      within(parameterGrid as HTMLElement).getByText(ui.customFields.dialog.settings),
+    ).not.toBeNull();
+    expect(
+      within(parameterGrid as HTMLElement).getByText(ui.customFields.dialog.visibility),
+    ).not.toBeNull();
     fireEvent.click(screen.getByRole('switch', { name: ui.customFields.dialog.requiredOnInvite }));
     expect(onChange).toHaveBeenCalledWith({ requiredOnInvite: true });
 

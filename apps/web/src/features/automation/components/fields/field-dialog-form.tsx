@@ -212,19 +212,6 @@ export function FieldDialogForm({
         </Section>
       ) : null}
 
-      {draft.bindings.employeeCard && !draft.isCompany ? (
-        <Section label={ui.customFields.dialog.inviteSection}>
-          <SettingRow label={ui.customFields.dialog.requiredOnInvite}>
-            <Switch
-              checked={draft.requiredOnInvite}
-              disabled={disabled}
-              aria-label={ui.customFields.dialog.requiredOnInvite}
-              onCheckedChange={(requiredOnInvite) => onChange({ requiredOnInvite })}
-            />
-          </SettingRow>
-        </Section>
-      ) : null}
-
       {family ? (
         <div
           className={cn(
@@ -256,6 +243,18 @@ export function FieldDialogForm({
                   disabled={disabled}
                   aria-label={ui.customFields.dialog.reportIndexed}
                   onCheckedChange={(reportIndexed) => onChange({ reportIndexed })}
+                />
+              </SettingRow>
+            </Section>
+          ) : null}
+          {draft.bindings.employeeCard && !draft.isCompany ? (
+            <Section label={ui.customFields.dialog.inviteSection}>
+              <SettingRow label={ui.customFields.dialog.requiredOnInvite}>
+                <Switch
+                  checked={draft.requiredOnInvite}
+                  disabled={disabled}
+                  aria-label={ui.customFields.dialog.requiredOnInvite}
+                  onCheckedChange={(requiredOnInvite) => onChange({ requiredOnInvite })}
                 />
               </SettingRow>
             </Section>
