@@ -12,6 +12,7 @@ import type { UserCard } from '@nodus/contracts';
 import { toast } from 'sonner';
 
 import { ApiError } from '../../../shared/api-client.js';
+import { useAuthStore } from '../../../shared/auth-store.js';
 import { chatKeys } from '../../../shared/chat/chat-keys.js';
 import { uploadAvatar } from '../../../shared/chat/avatar-upload.js';
 import { useRemoveMyAvatar, useSetMyAvatar } from './directory-api.js';
@@ -81,10 +82,21 @@ const avatarCalls = (spy: { mock: { calls: unknown[][] } }) =>
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  useAuthStore.setState({ user: null });
 });
 
 describe('Мутации своего аватара сбрасывают кэш чата (#726)', () => {
-  it('useSetMyAvatar: после успеха инвалидирован весь кэш чата', async () => {
+  it('useSetMyAvatar: после успеха инвалидирован весь кэш чата и обновлён avatarUrl в auth-store (#1299)', async () => {
+    useAuthStore.setState({
+      status: 'authenticated',
+      user: {
+        id: '11111111-1111-4111-8111-111111111111',
+        email: 'user@test.local',
+        displayName: 'Сотрудник Тест',
+        permissions: [],
+        avatarUrl: null,
+      },
+    });
     const client = makeClient();
     const spy = vi.spyOn(client, 'invalidateQueries');
     const { result } = renderHook(() => useSetMyAvatar(), { wrapper: wrapperFor(client) });
@@ -96,9 +108,20 @@ describe('Мутации своего аватара сбрасывают кэш
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(avatarCalls(spy)).toContainEqual(chatKeys.all);
+    expect(useAuthStore.getState().user?.avatarUrl).toBe('https://files.nodus.local/avatar/me.png');
   });
 
-  it('useRemoveMyAvatar: после успеха инвалидирован весь кэш чата', async () => {
+  it('useRemoveMyAvatar: после успеха инвалидирован весь кэш чата и сброшен avatarUrl в auth-store (#1299)', async () => {
+    useAuthStore.setState({
+      status: 'authenticated',
+      user: {
+        id: '11111111-1111-4111-8111-111111111111',
+        email: 'user@test.local',
+        displayName: 'Сотрудник Тест',
+        permissions: [],
+        avatarUrl: 'https://files.nodus.local/avatar/me.png',
+      },
+    });
     vi.stubGlobal(
       'fetch',
       vi.fn(
@@ -119,6 +142,7 @@ describe('Мутации своего аватара сбрасывают кэш
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(avatarCalls(spy)).toContainEqual(chatKeys.all);
+    expect(useAuthStore.getState().user?.avatarUrl).toBeNull();
   });
 
   it('useSetMyAvatar: отказ сервера виден пользователю — тост по коду ошибки (#725)', async () => {
