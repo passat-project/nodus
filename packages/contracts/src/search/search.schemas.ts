@@ -169,6 +169,13 @@ export const searchRequestSchema = z.object({
   /** Фильтр «сообщения этой беседы» (#956). Видимость по-прежнему
    *  pre-filter членства: чужая беседа даёт пустую выдачу (не 403). */
   conversationId: z.uuid().optional(),
+  /** Исключить конфиденциальные тексты из выдачи (#1277, ADR-0044/0050):
+   *  ИИ-ассистент не отправляет их облачной LLM. UI не передаёт — поведение
+   *  поиска портала не меняется. */
+  excludeConfidential: z
+    .enum(['true', 'false'])
+    .transform((value) => value === 'true')
+    .optional(),
   /** Фильтр по конкретным базам знаний (#1250); пересекается с доступными БЗ в pre-filter. */
   spaceIds: searchSpaceIdsParam,
   from: searchBoundarySchema.optional(),

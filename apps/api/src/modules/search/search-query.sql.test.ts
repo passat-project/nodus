@@ -59,6 +59,13 @@ describe('фильтр беседы (#956)', () => {
     expect(sql.values).toContain(conversationId);
   });
 
+  it('excludeConfidential — жёсткий pre-filter во всех ногах (#1277)', () => {
+    const count = (sql: string): number => (sql.match(/doc\.confidential = false/g) ?? []).length;
+    const without = count(buildPageSql(params()).sql);
+    const withFlag = count(buildPageSql({ ...params(), excludeConfidential: true }).sql);
+    expect(withFlag - without).toBeGreaterThanOrEqual(3);
+  });
+
   it('очистка C0 перед ts_headline не использует запрещённый в PostgreSQL UTF-8 escape \\x00 (#1246)', () => {
     const sql = buildPageSql(params()).sql;
     expect(sql).not.toContain('\\x00');

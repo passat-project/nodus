@@ -81,6 +81,19 @@ describe('searchRequestSchema', () => {
     );
   });
 
+  it('excludeConfidential — только true/false, по умолчанию не задан (#1277)', () => {
+    expect(
+      searchRequestSchema.parse({ q: 'труба', excludeConfidential: 'true' }).excludeConfidential,
+    ).toBe(true);
+    expect(
+      searchRequestSchema.parse({ q: 'труба', excludeConfidential: 'false' }).excludeConfidential,
+    ).toBe(false);
+    expect(searchRequestSchema.parse({ q: 'труба' }).excludeConfidential).toBeUndefined();
+    expect(searchRequestSchema.safeParse({ q: 'труба', excludeConfidential: 'yes' }).success).toBe(
+      false,
+    );
+  });
+
   it('spaceIds — уникальный CSV/массив UUID баз знаний (#1250)', () => {
     const id1 = '8f1c1c1e-5a0f-4f2a-9d2e-3b7a6c1d0e11';
     const id2 = '9f1c1c1e-5a0f-4f2a-9d2e-3b7a6c1d0e22';
