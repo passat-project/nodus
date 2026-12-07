@@ -1,4 +1,4 @@
-﻿import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Funnel, Search, X } from 'lucide-react';
 import { SEARCH_LIMITS, ui, type SearchRequest } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';

@@ -60,6 +60,7 @@ export function EntityPickerPopover({
   onSearchChange,
   searchPlaceholder,
   searchAriaLabel,
+  triggerAriaLabel,
   header,
   isEmpty = false,
   emptyText,
@@ -78,6 +79,8 @@ export function EntityPickerPopover({
   searchPlaceholder?: string;
   /** Доступное имя поля поиска (по умолчанию совпадает с плейсхолдером). */
   searchAriaLabel?: string;
+  /** Доступное имя кнопки-триггера: aria-label собственного ребёнка важнее. */
+  triggerAriaLabel?: string;
   /** Закреплённая шапка над поиском (например, «назад к проектам»). */
   header?: ReactNode;
   /** Пустой результат — заглушка внутри той же фиксированной высоты. */
@@ -100,6 +103,9 @@ export function EntityPickerPopover({
       listRef.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? [],
     );
     if (options.length === 0) return;
+    const target = event.target as HTMLElement;
+    const inTextField =
+      target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
     const current = options.indexOf(document.activeElement as HTMLElement);
     if (event.key === 'ArrowDown') {
       event.preventDefault();
@@ -107,7 +113,8 @@ export function EntityPickerPopover({
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       options[current < 0 ? options.length - 1 : Math.max(0, current - 1)]?.focus();
-    } else if (event.key === 'Home' || event.key === 'End') {
+    } else if ((event.key === 'Home' || event.key === 'End') && !inTextField) {
+      // В поиске Home/End двигают каретку, а не фокус по списку.
       event.preventDefault();
       options[event.key === 'Home' ? 0 : options.length - 1]?.focus();
     } else if (event.key === 'Enter' && current >= 0) {
@@ -118,7 +125,7 @@ export function EntityPickerPopover({
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
-      <PopoverTrigger asChild aria-haspopup="listbox">
+      <PopoverTrigger asChild aria-haspopup="listbox" aria-label={triggerAriaLabel}>
         {trigger}
       </PopoverTrigger>
       <PopoverContent
@@ -126,15 +133,16 @@ export function EntityPickerPopover({
         collisionPadding={8}
         onKeyDown={onKeyDown}
         className={cn(
-          // Клип по вьюпорту — независимо от ширины триггера и зума.
-          'max-w-[calc(100vw-1rem)] p-0',
+          // Клип по вьюпорту и доступной высоте: на низком экране список
+          // ужимается внутри available-height, а не уходит за край (#1195).
+          'flex max-h-(--radix-popover-content-available-height) max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0',
           width === 'inline' ? 'w-[22rem]' : 'w-(--radix-popover-trigger-width) min-w-0',
           className,
         )}
       >
-        {header ? <div className="border-b border-border p-2">{header}</div> : null}
+        {header ? <div className="shrink-0 border-b border-border p-2">{header}</div> : null}
         {onSearchChange ? (
-          <div className="border-b border-border p-2">
+          <div className="shrink-0 border-b border-border p-2">
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-[0.8rem] -translate-y-1/2 text-muted-foreground" />
               <Input
@@ -154,7 +162,7 @@ export function EntityPickerPopover({
           tabIndex={0}
           // Фиксированная высота — фильтрация и пустой результат не меняют
           // габарит поповера (канон оверлеев, #1195).
-          className="flex h-[16rem] flex-col gap-0.5 overflow-y-auto p-1.5 outline-none"
+          className="flex h-[16rem] min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5 outline-none"
           data-no-scrollbar
         >
           {isEmpty ? (
@@ -163,7 +171,7 @@ export function EntityPickerPopover({
             children
           )}
         </div>
-        {footer ? <div className="border-t border-border p-2">{footer}</div> : null}
+        {footer ? <div className="shrink-0 border-t border-border p-2">{footer}</div> : null}
       </PopoverContent>
     </Popover>
   );

@@ -164,7 +164,40 @@ render: (task) => <PersonCell user={task.assignee} />,   // UserRef | string | n
 
 ### ProjectPicker — комбобокс проекта (`shared/ui/project-picker.tsx`)
 
-Единый выбор проекта во всех формах и фильтрах (задачи, письма, `Ctrl+K` #1259): масштабный поповер `w-[26rem]` с живым поиском по названию/коду и `ProjectIdentityIcon`, значение — `projectId | undefined`. Опциональные пропы: `placeholder` (по умолчанию «Без проекта»; в фильтрах — «Любой проект»), `showCreate` (по умолчанию `true`; в фильтрах `false`), `triggerClassName`, `onOpenChange`. Сброс запроса при закрытии — рендер-тайм.
+Единый выбор проекта во всех формах и фильтрах (задачи, письма, `Ctrl+K` #1259): живой поиск по названию/коду с `ProjectIdentityIcon`, значение — `projectId | undefined`. Оболочка — `EntityPickerPopover`: в форме `width="field"` (список по полю), в карточке/фильтрах `width="inline"` (22rem). Опциональные пропы: `placeholder` (по умолчанию «Без проекта»; в фильтрах — «Любой проект»), `showCreate` (по умолчанию `true`; в фильтрах `false`), `triggerClassName`, `onOpenChange`. Сброс запроса при закрытии — рендер-тайм.
+
+### EntityPickerPopover — единая оболочка пикеров сущностей (`shared/ui/entity-picker-popover.tsx`, #1195)
+
+Любой пикер сущности (проект, человек, контрагент, подразделение, запись, элемент справочника) собирается только на этой оболочке, не на голом `Popover`:
+
+```tsx
+<EntityPickerPopover
+  open={open}
+  onOpenChange={setOpen}
+  width={props.variant === 'inline' ? 'inline' : 'field'}
+  triggerAriaLabel={label}
+  trigger={<button type="button">…</button>}
+  searchValue={text}
+  onSearchChange={setText}
+  searchPlaceholder="Поиск"
+  searchAriaLabel={label}
+  isEmpty={rows.length === 0}
+  emptyText="Ничего не найдено"
+  footer={<button type="button">Создать</button>}
+>
+  {rows.map((row) => (
+    <EntityPickerOption key={row.id} selected={row.id === value} onSelect={() => choose(row.id)}>
+      …
+    </EntityPickerOption>
+  ))}
+</EntityPickerPopover>
+```
+
+- `field` — список по ширине поля-триггера (`w-(--radix-popover-trigger-width)`), `inline` — единый стандарт 22rem;
+- список — `h-[16rem]` + `min-h-0`, поповер — `max-h-(--radix-popover-content-available-height)` + `flex flex-col overflow-hidden`: на низком экране ужимается, габарит не прыгает;
+- поиск/шапка/футер закреплены (`shrink-0`), строки — `EntityPickerOption`/`entityPickerRowClass` с зазором `gap-0.5`;
+- клавиатура: ↑/↓/Home/End/Enter работают из поиска и со строк (Home/End в поле поиска двигают каретку), Tab доходит до listbox, Esc закрывает; `triggerAriaLabel` задаёт имя кнопки, собственный `aria-label` ребёнка важнее;
+- ручные ширины и вложенные `overflow-y-auto` запрещены; страж — `ui-standard.guard.test.ts`.
 
 ### CountBadge — счётчик-пилюля (`@nodus/ui/components/count-badge`)
 
@@ -173,11 +206,11 @@ import { CountBadge } from '@nodus/ui/components/count-badge';
 <CountBadge count={attentionCount} size="sm" tone="danger" />
 ```
 
-Размеры: `xs` (18px), `sm` (20px), `md` (24px при 1rem=20px); тона: `danger`, `primary`, `muted`, `secondary`, `bubble`. Внутри — `text-box-balanced`, `font-mono`, `tabular-nums`; >99 → «99+». Колокольчик, центр уведомлений, рейка, заголовки и любые цифровые бейджи — ТОЛЬКО через него (самописные кружки запрещены, страж токенов поймает невалидный `*-foreground`).
+Размеры: `xs` (18px), `sm` (20px), `md` (24px при 1rem=20px); тона: `danger`, `primary`, `muted`, `secondary`, `bubble`. Внутри — `optical-center`, `font-mono`, `tabular-nums`; `max` по умолчанию 99 («99+»), `max={null}` — реальное число без обрезки, `prefix` — знак перед цифрой («+3»), при `icon` добавляется `gap-1`. Колокольчик, центр уведомлений, рейка, заголовки и любые цифровые бейджи — ТОЛЬКО через него (самописные кружки запрещены, страж токенов поймает невалидный `*-foreground`).
 
-### text-box-balanced — оптический центр текста (`@utility` в globals.css)
+### optical-center — оптический центр текста (`@utility` в globals.css)
 
-`line-height:1` + `padding-top:1px` fallback; при поддержке `text-box-trim` — `trim-both cap alphabetic` и без паддинга. Встраивается в Button, Badge, NodeChip, CountBadge, TabsTrigger, SegmentedControl и инициалы AvatarFallback; ручные `pt-px`/`translate-y` в текстоцентрируемых местах запрещены.
+`line-height:1` + `padding-top:1px` fallback; при поддержке `text-box-trim` — `trim-both cap alphabetic` и без паддинга. Встраивается в Button, Badge, NodeChip, CountBadge, TabsTrigger, SegmentedControl и инициалы AvatarFallback; ручные `pt-px`/`translate-y` в текстоцентрируемых местах запрещены. Имя намеренно без префикса `text-`: `tailwind-merge` относит неизвестный `text-*` к цвету текста и выбрасывает утилиту при следующем `text-muted-foreground` (`docs/gotchas/frontend-layout.md`).
 
 ### AccessMatrix / ModuleAccessMatrix — матрица «право × роль» (`shared/access`)
 

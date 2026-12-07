@@ -64,6 +64,7 @@ function PressStatusContent({
               {participants.length > 5 ? (
                 <CountBadge
                   count={participants.length - 5}
+                  prefix="+"
                   size="xs"
                   tone="muted"
                   title={`${ui.tasks.press.moreParticipants} ${participants.length - 5}`}

@@ -69,6 +69,7 @@ export function PeoplePicker({
       onSearchChange={setText}
       searchPlaceholder={ui.common.searchPlaceholder}
       searchAriaLabel={ariaLabel}
+      triggerAriaLabel={ariaLabel}
       isEmpty={people.length === 0}
       emptyText={ui.filters.notFound}
       trigger={children}

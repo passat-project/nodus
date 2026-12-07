@@ -1,4 +1,4 @@
-﻿import { Download, File } from 'lucide-react';
+import { Download, File } from 'lucide-react';
 import { useState } from 'react';
 import { fileExtension, ui, type DownloadEntry } from '@nodus/contracts';
 import { toast } from 'sonner';

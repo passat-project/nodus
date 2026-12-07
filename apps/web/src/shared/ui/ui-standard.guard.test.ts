@@ -31,11 +31,7 @@ function walk(dir: string, predicate: (path: string) => boolean): string[] {
 describe('UI-стандарт #1195 — автостражи', () => {
   it('токены цвета: semantic-классы объявлены в @theme globals.css', () => {
     const css = readFileSync(join(ROOT, 'packages/ui/src/styles/globals.css'), 'utf8');
-    const declared = new Set(
-      [...css.matchAll(/--(?:color-)?([a-z0-9-]+)\s*:/g)].map((match) => match[1]),
-    );
-    const semantic =
-      /(?:bg|text|border|ring|fill|stroke)-(danger|success|warning|info|primary|secondary|muted|accent|destructive|card|popover|background|foreground|border|input|ring|sidebar|chat|bubble|tone|file)(?:-[a-z0-9]+)*/g;
+    const declared = themeColorTokens(css);
     const files = [
       ...walk(
         join(ROOT, 'apps/web/src'),
@@ -49,27 +45,57 @@ describe('UI-стандарт #1195 — автостражи', () => {
     const bad: string[] = [];
     for (const file of files) {
       // Комментарии не считаем: `fill-bubble-*` в пояснении — не класс.
-      const source = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-      for (const match of source.matchAll(semantic)) {
-        const token = match[0].replace(/^(bg|text|border|ring|fill|stroke)-/, '');
-        if (!declared.has(token)) bad.push(`${relative(ROOT, file)}: ${match[0]}`);
+      for (const token of semanticClasses(readFileSync(file, 'utf8'))) {
+        const name = token.replace(/^(bg|text|border|ring|fill|stroke)-/, '');
+        if (!declared.has(name)) bad.push(`${relative(ROOT, file)}: ${token}`);
       }
     }
     expect([...new Set(bad)].sort()).toEqual([]);
   });
 
-  it('плейсхолдеры: нет троеточий в ru*.ts (примеры URL допускаются)', () => {
-    const files = walk(join(ROOT, 'packages/contracts/src/i18n'), (path) => /ru.*\.ts$/.test(path));
+  it('страж токенов не принимает путь модуля за класс', () => {
+    expect(semanticClasses("import { X } from './rich-text-bubble-menu.js';")).toEqual([]);
+    expect(semanticClasses('<div className="text-danger-foreground" />')).toEqual([
+      'text-danger-foreground',
+    ]);
+  });
+
+  it('страж токенов читает только @theme, а не :root', () => {
+    const fixture = [
+      ':root { --danger-foreground: #fff; }',
+      '@theme inline {',
+      '  --color-primary: #000;',
+      '}',
+    ].join('\n');
+    const tokens = themeColorTokens(fixture);
+    expect(tokens.has('primary')).toBe(true);
+    expect(tokens.has('danger-foreground')).toBe(false);
+  });
+
+  it('плейсхолдеры: нет троеточий в *Placeholder и search* (примеры URL допускаются)', () => {
+    const files = walk(
+      join(ROOT, 'packages/contracts/src/i18n'),
+      (path) => /ru.*\.ts$/.test(path) && !/\.test\.ts$/.test(path),
+    );
     const bad: string[] = [];
     for (const file of files) {
-      for (const [index, line] of readFileSync(file, 'utf8').split('\n').entries()) {
-        if (!/Placeholder/.test(line)) continue;
-        if (!/…|\.\.\./.test(line)) continue;
-        if (/https?:\/\//.test(line)) continue;
-        bad.push(`${relative(ROOT, file)}:${index + 1}: ${line.trim()}`);
+      for (const line of placeholderOffenders(readFileSync(file, 'utf8'))) {
+        bad.push(`${relative(ROOT, file)}:${line}`);
       }
     }
     expect(bad).toEqual([]);
+  });
+
+  it('страж плейсхолдеров ловит search* и не трогает процессные статусы', () => {
+    const source = [
+      "searchPlaceholder: 'Поиск…',",
+      "searchTypes: 'Типы…',",
+      "searchLoading: 'Идёт поиск…',",
+      "searchSearching: 'Ищем…',",
+      "title: 'Заголовок…',",
+      "searchHint: 'Поиск без троеточия',",
+    ].join('\n');
+    expect(placeholderOffenders(source)).toEqual([1, 2]);
   });
 
   it('пиксельная сетка @nodus/ui: нет нечётных size-7/size-9/size-3.5', () => {
@@ -178,4 +204,43 @@ function manualPickerWidths(source: string): string[] {
     for (const match of tag.matchAll(forbidden)) bad.push(match[0]);
   }
   return bad;
+}
+
+/** Semantic-классы цвета; хвост пути модуля (`rich-text-bubble-menu`) классом
+ *  не считается — перед классом не должно быть `-` или буквы. */
+function semanticClasses(source: string): string[] {
+  const semantic =
+    /(?<![-\w])(?:bg|text|border|ring|fill|stroke)-(danger|success|warning|info|primary|secondary|muted|accent|destructive|card|popover|background|foreground|border|input|ring|sidebar|chat|bubble|tone|file)(?:-[a-z0-9]+)*/g;
+  return [...source.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(semantic)].map((match) => match[0]);
+}
+
+/** Цветовые токены, объявленные именно в `@theme` (Tailwind v4 генерирует
+ *  утилиты только из них, а не из `:root`/`[data-theme]`). */
+function themeColorTokens(css: string): Set<string> {
+  const declared = new Set<string>();
+  for (const block of css.matchAll(/@theme(?:\s+inline)?\s*\{([\s\S]*?)\n\}/g)) {
+    const body = block[1];
+    if (!body) continue;
+    for (const token of body.matchAll(/--color-([a-z0-9-]+)\s*:/g)) {
+      const name = token[1];
+      if (name) declared.add(name);
+    }
+  }
+  return declared;
+}
+
+/** Номера строк с троеточием в `*Placeholder`/`search*`-ключах i18n. */
+function placeholderOffenders(source: string): number[] {
+  const lines: number[] = [];
+  for (const [index, line] of source.split('\n').entries()) {
+    const key = line.match(/^\s*([A-Za-z0-9_]+)\s*:/)?.[1];
+    if (!key) continue;
+    const isPlaceholder = /Placeholder/.test(key);
+    const isSearch = /^search/i.test(key) && key !== 'searchLoading' && key !== 'searchSearching';
+    if (!isPlaceholder && !isSearch) continue;
+    if (!/…|\.\.\./.test(line)) continue;
+    if (/https?:\/\//.test(line)) continue;
+    lines.push(index + 1);
+  }
+  return lines;
 }

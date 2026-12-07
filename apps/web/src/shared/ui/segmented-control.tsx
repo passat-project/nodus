@@ -1,4 +1,4 @@
-﻿import { cn } from '@nodus/ui/lib/utils';
+import { cn } from '@nodus/ui/lib/utils';
 
 /**
  * Сегментированный переключатель — ОДИН примитив на всё приложение.

@@ -201,6 +201,7 @@ export function StructureNode({
             </span>
             <CountBadge
               count={teamCount}
+              max={null}
               size="xs"
               tone="muted"
               title={ui.employees.teamCount}

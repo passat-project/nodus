@@ -69,12 +69,63 @@ describe('EntityPickerPopover (#1195)', () => {
 
     expect(screen.getByLabelText('Поиск')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Создать' })).not.toBeNull();
+    const panel = content();
+    // Поповер ужимается по доступной высоте, а не уходит за край экрана.
+    expect(panel?.className).toContain('max-h-(--radix-popover-content-available-height)');
+    expect(panel?.className).toContain('flex-col');
+    expect(panel?.className).toContain('overflow-hidden');
     const list = screen.getByRole('listbox');
     expect(list.className).toContain('h-[16rem]');
+    expect(list.className).toContain('min-h-0');
     expect(list.className).toContain('overflow-y-auto');
     expect(list.className).toContain('gap-0.5');
     // Tab из поиска доходит до списка, а не уходит мимо него.
     expect(list.tabIndex).toBe(0);
+  });
+
+  it('Home/End в поле поиска двигают каретку, а не фокус списка', () => {
+    render(
+      <EntityPickerPopover
+        open
+        onOpenChange={() => undefined}
+        trigger={<button type="button">Поле</button>}
+        searchValue=""
+        onSearchChange={() => undefined}
+        searchPlaceholder="Поиск"
+      >
+        <EntityPickerOption onSelect={() => undefined}>Первая</EntityPickerOption>
+        <EntityPickerOption onSelect={() => undefined}>Вторая</EntityPickerOption>
+      </EntityPickerPopover>,
+    );
+
+    const search = screen.getByLabelText('Поиск');
+    const options = screen.getAllByRole('option');
+    const [first, last] = options;
+    if (!first || !last) throw new Error('options missing');
+    search.focus();
+    fireEvent.keyDown(search, { key: 'Home' });
+    expect(document.activeElement).toBe(search);
+    fireEvent.keyDown(search, { key: 'End' });
+    expect(document.activeElement).toBe(search);
+
+    first.focus();
+    fireEvent.keyDown(first, { key: 'End' });
+    expect(document.activeElement).toBe(last);
+  });
+
+  it('triggerAriaLabel даёт кнопке-триггеру доступное имя', () => {
+    render(
+      <EntityPickerPopover
+        open={false}
+        onOpenChange={() => undefined}
+        triggerAriaLabel="Проект"
+        trigger={<button type="button">Поле</button>}
+      >
+        <EntityPickerOption onSelect={() => undefined}>Строка</EntityPickerOption>
+      </EntityPickerPopover>,
+    );
+
+    expect(screen.getByRole('button', { name: 'Проект' })).toBeTruthy();
   });
 
   it('клавиатура: ↑/↓ двигают фокус по строкам, Enter выбирает', () => {

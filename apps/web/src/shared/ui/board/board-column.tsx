@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 import { useDndContext, useDroppable } from '@dnd-kit/core';
 import { SortableContext } from '@dnd-kit/sortable';

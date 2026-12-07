@@ -1,4 +1,4 @@
-﻿import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 
 import { cn } from '#lib/utils';
 
@@ -30,20 +30,28 @@ export function CountBadge({
   size = 'sm',
   className,
   icon,
+  max = 99,
+  prefix,
   ...props
 }: Omit<ComponentProps<'span'>, 'children'> & {
-  /** Число; > 99 отображается как «99+». */
+  /** Число; по умолчанию > 99 отображается как «99+». */
   count: number;
   tone?: keyof typeof tones;
   size?: keyof typeof sizes;
   /** Опциональная иконка перед цифрой (например, «команда»). */
   icon?: ReactNode;
+  /** Порог обрезки: `null` — показывать реальное число без «+». */
+  max?: number | null;
+  /** Префикс перед числом (например, «+» у «+N участников»). */
+  prefix?: string;
 }) {
+  const display = max === null ? String(count) : count > max ? `${max}+` : String(count);
   return (
     <span
       data-slot="count-badge"
       className={cn(
         'inline-flex shrink-0 items-center justify-center rounded-4xl font-mono font-semibold tabular-nums select-none optical-center',
+        icon && 'gap-1',
         sizes[size],
         tones[tone],
         className,
@@ -51,7 +59,8 @@ export function CountBadge({
       {...props}
     >
       {icon}
-      {count > 99 ? '99+' : count}
+      {prefix}
+      {display}
     </span>
   );
 }
