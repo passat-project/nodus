@@ -214,10 +214,7 @@ export function FieldDialogForm({
 
       {family ? (
         <div
-          className={cn(
-            'grid gap-5',
-            hasSettings && !draft.isCompany && family !== 'counter' && 'grid-cols-2',
-          )}
+          className={cn('grid gap-5', !draft.isCompany && family !== 'counter' && 'grid-cols-2')}
         >
           {hasSettings ? (
             <Section label={ui.customFields.dialog.settings}>

@@ -22,8 +22,12 @@ export function LinkEditor(props: EditorProps) {
   const errorId = `cf-error-${props.definition.id}`;
 
   useEffect(() => {
-    if (props.variant === 'form') setText(current);
-  }, [current, props.variant]);
+    if (props.variant !== 'form') return;
+    if (props.commitOnChange && inputRef.current && document.activeElement === inputRef.current) {
+      return;
+    }
+    setText(current);
+  }, [current, props.commitOnChange, props.variant]);
 
   useEffect(() => {
     if (editing && props.autoFocus !== false) inputRef.current?.focus();
@@ -102,7 +106,24 @@ export function LinkEditor(props: EditorProps) {
         aria-invalid={error || undefined}
         aria-describedby={error ? errorId : undefined}
         placeholder={ui.customFields.value.linkPlaceholder}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          const raw = e.target.value;
+          setText(raw);
+          if (!props.commitOnChange || props.variant !== 'form') return;
+          const next = raw.trim();
+          if (next === '') {
+            setError(false);
+            if (current !== '') props.onCommit(null);
+            return;
+          }
+          const parsed = customFieldValueSchemaOf(props.definition).safeParse(next);
+          if (parsed.success && linkKindOf(next) !== null) {
+            setError(false);
+            if (next !== current) props.onCommit(parsed.data);
+          } else if (current !== '') {
+            props.onCommit(null);
+          }
+        }}
         onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {

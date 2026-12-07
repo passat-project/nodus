@@ -52,8 +52,12 @@ export function NumberEditor(props: EditorProps) {
   const errorId = `cf-error-${props.definition.id}`;
 
   useEffect(() => {
-    if (props.variant === 'form') setText(initial);
-  }, [initial, props.variant]);
+    if (props.variant !== 'form') return;
+    if (props.commitOnChange && inputRef.current && document.activeElement === inputRef.current) {
+      return;
+    }
+    setText(initial);
+  }, [initial, props.commitOnChange, props.variant]);
 
   useEffect(() => {
     if (editing && props.autoFocus !== false) inputRef.current?.focus();
@@ -142,7 +146,31 @@ export function NumberEditor(props: EditorProps) {
               ? ui.customFields.value.amountPlaceholder
               : ui.customFields.value.numberPlaceholder
           }
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            const raw = e.target.value;
+            setText(raw);
+            if (!props.commitOnChange || props.variant !== 'form') return;
+            if (raw.trim() === '') {
+              setError(null);
+              if (props.value !== undefined && props.value !== null) props.onCommit(null);
+              return;
+            }
+            const next = parseNumber(raw, precision);
+            if (next === null) {
+              if (props.value !== undefined && props.value !== null) props.onCommit(null);
+              return;
+            }
+            setError(null);
+            if (money) {
+              if (!effectiveCurrency) return;
+              if (moneyValue?.amount === next && moneyValue.currencyId === effectiveCurrency) {
+                return;
+              }
+              props.onCommit({ amount: next, currencyId: effectiveCurrency } satisfies MoneyValue);
+            } else if (numberValue !== next) {
+              props.onCommit(next);
+            }
+          }}
           onBlur={(e) => {
             if (skipBlur.current) {
               skipBlur.current = false;

@@ -1,17 +1,17 @@
 import { z } from 'zod';
 
 import type { CustomFieldDefinition } from './custom-field.schemas.js';
-import type { CustomFieldValues } from './custom-field-values.js';
+import { isCustomFieldValueFilled, type CustomFieldValues } from './custom-field-values.js';
 
 /**
  * Обязательные при приглашении атрибуты сотрудника (#815). Флаг живёт у
  * определения (`requiredOnInvite`), но действует только на атрибут с местом
  * «Карточка сотрудника»; сервер дополнительно проверяет это при сохранении.
  *
- * «Заполнено» — значение реально есть в карте значений. У флага значение
- * `false` в текущей грамматике означает отсутствие (хранится только `true`),
- * у списков пустота — отсутствие ключа. Умолчания карточка сотрудника не
- * исполняет (#814), поэтому они обязательность не закрывают.
+ * «Заполнено» — по каноническому `isCustomFieldValueFilled`: непустая строка
+ * (не дефис-маркер `"-"`/`"—"`), конечное число (в т.ч. `0`), деньги, `true`,
+ * непустой массив. Умолчания карточка сотрудника не исполняет (#814), поэтому
+ * они обязательность не закрывают.
  */
 export type InviteEmployeeField = Pick<
   CustomFieldDefinition,
@@ -27,17 +27,14 @@ export function requiredOnInviteFields<T extends InviteEmployeeField>(
   );
 }
 
-/** Из обязательных не заполнены: ключа значения нет. */
+/** Из обязательных не заполнены: значения нет или оно пустое по правилам кастомных полей. */
 export function missingRequiredOnInvite<T extends InviteEmployeeField>(
   definitions: readonly T[],
   values: CustomFieldValues,
 ): T[] {
-  return requiredOnInviteFields(definitions).filter((definition) => {
-    const value = values[definition.id];
-    // `false` у флага — тоже «пусто» (грамматика хранит только true); значение
-    // другого типа false не бывает, поэтому проверка безопасна для всех типов.
-    return value === undefined || value === false;
-  });
+  return requiredOnInviteFields(definitions).filter(
+    (definition) => !isCustomFieldValueFilled(values[definition.id]),
+  );
 }
 
 /** `details` ошибки `CUSTOM_FIELD_REQUIRED`: что именно не заполнено. */

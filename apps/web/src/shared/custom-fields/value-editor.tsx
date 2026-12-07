@@ -24,6 +24,8 @@ export interface CustomFieldEditorProps {
   variant: EditorVariant;
   /** Фокус в поле при монтировании; форма приглашения отключает. */
   autoFocus?: boolean;
+  /** Отдавать валидное/пустое значение при вводе (`onChange`), не дожидаясь `blur` (#815). */
+  commitOnChange?: boolean;
   /** Значение или `null` (очистить); `refs` — ссылка выбора для мгновенного
    *  показа имени до ответа сервера (Р6). */
   onCommit: (value: CustomFieldValue | null, refs?: CustomFieldRef[]) => void;
@@ -60,6 +62,7 @@ export function CustomFieldEditor(props: CustomFieldEditorProps) {
     disabled,
     variant: props.variant,
     autoFocus: props.autoFocus,
+    commitOnChange: props.commitOnChange,
     onCommit: props.onCommit,
   };
   switch (props.definition.type) {

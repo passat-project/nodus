@@ -204,6 +204,17 @@ describe('место использования «Карточка сотруд�
       screen.queryByRole('switch', { name: ui.customFields.dialog.requiredOnInvite }),
     ).toBeNull();
     expect(screen.queryByText(ui.customFields.dialog.inviteSection)).toBeNull();
+
+    // Семейство без собственных настроек (например дата): секции «Отчёты» и
+    // «Приглашение сотрудника» всё равно остаются в двухколоночной сетке.
+    cleanup();
+    renderWith({ ...employeeDraft, type: 'date' });
+    const dateInviteGrid = screen.getByText(ui.customFields.dialog.inviteSection).closest('.grid');
+    expect(dateInviteGrid).not.toBeNull();
+    expect(dateInviteGrid?.className).toContain('grid-cols-2');
+    expect(
+      within(dateInviteGrid as HTMLElement).getByText(ui.customFields.dialog.visibility),
+    ).not.toBeNull();
   });
 
   it('«Атрибут записей» возвращает обычный вид', () => {

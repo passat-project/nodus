@@ -3,7 +3,6 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   DIRECTORY_EVENTS,
   ErrorCode,
-  missingRequiredOnInvite,
   type AuthUser,
   type CreateInvitationDto,
   type InvitationCreated,
@@ -25,6 +24,7 @@ import { ReferenceGuard } from './reference-guard.service.js';
 import { RoleAssignmentGuard } from './role-assignment-guard.service.js';
 import { UsersRepository } from './users.repository.js';
 import { buildDisplayName } from './user-dto.js';
+import { prepareCreateEmployeeFields } from './users-custom-fields.js';
 
 /** Сроки ссылок (#101): приглашение — 7 дней, сброс пароля — 24 часа. */
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -72,36 +72,14 @@ export class InvitationsService {
         await this.references.ensureDepartment(dto.departmentId, 'management', 'departmentId', tx);
         await this.references.lockPositions([dto.positionId], tx);
         await this.references.ensurePosition(dto.positionId, 'management', 'positionId', tx);
-        // Атрибуты сотрудника (#815): валидация тем же путём, что правка
-        // карточки (`prepareUpdate` с пустым current), но БЕЗ умолчаний —
-        // карточка сотрудника их не исполняет (#814), обязательное поле
-        // заполняется явно. Лок реестра — до вставки пользователя, порядок
-        // локов: ссылки → реестр → user.
-        await this.fields.lockRegistry(tx);
-        const prepared = await this.fields.prepareUpdate(
-          {
-            current: {},
-            patch: dto.customFields ?? {},
-            actor,
-            target: { kind: 'employee' },
-          },
+        // Атрибуты сотрудника (#815): валидация и проверка обязательных под
+        // локом реестра (порядок локов: ссылки → реестр → user).
+        const customFields = await prepareCreateEmployeeFields(
+          this.fields,
+          dto.customFields,
+          actor,
           tx,
         );
-        const definitions = await this.fields.definitions({ target: { kind: 'employee' } }, tx);
-        const missing = missingRequiredOnInvite(definitions, prepared.next);
-        if (missing.length > 0) {
-          throw new DomainException(
-            ErrorCode.CUSTOM_FIELD_REQUIRED,
-            'Required custom fields are missing',
-            {
-              fields: missing.map((definition) => ({
-                fieldId: definition.id,
-                name: definition.name,
-              })),
-            },
-            422,
-          );
-        }
         const created = await this.users.create(
           {
             email,
@@ -119,7 +97,7 @@ export class InvitationsService {
             // сам не правит, после активации в карточке их уже не заполнить.
             workRate: dto.workRate,
             hiredAt: dto.hiredAt,
-            customFields: prepared.next,
+            customFields,
           },
           tx,
         );

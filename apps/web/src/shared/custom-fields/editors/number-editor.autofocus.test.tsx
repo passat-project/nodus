@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CustomFieldDefinition } from '@nodus/contracts';
 
@@ -7,7 +7,9 @@ import { LinkEditor } from './link-editor.js';
 import { NumberEditor } from './number-editor.js';
 
 vi.mock('../../dictionaries/queries.js', () => ({
-  useDictionaryItems: () => ({ data: [] }),
+  useDictionaryItems: () => ({
+    data: [{ id: 'curr-byn', code: 'BYN', name: 'BYN', isActive: true }],
+  }),
 }));
 
 /**
@@ -101,5 +103,100 @@ describe('NumberEditor autoFocus (#815)', () => {
     render(linkEditor());
     const focused = screen.getByLabelText(LINK_DEFINITION.name);
     await waitFor(() => expect(document.activeElement).toBe(focused));
+  });
+
+  it('commitOnChange: NumberEditor (число и деньги) коммитит при вводе и сбрасывает на невалидном/пустом', () => {
+    const onCommit = vi.fn();
+    const { rerender } = render(
+      <NumberEditor
+        definition={DEFINITION}
+        value={undefined}
+        refs={[]}
+        disabled={false}
+        variant="form"
+        autoFocus={false}
+        commitOnChange
+        onCommit={onCommit}
+      />,
+    );
+    const input = screen.getByLabelText(DEFINITION.name);
+    fireEvent.change(input, { target: { value: '42' } });
+    expect(onCommit).toHaveBeenLastCalledWith(42);
+
+    rerender(
+      <NumberEditor
+        definition={DEFINITION}
+        value={42}
+        refs={[]}
+        disabled={false}
+        variant="form"
+        autoFocus={false}
+        commitOnChange
+        onCommit={onCommit}
+      />,
+    );
+    fireEvent.change(input, { target: { value: 'abc' } });
+    expect(onCommit).toHaveBeenLastCalledWith(null);
+    fireEvent.change(input, { target: { value: '' } });
+    expect(onCommit).toHaveBeenLastCalledWith(null);
+
+    cleanup();
+    const onMoneyCommit = vi.fn();
+    const moneyDef: CustomFieldDefinition = {
+      ...DEFINITION,
+      type: 'money',
+      name: 'Оклад',
+      settings: { currencyId: 'curr-byn' },
+    };
+    render(
+      <NumberEditor
+        definition={moneyDef}
+        value={undefined}
+        refs={[]}
+        disabled={false}
+        variant="form"
+        autoFocus={false}
+        commitOnChange
+        onCommit={onMoneyCommit}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('Оклад'), { target: { value: '1500' } });
+    expect(onMoneyCommit).toHaveBeenLastCalledWith({ amount: 1500, currencyId: 'curr-byn' });
+  });
+
+  it('commitOnChange: LinkEditor коммитит валидную ссылку при вводе и сбрасывает при очистке/ошибке', () => {
+    const onCommit = vi.fn();
+    const { rerender } = render(
+      <LinkEditor
+        definition={LINK_DEFINITION}
+        value={undefined}
+        refs={[]}
+        disabled={false}
+        variant="form"
+        autoFocus={false}
+        commitOnChange
+        onCommit={onCommit}
+      />,
+    );
+    const input = screen.getByLabelText(LINK_DEFINITION.name);
+    fireEvent.change(input, { target: { value: 'https://nodus.by' } });
+    expect(onCommit).toHaveBeenLastCalledWith('https://nodus.by');
+
+    rerender(
+      <LinkEditor
+        definition={LINK_DEFINITION}
+        value="https://nodus.by"
+        refs={[]}
+        disabled={false}
+        variant="form"
+        autoFocus={false}
+        commitOnChange
+        onCommit={onCommit}
+      />,
+    );
+    fireEvent.change(input, { target: { value: 'не-ссылка' } });
+    expect(onCommit).toHaveBeenLastCalledWith(null);
+    fireEvent.change(input, { target: { value: '' } });
+    expect(onCommit).toHaveBeenLastCalledWith(null);
   });
 });

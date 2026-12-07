@@ -201,8 +201,8 @@ describe('InviteDialog (#101)', () => {
     const next = screen.getByRole('button', { name: ui.employees.inviteSubmit });
     expect((next as HTMLButtonElement).disabled).toBe(true);
 
+    // Ввод текста сразу активирует «Далее» без ручного blur (иначе клик по disabled-кнопке не снимает фокус).
     fireEvent.change(field, { target: { value: 'Ведущий юрист' } });
-    fireEvent.blur(field);
     await waitFor(() =>
       expect(
         (screen.getByRole('button', { name: ui.employees.inviteSubmit }) as HTMLButtonElement)
@@ -240,8 +240,8 @@ describe('InviteDialog (#101)', () => {
     render(<InviteDialog open onOpenChange={() => undefined} initialDepartmentId={DEPARTMENT_A} />);
     fillRequired();
     const field = await screen.findByLabelText(REQUIRED_FIELD.name);
+    // Ввод текста сразу активирует «Далее» без ручного blur (иначе клик по disabled-кнопке не снимает фокус).
     fireEvent.change(field, { target: { value: 'Ведущий юрист' } });
-    fireEvent.blur(field);
     await waitFor(() =>
       expect(
         (screen.getByRole('button', { name: ui.employees.inviteSubmit }) as HTMLButtonElement)
@@ -266,8 +266,8 @@ describe('InviteDialog (#101)', () => {
     render(<InviteDialog open onOpenChange={() => undefined} initialDepartmentId={DEPARTMENT_A} />);
     fillRequired();
     const field = await screen.findByLabelText(REQUIRED_FIELD.name);
+    // Ввод текста сразу активирует «Далее» без ручного blur (иначе клик по disabled-кнопке не снимает фокус).
     fireEvent.change(field, { target: { value: 'Ведущий юрист' } });
-    fireEvent.blur(field);
     await waitFor(() =>
       expect(
         (screen.getByRole('button', { name: ui.employees.inviteSubmit }) as HTMLButtonElement)

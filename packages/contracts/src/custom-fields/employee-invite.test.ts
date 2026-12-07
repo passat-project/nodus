@@ -37,12 +37,18 @@ describe('обязательные атрибуты приглашения (#815
     expect(requiredOnInviteFields([required, notRequired, noCard])).toEqual([required]);
   });
 
-  it('не заполнено — ключа значения нет; любое значение закрывает обязательность', () => {
+  it('не заполнено — пустое значение (нет ключа, пробелы, дефис-маркер, [], false); 0 и строка заполняют', () => {
     const required = field({ requiredOnInvite: true });
 
     expect(missingRequiredOnInvite([required], {})).toEqual([required]);
     expect(missingRequiredOnInvite([required], { [FIELD]: 'Юрист' })).toEqual([]);
-    // Флаг false — это отсутствие значения, а не заполненное «нет».
+    expect(missingRequiredOnInvite([required], { [FIELD]: 0 })).toEqual([]);
+    // Пустые строки, дефис-маркеры (которые сервер нормализует в null), пустой массив и false — «пусто».
+    expect(missingRequiredOnInvite([required], { [FIELD]: '' })).toEqual([required]);
+    expect(missingRequiredOnInvite([required], { [FIELD]: '   ' })).toEqual([required]);
+    expect(missingRequiredOnInvite([required], { [FIELD]: '—' })).toEqual([required]);
+    expect(missingRequiredOnInvite([required], { [FIELD]: '-' })).toEqual([required]);
+    expect(missingRequiredOnInvite([required], { [FIELD]: [] })).toEqual([required]);
     expect(missingRequiredOnInvite([required], { [FIELD]: false })).toEqual([required]);
   });
 

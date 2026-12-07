@@ -75,6 +75,7 @@ export function InviteAttributesSection({
           refs={refs}
           variant="form"
           autoFocus={false}
+          commitOnChange
           onCommit={(value, picked) => onCommit(definition.id, value, picked)}
         />
         {errors[definition.id] ? (
