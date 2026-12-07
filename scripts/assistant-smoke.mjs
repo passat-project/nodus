@@ -62,6 +62,19 @@ export function substitutePath(template, module, ids) {
   return unresolved ? null : path;
 }
 
+/** Параметры запроса для read-инструментов без path-фикстур (смоук). */
+const SMOKE_QUERY = {
+  'search.query': 'q=договор&mode=instant&limit=5',
+};
+
+/** Маршрут смоука: фикстурные id + query-параметры инструмента. */
+export function smokePath(tool, ids) {
+  const path = substitutePath(tool.path, tool.module, ids);
+  if (!path) return null;
+  const query = SMOKE_QUERY[tool.id];
+  return query ? `${path}${path.includes('?') ? '&' : '?'}${query}` : path;
+}
+
 /** Пустой результат — предупреждение, а не сбой (данные песочницы). */
 export function isEmptyPayload(payload) {
   if (payload === null || payload === undefined) return true;
@@ -216,7 +229,7 @@ export async function runSmoke({ base, email, password }) {
   const results = [];
   const skipped = [];
   for (const tool of readTools) {
-    const text = substitutePath(tool.path, tool.module, ids);
+    const text = smokePath(tool, ids);
     if (!text) {
       skipped.push({ id: tool.id, reason: 'нет id фикстуры для параметра маршрута' });
       continue;

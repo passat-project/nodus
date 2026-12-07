@@ -19,6 +19,7 @@ import { projectsCreateTools } from './definitions/projects-create.tools.js';
 import { projectsPartsTools } from './definitions/projects-parts.tools.js';
 import { projectsTools } from './definitions/projects.tools.js';
 import { projectsWriteTools } from './definitions/projects-write.tools.js';
+import { searchTools } from './definitions/search.tools.js';
 import { systemTools } from './definitions/system.tools.js';
 import { tasksTools } from './definitions/tasks.tools.js';
 import { tasksPartsReadTools } from './definitions/tasks-parts.tools.js';
@@ -68,6 +69,7 @@ export const ALL_TOOLS: readonly AssistantToolDefinition[] = [
   ...counterpartiesWriteTools,
   ...notificationsTools,
   ...filesTools,
+  ...searchTools,
   ...workflowsTools,
   ...systemTools,
   ...memoryTools,

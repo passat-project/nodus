@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { buildReport, isEmptyPayload, parseSurface, substitutePath } from './assistant-smoke.mjs';
+import {
+  buildReport,
+  isEmptyPayload,
+  parseSurface,
+  smokePath,
+  substitutePath,
+} from './assistant-smoke.mjs';
 
 /**
  * Смоук #918: чистые части — разбор карты поверхностей, подстановка
@@ -64,6 +70,18 @@ describe('substitutePath: фикстурные аргументы', () => {
 
   it('нет фикстуры — null, а не мусорный запрос', () => {
     assert.equal(substitutePath('/projects/:id', 'projects', ids), null);
+  });
+});
+
+describe('smokePath: query-фикстуры (#1277)', () => {
+  const ids = { task: 'task-1', byModule: { tasks: 'task-1' } };
+
+  it('search.query получает q-фикстуру, остальные маршруты не меняются', () => {
+    assert.equal(
+      smokePath({ id: 'search.query', path: '/search', module: 'search' }, ids),
+      '/search?q=договор&mode=instant&limit=5',
+    );
+    assert.equal(smokePath({ id: 'tasks.list', path: '/tasks', module: 'tasks' }, ids), '/tasks');
   });
 });
 
