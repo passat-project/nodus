@@ -1,12 +1,7 @@
 import { useDeferredValue, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, Plus, RotateCcw } from 'lucide-react';
-import type {
-  ProjectArchivedFilter,
-  ProjectListItem,
-  ProjectSortField,
-  ViewSort,
-} from '@nodus/contracts';
+import type { ProjectListItem, ViewSort } from '@nodus/contracts';
 import { isFinalState, Permission, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
@@ -40,49 +35,20 @@ import { ProjectArchiveDialog } from '../components/project-archive-dialog.js';
 import { MobileProjectCardList } from '../components/mobile-project-card-list.js';
 import { PortfolioDeleteDialog, PortfolioRenameDialog } from '../components/portfolio-dialogs.js';
 import { PortfolioMenu } from '../components/portfolio-menu.js';
-import type { ProjectJournalFilters, ProjectRoleFilter } from '../lib/project-journal.js';
+import {
+  archivedOfFilter,
+  folderOfFilter,
+  PROJECT_SERVER_SORT_FIELD,
+  type ProjectJournalFilters,
+  type ProjectRoleFilter,
+} from '../lib/project-journal.js';
+import { useJournalScope } from '../lib/use-journal-scope.js';
 import { canEditProject } from '../lib/project-edit-rights.js';
 import {
   buildPortfolioFolders,
   portfolioFilterOf,
   type PortfolioFolder,
 } from '../lib/portfolio-folders.js';
-
-const SCOPE_KEY = 'nodus-projects-scope-v1';
-
-/** Соответствие id колонки таблицы `projects.list` полю серверной сортировки (#856). */
-const PROJECT_SERVER_SORT_FIELD: Readonly<Record<string, ProjectSortField>> = {
-  code: 'code',
-  name: 'name',
-  status: 'stage',
-  endDate: 'endDate',
-  activityAt: 'activity',
-};
-
-/** «Все / Мои» журнала: «Все» — весь видимый срез (открытые + секретные
- *  моего участия), «Мои» — только моё участие; выбор помнится. */
-function useJournalScope(): ['all' | 'mine', (scope: 'all' | 'mine') => void] {
-  const [scope, setScope] = useState<'all' | 'mine'>(() =>
-    localStorage.getItem(SCOPE_KEY) === 'mine' ? 'mine' : 'all',
-  );
-  return [
-    scope,
-    (next) => {
-      localStorage.setItem(SCOPE_KEY, next);
-      setScope(next);
-    },
-  ];
-}
-
-/** Выбранная папка из фильтра журнала: `all` — «Все проекты» (#559). */
-function folderOfFilter(value: unknown): string {
-  return typeof value === 'string' && value !== '' ? value : 'all';
-}
-
-/** Фильтр системного архива: по умолчанию архивные скрыты (`exclude`). */
-function archivedOfFilter(value: unknown): ProjectArchivedFilter | undefined {
-  return value === 'exclude' || value === 'only' || value === 'all' ? value : undefined;
-}
 
 /**
  * Проекты: журнал канонической таблицей (shared/views, ключ `projects.list`)
@@ -348,9 +314,7 @@ export function ProjectsPage({
         open={archiveTarget !== null}
         onCancel={() => setArchiveTarget(null)}
         onConfirm={() => {
-          if (archiveTarget) {
-            archiveMutation.mutate({ id: archiveTarget.id });
-          }
+          if (archiveTarget) archiveMutation.mutate({ id: archiveTarget.id });
           setArchiveTarget(null);
         }}
       />
