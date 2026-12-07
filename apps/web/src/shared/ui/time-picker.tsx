@@ -115,7 +115,7 @@ export function TimePicker({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className="w-56 p-2"
+        className="w-(--radix-popover-trigger-width) min-w-0 p-2"
         // Автофокус Radix фокусирует первое поле и выделяет его текст — на
         // открытии ничего выделяться не должно (вердикт 18.11.2026): фокус
         // ставим на выбранный слот (стрелки/Enter работают с ним), поле

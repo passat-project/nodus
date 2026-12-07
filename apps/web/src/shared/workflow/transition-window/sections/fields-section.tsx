@@ -226,6 +226,7 @@ function AssigneeField({
       selectedIds={value ? [value] : []}
       onToggle={(userId) => onChange({ assigneeId: userId })}
       ariaLabel={ui.tasks.assignee}
+      width="field"
     >
       <Button type="button" variant="outline" disabled={!editable} className="justify-start">
         {current ? current.displayName : ui.common.notSet}

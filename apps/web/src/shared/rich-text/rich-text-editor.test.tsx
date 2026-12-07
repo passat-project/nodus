@@ -223,4 +223,68 @@ describe('RichTextEditor (профиль document, #720)', () => {
       host.remove();
     }
   });
+
+  it('NodusFormattingShortcuts применяет Ctrl+B/I/U/E/Shift+S и Undo/Redo на русской раскладке (#1308)', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const editor = new Editor({
+      element: host,
+      extensions: createRichTextExtensions({ profile: 'chat' }),
+      content: 'Привет',
+      contentType: 'markdown',
+    });
+    try {
+      const dom = editor.view.dom;
+      const press = (init: KeyboardEventInit) => {
+        const event = new KeyboardEvent('keydown', {
+          bubbles: true,
+          cancelable: true,
+          ...init,
+        });
+        dom.dispatchEvent(event);
+        return event;
+      };
+
+      editor.commands.selectAll();
+      // Русская раскладка: клавиша B = 'и', I = 'ш', U = 'г', S = 'ы', E = 'у'.
+      expect(press({ key: 'и', code: 'KeyB', ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(editor.isActive('bold')).toBe(true);
+
+      expect(press({ key: 'ш', code: 'KeyI', ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(editor.isActive('italic')).toBe(true);
+
+      expect(press({ key: 'г', code: 'KeyU', ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(editor.isActive('underline')).toBe(true);
+
+      // Автоповтор (`repeat: true`) гасит браузерный хоткей, но не сбрасывает марку обратно.
+      expect(press({ key: 'г', code: 'KeyU', ctrlKey: true, repeat: true }).defaultPrevented).toBe(
+        true,
+      );
+      expect(editor.isActive('underline')).toBe(true);
+
+      expect(
+        press({ key: 'Ы', code: 'KeyS', ctrlKey: true, shiftKey: true }).defaultPrevented,
+      ).toBe(true);
+      expect(editor.isActive('strike')).toBe(true);
+
+      // Ctrl+E включает инлайн-код (сначала снимем конфликтующие марки, затем применим код).
+      editor.commands.unsetAllMarks();
+      expect(press({ key: 'у', code: 'KeyE', ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(editor.isActive('code')).toBe(true);
+
+      // AltGr (ctrlKey + altKey) не перехватывается.
+      expect(press({ key: 'и', code: 'KeyB', ctrlKey: true, altKey: true }).defaultPrevented).toBe(
+        false,
+      );
+
+      // Русская раскладка Undo (Ctrl+я) / Redo (Ctrl+н) откатывает и возвращает инлайн-код.
+      expect(press({ key: 'я', code: 'KeyZ', ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(editor.isActive('code')).toBe(false);
+      expect(press({ key: 'н', code: 'KeyY', ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(editor.isActive('code')).toBe(true);
+    } finally {
+      editor.destroy();
+      host.remove();
+    }
+  });
 });

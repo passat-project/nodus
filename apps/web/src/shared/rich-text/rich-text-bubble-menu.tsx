@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { RichTextColorPopover } from './rich-text-color-popover.js';
 import { RichTextLinkPopover } from './rich-text-link-popover.js';
+import { measureSelectionBox } from './rich-text-selection-rect.js';
 
 const t = ui.richText;
 
@@ -29,16 +30,16 @@ function computeBubblePos(editor: Editor, widthPx: number): BubblePos | null {
   if (!selectedText.trim()) return null;
 
   try {
-    const start = editor.view.coordsAtPos(selection.from);
-    const end = editor.view.coordsAtPos(selection.to);
-    const centerX = (start.left + end.right) / 2;
+    const box = measureSelectionBox(editor);
+    if (!box) return null;
+    const centerX = (box.left + box.right) / 2;
     const minLeft = 12;
     const maxLeft =
       typeof window !== 'undefined' ? Math.max(minLeft, window.innerWidth - widthPx - 12) : 600;
-    const topAnchor = Math.min(start.top, end.top) - 12;
+    const topAnchor = box.top - 12;
     const fitsAbove = topAnchor >= 56;
     return {
-      top: fitsAbove ? topAnchor : Math.max(start.bottom, end.bottom) + 12,
+      top: fitsAbove ? topAnchor : box.bottom + 12,
       left: Math.min(maxLeft, Math.max(minLeft, centerX - widthPx / 2)),
       placement: fitsAbove ? 'top' : 'bottom',
     };

@@ -393,8 +393,8 @@ DIRECTORY_POSITION_EXISTS`). В строке «шашка» меню (три г�
   возвращает `online` / `away` / `offline`, #772; в списке сотрудников и правой
   панели отдела структуры на аватаре рисуется компактная точка `6 px`
   `PresenceDot` `online`/`away` (#1225), в профиле — чип «онлайн / отошёл / не в сети»),
-  `GET /directory/departments/tree?kind=` (лес корней DepartmentNode; единая
-  константа `DEPARTMENTS_TREE_PATH` + страж-тест, моки синхронизированы),
+  `GET /directory/departments/tree` (лес корней управленческой структуры;
+  единая константа `DEPARTMENTS_TREE_PATH` + страж-тест, моки синхронизированы),
   `POST/PATCH /directory/departments`, `GET/POST/PATCH/DELETE
 /directory/positions` и `POST /directory/positions/:id/reassign`.
   Ссылки оргструктуры валидирует сервер (#441): руководитель/зам подразделения,

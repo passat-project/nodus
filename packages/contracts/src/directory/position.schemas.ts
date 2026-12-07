@@ -3,10 +3,11 @@ import { z } from 'zod';
 import { orgUnitKindSchema } from './department.schemas.js';
 
 /**
- * Должности (directory.Position) — плоский справочник с kind:
- * management (управленческая, видна в интерфейсе) и legal (юридическая,
- * по трудовой книжке). Удаление жёсткое (вердикт 17.11.2026): имени нет —
- * строки нет; держатели предварительно переназначаются.
+ * Должности (directory.Position) — плоский справочник управленческой
+ * структуры. Юридические справочники удалены миграцией #1060: `kind: 'legal'`
+ * остаётся legacy-значением enum в ответной схеме, в запросах отклоняется.
+ * Удаление жёсткое (вердикт 17.11.2026): имени нет — строки нет; держатели
+ * предварительно переназначаются.
  */
 
 export const positionSchema = z.object({
@@ -20,19 +21,25 @@ export type Position = z.infer<typeof positionSchema>;
 
 export const createPositionSchema = z.object({
   name: z.string().trim().min(1).max(256),
-  kind: orgUnitKindSchema.default('management'),
+  /** Только управленческая структура: юридические справочники удалены (#1060). */
+  kind: z.literal('management').default('management'),
   sortOrder: z.number().int().min(0).default(0),
 });
 
 export type CreatePositionDto = z.infer<typeof createPositionSchema>;
 
+/** Список должностей — только управленческая структура (#1060). */
+export const positionListQuerySchema = z.object({
+  kind: z.literal('management').default('management'),
+});
+
+export type PositionListQuery = z.infer<typeof positionListQuerySchema>;
+
 /**
  * Правка должности: только присланные поля. Не `createPositionSchema.partial()`
  * — Zod 4 подставляет `.default()` и в необязательные поля, поэтому PATCH с одним
- * `name` превращал юридическую должность в управленческую и обнулял порядок
- * (#492, урок #379). `kind` неизменяем после создания (#441): переключение
- * management↔legal оставило бы сотрудников с должностью чужого вида. Пустое
- * тело отклоняется.
+ * `name` обнулял вид и порядок (#492, урок #379). `kind` неизменяем после
+ * создания (#441). Пустое тело отклоняется.
  */
 export const updatePositionSchema = z
   .object({

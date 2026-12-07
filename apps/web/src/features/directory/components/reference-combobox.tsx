@@ -5,6 +5,8 @@ import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { entityPickerRowClass } from '../../../shared/ui/entity-picker-popover.js';
+
 /** Пункт справочника для выбора: id + название, вторая строка — уточнение
  *  (глава подразделения). Список ПЛОСКИЙ: уровни дерева отступами не рисуются
  *  (вердикт приёмки 18.11.2026), порядок дерева сохраняет источник. */
@@ -162,10 +164,10 @@ export function ReferenceCombobox({
               role="option"
               aria-selected={value === null}
               onClick={() => choose(null)}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent"
+              className={entityPickerRowClass(value === null)}
             >
               <span className="min-w-0 flex-1 truncate">{ui.employees.notSelected}</span>
-              {value === null && <Check className="size-3.5 shrink-0 text-muted-foreground" />}
+              {value === null && <Check className="size-[0.8rem] shrink-0 text-muted-foreground" />}
             </button>
           )}
           {filtered.length === 0 && (
@@ -180,7 +182,7 @@ export function ReferenceCombobox({
               role="option"
               aria-selected={option.id === value}
               onClick={() => choose(option.id)}
-              className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent"
+              className={entityPickerRowClass(option.id === value)}
             >
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{option.label}</span>
@@ -190,7 +192,9 @@ export function ReferenceCombobox({
                   </span>
                 ) : null}
               </span>
-              {option.id === value && <Check className="size-3.5 shrink-0 text-muted-foreground" />}
+              {option.id === value && (
+                <Check className="size-[0.8rem] shrink-0 text-muted-foreground" />
+              )}
             </button>
           ))}
         </div>

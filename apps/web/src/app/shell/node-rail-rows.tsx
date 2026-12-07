@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
+import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { NavModuleDef } from './nav-registry.js';
@@ -73,15 +74,16 @@ export function RailRowLink({
         {badge ?? ''}
       </span>
       {badge ? (
-        <span
+        <CountBadge
+          count={badge}
+          size="xs"
+          tone="secondary"
           className={cn(
-            'absolute top-0.5 right-0.5 rounded bg-secondary px-1 py-0.5 font-mono text-label-sm leading-none text-muted-foreground tabular-nums',
+            'absolute top-0.5 right-0.5 rounded',
             'transition-opacity duration-300',
             collapsed ? 'opacity-100' : 'opacity-0',
           )}
-        >
-          {badge}
-        </span>
+        />
       ) : null}
     </Link>
   );

@@ -49,7 +49,7 @@ describe('ListEditor: сброс поиска при выборе (#843)', () =>
     fireEvent.change(search, { target: { value: 'Втор' } });
     expect(screen.queryByText('Первый')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Второй' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Второй' }));
     fireEvent.click(screen.getByRole('button', { name: 'Статус' }));
 
     expect((screen.getByLabelText(ui.common.search) as HTMLInputElement).value).toBe('');

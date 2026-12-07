@@ -61,6 +61,9 @@ describe('AuthService', () => {
     reset: vi.fn(),
   };
   const featureFlags = { enabledModules: vi.fn().mockResolvedValue(['tasks', 'projects']) };
+  const signedUrls = {
+    fileContentUrl: vi.fn((id: string) => `/api/v1/files/${id}/content?sig=ok`),
+  };
 
   let service: AuthService;
 
@@ -83,12 +86,13 @@ describe('AuthService', () => {
       audit as never,
       loginThrottle as never,
       featureFlags as never,
+      signedUrls as never,
     );
   });
 
   describe('getMe', () => {
-    it('отдаёт свежие права и включённые модули (Р14 #52)', async () => {
-      identityLoader.load.mockResolvedValue(IDENTITY);
+    it('отдаёт свежие права, включённые модули (Р14 #52) и подписанный avatarUrl (#1299)', async () => {
+      identityLoader.load.mockResolvedValue({ ...IDENTITY, avatarFileId: 'file-avatar-1' });
 
       await expect(service.getMe('user-1')).resolves.toEqual({
         id: 'user-1',
@@ -96,7 +100,11 @@ describe('AuthService', () => {
         displayName: 'Иванов Иван',
         permissions: ['directory.read'],
         modules: ['tasks', 'projects'],
+        avatarUrl: '/api/v1/files/file-avatar-1/content?sig=ok',
       });
+
+      identityLoader.load.mockResolvedValue({ ...IDENTITY, avatarFileId: null });
+      await expect(service.getMe('user-1')).resolves.toMatchObject({ avatarUrl: null });
     });
   });
 

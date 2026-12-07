@@ -1,5 +1,4 @@
 import 'reflect-metadata';
-import { execSync } from 'node:child_process';
 import fastifyCookie, { type FastifyCookieOptions } from '@fastify/cookie';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
@@ -81,15 +80,7 @@ describe('приглашения (integration, #101)', () => {
   beforeAll(async () => {
     const testUrl = await ensureTestDatabase(process.cwd());
     process.env.DATABASE_URL = testUrl;
-    execSync('pnpm exec prisma db seed', {
-      cwd: process.cwd(),
-      env: {
-        ...process.env,
-        DATABASE_URL: testUrl,
-        SEED_ADMIN_PASSWORD: ADMIN.password,
-      },
-      stdio: 'inherit',
-    });
+    // Демо-данные уже посеяны globalSetup один раз на шард (#1286).
     app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(), {
       logger: false,
     });

@@ -160,7 +160,7 @@ export function VoiceMiniPlayer({
         onClick={() => useVoicePlayerStore.getState().cycleSpeed()}
         aria-label={`${ui.chat.voiceSpeed} ${formatVoiceSpeed(playbackRate)}`}
         title={ui.chat.voiceSpeed}
-        className="inline-flex h-5 shrink-0 items-center justify-center rounded-md bg-muted px-1.5 pt-[1.5px] font-mono text-[11px] leading-none font-medium text-foreground/80 tabular-nums transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="inline-flex h-5 shrink-0 items-center justify-center rounded-md bg-muted px-1.5 pt-px font-mono text-[11px] leading-none font-medium text-foreground/80 tabular-nums transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
       >
         {formatVoiceSpeed(playbackRate)}
       </button>

@@ -102,7 +102,7 @@ export const customFieldsStrings = {
   page: {
     title: 'Атрибуты',
     moduleFilter: 'Модуль',
-    searchPlaceholder: 'Поиск атрибута…',
+    searchPlaceholder: 'Поиск атрибута',
     empty: 'Атрибутов пока нет',
     emptySearch: 'Ничего не нашлось',
     /** Фильтр «Глобальные» без результатов. */

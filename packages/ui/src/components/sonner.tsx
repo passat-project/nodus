@@ -43,7 +43,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
           // инвертированная плашка sonner по умолчанию (важность — sonner задаёт
           // фон атрибутным селектором сильнее класса).
           actionButton:
-            'h-7! rounded-md! bg-transparent! px-2.5! text-[13px]! font-medium! text-foreground! transition-colors hover:bg-accent!',
+            'h-[1.8rem]! rounded-md! bg-transparent! px-2.5! text-[13px]! font-medium! text-foreground! transition-colors hover:bg-accent!',
         },
       }}
       {...props}

@@ -212,7 +212,10 @@ function rawId(payload: unknown, key: string): string | null {
   return typeof value === 'string' ? value : null;
 }
 
-/** Метка вложения для превью попапа: вид носителя + число (как Telegram). */
+/** Метка вложения для превью попапа: вид носителя + число (как Telegram).
+ *  Голосовое — по `kind`, а не по `previewKind`: серверная классификация
+ *  относит весь звук к медиапросмотрщику (`video`), и без этой ветки
+ *  голосовое подписывалось «Видеозаписью» (#1293). */
 function attachmentLabel(
   attachments: { kind: string; previewKind?: string; mime: string }[],
   t: typeof ui.desktop,
@@ -223,19 +226,21 @@ function attachmentLabel(
   const label =
     first.kind === 'sticker'
       ? t.attachmentSticker
-      : first.previewKind === 'image'
-        ? attachments.length > 1
-          ? t.attachmentImages
-          : t.attachmentImage
-        : first.previewKind === 'video'
-          ? t.attachmentVideo
-          : first.previewKind === 'pdf'
-            ? t.attachmentPdf
-            : first.previewKind === 'office'
-              ? t.attachmentOffice
-              : mime.startsWith('audio/')
-                ? t.attachmentAudio
-                : t.attachmentFile;
+      : first.kind === 'voice'
+        ? ui.chat.voice
+        : first.previewKind === 'image'
+          ? attachments.length > 1
+            ? t.attachmentImages
+            : t.attachmentImage
+          : first.previewKind === 'video'
+            ? t.attachmentVideo
+            : first.previewKind === 'pdf'
+              ? t.attachmentPdf
+              : first.previewKind === 'office'
+                ? t.attachmentOffice
+                : mime.startsWith('audio/')
+                  ? t.attachmentAudio
+                  : t.attachmentFile;
   return attachments.length > 1 ? `${label} ×${attachments.length}` : label;
 }
 

@@ -9,6 +9,7 @@ import { AuthRepository, type SessionRow } from './auth.repository.js';
 import { IdentityLoader } from './identity.loader.js';
 import { LoginThrottleService } from './login-throttle.service.js';
 import { PasswordService } from '../../core/crypto/password.service.js';
+import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
 import { TokenService } from './token.service.js';
 
 /** Окно «гонки» для предыдущего refresh-токена (мультитаб/ретрай — не взлом). */
@@ -56,6 +57,7 @@ export class AuthService {
     private readonly audit: AuditRepository,
     private readonly loginThrottle: LoginThrottleService,
     private readonly featureFlags: FeatureFlagService,
+    private readonly signedUrls: SignedUrlService,
   ) {}
 
   async login(
@@ -303,13 +305,19 @@ export class AuthService {
   }
 
   /** Карточка текущего пользователя: свежие права + включённые модули
-   *  (Р14 #52 — клиент не зовёт маршруты выключенного модуля). */
+   *  (Р14 #52) + подписанный URL своего аватара (#1299). */
   async getMe(userId: string): Promise<AuthUser> {
     const identity = await this.identityLoader.load(userId);
     if (!identity || identity.status !== 'active') {
       throw DomainException.unauthenticated();
     }
-    return { ...toAuthUser(identity), modules: await this.featureFlags.enabledModules() };
+    return {
+      ...toAuthUser(identity),
+      modules: await this.featureFlags.enabledModules(),
+      avatarUrl: identity.avatarFileId
+        ? this.signedUrls.fileContentUrl(identity.avatarFileId)
+        : null,
+    };
   }
 
   private refreshExpiresAt(): Date {

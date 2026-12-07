@@ -18,6 +18,9 @@ export default defineConfig({
   plugins: [swc.vite({ module: { type: 'es6' } })],
   test: {
     include: ['test/integration/**/*.test.ts'],
+    // Один сид на шард до всех файлов (#1286): демо-корень существует раньше
+    // directory-наборов, временные `Компания <uuid>` не появляются.
+    globalSetup: ['./test/integration/global-setup.ts'],
     testTimeout: 60_000,
     hookTimeout: 60_000,
     // Общая тестовая БД — файлы последовательно, без параллелизма.

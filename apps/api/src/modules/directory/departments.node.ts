@@ -29,7 +29,7 @@ export function toNode(row: DepartmentRow, children: DepartmentNode[]): Departme
     isActive: row.isActive,
     headName: row.head?.displayName ?? null,
     deputies,
-    memberCount: row.kind === 'legal' ? row._count.legalMembers : row._count.members,
+    memberCount: row._count.members,
     children,
   };
 }

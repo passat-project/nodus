@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { markEscapePassthrough } from '../lib/overlay-layers.js';
 import { createRichTextExtensions } from './rich-text-extensions.js';
 import { RichTextToolbar } from './rich-text-toolbar.js';
 import './rich-text.css';
@@ -80,10 +81,17 @@ export function RichTextEditor({
           onSubmitRef.current();
           return true;
         }
-        if (event.key === 'Escape' && onCancelRef.current) {
-          event.preventDefault();
-          onCancelRef.current();
-          return true;
+        if (event.key === 'Escape') {
+          if (event.defaultPrevented) return false;
+          if (onCancelRef.current) {
+            event.preventDefault();
+            onCancelRef.current();
+            return true;
+          }
+          // Без локального onCancel пропускаем Escape вверх (к SliderPanel), обходя
+          // принудительный preventDefault в prosemirror-view captureKeyDown (#1311).
+          markEscapePassthrough(event);
+          return false;
         }
         return false;
       },

@@ -11,7 +11,7 @@ import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
 /**
  * Строка инструментов списка — ЕДИНЫЙ стандарт всех журналов и вкладок-списков
  * («модули не отличаются», вердикт владельца 2026-09-11). Модель Битрикс24:
- * ОДНА поисковая строка (placeholder — короткий «Поиск…»), при фокусе она
+ * ОДНА поисковая строка (placeholder — короткий «Поиск»), при фокусе она
  * РАСШИРЯЕТСЯ и из неё выезжает панель фильтра (отдельной кнопки «Фильтр»
  * НЕТ): слева пресеты (быстрое применение, «скрепка» по умолчанию), справа
  * поля по атрибутам. Активные фильтры — съёмными чипами в строке.
@@ -123,7 +123,12 @@ export function ListToolbar<T>({
               </div>
               <input
                 value={toolbar.query}
-                onChange={(e) => toolbar.setQuery(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  toolbar.setQuery(next);
+                  // Ввод текстового запроса скрывает панель фильтров, чтобы не перекрывать выдачу (#1298).
+                  if (next.length > 0 && panelOpen) setPanelOpen(false);
+                }}
                 onPointerDown={() => {
                   fromPointer.current = true;
                 }}
@@ -154,8 +159,9 @@ export function ListToolbar<T>({
         <PopoverContent
           align="start"
           className="max-h-[var(--radix-popover-content-available-height)] w-[min(36rem,calc(100vw-2rem))] overflow-hidden p-0"
-          // Фокус остаётся в поисковой строке: печатать можно сразу (Битрикс).
+          // Фокус остаётся в поисковой строке и при открытии, и при автоскрытии на ввод (#1298).
           onOpenAutoFocus={(e) => e.preventDefault()}
+          onCloseAutoFocus={(e) => e.preventDefault()}
           // Клик по якорю (само поле) — НЕ «взаимодействие снаружи»
           // (защита триггера, как внутри Radix для Trigger).
           onInteractOutside={(e) => {

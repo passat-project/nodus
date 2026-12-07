@@ -11,15 +11,15 @@ import {
 import { z } from 'zod';
 import {
   positionSchema,
+  positionListQuerySchema,
   type AuthUser,
   createPositionSchema,
-  orgUnitKindSchema,
   Permission,
   reassignPositionSchema,
   updatePositionSchema,
   type CreatePositionDto,
-  type OrgUnitKind,
   type Position,
+  type PositionListQuery,
   type ReassignPositionDto,
   type UpdatePositionDto,
 } from '@nodus/contracts';
@@ -32,10 +32,6 @@ import { ApiIdempotencyKey } from '../../core/openapi/api-idempotency.decorator.
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { PositionsService } from './positions.service.js';
 
-const listQuerySchema = z.object({
-  kind: orgUnitKindSchema.default('management'),
-});
-
 /** Должности (`/api/v1/directory/positions`): справочник, CRUD, удаление. */
 @ApiTags('directory')
 @ApiBearerAuth()
@@ -45,14 +41,15 @@ export class PositionsController {
 
   @Get()
   @RequirePermissions(Permission.DIRECTORY_READ)
-  @ApiOperation({ summary: 'Список должностей вида структуры' })
+  @ApiOperation({ summary: 'Список управленческих должностей' })
   @ApiOkResponse({ standardSchema: positionSchema, isArray: true })
   @ApiErrors(400, 401, 403)
   list(
-    @Query({ schema: listQuerySchema, pipes: [new ZodValidationPipe(listQuerySchema)] })
-    query: {
-      kind: OrgUnitKind;
-    },
+    @Query({
+      schema: positionListQuerySchema,
+      pipes: [new ZodValidationPipe(positionListQuerySchema)],
+    })
+    query: PositionListQuery,
   ): Promise<Position[]> {
     return this.positionsService.list(query.kind);
   }

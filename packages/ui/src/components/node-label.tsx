@@ -28,8 +28,8 @@ function NodeLabel({
       {count !== undefined && (
         <span className="font-mono text-label-sm text-foreground tabular-nums">{count}</span>
       )}
-      {chevron === 'down' && <ChevronDown className="size-3.5" strokeWidth={1.75} />}
-      {chevron === 'right' && <ChevronRight className="size-3.5" strokeWidth={1.75} />}
+      {chevron === 'down' && <ChevronDown className="size-[0.8rem]" strokeWidth={1.75} />}
+      {chevron === 'right' && <ChevronRight className="size-[0.8rem]" strokeWidth={1.75} />}
     </span>
   );
 }

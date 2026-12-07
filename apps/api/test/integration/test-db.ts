@@ -47,6 +47,35 @@ async function resetCustomizedSystemCatalog(testUrl: string): Promise<void> {
 }
 
 /**
+ * Убирает временные management-корни `Компания <uuid>`, созданные fixture
+ * `managementParentId` до появления демо-корня (#1286). На переиспользованной
+ * БД такой корень вместе с сидовым «ПассатПроект» давал два корня и ронял
+ * `auth`. Удаляем всё поддерево временного корня (FK parentId — SetNull,
+ * поэтому дети обязаны быть в наборе удаления).
+ */
+export async function resetManagementTestRoots(testUrl: string): Promise<void> {
+  const client = new pg.Client({ connectionString: testUrl });
+  await client.connect();
+  try {
+    await client.query(`
+      WITH RECURSIVE temp_roots AS (
+        SELECT id FROM departments
+        WHERE kind::text = 'management'
+          AND parent_id IS NULL
+          AND name LIKE 'Компания %'
+      ), subtree AS (
+        SELECT id FROM temp_roots
+        UNION ALL
+        SELECT d.id FROM departments d JOIN subtree s ON d.parent_id = s.id
+      )
+      DELETE FROM departments WHERE id IN (SELECT id FROM subtree)
+    `);
+  } finally {
+    await client.end();
+  }
+}
+
+/**
  * Готовит тестовую БД: создаёт nodus_test при отсутствии и применяет миграции.
  * Идемпотентно — вызывается в beforeAll каждого набора, работающего с БД.
  *

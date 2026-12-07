@@ -325,7 +325,10 @@ export function useSetMyAvatar() {
   return useMutation({
     mutationFn: (file: File) =>
       uploadAvatar<UserCard>({ path: '/directory/users/me/avatar', domain: 'directory' }, file),
-    onSuccess: () => {
+    onSuccess: (card) => {
+      // Синхронизируем свой avatarUrl в auth-store сразу, чтобы оптимистичные сообщения
+      // и топбар не ждали рефеча справочника (#1299).
+      useAuthStore.getState().updateProfile({ avatarUrl: card.avatarUrl });
       toast.success(ui.common.avatarSaved);
     },
     // Отказ сервера обязан быть виден (#725): фото 24 Мп молча отклонялось
@@ -344,6 +347,9 @@ export function useRemoveMyAvatar() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => api<UserCard>('/directory/users/me/avatar', { method: 'DELETE' }),
+    onSuccess: () => {
+      useAuthStore.getState().updateProfile({ avatarUrl: null });
+    },
     onError: (error) => toastApiError(error),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: directoryKeys.all });

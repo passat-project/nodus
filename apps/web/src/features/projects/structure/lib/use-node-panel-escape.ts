@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 
 import { isModalLayerOpen } from '../../../../shared/attention/modal-layers.js';
 import { hasOpenPopperLayer } from '../../../../shared/lib/overlay-layers.js';
+import { useSurfaceVisible } from '../../../../shared/lib/surface-visibility.js';
 
 /**
  * Esc панели свойств папки (#1030). Слушатель — CAPTURE на window: карточка
@@ -21,8 +22,10 @@ export function useNodePanelEscape({
   onClose: () => void;
   resetKind: () => void;
 }): void {
+  const surfaceVisible = useSurfaceVisible();
   useEffect(() => {
-    if (!enabled) return;
+    // Поверхность накрыта слайдером (#1311): фоновая панель папки не перехватывает Esc.
+    if (!enabled || !surfaceVisible) return;
     const handler = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       if (hasOpenPopperLayer() || isModalLayerOpen()) return;
@@ -33,5 +36,5 @@ export function useNodePanelEscape({
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
-  }, [enabled, pendingKind, onClose, resetKind]);
+  }, [enabled, surfaceVisible, pendingKind, onClose, resetKind]);
 }

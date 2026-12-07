@@ -10,8 +10,7 @@ import { managementParentId, type DirectoryApi } from './departments-fixtures.js
  * #817 (аудит 23.11.2026): заместители подразделения на боевом пути.
  * Проверяем то, что не покрыто unit-тестами сервиса: порядок и полный набор
  * `deputyIds`, перевод зама между узлами со снятием прежней роли, «один
- * человек — одно место» для юридической структуры (она не переводит
- * сотрудника, но место зама не должно ломать запись) и деактивацию зама.
+ * человек — одно место» в управленческой структуре и деактивацию зама.
  */
 describe('Заместители подразделения (#817)', () => {
   let f: Awaited<ReturnType<typeof setupRolesFixture>>;
@@ -164,44 +163,6 @@ describe('Заместители подразделения (#817)', () => {
     expect(old.deputyIds).toEqual([]);
     expect((await readDepartment(target.id)).deputyIds).toEqual([f.users.manager.id]);
     expect((await card(f.users.manager.id)).departmentId).toBe(target.id);
-  });
-
-  it('юрструктура: зам не переводится, но чужое место зама не ломает запись (без 500)', async () => {
-    const legal = await createDepartment({
-      name: `Юр-узел ${f.runId}`,
-      kind: 'legal',
-      deputyIds: [f.users.limited.id],
-    });
-    expect(legal.deputyIds).toEqual([f.users.limited.id]);
-    // Юридическое назначение — формальное: членство не меняется.
-    expect((await card(f.users.limited.id)).departmentId).not.toBe(legal.id);
-
-    // Тот же человек — зам и управленческого узла: место одно, прежняя
-    // строка снимается, а не падает уникальным индексом.
-    const management = await createDepartment({
-      name: `Упр-узел ${f.runId}`,
-      kind: 'management',
-      deputyIds: [f.users.limited.id],
-    });
-    expect(management.deputyIds).toEqual([f.users.limited.id]);
-    expect((await readDepartment(legal.id)).deputyIds).toEqual([]);
-    expect((await card(f.users.limited.id)).departmentId).toBe(management.id);
-  });
-
-  it('юрструктура: PATCH зама снимает место в чужом узле', async () => {
-    const management = await createDepartment({
-      name: `Патч-источник ${f.runId}`,
-      kind: 'management',
-      deputyIds: [f.users.employee.id],
-    });
-    const legal = await createDepartment({ name: `Патч-юр ${f.runId}`, kind: 'legal' });
-
-    const response = await patchDepartment(legal.id, { deputyIds: [f.users.employee.id] });
-    expect(response.status).toBe(200);
-    expect((await readDepartment(management.id)).deputyIds).toEqual([]);
-    expect((await readDepartment(legal.id)).deputyIds).toEqual([f.users.employee.id]);
-    // Юридическое назначение формальное — членство осталось управленческим.
-    expect((await card(f.users.employee.id)).departmentId).toBe(management.id);
   });
 
   it('глава и зам — один человек → 400, записи нет', async () => {

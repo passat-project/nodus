@@ -172,26 +172,6 @@ describe('Назначение главы/зама переводит в под�
     expect((await card(f.users.employee.id)).departmentId).not.toBe(node.id);
   });
 
-  it('юрструктура: глава занимает единственное место, но сотрудника не переводит', async () => {
-    const management = await createDepartment({
-      name: `Глава-упр ${f.runId}`,
-      kind: 'management',
-      headId: f.users.manager.id,
-    });
-    const legal = await createDepartment({
-      name: `Глава-юр ${f.runId}`,
-      kind: 'legal',
-      headId: f.users.manager.id,
-    });
-
-    // Уникальность главы общая для обеих структур: последнее назначение
-    // забирает место, прежний узел остаётся без главы.
-    expect((await readDepartment(management.id)).headId).toBeNull();
-    expect((await readDepartment(legal.id)).headId).toBe(f.users.manager.id);
-    // Юридическая карточка формальная — членство не меняется.
-    expect((await card(f.users.manager.id)).departmentId).toBe(management.id);
-  });
-
   it('уже состоящий в узле — назначение без лишнего user.updated', async () => {
     const parent = await createDepartment({
       name: `Повтор-родитель ${f.runId}`,

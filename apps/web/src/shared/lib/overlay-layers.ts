@@ -22,3 +22,27 @@ export function hasOpenPopperLayer(): boolean {
   }
   return false;
 }
+
+/**
+ * События `Escape`, которые редактор Tiptap/ProseMirror не обрабатывал сам, но
+ * которым `prosemirror-view` (`captureKeyDown` для `keyCode === 27`) принудительно
+ * выставит `preventDefault()` (#1311). Позволяет `SliderPanel`, `VaultWindow` и
+ * `AttachmentViewer` отличать паразитный `preventDefault` ProseMirror от реального
+ * потребления клавиши внутренним слоем (меню, ответ, правка, тред).
+ */
+const passthroughEscapes = new WeakSet<KeyboardEvent>();
+
+/** Помечает `Escape` как необработанный редактором (разрешён к пробросу вверх). */
+export function markEscapePassthrough(event: KeyboardEvent): void {
+  passthroughEscapes.add(event);
+}
+
+/** Снимает метку проброса, когда промежуточный слой реально потребил `Escape`. */
+export function consumeEscape(event: KeyboardEvent): void {
+  passthroughEscapes.delete(event);
+}
+
+/** Возвращает `true`, если `defaultPrevented` на `Escape` выставил только ProseMirror. */
+export function isEscapePassthrough(event: KeyboardEvent): boolean {
+  return passthroughEscapes.has(event);
+}

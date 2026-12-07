@@ -8,7 +8,7 @@ import { EMPLOYEE_PROFILE_MIN_W } from '../../../shared/ui/branch-panel.js';
  *  Пол левой зоны — 18rem контента (#814), как у живой карточки. */
 export function EmployeeCardSkeleton({ chatW }: { chatW: number }) {
   return (
-    <div className="flex h-full min-w-0 overflow-x-auto">
+    <div className="flex h-full min-w-0 overflow-x-auto overflow-y-hidden">
       <div
         className="grid min-h-0 min-w-0 flex-1"
         style={{ gridTemplateColumns: `minmax(${EMPLOYEE_PROFILE_MIN_W}px,1fr) auto` }}
