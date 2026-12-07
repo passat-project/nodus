@@ -1,5 +1,4 @@
 import 'reflect-metadata';
-import { execSync } from 'node:child_process';
 import fastifyCookie, { type FastifyCookieOptions } from '@fastify/cookie';
 import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
@@ -65,18 +64,7 @@ describe('auth + directory (integration)', () => {
   beforeAll(async () => {
     const testUrl = await ensureTestDatabase(process.cwd());
     process.env.DATABASE_URL = testUrl;
-    // Демо-данные в тестовую БД (идемпотентный seed; пароли передаём явно —
-    // сид обновляет их у существующих записей, прогоны стабильны на любой БД).
-    execSync('pnpm exec prisma db seed', {
-      cwd: process.cwd(),
-      env: {
-        ...process.env,
-        DATABASE_URL: testUrl,
-        SEED_ADMIN_PASSWORD: ADMIN.password,
-        SEED_DEMO_PASSWORD: EMPLOYEE.password,
-      },
-      stdio: 'inherit',
-    });
+    // Демо-данные уже посеяны globalSetup один раз на шард (#1286).
 
     app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(), {
       logger: false,
