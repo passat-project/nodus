@@ -152,7 +152,10 @@ export function AssistantPanel() {
       className={cn(
         isMobile
           ? cn(
-              'fixed inset-x-0 top-0 z-[65] flex h-dvh flex-col overflow-hidden bg-card pt-[env(safe-area-inset-top,0px)] pb-[var(--keyboard-inset,0px)] transition-[opacity,transform] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              // Отдельное плавающее окно «Nodus» (#1283): тот же парящий силуэт островка
+              // (`bg-card`, `rounded-[18px]`, `frame-shadow` в светлой и тонкий контур в тёмной
+              // теме) ровно над нижним меню (или над клавиатурой при вводе).
+              'frame-shadow fixed inset-x-2 top-[max(env(safe-area-inset-top,0px),8px)] bottom-[calc(var(--mobile-nav-h,0px)+6px)] z-[65] flex flex-col overflow-hidden rounded-[18px] bg-card transition-[opacity,transform] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)] dark:ring-1 dark:ring-border/80',
               open
                 ? 'visible translate-y-0 opacity-100'
                 : 'pointer-events-none invisible translate-y-3 opacity-0',

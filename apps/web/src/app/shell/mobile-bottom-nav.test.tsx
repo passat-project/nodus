@@ -33,6 +33,18 @@ vi.mock('../../shared/auth-store.js', () => ({
     sel({ user: { id: 'me-1', displayName: 'Иван Петров' } }),
 }));
 
+const mockSetAssistantOpen = vi.fn();
+let mockAssistantOpen = false;
+
+vi.mock('../../features/assistant/model/use-assistant-enabled.js', () => ({
+  useAssistantEnabled: () => true,
+}));
+
+vi.mock('../../features/assistant/model/assistant-store.js', () => ({
+  useAssistantStore: (sel: (s: { open: boolean; setOpen: (v: boolean) => void }) => unknown) =>
+    sel({ open: mockAssistantOpen, setOpen: mockSetAssistantOpen }),
+}));
+
 vi.mock('../../shared/ui/person-avatar.js', () => ({
   PersonAvatarById: () => <span data-testid="user-avatar" />,
 }));
@@ -46,16 +58,24 @@ describe('MobileBottomNav', () => {
 
   beforeEach(() => {
     mockNavigate.mockReset();
+    mockSetAssistantOpen.mockReset();
     mockPathname = '/chat';
+    mockAssistantOpen = false;
   });
 
-  it('рендерит ровно 4 пункта (Задачи · Письма · Чаты · Меню), форматирует бейджи (вкл. 99+) и навигирует по тапу', () => {
+  it('рендерит 5 пунктов (Задачи · Письма · Nodus · Чаты · Меню), форматирует бейджи (вкл. 99+) и переключает окно ИИ', () => {
     render(<MobileBottomNav />);
 
-    expect(screen.getAllByRole('button')).toHaveLength(4);
+    const buttons = screen.getAllByRole('button');
+    expect(buttons).toHaveLength(5);
+    // Центральная 3-я кнопка — Nodus (ИИ-ассистент).
+    expect(buttons[2]?.textContent).toContain(ui.mobile.nav.nodus);
     expect(screen.getByText('3')).toBeTruthy();
     expect(screen.getByText('99+')).toBeTruthy();
     expect(screen.getByText('5')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: ui.mobile.nav.nodus }));
+    expect(mockSetAssistantOpen).toHaveBeenCalledWith(true);
 
     fireEvent.click(screen.getByRole('button', { name: new RegExp(ui.mobile.nav.tasks) }));
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/tasks' });

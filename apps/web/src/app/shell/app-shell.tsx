@@ -9,7 +9,6 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useAssistantHotkey } from '../../features/assistant/components/assistant-entry.js';
 import { AssistantPanel } from '../../features/assistant/components/assistant-panel.js';
-import { useAssistantStore } from '../../features/assistant/model/assistant-store.js';
 import { useNotificationSummary } from '../../features/notifications/api/notifications-api.js';
 import { useTabsController } from '../../features/portal-tabs/model/use-tabs-controller.js';
 import { SearchCommand } from '../../features/search/components/search-command.js';
@@ -96,7 +95,6 @@ export function AppShell() {
   useMobileTabSwipes(isMobile);
   useMobileSheetGestures(isMobile);
   useMobileAssistantHistory(isMobile);
-  const assistantOpen = useAssistantStore((s) => s.open);
   const openCard = useOpenCard();
   const openCards = useOpenCards();
   const cardStack = useCardStack();
@@ -113,8 +111,7 @@ export function AppShell() {
   // При чтении беседы сохраняем разделы внизу, но не дублируем её собственную шапку.
   const inMobileConversation =
     isMobile && pathname.startsWith('/chat/') && pathname.length > '/chat/'.length;
-  // Меню разделов видно всегда (#1283): карточки и беседы парят над ним.
-  const hideMobileChrome = assistantOpen;
+  // Меню разделов видно всегда (#1283): карточки, беседы и окно ИИ «Nodus» парят над ним.
   // Ссылки портала (#644, #1126): внутренние карточки — стеком, адреса своего
   // портала — роутером (модификатор/средний клик — новой вкладкой), внешние в
   // десктопе — системным браузером через мост open_external.
@@ -319,7 +316,7 @@ export function AppShell() {
                     (на мобильном — полноэкранный оверлей поверх всего экрана). */}
                   <AssistantPanel />
                 </div>
-                {isMobile && !hideMobileChrome ? <MobileBottomNav /> : null}
+                {isMobile ? <MobileBottomNav /> : null}
                 {/* Стек карточек сущностей поверх раздела (ADR-0009, ?cards=) */}
                 <CardStackHost />
               </div>

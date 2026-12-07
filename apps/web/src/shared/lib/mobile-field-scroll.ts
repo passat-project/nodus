@@ -1,6 +1,39 @@
 /** Сохранённые инлайн-стили элемента (`[значение, приоритет]`). */
 export type SavedStyle = Record<string, [string, string]>;
 
+/** Состояние шторки на время сеанса экранной клавиатуры (#1283). */
+export interface SheetLock {
+  /** Позиционируемый элемент (обёртка Radix у поповеров-шторок, иначе сама шторка). */
+  el: HTMLElement;
+  /** Нижний футер действий внутри шторки (если есть) — поднимается синхронно на GPU. */
+  footer: HTMLElement | null;
+  /** Верх и исходная высота шторки в покое (до клавиатуры), экранные px. */
+  screenTop: number;
+  height: number;
+  /** Фактическая высота, стоящая сейчас в `el.style.height` (обновляется только при фиксации). */
+  domHeight: number;
+  /** Целевая высота, к которой сейчас идёт или уже пришёл футер. */
+  targetHeight: number;
+  /** Высота layout viewport до тапа — по её возврату панель браузера вернулась. */
+  baselineLayout: number;
+  prevStyle: SavedStyle;
+  prevFooterStyle: SavedStyle;
+  /** Применённая верхняя кромка клавиатуры (`null` — шторка в покое). */
+  appliedKbTop: number | null;
+  phase: 'predicted' | 'open' | 'closing';
+  pendingKbTop: number | null;
+  timers: Set<number>;
+  settleTimer: number;
+  /** Отдельный таймер фиксации `height` после GPU-доезда — не сбрасывается при смене `predicted → open`. */
+  commitTimer: number;
+}
+
+/** Окружение контроллера: высота layout viewport и пан visualViewport. */
+export interface SheetKeyboardEnv {
+  layoutHeight: () => number;
+  pan: () => number;
+}
+
 /** Сохраняет текущие инлайн-свойства элемента для точного восстановления при отпускании. */
 export function captureStyle(el: HTMLElement, props: readonly string[]): SavedStyle {
   const saved: SavedStyle = {};

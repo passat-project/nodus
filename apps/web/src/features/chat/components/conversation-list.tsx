@@ -66,12 +66,16 @@ function RowPreview({ conversation }: { conversation: ConversationListItem }) {
       conversation.type === 'direct' || !name
         ? ui.chat.typing
         : `${withoutPatronymic(name)} ${ui.chat.typing}`;
-    return <span className="truncate text-xs italic text-info">{label}</span>;
+    return (
+      <span className="truncate text-[13px] leading-[1.35] italic text-info md:text-xs md:leading-normal">
+        {label}
+      </span>
+    );
   }
   const preview = conversation.draft?.text || '';
   if (preview) {
     return (
-      <span className="truncate text-xs">
+      <span className="line-clamp-2 break-words text-[13px] leading-[1.35] md:line-clamp-none md:truncate md:text-xs md:leading-normal">
         <span className="font-medium text-destructive">{ui.chat.draftLabel}:</span>{' '}
         {stripRichTextToPlain(preview)}
       </span>
@@ -80,7 +84,7 @@ function RowPreview({ conversation }: { conversation: ConversationListItem }) {
   const last = conversation.lastMessage;
   const attachKind = last?.attachments[0]?.kind;
   const attachFallback = attachKind ? (ATTACH_PREVIEW[attachKind] ?? ui.chat.quoteFile) : '';
-  // Превью списка — однострочный truncate без сырой разметки и токенов упоминаний (#720).
+  // На телефоне превью в 2 строки для читаемости (как в Битрикс24/Telegram, #1283); на ПК — 1 строка (#720).
   const text = !last
     ? ''
     : last.deletedAt
@@ -88,7 +92,11 @@ function RowPreview({ conversation }: { conversation: ConversationListItem }) {
       : (last.textFormat === 'markdown'
           ? stripRichTextToPlain(last.text)
           : stripMentionTokens(last.text)) || attachFallback;
-  return <span className="truncate text-xs text-muted-foreground">{text}</span>;
+  return (
+    <span className="line-clamp-2 break-words text-[13px] leading-[1.35] text-muted-foreground md:line-clamp-none md:truncate md:text-xs md:leading-normal">
+      {text}
+    </span>
+  );
 }
 export function ConversationList({
   conversations,
@@ -204,7 +212,8 @@ export function ConversationList({
             // все подсветки списка стоят на одной вертикали. Ритм текста единый
             // (mx + border + px = 1rem обычной строки px-4): аватары и время
             // вне рамки и внутри — на одной вертикали на любом шаге --ui-scale.
-            'flex items-center gap-3 rounded-lg py-2.5 text-left transition-colors hover:bg-accent/40',
+            // На телефоне строки просторнее (аватар 48px, превью в 2 строки, #1283); на ПК — компактный ритм.
+            'flex items-start gap-3 rounded-lg py-3 text-left transition-colors hover:bg-accent/40 md:items-center md:py-2.5',
             inPinnedArea
               ? 'w-full rounded-[calc(var(--radius-xl)-1px)] px-[calc(0.75rem-1px)]'
               : // Ширина = 100% минус боковые поля 5px: кнопка — inline-level
@@ -218,13 +227,13 @@ export function ConversationList({
           <ConversationAvatar
             conversation={conversation}
             meId={meId}
-            className="size-9"
+            className="size-12 md:size-9"
             presenceRing={active ? 'accent' : 'card'}
           />
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline justify-between gap-2">
               <span className="flex min-w-0 items-center gap-1">
-                <span className="truncate text-sm font-medium">
+                <span className="truncate text-[15px] leading-snug font-medium md:text-sm md:leading-normal">
                   {conversationTitle(conversation, meId)}
                 </span>
                 {/* Собеседника нет на месте (#1097): значок причины справа от
@@ -285,7 +294,7 @@ export function ConversationList({
                 </span>
               ) : null}
             </span>
-            <span className="mt-0.5 flex items-center justify-between gap-2">
+            <span className="mt-0.5 flex items-start justify-between gap-2 md:items-center">
               <RowPreview conversation={conversation} />
               {/* «Посмотреть позже» прячет счётчик до нового сообщения. */}
               {conversation.unreadCount > 0 && !conversation.snoozed ? (

@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react';
-import { ListTodo, Mail, MessageSquare } from 'lucide-react';
+import { Bot, ListTodo, Mail, MessageSquare } from 'lucide-react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useAssistantStore } from '../../features/assistant/model/assistant-store.js';
+import { useAssistantEnabled } from '../../features/assistant/model/use-assistant-enabled.js';
 import { useLetterCounters } from '../../shared/api/letters-counters.js';
 import { useModuleEnabled } from '../../shared/api/module-available.js';
 import { useTaskCounters } from '../../shared/api/tasks-counters.js';
@@ -36,10 +38,10 @@ function scrollActiveContentToTop(): void {
 }
 
 /**
- * Мобильная нижняя панель навигации в зоне большого пальца (ровно 4 пункта, #1283):
- * Задачи (бейдж) · Письма (бейдж) · Чаты (бейдж) · Меню (аватар сотрудника).
+ * Мобильная нижняя панель навигации в зоне большого пальца (5 пунктов, #1283):
+ * Задачи (бейдж) · Письма (бейдж) · Nodus (ИИ по центру) · Чаты (бейдж) · Меню (аватар).
  * Страница «Главная» на телефоне отключена — старт сразу в «Чатах».
- * - Учитывает `safe-area-inset-bottom` (минимум 8px).
+ * - Учитывает `safe-area-inset-bottom` (минимум 4px).
  * - При открытой клавиатуре прячется через `html[data-keyboard-open] [data-mobile-bottom-nav]`.
  * - Одинаковый `font-medium` в активном/неактивном состояниях (`Δx = 0px`, `Δh = 0px`),
  *   зона касания каждой вкладки ≥ `44×44 px`, 0 обрезанных подписей на `360px`.
@@ -48,6 +50,9 @@ export function MobileBottomNav() {
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const menuOpen = pathname === '/menu';
+  const assistantEnabled = useAssistantEnabled();
+  const assistantOpen = useAssistantStore((s) => s.open);
+  const setAssistantOpen = useAssistantStore((s) => s.setOpen);
   const hasCards = useRouterState({
     select: (s) => Boolean((s.location.search as { cards?: unknown } | undefined)?.cards),
   });
@@ -85,13 +90,24 @@ export function MobileBottomNav() {
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
   );
 
-  const items = [
+  type NavRouteItem = {
+    id: string;
+    to: '/tasks' | '/letters' | '/chat';
+    label: string;
+    icon: typeof ListTodo;
+    active: boolean;
+    badge: number;
+    visible: boolean;
+  };
+
+  const leftItems: NavRouteItem[] = [
     {
       id: 'tasks',
       to: '/tasks' as const,
       label: ui.mobile.nav.tasks,
       icon: ListTodo,
       active:
+        !assistantOpen &&
         !menuOpen &&
         (pathname === '/tasks' ||
           pathname.startsWith('/tasks/') ||
@@ -105,22 +121,75 @@ export function MobileBottomNav() {
       to: '/letters' as const,
       label: ui.mobile.nav.letters,
       icon: Mail,
-      active: !menuOpen && (pathname === '/letters' || pathname.startsWith('/letters/')),
+      active:
+        !assistantOpen &&
+        !menuOpen &&
+        (pathname === '/letters' || pathname.startsWith('/letters/')),
       badge: letterCounters?.actionRequired ?? 0,
       visible: lettersEnabled,
     },
+  ].filter((item) => item.visible);
+
+  const rightItems: NavRouteItem[] = [
     {
       id: 'chat',
       to: '/chat' as const,
       label: ui.mobile.nav.chat,
       icon: MessageSquare,
-      active: !menuOpen && (pathname === '/chat' || pathname.startsWith('/chat/')),
+      active:
+        !assistantOpen && !menuOpen && (pathname === '/chat' || pathname.startsWith('/chat/')),
       badge: chatUnread?.total ?? 0,
       visible: chatEnabled,
     },
   ].filter((item) => item.visible);
 
-  const menuActive = menuOpen || isSecondaryRoute;
+  const menuActive = !assistantOpen && (menuOpen || isSecondaryRoute);
+
+  const renderRouteButton = (item: NavRouteItem) => {
+    const Icon = item.icon;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        aria-current={item.active ? 'page' : undefined}
+        onClick={() => {
+          if (assistantOpen) {
+            setAssistantOpen(false);
+            if (pathname === item.to && !hasCards) return;
+          }
+          // Открытая карточка закрывается тапом по своему же разделу.
+          if (item.active && pathname === item.to && !hasCards) {
+            scrollActiveContentToTop();
+            return;
+          }
+          void navigate({ to: item.to });
+        }}
+        className={cn(
+          'relative flex min-h-[62px] min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 transition-colors',
+          item.active ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+        )}
+      >
+        <span className="relative flex size-7 items-center justify-center">
+          <Icon aria-hidden className="size-[26px]" strokeWidth={item.active ? 2.1 : 1.8} />
+          {item.badge > 0 ? (
+            <span
+              aria-label={`${item.label}: ${item.badge}`}
+              data-mobile-nav-count=""
+              className={cn(
+                'absolute top-0 left-full ml-px grid place-items-center rounded-full bg-danger font-mono text-[10px] leading-none font-semibold text-destructive-foreground tabular-nums',
+                item.badge > 99 ? 'size-[20px]' : 'size-4',
+              )}
+            >
+              {formatBadgeCount(item.badge)}
+            </span>
+          ) : null}
+        </span>
+        <span className="text-[13px] leading-tight font-medium whitespace-nowrap">
+          {item.label}
+        </span>
+      </button>
+    );
+  };
 
   return (
     <nav
@@ -132,54 +201,41 @@ export function MobileBottomNav() {
       // резкой горизонтальной линией, создавая видимость отдельного прямоугольника.
       className="z-40 flex shrink-0 items-stretch bg-transparent pb-[max(env(safe-area-inset-bottom,0px),4px)]"
     >
-      {items.map((item) => {
-        const Icon = item.icon;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            aria-current={item.active ? 'page' : undefined}
-            onClick={() => {
-              // Открытая карточка закрывается тапом по своему же разделу.
-              if (item.active && pathname === item.to && !hasCards) {
-                scrollActiveContentToTop();
-                return;
-              }
-              void navigate({ to: item.to });
-            }}
-            className={cn(
-              'relative flex min-h-[62px] min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 transition-colors',
-              item.active ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <span className="relative flex size-7 items-center justify-center">
-              <Icon aria-hidden className="size-[26px]" strokeWidth={item.active ? 2.1 : 1.8} />
-              {item.badge > 0 ? (
-                <span
-                  aria-label={`${item.label}: ${item.badge}`}
-                  data-mobile-nav-count=""
-                  className={cn(
-                    'absolute top-0 left-full ml-px grid place-items-center rounded-full bg-danger font-mono text-[10px] leading-none font-semibold text-destructive-foreground tabular-nums',
-                    item.badge > 99 ? 'size-[20px]' : 'size-4',
-                  )}
-                >
-                  {formatBadgeCount(item.badge)}
-                </span>
-              ) : null}
-            </span>
-            <span className="text-[13px] leading-tight font-medium whitespace-nowrap">
-              {item.label}
-            </span>
-          </button>
-        );
-      })}
+      {leftItems.map(renderRouteButton)}
+
+      {/* Центральная кнопка ИИ-ассистента «Nodus» (#1283): открывает отдельное плавающее окно */}
+      {assistantEnabled ? (
+        <button
+          type="button"
+          aria-current={assistantOpen ? 'page' : undefined}
+          onClick={() => setAssistantOpen(!assistantOpen)}
+          className={cn(
+            'relative flex min-h-[62px] min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 transition-colors',
+            assistantOpen ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+          )}
+        >
+          <span className="relative flex size-7 items-center justify-center">
+            <Bot aria-hidden className="size-[26px]" strokeWidth={assistantOpen ? 2.1 : 1.8} />
+          </span>
+          <span className="text-[13px] leading-tight font-medium whitespace-nowrap">
+            {ui.mobile.nav.nodus}
+          </span>
+        </button>
+      ) : null}
+
+      {rightItems.map(renderRouteButton)}
 
       <button
         type="button"
         aria-current={menuActive ? 'page' : undefined}
-        onClick={() =>
-          menuOpen && !hasCards ? scrollActiveContentToTop() : void navigate({ to: '/menu' })
-        }
+        onClick={() => {
+          if (assistantOpen) {
+            setAssistantOpen(false);
+            if (menuOpen && !hasCards) return;
+          }
+          if (menuOpen && !hasCards) scrollActiveContentToTop();
+          else void navigate({ to: '/menu' });
+        }}
         className={cn(
           'relative flex min-h-[62px] min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 transition-colors',
           menuActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
