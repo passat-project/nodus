@@ -7,18 +7,20 @@ export const BOTTOM_MARGIN_PX = 24;
 export const BOTTOM_SHEET_SELECTOR =
   '[data-mobile-form],[data-mobile-form-actions],[data-slot="sheet-content"][data-side="bottom"],[data-mobile-sheet="true"]';
 
-/** Находит ближайший внутренний вертикальный скролл-контейнер поля (не `html`/`body`). */
+/**
+ * Находит контейнер, который надо прокрутить к полю (не `html`/`body`).
+ * Внутри формы/шторки это всегда её тело `[data-mobile-form-body]`: у поля описания свой
+ * внутренний скролл редактора, и раньше прокручивался он, а не форма — поле оставалось под
+ * клавиатурой (#1283). Вне форм — ближайший реально прокручиваемый предок.
+ */
 export function findScrollParent(field: HTMLElement): HTMLElement | null {
+  const body = field.closest<HTMLElement>('[data-mobile-form-body]');
+  if (body) return body;
   for (let el = field.parentElement; el; el = el.parentElement) {
     if (el === document.body || el === document.documentElement) break;
     const style = window.getComputedStyle(el);
     const scrollableY = style.overflowY === 'auto' || style.overflowY === 'scroll';
-    if (
-      scrollableY &&
-      (el.scrollHeight > el.clientHeight + 2 || el.hasAttribute('data-mobile-form-body'))
-    ) {
-      return el;
-    }
+    if (scrollableY && el.scrollHeight > el.clientHeight + 2) return el;
   }
   return null;
 }

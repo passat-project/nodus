@@ -14,7 +14,6 @@ function makeSheet(offsetTop: number, height: number) {
   Object.defineProperty(sheet, 'offsetHeight', { configurable: true, value: height });
   const body = document.createElement('div');
   body.setAttribute('data-mobile-form-body', '');
-  body.style.paddingBottom = '12px';
   const input = document.createElement('input');
   body.appendChild(input);
   sheet.appendChild(body);
@@ -76,33 +75,43 @@ describe('mobile-field-autoscroll', () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
-  it('не вмешивается в композер чата (data-mobile-keyboard-safe)', () => {
-    const composer = document.createElement('form');
-    composer.setAttribute('data-mobile-keyboard-safe', '');
-    const input = document.createElement('textarea');
-    composer.appendChild(input);
-    document.body.appendChild(composer);
+  it('прокручивает тело формы, а не внутренний скролл редактора описания', () => {
+    const { body } = makeSheet(0, 600);
+    const editorScroll = document.createElement('div');
+    editorScroll.style.overflowY = 'auto';
+    const editable = document.createElement('div');
+    editable.contentEditable = 'true';
+    editorScroll.appendChild(editable);
+    body.appendChild(editorScroll);
+    body.style.overflowY = 'auto';
+    const scrollTo = vi.fn();
+    body.scrollTo = scrollTo as unknown as HTMLElement['scrollTo'];
+    body.getBoundingClientRect = () =>
+      ({ top: 60, bottom: 560, height: 500, left: 0, right: 390, width: 390 }) as DOMRect;
+    editable.getBoundingClientRect = () =>
+      ({ top: 420, bottom: 520, height: 100, left: 16, right: 374, width: 358 }) as DOMRect;
 
-    expect(scrollFocusedFieldIntoView(input)).toBe(false);
+    expect(scrollFocusedFieldIntoView(editable, { visibleBottom: 400 })).toBe(true);
+    expect(scrollTo).toHaveBeenCalled();
   });
 
-  it('короткую шторку фиксирует по верху, поднимает сразу по тапу и подстраивает только к устоявшейся клавиатуре', () => {
+  it('короткую шторку клавиатура толкает вверх: сразу по тапу, затем один раз к устоявшейся высоте', () => {
     vi.useFakeTimers();
     let layout = 800;
     const controller = createSheetKeyboardController({ layoutHeight: () => layout, pan: () => 0 });
     const { sheet, input } = makeSheet(560, 240);
 
-    // Тап: клавиатуры ещё нет — шторка прибита по верхней кромке и сразу едет вверх по оценке (448).
+    // Тап: клавиатуры ещё нет — шторка прибита по верху и сразу едет над ожидаемой кромкой (448).
     controller.focusIn(input, false, null);
     expect(sheet.style.getPropertyValue('top')).toBe('560px');
     expect(sheet.style.getPropertyValue('bottom')).toBe('auto');
-    expect(sheet.style.getPropertyValue('height')).toBe('240px');
     expect(sheet.style.getPropertyValue('translate')).toBe('0 -352px');
+    expect(sheet.style.getPropertyValue('height')).toBe('240px');
 
-    // Нижняя панель браузера спряталась (страница выросла) — шторка не двигается.
+    // Нижняя панель браузера спряталась (страница выросла) — шторку это не двигает.
     layout = 856;
     controller.sync(null);
-    expect(sheet.style.getPropertyValue('top')).toBe('560px');
+    expect(sheet.style.getPropertyValue('translate')).toBe('0 -352px');
 
     // Перелёт замера (430) сменяется устоявшимся значением (480): применяется только последнее.
     controller.sync(430);
@@ -110,33 +119,31 @@ describe('mobile-field-autoscroll', () => {
     vi.advanceTimersByTime(100);
     expect(sheet.style.getPropertyValue('translate')).toBe('0 -320px');
 
-    // Клавиатура скрылась: шторка опускается, а отпускается после возврата панели браузера.
+    // Клавиатура скрылась: шторка плавно опускается и отпускается после возврата панели браузера.
     controller.sync(null);
-    expect(sheet.style.getPropertyValue('translate')).toBe('0 0');
-    expect(sheet.style.getPropertyValue('top')).toBe('560px');
+    expect(sheet.style.getPropertyValue('translate')).toBe('0 0px');
     layout = 800;
-    controller.sync(null);
-    expect(sheet.style.getPropertyValue('top')).toBe('');
+    vi.advanceTimersByTime(300);
     expect(controller.isLocked()).toBe(false);
+    expect(sheet.style.getPropertyValue('top')).toBe('');
 
-    // Следующий тап поднимает шторку сразу на запомненную высоту клавиатуры — без второго скачка.
+    // Следующий тап поднимает шторку сразу на запомненную высоту — одним движением.
     controller.focusIn(input, false, null);
     expect(sheet.style.getPropertyValue('translate')).toBe('0 -320px');
     controller.release();
   });
 
-  it('высокую форму не двигает: только запас снизу у тела под клавиатуру', () => {
+  it('высокую форму ужимает до места над клавиатурой, не уводя шапку за экран', () => {
     const controller = createSheetKeyboardController({ layoutHeight: () => 800, pan: () => 0 });
-    const { sheet, body, input } = makeSheet(100, 700);
+    const { sheet, input } = makeSheet(20, 780);
 
     controller.focusIn(input, true, 480);
-    expect(sheet.style.getPropertyValue('translate')).toBe('0 0');
-    expect(sheet.style.getPropertyValue('top')).toBe('100px');
-    // Перекрытие 800 - 480 = 320 + запас 24 + исходные 12 = 356px.
-    expect(body.style.paddingBottom).toBe('356px');
+    // Верх остаётся у безопасного отступа (12px), низ встаёт на клавиатуру: высота 468px.
+    expect(sheet.style.getPropertyValue('height')).toBe('468px');
+    expect(sheet.style.getPropertyValue('translate')).toBe('0 -8px');
 
     controller.release();
     expect(sheet.style.getPropertyValue('height')).toBe('');
-    expect(body.style.paddingBottom).toBe('12px');
+    expect(sheet.style.getPropertyValue('translate')).toBe('');
   });
 });
