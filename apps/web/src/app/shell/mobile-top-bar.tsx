@@ -78,9 +78,12 @@ export function MobileTopBar({ onSearch }: { onSearch?: () => void }) {
             aria-label={ui.topbar.smartSearch}
             className="size-11 text-muted-foreground hover:bg-accent hover:text-foreground"
           >
-            <Search className="size-5" />
+            {/* Лупа и колокольчик — один размер 20px и одна толщина линии 1.75 (#1283). */}
+            <Search className="size-5" strokeWidth={1.75} />
           </Button>
-          {notificationsEnabled ? <NotificationsBellButton className="size-11" /> : null}
+          {notificationsEnabled ? (
+            <NotificationsBellButton className="size-11" iconClassName="size-5" />
+          ) : null}
         </div>
       </div>
     </header>

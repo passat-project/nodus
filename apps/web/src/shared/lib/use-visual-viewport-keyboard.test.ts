@@ -11,6 +11,7 @@ import {
 describe('use-visual-viewport-keyboard', () => {
   afterEach(() => {
     document.documentElement.style.removeProperty('--keyboard-inset');
+    document.documentElement.style.removeProperty('--shell-keyboard-inset');
     document.documentElement.style.removeProperty('--visual-viewport-height');
     delete document.documentElement.dataset.keyboardOpen;
     delete document.documentElement.dataset.mobileShell;
@@ -139,6 +140,8 @@ describe('use-visual-viewport-keyboard', () => {
       for (const cb of listeners.get('resize') ?? []) cb();
     });
     expect(document.documentElement.style.getPropertyValue('--keyboard-inset')).toBe('334px');
+    // Фокус не в шторке — клавиатура относится к оболочке (композер чата).
+    expect(document.documentElement.style.getPropertyValue('--shell-keyboard-inset')).toBe('334px');
     expect(document.documentElement.style.getPropertyValue('--visual-viewport-height')).toBe(
       '510px',
     );

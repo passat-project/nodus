@@ -5,8 +5,9 @@
     --mobile-ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
     --mobile-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   }
+  /* data-keyboard-open ставится, только когда поле в оболочке (не в шторке) — #1283. */
   html[data-keyboard-open]:not([data-desktop-shell]) {
-    --mobile-nav-h: var(--keyboard-inset, 0px);
+    --mobile-nav-h: var(--shell-keyboard-inset, 0px);
   }
 
   html:not([data-desktop-shell]) [data-slot='switch'] {
@@ -163,6 +164,15 @@
     ):not([data-compact-btn]) {
     min-height: 48px;
     max-width: 100%;
+  }
+
+  /* Выпадающий список под подписью в окнах и шторках — на всю ширину (#1283):
+     фиксированные десктопные ширины (w-56 и т.п.) оставляли пустоту справа. */
+  html:not([data-desktop-shell])
+    :is([data-mobile-form], [data-mobile-form-actions], [data-slot='sheet-content'])
+    label
+    > [data-slot='select-trigger'] {
+    width: 100%;
   }
 
   /* Глобальная сенсорная сетка телефона (#1283): палец, а не курсор. */

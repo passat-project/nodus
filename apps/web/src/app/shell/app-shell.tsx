@@ -261,7 +261,9 @@ export function AppShell() {
         <div
           className={cn(
             'flex flex-col overflow-hidden bg-background',
-            isMobile ? 'h-dvh pb-[var(--keyboard-inset,0px)]' : 'h-screen',
+            // Отступ под клавиатуру — только когда поле в самой оболочке (композер чата, карточка):
+            // клавиатура из шторки не сжимает приложение под ней (#1283).
+            isMobile ? 'h-dvh pb-[var(--shell-keyboard-inset,0px)]' : 'h-screen',
           )}
         >
           {/* Панель безрамочного окна (#1038): первая строка окна над всей

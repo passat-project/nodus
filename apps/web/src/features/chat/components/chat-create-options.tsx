@@ -1,6 +1,7 @@
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { ui, type ConversationMemberRole } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import {
   Select,
@@ -12,6 +13,8 @@ import {
 import { Textarea } from '@nodus/ui/components/textarea';
 import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
+
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 
 type PermKey = 'addMembers' | 'removeMembers' | 'changeInfo' | 'post' | 'manageSettings';
 
@@ -45,7 +48,9 @@ function RoleSelect({
     <label className="flex flex-col gap-1.5">
       <span className="text-xs font-medium text-muted-foreground">{PERM_LABELS[permKey]}</span>
       <Select value={value} onValueChange={(role) => onChange(role as ConversationMemberRole)}>
-        <SelectTrigger className="w-56">
+        {/* Подпись сверху, список под ней — на всю ширину окна, без пустоты справа;
+            на десктопе прежние компактные 224px (#1283). */}
+        <SelectTrigger className="w-full sm:w-56">
           <SelectValue />
         </SelectTrigger>
         <SelectContent position="popper" align="end" sideOffset={4}>
@@ -135,6 +140,7 @@ export function ChatCreateOptions({
   permissions: typeof DEFAULT_PERMISSIONS;
   setPermissions: (v: typeof DEFAULT_PERMISSIONS) => void;
 }) {
+  const isMobile = useIsMobile();
   return (
     <>
       <CreateSection title={ui.chat.chatSettingsSection}>
@@ -175,13 +181,26 @@ export function ChatCreateOptions({
           <span className="text-xs font-medium text-muted-foreground">
             {ui.chat.moderatorsLabel}
           </span>
-          <button
-            type="button"
-            onClick={() => toast(ui.chat.actionSoon)}
-            className="w-fit px-1.5 py-1 text-xs font-medium text-info hover:underline"
-          >
-            + {ui.chat.addModerator}
-          </button>
+          {/* Телефон (#1283): полноценная кнопка под палец вместо тонкой текстовой ссылки. */}
+          {isMobile ? (
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-12 w-full justify-start gap-2"
+              onClick={() => toast(ui.chat.actionSoon)}
+            >
+              <Plus aria-hidden />
+              {ui.chat.addModerator}
+            </Button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => toast(ui.chat.actionSoon)}
+              className="w-fit px-1.5 py-1 text-xs font-medium text-info hover:underline"
+            >
+              + {ui.chat.addModerator}
+            </button>
+          )}
         </div>
         {(Object.keys(DEFAULT_PERMISSIONS) as PermKey[]).map((key) => (
           <RoleSelect
