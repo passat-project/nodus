@@ -65,8 +65,11 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri
 
+      # Ставим зависимости только дерева десктопа (@nodus/desktop + contracts/ui):
+      # серверные нативные пакеты (argon2 из apps/api) оболочке не нужны и
+      # ломают postinstall на windows-runner (node-gyp-build в pnpm 11).
       - name: Установка зависимостей
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --filter @nodus/desktop...
 
       - name: Контракты → мини-UI оболочки
         run: |

@@ -77,8 +77,11 @@ jobs:
             echo "в дереве должна быть ровно одна версия rustls (#586)"; exit 1
           fi
 
+      # Ставим зависимости только дерева десктопа (@nodus/desktop + contracts/ui):
+      # серверные нативные пакеты (argon2 из apps/api) оболочке не нужны и
+      # ломают postinstall на windows-runner (node-gyp-build в pnpm 11).
       - name: Установка зависимостей
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --filter @nodus/desktop...
 
       - name: Контракты → мини-UI оболочки
         run: |
