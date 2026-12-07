@@ -6,213 +6,34 @@ import {
   customFieldValuesInputSchema,
   customFieldValuesPatchSchema,
   customFieldValuesSchema,
-  isCustomFieldValueFilled,
-  type CustomFieldValues,
 } from '../custom-fields/custom-field-values.js';
-import {
-  fieldFormSlotSchema,
-  formSlots,
-  isFieldFormSlot,
-  type FieldFormSlot,
-} from '../custom-fields/field-form.schemas.js';
 import { customFieldFormulasSchema } from '../custom-fields/formula-api.schemas.js';
-import { refineAttributeElements } from '../forms/attribute-form.js';
-import {
-  FORM_LAYOUT_LIMITS,
-  formDecorSchema,
-  formHeightSchema,
-  formWidthSchema,
-  type FormDecor,
-} from '../forms/form-layout.js';
 import { userRefSchema } from '../directory/user-ref.schema.js';
-import { processTypeIconSchema } from '../workflows/process-type.schemas.js';
+import { pinnedCardTabsSchema } from '../views/card-tabs.schemas.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
+import {
+  projectColorSchema,
+  projectMembershipKindSchema,
+  projectObserverKindSchema,
+  projectParticipantSourceSchema,
+  projectStatusSchema,
+  projectVisibilitySchema,
+} from './project-primitives.schemas.js';
+import {
+  projectArchivedFilterSchema,
+  projectSortDirSchema,
+  projectSortFieldSchema,
+  projectStageSchema,
+} from './project-stage.schemas.js';
+
+export * from './project-primitives.schemas.js';
+export * from './project-type-form.schemas.js';
+export * from './project-catalog.schemas.js';
 
 /**
- * Контракты модуля проектов (#52, ADR-0030): проект = договор (шифр) или
- * «тема» (без шифра); участие двухрежимное (открытый — динамика из задач,
- * секретный — ручной состав), руководство — системные поля
- * Руководитель + Помощники (вердикты владельца 29.10).
+ * Основные контракты модуля проектов (#52, ADR-0030, #856): карточка, список,
+ * состав, запросы создания/правки и смена видимости.
  */
-
-/** Видимость: открытый виден всем, секретный — только участию (+ view_secret). */
-export const projectVisibilitySchema = z.enum(['open', 'secret']);
-export type ProjectVisibility = z.infer<typeof projectVisibilitySchema>;
-
-/** Действует / завершён (метка) / в архиве (заморозка: создание задач — 422). */
-export const projectStatusSchema = z.enum(['active', 'completed', 'archived']);
-export type ProjectStatus = z.infer<typeof projectStatusSchema>;
-
-/** Цвет-идентичность проекта (маркер-плитка в журналах и ссылках). Ключи,
- *  не hex (I15): тон разрешается в categorical-токены --chart-* своей темы. */
-export const projectColorSchema = z.enum(['blue', 'green', 'amber', 'pink', 'sky', 'terra']);
-export type ProjectColor = z.infer<typeof projectColorSchema>;
-
-/** Источник участия (Р2 техплана #52): руководство, динамика задач,
- *  ручное добавление (секретный), вступление/приглашение наблюдателем. */
-export const projectParticipantSourceSchema = z.enum([
-  'manager',
-  'assistant',
-  'task',
-  'member',
-  'observer',
-]);
-export type ProjectParticipantSource = z.infer<typeof projectParticipantSourceSchema>;
-
-/** Ручное участие в секретном проекте: участник (может получать задачи) /
- *  наблюдатель (только просмотр). */
-export const projectMembershipKindSchema = z.enum(['member', 'observer']);
-export type ProjectMembershipKind = z.infer<typeof projectMembershipKindSchema>;
-
-/** Откуда наблюдатель: приглашён руководством / создатель-не-руководитель /
- *  вступил сам («Присоединиться», открытый проект). */
-export const projectObserverKindSchema = z.enum(['invited', 'creator', 'joined']);
-export type ProjectObserverKind = z.infer<typeof projectObserverKindSchema>;
-
-/** Ссылка на проект (задачи, письма, канал). Код nullable — «темы» без шифра. */
-export const projectRefSchema = z.object({
-  id: z.uuid(),
-  code: z.string().min(1).nullable(),
-  name: z.string().min(1),
-  color: projectColorSchema,
-});
-
-export type ProjectRef = z.infer<typeof projectRefSchema>;
-
-/** Форма типа проекта (Р10 #631): слоты атрибутов в состояниях
- *  «скрыто / по желанию / обязательно» — зеркало формы вида папки. Посевной
- *  слот «Шифр» занимает место бывшей политики codeField. */
-export const PROJECT_TYPE_LIMITS = {
-  /** Атрибутов в форме типа (слоты всех состояний). */
-  fields: 30,
-} as const;
-
-/** Системные строки окна проекта (#496, Р3, В16): двигаются, растягиваются
- *  и переименовываются, но не убираются. Порядок — нынешнее окно проекта
- *  (`project-create-dialog.tsx`): после атрибутов типа. Название и тип —
- *  не элементы, всегда первыми. */
-export const PROJECT_SYSTEM_KEYS = [
-  'manager',
-  'assistants',
-  'observers',
-  'portfolio',
-  'visibility',
-  'endDate',
-  'description',
-] as const;
-export const projectSystemKeySchema = z.enum(PROJECT_SYSTEM_KEYS);
-export type ProjectSystemKey = z.infer<typeof projectSystemKeySchema>;
-
-export const projectSystemElementSchema = z
-  .object({
-    kind: z.literal('system'),
-    key: projectSystemKeySchema,
-    /** Подпись строки в окне; null — стандартная. */
-    label: z.string().trim().min(1).max(60).nullable().optional(),
-    width: formWidthSchema.optional(),
-    /** Высота — только у «Описания». */
-    height: formHeightSchema.optional(),
-  })
-  .strict();
-export type ProjectSystemElement = z.infer<typeof projectSystemElementSchema>;
-
-/** Элемент окна проекта: слот атрибута, оформление или системная строка. */
-export const projectTypeFormElementSchema = z.union([
-  fieldFormSlotSchema,
-  formDecorSchema,
-  projectSystemElementSchema,
-]);
-export type ProjectTypeFormElement = FieldFormSlot | FormDecor | ProjectSystemElement;
-
-export function isProjectSystemElement(element: unknown): element is ProjectSystemElement {
-  return (
-    element !== null &&
-    typeof element === 'object' &&
-    (element as { kind?: unknown }).kind === 'system'
-  );
-}
-
-export const projectTypeFormSchema = z
-  .object({
-    fields: z
-      .array(projectTypeFormElementSchema)
-      .max(PROJECT_TYPE_LIMITS.fields + FORM_LAYOUT_LIMITS.decor + PROJECT_SYSTEM_KEYS.length),
-  })
-  .strict()
-  .superRefine((form, ctx) => {
-    refineAttributeElements(form.fields, ctx, {
-      fields: PROJECT_TYPE_LIMITS.fields,
-      decor: FORM_LAYOUT_LIMITS.decor,
-    });
-    const systemKeys = form.fields.filter(isProjectSystemElement).map((element) => element.key);
-    if (new Set(systemKeys).size !== systemKeys.length) {
-      ctx.addIssue({ code: 'custom', path: ['fields'], message: 'duplicate system element' });
-    }
-  });
-export type ProjectTypeForm = z.infer<typeof projectTypeFormSchema>;
-
-/** Умолчание: атрибутов нет (посев миграции добавит «Шифр» и «Заказчик»). */
-export const DEFAULT_PROJECT_TYPE_FORM: ProjectTypeForm = { fields: [] };
-
-/** Толерантное чтение формы типа (`{}`/битое → умолчание). */
-export function projectTypeFormOf(type: { form?: unknown }): ProjectTypeForm {
-  const parsed = projectTypeFormSchema.safeParse(type.form);
-  return parsed.success ? parsed.data : DEFAULT_PROJECT_TYPE_FORM;
-}
-
-/** Недостающие системные строки — в конец, в нынешнем порядке окна (C20):
- *  окно по умолчанию совпадает с сегодняшним. */
-export function withProjectSystemElements(form: ProjectTypeForm): ProjectTypeForm {
-  const present = new Set(form.fields.filter(isProjectSystemElement).map((element) => element.key));
-  const missing = PROJECT_SYSTEM_KEYS.filter((key) => !present.has(key)).map(
-    (key): ProjectSystemElement => ({ kind: 'system', key }),
-  );
-  return missing.length === 0 ? form : { fields: [...form.fields, ...missing] };
-}
-
-/** Эффективная форма типа: только слоты существующих определений (#646),
- *  оформление и все системные строки (#496, C20). Зеркало
- *  `effectiveNodeForm`: удалённый атрибут не должен блокировать создание
- *  проекта required-слотом, которого нет в форме. */
-export function effectiveProjectTypeForm(
-  type: { form?: unknown },
-  definitions: readonly { id: string }[],
-): ProjectTypeForm {
-  const form = projectTypeFormOf(type);
-  const known = new Set(definitions.map((definition) => definition.id));
-  return withProjectSystemElements({
-    fields: form.fields.filter(
-      (element) => !isFieldFormSlot(element) || known.has(element.fieldId),
-    ),
-  });
-}
-
-/** Обязательные слоты формы типа (id атрибутов). */
-export function requiredProjectFields(form: ProjectTypeForm): string[] {
-  return formSlots(form)
-    .filter((slot) => slot.state === 'required')
-    .map((slot) => slot.fieldId);
-}
-
-/** Чего не хватает для формы типа (обязательные слоты после умолчаний):
- *  проверка создания/правки проекта. Отказ — 422 PROJECT_FIELDS_REQUIRED. */
-export function missingProjectFields(
-  form: ProjectTypeForm,
-  input: { customFields?: CustomFieldValues },
-): string[] {
-  return requiredProjectFields(form).filter(
-    (fieldId) => !isCustomFieldValueFilled(input.customFields?.[fieldId]),
-  );
-}
-
-/** Ключи обязательных полей, которые патч очищает (`null`/пусто) — 422
- *  `PROJECT_FIELDS_REQUIRED { reason: 'clear' }` (зеркало папок). */
-export function clearedProjectFields(
-  requiredIds: readonly string[],
-  values: Readonly<Record<string, unknown>>,
-): string[] {
-  return requiredIds.filter((id) => id in values && !isCustomFieldValueFilled(values[id]));
-}
 
 /** Тип проекта — справочник «Автоматизации» (сид: «Договор», «Тема»).
  *  Форма типа — слоты атрибутов (Р10): диалоги проекта показывают только
@@ -253,7 +74,14 @@ export const projectListItemSchema = z.object({
   assistants: z.array(userRefSchema),
   myMembership: projectMyMembershipSchema,
   visibility: projectVisibilitySchema,
+  /** Производное состояние (`active`/`completed`/`archived`) из стадии и архива (#856). */
   status: projectStatusSchema,
+  /** Маршрут типа проекта, по которому движется проект (#856). */
+  workflowId: z.uuid(),
+  /** Текущий статус проекта по маршруту его типа (#856). */
+  stage: projectStageSchema,
+  /** Признак системного архива (ортогонален статусу маршрута, #856). */
+  archivedAt: z.iso.datetime().nullable(),
   type: projectTypeRefSchema.nullable(),
   portfolio: projectGroupRefSchema.nullable(),
   /** Заказчик — контрагент справочника (#460, ADR-0033). */
@@ -288,6 +116,10 @@ export const projectAccessSchema = z.object({
   canPostToChannel: z.boolean(),
   /** Передача руководства (только действующий руководитель). */
   canTransfer: z.boolean(),
+  /** Перенос в системный архив: только у завершённого неархивного проекта (#856). */
+  canArchive: z.boolean(),
+  /** Возврат из системного архива: руководитель или `project.manage` (#856). */
+  canUnarchive: z.boolean(),
 });
 export type ProjectAccess = z.infer<typeof projectAccessSchema>;
 
@@ -301,7 +133,6 @@ export const projectDetailSchema = projectListItemSchema.extend({
   observers: z.array(userRefSchema),
   startDate: z.iso.date().nullable(),
   completedAt: z.iso.datetime().nullable(),
-  archivedAt: z.iso.datetime().nullable(),
   /** Значения атрибутов проекта по id определения (одно определение на
    *  портал; место — тип проекта, #631). */
   customFields: customFieldValuesSchema,
@@ -315,6 +146,8 @@ export const projectDetailSchema = projectListItemSchema.extend({
     nodeCount: z.number().int().min(0),
     hasTaskNodes: z.boolean(),
   }),
+  /** Закреплённые типом проекта вкладки карточки (отфильтрованы сервером по правам, #637). */
+  defaultTabs: pinnedCardTabsSchema.optional(),
   createdAt: z.iso.datetime(),
 });
 
@@ -348,6 +181,23 @@ export const listProjectsQuerySchema = cursorQuerySchema.extend({
   role: projectRoleSchema.optional(),
   visibility: projectVisibilitySchema.optional(),
   status: projectStatusSchema.optional(),
+  /** Фильтр по типу проекта (#856). */
+  typeId: z.uuid().optional(),
+  /** Фильтр по конкретной стадии маршрута (#856). */
+  stageId: z.uuid().optional(),
+  /** Фильтр по набору стадий маршрута (через запятую или массивом, #856). */
+  stageIds: z
+    .preprocess(
+      (value) => (typeof value === 'string' ? value.split(',').filter(Boolean) : value),
+      z.array(z.uuid()).max(50),
+    )
+    .optional(),
+  /** Режим показа архивных проектов (#856): по умолчанию архивные скрыты. */
+  archived: projectArchivedFilterSchema.default('exclude'),
+  /** Поле серверной сортировки списка проектов (#856). */
+  sortBy: projectSortFieldSchema.optional(),
+  /** Направление серверной сортировки списка проектов (#856). */
+  sortDir: projectSortDirSchema.optional(),
   /** Портфель-папка журнала (#559): uuid портфеля либо `none` — проекты без
    *  портфеля (сентинел в URL, отдельного параметра нет). */
   portfolioId: z.uuid().or(z.literal(NO_PORTFOLIO_FILTER)).optional(),
@@ -464,176 +314,3 @@ export const projectSecretPreviewSchema = z.object({
 });
 
 export type ProjectSecretPreview = z.infer<typeof projectSecretPreviewSchema>;
-
-// ===== История проекта (вкладка «История») =====
-
-/** Вид события ленты: создание, правка полей, смена состава, смена статуса.
- *  Источник — outbox `project.*` (I9): лента не дублирует данные, а читает
- *  журнал событий агрегата. */
-export const projectHistoryKindSchema = z.enum([
-  'created',
-  'updated',
-  'participants_changed',
-  'status_changed',
-]);
-export type ProjectHistoryKind = z.infer<typeof projectHistoryKindSchema>;
-
-/** Действие строки состава в истории (#699): добавлен, снят, смена роли. */
-export const projectHistoryMemberActionSchema = z.enum(['added', 'removed', 'role_changed']);
-export type ProjectHistoryMemberAction = z.infer<typeof projectHistoryMemberActionSchema>;
-
-/** Кто и что: действие над участием сотрудника с его ролью до/после. */
-export const projectHistoryMemberSchema = z.object({
-  user: userRefSchema,
-  action: projectHistoryMemberActionSchema,
-  /** Роль до/после: источник участия или null (для added/removed). */
-  from: projectParticipantSourceSchema.nullable(),
-  to: projectParticipantSourceSchema.nullable(),
-});
-
-export type ProjectHistoryMember = z.infer<typeof projectHistoryMemberSchema>;
-
-/** Видимая причина изменения состава (`participants_changed`): ручное
- *  действие руководства, вступление, уход, очистка при смене видимости.
- *  Автоматические пересчёты идут событием `project.roster_synced` и в ленту
- *  не попадают. null — запись старого формата (до #699). */
-export const projectHistoryParticipantsReasonSchema = z.enum([
-  'manual',
-  'join',
-  'leave',
-  'visibility',
-]);
-export type ProjectHistoryParticipantsReason = z.infer<
-  typeof projectHistoryParticipantsReasonSchema
->;
-
-export const projectHistoryEntrySchema = z.object({
-  id: z.uuid(),
-  kind: projectHistoryKindSchema,
-  /** Автор действия; null — системное событие. */
-  actor: userRefSchema.nullable(),
-  createdAt: z.iso.datetime(),
-  /** Изменённые ключи (`updated`): системные ключи и `cf.<id>` атрибутов. */
-  fields: z.array(z.string()),
-  /** Новый статус (`status_changed`). */
-  status: projectStatusSchema.nullable(),
-  /** Люди события (`participants_changed`) — состав изменился у них. */
-  users: z.array(userRefSchema),
-  /** Семантика действий состава (#699): кто, что и в какой роли. Пусто —
-   *  запись старого формата, клиент рендерит прежнюю сводку по `users`. */
-  members: z.array(projectHistoryMemberSchema),
-  /** Причина изменения состава; null — ручная запись старого формата. */
-  reason: projectHistoryParticipantsReasonSchema.nullable(),
-  /** Направление смены видимости, вызвавшей очистку состава
-   *  (`reason='visibility'`); иначе null. */
-  visibility: projectVisibilitySchema.nullable(),
-  /** Значение пересчитал движок формул (#699): лента показывает
-   *  «Автоматически», а не правку человека. */
-  automatic: z.boolean(),
-  /** Название на момент события (`created`). */
-  name: z.string().nullable(),
-});
-
-export type ProjectHistoryEntry = z.infer<typeof projectHistoryEntrySchema>;
-
-// ===== Типы проектов («Автоматизация», право project.setup.manage) =====
-
-export const projectTypeSchema = z.object({
-  id: z.uuid(),
-  name: z.string().min(1),
-  /** Значок и цвет типа — грамматика «Процессов» (#556, вердикт владельца
-   *  02.11): тип узнаётся по плитке в левом списке «Схем проектов». */
-  icon: processTypeIconSchema,
-  color: projectColorSchema,
-  /** Слоты атрибутов типа (Р10 #631): «Шифр» — обычный атрибут в слоте,
-   *  бывший сегмент политики шифра из настроек типа убран. */
-  form: projectTypeFormSchema,
-  /** Допустимые виды папок проекта этого типа (#556, вердикт владельца
-   *  02.11): `null` — все виды справочника; массив — только перечисленные.
-   *  Создание папки и смена вида вне списка — 422
-   *  PROJECT_NODE_KIND_NOT_ALLOWED; существующие папки не ломаются (снятый
-   *  с типа вид живёт у уже созданных папок). */
-  kindIds: z.array(z.uuid()).max(50).nullable(),
-  archivedAt: z.iso.datetime().nullable(),
-});
-
-export type ProjectType = z.infer<typeof projectTypeSchema>;
-
-export const projectTypeCreateBodySchema = z.object({
-  name: z.string().trim().min(1).max(120),
-  icon: processTypeIconSchema.optional(),
-  color: projectColorSchema.optional(),
-  /** Слоты атрибутов нового типа (Р10). */
-  form: projectTypeFormSchema.optional(),
-});
-
-export type ProjectTypeCreateBody = z.infer<typeof projectTypeCreateBodySchema>;
-
-export const projectTypeUpdateBodySchema = z
-  .object({
-    name: z.string().trim().min(1).max(120).optional(),
-    icon: processTypeIconSchema.optional(),
-    color: projectColorSchema.optional(),
-    /** Слоты атрибутов типа — замена целиком (Р10). */
-    form: projectTypeFormSchema.optional(),
-    /** Допустимые виды папок типа (#556): null — все, массив — только эти. */
-    kindIds: z.array(z.uuid()).max(50).nullable().optional(),
-  })
-  .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
-
-export type ProjectTypeUpdateBody = z.infer<typeof projectTypeUpdateBodySchema>;
-
-// ===== Портфели (плоский список) =====
-// Архива у портфеля нет (вердикт владельца 13.11.2026): папка либо есть, либо
-// удалена навсегда (проекты переходят в «Без портфеля»). Поэтому в DTO только
-// идентичность и имя — статусов папки не существует.
-
-export const projectGroupSchema = z.object({
-  id: z.uuid(),
-  name: z.string().min(1),
-});
-
-export type ProjectGroup = z.infer<typeof projectGroupSchema>;
-
-export const projectGroupCreateBodySchema = z.object({
-  name: z.string().trim().min(1).max(120),
-});
-
-export type ProjectGroupCreateBody = z.infer<typeof projectGroupCreateBodySchema>;
-
-export const projectGroupUpdateBodySchema = z
-  .object({
-    name: z.string().trim().min(1).max(120).optional(),
-  })
-  .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
-
-export type ProjectGroupUpdateBody = z.infer<typeof projectGroupUpdateBodySchema>;
-
-/**
- * Счётчики папки-портфеля в журнале (#559): видимый срез проекта по статусам.
- * `portfolioId: null` — строка «Без портфеля». Считает сервер (видимость
- * секретных — I8), клиент не выводит числа из загруженной страницы: журнал
- * листается курсором, счётчик должен быть полным.
- */
-export const projectPortfolioCountSchema = z.object({
-  portfolioId: z.uuid().nullable(),
-  active: z.number().int().min(0),
-  completed: z.number().int().min(0),
-  archived: z.number().int().min(0),
-});
-
-export type ProjectPortfolioCount = z.infer<typeof projectPortfolioCountSchema>;
-
-/** Режим счётчиков папок (#559): «все» или «мои» — тот же срез, что у
- *  журнала, иначе колонка врёт при переключателе «Все / Мои». */
-export const projectPortfolioCountsQuerySchema = z.object({
-  scope: z.enum(['all', 'mine']).default('all'),
-});
-
-export type ProjectPortfolioCountsQuery = z.infer<typeof projectPortfolioCountsQuerySchema>;
-
-// ===== Настройки портала =====
-// Живых настроек портала нет (#738: «видимость новых проектов» удалена —
-// новый проект всегда открытый, если пользователь явно не выбрал иное).
-// Схемы вернутся с первыми реальными разделами окна «Настройки портала»
-// (#276); до тех пор окно не рендерится вовсе.

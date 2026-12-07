@@ -10,7 +10,6 @@ import {
   letterDetailSchema,
   letterRelationCreateBodySchema,
   letterTreeResponseSchema,
-  Permission,
   type AuthUser,
   type LetterDetail,
   type LetterRelationCreateBody,
@@ -21,7 +20,6 @@ import { z } from 'zod';
 import { Audit } from '../../../core/decorators/audit.decorator.js';
 import { GetUser } from '../../../core/decorators/get-user.decorator.js';
 import { RequireFeature } from '../../../core/decorators/require-feature.decorator.js';
-import { RequirePermissions } from '../../../core/decorators/require-permissions.decorator.js';
 import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
@@ -53,9 +51,11 @@ export class LetterRelationsController {
 
   @Post(':id/relations')
   @HttpCode(200)
-  @RequirePermissions(Permission.CORRESPONDENCE_REGISTER)
   @Audit({ action: 'correspondence.letter_relation_link', entity: 'letter' })
-  @ApiOperation({ summary: 'Связать письма: «ответ на»/«вложено в» (замена — replace)' })
+  @ApiOperation({
+    summary:
+      'Связать письма: «ответ на»/«вложено в» (канцелярия всегда; автор — в черновике исходящего)',
+  })
   @ApiOkResponse({ standardSchema: letterDetailSchema })
   @ApiErrors(400, 401, 403, 404, 422)
   @ApiIdempotencyKey()
@@ -73,9 +73,10 @@ export class LetterRelationsController {
 
   @Delete(':id/relations/:relationId')
   @HttpCode(204)
-  @RequirePermissions(Permission.CORRESPONDENCE_REGISTER)
   @Audit({ action: 'correspondence.letter_relation_unlink', entity: 'letter' })
-  @ApiOperation({ summary: 'Снять связь письма (идемпотентно)' })
+  @ApiOperation({
+    summary: 'Снять связь письма (канцелярия всегда; автор — в черновике исходящего)',
+  })
   @ApiNoContentResponse()
   @ApiErrors(400, 401, 403, 404)
   @ApiIdempotencyKey()

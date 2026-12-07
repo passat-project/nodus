@@ -31,6 +31,7 @@ import { AttachedRefsSection } from './attached-refs-section.js';
 import { RegistrationAttributes } from './registration-attributes.js';
 import { DateInput } from './date-input.js';
 import { ReplySuggestion } from './reply-suggestion.js';
+import { SecretProjectHint } from './secret-project-hint.js';
 import { SignerField } from './signer-field.js';
 
 /**
@@ -275,11 +276,14 @@ export function RegistrationFields({
       {projectsAvailable('letters')
         ? row(
             'projectId',
-            <ProjectPicker
-              value={value.projectId ?? undefined}
-              onChange={(projectId) => set({ projectId: projectId ?? null })}
-              ariaLabel={ui.letters.fields.project}
-            />,
+            <>
+              <ProjectPicker
+                value={value.projectId ?? undefined}
+                onChange={(projectId) => set({ projectId: projectId ?? null })}
+                ariaLabel={ui.letters.fields.project}
+              />
+              <SecretProjectHint projectId={value.projectId} />
+            </>,
           )
         : null}
       {attributes.length > 0 ? (

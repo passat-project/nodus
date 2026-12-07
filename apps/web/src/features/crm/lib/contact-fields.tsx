@@ -47,7 +47,18 @@ export const contactFields: DataTableField<ContactPerson>[] = [
     defaultVisible: true,
     defaultWidth: 170,
     minWidth: 120,
-    render: (c) => (c.phone ? <span className={monoCell}>{c.phone}</span> : dash),
+    render: (c) =>
+      c.phone ? (
+        <a
+          href={`tel:${c.phone.replace(/[^+\d]/g, '')}`}
+          onClick={(event) => event.stopPropagation()}
+          className={`${monoCell} text-info hover:underline`}
+        >
+          {c.phone}
+        </a>
+      ) : (
+        dash
+      ),
     sortValue: (c) => c.phone,
   },
   {
@@ -57,7 +68,17 @@ export const contactFields: DataTableField<ContactPerson>[] = [
     defaultWidth: 230,
     minWidth: 140,
     render: (c) =>
-      c.email ? <span className="truncate font-mono text-label-sm">{c.email}</span> : dash,
+      c.email ? (
+        <a
+          href={`mailto:${c.email}`}
+          onClick={(event) => event.stopPropagation()}
+          className="truncate font-mono text-label-sm text-info hover:underline"
+        >
+          {c.email}
+        </a>
+      ) : (
+        dash
+      ),
     sortValue: (c) => c.email,
   },
 ];

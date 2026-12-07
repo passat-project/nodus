@@ -58,7 +58,19 @@ vi.mock('../../../../shared/auth-store.js', () => {
 });
 
 vi.mock('../../../../shared/api/projects-list.js', () => ({
-  projectsKeys: { all: ['projects'], types: () => ['projects'], detail: (id: string) => [id] },
+  projectsKeys: {
+    all: ['projects'],
+    types: () => ['projects'],
+    detail: (id: string) => [id],
+    nodeActions: (projectId: string, nodeId: string) => [
+      'projects',
+      projectId,
+      'nodes',
+      nodeId,
+      'actions',
+    ],
+    nodeActionsAll: (projectId: string) => ['projects', projectId, 'nodes'],
+  },
   useProjectTypes: () => ({ data: TYPES, isLoading: false }),
   useProjectsList: () => ({ data: { items: [], nextCursor: null } }),
   useProjectGroups: () => ({ data: [] }),
@@ -141,6 +153,7 @@ const TYPES: ProjectType[] = [
   {
     id: TYPE_ID,
     name: 'Договор',
+    workflowId: '51000000-0000-4000-8000-000000000001',
     icon: 'file-text',
     color: 'blue',
     kindIds: null,

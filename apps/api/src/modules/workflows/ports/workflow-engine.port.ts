@@ -37,6 +37,16 @@ export interface TransitionExecution {
 export const WORKFLOW_ENGINE = Symbol('WORKFLOW_ENGINE');
 
 export interface WorkflowEnginePort {
+  /** Блокировка записи на транзакцию (#463): правило берёт её ДО проверки
+   *  условий — два одновременных события одной записи сериализуются, и
+   *  второе видит уже новый статус, а не падает на переходе. */
+  lock(tx: TransactionClient, entityId: string, category: ProcessCategory): Promise<void>;
+
+  /** От кого ждут кнопку (#463, ADR-0026 п.2): люди ролей кнопок-переходов
+   *  «действие» текущего статуса и ожидающие отметки сбора; право держателя
+   *  не даёт. Вход проекции «требует моего действия». */
+  awaiting(tx: TransactionClient, entityId: string, category: ProcessCategory): Promise<string[]>;
+
   /** Кнопки маршрута, доступные актору (условия «кто» пройдены; гейты —
    *  с причинами блокировки). */
   available(
@@ -53,6 +63,23 @@ export interface WorkflowEnginePort {
     category: ProcessCategory,
     actor: WorkflowActor,
   ): Promise<WorkflowAction[]>;
+
+  /** Батч-вычисление переходов, действий и доступных коллективных кнопок для страницы (PERF-01). */
+  availableBundleBatch?(
+    tx: TransactionClient,
+    entityIds: readonly string[],
+    category: ProcessCategory,
+    actor: WorkflowActor,
+  ): Promise<
+    Map<
+      string,
+      {
+        transitions: WorkflowTransition[];
+        actions: WorkflowAction[];
+        pressTransitionIds: ReadonlySet<string>;
+      }
+    >
+  >;
 
   /** Выполнить переход: замок, условия, форма окна, гейты (обход — флаг +
    *  причина), смена стадии адаптером, запись журнала. Возвращает целевую
@@ -72,17 +99,25 @@ export interface WorkflowEnginePort {
       /** Завершение раунда сбора (#434): разрешает коллективную кнопку и
        *  обходит обычные условия «кто» — кворум уже собран. Гейты остаются. */
       pressCompletion?: boolean;
+      /** Перевод шагом кнопки или правилом (#634): от имени системы.
+       *  `chain` — наследованная глубина цепочки правил (защита от цикла при `runSteps: true`). */
+      automation?: { depth: number; runSteps: boolean; chain?: number };
     },
   ): Promise<TransitionExecution>;
 
-  /** Нажатие действия (#633): окно и запись журнала, статус не меняется. */
+  /** Нажатие действия (#633, CTR-04): окно, обход гейта, подтверждение пустых вставок номера. */
   pressAction(
     tx: TransactionClient,
     entityId: string,
     category: ProcessCategory,
     actor: WorkflowActor,
     actionId: string,
-    opts?: { form?: TransitionFormInput },
+    opts?: {
+      form?: TransitionFormInput;
+      override?: boolean;
+      reason?: string;
+      confirmEmptyNumberParts?: boolean;
+    },
   ): Promise<{
     actionName: string;
     stageName: string;
@@ -90,6 +125,11 @@ export interface WorkflowEnginePort {
     fields: Record<string, unknown>;
     commentLabel?: string;
     result?: { resultId: string; fileCount: number; messageCount: number };
+    /** Пройденные обходом проверки и причина (для истории действия, #856). */
+    overriddenGates?: string[];
+    overrideReason?: string;
+    /** Действие нажато в обход условий «кто» по админскому праву (#856). */
+    adminBypass?: boolean;
   }>;
 }
 

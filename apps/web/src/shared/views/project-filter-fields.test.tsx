@@ -27,6 +27,22 @@ const server = setupServer(
     urls.push(request.url);
     return HttpResponse.json([PORTFOLIO, SECOND]);
   }),
+  http.get('/api/v1/projects/types', () =>
+    HttpResponse.json([{ id: '11111111-1111-4111-8111-111111111111', name: 'Договор' }]),
+  ),
+  http.get('/api/v1/projects/stages', () =>
+    HttpResponse.json([
+      {
+        id: '51000000-0000-4000-8100-000000000001',
+        name: 'Подготовка',
+        order: 0,
+        systemState: 'active',
+        color: 'neutral',
+        typeId: '11111111-1111-4111-8111-111111111111',
+        typeName: 'Договор',
+      },
+    ]),
+  ),
 );
 
 function makeClient() {
@@ -78,15 +94,20 @@ describe('useProjectFilterDefs: поле «Портфель» (#559)', () => {
     expect(def.match(inPortfolio, PORTFOLIO.id)).toBe(true);
   });
 
-  it('остальные журнальные фильтры на месте: роль, видимость, статус', async () => {
+  it('остальные журнальные фильтры на месте: тип, статус маршрута, архив, роль, видимость', async () => {
     const { result } = hookDefs();
-    await waitFor(() => expect(result.current.length).toBeGreaterThan(0));
+    await waitFor(() => {
+      const stageDef = result.current.find((item) => item.id === 'stageId');
+      expect(stageDef?.options).toHaveLength(1);
+    });
 
     expect(result.current.map((def) => def.id)).toEqual([
       'portfolio',
+      'typeId',
+      'stageId',
+      'archived',
       'role',
       'visibility',
-      'status',
     ]);
   });
 });

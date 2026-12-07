@@ -5,6 +5,7 @@ import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { CustomFieldValue } from '@nodus/contracts';
 import type { FieldDefinitionRow } from './definition.mapper.js';
+import { ensureFieldBindingConfigs } from './definitions-bindings.helpers.js';
 
 const definitionSelect = {
   id: true,
@@ -172,7 +173,7 @@ export class DefinitionsRepository {
   /** Привязка к месту — идемпотентна: повтор не ошибка (Р3). */
   async bindTarget(
     definitionId: string,
-    targetKind: 'process_type' | 'project_type' | 'node_kind',
+    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
     targetId: string,
     tx: TransactionClient,
   ): Promise<void> {
@@ -189,7 +190,7 @@ export class DefinitionsRepository {
    *  разрешено всегда, опубликованные маршруты не блокируются). */
   async unbindTarget(
     definitionId: string,
-    targetKind: 'process_type' | 'project_type' | 'node_kind',
+    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
     targetId: string,
     tx: TransactionClient,
   ): Promise<boolean> {
@@ -203,7 +204,7 @@ export class DefinitionsRepository {
    *  null — формулы нет. Привязки нет — false (404 на уровне сервиса). */
   async setBindingFormula(
     definitionId: string,
-    targetKind: 'process_type' | 'project_type' | 'node_kind',
+    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
     targetId: string,
     ast: Prisma.InputJsonValue | null,
     tx: TransactionClient,
@@ -219,7 +220,7 @@ export class DefinitionsRepository {
    *  `bindings`, формы вида/типа: слот И ЕСТЬ привязка — Р3/Р10). */
   async replaceTargets(
     definitionId: string,
-    targetKind: 'process_type' | 'project_type' | 'node_kind',
+    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
     targetIds: readonly string[],
     tx: TransactionClient,
   ): Promise<void> {
@@ -244,7 +245,7 @@ export class DefinitionsRepository {
    *  трогаются. Один вызов на запись формы (форма и привязки — одна
    *  операция в транзакции записи формы). */
   async syncTargets(
-    targetKind: 'project_type' | 'node_kind',
+    targetKind: 'project_type' | 'node_kind' | 'registry_kind',
     targetId: string,
     fieldIds: readonly string[],
     removedFieldIds: readonly string[],
@@ -260,6 +261,63 @@ export class DefinitionsRepository {
       data: fieldIds.map((definitionId) => ({ definitionId, targetKind, targetId })),
       skipDuplicates: true,
     });
+  }
+
+  /**
+   * Копирует привязки атрибутов с одного места на другое (`project_type`, `node_kind`,
+   * `registry_kind`) вместе с формулами привязки (`defaultFormula`) и автонумерацией
+   * (`numberOnCreate`) — зеркало `ProcessTypesRepository.copyTypeBindings`.
+   */
+  async copyBindings(
+    targetKind: 'project_type' | 'node_kind' | 'registry_kind',
+    fromTargetId: string,
+    toTargetId: string,
+    tx?: TransactionClient,
+  ): Promise<void> {
+    const db = this.db(tx);
+    const rows = await db.fieldBinding.findMany({
+      where: { targetKind, targetId: fromTargetId },
+      select: { definitionId: true, defaultFormula: true, numberOnCreate: true },
+    });
+    if (rows.length === 0) return;
+    await db.fieldBinding.createMany({
+      data: rows.map((row) => ({
+        definitionId: row.definitionId,
+        targetKind,
+        targetId: toTargetId,
+        ...(row.defaultFormula !== null && row.defaultFormula !== undefined
+          ? { defaultFormula: row.defaultFormula as Prisma.InputJsonValue }
+          : {}),
+        numberOnCreate: row.numberOnCreate ?? false,
+      })),
+      skipDuplicates: true,
+    });
+  }
+
+  /** Идемпотентная привязка системных атрибутов к месту (в т.ч. `process_type`,
+   *  #464): добавляет недостающие строки в `field_bindings`, существующие
+   *  и ручные привязки не трогает. */
+  async ensureBindings(
+    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
+    targetId: string,
+    fieldIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<void> {
+    if (fieldIds.length === 0) return;
+    await this.db(tx).fieldBinding.createMany({
+      data: fieldIds.map((definitionId) => ({ definitionId, targetKind, targetId })),
+      skipDuplicates: true,
+    });
+  }
+
+  /** Идемпотентная привязка атрибутов с опциональными `numberOnCreate` и `defaultFormula` (#557). */
+  async ensureBindingConfigs(
+    targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
+    targetId: string,
+    configs: readonly { fieldId: string; numberOnCreate?: boolean; defaultFormula?: unknown }[],
+    tx?: TransactionClient,
+  ): Promise<void> {
+    await ensureFieldBindingConfigs(this.db(tx), targetKind, targetId, configs);
   }
 
   /** Значение глобальной переменной: upsert одной строки (PK = определение);

@@ -7,9 +7,8 @@ import {
   rolesOf,
   toggleRole,
   type RuleFormOwner,
-  type Rules,
 } from '../../../model/transition-rules.js';
-import { useRouteDocStore } from '../../../model/route-doc-store.js';
+import { usePatchRules } from './use-patch-rules.js';
 
 /** Строка с чекбоксом — общая для разделов панели кнопки. */
 export function CheckRow({
@@ -44,15 +43,6 @@ export function CheckRow({
       {children ? <div className="flex min-w-0 flex-col gap-2 pl-6.5">{children}</div> : null}
     </div>
   );
-}
-
-function usePatchRules(owner: RuleFormOwner, kind: 'transition' | 'action' = 'transition') {
-  return (next: Rules) => {
-    if (next === owner.rules) return;
-    const store = useRouteDocStore.getState();
-    if (kind === 'action') store.patchAction(owner.id, { rules: next });
-    else store.patchTransition(owner.id, { rules: next });
-  };
 }
 
 /** «Кто видит»: роли категории. Последнюю роль снять можно, если кнопку

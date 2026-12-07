@@ -30,9 +30,21 @@ export async function stagesCatalog(
       ...(viewerId ? { viewerId } : {}),
     }),
   ]);
-  return entries.map((stage) => ({
+  const knownIds = new Set(entries.map((stage) => stage.id));
+  // #438: если у пользователя есть видимые задачи в стадиях архивных или
+  // скрытых (`config.access.view`) типов, добираем их стадии, чтобы канбан
+  // и счётчик на значке «Задачи» совпадали 1:1.
+  const missingIds = counts.all
+    .filter((c) => c._count._all > 0 && !knownIds.has(c.stageId))
+    .map((c) => c.stageId);
+  const extraStages = missingIds.length > 0 ? await catalog.stagesByIds(missingIds) : [];
+  const allEntries = [
+    ...entries,
+    ...extraStages.map((stage) => ({ ...stage, typeId: undefined, typeName: undefined })),
+  ];
+  return allEntries.map((stage) => ({
     ...stageDto(stage),
-    ...(typeId ? {} : { typeId: stage.typeId, typeName: stage.typeName }),
+    ...(typeId || !stage.typeId ? {} : { typeId: stage.typeId, typeName: stage.typeName }),
     count: counts.all.find((c) => c.stageId === stage.id)?._count._all ?? 0,
     overdueCount: counts.overdue.find((c) => c.stageId === stage.id)?._count._all ?? 0,
   }));

@@ -13,6 +13,8 @@ import { ProjectsService } from './projects.service.js';
 
 export const ID = '00000000-0000-4000-8000-000000000001';
 export const TYPE = '11111111-1111-4111-8111-111111111111';
+export const WORKFLOW = '51000000-0000-4000-8000-000000000001';
+export const STAGE = '51000000-0000-4000-8100-000000000001';
 export const CREATOR = '00000000-0000-4000-8000-0000000000a1';
 export const HIP = '00000000-0000-4000-8000-0000000000a2';
 export const HELPER = '00000000-0000-4000-8000-0000000000a3';
@@ -24,7 +26,7 @@ export function user(id: string, permissions: string[] = []): AuthUser {
 }
 
 export function typeRow(form: { fields: { fieldId: string; state: string }[] } = { fields: [] }) {
-  return { id: TYPE, name: 'Договор', form };
+  return { id: TYPE, name: 'Договор', workflowId: WORKFLOW, form, defaultTabsJson: [] };
 }
 
 export function row(overrides: Record<string, unknown> = {}): ProjectRow {
@@ -37,6 +39,10 @@ export function row(overrides: Record<string, unknown> = {}): ProjectRow {
     description: '',
     color: 'blue',
     typeId: TYPE,
+    workflowId: WORKFLOW,
+    stageId: STAGE,
+    systemState: 'backlog',
+    stateChangedAt: new Date('2026-10-01T10:00:00.000Z'),
     portfolioId: null,
     clientId: null,
     managerId: CREATOR,
@@ -161,6 +167,18 @@ export function makeProjectsServiceKit() {
         kit.formulaRecalc as never,
         { planOnCreate: async () => ({ ok: true, issue: async () => ({}) }) } as never,
         { secretPreview: vi.fn() } as never,
+        {
+          initialStageOf: vi.fn(async () => ({
+            id: STAGE,
+            workflowId: WORKFLOW,
+            name: 'Подготовка',
+            color: 'gray',
+            sortOrder: 0,
+            systemState: 'backlog',
+            outcome: null,
+            isInitial: true,
+          })),
+        } as never,
       );
     },
   };

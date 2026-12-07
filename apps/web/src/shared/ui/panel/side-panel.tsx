@@ -26,24 +26,28 @@ function overlayOpen(): boolean {
  * двигается, край холста его просто обрезает. Обёртка монтирована всегда
  * (w-0), класс раскрытия — после двух кадров (`useFrameReady`): первое
  * открытие после перезагрузки тоже плавное (закон выдвижных поверхностей).
- * Прокрутка только вертикальная. Esc: сначала «назад» из раздела, потом
- * закрыть.
+ * Прокрутка только вертикальная. Esc закрывает панель (если не открыт
+ * оверлей). Вложенных страниц у панели нет (#1076): настройка разделов —
+ * окно по центру, панель — навигация.
  */
 export function SidePanel({
   open,
   title,
   leading,
-  onClose,
   onBack,
+  backLabel,
+  onClose,
   children,
 }: {
   open: boolean;
   title: string;
   /** Плитка идентичности перед заголовком (значок сущности в цвете). */
   leading?: React.ReactNode;
-  onClose: () => void;
-  /** Раздел внутри панели: стрелка «назад» в шапке (и первый Esc). */
+  /** Кнопка «Назад» слева в шапке на одной линии с заголовком и крестиком. */
   onBack?: () => void;
+  /** Подпись кнопки «Назад» для тултипа и скринридера. */
+  backLabel?: string;
+  onClose: () => void;
   children: React.ReactNode;
 }) {
   const ready = useFrameReady();
@@ -53,12 +57,11 @@ export function SidePanel({
     const handler = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || overlayOpen()) return;
       event.preventDefault();
-      if (onBack) onBack();
-      else onClose();
+      onClose();
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [open, onBack, onClose]);
+  }, [open, onClose]);
 
   return (
     <div
@@ -80,8 +83,8 @@ export function SidePanel({
               size="icon"
               className="shrink-0 hover:bg-accent"
               onClick={onBack}
-              aria-label={ui.common.back}
-              title={ui.common.back}
+              aria-label={backLabel ?? ui.common.back}
+              title={backLabel ?? ui.common.back}
             >
               <ArrowLeft />
             </Button>

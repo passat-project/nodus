@@ -19,7 +19,10 @@ const EMPLOYEE = {
 const row = (registeredAt: Date | null): LetterDetailRow =>
   ({
     id: LETTER,
+    direction: 'incoming',
+    systemState: 'backlog',
     registeredAt,
+    deletedAt: null,
     addresseeId: null,
     counterpartyId: null,
   }) as unknown as LetterDetailRow;
@@ -27,6 +30,7 @@ const row = (registeredAt: Date | null): LetterDetailRow =>
 function setup(letter: LetterDetailRow) {
   const repo = {
     lock: vi.fn(async () => void 0),
+    findDetailById: vi.fn(async () => letter),
     attachments: vi.fn(async () => [] as { id: string; role: string; inline: boolean }[]),
     setMainRoles: vi.fn(async () => void 0),
   };
@@ -101,6 +105,18 @@ describe('выбор основного документа звездой («О�
   it('не-канцелярия не выбирает', async () => {
     const { service } = setup(row(null));
     await expect(service.set(EMPLOYEE, LETTER, 'x')).rejects.toMatchObject({
+      code: 'LETTER_NOT_EDITABLE',
+    });
+  });
+
+  it('исходящее вне черновика (#464 security): выбор основного документа заморожен даже до регистрации', async () => {
+    const activeOutgoing = {
+      ...row(null),
+      direction: 'outgoing',
+      systemState: 'active',
+    } as unknown as LetterDetailRow;
+    const { service } = setup(activeOutgoing);
+    await expect(service.set(REGISTRAR, LETTER, 'x')).rejects.toMatchObject({
       code: 'LETTER_NOT_EDITABLE',
     });
   });

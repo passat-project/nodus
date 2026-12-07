@@ -160,9 +160,10 @@ export function KbTreeBranchView({
       {hasChildren ? (
         <button
           type="button"
+          data-compact-btn=""
           onClick={() => onToggleCollapse(item.id)}
           aria-label={isExpanded ? ui.nav.collapse : ui.nav.expand}
-          className="mt-2 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+          className="mt-2 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground max-md:mt-1 max-md:size-7"
         >
           {isExpanded ? (
             <ChevronDown className="size-3.5" />

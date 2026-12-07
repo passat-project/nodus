@@ -1,6 +1,7 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import type {
   FileAccessContributor,
   FileAccessDecision,
@@ -10,14 +11,12 @@ import {
   type RoleMembershipReader,
 } from '../../../core/ports/role-membership.port.js';
 import { canViewLetter } from '../access/letter-access.js';
-import { LettersRepository } from '../letters/letters.repository.js';
+import { LetterAttachmentsRepository } from '../letters/letter-attachments.repository.js';
 
 /**
- * Контрибьютор прав файлов писем (#55, B5/F1): файл виден, если видимо
- * письмо, в котором он лежит (та же функция видимости, Р7 — незарегистрированное
- * видят только держатели `correspondence.register`). Правка запрещена
- * всегда: входящий документ неизменяем (`canEdit:false`, #466 подпись —
- * через исходящие #464).
+ * Контрибьютор прав файлов писем (#55, B5/F1; #464 — заморозка черновика):
+ * файл виден, если видимо письмо, в котором он лежит. Правка в ONLYOFFICE
+ * разрешена только в черновике исходящего автору и участникам обсуждения.
  */
 @Injectable()
 export class LetterFileAccess implements FileAccessContributor {
@@ -26,13 +25,18 @@ export class LetterFileAccess implements FileAccessContributor {
   readonly fileAccessContext = LetterFileAccess.fileAccessContext;
 
   constructor(
-    private readonly letters: LettersRepository,
+    private readonly attachments: LetterAttachmentsRepository,
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
+    @Optional() private readonly featureFlags?: FeatureFlagService,
   ) {}
 
   async check(fileId: string, userId: string): Promise<FileAccessDecision | null> {
-    const letters = await this.letters.visibilityByFile(fileId);
+    const letters = await this.attachments.visibilityByFile(fileId);
     if (letters.length === 0) return null;
+    // SEC-14 (I10): при отключённом модуле корреспонденции вложения писем закрываются (fail-closed).
+    if (this.featureFlags && !(await this.featureFlags.isEnabled('correspondence'))) {
+      return { canView: false, canEdit: false, deny: true, textDenied: true };
+    }
     const permissions = await this.membership.effectivePermissions(userId);
     // Надгробие (удалённое спам-письмо, Р13) не видно никому: строки БД
     // остаются, пока хранилище чистится best-effort, — файл закрыт и для
@@ -48,8 +52,19 @@ export class LetterFileAccess implements FileAccessContributor {
     // deny — вето поверх владения файлом (#461): загрузивший скан не читает
     // файл письма, которое ему больше не видно (конфиденциальность, чужой
     // круг участников), — иначе `ownerId` в движке просмотра обходил бы
-    // видимость. immutable — тот же капкан для ПРАВКИ (security-ревью #55).
+    // видимость. Заморозка (#464): правка Word в ONLYOFFICE разрешена ТОЛЬКО
+    // для черновика исходящего (`backlog`) автору и участникам обсуждения;
+    // выход из черновика замораживает файл (`immutable: true`), возврат — размораживает.
     if (!visible) return { canView: false, canEdit: false, deny: true, textDenied };
+    const editableDraft = alive.some(
+      (letter) =>
+        letter.direction === 'outgoing' &&
+        letter.systemState === 'backlog' &&
+        (letter.createdBy === userId || letter.discussionParticipants.includes(userId)),
+    );
+    if (editableDraft) {
+      return { canView: true, canEdit: true, immutable: false, textDenied };
+    }
     return { canView: true, canEdit: false, immutable: true, textDenied };
   }
 
@@ -59,7 +74,7 @@ export class LetterFileAccess implements FileAccessContributor {
    * или уже удалённому письму.
    */
   async isTextDenied(fileId: string, tx?: TransactionClient): Promise<boolean> {
-    const letters = await this.letters.visibilityByFile(fileId, tx);
+    const letters = await this.attachments.visibilityByFile(fileId, tx);
     if (letters.length === 0) return false;
     const alive = letters.filter((letter) => letter.deletedAt === null);
     if (alive.length === 0) return true;

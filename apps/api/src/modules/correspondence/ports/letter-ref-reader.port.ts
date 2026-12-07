@@ -1,5 +1,7 @@
 import type { InjectionToken } from '@nestjs/common';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+
 /**
  * Read-порт писем для ссылок-значений атрибутов (Р5 #631): проверка цели и
  * имя «№ · корреспондент» для значений-ссылок модуля custom-fields, без
@@ -13,6 +15,10 @@ export interface LetterRefInfo {
   /** «Вх-2026/118 · ПассатПроект» — номер и корреспондент строкой. */
   name: string;
   deleted: boolean;
+  /** Регистрационный номер, тема и проект письма (для контекста строк реестра #636). */
+  regNumber?: string | null;
+  subject?: string;
+  projectId?: string | null;
 }
 
 export interface LetterRefViewer {
@@ -22,8 +28,8 @@ export interface LetterRefViewer {
 
 export interface LetterRefReader {
   /** Письма по id (включая надгробия спама — различие «нет доступа» и
-   *  «запись удалена»). */
-  refs(letterIds: readonly string[]): Promise<LetterRefInfo[]>;
+   *  «запись удалена»). При передаче `tx` читает в рамках текущей транзакции. */
+  refs(letterIds: readonly string[], tx?: TransactionClient): Promise<LetterRefInfo[]>;
 
   /** Видимо ли письмо актёру (конфиденциальное — круг доступа + надзор). */
   visibleFor(letterId: string, viewer: LetterRefViewer): Promise<boolean>;

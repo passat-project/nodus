@@ -1,4 +1,4 @@
-/* eslint-disable nodus-internal/max-lines-warn -- таблица «код → HTTP» одним блоком (#1097): разбивка по файлам разорвала бы сверку с каталогом ErrorCode и спрятала бы пропущенный код */
+/* eslint-disable nodus-internal/max-lines-warn -- таблица «код → HTTP» одним блоком (#1097, #435): разбивка по файлам разорвала бы сверку с каталогом ErrorCode и спрятала бы пропущенный код */
 import {
   type ArgumentsHost,
   Catch,
@@ -64,6 +64,8 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   // Окно перехода (#380): состав введённого не совпал с настройкой — 422.
   [ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.WORKFLOW_OVERRIDE_REASON_REQUIRED]: HttpStatus.BAD_REQUEST,
+  // Обход запрещён настройкой проверки (#635) — права не помогут: 403.
+  [ErrorCode.WORKFLOW_GATE_OVERRIDE_FORBIDDEN]: HttpStatus.FORBIDDEN,
   // Нумерация (#55, Р2): у типа нет серии — конфликт конфигурации.
   [ErrorCode.WORKFLOW_NUMBERING_NOT_CONFIGURED]: HttpStatus.CONFLICT,
   [ErrorCode.TASK_PARENT_CYCLE]: HttpStatus.CONFLICT,
@@ -121,6 +123,8 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.WORKFLOW_VERSION_CONFLICT]: HttpStatus.CONFLICT,
   [ErrorCode.WORKFLOW_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.WORKFLOW_MIGRATION_REQUIRED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  // Шаг кнопки (#634): состояние записей не дало выполнить шаг — конфликт.
+  [ErrorCode.WORKFLOW_STEP_FAILED]: HttpStatus.CONFLICT,
   [ErrorCode.PROCESS_TYPE_SYSTEM_LOCKED]: HttpStatus.CONFLICT,
   [ErrorCode.PROCESS_TYPE_NAME_TAKEN]: HttpStatus.CONFLICT,
   // Типы процессов (#432): доступ к типу — 403; не хватает обязательных при
@@ -128,7 +132,11 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   // привязка атрибута к чужому типу — 422.
   [ErrorCode.PROCESS_TYPE_FORBIDDEN]: HttpStatus.FORBIDDEN,
   [ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.PROCESS_TYPE_DATE_IN_PAST]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.PROCESS_TYPE_PRESET_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.PROCESS_TYPE_PROJECT_REQUIRED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.PROCESS_TYPE_FOLDER_KIND_REQUIRED]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.CUSTOM_FIELD_BINDING_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
   // CRM (#460): занятый УНП и мутация архивного контрагента — конфликт
   // состояния (запрос корректен, запись сейчас так менять нельзя).
@@ -145,6 +153,13 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.LETTER_NOT_EDITABLE]: HttpStatus.CONFLICT,
   // Подтверждение связи «ответ на» (#56) — негодное значение, не конфликт.
   [ErrorCode.LETTER_RELATION_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
+  // Исходящие письма (#464): PDF ещё готовится — конфликт состояния;
+  // отсутствующие документ/скан/почта/подписанты — 422.
+  [ErrorCode.LETTER_PDF_NOT_READY]: HttpStatus.CONFLICT,
+  [ErrorCode.LETTER_SIGNED_SCAN_REQUIRED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.LETTER_MAIL_NOT_CONFIGURED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.LETTER_SIGNERS_NOT_CONFIGURED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.LETTER_DOCUMENT_REQUIRED]: HttpStatus.UNPROCESSABLE_ENTITY,
   // Кастомные поля (#431, ADR-0029): невалидное значение и неверная привязка
   // (архив/глобальная) — 422 (семантика значения, не форма запроса); имя,
   // лимит и несовместимая смена типа — конфликт состояния; справочники —
@@ -180,6 +195,12 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   // понятной причиной, а не общая валидация формы.
   [ErrorCode.PROJECT_MEMBER_HAS_TASKS]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.PROJECT_MEMBER_ALREADY_PARTICIPANT]: HttpStatus.UNPROCESSABLE_ENTITY,
+  // Маршрут и системный архив проекта (#856): архивный/незавершённый — 422,
+  // повторная архивация или возврат неархивного — 409 Conflict.
+  [ErrorCode.PROJECT_ARCHIVED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.PROJECT_NOT_COMPLETED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.PROJECT_ALREADY_ARCHIVED]: HttpStatus.CONFLICT,
+  [ErrorCode.PROJECT_NOT_ARCHIVED]: HttpStatus.CONFLICT,
   [ErrorCode.DICTIONARY_SYSTEM_LOCKED]: HttpStatus.CONFLICT,
   [ErrorCode.DICTIONARY_ITEM_NAME_TAKEN]: HttpStatus.CONFLICT,
   // Права доступа модулей (#379, ADR-0034): неизменяемая роль администратора —
@@ -221,6 +242,10 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   // Поиск (#952): statement_timeout — сервис не успел, клиент может уточнить
   // запрос и повторить (504, не 500: состояние портала исправно).
   [ErrorCode.SEARCH_TIMEOUT]: HttpStatus.GATEWAY_TIMEOUT,
+  // Списки с расширением (#435): негодное поле/оператор — 422 (вход).
+  [ErrorCode.LIST_FIELD_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
+  // Выгрузка списка (#435): колонку CSV собрать не удалось — 422 (вход).
+  [ErrorCode.LIST_EXPORT_COLUMN_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
   // Отсутствия (#1097): чужая причина — 403; негодный сотрудник/заместитель и
   // период против правил причины — 422 (семантика значения); второй открытый
   // период — конфликт состояния.
@@ -245,6 +270,17 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.KB_ACCESS_SUBJECT_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.KB_FILE_TOO_LARGE]: HttpStatus.PAYLOAD_TOO_LARGE,
   [ErrorCode.KB_FILE_LIMIT]: HttpStatus.CONFLICT,
+  // Реестры (#636): отсутствие — 404; дубль/архив — 409;
+  // незаполненные обязательные поля и недоступная рамка — 422.
+  [ErrorCode.REGISTRY_NOT_FOUND]: HttpStatus.NOT_FOUND,
+  [ErrorCode.REGISTRY_NAME_TAKEN]: HttpStatus.CONFLICT,
+  [ErrorCode.REGISTRY_ARCHIVED]: HttpStatus.CONFLICT,
+  [ErrorCode.REGISTRY_FIELDS_REQUIRED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.REGISTRY_SCOPE_FORBIDDEN]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.REGISTRY_APPEND_ONLY]: HttpStatus.CONFLICT,
+  [ErrorCode.TASK_PARENT_CLOSED]: HttpStatus.CONFLICT,
+  [ErrorCode.TASK_CLOSED_TYPE_CHANGE]: HttpStatus.CONFLICT,
+  [ErrorCode.STAGE_FIELD_READ_ONLY]: HttpStatus.UNPROCESSABLE_ENTITY,
 };
 
 /** Код для HTTP-исключений Nest/Fastify (400 у нас — всегда валидация входа). */
@@ -311,6 +347,33 @@ export class DomainExceptionFilter implements ExceptionFilter {
           body: {
             code: ErrorCode.VALIDATION_FAILED,
             message: 'Referenced record does not exist',
+            traceId,
+          },
+        };
+      case 'P2023': // невалидный UUID / формат колонки БД (OPS-06)
+        return {
+          status: HttpStatus.BAD_REQUEST,
+          body: {
+            code: ErrorCode.VALIDATION_FAILED,
+            message: 'Invalid identifier format',
+            traceId,
+          },
+        };
+      case 'P2024': // таймаут ожидания соединения из пула БД (OPS-06)
+        return {
+          status: HttpStatus.SERVICE_UNAVAILABLE,
+          body: {
+            code: ErrorCode.INTERNAL_ERROR,
+            message: 'Service temporarily unavailable',
+            traceId,
+          },
+        };
+      case 'P2034': // конфликт сериализации / deadlock транзакции (OPS-06)
+        return {
+          status: HttpStatus.CONFLICT,
+          body: {
+            code: ErrorCode.CONFLICT,
+            message: 'Concurrent update conflict, please retry',
             traceId,
           },
         };

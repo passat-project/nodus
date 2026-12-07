@@ -5,22 +5,30 @@
 // panelRef/closingRef/sourceRect одного монтирования. Около половины объёма —
 // документация пропсов и канон-комментарии вердиктов владельца; публичное API
 // для фич (patterns.md) — этот файл, разнос дробил бы разрешённый путь.
-import { X } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
+import {
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { inputModality } from '../../shared/lib/input-modality.js';
 import { hasOpenPopperLayer, isEscapePassthrough } from '../../shared/lib/overlay-layers.js';
 import { isModalLayerOpen } from '../../shared/attention/modal-layers.js';
+import { PanelExpandedContext } from '../../shared/lib/panel-expanded.js';
 import { SurfaceVisibilityProvider } from '../../shared/lib/surface-visibility.js';
 import { shellPanelHeight } from '../../shared/desktop/desktop-bridge.js';
 import { CardHeaderActionsContext } from './card-header-actions.js';
-import { GlobalUtilities } from './global-utilities.js';
+import { SliderPanelHeader } from './slider-panel-header.js';
 import { useRailHidden } from './rail-visibility.js';
 import { EDGE_W_COLLAPSED } from './right-rail.js';
 import { uiPx } from '../../shared/ui/ui-scale.js';
+import { useIsMobile } from '../../shared/lib/use-mobile.js';
 import { useShellStore } from './shell-store.js';
 
 /** Стек слайдеров: ESC закрывает только верхнюю панель (§10.2). */
@@ -33,6 +41,12 @@ export interface SourceRect {
   y: number;
   width: number;
   height: number;
+}
+
+/** Закрытие панели извне — той же хореографией, что X и Esc (страж закрытия
+ *  срабатывает): для владельца, который сам спросил «Уйти?» и получил согласие. */
+export interface SliderPanelHandle {
+  close: () => void;
 }
 
 const CLOSE_MS = 200;
@@ -86,6 +100,8 @@ export function SliderPanel({
   fullscreen = false,
   dormant = false,
   onClose,
+  closeGuard,
+  ref,
   sourceRect,
   fadeContent = true,
   children,
@@ -120,6 +136,12 @@ export function SliderPanel({
    *  contents not focusable). */
   dormant?: boolean;
   onClose: () => void;
+  /** Страж закрытия: `false` — закрытие отменено ДО схлопывания (карточка с
+   *  несохранёнными правками сама спрашивает «Уйти?» и по согласию зовёт
+   *  `onClose`). Без стража — как прежде. */
+  closeGuard?: () => boolean;
+  /** `close()` — закрыть панель извне тем же путём, что X и Esc (со стражем). */
+  ref?: Ref<SliderPanelHandle>;
   sourceRect?: SourceRect;
   /** false — карточка сама управляет проявлением: её зональные фоны (тёмный
    * чат) рендерятся структурой с первого кадра роста, content-fade получают
@@ -128,6 +150,8 @@ export function SliderPanel({
   fadeContent?: boolean;
   children: ReactNode;
 }) {
+  const isMobile = useIsMobile();
+  const effectiveSourceRect = isMobile ? undefined : sourceRect;
   const id = useId();
   const panelRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -136,13 +160,15 @@ export function SliderPanel({
   // `will-change: transform` оставлял содержимое карточки растром масштаба
   // источника, и зона «мылилась» до первой paint-инвалидации. Снимается по
   // animationend раскрытия; на закрытии ставится снова перед WAAPI.
-  const [flipPromoted, setFlipPromoted] = useState(Boolean(sourceRect));
+  const [flipPromoted, setFlipPromoted] = useState(Boolean(effectiveSourceRect));
   // Слот действий шапки: карточка переносит сюда свои кнопки порталом
   // (#735/#746) — хост стека не знает их состояния.
   const [headerActionsHost, setHeaderActionsHost] = useState<HTMLDivElement | null>(null);
   const closingRef = useRef(false);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const closeGuardRef = useRef(closeGuard);
+  closeGuardRef.current = closeGuard;
   // Правый край карточки = правый край мягкой рамы = левый край служебной
   // полосы (план R4): полоса ЗА пределами рамы, карточка её не накрывает и
   // сужается синхронно с рамой при раскрытии полосы кнопкой (transition-[right] той
@@ -152,12 +178,12 @@ export function SliderPanel({
   // что у рамы, и накрывает полосу собой (план messenger-fullscreen).
   const railHidden = useRailHidden();
   // Окно ассистента — оверлей внутри рамы: геометрию карточек не двигает.
-  const stripW = fullscreen || railHidden ? 0 : EDGE_W_COLLAPSED;
+  // На мобильном (< 768px) карточка всегда 100% ширины и высоты (#1283).
+  const stripW = isMobile || fullscreen || railHidden ? 0 : EDGE_W_COLLAPSED;
   // Верхняя кромка карточки (#1038, вердикт владельца 25.11): в оболочке —
   // ПОД строкой панели безрамочного окна с тем же зазором периметра (8css),
-  // иначе карточка накрывала вкладки/⟳/адрес; в браузере — от края окна,
-  // как прежде. Правая/нижняя кромки не менялись.
-  const cardTop = uiPx(8) + shellPanelHeight();
+  // на мобильном — от самого верха экрана (0).
+  const cardTop = isMobile ? 0 : uiPx(8) + shellPanelHeight();
 
   // Признак корня для CSS #948 (полосы таблиц за карточкой не выглядывают в
   // щель рамки): `html[data-slider-open]` в globals.css. Раньше это делал
@@ -185,12 +211,15 @@ export function SliderPanel({
 
   function requestClose() {
     if (closingRef.current) return;
+    // Страж отклонил (несохранённые правки): панель не начинает схлопываться —
+    // иначе после «Отмена» вопроса она зависла бы закрытой, но в стеке.
+    if (closeGuardRef.current?.() === false) return;
     // Сигнал нижним карточкам и контуру шелла: верхняя пошла закрываться —
     // они просыпаются ДО схлопывания (issue #63: lower cards отрисовываются
     // в окне гашения контента, контур перемеряется под уходящей карточкой).
     useShellStore.getState().setCardClosing(true);
     const el = panelRef.current;
-    if (!sourceRect || !el) {
+    if (!effectiveSourceRect || !el) {
       closeRef.current();
       return;
     }
@@ -200,7 +229,7 @@ export function SliderPanel({
     // каждый кадр, закрытие остаётся плавным; после — снимаем (#969).
     el.style.willChange = 'transform';
     const dst = el.getBoundingClientRect();
-    const to = `translate(${sourceRect.x - dst.x}px, ${sourceRect.y - dst.y}px) scale(${sourceRect.width / dst.width}, ${sourceRect.height / dst.height})`;
+    const to = `translate(${effectiveSourceRect.x - dst.x}px, ${effectiveSourceRect.y - dst.y}px) scale(${effectiveSourceRect.width / dst.width}, ${effectiveSourceRect.height / dst.height})`;
     const anim = el.animate(
       [
         { transform: 'none', opacity: 1 },
@@ -225,6 +254,7 @@ export function SliderPanel({
 
   const requestCloseRef = useRef(requestClose);
   requestCloseRef.current = requestClose;
+  useImperativeHandle(ref, () => ({ close: () => requestCloseRef.current() }), []);
 
   useEffect(() => {
     stack.push(id);
@@ -288,38 +318,45 @@ export function SliderPanel({
    *  дерева карточки (десятки мс на первом открытии) не задерживает её кадры. */
   const [contentMounted, setContentMounted] = useState(false);
   useEffect(() => {
-    let raf2 = 0;
-    const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => setContentMounted(true));
+    let raf = 0;
+    raf = requestAnimationFrame(() => {
+      raf = requestAnimationFrame(() => setContentMounted(true));
     });
-    return () => {
-      cancelAnimationFrame(raf1);
-      cancelAnimationFrame(raf2);
-    };
+    return () => cancelAnimationFrame(raf);
   }, []);
 
   // Раскрытие осело — снимаем промоушен слоя (#969): постоянный `will-change`
-  // держал содержимое растром масштаба источника, и текст/фото «мылились» до
-  // первой перерисовки. Слушатель нативный: animationend всплывает и от
-  // дочерних content-fade — фильтруем по target (анимация самой панели).
-  // Во время закрытия промоушен НЕ снимаем: он только что поставлен перед
-  // WAAPI-схлопыванием и должен жить до конца анимации.
+  // держал содержимое растром масштаба источника. animationend всплывает и от
+  // дочерних content-fade — фильтруем по target; при закрытии промоушен живёт
+  // до конца WAAPI. Тем же событием панель объявляется РАСКРЫТОЙ: холсты
+  // (React Flow) монтируются только вне scale — иначе ручки меряются rect'ами
+  // со масштабом анимации и стрелки идут по верху нод (#857).
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     const el = panelRef.current;
-    if (!el || !sourceRect) return;
+    if (!el) return;
     const onEnd = (event: AnimationEvent) => {
-      if (event.target === el && !closingRef.current) setFlipPromoted(false);
+      if (event.target !== el || closingRef.current) return;
+      if (effectiveSourceRect) setFlipPromoted(false);
+      setExpanded(true);
     };
     el.addEventListener('animationend', onEnd);
-    return () => el.removeEventListener('animationend', onEnd);
-  }, [sourceRect]);
+    // Нет анимации (reduced motion/тесты) — уже раскрыто; таймер — страховка
+    // на случай потерянного animationend.
+    if (getComputedStyle(el).animationName === 'none') setExpanded(true);
+    const fallback = window.setTimeout(() => setExpanded(true), 700);
+    return () => {
+      el.removeEventListener('animationend', onEnd);
+      window.clearTimeout(fallback);
+    };
+  }, [effectiveSourceRect]);
 
   /** FLIP-переменные раскрытия: геометрия панели детерминирована (inset-2
    *  внутри хоста, чей правый край = левый край служебной полосы, ADR-0009 +
    *  план R4), поэтому дельты считаются без замеров; анимация — CSS @keyframes
    *  slider-expand (стартует с первого кадра на любом окружении, в отличие от
    *  transition/WAAPI на маунте). */
-  const flipStyle: CSSProperties | undefined = sourceRect
+  const flipStyle: CSSProperties | undefined = effectiveSourceRect
     ? (() => {
         const dst = {
           x: uiPx(8),
@@ -328,10 +365,10 @@ export function SliderPanel({
           h: window.innerHeight - cardTop - uiPx(8),
         };
         return {
-          '--flip-tx': `${sourceRect.x - dst.x}px`,
-          '--flip-ty': `${sourceRect.y - dst.y}px`,
-          '--flip-sx': `${sourceRect.width / dst.w}`,
-          '--flip-sy': `${sourceRect.height / dst.h}`,
+          '--flip-tx': `${effectiveSourceRect.x - dst.x}px`,
+          '--flip-ty': `${effectiveSourceRect.y - dst.y}px`,
+          '--flip-sx': `${effectiveSourceRect.width / dst.w}`,
+          '--flip-sy': `${effectiveSourceRect.height / dst.h}`,
         } as CSSProperties;
       })()
     : undefined;
@@ -354,7 +391,7 @@ export function SliderPanel({
           адрес) ЛОВУШКОЙ не накрыта — клики до неё доезжают при открытой
           карточке (#1038, вердикт владельца 25.11). */}
         <div
-          className="pointer-events-auto absolute inset-x-0 bottom-0"
+          className="pointer-events-auto absolute inset-x-0 bottom-0 max-md:bottom-(--mobile-nav-h)"
           style={{ top: cardTop }}
           onClick={requestClose}
           aria-hidden="true"
@@ -370,81 +407,47 @@ export function SliderPanel({
             data-card-surface=""
             aria-labelledby={title && !headerContent ? `${id}-title` : undefined}
             style={{
-              top: cardTop,
+              top: isMobile ? undefined : cardTop,
               ...(flipStyle ?? {}),
               willChange: flipPromoted ? 'transform' : undefined,
             }}
             className={cn(
-              'slider-shadow pointer-events-auto absolute right-2 bottom-2 left-2 z-20 flex flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground',
-              sourceRect ? 'slider-expand' : 'slider-pop',
+              'pointer-events-auto absolute z-20 flex flex-col overflow-hidden bg-card text-card-foreground',
+              isMobile
+                ? // Телефон (#1283): карточка — тот же парящий остров (`frame-shadow` в светлой, контур без теней в тёмной).
+                  'frame-shadow inset-x-2 top-[max(env(safe-area-inset-top,0px),8px)] bottom-(--mobile-nav-h) rounded-[18px] border-0 dark:ring-1 dark:ring-border/80'
+                : 'slider-shadow right-2 bottom-2 left-2 rounded-2xl border border-border',
+              effectiveSourceRect ? 'slider-expand' : 'slider-pop',
             )}
           >
-            <header
-              data-card-topbar={cardTopbar ? 'true' : undefined}
-              className={cn(
-                // cardTopbar: бордюра НЕТ — нижнюю линию хедера рисует контур
-                // (ось шины на headerRect.bottom, 0.32 opacity) ровно как в
-                // топбаре шелла: карточка-мессенджер выглядит как страница.
-                // Высота h-14 и правый padding px-4 выровнены с TopBar (#1199):
-                // единая правая группа глобальных утилит стоит на той же
-                // горизонтали, а внешние зазоры парящей карточки (inset-2 = 8px)
-                // сохраняются со всех сторон.
-                'flex h-14 shrink-0 items-center gap-2 pr-4 pl-3',
-                '*:transition-opacity *:duration-100',
-                !cardTopbar && 'border-b border-border',
-                sourceRect && !closing && 'content-fade',
-                // Фаза 1 закрытия: контент ГАСНЕТ за 100 мс (не мгновенно — одним
-                // кадром это читалось «вспышкой на весь экран»), затем оболочка
-                // схлопывается в источник (баг-вердикты владельца 15.09.2026:
-                // «текст отпечатывается на главной» → «теперь вспышка»).
-                closing && '*:opacity-0',
-              )}
-            >
-              <Button
-                ref={closeButtonRef}
-                variant="ghost"
-                size="icon"
-                className="shrink-0 hover:bg-accent"
-                onClick={requestClose}
-                aria-label={ui.common.close}
-              >
-                <X />
-              </Button>
-              {/* Хлебные крошки убраны (вердикт владельца); вместо них — главное
-              название сущности: на видном месте, один раз, в теле карточки
-              не дублируется. Фулскрин-карточка мессенджера — вместо названия
-              вкладки-порты (headerContent). Локальные действия сущности (например,
-              карандаш и меню проекта) встают сразу после названия слева, чтобы
-              правый угол всегда принадлежал единой глобальной группе (#1199). */}
-              {headerContent ??
-                (title ? (
-                  <span
-                    id={`${id}-title`}
-                    className="min-w-0 truncate text-lg font-semibold text-foreground"
-                  >
-                    {title}
-                  </span>
-                ) : null)}
+            <SliderPanelHeader
+              id={id}
+              title={title}
+              headerContent={headerContent}
+              headerActions={headerActions}
+              cardTopbar={cardTopbar}
+              isMobile={isMobile}
+              hasSourceRect={Boolean(effectiveSourceRect)}
+              closing={closing}
+              closeButtonRef={closeButtonRef}
+              onClose={requestClose}
+              onSetActionsHost={setHeaderActionsHost}
+            />
+            {/* Холсты внутри узнают, что масштаб анимации снят: React Flow
+                монтируется вне scale и меряет ручки правильно с первого кадра
+                (`shared/lib/panel-expanded.tsx`). */}
+            <PanelExpandedContext.Provider value={expanded}>
               <div
-                ref={setHeaderActionsHost}
-                className="flex shrink-0 items-center gap-1 empty:hidden"
+                className={cn(
+                  'min-h-0 flex-1 overflow-hidden transition-opacity duration-100',
+                  fadeContent && effectiveSourceRect && !closing && 'content-fade',
+                  // Фаза 1 закрытия: тело гаснет за 100 мс (см. хром выше).
+                  closing && 'opacity-0',
+                )}
               >
-                {headerActions}
+                {contentMounted ? children : null}
               </div>
-              <div className="ml-auto flex shrink-0 items-center">
-                <GlobalUtilities surface="card" />
-              </div>
-            </header>
-            <div
-              className={cn(
-                'min-h-0 flex-1 overflow-hidden transition-opacity duration-100',
-                fadeContent && sourceRect && !closing && 'content-fade',
-                // Фаза 1 закрытия: тело гаснет за 100 мс (см. хром выше).
-                closing && 'opacity-0',
-              )}
-            >
-              {contentMounted ? children : null}
-            </div>
+            </PanelExpandedContext.Provider>
           </section>
         </CardHeaderActionsContext.Provider>
       </SurfaceVisibilityProvider>

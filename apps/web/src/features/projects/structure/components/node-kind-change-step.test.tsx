@@ -33,6 +33,7 @@ function definition(
       processTypeIds: [],
       projectTypeIds: [],
       nodeKindIds: [KIND_ID],
+      registryIds: [],
       employeeCard: false,
     },
     sortOrder: 0,

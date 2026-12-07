@@ -2,9 +2,16 @@ import { useRef, useState } from 'react';
 import type { UserCard, UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@nodus/ui/components/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@nodus/ui/components/dialog';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { useUpdateMyProfile, useUpdateUser } from '../api/directory-api.js';
 import { buildProfilePatches, draftOf, type ProfileDraft } from '../lib/profile-draft.js';
 import { ProfileDialogSections } from './employee-profile-dialog-fields.js';
@@ -31,6 +38,7 @@ export function EmployeeProfileDialog({
   canManage: boolean;
 }) {
   const meId = useAuthStore((state) => state.user?.id);
+  const isMobile = useIsMobile();
   const isSelf = card.id === meId;
   const updateSelf = useUpdateMyProfile();
   const updateUser = useUpdateUser(card.id);
@@ -77,6 +85,7 @@ export function EmployeeProfileDialog({
         onInteractOutside={(event) => event.preventDefault()}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
+          if (isMobile) return;
           autoSelectGuard.current = true;
           // Каретку ставим следующим кадром: FocusScope возвращает фокус в поле
           // с `select()` уже после обработчика (закрытие меню «⋯»). Второй кадр
@@ -96,12 +105,14 @@ export function EmployeeProfileDialog({
           });
         }}
       >
-        <DialogTitle className="text-lg leading-tight font-semibold text-foreground">
-          {isSelf ? ui.employees.editProfile : ui.employees.editEmployeeTitle}
-        </DialogTitle>
+        <DialogHeader>
+          <DialogTitle className="text-lg leading-tight font-semibold text-foreground">
+            {isSelf ? ui.employees.editProfile : ui.employees.editEmployeeTitle}
+          </DialogTitle>
+        </DialogHeader>
         {/* Секции — в своей прокрутке: окно не растёт выше экрана на узких
             ноутбуках, кнопки футера всегда видны. */}
-        <div className="@container max-h-[70vh] overflow-y-auto pr-1">
+        <div data-mobile-form-body="" className="@container max-h-[70vh] overflow-y-auto pr-1">
           <ProfileDialogSections
             card={card}
             draft={draft}

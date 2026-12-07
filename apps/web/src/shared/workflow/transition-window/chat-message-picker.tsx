@@ -33,6 +33,7 @@ export function ChatMessagePicker({
           m.kind !== 'letter_transition' &&
           m.kind !== 'task_action' &&
           m.kind !== 'task_press' &&
+          m.kind !== 'step_message' &&
           // Файлы/изображения выбираются в соседнем разделе; не дублируем
           // их пустыми строками «—» в списке сообщений (#965).
           m.attachments.length === 0,

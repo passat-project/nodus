@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { WORKFLOW_EVENTS } from '@nodus/contracts';
 
 import { stageDrift } from './catalog.bootstrap.js';
+import { catalogUuid } from './catalog-ids.js';
 import { CATALOG_REVISION } from './system-catalog.js';
 import { QUICK, STANDARD, setup, stale, uuidFor, wfId } from './catalog-bootstrap.test-helper.js';
 
@@ -14,6 +15,11 @@ describe('CatalogBootstrap — «засев один раз» (ADR-0021)', () =>
     expect(repo.updateTransition).not.toHaveBeenCalled();
     expect(repo.createTransition).not.toHaveBeenCalled();
     expect(repo.archiveTransition).not.toHaveBeenCalled();
+    // Действия (#633), правила (#448) и шаблоны (#436) — та же ревизия.
+    expect(repo.createAction).not.toHaveBeenCalled();
+    expect(repo.updateAction).not.toHaveBeenCalled();
+    expect(repo.saveRules).not.toHaveBeenCalled();
+    expect(repo.upsertTemplate).not.toHaveBeenCalled();
     expect(repo.applyWorkflowRevision).not.toHaveBeenCalled();
     expect(eventBus.emit).not.toHaveBeenCalled();
   });
@@ -38,10 +44,15 @@ describe('CatalogBootstrap — «засев один раз» (ADR-0021)', () =>
       name: 'На утверждении',
     });
     expect(repo.archiveTransition).toHaveBeenCalledWith(tx, 'tr-complete-new', expect.any(Date));
+    // Правил и действий вне каталога у некастомизированного маршрута не
+    // остаётся: раздел документа переписывается, живых действий нет.
+    expect(repo.saveRules).toHaveBeenCalledWith(tx, wfId(STANDARD.code), []);
+    expect(repo.createAction).not.toHaveBeenCalled();
     expect(repo.applyWorkflowRevision).toHaveBeenCalledWith(
       tx,
       wfId(STANDARD.code),
       CATALOG_REVISION,
+      STANDARD.name,
     );
     // Группа on_control не менялась (done → done) — пересчитывать нечего.
     expect(eventBus.emit).toHaveBeenCalledWith(
@@ -49,7 +60,7 @@ describe('CatalogBootstrap — «засев один раз» (ADR-0021)', () =>
       WORKFLOW_EVENTS.PUBLISHED,
       {
         workflowId: wfId(STANDARD.code),
-        typeIds: ['type-task'],
+        typeIds: [catalogUuid('type', 'task')],
         version: 5,
         category: 'task',
         moves: [],
@@ -87,6 +98,12 @@ describe('CatalogBootstrap — «засев один раз» (ADR-0021)', () =>
     const quickStages = repo.createStage.mock.calls.filter((c) => c[1] === wfId(QUICK.code));
     expect(quickStages).toHaveLength(QUICK.stages.length);
     expect(repo.createTransition).toHaveBeenCalledTimes(QUICK.transitions.length);
+    // id новых кнопок детерминирован от кодов каталога: на него ссылаются
+    // шаги `@transition:` своего маршрута ещё до записи строки (#463).
+    const ids = repo.createTransition.mock.calls.map((call) => call[4]);
+    expect(ids).toEqual(
+      QUICK.transitions.map((t) => catalogUuid(QUICK.code, 'transition', t.code)),
+    );
   });
 
   it('настроенное (customizedAt) не трогается никогда', async () => {
@@ -99,6 +116,8 @@ describe('CatalogBootstrap — «засев один раз» (ADR-0021)', () =>
     await bootstrap.ensure();
     expect(repo.updateStage).not.toHaveBeenCalled();
     expect(repo.updateTransition).not.toHaveBeenCalled();
+    expect(repo.saveRules).not.toHaveBeenCalled();
+    expect(repo.upsertTemplate).not.toHaveBeenCalled();
     expect(eventBus.emit).not.toHaveBeenCalled();
     expect(logger.info).toHaveBeenCalledWith(
       expect.objectContaining({ workflow: 'task.default' }),
@@ -114,7 +133,7 @@ describe('CatalogBootstrap — «засев один раз» (ADR-0021)', () =>
     );
     await bootstrap.ensure();
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'kit', name: 'Комплект' }),
+      expect.objectContaining({ type: 'kit', name: 'Разработка комплекта' }),
       expect.stringContaining('skip_name_clash'),
     );
     // Схема/маршрут kit не создаются; «Изменение» (chg) сеется как обычно.
@@ -123,7 +142,7 @@ describe('CatalogBootstrap — «засев один раз» (ADR-0021)', () =>
     expect(schemeTypes).not.toContain('type-kit');
     expect(repo.ensureWorkflow).not.toHaveBeenCalledWith(expect.anything(), {
       code: 'task.kit',
-      name: 'Комплект',
+      name: 'Разработка комплекта',
       kind: 'task',
     });
   });
@@ -136,6 +155,8 @@ describe('stageDrift', () => {
     sortOrder: 0,
     systemState: 'active',
     outcome: null,
+    resultIssued: false,
+    readOnlyFields: [] as string[],
     isInitial: false,
   };
   it('только разошедшиеся поля; совпадение — null', () => {
@@ -182,6 +203,18 @@ describe('CatalogBootstrap — ревизия 4: окна перехода (#380
     });
     expect(formOf('Утвердить')).toMatchObject({
       sections: [{ kind: 'comment', required: false, label: 'Комментарий' }],
+    });
+  });
+
+  it('передаёт fallbackOnNameClash=true для системного типа task.assignment (защита от crash loop)', async () => {
+    const { bootstrap, repo } = setup();
+    await bootstrap.ensure();
+    const assignmentCall = repo.ensureType.mock.calls.find(
+      (call) => (call[1] as { code: string }).code === 'task.assignment',
+    );
+    expect(assignmentCall?.[1]).toMatchObject({
+      code: 'task.assignment',
+      fallbackOnNameClash: true,
     });
   });
 });

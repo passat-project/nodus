@@ -111,6 +111,7 @@ export function buildQuickWorkflow(stages: {
         from: 'done',
         to: 'in_progress',
         display: 'button',
+        intent: 'service',
         rules: { conditions: [{ kind: 'role_in', roles: ['assignee', 'creator'] }] },
       },
       {
@@ -129,6 +130,7 @@ export function buildQuickWorkflow(stages: {
         from: 'cancelled',
         to: 'new',
         display: 'button',
+        intent: 'service',
         rules: { conditions: [{ kind: 'role_in', roles: ['creator'] }] },
       },
     ],

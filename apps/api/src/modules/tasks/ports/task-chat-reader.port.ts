@@ -47,6 +47,13 @@ export interface TaskChatReader {
    *  участия и скрытые секретные проекты отсекаются `visibleTasksWhere`. */
   deciderTaskIds(userId: string): Promise<string[]>;
 
+  /** Вправе ли пользователь добавлять наблюдателей в задачу (плашка приглашения
+   *  после @упоминания не-участника в чате задачи, #440). */
+  canInviteObservers(
+    taskId: string,
+    user: { id: string; permissions: readonly string[] },
+  ): Promise<boolean>;
+
   /** Идентификаторы конфиденциальных, удалённых или отсутствующих задач из пачки (ADR-0050, #1251, #1264):
    *  сообщения и вложения их бесед не попадают в OCR-выдержки и `search_chunks`. */
   confidentialTaskIds?(taskIds: readonly string[], tx?: TransactionClient): Promise<Set<string>>;

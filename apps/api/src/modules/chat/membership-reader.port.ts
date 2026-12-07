@@ -52,4 +52,8 @@ export interface ChatMembershipReader {
    *  Права НЕ проверяет — вызывающий передаёт только ids из
    *  `readableConversationIds` (чужие id здесь раскрыли бы название). */
   conversationRefs(ids: string[]): Promise<ChatConversationRef[]>;
+
+  /** Id писем из переданного набора, в беседах которых у пользователя есть
+   *  непрочитанные сообщения от коллег (#465: метка «Новое в чате»). */
+  unreadLetterIds?(userId: string, letterIds: readonly string[]): Promise<ReadonlySet<string>>;
 }

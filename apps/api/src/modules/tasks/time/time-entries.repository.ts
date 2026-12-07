@@ -113,19 +113,30 @@ export class TimeEntriesRepository {
     return updated.count === 1;
   }
 
+  /** Сериализует операции start/stop/pause/resume таймера одного сотрудника (DATA-04). */
+  async lockUserTimer(tx: TransactionClient, userId: string): Promise<void> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('nodus:timer:' || ${userId}))`;
+  }
+
+  /** Атомарно закрывает открытый таймер (`endedAt IS NULL`); false — уже закрыт гонкой (DATA-04). */
   async closeTimer(
     tx: TransactionClient,
     id: string,
     endedAt: Date,
     minutes: number,
-  ): Promise<void> {
+  ): Promise<boolean> {
     // paused_at сбрасывается: закрытая запись не «на паузе» — признак
     // состояния относится только к открытому таймеру (#1049).
-    await tx.timeEntry.update({ where: { id }, data: { endedAt, minutes, pausedAt: null } });
+    const updated = await tx.timeEntry.updateMany({
+      where: { id, endedAt: null },
+      data: { endedAt, minutes, pausedAt: null },
+    });
+    return updated.count === 1;
   }
 
-  /** Пересчёт spentMinutes задачи в той же tx; задача с участниками (аудитория). */
+  /** Пересчёт spentMinutes задачи под `FOR UPDATE` строки задачи — исключает потерю минут (DATA-04). */
   async recalcSpentMinutes(tx: TransactionClient, taskId: string) {
+    await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${taskId}::uuid FOR UPDATE`;
     const agg = await tx.timeEntry.aggregate({
       where: { taskId, NOT: { method: 'timer', endedAt: null } },
       _sum: { minutes: true },

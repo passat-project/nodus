@@ -1,14 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { bindingsOf, checkWorkflowDocument } from '@nodus/contracts';
-import type { ProcessType, WorkflowDetail, WorkflowProblem } from '@nodus/contracts';
+import type { ProcessCategory, WorkflowDetail, WorkflowProblem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { workflowKeys } from '../../../../shared/workflow/workflow-api.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { projectsAvailable } from '../../../../shared/api/projects-available.js';
 import { ROUTE_GEOMETRY } from '../../../../shared/flow/route-layout.js';
 import { usePublishWorkflow, useStageNames } from '../../api/automation-api.js';
+import { useConditionFacts } from '../../api/condition-facts.js';
 import { useCanManageWorkflows } from '../../lib/use-can-manage-workflows.js';
 import { useRouteDocStore } from '../../model/route-doc-store.js';
 import { useLayoutAutosave } from '../../model/use-layout-autosave.js';
@@ -23,24 +24,40 @@ import { EditorPanel } from './panel/editor-panel.js';
 import { SIDE_PANEL_WIDTH } from '../../../../shared/ui/panel/side-panel.js';
 import { PublishDialog } from './publish-dialog.js';
 import { RouteCanvas } from './route-canvas.js';
-import { RouteToolbar } from './route-toolbar.js';
+import { RouteBarPortals, type RouteBarHosts } from './route-toolbar.js';
 
 /**
  * Редактор маршрута (#378 ред. 2, реф Jira workflow editor / Трекер) —
- * окно-сплит как в мессенджере: колонка холста (верхний бар h-14 с линией —
- * добавление сверху, публикация не уезжает; холст `RouteCanvas` — общая
- * раскладка, точки подключения, подписи на стрелках, масштаб и отмена слева
- * внизу) и правые панели — полновысотные колонки, которые выезжают справа и
- * СУЖАЮТ холст (граф стоит, край обрезает). Живые проверки
- * `checkWorkflowDocument`, публикация.
+ * окно-сплит как в мессенджере: колонка холста (своего бара над холстом нет —
+ * действия живут в едином баре рамы: слева добавлять, справа завершать;
+ * холст `RouteCanvas` — общая раскладка, точки подключения, подписи на
+ * стрелках, масштаб, отмена и «Упорядочить» слева внизу) и правые панели —
+ * полновысотные колонки, которые выезжают справа и СУЖАЮТ холст (граф стоит,
+ * край обрезает). Живые проверки `checkWorkflowDocument`, публикация.
  */
+/** Минимальная ссылка на тип-владелец маршрута для редактора (`ProcessType` или тип проекта, #856). */
+export interface RouteEditorTypeRef {
+  id: string;
+  category: ProcessCategory;
+  isSystem?: boolean;
+}
+
 interface RouteEditorProps {
-  type: ProcessType;
+  type: RouteEditorTypeRef;
   workflow: WorkflowDetail;
   /** Панель «Настройки типа» (та же колонка справа, монтирована всегда) и
    *  открыта ли она сейчас — новый статус ставится в видимую часть холста. */
   settings?: React.ReactNode;
   settingsOpen?: boolean;
+  /** Хосты единого бара рамы (портал); бара над холстом больше нет. */
+  barHosts?: RouteBarHosts | null;
+  /** Вкладка «Форма создания» вместо холста и правой панели (единая модель
+   *  «Процессов», #857): тот же стор, те же чип проблем и «Опубликовать». */
+  form?: React.ReactNode;
+  /** Узел «Создание» и проблемы формы ведут на вкладку «Форма создания». */
+  onOpenForm?: (field?: string) => void;
+  /** Проблема правила (#448) — вкладка «Правила» с выбранным правилом. */
+  onOpenRule?: (ruleId: string) => void;
 }
 
 export function RouteEditor(props: RouteEditorProps) {
@@ -51,7 +68,16 @@ export function RouteEditor(props: RouteEditorProps) {
   );
 }
 
-function RouteEditorInner({ type, workflow, settings, settingsOpen = false }: RouteEditorProps) {
+function RouteEditorInner({
+  type,
+  workflow,
+  settings,
+  settingsOpen = false,
+  barHosts = null,
+  form,
+  onOpenForm,
+  onOpenRule,
+}: RouteEditorProps) {
   const doc = useRouteDocStore((s) => s.document);
   const baseline = useRouteDocStore((s) => s.baseline);
   const dirty = useRouteDocStore((s) => s.dirty);
@@ -59,19 +85,21 @@ function RouteEditorInner({ type, workflow, settings, settingsOpen = false }: Ro
   const draftSavedAt = useRouteDocStore((s) => s.draftSavedAt);
   const staleDraftAt = useRouteDocStore((s) => s.staleDraftAt);
   const pendingReload = useRouteDocStore((s) => s.pendingReload);
-  // Правка закрыта без права, пока после публикации не пришла свежая версия,
-  // и всегда — у письма: каталог типов писем системный (#55, Р4).
-  const locked = type.category === 'letter';
-  const canManage = useCanManageWorkflows() && !pendingReload && !locked;
+  // Правка закрыта без права и пока после публикации не пришла свежая версия
+  // (замок каталога писем снят в #463/#464).
+  const locked = false;
+  const canManage = useCanManageWorkflows(type.category) && !pendingReload && !locked;
   const publish = usePublishWorkflow(workflow.id);
   const queryClient = useQueryClient();
-  const { fitView, screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition } = useReactFlow();
   const canvasRef = useRef<HTMLDivElement>(null);
   const [publishOpen, setPublishOpen] = useState(false);
 
   // Загрузка/перезагрузка маршрута в стор (смена типа, своя или чужая
-  // публикация — новая версия сервера).
-  useEffect(() => {
+  // публикация — новая версия сервера). До первой отрисовки холста —
+  // `useLayoutEffect`, а не эффект: с ним кадр с графом ПРЕЖНЕГО типа под
+  // новым успевал попасть на экран (мерцание при каждом выборе).
+  useLayoutEffect(() => {
     useRouteDocStore.getState().sync(workflow);
   }, [workflow]);
   // Расстановка холста сохраняется сама — без черновика и новой версии.
@@ -79,8 +107,11 @@ function RouteEditorInner({ type, workflow, settings, settingsOpen = false }: Ro
 
   // Атрибуты в окне, гейтах и форме создания (#431, #432): неизвестный —
   // ошибка публикации, чужой типу — ошибка; факты — из реестра атрибутов
-  // и привязок типа.
-  const { data: customFieldDefinitions } = useCustomFieldDefinitions(type.category);
+  // и привязок типа. «Существует» — ВЕСЬ реестр портала, как на сервере
+  // (`customFieldFactsOf`): условие «Значение поля» у проекта и папок
+  // ссылается на атрибуты проекта и папок, и редактор не должен считать их
+  // удалёнными (#1076).
+  const { data: customFieldDefinitions } = useCustomFieldDefinitions();
   const customFieldFacts = useMemo(
     () =>
       customFieldDefinitions
@@ -88,12 +119,16 @@ function RouteEditorInner({ type, workflow, settings, settingsOpen = false }: Ro
             active: new Set(customFieldDefinitions.map((d) => d.id)),
             inType: new Set(
               customFieldDefinitions
-                .filter((d) => bindingsOf(d).processTypeIds.includes(type.id))
+                .filter((d) =>
+                  type.category === 'project'
+                    ? bindingsOf(d).projectTypeIds.includes(type.id)
+                    : bindingsOf(d).processTypeIds.includes(type.id),
+                )
                 .map((d) => d.id),
             ),
           }
         : undefined,
-    [customFieldDefinitions, type.id],
+    [customFieldDefinitions, type.category, type.id],
   );
   const definitions = useMemo(
     () =>
@@ -121,17 +156,39 @@ function RouteEditorInner({ type, workflow, settings, settingsOpen = false }: Ro
     const before = new Map(baseline.stages.map((s) => [s.id, s.name.trim()]));
     return new Set(doc.stages.filter((s) => before.get(s.id) !== s.name.trim()).map((s) => s.id));
   }, [baseline, doc.stages, type.isSystem]);
+  // Живые типы/стадии/виды папок для проверок общей выборки (#635): мёртвая
+  // ссылка ловится в редакторе теми же кодами, что и на публикации.
+  // Временный черновик создаваемого действия исключён до нажатия «Создать»,
+  // чтобы на фоне не мигали ошибки пустого окна и красная рамка статуса.
+  const creatingActionId = useRouteDocStore((s) => s.creatingAction?.id ?? null);
+  const checkedDoc = useMemo(
+    () =>
+      creatingActionId
+        ? { ...doc, actions: (doc.actions ?? []).filter((a) => a.id !== creatingActionId) }
+        : doc,
+    [doc, creatingActionId],
+  );
+  const conditionFacts = useConditionFacts(checkedDoc);
   const problems = useMemo(
     () =>
-      checkWorkflowDocument(doc, {
+      checkWorkflowDocument(checkedDoc, {
         customFields: customFieldFacts,
         category: type.category,
         definitions,
         projectsAvailable: projectsAvailable(),
         stageNameFacts,
         stageNameStageIds,
+        ...conditionFacts,
       }),
-    [doc, customFieldFacts, definitions, type.category, stageNameFacts, stageNameStageIds],
+    [
+      checkedDoc,
+      customFieldFacts,
+      definitions,
+      type.category,
+      stageNameFacts,
+      stageNameStageIds,
+      conditionFacts,
+    ],
   );
   const problemStageIds = useMemo(
     () => new Set(problems.filter((p) => p.stageId).map((p) => p.stageId as string)),
@@ -172,9 +229,15 @@ function RouteEditorInner({ type, workflow, settings, settingsOpen = false }: Ro
 
   const onProblemClick = (problem: WorkflowProblem) => {
     const store = useRouteDocStore.getState();
-    // Проблема формы создания (#432) — панель окна создания, слот подсвечен.
+    // Проблема формы создания (#432) — вкладка «Форма создания», поле подсвечено.
     if (problem.creationField) {
-      store.select({ kind: 'creation', id: 'creation', field: problem.creationField });
+      onOpenForm?.(problem.creationField);
+      return;
+    }
+    // Проблема правила (#448) — вкладка «Правила», правило выбрано в списке:
+    // на холсте правила не живут, подсвечивать там нечего.
+    if (problem.ruleId) {
+      onOpenRule?.(problem.ruleId);
       return;
     }
     if (problem.actionId) store.select({ kind: 'action', id: problem.actionId });
@@ -182,63 +245,90 @@ function RouteEditorInner({ type, workflow, settings, settingsOpen = false }: Ro
     else if (problem.stageId) store.select({ kind: 'stage', id: problem.stageId });
   };
 
+  // Баннеры черновика и замка каталога — общие у «Маршрута» и «Формы
+  // создания»: обе вкладки правят один черновик. На «Форме создания» парят
+  // снизу поверх окна (не сдвигают раскладку, не рвут вертикальный border
+  // правой панели и не перекрывают заголовок «Окно создания»).
+  const bannerPlacement = form !== undefined ? 'bottom' : 'top';
+  const banners = (
+    <>
+      {locked ? (
+        <CatalogLockBanner text={ui.automation.letterCatalogLocked} placement={bannerPlacement} />
+      ) : null}
+      {dirty && draftSavedAt ? (
+        <DraftBanner
+          savedAt={draftSavedAt}
+          placement={bannerPlacement}
+          onReset={() => useRouteDocStore.getState().discard()}
+        />
+      ) : null}
+      {staleDraftAt && !dirty ? (
+        <StaleDraftBanner
+          placement={bannerPlacement}
+          onReset={() => useRouteDocStore.getState().discard()}
+        />
+      ) : null}
+    </>
+  );
+
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1">
-      <div className="flex min-w-0 flex-1 flex-col">
-        <RouteToolbar
-          type={type}
-          canManage={canManage}
-          dirty={dirty}
-          publishedAt={dirty ? null : workflow.publishedAt}
-          publishedBy={workflow.publishedBy?.displayName ?? null}
-          problems={problems}
-          publishBlocked={!dirty}
-          onAddStage={addStage}
-          addTransition={(trigger) => (
-            <AddTransitionPopover
-              document={doc}
-              onPick={(from, to) => useRouteDocStore.getState().addTransition(from, to)}
-              trigger={trigger}
-            />
-          )}
-          onTidy={() => {
-            // «Упорядочить»: авторасстановка в общую раскладку и вписать.
-            useRouteDocStore.getState().arrange();
-            void fitView({ duration: 200, padding: 0.2, maxZoom: 1 });
-          }}
-          onProblemClick={onProblemClick}
-          onDiscard={() => useRouteDocStore.getState().discard()}
-          onPublish={() => {
-            // Счётчики предпросмотра — свежие: staleTime detail 30 с не
-            // должен решать, сколько задач «в полёте».
-            void queryClient.invalidateQueries({ queryKey: workflowKeys.detail(workflow.id) });
-            setPublishOpen(true);
-          }}
-        />
-
-        <div ref={canvasRef} className="relative min-h-0 flex-1 overflow-hidden">
-          <RouteCanvas workflow={workflow} editable={canManage} problemStageIds={problemStageIds} />
-          {locked ? <CatalogLockBanner text={ui.automation.letterCatalogLocked} /> : null}
-          {dirty && draftSavedAt ? (
-            <DraftBanner
-              savedAt={draftSavedAt}
-              onReset={() => useRouteDocStore.getState().discard()}
-            />
-          ) : null}
-          {staleDraftAt && !dirty ? (
-            <StaleDraftBanner onReset={() => useRouteDocStore.getState().discard()} />
-          ) : null}
-        </div>
-      </div>
-
-      <EditorPanel
-        workflow={workflow}
-        type={type}
-        scope={type.category}
-        readOnly={!canManage}
-        stageNameSuggestions={stageNames}
-        stageNameLoading={stageNamesLoading}
+      {/* Единственный редактор на экран (стор глобальный): пока рама
+          приостановлена (`suspended` у ProcessTypeCard), этот компонент
+          не смонтирован — черновик читает `loadedState` из localStorage. */}
+      <RouteBarPortals
+        hosts={barHosts}
+        canManage={canManage}
+        dirty={dirty}
+        problems={problems}
+        onAddStage={addStage}
+        addTransition={(trigger) => (
+          <AddTransitionPopover
+            document={doc}
+            onPick={(from, to) => useRouteDocStore.getState().addTransition(from, to)}
+            trigger={trigger}
+          />
+        )}
+        onProblemClick={onProblemClick}
+        onPublish={() => {
+          // Счётчики предпросмотра — свежие: staleTime detail 30 с не
+          // должен решать, сколько задач «в полёте».
+          void queryClient.invalidateQueries({ queryKey: workflowKeys.detail(workflow.id) });
+          setPublishOpen(true);
+        }}
       />
+      {form !== undefined ? (
+        <div className="relative flex min-h-0 min-w-0 flex-1">
+          {form}
+          {banners}
+        </div>
+      ) : (
+        <>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div ref={canvasRef} className="relative min-h-0 flex-1 overflow-hidden">
+              <RouteCanvas
+                workflow={workflow}
+                editable={canManage}
+                problemStageIds={problemStageIds}
+                onOpenCreation={() => onOpenForm?.()}
+                // «Упорядочить»: авторасстановка в общую раскладку; вписывает
+                // холст — тем же рабочим видом, что и после смены типа.
+                onTidy={() => useRouteDocStore.getState().arrange()}
+              />
+              {banners}
+            </div>
+          </div>
+
+          <EditorPanel
+            workflow={workflow}
+            type={type}
+            scope={type.category}
+            readOnly={!canManage}
+            stageNameSuggestions={stageNames}
+            stageNameLoading={stageNamesLoading}
+          />
+        </>
+      )}
       {settings}
       <NavigationGuard dirty={dirty} />
 

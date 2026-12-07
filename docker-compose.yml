@@ -126,6 +126,8 @@ services:
       # Контекстное окно модели ИИ-ассистента (#943, #1221): без явной проводки
       # в environment значение из .env не доезжало в контейнер.
       ASSISTANT_CONTEXT_WINDOW_TOKENS: ${ASSISTANT_CONTEXT_WINDOW_TOKENS:-128000}
+      # Собственные домены портала для предпросмотра ссылок в чате (OPS-03).
+      LINK_PREVIEW_SELF_HOSTS: ${LINK_PREVIEW_SELF_HOSTS:-nodus.by}
       # Локальная транскрибация голосовых (STT, #1241, профиль `ai-stt`):
       # env_file у api нет — все ключи схемы проводятся явно (AUD-025).
       STT_ENABLED: ${STT_ENABLED:-false}
@@ -166,6 +168,12 @@ services:
       RERANKER_API_KEY: ${RERANKER_API_KEY:-}
       RERANKER_MODEL: ${RERANKER_MODEL:-bge-reranker-v2-m3-Q8_0}
       RERANKER_TIMEOUT_MS: ${RERANKER_TIMEOUT_MS:-6000}
+      # Web Push уведомления (iOS/Android PWA, #1283): выключены по умолчанию (I11).
+      WEB_PUSH_ENABLED: ${WEB_PUSH_ENABLED:-false}
+      WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}
+      WEB_PUSH_VAPID_PRIVATE_KEY: ${WEB_PUSH_VAPID_PRIVATE_KEY:-}
+      WEB_PUSH_VAPID_SUBJECT: ${WEB_PUSH_VAPID_SUBJECT:-}
+      WEB_PUSH_PUBLIC_ORIGIN: ${WEB_PUSH_PUBLIC_ORIGIN:-}
     ports:
       # 127.0.0.1: api/gateway доступны хосту (k6, dev-таргет) и nginx web-контейнера
       # по внутренней сети; в LAN не торчат (аудит #123, вердикт 27.09).
@@ -181,7 +189,8 @@ services:
         condition: service_completed_successfully
     healthcheck:
       # 127.0.0.1, не localhost: в alpine localhost резолвится в ::1, а сервис слушает IPv4.
-      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3001/api/v1/health']
+      # OPS-03: /health/ready проверяет реальную готовность БД и Redis через terminus.
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3001/api/v1/health/ready']
       interval: 10s
       timeout: 5s
       retries: 5
@@ -429,12 +438,15 @@ services:
     security_opt:
       - no-new-privileges:true
     logging: *default-logging
-    # Вторая линия обороны конвертера (security #56, #1264): Gotenberg 8 принимает
-    # единый регекс (dlclark/regexp2, через `|`, не `;`) + отключаем JS в Chromium-рендере.
+    # Вторая линия обороны конвертера (security #56, аудит SEC-02, #1264): Gotenberg 8
+    # принимает единый регекс (dlclark/regexp2, через `|`, не `;`). Разрешаем только
+    # локальные схемы и рабочую папку /tmp/, отключаем JS и блокируем приватные IP.
     command:
       - gotenberg
       - --chromium-allow-list=^(about:|blob:|data:|file:///tmp/)
       - --chromium-disable-javascript=true
+      - --chromium-deny-private-ips=true
+      - --libreoffice-deny-private-ips=true
     healthcheck:
       test: ['CMD', 'curl', '-sf', 'http://127.0.0.1:3000/health']
       interval: 30s
@@ -460,11 +472,13 @@ services:
     security_opt:
       - no-new-privileges:true
     logging: *default-logging
-    # Тот же allow-list и запрет JS, что у прода (security #56, #1264).
+    # Тот же строгий allow-list и запрет JS/приватных IP, что у прода (security #56, SEC-02, #1264).
     command:
       - gotenberg
       - --chromium-allow-list=^(about:|blob:|data:|file:///tmp/)
       - --chromium-disable-javascript=true
+      - --chromium-deny-private-ips=true
+      - --libreoffice-deny-private-ips=true
     ports:
       - '127.0.0.1:${NODUS_GOTENBERG_PORT:-3100}:3000'
     networks: [nodus_net]

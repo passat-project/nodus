@@ -10,6 +10,7 @@ import {
   toPrefTab,
   toggleHiddenTab,
 } from './card-tabs-prefs.js';
+import { applyRemoveCustomTab } from './card-tabs-actions.js';
 import type { CardTabsState } from './card-tabs-model.js';
 
 const STABLE = ['structure', 'tasks', 'about', 'channel', 'members', 'history'];
@@ -165,15 +166,83 @@ describe('hidden / helpers', () => {
     expect(toggleHiddenTab(['tasks'], 'tasks', STABLE)).toEqual([]);
   });
 
-  it('hiddenFromPref фильтрует неизвестные и files', () => {
+  it('hiddenFromPref фильтрует неизвестные, files, файловые и закреплённые типом вкладки (#637)', () => {
     expect(
-      hiddenFromPref({ version: 1, groups: [{ tabs: ['a'] }], hidden: ['tasks', 'files'] }, STABLE),
+      hiddenFromPref(
+        {
+          version: 1,
+          groups: [{ tabs: ['a'] }],
+          hidden: ['tasks', 'files', 'file:att-1', 'pinned:d1'],
+        },
+        [...STABLE, 'pinned:d1'],
+      ),
     ).toEqual(['tasks']);
+    expect(toggleHiddenTab([], 'pinned:d1', [...STABLE, 'pinned:d1'])).toEqual([]);
+    expect(toggleHiddenTab([], 'file:att-1', STABLE)).toEqual([]);
+  });
+
+  it('groupsFromPref: новые pinned:* встают ДО personal:* и в рабочую область defaultGroups (#637)', () => {
+    const groups = groupsFromPref(
+      {
+        version: 1,
+        groups: [
+          { tabs: ['about'], active: 'about' },
+          { tabs: ['structure', 'personal:my-1'], active: 'structure' },
+        ],
+      },
+      {
+        stableTabs: ['about', 'structure', 'pinned:p1', 'personal:my-1'],
+        defaultGroups: [['about'], ['structure']],
+      },
+    );
+    expect(groups.map((g) => g.tabs)).toEqual([
+      ['about'],
+      ['structure', 'pinned:p1', 'personal:my-1'],
+    ]);
+  });
+
+  it('prefFromState сохраняет личные customTabs без потерь (#637)', () => {
+    const customTabs = [
+      { id: 'my-1', title: 'Связанные', source: { kind: 'related_records' as const } },
+    ];
+    const pref = prefFromState(
+      { groups: [{ id: 'area-1', tabs: ['chat', 'personal:my-1'], active: 'personal:my-1' }] },
+      { customTabs },
+    );
+    expect(pref?.customTabs).toEqual(customTabs);
   });
 
   it('toPrefTab и firstVisibleTab', () => {
     expect(toPrefTab('file:1')).toBe('files');
     expect(toPrefTab('chat')).toBe('chat');
     expect(firstVisibleTab(STABLE, ['structure'])).toBe('tasks');
+  });
+
+  it('applyRemoveCustomTab: отклоняет не-личные id и сбрасывает widths.groups при схлопывании сплита (#637)', () => {
+    const state: CardTabsState = {
+      groups: [
+        { id: 'area-1', tabs: ['chat'], active: 'chat' },
+        { id: 'area-2', tabs: ['personal:my-1'], active: 'personal:my-1' },
+      ],
+      visited: { chat: true, 'personal:my-1': true },
+      focusGroupId: 'area-2',
+    };
+    const customTabs = [
+      { id: 'my-1', title: 'Связанные', source: { kind: 'related_records' as const } },
+    ];
+    expect(
+      applyRemoveCustomTab(state, customTabs, [], { groups: [400, 400] }, ['chat'], 'pinned:p1'),
+    ).toBeNull();
+    const res = applyRemoveCustomTab(
+      state,
+      customTabs,
+      [],
+      { data: 320, groups: [400, 400] },
+      ['chat', 'personal:my-1'],
+      'personal:my-1',
+    );
+    expect(res?.customTabs).toEqual([]);
+    expect(res?.state.groups).toHaveLength(1);
+    expect(res?.widths).toEqual({ data: 320, groups: undefined });
   });
 });

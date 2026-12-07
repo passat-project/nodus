@@ -5,6 +5,7 @@ import {
   Flag,
   FolderKanban,
   Hourglass,
+  Lock,
   Milestone,
   ChevronDown,
   Shapes,
@@ -17,17 +18,16 @@ import { memo, useState } from 'react';
 import type { TaskDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { TaskLockBadge } from '../../../shared/forms/field-lock-ui.js';
 import { formatDateTime } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { EntityFields, type EntityFieldDef } from '../../../shared/ui/entity-fields.js';
-import { identityTone } from '../../../shared/ui/identity-tone.js';
 import type { TaskCardLayoutView } from '../lib/task-card-type-layout.js';
 import { TaskDeadlineField, TaskPlannedField, TaskPriorityField } from './task-field-editors.js';
 import { TaskChangeTypeDialog } from './task-change-type-dialog.js';
 import { TaskAssigneeField, TaskPeopleField } from './task-people-field.js';
+import { TaskProjectField } from './task-project-field.js';
 import { TaskStageField } from './task-stage-controls.js';
 import { TaskSpentField } from './task-time.js';
 
@@ -51,9 +51,28 @@ export const TaskFields = memo(function TaskFields({
   /** Переход к подзадаче из окна причин перехода (#391). */
   onOpenSubtask?: (id: string) => void;
 }) {
-  const openCard = useOpenCard();
+  const stageReadOnlySet = new Set(task.stageReadOnlyKeys ?? []);
+  /** Задача с выключенной правкой конкретного поля, если оно read-only на статусе (#557). */
+  const taskForField = (key: string): TaskDetail =>
+    stageReadOnlySet.has(key)
+      ? {
+          ...task,
+          access: { ...task.access, canEdit: false, canManageParticipants: false },
+        }
+      : task;
   const lockOf = (key: string) => task.fieldLocks.find((lock) => lock.key === key);
   const lockAddon = (key: string) => {
+    if (stageReadOnlySet.has(key)) {
+      return (
+        <span
+          title={ui.tasks.stageReadOnlyBadge}
+          aria-label={ui.tasks.stageReadOnlyBadge}
+          className="inline-flex text-muted-foreground/70"
+        >
+          <Lock className="size-3" strokeWidth={1.75} />
+        </span>
+      );
+    }
     const lock = lockOf(key);
     return lock ? <TaskLockBadge lock={lock} /> : undefined;
   };
@@ -62,23 +81,14 @@ export const TaskFields = memo(function TaskFields({
     key: 'project',
     icon: <FolderKanban className="size-3.5" />,
     label: ui.tasks.project,
-    render: () =>
-      task.project ? (
-        <button
-          type="button"
-          title={task.project.name}
-          className="flex min-w-0 items-center gap-1.5 text-sm text-info hover:underline"
-          onClick={() => openCard({ kind: 'project', id: task.project?.id ?? '' })}
-        >
-          <span
-            aria-hidden
-            className={`size-1.5 shrink-0 rounded-full ${identityTone[task.project.color].dot}`}
-          />
-          <span className="truncate">{task.project.name}</span>
-        </button>
-      ) : (
-        ui.common.notSet
-      ),
+    labelAddon: lockAddon('project'),
+    render: () => (
+      <TaskProjectField
+        task={taskForField('project')}
+        required={layout.isRequired('project')}
+        lock={lockOf('project')}
+      />
+    ),
   };
   // Тип задачи (ADR-0020): ступень 1 — один системный «Задача»; смена типа
   // = смена маршрута — придёт со ступенью 2 вместе с редактором схем.
@@ -90,7 +100,7 @@ export const TaskFields = memo(function TaskFields({
     icon: <Shapes className="size-3.5" />,
     label: ui.tasks.type,
     render: () =>
-      task.access.canEdit ? (
+      task.access.canEdit && task.stage.systemState !== 'closed' ? (
         <>
           <button
             type="button"
@@ -127,7 +137,7 @@ export const TaskFields = memo(function TaskFields({
       icon: <Flag className="size-3.5" />,
       label: ui.tasks.fieldPriority,
       labelAddon: lockAddon('priority'),
-      render: () => <TaskPriorityField task={task} lock={lockOf('priority')} />,
+      render: () => <TaskPriorityField task={taskForField('priority')} lock={lockOf('priority')} />,
     },
     {
       key: 'deadline',
@@ -136,7 +146,7 @@ export const TaskFields = memo(function TaskFields({
       labelAddon: lockAddon('deadline'),
       render: () => (
         <TaskDeadlineField
-          task={task}
+          task={taskForField('deadline')}
           required={layout.isRequired('deadline')}
           lock={lockOf('deadline')}
         />
@@ -147,7 +157,7 @@ export const TaskFields = memo(function TaskFields({
       icon: <User className="size-3.5" />,
       label: layout.roleLabel('assignee'),
       labelAddon: lockAddon('assignee'),
-      render: () => <TaskAssigneeField task={task} lock={lockOf('assignee')} />,
+      render: () => <TaskAssigneeField task={taskForField('assignee')} lock={lockOf('assignee')} />,
     },
     {
       key: 'creator',
@@ -170,7 +180,13 @@ export const TaskFields = memo(function TaskFields({
       icon: <Users className="size-3.5" />,
       label: layout.roleLabel('coexecutor'),
       labelAddon: lockAddon('coexecutors'),
-      render: () => <TaskPeopleField task={task} role="coexecutor" lock={lockOf('coexecutors')} />,
+      render: () => (
+        <TaskPeopleField
+          task={taskForField('coexecutors')}
+          role="coexecutor"
+          lock={lockOf('coexecutors')}
+        />
+      ),
     },
     {
       key: 'stage',
@@ -183,7 +199,13 @@ export const TaskFields = memo(function TaskFields({
       icon: <Eye className="size-3.5" />,
       label: layout.roleLabel('observer'),
       labelAddon: lockAddon('observers'),
-      render: () => <TaskPeopleField task={task} role="observer" lock={lockOf('observers')} />,
+      render: () => (
+        <TaskPeopleField
+          task={taskForField('observers')}
+          role="observer"
+          lock={lockOf('observers')}
+        />
+      ),
     },
     // Блок «Время» скрыт типом — нет «Затрачено» и «Плановое время» (#432, Р7).
     ...(layout.blockVisible('time')
@@ -199,7 +221,12 @@ export const TaskFields = memo(function TaskFields({
             icon: <Hourglass className="size-3.5" />,
             label: ui.tasks.plannedTime,
             labelAddon: lockAddon('plannedMinutes'),
-            render: () => <TaskPlannedField task={task} lock={lockOf('plannedMinutes')} />,
+            render: () => (
+              <TaskPlannedField
+                task={taskForField('plannedMinutes')}
+                lock={lockOf('plannedMinutes')}
+              />
+            ),
           },
         ]
       : []),

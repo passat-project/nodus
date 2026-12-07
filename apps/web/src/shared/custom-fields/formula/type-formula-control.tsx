@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type {
   CustomFieldDefinition,
   CustomFieldType,
+  FormulaEntity,
   FormulaHostKind,
   FormulaNode,
 } from '@nodus/contracts';
@@ -24,6 +25,7 @@ export function TypeFormulaControl({
   value,
   readOnly,
   allowRelated = false,
+  removable = true,
   onChange,
 }: {
   hostKind: FormulaHostKind;
@@ -38,11 +40,18 @@ export function TypeFormulaControl({
   value: FormulaNode | null;
   readOnly: boolean;
   allowRelated?: boolean;
+  /** «Убрать формулу»: у правил маршрута (условие, проверка) формула — само
+   *  правило, его удаляет карточка — кнопка была бы пустышкой (#1076). */
+  removable?: boolean;
   onChange: (formula: FormulaNode | null) => void;
 }) {
   const [open, setOpen] = useState(false);
   const labelOf = (number: number, fallback?: string) =>
     ownDefinitions.find((entry) => entry.number === number)?.name ?? fallback ?? `#${number}`;
+  const systemLabelOf = (entity: FormulaEntity, key: string): string | undefined => {
+    const group = ui.formulas.systemFields[entity] as Record<string, string> | undefined;
+    return group?.[key];
+  };
 
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
@@ -56,14 +65,14 @@ export function TypeFormulaControl({
         >
           {value ? ui.formulas.typeFormula.edit : ui.formulas.typeFormula.set}
         </Button>
-        {value && !readOnly ? (
+        {value && !readOnly && removable ? (
           <Button type="button" variant="ghost" size="sm" onClick={() => onChange(null)}>
             {ui.formulas.typeFormula.remove}
           </Button>
         ) : null}
       </div>
       <p className="min-w-0 text-xs break-words text-muted-foreground">
-        {value ? formulaToText(value, labelOf) : ui.formulas.typeFormula.none}
+        {value ? formulaToText(value, labelOf, systemLabelOf) : ui.formulas.typeFormula.none}
       </p>
       {open ? (
         <TypeFormulaDialog

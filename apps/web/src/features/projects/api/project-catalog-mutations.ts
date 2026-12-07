@@ -65,10 +65,12 @@ export function useCreateProjectType() {
       const temp: ProjectType = {
         id: `temp-${crypto.randomUUID()}`,
         name: body.name,
+        workflowId: '',
         icon: body.icon ?? 'file-text',
         color: body.color ?? 'blue',
         form: body.form ?? DEFAULT_PROJECT_TYPE_FORM,
         kindIds: null,
+        defaultTabs: [],
         archivedAt: null,
       };
       patchTypes(queryClient, (items) => [...items, temp]);
@@ -92,7 +94,9 @@ export function useCreateProjectType() {
 
 /** Правка типа проекта: имя, значок, цвет, форма атрибутов (слоты, замена
  *  целиком — Р10 #631), допустимые виды папок (#556). */
-export function useUpdateProjectType() {
+/** `quiet` — без всплывающих уведомлений: для автосохранения вкладки «Форма
+ *  создания» (#857), где состояние пишется тихой строкой в баре рамы. */
+export function useUpdateProjectType({ quiet = false }: { quiet?: boolean } = {}) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (vars: { id: string } & ProjectTypeUpdateBody) =>
@@ -104,6 +108,7 @@ export function useUpdateProjectType() {
           ...(vars.color ? { color: vars.color } : {}),
           ...(vars.form !== undefined ? { form: vars.form } : {}),
           ...(vars.kindIds !== undefined ? { kindIds: vars.kindIds } : {}),
+          ...(vars.defaultTabs !== undefined ? { defaultTabs: vars.defaultTabs } : {}),
         },
       }),
     onMutate: async (vars) => {
@@ -120,6 +125,7 @@ export function useUpdateProjectType() {
                 ...(vars.color ? { color: vars.color } : {}),
                 ...(vars.form !== undefined ? { form: vars.form } : {}),
                 ...(vars.kindIds !== undefined ? { kindIds: vars.kindIds } : {}),
+                ...(vars.defaultTabs !== undefined ? { defaultTabs: vars.defaultTabs } : {}),
               }
             : row,
         ),
@@ -128,9 +134,11 @@ export function useUpdateProjectType() {
     },
     onError: (error, _vars, context) => {
       for (const [key, data] of context?.snapshot ?? []) queryClient.setQueryData(key, data);
-      toastApiError(error);
+      if (!quiet) toastApiError(error);
     },
-    onSuccess: () => toast.success(ui.projects.savedDone),
+    onSuccess: () => {
+      if (!quiet) toast.success(ui.projects.savedDone);
+    },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: projectsKeys.types() });
     },

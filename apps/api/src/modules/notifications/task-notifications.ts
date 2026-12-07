@@ -36,8 +36,10 @@ export function taskNotices(type: string, p: Payload, actorId: string | null): T
       add(str(p.assigneeId), 'action.assignment');
       break;
     case 'task.participants_changed':
+      if (p.silent === true) break;
       for (const a of Array.isArray(p.added) ? (p.added as Payload[]) : []) {
         if (a.role === 'coexecutor') add(str(a.userId), 'action.assignment');
+        else if (a.role === 'observer') add(str(a.userId), 'task.observer_added');
       }
       break;
     case 'task.stage_changed': {

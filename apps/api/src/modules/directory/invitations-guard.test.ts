@@ -1,0 +1,66 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ErrorCode, type AuthUser } from '@nodus/contracts';
+
+import { InvitationsService } from './invitations.service.js';
+
+const ACTOR: AuthUser = {
+  id: '00000000-0000-4000-8000-000000000099',
+  email: 'hr@nodus.by',
+  displayName: 'HR',
+  permissions: ['directory.manage', 'user.manage'],
+};
+
+/** Собирает InvitationsService с моком RoleAssignmentGuard для проверки эскалации прав (SEC-01). */
+function setup() {
+  const invitations = {
+    lockUser: vi.fn(),
+    findUserById: vi.fn(),
+    revokeActive: vi.fn(),
+    createToken: vi.fn(),
+  };
+  const guard = { assertEffectiveRolesHeld: vi.fn() };
+  const service = new InvitationsService(
+    invitations as never,
+    {} as never,
+    { hash: vi.fn(), generateSecureToken: vi.fn(() => 'tok') } as never,
+    { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({})) } as never,
+    { emit: vi.fn() } as never,
+    {} as never,
+    {} as never,
+    guard as never,
+    {} as never,
+  );
+  return { service, invitations, guard };
+}
+
+describe('InvitationsService: защита RoleAssignmentGuard (SEC-01)', () => {
+  it('reissueInvitation блокируется, если роли целевого пользователя шире прав актора', async () => {
+    const { service, invitations, guard } = setup();
+    invitations.lockUser.mockResolvedValue({
+      id: 'user-1',
+      status: 'invited',
+      activatedAt: null,
+    });
+    invitations.findUserById.mockResolvedValue({ id: 'user-1', email: 'a@b.by' });
+    guard.assertEffectiveRolesHeld.mockRejectedValueOnce({ code: ErrorCode.FORBIDDEN });
+
+    await expect(service.reissueInvitation('user-1', ACTOR)).rejects.toMatchObject({
+      code: ErrorCode.FORBIDDEN,
+    });
+    expect(invitations.revokeActive).not.toHaveBeenCalled();
+    expect(invitations.createToken).not.toHaveBeenCalled();
+  });
+
+  it('issuePasswordReset блокируется при попытке сбросить пароль Администратора', async () => {
+    const { service, invitations, guard } = setup();
+    invitations.lockUser.mockResolvedValue({ id: 'admin-target', status: 'active' });
+    invitations.findUserById.mockResolvedValue({ id: 'admin-target' });
+    guard.assertEffectiveRolesHeld.mockRejectedValueOnce({ code: ErrorCode.FORBIDDEN });
+
+    await expect(service.issuePasswordReset('admin-target', ACTOR)).rejects.toMatchObject({
+      code: ErrorCode.FORBIDDEN,
+    });
+    expect(invitations.revokeActive).not.toHaveBeenCalled();
+    expect(invitations.createToken).not.toHaveBeenCalled();
+  });
+});

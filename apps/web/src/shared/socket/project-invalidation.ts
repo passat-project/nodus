@@ -19,15 +19,20 @@ export function pushProjectKeys(
   payload: Record<string, unknown>,
 ): boolean {
   if (!PROJECT_EVENTS.has(type)) return false;
-  // Журнал и пикеры — префиксами: параметры фильтра у каждого клиента свои.
+  // Журнал, портфели и пикеры — префиксами: параметры фильтра у каждого клиента свои.
   batcher.push(projectsKeys.journals(), 'list');
+  batcher.push(projectsKeys.groupsPrefix(), 'list');
   batcher.push(projectsKeys.options(), 'list');
   const projectId = typeof payload.projectId === 'string' ? payload.projectId : null;
   if (projectId) {
     batcher.push(projectsKeys.detail(projectId), 'list');
+    batcher.push(projectsKeys.transitions(projectId), 'list');
+    batcher.push(projectsKeys.actions(projectId), 'list');
     batcher.push(projectsKeys.members(projectId), 'list');
     batcher.push(projectsKeys.history(projectId), 'list');
     batcher.push(projectsKeys.structure(projectId), 'list');
+    batcher.push(projectsKeys.folders(projectId), 'list');
+    batcher.push(projectsKeys.nodeActionsAll(projectId), 'list');
   }
   // Правка атрибутов проекта/папки меняет формульные значения записей-
   // наследников (шифры читают атрибуты папки/проекта): списки задач и канбан

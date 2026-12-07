@@ -10,6 +10,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { getCurrentUserId } from '../lib/current-user-id.js';
+import { useIsMobile } from '../lib/use-mobile.js';
 
 /** Поле инспектора сущности: дескриптор (иконка + метка + рендер значения).
  *  Системные поля сущности описываются реестром в фиче; кастомные поля
@@ -71,7 +72,7 @@ export function FieldRow({
   hint,
   hintId,
   wide = false,
-  stacked = false,
+  stacked: stackedProp = false,
   stackedBelow = false,
   required = false,
   requiredText,
@@ -95,6 +96,9 @@ export function FieldRow({
   requiredText?: string;
   children: ReactNode;
 }) {
+  // Телефон (#1283): метка всегда над значением — длинные значения не режутся.
+  const mobile = useIsMobile();
+  const stacked = stackedProp || mobile;
   return (
     <div
       className={cn(
@@ -186,6 +190,8 @@ export function EntityFields({
   const { hiddenKeys, toggle } = useFieldVisibility(storageKey);
   const visible = defs.filter((d) => !hiddenKeys.includes(d.key));
 
+  // Телефон (#1283): настройка состава полей — админская, только на компьютере.
+  const mobile = useIsMobile();
   return (
     <div
       className={cn(
@@ -205,24 +211,26 @@ export function EntityFields({
           {def.render()}
         </FieldRow>
       ))}
-      <DropdownMenu>
-        <DropdownMenuTrigger className="-mx-2 flex items-center gap-2 rounded-md px-2 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground @min-[55rem]:col-span-2">
-          <Plus className="size-3.5" strokeWidth={1.75} />
-          {ui.common.addField}
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-56">
-          {defs.map((def) => (
-            <DropdownMenuCheckboxItem
-              key={def.key}
-              checked={!hiddenKeys.includes(def.key)}
-              onCheckedChange={() => toggle(def.key)}
-              onSelect={(e) => e.preventDefault()}
-            >
-              {def.label}
-            </DropdownMenuCheckboxItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      {mobile ? null : (
+        <DropdownMenu>
+          <DropdownMenuTrigger className="-mx-2 flex items-center gap-2 rounded-md px-2 py-2 text-left text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground @min-[55rem]:col-span-2">
+            <Plus className="size-3.5" strokeWidth={1.75} />
+            {ui.common.addField}
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="w-56">
+            {defs.map((def) => (
+              <DropdownMenuCheckboxItem
+                key={def.key}
+                checked={!hiddenKeys.includes(def.key)}
+                onCheckedChange={() => toggle(def.key)}
+                onSelect={(e) => e.preventDefault()}
+              >
+                {def.label}
+              </DropdownMenuCheckboxItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </div>
   );
 }

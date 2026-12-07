@@ -22,6 +22,7 @@ export const FIELD_FAMILIES = [
   'task',
   'letter',
   'node',
+  'registry_row',
   'link',
   'counter',
 ] as const;
@@ -45,6 +46,7 @@ const BASE_TYPE: Record<FieldFamily, CustomFieldType> = {
   task: 'task',
   letter: 'letter',
   node: 'node',
+  registry_row: 'registry_row',
   link: 'link',
   counter: 'counter',
 };

@@ -1,16 +1,16 @@
-import type {
-  StageOutcome,
-  TransitionDisplay,
-  TransitionForm,
-  WorkflowCondition,
-  WorkflowPostFunction,
-  WorkflowTransitionIntent,
-  WorkflowTransitionRules,
-  WorkflowValidator,
-} from '@nodus/contracts';
+import { type WorkflowCondition, type WorkflowValidator } from '@nodus/contracts';
 
 import { TASK_CATALOG_REVISION } from './catalog-revisions.js';
 import { commentWindow, resultWindow } from './catalog-forms.js';
+import type {
+  CatalogNodeKindDef,
+  CatalogProcessType,
+  CatalogStage,
+  CatalogTransition,
+  CatalogWorkflow,
+} from './catalog-content.js';
+import { buildAssignmentCatalog } from './system-catalog-assignment.js';
+import { KIT_NODE_KIND_CATALOG } from './system-catalog-kit-folder.js';
 import { KIT_CATALOG_PROCESS_TYPES } from './system-catalog-kit.js';
 import { LETTER_CATALOG_PROCESS_TYPES } from './system-catalog-letters.js';
 import { buildQuickWorkflow, QUICK_PROCESS_TYPE } from './system-catalog-quick.js';
@@ -23,69 +23,31 @@ import { buildQuickWorkflow, QUICK_PROCESS_TYPE } from './system-catalog-quick.j
  * `customizedAt`). Тип «Быстрый» — в system-catalog-quick.ts (лимит строк
  * I5). Цели route_if задаются КОДАМИ стадий (routeTo) — в БД хранится uuid
  * (резолв при посеве).
+ *
+ * Ревизия #463: шаблоны задач типа (#436), действия без смены статуса (#633)
+ * и правила (#448) — типы в catalog-content.ts, засев в catalog-seed.ts,
+ * ссылки по кодам — в catalog-refs.ts.
  */
 
 export { TASK_CATALOG_REVISION as CATALOG_REVISION } from './catalog-revisions.js';
+export {
+  catalogPostFunctions,
+  type CatalogAction,
+  type CatalogCondition,
+  type CatalogFieldBinding,
+  type CatalogNodeKindDef,
+  type CatalogPress,
+  type CatalogProcessType,
+  type CatalogRule,
+  type CatalogStage,
+  type CatalogStep,
+  type CatalogTemplate,
+  type CatalogTransition,
+  type CatalogWorkflow,
+} from './catalog-content.js';
 
-export interface CatalogStage {
-  code: string;
-  name: string;
-  color: 'neutral' | 'info' | 'success' | 'warning' | 'danger';
-  systemState: 'backlog' | 'active' | 'paused' | 'done' | 'closed';
-  outcome?: StageOutcome;
-  isInitial?: boolean;
-}
-
-export interface CatalogTransition {
-  code: string;
-  name: string;
-  /** null — из любой стадии. */
-  from: string | null;
-  to: string;
-  display: TransitionDisplay;
-  /** Смысл кнопки (#430): action по умолчанию, service — пауза/отмена. */
-  intent?: WorkflowTransitionIntent;
-  rules: Partial<WorkflowTransitionRules>;
-  /** Цель пост-функции route_if (код стадии; резолвится при посеве). */
-  routeTo?: string;
-  /** Условие route_if (#430): по полям (старое) или по актору (новое). */
-  routeWhen?: 'creator_is_assignee' | 'approver_is_actor';
-  /** Окно при нажатии (#380, ревизия 4); пусто — окно выключено. */
-  form?: TransitionForm;
-  /** Пост-действия сверх route_if (#55: `assign_number` у регистрации). */
-  postFunctions?: WorkflowPostFunction[];
-}
-
-export interface CatalogWorkflow {
-  code: string;
-  name: string;
-  /** Вид маршрута = категория типа процесса (task | letter). */
-  kind: 'task' | 'letter';
-  /** Ревизия каталога этого маршрута (#55): у задач и писем она своя —
-   *  правка писем в #463/#464 не поднимает версии маршрутов задач. */
-  revision: number;
-  stages: CatalogStage[];
-  transitions: CatalogTransition[];
-}
-
-export interface CatalogProcessType {
-  code: string;
-  name: string;
-  /** Категория типа процесса (ADR-0024); у задач — умолчание БД, но
-   *  каталог пишет её явно: письма не должны зависеть от дефолта. */
-  category: 'task' | 'letter';
-  /** Направление письма (у задач null). */
-  direction?: 'incoming' | 'outgoing';
-  icon: string;
-  color: 'neutral' | 'info' | 'success' | 'warning' | 'danger';
-  description: string;
-  /** Порядок в библиотеке типов (дефолт выбора — первый). */
-  sortOrder: number;
-  /** Серия нумерации (#55 → #630): каталог создаёт её по коду с правилом
-   *  «общий разрез, каждый год, префикс-ГГГГ/N» и пишет id в
-   *  `config.numbering` типа. Только у писем. */
-  numbering?: { code: string; prefix: string; name: string };
-}
+/** Системные виды папок для «засева один раз» после создания типов и шаблонов (#557). */
+export const CATALOG_NODE_KINDS: readonly CatalogNodeKindDef[] = [KIT_NODE_KIND_CATALOG];
 
 export const DEFAULT_SCHEME = { code: 'default', name: 'Схема по умолчанию' } as const;
 export const DEFAULT_TASK_WORKFLOW_CODE = 'task.default';
@@ -166,6 +128,7 @@ const reopen = (): CatalogTransition => ({
   from: 'cancelled',
   to: 'new',
   display: 'button',
+  intent: 'service',
   rules: { conditions: [creator] },
 });
 
@@ -274,6 +237,7 @@ const STANDARD_WORKFLOW: CatalogWorkflow = {
       from: 'done',
       to: 'in_progress',
       display: 'button',
+      intent: 'service',
       rules: { conditions: [owners] },
     },
     cancel(),
@@ -303,24 +267,7 @@ export const CATALOG_PROCESS_TYPES: readonly {
   },
   ...LETTER_CATALOG_PROCESS_TYPES,
   ...KIT_CATALOG_PROCESS_TYPES,
+  // «Поручение» (#463) — маршрут «Стандартной» и шаблон `assignment`, на
+  // который ссылается шаг входящего (`@template:task.assignment/assignment`).
+  ...buildAssignmentCatalog(STANDARD_WORKFLOW),
 ];
-
-/** Пост-функции каталога: явные (#55 `assign_number`) + route_if с целью по
- *  коду стадии → uuid при посеве. */
-export function catalogPostFunctions(
-  t: CatalogTransition,
-  stageIdByCode: Map<string, string>,
-): WorkflowTransitionRules['postFunctions'] {
-  const explicit = t.postFunctions ?? [];
-  if (!t.routeTo) return [...explicit];
-  const target = stageIdByCode.get(t.routeTo);
-  if (!target) return [...explicit];
-  return [
-    ...explicit,
-    {
-      kind: 'route_if',
-      when: t.routeWhen ?? 'creator_is_assignee',
-      toStageId: target,
-    },
-  ];
-}

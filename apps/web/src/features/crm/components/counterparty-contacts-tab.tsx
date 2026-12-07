@@ -1,8 +1,9 @@
-import { Archive, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Archive, Mail, Pencil, Phone, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { ContactPerson } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { NodeChip } from '@nodus/ui/components/node-chip';
 import {
   Dialog,
   DialogContent,
@@ -17,6 +18,7 @@ import {
   useCanManageCounterparties,
 } from '../../../shared/counterparties/use-crm-permissions.js';
 import { DataTable } from '../../../shared/views/data-table.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import type { ActiveListFilter, FilterFieldDef } from '../../../shared/views/list-filters.js';
 import type { RowMenuItem } from '../../../shared/views/row-menu.js';
@@ -59,6 +61,7 @@ export function CounterpartyContactsTab({
   /** Контрагент в архиве — вкладка только читается. */
   readOnly: boolean;
 }) {
+  const isMobile = useIsMobile();
   const canAdd = useCanCreateCounterparties() && !readOnly;
   const canManage = useCanManageCounterparties() && !readOnly;
   const setArchived = useSetContactArchived(counterpartyId);
@@ -123,6 +126,7 @@ export function CounterpartyContactsTab({
   return (
     <div className="relative flex h-full flex-col">
       <ListToolbar
+        className="px-3 py-2 md:px-4 md:py-0"
         toolbar={toolbar}
         defs={noFilterDefs}
         left={
@@ -133,21 +137,79 @@ export function CounterpartyContactsTab({
             </Button>
           ) : undefined
         }
-        right={<ViewSettings viewKey={VIEW_KEY} defs={contactFields} />}
+        right={!isMobile ? <ViewSettings viewKey={VIEW_KEY} defs={contactFields} /> : undefined}
       />
       <div className="min-h-0 flex-1">
-        <DataTable
-          viewKey={VIEW_KEY}
-          defs={contactFields}
-          rows={rows}
-          rowKey={(contact) => contact.id}
-          emptyTitle={ui.counterparties.noContacts}
-          selection={selection}
-          rowMenu={rowMenu}
-          onOpenRow={(contact) => {
-            if (canManage && contact.archivedAt === null) setForm({ mode: 'edit', contact });
-          }}
-        />
+        {isMobile ? (
+          rows.length === 0 ? (
+            <div className="flex h-full items-center justify-center p-4">
+              <p className="text-center text-sm text-muted-foreground">
+                {ui.counterparties.noContacts}
+              </p>
+            </div>
+          ) : (
+            <div className="h-full overflow-y-auto px-3 py-2">
+              <div className="flex flex-col gap-2">
+                {rows.map((contact) => {
+                  const cleanPhone = contact.phone ? contact.phone.replace(/[^+\d]/g, '') : null;
+                  return (
+                    <div
+                      key={contact.id}
+                      className="flex flex-col gap-1.5 rounded-xl border border-border bg-card p-3"
+                    >
+                      <div className="flex min-w-0 items-center justify-between gap-2">
+                        <span className="min-w-0 truncate text-sm font-medium text-foreground">
+                          {contact.fullName}
+                        </span>
+                        {contact.archivedAt ? (
+                          <NodeChip tone="muted" className="shrink-0">
+                            {ui.counterparties.archivedBadge}
+                          </NodeChip>
+                        ) : null}
+                      </div>
+                      {contact.position ? (
+                        <span className="text-xs text-muted-foreground">{contact.position}</span>
+                      ) : null}
+                      <div className="flex flex-wrap items-center gap-3 pt-1 text-xs">
+                        {cleanPhone ? (
+                          <a
+                            href={`tel:${cleanPhone}`}
+                            className="inline-flex items-center gap-1 font-mono text-info hover:underline"
+                          >
+                            <Phone className="size-3.5" />
+                            {contact.phone}
+                          </a>
+                        ) : null}
+                        {contact.email ? (
+                          <a
+                            href={`mailto:${contact.email}`}
+                            className="inline-flex min-w-0 items-center gap-1 truncate font-mono text-info hover:underline"
+                          >
+                            <Mail className="size-3.5 shrink-0" />
+                            <span className="truncate">{contact.email}</span>
+                          </a>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )
+        ) : (
+          <DataTable
+            viewKey={VIEW_KEY}
+            defs={contactFields}
+            rows={rows}
+            rowKey={(contact) => contact.id}
+            emptyTitle={ui.counterparties.noContacts}
+            selection={selection}
+            rowMenu={rowMenu}
+            onOpenRow={(contact) => {
+              if (canManage && contact.archivedAt === null) setForm({ mode: 'edit', contact });
+            }}
+          />
+        )}
       </div>
 
       <ContactBulkIsland

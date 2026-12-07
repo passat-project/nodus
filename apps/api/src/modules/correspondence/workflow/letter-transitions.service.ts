@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   CORRESPONDENCE_EVENTS,
   ErrorCode,
@@ -17,14 +17,18 @@ import {
   WORKFLOW_ENGINE,
   type WorkflowEnginePort,
 } from '../../workflows/ports/workflow-engine.port.js';
+import {
+  WORKFLOW_STEP_INPUTS,
+  type WorkflowStepInputsReader,
+} from '../../workflows/ports/workflow-step-inputs.port.js';
 import { LettersQueryService } from '../letters/letters-query.service.js';
+import { LetterAudienceService } from '../events/letter-audience.service.js';
+import { LetterOutgoingMailService } from '../mail/letter-outgoing-mail.service.js';
 
 /**
- * Переходы письма (#55, Р1/Р3): кнопки движка и исполнение в транзакции.
- * Повторная регистрация — 409 `LETTER_ALREADY_REGISTERED` с номером: движок
- * видит «уже не из «Нового»» и отвечает «переход не разрешён», сервис
- * перечитывает письмо и объясняет причину человеку. Страховка в адаптере —
- * 409, если номер пришёл зарегистрированному (маршрут с возвратом в «Новое»).
+ * Переходы письма (#55, Р1/Р3; #464 — отправка по почте): кнопки движка и
+ * исполнение в транзакции. После коммита перехода с секцией `deliveryMail`
+ * задание ставится в очередь BullMQ `correspondence-mail-outbox`.
  */
 @Injectable()
 export class LetterTransitionsService {
@@ -33,28 +37,41 @@ export class LetterTransitionsService {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(WORKFLOW_ENGINE) private readonly engine: WorkflowEnginePort,
+    @Inject(WORKFLOW_STEP_INPUTS) private readonly stepInputs: WorkflowStepInputsReader,
+    @Optional() private readonly outgoingMail?: LetterOutgoingMailService,
+    @Optional() private readonly audience?: LetterAudienceService,
   ) {}
 
   async available(user: AuthUser, letterId: string): Promise<WorkflowTransition[]> {
     await this.query.visibleRow(user, letterId);
-    return this.txRunner.run((tx) =>
-      this.engine.available(tx, letterId, 'letter', {
-        id: user.id,
-        permissions: user.permissions,
-      }),
-    );
+    return this.txRunner.run(async (tx) => {
+      const actor = { id: user.id, permissions: user.permissions };
+      const transitions = await this.engine.available(tx, letterId, 'letter', actor);
+      const decorated = await this.stepInputs.decorate(
+        tx,
+        { kind: 'letter', id: letterId },
+        actor,
+        { transitions, actions: [] },
+      );
+      return decorated.transitions;
+    });
   }
 
   /** Действия без смены статуса (#633, аудит В1): та же панель, что у задачи —
    *  иначе опубликованное действие письма негде нажать. */
   async availableActions(user: AuthUser, letterId: string): Promise<WorkflowAction[]> {
     await this.query.visibleRow(user, letterId);
-    return this.txRunner.run((tx) =>
-      this.engine.availableActions(tx, letterId, 'letter', {
-        id: user.id,
-        permissions: user.permissions,
-      }),
-    );
+    return this.txRunner.run(async (tx) => {
+      const actor = { id: user.id, permissions: user.permissions };
+      const actions = await this.engine.availableActions(tx, letterId, 'letter', actor);
+      const decorated = await this.stepInputs.decorate(
+        tx,
+        { kind: 'letter', id: letterId },
+        actor,
+        { transitions: [], actions },
+      );
+      return decorated.actions;
+    });
   }
 
   /** Нажатие действия письма: окно, журнал `record_kind='action'`, статус тот же.
@@ -77,8 +94,12 @@ export class LetterTransitionsService {
           form: body.form,
           ...(body.override !== undefined ? { override: body.override } : {}),
           ...(body.reason !== undefined ? { reason: body.reason } : {}),
+          ...(body.confirmEmptyNumberParts !== undefined
+            ? { confirmEmptyNumberParts: body.confirmEmptyNumberParts }
+            : {}),
         },
       );
+      const routing = this.audience ? await this.audience.routingFor(row, tx) : {};
       await this.eventBus.emit(
         tx,
         CORRESPONDENCE_EVENTS.LETTER_ACTION_PRESSED,
@@ -90,6 +111,7 @@ export class LetterTransitionsService {
           stageName: pressed.stageName,
           recordId: pressed.recordId,
           ...(pressed.commentLabel ? { commentLabel: pressed.commentLabel } : {}),
+          ...routing,
         },
         { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
       );
@@ -108,6 +130,7 @@ export class LetterTransitionsService {
     body: ExecuteTransitionBody,
   ): Promise<ExecuteLetterTransitionResult> {
     await this.query.visibleRow(user, letterId);
+    let transitionRecordId: string | undefined;
     try {
       await this.txRunner.run(async (tx) => {
         const execution = await this.engine.execute(
@@ -123,12 +146,33 @@ export class LetterTransitionsService {
             confirmEmptyNumberParts: body.confirmEmptyNumberParts,
           },
         );
-        // Событие закрытия без регистрации дублируется сервисом (адаптер уже
-        // его шлёт) — здесь только аудит-след причины в журнале переходов.
-        void execution;
+        transitionRecordId = execution.recordId;
+        // DATA-11: фиксируем запрос SMTP-отправки в outbox В ТОЙ ЖЕ транзакции,
+        // чтобы рестарт API после коммита или краткий сбой Redis не оставил письмо
+        // зависшим в статусе «Отправляется».
+        if (body.form?.deliveryMail) {
+          await this.eventBus.emit(
+            tx,
+            CORRESPONDENCE_EVENTS.LETTER_SEND_REQUESTED,
+            {
+              letterId,
+              actorId: user.id,
+              deliveryMail: body.form.deliveryMail,
+              transitionRecordId: execution.recordId,
+            },
+            { actorId: user.id, aggregateType: 'letter', aggregateId: letterId },
+          );
+        }
       });
     } catch (error) {
       throw await this.explain(user, letterId, body, error);
+    }
+    // Быстрый путь после коммита с тем же идемпотентным jobId (#464, DATA-11);
+    // при сбое Redis outbox-обработчик LETTER_SEND_REQUESTED повторит постановку.
+    if (body.form?.deliveryMail && this.outgoingMail) {
+      await this.outgoingMail
+        .enqueueForLetter(letterId, user.id, body.form.deliveryMail, transitionRecordId)
+        .catch(() => undefined);
     }
     const [letter, transitions] = await Promise.all([
       this.query.detail(user, letterId),

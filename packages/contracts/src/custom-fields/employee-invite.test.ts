@@ -23,6 +23,7 @@ function field(overrides: {
       processTypeIds: [],
       projectTypeIds: [],
       nodeKindIds: [],
+      registryIds: [],
       employeeCard: overrides.employeeCard ?? true,
     },
   };

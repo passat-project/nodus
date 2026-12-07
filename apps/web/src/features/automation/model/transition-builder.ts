@@ -100,6 +100,9 @@ function sectionOfBlock(block: BuilderBlock<TransitionExtra>): TransitionFormSec
       };
     case 'result':
     case 'registration':
+    case 'delivery_mail':
+    case 'delivery_other':
+    case 'confirm_actor':
       return { kind: base.kind, ...(label ? { label } : {}), ...(hint ? { hint } : {}) };
     case 'result_files':
       return { kind: 'result_files', ...(label ? { label } : {}), ...(hint ? { hint } : {}) };

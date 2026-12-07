@@ -64,3 +64,44 @@ export function registerReplaceTopMessenger(
 export function replaceTopMessengerCard(target: MessengerCardTarget): boolean {
   return replaceTopMessenger ? replaceTopMessenger(target) : false;
 }
+
+/** Отложенный фокус папки проекта при переходе из гейта или закрытой задачи (#557). */
+const pendingFolderFocus = new Map<string, string>();
+const folderFocusListeners = new Map<string, Set<(nodeId: string) => void>>();
+
+/** Открывает карточку проекта и передаёт фокус конкретной папке структуры (#557). */
+export function openProjectFolderViaBridge(
+  projectId: string,
+  nodeId: string,
+  sourceRect?: CardBridgeSourceRect,
+): void {
+  pendingFolderFocus.set(projectId, nodeId);
+  const listeners = folderFocusListeners.get(projectId);
+  if (listeners && listeners.size > 0) {
+    pendingFolderFocus.delete(projectId);
+    for (const cb of listeners) cb(nodeId);
+  }
+  openCardViaBridge({ kind: 'project', id: projectId }, sourceRect);
+}
+
+/** Забирает отложенный фокус папки при монтировании вкладки структуры и подписывается на новые. */
+export function subscribeProjectFolderFocus(
+  projectId: string,
+  onFocus: (nodeId: string) => void,
+): () => void {
+  const pending = pendingFolderFocus.get(projectId);
+  if (pending) {
+    pendingFolderFocus.delete(projectId);
+    onFocus(pending);
+  }
+  let set = folderFocusListeners.get(projectId);
+  if (!set) {
+    set = new Set();
+    folderFocusListeners.set(projectId, set);
+  }
+  set.add(onFocus);
+  return () => {
+    set?.delete(onFocus);
+    if (set && set.size === 0) folderFocusListeners.delete(projectId);
+  };
+}

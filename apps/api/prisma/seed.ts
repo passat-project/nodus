@@ -19,8 +19,9 @@ import * as argon2 from 'argon2';
 import { randomBytes } from 'node:crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
 
-import { Prisma, PrismaClient } from '../src/generated/prisma/client.js';
+import { PrismaClient } from '../src/generated/prisma/client.js';
 import { GRANTED_ADMIN_PERMISSIONS } from './all-permissions.js';
+import { seedNewsChannelAndDemoProject } from './seed-demo-project.js';
 import { seedFormulaWorld } from './seed-formulas.js';
 import { seedKb } from './seed-kb.js';
 import { backfillManagerIds } from '../src/modules/directory/manager-derivation.sql.js';
@@ -47,117 +48,77 @@ function newPassword(envValue: string | undefined): string {
 }
 
 async function main(): Promise<void> {
+  /** Идемпотентный upsert системной роли и досев обязательных прав. */
+  async function ensureRole(def: {
+    code: string;
+    name: string;
+    description: string;
+    permissions: readonly string[];
+    syncPermissions?: boolean;
+  }) {
+    const role = await prisma.role.upsert({
+      where: { code: def.code },
+      update: {},
+      create: {
+        code: def.code,
+        name: def.name,
+        description: def.description,
+        isSystem: true,
+        permissions: { create: def.permissions.map((permission) => ({ permission })) },
+      },
+    });
+    if (def.syncPermissions) {
+      for (const permission of def.permissions) {
+        await prisma.rolePermission.upsert({
+          where: { roleId_permission: { roleId: role.id, permission } },
+          update: {},
+          create: { roleId: role.id, permission },
+        });
+      }
+    }
+    return role;
+  }
+
   // --- Роли (системные) ---
-  const adminRole = await prisma.role.upsert({
-    where: { code: 'admin' },
-    update: {},
-    create: {
-      code: 'admin',
-      name: 'Администратор',
-      description: 'Полный доступ к порталу',
-      isSystem: true,
-      permissions: {
-        create: GRANTED_ADMIN_PERMISSIONS.map((permission) => ({ permission })),
-      },
-    },
+  const adminRole = await ensureRole({
+    code: 'admin',
+    name: 'Администратор',
+    description: 'Полный доступ к порталу',
+    permissions: GRANTED_ADMIN_PERMISSIONS,
+    syncPermissions: true,
   });
-  // Досев прав на существующей БД: upsert роли создаёт permissions только при
-  // создании — новые права (sticker.manage, #143) добавляются строками PK-идемпотентно.
-  // Состав — каталог минус исключения (#52: секретные проекты админ не видит).
-  for (const permission of GRANTED_ADMIN_PERMISSIONS) {
-    await prisma.rolePermission.upsert({
-      where: { roleId_permission: { roleId: adminRole.id, permission } },
-      update: {},
-      create: { roleId: adminRole.id, permission },
-    });
-  }
-  // Системный надзор (#52, вердикт 29.10): роль и право — миграцией
-  // 20261105000000_projects_core; сид назначает в неё учётку Системного
-  // Администратора (ниже, после создания пользователя).
-  const supervisionRole = await prisma.role.upsert({
-    where: { code: 'system-supervision' },
-    update: {},
-    create: {
-      code: 'system-supervision',
-      name: 'Системный надзор',
-      description: 'Видит секретные проекты вне участия (служебная учётка)',
-      isSystem: true,
-      permissions: { create: [{ permission: 'project.view_secret' }] },
-    },
+  const supervisionRole = await ensureRole({
+    code: 'system-supervision',
+    name: 'Системный надзор',
+    description: 'Видит секретные проекты вне участия (служебная учётка)',
+    permissions: ['project.view_secret'],
   });
-  const headRole = await prisma.role.upsert({
-    where: { code: 'head' },
-    update: {},
-    create: {
-      code: 'head',
-      name: 'Руководитель',
-      description: 'Руководитель подразделения: постановка и назначение задач',
-      isSystem: true,
-      permissions: {
-        // #1097: руководитель ведёт отсутствия подчинённых (на живых БД — миграцией).
-        create: ['directory.read', 'task.create', 'task.assign', 'absence.manage_subordinates'].map(
-          (permission) => ({ permission }),
-        ),
-      },
-    },
+  const headRole = await ensureRole({
+    code: 'head',
+    name: 'Руководитель',
+    description: 'Руководитель подразделения: постановка и назначение задач',
+    permissions: ['directory.read', 'task.create', 'task.assign', 'absence.manage_subordinates'],
   });
-  const employeeRole = await prisma.role.upsert({
-    where: { code: 'employee' },
-    update: {},
-    create: {
-      code: 'employee',
-      name: 'Сотрудник',
-      description: 'Базовая роль: чтение справочника, работа с задачами',
-      isSystem: true,
-      permissions: {
-        create: ['directory.read', 'task.create'].map((permission) => ({ permission })),
-      },
-    },
+  const employeeRole = await ensureRole({
+    code: 'employee',
+    name: 'Сотрудник',
+    description: 'Базовая роль: чтение справочника, работа с задачами',
+    permissions: ['directory.read', 'task.create'],
   });
-  // Модератор портала (#245): удаление любых сообщений в группах/каналах.
-  const moderatorRole = await prisma.role.upsert({
-    where: { code: 'moderator' },
-    update: {},
-    create: {
-      code: 'moderator',
-      name: 'Модератор портала',
-      description: 'Модерация мессенджера: удаление любых сообщений в группах и каналах',
-      isSystem: true,
-      permissions: {
-        create: ['directory.read', 'chat.moderate'].map((permission) => ({ permission })),
-      },
-    },
+  await ensureRole({
+    code: 'moderator',
+    name: 'Модератор портала',
+    description: 'Модерация мессенджера: удаление любых сообщений в группах и каналах',
+    permissions: ['directory.read', 'chat.moderate'],
+    syncPermissions: true,
   });
-  // Досев права на существующей БД (как у admin выше) — PK-идемпотентно.
-  await prisma.rolePermission.upsert({
-    where: { roleId_permission: { roleId: moderatorRole.id, permission: 'chat.moderate' } },
-    update: {},
-    create: { roleId: moderatorRole.id, permission: 'chat.moderate' },
+  await ensureRole({
+    code: 'office',
+    name: 'Канцелярия',
+    description: 'Регистрация входящих писем, ведение контрагентов',
+    permissions: ['correspondence.register', 'crm.create', 'crm.manage'],
+    syncPermissions: true,
   });
-  // Канцелярия (#55, Р13): регистрация писем и ведение контрагентов.
-  // На проде роль и права доезжают миграцией 20261101120000_correspondence_core.
-  const officeRole = await prisma.role.upsert({
-    where: { code: 'office' },
-    update: {},
-    create: {
-      code: 'office',
-      name: 'Канцелярия',
-      description: 'Регистрация входящих писем, ведение контрагентов',
-      isSystem: true,
-      permissions: {
-        create: ['correspondence.register', 'crm.create', 'crm.manage'].map((permission) => ({
-          permission,
-        })),
-      },
-    },
-  });
-  for (const permission of ['correspondence.register', 'crm.create', 'crm.manage']) {
-    await prisma.rolePermission.upsert({
-      where: { roleId_permission: { roleId: officeRole.id, permission } },
-      update: {},
-      create: { roleId: officeRole.id, permission },
-    });
-  }
 
   // --- Должности (management; юр-структуры на пилоте нет) ---
   async function position(name: string, sortOrder = 0) {
@@ -346,230 +307,22 @@ async function main(): Promise<void> {
   // Модуль задач (#37): маршруты и тип сеет бутстрап api (системный каталог
   // ADR-0020), здесь — только флаг. Веб ходит в моки, пока домен tasks в
   // VITE_API_MOCK (#311 переключает).
-  await prisma.featureFlag.upsert({
-    where: { key: 'tasks' },
-    update: {},
-    create: { key: 'tasks', enabled: true },
-  });
-  // CRM (#460, ADR-0033): справочник контрагентов. На проде флаг и права
-  // доезжают миграцией (#311/#398), здесь — свежая установка.
-  await prisma.featureFlag.upsert({
-    where: { key: 'crm' },
-    update: {},
-    create: { key: 'crm', enabled: true },
-  });
-  // Отсутствия (#1097, ADR-0057): график отсутствий и значки по порталу. На
-  // проде флаг и права доезжают миграцией 20261203100000_absences.
-  await prisma.featureFlag.upsert({
-    where: { key: 'absences' },
-    update: {},
-    create: { key: 'absences', enabled: true },
-  });
-  // Корреспонденция (#55, ADR-0027): письма на движке «Процессы».
-  await prisma.featureFlag.upsert({
-    where: { key: 'correspondence' },
-    update: {},
-    create: { key: 'correspondence', enabled: true },
-  });
-  // Проекты (#52, ADR-0030): флаг и сид-типы («Договор», «Тема») на проде —
-  // миграцией 20261105000000_projects_core, здесь — свежая установка.
-  await prisma.featureFlag.upsert({
-    where: { key: 'projects' },
-    update: {},
-    create: { key: 'projects', enabled: true },
-  });
-
-  // Канал новостей компании (Ф4; вердикт 24.09: «Новости» — КАНАЛ, публикация
-  // post=admin, обсуждение в тредах всем). Участники — админ + пилотная группа.
-  const NEWS_CHANNEL_ID = '00000000-0000-4000-8000-000000000c01';
-  await prisma.conversation.upsert({
-    where: { id: NEWS_CHANNEL_ID },
-    update: { type: 'project_channel' },
-    create: {
-      id: NEWS_CHANNEL_ID,
-      type: 'project_channel',
-      title: 'Новости компании',
-      description: 'Официальные новости и объявления; обсуждение — в тредах постов.',
-      visibility: 'open',
-      permissions: {
-        changeInfo: 'admin',
-        addMembers: 'member',
-        removeMembers: 'admin',
-        post: 'admin',
-        manageSettings: 'owner',
-      },
-      createdBy: admin.id,
-      members: {
-        create: [
-          { userId: admin.id, role: 'owner' },
-          ...pilotRecords.map((u) => ({ userId: u.id, role: 'member' as const })),
-        ],
-      },
-    },
-  });
-  // Существующим (пилот мог завестись раньше канала) досеиваем участие.
-  for (const member of pilotRecords) {
-    await prisma.conversationMember.upsert({
-      where: { conversationId_userId: { conversationId: NEWS_CHANNEL_ID, userId: member.id } },
+  // Флаги модулей портала (свежая установка; на проде доезжают миграциями).
+  for (const key of ['tasks', 'crm', 'absences', 'correspondence', 'projects']) {
+    await prisma.featureFlag.upsert({
+      where: { key },
       update: {},
-      create: { conversationId: NEWS_CHANNEL_ID, userId: member.id, role: 'member' },
+      create: { key, enabled: true },
     });
   }
 
-  // Приветствие пилота (детерминированные id — идемпотентный upsert).
-  const newsPosts: { id: string; seq: number; authorId: string; text: string }[] = [
-    {
-      id: '00000000-0000-4000-8000-000000000c11',
-      seq: 1,
-      authorId: admin.id,
-      text: 'Коллеги, добрый день! Это пилот корпоративного мессенджера Нодус. Пишите друг другу, пробуйте треды, реакции и закрепы — замечания и пожелания оставляйте прямо здесь в тредах под этим постом.',
-    },
-    {
-      id: '00000000-0000-4000-8000-000000000c12',
-      seq: 2,
-      authorId: admin.id,
-      text: 'Регламент: одно сообщение — до 4000 символов, вложения до 100 МБ. Если отправка не удалась, сообщение повторится автоматически и не задвоится.',
-    },
-    {
-      id: '00000000-0000-4000-8000-000000000c13',
-      seq: 3,
-      authorId: head.id,
-      text: 'От BIM-группы: все на связи. Вопросы по пилоту собираем в тредах, живые обсуждения — в наших чатах.',
-    },
-  ];
-  for (const post of newsPosts) {
-    await prisma.message.upsert({
-      where: { id: post.id },
-      update: {},
-      create: {
-        id: post.id,
-        conversationId: NEWS_CHANNEL_ID,
-        seq: BigInt(post.seq),
-        authorId: post.authorId,
-        clientMessageId: `seed:news:${post.seq}`,
-        text: post.text,
-      },
-    });
-  }
-  // Курсор порядка только вперёд: ре-сид на живом пилоте не должен откатить
-  // last_seq ниже уже отправленных (unique(conversation_id, seq)).
-  await prisma.conversation.updateMany({
-    where: { id: NEWS_CHANNEL_ID, lastSeq: { lt: 3n } },
-    data: { lastSeq: 3n, lastMessageAt: new Date() },
-  });
-
-  // ===== Атрибуты портала (#631): демо-мир песочницы =====
-  // Цвета вариантов «Марки» (Р6): палитра темы по порядку справочника —
-  // только строкам без цвета (администраторские правки не трогаем).
-  const markDictionary = await prisma.dictionary.findUnique({
-    where: { code: 'set-mark' },
-    select: { id: true },
-  });
-  if (markDictionary) {
-    const PALETTE = [
-      'info',
-      'warning',
-      'success',
-      'pink',
-      'neutral',
-      'danger',
-      'violet',
-      'teal',
-      'orange',
-      'cyan',
-    ] as const;
-    const items = await prisma.dictionaryItem.findMany({
-      where: { dictionaryId: markDictionary.id, color: null, isActive: true },
-      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-      select: { id: true },
-      take: PALETTE.length,
-    });
-    for (const [index, item] of items.entries()) {
-      await prisma.dictionaryItem.update({
-        where: { id: item.id },
-        data: { color: PALETTE[index] },
-      });
-    }
-  }
-
-  // Глобальная переменная (Р7): «Срок мобилизации, дней» со значением 14 —
-  // сеем только под свободным именем (администратор мог занять своим).
-  const globalTaken = await prisma.fieldDefinition.findFirst({
-    where: { name: { equals: 'Срок мобилизации, дней', mode: 'insensitive' } },
-    select: { id: true },
-  });
-  if (!globalTaken) {
-    const [{ n }] = await prisma.$queryRaw<{ n: bigint }[]>(
-      Prisma.sql`SELECT nextval('field_definitions_number_seq') AS n`,
-    );
-    await prisma.fieldDefinition.create({
-      data: {
-        number: Number(n),
-        type: 'number',
-        name: 'Срок мобилизации, дней',
-        settings: {},
-        isCompany: true,
-        sortOrder: 100,
-        companyValue: { create: { value: 14 } },
-      },
-    });
-  }
-
-  // Привязка посевной «Марки» к типу задачи (#631 Р9/§9.1): демо-мир должен
-  // сразу показывать один атрибут в двух местах — вид папки и тип задачи.
-  const marka = await prisma.fieldDefinition.findUnique({
-    where: { id: '35560000-0000-4000-8000-000000000001' },
-    select: { id: true },
-  });
-  const taskType = await prisma.processType.findFirst({
-    where: { category: 'task', archivedAt: null },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    select: { id: true },
-  });
-  if (marka && taskType) {
-    await prisma.fieldBinding.upsert({
-      where: {
-        definitionId_targetKind_targetId: {
-          definitionId: marka.id,
-          targetKind: 'process_type',
-          targetId: taskType.id,
-        },
-      },
-      update: {},
-      create: {
-        definitionId: marka.id,
-        targetKind: 'process_type',
-        targetId: taskType.id,
-      },
-    });
-  }
-
-  // Демо-проект со шифром (Р9): «Шифр» и «Заказчик» — атрибуты, значение
-  // живёт в customFields; колонки code/client_id заморожены. Только при
-  // пустом журнале проектов (ре-сид живого стенда ничего не добавляет).
-  const projectCount = await prisma.project.count();
-  const adminUser = await prisma.user.findFirst({
-    where: { email: 'admin@nodus.by' },
-    select: { id: true },
-  });
-  const contractType = await prisma.projectType.findUnique({
-    where: { id: '11111111-1111-4111-8111-111111111111' },
-    select: { id: true },
-  });
-  if (projectCount === 0 && adminUser && contractType) {
-    await prisma.project.create({
-      data: {
-        name: 'Демо-договор «Пассат»',
-        typeId: contractType.id,
-        managerId: adminUser.id,
-        creatorId: adminUser.id,
-        visibility: 'open',
-        customFields: {
-          '4b91bbe0-2d81-5ba2-8c51-93beb41da2cf': 'ПР-2026-01',
-        } as unknown as Prisma.InputJsonValue,
-      },
-    });
-  }
+  // Канал новостей, палитра «Марки», глобальная переменная и демо-договор «Пассат».
+  await seedNewsChannelAndDemoProject(
+    prisma,
+    admin.id,
+    head.id,
+    pilotRecords.map((u) => u.id),
+  );
 
   // ===== Демо-мир формул (#632, пакет 2c) — ТОЛЬКО песочница =====
   // Тип «Комплект» с формулой шифра, здания с «№ по ГП», окно «Изм.»,

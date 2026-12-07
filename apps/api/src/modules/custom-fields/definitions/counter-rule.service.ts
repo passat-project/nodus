@@ -22,13 +22,14 @@ import {
 } from '../../workflows/ports/number-series.port.js';
 import { DefinitionsRepository } from './definitions.repository.js';
 
-/** Хост привязки: тип процесса — по категории, тип проекта и вид папки — свои. */
+/** Хост привязки: тип процесса — по категории, тип проекта, вид папки и реестр — свои. */
 function hostOfBinding(
-  targetKind: 'process_type' | 'project_type' | 'node_kind',
-  category: 'task' | 'letter' | null,
+  targetKind: 'process_type' | 'project_type' | 'node_kind' | 'registry_kind',
+  category: 'task' | 'letter' | 'project' | null,
 ): NumberHostKind {
   if (targetKind === 'node_kind') return 'node';
-  if (targetKind === 'project_type') return 'project';
+  if (targetKind === 'project_type' || category === 'project') return 'project';
+  if (targetKind === 'registry_kind') return 'registry_row';
   return category === 'letter' ? 'letter' : 'task';
 }
 
@@ -96,6 +97,9 @@ export class CounterRuleService {
     for (const id of bindings.nodeKindIds) {
       if (!reachable(rule.containers, 'node')) targets.push(id);
     }
+    for (const id of bindings.registryIds ?? []) {
+      if (!reachable(rule.containers, 'registry_row')) targets.push(id);
+    }
     if (targets.length > 0) {
       throw new DomainException(
         ErrorCode.NUMBER_CONTAINER_UNREACHABLE,
@@ -135,6 +139,7 @@ export class CounterRuleService {
       ...bindings.processTypeIds,
       ...bindings.projectTypeIds,
       ...bindings.nodeKindIds,
+      ...(bindings.registryIds ?? []),
     ]);
     const invalid = onCreate.filter((id) => !bound.has(id));
     const processRefs = await this.catalog.typeRefs(bindings.processTypeIds, { live: true });
@@ -149,6 +154,7 @@ export class CounterRuleService {
     }
     for (const id of bindings.nodeKindIds) if (!onCreate.includes(id)) invalid.push(id);
     for (const id of bindings.projectTypeIds) if (!onCreate.includes(id)) invalid.push(id);
+    for (const id of bindings.registryIds ?? []) if (!onCreate.includes(id)) invalid.push(id);
     if (invalid.length > 0) {
       throw new DomainException(ErrorCode.NUMBER_TRIGGER_INVALID, 'Invalid create trigger', {
         targets: [...new Set(invalid)],

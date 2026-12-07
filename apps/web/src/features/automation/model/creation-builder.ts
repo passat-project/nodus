@@ -22,7 +22,7 @@ import type {
  */
 
 export type CreationExtra = Pick<CreationFieldSlot, 'required' | 'preset'> &
-  Pick<CreationFieldSlot, 'formula'>;
+  Pick<CreationFieldSlot, 'formula' | 'minDate'>;
 
 const CHIP_PREFIX = 'chip:';
 
@@ -56,7 +56,7 @@ export function creationField(key: string): BuilderField<CreationExtra> {
 export function creationToBuilder(form: CreationForm): BuilderValue<CreationExtra> {
   const items: BuilderItem<CreationExtra>[] = form.fields.map((element) => {
     if (isFormDecor(element)) return element;
-    const { key, label, required, preset, formula, hint, width, height } = element;
+    const { key, label, required, preset, formula, minDate, hint, width, height } = element;
     return {
       kind: 'field',
       key,
@@ -64,7 +64,12 @@ export function creationToBuilder(form: CreationForm): BuilderValue<CreationExtr
       hint: hint ?? null,
       width: width ?? 'full',
       ...(height ? { height } : {}),
-      extra: { required, preset, ...(formula !== undefined ? { formula } : {}) },
+      extra: {
+        required,
+        preset,
+        ...(formula !== undefined ? { formula } : {}),
+        ...(minDate !== undefined ? { minDate } : {}),
+      },
     };
   });
   return {
@@ -73,14 +78,16 @@ export function creationToBuilder(form: CreationForm): BuilderValue<CreationExtr
   };
 }
 
+/** Преобразует элемент редактора формы обратно в слот окна создания без лишних ключей. */
 function slotOf(field: BuilderField<CreationExtra>): CreationFieldSlot {
-  const { required, preset, formula } = field.extra;
+  const { required, preset, formula, minDate } = field.extra;
   return {
     key: field.key as CreationFieldKey,
     label: field.label,
     required,
     preset,
     ...(formula !== undefined ? { formula } : {}),
+    ...(minDate !== undefined ? { minDate } : {}),
     ...(field.hint ? { hint: field.hint } : {}),
     ...(field.width === 'half' ? { width: 'half' as const } : {}),
     ...(field.height ? { height: field.height } : {}),
@@ -91,9 +98,10 @@ export function creationFromBuilder(
   form: CreationForm,
   value: BuilderValue<CreationExtra>,
 ): CreationForm {
-  const { locks: _locks, titleFormula: _title, ...rest } = form;
+  const { locks: _locks, titleFormula: _title, hideTitle: _hideTitle, ...rest } = form;
   void _locks;
   void _title;
+  void _hideTitle;
   const fields: CreationElement[] = [];
   const chips: CreationChip[] = [];
   for (const item of value.items) {

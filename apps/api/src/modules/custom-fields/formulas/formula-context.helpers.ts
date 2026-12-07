@@ -1,7 +1,13 @@
-import type { CustomFieldValues } from '@nodus/contracts';
-import type { FormulaValue } from '@nodus/formula-engine';
-import type { FormulaDependency } from '@nodus/formula-engine';
+import type { CustomFieldValues, FormulaAggregateFrom } from '@nodus/contracts';
+import type {
+  FormulaDependency,
+  FormulaRecord,
+  FormulaResolver,
+  FormulaSingleSource,
+  FormulaValue,
+} from '@nodus/formula-engine';
 
+import type { FormulaRecordData } from '../ports/record-values.port.js';
 import type { FormulaRegistrySnapshot } from './formula-meta.service.js';
 
 /** Что из окружения нужно формуле (по зависимостям AST). */
@@ -80,4 +86,139 @@ export function companyRecord(snapshot: FormulaRegistrySnapshot): {
     values[row.id] = row.companyValue.value as CustomFieldValues[string];
   }
   return { values, system: {} };
+}
+
+/**
+ * Проверяет, относится ли переполнение лимита выборки (`selection_limit`) именно
+ * к данному слоту формулы (BIZ-12): одно переполнение ВПР или подзадач не должно
+ * ронять остальные независимые формульные колонки той же карточки.
+ */
+export function isSlotOverflowed(
+  deps: readonly FormulaDependency[],
+  overflowedSources: ReadonlySet<string>,
+): boolean {
+  if (overflowedSources.size === 0) return false;
+  for (const dep of deps) {
+    if (dep.kind === 'node_tasks' || (dep.kind === 'related' && dep.selector === 'node_tasks')) {
+      if (overflowedSources.has('node_tasks')) return true;
+    } else if (dep.kind === 'related' && dep.selector === 'subtasks') {
+      if (overflowedSources.has('subtasks')) return true;
+    } else if (
+      dep.kind === 'related' &&
+      dep.selector === 'relations' &&
+      dep.relation &&
+      dep.direction
+    ) {
+      if (overflowedSources.has(`relations:${dep.relation}:${dep.direction}`)) return true;
+    } else if (dep.kind === 'registry_lookup' && dep.registryId) {
+      const scope = dep.registryScope ?? 'all';
+      if (overflowedSources.has(`registry_lookup:${dep.registryId}:${scope}`)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Собирает `FormulaResolver` поверх предзагруженных источников хоста (#632).
+ * Вынесено из `formula-context.service.ts` по правилу I5 (≤ 300 строк).
+ */
+export function createFormulaResolver(params: {
+  hostRecord: FormulaRecord;
+  visibleParent: () => FormulaRecordData | null;
+  nearestFolder: (kindId: string) => FormulaRecordData | null;
+  chainOf: (kindId: string) => FormulaRecordData[];
+  project: FormulaRecordData | null;
+  company: FormulaRecord;
+  refCache: ReadonlyMap<number, FormulaRecordData | null>;
+  related: ReadonlyMap<string, FormulaRecordData[]>;
+  registryLookupCache: ReadonlyMap<string, FormulaRecordData[]>;
+  toRecord: (data: FormulaRecordData | null) => FormulaRecord | null;
+}): FormulaResolver {
+  const { toRecord } = params;
+  const mapList = (rows: readonly FormulaRecordData[]): FormulaRecord[] =>
+    rows.map((row) => toRecord(row)).filter((r): r is FormulaRecord => r !== null);
+  return {
+    single: (source: FormulaSingleSource) => {
+      switch (source.kind) {
+        case 'self':
+          return params.hostRecord;
+        case 'parent_task':
+          return toRecord(params.visibleParent());
+        case 'folder_nearest':
+          return toRecord(params.nearestFolder(source.kindId));
+        case 'project':
+          return toRecord(params.project);
+        case 'company':
+          return params.company;
+        case 'ref_field':
+          return toRecord(params.refCache.get(source.field) ?? null);
+        default:
+          return null;
+      }
+    },
+    select: (from: FormulaAggregateFrom) => {
+      if (from.kind === 'folder_chain') return mapList(params.chainOf(from.kindId));
+      const { selector } = from;
+      const key =
+        selector.kind === 'subtasks'
+          ? 'subtasks'
+          : selector.kind === 'node_tasks'
+            ? 'node_tasks'
+            : `relations:${selector.relation}:${selector.direction}`;
+      return mapList(params.related.get(key) ?? []);
+    },
+    selectRegistry: (registryId: string, scope) =>
+      mapList(params.registryLookupCache.get(`${registryId}:${scope}`) ?? []),
+  };
+}
+
+/**
+ * Фильтрует родительскую задачу по правилам Р7 (в) и SEC-08:
+ * родитель виден только в том же проекте, не конфиденциальный, а в фоновом
+ * пересчёте без актора — также не ограниченного типа.
+ */
+export function filterVisibleParent(
+  parent: FormulaRecordData | null,
+  host: FormulaRecordData,
+  hasActor: boolean,
+): FormulaRecordData | null {
+  if (
+    !parent ||
+    parent.confidential ||
+    (!hasActor && parent.restricted) ||
+    host.projectId === null
+  ) {
+    return null;
+  }
+  if ((parent.projectId ?? null) !== host.projectId) return null;
+  return parent;
+}
+
+/**
+ * Собирает все записи контекста формулы в единый список для батч-загрузки
+ * элементов справочников (`loadItems`).
+ */
+export function collectContextRecords(params: {
+  host: FormulaRecordData;
+  project: FormulaRecordData | null;
+  parent: FormulaRecordData | null;
+  nodes: ReadonlyMap<string, FormulaRecordData>;
+  related: ReadonlyMap<string, FormulaRecordData[]>;
+  registryLookupCache: ReadonlyMap<string, FormulaRecordData[]>;
+  refCache: ReadonlyMap<number, FormulaRecordData | null>;
+  company: Pick<FormulaRecordData, 'values'>;
+}): Pick<FormulaRecordData, 'values'>[] {
+  const records: Pick<FormulaRecordData, 'values'>[] = [
+    params.host,
+    ...(params.project ? [params.project] : []),
+    ...(params.parent ? [params.parent] : []),
+  ];
+  records.push(...params.nodes.values());
+  for (const rows of params.related.values()) records.push(...rows);
+  for (const rows of params.registryLookupCache.values()) records.push(...rows);
+  for (const target of params.refCache.values()) {
+    if (target) records.push(target);
+  }
+  records.push(params.company);
+  return records;
 }

@@ -116,3 +116,4 @@ ADR — это **одно конкретное архитектурное реш
 | [0061](0061-xlsx-export.md) | Серверная выгрузка `.xlsx`: `write-excel-file`, листы и оформление, переиспользование #446 | Принят | 2026-11-30 |
 | [0062](0062-local-semantic-search-stack.md) | Локальный стек семантического поиска: `Qwen3-Embedding-4B` (1024d) + `bge-reranker-v2-m3` (Q8_0) + `pgvector` на Alpine, замещает ADR-0032 (#1251) | Принят | 2026-12-05 |
 | [0063](0063-unified-rich-text-editor.md) | Единый визуальный текстовый редактор и безопасный расширенный Markdown на весь портал (#720) | Принят | 2026-12-06 |
+| [0064](0064-web-push-notifications.md) | Web Push уведомления для мобильного PWA: `web-push`, Declarative Web Push (`8030`), BullMQ, SSRF-allowlist и fail-closed приватность (#1283) | Принят | 2026-12-07 |

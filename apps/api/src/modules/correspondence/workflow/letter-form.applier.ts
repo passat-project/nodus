@@ -120,6 +120,19 @@ export class LetterFormApplier {
     diff('receiptMethodId', letter.receiptMethodId, values.receiptMethodId);
     diff('projectId', letter.projectId, values.projectId);
     diff('addresseeId', letter.addresseeId, values.addresseeId);
+    // Монотонность грифа (#377 audit): для исходящего ответа на конфиденциальное
+    // письмо нельзя снять `confidential: false` через форму перехода.
+    if (extra.confidential === false && letter.direction === 'outgoing') {
+      const existingReply = await this.letters.replyTo(letter.id, tx);
+      if (existingReply) {
+        const parent = await this.letters.findDetailById(existingReply.id, tx);
+        if (parent?.confidential) {
+          throw DomainException.forbidden(
+            'Cannot remove confidential flag from reply to confidential letter',
+          );
+        }
+      }
+    }
     // Флаг «Конфиденциально» из окна регистрации (#461): дифф нужен движку —
     // по нему адаптер эмитит letter_updated, и files снимает кэш текста.
     if (extra.confidential !== null) {
@@ -149,7 +162,25 @@ export class LetterFormApplier {
     if (attachedRows !== null) await this.attached.replace(tx, letter.id, attachedRows);
 
     if (values.replyToLetterId) {
-      await this.confirmReplyTo(tx, letter, values.replyToLetterId, today, actor);
+      const targetConfidential = await this.confirmReplyTo(
+        tx,
+        letter,
+        values.replyToLetterId,
+        today,
+        actor,
+      );
+      if (targetConfidential && letter.direction === 'outgoing') {
+        if (extra.confidential === false) {
+          throw DomainException.forbidden(
+            'Cannot remove confidential flag from reply to confidential letter',
+          );
+        }
+        const effectiveConfidential = extra.confidential ?? letter.confidential;
+        if (!effectiveConfidential) {
+          await this.letters.update(tx, letter.id, { confidential: true });
+          diff('confidential', letter.confidential, true);
+        }
+      }
     }
     return { fields, timeEntryId: null, result: null };
   }
@@ -160,7 +191,9 @@ export class LetterFormApplier {
   ): Promise<boolean> {
     const row = await this.letters.findDetailById(letterId);
     if (!row || row.deletedAt !== null) return false;
-    const members = row.confidential
+    const needMembers =
+      row.confidential || (row.direction === 'outgoing' && row.registeredAt === null);
+    const members = needMembers
       ? new Set(
           (await this.letters.participants(letterId)).map((participant) => participant.userId),
         )
@@ -176,14 +209,16 @@ export class LetterFormApplier {
     replyToLetterId: string,
     today: string,
     actor: { id: string; permissions: readonly string[] },
-  ): Promise<void> {
+  ): Promise<boolean> {
     const target = await this.letters.replyTargetById(tx, replyToLetterId);
     if (!target) throw relationFail('not_found');
-    // Конфиденциальное исходящее вне участия регистратора не связывается и не
-    // подтверждается: подсказка такого письма не показывается (#461, Р4).
-    const members = target.confidential
+    // Конфиденциальное или незарегистрированное исходящее вне участия
+    // регистратора не связывается и не подтверждается (#461 Р4, #464).
+    const needMembers =
+      target.confidential || (target.direction === 'outgoing' && target.registeredAt === null);
+    const members = needMembers
       ? new Set(
-          (await this.letters.participants(replyToLetterId)).map(
+          (await this.letters.participants(replyToLetterId, tx)).map(
             (participant) => participant.userId,
           ),
         )
@@ -203,5 +238,6 @@ export class LetterFormApplier {
       throw relationFail('suggestion_mismatch');
     }
     await this.letters.linkReplyTo(tx, letter.id, replyToLetterId, 'manual');
+    return target.confidential;
   }
 }

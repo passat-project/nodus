@@ -6,6 +6,7 @@ import { Permission, ui } from '@nodus/contracts';
 import {
   ACTIVE_PROJECT,
   ARCHIVED_PROJECT,
+  COMPLETED_PROJECT,
   COUNTS,
   GROUPS,
   PORTFOLIO,
@@ -26,7 +27,8 @@ const mocks = vi.hoisted(() => ({
   createGroup: vi.fn(),
   renameGroup: vi.fn(),
   deleteGroup: vi.fn(),
-  statusMutate: vi.fn(),
+  archiveMutate: vi.fn(),
+  unarchiveMutate: vi.fn(),
   openCreate: vi.fn(),
   openCard: vi.fn(),
 }));
@@ -44,7 +46,8 @@ vi.mock('../api/project-catalog-mutations.js', () => ({
   useDeleteProjectGroup: () => ({ mutate: mocks.deleteGroup }),
 }));
 vi.mock('../api/project-mutations.js', () => ({
-  useProjectStatus: () => ({ mutate: mocks.statusMutate }),
+  useArchiveProject: () => ({ mutate: mocks.archiveMutate }),
+  useUnarchiveProject: () => ({ mutate: mocks.unarchiveMutate }),
 }));
 vi.mock('../../../shared/views/project-table-fields.js', () => {
   const fields = [
@@ -110,7 +113,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
   authWith([Permission.PROJECT_MANAGE, Permission.PROJECT_CREATE]);
-  mocks.journal.mockReturnValue(journalData([ACTIVE_PROJECT, ARCHIVED_PROJECT]));
+  mocks.journal.mockReturnValue(journalData([ACTIVE_PROJECT, COMPLETED_PROJECT, ARCHIVED_PROJECT]));
   mocks.groups.mockReturnValue({ data: GROUPS });
   mocks.counts.mockReturnValue({ data: COUNTS });
   vi.stubGlobal(
@@ -221,51 +224,45 @@ describe('настройка портфеля в попапе (#559)', () => {
   });
 });
 
-describe('меню строки проекта', () => {
-  it('«Завершить» зовёт статусную мутацию', async () => {
+describe('меню строки проекта (#856)', () => {
+  it('у активного проекта нет «Завершить» и «В архив» — рабочие статусы меняются в карточке', () => {
     render(<ProjectsPage />);
     openMenu(tableRow(ACTIVE_PROJECT.name));
-    fireEvent.click(await screen.findByRole('menuitem', { name: ui.projects.statusComplete }));
-
-    expect(mocks.statusMutate).toHaveBeenCalledWith({
-      id: ACTIVE_PROJECT.id,
-      status: 'completed',
-    });
+    expect(screen.queryByRole('menuitem', { name: ui.projects.statusComplete })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: ui.projects.statusArchive })).toBeNull();
   });
 
-  it('«В архив» — окно подтверждения, отмена не архивирует', async () => {
+  it('«В архив» завершённого проекта — окно подтверждения, отмена не архивирует', async () => {
     render(<ProjectsPage />);
-    openMenu(tableRow(ACTIVE_PROJECT.name));
+    openMenu(tableRow(COMPLETED_PROJECT.name));
     fireEvent.click(await screen.findByRole('menuitem', { name: ui.projects.statusArchive }));
 
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(ACTIVE_PROJECT.name)).toBeTruthy();
+    expect(within(dialog).getByText(COMPLETED_PROJECT.name)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: ui.common.cancel }));
-    expect(mocks.statusMutate).not.toHaveBeenCalled();
+    expect(mocks.archiveMutate).not.toHaveBeenCalled();
   });
 
-  it('«В архив» подтверждённый — статус archived у проекта', async () => {
+  it('«В архив» подтверждённый — вызывает useArchiveProject', async () => {
     render(<ProjectsPage />);
-    openMenu(tableRow(ACTIVE_PROJECT.name));
+    openMenu(tableRow(COMPLETED_PROJECT.name));
     fireEvent.click(await screen.findByRole('menuitem', { name: ui.projects.statusArchive }));
 
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: ui.projects.statusArchive }));
 
-    expect(mocks.statusMutate).toHaveBeenCalledWith({
-      id: ACTIVE_PROJECT.id,
-      status: 'archived',
+    expect(mocks.archiveMutate).toHaveBeenCalledWith({
+      id: COMPLETED_PROJECT.id,
     });
   });
 
-  it('архивный проект — «Вернуть в работу»', async () => {
+  it('архивный проект — «Вернуть из архива» вызывает useUnarchiveProject', async () => {
     render(<ProjectsPage />);
     openMenu(tableRow(ARCHIVED_PROJECT.name));
-    fireEvent.click(await screen.findByRole('menuitem', { name: ui.projects.statusReactivate }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: ui.projects.statusUnarchive }));
 
-    expect(mocks.statusMutate).toHaveBeenCalledWith({
+    expect(mocks.unarchiveMutate).toHaveBeenCalledWith({
       id: ARCHIVED_PROJECT.id,
-      status: 'active',
     });
   });
 

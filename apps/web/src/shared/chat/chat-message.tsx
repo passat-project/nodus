@@ -9,7 +9,7 @@ import { shortPersonName, withoutPatronymic } from '../lib/format.js';
 import { personTone } from '../ui/person-tone.js';
 import { attachmentsLayout, mediaBubbleWidth, MessageAttachments } from './attachments.js';
 import { BubbleOutline } from './bubble-outline.js';
-import { useChatPrefs } from './chat-prefs.js';
+import { useMessagePlacement } from './chat-layout.js';
 import { useChatHostNavigation } from './chat-host.js';
 import { ChatMessageRow } from './chat-message-row.js';
 import { useJumpStore } from './jump-store.js';
@@ -65,7 +65,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   message,
   mine,
   showName = false,
-  avatarSlot = 'avatar',
+  avatarSlot: requestedSlot = 'avatar',
   tail = false,
   reactionsHidden = false,
   receiptsHidden = false,
@@ -105,9 +105,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
    *  Мессенджер не передаёт слот — его текст остаётся простым (канон #48). */
   textSlot?: ReactNode;
 }) {
-  const prefAlign = useChatPrefs((s) => s.align);
-  const align = alignProp ?? prefAlign;
-  const atEnd = mine && align === 'both';
+  const { avatarSlot, atEnd } = useMessagePlacement(mine, requestedSlot, alignProp);
   // Хозяин чата (вердикт 25.09): мессенджер навигирует внутренне, у чатов
   // карточек сущностей контекста нет — их переход к чужой беседе идёт
   // карточкой мессенджера (слайдер поверх сущности).
@@ -144,7 +142,8 @@ export const ChatMessageItem = memo(function ChatMessageItem({
   if (
     (message.kind === 'task_transition' ||
       message.kind === 'letter_transition' ||
-      message.kind === 'task_action') &&
+      message.kind === 'task_action' ||
+      message.kind === 'step_message') &&
     message.block
   ) {
     return (

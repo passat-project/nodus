@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 import { ErrorCode } from '@nodus/contracts';
 
+import { Prisma } from '../../generated/prisma/client.js';
 import { DomainException } from './domain-exception.js';
 import { DomainExceptionFilter } from './domain-exception.filter.js';
 
@@ -98,10 +99,13 @@ describe('DomainExceptionFilter', () => {
     const { filter } = createFilter();
     const { host, status, send } = createHost();
 
-    // Форма ошибки Fastify-плагина: объект со statusCode, не Nest-исключение.
-    const rateLimitError = Object.assign(new Error('Too many requests, retry after 7 seconds'), {
+    // Форма ошибки Fastify-плагина: plain-объект из errorResponseBuilder со statusCode 429.
+    const rateLimitError = {
       statusCode: 429,
-    });
+      code: 'RATE_LIMITED',
+      message: 'Too many requests, retry after 7 seconds',
+      traceId: 'req-1',
+    };
     filter.catch(rateLimitError, host);
 
     expect(status).toHaveBeenCalledWith(429);
@@ -175,5 +179,24 @@ describe('DomainExceptionFilter', () => {
       traceId: 'req-1',
     });
     expect(logger.error).toHaveBeenCalledOnce();
+  });
+
+  it('OPS-06: маппит Prisma P2023 → 400, P2024 → 503, P2034 → 409', () => {
+    const { filter } = createFilter();
+    const cases: [string, number, ErrorCode][] = [
+      ['P2023', 400, ErrorCode.VALIDATION_FAILED],
+      ['P2024', 503, ErrorCode.INTERNAL_ERROR],
+      ['P2034', 409, ErrorCode.CONFLICT],
+    ];
+    for (const [prismaCode, httpStatus, apiCode] of cases) {
+      const { host, status, send } = createHost();
+      const err = new Prisma.PrismaClientKnownRequestError('prisma err', {
+        code: prismaCode,
+        clientVersion: '7.0.0',
+      });
+      filter.catch(err, host);
+      expect(status).toHaveBeenCalledWith(httpStatus);
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ code: apiCode }));
+    }
   });
 });

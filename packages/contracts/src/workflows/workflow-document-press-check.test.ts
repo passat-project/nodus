@@ -16,7 +16,7 @@ const base = (press: WorkflowDraftTransition['press']): WorkflowDraftTransition 
   display: 'primary',
   intent: 'action',
   sortOrder: 0,
-  rules: { conditions: [], validators: [], postFunctions: [] },
+  rules: { conditions: [], validators: [], steps: [] },
   form: { enabled: false, sections: [] },
   press,
 });
@@ -37,12 +37,80 @@ describe('checkPressRules (#434)', () => {
     );
   });
 
-  it('письмо и пустые источники запрещены', () => {
+  it('письму сбор разрешён: роль письма, сотрудники и поле-сотрудник (#463)', () => {
     expect(
-      checkPressRules([base(press({ kind: 'coexecutors' }))], { category: 'letter' }).map(
-        (problem) => problem.code,
+      checkPressRules(
+        [
+          base(
+            press(
+              { kind: 'role', roles: ['reader'] },
+              {
+                sources: [
+                  { kind: 'role', roles: ['reader'] },
+                  { kind: 'employees', userIds: ['00000000-0000-4000-8000-000000000010'] },
+                  { kind: 'field', field: `cf.${FIELD}` },
+                  { kind: 'all_employees' },
+                ],
+              },
+            ),
+          ),
+        ],
+        { category: 'letter', definitions: [{ id: FIELD, type: 'users' }] },
       ),
+    ).toEqual([]);
+  });
+
+  it('источники задачи у письма — press_source_invalid (#463)', () => {
+    const codes = checkPressRules([base(press({ kind: 'coexecutors' }))], {
+      category: 'letter',
+    }).map((problem) => problem.code);
+    expect(codes).toContain('press_source_invalid');
+    expect(codes).not.toContain('press_not_in_category');
+
+    const both = checkPressRules(
+      [
+        base(
+          press(null, {
+            sources: [{ kind: 'coexecutors' }, { kind: 'assignee_and_coexecutors' }],
+          }),
+        ),
+      ],
+      { category: 'letter' },
+    ).map((problem) => problem.code);
+    expect(both.filter((code) => code === 'press_source_invalid')).toHaveLength(1);
+  });
+
+  it('категория без хоста сбора — press_not_in_category', () => {
+    expect(
+      checkPressRules([base(press({ kind: 'employees', userIds: [] }))], {
+        category: 'folder' as never,
+      }).map((problem) => problem.code),
     ).toContain('press_not_in_category');
+  });
+
+  it('письмо: сбор на стадии до регистрации — press_source_invalid (#463)', () => {
+    const codes = checkPressRules([base(press({ kind: 'role', roles: ['reader'] }))], {
+      category: 'letter',
+      stages: [
+        { id: S1, systemState: 'backlog' },
+        { id: S2, systemState: 'active' },
+      ],
+    }).map((problem) => problem.code);
+    expect(codes).toContain('press_source_invalid');
+
+    // Та же кнопка из стадии после регистрации — ошибок нет.
+    expect(
+      checkPressRules([base(press({ kind: 'role', roles: ['reader'] }))], {
+        category: 'letter',
+        stages: [
+          { id: S1, systemState: 'active' },
+          { id: S2, systemState: 'active' },
+        ],
+      }),
+    ).toEqual([]);
+  });
+
+  it('пустые источники запрещены', () => {
     expect(
       checkPressRules([base(press({ kind: 'coexecutors' }, { sources: [] }))], {
         category: 'task',

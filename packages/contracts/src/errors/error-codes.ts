@@ -83,6 +83,9 @@ export const ErrorCode = {
   WORKFLOW_TRANSITION_FORM_INVALID: 'WORKFLOW_TRANSITION_FORM_INVALID',
   /** Обход гейта без причины или без права task.override_gate. */
   WORKFLOW_OVERRIDE_REASON_REQUIRED: 'WORKFLOW_OVERRIDE_REASON_REQUIRED',
+  /** Обход проверки запрещён настройкой (#635): mode=forbidden не пускает
+   *  никого, даже обладателей task.override_gate. */
+  WORKFLOW_GATE_OVERRIDE_FORBIDDEN: 'WORKFLOW_GATE_OVERRIDE_FORBIDDEN',
   /** Пост-действие «Присвоить номер», а у типа нет серии номеров (#55, Р2). */
   WORKFLOW_NUMBERING_NOT_CONFIGURED: 'WORKFLOW_NUMBERING_NOT_CONFIGURED',
   /** Родитель задачи образует цикл (задача — предок самой себя). */
@@ -95,6 +98,9 @@ export const ErrorCode = {
   WORKFLOW_INVALID: 'WORKFLOW_INVALID',
   /** У архивируемых стадий есть задачи, а перенос не задан; details.stages — [{ stageId, count }] (#378). */
   WORKFLOW_MIGRATION_REQUIRED: 'WORKFLOW_MIGRATION_REQUIRED',
+  /** Шаг кнопки не выполнился (#634): нажатие откатано целиком; `details` —
+   *  `StepFailureDetails` (номер и вид шага, причина, видимая запись; 409). */
+  WORKFLOW_STEP_FAILED: 'WORKFLOW_STEP_FAILED',
   /** Системный тип процесса нельзя архивировать (#378, #428); типы и
    *  маршруты писем до #463/#464 — только просмотр: details.reason =
    *  'letter_catalog' (#55, Р4). */
@@ -105,6 +111,9 @@ export const ErrorCode = {
   /** Не заполнены обязательные при создании поля формы типа (#432, Р5);
    *  details — { typeId, fields, reason: create|clear }. */
   PROCESS_TYPE_FIELDS_REQUIRED: 'PROCESS_TYPE_FIELDS_REQUIRED',
+  /** В форме создания передана дата раньше «сегодня компании» (#437);
+   *  details — { typeId, fields, minDate }. */
+  PROCESS_TYPE_DATE_IN_PAST: 'PROCESS_TYPE_DATE_IN_PAST',
   /** Скрытое значение формы стало недействительным — уволенный сотрудник,
    *  удалённый вариант (#432, Р4); details — { typeId, fields }. */
   PROCESS_TYPE_PRESET_INVALID: 'PROCESS_TYPE_PRESET_INVALID',
@@ -114,6 +123,15 @@ export const ErrorCode = {
   CUSTOM_FIELD_BINDING_INVALID: 'CUSTOM_FIELD_BINDING_INVALID',
   /** Название типа процесса уже занято живым типом (#378, #428). */
   PROCESS_TYPE_NAME_TAKEN: 'PROCESS_TYPE_NAME_TAKEN',
+  /** Тип процесса нельзя создать в проекте этого типа проекта (#665);
+   *  details — { typeId, projectTypeId }. */
+  PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT: 'PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT',
+  /** Тип создаётся только в проекте, а проект не выбран (#665);
+   *  details — { typeId }. */
+  PROCESS_TYPE_PROJECT_REQUIRED: 'PROCESS_TYPE_PROJECT_REQUIRED',
+  /** Тип создаётся только в папке определённого вида: папки нет или вид
+   *  другой (#665); details — { typeId, kindId, nodeId }. */
+  PROCESS_TYPE_FOLDER_KIND_REQUIRED: 'PROCESS_TYPE_FOLDER_KIND_REQUIRED',
   /** Вложение чата больше лимита (100 МБ на файл; серверная сверка, #57). */
   CHAT_ATTACHMENT_TOO_LARGE: 'CHAT_ATTACHMENT_TOO_LARGE',
   /** Больше 20 загруженных-но-неотправленных вложений у пользователя (#57). */
@@ -313,6 +331,14 @@ export const ErrorCode = {
   /** Форма типа проекта ссылается на негодные атрибуты (`details.reason`:
    *  unknown_field | not_bindable; 422; #631 Р10). */
   PROJECT_TYPE_FORM_INVALID: 'PROJECT_TYPE_FORM_INVALID',
+  /** Проект в системном архиве: кнопки маршрута и изменения заблокированы (422; #856). */
+  PROJECT_ARCHIVED: 'PROJECT_ARCHIVED',
+  /** В системный архив можно перенести только завершённый проект (422; #856). */
+  PROJECT_NOT_COMPLETED: 'PROJECT_NOT_COMPLETED',
+  /** Проект уже находится в системном архиве (409; #856). */
+  PROJECT_ALREADY_ARCHIVED: 'PROJECT_ALREADY_ARCHIVED',
+  /** Проект не находится в системном архиве — возвращать нечего (409; #856). */
+  PROJECT_NOT_ARCHIVED: 'PROJECT_NOT_ARCHIVED',
   /** ИИ-агент (#889): не настроен провайдер/модель — ассистент отвечать не
    *  может (409: запрос корректен, состояние портала не позволяет). */
   ASSISTANT_PROVIDER_NOT_CONFIGURED: 'ASSISTANT_PROVIDER_NOT_CONFIGURED',
@@ -327,6 +353,13 @@ export const ErrorCode = {
   /** Поиск по порталу (#952): запрос превысил `statement_timeout` (504;
    *  Postgres 57014 / Prisma P2028) — интерфейс предлагает уточнить запрос. */
   SEARCH_TIMEOUT: 'SEARCH_TIMEOUT',
+  /** Списки с расширением (#435): поле фильтра/сортировки/группировки/итогов
+   *  неизвестно (атрибут удалён или опечатка), системное поле чужой сущности
+   *  или оператор несовместим со значением (`details {field, reason}`; 422). */
+  LIST_FIELD_INVALID: 'LIST_FIELD_INVALID',
+  /** Выгрузка списка (#435): колонка вида ссылается на недоступное поле —
+   *  сервер не может собрать CSV (`details {field}`; 422). */
+  LIST_EXPORT_COLUMN_INVALID: 'LIST_EXPORT_COLUMN_INVALID',
   /** Отсутствия (#1097): эту причину сотрудник не может поставить себе сам
    *  (403; `details.type`). */
   ABSENCE_TYPE_NOT_ALLOWED: 'ABSENCE_TYPE_NOT_ALLOWED',
@@ -339,6 +372,16 @@ export const ErrorCode = {
   /** У сотрудника уже есть отсутствие без даты окончания (409;
    *  `details.absenceId`): сначала закройте его. */
   ABSENCE_OPEN_ENDED_CONFLICT: 'ABSENCE_OPEN_ENDED_CONFLICT',
+  /** PDF-копия документа исходящего ещё не готова или конвертер отказал (422, #464). */
+  LETTER_PDF_NOT_READY: 'LETTER_PDF_NOT_READY',
+  /** Бумажная подпись: для отправки по почте нужен скан подписанного письма (422, #464). */
+  LETTER_SIGNED_SCAN_REQUIRED: 'LETTER_SIGNED_SCAN_REQUIRED',
+  /** Отправка по почте не настроена или выключена флагом (409, #464). */
+  LETTER_MAIL_NOT_CONFIGURED: 'LETTER_MAIL_NOT_CONFIGURED',
+  /** Список подписантов исходящих пуст (422, #464). */
+  LETTER_SIGNERS_NOT_CONFIGURED: 'LETTER_SIGNERS_NOT_CONFIGURED',
+  /** У исходящего не приложен основной документ (422, #464). */
+  LETTER_DOCUMENT_REQUIRED: 'LETTER_DOCUMENT_REQUIRED',
   /** Раскладку Главной успел сохранить другой редактор (409;
    *  `details.currentRevision`): нужно обновить документ (#1201). */
   HOME_DASHBOARD_REVISION_CONFLICT: 'HOME_DASHBOARD_REVISION_CONFLICT',
@@ -368,6 +411,24 @@ export const ErrorCode = {
   KB_FILE_TOO_LARGE: 'KB_FILE_TOO_LARGE',
   /** Достигнут предел вложений статьи (100 файлов; 409; #1208). */
   KB_FILE_LIMIT: 'KB_FILE_LIMIT',
+  /** Реестр не найден или недоступен пользователю (404; #636). */
+  REGISTRY_NOT_FOUND: 'REGISTRY_NOT_FOUND',
+  /** Название реестра уже занято (409; #636). */
+  REGISTRY_NAME_TAKEN: 'REGISTRY_NAME_TAKEN',
+  /** Реестр в архиве — добавление, правка и удаление строк запрещены (409; #636). */
+  REGISTRY_ARCHIVED: 'REGISTRY_ARCHIVED',
+  /** Обязательные поля формы строки реестра не заполнены (422; #636). */
+  REGISTRY_FIELDS_REQUIRED: 'REGISTRY_FIELDS_REQUIRED',
+  /** Рамка контекста строки недоступна пользователю или некорректна (404/422; #636/#637). */
+  REGISTRY_SCOPE_FORBIDDEN: 'REGISTRY_SCOPE_FORBIDDEN',
+  /** Реестр работает в режиме «только добавление»: удаление строк запрещено (409; #557). */
+  REGISTRY_APPEND_ONLY: 'REGISTRY_APPEND_ONLY',
+  /** Нельзя добавить подзадачу к закрытой задаче (409; #557). */
+  TASK_PARENT_CLOSED: 'TASK_PARENT_CLOSED',
+  /** Нельзя сменить тип закрытой задачи (409; #557). */
+  TASK_CLOSED_TYPE_CHANGE: 'TASK_CLOSED_TYPE_CHANGE',
+  /** Поле закрыто от редактирования на текущем статусе маршрута (422; #557). */
+  STAGE_FIELD_READ_ONLY: 'STAGE_FIELD_READ_ONLY',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

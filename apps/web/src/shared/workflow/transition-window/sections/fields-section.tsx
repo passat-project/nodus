@@ -2,12 +2,10 @@ import type { EffectiveSection, TransitionWindowFieldKey } from '@nodus/contract
 import { customFieldIdOfKey, formFieldWidth, isFormDecor, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
-import { useActiveUsersList } from '../../../api/users-list.js';
 import { CustomFieldEditor } from '../../../custom-fields/value-editor.js';
 import { RichTextEditor } from '../../../rich-text/rich-text-editor.js';
 import { RichTextView } from '../../../rich-text/rich-text-view.js';
 import { DateTimePicker } from '../../../ui/date-time-picker.js';
-import { PeoplePicker } from '../../../ui/people-picker.js';
 import type { WindowDraft } from '../use-window-draft.js';
 import type { TransitionWindowContext, WindowFieldValues } from '../window-context.js';
 import {
@@ -17,6 +15,12 @@ import {
   type FormGridItem,
 } from '../../../forms/form-grid.js';
 import { WillLockNotice } from '../../../forms/lock-notice.js';
+import {
+  LETTER_WINDOW_KEYS,
+  LetterFieldEditor,
+  letterFieldLabel,
+} from './letter-fields-editors.js';
+import { AssigneeField } from './assignee-field.js';
 import { MinutesField } from './minutes-field.js';
 
 /**
@@ -82,10 +86,28 @@ export function FieldsSection({
             <FormFieldShell
               label={element.label ?? labelOf(key)}
               hint={element.hint}
-              height={key === 'description' ? (element.height ?? 'lines') : undefined}
+              height={
+                key === 'description' || key === 'resolution'
+                  ? (element.height ?? 'lines')
+                  : undefined
+              }
               notice={notice(key, hasFormula(key))}
             >
-              <FieldEditor field={key} value={draft.fields} editable={editable} onChange={patch} />
+              {LETTER_WINDOW_KEYS.has(key) && draft.fields.letter ? (
+                <LetterFieldEditor
+                  field={key}
+                  value={draft.fields.letter}
+                  editable={editable}
+                  onChange={(letter) => patch({ letter })}
+                />
+              ) : (
+                <FieldEditor
+                  field={key}
+                  value={draft.fields}
+                  editable={editable}
+                  onChange={patch}
+                />
+              )}
             </FormFieldShell>
           ),
         },
@@ -135,12 +157,14 @@ function labelOf(field: TransitionWindowFieldKey): string {
       return ui.tasks.description;
     case 'deadline':
       return ui.tasks.deadline;
+    case 'endDate':
+      return ui.projects.endDate;
     case 'assignee':
       return ui.tasks.assignee;
     case 'plannedMinutes':
       return ui.tasks.plannedTime;
     default:
-      return field;
+      return letterFieldLabel(field);
   }
 }
 
@@ -195,6 +219,24 @@ function FieldEditor({
           </Button>
         </DateTimePicker>
       );
+    case 'endDate':
+      return (
+        <DateTimePicker
+          value={fromLocalIsoDate(value.endDate ?? null)}
+          onChange={(date) => onChange({ endDate: toLocalIsoDate(date) })}
+          ariaLabel={ui.projects.endDate}
+          clearLabel={ui.tasks.removeDeadline}
+          withTime={false}
+        >
+          <Button type="button" variant="outline" disabled={!editable} className="justify-start">
+            {value.endDate
+              ? new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short' }).format(
+                  new Date(`${value.endDate}T00:00:00`),
+                )
+              : ui.projects.endDate}
+          </Button>
+        </DateTimePicker>
+      );
     case 'assignee':
       return <AssigneeField value={value.assigneeId} editable={editable} onChange={onChange} />;
     case 'plannedMinutes':
@@ -210,27 +252,15 @@ function FieldEditor({
   }
 }
 
-function AssigneeField({
-  value,
-  editable,
-  onChange,
-}: {
-  value: string | null;
-  editable: boolean;
-  onChange: (next: Partial<WindowFieldValues>) => void;
-}) {
-  const { data } = useActiveUsersList();
-  const current = value ? data?.items.find((u) => u.id === value) : undefined;
-  return (
-    <PeoplePicker
-      selectedIds={value ? [value] : []}
-      onToggle={(userId) => onChange({ assigneeId: userId })}
-      ariaLabel={ui.tasks.assignee}
-      width="field"
-    >
-      <Button type="button" variant="outline" disabled={!editable} className="justify-start">
-        {current ? current.displayName : ui.common.notSet}
-      </Button>
-    </PeoplePicker>
-  );
+/** Локальная дата → ISO-дата контракта (`YYYY-MM-DD`, без сдвига в UTC). */
+function toLocalIsoDate(date: Date | null): string | null {
+  if (!date) return null;
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/** ISO-дата контракта (`YYYY-MM-DD`) → локальная полночь для пикера. */
+function fromLocalIsoDate(value: string | null): Date | null {
+  return value ? new Date(`${value}T00:00:00`) : null;
 }

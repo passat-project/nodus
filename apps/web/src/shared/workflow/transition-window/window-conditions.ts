@@ -2,7 +2,7 @@ import type {
   EffectiveSection,
   TransitionBlockReason,
   WorkflowTransition,
-  WorkflowValidator,
+  WorkflowValidatorDto,
 } from '@nodus/contracts';
 import { customFieldIdOfKey, gateFixableBy, isCustomFieldValueFilled } from '@nodus/contracts';
 
@@ -12,7 +12,7 @@ import type { TransitionWindowContext } from './window-context.js';
 
 /** Строка живого списка условий окна: ✓/✗ и исправимость окном. */
 export interface WindowConditionLine {
-  validator: WorkflowValidator;
+  validator: WorkflowValidatorDto;
   ok: boolean;
   /** Окно этого актора может исправить (иначе — ссылка «Открыть …»). */
   fixable: boolean;
@@ -37,12 +37,26 @@ function fieldsFilled(
         return draft.fields.description.trim().length > 0;
       case 'deadline':
         return draft.fields.deadline !== null;
+      case 'endDate':
+        return Boolean(draft.fields.endDate);
       case 'assignee':
         return draft.fields.assigneeId !== null;
       case 'plannedMinutes':
         return draft.fields.plannedMinutes !== null;
       case 'result':
         return draft.resultText.trim().length > 0;
+      // Поля резолюции письма (#463, #465): проверяем значения `draft.fields.letter`,
+      // чтобы окно «На исполнение» / «Ознакомить» не показывало ложную галочку при пустых полях.
+      case 'resolution':
+        return (draft.fields.letter?.resolution ?? '').trim().length > 0;
+      case 'executor':
+        return (draft.fields.letter?.executorId ?? null) !== null;
+      case 'addressee':
+        return (draft.fields.letter?.addresseeId ?? null) !== null;
+      case 'project':
+        return (draft.fields.letter?.projectId ?? null) !== null;
+      case 'readers':
+        return (draft.fields.letter?.readerIds.length ?? 0) > 0;
       default: {
         // Поле процесса (#431, Р7): неизвестный/архивный ключ не блокирует —
         // гейт на сервере тоже пропускает неактивное определение.
@@ -107,6 +121,34 @@ export function windowConditionLines({
           ok: attachmentCount >= validator.min,
           fixable: context.access.canCheck,
         };
+      // Общая выборка и формула (#635): окно их не чинит (чинится снаружи —
+      // принять записи или обойти с причиной), состояние — из blockedBy.
+      // Исключение: гейт «У письма указан проект» (`subject: project`, пустой `where`)
+      // закрывается выбором проекта прямо в открытом окне (`draft.fields.letter.projectId`).
+      case 'records':
+        if (
+          validator.query.subject.kind === 'project' &&
+          validator.query.where.length === 0 &&
+          validator.query.quantifier === 'any' &&
+          draft.fields.letter !== undefined
+        ) {
+          return {
+            validator,
+            ok: Boolean(draft.fields.letter.projectId),
+            fixable: context.access.canEdit,
+          };
+        }
+        return {
+          validator,
+          ok: reasonOf(transition, validator.kind) === undefined,
+          fixable: false,
+        };
+      case 'formula':
+        return {
+          validator,
+          ok: reasonOf(transition, validator.kind) === undefined,
+          fixable: false,
+        };
     }
   });
 }
@@ -150,6 +192,9 @@ export function windowCanSubmit({
     if (section.kind === 'result_messages' && section.required && draft.messages.length === 0) {
       return false;
     }
+    if (section.kind === 'delivery_mail' && draft.deliveryMail === null) return false;
+    if (section.kind === 'delivery_other' && draft.deliveryOther === null) return false;
+    if (section.kind === 'confirm_actor' && draft.confirmActor === null) return false;
   }
   return true;
 }

@@ -40,6 +40,8 @@ export function taskCreateData(
     participants: TaskCreateData['participants'];
     customFields: TaskCreateData['customFields'];
     fieldLocks: TaskCreateData['fieldLocks'];
+    /** Конфиденциальность поручения (#463): задаёт только шаг кнопки/правила. */
+    confidential?: boolean;
   },
 ): TaskCreateData {
   return {
@@ -67,6 +69,9 @@ export function taskCreateData(
     customFields: args.customFields,
     // Замки окна создания (#496, Р4): «Закрепить после создания».
     fieldLocks: args.fieldLocks,
+    // Поручение из конфиденциального письма (#463): только явное «да» шага;
+    // остальные двери колонку не пишут — умолчание БД (false).
+    ...(args.confidential ? { confidential: true } : {}),
   };
 }
 

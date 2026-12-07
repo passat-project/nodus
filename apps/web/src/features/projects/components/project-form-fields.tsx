@@ -16,6 +16,8 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useProjectGroups } from '../../../shared/api/projects-list.js';
 import { useActiveUsersList } from '../../../shared/api/users-list.js';
 import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { MobilePeopleAvatarStack } from '../../../shared/ui/mobile-people-choice.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { PeoplePicker } from '../../../shared/ui/people-picker.js';
 import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/segmented-control.js';
@@ -78,10 +80,16 @@ export function PeopleMultiField({
   label: string;
   disabled?: boolean;
 }) {
+  const isMobile = useIsMobile();
   const { data: users } = useActiveUsersList();
   const byId = new Map((users?.items ?? []).map((user) => [user.id, user]));
   const toggle = (id: string) =>
     onChange(value.includes(id) ? value.filter((entry) => entry !== id) : [...value, id]);
+  const selectedPeople = value.map((id) => ({
+    id,
+    displayName: byId.get(id)?.displayName ?? id,
+    avatarUrl: byId.get(id)?.avatarUrl ?? null,
+  }));
 
   return (
     <PeoplePicker
@@ -91,52 +99,61 @@ export function PeopleMultiField({
       ariaLabel={label}
       onToggle={(id) => toggle(id)}
     >
-      <div
-        role="button"
-        tabIndex={disabled ? -1 : 0}
-        aria-label={label}
-        aria-disabled={disabled || undefined}
-        onKeyDown={(event) => {
-          if (event.key !== 'Enter' && event.key !== ' ') return;
-          event.preventDefault();
-          event.currentTarget.click();
-        }}
-        className={cn(
-          'flex min-h-8 w-full min-w-0 cursor-pointer flex-wrap items-center gap-1.5 rounded-lg border border-input px-2 py-1 text-sm transition-colors hover:bg-accent/40 dark:bg-transparent',
-          disabled && 'pointer-events-none opacity-60',
-        )}
-      >
-        {value.length === 0 ? (
-          <span className="text-xs text-muted-foreground">{ui.common.notSet}</span>
-        ) : (
-          value.map((id) => (
-            <span
-              key={id}
-              className="flex items-center gap-1 rounded-md bg-accent py-0.5 pr-1 pl-0.5 text-xs"
-            >
-              <PersonAvatar
-                name={byId.get(id)?.displayName ?? ''}
-                avatarUrl={byId.get(id)?.avatarUrl ?? null}
-                className="size-4"
-              />
-              <span className="max-w-32 truncate">{byId.get(id)?.displayName ?? id}</span>
-              <AbsenceBadge userId={id} className="size-3" />
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  toggle(id);
-                }}
-                aria-label={`${ui.common.remove}: ${byId.get(id)?.displayName ?? ''}`}
-                className="rounded-sm text-muted-foreground hover:text-foreground"
+      {isMobile ? (
+        <MobilePeopleAvatarStack
+          people={selectedPeople}
+          placeholder={ui.common.notSet}
+          ariaLabel={label}
+          disabled={disabled}
+        />
+      ) : (
+        <div
+          role="button"
+          tabIndex={disabled ? -1 : 0}
+          aria-label={label}
+          aria-disabled={disabled || undefined}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            event.currentTarget.click();
+          }}
+          className={cn(
+            'flex min-h-8 w-full min-w-0 cursor-pointer flex-wrap items-center gap-1.5 rounded-lg border border-input px-2 py-1 text-sm transition-colors hover:bg-accent/40 dark:bg-transparent',
+            disabled && 'pointer-events-none opacity-60',
+          )}
+        >
+          {value.length === 0 ? (
+            <span className="text-xs text-muted-foreground">{ui.common.notSet}</span>
+          ) : (
+            value.map((id) => (
+              <span
+                key={id}
+                className="flex items-center gap-1 rounded-md bg-accent py-0.5 pr-1 pl-0.5 text-xs"
               >
-                <X className="size-3" strokeWidth={2} />
-              </button>
-            </span>
-          ))
-        )}
-      </div>
+                <PersonAvatar
+                  name={byId.get(id)?.displayName ?? ''}
+                  avatarUrl={byId.get(id)?.avatarUrl ?? null}
+                  className="size-4"
+                />
+                <span className="max-w-32 truncate">{byId.get(id)?.displayName ?? id}</span>
+                <AbsenceBadge userId={id} className="size-3" />
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    toggle(id);
+                  }}
+                  aria-label={`${ui.common.remove}: ${byId.get(id)?.displayName ?? ''}`}
+                  className="rounded-sm text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3" strokeWidth={2} />
+                </button>
+              </span>
+            ))
+          )}
+        </div>
+      )}
     </PeoplePicker>
   );
 }

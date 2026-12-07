@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { RULE_LIMITS, workflowRuleSchema } from './workflow-rules.schemas.js';
+
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import { creationFormSchema } from './creation-form.js';
 import { pressConfigDraftSchema, pressConfigSchema } from './press.js';
@@ -42,6 +44,12 @@ export const workflowDraftStageSchema = z.object({
   color: stageColorSchema,
   systemState: taskSystemStateSchema,
   outcome: stageOutcomeSchema.nullable(),
+  /** «Результат выдан» (#635, §11): с этого статуса результат считается
+   *  выданным, хотя работа ещё не закрыта. Без единой отметки в маршруте
+   *  «выдана» значит «закрыта успешно». */
+  resultIssued: z.boolean().default(false),
+  /** Поля «только чтение» на этом статусе (#557, ADR-0037 п.4): системные ключи и `cf.<uuid>`. */
+  readOnlyFields: z.array(z.string().min(1).max(64)).max(60).optional(),
   isInitial: z.boolean(),
   sortOrder: z.number().int().min(0),
 });
@@ -132,6 +140,9 @@ export const workflowDraftDocumentSchema = z.object({
    *  документа, публикуется версиями вместе с маршрутом; `null` — форма по
    *  умолчанию категории. Старые черновики без раздела валидны. */
   creation: creationFormSchema.nullable().optional(),
+  /** Правила процесса (#448): «событие → условия → шаги», по порядку списка.
+   *  Старые черновики без раздела валидны. */
+  rules: z.array(workflowRuleSchema).max(RULE_LIMITS.rules).optional(),
 });
 export type WorkflowDraftDocument = z.infer<typeof workflowDraftDocumentSchema>;
 
@@ -157,6 +168,10 @@ export const workflowDocumentSchema = z.object({
   layout: workflowLayoutSchema.optional(),
   /** Форма создания типа (#432): публикуется вместе с маршрутом. */
   creation: creationFormSchema.nullable().optional(),
+  /** Правила процесса (#448): публикуются вместе с маршрутом — одна история
+   *  версий и одна проверка публикации. Старые документы без раздела валидны
+   *  (публикация без раздела правила не трогает). */
+  rules: z.array(workflowRuleSchema).max(RULE_LIMITS.rules).optional(),
 });
 export type WorkflowDocument = z.infer<typeof workflowDocumentSchema>;
 
@@ -250,14 +265,20 @@ export const workflowProblemCodeSchema = z.enum([
   'creation_preset_invalid',
   'creation_hidden_required',
   'creation_field_unavailable',
+  /** Ограничение «дата не раньше сегодня» на неподходящем или скрытом поле (#437). */
+  'creation_min_date_not_allowed',
   /** Словарь категории (#55, Р6): роль, раздел окна, гейт или пост-действие
    *  чужой категории (роль письма в маршруте задачи, задачный гейт у письма)
    *  — ошибки; присвоение номера без серии у типа — ошибка; регистрация без
    *  присвоения номера — предупреждение. */
   'role_not_in_category',
   'section_not_in_category',
+  /** Системное поле окна или гейта «Заполнены поля» чужой категории (#463):
+   *  «Исполнитель письма» в окне задачи, «План. время» у письма. */
+  'window_field_not_in_category',
+  'gate_field_not_in_category',
   'gate_not_in_category',
-  'post_function_not_in_category',
+  'step_not_in_category',
   'numbering_not_configured',
   'registration_without_number',
   /** «Присвоить номер» задачи (#630, Р5): поле-цель не выбрано или не
@@ -317,6 +338,79 @@ export const workflowProblemCodeSchema = z.enum([
   'form_decor_empty',
   'form_lock_key_invalid',
   'form_lock_field_not_in_type',
+  /** Поле «только чтение» на статусе не является допустимым или привязанным к типу (#557). */
+  'stage_read_only_field_invalid',
+  /** Общая выборка (#635): субъект не имеет смысла у категории маршрута;
+   *  предикат type_is на удалённый тип; stage_is без type_is или на статус
+   *  вне активного маршрута типа; folderTypeId на удалённый/архивный вид;
+   *  оператор несовместим с типом атрибута; большое множество без фильтра —
+   *  предупреждение. */
+  'condition_subject_not_in_category',
+  'condition_type_unknown',
+  'condition_stage_without_type',
+  'condition_stage_unknown',
+  'condition_folder_type_unknown',
+  'condition_field_op_incompatible',
+  'condition_query_unfiltered',
+  /** Субъект «по ссылке из поля» указывает на атрибут не-ссылочного типа
+   *  (сотрудник, подразделение, контрагент, перечисление…): выборка всегда
+   *  пуста — проверка-пустышка. */
+  'condition_ref_field_not_link',
+  /** Проверка records/formula без подписи причины или без самой формулы:
+   *  черновик конструктора не переживёт схему документа — называем это
+   *  человеком в редакторе до публикации. */
+  'condition_title_empty',
+  'condition_formula_missing',
+  /** Шаги кнопок (#634): шаг «только для перехода» (ветвление) у действия;
+   *  пустой шаг (ни поля, ни людей, ни текста, ни вложенных шагов); выборка,
+   *  которую шаг не умеет менять (папка или проект у участников, связи,
+   *  перевода); системное поле у записи без него; кнопка цели, которой нет
+   *  в опубликованном маршруте типа; источник людей — поле не «Сотрудник». */
+  'step_not_for_action',
+  'step_empty',
+  'step_target_unsupported',
+  'step_field_unsupported',
+  /** Окно перевода письма полей не несёт (любое поле шага — ошибка шага);
+   *  окно перевода не меняет приоритет — только срок. */
+  'step_window_fields_letter',
+  'step_window_priority',
+  'step_transition_unknown',
+  'step_people_field_not_user',
+  /** Люди шага из роли, которой у записи категории нет: у письма нет
+   *  постановщика/соисполнителей/наблюдателей и руководителя автора. */
+  'step_people_not_in_category',
+  /** Шаг «Создать задачи по шаблону» (#436): шаблон удалён или в архиве —
+   *  выбрать другой; место «папка из поля» — атрибут не «Папка»; источник
+   *  галочек — атрибут, из которого значений не набрать; вложенный в «для
+   *  каждой записи» шаг спрашивает окно; исполнитель «отмеченный сотрудник»
+   *  при галочках не из сотрудников. */
+  'step_template_unknown',
+  'step_place_field_not_folder',
+  'step_pick_field_invalid',
+  /** #463: «нажавший» пишется не в поле-человека; итог записи события у
+   *  владельца без такой записи; форма создания в режиме «по каждому». */
+  'step_value_actor_invalid',
+  'step_event_record_unavailable',
+  'step_form_single_only',
+  'step_input_nested',
+  'step_picked_not_people',
+  'step_picked_not_departments',
+  /** Коллективная кнопка (#434) целью шага перевода: отметки ставят люди —
+   *  шаг правила или кнопки её не нажимает (движок ответил бы `blocked`). */
+  'step_transition_collective',
+  /** Правила процесса (#448): правило без шагов; событие, которого у маршрута
+   *  задачи/письма нет (проектные события — #38/#856); статус события не из
+   *  документа; удалённый атрибут события; владелец правила уволен (ошибка)
+   *  или не выбран у включённого правила (предупреждение); два включённых
+   *  правила на одно событие с одинаковыми условиями — предупреждение. */
+  'rule_steps_empty',
+  'rule_event_not_in_category',
+  'rule_stage_unknown',
+  'rule_field_unknown',
+  'rule_owner_inactive',
+  'rule_owner_missing',
+  'rule_overlap',
+  'rule_registry_missing',
 ]);
 export type WorkflowProblemCode = z.infer<typeof workflowProblemCodeSchema>;
 
@@ -327,6 +421,8 @@ export const workflowProblemSchema = z.object({
   transitionId: docIdSchema.optional(),
   /** Действие-кнопка без смены статуса (#633): подсветка в редакторе. */
   actionId: docIdSchema.optional(),
+  /** Правило процесса (#448): подсветка в редакторе и в журнале запусков. */
+  ruleId: z.string().min(1).max(64).optional(),
   /** Ключ слота формы создания (#432); `'*'` — форма целиком. */
   creationField: z.string().min(1).optional(),
   /** Человекочитаемая деталь проблемы (какой именно слот/узел формулы):

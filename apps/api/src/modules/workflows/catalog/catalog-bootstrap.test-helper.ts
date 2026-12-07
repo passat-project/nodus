@@ -1,6 +1,7 @@
 import { vi, type Mock } from 'vitest';
 
 import { CatalogBootstrap } from './catalog.bootstrap.js';
+import { catalogUuid } from './catalog-ids.js';
 import { CATALOG_PROCESS_TYPES } from './system-catalog.js';
 
 /** Мок-стенд бутстрапа каталога (#55): общий для тестов задач и писем —
@@ -64,6 +65,14 @@ export interface CatalogBootstrapRepo {
   findTransition: Mock;
   updateTransition: Mock;
   createTransition: Mock;
+  findWorkflowIdByCode: Mock;
+  findAction: Mock;
+  liveActions: Mock;
+  createAction: Mock;
+  updateAction: Mock;
+  archiveAction: Mock;
+  upsertTemplate: Mock;
+  saveRules: Mock;
 }
 
 export interface CatalogBootstrapStand {
@@ -102,10 +111,12 @@ export function setup(state: Partial<DbState> = {}): CatalogBootstrapStand {
   };
   const created: string[] = [];
   const repo = {
+    // id типа — uuid: на него ссылаются `@type:` правила и шаги каталога
+    // (`type_is`, кнопка цели перевода), а схемы требуют uuid.
     ensureType: vi
       .fn()
       .mockImplementation((_tx: unknown, def: { code: string }) =>
-        Promise.resolve({ id: `type-${def.code}` }),
+        Promise.resolve({ id: catalogUuid('type', def.code) }),
       ),
     ensureSeries: vi
       .fn()
@@ -137,9 +148,11 @@ export function setup(state: Partial<DbState> = {}): CatalogBootstrapStand {
       .mockImplementation((_tx: unknown, wf: string, code: string) =>
         Promise.resolve((state.emptyWorkflows ?? []).includes(wf) ? null : stageRow(wf, code)),
       ),
-    createStage: vi.fn().mockImplementation((_tx: unknown, wf: string) => {
+    // id стадии — тот же детерминированный uuid, что у существующих строк:
+    // на него ссылаются `@stage:` правил и шагов каталога (схемы ждут uuid).
+    createStage: vi.fn().mockImplementation((_tx: unknown, wf: string, code: string) => {
       created.push(wf);
-      return Promise.resolve({ id: `created-${created.length}` });
+      return Promise.resolve({ id: uuidFor(code) });
     }),
     updateStage: vi.fn(),
     liveTransitions: vi
@@ -151,10 +164,28 @@ export function setup(state: Partial<DbState> = {}): CatalogBootstrapStand {
     findTransition: vi
       .fn()
       .mockImplementation((_tx: unknown, wf: string) =>
-        Promise.resolve((state.emptyWorkflows ?? []).includes(wf) ? null : { id: 'tr' }),
+        Promise.resolve(
+          (state.emptyWorkflows ?? []).includes(wf) ? null : { id: 'tr', archivedAt: null },
+        ),
       ),
     updateTransition: vi.fn(),
     createTransition: vi.fn(),
+    findWorkflowIdByCode: vi
+      .fn()
+      .mockImplementation((_tx: unknown, code: string) =>
+        Promise.resolve(WORKFLOW_BY_CODE.has(code) ? wfId(code) : null),
+      ),
+    findAction: vi
+      .fn()
+      .mockImplementation((_tx: unknown, wf: string) =>
+        Promise.resolve((state.emptyWorkflows ?? []).includes(wf) ? null : { id: 'act' }),
+      ),
+    liveActions: vi.fn().mockResolvedValue([]),
+    createAction: vi.fn(),
+    updateAction: vi.fn(),
+    archiveAction: vi.fn(),
+    upsertTemplate: vi.fn(),
+    saveRules: vi.fn(),
   };
   const eventBus = { emit: vi.fn() };
   const logger = { setContext: vi.fn(), info: vi.fn(), warn: vi.fn() };
@@ -164,6 +195,7 @@ export function setup(state: Partial<DbState> = {}): CatalogBootstrapStand {
     repo as never,
     eventBus as never,
     logger as never,
+    { kindIdByName: vi.fn(async () => null) } as never,
   );
   return { bootstrap, repo, eventBus, logger, tx: TX };
 }

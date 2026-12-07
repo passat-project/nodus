@@ -21,23 +21,27 @@ import {
   removeDeciderSource,
   updateDeciderSource,
 } from '../../../model/transition-rules.js';
-import { useRouteDocStore } from '../../../model/route-doc-store.js';
+import { usePatchRules } from './use-patch-rules.js';
 
 type Rules = WorkflowDraftTransition['rules'];
 
 /**
  * Раздел «Кто жмёт» (#433): решающие вне задачи. Один источник = одно
- * условие `decider_in`; несколько — «любой из» (условия OR). Раздел только
- * для задач: у писем источники запрещены публикацией.
+ * условие `decider_in`; несколько — «любой из» (условия OR). Раздел есть и у
+ * перехода, и у действия без смены статуса (#633/#634): правила у кнопок
+ * общие, правка — через `usePatchRules` (действие правится `patchAction`).
+ * Раздел только для задач: у писем источники запрещены публикацией.
  */
 export function DecidersSection({
   transition,
   readOnly,
+  kind = 'transition',
 }: {
-  transition: WorkflowDraftTransition;
+  transition: Pick<WorkflowDraftTransition, 'id' | 'rules'>;
   readOnly: boolean;
+  kind?: 'transition' | 'action';
 }) {
-  const patchTransition = useRouteDocStore((s) => s.patchTransition);
+  const patchRules = usePatchRules(transition, kind);
   const definitionsQuery = useCustomFieldDefinitions('task');
   const usersQuery = useActiveUsersList();
 
@@ -47,7 +51,7 @@ export function DecidersSection({
   );
   const users = usersQuery.data?.items ?? [];
 
-  const patch = (rules: Rules) => patchTransition(transition.id, { rules });
+  const patch = (rules: Rules) => patchRules(rules);
 
   const add = (kind: DeciderSource['kind']) => {
     const source = defaultDeciderSource(

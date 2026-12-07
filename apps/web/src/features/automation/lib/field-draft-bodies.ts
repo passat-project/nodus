@@ -33,6 +33,9 @@ export function listDefault(
 function settingsOf(draft: FieldDraft, type: CustomFieldType): CustomFieldSettings {
   if (type === 'number') return { precision: draft.settings.precision ?? 0 };
   if (type === 'money') return { currencyId: draft.settings.currencyId ?? null };
+  if (type === 'registry_row' && draft.settings.registryId) {
+    return { registryId: draft.settings.registryId };
+  }
   return {};
 }
 

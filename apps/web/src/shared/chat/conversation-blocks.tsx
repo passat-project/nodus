@@ -3,7 +3,7 @@ import { ui } from '@nodus/contracts';
 import { MessageScrollerItem } from '@nodus/ui/components/message-scroller';
 
 import { ChatMessageItem } from './chat-message.js';
-import { useChatPrefs } from './chat-prefs.js';
+import { useChatAlignment } from './chat-layout.js';
 import { DayChip } from './day-chip.js';
 import { MessageAuthorAvatar } from './message-avatar.js';
 import { formatDayLabel, startsNewDay } from './message-groups.js';
@@ -43,7 +43,7 @@ export function useConversationBlocks({
   /** Выше есть недогруженные сообщения: граница пакета ≠ начало дня. */
   hasMore?: boolean;
 }): FeedBlock[] {
-  const align = useChatPrefs((s) => s.align);
+  const align = useChatAlignment();
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const selectedSet = selection.selectedSet;

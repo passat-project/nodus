@@ -2,6 +2,7 @@ import { toast } from 'sonner';
 import {
   ErrorCode,
   defaultCreationForm,
+  isTitleHidden,
   requiredCreateKeys,
   typeCreationFormOf,
   ui,
@@ -28,19 +29,27 @@ export function useQuickCreate() {
   const create = useCreateTask();
   const { data: types } = useCreatableProcessTypes();
 
+  /** Целевой тип быстрого входа: явный `typeId` (например, выбранная вкладка типа)
+   *  или системный «Задача» по умолчанию (#432, #438). */
+  const resolveType = (typeId?: string) =>
+    (typeId ? types?.find((entry) => entry.id === typeId) : undefined) ??
+    types?.find((entry) => entry.code === DEFAULT_TASK_TYPE_CODE) ??
+    types?.[0];
+
   /** Маршрут входа без сети: 'create' — можно создавать сразу. */
-  const route = (): 'create' | 'window' => {
-    const type = types?.find((entry) => entry.code === DEFAULT_TASK_TYPE_CODE) ?? types?.[0];
+  const route = (typeId?: string): 'create' | 'window' => {
+    const type = resolveType(typeId);
     if (!type) return 'create';
-    return requiredCreateKeys(typeCreationFormOf(type)).length > 0 ? 'window' : 'create';
+    const form = typeCreationFormOf(type);
+    return requiredCreateKeys(form).length > 0 || isTitleHidden(form) ? 'window' : 'create';
   };
 
   const run = (prefill: TaskCreatePrefill = {}): void => {
-    if (route() === 'window') {
+    if (route(prefill.typeId) === 'window') {
       openTaskCreate(prefill);
       return;
     }
-    const type = types?.find((entry) => entry.code === DEFAULT_TASK_TYPE_CODE) ?? types?.[0];
+    const type = resolveType(prefill.typeId);
     const form = type ? typeCreationFormOf(type) : defaultCreationForm('task');
     create.mutate(buildCreateBody(emptyDraft(prefill), prefill, form), {
       onSuccess: (task) => {

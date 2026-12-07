@@ -22,6 +22,7 @@ function make(transition: Partial<WorkflowDeciderTransition>, task: Partial<Deci
   const rules: WorkflowDeciderTransition[] = [
     {
       workflowId: 'wf-1',
+      kind: 'transition',
       transitionId: 'tr-1',
       fromStageId: 'stage-active',
       toStageId: 'stage-done',
@@ -249,5 +250,49 @@ describe('TaskDeciders (#433)', () => {
     await service.taskIdsFor('boss');
     expect(repository.findCandidates).toHaveBeenCalledTimes(1);
     await expect(service.taskIdsFor('stranger')).resolves.toEqual([]);
+  });
+
+  it('решающий действия без смены статуса видит задачу (#634)', async () => {
+    const { service, repository, task } = make({
+      kind: 'action',
+      transitionId: 'act-1',
+      fromStageId: 'stage-active',
+      toStageId: null,
+      toStageSystemState: null,
+      sources: [{ kind: 'employees', userIds: ['boss'] }],
+    });
+    repository.findCandidates.mockResolvedValue([{ ...TASK, id: 'task-1' }] as never);
+    await expect(service.taskIdsFor('boss')).resolves.toEqual(['task-1']);
+    expect(await service.isDeciderNow(undefined, task, 'boss')).toBe(true);
+  });
+
+  it('действие «в любом статусе» не держит завершённую запись', async () => {
+    const { service, task } = make({
+      kind: 'action',
+      transitionId: 'act-1',
+      fromStageId: null,
+      toStageId: null,
+      toStageSystemState: null,
+      sources: [{ kind: 'employees', userIds: ['boss'] }],
+    });
+    task.systemState = 'closed';
+    expect(await service.isDeciderNow(undefined, task, 'boss')).toBe(false);
+  });
+
+  it('idsForStage: «ждёт вашего решения» — только переходы, не действия', async () => {
+    const { recipients, task } = make({
+      kind: 'action',
+      transitionId: 'act-1',
+      fromStageId: null,
+      toStageId: null,
+      toStageSystemState: null,
+      sources: [{ kind: 'employees', userIds: ['boss'] }],
+    });
+    expect(
+      await recipients.idsForStage({} as never, task, {
+        id: 'stage-active',
+        systemState: 'active',
+      }),
+    ).toEqual([]);
   });
 });

@@ -37,28 +37,36 @@ export function stageActionsSummary(doc: WorkflowDraftDocument, stageId: string)
 function actionSummary(action: WorkflowDraftAction): string {
   const parts: string[] = [ui.automation.panel.displaySegments[action.display]];
   if (action.form.enabled) parts.push(ui.automation.panel.actionWindow);
-  if (action.steps.length > 0) parts.push(ui.automation.panel.actionSteps);
+  if (action.rules.steps.length > 0) parts.push(ui.automation.steps.section);
   return parts.join(' · ');
 }
 
 /**
- * Раздел «Действия» панели статуса (#633): кнопки без смены статуса — по
- * порядку в карточке (клик — панель действия, стрелки — порядок), добавление
- * и удаление. Настройки самого действия (кто видит, окно, шаги) живут в его
- * панели — здесь только список и порядок.
+ * Раздел «Действия» панели статуса (#633, #856): кнопки без смены статуса —
+ * по порядку в карточке (клик открывает большое центральное окно настроек,
+ * стрелки — порядок), «Добавить действие» открывает центральное окно создания
+ * с «Создать / Отмена», корзина удаляет.
  */
 export function StageActionsSection({
   stage,
   document: doc,
   readOnly,
+  onOpenAction,
+  onCreateAction,
 }: {
   stage: WorkflowDraftStage;
   document: WorkflowDraftDocument;
   readOnly: boolean;
+  /** Открыть действие в центральном окне настроек (без ухода со статуса). */
+  onOpenAction?: (actionId: string) => void;
+  /** Начать создание нового действия в центральном окне с «Создать / Отмена». */
+  onCreateAction?: () => void;
 }) {
   const store = useRouteDocStore.getState;
   const { own, fromAny } = stageActions(doc, stage.id);
-  const open = (id: string) => store().select({ kind: 'action', id });
+  const open = (id: string) =>
+    onOpenAction ? onOpenAction(id) : store().select({ kind: 'action', id });
+  const create = () => (onCreateAction ? onCreateAction() : store().beginCreateAction(stage.id));
 
   const row = (action: WorkflowDraftAction, index: number) => (
     <SectionLink
@@ -104,7 +112,7 @@ export function StageActionsSection({
         <p className="py-2 text-sm text-muted-foreground">{ui.automation.panel.noActions}</p>
       ) : null}
       {!readOnly ? (
-        <PanelAction icon={Plus} onClick={() => store().addAction(stage.id)}>
+        <PanelAction icon={Plus} onClick={create}>
           {ui.automation.panel.addActionLabel}
         </PanelAction>
       ) : null}

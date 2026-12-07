@@ -40,21 +40,27 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.WORKFLOW_TRANSITION_BLOCKED]: 'Переход заблокирован: не выполнены условия',
   [ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID]: 'Заполните окно перехода',
   [ErrorCode.WORKFLOW_OVERRIDE_REASON_REQUIRED]: 'Чтобы обойти условие, укажите причину',
+  [ErrorCode.WORKFLOW_GATE_OVERRIDE_FORBIDDEN]: 'Обход этой проверки запрещён настройкой процесса',
   [ErrorCode.WORKFLOW_NUMBERING_NOT_CONFIGURED]:
     'У типа не настроена нумерация — номер присвоить нельзя, обратитесь к администратору',
   [ErrorCode.TASK_PARENT_CYCLE]: 'Задачу нельзя сделать подзадачей её же подзадачи',
   [ErrorCode.TASK_TIMER_NOT_RUNNING]: 'Таймер не запущен',
   [ErrorCode.WORKFLOW_VERSION_CONFLICT]: 'Маршрут уже изменили — загрузите свежую версию',
   [ErrorCode.WORKFLOW_INVALID]: 'Схема маршрута содержит проблемы — исправьте их',
+  [ErrorCode.WORKFLOW_STEP_FAILED]: 'Шаг кнопки не выполнился — нажатие отменено',
   [ErrorCode.WORKFLOW_MIGRATION_REQUIRED]:
     'Удаляемые статусы содержат задачи — выберите, куда их перенести',
   [ErrorCode.PROCESS_TYPE_SYSTEM_LOCKED]: 'Системный тип так изменить нельзя',
   [ErrorCode.PROCESS_TYPE_FORBIDDEN]: 'Этот тип процесса вам недоступен',
   [ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED]: 'Заполните обязательные поля задачи',
+  [ErrorCode.PROCESS_TYPE_DATE_IN_PAST]: 'Дата не может быть раньше сегодняшнего дня',
   [ErrorCode.PROCESS_TYPE_PRESET_INVALID]:
     'Настройка типа ссылается на недоступное значение — обратитесь к администратору',
   [ErrorCode.CUSTOM_FIELD_BINDING_INVALID]: 'Место привязки недоступно — проверьте список мест',
   [ErrorCode.PROCESS_TYPE_NAME_TAKEN]: 'Тип с таким названием уже существует',
+  [ErrorCode.PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT]: 'Этот тип нельзя создать в проекте такого типа',
+  [ErrorCode.PROCESS_TYPE_PROJECT_REQUIRED]: 'Этот тип создаётся только в проекте',
+  [ErrorCode.PROCESS_TYPE_FOLDER_KIND_REQUIRED]: 'Этот тип создаётся только в папке своего типа',
   [ErrorCode.CHAT_ATTACHMENT_TOO_LARGE]:
     'Файл больше 100 МБ — вложения такого размера не поддерживаются',
   [ErrorCode.CHAT_ATTACHMENT_TOO_MANY]:
@@ -146,17 +152,21 @@ export const errorMessages: Record<ErrorCode, string> = {
     'Узел не пустой — сначала перенесите из него задачи и дочерние узлы',
   [ErrorCode.PROJECT_NODE_CODE_TAKEN]: 'Шифр уже занят другим узлом этого проекта',
   [ErrorCode.PROJECT_NODE_LIMIT_REACHED]: 'Достигнут предел структуры проекта',
-  [ErrorCode.PROJECT_NODE_KIND_ARCHIVED]: 'Этот вид папки в архиве — выберите другой',
-  [ErrorCode.PROJECT_NODE_KIND_NAME_TAKEN]: 'Вид папки с таким названием уже есть',
+  [ErrorCode.PROJECT_NODE_KIND_ARCHIVED]: 'Этот тип папки в архиве — выберите другой',
+  [ErrorCode.PROJECT_NODE_KIND_NAME_TAKEN]: 'Тип папки с таким названием уже есть',
   [ErrorCode.PROJECT_NODE_FIELDS_REQUIRED]: 'Заполните обязательные поля папки',
   [ErrorCode.PROJECT_TASK_MEMBERS_INVALID]: 'У сотрудников нет доступа к секретному проекту',
   [ErrorCode.PROJECT_MEMBER_HAS_TASKS]:
     'Сотрудник назначен в задачах проекта — сначала снимите его с задач',
   [ErrorCode.PROJECT_MEMBER_ALREADY_PARTICIPANT]: 'Сотрудник уже участвует в проекте из задач',
   [ErrorCode.PROJECT_FIELDS_REQUIRED]: 'Заполните обязательные атрибуты проекта',
-  [ErrorCode.PROJECT_NODE_KIND_FORM_INVALID]: 'Форма вида ссылается на негодные атрибуты',
+  [ErrorCode.PROJECT_NODE_KIND_FORM_INVALID]: 'Форма типа папки ссылается на негодные атрибуты',
   [ErrorCode.PROJECT_TYPE_FORM_INVALID]: 'Форма типа проекта ссылается на негодные атрибуты',
-  [ErrorCode.PROJECT_NODE_KIND_NOT_ALLOWED]: 'Этот вид папки не назначен типу проекта',
+  [ErrorCode.PROJECT_ARCHIVED]: 'Проект в архиве — сначала верните его из архива',
+  [ErrorCode.PROJECT_NOT_COMPLETED]: 'В архив можно убрать только завершённый проект',
+  [ErrorCode.PROJECT_ALREADY_ARCHIVED]: 'Проект уже находится в архиве',
+  [ErrorCode.PROJECT_NOT_ARCHIVED]: 'Проект не находится в архиве',
+  [ErrorCode.PROJECT_NODE_KIND_NOT_ALLOWED]: 'Этот тип папки не назначен типу проекта',
   [ErrorCode.ASSISTANT_PROVIDER_NOT_CONFIGURED]:
     'ИИ-агент не настроен: добавьте провайдера и модель в настройках',
   [ErrorCode.ASSISTANT_PROVIDER_NOT_FOUND]: 'Провайдер не найден',
@@ -164,11 +174,22 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.ASSISTANT_PROVIDER_UNAVAILABLE]: 'Провайдер моделей не отвечает',
   [ErrorCode.ASSISTANT_MCP_NOT_FOUND]: 'MCP-сервер не найден',
   [ErrorCode.SEARCH_TIMEOUT]: 'Запрос слишком тяжёлый — уточните его и повторите',
+  [ErrorCode.LIST_FIELD_INVALID]: 'Поле списка неизвестно или не подходит этой выборке',
+  [ErrorCode.LIST_EXPORT_COLUMN_INVALID]: 'Колонку выгрузки собрать не удалось',
   [ErrorCode.ABSENCE_TYPE_NOT_ALLOWED]: 'Эту причину отсутствия может указать только отдел кадров',
   [ErrorCode.ABSENCE_EMPLOYEE_INVALID]: 'Выберите действующего сотрудника',
   [ErrorCode.ABSENCE_PERIOD_INVALID]: 'Проверьте даты и время отсутствия',
   [ErrorCode.ABSENCE_OPEN_ENDED_CONFLICT]:
     'У сотрудника уже есть отсутствие без даты окончания — сначала укажите, когда оно закончилось',
+  [ErrorCode.LETTER_PDF_NOT_READY]:
+    'PDF-копия документа ещё не готова — дождитесь конвертации или проверьте документ',
+  [ErrorCode.LETTER_SIGNED_SCAN_REQUIRED]:
+    'Приложите скан подписанного письма, чтобы отправить его по почте',
+  [ErrorCode.LETTER_MAIL_NOT_CONFIGURED]:
+    'Отправка по почте не настроена — воспользуйтесь «Отправлено иначе» или включите почту',
+  [ErrorCode.LETTER_SIGNERS_NOT_CONFIGURED]:
+    'Не настроены подписанты исходящих — укажите их в окне или в настройках компании',
+  [ErrorCode.LETTER_DOCUMENT_REQUIRED]: 'Приложите основной документ письма перед отправкой',
   [ErrorCode.HOME_DASHBOARD_REVISION_CONFLICT]:
     'Главную страницу успел обновить другой редактор — загрузите свежую версию',
   [ErrorCode.KB_PROJECT_SPACE_EXISTS]: 'У этого проекта уже есть своя база знаний',
@@ -185,4 +206,14 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.KB_ACCESS_SUBJECT_INVALID]: 'Выбранная роль, подразделение или сотрудник недоступны',
   [ErrorCode.KB_FILE_TOO_LARGE]: 'Файл больше 25 МБ — выберите файл меньшего размера',
   [ErrorCode.KB_FILE_LIMIT]: 'К одной статье можно прикрепить не больше 100 файлов',
+  [ErrorCode.REGISTRY_NOT_FOUND]: 'Реестр или строка не найдены',
+  [ErrorCode.REGISTRY_NAME_TAKEN]: 'Реестр с таким названием уже существует',
+  [ErrorCode.REGISTRY_ARCHIVED]: 'Реестр в архиве — сначала восстановите его',
+  [ErrorCode.REGISTRY_FIELDS_REQUIRED]: 'Заполните обязательные колонки строки реестра',
+  [ErrorCode.REGISTRY_SCOPE_FORBIDDEN]: 'Выбранная рамка контекста недоступна',
+  [ErrorCode.REGISTRY_APPEND_ONLY]:
+    'Удаление строк запрещено настройками реестра — меняйте статус через атрибуты',
+  [ErrorCode.TASK_PARENT_CLOSED]: 'Нельзя добавить подзадачу к закрытой задаче',
+  [ErrorCode.TASK_CLOSED_TYPE_CHANGE]: 'Нельзя изменить тип закрытой задачи',
+  [ErrorCode.STAGE_FIELD_READ_ONLY]: 'Поле закрыто от редактирования на текущем статусе',
 };

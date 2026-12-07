@@ -34,7 +34,7 @@ interface SearchState {
   semanticAvailable: boolean;
   /** Ctrl+K: открыть окно поиска или закрыть его. */
   toggle: () => void;
-  openSearch: () => void;
+  openSearch: (allSources?: boolean) => void;
   close: () => void;
   setQuery: (query: string) => void;
   toggleType: (type: SearchSourceType) => void;
@@ -56,7 +56,12 @@ export const useSearchStore = create<SearchState>()((set) => ({
   semanticAvailable: true,
   // Закрытие сбрасывает строку: повторный Ctrl+K — чистый старт (фильтры сохраняются).
   toggle: () => set((state) => (state.open ? { open: false, query: '' } : { open: true })),
-  openSearch: () => set({ open: true }),
+  openSearch: (allSources) =>
+    set(
+      allSources
+        ? { open: true, query: '', types: [], projectId: null, period: 'any', sort: 'relevance' }
+        : { open: true },
+    ),
   close: () => set({ open: false, query: '' }),
   setQuery: (query) => set({ query }),
   toggleType: (type) =>

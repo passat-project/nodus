@@ -12,6 +12,7 @@ export interface CustomFieldShapeIssue {
     | 'precision_not_allowed'
     | 'currency_required'
     | 'dictionary_required'
+    | 'registry_required'
     | 'default_not_allowed'
     | 'default_invalid';
   path: 'settings' | 'defaultValue';
@@ -34,6 +35,7 @@ export function checkDefinitionShape(
     precision: settings.precision !== undefined,
     currency: settings.currencyId !== undefined && settings.currencyId !== null,
     dictionary: settings.dictionaryId !== undefined,
+    registry: settings.registryId !== undefined,
   };
 
   if (has.precision && type !== 'number') {
@@ -57,6 +59,13 @@ export function checkDefinitionShape(
       message: 'dictionary is only allowed for list fields',
     });
   }
+  if (has.registry && type !== 'registry_row') {
+    issues.push({
+      code: 'settings_not_allowed',
+      path: 'settings',
+      message: 'registry is only allowed for registry_row fields',
+    });
+  }
   if (type === 'money' && !has.currency) {
     issues.push({
       code: 'currency_required',
@@ -69,6 +78,13 @@ export function checkDefinitionShape(
       code: 'dictionary_required',
       path: 'settings',
       message: 'list field requires dictionary',
+    });
+  }
+  if (type === 'registry_row' && !has.registry) {
+    issues.push({
+      code: 'registry_required',
+      path: 'settings',
+      message: 'registry_row field requires registryId',
     });
   }
 

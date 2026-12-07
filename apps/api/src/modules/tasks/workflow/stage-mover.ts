@@ -8,8 +8,7 @@ import type {
   WorkflowStageChangeCause,
   WorkflowStageChangeMeta,
 } from '../../../core/ports/workflow-entity.port.js';
-import { audienceIds, planHolderIds } from '../access/task-access.js';
-import { Placements } from '../personal/placements.js';
+import { audienceIds } from '../access/task-access.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 
 export interface MovableTask {
@@ -20,6 +19,7 @@ export interface MovableTask {
   creatorId: string;
   assigneeId: string;
   completedAt: Date | null;
+  resultIssuedAt?: Date | null;
   participants: { userId: string; role: string }[];
 }
 
@@ -39,7 +39,6 @@ export type StageChangeCause = WorkflowStageChangeCause;
 export class StageMover {
   constructor(
     private readonly tasks: TasksRepository,
-    private readonly placements: Placements,
     private readonly eventBus: EventBus,
   ) {}
 
@@ -53,10 +52,18 @@ export class StageMover {
     meta: WorkflowStageChangeMeta,
   ): Promise<void> {
     const stateChanged = target.systemState !== task.systemState;
+    const now = new Date();
+    const resultIssuedAt =
+      target.isResultIssued === undefined
+        ? undefined
+        : target.isResultIssued
+          ? (task.resultIssuedAt ?? now)
+          : null;
     await this.tasks.moveToStage(tx, task.id, {
       stageId: target.id,
       stageOrder: await this.tasks.stageKeyAt(tx, target.id, 0, task.id),
-      ...this.stateFields(task, target.systemState),
+      ...this.stateFields(task, target.systemState, now),
+      ...(resultIssuedAt !== undefined ? { resultIssuedAt } : {}),
     });
     const base = { taskId: task.id, number: task.number, audience: audienceIds(task) };
     const meta2 = { actorId, aggregateType: 'task', aggregateId: task.id };
@@ -124,8 +131,7 @@ export class StageMover {
 
   /** completedAt — момент входа в «Итог»: ставится при входе, сохраняется
    *  между итогами (отменена ↔ выполнена), снимается при выходе. */
-  private stateFields(task: MovableTask, systemState: string) {
-    const now = new Date();
+  private stateFields(task: MovableTask, systemState: string, now: Date = new Date()) {
     const stayedFinal = isFinalState(task.systemState) && task.completedAt !== null;
     return {
       systemState,
@@ -140,7 +146,6 @@ export class StageMover {
     systemState: string,
     actorId: string | null,
   ): Promise<void> {
-    await this.placements.sync(tx, { id: task.id, systemState }, planHolderIds(task), actorId);
     const base = { taskId: task.id, number: task.number, audience: audienceIds(task) };
     const meta = { actorId, aggregateType: 'task', aggregateId: task.id };
     await this.eventBus.emit(

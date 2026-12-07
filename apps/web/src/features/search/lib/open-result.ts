@@ -19,12 +19,12 @@ import { useSearchStore } from '../model/search-store.js';
  * Карточка открывается МОСТОМ `openCardViaBridge` — фича не импортирует
  * каркас (направление слоёв app → features → shared, аудит #45).
  */
-export function useOpenSearchHit() {
+export function useOpenSearchHit(closeOnPick = true) {
   const close = useSearchStore((state) => state.close);
   const navigate = useNavigate();
   return useCallback(
     (hit: SearchHit) => {
-      close();
+      if (closeOnPick) close();
       switch (hit.type) {
         case 'task':
           openCardViaBridge({ kind: 'task', id: hit.id });
@@ -61,6 +61,6 @@ export function useOpenSearchHit() {
         }
       }
     },
-    [close, navigate],
+    [close, navigate, closeOnPick],
   );
 }

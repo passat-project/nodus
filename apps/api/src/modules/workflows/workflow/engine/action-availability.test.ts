@@ -31,10 +31,9 @@ function action(overrides: Partial<ActionDef>): ActionDef {
     rules: {
       conditions: [{ kind: 'role_in', roles: ['assignee'] }],
       validators: [],
-      postFunctions: [],
+      steps: [],
     },
     form: { enabled: true, sections: [] },
-    steps: [],
     ...overrides,
   } as unknown as ActionDef;
 }
@@ -55,7 +54,7 @@ describe('actionOptions — действия в панели карточки (#
     expect(result.map((entry) => entry.id)).toEqual(['a', 'b', 'any']);
   });
 
-  it('чужой статус, недоступная роль и действие с шагами в карточку не попадают', () => {
+  it('чужой статус и недоступная роль в карточку не попадают', () => {
     const result = actionOptions(
       {
         stages,
@@ -66,15 +65,34 @@ describe('actionOptions — действия в панели карточки (#
             rules: {
               conditions: [{ kind: 'role_in', roles: ['creator'] }],
               validators: [],
-              postFunctions: [],
+              steps: [],
             },
           }),
-          action({ id: 'steps', steps: [{ kind: 'assign_number' }] }),
         ],
       },
       subject,
     );
     expect(result).toEqual([]);
+  });
+
+  it('действие с шагами видно и нажимается (#634)', () => {
+    const result = actionOptions(
+      {
+        stages,
+        actions: [
+          action({
+            id: 'steps',
+            rules: {
+              conditions: [{ kind: 'role_in', roles: ['assignee'] }],
+              validators: [],
+              steps: [{ kind: 'assign_number' }],
+            },
+          }),
+        ],
+      },
+      subject,
+    );
+    expect(result.map((entry) => entry.id)).toEqual(['steps']);
   });
 
   it('окно уходит только если включено', () => {
@@ -93,7 +111,7 @@ describe('actionOptions — действия в панели карточки (#
       rules: {
         conditions: [{ kind: 'role_in', roles: ['assignee'] }],
         validators: [{ kind: 'time_logged' }],
-        postFunctions: [],
+        steps: [],
       },
     });
     const [only] = actionOptions({ stages, actions: [gated] }, subject);
@@ -110,5 +128,38 @@ describe('actionOptions — действия в панели карточки (#
     );
     // Явно поставленное на закрытый статус — работает, «любое» — нет.
     expect(result.map((entry) => entry.id)).toEqual(['explicit']);
+  });
+
+  it('вакансия решающих: причина до нажатия, асинхронно пройденное условие её снимает', () => {
+    const vacant = action({
+      id: 'vacant',
+      rules: {
+        conditions: [
+          {
+            kind: 'records',
+            query: { subject: { kind: 'self' }, where: [], quantifier: 'all' },
+          },
+        ],
+        validators: [],
+        steps: [],
+      },
+    });
+    const withVacancy = {
+      ...subject,
+      canOverrideGates: true,
+      vacantDeciderTransitionIds: new Set(['vacant']),
+    };
+
+    // Без рантайма гейтов records-условие не проверить — кнопка вакантна.
+    expect(actionOptions({ stages, actions: [vacant] }, withVacancy)[0]?.blockedBy).toEqual([
+      { kind: 'decider_vacant' },
+    ]);
+
+    // Условие выполнено (движок посчитал асинхронно) — вакансии нет, как у
+    // перехода: актор проходит по самому условию.
+    const [only] = actionOptions({ stages, actions: [vacant] }, withVacancy, {
+      conditionsPass: () => true,
+    });
+    expect(only?.blockedBy).toEqual([]);
   });
 });

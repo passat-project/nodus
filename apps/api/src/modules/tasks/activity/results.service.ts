@@ -10,7 +10,7 @@ import {
 import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
-import { PressRosterService } from '../press/press-roster.service.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { ResultRevisions } from './result-revisions.js';
 import { ResultsRepository } from './results.repository.js';
 
@@ -25,7 +25,7 @@ export class ResultsService {
     private readonly revisions: ResultRevisions,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Inject(CHAT_MESSAGE_ACCESS) private readonly messages: ChatMessageAccess,
-    private readonly press: PressRosterService,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
   ) {}
 
   async list(user: AuthUser, taskId: string): Promise<TaskResult[]> {
@@ -77,7 +77,7 @@ export class ResultsService {
       // Результат из блока карточки — тот же результат участника для сбора:
       // таблица «Статусы участников» и CSV должны видеть его без повторного
       // ввода в окне кнопки (#965).
-      await this.press.syncResult(tx, taskId, user.id, {
+      await this.press.syncResult(tx, 'task', taskId, user.id, {
         text: created.result.text,
         messageIds,
         attachmentIds,

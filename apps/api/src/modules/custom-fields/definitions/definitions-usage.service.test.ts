@@ -92,7 +92,15 @@ describe('DefinitionsUsageService (#631, Р8)', () => {
   it('агрегат: значения по видам, формы, маршруты, имена привязок, глобальное значение', async () => {
     const { service } = makeService();
     expect(await service.usage(row())).toEqual({
-      values: { task: 3, letter: 7, counterparty: 2, project: 5, node: 5, employee: 0 },
+      values: {
+        task: 3,
+        letter: 7,
+        counterparty: 2,
+        project: 5,
+        node: 5,
+        employee: 0,
+        registryRow: 0,
+      },
       forms: [
         { kind: 'task', name: 'Стандартный', draft: true },
         { kind: 'project_type', name: 'Тендер', draft: false },
@@ -102,6 +110,7 @@ describe('DefinitionsUsageService (#631, Р8)', () => {
         processTypes: [{ id: 't-1', name: 'Заявка' }],
         projectTypes: [{ id: 'pt-1', name: 'Тендер' }],
         nodeKinds: [{ id: 'nk-1', name: 'Комплект' }],
+        registries: [],
         employeeCard: false,
       },
       companyValue: true,
@@ -141,6 +150,7 @@ describe('DefinitionsUsageService (#631, Р8)', () => {
       processTypes: [],
       projectTypes: [],
       nodeKinds: [],
+      registries: [],
       employeeCard: false,
     });
   });

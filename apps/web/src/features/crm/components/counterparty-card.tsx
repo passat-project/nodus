@@ -1,31 +1,23 @@
-import { Archive, Building2, Pencil, RotateCcw, Trash2 } from 'lucide-react';
+import { Building2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@nodus/ui/components/dialog';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { useCloseCard } from '../../../app/shell/use-card-stack.js';
 import { isDomainMocked } from '../../../shared/api/api-mock-config.js';
 import { useClientProjects } from '../../../shared/api/counterparty-relations.js';
 import { useSplitWidth } from '../../../shared/ui/use-split-width.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { usePanelExpanded } from '../../../shared/lib/panel-expanded.js';
 import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.js';
 import { useCounterpartyCard } from '../../../shared/counterparties/queries.js';
 import { useCanManageCounterparties } from '../../../shared/counterparties/use-crm-permissions.js';
-import { useDeleteCounterparty, useSetCounterpartyArchived } from '../api/counterparty-edit.js';
+import { CounterpartyBottomBar } from './counterparty-bottom-bar.js';
 import { CounterpartyContactsTab } from './counterparty-contacts-tab.js';
-import { CounterpartyFormDialog } from './counterparty-form-dialog.js';
 import { CounterpartyLettersTab, CounterpartyProjectsTab } from './counterparty-related.js';
 import { CounterpartyRequisites } from './counterparty-requisites.js';
+import { MobileCounterpartyCard } from './mobile-counterparty-card.js';
 
 function CardSkeleton() {
   return (
@@ -49,132 +41,6 @@ function CardNotFound() {
   );
 }
 
-/** Действия карточки — нижний бар h-16, кнопки СЛЕВА (анатомия карточки
- *  письма/задачи); право `crm.manage` (сервер — истина, I8). */
-function CardBottomBar({
-  counterpartyId,
-  archived,
-}: {
-  counterpartyId: string;
-  archived: boolean;
-}) {
-  const canManage = useCanManageCounterparties();
-  const setArchived = useSetCounterpartyArchived();
-  const remove = useDeleteCounterparty();
-  const closeCard = useCloseCard();
-  const [editOpen, setEditOpen] = useState(false);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const { data: card } = useCounterpartyCard(counterpartyId);
-  if (!canManage) {
-    return archived ? (
-      <span className="text-xs text-muted-foreground">{ui.counterparties.archivedHint}</span>
-    ) : null;
-  }
-
-  return (
-    <>
-      {archived ? (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={setArchived.isPending}
-          onClick={() => setArchived.mutate({ id: counterpartyId, archived: false })}
-        >
-          <RotateCcw data-icon="inline-start" />
-          {ui.counterparties.restore}
-        </Button>
-      ) : (
-        <>
-          <Button size="sm" variant="outline" onClick={() => setEditOpen(true)}>
-            <Pencil data-icon="inline-start" />
-            {ui.counterparties.edit}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-muted-foreground hover:text-foreground"
-            onClick={() => setConfirmOpen(true)}
-          >
-            <Archive data-icon="inline-start" />
-            {ui.counterparties.archive}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="text-muted-foreground hover:text-destructive"
-            onClick={() => setDeleteOpen(true)}
-          >
-            <Trash2 data-icon="inline-start" />
-            {ui.counterparties.delete}
-          </Button>
-        </>
-      )}
-      {archived ? (
-        <span className="ml-2 min-w-0 truncate text-xs text-muted-foreground">
-          {ui.counterparties.archivedHint}
-        </span>
-      ) : null}
-
-      <CounterpartyFormDialog open={editOpen} onOpenChange={setEditOpen} target={card ?? null} />
-
-      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{ui.counterparties.deleteConfirmTitle}</DialogTitle>
-            <DialogDescription>{ui.counterparties.deleteConfirmText}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>
-              {ui.common.cancel}
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={remove.isPending}
-              onClick={() =>
-                remove.mutate(counterpartyId, {
-                  onSuccess: () => {
-                    setDeleteOpen(false);
-                    closeCard();
-                  },
-                })
-              }
-            >
-              {ui.counterparties.delete}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={confirmOpen} onOpenChange={setConfirmOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{ui.counterparties.archiveConfirmTitle}</DialogTitle>
-            <DialogDescription>{ui.counterparties.archiveConfirmText}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setConfirmOpen(false)}>
-              {ui.common.cancel}
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={setArchived.isPending}
-              onClick={() =>
-                setArchived.mutate(
-                  { id: counterpartyId, archived: true },
-                  { onSuccess: () => setConfirmOpen(false) },
-                )
-              }
-            >
-              {ui.counterparties.archive}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
-  );
-}
-
 type CounterpartyTab = 'contacts' | 'letters' | 'projects';
 
 /**
@@ -193,6 +59,7 @@ type CounterpartyTab = 'contacts' | 'letters' | 'projects';
  * (read-only + «Вернуть из архива»).
  */
 export function CounterpartyCard({ counterpartyId }: { counterpartyId: string }) {
+  const isMobile = useIsMobile();
   const { data: card, isLoading } = useCounterpartyCard(counterpartyId);
   const canManage = useCanManageCounterparties();
   const [tab, setTab] = useState<CounterpartyTab>('contacts');
@@ -202,6 +69,7 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
   // Перегородка «данные | вкладки»: дефолт 50/50, ширина помнится (закон
   // выдвижных поверхностей — разделитель всегда тянется, вердикт 25.10.2026).
   const dataRef = useRef<HTMLDivElement>(null);
+  const panelExpanded = usePanelExpanded();
   const split = useSplitWidth(dataRef, {
     storeKey: 'nodus-card-counterparty-split-v1',
     min: 360,
@@ -232,6 +100,23 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
     },
   ];
 
+  if (isMobile) {
+    return (
+      <MobileCounterpartyCard
+        card={card}
+        archived={archived}
+        lettersEnabled={isDomainMocked('letters') || card.lettersCount > 0}
+        projectsEnabled={isDomainMocked('projects') || card.projectsCount > 0}
+        projectsCount={projectsQuery.data ? projects.length : card.projectsCount}
+        bottomBar={
+          canManage || archived ? (
+            <CounterpartyBottomBar counterpartyId={card.id} archived={archived} />
+          ) : undefined
+        }
+      />
+    );
+  }
+
   return (
     <div className="flex h-full min-w-0">
       <div
@@ -239,7 +124,7 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
         style={split.style}
         className={cn(
           'relative flex h-full shrink-0 flex-col border-r border-border @container',
-          !split.dragging && DRAWER_WIDTH_TRANSITION,
+          !split.dragging && panelExpanded && DRAWER_WIDTH_TRANSITION,
         )}
       >
         <div className="content-fade min-h-0 flex-1 overflow-y-auto p-6">
@@ -265,7 +150,7 @@ export function CounterpartyCard({ counterpartyId }: { counterpartyId: string })
             архиве): пустая полоса у сотрудника без прав — мусор. */}
         {canManage || archived ? (
           <div className="flex h-16 shrink-0 items-center gap-2 border-t border-border px-5">
-            <CardBottomBar counterpartyId={card.id} archived={archived} />
+            <CounterpartyBottomBar counterpartyId={card.id} archived={archived} />
           </div>
         ) : null}
 

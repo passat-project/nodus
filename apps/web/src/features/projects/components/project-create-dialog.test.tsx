@@ -35,7 +35,13 @@ function definition(
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds, nodeKindIds: [], employeeCard: false },
+    bindings: {
+      processTypeIds: [],
+      projectTypeIds,
+      nodeKindIds: [],
+      registryIds: [],
+      employeeCard: false,
+    },
     sortOrder: 0,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
@@ -48,6 +54,7 @@ const TYPES: ProjectType[] = [
   {
     id: CONTRACT_TYPE_ID,
     name: 'Договор',
+    workflowId: '51000000-0000-4000-8000-000000000001',
     icon: 'file-text',
     color: 'blue',
     kindIds: null,
@@ -62,6 +69,7 @@ const TYPES: ProjectType[] = [
   {
     id: TOPIC_TYPE_ID,
     name: 'Тема',
+    workflowId: '52000000-0000-4000-8000-000000000001',
     icon: 'star',
     color: 'amber',
     kindIds: null,

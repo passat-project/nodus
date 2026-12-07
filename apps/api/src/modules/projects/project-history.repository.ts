@@ -7,6 +7,9 @@ const PROJECT_EVENT_KINDS: Record<string, ProjectHistoryKind> = {
   'project.created': 'created',
   'project.updated': 'updated',
   'project.participants_changed': 'participants_changed',
+  'project.node_action_executed': 'node_action',
+  'project.stage_changed': 'stage_changed',
+  'project.action_pressed': 'action_pressed',
 };
 
 /** Строка журнала событий агрегата проекта (outbox, I9). */

@@ -155,7 +155,7 @@ function PersonChip({ person, onRemove }: { person: UserRef; onRemove?: () => vo
           type="button"
           onClick={onRemove}
           aria-label={`${ui.common.remove}: ${person.displayName}`}
-          className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/chip:opacity-100 hover:text-foreground focus-visible:opacity-100"
+          className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/chip:opacity-100 hover:text-foreground focus-visible:opacity-100 max-md:opacity-100"
         >
           <X className="size-3" strokeWidth={1.75} />
         </button>

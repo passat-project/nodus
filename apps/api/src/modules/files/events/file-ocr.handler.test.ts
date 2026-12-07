@@ -46,6 +46,32 @@ describe('FileOcrLetterHandler и FileOcrVersionHandler', () => {
     expect(queue.enqueueTriage).toHaveBeenNthCalledWith(2, 'f-heic', 'letter', 1);
   });
 
+  it('FileOcrLetterHandler подписан и на letter_attachment_uploaded для исходящих писем (#464)', async () => {
+    expect(FileOcrLetterHandler.eventTypes).toContain(CORRESPONDENCE_EVENTS.LETTER_RECEIVED);
+    expect(FileOcrLetterHandler.eventTypes).toContain(
+      CORRESPONDENCE_EVENTS.LETTER_ATTACHMENT_UPLOADED,
+    );
+    files.findById.mockResolvedValueOnce({
+      id: 'f-out',
+      name: 'outgoing.pdf',
+      mime: 'application/pdf',
+      version: 1,
+    });
+
+    const handler = new FileOcrLetterHandler(ocr as never, files as never, queue as never);
+    await handler.handle({
+      id: 'e-out',
+      type: CORRESPONDENCE_EVENTS.LETTER_ATTACHMENT_UPLOADED,
+      actorId: 'u1',
+      aggregateType: 'letter',
+      aggregateId: 'l-out',
+      payload: { fileIds: ['f-out'], role: 'main' },
+      createdAt: new Date().toISOString(),
+    });
+
+    expect(queue.enqueueTriage).toHaveBeenCalledWith('f-out', 'letter', 1);
+  });
+
   it('при OCR_ENABLED=false обработчики ничего не ставят в очередь', async () => {
     ocr.isAvailable.mockReturnValue(false);
     const letterHandler = new FileOcrLetterHandler(ocr as never, files as never, queue as never);

@@ -1,4 +1,9 @@
-import type { CustomFieldRef, NodeKind } from '@nodus/contracts';
+import type {
+  CustomFieldRef,
+  FolderAvailableAction,
+  NodeKind,
+  ProjectNode,
+} from '@nodus/contracts';
 import type { RowSelection } from '../../../../shared/views/use-row-selection.js';
 import type { StructureAttributeDefs, StructureField } from './structure-cells.js';
 import {
@@ -38,6 +43,8 @@ export function StructureRowList({
   onOpenTask,
   onMoveTasks,
   onRemoveFromStructure,
+  projectId,
+  onRunFolderAction,
 }: {
   treeRows: StructureRow[];
   noNodeRow: Extract<StructureRow, { kind: 'noNode' }> | null;
@@ -63,6 +70,8 @@ export function StructureRowList({
   onOpenTask: (id: string, anchor?: HTMLElement) => void;
   onMoveTasks: (ids: string[]) => void;
   onRemoveFromStructure: (id: string) => void;
+  projectId?: string;
+  onRunFolderAction?: (node: ProjectNode, action: FolderAvailableAction) => void;
 }) {
   const zoneOf = (id: string) =>
     target && target.overId === `node:${id}` && !target.invalid ? target.zone : null;
@@ -129,6 +138,8 @@ export function StructureRowList({
                 grid={grid}
                 showSelection={canEdit}
                 readOnly={!canEdit}
+                projectId={projectId}
+                onRunFolderAction={onRunFolderAction}
               />
             );
           }

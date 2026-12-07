@@ -62,7 +62,7 @@ function makeCtx(): Ctx {
     profiles: { filterActiveUserIds: vi.fn(async (ids: string[]) => ids) },
     types: { findById: vi.fn(async () => ({ id: TYPE, name: 'Договор', form: { fields: [] } })) },
     customFields: {
-      definitions: vi.fn(async () => [{ id: 'x' }]),
+      definitions: vi.fn(async () => [{ id: 'x' }, { id: CODE }, { id: CLIENT }]),
       prepareUpdate: vi.fn(async () => ({ next: { x: 1 }, changes: [] as { fieldId: string }[] })),
     },
     formulaCells: { lockedFieldIds: vi.fn(async () => new Set<string>()) },
@@ -213,6 +213,21 @@ describe('buildUpdatePatch (#52/#631)', () => {
     } as never);
     // cf.<code> уже в changes — повторная запись из legacy-поля не нужна.
     expect(fields).toEqual([`cf.${CODE}`]);
+  });
+
+  it('удалённое системное поле (code/clientId) отбрасывается из патча (BIZ-14)', async () => {
+    const ctx = makeCtx();
+    ctx.customFields.definitions.mockResolvedValue([{ id: 'x' }]);
+    await buildUpdatePatch(ctx as never, user(MANAGER), row, facts, {
+      code: 'ПР-9',
+      clientId: 'cp-9',
+    } as never);
+    expect(ctx.customFields.prepareUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        patch: {},
+      }),
+      undefined,
+    );
   });
 });
 

@@ -68,25 +68,53 @@ export interface ProjectReader {
 
   /** Привязка задачи к проекту доступна актёру: проект существует, не в
    *  архиве и виден (открытый/участие/view_secret); иначе — 422 (#432, Р5). */
-  assertTaskProjectVisible(actor: ProjectActor, projectId: string): Promise<void>;
+  assertTaskProjectVisible(
+    actor: ProjectActor,
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<void>;
 
   /** Проект пригоден для привязки письма: существует и не в архиве.
    *  Видимость актёра НЕ требуется — служебное действие канцелярии;
    *  DTO фильтрует ссылку по видимости смотрящего (Р13, #52). */
-  assertProjectAttachable(projectId: string): Promise<void>;
+  assertProjectAttachable(projectId: string, tx?: TransactionClient): Promise<void>;
 
   /** Люди задачи секретного проекта: все должны состоять в проекте (любой
    *  источник), иначе 422 (вердикт 29.10). Открытый/флаг выкл — пропуск. */
-  assertMembersAllowed(projectId: string, userIds: readonly string[]): Promise<void>;
+  assertMembersAllowed(
+    projectId: string,
+    userIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<void>;
 
   /** Права руководства проекта на задачи (Р12): supervisor — уровень
    *  постановщика на все задачи проекта. */
-  projectTaskRights(actorId: string, projectId: string): Promise<{ supervisor: boolean }>;
+  projectTaskRights(
+    actorId: string,
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<{ supervisor: boolean }>;
 
   /** Узел пригоден задаче этого проекта: существует и принадлежит проекту;
    *  архивный проект — 400 (структура заморожена); иначе — 422
    *  PROJECT_NODE_INVALID без оракула существования (#467). */
-  assertNodeAllowed(projectId: string, nodeId: string): Promise<void>;
+  assertNodeAllowed(projectId: string, nodeId: string, tx?: TransactionClient): Promise<void>;
+
+  /** Место создания записи (#665): тип проекта и его название. null — проекта
+   *  нет или модуль выключен (нейтрально, I10). */
+  projectTypeOf(
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<{ id: string; name: string } | null>;
+
+  /** Живые типы проектов (#857, модель связей): свежий тип задачи стартует
+   *  неподключённым — настройщик сам подключает его типам проектов. Пусто
+   *  при выключенном модуле (нейтрально, I10). */
+  liveProjectTypeIds(tx?: TransactionClient): Promise<string[]>;
+
+  /** Вид папки, в которой стоит задача (#665): null — узла нет, он чужой
+   *  проекту или модуль выключен. Принадлежность проверяет assertNodeAllowed. */
+  nodeKindOf(projectId: string, nodeId: string): Promise<string | null>;
 
   /** Сериализует привязку задачи к узлу с мутациями структуры: тот же
    *  advisory-лок проекта, что create/move/delete узла (#467). Без него
@@ -102,8 +130,8 @@ export interface ProjectReader {
     projectId: string,
   ): Promise<{ visibility: 'open' | 'secret'; status: string } | null>;
 
-  /** Видимость проекта (для гейта выноса задачи из секретного). */
-  visibilityOf(projectId: string): Promise<'open' | 'secret' | null>;
+  /** Видимость проекта (для гейта выноса задачи и фильтрации аудитории событий секретного проекта). */
+  visibilityOf(projectId: string, tx?: TransactionClient): Promise<'open' | 'secret' | null>;
 
   /** Роли сотрудника в проектах (#433): источник решающих «роль в проекте».
    *  `participant` объединяет `task` и `member`; нет строки — роли нет. */
@@ -135,6 +163,9 @@ export interface ProjectReader {
     nodeKindIds: readonly string[],
     tx?: TransactionClient,
   ): Promise<NumberProjectContexts>;
+
+  /** Видимые актору проекты указанного портфеля (#465: фильтр журнала писем по портфелю). */
+  visibleProjectIdsInPortfolio?(actor: ProjectActor, portfolioId: string): Promise<string[]>;
 
   /** Состояние проектов для модуля «База знаний» без row lock (#1208):
    *  видимость, статус (заморозка архива) и название. Пустая Map при выключенном `projects`. */

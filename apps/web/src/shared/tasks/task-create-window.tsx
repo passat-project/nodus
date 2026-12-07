@@ -1,46 +1,58 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ProcessType } from '@nodus/contracts';
-import { typeConfigOf, typeCreationFormOf, ui } from '@nodus/contracts';
+import {
+  DEFAULT_COMPANY_TIMEZONE,
+  ErrorCode,
+  companyDate,
+  errorMessages,
+  isFormDecor,
+  isTitleHidden,
+  ui,
+} from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 import { Button } from '@nodus/ui/components/button';
-import { Dialog, DialogClose, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
-import { Input } from '@nodus/ui/components/input';
-import { NodeLabel } from '@nodus/ui/components/node-label';
-import { X } from 'lucide-react';
+import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 
-import { defaultTaskType, useCreatableProcessTypes } from '../api/process-types-api.js';
+import { useAuthStore } from '../auth-store.js';
+import { useCreatableProcessTypes } from '../api/process-types-api.js';
 import { useCreateTask } from '../api/task-create.js';
 import { useCanManageWorkflows } from '../api/use-can-manage-workflows.js';
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
-import { ProcessTypeField } from './process-type-field.js';
 import { TaskChecklistSheet } from './task-checklist-sheet.js';
 import { TaskCreateChips } from './task-create-chips.js';
+import { TaskCreateActions } from './task-create-actions.js';
+import { TaskCreateHead } from './task-create-head.js';
 import {
-  applyFormulaPrefill,
   emptyDraft,
-  missingFor,
-  missingTextOf,
   withChecklist,
   withNode,
   withTitle,
-  withType,
-  withValue,
   type TaskCreateDraft,
   type TaskCreatePrefill,
 } from './task-create-draft.js';
 import { type CreateFailure } from './task-create-errors.js';
+import { useIsMobile } from '../lib/use-mobile.js';
 import { TaskCreateFormBody } from './task-create-form-body.js';
 import { FormSkeleton } from './task-create-skeleton.js';
 import { TaskCreateFailure } from './task-create-secret-members.js';
 import { useTaskCreateSecretFix } from './task-create-secret-fix.js';
 import { TaskCreateSourceLink } from './task-create-source-link.js';
 import { TaskCreateStructure, useTaskCreateStructure } from './task-create-structure.js';
+import { chooseTypeAtPlace } from './task-create-scope.js';
+import { TaskCreateTypeField } from './task-create-type-field.js';
+import { useProjectPlaces } from './use-project-places.js';
 import { taskCreateSubmit } from './task-create-submit.js';
 import { useCreationFormulaPrefill } from './use-creation-formula-prefill.js';
 import {
-  EMPTY_FORM,
   TITLE_KEY,
+  applyAuthorDepartmentDefaults,
+  applyManualFieldChange,
+  authorDepartmentPrefill,
+  computeTaskCreateState,
+  createTrackingRefs,
+  handleCreateDialogEscape,
+  mergeFormulaPrefillIntoDraft,
+  resolveWindowTypeAndForm,
   wideWindow,
   withTitleSlot,
   type TaskCreatePreview,
@@ -78,6 +90,9 @@ export function TaskCreateWindow({
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
+  const authUser = useAuthStore((state) => state.user);
+  const companyTimezone = authUser?.companyTimezone ?? DEFAULT_COMPANY_TIMEZONE;
+  const companyToday = companyDate(new Date(), companyTimezone);
   const canManage = useCanManageWorkflows();
   const create = useCreateTask();
   const { data: creatable, isLoading } = useCreatableProcessTypes();
@@ -87,42 +102,52 @@ export function TaskCreateWindow({
   const [invalidKeys, setInvalidKeys] = useState<ReadonlySet<string>>(new Set());
   const [failure, setFailure] = useState<CreateFailure | null>(null);
   const [checklistOpen, setChecklistOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const projectId = (draft.values.project as string | undefined) ?? prefill?.projectId;
   const structure = useTaskCreateStructure(projectId, prefill?.parentId);
-  // След формульного префилла (Р12): какие слоты подставлены формулой и
-  // какие человек правил. Живёт в ref — ре-эвал не зависит от идентичности
-  // объектов; сбрасывается при каждом открытии окна (A8-4).
-  const autoFilledRef = useRef<Record<string, unknown>>({});
-  const touchedRef = useRef<Set<string>>(new Set());
-  /** Название, подставленное формулой (#496, Р7): ре-эвал заменяет только его. */
-  const autoTitleRef = useRef<string | null>(null);
+  // «Где создаётся» (#665): место решает, какие типы предлагать, и
+  // подставляет единственный проект под тип.
+  const projectPlaces = useProjectPlaces();
+  // След формульного префилла (Р12) и автоподстановок: сбрасывается при
+  // каждом открытии окна (A8-4).
+  const trackingRef = useRef(createTrackingRefs());
 
   // Чистое окно при каждом открытии и смене заполнения (плюсик другой
   // колонки) — рендер-тайм сброс, канон React (аудит #45). `seq` — сигнал
   // «черновик пересоздан»: эффект префилла обязан примениться заново, иначе
   // после переоткрытия окно останется без формульных значений.
   const [shownFor, setShownFor] = useState({ open, initial, seq: 0 });
-  if (shownFor.open !== open || (open && shownFor.initial !== initial)) {
+  // Сброс в этом же рендере: `draft` ещё старый, поэтому блок подстановки
+  // типа ниже обязан молчать — иначе он затрёт `initial` (проект из префилла)
+  // и окно покажет «Без проекта».
+  const resetPending = shownFor.open !== open || (open && shownFor.initial !== initial);
+  if (resetPending) {
     setShownFor({ open, initial, seq: shownFor.seq + 1 });
     if (open) {
       setDraft(initial);
       setInvalidKeys(new Set());
       setFailure(null);
       setChecklistOpen(false);
-      autoFilledRef.current = {};
-      touchedRef.current = new Set();
-      autoTitleRef.current = null;
+      setExpanded(false);
+      trackingRef.current = createTrackingRefs();
     }
   }
 
-  const types = preview ? [preview.type] : (creatable ?? []);
-  const shownType: ProcessType | undefined =
-    preview?.type ??
-    creatable?.find((type) => type.id === draft.typeId) ??
-    defaultTaskType(creatable);
-  // Форма — из типа (эффективная форма опубликованного маршрута, Р2), в
-  // предпросмотре — черновая форма редактора.
-  const form = preview?.form ?? (shownType ? typeCreationFormOf(shownType) : EMPTY_FORM);
+  // Предпросмотр редактора показывает выбранный тип всегда: место ещё не
+  // выбрано, фильтровать нечего (#665).
+  const { types, shownType, synced, form } = resolveWindowTypeAndForm({
+    creatable,
+    preview,
+    draft,
+    nodes: structure.nodes,
+    projectId,
+    projectPlaces,
+    preferredTypeId: prefill?.typeId ?? null,
+  });
+  if (open && !preview && !resetPending && synced) {
+    trackingRef.current.autoType = synced.autoType;
+    setDraft(synced.draft);
+  }
   const typesLoading = !preview && isLoading;
   // Префилл формульных слотов (#632, Р12): считается при открытии и смене
   // места (проект/папка/родитель); значение остаётся редактируемым.
@@ -141,44 +166,40 @@ export function TaskCreateWindow({
   // подставляет, пока человек не тронул поле.
   useEffect(() => {
     if (formulaPrefill.version === 0) return;
-    const { title: formulaTitle, ...slotValues } = formulaPrefill.values;
-    setDraft((prev) => {
-      const applied = applyFormulaPrefill(prev, slotValues, {
-        auto: autoFilledRef.current,
-        touched: touchedRef.current,
-      });
-      autoFilledRef.current = applied.auto;
-      const titleUntouched =
-        !touchedRef.current.has(TITLE_KEY) &&
-        (prev.title === '' || prev.title === autoTitleRef.current);
-      if (typeof formulaTitle === 'string' && titleUntouched) {
-        autoTitleRef.current = formulaTitle;
-        return withTitle(applied.draft, formulaTitle);
-      }
-      return applied.draft;
-    });
+    setDraft((prev) =>
+      mergeFormulaPrefillIntoDraft(prev, formulaPrefill.values, trackingRef.current),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- версия и seq — сигналы применения
   }, [formulaPrefill.version, shownFor.seq]);
 
-  const missing = shownType ? missingFor(form, draft) : [];
-  const missingStructure = structure.required && draft.nodeId === null;
-  const canSubmit =
-    !preview &&
-    draft.title.trim().length > 0 &&
-    missing.length === 0 &&
-    !missingStructure &&
-    !structure.loading &&
-    shownType !== undefined;
   const fieldDefs = useMemo(() => definitions ?? [], [definitions]);
-  const roleLabels = shownType ? typeConfigOf(shownType).card.roleLabels : undefined;
-  const missingText = [
-    missingTextOf(missing, form, roleLabels, fieldDefs),
-    ...(missingStructure ? [ui.structure.taskNodeLabel] : []),
-  ]
-    .filter(Boolean)
-    .join(', ');
-  const missingCount = missing.length + (missingStructure ? 1 : 0);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
+  // Автоподстановка «подразделение автора» для атрибутов с этим умолчанием (#437):
+  // поле заполнено сразу в окне, человек видит значение и может его сменить.
+  const authorDeptDefaults = useMemo(
+    () => authorDepartmentPrefill(form, fieldDefs, authUser?.departmentId),
+    [form, fieldDefs, authUser?.departmentId],
+  );
+  useEffect(() => {
+    if (!open || Object.keys(authorDeptDefaults).length === 0) return;
+    setDraft((prev) =>
+      applyAuthorDepartmentDefaults(prev, authorDeptDefaults, trackingRef.current.touched),
+    );
+  }, [open, shownFor.seq, authorDeptDefaults]);
+
+  const { pastDateKeys, shownInvalidKeys, canSubmit, missingText, missingCount, dirty } =
+    computeTaskCreateState({
+      shownType,
+      form,
+      draft,
+      initial,
+      autoTypeId: trackingRef.current.autoType,
+      fieldDefs,
+      invalidKeys,
+      structureRequired: structure.required,
+      structureLoading: structure.loading,
+      preview: Boolean(preview),
+      companyTimezone,
+    });
 
   const { submit, retryCreate, editDraft } = taskCreateSubmit({
     create,
@@ -199,95 +220,92 @@ export function TaskCreateWindow({
     retryCreate,
   });
 
+  const isMobile = useIsMobile();
+  const compact = isMobile && !expanded;
+  const visibleForm = compact
+    ? {
+        ...form,
+        fields: form.fields.filter(
+          (s) =>
+            !isFormDecor(s) && (s.required || ['assignee', 'deadline', 'project'].includes(s.key)),
+        ),
+      }
+    : form;
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent
-        className={cn('gap-0 overflow-hidden p-0', wideWindow(form) ? 'max-w-2xl' : 'max-w-lg')}
+        data-mobile-form-actions=""
+        data-mobile-expanded={isMobile && !compact ? '' : undefined}
+        className={cn(
+          'gap-0 overflow-hidden p-0',
+          wideWindow(form) ? 'max-w-2xl' : 'max-w-lg',
+          isMobile &&
+            (compact
+              ? 'max-h-[88dvh]'
+              : 'h-dvh max-h-dvh rounded-none pt-[env(safe-area-inset-top,0px)]'),
+        )}
         aria-describedby={undefined}
         showCloseButton={false}
         onInteractOutside={(event) => event.preventDefault()}
-        onEscapeKeyDown={(event) => {
-          if (checklistOpen) {
-            event.preventDefault();
-            setChecklistOpen(false);
-          } else if ((event.target as Element | null)?.closest?.('[data-esc-local]')) {
-            event.preventDefault();
-          }
-        }}
+        onEscapeKeyDown={(event) =>
+          handleCreateDialogEscape(event, checklistOpen, () => setChecklistOpen(false))
+        }
       >
         <DialogTitle className="sr-only">{ui.taskCreate.title}</DialogTitle>
         <form
           onSubmit={fixable ? fixAndCreate : submit}
-          className="relative flex max-h-[80vh] min-w-0 flex-col"
+          className={cn(
+            'relative flex min-w-0 flex-col',
+            isMobile ? 'min-h-0 flex-1' : 'max-h-[80vh]',
+          )}
         >
-          <div className="flex flex-col gap-3 overflow-y-auto p-4 pb-3">
-            <div className="flex min-w-0 items-center gap-2">
-              <Input
-                value={draft.title}
-                onChange={(event) => {
-                  touchedRef.current.add(TITLE_KEY);
-                  editDraft(withTitle(draft, event.target.value));
-                }}
-                placeholder={ui.taskCreate.titlePlaceholder}
-                aria-label={ui.taskCreate.titlePlaceholder}
-                className="h-9 min-w-0 flex-1 text-body-lg"
-              />
-              <DialogClose asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="shrink-0 text-muted-foreground"
-                  aria-label={ui.common.close}
-                  title={ui.common.close}
-                >
-                  <X className="size-4" strokeWidth={1.75} />
-                </Button>
-              </DialogClose>
-            </div>
+          <div
+            data-mobile-form-body=""
+            className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-3 [overflow-anchor:none]"
+          >
+            <TaskCreateHead
+              title={draft.title}
+              hidden={isTitleHidden(form)}
+              typeLabel={shownType?.name}
+              onTitle={(title) => {
+                trackingRef.current.touched.add(TITLE_KEY);
+                editDraft(withTitle(draft, title));
+              }}
+              onClose={onClose}
+            />
 
             <TaskCreateSourceLink
               contextLabel={prefill?.contextLabel}
               url={prefill?.sourceMessageUrl}
             />
 
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <NodeLabel label={ui.taskCreate.typeLabel} />
-              <ProcessTypeField
-                types={types}
-                value={shownType?.id ?? ''}
-                disabled={Boolean(preview) || typesLoading || types.length === 0}
-                showSettings={canManage && !preview}
-                dirty={dirty}
-                onChange={(typeId) => {
-                  editDraft(withType(draft, typeId));
-                  setInvalidKeys(new Set());
-                }}
-                onLeave={onClose}
-              />
-            </div>
+            <TaskCreateTypeField
+              types={types}
+              value={shownType?.id ?? ''}
+              disabled={Boolean(preview) || typesLoading || types.length === 0}
+              showSettings={!isMobile && canManage && !preview}
+              dirty={dirty}
+              onChange={(typeId) => {
+                trackingRef.current.autoType = null;
+                editDraft(chooseTypeAtPlace(draft, typeId, types, projectId, projectPlaces));
+                setInvalidKeys(new Set());
+              }}
+              onLeave={onClose}
+            />
 
             {typesLoading ? (
               <FormSkeleton />
             ) : shownType ? (
               <TaskCreateFormBody
                 type={shownType}
-                form={form}
+                form={visibleForm}
                 values={draft.values}
                 definitions={fieldDefs}
-                invalidKeys={invalidKeys}
-                onChange={(key, value) => {
-                  // Правка человека — слот больше не формульный: ре-эвал его
-                  // не затирает, очистка тоже считается правкой (A8-3).
-                  touchedRef.current.add(key);
-                  delete autoFilledRef.current[key];
-                  const next = withValue(draft, key, value);
-                  editDraft(
-                    key === 'project' && value !== draft.values.project
-                      ? withNode(next, null)
-                      : next,
-                  );
-                }}
+                invalidKeys={shownInvalidKeys}
+                companyToday={companyToday}
+                onChange={(key, value) =>
+                  editDraft(applyManualFieldChange(draft, key, value, trackingRef.current))
+                }
               />
             ) : (
               <p className="text-sm text-muted-foreground">{ui.taskCreate.noTypes}</p>
@@ -300,13 +318,28 @@ export function TaskCreateWindow({
             />
 
             <TaskCreateChips
-              chips={form.chips}
+              chips={compact ? [] : form.chips}
               draft={draft}
               onChange={editDraft}
               onOpenChecklist={() => setChecklistOpen(true)}
             />
+            {compact && (
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-12 w-full"
+                onClick={() => setExpanded(true)}
+              >
+                {ui.mobile.card.allFields}
+              </Button>
+            )}
 
             {failure ? <TaskCreateFailure failure={failure} {...notice} /> : null}
+            {pastDateKeys.length > 0 ? (
+              <p id="task-create-past-date" className="text-xs text-danger" aria-live="polite">
+                {errorMessages[ErrorCode.PROCESS_TYPE_DATE_IN_PAST]}
+              </p>
+            ) : null}
             {missingCount > 0 ? (
               <p
                 id="task-create-missing"
@@ -320,23 +353,13 @@ export function TaskCreateWindow({
 
           {/* Кнопки окна — СПРАВА, как во всех окнах портала (вердикт
               владельца 07.11.2026): отмена — тихая, «Создать» — primary. */}
-          <div className="flex h-12 shrink-0 items-center justify-end gap-2 px-4">
-            <Button size="sm" variant="ghost" type="button" onClick={onClose}>
-              {ui.common.cancel}
-            </Button>
-            <Button
-              size="sm"
-              type="submit"
-              disabled={!canSubmit || create.isPending || fixing}
-              aria-describedby={missingCount > 0 ? 'task-create-missing' : undefined}
-            >
-              {fixing
-                ? ui.taskCreate.secretMembersAdding
-                : fixable
-                  ? ui.taskCreate.secretMembersAdd
-                  : ui.common.create}
-            </Button>
-          </div>
+          <TaskCreateActions
+            onClose={onClose}
+            disabled={!canSubmit || create.isPending || fixing}
+            fixing={fixing}
+            fixable={fixable}
+            missingCount={missingCount}
+          />
           {preview ? (
             <p className="px-4 pb-3 text-xs text-muted-foreground">{ui.taskCreate.previewNote}</p>
           ) : null}

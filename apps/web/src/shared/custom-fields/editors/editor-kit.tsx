@@ -14,6 +14,8 @@ export interface EditorProps {
   refs: readonly CustomFieldRef[];
   disabled: boolean;
   variant: EditorVariant;
+  /** Нижняя граница выбора дня (`YYYY-MM-DD`) для полей даты/времени (#437). */
+  minDate?: string;
   /** Фокус в поле при монтировании (только form-вариант). Форма приглашения
    *  отключает: иначе последний из многих атрибутов уводит скролл вниз. */
   autoFocus?: boolean;

@@ -2,7 +2,14 @@ import { useEffect, useState } from 'react';
 import type { InvitationCreated } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@nodus/ui/components/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@nodus/ui/components/dialog';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { InviteDialogForm } from './invite-dialog-form.js';
@@ -57,28 +64,32 @@ export function InviteDialog({
           created === null && 'flex h-[min(90dvh,32rem)] flex-col overflow-hidden',
         )}
       >
-        <DialogTitle className="shrink-0">
-          {created ? ui.employees.inviteLinkTitle : ui.employees.inviteTitle}
-        </DialogTitle>
-        <DialogDescription className="shrink-0">
-          {created ? ui.employees.inviteLinkLead : ui.employees.inviteLead}
-        </DialogDescription>
+        <DialogHeader className="shrink-0">
+          <DialogTitle>
+            {created ? ui.employees.inviteLinkTitle : ui.employees.inviteTitle}
+          </DialogTitle>
+          <DialogDescription>
+            {created ? ui.employees.inviteLinkLead : ui.employees.inviteLead}
+          </DialogDescription>
+        </DialogHeader>
 
         {created ? (
-          <div className="flex flex-col gap-4 pt-2">
-            <TokenLinkField link={link} />
-            <p className="text-sm text-muted-foreground">
-              {ui.employees.inviteLinkExpires}{' '}
-              <span className="font-medium text-foreground">
-                {new Date(created.expiresAt).toLocaleDateString('ru-RU')}
-              </span>
-            </p>
-            <div className="flex justify-end gap-2">
+          <>
+            <div data-mobile-form-body="" className="flex flex-col gap-4 pt-2">
+              <TokenLinkField link={link} />
+              <p className="text-sm text-muted-foreground">
+                {ui.employees.inviteLinkExpires}{' '}
+                <span className="font-medium text-foreground">
+                  {new Date(created.expiresAt).toLocaleDateString('ru-RU')}
+                </span>
+              </p>
+            </div>
+            <DialogFooter>
               <Button variant="ghost" onClick={close}>
                 {ui.common.close}
               </Button>
-            </div>
-          </div>
+            </DialogFooter>
+          </>
         ) : (
           <InviteDialogForm
             initialDepartmentId={initialDepartmentId}

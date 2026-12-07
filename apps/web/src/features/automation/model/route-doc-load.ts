@@ -24,6 +24,9 @@ export function loadedState(detail: WorkflowDetail) {
     layout: detail.document.layout ?? EMPTY_LAYOUT,
     // Форма создания — раздел документа (#432): null — форма по умолчанию.
     creation: detail.document.creation ?? null,
+    // Правила процесса (#448): без раздела вкладка «Правила» была пустой даже
+    // у опубликованного маршрута с правилами.
+    rules: (detail.document.rules ?? []).map((rule) => ({ ...rule })),
   });
   const draft = readDraft(detail.id, detail.version);
   const document = canonicalDocument(
@@ -31,6 +34,7 @@ export function loadedState(detail: WorkflowDetail) {
       ? {
           ...draft.document,
           actions: draft.document.actions ?? [],
+          rules: draft.document.rules ?? [],
           layout: layoutOf(draft.document),
         }
       : baseline,

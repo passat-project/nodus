@@ -1,26 +1,31 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import type {
   AuthUser,
   ListTasksQuery,
   Paginated,
   TaskBranch,
-  TaskBranchNode,
   TaskChainNode,
   TaskDetail,
   TaskListItem,
+  TaskStagesQuery,
   TaskStageWithCount,
   ProjectRef,
 } from '@nodus/contracts';
-import { normalizeTypeConfig, requiredCreateKeys } from '@nodus/contracts';
+import {
+  customFieldIdOfKey,
+  isLockableKey,
+  normalizeTypeConfig,
+  requiredCreateKeys,
+} from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
-import type { Prisma } from '../../../generated/prisma/client.js';
 import { actorRoles, taskAccess } from '../access/task-access.js';
 import { ViewerResolver, visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { NODE_REF_READER, type NodeRefReader } from '../../projects/ports/node-ref-reader.port.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
@@ -30,17 +35,31 @@ import {
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
-import { selfChainNode, stageDto, TaskDtoMapper } from './task-dto.mapper.js';
+import { selfChainNode, TaskDtoMapper } from './task-dto.mapper.js';
+import { buildTaskBranch } from './task-branch.js';
 import { withFormulaState } from './task-formula-state.js';
 import { stagesCatalog } from './task-stages-catalog.js';
+import { taskModeWhere, taskStagesWhere } from './task-mode-where.js';
 import { TasksQueryRepository, type TaskOrder } from './tasks-query.repository.js';
 import { TasksRepository } from './tasks.repository.js';
 import { detailFieldLocks, detailLockKeys, detailLockUserIds } from './task-field-locks.dto.js';
+import { resolveTaskDefaultTabs } from './task-default-tabs.helper.js';
 import { CHAT_MESSAGE_ACCESS, type ChatMessageAccess } from '../../chat/message-access.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
+import {
+  SAVED_VIEW_READER,
+  type SavedViewReader,
+} from '../../views/ports/saved-view-reader.port.js';
+import { RelationsRepository } from '../activity/relations.repository.js';
 import { ResultsRepository } from '../activity/results.repository.js';
-import { PressRoundsService } from '../press/press-rounds.service.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import { TaskPrimaryActionService } from '../holders/task-primary-action.service.js';
 
 const keyCursor = z.object({ o: z.string(), id: z.uuid() });
+const activityCursor = z.object({ u: z.iso.datetime(), id: z.uuid() });
 const numberCursor = z.object({ n: z.number().int() });
 /** Потолок подзадач в карточке (ранние — первыми, порядок номеров). */
 const SUBTASKS_LIMIT = 200;
@@ -62,8 +81,13 @@ export class TasksQueryService {
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(FORMULA_CELLS) private readonly formulas: FormulaCells,
-    private readonly press: PressRoundsService,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
     private readonly txRunner: TransactionRunner,
+    @Optional() private readonly primaryActions?: TaskPrimaryActionService,
+    @Optional() private readonly relations?: RelationsRepository,
+    @Optional() @Inject(REGISTRY_READER) private readonly registries?: RegistryReader,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    @Optional() @Inject(NODE_REF_READER) private readonly nodeRefs?: NodeRefReader,
   ) {}
 
   viewer(user: Pick<AuthUser, 'id' | 'permissions'>): Promise<Viewer> {
@@ -115,19 +139,14 @@ export class TasksQueryService {
   async list(user: AuthUser, q: ListTasksQuery): Promise<Paginated<TaskListItem>> {
     const viewer = await this.viewer(user);
     const me = user.id;
-    const order = this.order(q, me);
-    // Пресет «Ждут моего решения» (#433): серверный фильтр по держателям шага;
-    // scope принудительно all — при default mine задачи вне участия отсеклись бы.
-    const scope = q.role === 'decider' ? 'all' : q.scope;
-    const deciderWhere: Prisma.TaskWhereInput[] =
-      q.role === 'decider' ? [{ id: { in: [...(viewer.deciderTaskIds ?? [])] } }] : [];
+    const order = this.order(q);
+    const modeWhere = taskModeWhere(viewer, me, q);
+    if (q.role === 'decider') {
+      modeWhere.push({ id: { in: [...(viewer.deciderTaskIds ?? [])] } });
+    }
     const { rows, sortKeys } = await this.reads.list(
       {
-        AND: [
-          visibleTasksWhere(viewer, scope),
-          ...deciderWhere,
-          ...this.reads.feedFilters(q, me, new Date()),
-        ],
+        AND: [...modeWhere, ...this.reads.feedFilters(q, me, new Date())],
       },
       order,
       q.limit,
@@ -140,24 +159,32 @@ export class TasksQueryService {
       nextCursor =
         order.kind === 'number'
           ? encodeCursor({ n: last.number })
-          : encodeCursor({ o: sortKeys.get(last.id)!, id: last.id });
+          : order.kind === 'activity'
+            ? encodeCursor({ u: sortKeys.get(last.id)!, id: last.id })
+            : encodeCursor({ o: sortKeys.get(last.id)!, id: last.id });
     }
-    const items = await this.mapper.toListItems(page, undefined, user);
-    return {
-      items: await withFormulaState(this.formulas, items, {
-        registry: this.customFields,
-        actor: user,
-      }),
-      nextCursor,
-    };
+    const baseItems = await this.mapper.toListItems(page, undefined, user);
+    let items = await withFormulaState(this.formulas, baseItems, {
+      registry: this.customFields,
+      actor: user,
+    });
+    if (q.includePrimaryAction && this.primaryActions) {
+      items = await this.primaryActions.attach(user, items);
+    }
+    return { items, nextCursor };
   }
 
-  private order(q: ListTasksQuery, me: string): TaskOrder {
-    if (q.personalStageId) {
-      const after = q.cursor ? decodeCursor(q.cursor, keyCursor) : undefined;
-      return { kind: 'personal', userId: me, stageId: q.personalStageId, after };
-    }
-    if (q.stageId) {
+  private order(q: ListTasksQuery): TaskOrder {
+    if (q.stageId || (q.stageIds && q.stageIds.length > 0)) {
+      // Канбан раздела «Задачи» (с параметром `mode`) сортирует колонки по
+      // последней активности (`updatedAt DESC`), чтобы свежие правки и сообщения
+      // всегда поднимались наверх; проектная доска сохраняет ручной `stageOrder`.
+      if (q.mode !== undefined) {
+        return {
+          kind: 'activity',
+          after: q.cursor ? decodeCursor(q.cursor, activityCursor) : undefined,
+        };
+      }
       return { kind: 'stage', after: q.cursor ? decodeCursor(q.cursor, keyCursor) : undefined };
     }
     return { kind: 'number', after: q.cursor ? decodeCursor(q.cursor, numberCursor) : undefined };
@@ -200,10 +227,19 @@ export class TasksQueryService {
     // Проект задачи — ссылка видна только участнику секретного (Т1).
     const projectRefs = await this.projectsRefsFor(user, [row, ...children]);
     const cardConfig = normalizeTypeConfig(type?.config);
+    const visibleProjectId = row.projectId && projectRefs.has(row.projectId) ? row.projectId : null;
+    const defaultTabs = await resolveTaskDefaultTabs(
+      cardConfig.defaultTabs,
+      { id: row.id, projectId: visibleProjectId, nodeId: visibleProjectId ? row.nodeId : null },
+      user,
+      visibleTasksWhere(viewer, 'all'),
+      { relations: this.relations, registries: this.registries, savedViews: this.savedViews },
+    );
     const layout = {
       hiddenBlocks: cardConfig.card.hiddenBlocks,
       roleLabels: cardConfig.card.roleLabels,
       requiredKeys: type ? requiredCreateKeys(type.creationForm) : [],
+      defaultTabs,
     };
     const origin = [
       // Узлы чата строятся только при чтении (по правам смотрящего); старые
@@ -222,6 +258,16 @@ export class TasksQueryService {
       { registry: this.customFields, actor: user },
     );
     const [withFormulasParent, ...withFormulasChildren] = withFormulas;
+    const stageReadOnlyKeys = (catalog.stages.get(row.stageId)?.readOnlyFields ?? []).filter(
+      (key) => {
+        if (!isLockableKey(key)) return false;
+        const cfId = customFieldIdOfKey(key);
+        return cfId === null || boundFieldIds.has(cfId);
+      },
+    );
+    const visibleNodeId = visibleProjectId ? row.nodeId : null;
+    const nodeRefInfo =
+      visibleNodeId && this.nodeRefs ? (await this.nodeRefs.refs([visibleNodeId]))[0] : undefined;
     return {
       ...withFormulasParent!,
       // Свой маршрут задачи (по нему работают кнопки): тип может быть в
@@ -263,8 +309,12 @@ export class TasksQueryService {
         access.canEdit,
         (userId) => this.mapper.ref(refs, userId),
       ),
+      ...(stageReadOnlyKeys.length > 0 ? { stageReadOnlyKeys } : {}),
+      ...(visibleNodeId && nodeRefInfo
+        ? { nodeRef: { id: nodeRefInfo.id, name: nodeRefInfo.name } }
+        : { nodeRef: null }),
       access,
-      press: await this.press.viewForTask(full.id, full.stageId, user.id, access.canEdit),
+      press: await this.press.viewForRecord('task', full.id, full.stageId, user.id, access.canEdit),
       createdAt: full.createdAt.toISOString(),
     };
   }
@@ -275,14 +325,13 @@ export class TasksQueryService {
    *  исполнителю вне неё; security-гейт #37, р.2). */
   private async messageNode(messageId: string, viewerId: string): Promise<TaskChainNode> {
     const snap = await this.messages.snapshot(messageId, viewerId);
-    return snap
-      ? {
-          kind: 'chat_message',
-          ref: snap.conversationTitle ?? 'Чат',
-          label: snap.excerpt || 'Сообщение чата',
-          entityId: snap.conversationId,
-        }
-      : { kind: 'chat_message', ref: 'Чат', label: 'Сообщение чата' };
+    if (!snap) return { kind: 'chat_message', ref: 'Чат', label: 'Сообщение чата' };
+    return {
+      kind: 'chat_message',
+      ref: snap.conversationTitle ?? 'Чат',
+      label: snap.excerpt || 'Сообщение чата',
+      entityId: snap.conversationId,
+    };
   }
 
   /** Ветка от корневого предка; невидимые узлы маскируются: только номер,
@@ -290,57 +339,15 @@ export class TasksQueryService {
   async branch(user: AuthUser, id: string): Promise<TaskBranch> {
     await this.visibleRow(user, id);
     const viewer = await this.viewer(user);
-    let rootId = id;
-    for (let guard = 0; guard < 50; guard++) {
-      const parentId = await this.reads.parentIdOf(rootId);
-      if (!parentId) break;
-      rootId = parentId;
-    }
-    const ids = await this.reads.subtreeIds(rootId);
-    const [rows, visible] = await Promise.all([
-      this.reads.branchRows(ids),
-      this.reads.visibleIdsAmong(ids, visibleTasksWhere(viewer, 'all')),
-    ]);
-    const seen = new Set(visible);
-    const stages = new Map(
-      (await this.catalog.stagesByIds([...new Set(rows.map((r) => r.stageId))])).map((s) => [
-        s.id,
-        s,
-      ]),
-    );
-    const build = (nodeId: string): TaskBranchNode => {
-      const r = rows.find((x) => x.id === nodeId)!;
-      const visible = seen.has(r.id);
-      const stageRow = stages.get(r.stageId);
-      const stage = visible && stageRow ? stageDto(stageRow) : null;
-      return {
-        id: r.id,
-        number: r.number,
-        title: visible ? r.title : `ПП-${r.number}`,
-        hidden: !visible,
-        stageName: visible ? (stageRow?.name ?? null) : null,
-        stageColor: stage?.color ?? null,
-        systemState: stage?.systemState ?? null,
-        children: rows.filter((c) => c.parentId === r.id).map((c) => build(c.id)),
-      };
-    };
-    return { root: build(rootId) };
+    return buildTaskBranch(id, viewer, this.reads, this.catalog);
   }
 
-  /** Каталог стадий со счётчиками: `typeId` — одного типа; без — всех
-   *  живых типов с полями typeId/typeName (#378). Реализация — чистый
-   *  помощник task-stages-catalog.ts. */
-  async stages(
-    user: AuthUser,
-    scope: 'mine' | 'all',
-    typeId?: string,
-  ): Promise<TaskStageWithCount[]> {
+  /** Каталог стадий со счётчиками (#378, #438): поддерживает режим экрана
+   *  (`my_actions`/`all_mine`/`all`), уточнение роли, проект, тип и срез «Итог». */
+  async stages(user: AuthUser, q: TaskStagesQuery): Promise<TaskStageWithCount[]> {
     const viewer = await this.viewer(user);
-    return stagesCatalog(
-      this.catalog,
-      () => this.reads.stageCounts(visibleTasksWhere(viewer, scope), new Date()),
-      typeId,
-      user.id,
-    );
+    const now = new Date();
+    const where = taskStagesWhere(viewer, user.id, q, now);
+    return stagesCatalog(this.catalog, () => this.reads.stageCounts(where, now), q.typeId, user.id);
   }
 }

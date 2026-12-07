@@ -119,7 +119,7 @@ describe('useKanbanBoard: живой DnD по указателю (#737)', () => 
       } as unknown as DragEndEvent);
     });
     expect(onMove).toHaveBeenCalledWith(
-      { taskId: 't1', stageId: 'a', index: 1 },
+      { taskId: 't1', fromStageId: 'a', stageId: 'a', index: 1 },
       expect.objectContaining({ onError: expect.any(Function) }),
     );
 
@@ -198,7 +198,7 @@ describe('useKanbanBoard: живой DnD по указателю (#737)', () => 
       } as unknown as DragEndEvent);
     });
     expect(onMove).toHaveBeenCalledWith(
-      { taskId: 't1', stageId: 'b', index: 1 },
+      { taskId: 't1', fromStageId: 'a', stageId: 'b', index: 1 },
       expect.objectContaining({ onError: expect.any(Function) }),
     );
   });

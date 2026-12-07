@@ -28,6 +28,8 @@ import { ConversationPane } from '../../../shared/chat/conversation-pane.js';
 import { useCloseCard } from '../../../app/shell/use-card-stack.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 import { MIN_CHAT_WITH_PANEL, useChatWidth } from '../../../shared/ui/use-chat-width.js';
+import { usePanelExpanded } from '../../../shared/lib/panel-expanded.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.js';
 import { useEmployeePresence, useUserCard, useUsersList } from '../api/directory-api.js';
 import { profileSubordinates } from '../lib/profile-subordinates.js';
@@ -37,6 +39,7 @@ import { EmployeeCardSkeleton } from './employee-card-skeleton.js';
 import { EmployeeCardWorkTabs, type EmployeeWorkTab } from './employee-card-work-tabs.js';
 import { EmployeeProfileDialog } from './employee-profile-dialog.js';
 import { InvitedCardPanel } from './invited-card-panel.js';
+import { MobileEmployeeCard } from './mobile-employee-card.js';
 import { EmployeeProfileTab } from './employee-profile-tab.js';
 
 /**
@@ -56,6 +59,7 @@ import { EmployeeProfileTab } from './employee-profile-tab.js';
  * Кнопки «Написать сообщение» нет — чат уже здесь.
  */
 export function EmployeeCard({ userId, dormant = false }: { userId: string; dormant?: boolean }) {
+  const isMobile = useIsMobile();
   const { data: card, isLoading } = useUserCard(userId);
   const { data: usersData } = useUsersList();
   const tasksQuery = useAssigneeTasks(userId);
@@ -128,6 +132,11 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
   // rect отдал бы ширину источника (канон JS-геометрии карточек).
   const rowRef = useRef<HTMLDivElement>(null);
   const [rowW, setRowW] = useState(0);
+  const panelExpanded = usePanelExpanded();
+  // Переход ширины колонки включаем только после завершения FLIP-раскрытия
+  // слайдера и первого измерения ряда — иначе пересчёт потолка на маунте
+  // анимирует ширину поверх FLIP.
+  const animateWidth = panelExpanded && rowW > 0;
   // Меряем ряд, когда карточка уже отрисована (скелетон ряд не рендерит).
   const ready = !isLoading && Boolean(card) && Boolean(usersData);
   useLayoutEffect(() => {
@@ -214,6 +223,31 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
     </div>
   );
 
+  if (isMobile) {
+    return (
+      <MobileEmployeeCard
+        card={card}
+        listItem={listItem}
+        users={items}
+        manager={manager}
+        subordinates={subordinates}
+        deputyIds={deputyIds}
+        presenceStatus={presenceStatus}
+        isOwnCard={card.id === meId}
+        canManage={canManage}
+        tasks={tasks}
+        projects={projects}
+        directConversationId={directQuery.data?.id}
+        chat={chat}
+        onEnsureChatLoaded={() =>
+          setVisited((prev) => (prev.includes('chat') ? prev : [...prev, 'chat']))
+        }
+        onCreateTask={() => openTaskCreate({ assigneeId: userId })}
+        onCloseCard={closeCard}
+      />
+    );
+  }
+
   return (
     // Панель беседы — ПОЛНОВЫСОТНЫЙ сиблинг всей карточки: её шапка h-10 на
     // линии полосы вкладок правой зоны. Ряд карточки — база потолка ширины
@@ -287,7 +321,10 @@ export function EmployeeCard({ userId, dormant = false }: { userId: string; dorm
             анимацией панели, иначе сумма двух колонок «плывёт». */}
         <div
           ref={chatRef}
-          className={cn('min-h-0 overflow-hidden', !dragging && DRAWER_WIDTH_TRANSITION)}
+          className={cn(
+            'min-h-0 overflow-hidden',
+            !dragging && animateWidth && DRAWER_WIDTH_TRANSITION,
+          )}
           style={{ width: columnW }}
         >
           {card.status === 'invited' ? (

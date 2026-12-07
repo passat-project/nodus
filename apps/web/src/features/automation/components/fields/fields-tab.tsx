@@ -1,16 +1,9 @@
 import { useNavigate, useSearch } from '@tanstack/react-router';
-import { Check, ChevronDown, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { CustomFieldDefinition, CustomFieldModule } from '@nodus/contracts';
 import { customFieldModuleSchema, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@nodus/ui/components/dropdown-menu';
-import { cn } from '@nodus/ui/lib/utils';
 
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { useCanManageFields } from '../../../../shared/custom-fields/use-can-manage-fields.js';
@@ -26,52 +19,33 @@ import { fieldColumns, FIELD_MODULES } from './field-columns.js';
 import { FieldDeleteDialog } from './field-delete-dialog.js';
 import { FieldDialog, type FieldDialogMode } from './field-dialog.js';
 import { fieldRowMenu } from './field-row-menu.js';
+import { ModuleFilterPicker } from './module-filter-picker.js';
 
 const VIEW_KEY = 'custom-fields.list';
 
-/** Фильтр модуля — выпадающий чип (Р11): Все / Задачи / Письма / Проекты /
- *  Папки / Глобальные. «Реестры» добавит #636 (В6). */
-function ModuleFilter({
-  value,
-  onChange,
-}: {
-  value: CustomFieldModule | 'all';
-  onChange: (next: CustomFieldModule | 'all') => void;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-8 w-auto shrink-0 justify-start gap-1.5 px-2 text-sm"
-        >
-          <span className="text-muted-foreground">{ui.customFields.page.moduleFilter}:</span>
-          <span>{ui.customFields.modules[value]}</span>
-          <ChevronDown className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-        </Button>
-      </DropdownMenuTrigger>
-      {/* Ширина списка = ширина чипа (минимум ради самого длинного пункта),
-          выравнивание по чипу — канон селектов. */}
-      <DropdownMenuContent
-        align="start"
-        className="w-(--radix-dropdown-menu-trigger-width) min-w-36"
-      >
-        {FIELD_MODULES.map((module) => (
-          <DropdownMenuItem
-            key={module}
-            onSelect={() => onChange(module)}
-            className={cn(module === value && 'font-medium')}
-          >
-            <span className="flex-1">{ui.customFields.modules[module]}</span>
-            {module === value ? (
-              <Check className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-            ) : null}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
+/** Проверка принадлежности атрибута выбранному модулю портала. */
+function matchesFieldModule(
+  definition: CustomFieldDefinition,
+  target: CustomFieldModule | 'all',
+  typeCategories: { taskTypeIds: Set<string>; letterTypeIds: Set<string> },
+): boolean {
+  if (target === 'all') return true;
+  if (target === 'company') return definition.isCompany;
+  const { processTypeIds, projectTypeIds, nodeKindIds } = definition.bindings;
+  switch (target) {
+    case 'task':
+      return processTypeIds.some((id) => typeCategories.taskTypeIds.has(id));
+    case 'letter':
+      return processTypeIds.some((id) => typeCategories.letterTypeIds.has(id));
+    case 'project':
+      return projectTypeIds.length > 0;
+    case 'node':
+      return nodeKindIds.length > 0;
+    case 'registry':
+      return definition.bindings.registryIds.length > 0;
+    case 'employee':
+      return definition.bindings.employeeCard;
+  }
 }
 
 /**
@@ -113,28 +87,22 @@ export function FieldsTab() {
     }),
     [processTypes],
   );
-  const inModuleRows = useMemo(() => {
-    const matches = (definition: CustomFieldDefinition): boolean => {
-      if (module === 'all') return true;
-      if (module === 'company') return definition.isCompany;
-      const { processTypeIds, projectTypeIds, nodeKindIds } = definition.bindings;
-      switch (module) {
-        case 'task':
-          return processTypeIds.some((id) => typeCategories.taskTypeIds.has(id));
-        case 'letter':
-          return processTypeIds.some((id) => typeCategories.letterTypeIds.has(id));
-        case 'project':
-          return projectTypeIds.length > 0;
-        case 'node':
-          return nodeKindIds.length > 0;
-        case 'employee':
-          return definition.bindings.employeeCard;
-      }
-    };
-    return all
-      .filter(matches)
-      .sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id));
-  }, [all, module, typeCategories]);
+  const countsByModule = useMemo(() => {
+    const counts = {} as Record<CustomFieldModule, number>;
+    for (const item of FIELD_MODULES) {
+      if (item === 'all') continue;
+      counts[item] = all.filter((def) => matchesFieldModule(def, item, typeCategories)).length;
+    }
+    return counts;
+  }, [all, typeCategories]);
+
+  const inModuleRows = useMemo(
+    () =>
+      all
+        .filter((def) => matchesFieldModule(def, module, typeCategories))
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id)),
+    [all, module, typeCategories],
+  );
   const q = toolbar.query.trim().toLowerCase();
   const rows = useMemo(
     () =>
@@ -173,6 +141,22 @@ export function FieldsTab() {
     reorder.mutate({ ids });
   }
 
+  const createButton = canManage ? (
+    <Button onClick={() => setCreating(true)}>
+      <Plus data-icon="inline-start" />
+      {ui.common.create}
+    </Button>
+  ) : null;
+
+  const modulePicker = (
+    <ModuleFilterPicker
+      value={module}
+      onChange={(value) => setSearch({ module: value })}
+      totalCount={all.length}
+      countsByModule={countsByModule}
+    />
+  );
+
   return (
     <div className="relative flex h-full flex-col">
       <div className="flex h-14 shrink-0 items-center gap-3 px-6">
@@ -182,19 +166,18 @@ export function FieldsTab() {
             {all.length}
           </span>
         </h1>
-        <ModuleFilter value={module} onChange={(value) => setSearch({ module: value })} />
         <ListToolbar
           className="min-w-0 flex-1 px-0"
           toolbar={toolbar}
           defs={[]}
           searchPlaceholder={ui.customFields.page.searchPlaceholder}
+          mobileInlineStart={modulePicker}
+          mobileSecondary={createButton}
           left={
-            canManage ? (
-              <Button onClick={() => setCreating(true)}>
-                <Plus data-icon="inline-start" />
-                {ui.common.create}
-              </Button>
-            ) : undefined
+            <>
+              {createButton}
+              {modulePicker}
+            </>
           }
           right={<ViewSettings viewKey={VIEW_KEY} defs={columns} />}
         />

@@ -1,10 +1,13 @@
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, lockFieldFilled, windowWritableKeys } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../../core/errors/domain-exception.js';
 import type {
   WorkflowActor,
+  WorkflowActorSubject,
   WorkflowFormApplied,
+  WorkflowFormMeta,
+  WorkflowGateFacts,
   WorkflowStageChangeMeta,
 } from '../../../../core/ports/workflow-entity.port.js';
 import type { NumberSeriesService } from '../../numbering/number-series.service.js';
@@ -15,6 +18,8 @@ import type {
 } from '../../../custom-fields/ports/number-issue.port.js';
 import type { TransitionDef } from '../transition-rules.js';
 import { checkFormInput, windowOf } from '../transition-form.js';
+import type { TransitionChoice } from '../../ports/workflow-engine.port.js';
+import type { ProcessCategory, TransitionFormInput } from '@nodus/contracts';
 import type { WorkflowEntityRegistry } from './entity-adapter.registry.js';
 
 export const EMPTY_APPLIED: WorkflowFormApplied = {
@@ -51,6 +56,161 @@ export function assertFallbackWindow(t: TransitionDef): void {
   );
 }
 
+/** Коллективная кнопка под автоматикой (#448): шаг правила или кнопки её не
+ *  нажимает — отметки ставят люди, иначе «переход по большинству» подменялся
+ *  бы системой. Отказ — `WORKFLOW_TRANSITION_BLOCKED`, шаг получает причину
+ *  `blocked`; публикация ловит такую настройку раньше
+ *  (`step_transition_collective`). */
+export function assertAutomationPress(
+  picked: TransitionDef,
+  automation: { depth: number; runSteps: boolean } | undefined,
+): void {
+  if (automation === undefined || !picked.press) return;
+  throw new DomainException(
+    ErrorCode.WORKFLOW_TRANSITION_BLOCKED,
+    'Collective button needs people',
+    {
+      reasons: [],
+    },
+  );
+}
+
+/** Гварды коллективного нажатия (#434/#448) одним вызовом — для выбранной и
+ *  для ИСПОЛНЯЕМОЙ кнопки: автоматика коллективную кнопку не жмёт (отметки
+ *  ставят люди), человек — только через сбор отметок, переход выполняет
+ *  движок при кворуме (`pressCompletion`). Нет раунда (источники пусты или
+ *  старая задача) — кнопка работает как обычная. Запасная кнопка DnD/«Моего
+ *  плана» проходит те же гварды: исполняется не всегда выбранная (#448). */
+export function assertCollectivePress(
+  t: TransitionDef,
+  subject: Pick<WorkflowActorSubject, 'pressRoundExists'>,
+  opts: {
+    pressCompletion?: boolean;
+    automation?: { depth: number; runSteps: boolean };
+  },
+): void {
+  assertAutomationPress(t, opts.automation);
+  if (!t.press || opts.pressCompletion === true || opts.automation !== undefined) return;
+  if (subject.pressRoundExists === false) return;
+  throw new DomainException(
+    ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED,
+    'Collective transition requires press quorum',
+  );
+}
+
+/** Сверка тела с эффективным окном кнопки (#380): лишнее/пропущенное
+ *  обязательное — 422 (иначе обязательные разделы обходились бы пустым
+ *  телом, а лишние поля писались мимо окна). */
+export function assertFormAllowed(
+  t: TransitionDef,
+  form: TransitionFormInput | undefined,
+  automation = false,
+): void {
+  const { sections } = windowOf(t.form, t.rules);
+  const checked = checkFormInput(sections, form ?? {});
+  const missing = checked.missing;
+  // Автоматический шаг перевода (#557) может записывать системный итог (`result`)
+  // и комментарий (`comment`) даже на служебном переходе без включённого окна.
+  const unexpected = automation
+    ? checked.unexpected.filter((key) => key !== 'result' && key !== 'comment')
+    : checked.unexpected;
+  if (missing.length > 0 || unexpected.length > 0) {
+    throw new DomainException(
+      ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
+      'Transition window input does not match its form',
+      { transitionId: t.id, missing, unexpected },
+    );
+  }
+}
+
+/** Выбор кнопки (#378): явная (transitionId) — она; DnD/«Мой план» — первая
+ *  без обязательного окна, иначе 422 (жест окно не открывает). */
+export function pickTransition(
+  candidates: readonly TransitionDef[],
+  choice: TransitionChoice,
+  form: TransitionFormInput | undefined,
+  automation = false,
+): TransitionDef {
+  if ('transitionId' in choice) {
+    const picked = candidates[0]!;
+    assertFormAllowed(picked, form, automation);
+    return picked;
+  }
+  const ordered = [...candidates].sort(
+    (a, b) => Number(requiresWindow(a)) - Number(requiresWindow(b)),
+  );
+  const picked = ordered[0]!;
+  if (requiresWindow(picked)) {
+    const { sections } = windowOf(picked.form, picked.rules);
+    const { missing } = checkFormInput(sections, {});
+    throw new DomainException(
+      ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
+      'Transition window is required',
+      { transitionId: picked.id, missing, unexpected: [] },
+    );
+  }
+  if (form && Object.keys(form).length > 0) assertFormAllowed(picked, form, automation);
+  return picked;
+}
+
+/** Окно перехода (#380): одна граница у перехода и действия — состав ввода
+ *  сверяет вызывающий (`assertFormAllowed`), здесь запись значений адаптером
+ *  с ключами мимо замка записи (#496, Р4, В10). `subjectOf` — перечитать
+ *  субъект в той же транзакции (права актора добавляет движок). */
+export async function applyWindowForm(
+  adapter: ReturnType<WorkflowEntityRegistry['get']>,
+  subjectOf: (
+    tx: TransactionClient,
+    entityId: string,
+    category: ProcessCategory,
+    actor: WorkflowActor,
+  ) => Promise<{ facts: WorkflowGateFacts }>,
+  category: ProcessCategory,
+  tx: TransactionClient,
+  entityId: string,
+  actor: WorkflowActor,
+  t: TransitionDef,
+  form: TransitionFormInput | undefined,
+  facts: WorkflowGateFacts,
+  pressCompletion = false,
+  automation = false,
+): Promise<WorkflowFormApplied> {
+  if (!form || Object.keys(form).length === 0) return EMPTY_APPLIED;
+  const meta = formMetaOf(t, facts, pressCompletion, automation);
+  // Раздел «Трудозатраты» режима «если ещё не списаны»: сервер решает по
+  // факту, а не по вере клиента (запись времени не задваивается).
+  if (form.time && t.form?.enabled) {
+    const section = t.form.sections.find((s) => s.kind === 'time');
+    if (section?.kind === 'time' && section.mode === 'if_empty') {
+      const subject = await subjectOf(tx, entityId, category, actor);
+      if (subject.facts.spentMinutes > 0) {
+        const rest = { ...form };
+        delete rest.time;
+        if (Object.keys(rest).length === 0) return EMPTY_APPLIED;
+        return adapter.applyForm(tx, entityId, actor, rest, meta);
+      }
+    }
+  }
+  return adapter.applyForm(tx, entityId, actor, form, meta);
+}
+
+/** Ключи окна, которые оно пишет мимо замка записи (#496, Р4, В10):
+ *  настроенный раздел «Поля» и пустые поля из условия «Заполнены поля».
+ *  Факты — состояние ДО окна (окно не даёт права писать закреплённое). */
+export function formMetaOf(
+  t: TransitionDef,
+  facts: WorkflowGateFacts,
+  pressCompletion = false,
+  automation = false,
+): WorkflowFormMeta {
+  const { sections } = windowOf(t.form, t.rules);
+  return {
+    writableKeys: windowWritableKeys(sections, (key) => lockFieldFilled(key, facts)),
+    ...(pressCompletion ? { pressCompletion: true } : {}),
+    ...(automation ? { automation: true } : {}),
+  };
+}
+
 /** Пост-функция «Присвоить номер» письма: номер из серии типа сущности.
  *  Пост-функции с `fieldId` (номер в атрибут-счётчик задачи, #630) этот
  *  путь не трогает — их выдаёт адаптер задач (Пакет B3 техплана). */
@@ -60,7 +220,7 @@ export async function assignNumber(
   subject: { typeId: string },
   t: TransitionDef,
 ): Promise<WorkflowStageChangeMeta['numbering']> {
-  if (!t.rules.postFunctions.some((pf) => pf.kind === 'assign_number' && !pf.fieldId)) {
+  if (!t.rules.steps.some((pf) => pf.kind === 'assign_number' && !pf.fieldId)) {
     return undefined;
   }
   return numbers.nextForType(tx, subject.typeId);
@@ -100,7 +260,7 @@ export async function planTransitionNumbers(
   opts: { confirmEmptyNumberParts?: boolean },
   actor: WorkflowActor,
 ): Promise<NumberPlan> {
-  const fieldIds = picked.rules.postFunctions
+  const fieldIds = picked.rules.steps
     .filter(
       (pf): pf is { kind: 'assign_number'; fieldId: string } =>
         pf.kind === 'assign_number' && pf.fieldId !== undefined,
@@ -123,4 +283,25 @@ export async function planTransitionNumbers(
   });
   if (!plan.ok) throw numberingException(plan.failure);
   return plan;
+}
+
+/** Номера кнопки (#630/#634) — один блок у перехода и у действия: план ВСЕХ
+ *  номеров ИСПОЛНЯЕМОЙ кнопки — после окна (его значения видны вставкам),
+ *  до смены стадии; нет места/пустая вставка — 409, действие откатывается
+ *  целиком. Письмо-серия — отдельный путь `assignNumber` (без fieldId). */
+export async function issueButtonNumbers(
+  tx: TransactionClient,
+  numberIssue: NumberIssue,
+  adapter: ReturnType<WorkflowEntityRegistry['get']>,
+  entityId: string,
+  t: TransitionDef,
+  opts: { confirmEmptyNumberParts?: boolean },
+  actor: WorkflowActor,
+): Promise<Record<string, string>> {
+  const plan = await planTransitionNumbers(tx, numberIssue, adapter, entityId, t, opts, actor);
+  const assigned = plan.ok ? await plan.issue(tx, entityId) : {};
+  if (plan.ok && Object.keys(assigned).length > 0) {
+    await adapter.applyNumbers?.(tx, entityId, actor.id, assigned);
+  }
+  return assigned;
 }

@@ -164,4 +164,20 @@ describe('solveCardWidths — инварианты', () => {
   it('groupRatios отдаёт доли живых областей', () => {
     expect(groupRatios(letter(1200))).toEqual([0.5, 0.5]);
   });
+
+  it('rowWidth === 0 (до первого измерения): сохраняет dataPref и panelOpen без сжатия до минимума', () => {
+    const r = solveCardWidths({
+      rowWidth: 0,
+      dataEnabled: true,
+      dataPref: 520,
+      panelOpen: true,
+      panelW: 360,
+      groups: [CHAT, DOC],
+    });
+    expect(r.dataW).toBe(520);
+    expect(r.panelRendered).toBe(true);
+    expect(r.panelW).toBe(360);
+    expect(r.collapsedGroupId).toBeNull();
+    expect(r.groupW).toEqual([CARD_TAB_WIDTH.chatPref, CARD_TAB_WIDTH.groupPref]);
+  });
 });

@@ -13,8 +13,6 @@ function setup() {
     submit: vi.fn(async () => null),
     withdraw: vi.fn(async () => null),
     latestView: vi.fn(async () => null),
-  };
-  const admin = {
     returnEntries: vi.fn(async () => null),
     excludeEntries: vi.fn(async () => null),
   };
@@ -28,13 +26,8 @@ function setup() {
     detail: vi.fn(async () => TASK),
   };
   const transitions = { listFor: vi.fn(async () => []) };
-  const controller = new TaskPressController(
-    press as never,
-    admin as never,
-    query as never,
-    transitions as never,
-  );
-  return { controller, press, admin, query, transitions };
+  const controller = new TaskPressController(press as never, query as never, transitions as never);
+  return { controller, press, query, transitions };
 }
 
 describe('TaskPressController (#434)', () => {
@@ -42,20 +35,20 @@ describe('TaskPressController (#434)', () => {
     const { controller, press, query, transitions } = setup();
     await expect(controller.submit(USER, 't1', {})).resolves.toEqual(RESULT);
     expect(query.visibleRow).toHaveBeenCalledWith(USER, 't1');
-    expect(press.submit).toHaveBeenCalledWith(USER, 't1', {});
+    expect(press.submit).toHaveBeenCalledWith(USER, 'task', 't1', {});
 
     await expect(controller.withdraw(USER, 't1')).resolves.toEqual(RESULT);
-    expect(press.withdraw).toHaveBeenCalledWith(USER, 't1');
+    expect(press.withdraw).toHaveBeenCalledWith(USER, 'task', 't1');
     expect(transitions.listFor).toHaveBeenCalledWith(USER, 't1');
   });
 
-  it('return/exclude идут в админский сервис с причиной', async () => {
-    const { controller, admin } = setup();
+  it('return/exclude идут в порт сбора с причиной', async () => {
+    const { controller, press } = setup();
     const body = { userIds: ['u2'], reason: 'Причина' };
     await expect(controller.returnSelected(USER, 't1', body)).resolves.toEqual(RESULT);
-    expect(admin.returnEntries).toHaveBeenCalledWith(USER, 't1', body);
+    expect(press.returnEntries).toHaveBeenCalledWith(USER, 'task', 't1', body);
     await expect(controller.excludeSelected(USER, 't1', body)).resolves.toEqual(RESULT);
-    expect(admin.excludeEntries).toHaveBeenCalledWith(USER, 't1', body);
+    expect(press.excludeEntries).toHaveBeenCalledWith(USER, 'task', 't1', body);
   });
 
   it('внешний нажавший после кворума получает 200 с итогом, а не 404 (#434)', async () => {
@@ -71,6 +64,6 @@ describe('TaskPressController (#434)', () => {
       task: { ...TASK, press: completed },
       transitions: [],
     });
-    expect(press.latestView).toHaveBeenCalledWith('u1', 't1');
+    expect(press.latestView).toHaveBeenCalledWith('u1', 'task', 't1');
   });
 });

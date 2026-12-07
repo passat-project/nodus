@@ -5,8 +5,10 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { DataTableHeader } from '../../../shared/views/data-table-header.js';
 import { LEADING_COL_W, type RowMenuItem } from '../../../shared/views/row-menu.js';
+import type { ListExtParams } from '../../../shared/views/list-ext/list-ext-query.js';
 import { sortRows } from '../../../shared/views/sort-rows.js';
 import { useAutoFitColumn } from '../../../shared/views/use-autofit-column.js';
 import { useFittedColumnWidths } from '../../../shared/views/use-fitted-columns.js';
@@ -19,7 +21,7 @@ import { uiPx } from '../../../shared/ui/ui-scale.js';
 import { EdgeHints } from '../../../shared/ui/board/board-scroller.js';
 import { useBoardEdgeScroll } from '../../../shared/ui/board/use-board-edge-scroll.js';
 import { useTasksPages, usePrefetchTask } from '../api/tasks-api.js';
-import type { TaskListItem } from '@nodus/contracts';
+import type { TaskListItem, TaskListMode, ViewSort } from '@nodus/contracts';
 import { useTaskListFields } from '../lib/task-fields.js';
 import { buildTaskRows, filterVisibleRows, type TaskRow } from '../lib/task-tree.js';
 import { graphWidth, TaskListTree } from './task-list-graph.js';
@@ -27,6 +29,7 @@ import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import { TaskListRow } from './task-list-row.js';
 import { TaskBulkIsland } from './task-bulk-island.js';
 import { TaskDeleteDialog } from './task-delete-dialog.js';
+import { MobileTaskCardList } from './mobile-task-card-list.js';
 import { TasksEmpty } from './tasks-empty.js';
 
 /**
@@ -42,24 +45,48 @@ import { TasksEmpty } from './tasks-empty.js';
 export function TaskList({
   filter,
   onCreate,
+  onShowAllMine,
   scope = 'mine',
+  mode,
+  role,
+  typeId,
   search,
+  extParams,
+  serverSort,
+  onServerSortCycle,
+  isServerSortable,
 }: {
   filter?: ActiveListFilter<TaskListItem>;
   onCreate?: () => void;
+  onShowAllMine?: () => void;
   scope?: 'mine' | 'all';
+  /** Режим экрана «Задачи» (#438): имеет приоритет над `scope`. */
+  mode?: TaskListMode;
+  role?: 'assignee' | 'creator' | 'coexecutor' | 'observer';
+  /** Серверный фильтр по типу задачи (кнопка «Все типы ▾», #438). */
+  typeId?: string;
   /** Серверный поиск (#956): приходит уже debounced из строки инструментов. */
   search?: string;
+  /** Расширение #435: предикаты фильтра уходят на сервер (атрибуты). */
+  extParams?: ListExtParams;
+  /** Серверная сортировка активна: хедер кликает в onServerSortCycle. */
+  serverSort?: ViewSort | null;
+  onServerSortCycle?: (fieldId: string) => void;
+  isServerSortable?: (fieldId: string) => boolean;
 }) {
   // Пресет «Ждут моего решения» (#433) — серверный срез: role=decider,
-  // scope принудительно all. Клиентский фильтр по странице соврёт на пагинации.
+  // scope принудительно all. Режим «Все мои» с уточнением роли передаёт role на сервер.
   const deciderOnly = filter?.state.role === 'decider';
+  const effectiveRole = deciderOnly ? 'decider' : mode === 'all_mine' ? role : undefined;
   const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } = useTasksPages(
-    scope,
-    deciderOnly ? 'decider' : undefined,
+    mode ?? scope,
+    effectiveRole,
     search,
+    extParams,
+    typeId,
   );
   const openCard = useOpenCard();
+  const isMobile = useIsMobile();
   const prefetch = usePrefetchTask();
   // Удаление из журнала (канон меню строки, 25.10.2026): пункт виден тому, кому
   // сервер разрешит удаление — постановщику или держателю task.manage_any.
@@ -90,10 +117,12 @@ export function TaskList({
   // вне фильтра отображается корнем — ограничение клиентской фильтрации дерева.
   const filtered = useFilteredList(items, filter);
   // Сортировка (концепт #4): ПЛОСКИЙ список до построения дерева — получается
-  // сортировка СИБЛИНГОВ внутри веток, структура дерева не ломается.
+  // сортировка СИБЛИНГОВ внутри веток, структура дерева не ломается. #435:
+  // активная серверная сортировка держит порядок страниц — клиент не
+  // пересортировывает (дерево строится из серверного порядка сиблингов).
   const sorted = useMemo(
-    () => sortRows(filtered, sort, taskListFields, (t) => t.id),
-    [filtered, sort, taskListFields],
+    () => (serverSort ? filtered : sortRows(filtered, sort, taskListFields, (t) => t.id)),
+    [filtered, sort, taskListFields, serverSort],
   );
   const rows = useMemo(() => buildTaskRows(sorted), [sorted]);
   const visible = useMemo(() => filterVisibleRows(rows, collapsed), [rows, collapsed]);
@@ -202,6 +231,30 @@ export function TaskList({
     [canManageAny, meId, openCard],
   );
 
+  // На мобильном (< 768px) показываем чистый одноколоночный список карточек
+  // вместо широкой горизонтальной таблицы (#1283).
+  if (isMobile) {
+    const hasFilters = Boolean(
+      search ||
+      typeId ||
+      (filter && Object.values(filter.state).some((v) => v !== undefined && v !== '')),
+    );
+    return (
+      <MobileTaskCardList
+        tasks={visible.map((row) => row.task)}
+        isLoading={isLoading}
+        isFetchingNextPage={isFetchingNextPage}
+        hasFilters={hasFilters}
+        mode={mode}
+        onOpenTask={(id) => openCard({ kind: 'task', id })}
+        onCreate={onCreate}
+        onShowAllMine={onShowAllMine}
+        containerRef={containerRef}
+        sentinelRef={sentinelRef}
+      />
+    );
+  }
+
   if (isLoading) {
     return (
       <div className="flex flex-col gap-2 p-4">
@@ -229,7 +282,7 @@ export function TaskList({
       >
         <DataTableHeader
           fields={layoutFields}
-          sort={sort}
+          sort={serverSort ?? sort}
           headerChecked={headerChecked}
           hasActions={false}
           style={{ gridTemplateColumns }}
@@ -237,12 +290,26 @@ export function TaskList({
           onToggleAll={toggleAll}
           onResize={(fieldId, w) => setWidth(fieldId, w)}
           onAutoFit={autoFitColumn}
-          onCycleSort={cycleSort}
+          onCycleSort={
+            onServerSortCycle
+              ? (fieldId) => {
+                  // #435: колонку, которую сортирует сервер, кликает серверный
+                  // цикл; остальные (приоритет, комментарии…) — клиентский.
+                  if (isServerSortable?.(fieldId)) onServerSortCycle(fieldId);
+                  else cycleSort(fieldId);
+                }
+              : cycleSort
+          }
+          isSortable={
+            isServerSortable
+              ? (field) => isServerSortable(field.id) || field.sortValue !== undefined
+              : undefined
+          }
           onReorder={commitOrder}
         />
-        {items.length === 0 && onCreate ? (
+        {items.length === 0 && (onCreate || mode === 'my_actions') ? (
           <div className="flex justify-center px-6 pt-16">
-            <TasksEmpty onCreate={onCreate} />
+            <TasksEmpty mode={mode} onCreate={onCreate} onShowAllMine={onShowAllMine} />
           </div>
         ) : null}
         <div className="relative">

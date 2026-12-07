@@ -28,15 +28,18 @@ export class ProjectFieldUsageProvider implements ProjectFieldUsageReader {
   }
 
   async formsUsingField(fieldId: string): Promise<ProjectFormUsage[]> {
+    const cfKey = `cf.${fieldId}`;
     return this.prisma.$queryRaw<ProjectFormUsage[]>(Prisma.sql`
       SELECT 'project_type'::text AS kind, "name", false AS draft
       FROM "project_types"
       WHERE "form"->'fields' @> jsonb_build_array(jsonb_build_object('fieldId', ${fieldId}::text))
       UNION ALL
-      SELECT 'node_kind'::text AS kind, "name", false AS draft
+      SELECT DISTINCT 'node_kind'::text AS kind, "name", false AS draft
       FROM "node_kinds"
       WHERE "config"->'form'->'fields'
             @> jsonb_build_array(jsonb_build_object('fieldId', ${fieldId}::text))
+        OR position(${fieldId}::text in coalesce(("config"->'indicators')::text, '')) > 0
+        OR position(${cfKey}::text in coalesce(("config"->'actions')::text, '')) > 0
       ORDER BY name
     `);
   }

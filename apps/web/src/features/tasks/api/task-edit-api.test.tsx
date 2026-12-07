@@ -8,10 +8,19 @@ import {
 } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Paginated, TaskDetail, TaskListItem } from '@nodus/contracts';
+import {
+  ErrorCode,
+  errorMessages,
+  type Paginated,
+  type TaskDetail,
+  type TaskListItem,
+} from '@nodus/contracts';
+import { toast } from 'sonner';
 
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { useUpdateTask } from './task-edit-api.js';
+
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 const TASK_ID = '30000000-0000-4000-8000-000000000007';
 
@@ -94,5 +103,51 @@ describe('useUpdateTask: канон оптимистичной правки по
     });
     expect(titleIn(client, mineKey)).toBe('Старое');
     expect(titleIn(client, allKey)).toBe('Старое');
+  });
+
+  it('отвязка projectId: null очищает project/node оптимистично, а 422-ошибка показывает текст из errorMessages', async () => {
+    vi.mocked(toast.error).mockClear();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData<TaskDetail>(tasksKeys.detail(TASK_ID), {
+      ...row,
+      description: '',
+      project: { id: 'p-1', name: 'Договор', color: 'blue' },
+      nodeId: 'n-1',
+      nodeRef: { id: 'n-1', name: 'АР', kindName: 'Комплект', color: 'blue', icon: 'folder' },
+    } as unknown as TaskDetail);
+
+    const gate = deferred<Response>();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
+        init?.method === 'PATCH' ? gate.promise : jsonResponse(200, {}),
+      ),
+    );
+
+    const { result } = renderHook(() => useUpdateTask(TASK_ID), { wrapper: makeWrapper(client) });
+    await act(async () => {
+      result.current.mutate({ projectId: null, lockReason: 'перенос' });
+    });
+
+    const optimistic = client.getQueryData<TaskDetail>(tasksKeys.detail(TASK_ID));
+    expect(optimistic?.project).toBeNull();
+    expect(optimistic?.nodeId).toBeNull();
+    expect(optimistic?.nodeRef).toBeNull();
+
+    await act(async () => {
+      gate.resolve(
+        jsonResponse(422, {
+          code: ErrorCode.PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT,
+          message: 'Not allowed',
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(
+        errorMessages[ErrorCode.PROCESS_TYPE_NOT_ALLOWED_IN_PROJECT],
+      );
+    });
+    expect(client.getQueryData<TaskDetail>(tasksKeys.detail(TASK_ID))?.project?.id).toBe('p-1');
   });
 });

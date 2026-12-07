@@ -1,114 +1,168 @@
 // @vitest-environment jsdom
+import { useEffect, useRef, useState } from 'react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentProps } from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
-import type { ProcessType } from '@nodus/contracts';
+import type { WorkflowProblem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-import { RouteToolbar } from './route-toolbar.js';
+import { RouteBarPortals, type RouteBarHosts } from './route-toolbar.js';
 
-afterEach(cleanup);
+vi.mock('./problems-chip.js', () => ({
+  ProblemsChip: ({ problems }: { problems: readonly WorkflowProblem[] }) => (
+    <div data-testid="problems-chip" data-count={problems.length} />
+  ),
+}));
 
-const type = {
-  id: '00000000-0000-4000-8000-000000000001',
-  code: 'standard',
-  name: 'Стандартный',
-  category: 'task',
-  icon: 'square-check',
-  isSystem: true,
-} as ProcessType;
+const PROBLEM: WorkflowProblem = { code: 'no_initial', severity: 'error' };
 
-function renderToolbar(overrides: Partial<ComponentProps<typeof RouteToolbar>> = {}) {
-  return render(
-    <RouteToolbar
-      type={type}
-      canManage
-      dirty={false}
-      publishedAt={null}
-      publishedBy={null}
-      problems={[]}
-      publishBlocked
-      addTransition={(trigger) => trigger}
-      onAddStage={vi.fn()}
-      onTidy={vi.fn()}
-      onProblemClick={vi.fn()}
-      onDiscard={vi.fn()}
-      onPublish={vi.fn()}
-      {...overrides}
-    />,
+/** Рама выдаёт три пустых места — как `TypeCardFrame` в bar-режиме. */
+function Hosts({ children }: { children: (hosts: RouteBarHosts) => React.ReactNode }) {
+  const tools = useRef<HTMLDivElement>(null);
+  const status = useRef<HTMLDivElement>(null);
+  const primary = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(false);
+  // Сами ref в рендере не читаем: места готовы после монтирования.
+  useEffect(() => setReady(true), []);
+  return (
+    <header>
+      <nav aria-label="Вкладки рамы" />
+      <div ref={tools} data-testid="host-tools" />
+      <div ref={status} data-testid="host-status" />
+      <div ref={primary} data-testid="host-primary" />
+      {ready && tools.current && status.current && primary.current
+        ? children({ tools: tools.current, status: status.current, primary: primary.current })
+        : null}
+    </header>
   );
 }
 
-/** #497: при открытой правой панели холст сужается до ~440px и подписи
- * действий скрываются контейнерными брейкпоинтами. Значит, действия обязаны
- * различаться иконкой и иметь доступное имя (aria-label): иначе два «+»
- * («статус» и «переход») неразличимы. */
-describe('RouteToolbar — действия в узком холсте (#497)', () => {
-  it('каждое действие несёт aria-label из i18n (подпись может быть скрыта)', () => {
-    renderToolbar({ dirty: true });
+const addTransition = (trigger: React.ReactNode) => trigger;
 
-    // jsdom не применяет container queries и не прячет подписи, поэтому
-    // проверяем именно атрибут, а не вычисленное имя кнопки.
-    expect(
-      screen.getByRole('button', { name: ui.automation.addStage }).getAttribute('aria-label'),
-    ).toBe(ui.automation.addStage);
-    expect(
-      screen
-        .getByRole('button', { name: ui.automation.addTransitionLabel })
-        .getAttribute('aria-label'),
-    ).toBe(ui.automation.addTransitionLabel);
-    expect(
-      screen.getByRole('button', { name: ui.automation.tidyUp }).getAttribute('aria-label'),
-    ).toBe(ui.automation.tidyUp);
-    expect(
-      screen.getByRole('button', { name: ui.automation.discardShort }).getAttribute('aria-label'),
-    ).toBe(ui.automation.discardShort);
+function setup(
+  props: {
+    canManage?: boolean;
+    dirty?: boolean;
+    problems?: WorkflowProblem[];
+    /** `false` — рама не выделила места (вкладка не «Маршрут», рама приостановлена). */
+    hosts?: boolean;
+  } = {},
+) {
+  const onAddStage = vi.fn();
+  const onProblemClick = vi.fn();
+  const onPublish = vi.fn();
+  const { hosts = true, canManage = true, dirty = false, problems = [] } = props;
+  render(
+    <Hosts>
+      {(slots) => (
+        <RouteBarPortals
+          hosts={hosts ? slots : null}
+          canManage={canManage}
+          dirty={dirty}
+          problems={problems}
+          onAddStage={onAddStage}
+          addTransition={addTransition}
+          onProblemClick={onProblemClick}
+          onPublish={onPublish}
+        />
+      )}
+    </Hosts>,
+  );
+  return { onAddStage, onProblemClick, onPublish };
+}
+
+const host = (name: string) => screen.getByTestId(`host-${name}`);
+const precedes = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & 4);
+
+afterEach(cleanup);
+
+describe('бар рамы маршрута: «слева добавлять, справа завершать» (#857, ревизия UI v3)', () => {
+  it('инструменты — сразу за вкладками, главная кнопка — крайняя справа, между ними состояние', () => {
+    setup({ dirty: true, problems: [PROBLEM] });
+    const tools = within(host('tools')).getAllByRole('button');
+    expect(tools.map((button) => button.getAttribute('aria-label'))).toEqual([
+      ui.automation.addStage,
+      ui.automation.addTransitionLabel,
+    ]);
+    expect(within(host('status')).getByTestId('problems-chip').dataset.count).toBe('1');
+    expect(within(host('primary')).getByRole('button').textContent).toBe(ui.automation.publish);
+    // Порядок документа: вкладки → инструменты → состояние → главная кнопка.
+    const tabs = screen.getByRole('navigation', { name: 'Вкладки рамы' });
+    expect(precedes(tabs, host('tools'))).toBe(true);
+    expect(precedes(host('tools'), host('status'))).toBe(true);
+    expect(precedes(host('status'), host('primary'))).toBe(true);
   });
 
-  it('«статус» и «переход» различаются иконкой, а не только подписью', () => {
-    renderToolbar();
-
-    const addStage = screen.getByRole('button', { name: ui.automation.addStage });
-    const addTransition = screen.getByRole('button', { name: ui.automation.addTransitionLabel });
-
-    expect(addStage.querySelector('svg')?.getAttribute('class')).toContain('lucide-plus');
-    expect(addTransition.querySelector('svg')?.getAttribute('class')).toContain(
-      'lucide-arrow-right-left',
-    );
-    expect(addStage.querySelector('svg')?.getAttribute('class')).not.toBe(
-      addTransition.querySelector('svg')?.getAttribute('class'),
-    );
+  it('инструменты бара — тихие кнопки: «Добавить этап» кликается, «Добавить переход» — та же кнопка под поповером', () => {
+    const { onAddStage } = setup({ dirty: true });
+    fireEvent.click(screen.getByRole('button', { name: ui.automation.addStage }));
+    expect(onAddStage).toHaveBeenCalledTimes(1);
+    // Кнопку перехода редактор оборачивает своим поповером — бар рисует саму кнопку.
+    const transition = screen.getByRole('button', { name: ui.automation.addTransitionLabel });
+    expect(host('tools').contains(transition)).toBe(true);
   });
 
-  it('имя типа остаётся в дереве доступности, даже когда текст и глиф скрыты', () => {
-    // При проблемах на узком холсте уходит и глиф — sr-only-копия обязана жить.
-    renderToolbar({ problems: [{ code: 'dead_end_stage', severity: 'error' }] });
-
-    expect(document.querySelector('header .sr-only')?.textContent).toBe(type.name);
-    expect(document.querySelector('header span[title]')?.getAttribute('title')).toBe(type.name);
+  it('две ступени: полная подпись от 860px, ниже — знак действия; имя и title всегда полные', () => {
+    setup({ dirty: true });
+    const stage = screen.getByRole('button', { name: ui.automation.addStage });
+    const transition = screen.getByRole('button', { name: ui.automation.addTransitionLabel });
+    for (const [tool, full] of [
+      [stage, ui.automation.addStage],
+      [transition, ui.automation.addTransitionLabel],
+    ] as const) {
+      expect(tool.getAttribute('aria-label')).toBe(full);
+      expect(tool.getAttribute('title')).toBe(full);
+      // Подпись видна, пока кнопки помещаются с короткими вкладками (от 860px).
+      expect(
+        [...tool.querySelectorAll('span')].map((span) => [span.textContent, span.className]),
+      ).toEqual([[full, 'hidden @min-[860px]:inline']]);
+    }
+    // У каждого инструмента строго ОДНА иконка: «+» — новый статус, «⇄» — переход
+    // (никаких двойных иконок на узкой или широкой ступени).
+    expect([...stage.querySelectorAll('svg')].map((icon) => icon.getAttribute('class'))).toEqual([
+      'lucide lucide-plus size-3.5 shrink-0',
+    ]);
+    expect(
+      [...transition.querySelectorAll('svg')].map((icon) => icon.getAttribute('class')),
+    ).toEqual(['lucide lucide-arrow-right-left size-3.5 shrink-0']);
   });
 
-  it('чип проблем остаётся в строке (не прячется) и имеет доступное имя со счётчиком', () => {
-    renderToolbar({
-      problems: [{ code: 'dead_end_stage', severity: 'error' }],
-    });
-
-    const chip = screen.getByRole('button', { name: `${ui.automation.problemsChip} · 1` });
-    expect(chip.getAttribute('title')).toBe(`${ui.automation.problemsChip} · 1`);
-    expect(chip.textContent).toContain('1');
+  it('«Сбросить» и «Упорядочить» в баре не живут — они на холсте', () => {
+    setup({ dirty: true });
+    expect(screen.queryByRole('button', { name: new RegExp(ui.automation.draftReset) })).toBeNull();
+    expect(screen.queryByRole('button', { name: new RegExp(ui.automation.tidyUp) })).toBeNull();
   });
 
-  it('пустое окно действия — ошибка блокирует «Опубликовать» с объяснением', () => {
-    // Кнопка публикации остаётся доступной для нажатия только когда правок
-    // нет и ошибок нет; здесь правка есть, но ошибка схемы сильнее.
-    renderToolbar({
-      dirty: true,
-      publishBlocked: false,
-      problems: [{ code: 'action_window_empty', severity: 'error', actionId: 'a1' }],
-    });
+  it('«Опубликовать»: без черновика и при ошибках недоступна, с черновиком без ошибок — публикует', () => {
+    setup({ dirty: false });
+    expect(within(host('primary')).getByRole('button')).toHaveProperty('disabled', true);
+    cleanup();
 
-    const publish = screen.getByRole('button', { name: ui.automation.publish });
-    expect((publish as HTMLButtonElement).disabled).toBe(true);
-    expect(publish.getAttribute('title')).toBe(`${ui.automation.problemsFixFirst} 1`);
+    const broken = setup({ dirty: true, problems: [PROBLEM] });
+    const blocked = within(host('primary')).getByRole('button');
+    expect(blocked).toHaveProperty('disabled', true);
+    // Причина блокировки — подсказкой у кнопки; чип проблем — рядом.
+    expect(blocked.getAttribute('title')).toContain(`${ui.automation.problemsFixFirst} 1`);
+    fireEvent.click(blocked);
+    expect(broken.onPublish).not.toHaveBeenCalled();
+    cleanup();
+
+    const ready = setup({ dirty: true });
+    expect(within(host('status')).queryByTestId('problems-chip')).toBeNull();
+    fireEvent.click(within(host('primary')).getByRole('button'));
+    expect(ready.onPublish).toHaveBeenCalledTimes(1);
+  });
+
+  it('просмотр без права: инструменты и публикация не предлагаются, чип проблем остаётся', () => {
+    setup({ canManage: false, dirty: true, problems: [PROBLEM] });
+    expect(host('tools').childElementCount).toBe(0);
+    expect(host('primary').childElementCount).toBe(0);
+    expect(within(host('status')).getByTestId('problems-chip')).toBeTruthy();
+  });
+
+  it('хостов нет (вкладка не «Маршрут» или рама приостановлена) — бар не трогается', () => {
+    setup({ hosts: false, dirty: true, problems: [PROBLEM] });
+    expect(host('tools').childElementCount).toBe(0);
+    expect(host('status').childElementCount).toBe(0);
+    expect(host('primary').childElementCount).toBe(0);
   });
 });

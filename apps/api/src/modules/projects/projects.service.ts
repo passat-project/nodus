@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   customFieldKey,
   ErrorCode,
+  isFinalState,
   Permission,
   PROJECT_EVENTS,
   PROJECT_LIMITS,
@@ -13,6 +14,7 @@ import {
   type CreateProjectBody,
   type ProjectDetail,
   type ProjectSecretPreview,
+  type TaskSystemState,
   type UpdateProjectBody,
 } from '@nodus/contracts';
 
@@ -44,6 +46,10 @@ import {
   numberingFailureException,
   type NumberIssue,
 } from '../custom-fields/ports/number-issue.port.js';
+import {
+  PROJECT_WORKFLOW_BRIDGE,
+  type ProjectWorkflowBridge,
+} from '../workflows/ports/project-workflow-bridge.port.js';
 
 const DEFAULT_VISIBILITY = 'open' as const;
 
@@ -71,6 +77,7 @@ export class ProjectsService {
     private readonly formulaRecalc: ProjectFormulaRecalcService,
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
     private readonly secretPreviewService: ProjectSecretPreviewService,
+    @Inject(PROJECT_WORKFLOW_BRIDGE) private readonly workflowBridge: ProjectWorkflowBridge,
   ) {}
 
   async create(user: AuthUser, body: CreateProjectBody): Promise<ProjectDetail> {
@@ -98,9 +105,15 @@ export class ProjectsService {
     // только явный выбор в форме.
     const visibility = body.visibility ?? DEFAULT_VISIBILITY;
     const id = await this.txRunner.run(async (tx) => {
-      // Шифр/заказчик — атрибуты (Р9 #631): legacy-поля тела переводятся в
-      // значения системных атрибутов (десктоп), явное customFields важнее.
-      const input = legacyToAttributes(body, body.customFields ?? {});
+      // Загружаем определения типа ДО подмешивания legacy-полей (BIZ-14): если
+      // посевной атрибут `projectCode`/`projectClient` удалён — он не попадёт в `input`.
+      const boundDefinitions = await this.customFields.definitions(
+        { target: { kind: 'project_type', id: body.typeId } },
+        tx,
+      );
+      const allowedFieldIds =
+        boundDefinitions.length > 0 ? new Set(boundDefinitions.map((d) => d.id)) : undefined;
+      const input = legacyToAttributes(body, body.customFields ?? {}, allowedFieldIds);
       const customFields = await this.customFields.prepareCreate(
         {
           input,
@@ -113,10 +126,6 @@ export class ProjectsService {
       // Обязательные слоты формы типа — после умолчаний (Р10): сервер —
       // истина, как у задач и папок. Форма — эффективная: слот удалённого
       // атрибута не блокирует создание (#646).
-      const boundDefinitions = await this.customFields.definitions(
-        { target: { kind: 'project_type', id: body.typeId } },
-        tx,
-      );
       const missing = missingProjectFields(effectiveProjectTypeForm(type, boundDefinitions), {
         customFields,
       });
@@ -153,12 +162,23 @@ export class ProjectsService {
         },
       );
       if (!numberPlan.ok) throw numberingFailureException(numberPlan.failure);
+      // Начальный статус маршрута типа проекта (#856): при создании проект
+      // встаёт на стартовую стадию маршрута с синхронным производным `status`.
+      const initialStage = await this.workflowBridge.initialStageOf(type.workflowId, tx);
+      const now = new Date();
+      const initialFinal = isFinalState(initialStage.systemState);
       const row = await this.repo.create(
         {
           name: body.name,
           description: body.description ?? '',
           color: body.color ?? 'blue',
           typeId: body.typeId,
+          workflowId: type.workflowId,
+          stageId: initialStage.id,
+          systemState: initialStage.systemState,
+          stateChangedAt: now,
+          status: initialFinal ? 'completed' : 'active',
+          completedAt: initialFinal ? now : null,
           portfolioId: body.portfolioId ?? null,
           managerId,
           assistantIds: assistantIds as Prisma.InputJsonValue,
@@ -176,6 +196,15 @@ export class ProjectsService {
           customFields: { ...customFields, ...numbers } as Prisma.InputJsonValue,
         });
       }
+      // BIZ-08: материализуем формулы привязки типа при создании проекта.
+      await this.formulaRecalc.materializeBindings?.(
+        tx,
+        user.id,
+        'project',
+        row.id,
+        row.id,
+        row.typeId,
+      );
       await this.members.syncManagement(tx, row.id, { managerId, assistantIds }, { notify: false });
       if (observerIds.length > 0) {
         await this.participantsRepo.add(
@@ -264,10 +293,12 @@ export class ProjectsService {
         built.patch.visibility === 'secret' ? await this.members.staffingOf(id, tx) : null;
       const next = await this.repo.update(tx, id, built.patch);
       if (built.assistantIds !== null) {
-        await this.members.syncManagement(tx, id, {
-          managerId: next.managerId,
-          assistantIds: built.assistantIds,
-        });
+        await this.members.syncManagement(
+          tx,
+          id,
+          { managerId: next.managerId, assistantIds: built.assistantIds },
+          { visibility: next.visibility, actor: user },
+        );
       }
       if (secretStaffing) {
         await this.members.convertForSecret(tx, id, secretStaffing);
@@ -307,6 +338,9 @@ export class ProjectsService {
                   previousClientId: clientOf(fresh.customFields),
                 }
               : {}),
+            ...(built.customFieldChanges.length > 0
+              ? { customFieldChanges: built.customFieldChanges }
+              : {}),
             audience: [
               ...new Set([...(await projectAudience(this.participantsRepo, next, tx)), user.id]),
             ],
@@ -328,6 +362,8 @@ export class ProjectsService {
       assistantIds: Array.isArray(row.assistantIds) ? (row.assistantIds as string[]) : [],
       visibility: row.visibility as ProjectFacts['visibility'],
       status: row.status as ProjectFacts['status'],
+      systemState: row.systemState as TaskSystemState,
+      archivedAt: row.archivedAt,
     };
   }
 

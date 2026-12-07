@@ -9,8 +9,9 @@ import { EditorTrigger, type EditorProps } from './editor-kit.js';
 
 /**
  * Контрагент: выбор из живого справочника CRM (порт работает и при
- * выключенном флаге модуля, Р11). Создания «на лету» здесь нет — значение
- * поля ссылается на существующую запись; архивные не выбираются.
+ * выключенном флаге модуля, Р11) в едином стандарте выпадающих пикеров
+ * (`ProjectPicker` / `CounterpartyCombobox`): поиск в шапке, просторные строки
+ * с иконкой и УНП, ширина строго по полю в формах и `22rem` в карточках.
  */
 export function CounterpartyEditor(props: EditorProps) {
   const [open, setOpen] = useState(false);

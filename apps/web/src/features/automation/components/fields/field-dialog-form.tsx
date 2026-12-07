@@ -90,7 +90,10 @@ export function FieldDialogForm({
   const savedModifier = definition !== null && modifierOf(definition.type) !== null;
   const hasSettings =
     family !== null &&
-    (familyModifier(family) !== null || family === 'number' || family === 'money');
+    (familyModifier(family) !== null ||
+      family === 'number' ||
+      family === 'money' ||
+      family === 'registry_row');
   // «Карточка сотрудника» (#814) — место использования, а не вид: умолчание,
   // отчёты и формулы относятся к местам-записям и видны всегда. Карточка их
   // не исполняет (значение вводится вручную), но скрывать секции по галочке
@@ -223,6 +226,7 @@ export function FieldDialogForm({
                 settings={draft.settings}
                 modifier={draft.modifier}
                 modifierLocked={savedModifier}
+                registryLocked={definition !== null}
                 disabled={disabled}
                 onSettingsChange={(settings) => onChange({ settings })}
                 onModifierChange={(modifier) => onChange({ modifier })}

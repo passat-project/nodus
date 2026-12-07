@@ -71,7 +71,13 @@ function definition(id: string, typeIds: string[]) {
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: typeIds, projectTypeIds: [], nodeKindIds: [], employeeCard: false },
+    bindings: {
+      processTypeIds: typeIds,
+      projectTypeIds: [],
+      nodeKindIds: [],
+      registryIds: [],
+      employeeCard: false,
+    },
     sortOrder: 0,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
@@ -108,6 +114,8 @@ const LETTER: LetterDetail = {
   receiptMethod: null,
   project: null,
   addressee: null,
+  executor: null,
+  resolver: null,
   responseDeadline: null,
   replyTo: null,
   attachmentCount: 0,
@@ -133,6 +141,13 @@ const LETTER: LetterDetail = {
   attachedRefs: [],
   canManageRelations: false,
   access: { canEdit: true, canDeleteSpam: false, canJoin: false, isParticipant: false },
+  resolution: null,
+  resolvedAt: null,
+  observers: [],
+  readers: [],
+  awaiting: [],
+  press: null,
+  projectLocked: false,
 };
 
 function renderForm(props: Partial<Parameters<typeof RegistrationFields>[0]> = {}) {

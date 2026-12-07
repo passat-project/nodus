@@ -52,8 +52,9 @@ export class DefinitionsQueryService {
         actor,
       );
     }
-    if (module === 'project' || module === 'node') {
-      const kind = module === 'project' ? 'project_type' : 'node_kind';
+    if (module === 'project' || module === 'node' || module === 'registry') {
+      const kind =
+        module === 'project' ? 'project_type' : module === 'node' ? 'node_kind' : 'registry_kind';
       return this.mapper.toDtos(
         rows.filter((row) => row.bindings.some((b) => b.targetKind === kind)),
         undefined,
@@ -84,11 +85,9 @@ export class DefinitionsQueryService {
   async usage(id: string): Promise<CustomFieldUsage> {
     const definition = await requireDefinition(this.definitions, id);
     const usage = await this.usageReader.usage(definition);
-    // Значения атрибутов сотрудников считает владелец таблицы users через
-    // порт (I3): окно удаления показывает «Сотрудники: N» (#814).
-    if (definition.employeeCard) {
-      usage.values.employee = await this.employeeValues.countValues(definition.id);
-    }
+    // Значения атрибутов сотрудников считаются безусловно (как у остальных
+    // сущностей): снятие галочки employeeCard не стирает записанные значения.
+    usage.values.employee = await this.employeeValues.countValues(definition.id);
     usage.bindings.employeeCard = definition.employeeCard;
     return usage;
   }

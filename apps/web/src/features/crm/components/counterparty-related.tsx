@@ -6,6 +6,7 @@ import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { letterRows, useLettersInfinite } from '../../../shared/api/letters-list.js';
 import { useClientProjects } from '../../../shared/api/counterparty-relations.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import { DataTable } from '../../../shared/views/data-table.js';
 import {
@@ -40,6 +41,7 @@ export function CounterpartyLettersTab({
   counterpartyId: string;
   enabled: boolean;
 }) {
+  const isMobile = useIsMobile();
   const openCard = useOpenCard();
   const toolbar = useListToolbar(LETTERS_VIEW, letterBuiltinPresets);
   const search = useDebouncedValue(toolbar.query.trim(), 250);
@@ -60,11 +62,12 @@ export function CounterpartyLettersTab({
   return (
     <div className="flex h-full flex-col">
       <ListToolbar
+        className="px-3 py-2 md:px-4 md:py-0"
         toolbar={toolbar}
         defs={defs}
         builtinPresets={letterBuiltinPresets}
         searchPlaceholder={ui.letters.list.searchPlaceholder}
-        right={<ViewSettings viewKey={LETTERS_VIEW} defs={fields} />}
+        right={!isMobile ? <ViewSettings viewKey={LETTERS_VIEW} defs={fields} /> : undefined}
       />
       <div className="min-h-0 flex-1">
         <DataTable
@@ -104,6 +107,7 @@ export function CounterpartyProjectsTab({
   /** Вкладка открыта и домен проектов доступен (см. карточку). */
   enabled: boolean;
 }) {
+  const isMobile = useIsMobile();
   const openCard = useOpenCard();
   const toolbar = useListToolbar(PROJECTS_VIEW);
   const search = useDebouncedValue(toolbar.query.trim(), 250);
@@ -115,9 +119,10 @@ export function CounterpartyProjectsTab({
   return (
     <div className="flex h-full flex-col">
       <ListToolbar
+        className="px-3 py-2 md:px-4 md:py-0"
         toolbar={toolbar}
         defs={[]}
-        right={<ViewSettings viewKey={PROJECTS_VIEW} defs={fields} />}
+        right={!isMobile ? <ViewSettings viewKey={PROJECTS_VIEW} defs={fields} /> : undefined}
       />
       <div className="min-h-0 flex-1">
         <DataTable

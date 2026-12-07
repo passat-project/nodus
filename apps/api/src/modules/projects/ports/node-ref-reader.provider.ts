@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { NodeRefInfo, NodeRefReader } from './node-ref-reader.port.js';
 import { PROJECT_READER, type ProjectActor, type ProjectReader } from './project-reader.port.js';
 
@@ -17,13 +18,28 @@ export class NodeRefReaderProvider implements NodeRefReader {
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
   ) {}
 
-  async refs(nodeIds: readonly string[]): Promise<NodeRefInfo[]> {
+  async refs(nodeIds: readonly string[], tx?: TransactionClient): Promise<NodeRefInfo[]> {
     if (nodeIds.length === 0) return [];
-    const rows = await this.prisma.projectNode.findMany({
+    const rows = await (tx ?? this.prisma).projectNode.findMany({
       where: { id: { in: [...nodeIds] } },
-      select: { id: true, name: true },
+      select: { id: true, name: true, projectId: true },
     });
-    return rows.map((row) => ({ id: row.id, name: row.name, deleted: false }));
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      deleted: false,
+      projectId: row.projectId,
+    }));
+  }
+
+  /** Вид папки по имени (#665): первый живой — имена видов не уникальны. */
+  async kindIdByName(name: string): Promise<string | null> {
+    const row = await this.prisma.nodeKind.findFirst({
+      where: { name, archivedAt: null },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true },
+    });
+    return row?.id ?? null;
   }
 
   async visibleFor(

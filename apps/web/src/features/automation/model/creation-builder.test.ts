@@ -47,4 +47,14 @@ describe('окно создания в редакторе', () => {
     const value = { ...creationToBuilder(locked), locks: [] };
     expect(creationFromBuilder(locked, value)).not.toHaveProperty('locks');
   });
+
+  it('сохраняет и восстанавливает ограничение даты minDate: today (#437)', () => {
+    const withMinDate: CreationForm = {
+      fields: [{ key: 'deadline', label: null, required: true, preset: null, minDate: 'today' }],
+      chips: [],
+    };
+    const builder = creationToBuilder(withMinDate);
+    expect(builder.items[0]).toMatchObject({ kind: 'field', extra: { minDate: 'today' } });
+    expect(creationFromBuilder(withMinDate, builder)).toEqual(withMinDate);
+  });
 });

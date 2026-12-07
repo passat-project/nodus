@@ -17,11 +17,13 @@ import {
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import { assertDefaultTabsForHost } from '../../../core/lists/card-default-tabs.helper.js';
 import {
   ROLE_MEMBERSHIP_READER,
   type RoleMembershipReader,
 } from '../../../core/ports/role-membership.port.js';
 import { assertLetterCatalogEditable } from '../catalog/letter-lock.js';
+import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import { WorkflowEntityRegistry } from '../workflow/engine/entity-adapter.registry.js';
 import { WorkflowRepository } from '../workflow/workflow.repository.js';
 import { maskCreationPresets, processTypeDto, type ProcessTypeRow } from './process-type.mapper.js';
@@ -50,6 +52,7 @@ export class ProcessTypesService {
     private readonly adapters: WorkflowEntityRegistry,
     private readonly eventBus: EventBus,
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
+    @Inject(PROJECT_READER) private readonly projects: ProjectReader,
   ) {}
 
   async list(
@@ -108,20 +111,39 @@ export class ProcessTypesService {
         catalogRevision: 2,
         sortOrder,
       });
-      const workflowId = await this.copyBase(tx, user.id, type.name, body);
-      // Копия типа несёт привязки атрибутов основы: окна скопированного
-      // маршрута ссылаются на те же атрибуты (#432, Р8).
+      const { workflowId, baseConfig } = await this.copyBase(tx, user.id, type.name, body);
+      // Копия типа несёт привязки атрибутов и настройки (`config`) основы: окна,
+      // доступ, места создания и вкладки карточки не теряются (#432, Р8, BIZ-10).
+      let effectiveConfig: unknown = type.config;
       if (body.base.kind === 'copy') {
         await this.repo.copyTypeBindings(tx, body.base.typeId, type.id);
+        if (baseConfig !== null) {
+          await this.repo.updateConfig(tx, type.id, baseConfig, { markCustomized: false });
+          effectiveConfig = baseConfig;
+        }
       }
       await this.repo.attachToDefaultScheme(tx, type.id, workflowId);
+      // Модель связей (#857): свежий тип задачи (не копия) стартует
+      // НИГДЕ не подключённым — в типы проектов его подключает настройщик
+      // сам, пикером из справочника. Копия наследует места создания основы;
+      // письма системные (ADR-0027) — их поток настройки не касаются.
+      if (body.category === 'task' && body.base.kind === 'simple') {
+        const config = normalizeTypeConfig(type.config);
+        const excluded = await this.projects.liveProjectTypeIds(tx);
+        const updatedConfig = {
+          ...config,
+          creation: { ...config.creation, excludedProjectTypeIds: excluded },
+        };
+        await this.repo.updateConfig(tx, type.id, updatedConfig, { markCustomized: false });
+        effectiveConfig = updatedConfig;
+      }
       await this.eventBus.emit(
         tx,
         WORKFLOW_EVENTS.TYPE_CREATED,
         { typeId: type.id, name: type.name, category: body.category },
         { actorId: user.id, aggregateType: 'process_type', aggregateId: type.id },
       );
-      return { type, workflowId };
+      return { type: { ...type, config: effectiveConfig }, workflowId };
     });
     return this.dtoOf(user.id, created.type, created.workflowId);
   }
@@ -131,10 +153,15 @@ export class ProcessTypesService {
     actorId: string,
     name: string,
     body: CreateProcessTypeBody,
-  ): Promise<string> {
+  ): Promise<{ workflowId: string; baseConfig: ReturnType<typeof normalizeTypeConfig> | null }> {
     const kind = body.category;
     if (body.base.kind === 'simple') {
-      return this.repo.createSimpleWorkflow(tx, { name, publishedById: actorId, kind });
+      const workflowId = await this.repo.createSimpleWorkflow(tx, {
+        name,
+        publishedById: actorId,
+        kind,
+      });
+      return { workflowId, baseConfig: null };
     }
     // Основа — только живой тип ТОЙ ЖЕ категории (как в диалоге создания):
     // архивный — вне употребления, его маршрут сначала восстанавливают;
@@ -147,7 +174,13 @@ export class ProcessTypesService {
     const source = await this.workflows.load(workflowId, tx);
     // Копия типа работает как оригинал: форма создания едет вместе с маршрутом.
     const creation = await this.workflows.creationOf(workflowId, tx);
-    return this.repo.copyWorkflow(tx, source, { name, publishedById: actorId, kind, creation });
+    const copiedWorkflowId = await this.repo.copyWorkflow(tx, source, {
+      name,
+      publishedById: actorId,
+      kind,
+      creation,
+    });
+    return { workflowId: copiedWorkflowId, baseConfig: normalizeTypeConfig(base.config) };
   }
 
   async update(user: AuthUser, id: string, body: UpdateProcessTypeBody): Promise<ProcessType> {
@@ -198,7 +231,15 @@ export class ProcessTypesService {
   ): Promise<ProcessType> {
     const type = await this.repo.findById(id);
     if (!type) throw DomainException.notFound('Process type not found');
-    assertLetterCatalogEditable(type);
+    // Каталог писем системный (#55): маршрут, доступ и нумерация — только
+    // чтение до #463/#464. Исключения — «Где создаётся» (#665) и «Вкладки карточки»
+    // (#637): обе настройки не меняют системный маршрут писем.
+    const keys = Object.keys(body);
+    const letterAllowedOnly = keys.every((key) => key === 'creation' || key === 'defaultTabs');
+    if (!letterAllowedOnly) assertLetterCatalogEditable(type);
+    if (body.defaultTabs !== undefined) {
+      assertDefaultTabsForHost(body.defaultTabs, type.category as 'task' | 'letter');
+    }
     const access = body.access;
     if (isDefaultProcessType(type) && access && (access.view !== null || access.create !== null)) {
       throw new DomainException(ErrorCode.PROCESS_TYPE_SYSTEM_LOCKED, 'Default type is locked', {
@@ -207,7 +248,9 @@ export class ProcessTypesService {
     }
     const config = { ...normalizeTypeConfig(type.config), ...body };
     await this.txRunner.run(async (tx) => {
-      await this.repo.updateConfig(tx, id, config);
+      // «Где создаётся» и «Вкладки карточки» — не правка маршрута (#665, #637):
+      // системный каталог продолжит получать ревизии.
+      await this.repo.updateConfig(tx, id, config, { markCustomized: !letterAllowedOnly });
       await this.eventBus.emit(
         tx,
         WORKFLOW_EVENTS.TYPE_UPDATED,

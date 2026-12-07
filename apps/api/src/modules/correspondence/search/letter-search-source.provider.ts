@@ -23,9 +23,14 @@ const letterSelect = {
   subject: true,
   theirNumber: true,
   direction: true,
+  systemState: true,
+  createdBy: true,
   counterpartyId: true,
   registrarId: true,
   addresseeId: true,
+  executorId: true,
+  resolverId: true,
+  signedById: true,
   projectId: true,
   confidential: true,
   registeredAt: true,
@@ -155,6 +160,11 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
     const body = [metadataBody, ...attachmentTexts]
       .filter((part): part is string => Boolean(part))
       .join(' · ');
+    // Новое входящее до регистрации видит только канцелярия: authorId и
+    // participantIds пусты. Незарегистрированное исходящее видят автор,
+    // участники (согласующие/подписанты/обсуждение), подписавший и канцелярия.
+    const isUnregisteredIncoming = row.direction === 'incoming' && row.registeredAt === null;
+    const isOutgoing = row.direction === 'outgoing';
     return {
       type: 'letter',
       id: row.id,
@@ -163,18 +173,27 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
       // Для чанкера `search_chunks` (#1251) передаём метаданные без OCR-выдержек:
       // страницы вложений векторизуются отдельно по `file_id` без дублирования.
       chunkPrimaryText: metadataBody,
-      keywords: row.direction === 'outgoing' ? 'исходящее' : 'входящее',
+      keywords: isOutgoing ? 'исходящее' : 'входящее',
       projectId: row.projectId,
       conversationId: null,
       counterpartyId: row.counterpartyId,
-      authorId: row.registrarId,
-      participantIds: [
-        ...new Set(
-          [row.addresseeId, row.registrarId, ...row.participants.map((p) => p.userId)].filter(
-            (id): id is string => Boolean(id),
-          ),
-        ),
-      ],
+      authorId: isUnregisteredIncoming ? null : isOutgoing ? row.createdBy : row.registrarId,
+      participantIds: isUnregisteredIncoming
+        ? []
+        : [
+            ...new Set(
+              [
+                ...(isOutgoing ? [row.createdBy, row.signedById] : []),
+                row.addresseeId,
+                row.registrarId,
+                // Круг резолюции (#463): исполнитель и расписавший видят письмо
+                // так же, как участники; участники — любых ролей, без дублей.
+                row.executorId,
+                row.resolverId,
+                ...row.participants.map((p) => p.userId),
+              ].filter((id): id is string => Boolean(id)),
+            ),
+          ],
       attachmentFileIds: row.confidential ? [] : row.attachments.map((a) => a.fileId),
       confidential: row.confidential,
       registered: row.registeredAt !== null,
@@ -183,6 +202,12 @@ export class LetterSearchSourceProvider implements SearchSourceProvider {
         regNumber: row.regNumber,
         counterpartyId: row.counterpartyId,
         direction: row.direction,
+        draft: isOutgoing && row.systemState === 'backlog',
+        awaitingRegistration:
+          isOutgoing &&
+          row.registeredAt === null &&
+          row.systemState !== 'backlog' &&
+          row.signedById !== null,
       },
       sourceCreatedAt: row.receivedAt,
       sourceUpdatedAt: row.updatedAt,

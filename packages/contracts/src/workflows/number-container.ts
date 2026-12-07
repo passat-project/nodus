@@ -62,15 +62,15 @@ export function numberContainerKey(container: NumberContainer): string {
   return container.kind;
 }
 
-/** Записи, которые могут получать номер (сторона «Кто получает номер»).
- *  Строка реестра (#636) добавится сюда же. */
-export const numberHostKindSchema = z.enum(['task', 'letter', 'node', 'project']);
+/** Записи, которые могут получать номер (сторона «Кто получает номер»):
+ *  задачи, письма, папки, проекты и строки реестров (#636). */
+export const numberHostKindSchema = z.enum(['task', 'letter', 'node', 'project', 'registry_row']);
 export type NumberHostKind = z.infer<typeof numberHostKindSchema>;
 
-/** У кого есть кнопки процесса (`processCategorySchema` — task|letter).
- *  Папкам и проектам номер выдаётся при создании (с #448/#634 — правилом). */
+/** У кого есть кнопки процесса (`processCategorySchema` — task|letter|project, #856).
+ *  Папкам и строкам реестра номер выдаётся при создании. */
 export function numberHostHasButtons(host: NumberHostKind): boolean {
-  return host === 'task' || host === 'letter';
+  return host === 'task' || host === 'letter' || host === 'project';
 }
 
 /** Может ли запись этого вида вообще лежать внутри такого условия. «Нет» —
@@ -89,11 +89,11 @@ export function numberContainerReachable(
       return true;
     case 'folder':
     case 'parent_folder':
-      return host === 'task' || host === 'node';
+      return host === 'task' || host === 'node' || host === 'registry_row';
     case 'project':
       return host !== 'project';
     case 'parent_task':
-      return host === 'task';
+      return host === 'task' || host === 'registry_row';
   }
 }
 

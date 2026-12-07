@@ -9,6 +9,8 @@ import {
   projectStatusSchema,
   projectVisibilitySchema,
 } from '../projects/project.schemas.js';
+import { taskSystemStateSchema } from '../workflows/workflow-primitives.schemas.js';
+import { automationViaSchema } from '../workflows/workflow-steps.schemas.js';
 
 /**
  * Каталог доменных событий модуля projects (#52, I9; каталог
@@ -19,6 +21,10 @@ import {
 export const PROJECT_EVENTS = {
   CREATED: 'project.created',
   UPDATED: 'project.updated',
+  /** Смена статуса проекта по кнопке маршрута (#856). */
+  STAGE_CHANGED: 'project.stage_changed',
+  /** Выполнено действие маршрута проекта без смены статуса (#856). */
+  ACTION_PRESSED: 'project.action_pressed',
   /** Состав изменился действием человека (руководство/вступление/уход) или
    *  следствием смены видимости — попадает в ленту «История» (#699). */
   PARTICIPANTS_CHANGED: 'project.participants_changed',
@@ -35,12 +41,22 @@ export const PROJECT_EVENTS = {
   NODE_UPDATED: 'project.node_updated',
   NODE_MOVED: 'project.node_moved',
   NODE_DELETED: 'project.node_deleted',
+  /** Показатели папки пересчитались и изменились (#865): адресная рассылка
+   *  участникам проекта для обновления дерева, панели и списка папок без F5. */
+  NODE_INDICATORS_UPDATED: 'project.node_indicators_updated',
+  /** Выполнено действие папки без смены статуса (#865): попадает в историю
+   *  проекта и доставляется участникам проекта по WS. */
+  NODE_ACTION_EXECUTED: 'project.node_action_executed',
   /** Каталог видов папок (#556): форма и возможности вида изменились.
    *  Каталожное событие — gateway рассылает всем в presence (О6). */
   NODE_KIND_CHANGED: 'project.node_kind_changed',
   /** Каталог типов проектов (#631, Р10): форма типа (слоты атрибутов),
    *  название, значок, цвет, архив. Каталожное — рассылается всем. */
   TYPE_CHANGED: 'project.type_changed',
+  /** Тип проекта создан копией другого типа (#857): форма и допустимые виды
+   *  папок унаследованы; «Процессы» повторяют для копии исключения основы
+   *  («где создаётся», #665). Каталожное — рассылается всем. */
+  TYPE_COPIED: 'project.type_copied',
 } as const;
 
 export type ProjectEventType = (typeof PROJECT_EVENTS)[keyof typeof PROJECT_EVENTS];
@@ -51,6 +67,7 @@ export type ProjectEventType = (typeof PROJECT_EVENTS)[keyof typeof PROJECT_EVEN
 export const PROJECT_CATALOG_EVENTS = [
   PROJECT_EVENTS.NODE_KIND_CHANGED,
   PROJECT_EVENTS.TYPE_CHANGED,
+  PROJECT_EVENTS.TYPE_COPIED,
 ] as const;
 
 export type ProjectCatalogEventType = (typeof PROJECT_CATALOG_EVENTS)[number];
@@ -64,9 +81,13 @@ export type ProjectCatalogEventType = (typeof PROJECT_CATALOG_EVENTS)[number];
 export const PROJECT_AUDIENCE_EVENTS = [
   PROJECT_EVENTS.CREATED,
   PROJECT_EVENTS.UPDATED,
+  PROJECT_EVENTS.STAGE_CHANGED,
+  PROJECT_EVENTS.ACTION_PRESSED,
   PROJECT_EVENTS.PARTICIPANTS_CHANGED,
   PROJECT_EVENTS.ROSTER_SYNCED,
   PROJECT_EVENTS.NODE_UPDATED,
+  PROJECT_EVENTS.NODE_INDICATORS_UPDATED,
+  PROJECT_EVENTS.NODE_ACTION_EXECUTED,
 ] as const;
 
 export type ProjectAudienceEventType = (typeof PROJECT_AUDIENCE_EVENTS)[number];
@@ -105,10 +126,50 @@ export const projectUpdatedPayloadSchema = z.object({
   /** Правку сделал движок формул, а не человек (#699): история помечает
    *  строку «Автоматически», актёр — лишь триггер пересчёта. */
   automatic: z.boolean().optional(),
+  /** Изменение системного архива (`true` — в архив, `false` — из архива, #856). */
+  archived: z.boolean().optional(),
+  /** Изменения атрибутов проекта для триггера правил `field_changed` (#856). */
+  customFieldChanges: z.array(customFieldChangeSchema).max(CUSTOM_FIELD_LIMITS.changes).optional(),
+  /** Метка автоматического выполнения шагом кнопки или правилом (#856). */
+  via: automationViaSchema.optional(),
   /** Кому доставить событие (участники проекта); gateway снимает. */
   audience: z.array(z.uuid()).optional(),
 });
 export type ProjectUpdatedPayload = z.infer<typeof projectUpdatedPayloadSchema>;
+
+/** Смена статуса проекта по маршруту (#856): лента истории, правила и WS. */
+export const projectStageChangedPayloadSchema = z.object({
+  projectId: z.uuid(),
+  fromStageId: z.uuid(),
+  fromStageName: z.string().optional(),
+  toStageId: z.uuid(),
+  toStageName: z.string(),
+  fromSystemState: taskSystemStateSchema,
+  toSystemState: taskSystemStateSchema,
+  transitionId: z.uuid().nullable(),
+  transitionName: z.string().nullable(),
+  comment: z.string().nullable().optional(),
+  overrideReason: z.string().max(1000).nullable().optional(),
+  overriddenGates: z.array(z.string()).max(10).optional(),
+  adminBypass: z.boolean().optional(),
+  via: automationViaSchema.optional(),
+  audience: z.array(z.uuid()).optional(),
+});
+export type ProjectStageChangedPayload = z.infer<typeof projectStageChangedPayloadSchema>;
+
+/** Действие маршрута проекта без смены статуса (#856): лента истории и WS. */
+export const projectActionPressedPayloadSchema = z.object({
+  projectId: z.uuid(),
+  actionId: z.uuid(),
+  actionName: z.string(),
+  comment: z.string().nullable().optional(),
+  overrideReason: z.string().max(1000).nullable().optional(),
+  overriddenGates: z.array(z.string()).max(10).optional(),
+  adminBypass: z.boolean().optional(),
+  via: automationViaSchema.optional(),
+  audience: z.array(z.uuid()).optional(),
+});
+export type ProjectActionPressedPayload = z.infer<typeof projectActionPressedPayloadSchema>;
 
 /** Действие над участием сотрудника (#699): добавлен, снят, смена роли. */
 export const projectParticipantChangeSchema = z.object({
@@ -202,6 +263,37 @@ export const projectNodeDeletedPayloadSchema = z.object({
 });
 export type ProjectNodeDeletedPayload = z.infer<typeof projectNodeDeletedPayloadSchema>;
 
+/** Показатели папки пересчитались и изменились (#865). */
+export const projectNodeIndicatorsUpdatedPayloadSchema = z.object({
+  projectId: z.uuid(),
+  nodeId: z.uuid(),
+  indicatorIds: z.array(z.uuid()),
+  /** Кому доставить событие (участники проекта); gateway снимает. */
+  audience: z.array(z.uuid()).optional(),
+});
+export type ProjectNodeIndicatorsUpdatedPayload = z.infer<
+  typeof projectNodeIndicatorsUpdatedPayloadSchema
+>;
+
+/** Действие папки выполнено (#865): запись в истории проекта и WS-инвалидация. */
+export const projectNodeActionExecutedPayloadSchema = z.object({
+  projectId: z.uuid(),
+  nodeId: z.uuid(),
+  nodeName: z.string(),
+  actionId: z.uuid(),
+  actionName: z.string(),
+  comment: z.string().nullable().optional(),
+  overrideReason: z.string().max(1000).nullable().optional(),
+  overriddenGates: z.array(z.string()).max(10).optional(),
+  createdTaskIds: z.array(z.uuid()).default([]),
+  adminBypass: z.boolean().optional(),
+  /** Кому доставить событие (участники проекта); gateway снимает. */
+  audience: z.array(z.uuid()).optional(),
+});
+export type ProjectNodeActionExecutedPayload = z.infer<
+  typeof projectNodeActionExecutedPayloadSchema
+>;
+
 /** Вид папки изменился (#556, Р10): форма или возможности. `fields` —
  *  изменённые ключи (`form`, `capabilities`, `name`, `icon`, `color`,
  *  `archivedAt`); `form` — для переписи обработчиком удаления атрибута. */
@@ -213,10 +305,22 @@ export const projectNodeKindChangedPayloadSchema = z.object({
 export type ProjectNodeKindChangedPayload = z.infer<typeof projectNodeKindChangedPayloadSchema>;
 
 /** Тип проекта изменился (#631, Р10): форма-слоты, справочные поля, архив.
- *  `form` в `fields` — слоты и привязки атрибутов перечитаны. */
+ *  `form` в `fields` — слоты и привязки атрибутов перечитаны.
+ *  `sourceTypeId` при `change=created` — тип создан КОПИЕЙ основы: модель
+ *  связей (#857) не расчищает ему список подключённых типов — наследование
+ *  делает подписчик `project.type_copied`. */
 export const projectTypeChangedPayloadSchema = z.object({
   typeId: z.uuid(),
   change: z.enum(['created', 'updated', 'archived', 'restored']),
   fields: z.array(z.string()),
+  sourceTypeId: z.uuid().optional(),
 });
 export type ProjectTypeChangedPayload = z.infer<typeof projectTypeChangedPayloadSchema>;
+
+/** Тип проекта создан копией (#857): подписчик «Процессов» повторяет для
+ *  нового типа исключения основы (`config.creation`, #665). */
+export const projectTypeCopiedPayloadSchema = z.object({
+  typeId: z.uuid(),
+  sourceTypeId: z.uuid(),
+});
+export type ProjectTypeCopiedPayload = z.infer<typeof projectTypeCopiedPayloadSchema>;

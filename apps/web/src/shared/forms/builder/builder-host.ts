@@ -11,7 +11,8 @@ import type { BlockPatch, BuilderBlock, BuilderField, FieldPatch } from './build
  */
 
 /** Вид контрола в превью окна (без ввода — только как будет выглядеть). */
-export type PreviewKind = 'input' | 'text' | 'select' | 'people' | 'date' | 'number' | 'toggle';
+export type PreviewKind =
+  'input' | 'text' | 'select' | 'people' | 'date' | 'number' | 'toggle' | 'file';
 
 export interface BuilderFieldInfo {
   /** Стандартная подпись поля (без своей). */

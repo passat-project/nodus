@@ -1,7 +1,7 @@
-﻿import { useState } from 'react';
-import { Check, ChevronDown, Play, Send, Undo2, Workflow, X, Zap } from 'lucide-react';
+﻿import { lazy, Suspense, useState } from 'react';
+import { Check, ChevronDown, Workflow, Zap } from 'lucide-react';
 import type { TaskDetail, WorkflowAction, WorkflowTransition } from '@nodus/contracts';
-import { isFinalState, isReviewState, ui } from '@nodus/contracts';
+import { isFinalState, ui } from '@nodus/contracts';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,23 +10,27 @@ import {
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
-import type { LucideIcon } from 'lucide-react';
 
 import { gateReasonsText, useWorkflowTransitions } from '../api/transitions-api.js';
 import { useSubmitPress, useWithdrawPress } from '../api/press-api.js';
-import { PauseGlyph } from '../../../shared/ui/pause-glyph.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { groupProcessButtons } from '../../../shared/workflow/process-buttons.js';
-import { RouteViewDialog } from '../../../shared/workflow/route-view-dialog.js';
-import {
-  processSlotLabels,
-  ProcessButtonSlot,
-  type ProcessSlotItem,
-} from '../../../shared/workflow/process-button-slot.js';
+import { transitionIconFor } from '../../../shared/workflow/transition-icon.js';
+import type { ProcessSlotItem } from '../../../shared/workflow/process-button-slot.js';
+
+/** PERF-15: ленивая подгрузка диалога «Схема маршрута», чтобы `@xyflow/react`
+ *  не попадал в стартовый бандл карточки задачи. */
+const LazyRouteViewDialog = lazy(() =>
+  import('../../../shared/workflow/route-view-dialog.js').then((m) => ({
+    default: m.RouteViewDialog,
+  })),
+);
 import { PressAnalyticsDialog, PressSubmitDialog, pressHasWindow } from './task-press-dialogs.js';
 import { TaskPressButton, TaskPressStatus } from './task-press-button.js';
 import { pressFirst, withdrawItemOf } from './task-press-withdraw.js';
 import { PressRing } from './task-press.js';
+import { DesktopTaskActionBar, MobileTaskActionBar } from './mobile-task-action-bar.js';
 import { useActionRunner } from './task-action-runner.js';
 import { TaskTimerButton } from './task-time.js';
 import { useTransitionRunner } from './task-transition-dialog.js';
@@ -39,17 +43,9 @@ import { useTransitionRunner } from './task-transition-dialog.js';
 const valueChip =
   'inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded border px-1.5 font-mono text-label font-medium tracking-[0.08em] transition-colors hover:brightness-125 data-[state=open]:brightness-125';
 
-/** Иконка кнопки — по этапу цели (#378): вперёд/пауза/на утверждение/
- *  итог (✓ выполнена, ✕ отменена)/возврат в ожидание. */
-export function transitionIcon(t: WorkflowTransition): LucideIcon | typeof PauseGlyph {
-  if (t.toStageState === 'active') return Play;
-  if (t.toStageState === 'paused') return PauseGlyph;
-  if (isReviewState(t.toStageState)) return Send;
-  if (isFinalState(t.toStageState)) {
-    return t.toStageOutcome === 'success' ? Check : X;
-  }
-  return Undo2;
-}
+/** Иконка кнопки — по этапу цели (#378): делегирует в общий `transitionIconFor`. */
+export const transitionIcon = (t: WorkflowTransition) =>
+  transitionIconFor(t.toStageState, t.toStageOutcome);
 
 /**
  * Панель процесса — замоноличенный нижний бар карточки (модель Битрикса):
@@ -81,6 +77,7 @@ export function TaskActionBar({
   showTime?: boolean;
   onOpenSubtask?: (id: string) => void;
 }) {
+  const isMobile = useIsMobile();
   const { data: transitions } = useWorkflowTransitions(task.id);
   const runner = useTransitionRunner(task, onOpenSubtask);
   const actionRunner = useActionRunner(task);
@@ -96,9 +93,16 @@ export function TaskActionBar({
     ? (transitions?.find((t) => t.id === press.transitionId) ?? null)
     : null;
 
+  const barCls = cn(
+    'flex w-full min-w-0 items-center gap-1.5',
+    isMobile ? 'flex-wrap' : 'flex-nowrap',
+  );
   if (!transitions) {
+    // На мобильном таймер вынесен во вкладку «Таймер», поэтому при загрузке
+    // переходов не мигаем десктопной кнопкой таймера в нижнем баре.
+    if (isMobile) return <span data-mobile-action-empty="" className="hidden" />;
     return (
-      <div className="flex w-full min-w-0 flex-nowrap items-center gap-1.5">
+      <div className={barCls}>
         <span className="ml-auto" />
         {showTime ? <TaskTimerButton task={task} /> : null}
       </div>
@@ -156,7 +160,10 @@ export function TaskActionBar({
   };
 
   const transitionItem = (t: WorkflowTransition, main = false): ProcessSlotItem | null => {
-    const isPress = press?.transitionId === t.id;
+    // Коллективной считается только кнопка с НЕЗАВЕРШЁННЫМ сбором: если кворум
+    // закрылся, но автопереход откатился по гейту (SAVEPOINT), возвращаем
+    // обычную кнопку перехода, чтобы задача не застряла без действий.
+    const isPress = Boolean(press && !press.completed && press.transitionId === t.id);
     // Коллективная кнопка: уже нажавшему показываем отзыв, остальным —
     // прогресс в чипе «Статусы участников».
     if (isPress && press) {
@@ -207,11 +214,19 @@ export function TaskActionBar({
   const secondaryItems = secondary
     .map((t) => transitionItem(t))
     .filter((item): item is ProcessSlotItem => item !== null);
-  const noButtons =
-    orderedActions.length === 0 && primaryItem === null && secondaryItems.length === 0 && !press;
+  const mainSlot = primaryItem ?? (mainAction ? actionItem(mainAction) : null);
+  const pressStatusNode =
+    press && !press.canSubmit ? (
+      <TaskPressStatus
+        pressed={press.pressed}
+        total={press.total}
+        participants={pressedParticipants}
+        onOpenStatuses={() => setAnalyticsOpen(true)}
+      />
+    ) : null;
 
   return (
-    <div className="flex w-full min-w-0 flex-nowrap items-center gap-1.5">
+    <div className={barCls}>
       {runner.dialog}
       {actionRunner.dialog}
       {press ? (
@@ -232,59 +247,34 @@ export function TaskActionBar({
           />
         </>
       ) : null}
-      {closed ? (
-        <span
-          className={cn(
-            'inline-flex h-9 shrink-0 items-center gap-2 rounded-md border px-3 text-sm font-medium',
-            negative ? stageTone.danger.chip : stageTone.success.chip,
-          )}
-        >
-          {negative ? (
-            <X className="size-4" strokeWidth={2} />
-          ) : (
-            <Check className="size-4" strokeWidth={2} />
-          )}
-          {task.stage.name}
-        </span>
-      ) : null}
-      {/* 1. Главная: один переход либо (если переходов нет) первое действие. */}
-      {primaryItem ? (
-        <ProcessButtonSlot items={[primaryItem]} main slotLabel={primaryItem.name} />
-      ) : null}
-      {mainAction ? (
-        <ProcessButtonSlot items={[actionItem(mainAction)]} main slotLabel={mainAction.name} />
-      ) : null}
-      {/* Отзыв отметки — отдельной кнопкой, чтобы «Отменить» рядом оставалась
-          видимой, а не уезжала в стрелку того же слота (#965). */}
-      {withdrawItem ? (
-        <ProcessButtonSlot items={[withdrawItem]} slotLabel={withdrawItem.name} />
-      ) : null}
-      {/* 2. Второстепенные: первая нажимается сразу, остальные — по стрелке. */}
-      {secondaryItems.length > 0 ? (
-        <ProcessButtonSlot items={secondaryItems} slotLabel={processSlotLabels.secondary} />
-      ) : null}
-      {/* 3. Действия без смены статуса: одно — кнопкой, два и больше — со списком. */}
-      {slotActions.length > 0 ? (
-        <ProcessButtonSlot
-          items={slotActions.map(actionItem)}
-          slotLabel={processSlotLabels.actions}
+      {isMobile ? (
+        <MobileTaskActionBar
+          task={task}
+          closed={closed}
+          negative={negative}
+          primaryItem={mainSlot}
+          extraItems={[
+            ...(withdrawItem ? [withdrawItem] : []),
+            ...secondaryItems,
+            ...slotActions.map(actionItem),
+          ]}
+          showTime={showTime}
+          pressStatusNode={pressStatusNode}
         />
-      ) : null}
-      {press && !press.canSubmit ? (
-        <TaskPressStatus
-          pressed={press.pressed}
-          total={press.total}
-          participants={pressedParticipants}
-          onOpenStatuses={() => setAnalyticsOpen(true)}
+      ) : (
+        <DesktopTaskActionBar
+          task={task}
+          closed={closed}
+          negative={negative}
+          primaryItem={primaryItem}
+          mainActionItem={mainAction ? actionItem(mainAction) : null}
+          withdrawItem={withdrawItem}
+          secondaryItems={secondaryItems}
+          actionItems={slotActions.map(actionItem)}
+          pressStatusNode={pressStatusNode}
+          showTime={showTime}
         />
-      ) : null}
-      {noButtons ? (
-        <span className="px-1 text-sm text-muted-foreground">
-          {task.access.canEdit ? ui.tasks.processNoActions : ui.tasks.processObserving}
-        </span>
-      ) : null}
-      <span className="ml-auto" />
-      {showTime ? <TaskTimerButton task={task} /> : null}
+      )}
     </div>
   );
 }
@@ -303,17 +293,22 @@ export function TaskStageField({
   const runner = useTransitionRunner(task, onOpenSubtask);
   const [routeOpen, setRouteOpen] = useState(false);
   const tone = stageTone[task.stage.color];
-  const shown = transitions?.filter((t) => t.id !== task.press?.transitionId);
+  const activePressId = task.press && !task.press.completed ? task.press.transitionId : null;
+  const shown = transitions?.filter((t) => t.id !== activePressId);
 
   return (
     <>
       {runner.dialog}
-      <RouteViewDialog
-        open={routeOpen}
-        onClose={() => setRouteOpen(false)}
-        task={task}
-        transitions={transitions}
-      />
+      {routeOpen ? (
+        <Suspense fallback={null}>
+          <LazyRouteViewDialog
+            open={routeOpen}
+            onClose={() => setRouteOpen(false)}
+            task={task}
+            transitions={transitions}
+          />
+        </Suspense>
+      ) : null}
       <DropdownMenu>
         <DropdownMenuTrigger aria-label={ui.tasks.fieldStage} className={cn(valueChip, tone.chip)}>
           <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', tone.dot)} />

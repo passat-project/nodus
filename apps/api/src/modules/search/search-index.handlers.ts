@@ -32,6 +32,7 @@ export class SearchIndexRunner {
       case TASK_EVENTS.CREATED:
       case TASK_EVENTS.ASSIGNED:
       case TASK_EVENTS.PARTICIPANTS_CHANGED:
+      case TASK_EVENTS.TYPE_CHANGED:
         return this.one('task', text(payload['taskId']));
 
       case TASK_EVENTS.UPDATED:
@@ -91,6 +92,8 @@ export class SearchIndexRunner {
 
       case CORRESPONDENCE_EVENTS.LETTER_RECEIVED:
       case CORRESPONDENCE_EVENTS.LETTER_REGISTERED:
+      case CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED:
+      case CORRESPONDENCE_EVENTS.LETTER_SENT:
       case CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED:
       case CORRESPONDENCE_EVENTS.LETTER_RELATIONS_CHANGED:
         return this.one('letter', text(payload['letterId']));
@@ -110,9 +113,10 @@ export class SearchIndexRunner {
             c !== null &&
             (c as { field?: unknown }).field === 'confidential',
         );
+        const letterFields = stringArray(payload['fields']);
         const confidentialToggled = rawChanges
           ? confidentialChange !== undefined
-          : typeof payload['confidential'] === 'boolean';
+          : typeof payload['confidential'] === 'boolean' || letterFields.includes('confidential');
         const markedConfidential = rawChanges
           ? confidentialChange?.to === true || confidentialChange?.to === 'true'
           : payload['confidential'] === true;
@@ -287,6 +291,7 @@ export const SearchIndexTaskHandler = handlerFor('SearchIndexTaskHandler', [
   TASK_EVENTS.UPDATED,
   TASK_EVENTS.ASSIGNED,
   TASK_EVENTS.PARTICIPANTS_CHANGED,
+  TASK_EVENTS.TYPE_CHANGED,
   TASK_EVENTS.DELETED,
 ]);
 
@@ -301,6 +306,8 @@ export const SearchIndexMessageHandler = handlerFor('SearchIndexMessageHandler',
 export const SearchIndexLetterHandler = handlerFor('SearchIndexLetterHandler', [
   CORRESPONDENCE_EVENTS.LETTER_RECEIVED,
   CORRESPONDENCE_EVENTS.LETTER_REGISTERED,
+  CORRESPONDENCE_EVENTS.LETTER_STAGE_CHANGED,
+  CORRESPONDENCE_EVENTS.LETTER_SENT,
   CORRESPONDENCE_EVENTS.LETTER_UPDATED,
   CORRESPONDENCE_EVENTS.LETTER_PARTICIPANTS_CHANGED,
   // Номера приложенных писем лежат в body (провайдер) — смена связей

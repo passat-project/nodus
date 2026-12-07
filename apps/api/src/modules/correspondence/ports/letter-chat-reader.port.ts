@@ -39,6 +39,18 @@ export interface LetterChatReader {
    *  false без оракула (чат отвечает 404). */
   canView(letterId: string, viewer: LetterViewer): Promise<boolean>;
 
+  /** projectId живого письма (#634): шаг «Написать в чат» в канал проекта
+   *  записи. null — письма нет (удалено) или оно вне проекта. */
+  projectIdOf(letterId: string): Promise<string | null>;
+
+  /** projectId живого НЕконфиденциального письма: защита общего канала
+   *  проекта от утечки полей конфиденциальных писем (SEC-11). */
+  publicProjectIdOf?(letterId: string): Promise<string | null>;
+
+  /** Вправе ли сотрудник добавлять наблюдателей в письмо (плашка приглашения
+   *  после @упоминания не-участника в чате письма, #440). */
+  canInviteObservers(letterId: string, viewer: LetterViewer): Promise<boolean>;
+
   /**
    * Возвращает множество `letterId` из переданного списка, для которых хранение
    * и индексация текста вложений запрещены (ADR-0050, #1250): конфиденциальные,

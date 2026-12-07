@@ -149,6 +149,8 @@ export function findFormulaHost(kind: FormulaHostKind, id: string): DemoFormulaH
         parentId: null,
       };
     }
+    case 'registry_row':
+      return null;
   }
 }
 
@@ -185,6 +187,8 @@ export function setHostValues(
       row.customFields = values;
       return true;
     }
+    case 'registry_row':
+      return false;
   }
 }
 

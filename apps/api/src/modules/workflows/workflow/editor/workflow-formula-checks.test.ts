@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- проверки формул-условий (#635): матрица источников и типов */
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode } from '@nodus/contracts';
 import type {
@@ -47,7 +48,13 @@ function defOf(
     reportIndexed: false,
     isCompany: false,
     companyValue: null,
-    bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: false },
+    bindings: {
+      processTypeIds: [],
+      projectTypeIds: [],
+      nodeKindIds: [],
+      registryIds: [],
+      employeeCard: false,
+    },
     sortOrder: 0,
     createdAt: ISO,
     updatedAt: ISO,
@@ -73,6 +80,7 @@ function baseDocument(): WorkflowDocument {
         outcome: null,
         isInitial: true,
         sortOrder: 0,
+        resultIssued: false,
       },
       {
         id: 's2',
@@ -83,6 +91,7 @@ function baseDocument(): WorkflowDocument {
         outcome: null,
         isInitial: false,
         sortOrder: 1,
+        resultIssued: false,
       },
       {
         id: 's5',
@@ -93,6 +102,7 @@ function baseDocument(): WorkflowDocument {
         outcome: 'success',
         isInitial: false,
         sortOrder: 2,
+        resultIssued: false,
       },
     ],
     transitions: [
@@ -108,7 +118,7 @@ function baseDocument(): WorkflowDocument {
       display: display as 'primary',
       intent: 'action' as const,
       sortOrder: 0,
-      rules: { ...assignee, validators: [], postFunctions: [] },
+      rules: { ...assignee, validators: [], steps: [] },
       form: { enabled: false, sections: [] },
     })),
   };
@@ -240,6 +250,12 @@ function depsOf(definitions: readonly CustomFieldDefinition[] = DEFINITIONS) {
     deps: {
       registry: { definitions: definitionsMock } as unknown as CustomFieldRegistry,
       profiles: { filterActiveUserIds: vi.fn(async () => []) } as unknown as UserProfileReader,
+      // Факты общей выборки (#635): тесты формул условий их не касаются.
+      types: { list: vi.fn(async () => []), workflowIdOf: vi.fn(async () => null) } as never,
+      workflows: { findStages: vi.fn(async () => []) } as never,
+      nodeKinds: { nodeKinds: vi.fn(async () => []) } as never,
+      // Шаблоны задач (#436): тесты формул шагов «Создать задачи» не касаются.
+      templates: { findById: vi.fn(async () => null) } as never,
     },
   };
 }
@@ -324,5 +340,54 @@ describe('checkDocumentForPublish: формулы слотов (#632, A8-1)', ()
     expect(withFormulas.calls.definitions.mock.calls.length).toBe(
       plain.calls.definitions.mock.calls.length + 1,
     );
+  });
+});
+
+describe('checkWorkflowFormulas: формулы-условия и проверки (#635)', () => {
+  const boolFormula = (): FormulaNode => ({
+    kind: 'op',
+    op: 'gt',
+    args: [
+      { kind: 'field', source: { kind: 'self' }, number: 2 },
+      { kind: 'literal', value: 10 },
+    ],
+  });
+
+  it('формула-условие с результатом-числом — ошибка формулы', () => {
+    const doc = baseDocument();
+    doc.transitions[1]!.rules = {
+      conditions: [
+        { kind: 'role_in', roles: ['assignee'] },
+        { kind: 'formula', formula: numberFormula() },
+      ],
+      validators: [],
+      steps: [],
+    } as never;
+    const [problem] = problemsOf(doc);
+    expect(problem).toMatchObject({
+      code: 'formula_invalid',
+      severity: 'error',
+      transitionId: 't-accept',
+    });
+  });
+
+  it('булева формула-условие и булева формула-проверка — без проблем', () => {
+    const doc = baseDocument();
+    doc.transitions[1]!.rules = {
+      conditions: [
+        { kind: 'role_in', roles: ['assignee'] },
+        { kind: 'formula', formula: boolFormula() },
+      ],
+      validators: [
+        {
+          kind: 'formula',
+          title: 'Коэффициент больше 10',
+          formula: boolFormula(),
+          override: { mode: 'default', extraUserIds: [] },
+        },
+      ],
+      steps: [],
+    } as never;
+    expect(problemsOf(doc)).toEqual([]);
   });
 });

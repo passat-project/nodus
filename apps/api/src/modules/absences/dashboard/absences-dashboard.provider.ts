@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  Permission,
   ui,
   type AuthUser,
   type ChartPoint,
@@ -40,6 +41,10 @@ export class AbsencesDashboardProvider implements DashboardSourceProvider {
     const generatedAt = new Date().toISOString();
     if (!(await this.isAvailable())) {
       return { status: 'module_disabled', generatedAt, data: null };
+    }
+    // Совпадает с `@RequirePermissions(Permission.DIRECTORY_READ)` в AbsencesController (S1A-10).
+    if (!actor.permissions.includes(Permission.DIRECTORY_READ)) {
+      return { status: 'no_access', generatedAt, data: null };
     }
     const current = await this.queryService.current(actor);
     const filters = query.kind === 'kpi' || query.kind === 'chart' ? query.filters : undefined;

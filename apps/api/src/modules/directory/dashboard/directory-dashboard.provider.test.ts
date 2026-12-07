@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AuthUser } from '@nodus/contracts';
+import { Permission, type AuthUser } from '@nodus/contracts';
 
 import type { SignedUrlService } from '../../../core/crypto/signed-url.service.js';
 import type { PrismaService } from '../../../core/database/prisma.service.js';
@@ -9,6 +9,13 @@ const viewer: AuthUser = {
   id: '00000000-0000-4000-8000-000000000001',
   email: 'user@nodus.local',
   displayName: 'Сотрудник',
+  permissions: [Permission.DIRECTORY_READ],
+};
+
+const restrictedViewer: AuthUser = {
+  id: '00000000-0000-4000-8000-000000000002',
+  email: 'guest@nodus.local',
+  displayName: 'Подрядчик',
   permissions: [],
 };
 
@@ -40,6 +47,20 @@ describe('DirectoryDashboardProvider (#1201)', () => {
   it('всегда доступен (ядровой модуль без фичефлага)', async () => {
     const { provider } = makeProvider();
     expect(await provider.isAvailable()).toBe(true);
+  });
+
+  it('возвращает no_access без права directory.read и не обращается к БД (S1A-10)', async () => {
+    const userCount = vi.fn().mockResolvedValue(170);
+    const { provider } = makeProvider({ userCount });
+
+    const res = await provider.execute(
+      { kind: 'birthdays', daysAhead: 14, limit: 8 },
+      restrictedViewer,
+    );
+
+    expect(res.status).toBe('no_access');
+    expect(res.data).toBeNull();
+    expect(userCount).not.toHaveBeenCalled();
   });
 
   it('считает активный штат и удалённых сотрудников', async () => {

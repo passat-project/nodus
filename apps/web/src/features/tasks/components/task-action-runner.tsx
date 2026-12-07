@@ -25,6 +25,7 @@ function windowSourceOf(action: WorkflowAction): WindowSource {
     name: action.name,
     form: action.form,
     ...(action.formPrefill ? { formPrefill: action.formPrefill } : {}),
+    ...(action.stepInputs ? { stepInputs: action.stepInputs } : {}),
     validators: action.validators,
     blockedBy: action.blockedBy,
     canOverride: false,
@@ -46,7 +47,7 @@ export function useActionRunner(task: TaskDetail) {
 
   function run(action: WorkflowAction) {
     if (press.isPending) return;
-    if (action.form) {
+    if (action.form || (action.stepInputs?.length ?? 0) > 0) {
       press.reset();
       setWindowAction(action);
       return;

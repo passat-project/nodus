@@ -91,4 +91,29 @@ export class MembershipReaderProvider implements ChatMembershipReader {
       letterId: row.letterId,
     }));
   }
+
+  /** Id писем страницы, в беседах которых у пользователя есть непрочитанные
+   *  сообщения других сотрудников (#465: индикатор «Новое в чате» в строке). */
+  async unreadLetterIds(
+    userId: string,
+    letterIds: readonly string[],
+  ): Promise<ReadonlySet<string>> {
+    if (letterIds.length === 0) return new Set();
+    const unique = [...new Set(letterIds)];
+    const rows = await this.prisma.$queryRaw<{ letter_id: string }[]>(Prisma.sql`
+      SELECT DISTINCT c.letter_id
+      FROM conversations c
+      JOIN conversation_members cm
+        ON cm.conversation_id = c.id AND cm.user_id = ${userId}::uuid
+      WHERE c.letter_id = ANY(ARRAY[${Prisma.join(unique.map((id) => Prisma.sql`${id}::uuid`))}]::uuid[])
+        AND EXISTS (
+          SELECT 1 FROM messages m
+          WHERE m.conversation_id = c.id
+            AND m.deleted_at IS NULL
+            AND m.author_id <> ${userId}::uuid
+            AND m.seq > cm.last_read_seq
+        )
+    `);
+    return new Set(rows.map((r) => r.letter_id));
+  }
 }

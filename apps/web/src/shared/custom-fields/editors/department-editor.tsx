@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -9,12 +9,32 @@ import { EditorTrigger, type EditorProps } from './editor-kit.js';
 
 /**
  * Подразделение (управленческое дерево): выбор по id, показ — имя из ссылок
- * детали. Уровень вложенности — отступом, архивные/неактивные приглушены
+ * детали (или из загруженного дерева подразделений, когда значение пришло из
+ * предзаполнения `author_department` / пресета без ссылки в `props.refs`, #437).
+ * Уровень вложенности — отступом, архивные/неактивные приглушены
  * (старое значение читается, новое выбирается только активным).
  */
 export function DepartmentEditor(props: EditorProps) {
   const departments = useDepartmentsList();
   const [open, setOpen] = useState(false);
+
+  /** Карта ссылок с добором названия подразделения из справочника при предзаполнении. */
+  const resolvedRefs = useMemo(() => {
+    const map = new Map(refsById(props.refs));
+    if (typeof props.value === 'string' && !map.has(props.value)) {
+      const matched = departments.find((department) => department.id === props.value);
+      if (matched) {
+        map.set(matched.id, {
+          kind: 'department',
+          id: matched.id,
+          name: matched.name,
+          avatarUrl: null,
+          archived: !matched.isActive,
+        });
+      }
+    }
+    return map;
+  }, [props.refs, props.value, departments]);
 
   return (
     <EntityPickerPopover
@@ -33,7 +53,7 @@ export function DepartmentEditor(props: EditorProps) {
           <CustomFieldValueView
             definition={props.definition}
             value={props.value}
-            refs={refsById(props.refs)}
+            refs={resolvedRefs}
           />
         </EditorTrigger>
       }

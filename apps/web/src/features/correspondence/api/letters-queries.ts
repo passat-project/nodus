@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import type {
+  LetterAssignments,
   LetterDetail,
   LetterHistoryEntry,
   LetterResolvers,
@@ -9,7 +10,7 @@ import type {
   WorkflowAction,
   WorkflowTransition,
 } from '@nodus/contracts';
-import { SystemDictionary } from '@nodus/contracts';
+import { DELIVERY_METHOD_DICTIONARY_CODE, SystemDictionary } from '@nodus/contracts';
 
 import { ApiError, api } from '../../../shared/api-client.js';
 import { lettersKeys } from '../../../shared/api/letters-keys.js';
@@ -44,6 +45,18 @@ export function usePrefetchLetter() {
     },
     [queryClient],
   );
+}
+
+/** Поручения письма (#463): задачи, созданные из письма, — видимые
+ *  смотрящему, с итогом блока (сколько с итогом, часы). События задач
+ *  перечитывают блок всех открытых писем (`lettersKeys.assignmentsAll`). */
+export function useLetterAssignments(id: string, enabled = true) {
+  return useQuery({
+    queryKey: lettersKeys.assignments(id),
+    queryFn: () => api<LetterAssignments>(`/letters/${id}/assignments`),
+    enabled: enabled && id.length > 0 && !id.startsWith('temp-'),
+    staleTime: 15_000,
+  });
 }
 
 /** Кнопки маршрута письма (сервер решает, кому какие — условия движка). */
@@ -94,6 +107,11 @@ export function useLetterResolvers() {
 /** Способы поступления (Р14) — системный справочник. */
 export function useReceiptMethods() {
   return useDictionaryItems(SystemDictionary.RECEIPT_METHOD);
+}
+
+/** Способы отправки исходящего (#464) — системный справочник `delivery-method`. */
+export function useDeliveryMethods() {
+  return useDictionaryItems(DELIVERY_METHOD_DICTIONARY_CODE);
 }
 
 /** Типы писем: префикс серии номера («Вх»), выбор типа ручного создания. */

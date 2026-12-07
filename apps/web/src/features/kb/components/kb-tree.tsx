@@ -175,12 +175,16 @@ export function KbTree({
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             placeholder={t.searchPlaceholder}
-            className={cn('h-8 pl-8 text-sm', searchQuery ? 'pr-14' : 'pr-8')}
+            className={cn(
+              'h-8 pl-8 text-sm max-md:h-10 max-md:text-base',
+              searchQuery ? 'pr-14' : 'pr-8',
+            )}
           />
           <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-0.5">
             {searchQuery ? (
               <button
                 type="button"
+                data-compact-btn=""
                 onClick={() => setSearchQuery('')}
                 aria-label={ui.common.close}
                 className="flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground"

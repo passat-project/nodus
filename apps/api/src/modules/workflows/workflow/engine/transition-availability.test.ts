@@ -6,7 +6,7 @@ import { canShow } from './transition-availability.js';
 const rules: WorkflowTransitionRules = {
   conditions: [{ kind: 'role_in', roles: ['assignee'] }],
   validators: [],
-  postFunctions: [],
+  steps: [],
 };
 
 const subject = (overrides: Record<string, unknown> = {}) => ({

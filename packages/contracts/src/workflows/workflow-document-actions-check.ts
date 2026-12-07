@@ -62,7 +62,7 @@ export function checkActionProblems(
     // окна остаётся валидным (ему нужны шаги).
     if (a.form.enabled && a.form.sections.length === 0) {
       problems.push(error('action_window_empty', { actionId: a.id }));
-    } else if (!a.form.enabled && a.steps.length === 0) {
+    } else if (!a.form.enabled && a.rules.steps.length === 0) {
       problems.push(error('action_without_form_and_steps', { actionId: a.id }));
     }
     // Аудит В5: разделы, определённые только для смены статуса, действию
@@ -74,10 +74,24 @@ export function checkActionProblems(
 
     if (a.rules.conditions.length === 0) {
       problems.push(error('no_roles', { actionId: a.id }));
-    } else if (category !== 'letter' && a.rules.conditions.every((c) => c.kind === 'permission')) {
-      // Тот же смысл, что у кнопки-перехода (#430): держателем в «Мои
-      // действия» станет ответственный — предупреждаем, не блокируем.
+    } else if (
+      (a.intent ?? 'service') === 'action' &&
+      category === 'task' &&
+      a.rules.conditions.every((c) => c.kind === 'permission')
+    ) {
+      // Тот же смысл, что у кнопки-перехода (#430/#438): если действие помечено
+      // «ждёт нажатия», но видно только по праву, держателем станет ответственный.
       problems.push(warning('action_without_visibility', { actionId: a.id }));
+    }
+    // Решающие (#433/#634) есть только у задач: у письма и проекта (#856) нет
+    // фактов актора и видимости решающего — условие никогда не пройдёт, поэтому
+    // публикация отклоняет его и у действия (как у перехода, #55).
+    if (
+      category !== undefined &&
+      category !== 'task' &&
+      a.rules.conditions.some((c) => c.kind === 'decider_in')
+    ) {
+      problems.push(error('decider_not_in_category', { actionId: a.id }));
     }
   }
 

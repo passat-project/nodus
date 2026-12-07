@@ -1,21 +1,17 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
-  clearedRequiredKeys,
   CUSTOM_FIELD_LIMITS,
-  effectiveCreationForm,
   ErrorCode,
-  requiredCreateKeys,
   TASK_EVENTS,
-  type CreationFieldKey,
+  type AuthUser,
   type CustomFieldValue,
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
-import { audienceIds, planHolderIds } from '../access/task-access.js';
+import { audienceIds } from '../access/task-access.js';
 import { ParticipantsRepository } from '../participants/participants.repository.js';
-import { Placements } from '../personal/placements.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
   CUSTOM_FIELD_REGISTRY,
@@ -27,8 +23,15 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
+import { emitCascadeTaskNodeMove } from './task-branch.js';
+import { assertPatchedDatesNotInPast, assertTaskRequiredFieldsKept } from './task-create.policy.js';
+import { filterSecretProjectAudience } from './task-project-move.guard.js';
 import { TaskFactsRepository } from './task-facts.repository.js';
-import { assertFieldLocks, lockValuesOf } from './task-field-locks.guard.js';
+import {
+  assertFieldLocks,
+  assertStageReadOnlyFields,
+  lockValuesOf,
+} from './task-field-locks.guard.js';
 import { TasksRepository, type TaskFieldsPatch } from './tasks.repository.js';
 
 /** Строка задачи для правки полей: хватает идентичности, типа (обязательные
@@ -79,7 +82,6 @@ export class TaskFieldsWriter {
     private readonly facts: TaskFactsRepository,
     private readonly eventBus: EventBus,
     private readonly participantsRepo: ParticipantsRepository,
-    private readonly placements: Placements,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Inject(FORMULA_CELLS) private readonly formulaCells: FormulaCells,
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
@@ -95,6 +97,9 @@ export class TaskFieldsWriter {
     opts: {
       formulaWrite?: boolean;
       foreignWrite?: boolean;
+      /** Точечный список атрибутов с системной проверкой существования ссылки
+       *  (например `saveToField` шага реестра), при сохранении замков/формул (#636). */
+      trustedFieldIds?: ReadonlySet<string>;
       /** Ключи окна кнопки, которые оно пишет мимо замка (Р4, В10):
        *  настроенный раздел «Поля» и пустые поля из условия «Заполнены». */
       writableKeys?: ReadonlySet<string>;
@@ -115,16 +120,16 @@ export class TaskFieldsWriter {
     // не трогает). Формульная запись — не ручная правка (как с обязательными
     // полями): ячейку пишет система.
     const before = await this.repo.findWithParticipants(row.id, tx);
+    const beforeLockValues = lockValuesOf(before);
+    // Поля «только чтение» текущего статуса (#557, ADR-0037 п.4): ручная
+    // правка заблокированных статусом полей запрещена (422 STAGE_FIELD_READ_ONLY).
+    if (!opts.formulaWrite && typeof this.catalog.stagesByIds === 'function') {
+      const [currentStage] = await this.catalog.stagesByIds([before.stageId]);
+      assertStageReadOnlyFields(currentStage?.readOnlyFields, beforeLockValues, patch);
+    }
     const lockResult = opts.formulaWrite
       ? null
-      : assertFieldLocks(
-          before.fieldLocks,
-          before.creatorId,
-          lockValuesOf(before),
-          actor,
-          patch,
-          opts,
-        );
+      : assertFieldLocks(before.fieldLocks, before.creatorId, beforeLockValues, actor, patch, opts);
     if (reparent) {
       // Права на прежнего родителя проверены по снимку до транзакции —
       // параллельная перепривязка их обесценивает: конфликт, а не обход.
@@ -161,7 +166,10 @@ export class TaskFieldsWriter {
     // Формульная запись — не ручная правка: пустой результат/ошибка ячейки
     // не должны блокировать сохранение формулы проверкой обязательных полей
     // (Р13: ошибка живёт в ячейке, а не отменяет действие).
-    if (!opts.formulaWrite) await this.assertRequiredKept(row.typeId, patch);
+    if (!opts.formulaWrite) {
+      const type = await this.catalog.typeById(row.typeId);
+      if (type) assertTaskRequiredFieldsKept(type, patch);
+    }
     const data: TaskFieldsPatch = {};
     // Накопитель замков после разрешённой ручной правки (lastChange, Р4).
     if (lockResult) data.fieldLocks = lockResult.locks;
@@ -212,6 +220,9 @@ export class TaskFieldsWriter {
           actor,
           target: { kind: 'process_type', id: row.typeId },
           ...(opts.formulaWrite ? { trusted: true } : {}),
+          ...(opts.trustedFieldIds && opts.trustedFieldIds.size > 0
+            ? { trustedFieldIds: opts.trustedFieldIds }
+            : {}),
         },
         tx,
       );
@@ -237,6 +248,23 @@ export class TaskFieldsWriter {
       }
       if (prepared.changes.length > 0) data.customFields = prepared.next;
     }
+    // Правило `minDate: 'today'` при ручной правке (#437, security): проверяем
+    // только фактически изменённые непустые даты (неизменённые не блокируются).
+    if (!opts.formulaWrite && (deadlineChanged || fieldChanges.length > 0)) {
+      const changedDates: Record<string, unknown> = {};
+      for (const change of fieldChanges) {
+        if (change.to !== null) changedDates[change.fieldId] = change.to;
+      }
+      if ((deadlineChanged && data.deadline) || Object.keys(changedDates).length > 0) {
+        const type = await this.catalog.typeById(row.typeId);
+        if (type) {
+          assertPatchedDatesNotInPast(type, {
+            ...(deadlineChanged && data.deadline ? { deadline: data.deadline.toISOString() } : {}),
+            ...(Object.keys(changedDates).length > 0 ? { customFields: changedDates } : {}),
+          });
+        }
+      }
+    }
     // Формульная запись без фактических изменений не эмитит `task.updated`:
     // иначе пересчёт «значение не изменилось» запускал бы новую волну
     // пересчёта по кругу (шторм событий без роста глубины).
@@ -244,24 +272,18 @@ export class TaskFieldsWriter {
     await this.repo.updateFields(tx, row.id, data);
     const after = await this.repo.findWithParticipants(row.id, tx);
     // deadlineChanged посчитан ДО записи (флаг #1031, комментарий выше).
-    const base = {
-      taskId: row.id,
-      number: row.number,
-      // Актёр правки — в аудитории СВОЕЙ записи (#632): редактор-не-участник
-      // (руководитель проекта, task.manage_any) иначе не получает ни одного
-      // события по собственной правке и его карточка «отстаёт на шаг». Но
-      // каскадный пересчёт ЧУЖИХ хостов (foreignWrite) актёра-источника в
-      // аудиторию не добавляет: он может не иметь доступа к записи-приёмнику
-      // (конфиденциальная подзадача, секретный проект) — fanout только
-      // получателям (security #632).
-      audience: audienceIds(
-        after,
-        opts.foreignWrite ? [row.assigneeId] : [row.assigneeId, actor.id],
-      ),
-    };
+    // Актёр правки — в аудитории СВОЕЙ записи (#632); для секретного проекта
+    // внешние наблюдатели исключаются через filterSecretProjectAudience.
+    const audience = await filterSecretProjectAudience(
+      this.projects,
+      after.projectId,
+      audienceIds(after, opts.foreignWrite ? [row.assigneeId] : [row.assigneeId, actor.id]),
+      tx,
+      opts.foreignWrite ? [] : [actor.id],
+    );
+    const base = { taskId: row.id, number: row.number, audience };
     const meta = { actorId: actor.id, aggregateType: 'task', aggregateId: row.id };
     if (reassigned) {
-      await this.placements.sync(tx, after, planHolderIds(after), actor.id);
       await this.eventBus.emit(
         tx,
         TASK_EVENTS.ASSIGNED,
@@ -342,40 +364,35 @@ export class TaskFieldsWriter {
     return { customFieldChanges: fieldChanges };
   }
 
-  /**
-   * Обязательное при создании нельзя очистить (#432, Р5): срок, описание и
-   * атрибуты типа проверяются общим предикатом формы — одной точкой для
-   * PATCH карточки и окна перехода. Смена ответственного обязательной не
-   * бывает (`requiredAllowed`), поэтому её здесь нет.
-   */
-  private async assertRequiredKept(typeId: string, patch: TaskFieldsWrite): Promise<void> {
-    const values: Record<string, unknown> = {};
-    if (patch.description !== undefined) values.description = patch.description;
-    if (patch.deadline !== undefined) values.deadline = patch.deadline;
-    for (const [fieldId, value] of Object.entries(patch.customFields ?? {})) {
-      values[`cf.${fieldId}`] = value;
-    }
-    if (Object.keys(values).length === 0) return;
-    const type = await this.catalog.typeById(typeId);
-    if (!type) return;
-    const required: CreationFieldKey[] = requiredCreateKeys(
-      effectiveCreationForm(type.creationForm, type.category),
-    );
-    const cleared = clearedRequiredKeys(required, values);
-    if (cleared.length === 0) return;
-    throw new DomainException(
-      ErrorCode.PROCESS_TYPE_FIELDS_REQUIRED,
-      'Required field cannot be cleared',
-      { typeId, fields: cleared, reason: 'clear' },
+  /** Публикует `task.updated` для подзадачи после каскадного переноса папки (#557). */
+  emitCascadeNodeMove(
+    tx: TransactionClient,
+    actor: Pick<AuthUser, 'id'>,
+    taskId: string,
+    previousNodeId: string | null,
+    nextNodeId: string | null,
+  ): Promise<void> {
+    return emitCascadeTaskNodeMove(
+      this.repo,
+      this.eventBus,
+      tx,
+      actor,
+      taskId,
+      previousNodeId,
+      nextNodeId,
     );
   }
 }
 
 /** Значение в событии: длинный текст обрезается, изменений — не больше лимита. */
-function eventSafeChange(change: RegistryFieldChange) {
-  const clip = (value: CustomFieldValue | null): CustomFieldValue | null =>
-    typeof value === 'string' && value.length > CUSTOM_FIELD_LIMITS.eventText
-      ? value.slice(0, CUSTOM_FIELD_LIMITS.eventText)
-      : value;
-  return { fieldId: change.fieldId, from: clip(change.from), to: clip(change.to) };
-}
+const clipText = (v: unknown) =>
+  typeof v === 'string' && v.length > CUSTOM_FIELD_LIMITS.eventText
+    ? v.slice(0, CUSTOM_FIELD_LIMITS.eventText)
+    : v;
+
+/** Преобразует изменение кастомного поля в безопасный для события формат. */
+const eventSafeChange = (c: RegistryFieldChange) => ({
+  fieldId: c.fieldId,
+  from: clipText(c.from),
+  to: clipText(c.to),
+});

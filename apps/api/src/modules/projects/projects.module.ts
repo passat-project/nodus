@@ -1,10 +1,35 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 
+import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js';
+import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { CrmPortsModule } from '../crm/crm-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
+import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
+import { ViewsPortsModule } from '../views/views-ports.module.js';
+import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
+import { FolderActionsService } from './actions/folder-actions.service.js';
+import { ProjectNodeActionsController } from './actions/project-node-actions.controller.js';
+import {
+  FolderIndicatorsEventRunner,
+  NodeKindChangedFolderIndicatorsHandler,
+  ProcessTypeUpdatedFolderIndicatorsHandler,
+  RegistryRowCreatedFolderIndicatorsHandler,
+  RegistryRowDeletedFolderIndicatorsHandler,
+  RegistryRowUpdatedFolderIndicatorsHandler,
+  TaskAssignedFolderIndicatorsHandler,
+  TaskCreatedFolderIndicatorsHandler,
+  TaskDeletedFolderIndicatorsHandler,
+  TaskStageChangedFolderIndicatorsHandler,
+  TaskTimeLoggedFolderIndicatorsHandler,
+  TaskUpdatedFolderIndicatorsHandler,
+  WorkflowPublishedFolderIndicatorsHandler,
+} from './events/folder-indicators.handler.js';
+import { FolderIndicatorHydratorService } from './indicators/folder-indicator-hydrator.service.js';
+import { FolderIndicatorRecalcService } from './indicators/folder-indicator-recalc.service.js';
+import { FolderIndicatorsRecalcWorker } from './indicators/folder-indicators-recalc.worker.js';
 import { ProjectCatalogsController } from './project-catalogs.controller.js';
 import { ProjectGroupsRepository } from './project-groups.repository.js';
 import { ProjectHistoryRepository } from './project-history.repository.js';
@@ -33,6 +58,7 @@ import {
   ProjectNodeDeletedFormulaHandler,
   ProjectNodeFormulaRecalcHandler,
   ProjectNodeKindFormulaHandler,
+  ProjectStageChangedFormulaHandler,
   ProjectStructureFormulaRecalcHandler,
   ProjectTypeFormulaHandler,
 } from './events/formula-recalc.handler.js';
@@ -46,10 +72,23 @@ import {
   TaskDeletedProjectFormulaHandler,
   TaskUpdatedProjectFormulaHandler,
 } from './events/formula-task-source.handler.js';
+import {
+  ProjectFormulaRegistryCreatedHandler,
+  ProjectFormulaRegistryDeletedHandler,
+  ProjectFormulaRegistryRunner,
+  ProjectFormulaRegistryUpdatedHandler,
+} from './events/formula-registry-source.handler.js';
 import { ProjectStructureController } from './project-structure.controller.js';
+import { ProjectFoldersController } from './project-folders.controller.js';
+import { ProjectFoldersRepository } from './project-folders.repository.js';
+import { ProjectFoldersService } from './project-folders.service.js';
 import { ProjectStructureService } from './project-structure.service.js';
 import { ProjectStructureMoveService } from './project-structure-move.service.js';
 import { ProjectValuesWriter } from './project-values.writer.js';
+import { NodeStepTarget, ProjectStepTarget } from './ports/project-step-target.provider.js';
+import { ProjectTransitionsController } from './workflow/project-transitions.controller.js';
+import { ProjectTransitionsService } from './workflow/project-transitions.service.js';
+import { ProjectWorkflowAdapter } from './workflow/project-workflow.adapter.js';
 import {
   TaskAssignedProjectHandler,
   TaskCreatedProjectHandler,
@@ -68,17 +107,31 @@ import {
  * ProjectsPortsModule (I3/I6).
  */
 @Module({
-  imports: [CrmPortsModule, CustomFieldsPortsModule, TasksPortsModule],
+  imports: [
+    CrmPortsModule,
+    CustomFieldsPortsModule,
+    TasksPortsModule,
+    forwardRef(() => RegistriesPortsModule),
+    forwardRef(() => ViewsPortsModule),
+    forwardRef(() => WorkflowsPortsModule),
+  ],
   controllers: [
+    // Регистрируется до ProjectsController, чтобы статический `GET /projects/stages`
+    // не перехватывался параметрическим `GET /projects/:id` (#856).
+    ProjectTransitionsController,
     ProjectsController,
     ProjectMembersController,
     ProjectCatalogsController,
     ProjectNodeKindsController,
     ProjectStructureController,
+    ProjectFoldersController,
+    ProjectNodeActionsController,
   ],
   providers: [
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
+    RoleMembershipProvider,
+    { provide: ROLE_MEMBERSHIP_READER, useClass: RoleMembershipProvider },
     ProjectsRepository,
     ProjectParticipantsRepository,
     ProjectTypesRepository,
@@ -99,9 +152,16 @@ import {
     ProjectNodesRepository,
     ProjectStructureService,
     ProjectStructureMoveService,
+    // Список папок проекта с расширением (#435).
+    ProjectFoldersRepository,
+    ProjectFoldersService,
     // Формулы ячеек атрибутов (#632): сервис формул проекта/папки и писатель
     // значений (материализация результата — штатным путём, Р4).
     ProjectValuesWriter,
+    // Цели шагов кнопок «Процессов» для проекта и папки (#634): шаг меняет
+    // записи через порт, реализации реестр находит по `stepRecordKind`.
+    ProjectStepTarget,
+    NodeStepTarget,
     ProjectFormulaEvents,
     ProjectFormulaService,
     ProjectFormulaRecalcService,
@@ -109,6 +169,7 @@ import {
     ProjectFieldValuesCleanupHandler,
     // Пересчёт формул по зависимостям (#632, Р4/Р8): события хостов и реестра.
     ProjectFormulaRecalcHandler,
+    ProjectStageChangedFormulaHandler,
     ProjectNodeFormulaRecalcHandler,
     ProjectNodeCreatedFormulaHandler,
     ProjectStructureFormulaRecalcHandler,
@@ -122,6 +183,11 @@ import {
     ProjectFormulaTaskSystemHandler,
     TaskCreatedProjectFormulaHandler,
     TaskDeletedProjectFormulaHandler,
+    // Пересчёт формул проектов/папок по событиям строк реестров (#636): ВПР и ссылки.
+    ProjectFormulaRegistryRunner,
+    ProjectFormulaRegistryCreatedHandler,
+    ProjectFormulaRegistryUpdatedHandler,
+    ProjectFormulaRegistryDeletedHandler,
     // Проекция участия «из задач» (Р2): события task.*.
     TaskParticipantsProjectionRunner,
     TaskCreatedProjectHandler,
@@ -129,6 +195,27 @@ import {
     TaskAssignedProjectHandler,
     TaskParticipantsProjectHandler,
     TaskDeletedProjectHandler,
+    // Умные папки (#865, ADR-0042): показатели, массовый воркер, события и действия папки.
+    FolderIndicatorRecalcService,
+    FolderIndicatorHydratorService,
+    FolderIndicatorsRecalcWorker,
+    FolderIndicatorsEventRunner,
+    TaskCreatedFolderIndicatorsHandler,
+    TaskUpdatedFolderIndicatorsHandler,
+    TaskAssignedFolderIndicatorsHandler,
+    TaskStageChangedFolderIndicatorsHandler,
+    TaskDeletedFolderIndicatorsHandler,
+    TaskTimeLoggedFolderIndicatorsHandler,
+    RegistryRowCreatedFolderIndicatorsHandler,
+    RegistryRowUpdatedFolderIndicatorsHandler,
+    RegistryRowDeletedFolderIndicatorsHandler,
+    NodeKindChangedFolderIndicatorsHandler,
+    WorkflowPublishedFolderIndicatorsHandler,
+    ProcessTypeUpdatedFolderIndicatorsHandler,
+    FolderActionsService,
+    // Маршруты проектов (#856): адаптер категории `project` и кнопки переходов/действий.
+    ProjectWorkflowAdapter,
+    ProjectTransitionsService,
   ],
 })
 export class ProjectsModule {}

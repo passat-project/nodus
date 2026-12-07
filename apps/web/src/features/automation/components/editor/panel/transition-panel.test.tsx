@@ -42,32 +42,58 @@ const transition = {
   rules: {
     conditions: [],
     validators: [],
-    postFunctions: [{ kind: 'route_if', when: 'approver_is_actor', toStageId: 's2' }],
+    steps: [{ kind: 'route_if', when: 'approver_is_actor', toStageId: 's2' }],
   },
   form: { enabled: false, sections: [] },
 } as unknown as WorkflowDraftTransition;
 
-describe('TransitionPanel: смысл кнопки и сводка правил (#430)', () => {
-  it('сводка «Особые правила» различает пропуск по утверждающему', () => {
+describe('TransitionPanel: смысл кнопки и сводка шагов (#430, #634)', () => {
+  it('сводка «Шаги» считает шаги кнопки, включая «до смены статуса»', () => {
     const summaries = sectionSummaries(transition, document);
-    expect(summaries.rules).toBe(`${ui.automation.panel.routeIfSummaryApprover} Готово`);
+    expect(summaries.steps).toBe(`1 ${ui.automation.steps.summary[0]}`);
+
+    const noSteps = {
+      ...transition,
+      rules: { ...transition.rules, steps: [] },
+    } as unknown as WorkflowDraftTransition;
+    expect(sectionSummaries(noSteps, document).steps).toBe(ui.automation.steps.summaryEmpty);
   });
 
-  it('сегмент «служебная» пишет intent в документ', () => {
-    render(
+  it('в правой панели только два режима показа, строка «Дополнительно» — только у задач', () => {
+    const onOpenSection = vi.fn();
+    const { rerender } = render(
       <TransitionPanel
         transition={transition}
         document={document}
         readOnly={false}
         autoFocusName={false}
-        onOpenSection={() => undefined}
+        onOpenSection={onOpenSection}
       />,
     );
 
+    // Только 2 режима: «Главная» и «Обычная», без длинных подсказок и без блока «Смысл кнопки».
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
     fireEvent.click(
-      screen.getByRole('radio', { name: ui.automation.panel.intentSegments.service }),
+      screen.getByRole('radio', { name: ui.automation.panel.displaySegments.button }),
     );
-    expect(patchTransition).toHaveBeenCalledWith('t1', { intent: 'service' });
+    expect(patchTransition).toHaveBeenCalledWith('t1', { display: 'button' });
+
+    // Строка «Дополнительно» у задачи открывает центральное окно на разделе «Основное».
+    fireEvent.click(screen.getByText(ui.automation.panel.advancedSection));
+    expect(onOpenSection).toHaveBeenCalledWith('general');
+
+    // У проекта строки «Дополнительно» нет.
+    rerender(
+      <TransitionPanel
+        transition={transition}
+        document={document}
+        readOnly={false}
+        autoFocusName={false}
+        category="project"
+        onOpenSection={onOpenSection}
+      />,
+    );
+    expect(screen.queryByText(ui.automation.panel.advancedSection)).toBeNull();
   });
 
   it('сводка «Кто жмёт» перечисляет все источники (#433)', () => {

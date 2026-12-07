@@ -46,7 +46,7 @@ export function ClearButton({ label, onClick }: { label: string; onClick: () => 
       onClick={onClick}
       aria-label={`${ui.filters.reset}: ${label}`}
       title={`${ui.filters.reset}: ${label}`}
-      className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover/value:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100"
+      className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity group-hover/value:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 max-md:opacity-100"
     >
       <X className="size-3" strokeWidth={1.75} />
     </button>

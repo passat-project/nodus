@@ -1,5 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- дерево проекта (#630): создание пачки и смена вида с номерами — одна транзакция */
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   NODE_LIMITS,
@@ -42,6 +42,8 @@ import {
 } from '../custom-fields/ports/number-issue.port.js';
 import type { NumberTarget } from '../custom-fields/ports/number-host.port.js';
 import { ProjectFormulaRecalcService } from './project-formula-recalc.service.js';
+import { FolderIndicatorHydratorService } from './indicators/folder-indicator-hydrator.service.js';
+import { FolderIndicatorRecalcService } from './indicators/folder-indicator-recalc.service.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { ProjectNodesRepository, type ProjectNodeRow } from './project-nodes.repository.js';
 import { ProjectTypesRepository } from './project-types.repository.js';
@@ -84,6 +86,8 @@ export class ProjectStructureService {
     private readonly formulaRecalc: ProjectFormulaRecalcService,
     private readonly formulaEvents: ProjectFormulaEvents,
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
+    @Optional() private readonly indicatorHydrator?: FolderIndicatorHydratorService,
+    @Optional() private readonly indicatorRecalc?: FolderIndicatorRecalcService,
   ) {}
 
   /** GET /projects/:id/structure: папки (плоско, по order) + rollups + виды +
@@ -92,7 +96,7 @@ export class ProjectStructureService {
     await this.projects.assertVisible(user, projectId);
     const [rows, rollups, kinds] = await Promise.all([
       this.nodes.listByProject(projectId),
-      this.taskReader.nodeRollups(projectId),
+      this.taskReader.nodeRollups(projectId, user),
       this.kinds.list(),
     ]);
     const byNode = new Map(rollups.map((rollup) => [rollup.nodeId, rollup]));
@@ -104,14 +108,32 @@ export class ProjectStructureService {
       rows.map((row) => row.id),
       undefined,
       new Map(rows.map((row) => [row.id, row.kindId])),
+      user,
     );
     const customFieldRefs = await this.registry.refsMany(
       rows.map((row) => ({ ...valuesOf(row), ...(formulas.get(row.id)?.values ?? {}) })),
       user,
     );
+    const [indicatorsByNode, safeKinds] = await Promise.all([
+      this.indicatorHydrator
+        ? this.indicatorHydrator.hydrateMany(user, rows, kinds)
+        : Promise.resolve(undefined),
+      this.indicatorHydrator
+        ? this.indicatorHydrator.sanitizeKindsForUser(user, kinds)
+        : Promise.resolve(kinds),
+    ]);
+    const kindFormulaById = new Map(kinds.map((k) => [k.id, k.titleFormula ?? null]));
     return {
-      nodes: rows.map((row) => nodeToDto(row, byNode.get(row.id) ?? null, formulas.get(row.id))),
-      kinds,
+      nodes: rows.map((row) =>
+        nodeToDto(
+          row,
+          byNode.get(row.id) ?? null,
+          formulas.get(row.id),
+          indicatorsByNode?.get(row.id),
+          kindFormulaById.get(row.kindId),
+        ),
+      ),
+      kinds: safeKinds,
       customFieldRefs,
     };
   }
@@ -211,6 +233,21 @@ export class ProjectStructureService {
           });
           node.customFields = withNumbers as never;
         }
+        // BIZ-08: материализуем формулы привязки вида и показатели (#865) сразу при создании папки.
+        await this.formulaRecalc.materializeBindings?.(
+          tx,
+          user.id,
+          'node',
+          projectId,
+          node.id,
+          node.kindId,
+        );
+        if ((kind.indicators?.length ?? 0) > 0 && this.indicatorRecalc) {
+          const res = await this.indicatorRecalc.recalcNode(tx, projectId, node.id, user.id, {
+            emitEvent: false,
+          });
+          node.indicatorValues = res.values as unknown as Prisma.JsonValue;
+        }
         created.push(node);
         await this.eventBus.emit(
           tx,
@@ -232,8 +269,14 @@ export class ProjectStructureService {
         created.map((node) => node.id),
         tx,
         new Map(created.map((node) => [node.id, node.kindId])),
+        user,
       );
-      return created.map((node) => nodeToDto(node, null, states.get(node.id)));
+      const hydrated = this.indicatorHydrator
+        ? await this.indicatorHydrator.hydrateMany(user, created, [kind])
+        : undefined;
+      return created.map((node) =>
+        nodeToDto(node, null, states.get(node.id), hydrated?.get(node.id), kind.titleFormula),
+      );
     });
   }
 
@@ -346,6 +389,23 @@ export class ProjectStructureService {
           node.id,
           changes.map((change) => change.fieldId),
         );
+      } else if (patch.kindId !== undefined && patch.kindId !== node.kindId) {
+        // Смена вида без правки значений: материализуем формулы привязки нового вида.
+        await this.formulaRecalc.materializeBindings(
+          tx,
+          user.id,
+          'node',
+          projectId,
+          node.id,
+          patch.kindId,
+        );
+      }
+      let updatedIndicators: Record<string, unknown> | undefined;
+      if (patch.kindId !== undefined && patch.kindId !== node.kindId && this.indicatorRecalc) {
+        const res = await this.indicatorRecalc.recalcNode(tx, projectId, node.id, user.id, {
+          emitEvent: false,
+        });
+        updatedIndicators = res.values as Record<string, unknown>;
       }
       await this.eventBus.emit(
         tx,
@@ -375,11 +435,25 @@ export class ProjectStructureService {
         },
         { actorId: user.id, aggregateType: 'project_node', aggregateId: node.id },
       );
-      // Формульное состояние папки для DTO (значок fx и бейдж ошибки, Р9).
+      // Формульное состояние папки для DTO по актуальному виду (значок fx и бейдж ошибки, Р9).
+      const effectiveKindId = patch.kindId ?? node.kindId;
       const formulas = (
-        await this.formulas.stateFor('node', [node.id], tx, new Map([[node.id, node.kindId]]))
+        await this.formulas.stateFor(
+          'node',
+          [node.id],
+          tx,
+          new Map([[node.id, effectiveKindId]]),
+          user,
+        )
       ).get(node.id);
-      return nodeToDto({ ...node, ...patch } as ProjectNodeRow, null, formulas);
+      const nextRow = updatedIndicators
+        ? ({ ...node, ...patch, indicatorValues: updatedIndicators } as ProjectNodeRow)
+        : ({ ...node, ...patch } as ProjectNodeRow);
+      const hydrated =
+        updatedIndicators && this.indicatorHydrator
+          ? (await this.indicatorHydrator.hydrateMany(user, [nextRow], [kind])).get(node.id)
+          : undefined;
+      return nodeToDto(nextRow, null, formulas, hydrated, kind.titleFormula);
     });
   }
 

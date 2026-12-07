@@ -10,7 +10,7 @@ import { getOpenConversation } from '../chat/open-conversation.js';
 import { isOpenThreadMatch } from '../chat/open-thread.js';
 import { desktopFlashTaskbar, desktopShowPopup, isDesktopShell } from './desktop-bridge.js';
 import { showEditPopup } from './edit-popup.js';
-import { notifyDesktopLetter } from './letter-popup.js';
+import { notifyDesktopLetter, notifyDesktopLetterNotice } from './letter-popup.js';
 import { popupHeading } from './popup-heading.js';
 import { rememberPopupTarget } from './popup-targets.js';
 
@@ -40,6 +40,12 @@ export function notifyDesktopJournal(
 
   if (snapshot.kind === 'letter.arrived') {
     notifyDesktopLetter(snapshot);
+    return;
+  }
+  // Шаг «Уведомить» по письму (#463): «Поступило письмо на резолюцию»,
+  // «Распишите поручения», «Ознакомьтесь с письмом» — попап письма.
+  if (snapshot.kind === 'step_notice' && snapshot.sourceType === 'letter') {
+    notifyDesktopLetterNotice(snapshot);
     return;
   }
   if (snapshot.kind === 'chat.message_edited') {

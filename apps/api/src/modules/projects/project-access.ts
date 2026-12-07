@@ -1,4 +1,10 @@
-import { Permission, type ProjectAccess, type ProjectMyMembership } from '@nodus/contracts';
+import {
+  isFinalState,
+  Permission,
+  type ProjectAccess,
+  type ProjectMyMembership,
+  type TaskSystemState,
+} from '@nodus/contracts';
 
 /** Участие одного сотрудника в проекте (все источники, Р2). */
 export interface MembershipRow {
@@ -13,6 +19,10 @@ export interface ProjectFacts {
   assistantIds: readonly string[];
   visibility: 'open' | 'secret';
   status: 'active' | 'completed' | 'archived';
+  /** Системная группа текущего статуса маршрута (#856). */
+  systemState?: TaskSystemState;
+  /** Признак системного архива (#856; ортогонален статусу маршрута). */
+  archivedAt?: Date | null;
 }
 
 export function myMembership(rows: readonly MembershipRow[], userId: string): ProjectMyMembership {
@@ -30,10 +40,10 @@ export function isManagement(facts: ProjectFacts, userId: string): boolean {
 }
 
 /**
- * Права на проект (I8 — сервер истина). Управление полями/статусами —
+ * Права на проект (I8 — сервер истина). Управление полями и архивация —
  * руководство проекта (руководитель + помощники, вердикт 29.10) и
- * project.manage; состав — только у секретного; передача руководства и
- * закрытие в секретный — только действующий руководитель (допущения #52).
+ * `project.manage`; возврат из архива — руководитель или `project.manage`;
+ * передача руководства и закрытие в секретный — только действующий руководитель.
  */
 export function projectAccess(
   facts: ProjectFacts,
@@ -43,6 +53,12 @@ export function projectAccess(
   const managePermission = permissions.includes(Permission.PROJECT_MANAGE);
   const manager = membership.manager;
   const canManage = manager || membership.assistant || managePermission;
+  const isArchived =
+    facts.archivedAt !== undefined ? facts.archivedAt !== null : facts.status === 'archived';
+  const isCompleted =
+    facts.systemState !== undefined
+      ? isFinalState(facts.systemState)
+      : facts.status === 'completed';
   return {
     canManage,
     // Ручной состав: секретный — участники и наблюдатели; открытый — только
@@ -50,7 +66,7 @@ export function projectAccess(
     canManageMembers: canManage,
     canJoin:
       facts.visibility === 'open' &&
-      facts.status !== 'archived' &&
+      !isArchived &&
       !membership.manager &&
       !membership.assistant &&
       !membership.participant &&
@@ -59,5 +75,7 @@ export function projectAccess(
     canPostToChannel:
       manager || membership.assistant || permissions.includes(Permission.PROJECT_CHANNEL_POST),
     canTransfer: manager,
+    canArchive: canManage && isCompleted && !isArchived,
+    canUnarchive: (manager || managePermission) && isArchived,
   };
 }

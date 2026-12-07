@@ -136,6 +136,10 @@ export class InvitationsService {
     const targetId = userId.toLowerCase();
     return this.tx.run(async (tx) => {
       const user = await this.lockInvitedUser(targetId, tx);
+      // bind (#490, ADR-0034): повторная проверка эффективных ролей — если
+      // подразделению/приглашённому выдали роль шире прав актора, перевыпускать
+      // ссылку и забирать сырой токен нельзя.
+      await this.guard.assertEffectiveRolesHeld(actor, targetId, [], tx);
       await this.invitations.revokeActive(targetId, 'invite', tx);
       const issued = await this.issueToken(tx, targetId, 'invite', actor.id);
       await this.eventBus.emit(
@@ -163,6 +167,10 @@ export class InvitationsService {
     const targetId = userId.toLowerCase();
     await this.tx.run(async (tx) => {
       const user = await this.lockInvitedUser(targetId, tx);
+      // bind (#490, ADR-0034): повторная проверка эффективных ролей — если
+      // подразделению/приглашённому выдали роль шире прав актора, перевыпускать
+      // ссылку и забирать сырой токен нельзя.
+      await this.guard.assertEffectiveRolesHeld(actor, targetId, [], tx);
       await this.invitations.revokeActive(targetId, 'invite', tx);
       await this.eventBus.emit(
         tx,
@@ -216,6 +224,9 @@ export class InvitationsService {
       }
       const user = await this.invitations.findUserById(targetId, tx);
       if (!user) throw DomainException.notFound('User not found');
+      // bind (#490, ADR-0034): нельзя сбросить пароль и получить сырой токен
+      // сотрудника с правами шире собственных (защита от захвата Администратора).
+      await this.guard.assertEffectiveRolesHeld(actor, targetId, [], tx);
       await this.invitations.revokeActive(targetId, 'reset', tx);
       const issued = await this.issueToken(tx, targetId, 'reset', actor.id);
       await this.eventBus.emit(

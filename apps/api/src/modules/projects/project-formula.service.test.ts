@@ -184,8 +184,8 @@ describe('ProjectFormulaService.movePreview (#632, Р10, критерий 1)', (
     const result = await service.movePreview(user, PROJECT, NODE, PARENT);
 
     // DFS от узла включительно: сам узел, ребёнок и внук (не сосед PARENT);
-    // актор — фильтр видимости конфиденциальных задач (Р7).
-    expect(taskReader.taskIdsInNodes).toHaveBeenCalledWith(PROJECT, [NODE, CHILD, GRAND], user.id);
+    // актор — фильтр единой видимости конфиденциальных и приватных задач (Р7, #437).
+    expect(taskReader.taskIdsInNodes).toHaveBeenCalledWith(PROJECT, [NODE, CHILD, GRAND], user);
     expect(cells.preview).toHaveBeenCalledWith('node', [NODE, CHILD, GRAND], {
       nodeParent: { [NODE]: PARENT },
     });

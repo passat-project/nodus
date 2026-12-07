@@ -10,6 +10,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useNodeKinds } from '../../../../shared/api/node-kinds.js';
 import { useProjectTypes } from '../../../../shared/api/projects-list.js';
+import { useRegistries } from '../../../../shared/registries/api/registries-api.js';
 import { useProcessTypes } from '../../api/automation-api.js';
 import { BindingFormulaDialog } from './binding-formula-dialog.js';
 import { Group, Mark, type DescribeTarget, type Target } from './field-usage-group.js';
@@ -70,6 +71,7 @@ export function FieldUsagePicker({
   const { data: processTypes } = useProcessTypes('include');
   const { data: projectTypes } = useProjectTypes(true);
   const { data: nodeKinds } = useNodeKinds();
+  const { data: registries } = useRegistries({ includeArchived: true });
 
   const label = (name: string, archived: boolean) =>
     archived ? `${name} (${ui.customFields.bind.archived})` : name;
@@ -93,6 +95,10 @@ export function FieldUsagePicker({
     id: kind.id,
     name: label(kind.name, kind.archivedAt !== null),
   }));
+  // Архивные реестры показываем, только если атрибут уже привязан к ним (как у типов проектов).
+  const registryTargets: Target[] = (registries ?? [])
+    .filter((reg) => reg.archivedAt === null || bindings.registryIds.includes(reg.id))
+    .map((reg) => ({ id: reg.id, name: label(reg.name, reg.archivedAt !== null) }));
 
   const toggleList = (current: string[], all: readonly Target[]): string[] => {
     const set = new Set(current);
@@ -113,7 +119,7 @@ export function FieldUsagePicker({
     label: string;
     targets: readonly Target[];
     selected: string[];
-    list: 'processTypeIds' | 'projectTypeIds' | 'nodeKindIds';
+    list: 'processTypeIds' | 'projectTypeIds' | 'nodeKindIds' | 'registryIds';
   }> = [
     {
       key: 'task',
@@ -142,6 +148,13 @@ export function FieldUsagePicker({
       targets: kinds,
       selected: bindings.nodeKindIds,
       list: 'nodeKindIds',
+    },
+    {
+      key: 'registry_row',
+      label: ui.registries.tab,
+      targets: registryTargets,
+      selected: bindings.registryIds,
+      list: 'registryIds',
     },
   ];
   const shown = onlyGroups ? groups.filter((group) => onlyGroups.includes(group.key)) : groups;

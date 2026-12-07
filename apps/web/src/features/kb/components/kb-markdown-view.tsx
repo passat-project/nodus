@@ -72,7 +72,12 @@ export const KbMarkdownView = memo(function KbMarkdownView({
       if (trimmed.startsWith(KB_FILE_TOKEN_PREFIX)) {
         return attachmentByToken.get(trimmed)?.url ?? '';
       }
-      if (trimmed.startsWith('//')) {
+      if (
+        trimmed.startsWith('//') ||
+        trimmed.startsWith('\\') ||
+        trimmed.startsWith('/\\') ||
+        trimmed.startsWith('\\/')
+      ) {
         return '';
       }
       if (trimmed.startsWith('/') || trimmed.startsWith('?cards=') || trimmed.startsWith('#')) {
@@ -200,7 +205,10 @@ export const KbMarkdownView = memo(function KbMarkdownView({
             );
           },
           table: ({ children }) => (
-            <div className="my-4 min-w-0 overflow-x-auto rounded-lg border border-border">
+            <div
+              data-no-swipe=""
+              className="my-4 min-w-0 overflow-x-auto rounded-lg border border-border"
+            >
               <table className="w-full border-collapse text-sm">{children}</table>
             </div>
           ),

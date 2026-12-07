@@ -5,6 +5,7 @@
 /* Легаси-темы «Тушь»/«Бумага» и «бумажные» утилиты — для экранов фич до их
  * переписывания (M4–M6) и dev-превью тем. В новом коде запрещены (DoD #4). */
 @import './legacy-themes.css';
+@import './mobile-form.css';
 
 @source '../';
 
@@ -116,6 +117,7 @@
   --color-warning-soft: var(--warning-soft);
   --color-warning-foreground: var(--warning-foreground);
   --color-danger: var(--danger);
+  --color-danger-foreground: var(--destructive-foreground);
   --color-danger-soft: var(--danger-soft);
   --color-danger-foreground: var(--danger-foreground);
   --color-info: var(--info);
@@ -359,9 +361,11 @@
   --sidebar-foreground: #43454a;
   --sidebar-primary: #4b57c8;
   --sidebar-primary-foreground: #fbfaf8;
-  /* Ховер/активный ряд рейки — тёплый почти-белый (реф команды: белая плашка
-     по серому шеллу; чистый #FFF не нужен — плашка мала, но блик ни к чему). */
-  --sidebar-accent: #f7f6f4;
+  /* Активный ряд и ховер рейки в светлой теме (канон Notion / Linear / Apple HIG
+     для тёплых серых поверхностей): тон на ступень глубже подложки `#f4f2f0`
+     (прежний `#f7f6f4` давал 1.2% сдвига и сливался с фоном); текст `#26272a`
+     даёт контраст 11.5:1 (WCAG AAA), ховер — `bg-sidebar-accent/60`. */
+  --sidebar-accent: #e6e3de;
   --sidebar-accent-foreground: #26272a;
   --sidebar-border: rgb(0 0 0 / 0.07);
   --sidebar-ring: #4b57c8;
@@ -381,6 +385,8 @@
 
   /* Едва заметный скроллбар (тон темы). */
   --scrollbar: rgb(0 0 0 / 0.14);
+  /* Мягкое затемнение страниц во время интерактивного свайпа вкладок (#1283). */
+  --swipe-scrim: rgb(18 22 30 / 0.24);
 
   /* Временно: константы легаси-палитры — нужны «бумажным» утилитам экранов
    * фич до их переписывания (M4–M6); в новом коде не использовать. */
@@ -547,6 +553,7 @@
   --glow: rgb(255 255 255 / 0.65);
   --slider-shadow: none;
   --scrollbar: rgb(255 255 255 / 0.1);
+  --swipe-scrim: rgb(0 0 0 / 0.54);
 }
 
 /* Панель «инструмента»: плоская заливка, тонкий бордюр, радиус поверхности
@@ -766,6 +773,26 @@
   }
   body {
     @apply bg-background text-foreground font-sans text-sm;
+  }
+
+  /* Мобильная адаптация (< 768px, вне десктопной оболочки Tauri, #1283):
+     - возвращаем базовый масштаб 1 (1rem = 16px, h-14 = 56px, тач-цели ≥ 44px),
+       сохраняя 1.25 на десктопе и в Tauri без сдвигов;
+     - запрещаем pull-to-refresh дёргание и задержку двойного тапа;
+     - внутри AppShell (`data-mobile-shell`) блокируем скролл корня, чтобы
+       в режиме `resizes-visual` клавиатура не панила всю оболочку. */
+  @media (max-width: 767.98px) {
+    html:not([data-desktop-shell]),
+    html:not([data-desktop-shell]) body {
+      overscroll-behavior-y: contain;
+      touch-action: manipulation;
+    }
+    html[data-mobile-shell]:not([data-desktop-shell]),
+    html[data-mobile-shell]:not([data-desktop-shell]) body {
+      height: 100%;
+      overflow: hidden;
+      overscroll-behavior: none;
+    }
   }
   /* Едва заметный скроллбар (3px), не спорящий с контуром связи. */
   * {
@@ -1158,6 +1185,92 @@
 }
 [data-edge-scroll]::-webkit-scrollbar:vertical {
   display: none;
+}
+
+/* Мобильные правила клавиатуры и anti-zoom iOS Safari (#1283) — строго ВНЕ
+   @layer base: по CSS Cascade Layers правила слоёв проигрывают утилитам
+   Tailwind (`flex`, `pb-[...]`, `text-sm`) независимо от специфичности. */
+@media (max-width: 767.98px) {
+  /* :root sets this token outside cascade layers; the mobile override must live there too. */
+  :root:not([data-desktop-shell]) {
+    --ui-scale: 1;
+  }
+  html:not([data-desktop-shell])
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  html:not([data-desktop-shell]) textarea,
+  html:not([data-desktop-shell]) select {
+    font-size: 16px;
+  }
+
+  /* На телефоне скрываем нативные 3px-скроллбары, чтобы при свайпах и прокрутке
+     не появлялись резкие вертикальные полосы на границе панелей (#1283). */
+  html:not([data-desktop-shell]) * {
+    scrollbar-width: none;
+  }
+  html:not([data-desktop-shell]) *::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Полноширинный Bottom Sheet и тач-строки ≥ 48px для всех Radix Select и DropdownMenu (#1283).
+     В режиме `resizes-visual` нижняя кромка фиксирована на 0 без прыжков от клавиатуры. */
+  html:not([data-desktop-shell])
+    [data-radix-popper-content-wrapper]:has([data-mobile-sheet='true']) {
+    position: fixed !important;
+    inset: auto 0 0 0 !important;
+    transform: none !important;
+    width: 100% !important;
+    min-width: 100% !important;
+    max-width: 100% !important;
+    z-index: 80 !important;
+  }
+  html:not([data-desktop-shell])
+    [data-radix-popper-content-wrapper]:has(
+      [data-slot='dropdown-menu-sub-content'][data-mobile-sheet='true']
+    ) {
+    z-index: 85 !important;
+  }
+  html:not([data-desktop-shell]) [data-mobile-sheet='true'] {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: min(75dvh, calc(100dvh - max(env(safe-area-inset-top, 0px), 16px))) !important;
+    border-radius: 1rem 1rem 0 0 !important;
+    border-top: 1px solid var(--border);
+    background-color: var(--popover) !important;
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px) !important;
+    /* Семантический токен затемнения фона шторки: одинаково корректно в светлой и тёмной теме (#1283). */
+    box-shadow: 0 0 0 100vmax var(--swipe-scrim) !important;
+  }
+  html:not([data-desktop-shell]) [data-slot='select-trigger'][data-size='default'] {
+    min-height: 3rem;
+    border-radius: 0.75rem;
+    padding-inline: 0.875rem;
+  }
+  html:not([data-desktop-shell]) [data-slot='select-item'],
+  html:not([data-desktop-shell]) [data-slot='dropdown-menu-item'],
+  html:not([data-desktop-shell]) [data-slot='dropdown-menu-checkbox-item'],
+  html:not([data-desktop-shell]) [data-slot='dropdown-menu-radio-item'] {
+    min-height: 3rem;
+    padding-block: 0.75rem;
+    padding-left: 1rem;
+    border-radius: 0.75rem;
+    font-size: 0.9375rem;
+    gap: 0.75rem;
+  }
+  html:not([data-desktop-shell]) [data-slot='select-item'] {
+    padding-right: 2.75rem;
+  }
+  html:not([data-desktop-shell]) [data-slot='select-item-indicator'] {
+    right: 1rem;
+    color: var(--primary);
+  }
+}
+html[data-keyboard-open] [data-mobile-bottom-nav],
+html[data-keyboard-open] [data-mobile-journal-filter],
+html[data-keyboard-open] [data-mobile-fab] {
+  display: none;
+}
+html[data-keyboard-open] [data-mobile-keyboard-safe] {
+  padding-bottom: 0.5rem;
 }
 
 /* Строки лент чата — БЕЗ content-visibility:auto (раунд 4, единый корень двух

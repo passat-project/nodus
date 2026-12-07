@@ -4,6 +4,8 @@ import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useProjectsList } from '../api/projects-list.js';
+import { useIsMobile } from '../lib/use-mobile.js';
+import { MobileOptionPicker } from './mobile-option-picker.js';
 import { openProjectCreate } from '../projects/project-create-store.js';
 import {
   EntityPickerOption,
@@ -36,6 +38,7 @@ export function ProjectPicker({
   width?: EntityPickerWidth;
 }) {
   const { data } = useProjectsList();
+  const mobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
 
@@ -60,6 +63,23 @@ export function ProjectPicker({
     setOpen(false);
   }
 
+  if (mobile)
+    return (
+      <MobileOptionPicker
+        label={ariaLabel}
+        value={value}
+        placeholder={ui.tasks.noProject}
+        choose={onChange}
+        options={items.map((p) => ({
+          id: p.id,
+          label: p.code ? `${p.code} — ${p.name}` : p.name,
+          icon: <ProjectIdentityIcon color={p.color} className="size-7 shrink-0" />,
+        }))}
+        extra={{ label: ui.projects.createProject, run: openProjectCreate }}
+      >
+        {children}
+      </MobileOptionPicker>
+    );
   return (
     <EntityPickerPopover
       open={open}

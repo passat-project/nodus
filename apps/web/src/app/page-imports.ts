@@ -19,8 +19,8 @@ export const PAGE_IMPORTS = {
       default: m.PasswordResetPage,
     })),
   home: () => import('./home-route.js').then((m) => ({ default: m.HomeRoute })),
-  tasks: () =>
-    import('../features/tasks/pages/tasks-page.js').then((m) => ({ default: m.TasksPage })),
+  menu: () => import('./menu-route.js').then((m) => ({ default: m.MenuRoute })),
+  tasks: () => import('./tasks-route.js').then((m) => ({ default: m.TasksRoute })),
   letters: () =>
     import('../features/correspondence/pages/letters-page.js').then((m) => ({
       default: m.LettersPage,
@@ -29,10 +29,7 @@ export const PAGE_IMPORTS = {
     import('../features/crm/pages/counterparties-page.js').then((m) => ({
       default: m.CounterpartiesPage,
     })),
-  projects: () =>
-    import('../features/projects/pages/projects-page.js').then((m) => ({
-      default: m.ProjectsPage,
-    })),
+  projects: () => import('./tasks-route.js').then((m) => ({ default: m.ProjectsRoute })),
   chat: () => import('../features/chat/pages/chat-page.js').then((m) => ({ default: m.ChatPage })),
   company: () => import('./company-route.js').then((m) => ({ default: m.CompanyRoute })),
   automation: () => import('./automation-route.js').then((m) => ({ default: m.AutomationRoute })),
@@ -51,6 +48,7 @@ const PAGE_BY_SEGMENT: Record<string, PageImportKey> = {
   '/invite': 'inviteAccept',
   '/reset': 'passwordReset',
   '/home': 'home',
+  '/menu': 'menu',
   '/tasks': 'tasks',
   '/letters': 'letters',
   '/crm': 'crm',

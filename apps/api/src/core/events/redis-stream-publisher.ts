@@ -76,11 +76,16 @@ export class RedisStreamPublisher implements OnModuleInit, OnModuleDestroy {
     // В обслуживающих CLI (`search:reindex`, `NODUS_WORKERS_DISABLED=1`) запрещено
     // запускать bootstrap UPDATE fanout_at = now() — иначе пропадут живые WS-события прода (#1264).
     if (isWorkersDisabled()) return;
+    // DATA-09: помечаем опубликованной только старую историю старше 5 минут —
+    // свежие события (вкл. `user.deactivated`, `member_removed`, произошедшие
+    // прямо перед рестартом API) не теряются и уедут в Redis Stream на первом тике.
     const marked = await this.prisma.$executeRaw(
       Prisma.sql`UPDATE events SET fanout_at = now()
-                 WHERE fanout_at IS NULL AND seq <= (SELECT max(seq) FROM events)`,
+                 WHERE fanout_at IS NULL
+                   AND created_at < now() - interval '5 minutes'
+                   AND seq <= (SELECT max(seq) FROM events)`,
     );
-    this.logger.info({ marked }, 'fanout bootstrap: history marked published');
+    this.logger.info({ marked }, 'fanout bootstrap: stale history (>5m) marked published');
     this.timer = setInterval(() => {
       // Фоновый тик при живом проходе — пропуск, не очередь: иначе при
       // зависшем Redis (offline-очередь ioredis) копились бы тысячи

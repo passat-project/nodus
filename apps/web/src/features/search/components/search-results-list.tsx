@@ -4,6 +4,7 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
 import { SearchHitOption } from './search-hit-row.js';
+import { MobileSearchLinks } from './mobile-search-links.js';
 import {
   SearchEmptyState,
   SearchErrorState,
@@ -12,6 +13,8 @@ import {
 } from './search-states.js';
 
 interface SearchResultsListProps {
+  preserveLayer?: boolean;
+  mobileLinksQuery?: string;
   trimmedQuery: string;
   canSearch: boolean;
   isError: boolean;
@@ -43,6 +46,8 @@ interface SearchResultsListProps {
  * скелетон (> 300 мс), карточка «Лучшее совпадение» (Top Hit), плотные строки и догрузка.
  */
 export function SearchResultsList({
+  preserveLayer,
+  mobileLinksQuery,
   trimmedQuery,
   canSearch,
   isError,
@@ -83,6 +88,14 @@ export function SearchResultsList({
     );
   };
 
+  const empty = showEmptyState ? (
+    <SearchEmptyState
+      hint={hint}
+      suggestSmart={suggestSmart}
+      hasActiveFilters={hasActiveFilters}
+      onResetFilters={onResetFilters}
+    />
+  ) : null;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-3 py-2">
       {trimmedQuery === '' ? (
@@ -102,14 +115,11 @@ export function SearchResultsList({
         <SearchErrorState timeout={timeout} onRetry={onRetry} />
       ) : null}
 
-      {showEmptyState ? (
-        <SearchEmptyState
-          hint={hint}
-          suggestSmart={suggestSmart}
-          hasActiveFilters={hasActiveFilters}
-          onResetFilters={onResetFilters}
-        />
-      ) : null}
+      {mobileLinksQuery && mobileLinksQuery.length <= 128 ? (
+        <MobileSearchLinks query={mobileLinksQuery} empty={empty} preserveLayer={preserveLayer} />
+      ) : (
+        empty
+      )}
 
       {!isError && !showSemanticSkeleton && hits.length > 0 ? (
         <div className="flex flex-col gap-1">

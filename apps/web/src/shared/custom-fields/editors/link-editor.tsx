@@ -63,7 +63,7 @@ export function LinkEditor(props: EditorProps) {
     // («файл» + «папка»): одна строка в узкой колонке обрезала и имя, и
     // сервер; подсказка «почему нельзя открыть» — видимой строкой под
     // значением, а не иконкой ⓘ без наведения.
-    if (linkKindOf(current) === 'path' && !props.disabled) {
+    if (linkKindOf(current) === 'path') {
       const inline = props.variant === 'inline';
       return (
         <span className="group/field grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1">
@@ -71,7 +71,7 @@ export function LinkEditor(props: EditorProps) {
             variant={props.variant}
             disabled={props.disabled}
             ariaLabel={props.definition.name}
-            onClick={() => setEditing(true)}
+            onClick={() => !props.disabled && setEditing(true)}
           >
             <PathText path={current || ui.customFields.value.empty} stacked={inline} />
           </EditorTrigger>

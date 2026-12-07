@@ -118,6 +118,34 @@ describe('typeAccessFor', () => {
     expect(isDefaultProcessType({ code: 'task' })).toBe(true);
     expect(isDefaultProcessType({ code: 'overtime' })).toBe(false);
   });
+
+  it('видимость задач по типу (#437): project, restricted, выбранные роли и админ', async () => {
+    const { hasUnrestrictedTaskTypeAccess, taskVisibilityOf } =
+      await import('./process-type-config.js');
+    expect(taskVisibilityOf({})).toEqual({
+      mode: 'project',
+      roleIds: [],
+    });
+    const restricted = type({
+      config: {
+        ...DEFAULT_PROCESS_TYPE_CONFIG,
+        access: {
+          view: null,
+          create: null,
+          taskVisibility: 'restricted',
+          taskVisibilityRoles: [roleA],
+        },
+      },
+    });
+    expect(hasUnrestrictedTaskTypeAccess(restricted, { roleIds: [roleA], isAdmin: false })).toBe(
+      true,
+    );
+    expect(hasUnrestrictedTaskTypeAccess(restricted, { roleIds: [roleB], isAdmin: false })).toBe(
+      false,
+    );
+    expect(hasUnrestrictedTaskTypeAccess(restricted, { roleIds: [], isAdmin: true })).toBe(true);
+    expect(hasUnrestrictedTaskTypeAccess(type(), { roleIds: [], isAdmin: false })).toBe(true);
+  });
 });
 
 describe('updateProcessTypeConfigBodySchema', () => {
@@ -164,6 +192,7 @@ describe('терпимое чтение со старого API (:5173 без #4
       processTypeIds: [],
       projectTypeIds: [],
       nodeKindIds: [],
+      registryIds: [],
       employeeCard: false,
     });
     expect(
@@ -179,6 +208,7 @@ describe('терпимое чтение со старого API (:5173 без #4
       processTypeIds: [roleA],
       projectTypeIds: [],
       nodeKindIds: [],
+      registryIds: [],
       employeeCard: false,
     });
   });

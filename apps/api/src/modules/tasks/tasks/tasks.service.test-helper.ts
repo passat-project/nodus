@@ -48,14 +48,11 @@ export interface TasksServiceFixture {
     softDelete: Mock;
     reparentChildren: Mock;
   };
-  placements: { prepare: Mock; sync: Mock; topKey: Mock };
-  placementsRepo: { move: Mock; removeAllForTask: Mock };
   txRunner: { run: Mock };
   eventBus: { emit: Mock };
   catalog: { resolveType: Mock; liveStages: Mock };
-  boards: { findColumn: Mock };
   engine: { execute: Mock };
-  press: { ensureForStage: Mock; cancelForTask: Mock };
+  press: { ensureForStage: Mock; cancelForRecord: Mock };
 }
 
 export function setup(): TasksServiceFixture {
@@ -79,7 +76,6 @@ export function setup(): TasksServiceFixture {
     reparentChildren: vi.fn(),
   };
   const checklist = { createInitial: vi.fn() };
-  const placementsRepo = { move: vi.fn(), removeAllForTask: vi.fn() };
   const catalog = {
     resolveType: vi.fn().mockResolvedValue({
       id: 'type',
@@ -90,14 +86,6 @@ export function setup(): TasksServiceFixture {
       workflowId: 'wf',
     }),
     liveStages: vi.fn().mockResolvedValue([STAGE]),
-  };
-  const boards = {
-    findColumn: vi.fn().mockResolvedValue({ id: 'p-new', systemState: 'backlog' }),
-  };
-  const placements = {
-    prepare: vi.fn(),
-    sync: vi.fn(),
-    topKey: vi.fn().mockResolvedValue('k0'),
   };
   const query = {
     visibleRow: vi.fn().mockResolvedValue({
@@ -132,18 +120,15 @@ export function setup(): TasksServiceFixture {
   const txRunner = { run: vi.fn((fn: (tx: unknown) => unknown) => fn(TX)) };
   const press = {
     ensureForStage: vi.fn(async () => void 0),
-    cancelForTask: vi.fn(async () => void 0),
+    cancelForRecord: vi.fn(async () => void 0),
   };
   const service = new TasksService(
     txRunner as never,
     eventBus as never,
     repo as never,
     checklist as never,
-    placementsRepo as never,
-    boards as never,
     catalog as never,
     engine as never,
-    placements as never,
     query as never,
     mapper as never,
     profiles as never,
@@ -159,16 +144,14 @@ export function setup(): TasksServiceFixture {
     new TaskCreatePolicy(profiles as never),
     { planOnCreate: async () => ({ ok: true, issue: async () => ({}) }) } as never,
     press as never,
+    { assertCreate: vi.fn(async () => void 0) } as never,
   );
   return {
     service,
     repo,
-    placements,
-    placementsRepo,
     txRunner,
     eventBus,
     catalog,
-    boards,
     engine,
     press,
   };

@@ -34,10 +34,10 @@ export const processTypeIconSchema = z.enum([
 ]);
 export type ProcessTypeIcon = z.infer<typeof processTypeIconSchema>;
 
-/** Категория типа — сущность модуля-владельца (ADR-0024): задача (`tasks`)
- *  или письмо (`correspondence`). Неизменяема после создания: от неё зависят
- *  карточка, реестры и адаптер движка. */
-export const processCategorySchema = z.enum(['task', 'letter']);
+/** Категория типа — сущность модуля-владельца (ADR-0024, #856): задача (`tasks`),
+ *  письмо (`correspondence`) или проект (`projects`). Неизменяема после создания:
+ *  от неё зависят карточка, реестры и адаптер движка. */
+export const processCategorySchema = z.enum(['task', 'letter', 'project']);
 export type ProcessCategory = z.infer<typeof processCategorySchema>;
 
 /** Направление письма — только у категории `letter` (входящее/исходящее). */
@@ -117,11 +117,12 @@ export const processTypeBaseSchema = z.discriminatedUnion('kind', [
 export type ProcessTypeBase = z.infer<typeof processTypeBaseSchema>;
 
 /** `POST /workflows/types` — тип создаётся скрытым (`creatable=false`).
- *  Категория неизменяема; у письма обязателен `direction`. */
+ *  Категория неизменяема; у письма обязателен `direction`. Типы проектов
+ *  создаются через собственный справочник `POST /projects/types` (#856). */
 export const createProcessTypeBodySchema = z
   .object({
     name: z.string().trim().min(1).max(60),
-    category: processCategorySchema.default('task'),
+    category: z.enum(['task', 'letter']).default('task'),
     direction: letterDirectionSchema.optional(),
     icon: processTypeIconSchema,
     color: stageColorSchema,

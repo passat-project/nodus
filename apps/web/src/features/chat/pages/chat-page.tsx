@@ -147,6 +147,22 @@ export function ChatPage() {
           }),
         });
       }}
+      onBackToList={() =>
+        void navigate({
+          to: '/chat',
+          search: (prev) => ({ ...prev, thread: undefined }),
+        })
+      }
+      onTabChange={(nextTab) =>
+        void navigate({
+          to: '/chat',
+          search: (prev) => ({
+            ...prev,
+            tab: nextTab === 'chats' ? undefined : nextTab,
+            thread: undefined,
+          }),
+        })
+      }
       threadRootId={search.thread ?? null}
       onOpenThread={(rootId) =>
         void navigate({

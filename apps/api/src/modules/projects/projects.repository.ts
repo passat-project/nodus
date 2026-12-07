@@ -1,96 +1,24 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { ProjectRef } from '@nodus/contracts';
-import { NO_PORTFOLIO_FILTER, SYSTEM_FIELD_IDS } from '@nodus/contracts';
+import { isFinalState } from '@nodus/contracts';
 import { Prisma } from '../../generated/prisma/client.js';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
-import { escapeLikePattern as escapeLike } from '../../core/database/like-pattern.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
+import { findProjectsByRawSort } from './projects-sort.repository.js';
+import { buildProjectVisibleWhere } from './projects-where.helper.js';
+import {
+  projectSelect,
+  type ProjectFieldsPatch,
+  type ProjectListCursor,
+  type ProjectListFilter,
+  type ProjectRefRow,
+  type ProjectRow,
+  type ProjectWriteData,
+} from './projects.repository.types.js';
 
-/** Строка проекта для DTO и прав; участники — отдельно (mapper). */
-export const projectSelect = {
-  id: true,
-  name: true,
-  description: true,
-  color: true,
-  typeId: true,
-  portfolioId: true,
-  managerId: true,
-  assistantIds: true,
-  visibility: true,
-  status: true,
-  completedAt: true,
-  archivedAt: true,
-  startedAt: true,
-  endsAt: true,
-  customFields: true,
-  creatorId: true,
-  createdAt: true,
-  updatedAt: true,
-  type: { select: { id: true, name: true, form: true } },
-  portfolio: { select: { id: true, name: true } },
-} as const;
-
-export type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof projectSelect }>;
-
-/** Строка ссылки проекта: имя/цвет + СЫРЫЕ значения атрибутов (эффективный
- *  шифр, включая формулу типа, выводит порт ссылок — #657). */
-export interface ProjectRefRow {
-  id: string;
-  typeId: string;
-  values: Prisma.JsonValue;
-  name: string;
-  color: ProjectRef['color'];
-}
-
-/** Позиция keyset-курсора журнала: порядок (updated_at DESC, id DESC). */
-export interface ProjectListCursor {
-  at: string;
-  id: string;
-}
-
-export interface ProjectListFilter {
-  /** Проекты, где актёр участвует (любой источник); null — весь видимый срез. */
-  participantOf: string | null;
-  /** Роль для scope mine/role: источник участия (participant = task|member). */
-  roleSource: string[] | null;
-  myProjectIds: string[];
-  seeAll: boolean;
-  search?: string;
-  visibility?: 'open' | 'secret';
-  status?: 'active' | 'completed' | 'archived';
-  portfolioId?: string;
-  clientId?: string;
-  memberId?: string;
-}
-
-export interface ProjectWriteData {
-  name: string;
-  description: string;
-  color: string;
-  typeId: string;
-  portfolioId: string | null;
-  managerId: string;
-  assistantIds: Prisma.InputJsonValue;
-  visibility: string;
-  creatorId: string;
-  startedAt: Date | null;
-  endsAt: Date | null;
-  customFields: Prisma.InputJsonValue;
-}
-
-export type ProjectFieldsPatch = Partial<Omit<ProjectWriteData, 'creatorId'>> & {
-  status?: string;
-  completedAt?: Date | null;
-  archivedAt?: Date | null;
-};
-
-/** Данные управления (руководитель + помощники) для синка участников. */
-export interface ProjectManagement {
-  managerId: string;
-  assistantIds: string[];
-}
+export * from './projects.repository.types.js';
 
 /**
  * Единственная точка доступа модуля к таблице `projects` (patterns.md);
@@ -103,75 +31,71 @@ export class ProjectsRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   visibleWhere(filter: ProjectListFilter): Prisma.ProjectWhereInput {
-    const and: Prisma.ProjectWhereInput[] = [];
-    if (!filter.seeAll) {
-      const openOrMine: Prisma.ProjectWhereInput[] = [{ visibility: 'open' }];
-      if (filter.myProjectIds.length > 0) openOrMine.push({ id: { in: filter.myProjectIds } });
-      and.push({ OR: openOrMine });
-    }
-    const mine = filter.participantOf;
-    if (mine) and.push({ id: { in: filter.myProjectIds } });
-    if (mine && filter.roleSource) {
-      and.push({
-        participants: { some: { userId: mine, source: { in: filter.roleSource } } },
-      });
-    }
-    if (filter.memberId) and.push({ participants: { some: { userId: filter.memberId } } });
-    if (filter.visibility) and.push({ visibility: filter.visibility });
-    if (filter.status) and.push({ status: filter.status });
-    if (filter.portfolioId) {
-      // Сентинел `none` — папка «Без портфеля» журнала (#559): группа ещё
-      // не назначена ни одному портфелю.
-      and.push({
-        portfolioId: filter.portfolioId === NO_PORTFOLIO_FILTER ? null : filter.portfolioId,
-      });
-    }
-    // Заказчик — атрибут (Р9 #631): вкладка «Проекты» карточки контрагента.
-    if (filter.clientId) {
-      and.push({
-        customFields: { path: [SYSTEM_FIELD_IDS.projectClient], equals: filter.clientId },
-      });
-    }
-    if (filter.search) {
-      // contains маппится в LIKE: спецсимволы ввода экранированы (security
-      // #460). Шифр — атрибут (Р9 #631): поиск по нему — по JSONB-ключу
-      // системного поля, колонка code заморожена.
-      const needle = escapeLike(filter.search);
-      and.push({
-        OR: [
-          { name: { contains: needle, mode: 'insensitive' } },
-          {
-            customFields: {
-              path: [SYSTEM_FIELD_IDS.projectCode],
-              string_contains: needle,
-            },
-          },
-        ],
-      });
-    }
-    return and.length > 0 ? { AND: and } : {};
+    return buildProjectVisibleWhere(filter);
   }
 
-  /** Страница журнала (updated_at DESC, id DESC) + 1 строка — признак следующей. */
+  /**
+   * Страница журнала с серверной фильтрацией и сортировкой (#856) + 1 строка —
+   * признак следующей страницы. Дефолт `(activity, desc)` сохраняет быстрый
+   * keyset-курсор `(updated_at DESC, id DESC)`; остальные оси сортировки
+   * используют стабильный offset-курсор поверх того же `visibleWhere` (I8).
+   */
   async findPage(
     filter: ProjectListFilter,
     cursor: ProjectListCursor | null,
     limit: number,
   ): Promise<ProjectRow[]> {
     const base = this.visibleWhere(filter);
-    const baseAnd = Array.isArray(base.AND) ? base.AND : base.AND ? [base.AND] : [];
-    const where: Prisma.ProjectWhereInput = { ...base };
-    if (cursor) {
-      const at = new Date(cursor.at);
-      const keyset: Prisma.ProjectWhereInput = {
-        OR: [{ updatedAt: { lt: at } }, { updatedAt: at, id: { lt: cursor.id } }],
-      };
-      where.AND = [...baseAnd, keyset];
+    const sortBy = filter.sortBy ?? 'activity';
+    const sortDir =
+      filter.sortDir ?? (sortBy === 'activity' || sortBy === 'createdAt' ? 'desc' : 'asc');
+
+    if (sortBy === 'activity' && sortDir === 'desc') {
+      const baseAnd = Array.isArray(base.AND) ? base.AND : base.AND ? [base.AND] : [];
+      const where: Prisma.ProjectWhereInput = { ...base };
+      if (cursor?.kind === 'activity') {
+        const at = new Date(cursor.at);
+        const keyset: Prisma.ProjectWhereInput = {
+          OR: [{ updatedAt: { lt: at } }, { updatedAt: at, id: { lt: cursor.id } }],
+        };
+        where.AND = [...baseAnd, keyset];
+      }
+      return this.prisma.project.findMany({
+        select: projectSelect,
+        where,
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+      });
     }
+
+    const offset = cursor?.kind === 'offset' ? cursor.offset : 0;
+
+    if (sortBy === 'stage' || sortBy === 'code') {
+      return findProjectsByRawSort(
+        this.prisma,
+        base,
+        sortBy,
+        sortDir,
+        filter.orderedStageIds,
+        offset,
+        limit,
+      );
+    }
+
+    const orderBy: Prisma.ProjectOrderByWithRelationInput[] =
+      sortBy === 'name'
+        ? [{ name: sortDir }, { id: sortDir }]
+        : sortBy === 'createdAt'
+          ? [{ createdAt: sortDir }, { id: sortDir }]
+          : sortBy === 'endDate'
+            ? [{ endsAt: { sort: sortDir, nulls: 'last' } }, { updatedAt: 'desc' }, { id: 'desc' }]
+            : [{ updatedAt: sortDir }, { id: sortDir }];
+
     return this.prisma.project.findMany({
       select: projectSelect,
-      where,
-      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      where: base,
+      orderBy,
+      skip: offset,
       take: limit + 1,
     });
   }
@@ -216,18 +140,111 @@ export class ProjectsRepository {
     return rows.map((row) => row.id);
   }
 
-  /** Блокировка строки проекта в транзакции писателя состава
-   *  (`SELECT … FOR UPDATE`): писатель ждёт коммита смены видимости и видит
-   *  актуальное значение — гонка join/recompute/addManual с `open→secret`
-   *  закрывается (иначе ряд `joined`/`task` успевает лечь после очистки). */
+  /** Блокировка строки проекта в транзакции писателя состава или маршрута
+   *  (`SELECT … FOR UPDATE`): писатель ждёт коммита смены видимости/архива/стадии
+   *  и видит актуальное значение (защита от гонок join/recompute/transition). */
   async lockForUpdate(
     tx: TransactionClient,
     id: string,
-  ): Promise<{ id: string; visibility: string; status: string } | null> {
-    const rows = await tx.$queryRaw<{ id: string; visibility: string; status: string }[]>(
-      Prisma.sql`SELECT id, visibility, status FROM projects WHERE id = ${id}::uuid FOR UPDATE`,
+  ): Promise<{
+    id: string;
+    visibility: string;
+    status: string;
+    stageId: string;
+    systemState: string;
+    archivedAt: Date | null;
+  } | null> {
+    const rows = await tx.$queryRaw<
+      {
+        id: string;
+        visibility: string;
+        status: string;
+        stage_id: string;
+        system_state: string;
+        archived_at: Date | null;
+      }[]
+    >(
+      Prisma.sql`SELECT id, visibility, status, stage_id, system_state, archived_at FROM projects WHERE id = ${id}::uuid FOR UPDATE`,
     );
-    return rows[0] ?? null;
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      visibility: row.visibility,
+      status: row.status,
+      stageId: row.stage_id,
+      systemState: row.system_state,
+      archivedAt: row.archived_at,
+    };
+  }
+
+  /**
+   * Число проектов в каждой из указанных стадий (диалог публикации маршрута, #856).
+   * Если передан `visibleForUserId` (пользователь без `project.view_secret`), считаются
+   * только открытые проекты и секретные проекты, где он участвует.
+   */
+  async countByStages(
+    stageIds: readonly string[],
+    tx?: TransactionClient,
+    visibleForUserId?: string,
+  ): Promise<Record<string, number>> {
+    if (stageIds.length === 0) return {};
+    const rows = await (tx ?? this.prisma).project.groupBy({
+      by: ['stageId'],
+      where: {
+        stageId: { in: [...new Set(stageIds)] },
+        ...(visibleForUserId
+          ? {
+              OR: [
+                { visibility: 'open' },
+                { participants: { some: { userId: visibleForUserId } } },
+              ],
+            }
+          : {}),
+      },
+      _count: { _all: true },
+    });
+    const counts: Record<string, number> = {};
+    for (const row of rows) counts[row.stageId] = row._count._all;
+    return counts;
+  }
+
+  /** Страница id проектов указанной стадии для пачечного переноса публикации (#856). */
+  async byStagePage(
+    stageId: string,
+    afterId: string | null,
+    take: number,
+  ): Promise<{ id: string }[]> {
+    return this.prisma.project.findMany({
+      select: { id: true },
+      where: {
+        stageId,
+        ...(afterId ? { id: { gt: afterId } } : {}),
+      },
+      orderBy: { id: 'asc' },
+      take,
+    });
+  }
+
+  /**
+   * Синхронный пересчёт системной группы проектов стадии после публикации маршрута (#856):
+   * обновляет `system_state`, `completed_at` и производный `status`, не сбрасывая
+   * системный архив (`archived_at IS NOT NULL` всегда остаётся `'archived'`).
+   */
+  async restateStage(stageId: string, systemState: string): Promise<number> {
+    const final = isFinalState(systemState);
+    const derivedStatus = final ? 'completed' : 'active';
+    const updated = await this.prisma.$executeRaw(Prisma.sql`
+      UPDATE projects
+      SET
+        system_state = ${systemState},
+        status = CASE WHEN archived_at IS NOT NULL THEN 'archived' ELSE ${derivedStatus} END,
+        completed_at = CASE WHEN ${final} THEN COALESCE(completed_at, now()) ELSE NULL END,
+        state_changed_at = now()
+      WHERE stage_id = ${stageId}::uuid
+        AND system_state <> ${systemState}
+    `);
+    return Number(updated);
   }
 
   async create(data: ProjectWriteData, tx: TransactionClient): Promise<ProjectRow> {
@@ -255,8 +272,8 @@ export class ProjectsRepository {
   }
 
   /** Id проектов, где актёр участвует (любой источник). */
-  async participantProjectIds(userId: string): Promise<string[]> {
-    const rows = await this.prisma.projectParticipant.findMany({
+  async participantProjectIds(userId: string, tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).projectParticipant.findMany({
       select: { projectId: true },
       where: { userId },
       distinct: ['projectId'],
@@ -265,8 +282,8 @@ export class ProjectsRepository {
   }
 
   /** Все id открытых проектов (ветка видимости задач Р3). */
-  async openProjectIds(): Promise<string[]> {
-    const rows = await this.prisma.project.findMany({
+  async openProjectIds(tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).project.findMany({
       select: { id: true },
       where: { visibility: 'open' },
     });
@@ -274,8 +291,8 @@ export class ProjectsRepository {
   }
 
   /** Все id секретных проектов (ветка hidden Р3). */
-  async secretProjectIds(): Promise<string[]> {
-    const rows = await this.prisma.project.findMany({
+  async secretProjectIds(tx?: TransactionClient): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).project.findMany({
       select: { id: true },
       where: { visibility: 'secret' },
     });
@@ -305,19 +322,7 @@ export class ProjectsRepository {
   }
 
   /** Место счёта (#630): проекты пачкой со значениями, типом и портфелем. */
-  async numberContext(
-    ids: readonly string[],
-    tx?: TransactionClient,
-  ): Promise<
-    {
-      id: string;
-      name: string;
-      typeId: string;
-      portfolioId: string | null;
-      customFields: unknown;
-      createdAt: Date;
-    }[]
-  > {
+  async numberContext(ids: readonly string[], tx?: TransactionClient) {
     if (ids.length === 0) return [];
     return (tx ?? this.prisma).project.findMany({
       select: {
@@ -333,20 +338,7 @@ export class ProjectsRepository {
   }
 
   /** Записи-носители номера (#630): проекты отмеченных типов. */
-  async listByTypes(
-    typeIds: readonly string[],
-    tx?: TransactionClient,
-  ): Promise<
-    {
-      id: string;
-      name: string;
-      typeId: string;
-      portfolioId: string | null;
-      customFields: unknown;
-      visibility: string;
-      createdAt: Date;
-    }[]
-  > {
+  async listByTypes(typeIds: readonly string[], tx?: TransactionClient) {
     if (typeIds.length === 0) return [];
     return (tx ?? this.prisma).project.findMany({
       select: {
@@ -361,6 +353,15 @@ export class ProjectsRepository {
       where: { typeId: { in: [...new Set(typeIds)] } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
+  }
+
+  /** Id всех проектов указанного портфеля (#465). */
+  async idsByPortfolio(portfolioId: string): Promise<string[]> {
+    const rows = await this.prisma.project.findMany({
+      where: { portfolioId },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
   }
 
   /**

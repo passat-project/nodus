@@ -1,0 +1,273 @@
+import { randomUUID } from 'node:crypto';
+
+import { Inject, Injectable } from '@nestjs/common';
+import {
+  CHAT_EVENTS,
+  workflowStepMessagePayloadSchema,
+  type DomainEvent,
+  type StepMessageBlock,
+  type WorkflowStepMessagePayload,
+} from '@nodus/contracts';
+import { PinoLogger } from 'nestjs-pino';
+
+import {
+  TransactionRunner,
+  type TransactionClient,
+} from '../../../core/database/transaction-runner.js';
+import { EventBus } from '../../../core/events/event-bus.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
+import {
+  LETTER_CHAT_READER,
+  type LetterChatReader,
+} from '../../correspondence/ports/letter-chat-reader.port.js';
+import {
+  TASK_ORIGIN_READER,
+  type TaskOriginReader,
+} from '../../tasks/ports/task-origin-reader.port.js';
+import {
+  TASK_PROJECT_READER,
+  type TaskProjectReader,
+} from '../../tasks/ports/task-project-reader.port.js';
+import { ConversationsRepository } from '../conversations/conversations.repository.js';
+import { ConversationMembersRepository } from '../conversations/conversation-members.repository.js';
+import { participantRoster } from '../conversations/participant-roster.js';
+import { LetterChatService } from '../letter-chat/letter-chat.service.js';
+import { MessageDtoMapper } from '../messages/message-dto.mapper.js';
+import { MessagesWriteRepository } from '../messages/messages-write.repository.js';
+import { ProjectChatService } from '../project-chat/project-chat.service.js';
+import { VaultWriteRepository } from '../vault/vault-write.repository.js';
+import { TaskChatService } from './task-chat.service.js';
+
+/**
+ * Шаг «Написать в чат» (#634): `workflow.step_message` пишет сообщение-блок
+ * `kind='step_message'` в чат записи (`record_chat`: беседа задачи или письма)
+ * или в канал проекта записи (`project_channel`). Автор — нажавший (у
+ * правила — владелец правила), текст сообщения — текст шага, payload — данные
+ * блока (кнопка/правило и запись-источник). Итог «записи события» (#463,
+ * `attach: 'event_result'`) — цитата задачи-поручения в `eventResult` блока,
+ * снимком на момент события (порт `TASK_ORIGIN_READER`). Идемпотентность —
+ * `client_message_id` из id события: повторная доставка outbox не дублирует
+ * строку.
+ *
+ * Беседа и канал создаются лениво тем же `sync`, что у остальных блоков
+ * (запись удалена — sync вернёт null, шаг молча пропускается); автор вне
+ * состава беседы блок не пишет (канон #741) — сообщение ушло бы в чужую
+ * переписку. Пропуски пишутся warn-логом: шаг настроен, но писать некуда.
+ */
+@Injectable()
+export class WorkflowStepMessageService {
+  constructor(
+    private readonly txRunner: TransactionRunner,
+    private readonly taskChat: TaskChatService,
+    private readonly letterChat: LetterChatService,
+    private readonly projectChat: ProjectChatService,
+    private readonly writes: MessagesWriteRepository,
+    private readonly mapper: MessageDtoMapper,
+    private readonly conversations: ConversationsRepository,
+    private readonly memberships: ConversationMembersRepository,
+    private readonly vault: VaultWriteRepository,
+    private readonly eventBus: EventBus,
+    private readonly featureFlags: FeatureFlagService,
+    @Inject(TASK_PROJECT_READER) private readonly tasks: TaskProjectReader,
+    @Inject(TASK_ORIGIN_READER) private readonly origins: TaskOriginReader,
+    @Inject(LETTER_CHAT_READER) private readonly letters: LetterChatReader,
+    private readonly logger: PinoLogger,
+  ) {
+    this.logger.setContext(WorkflowStepMessageService.name);
+  }
+
+  async post(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    if (!(await this.featureFlags.isEnabled('chat'))) return;
+    const parsed = workflowStepMessagePayloadSchema.safeParse(event.payload);
+    if (!parsed.success) {
+      this.logger.warn(
+        { eventId: event.id, err: parsed.error },
+        'chat: payload шага «Написать в чат» не разобрался — сообщение не пишем',
+      );
+      return;
+    }
+    const payload = parsed.data;
+    const target = await this.conversationFor(payload);
+    if (!target) return;
+    await this.txRunner.run((tx) =>
+      this.write(tx, target.conversationId, event, payload, target.targetProjectId),
+    );
+  }
+
+  /** Беседа шага: чат записи или канал проекта (+ id целевого проекта для проверки eventResult); null — писать некуда. */
+  private async conversationFor(
+    payload: WorkflowStepMessagePayload,
+  ): Promise<{ conversationId: string; targetProjectId: string | null } | null> {
+    // Для проекта чат записи и канал проекта совпадают — пишем в канал этого проекта (#856).
+    if (payload.recordKind === 'project') {
+      const conversationId = await this.projectChat.sync(payload.recordId, payload.authorId);
+      return conversationId ? { conversationId, targetProjectId: payload.recordId } : null;
+    }
+    if (payload.to === 'record_chat') {
+      const conversationId =
+        payload.recordKind === 'task'
+          ? await this.taskChat.sync(payload.recordId, payload.authorId)
+          : await this.letterChat.sync(payload.recordId, payload.authorId);
+      if (!conversationId) {
+        this.logger.warn(
+          { recordKind: payload.recordKind, recordId: payload.recordId },
+          'chat: шаг «Написать в чат» — чата записи нет (запись удалена или без участников)',
+        );
+        return null;
+      }
+      return { conversationId, targetProjectId: null };
+    }
+    // Канал проекта: проект записи спрашиваем у владельца данных — у задачи
+    // и у письма свой read-порт (письмо проекта наружу иначе не отдаёт).
+    // Для защиты от утечки в общий канал (SEC-11) конфиденциальные записи и
+    // задачи ограниченных типов отсекаются через `publicProjectIdOf`.
+    // Fail-closed: без `publicProjectIdOf` канал проекта не публикуется (защита SEC-11).
+    const projectId =
+      payload.recordKind === 'task'
+        ? this.tasks.publicProjectIdOf
+          ? await this.tasks.publicProjectIdOf(payload.recordId)
+          : null
+        : this.letters.publicProjectIdOf
+          ? await this.letters.publicProjectIdOf(payload.recordId)
+          : null;
+    if (!projectId) {
+      this.logger.warn(
+        { recordKind: payload.recordKind, recordId: payload.recordId },
+        'chat: шаг «Написать в чат» — запись без открытого проекта или скрыта грифом/типом',
+      );
+      return null;
+    }
+    const conversationId = await this.projectChat.sync(projectId, payload.authorId);
+    return conversationId ? { conversationId, targetProjectId: projectId } : null;
+  }
+
+  private async write(
+    tx: TransactionClient,
+    conversationId: string,
+    event: DomainEvent<Record<string, unknown>>,
+    payload: WorkflowStepMessagePayload,
+    targetProjectId: string | null,
+  ): Promise<void> {
+    let authorId = payload.authorId;
+    // Тот же предохранитель, что у блоков перехода (#741): автор вне состава
+    // беседы в чужую переписку не пишет (например, шаг правила от лица
+    // сотрудника, которого в проекте записи нет).
+    let roster = await participantRoster(this.conversations, conversationId, authorId, tx);
+    // Системное правило без владельца (#463, каталог): автора-человека нет —
+    // сообщение пишется от первого участника беседы (у письма — адресат),
+    // в чужую беседу системный шаг не попадает: беседа — записи правила.
+    if (authorId === SYSTEM_AUTHOR_ID && roster.members.length > 0) {
+      authorId = roster.members[0]!.userId;
+      roster = await participantRoster(this.conversations, conversationId, authorId, tx);
+    }
+    if (!roster.isMember) {
+      this.logger.warn(
+        { recordKind: payload.recordKind, recordId: payload.recordId, authorId },
+        'chat: сообщение шага не записано — автор вне беседы',
+      );
+      return;
+    }
+    const members = roster.members;
+    const eventResult = await this.eventResultOf(payload, tx, targetProjectId);
+    const seq = await this.writes.allocateSeqs(conversationId, 1, tx);
+    const inserted = await this.writes.insertMessage(
+      {
+        id: randomUUID(),
+        conversationId,
+        seq,
+        authorId,
+        clientMessageId: `workflow-step:${event.id}`,
+        text: payload.text,
+        kind: 'step_message',
+        payload: {
+          kind: 'step_message',
+          text: payload.text,
+          buttonName: (payload.via.kind === 'step'
+            ? payload.via.buttonName
+            : payload.via.ruleName
+          ).slice(0, 60),
+          sourceKind: payload.via.sourceKind,
+          sourceId: payload.via.sourceId,
+          ...(eventResult ? { eventResult } : {}),
+        },
+        replyToId: null,
+        replySnapshot: null,
+        threadRootId: null,
+        fwd: null,
+        urgent: false,
+        mentionedUserIds: [],
+        everMentionedUserIds: [],
+        createdAt: new Date(),
+      },
+      tx,
+    );
+    if (!inserted) return; // повтор доставки: сообщение уже в ленте
+
+    await this.vault.applyMessageSent(tx, inserted, [], inserted.text);
+    await this.writes.touchLastMessageAt(conversationId, tx);
+    await this.memberships.revealHidden(conversationId, tx);
+
+    const message = await this.mapper.toFreshDto(inserted, {
+      viewerId: authorId,
+      members,
+      replyOriginal: null,
+      attachments: [],
+      tx,
+    });
+    await this.eventBus.emit(
+      tx,
+      CHAT_EVENTS.MESSAGE_SENT,
+      {
+        conversationId,
+        messageId: inserted.id,
+        seq: Number(inserted.seq),
+        authorId,
+        threadRootId: null,
+        forwarded: false,
+        urgent: false,
+        mentionedUserIds: [],
+        message,
+      },
+      { actorId: authorId, aggregateType: 'conversation', aggregateId: conversationId },
+    );
+    this.logger.info(
+      { recordKind: payload.recordKind, recordId: payload.recordId, conversationId },
+      'chat: сообщение шага записано',
+    );
+  }
+
+  /** Итог «записи события» (#463): шаг с `attach: 'event_result'` несёт
+   *  задачу, созданную из записи, — блок получает снимок её итога. Задачи
+   *  уже нет (удалена) или события нет — блок без цитаты. Потолки — контракта
+   *  блока: название 200, стадия 40. */
+  private async eventResultOf(
+    payload: WorkflowStepMessagePayload,
+    tx: TransactionClient,
+    targetProjectId: string | null,
+  ): Promise<StepMessageBlock['eventResult']> {
+    if (payload.eventRecord?.kind !== 'task') return undefined;
+    // SEC-11: при публикации в канал проекта прикрепляем итог только неконфиденциальной
+    // открытой задачи, принадлежащей ИМЕННО этому целевому проекту (защита от утечки из секретного проекта).
+    if (payload.recordKind === 'project' || payload.to === 'project_channel') {
+      const publicProjectId = this.tasks.publicProjectIdOf
+        ? await this.tasks.publicProjectIdOf(payload.eventRecord.id)
+        : null;
+      if (!publicProjectId || !targetProjectId || publicProjectId !== targetProjectId) {
+        return undefined;
+      }
+    }
+    const snapshot = await this.origins.resultSnapshot(payload.eventRecord.id, tx);
+    if (!snapshot) return undefined;
+    return {
+      taskId: snapshot.taskId,
+      number: snapshot.number,
+      title: snapshot.title.slice(0, 200),
+      stageName: snapshot.stageName.slice(0, 40),
+      outcome: snapshot.outcome,
+      text: snapshot.text,
+    };
+  }
+}
+
+/** Системный актор правил без владельца (`workflow-rules.worker.ts`). */
+const SYSTEM_AUTHOR_ID = '00000000-0000-0000-0000-000000000000';

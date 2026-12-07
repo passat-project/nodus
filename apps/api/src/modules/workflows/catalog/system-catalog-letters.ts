@@ -1,76 +1,196 @@
-import { Permission, type TransitionForm } from '@nodus/contracts';
-
+/* eslint-disable nodus-internal/max-lines-warn -- каталог писем (#463): маршруты входящего, информационного и исходящего письма — кнопки, окна, гейты, действия и правила; словарь стадий и условий — system-catalog-letters-shared.ts */
 import { commentWindow } from './catalog-forms.js';
 import { LETTER_CATALOG_REVISION } from './catalog-revisions.js';
-import type { CatalogProcessType, CatalogStage, CatalogWorkflow } from './system-catalog.js';
+import {
+  ACQUAINTED,
+  ACQUAINTING,
+  AWAITING_CLOSE,
+  CLOSED_ANSWERED,
+  CLOSED_NO_ANSWER,
+  DISTRIBUTING,
+  INCOMING_TYPE_REF,
+  IN_WORK,
+  NEW,
+  NOT_REGISTERED,
+  ON_RESOLUTION,
+  REGISTERED_BY_MISTAKE,
+  REGISTRATION_WINDOW,
+  RESOLVER_IS_ACTOR,
+  TEMPLATE,
+  catalogAdmin,
+  fieldsWindow,
+  letterAt,
+  notifyRoles,
+  registerPermission,
+  requireFields,
+  requireRecords,
+  role,
+} from './system-catalog-letters-shared.js';
+import { OUTGOING_WORKFLOW } from './system-catalog-letters-outgoing.js';
+import type {
+  CatalogAction,
+  CatalogProcessType,
+  CatalogRule,
+  CatalogStep,
+  CatalogWorkflow,
+} from './system-catalog.js';
 
 /**
- * Каталог писем (#55, Р5): заготовки маршрутов входящего и исходящего.
- * Коды стадий и кнопок стабильны — на них ссылаются #463 (резолюция) и #464
- * (исходящие). Ревизия каталога писем своя (1): правка писем в #463/#464 не
- * поднимает версии маршрутов задач, а ревизия задач не перезасевает письма.
+ * Каталог писем (#55, Р5; ревизия 3 — входящие #463, ревизия 4 — сбор
+ * отметок «Ознакомлен», ревизия 11 — второй входящий тип «Информационное
+ * письмо» #463): маршрут входящего с
+ * резолюцией, поручениями, ознакомлением и итогами; маршрут информационного
+ * (ознакомление без поручений); исходящее — заготовка
+ * до #464. Коды стадий и кнопок стабильны: на них ссылаются шаги, правила и
+ * проверки каталога. Стадии, условия, окна, гейты и шаги — словарь
+ * `system-catalog-letters-shared.ts`.
  *
- * Маршрут намеренно минимален (O5): регистрация — условие-право
- * `correspondence.register`, без ролей-держателей (O2 — таблица держателей
- * появится в #463 вместе с первой кнопкой ожидания).
+ * Маршрут входящего — чистая настройка ядра (ADR-0027 «Дополнение (16.11)»,
+ * `core-recipes.md` «Входящее письмо»): кнопки резолюции жмёт адресат,
+ * расписывание — исполнитель письма и расписавший, закрытие — расписавший.
+ * Содержимое сверх стадий и кнопок (шаблон «Поручение», действия, правила)
+ * живёт в `catalog-content.ts`, засев — `catalog-seed.ts`, ссылки по кодам
+ * (`@stage:`, `@transition:`, `@template:`, `@type:`) — `catalog-refs.ts`.
  */
 
 /** Коды серий нумерации писем (создаёт каталог, `NumberSeries`); правило
  *  серии — «общий разрез, каждый год, префикс-ГГГГ/N» (#630, посев и
- *  backfill миграции идентичны). */
+ *  backfill миграции идентичны). Серия «Вх» одна на оба входящих типа. */
 export const LETTER_SERIES = {
   incoming: { code: 'letter-incoming', prefix: 'Вх', name: 'Входящие письма' },
   outgoing: { code: 'letter-outgoing', prefix: 'Исх', name: 'Исходящие письма' },
 } as const;
 
-const registerPermission = {
-  kind: 'permission',
-  permission: Permission.CORRESPONDENCE_REGISTER,
-} as const;
+/** «+ Поручение» (#463): одна задача по шаблону «Поручение», форма создания
+ *  типа — в окне действия (шаг с `form: true`), защита от повтора снята:
+ *  поручений у письма сколько угодно. */
+const addAssignment = (id: string): CatalogStep => ({
+  kind: 'create_tasks',
+  id,
+  templateId: TEMPLATE,
+  place: { kind: 'same_folder' },
+  mode: { kind: 'single' },
+  untilClosed: false,
+  form: true,
+});
 
-/** Окно регистрации: ввод реквизитов; номер выдаёт пост-действие. */
-const REGISTRATION_WINDOW: TransitionForm = {
-  enabled: true,
-  sections: [{ kind: 'registration' }],
-};
+const INCOMING_ACTIONS: CatalogAction[] = [
+  {
+    code: 'add_assignment',
+    name: 'Создать поручение',
+    stage: 'distributing',
+    display: 'button',
+    rules: { conditions: [role('executor', 'resolver')] },
+    steps: [addAssignment('add_assignment')],
+  },
+  {
+    code: 'add_assignment_in_work',
+    name: 'Создать поручение',
+    stage: 'in_work',
+    display: 'button',
+    rules: { conditions: [role('executor', 'resolver')] },
+    steps: [addAssignment('add_assignment_in_work')],
+  },
+  {
+    code: 'transfer',
+    name: 'Передать другому руководителю',
+    stage: 'on_resolution',
+    display: 'button',
+    rules: { conditions: [role('addressee', 'registrar')] },
+    steps: [notifyRoles(['addressee'], 'Вам передано письмо')],
+    form: {
+      enabled: true,
+      sections: [
+        { kind: 'fields', fields: ['addressee'] },
+        { kind: 'comment', label: 'Комментарий', required: false },
+      ],
+    },
+  },
+  {
+    code: 'change_executor',
+    name: 'Сменить исполнителя письма',
+    stage: 'distributing',
+    display: 'button',
+    rules: { conditions: [role('resolver')] },
+    form: fieldsWindow('executor'),
+  },
+];
 
-const NEW: CatalogStage = {
-  code: 'new',
-  name: 'Новое',
-  color: 'neutral',
-  systemState: 'backlog',
-  isInitial: true,
-};
-
-const ON_RESOLUTION: CatalogStage = {
-  code: 'on_resolution',
-  name: 'На резолюции',
-  color: 'info',
-  systemState: 'active',
-};
-
-const NOT_REGISTERED: CatalogStage = {
-  code: 'not_registered',
-  name: 'Не зарегистрировано',
-  color: 'neutral',
-  systemState: 'closed',
-  outcome: 'cancelled',
-};
-
-const REGISTERED_BY_MISTAKE: CatalogStage = {
-  code: 'registered_by_mistake',
-  name: 'Ошибочно зарегистрировано',
-  color: 'danger',
-  systemState: 'closed',
-  outcome: 'cancelled',
-};
+const INCOMING_RULES: CatalogRule[] = [
+  {
+    code: 'assignment_result_to_chat',
+    name: 'Итог поручения в чат',
+    event: { kind: 'created_closed' },
+    steps: [
+      {
+        kind: 'post_message',
+        to: 'record_chat',
+        text: { kind: 'text', text: 'Поручение получило итог' },
+        attach: 'event_result',
+      },
+    ],
+  },
+  {
+    code: 'all_assignments_done',
+    name: 'Все поручения с итогом',
+    event: { kind: 'created_closed' },
+    conditions: [
+      letterAt('in_work'),
+      {
+        kind: 'records',
+        query: {
+          subject: { kind: 'created_from_this' },
+          where: [{ kind: 'system_state', state: 'closed' }],
+          quantifier: 'all',
+        },
+      },
+    ],
+    steps: [
+      {
+        kind: 'transition',
+        target: { subject: { kind: 'self' } },
+        to: {
+          kind: 'button',
+          typeId: INCOMING_TYPE_REF,
+          transitionId: '@transition:auto_awaiting',
+        },
+      },
+      notifyRoles(['resolver'], 'Письмо ждёт закрытия'),
+    ],
+  },
+  {
+    code: 'assignment_reopened',
+    name: 'Поручение вернулось в работу',
+    event: { kind: 'created_reopened' },
+    conditions: [letterAt('awaiting_close')],
+    steps: [
+      {
+        kind: 'transition',
+        target: { subject: { kind: 'self' } },
+        to: { kind: 'button', typeId: INCOMING_TYPE_REF, transitionId: '@transition:auto_back' },
+      },
+    ],
+  },
+];
 
 const INCOMING_WORKFLOW: CatalogWorkflow = {
   code: 'letter.incoming',
   name: 'Входящее письмо',
   kind: 'letter',
   revision: LETTER_CATALOG_REVISION,
-  stages: [NEW, ON_RESOLUTION, NOT_REGISTERED, REGISTERED_BY_MISTAKE],
+  stages: [
+    NEW,
+    ON_RESOLUTION,
+    DISTRIBUTING,
+    IN_WORK,
+    AWAITING_CLOSE,
+    ACQUAINTING,
+    CLOSED_ANSWERED,
+    CLOSED_NO_ANSWER,
+    ACQUAINTED,
+    NOT_REGISTERED,
+    REGISTERED_BY_MISTAKE,
+  ],
   transitions: [
     {
       code: 'register',
@@ -81,7 +201,10 @@ const INCOMING_WORKFLOW: CatalogWorkflow = {
       rules: { conditions: [registerPermission] },
       form: REGISTRATION_WINDOW,
       // Номер выдаёт движок в той же транзакции (Р1/O8).
-      postFunctions: [{ kind: 'assign_number' }],
+      steps: [
+        { kind: 'assign_number' },
+        notifyRoles(['addressee'], 'Поступило письмо на резолюцию'),
+      ],
     },
     {
       code: 'close_unregistered',
@@ -103,41 +226,264 @@ const INCOMING_WORKFLOW: CatalogWorkflow = {
       rules: { conditions: [registerPermission] },
       form: commentWindow('Причина', true),
     },
-  ],
-};
-
-const DRAFT: CatalogStage = {
-  code: 'draft',
-  name: 'Черновик',
-  color: 'neutral',
-  systemState: 'backlog',
-  isInitial: true,
-};
-
-const CANCELLED: CatalogStage = {
-  code: 'cancelled',
-  name: 'Отменено',
-  color: 'danger',
-  systemState: 'closed',
-  outcome: 'cancelled',
-};
-
-const OUTGOING_WORKFLOW: CatalogWorkflow = {
-  code: 'letter.outgoing',
-  name: 'Исходящее письмо',
-  kind: 'letter',
-  revision: LETTER_CATALOG_REVISION,
-  stages: [DRAFT, CANCELLED],
-  transitions: [
     {
-      code: 'cancel',
-      name: 'Отменить',
-      from: null,
-      to: 'cancelled',
+      code: 'to_execution',
+      name: 'На исполнение',
+      from: 'on_resolution',
+      to: 'distributing',
+      display: 'primary',
+      rules: {
+        conditions: [role('addressee')],
+        validators: [requireFields('resolution', 'executor')],
+      },
+      steps: [RESOLVER_IS_ACTOR, notifyRoles(['executor'], 'Распишите поручения')],
+      form: fieldsWindow('resolution', 'executor', 'deadline', 'project', 'observers'),
+    },
+    {
+      code: 'distribute_now',
+      name: 'Расписать сразу',
+      from: 'on_resolution',
+      to: 'in_work',
+      display: 'button',
+      rules: {
+        conditions: [role('addressee')],
+        validators: [
+          requireFields('resolution'),
+          requireRecords('У письма указан проект', { kind: 'project' }),
+        ],
+      },
+      // Расписавший — нажавший; исполнитель письма он НЕ становится (вердикт
+      // владельца 07.12: руководитель исполнителем письма не бывает) —
+      // ответственного за письмо можно указать в окне, не обязательно.
+      steps: [
+        RESOLVER_IS_ACTOR,
+        {
+          kind: 'create_tasks',
+          id: 'distribute_now',
+          templateId: TEMPLATE,
+          place: { kind: 'same_folder' },
+          // «Расписать сразу» (#463): строки поручений в окне — название,
+          // исполнитель и срок на строку, по задаче на строку.
+          mode: { kind: 'rows' },
+          untilClosed: false,
+        },
+      ],
+      form: fieldsWindow('resolution', 'executor', 'deadline', 'project', 'observers'),
+    },
+    {
+      code: 'for_acquaintance',
+      name: 'Для ознакомления',
+      from: 'on_resolution',
+      to: 'acquainting',
+      display: 'button',
+      rules: { conditions: [role('addressee')], validators: [requireFields('readers')] },
+      steps: [RESOLVER_IS_ACTOR, notifyRoles(['reader'], 'Ознакомьтесь с письмом')],
+      form: fieldsWindow('readers'),
+    },
+    {
+      code: 'assignments_done',
+      name: 'Поручения расписаны',
+      from: 'distributing',
+      to: 'in_work',
+      display: 'primary',
+      rules: {
+        conditions: [role('executor')],
+        validators: [
+          requireRecords('У письма указан проект', { kind: 'project' }),
+          requireRecords('Есть хотя бы одно поручение', { kind: 'created_from_this' }),
+        ],
+      },
+    },
+    {
+      code: 'no_assignments',
+      name: 'Поручения не требуются',
+      from: 'distributing',
+      to: 'awaiting_close',
+      display: 'button',
+      rules: { conditions: [role('executor')] },
+      steps: [notifyRoles(['resolver'], 'Поручения не требуются')],
+      form: commentWindow('Причина', true),
+    },
+    {
+      code: 'return_to_resolver',
+      name: 'Вернуть руководителю',
+      from: 'distributing',
+      to: 'on_resolution',
+      display: 'button',
+      rules: { conditions: [role('executor')] },
+      steps: [notifyRoles(['addressee'], 'Письмо вернули на резолюцию')],
+      form: commentWindow('Причина', true),
+    },
+    {
+      code: 'close_answered',
+      name: 'Закрыто: ответ направлен',
+      from: 'awaiting_close',
+      to: 'closed_answered',
+      display: 'primary',
+      rules: {
+        conditions: [role('resolver')],
+        validators: [requireRecords('Есть зарегистрированный ответ', { kind: 'replies' })],
+      },
+    },
+    {
+      code: 'close_no_answer',
+      name: 'Отработано без ответа',
+      from: 'awaiting_close',
+      to: 'closed_no_answer',
+      display: 'button',
+      rules: { conditions: [role('resolver')] },
+      form: commentWindow('Причина', true),
+    },
+    {
+      code: 'reopen',
+      name: 'Вернуть в работу',
+      from: 'awaiting_close',
+      to: 'distributing',
+      display: 'button',
+      rules: { conditions: [role('resolver')] },
+      steps: [notifyRoles(['executor'], 'Распишите поручения')],
+      form: commentWindow('Причина', true),
+    },
+    {
+      // Служебное закрытие расписавшего на «В работе» (#463): письмо можно
+      // закрыть, не дожидаясь всех итогов поручений.
+      code: 'close_answered_in_work',
+      name: 'Закрыто: ответ направлен',
+      from: 'in_work',
+      to: 'closed_answered',
+      display: 'button',
+      intent: 'service',
+      rules: {
+        conditions: [role('resolver')],
+        validators: [requireRecords('Есть зарегистрированный ответ', { kind: 'replies' })],
+      },
+    },
+    {
+      code: 'close_no_answer_in_work',
+      name: 'Отработано без ответа',
+      from: 'in_work',
+      to: 'closed_no_answer',
+      display: 'button',
+      intent: 'service',
+      rules: { conditions: [role('resolver')] },
+      form: commentWindow('Причина', true),
+    },
+    {
+      // Кнопка правила «Все поручения с итогом»: жмёт автоматика.
+      code: 'auto_awaiting',
+      name: 'Ждёт закрытия',
+      from: 'in_work',
+      to: 'awaiting_close',
       display: 'menu',
       intent: 'service',
-      rules: { conditions: [{ kind: 'role_in', roles: ['author'] }] },
-      form: commentWindow('Причина отмены', true),
+      rules: { conditions: [catalogAdmin] },
+    },
+    {
+      // Кнопка правила «Поручение вернулось в работу»: жмёт автоматика.
+      code: 'auto_back',
+      name: 'Вернуть в работу',
+      from: 'awaiting_close',
+      to: 'in_work',
+      display: 'menu',
+      intent: 'service',
+      rules: { conditions: [catalogAdmin] },
+    },
+    {
+      code: 'acquainted',
+      name: 'Ознакомлен',
+      from: 'acquainting',
+      to: 'acquainted',
+      display: 'primary',
+      rules: { conditions: [role('reader')] },
+      // Сбор отметок (#434): жмёт каждый получатель ознакомления, кворум
+      // «все», одновременно. Автор письма не исключается: отметку ставит
+      // тот, кого ознакомили, а не тот, кто отправил.
+      press: {
+        sources: [{ kind: 'role', roles: ['reader'] }],
+        quorum: { kind: 'all' },
+        order: 'parallel',
+        excludeAuthor: false,
+      },
+    },
+  ],
+  actions: INCOMING_ACTIONS,
+  rules: INCOMING_RULES,
+};
+
+/**
+ * Информационное письмо (#463) — второй входящий тип: письмо только для
+ * ознакомления. Регистрация и отмены канцелярии те же, что у входящего;
+ * резолюции-поручений нет — адресат сразу отправляет письмо на ознакомление
+ * («Ознакомить»), получатели ставят отметку «Ознакомлен» сбором (#434).
+ * Серия нумерации — общая с входящим (`LETTER_SERIES.incoming`): номеров
+ * «Вх-ГГГГ/N» на направление один счётчик.
+ */
+const INCOMING_INFO_WORKFLOW: CatalogWorkflow = {
+  code: 'letter.incoming_info',
+  name: 'Информационное письмо',
+  kind: 'letter',
+  revision: LETTER_CATALOG_REVISION,
+  stages: [NEW, ON_RESOLUTION, ACQUAINTING, ACQUAINTED, NOT_REGISTERED, REGISTERED_BY_MISTAKE],
+  transitions: [
+    {
+      code: 'register',
+      name: 'Зарегистрировать',
+      from: 'new',
+      to: 'on_resolution',
+      display: 'primary',
+      rules: { conditions: [registerPermission] },
+      form: REGISTRATION_WINDOW,
+      // Номер выдаёт движок в той же транзакции — серия «Вх» общая с входящим.
+      steps: [
+        { kind: 'assign_number' },
+        notifyRoles(['addressee'], 'Поступило письмо на резолюцию'),
+      ],
+    },
+    {
+      code: 'close_unregistered',
+      name: 'Закрыть без регистрации',
+      from: 'new',
+      to: 'not_registered',
+      display: 'button',
+      intent: 'service',
+      rules: { conditions: [registerPermission] },
+      form: commentWindow('Причина', true),
+    },
+    {
+      code: 'cancel_registration',
+      name: 'Отменить регистрацию',
+      from: 'on_resolution',
+      to: 'registered_by_mistake',
+      display: 'menu',
+      intent: 'service',
+      rules: { conditions: [registerPermission] },
+      form: commentWindow('Причина', true),
+    },
+    {
+      code: 'to_acquaint',
+      name: 'Ознакомить',
+      from: 'on_resolution',
+      to: 'acquainting',
+      display: 'primary',
+      rules: { conditions: [role('addressee')], validators: [requireFields('readers')] },
+      steps: [RESOLVER_IS_ACTOR, notifyRoles(['reader'], 'Ознакомьтесь с письмом')],
+      form: fieldsWindow('readers', 'deadline'),
+    },
+    {
+      code: 'acquainted',
+      name: 'Ознакомлен',
+      from: 'acquainting',
+      to: 'acquainted',
+      display: 'primary',
+      rules: { conditions: [role('reader')] },
+      // Сбор отметок (#434): жмёт каждый получатель ознакомления, кворум
+      // «все», одновременно — как у входящего.
+      press: {
+        sources: [{ kind: 'role', roles: ['reader'] }],
+        quorum: { kind: 'all' },
+        order: 'parallel',
+        excludeAuthor: false,
+      },
     },
   ],
 };
@@ -151,6 +497,20 @@ const INCOMING_TYPE: CatalogProcessType = {
   color: 'info',
   description: 'Входящая корреспонденция: регистрация и резолюция',
   sortOrder: 10,
+  numbering: LETTER_SERIES.incoming,
+};
+
+/** Второй входящий тип (#463): письмо только для ознакомления — без
+ *  резолюции-поручений; серия нумерации общая с входящим. */
+const INCOMING_INFO_TYPE: CatalogProcessType = {
+  code: 'letter-incoming-info',
+  name: 'Информационное письмо',
+  category: 'letter',
+  direction: 'incoming',
+  icon: 'messages-square',
+  color: 'info',
+  description: 'Информационная корреспонденция: ознакомление без поручений',
+  sortOrder: 12,
   numbering: LETTER_SERIES.incoming,
 };
 
@@ -172,5 +532,6 @@ export const LETTER_CATALOG_PROCESS_TYPES: readonly {
   workflow: CatalogWorkflow;
 }[] = [
   { type: INCOMING_TYPE, workflow: INCOMING_WORKFLOW },
+  { type: INCOMING_INFO_TYPE, workflow: INCOMING_INFO_WORKFLOW },
   { type: OUTGOING_TYPE, workflow: OUTGOING_WORKFLOW },
 ];

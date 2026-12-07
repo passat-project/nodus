@@ -12,6 +12,7 @@ import {
   defaultCreationForm,
   isCreationValueFilled,
   missingCreateFields,
+  pastDateCreateFields,
   requiredCreateKeys,
   typeAccessFor,
   creationSlots,
@@ -158,6 +159,13 @@ export function prepareCreateBody(
       typeId: type.id,
       fields: missing,
       reason: 'create',
+    });
+  }
+  const pastDates = pastDateCreateFields(form, body);
+  if (pastDates.length > 0) {
+    return fail(422, ErrorCode.PROCESS_TYPE_DATE_IN_PAST, {
+      typeId: type.id,
+      fields: pastDates,
     });
   }
   return { ok: true, value: body };

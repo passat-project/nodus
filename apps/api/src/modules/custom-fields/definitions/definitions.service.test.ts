@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CUSTOM_FIELD_LIMITS, ErrorCode, Permission } from '@nodus/contracts';
+import { CUSTOM_FIELD_LIMITS, ErrorCode, OUTGOING_FIELD_IDS, Permission } from '@nodus/contracts';
 
 import { makeService, ROW } from './definitions-service.test-kit.js';
 
@@ -255,5 +255,17 @@ describe('DefinitionsService.update: формулы мест (Г-1 #632)', () =>
     const { service, bindingFormulas } = makeService();
     await service.update(ROW.id, { name: 'Новое имя' } as never, 'actor-1');
     expect(bindingFormulas.applyWithinTx).not.toHaveBeenCalled();
+  });
+
+  it('remove запрещает удаление системных атрибутов исходящих писем (BIZ-14)', async () => {
+    const { service, definitions } = makeService();
+    definitions.findById.mockResolvedValue({
+      ...ROW,
+      id: OUTGOING_FIELD_IDS.approvers,
+    });
+    await expect(service.remove(OUTGOING_FIELD_IDS.approvers, 'actor-1')).rejects.toMatchObject({
+      code: ErrorCode.CONFLICT,
+    });
+    expect(definitions.remove).not.toHaveBeenCalled();
   });
 });

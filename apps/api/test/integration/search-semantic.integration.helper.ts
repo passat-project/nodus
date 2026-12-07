@@ -135,12 +135,20 @@ export async function seedSemanticFixture(
   await prisma.user.createMany({
     data: [mkUser(aliceId, 'Алиса', alice.email), mkUser(bobId, 'Боб', `bob-${run}@nodus.test`)],
   });
-  await prisma.projectType.create({ data: { id: projectTypeId, name: `Тип ${run}` } });
+  await prisma.projectType.create({
+    data: {
+      id: projectTypeId,
+      name: `Тип ${run}`,
+      workflowId: '51000000-0000-4000-8000-000000000001',
+    },
+  });
   await prisma.project.create({
     data: {
       id: projectSecret,
       name: `Секретный проект ${run}`,
       typeId: projectTypeId,
+      workflowId: '51000000-0000-4000-8000-000000000001',
+      stageId: '51000000-0000-4000-8100-000000000001',
       managerId: bobId,
       creatorId: bobId,
       visibility: 'secret',

@@ -6,6 +6,7 @@ import { Button } from '@nodus/ui/components/button';
 import type { DataTableField } from '../../../shared/views/data-table.js';
 import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import type { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
 import { ViewSettings } from '../../../shared/views/view-settings.js';
 import { StructureHeader } from './structure-header.js';
@@ -47,6 +48,8 @@ export function EmployeesPageHeader({
   onPickDepartment: (id: string) => void;
   onPickEmployee: (user: UserListItem) => void;
 }) {
+  const isMobile = useIsMobile();
+
   if (structure) {
     return (
       <StructureHeader
@@ -64,8 +67,22 @@ export function EmployeesPageHeader({
     );
   }
 
+  if (isMobile) {
+    return (
+      <div className="shrink-0">
+        <ListToolbar
+          className="min-w-0 flex-1"
+          toolbar={toolbar}
+          defs={filterDefs}
+          mobileJournal
+          mobileCount={staffCount}
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="flex h-14 shrink-0 items-center gap-3 pl-6">
+    <div className="flex h-14 shrink-0 items-center gap-3 pr-0 pl-6">
       <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
         {ui.employees.title}
         <span className="ml-2 align-middle font-mono text-label-lg font-normal text-muted-foreground tabular-nums">

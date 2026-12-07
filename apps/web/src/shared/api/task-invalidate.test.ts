@@ -46,7 +46,7 @@ describe('invalidateAfterTaskMutation (#1051): одна правка — оди�
   const collected = (spy: MockInstance<Invalidate>): Filters[] =>
     spy.mock.calls.map(([filters]) => (filters ?? {}) as Filters);
 
-  it('деталь, переходы и действия перезапрашиваются сразу; доски, журнал и ветки — только помечаются', () => {
+  it('деталь, переходы, действия и счётчики перезапрашиваются сразу; доски, журнал и ветки — только помечаются', () => {
     const client = new QueryClient();
     const spy = vi.spyOn(client, 'invalidateQueries');
     invalidateAfterTaskMutation(client, 't1');
@@ -55,6 +55,7 @@ describe('invalidateAfterTaskMutation (#1051): одна правка — оди�
     expect(keys).toContainEqual(tasksKeys.detail('t1'));
     expect(keys).toContainEqual(tasksKeys.transitions('t1'));
     expect(keys).toContainEqual(tasksKeys.actions('t1'));
+    expect(keys).toContainEqual(tasksKeys.counters());
     const staleOnly = (key: readonly unknown[]) =>
       calls.some(
         (f) => JSON.stringify(f.queryKey) === JSON.stringify(key) && f.refetchType === 'none',
@@ -62,13 +63,18 @@ describe('invalidateAfterTaskMutation (#1051): одна правка — оди�
     expect(staleOnly(tasksKeys.kanbanAll())).toBe(true);
     expect(staleOnly(tasksKeys.listPages())).toBe(true);
     expect(staleOnly(tasksKeys.branchAll())).toBe(true);
-    // Широкие ключи сразу не перезапрашиваются: только точечные (3+ сегмента).
-    expect(
-      calls.filter((f) => f.refetchType !== 'none').every((f) => (f.queryKey?.length ?? 0) >= 3),
-    ).toBe(true);
+    // Сразу перезапрашиваются только точечные ключи карточки и счётчик рейки (без широких досок/журналов).
+    const immediateKeys = calls
+      .filter((f) => f.refetchType !== 'none')
+      .map((f) => JSON.stringify(f.queryKey));
+    expect(immediateKeys).toEqual([
+      JSON.stringify(tasksKeys.detail('t1')),
+      JSON.stringify(tasksKeys.transitions('t1')),
+      JSON.stringify(tasksKeys.actions('t1')),
+      JSON.stringify(tasksKeys.counters()),
+    ]);
     // Каталоги стадий и агрегаты узлов правка имени не трогает.
     expect(keys).not.toContainEqual(tasksKeys.stages());
-    expect(keys).not.toContainEqual(tasksKeys.personalStages());
     expect(keys).not.toContainEqual(projectsKeys.structures());
   });
 
@@ -82,7 +88,7 @@ describe('invalidateAfterTaskMutation (#1051): одна правка — оди�
     });
     const keys = collected(spy).map((f) => f.queryKey);
     expect(keys).toContainEqual(tasksKeys.stages());
-    expect(keys).toContainEqual(tasksKeys.personalStages());
+    expect(keys).toContainEqual(tasksKeys.counters());
     expect(keys).toContainEqual(projectsKeys.structures());
   });
 

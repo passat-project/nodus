@@ -16,6 +16,15 @@ export interface StageRow extends StageDef {
   sortOrder: number;
   isInitial: boolean;
   outcome: string | null;
+  /** «Результат выдан» (#635, §11). */
+  resultIssued: boolean;
+  /** Поля «только чтение» на этом статусе (#557). */
+  readOnlyFields?: string[];
+}
+
+/** Безопасное чтение списка ключей «только чтение» стадии из JSONB. */
+export function parseReadOnlyFields(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
 }
 
 export interface LoadedWorkflow {
@@ -33,10 +42,11 @@ export interface ActionDef {
   /** null — «в любом статусе». */
   stageId: string | null;
   display: TransitionDisplay;
+  /** Смысл действия (#438/#633): action (ждёт нажатия) | service. */
+  intent?: WorkflowTransitionIntent;
   sortOrder: number;
   rules: ReturnType<typeof parseRules>;
   form: ReturnType<typeof parseForm>;
-  steps: unknown;
 }
 
 /**
@@ -69,7 +79,7 @@ export class WorkflowRepository {
     ]);
     return {
       id: workflowId,
-      stages,
+      stages: stages.map((s) => ({ ...s, readOnlyFields: parseReadOnlyFields(s.readOnlyFields) })),
       transitions: transitions.map((t) => ({
         id: t.id,
         name: t.name,
@@ -87,10 +97,10 @@ export class WorkflowRepository {
         name: a.name,
         stageId: a.stageId,
         display: a.display as TransitionDisplay,
+        intent: (a.intent === 'action' ? 'action' : 'service') as WorkflowTransitionIntent,
         sortOrder: a.sortOrder,
         rules: parseRules(a.rules),
         form: parseForm(a.form),
-        steps: a.steps,
       })),
     };
   }
@@ -114,6 +124,7 @@ export class WorkflowRepository {
     publishedById: string | null;
     layout: unknown;
     creation: unknown;
+    rules: unknown;
   } | null> {
     return (tx ?? this.prisma).workflow.findUnique({
       where: { id: workflowId },
@@ -124,6 +135,7 @@ export class WorkflowRepository {
         publishedById: true,
         layout: true,
         creation: true,
+        rules: true,
       },
     });
   }
@@ -146,6 +158,16 @@ export class WorkflowRepository {
   findStages(workflowId: string, tx?: TransactionClient) {
     return (tx ?? this.prisma).workflowStage.findMany({
       where: { workflowId, archivedAt: null },
+      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  /** Живые стадии набора маршрутов одним запросом (#435: флаги предикатов
+   *  списков — по всем живым типам категории). */
+  findStagesOfWorkflows(workflowIds: readonly string[], tx?: TransactionClient) {
+    if (workflowIds.length === 0) return Promise.resolve([]);
+    return (tx ?? this.prisma).workflowStage.findMany({
+      where: { workflowId: { in: [...new Set(workflowIds)] }, archivedAt: null },
       orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
     });
   }
@@ -225,7 +247,13 @@ export class WorkflowRepository {
   }
 
   async categoryOf(workflowId: string, tx?: TransactionClient): Promise<ProcessCategory> {
-    const entry = await (tx ?? this.prisma).workflowSchemeEntry.findFirst({
+    const db = tx ?? this.prisma;
+    const wf = await db.workflow.findUnique({
+      where: { id: workflowId },
+      select: { kind: true },
+    });
+    if (wf?.kind === 'project' || wf?.kind === 'letter') return wf.kind;
+    const entry = await db.workflowSchemeEntry.findFirst({
       where: { workflowId },
       orderBy: { processTypeId: 'asc' },
       select: { processType: { select: { category: true } } },

@@ -56,7 +56,6 @@ function setup(removed = 1, opts: { required?: string[]; left?: number } = {}) {
   const service = new ParticipantsService(
     { run: (fn: (tx: unknown) => unknown) => fn(TX) } as never,
     { emit: vi.fn() } as never,
-    { prepare: vi.fn(), sync: vi.fn() } as never,
     query as never,
     { assertActiveUsers: vi.fn() } as never,
     tasksRepo as never,
@@ -76,7 +75,7 @@ describe('ParticipantsService', () => {
     ).rejects.toMatchObject({ code: ErrorCode.CONFLICT });
     await service.add(user('alice'), 't1', { userId: 'alice', role: 'coexecutor' });
     expect(repo.assignRole).toHaveBeenCalledWith(TX, 't1', 'alice', 'coexecutor');
-    expect(press.syncAdded).toHaveBeenCalledWith(TX, 't1', 'alice');
+    expect(press.syncAdded).toHaveBeenCalledWith(TX, 'task', 't1', 'alice');
   });
 
   it('ответственный участником — конфликт', async () => {
@@ -133,6 +132,7 @@ describe('ParticipantsService: обязательные участники (#432
     await service.remove(user('alice'), 't1', 'dave');
     expect(press.syncRemoved).toHaveBeenCalledWith(
       TX,
+      'task',
       't1',
       ['dave'],
       expect.objectContaining({ id: 'alice' }),
@@ -184,7 +184,6 @@ describe('ParticipantsService: замок состава (#496, Р4)', () => {
     const service = new ParticipantsService(
       { run: (fn: (tx: unknown) => unknown) => fn(TX) } as never,
       { emit: vi.fn() } as never,
-      { prepare: vi.fn(), sync: vi.fn() } as never,
       { visibleRow: vi.fn().mockResolvedValue(task), detail: vi.fn() } as never,
       { assertActiveUsers: vi.fn() } as never,
       tasksRepo as never,

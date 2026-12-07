@@ -56,7 +56,7 @@ export interface FieldDraft {
   modifier: boolean;
   name: string;
   hint: string;
-  settings: Pick<CustomFieldSettings, 'precision' | 'currencyId'>;
+  settings: Pick<CustomFieldSettings, 'precision' | 'currencyId' | 'registryId'>;
   /** Режим умолчания не-списка: «Значение» без выбранного значения — ещё
    *  не умолчание (сохранится как «нет»). */
   defaultMode: DefaultMode;
@@ -146,6 +146,9 @@ export function draftOf(
       ...(definition.settings.currencyId !== undefined
         ? { currencyId: definition.settings.currencyId }
         : {}),
+      ...(definition.settings.registryId !== undefined
+        ? { registryId: definition.settings.registryId }
+        : {}),
     },
     defaultMode: list ? 'none' : (definition.defaultValue?.kind ?? 'none'),
     defaultValue: list ? null : definition.defaultValue,
@@ -167,6 +170,7 @@ export function draftOf(
       processTypeIds: [...definition.bindings.processTypeIds],
       projectTypeIds: [...definition.bindings.projectTypeIds],
       nodeKindIds: [...definition.bindings.nodeKindIds],
+      registryIds: [...definition.bindings.registryIds],
       employeeCard: definition.bindings.employeeCard,
     },
     bindingFormulas: definition.type === 'counter' ? {} : { ...(definition.bindingFormulas ?? {}) },
@@ -216,7 +220,9 @@ export function draftDefinition(
         ? { currencyId: draft.settings.currencyId ?? currencyFallback }
         : type === 'number'
           ? { precision: draft.settings.precision ?? 0 }
-          : {},
+          : type === 'registry_row' && draft.settings.registryId
+            ? { registryId: draft.settings.registryId }
+            : {},
     dictionary: null,
     defaultValue: null,
     defaultRefs: [],
@@ -237,6 +243,7 @@ export type DraftIssue =
   | 'family'
   | 'options'
   | 'optionsDuplicate'
+  | 'registry'
   | 'numbering'
   | 'numberingUnreachable'
   | 'numberingTrigger';
@@ -246,6 +253,7 @@ export function draftIssues(draft: FieldDraft, hostKindOf?: BindingHostKindOf): 
   const issues: DraftIssue[] = [];
   if (draft.name.trim().length === 0) issues.push('name');
   if (!draft.family) issues.push('family');
+  if (draft.family === 'registry_row' && !draft.settings.registryId) issues.push('registry');
   if (isListFamily(draft.family)) {
     const names = draft.options.map((option) => option.name.trim().toLowerCase());
     if (names.length === 0 || names.some((name) => name.length === 0)) issues.push('options');

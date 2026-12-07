@@ -100,6 +100,8 @@ describe('AuthService', () => {
         displayName: 'Иванов Иван',
         permissions: ['directory.read'],
         modules: ['tasks', 'projects'],
+        companyTimezone: 'Europe/Minsk',
+        departmentId: null,
         avatarUrl: '/api/v1/files/file-avatar-1/content?sig=ok',
       });
 

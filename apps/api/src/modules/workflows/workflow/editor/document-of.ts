@@ -1,19 +1,53 @@
-import type { WorkflowDocument, WorkflowDraftAction } from '@nodus/contracts';
+import {
+  DEFAULT_GATE_OVERRIDE,
+  workflowRuleSchema,
+  type WorkflowDocument,
+  type WorkflowDraftAction,
+  type WorkflowRule,
+} from '@nodus/contracts';
+import { z } from 'zod';
 
 import { maskCreationForm } from '../../types/process-type.mapper.js';
 import { liveLayout } from './layout.js';
 import type { LoadedWorkflow } from '../workflow.repository.js';
 
+/** Опубликованные правила (#448) разбираются общей схемой: битая строка в
+ *  базе не должна ломать чтение документа (публикация пишет только
+ *  проверенный документ). */
+function publishedRulesOf(raw: unknown): WorkflowRule[] {
+  const parsed = z.array(workflowRuleSchema).safeParse(raw ?? []);
+  return parsed.success ? parsed.data : [];
+}
+
 /** Документ живого маршрута → документ контракта (+ раскладка холста).
  *  `maskPresets` — читателю без `workflow.manage`: значения скрытых полей
- *  формы не отдаются (признак «поле скрыто» сохраняется, #432 security). */
+ *  формы не отдаются (признак «поле скрыто» сохраняется, #432 security).
+ *  `maskOverride` — там же: настройка обхода проверок (#635) заменяется
+ *  умолчанием — список допущенных к обходу сотрудников видят только
+ *  настройщики процессов (security-ревью #635). */
 export function documentOf(
   row: LoadedWorkflow,
   layout?: unknown,
   creation?: unknown,
-  opts: { maskPresets?: boolean } = {},
+  opts: { maskPresets?: boolean; maskOverride?: boolean } = {},
+  rules?: unknown,
 ): WorkflowDocument {
   const form = creation as WorkflowDocument['creation'];
+  const rulesOf = <
+    R extends { validators: WorkflowDocument['transitions'][number]['rules']['validators'] },
+  >(
+    rules: R,
+  ): R =>
+    opts.maskOverride
+      ? {
+          ...rules,
+          validators: rules.validators.map((v) =>
+            v.kind === 'records' || v.kind === 'formula'
+              ? { ...v, override: { ...DEFAULT_GATE_OVERRIDE } }
+              : v,
+          ) as R['validators'],
+        }
+      : rules;
   return {
     ...(creation === null || creation === undefined
       ? {}
@@ -25,6 +59,8 @@ export function documentOf(
       color: s.color as WorkflowDocument['stages'][number]['color'],
       systemState: s.systemState as WorkflowDocument['stages'][number]['systemState'],
       outcome: (s.outcome as WorkflowDocument['stages'][number]['outcome']) ?? null,
+      resultIssued: s.resultIssued,
+      ...(s.readOnlyFields?.length ? { readOnlyFields: s.readOnlyFields } : {}),
       isInitial: s.isInitial,
       sortOrder: s.sortOrder,
     })),
@@ -37,7 +73,7 @@ export function documentOf(
       display: t.display,
       intent: t.intent,
       sortOrder: t.sortOrder,
-      rules: t.rules,
+      rules: rulesOf(t.rules),
       form: t.form ?? { enabled: false, sections: [] },
       press: t.press ?? null,
     })),
@@ -47,17 +83,20 @@ export function documentOf(
       name: a.name,
       stageId: a.stageId,
       display: a.display,
+      intent: a.intent ?? 'service',
       sortOrder: a.sortOrder,
-      rules: a.rules,
+      rules: rulesOf(a.rules),
       form: (a.form as WorkflowDraftAction['form']) ?? {
         enabled: false,
         sections: [],
       },
-      steps: (a.steps as WorkflowDraftAction['steps']) ?? [],
     })),
     layout: liveLayout(layout, {
       stageIds: new Set(row.stages.map((s) => s.id)),
       transitionIds: new Set(row.transitions.map((t) => t.id)),
     }),
+    // Правила процесса (#448) — часть документа: редактор видит их и
+    // публикует вместе с маршрутом (пустой раздел — явное «правил нет»).
+    rules: publishedRulesOf(rules),
   };
 }

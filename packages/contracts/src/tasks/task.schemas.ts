@@ -9,6 +9,14 @@ import { customFieldRefSchema } from '../custom-fields/custom-field-refs.js';
 import { customFieldFormulasSchema } from '../custom-fields/formula-api.schemas.js';
 import { userRefSchema } from '../directory/user-ref.schema.js';
 import { lockReasonSchema, taskFieldLockSchema } from '../forms/field-lock.js';
+import {
+  jsonQueryParam,
+  LIST_VIEW_LIMITS,
+  listFilterSchema,
+  listGroupSchema,
+  listSortSchema,
+  listTotalSchema,
+} from '../lists/list-view.schemas.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
 import { projectRefSchema } from '../projects/project.schemas.js';
 import { pressRoundViewSchema } from '../workflows/press.js';
@@ -17,11 +25,32 @@ import { taskCardLayoutSchema } from '../workflows/process-type-config.js';
 import { workflowTransitionSchema } from '../workflows/workflow.schemas.js';
 import {
   stageColorSchema,
-  stageOutcomeSchema,
   taskSystemStateSchema,
-  type StageColor,
-  type TaskSystemState,
 } from '../workflows/workflow-primitives.schemas.js';
+import {
+  taskListModeSchema,
+  taskPrimaryActionSchema,
+  taskStageSchema,
+} from './task-board.schemas.js';
+
+export {
+  taskBranchNodeSchema,
+  taskBranchSchema,
+  taskCountersSchema,
+  taskListModeSchema,
+  taskPrimaryActionSchema,
+  taskStagesQuerySchema,
+  taskStageSchema,
+  taskStageWithCountSchema,
+  type TaskBranch,
+  type TaskBranchNode,
+  type TaskCounters,
+  type TaskListMode,
+  type TaskPrimaryAction,
+  type TaskStage,
+  type TaskStagesQuery,
+  type TaskStageWithCount,
+} from './task-board.schemas.js';
 
 /**
  * Контракты модуля задач (tasks.Task). Системное состояние — скрытое (I15),
@@ -38,35 +67,6 @@ export type TaskPriority = z.infer<typeof taskPrioritySchema>;
 
 export const taskSourceSchema = z.enum(['manual', 'chat_message', 'letter']);
 export type TaskSource = z.infer<typeof taskSourceSchema>;
-
-/** Стадия workflow-схемы = колонка канбана (ADR-0008: схемы двух масштабов —
- *  проектная и личная «Мой план»; у личной та же форма + привязка к
- *  системному состоянию для встроенного автоперемещения). */
-export const taskStageSchema = z.object({
-  id: z.uuid(),
-  name: z.string().min(1),
-  order: z.number().int().min(0),
-  systemState: taskSystemStateSchema,
-  color: stageColorSchema,
-  /** Итог этапа «Итог» (closed): выполнена/отменена — чип закрытой задачи
-   *  (#378); у открытых стадий отсутствует. */
-  outcome: stageOutcomeSchema.nullable().optional(),
-  /** Тип-владелец стадии: межтиповой каталог GET /tasks/stages без typeId
-   *  (#378); у запроса одного типа отсутствует. */
-  typeId: z.uuid().optional(),
-  typeName: z.string().min(1).optional(),
-});
-
-export type TaskStage = z.infer<typeof taskStageSchema>;
-
-/** Стадия + счётчики колонки канбана (шапки и сводка страницы; totals в
- * list-ответах запрещены каноном api-conventions — счётчики живут в каталоге). */
-export const taskStageWithCountSchema = taskStageSchema.extend({
-  count: z.number().int().min(0),
-  overdueCount: z.number().int().min(0),
-});
-
-export type TaskStageWithCount = z.infer<typeof taskStageWithCountSchema>;
 
 /** Ссылка на задачу (для связей из других модулей — чат задачи и пр.). */
 export const taskRefSchema = z.object({
@@ -118,6 +118,14 @@ export const taskListItemSchema = z.object({
    *  производное — старые моки/клиенты могут его не присылать (пусто =
    *  формул нет). */
   customFieldFormulas: customFieldFormulasSchema.optional(),
+  /** «Кто решил» (#435): автор последнего решения по журналу переходов
+   *  (переход/кнопка/отметка сбора человеком); null — решений людьми ещё
+   *  не было. Производное — присутствует в списках с расширением. */
+  decidedBy: userRefSchema.nullable().optional(),
+  /** «Когда решили» (#435): момент того же решения. */
+  decidedAt: z.iso.datetime().nullable().optional(),
+  /** Главная кнопка-действие текущего пользователя для карточки канбана (#438). */
+  primaryAction: taskPrimaryActionSchema.nullable().optional(),
   updatedAt: z.iso.datetime(),
 });
 
@@ -207,6 +215,13 @@ export const taskDetailSchema = taskListItemSchema.extend({
   /** Закреплённые поля (#496, Р10): только ключи текущего типа; `canEdit`
    *  считает сервер. Список и канбан замков не несут — отказ 422 тостом. */
   fieldLocks: z.array(taskFieldLockSchema).max(40),
+  /** Поля «только чтение» на текущем статусе маршрута (системные ключи и `cf.<uuid>`, #557). */
+  stageReadOnlyKeys: z.array(z.string()).max(60).optional(),
+  /** Ссылка на папку структуры проекта, в которой лежит задача (#557). */
+  nodeRef: z
+    .object({ id: z.uuid(), name: z.string().min(1) })
+    .nullable()
+    .optional(),
   /** Активный/последний раунд сбора отметок (#434): прогресс, моя отметка,
    *  права и настройка. null/нет — сбора нет. */
   press: pressRoundViewSchema.nullable().optional(),
@@ -242,7 +257,9 @@ export type CreateSubtaskBody = z.infer<typeof createSubtaskBodySchema>;
  *  типа (задача без проекта и доски — обычный случай). projectId —
  *  необязательная привязка к проекту. */
 export const createTaskBodySchema = z.object({
-  title: z.string().trim().min(1).max(200),
+  /** Название задачи; может быть пустым/опущено, только если у формы создания
+   *  типа включено `hideTitle` (#437) — иначе отклоняется политикой создания. */
+  title: z.string().trim().max(200).optional().default(''),
   personalStageId: z.uuid().optional(),
   stageId: z.uuid().optional(),
   projectId: z.uuid().optional(),
@@ -362,60 +379,6 @@ export const changeTaskTypeBodySchema = z.object({
 });
 export type ChangeTaskTypeBody = z.infer<typeof changeTaskTypeBodySchema>;
 
-/** CRUD личных стадий «Моего плана» (личная схема пользователя, ADR-0008).
- *  Удаление — DELETE /tasks/personal-stages/:id (последняя запрещена — 409);
- *  задачи удаляемой колонки переезжают в первую колонку того же состояния. */
-export const personalStageCreateBodySchema = z.object({
-  name: z.string().trim().min(1).max(60),
-  color: stageColorSchema,
-  systemState: taskSystemStateSchema,
-});
-
-export type PersonalStageCreateBody = z.infer<typeof personalStageCreateBodySchema>;
-
-export const personalStageUpdateBodySchema = z
-  .object({
-    name: z.string().trim().min(1).max(60).optional(),
-    color: stageColorSchema.optional(),
-    systemState: taskSystemStateSchema.optional(),
-    order: z.number().int().min(0).optional(),
-  })
-  .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
-
-export type PersonalStageUpdateBody = z.infer<typeof personalStageUpdateBodySchema>;
-
-/** Ветка задачи для панели-навигатора: дерево от корневого предка,
- *  вложенность любой глубины; текущая задача резолвится на клиенте по id.
- *  Узел, который зрителю не виден (`hidden`), раскрывает только номер:
- *  ни названия, ни стадии (#343, канон владельца 19.10: не участник —
- *  задачу не видит). */
-export interface TaskBranchNode {
-  id: string;
-  number: number;
-  title: string;
-  hidden: boolean;
-  stageName: string | null;
-  stageColor: StageColor | null;
-  systemState: TaskSystemState | null;
-  children: TaskBranchNode[];
-}
-
-export const taskBranchNodeSchema: z.ZodType<TaskBranchNode> = z.lazy(() =>
-  z.object({
-    id: z.uuid(),
-    number: z.number().int().min(1),
-    title: z.string().min(1),
-    hidden: z.boolean(),
-    stageName: z.string().min(1).nullable(),
-    stageColor: stageColorSchema.nullable(),
-    systemState: taskSystemStateSchema.nullable(),
-    children: z.array(taskBranchNodeSchema),
-  }),
-);
-
-export const taskBranchSchema = z.object({ root: taskBranchNodeSchema });
-export type TaskBranch = z.infer<typeof taskBranchSchema>;
-
 /** Связь задачи (поле «Отношения», вкладка «Связи» навигатора ветки):
  *  relates — связана, blocks — блокирует, precedes — предшествует
  *  (finish-to-start, задел «порядка» ступени 2), duplicates — дублирует. */
@@ -438,10 +401,20 @@ export const taskRelationCreateBodySchema = z.object({
 });
 export type TaskRelationCreateBody = z.infer<typeof taskRelationCreateBodySchema>;
 
+/** Парсер списка UUID из query-параметра (`id1,id2` или массив `string[]`). */
+const uuidListQueryParam = z.preprocess((raw) => {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const parts = Array.isArray(raw) ? raw : String(raw).split(',');
+  return parts.map((item) => String(item).trim()).filter(Boolean);
+}, z.array(z.uuid()).min(1).max(100).optional());
+
 export const listTasksQuerySchema = cursorQuerySchema.extend({
   /** mine — задачи, где я постановщик/ответственный/соисполнитель/наблюдатель;
    *  all — всё, что мне видно (подчинённые по оргструктуре, task.view_all). */
   scope: z.enum(['mine', 'all']).default('mine'),
+  /** Режим экрана «Задачи» (#438): `my_actions` (требует моего действия),
+   *  `all_mine` (все мои), `all` (все доступные). При передаче важнее `scope`. */
+  mode: taskListModeSchema.optional(),
   /** Уточнение «моих» по роли («делаю», «поручил», «помогаю», «наблюдаю»);
    *  `decider` — задачи, где я держатель шага (#433), серверный фильтр. */
   role: z.enum(['assignee', 'creator', 'coexecutor', 'observer', 'decider']).optional(),
@@ -458,12 +431,31 @@ export const listTasksQuerySchema = cursorQuerySchema.extend({
   /** Фид колонки канбана: курсорная подгрузка порциями (industry-паттерн:
    *  колонки держат тысячи карточек, целиком не отдаются). */
   stageId: z.uuid().optional(),
-  /** Фид колонки личной доски «Мой план» (по TaskPersonalPlacement). */
+  /** Фид объединённой колонки канбана из нескольких стадий с одинаковым именем (#438). */
+  stageIds: uuidListQueryParam,
+  /** Устаревшее: фид личной доски «Мой план» (снято в #438, колонка БД до #439). */
   personalStageId: z.uuid().optional(),
+  /** Срез этапа «Итог» по дате завершения (дней назад, #438). */
+  recentClosedDays: z.coerce.number().int().min(1).max(365).optional(),
+  /** Вычислить главную кнопку-действие на карточках канбана батчем (#438). */
+  includePrimaryAction: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
   /** Задачи проекта (список/канбан в карточке проекта). */
   projectId: z.uuid().optional(),
+  /** Задачи конкретной папки структуры проекта (рамка «Эта папка» вкладки #637). */
+  nodeId: z.uuid().optional(),
   /** Задачи исполнителя (вкладка «Задачи» карточки сотрудника). */
   assigneeId: z.uuid().optional(),
+  /** Расширение списка #435: фильтр/сортировка/группировка/итоги — JSON в
+   *  query-параметрах (транспорт — jsonQueryParam). При наличии любого из
+   *  них список идёт ext-конвейером: серверная сортировка по любой колонке,
+   *  группы и итоги по всей видимой выборке. */
+  filter: jsonQueryParam(listFilterSchema).optional(),
+  sort: jsonQueryParam(z.array(listSortSchema).max(LIST_VIEW_LIMITS.sort)).optional(),
+  group: jsonQueryParam(listGroupSchema).optional(),
+  totals: jsonQueryParam(z.array(listTotalSchema).max(LIST_VIEW_LIMITS.totals)).optional(),
 });
 
 export type ListTasksQuery = z.infer<typeof listTasksQuerySchema>;

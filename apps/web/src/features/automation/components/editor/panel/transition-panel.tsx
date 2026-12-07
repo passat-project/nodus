@@ -4,7 +4,7 @@ import type {
   WorkflowDraftDocument,
   WorkflowDraftTransition,
 } from '@nodus/contracts';
-import { WORKFLOW_ROLES_BY_CATEGORY, WORKFLOW_VALIDATORS_BY_CATEGORY, ui } from '@nodus/contracts';
+import { WORKFLOW_ROLES_BY_CATEGORY, ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import {
   Select,
@@ -13,17 +13,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@nodus/ui/components/select';
-import { ArrowRight } from 'lucide-react';
-
 import { useRouteDocStore } from '../../../model/route-doc-store.js';
+import { deciderSourcesOf, rolesOf } from '../../../model/transition-rules.js';
+import { pluralRu } from '../../../lib/plural-ru.js';
 import {
-  VALIDATOR_KINDS,
-  deciderSourcesOf,
-  rolesOf,
-  routeIfOf,
-  routeIfWhenOf,
-  validatorOf,
-} from '../../../model/transition-rules.js';
+  checkLabels,
+  showConditionCount,
+  stepsSummary,
+  type SettingsSection,
+} from './element-settings-sections.js';
 import {
   PanelDanger,
   PanelField,
@@ -33,12 +31,8 @@ import {
 } from '../../../../../shared/ui/panel/panel-kit.js';
 import { pressSummary } from './transition-press-section.js';
 
-export type TransitionSection =
-  'root' | 'roles' | 'deciders' | 'press' | 'conditions' | 'rules' | 'window';
-
 const ANY = 'any';
-const DISPLAYS: readonly TransitionDisplay[] = ['primary', 'button', 'menu'];
-const INTENTS = ['action', 'service'] as const;
+const DISPLAYS: readonly Exclude<TransitionDisplay, 'menu'>[] = ['primary', 'button'];
 
 /** Сводка «Кто видит»: роли категории, решающие (#433) или «Никто». */
 export function rolesSummary(rules: WorkflowDraftTransition['rules'], category: ProcessCategory) {
@@ -54,6 +48,23 @@ export function rolesSummary(rules: WorkflowDraftTransition['rules'], category: 
   return deciderSources.length > 0
     ? ui.automation.deciders.rolesOnlyDeciders
     : ui.automation.panel.nobody;
+}
+
+/** Сводка «Условия показа» (#635, #1076): сколько условий прячут кнопку. */
+export function showConditionsSummary(rules: WorkflowDraftTransition['rules']): string {
+  const count = showConditionCount(rules);
+  return count > 0
+    ? `${count} ${pluralRu(count, ui.automation.settings.summaryConditions)}`
+    : ui.automation.panel.noConditions;
+}
+
+/** Сводка «Проверки»: названия, как их увидит сотрудник в причине отказа. */
+export function checksSummary(
+  rules: WorkflowDraftTransition['rules'],
+  category: ProcessCategory,
+): string {
+  const labels = checkLabels(rules, category);
+  return labels.length > 0 ? labels.join(', ') : ui.automation.panel.noConditions;
 }
 
 /** Сводка «Окно»: выключено, пустое или состав разделов. */
@@ -76,11 +87,6 @@ export function sectionSummaries(
   category: ProcessCategory = 'task',
 ) {
   const deciderSources = deciderSourcesOf(transition.rules);
-  const validatorOrder = WORKFLOW_VALIDATORS_BY_CATEGORY[category] as readonly string[];
-  const validators = VALIDATOR_KINDS.filter(
-    (kind) => validatorOrder.includes(kind) && validatorOf(transition.rules, kind),
-  );
-  const routeIf = routeIfOf(transition.rules);
   return {
     roles: rolesSummary(transition.rules, category),
     press: pressSummary(transition),
@@ -103,28 +109,19 @@ export function sectionSummaries(
               }
             })
             .join(', '),
-    conditions:
-      validators.length > 0
-        ? validators.map((kind) => ui.automation.validators[kind]).join(', ')
-        : ui.automation.panel.noConditions,
-    rules:
-      routeIf !== null
-        ? `${
-            routeIfWhenOf(transition.rules) === 'approver_is_actor'
-              ? ui.automation.panel.routeIfSummaryApprover
-              : ui.automation.panel.routeIfSummaryCreator
-          } ${doc.stages.find((s) => s.id === routeIf)?.name ?? ''}`
-        : ui.automation.panel.noRules,
+    conditions: showConditionsSummary(transition.rules),
+    checks: checksSummary(transition.rules, category),
+    steps: stepsSummary(transition.rules),
     window: windowSummary(transition.form),
   };
 }
 
 /**
- * Панель кнопки-перехода (#378 ред. 2) — та же грамматика, что у панели
- * статуса: сверху «Откуда → Куда», название, показ сегментами, разделы
- * «Кто видит ›», «Условия перехода ›», «Особые правила ›» со сводками,
- * удаление. Вид кнопок статуса в карточке — в разделе «Кнопки из статуса»
- * панели статуса (здесь не дублируется).
+ * Панель кнопки-перехода (#378 ред. 2; #1076 — панель = навигация, #856):
+ * «Откуда» и «Куда» вертикально во всю ширину без обрезания названий,
+ * название кнопки, компактный переключатель `Главная / Обычная` по ширине
+ * содержимого и строки разделов со сводками, открывающие центральное окно.
+ * Возврат к исходному статусу — иконкой `←` в шапке `SidePanel`.
  */
 export function TransitionPanel({
   transition: t,
@@ -138,7 +135,8 @@ export function TransitionPanel({
   document: WorkflowDraftDocument;
   readOnly: boolean;
   autoFocusName: boolean;
-  onOpenSection: (section: Exclude<TransitionSection, 'root'>) => void;
+  /** Строка раздела открывает окно настроек кнопки на этом разделе (#1076). */
+  onOpenSection: (section: SettingsSection) => void;
   /** Категория типа (Р6): у письма свои роли, нет гейтов и route_if,
    *  а пост-действие «Присвоить номер» только показывается. */
   category?: ProcessCategory;
@@ -148,10 +146,11 @@ export function TransitionPanel({
   const summaries = sectionSummaries(t, doc, category);
   const stageName = (id: string | null) =>
     id === null ? ui.automation.anyStatus : (doc.stages.find((s) => s.id === id)?.name ?? '');
+  const displayValue: 'primary' | 'button' = t.display === 'primary' ? 'primary' : 'button';
 
   return (
     <>
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-2">
+      <div className="flex min-w-0 flex-col gap-3">
         <PanelField label={ui.automation.fromStage}>
           <Select
             value={t.fromStageId ?? ANY}
@@ -177,7 +176,6 @@ export function TransitionPanel({
             </SelectContent>
           </Select>
         </PanelField>
-        <ArrowRight className="mb-2 size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
         <PanelField label={ui.automation.toStage}>
           <Select
             value={t.toStageId}
@@ -215,12 +213,11 @@ export function TransitionPanel({
         />
       </PanelField>
 
-      <PanelField
-        label={ui.automation.panel.display}
-        hint={ui.automation.panel.displayHints[t.display]}
-      >
+      <PanelField label={ui.automation.panel.display}>
         <Segmented
-          value={t.display}
+          layout="grid"
+          className="w-full"
+          value={displayValue}
           disabled={readOnly}
           options={DISPLAYS.map((d) => ({
             value: d,
@@ -232,27 +229,14 @@ export function TransitionPanel({
         />
       </PanelField>
 
-      <PanelField
-        label={ui.automation.panel.intent}
-        hint={
-          t.intent === 'action'
-            ? ui.automation.panel.intentActionHint
-            : ui.automation.panel.intentServiceHint
-        }
-      >
-        {' '}
-        <Segmented
-          value={t.intent}
-          disabled={readOnly}
-          options={INTENTS.map((intent) => ({
-            value: intent,
-            label: ui.automation.panel.intentSegments[intent],
-          }))}
-          onChange={(intent) => patch({ intent })}
-        />
-      </PanelField>
-
       <div className="flex min-w-0 flex-col">
+        {category === 'task' ? (
+          <SectionLink
+            title={ui.automation.panel.advancedSection}
+            summary={ui.automation.panel.intentSegments[t.intent]}
+            onClick={() => onOpenSection('general')}
+          />
+        ) : null}
         <SectionLink
           title={ui.automation.panel.sectionWhoSees}
           summary={summaries.roles}
@@ -272,20 +256,21 @@ export function TransitionPanel({
             onClick={() => onOpenSection('press')}
           />
         ) : null}
-        {category === 'task' ? (
-          <SectionLink
-            title={ui.automation.panel.sectionConditions}
-            summary={summaries.conditions}
-            onClick={() => onOpenSection('conditions')}
-          />
-        ) : null}
-        {category === 'task' ? (
-          <SectionLink
-            title={ui.automation.panel.sectionRules}
-            summary={summaries.rules}
-            onClick={() => onOpenSection('rules')}
-          />
-        ) : null}
+        <SectionLink
+          title={ui.automation.settings.showConditions}
+          summary={summaries.conditions}
+          onClick={() => onOpenSection('conditions')}
+        />
+        <SectionLink
+          title={ui.automation.settings.checks}
+          summary={summaries.checks}
+          onClick={() => onOpenSection('checks')}
+        />
+        <SectionLink
+          title={ui.automation.steps.section}
+          summary={summaries.steps}
+          onClick={() => onOpenSection('steps')}
+        />
         <SectionLink
           title={ui.automation.panel.sectionWindow}
           summary={summaries.window}

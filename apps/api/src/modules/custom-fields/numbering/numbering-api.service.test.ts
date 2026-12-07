@@ -242,6 +242,20 @@ describe('NumberingApiService (#630)', () => {
     await expect(
       missing.service.setNext(TX, FIELD, ACTOR, { containerIds: [FOLDER], nextValue: 5 }),
     ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
+
+    // Скрытый секретный контейнер даёт тот же отказ 422, что и несуществующий (SEC-09).
+    const hidden = setup();
+    hidden.hosts.resolveRef.mockResolvedValue({
+      entity: 'node',
+      id: FOLDER,
+      name: 'Скрытый проект',
+      path: [],
+      hidden: true,
+      deleted: false,
+    });
+    await expect(
+      hidden.service.setNext(TX, FIELD, ACTOR, { containerIds: [FOLDER], nextValue: 5 }),
+    ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
   });
 
   it('backfill preview: группы, blocked и пустые вставки', async () => {

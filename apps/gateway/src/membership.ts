@@ -24,6 +24,9 @@ export interface UserStatusReader {
 
 const USER_REF_TTL_MS = 60_000;
 const POOL_MAX = 10;
+/** Таймауты пула Postgres в gateway: сбой БД не должен бесконечно вешать хендшейки. */
+const POOL_CONNECTION_TIMEOUT_MS = 5_000;
+const POOL_STATEMENT_TIMEOUT_MS = 5_000;
 
 interface UserRefRow {
   id: string;
@@ -36,7 +39,17 @@ export class PgMembershipStore implements MembershipStore, UserStatusReader {
   private readonly refCache = new Map<string, { ref: UserRef | null; expiresAt: number }>();
 
   constructor(databaseUrl: string) {
-    this.pool = new Pool({ connectionString: databaseUrl, max: POOL_MAX });
+    this.pool = new Pool({
+      connectionString: databaseUrl,
+      max: POOL_MAX,
+      connectionTimeoutMillis: POOL_CONNECTION_TIMEOUT_MS,
+      statement_timeout: POOL_STATEMENT_TIMEOUT_MS,
+    });
+    // Ошибка idle-соединения при рестарте/обрыве Postgres не должна ронять
+    // весь процесс WS-gateway через Unhandled 'error' event.
+    this.pool.on('error', (error: unknown) => {
+      console.error('[gateway] pg pool idle error:', error);
+    });
   }
 
   async isMember(userId: string, conversationId: string): Promise<boolean> {

@@ -189,13 +189,16 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
     handlers: readonly DispatcherHandlerInstance[],
     deliveredSet: Set<string> | null,
   ): Promise<boolean> {
-    const attempts = (this.retries.get(event.id)?.attempts ?? 0) + 1;
+    const prev = this.retries.get(event.id);
+    const handlerAttempts = prev?.handlerAttempts ?? new Map<string, number>();
     let retryNeeded = false;
+    let maxFailedAttempts = 0;
 
     for (const handler of handlers) {
       const handlerId = handler.constructor.name;
       try {
         await this.deliver(event, handler, deliveredSet);
+        handlerAttempts.delete(handlerId);
       } catch (error) {
         if ((error as { code?: string }).code === 'P2003') {
           // Строка события удалена конкурентно — FK доставки не на что ссылаться: пропускаем тихо.
@@ -206,23 +209,29 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
           this.retries.delete(event.id);
           return false;
         }
+        const attempts = (handlerAttempts.get(handlerId) ?? 0) + 1;
+        handlerAttempts.set(handlerId, attempts);
         if (attempts < DISPATCHER_POISON_ATTEMPTS || ACCESS_REVOCATION_EVENTS.has(event.type)) {
           retryNeeded = true;
+          if (attempts > maxFailedAttempts) maxFailedAttempts = attempts;
           this.logger.error(
             { eventId: event.id, type: event.type, handler: handlerId, attempts, err: error },
             'Event handler failed, will retry',
           );
           continue;
         }
-        // Потолок попыток (AUD-012): упавший обработчик снимается с повторов этого события.
+        // Потолок попыток для конкретного обработчика (AUD-012, DATA-10).
         if (!(await this.settlePoisoned(event, handlerId, attempts, error))) {
           retryNeeded = true;
+          if (attempts > maxFailedAttempts) maxFailedAttempts = attempts;
+        } else {
+          handlerAttempts.delete(handlerId);
         }
       }
     }
 
     if (retryNeeded) {
-      this.scheduleRetry(event, attempts);
+      this.scheduleRetry(event, maxFailedAttempts || 1, handlerAttempts);
       return false;
     }
     this.retries.delete(event.id);
@@ -285,10 +294,15 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Событие остаётся неопубликованным — повтор позже (с бэкоффом). */
-  private scheduleRetry(event: DomainEvent, attempts: number): void {
+  private scheduleRetry(
+    event: DomainEvent,
+    attempts: number,
+    handlerAttempts: Map<string, number>,
+  ): void {
     this.retries.set(event.id, {
       attempts,
       retryAt: Date.now() + computeDispatcherRetryDelayMs(attempts),
+      handlerAttempts,
     });
   }
 }

@@ -20,19 +20,32 @@ export class LetterVisibilityProvider implements LetterVisibilityReader {
     opts: { includeDeleted?: boolean } = {},
   ): Promise<ReadonlySet<string>> {
     const rows = await this.letters.visibilityRows(letterIds);
-    const confidentialIds = rows.filter((row) => row.confidential).map((row) => row.id);
-    const participants = await this.letters.participantsOf(confidentialIds);
+    // Участники нужны для конфиденциальных писем и незарегистрированных исходящих (#464).
+    const needParticipantsIds = rows
+      .filter(
+        (row) => row.confidential || (row.direction === 'outgoing' && row.registeredAt === null),
+      )
+      .map((row) => row.id);
+    const participants = await this.letters.participantsOf(needParticipantsIds);
+    // Группируем участников по id письма за один проход (O(N+M), аудит PERF-03),
+    // чтобы не фильтровать весь массив заново на каждой строке письма.
+    const participantsByLetter = new Map<string, Set<string>>();
+    for (const participant of participants) {
+      let members = participantsByLetter.get(participant.letterId);
+      if (!members) {
+        members = new Set<string>();
+        participantsByLetter.set(participant.letterId, members);
+      }
+      members.add(participant.userId);
+    }
+    const emptyMembers = new Set<string>();
     const visible = new Set<string>();
     for (const row of rows) {
       // Надгробия не считаются: число совпадает со списком (Р13, #461).
       // Исключение — «была видима до удаления» для плашки значения-ссылки
       // (#631 Р5): доступ проверяется тем же правилом, оракула нет.
       if (!opts.includeDeleted && row.deletedAt !== null) continue;
-      const members = new Set(
-        participants
-          .filter((participant) => participant.letterId === row.id)
-          .map((participant) => participant.userId),
-      );
+      const members = participantsByLetter.get(row.id) ?? emptyMembers;
       if (canViewLetter(viewer, row, members)) visible.add(row.id);
     }
     return visible;

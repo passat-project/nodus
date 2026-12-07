@@ -68,7 +68,7 @@ export function checkExtraRules(
   // блокируются ошибками multiple_primary/no_roles — не дублируем.
   const byId = new Map(stages.map((s) => [s.id, s]));
   for (const t of transitions) {
-    for (const pf of t.rules.postFunctions) {
+    for (const pf of t.rules.steps) {
       if (pf.kind !== 'route_if' || pf.when !== 'approver_is_actor') continue;
       const approvalStage = byId.get(t.toStageId);
       const primaries = approvalStage

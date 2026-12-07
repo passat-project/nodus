@@ -13,6 +13,7 @@ import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
 import { formatListTimestamp } from '../../../shared/lib/format.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { KbMarkdownView } from './kb-markdown-view.js';
 
 const t = ui.kb;
@@ -43,7 +44,7 @@ export function KbSpaceOverview({
   onSelectPage: (pageId: string) => void;
 }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+    <div className="flex flex-1 flex-col items-center justify-center p-4 text-center md:p-8">
       <div className="max-w-md space-y-3">
         <h2 className="text-lg font-semibold text-foreground">{space?.name ?? t.overviewTitle}</h2>
         <p className="text-sm text-muted-foreground">
@@ -117,6 +118,7 @@ export function KbNodeTitleDialog({
   onClose: () => void;
   onSubmit: (event: React.FormEvent) => void;
 }) {
+  const isMobile = useIsMobile();
   /** Заголовок модального окна в зависимости от режима (создание или переименование). */
   const heading =
     dialog?.mode === 'rename' ? t.rename : dialog?.kind === 'folder' ? t.newFolder : t.newPage;
@@ -127,14 +129,16 @@ export function KbNodeTitleDialog({
         <DialogHeader>
           <DialogTitle>{heading}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={onSubmit} className="space-y-4">
-          <Input
-            autoFocus
-            value={title}
-            onChange={(event) => onTitleChange(event.target.value)}
-            placeholder={t.titlePlaceholder}
-            required
-          />
+        <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col gap-4">
+          <div data-mobile-form-body="">
+            <Input
+              autoFocus={!isMobile}
+              value={title}
+              onChange={(event) => onTitleChange(event.target.value)}
+              placeholder={t.titlePlaceholder}
+              required
+            />
+          </div>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>
               {ui.common.cancel}
@@ -161,9 +165,11 @@ export function KbPageReaderBody({
   followUrlHash?: boolean;
 }) {
   return (
-    <article className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-6">
+    <article className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 md:px-6 md:py-6">
       <div className="mx-auto max-w-3xl">
-        <h1 className="mb-5 text-2xl font-semibold tracking-tight text-foreground">{page.title}</h1>
+        <h1 className="mb-4 text-xl font-semibold tracking-tight text-foreground md:mb-5 md:text-2xl">
+          {page.title}
+        </h1>
         <KbMarkdownView
           markdown={page.contentMarkdown}
           attachments={page.attachments}
@@ -210,7 +216,7 @@ export function KbTreeSkeleton() {
 /** Скелетон загрузки текста статьи в центральной колонке БЗ. */
 export function KbArticleSkeleton() {
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-4 p-8">
+    <div className="mx-auto w-full max-w-3xl space-y-4 p-4 md:p-8">
       <Skeleton className="h-8 w-2/3" />
       <Skeleton className="h-4 w-full" />
       <Skeleton className="h-4 w-5/6" />

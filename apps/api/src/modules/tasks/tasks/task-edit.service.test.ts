@@ -3,32 +3,46 @@ import type { AuthUser } from '@nodus/contracts';
 
 import { TaskEditService } from './task-edit.service.js';
 
-/** Перенос по личной оси (#402): та же колонка — перестановка без движка;
- *  другая колонка/итог — переход с проверкой; отказ движка пробрасывается. */
+/** Перенос стадии (#402): та же стадия — перестановка без движка;
+ *  другая стадия — переход с проверкой; отказ движка пробрасывается. */
 const TX = { tx: true };
 const USER = { id: 'alice', permissions: [] } as unknown as AuthUser;
 const ROW = {
   id: 't1',
   creatorId: 'alice',
   assigneeId: 'alice',
-  projectId: null,
+  projectId: null as string | null,
   participants: [],
 };
 
-function setup(opts: { placementStage?: string } = {}) {
+function setup(
+  overrides: {
+    row?: Partial<typeof ROW>;
+    projects?: Record<string, unknown>;
+  } = {},
+) {
+  const activeRow = { ...ROW, ...overrides.row };
+  const projects = {
+    visibilityOf: vi.fn(async () => 'open'),
+    projectTaskRights: vi.fn(async () => ({ supervisor: false })),
+    assertTaskProjectVisible: vi.fn(async () => void 0),
+    assertProjectAttachable: vi.fn(async () => void 0),
+    assertMembersAllowed: vi.fn(async () => void 0),
+    lockProject: vi.fn(async () => ({ visibility: 'open', status: 'active' })),
+    ...overrides.projects,
+  };
   const engine = {
     execute: vi.fn(async () => ({
       stage: { id: 's2', systemState: 'active', outcome: null },
       recordId: 'r',
     })),
   };
-  const boards = {
-    findColumn: vi.fn(async () => ({ id: 'p2', systemState: 'active', outcome: null })),
-  };
-  const placementsRepo = {
-    findOne: vi.fn(async () => ({ stageId: opts.placementStage ?? 'p1' })),
-    keyAt: vi.fn(async () => 'k1'),
-    move: vi.fn(async () => void 0),
+  const repo = {
+    stageIdOf: vi.fn(async () => 's1'),
+    stageKeyAt: vi.fn(async () => 'k1'),
+    setStageOrder: vi.fn(async () => void 0),
+    lock: vi.fn(async () => void 0),
+    findWithParticipants: vi.fn(async () => activeRow),
   };
   const catalog = {
     findLiveStage: vi.fn(async () => ({
@@ -60,105 +74,47 @@ function setup(opts: { placementStage?: string } = {}) {
       roundStarted: false,
       emptySources: false,
     })),
+    syncRemoved: vi.fn(),
+    syncAdded: vi.fn(),
   };
-  const roster = { syncRemoved: vi.fn(), syncAdded: vi.fn() };
   const service = new TaskEditService(
     { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn(TX)) } as never,
-    { emit: vi.fn() } as never,
+    repo as never,
     {
-      stageIdOf: vi.fn(async () => 's1'),
-      lock: vi.fn(async () => void 0),
-      findWithParticipants: vi.fn(async () => ROW),
-    } as never,
-    {
-      visibleRow: vi.fn(async () => ROW),
+      visibleRow: vi.fn(async () => activeRow),
     } as never,
     {
       listItem: vi.fn(async () => ({ id: 't1' })),
       assertActiveUsers: vi.fn(),
       assertCanEditParent: vi.fn(),
     } as never,
-    { prepare: vi.fn() } as never,
-    placementsRepo as never,
-    boards as never,
     writerMock as never,
     formulasMock as never,
     { supplement: vi.fn(async (roles: Set<string>) => roles) } as never,
-    {} as never,
+    projects as never,
     engine as never,
     catalog as never,
     press as never,
-    roster as never,
+    { assertChange: vi.fn(async () => void 0) } as never,
   );
-  return { service, engine, placementsRepo, boards, catalog, formulasMock, press, roster };
+  return { service, repo, engine, catalog, formulasMock, press, roster: press, projects };
 }
 
-describe('TaskEditService.movePersonal (#402)', () => {
-  it('перестановка в той же колонке не вызывает переход (отменённая карточка)', async () => {
-    const { service, engine, placementsRepo } = setup({ placementStage: 'p1' });
-    await service.update(USER, 't1', { personalStageId: 'p1', index: 0 });
+describe('TaskEditService.update: перенос стадии (#402)', () => {
+  it('перестановка в той же стадии не вызывает переход и обновляет stageOrder', async () => {
+    const { service, repo, engine } = setup();
+    await service.update(USER, 't1', { stageId: 's1', index: 0 });
     expect(engine.execute).not.toHaveBeenCalled();
-    expect(placementsRepo.move).toHaveBeenCalled();
+    expect(repo.setStageOrder).toHaveBeenCalledWith(TX, 't1', 'k1');
   });
 
-  it('другая колонка другого итога — переход с целевым итогом', async () => {
-    const { service, engine, boards, catalog } = setup({ placementStage: 'p1' });
-    boards.findColumn.mockResolvedValue({
-      id: 'p2',
-      systemState: 'closed',
-      outcome: 'success',
-    } as never);
-    catalog.findLiveStage.mockResolvedValue({
-      id: 's1',
-      systemState: 'closed',
-      outcome: 'cancelled',
-    } as never);
-    engine.execute.mockResolvedValueOnce({
-      stage: { id: 's2', systemState: 'closed', outcome: 'success' },
-      recordId: 'r',
-    } as never);
-    await service.update(USER, 't1', { personalStageId: 'p2', index: 0 });
-    expect(engine.execute).toHaveBeenCalledWith(TX, 't1', 'task', USER, {
-      systemState: 'closed',
-      outcome: 'success',
-    });
-  });
-
-  it('переход ушёл не в ту колонку — NOT_ALLOWED без размещения', async () => {
-    const { service, boards, catalog, placementsRepo } = setup({ placementStage: 'p1' });
-    boards.findColumn.mockResolvedValue({
-      id: 'p2',
-      systemState: 'closed',
-      outcome: 'success',
-    } as never);
-    catalog.findLiveStage.mockResolvedValue({
-      id: 's1',
-      systemState: 'closed',
-      outcome: 'cancelled',
-    } as never);
-    await expect(
-      service.update(USER, 't1', { personalStageId: 'p2', index: 0 }),
-    ).rejects.toMatchObject({ code: 'WORKFLOW_TRANSITION_NOT_ALLOWED' });
-    expect(placementsRepo.move).not.toHaveBeenCalled();
-  });
-
-  it('отказ движка (409) пробрасывается, размещение не двигается', async () => {
-    const { service, engine, boards, catalog, placementsRepo } = setup({ placementStage: 'p1' });
-    boards.findColumn.mockResolvedValue({
-      id: 'p2',
-      systemState: 'closed',
-      outcome: 'success',
-    } as never);
-    catalog.findLiveStage.mockResolvedValue({
-      id: 's1',
-      systemState: 'closed',
-      outcome: 'cancelled',
-    } as never);
+  it('отказ движка (409) пробрасывается, stageOrder не обновляется', async () => {
+    const { service, repo, engine } = setup();
     engine.execute.mockRejectedValueOnce(new Error('blocked'));
-    await expect(service.update(USER, 't1', { personalStageId: 'p2', index: 0 })).rejects.toThrow(
+    await expect(service.update(USER, 't1', { stageId: 's2', index: 0 })).rejects.toThrow(
       'blocked',
     );
-    expect(placementsRepo.move).not.toHaveBeenCalled();
+    expect(repo.setStageOrder).not.toHaveBeenCalled();
   });
 
   it('stageId DnD: переход ушёл не в целевую стадию — NOT_ALLOWED', async () => {
@@ -198,9 +154,74 @@ describe('TaskEditService.update: синхронный пересчёт форм
   it('правка атрибута зовёт recalcOwnAfterValuesChange с изменёнными ключами', async () => {
     const kit = setup();
     const fieldId = '33333333-3333-4333-8333-3333333333ff';
-    kit.placementsRepo.findOne.mockResolvedValue({ stageId: 'p1' });
     await service0(kit).update(USER, 't1', { customFields: { [fieldId]: 'v' } });
     expect(kit.formulasMock.recalcOwnAfterValuesChange).toHaveBeenCalled();
+  });
+
+  it('при смене ответственного syncAdded вызывается строго до syncRemoved (DATA-08)', async () => {
+    const kit = setup();
+    const order: string[] = [];
+    kit.press.syncAdded.mockImplementation(async () => {
+      order.push('added');
+    });
+    kit.press.syncRemoved.mockImplementation(async () => {
+      order.push('removed');
+    });
+
+    await service0(kit).update(USER, 't1', { assigneeId: 'bob' });
+
+    expect(order).toEqual(['added', 'removed']);
+    expect(kit.press.syncAdded).toHaveBeenCalledWith(TX, 'task', 't1', 'bob');
+    expect(kit.press.syncRemoved).toHaveBeenCalledWith(TX, 'task', 't1', ['alice'], USER);
+  });
+});
+
+describe('TaskEditService.update: смена и отвязка проекта (security TOCTOU и архив)', () => {
+  it('лочит исходный и целевой проекты в детерминированном порядке id ASC', async () => {
+    const lockedOrder: string[] = [];
+    const kit = setup({
+      row: { projectId: 'p-b' },
+      projects: {
+        lockProject: vi.fn(async (_tx: unknown, pid: string) => {
+          lockedOrder.push(pid);
+          return { visibility: 'open', status: 'active' };
+        }),
+      },
+    });
+
+    await kit.service.update(USER, 't1', { projectId: 'p-a' });
+    expect(lockedOrder).toEqual(['p-a', 'p-b']);
+  });
+
+  it('TOCTOU: если исходный проект стал секретным к моменту лока в tx — 403 для не-руководителя', async () => {
+    const kit = setup({
+      row: { projectId: 'p-secret' },
+      projects: {
+        // До транзакции проект ещё был open, но под локом в tx уже secret.
+        visibilityOf: vi.fn(async () => 'open'),
+        lockProject: vi.fn(async () => ({ visibility: 'secret', status: 'active' })),
+        projectTaskRights: vi.fn(async () => ({ supervisor: false })),
+      },
+    });
+
+    await expect(kit.service.update(USER, 't1', { projectId: null })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    expect(kit.projects.projectTaskRights).toHaveBeenCalledWith('alice', 'p-secret', TX);
+  });
+
+  it('запрещает отвязку/вынос задачи из архивного проекта (422 VALIDATION_FAILED)', async () => {
+    const kit = setup({
+      row: { projectId: 'p-arch' },
+      projects: {
+        lockProject: vi.fn(async () => ({ visibility: 'open', status: 'archived' })),
+      },
+    });
+
+    await expect(kit.service.update(USER, 't1', { projectId: null })).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED',
+      details: { projectId: 'p-arch' },
+    });
   });
 });
 

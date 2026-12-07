@@ -46,6 +46,7 @@ function definition(id: string, extra: Partial<CustomFieldDefinition> = {}) {
       processTypeIds: [TYPE_TASK],
       projectTypeIds: [],
       nodeKindIds: [],
+      registryIds: [],
       employeeCard: false,
     },
     sortOrder: 0,
@@ -61,6 +62,7 @@ const OTHER_TYPE = definition('57000000-0000-4000-8000-000000000002', {
     processTypeIds: ['00000000-0000-4000-8000-0000000000a9'],
     projectTypeIds: [],
     nodeKindIds: [],
+    registryIds: [],
     employeeCard: false,
   },
 });

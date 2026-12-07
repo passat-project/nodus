@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- стор документа маршрута: история (undo), выделение и операции всех разделов документа (статусы, кнопки, действия, правила) — одна точка коммита */
 import { create } from 'zustand';
 import type {
   CreationForm,
@@ -20,10 +21,12 @@ import {
 } from './route-doc-helpers.js';
 import * as ops from './route-doc-ops.js';
 import {
+  addAction as addActionOp,
   createActionOps,
   removeAction as removeActionOp,
   type RouteDocActionOps,
 } from './route-doc-actions.js';
+import { createRuleOps, type RouteDocRuleOps } from './route-doc-rules.js';
 import { freezeLayout, settleLabels, settleLoops } from './route-doc-layout.js';
 import { adoptedLayoutState, loadedState } from './route-doc-load.js';
 
@@ -38,7 +41,7 @@ import type { CanvasConnection, SelectionRef } from './route-doc-types.js';
 
 export type { CanvasConnection, SelectionRef } from './route-doc-types.js';
 
-interface RouteDocState extends RouteDocActionOps {
+interface RouteDocState extends RouteDocActionOps, RouteDocRuleOps {
   workflowId: string;
   baseVersion: number;
   document: WorkflowDraftDocument;
@@ -59,6 +62,23 @@ interface RouteDocState extends RouteDocActionOps {
   /** Опубликовано, свежий документ сервера ещё не пришёл: правки закрыты —
    *  иначе вторая публикация повторила бы `new:*` статусы и кнопки. */
   pendingReload: boolean;
+  /** Сессия создания нового действия в центральном окне: правки не попадают
+   *  в историю и localStorage до «Создать», а «Отмена» откатывает снимок. */
+  creatingAction: {
+    id: string;
+    snapshot: {
+      document: WorkflowDraftDocument;
+      past: WorkflowDraftDocument[];
+      future: WorkflowDraftDocument[];
+      dirty: boolean;
+      draftSavedAt: string | null;
+      selection: SelectionRef;
+    };
+  } | null;
+
+  beginCreateAction: (stageId: string | null) => string;
+  commitCreateAction: () => void;
+  cancelCreateAction: () => void;
 
   load: (detail: WorkflowDetail) => void;
   /** Свежий документ сервера: перечитать, если сменились маршрут или версия
@@ -134,6 +154,12 @@ export function createRouteDocStore(workflowId: string) {
       const next = freeze
         ? settleLabels(prev, settleLoops(prev, freezeLayout(prev, proposed)))
         : proposed;
+      // Во время сессии создания нового действия правки живут только во
+      // временном документе до нажатия «Создать» — без dirty и localStorage.
+      if (get().creatingAction) {
+        set({ document: next, ...extra });
+        return;
+      }
       const now = Date.now();
       set((s) => {
         const merge =
@@ -155,7 +181,7 @@ export function createRouteDocStore(workflowId: string) {
     };
     const dropSelectionOf = (ids: ReadonlySet<string>) => {
       const selection = get().selection;
-      return selection && selection.kind !== 'creation' && ids.has(selection.id) ? null : selection;
+      return selection && ids.has(selection.id) ? null : selection;
     };
 
     return {
@@ -172,8 +198,9 @@ export function createRouteDocStore(workflowId: string) {
       draftSavedAt: null,
       staleDraftAt: null,
       pendingReload: false,
+      creatingAction: null,
 
-      load: (detail) => set(loadedState(detail)),
+      load: (detail) => set({ ...loadedState(detail), creatingAction: null }),
 
       sync: (detail) => {
         const s = get();
@@ -182,7 +209,25 @@ export function createRouteDocStore(workflowId: string) {
           return;
         }
         const adopted = adoptedLayoutState(s, detail);
-        if (adopted) set(adopted);
+        if (adopted) {
+          set({
+            ...adopted,
+            ...(s.creatingAction
+              ? {
+                  creatingAction: {
+                    ...s.creatingAction,
+                    snapshot: {
+                      ...s.creatingAction.snapshot,
+                      document: {
+                        ...s.creatingAction.snapshot.document,
+                        layout: adopted.document.layout,
+                      },
+                    },
+                  },
+                }
+              : {}),
+          });
+        }
       },
 
       select: (ref) => set({ selection: ref, freshId: null }),
@@ -197,6 +242,7 @@ export function createRouteDocStore(workflowId: string) {
           color: 'neutral',
           systemState: band,
           outcome: band === 'closed' ? 'success' : null,
+          resultIssued: false,
           isInitial: doc.stages.every((st) => !st.isInitial) && band === 'backlog',
           sortOrder: 0,
         };
@@ -279,18 +325,89 @@ export function createRouteDocStore(workflowId: string) {
 
       setTransitionPrimary: (id) => commit(ops.setTransitionPrimary(get().document, id)),
 
+      ...createRuleOps({
+        getDocument: () => get().document,
+        commitDoc: (doc, coalesce) => commit(doc, {}, coalesce),
+        newName: ui.automation.rulesUi.newName,
+      }),
+
       ...createActionOps({
         getDocument: () => get().document,
         commitDoc: (doc, meta, coalesce) => commit(normalize(doc), meta ?? {}, coalesce),
         newName: ui.automation.newActionName,
       }),
 
-      // Удаление действия сбрасывает выделение (как у переходов): иначе
-      // Delete/undo работали бы по несуществующему id, а панель закрыта.
-      removeAction: (id) =>
+      // Удаление действия сбрасывает выделение (как у переходов); если
+      // удаляется незафиксированный черновик создания — откатываем сессию.
+      removeAction: (id) => {
+        if (get().creatingAction?.id === id) {
+          get().cancelCreateAction();
+          return;
+        }
         commit(normalize(removeActionOp(get().document, id)), {
           selection: dropSelectionOf(new Set([id])),
-        }),
+        });
+      },
+
+      beginCreateAction: (stageId) => {
+        if (get().creatingAction) get().cancelCreateAction();
+        const s = get();
+        const snapshot = {
+          document: s.document,
+          past: s.past,
+          future: s.future,
+          dirty: s.dirty,
+          draftSavedAt: s.draftSavedAt,
+          selection: s.selection,
+        };
+        const result = addActionOp(s.document, stageId, ui.automation.newActionName);
+        set({
+          document: normalize(result.doc),
+          creatingAction: { id: result.id, snapshot },
+          freshId: result.id,
+        });
+        return result.id;
+      },
+
+      commitCreateAction: () => {
+        const s = get();
+        if (!s.creatingAction) return;
+        const { snapshot } = s.creatingAction;
+        const finalDoc = s.document;
+        const history = withHistory(
+          {
+            document: snapshot.document,
+            baseline: s.baseline,
+            past: snapshot.past,
+            future: snapshot.future,
+          },
+          finalDoc,
+        );
+        set({
+          ...history,
+          creatingAction: null,
+          freshId: null,
+          lastEdit: null,
+        });
+        persist();
+      },
+
+      cancelCreateAction: () => {
+        const current = get().creatingAction;
+        if (!current) return;
+        const { snapshot } = current;
+        set({
+          document: snapshot.document,
+          past: snapshot.past,
+          future: snapshot.future,
+          dirty: snapshot.dirty,
+          draftSavedAt: snapshot.draftSavedAt,
+          selection: snapshot.selection,
+          creatingAction: null,
+          freshId: null,
+          lastEdit: null,
+        });
+      },
 
       removeTransition: (id) => get().removeElements([], [id]),
 
@@ -313,6 +430,7 @@ export function createRouteDocStore(workflowId: string) {
 
       removeElements: (stageIds, transitionIds) => {
         if (stageIds.length === 0 && transitionIds.length === 0) return;
+        if (get().creatingAction) get().cancelCreateAction();
         const next = normalize(ops.removeElements(get().document, stageIds, transitionIds));
         const gone = new Set([
           ...stageIds,
@@ -327,6 +445,7 @@ export function createRouteDocStore(workflowId: string) {
       arrange: () => commit(ops.arrange(get().document), {}, undefined, false),
 
       undo: () => {
+        if (get().creatingAction) return;
         set((s) => {
           const previous = s.past.at(-1);
           if (!previous) return {};
@@ -339,6 +458,7 @@ export function createRouteDocStore(workflowId: string) {
       },
 
       redo: () => {
+        if (get().creatingAction) return;
         set((s) => {
           const [next, ...rest] = s.future;
           if (!next) return {};
@@ -356,6 +476,7 @@ export function createRouteDocStore(workflowId: string) {
           draftSavedAt: null,
           staleDraftAt: null,
           selection: null,
+          creatingAction: null,
         }));
         clearDraft(get().workflowId);
       },
@@ -371,6 +492,7 @@ export function createRouteDocStore(workflowId: string) {
           draftSavedAt: null,
           staleDraftAt: null,
           selection: null,
+          creatingAction: null,
           pendingReload: true,
         }));
         clearDraft(get().workflowId);

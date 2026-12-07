@@ -23,7 +23,8 @@ import {
 import { RowMenu, type RowMenuItem } from '../../../../shared/views/row-menu.js';
 import type { FieldDef, ViewField } from '../../../../shared/views/use-view-fields.js';
 import { ProcessTypeGlyph } from '../../../../shared/workflow/process-type-icon.js';
-import { NodeKindGlyph } from '../lib/node-kind-icon.js';
+import { NodeKindGlyph } from '../../../../shared/ui/node-kind-icon.js';
+import { FolderIndicatorCell } from '../../../../shared/views/folder-indicator-cell.js';
 import type { StructureNodeRow } from '../lib/structure-tree.js';
 
 /** Общие ячейки строк структуры: значок/номер, прогресс, часы, срок,
@@ -111,9 +112,11 @@ export function nodeCell(
     return attributeRenderCell(definition, value, refs, { formula });
   }
   switch (fieldId) {
-    case 'name':
+    case 'name': {
+      const treeIndicators = (kind?.indicators ?? []).filter((ind) => ind.showInTree);
+      const shownName = row.node.displayTitle ?? row.node.name;
       return (
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 flex-1 items-center gap-2">
           <span
             aria-hidden
             className={cn(
@@ -126,11 +129,17 @@ export function nodeCell(
           >
             <NodeKindGlyph icon={kind?.icon ?? 'folder'} className="size-3.5" />
           </span>
-          <span className="truncate text-sm font-semibold" title={row.node.name}>
-            {row.node.name}
+          <span className="min-w-14 truncate text-sm font-semibold" title={shownName}>
+            {shownName}
           </span>
+          {treeIndicators.map((ind) => {
+            const val = row.node.indicatorValues?.[ind.id];
+            if (!val) return null;
+            return <FolderIndicatorCell key={ind.id} value={val} def={ind} variant="tree" />;
+          })}
         </span>
       );
+    }
     case 'code':
       return row.node.code ? <span className={monoCell}>{row.node.code}</span> : null;
     case 'progress':

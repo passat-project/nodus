@@ -188,4 +188,39 @@ describe('LetterFormulaDefinitionHandler: definition_changed (#632, Р13)', () =
     );
     expect(formulas.recalcCells).toHaveBeenCalledWith({}, null, LETTER, [7], 1);
   });
+
+  it('BIZ-08: смена defaultFormula партионно материализует письма затронутых типов', async () => {
+    const formulas = {
+      recalcCells: vi.fn(async () => void 0),
+      materializeBindings: vi.fn(async () => void 0),
+    };
+    const cells = {
+      ...setup().cells,
+      bindingTargetsForChange: vi.fn(async () => [{ targetKind: 'process_type', targetId: TYPE }]),
+    };
+    const tx = {
+      letter: { findMany: vi.fn(async () => [{ id: LETTER, typeId: TYPE }]) },
+    };
+    const txRunner = {
+      run: (fn: (c: unknown) => unknown) => fn(tx),
+      read: (fn: (c: unknown) => unknown) => fn(tx),
+    };
+    const handler = new LetterFormulaDefinitionHandler(
+      txRunner as never,
+      formulas as never,
+      cells as never,
+      logger() as never,
+    );
+
+    await handler.handle(
+      event(
+        'custom_field.definition_changed',
+        { definitionId: FIELD, change: 'updated', fields: ['defaultFormula'] },
+        'actor-1',
+      ),
+    );
+
+    expect(formulas.materializeBindings).toHaveBeenCalledWith(tx, 'actor-1', LETTER, TYPE);
+    expect(formulas.recalcCells).not.toHaveBeenCalled();
+  });
 });

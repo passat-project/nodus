@@ -117,6 +117,15 @@ describe('DOMAIN_EVENTS: подписка клиента (gotcha #311, #318)', (
     ].filter((type) => !subscribed.has(type));
     expect(missing).toEqual([]);
   });
+
+  // Живые письма (#463): карточка и журналы корреспонденции обновляются сами —
+  // весь каталог correspondence.* обязан быть подписан.
+  it('каждое событие каталога correspondence.* подписано', () => {
+    const subscribed = new Set<string>(DOMAIN_EVENTS);
+    expect(
+      [...Object.values(CORRESPONDENCE_EVENTS)].filter((type) => !subscribed.has(type)),
+    ).toEqual([]);
+  });
 });
 
 /**
@@ -146,6 +155,7 @@ describe('DOMAIN_EVENTS: ловушка «событие роутера без �
   const TASK_ID = '21000000-0000-4000-8000-000000000001';
   const PROJECT_ID = '41000000-0000-4000-8000-000000000001';
   const HOST_ID = '61000000-0000-4000-8000-000000000001';
+  const LETTER_ID = '11000000-0000-4000-8000-000000000001';
 
   /** Payload «всё сразу»: у каждого события роутер находит свои id, иначе
    *  ветка с адресом молчит и ловушка пропустила бы событие. */
@@ -153,6 +163,7 @@ describe('DOMAIN_EVENTS: ловушка «событие роутера без �
     conversationId: CONV,
     messageId: '00000000-0000-4000-8000-0000000000d1',
     taskId: TASK_ID,
+    letterId: LETTER_ID,
     projectId: PROJECT_ID,
     fileId: '00000000-0000-4000-8000-0000000000f1',
     packId: '00000000-0000-4000-8000-0000000000e1',
@@ -177,6 +188,8 @@ describe('DOMAIN_EVENTS: ловушка «событие роутера без �
     const keys: unknown[][] = [];
     const client = {
       invalidateQueries: (arg: { queryKey: unknown[] }) => keys.push(arg.queryKey),
+      // Удаление письма (спам, #463) выбрасывает деталь из кэша.
+      removeQueries: () => undefined,
       getQueryData: () => undefined,
       setQueriesData: () => undefined,
       setQueryData: () => undefined,

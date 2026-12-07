@@ -33,6 +33,16 @@ export function project(overrides: Partial<ProjectListItem> = {}): ProjectListIt
     myMembership: { manager: true, assistant: false, participant: false, observer: false },
     visibility: 'open',
     status: 'active',
+    workflowId: '51000000-0000-4000-8000-000000000001',
+    stage: {
+      id: '51000000-0000-4000-8100-000000000002',
+      name: 'Проектирование',
+      order: 1,
+      systemState: 'active',
+      color: 'info',
+      outcome: null,
+    },
+    archivedAt: null,
     type: null,
     portfolio: { id: PORTFOLIO.id, name: PORTFOLIO.name },
     client: null,
@@ -45,10 +55,33 @@ export function project(overrides: Partial<ProjectListItem> = {}): ProjectListIt
 }
 
 export const ACTIVE_PROJECT = project();
+export const COMPLETED_PROJECT = project({
+  id: '10000000-0000-4000-8000-000000000003',
+  name: 'Завершённый договор',
+  status: 'completed',
+  stage: {
+    id: '51000000-0000-4000-8100-000000000005',
+    name: 'Завершён',
+    order: 4,
+    systemState: 'closed',
+    color: 'success',
+    outcome: 'success',
+  },
+  archivedAt: null,
+});
 export const ARCHIVED_PROJECT = project({
   id: '10000000-0000-4000-8000-000000000002',
   name: 'Архивный договор',
   status: 'archived',
+  stage: {
+    id: '51000000-0000-4000-8100-000000000005',
+    name: 'Завершён',
+    order: 4,
+    systemState: 'closed',
+    color: 'success',
+    outcome: 'success',
+  },
+  archivedAt: '2026-11-05T10:00:00.000Z',
   portfolio: { id: SECOND_PORTFOLIO.id, name: SECOND_PORTFOLIO.name },
 });
 

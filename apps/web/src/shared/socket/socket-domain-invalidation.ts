@@ -1,0 +1,80 @@
+import type { QueryClient } from '@tanstack/react-query';
+import type { RealtimeEnvelope } from '@nodus/contracts';
+
+import { useAuthStore } from '../auth-store.js';
+import { chatKeys } from '../chat/chat-keys.js';
+import { useVoicePlayerStore } from '../chat/voice/voice-player-store.js';
+import { pushAbsenceKeys } from './absences-invalidation.js';
+import { pushCustomFieldKeys } from './custom-fields-invalidation.js';
+import type { EchoAwareBatcher } from './echo-batcher.js';
+import { pushHomeKeys } from './home-invalidation.js';
+import { pushLetterKeys } from './letter-invalidation.js';
+import { pushNodeKindKeys } from './node-kinds-invalidation.js';
+import { pushProjectKeys } from './project-invalidation.js';
+import { pushRegistryKeys } from './registry-invalidation.js';
+import { pushTaskKeys } from './task-invalidation.js';
+import { pushWorkflowKeys } from './workflow-invalidation.js';
+
+/**
+ * Обрабатывает событие изменения членства/роли, адресованное текущему пользователю:
+ * принудительно обновляет список бесед, а при исключении гасит голосовой плеер и
+ * сбрасывает кэш беседы до перезапроса (#1172).
+ */
+export function handleAboutMeMembership(
+  queryClient: QueryClient,
+  batcher: EchoAwareBatcher,
+  payload: Record<string, unknown>,
+  conversationId: string | null,
+  removed: boolean,
+): boolean {
+  const userId = typeof payload.userId === 'string' ? payload.userId : null;
+  if (userId === null || userId !== useAuthStore.getState().user?.id) return false;
+  batcher.push(chatKeys.conversations(), 'feed', { wide: true, force: true });
+  if (conversationId) {
+    const keys = [
+      chatKeys.messages(conversationId),
+      chatKeys.pins(conversationId),
+      chatKeys.threadStates(conversationId),
+      chatKeys.members(conversationId),
+    ];
+    if (removed) {
+      useVoicePlayerStore.getState().stopIfConversation(conversationId);
+      void queryClient.resetQueries({ queryKey: chatKeys.conversations() });
+      for (const key of keys) void queryClient.resetQueries({ queryKey: key });
+    }
+    for (const key of keys) batcher.push(key, 'feed', { force: true });
+  }
+  return true;
+}
+
+/**
+ * Маршрутизатор доменных WS-событий вне чата/уведомлений в соответствующие
+ * модульные инвалидаторы (#311, #428, #431, #463, #636, #1097).
+ * Вынесен из `socket-invalidation.ts` по правилу I5 (≤ 300 строк).
+ */
+export function dispatchDomainInvalidation(
+  batcher: EchoAwareBatcher,
+  queryClient: QueryClient,
+  envelope: RealtimeEnvelope,
+  payload: Record<string, unknown>,
+): void {
+  if (envelope.type.startsWith('task.')) {
+    pushTaskKeys(batcher, queryClient, envelope.type, payload);
+  } else if (pushLetterKeys(batcher, queryClient, envelope)) {
+    return;
+  } else if (pushCustomFieldKeys(batcher, queryClient, envelope.type, payload)) {
+    return;
+  } else if (pushNodeKindKeys(batcher, queryClient, envelope.type)) {
+    return;
+  } else if (pushProjectKeys(batcher, envelope.type, payload)) {
+    return;
+  } else if (pushRegistryKeys(batcher, envelope.type, payload)) {
+    return;
+  } else if (pushAbsenceKeys(batcher, envelope.type)) {
+    return;
+  } else if (pushHomeKeys(batcher, envelope.type)) {
+    return;
+  } else {
+    pushWorkflowKeys(batcher, queryClient, envelope.type, payload);
+  }
+}

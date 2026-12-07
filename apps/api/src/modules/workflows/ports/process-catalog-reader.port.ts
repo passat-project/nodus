@@ -1,5 +1,7 @@
 import type { ProcessCategory, ProcessType, ProcessTypeRef } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+
 /**
  * Read-порт «Процессов» для модулей-владельцев сущностей (ADR-0012,
  * ADR-0024): гидратация типов и стадий в DTO, разрешение типа в маршрут с
@@ -18,6 +20,10 @@ export interface CatalogStage {
   sortOrder: number;
   systemState: string;
   outcome: string | null;
+  /** «Результат выдан» (#635). */
+  resultIssued?: boolean;
+  /** Поля «только чтение» на этом статусе (#557). */
+  readOnlyFields?: string[];
   isInitial: boolean;
   archivedAt: Date | null;
 }
@@ -26,6 +32,19 @@ export interface CatalogStage {
 export interface CatalogStageWithType extends CatalogStage {
   typeId: string;
   typeName: string;
+}
+
+/** Минимальные флаги живой стадии (#435): перевод предикатов списков
+ * (outcome / «результат выдан» / живость stage_id) в множества stage_id. */
+export interface CatalogStageFlag {
+  id: string;
+  workflowId: string;
+  /** Системный код стадии (например, `on_registration`, `ready_to_send`, `awaiting_close`, #465). */
+  code?: string | null;
+  sortOrder: number;
+  systemState: string;
+  outcome: string | null;
+  resultIssued: boolean;
 }
 
 export interface ProcessCatalogReader {
@@ -72,4 +91,39 @@ export interface ProcessCatalogReader {
     category: ProcessCategory;
     viewerId?: string;
   }): Promise<CatalogStageWithType[]>;
+
+  /** Живые стадии всех живых типов категории одним набором (#435):
+   *  предикаты списков (outcome / result_issued / stage_is) переводятся в
+   *  множества stage_id по этим флагам. Имена/цвета не нужны — только
+   *  системные флаги, один запрос на категорию. */
+  liveStageFlags(category: ProcessCategory): Promise<CatalogStageFlag[]>;
+
+  /** Наборы типов задач с ограниченной видимостью для смотрящего (#437,
+   *  ADR-0042 п.11): `restrictedTypeIds` — типы в режиме `restricted`, где у
+   *  пользователя нет выбранной роли и он не администратор (ветки открытого
+   *  проекта и `task.view_all` закрыты); `allowedRestrictedTypeIds` — типы в
+   *  режиме `restricted`, где у пользователя есть выбранная роль или права
+   *  администратора (видит все неконфиденциальные задачи типа). */
+  taskVisibilityScope?(userId: string): Promise<TaskTypeVisibilityScope>;
+
+  /** Все типы задач (включая архивные) с `taskVisibility: 'restricted'` (#437):
+   *  используется фоновыми агрегатами формул без актора, чтобы приватные задачи
+   *  не утекали в общие хранимые ячейки открытых проектов. */
+  restrictedTaskTypeIds?(): Promise<string[]>;
+
+  /** Виден ли тип процесса пользователю по настройке `config.access.view` (#432/#437). */
+  isTypeVisibleFor?(typeId: string, userId: string): Promise<boolean>;
+
+  /** Доступен ли шаблон задачи редактору (без `workflow.manage`: `view`+`create` на тип + реестры в формулах). */
+  canUseTaskTemplate?(
+    templateId: string,
+    actor: { id: string; permissions: readonly string[] },
+    tx?: TransactionClient,
+  ): Promise<boolean>;
+}
+
+/** Срез видимости задач по типам для конкретного пользователя (#437). */
+export interface TaskTypeVisibilityScope {
+  restrictedTypeIds: string[];
+  allowedRestrictedTypeIds: string[];
 }

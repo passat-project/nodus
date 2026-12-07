@@ -1,46 +1,104 @@
-import { useState } from 'react';
-import { Plus, RotateCcw } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Check, Plus } from 'lucide-react';
 import type { NodeKind, ProjectType } from '@nodus/contracts';
-import { allowedNodeKinds, ui } from '@nodus/contracts';
+import {
+  allowedNodeKinds,
+  typeAllowedInProjectType,
+  typeConfigOf,
+  ui,
+  withProjectTypeAllowed,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Input } from '@nodus/ui/components/input';
 import { NodeChip } from '@nodus/ui/components/node-chip';
-import { Switch } from '@nodus/ui/components/switch';
 
-import { PanelAction, PanelNote } from '../../../shared/ui/panel/panel-kit.js';
+import {
+  useLiveProcessTypes,
+  useUpdateTypeCreation,
+} from '../../../shared/api/process-types-api.js';
+import { useCanManageWorkflows } from '../../../shared/api/use-can-manage-workflows.js';
+import { CatalogPicker } from '../../../shared/ui/catalog-picker.js';
+import { EntityCardList } from '../../../shared/ui/entity-card-list.js';
+import { CardTabToolbar } from '../../../shared/ui/entity-card/card-tab-toolbar.js';
+import { NodeKindTile } from '../../../shared/ui/node-kind-icon.js';
+import { PanelNote } from '../../../shared/ui/panel/panel-kit.js';
+import { useTypeSettingsStore } from '../../../shared/ui/type-settings-store.js';
+import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
+import { ListToolbar, ListToolbarSummary } from '../../../shared/views/list-toolbar.js';
+import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
 import { useUpdateProjectType } from '../api/project-catalog-mutations.js';
 import { kindIdsAfterToggle, visibleTypeKinds } from '../lib/project-type-summary.js';
-import { useCreateNodeKind } from '../node-kinds/api/node-kinds-api.js';
 import { kindRowSummary } from '../node-kinds/components/node-kind-summary.js';
-import { NodeKindTile } from '../structure/lib/node-kind-icon.js';
+
+const VIEW_KEY = 'processes.type-kinds';
 
 /**
- * Раздел «Виды папок» настроек типа (#556) — какие виды справочника доступны
- * папкам проектов этого типа. `null` в `kindIds` — все виды; снятие вида
- * делает список явным, возврат к полному набору снова пишет `null`. Снятый
- * вид не ломает уже созданные папки. Клик по строке открывает панель вида
- * (форма, возможности) поверх этой; тумблер — только доступность типу.
+ * Вкладка «Типы папок» типа проекта (#556, #857):
+ * список подключённых типов папок в едином карточном стиле (`EntityCardList`),
+ * с пикером подключения и подсказкой включения привязанных работ — без чекбоксов
+ * и нижнего островка пакетных действий.
  */
-export function ProjectTypeKindsSection({
+export function ProjectTypeKindsTab({
   type,
   kinds,
   canSetup,
-  onOpenKind,
 }: {
   type: ProjectType;
   kinds: NodeKind[];
   canSetup: boolean;
-  onOpenKind: (id: string) => void;
 }) {
   const update = useUpdateProjectType();
-  const createKind = useCreateNodeKind();
-  const [creating, setCreating] = useState(false);
-  const [newName, setNewName] = useState('');
+  const tasks = useLiveProcessTypes('task');
+  const letters = useLiveProcessTypes('letter');
+  const updateTypeScope = useUpdateTypeCreation();
+  const canManageWorkflows = useCanManageWorkflows();
+  const toolbar = useListToolbar(VIEW_KEY);
+  const openSettings = useTypeSettingsStore((s) => s.openSettings);
 
   const visible = visibleTypeKinds(type, kinds);
   const allowed = allowedNodeKinds(type.kindIds, visible);
   const allowedIds = allowed.map((kind) => kind.id);
-  const explicit = type.kindIds !== null;
+  const [pickerOpen, setPickerOpen] = useState(false);
+
+  const boundWorks = [...(tasks.data ?? []), ...(letters.data ?? [])].filter((item) => {
+    const scope = typeConfigOf(item).creation;
+    return (
+      scope.folderKindId !== null &&
+      allowedIds.includes(scope.folderKindId) &&
+      !typeAllowedInProjectType(scope, type.id)
+    );
+  });
+
+  const q = toolbar.query.trim().toLowerCase();
+  const rows = useMemo(
+    () =>
+      allowed.filter(
+        (kind) =>
+          !q ||
+          kind.name.toLowerCase().includes(q) ||
+          kindRowSummary(kind).toLowerCase().includes(q),
+      ),
+    [allowed, q],
+  );
+  const connectable = useMemo(
+    () =>
+      visible
+        .filter((kind) => !allowedIds.includes(kind.id))
+        .map((kind) => ({
+          id: kind.id,
+          name: kind.name,
+          icon: <NodeKindTile icon={kind.icon} color={kind.color} className="size-6 rounded-md" />,
+        })),
+    [visible, allowedIds],
+  );
+
+  function allowBoundWorks(): void {
+    for (const item of boundWorks) {
+      updateTypeScope.mutate({
+        typeId: item.id,
+        creation: withProjectTypeAllowed(typeConfigOf(item).creation, type.id, true),
+      });
+    }
+  }
 
   function toggle(kindId: string, bound: boolean) {
     update.mutate({
@@ -49,118 +107,88 @@ export function ProjectTypeKindsSection({
     });
   }
 
-  function createAndBind() {
-    const name = newName.trim();
-    if (!name) return;
-    createKind.mutate(
-      { name, icon: 'folder', color: 'blue' },
-      {
-        onSuccess: (kind) => {
-          // При «все виды» новый вид уже разрешён — явный список не нужен.
-          if (type.kindIds !== null) {
-            update.mutate({
-              id: type.id,
-              kindIds: kindIdsAfterToggle(type.kindIds, visible, kind.id, true),
-            });
-          }
-          setNewName('');
-          setCreating(false);
-        },
-      },
-    );
-  }
-
   return (
-    <>
-      <PanelNote>{ui.projects.schemasKindsSectionHint}</PanelNote>
+    <div className="@container relative flex h-full min-h-0 flex-col">
+      <CardTabToolbar>
+        <ListToolbar
+          className="min-w-0 flex-1 px-0"
+          toolbar={toolbar}
+          defs={[] as FilterFieldDef<NodeKind>[]}
+          left={
+            canSetup ? (
+              <Button onClick={() => setPickerOpen(true)}>
+                <Plus data-icon="inline-start" />
+                {ui.automation.entry.connectFolderKind}
+              </Button>
+            ) : null
+          }
+          right={
+            <ListToolbarSummary>
+              {ui.automation.entry.connectedSummary.replace('{count}', String(allowed.length))}
+            </ListToolbarSummary>
+          }
+        />
+      </CardTabToolbar>
 
-      {allowed.length === 0 ? <PanelNote>{ui.projects.schemasKindsEmpty}</PanelNote> : null}
+      <EntityCardList
+        items={rows}
+        itemKey={(kind) => kind.id}
+        label={ui.projects.schemasKinds}
+        emptyTitle={q ? ui.automation.entry.searchEmpty : ui.automation.entry.connectedEmpty}
+        onOpen={(kind) => openSettings({ kind: 'node-kind', id: kind.id })}
+        icon={(kind) => (
+          <NodeKindTile icon={kind.icon} color={kind.color} className="size-7 rounded-md" />
+        )}
+        title={(kind) => kind.name}
+        badges={(kind) =>
+          kind.archivedAt !== null ? (
+            <NodeChip tone="muted" className="shrink-0">
+              {ui.projects.schemasKindArchived}
+            </NodeChip>
+          ) : null
+        }
+        subtitle={(kind) => kindRowSummary(kind)}
+        rowMenu={(kind) => [
+          {
+            id: 'settings',
+            label: ui.automation.menuSettingsType,
+            onSelect: () => openSettings({ kind: 'node-kind', id: kind.id }),
+          },
+          ...(canSetup
+            ? [
+                {
+                  id: 'disconnect',
+                  label: ui.automation.entry.disconnect,
+                  onSelect: () => toggle(kind.id, false),
+                },
+              ]
+            : []),
+        ]}
+      />
 
-      {visible.length > 0 ? (
-        <div className="flex min-w-0 flex-col">
-          {visible.map((kind) => {
-            const bound = allowedIds.includes(kind.id);
-            const archived = kind.archivedAt !== null;
-            return (
-              <div
-                key={kind.id}
-                className="group/kind -mx-2 flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 transition-colors hover:bg-accent/60"
-              >
-                <button
-                  type="button"
-                  onClick={() => onOpenKind(kind.id)}
-                  className="flex min-w-0 flex-1 items-center gap-2.5 py-0.5 text-left"
-                >
-                  <NodeKindTile icon={kind.icon} color={kind.color} />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate text-sm">{kind.name}</span>
-                      {archived ? (
-                        <NodeChip tone="muted" className="shrink-0">
-                          {ui.projects.schemasKindArchived}
-                        </NodeChip>
-                      ) : null}
-                    </span>
-                    <span
-                      className="truncate text-xs text-muted-foreground"
-                      title={kindRowSummary(kind)}
-                    >
-                      {kindRowSummary(kind)}
-                    </span>
-                  </span>
-                </button>
-                <Switch
-                  checked={bound}
-                  disabled={!canSetup}
-                  aria-label={`${kind.name}: ${ui.projects.schemasKindAvailable}`}
-                  onCheckedChange={(checked) => toggle(kind.id, checked)}
-                />
-              </div>
-            );
-          })}
+      <CatalogPicker
+        title={ui.automation.entry.connectFolderKind}
+        groups={[{ id: 'kind', label: ui.automation.entry.groups.folder, items: connectable }]}
+        open={pickerOpen}
+        onClose={() => setPickerOpen(false)}
+        onConnect={(ids) => {
+          for (const id of ids) toggle(id, true);
+        }}
+      />
+
+      {canSetup && canManageWorkflows && boundWorks.length > 0 ? (
+        <div className="shrink-0 px-6 pb-3">
+          <PanelNote>
+            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+              {ui.projects.schemasSuggestWorksNote}
+              <Button variant="ghost" size="sm" className="h-6 px-1.5" onClick={allowBoundWorks}>
+                <Check className="size-3.5" strokeWidth={1.75} />
+                {ui.projects.schemasSuggestWorks}
+              </Button>
+            </span>
+          </PanelNote>
         </div>
       ) : null}
-
-      {canSetup ? (
-        creating ? (
-          <div className="flex items-center gap-1.5">
-            <Input
-              autoFocus
-              value={newName}
-              onChange={(event) => setNewName(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') createAndBind();
-                if (event.key === 'Escape') {
-                  setCreating(false);
-                  setNewName('');
-                }
-              }}
-              placeholder={ui.nodeKinds.createPlaceholder}
-              aria-label={ui.projects.schemasCreateKind}
-              className="h-8 min-w-0 flex-1 text-sm"
-            />
-            <Button size="sm" disabled={!newName.trim()} onClick={createAndBind}>
-              {ui.common.create}
-            </Button>
-          </div>
-        ) : (
-          <PanelAction
-            icon={Plus}
-            onClick={() => {
-              setNewName('');
-              setCreating(true);
-            }}
-          >
-            {ui.projects.schemasCreateKind}
-          </PanelAction>
-        )
-      ) : null}
-
-      {canSetup && explicit && allowed.length < visible.length ? (
-        <PanelAction icon={RotateCcw} onClick={() => update.mutate({ id: type.id, kindIds: null })}>
-          {ui.projects.schemasResetKinds}
-        </PanelAction>
-      ) : null}
-    </>
+    </div>
   );
 }

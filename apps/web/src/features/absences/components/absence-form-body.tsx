@@ -9,6 +9,7 @@ import {
   type UserListItem,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { DialogFooter } from '@nodus/ui/components/dialog';
 
 import { FormGrid } from '../../../shared/forms/form-grid.js';
 import { useCreateAbsence, useEmployeeAbsences, useUpdateAbsence } from '../api/absences-api.js';
@@ -132,8 +133,11 @@ export function AbsenceFormBody({
   });
 
   return (
-    <form onSubmit={submit} className="flex max-h-[80vh] flex-col">
-      <div className="flex flex-col gap-3 overflow-y-auto px-5 py-4">
+    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col md:max-h-[80vh]">
+      <div
+        data-mobile-form-body=""
+        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4"
+      >
         <FormGrid items={items} />
         {overlap ? (
           <AbsenceOverlapBlock
@@ -149,26 +153,26 @@ export function AbsenceFormBody({
           {issue}
         </p>
       ) : null}
-      <div className="flex h-12 shrink-0 items-center gap-2 px-5">
+      <DialogFooter className="h-12 shrink-0 flex-row items-center gap-2 px-5">
         {editing ? (
           <Button
             type="button"
             size="sm"
             variant="ghost"
-            className="-ml-2 text-danger hover:text-danger"
+            className="text-danger hover:text-danger md:-ml-2"
             onClick={onAskDelete}
           >
             <Trash2 data-icon="inline-start" />
             {ui.absences.delete}
           </Button>
         ) : null}
-        <Button type="button" size="sm" variant="ghost" className="ml-auto" onClick={onClose}>
+        <Button type="button" size="sm" variant="ghost" className="md:ml-auto" onClick={onClose}>
           {ui.common.cancel}
         </Button>
         <Button type="submit" size="sm" disabled={issue !== null || checkingExisting}>
           {editing ? ui.common.save : ui.common.create}
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }

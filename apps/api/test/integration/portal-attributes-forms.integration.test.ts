@@ -36,7 +36,11 @@ describe.skipIf(!process.env.DATABASE_URL)(
       ) => cf.fx.api(cf.admin, method, url, init);
 
       const type = await cf.fx.prisma.projectType.create({
-        data: { name: `Тип-слот ${cf.fx.runId}`, form: { fields: [] } },
+        data: {
+          name: `Тип-слот ${cf.fx.runId}`,
+          workflowId: '51000000-0000-4000-8000-000000000001',
+          form: { fields: [] },
+        },
       });
       const originalForm = type.form;
       const field = await cf.createField({

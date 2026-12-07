@@ -88,7 +88,7 @@ export function PortfolioFoldersList({
         key={folder.id}
         data-folder-row={folder.id}
         className={cn(
-          'group flex h-8 w-full items-center rounded-md transition-colors',
+          'group flex min-h-11 w-full items-center rounded-md transition-colors md:h-8 md:min-h-0',
           active ? 'bg-accent' : 'hover:bg-accent/50',
         )}
       >
@@ -106,7 +106,7 @@ export function PortfolioFoldersList({
           <CheckSlot active={active} />
         </button>
         {/* Слот меню постоянный: галочки всех строк на одной линии. */}
-        <span className="mr-0.5 flex size-6 shrink-0 items-center justify-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+        <span className="mr-0.5 flex size-9 shrink-0 items-center justify-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100 md:size-6">
           {items.length > 0 ? <RowMenu items={items} align="end" /> : null}
         </span>
       </div>

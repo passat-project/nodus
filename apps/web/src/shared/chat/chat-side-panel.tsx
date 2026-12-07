@@ -15,6 +15,8 @@ import { NotesSourcesPane, type NotesSourceId } from './notes-sources-pane.js';
 import { VaultWindow } from './vault-window.js';
 
 import { useAuthStore } from '../auth-store.js';
+import { usePanelExpanded } from '../lib/panel-expanded.js';
+import { useIsMobile } from '../lib/use-mobile.js';
 import { DRAWER_WIDTH_TRANSITION } from '../ui/panel/drawer-motion.js';
 import { useFrameReady } from '../ui/use-frame-ready.js';
 import { uiPx } from '../ui/ui-scale.js';
@@ -86,6 +88,7 @@ export function ChatSidePanel({
   view = 'files',
   onMembersClose,
   onSearchBack,
+  onOpenSearch,
   onAddMembers,
   onOpenNotesSource,
 }: {
@@ -113,12 +116,14 @@ export function ChatSidePanel({
   onMembersClose?: () => void;
   /** Выход из вида поиска «назад» — к панели вложений (колонка открыта). */
   onSearchBack?: () => void;
+  onOpenSearch?: () => void;
   /** Открыть окно добавления участников (кнопка «Добавить»). */
   onAddMembers?: () => void;
   /** Клик по источнику в панели чата «Избранное» (#211 Ф3) — хост открывает
    *  окно-фильтр поверх витрины. */
   onOpenNotesSource?: (source: NotesSourceId) => void;
 }) {
+  const isMobile = useIsMobile();
   const meId = useAuthStore((s) => s.user?.id ?? null);
   // Чат «Избранное»: панель — источники звёзд (Ф3), НЕ хранилище файлов.
   const isNotes = Boolean(conversation && isNotesConversation(conversation, meId));
@@ -133,11 +138,16 @@ export function ChatSidePanel({
   );
   // Плавное ПЕРВОЕ открытие: монтируемся в покое (w-0), класс раскрытия —
   // после двух кадров (useFrameReady), transition идёт с первого кадра.
+  // Но если карточка-слайдер ещё в FLIP-раскрытии (`!panelExpanded`), а панель
+  // уже открыта по сохранённым настройкам — она сразу стоит в целевой ширине
+  // без transition поверх FLIP-анимации.
+  const panelExpanded = usePanelExpanded();
   const ready = useFrameReady();
   // Контент панели монтируется ВМЕСТЕ с панелью — ещё в свёрнутом виде: НИ
   // один выезд колонки не платит маунтом в кадрах анимации (ленивый маунт
   // первого открытия давал «гармошку» выезда, 04.10 р.6).
   const columnOpen = open || view !== 'files';
+  const shown = columnOpen && (ready || !panelExpanded);
   // Окно категории персонально беседе и виду: смена беседы (карточка
   // подменяет без ремаунта), свёртка колонки и чужие виды сбрасывают.
   useEffect(() => {
@@ -149,21 +159,26 @@ export function ChatSidePanel({
       aria-hidden={!columnOpen}
       inert={!columnOpen}
       className={cn(
-        'h-full shrink-0 overflow-hidden',
-        // Единый плавный выезд во всех хостах (мессенджер, карточки сотрудника,
-        // письма и проекта, #1266): в карточках с областями вкладок `CardTabAreas`
-        // синхронно следует за текущей шириной контейнера без двойного ресайза.
-        DRAWER_WIDTH_TRANSITION,
-        !widthPx && (columnOpen && ready ? 'w-[18.75rem]' : 'w-0'),
+        isMobile
+          ? cn(
+              'absolute inset-0 z-30 h-full w-full overflow-hidden bg-card transition-opacity duration-200',
+              columnOpen ? 'opacity-100' : 'pointer-events-none opacity-0',
+            )
+          : cn(
+              'h-full shrink-0 overflow-hidden',
+              panelExpanded && DRAWER_WIDTH_TRANSITION,
+              !widthPx && (shown ? 'w-[18.75rem]' : 'w-0'),
+            ),
       )}
-      style={widthPx ? { width: columnOpen && ready ? widthPx : 0 } : undefined}
+      style={!isMobile && widthPx ? { width: shown ? widthPx : 0 } : undefined}
     >
       <aside
+        data-no-swipe=""
         className={cn(
-          'relative flex h-full flex-col border-l border-border bg-card',
-          !widthPx && 'w-[18.75rem]',
+          'relative flex h-full flex-col bg-card',
+          isMobile ? 'w-full' : cn('border-l border-border', !widthPx && 'w-[18.75rem]'),
         )}
-        style={widthPx ? { width: widthPx } : undefined}
+        style={!isMobile && widthPx ? { width: widthPx } : undefined}
       >
         {/* Верхняя строка панели — НА УРОВНЕ бара хоста: название слева,
             крестик у самого правого края (реф Битрикс24, вердикт владельца
@@ -226,6 +241,15 @@ export function ChatSidePanel({
                 view === 'search' && 'hidden',
               )}
             >
+              {isMobile && onOpenSearch && (
+                <button
+                  type="button"
+                  onClick={onOpenSearch}
+                  className="mb-2 min-h-12 w-full rounded-xl bg-muted/70 px-3 text-left text-sm font-medium text-foreground"
+                >
+                  {ui.chat.searchMessages}
+                </button>
+              )}
               {isNotes ? (
                 <NotesSourcesPane
                   onOpenSource={onOpenNotesSource ?? (() => {})}
@@ -284,7 +308,7 @@ export function ChatPanelToggle({ open, onToggle }: { open: boolean; onToggle: (
       aria-label={ui.chat.panelTitle}
       title={ui.chat.panelTitle}
       className={cn(
-        'shrink-0 rounded-lg p-2 transition-colors hover:bg-accent',
+        'flex shrink-0 items-center justify-center rounded-lg p-2 transition-colors hover:bg-accent max-md:size-10',
         open ? 'text-foreground' : 'text-muted-foreground',
       )}
     >

@@ -194,6 +194,35 @@ describe('useFormulaEditor: правка строки и dirtyRef (#632, §4c)',
     expect(line().textContent).toContain('X');
   });
 
+  it('applyAggregate помечает черновик dirty — фоновый GET не затирает вставленную плашку (PERF-10)', async () => {
+    const { line } = mountEditor(fieldIds.komplektNumber);
+    await waitFor(() => expect(editor.cell.data).toEqual({ ast: null, origin: null }));
+
+    const agg = {
+      kind: 'aggregate' as const,
+      fn: 'count' as const,
+      from: { kind: 'related' as const, selector: { kind: 'subtasks' as const } },
+    };
+    await act(async () => {
+      editor.applyAggregate(agg);
+    });
+    expect(editor.parse.ast).toMatchObject(agg);
+
+    // Сервер сохраняет другую формулу и кэш инвалидируется — плашка пользователя должна уцелеть.
+    await fetch(`/api/v1/tasks/${host.id}/custom-fields/${fieldIds.komplektNumber}/formula`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ast: { kind: 'literal', value: 999 } }),
+    });
+    await queryClient.invalidateQueries({
+      queryKey: formulaKeys.cell(host, fieldIds.komplektNumber),
+    });
+    await waitFor(() => expect(editor.cell.data?.origin).toBe('own'));
+
+    expect(editor.parse.ast).toMatchObject(agg);
+    expect(line().querySelectorAll('[data-chip-id]').length).toBe(1);
+  });
+
   it('resetToCell отбрасывает черновик и возвращает строку к формуле ячейки', async () => {
     const { line } = mountEditor(fieldIds.komplektCipher);
     await waitFor(() =>

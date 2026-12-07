@@ -1,5 +1,7 @@
+/* eslint-disable nodus-internal/max-lines-warn -- базовые проверки документа маршрута (#635): один набор для редактора и публикации */
 import { customFieldIdOfKey } from '../custom-fields/custom-field-key.js';
 import type { CustomFieldDefinition } from '../custom-fields/custom-field.schemas.js';
+import { isLockableKey } from '../forms/field-lock.js';
 import { checkCreationForm } from './creation-form.js';
 import type { ProcessCategory } from './process-type.schemas.js';
 import { checkActionProblems } from './workflow-document-actions-check.js';
@@ -7,7 +9,10 @@ import { checkCategoryDictionary } from './workflow-document-category-check.js';
 import { checkDeciderRules } from './workflow-document-deciders.js';
 import { checkExtraRules } from './workflow-document-extra-checks.js';
 import { checkPressRules } from './workflow-document-press-check.js';
+import { checkConditionRules } from './workflow-document-condition-check.js';
 import { checkFormulaSlots } from './workflow-document-formula-check.js';
+import { checkRuleProblems } from './workflow-document-rules-check.js';
+import { checkStepProblems, type WorkflowStepFacts } from './workflow-document-steps-check.js';
 import { windowFieldKeys } from './transition-form.schemas.js';
 import { checkWindowLayoutAndLocks } from './workflow-document-window-check.js';
 import type {
@@ -56,7 +61,8 @@ export interface WorkflowCheckOptions {
   definitions?: readonly Pick<CustomFieldDefinition, 'id' | 'type' | 'settings'>[];
   /** Модуль проектов включён (поле «Проект» доступно в форме). */
   projectsAvailable?: boolean;
-  /** Живые сотрудники — пресеты «ответственный/соисполнители/наблюдатели». */
+  /** Живые сотрудники — пресеты «ответственный/соисполнители/наблюдатели» и
+   *  владельцы правил (#448). */
   activeUserIds?: ReadonlySet<string>;
   /** Имена статусов других опубликованных маршрутов (#430), уже без
    *  текущего маршрута: для warning-ов `stage_name_shared` и
@@ -67,18 +73,37 @@ export interface WorkflowCheckOptions {
   }[];
   /** Ограничить проверку имён новыми/переименованными стадиями (#430). */
   stageNameStageIds?: ReadonlySet<string>;
+  /** Живые типы процессов (#635): предикат type_is на удалённый тип — ошибка.
+   *  Без факта проверка пропускается. */
+  conditionTypeFacts?: ReadonlySet<string>;
+  /** Живые стадии маршрутов по типу (#635): stage_is на удалённый статус —
+   *  ошибка. Ключ — typeId из предиката type_is той же выборки. */
+  conditionStageFacts?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Живые виды папок (#635): folderTypeId на удалённый/архивный вид — ошибка. */
+  conditionNodeKindFacts?: ReadonlySet<string>;
+  /** Живые id показателей видов папок (#865, #557): проверка предикатов `ind.<uuid>`. */
+  conditionIndicatorFacts?: ReadonlySet<string>;
+  /** Шаги (#634): живые кнопки опубликованных маршрутов по типу — цель шага
+   *  «Перевести по кнопке». */
+  stepTransitionFacts?: WorkflowStepFacts['transitionsByType'];
+  /** Коллективные кнопки (#434): id кнопок со сбором отметок — шаг перевода
+   *  их не нажимает, отметки ставят люди (#448). */
+  stepCollectiveFacts?: WorkflowStepFacts['collectiveTransitions'];
+  /** Шаблоны задач (#436): живые id → тип и архив — шаг «Создать задачи по
+   *  шаблону» с удалённым или архивным шаблоном не публикуется. */
+  stepTemplateFacts?: WorkflowStepFacts['templates'];
 }
 
 function error(
   code: WorkflowProblem['code'],
-  refs: Pick<WorkflowProblem, 'stageId' | 'transitionId' | 'actionId'> = {},
+  refs: Pick<WorkflowProblem, 'stageId' | 'transitionId' | 'actionId' | 'ruleId'> = {},
 ): WorkflowProblem {
   return { code, severity: 'error', ...refs };
 }
 
 function warning(
   code: WorkflowProblem['code'],
-  refs: Pick<WorkflowProblem, 'stageId' | 'transitionId' | 'actionId'> = {},
+  refs: Pick<WorkflowProblem, 'stageId' | 'transitionId' | 'actionId' | 'ruleId'> = {},
 ): WorkflowProblem {
   return { code, severity: 'warning', ...refs };
 }
@@ -158,9 +183,9 @@ export function checkWorkflowDocument(
     }
     // Кнопка-действие, у которой «кто видит» задан только правом (#430):
     // в «Мои действия» держателем станет ответственный — предупреждаем.
-    // У писем «Моих действий» нет — не шумим на системном маршруте письма.
+    // У писем и проектов «Моих действий» нет — не шумим.
     if (
-      opts.category !== 'letter' &&
+      (opts.category === undefined || opts.category === 'task') &&
       t.intent === 'action' &&
       t.rules.conditions.length > 0 &&
       t.rules.conditions.every((c) => c.kind === 'permission')
@@ -178,7 +203,7 @@ export function checkWorkflowDocument(
   }
 
   for (const t of transitions) {
-    for (const pf of t.rules.postFunctions) {
+    for (const pf of t.rules.steps) {
       if (pf.kind !== 'route_if') continue;
       const targetExists = byId.has(pf.toStageId);
       const sameAsDirect = pf.toStageId === t.toStageId;
@@ -225,9 +250,37 @@ export function checkWorkflowDocument(
 
   if (opts.category) problems.push(...checkFormulaSlots(doc, opts.category));
 
+  // --- Шаги кнопок (#634) --------------------------------------------------
+
+  problems.push(...checkStepProblems(doc, opts));
+
+  // --- Правила процесса (#448): события, условия, пересечения ---------------
+
+  problems.push(...checkRuleProblems(doc, opts));
+
   // --- Конструктор окна: оформление и замки (#496, Р8) --------------------
 
   problems.push(...checkWindowLayoutAndLocks(doc, opts.customFields));
+
+  // --- Поля «только чтение» на статусах маршрута (#557, ADR-0037 п.4) -----
+  // Серверная защита `STAGE_FIELD_READ_ONLY` действует для задач; в других категориях
+  // непустой `readOnlyFields` отклоняется на публикации, чтобы не создавать мёртвых настроек.
+  const readOnlyCategoryAllowed = opts.category === undefined || opts.category === 'task';
+  for (const stage of doc.stages) {
+    for (const key of stage.readOnlyFields ?? []) {
+      const cfId = customFieldIdOfKey(key);
+      const invalid =
+        !readOnlyCategoryAllowed ||
+        !isLockableKey(key) ||
+        (cfId !== null &&
+          opts.customFields !== undefined &&
+          (!opts.customFields.active.has(cfId) ||
+            (opts.customFields.inType !== undefined && !opts.customFields.inType.has(cfId))));
+      if (invalid) {
+        problems.push(error('stage_read_only_field_invalid', { stageId: stage.id }));
+      }
+    }
+  }
 
   // --- Коллективная кнопка (#434) -----------------------------------------
 
@@ -236,8 +289,14 @@ export function checkWorkflowDocument(
       category: opts.category,
       customFields: opts.customFields,
       definitions: opts.definitions,
+      // Стадии нужны письму: сбор до регистрации (#463) — ошибка публикации.
+      stages,
     }),
   );
+
+  // --- Общая выборка (#635): субъекты, ссылки, операторы -------------------
+
+  checkConditionRules(doc, opts, problems);
 
   // --- Кастомные поля в окне и гейтах (#431, Р7) ---------------------------
 
@@ -294,7 +353,7 @@ export function checkWorkflowDocument(
       }),
     );
   }
-  if (doc.creation && opts.category && fields) {
+  if (doc.creation && opts.category && opts.category !== 'project' && fields) {
     problems.push(
       ...checkCreationForm(doc.creation, {
         category: opts.category,

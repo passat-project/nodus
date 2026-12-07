@@ -8,7 +8,7 @@
 
 Обновить: `UPDATE_ASSISTANT_SURFACE=1 pnpm --filter @nodus/api exec vitest run src/modules/assistant/tools/surface.test.ts`
 
-Всего инструментов: **91** (запись: 45).
+Всего инструментов: **92** (запись: 45).
 
 | Инструмент | Название | Вид | Модуль | API | Право | Флаг | Горячая |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -74,8 +74,9 @@
 | `projects.members` | Проекты: участники | чтение | projects | GET /projects/:id/members | — | projects | нет |
 | `projects.move_node` | Проекты: перенести папку | запись | projects | POST /projects/:id/nodes/:nodeId/move | — | projects | нет |
 | `projects.node_kinds` | Проекты: виды папок | чтение | projects | GET /projects/node-kinds | — | projects | нет |
-| `projects.set_status` | Проекты: завершить или вернуть в работу | запись | projects | POST /projects/:id/status | — | projects | нет |
 | `projects.structure` | Проекты: структура | чтение | projects | GET /projects/:id/structure | — | projects | нет |
+| `projects.transition` | Проекты: выполнить переход | запись | projects | POST /projects/:id/transitions/:transitionId | — | projects | нет |
+| `projects.transitions` | Проекты: доступные переходы | чтение | projects | GET /projects/:id/transitions | — | projects | нет |
 | `projects.types` | Проекты: типы | чтение | projects | GET /projects/types | — | projects | нет |
 | `projects.update` | Проекты: изменить | запись | projects | PATCH /projects/:id | — | projects | нет |
 | `projects.update_group` | Проекты: переименовать портфель | запись | projects | PATCH /projects/groups/:id | project.manage | projects | нет |

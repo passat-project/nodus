@@ -1,4 +1,4 @@
-﻿import { Fragment, type ReactNode } from 'react';
+﻿import { Fragment, useState, type ReactNode } from 'react';
 import { ChevronUp, CircleSlash, Loader2 } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import {
@@ -9,6 +9,9 @@ import {
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
+
+import { useIsMobile } from '../lib/use-mobile.js';
+import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
 
 /** Одна кнопка слота панели: переход или действие без смены статуса. */
 export interface ProcessSlotItem {
@@ -25,6 +28,8 @@ export interface ProcessSlotItem {
   rare?: boolean;
   /** Коллективная кнопка: готовая составная кнопка (кольцо + название). */
   pressNode?: ReactNode;
+  /** Подсветка связи на схеме маршрута при наведении/фокусе на кнопку (#856). */
+  onHoverChange?: (hovered: boolean) => void;
   onSelect: () => void;
 }
 
@@ -56,6 +61,8 @@ export function ProcessButtonSlot({
   main?: boolean;
   slotLabel: string;
 }) {
+  const isMobile = useIsMobile();
+  const [sheetOpen, setSheetOpen] = useState(false);
   const ordered = [...items.filter((item) => !item.rare), ...items.filter((item) => item.rare)];
   if (ordered.length === 0) return null;
   const [first, ...rest] = ordered;
@@ -66,18 +73,63 @@ export function ProcessButtonSlot({
 
   const firstRareIndex = rest.findIndex((item) => item.rare);
 
+  if (isMobile) {
+    return (
+      <>
+        <div className="inline-flex items-stretch" role="group" aria-label={slotLabel}>
+          {first.pressNode ?? <SlotButton item={first} main={main} attached />}
+          <button
+            type="button"
+            aria-label={slotLabel}
+            aria-expanded={sheetOpen}
+            title={slotLabel}
+            onClick={() => setSheetOpen(true)}
+            className={cn(
+              'inline-flex h-9 w-8 shrink-0 items-center justify-center rounded-r-md border border-transparent text-muted-foreground active:bg-accent',
+              focusRing,
+            )}
+          >
+            <ChevronUp className="size-3.5" strokeWidth={1.75} />
+          </button>
+        </div>
+        <AdaptiveSheet open={sheetOpen} onOpenChange={setSheetOpen} title={slotLabel}>
+          <div className="flex flex-col gap-0.5 p-2">
+            {rest.map((item, index) => (
+              <Fragment key={item.id}>
+                {index === firstRareIndex && firstRareIndex > 0 ? (
+                  <div className="my-1 h-px bg-border" />
+                ) : null}
+                <MobileSlotSheetRow item={item} onClose={() => setSheetOpen(false)} />
+              </Fragment>
+            ))}
+          </div>
+        </AdaptiveSheet>
+      </>
+    );
+  }
+
   return (
     <DropdownMenu>
-      <div className="inline-flex items-stretch" role="group" aria-label={slotLabel}>
+      <div
+        className={cn(
+          'inline-flex items-stretch rounded-md',
+          !first.pressNode && (main ? 'bg-primary' : 'bg-muted/50'),
+        )}
+        role="group"
+        aria-label={slotLabel}
+      >
         {first.pressNode ?? <SlotButton item={first} main={main} attached />}
         <DropdownMenuTrigger
           aria-label={slotLabel}
           title={slotLabel}
           className={cn(
-            // Разделителя между кнопкой и стрелкой нет (замечание владельца
-            // 17.11): полоска «резала» панель рядом с «Приостановить».
-            'group/slot inline-flex h-9 w-7 shrink-0 items-center justify-center rounded-r-md border border-transparent text-muted-foreground',
-            'hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground',
+            // Единый силуэт split-кнопки без наружной рамки, с тонкой
+            // вертикальной линией-разделителем между действием и стрелкой
+            // (как на карточках канбана; решение владельца 07.12).
+            'group/slot inline-flex h-9 w-7 shrink-0 items-center justify-center rounded-r-md border-y border-r border-l border-transparent transition-colors',
+            main
+              ? 'border-l-primary-foreground/20 text-primary-foreground hover:bg-primary-hover data-[state=open]:bg-primary-hover'
+              : 'border-l-border/70 text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground',
             focusRing,
           )}
         >
@@ -87,11 +139,11 @@ export function ProcessButtonSlot({
           />
         </DropdownMenuTrigger>
       </div>
-      <DropdownMenuContent align="end" side="top" className="w-auto! max-w-[22rem] min-w-44">
+      <DropdownMenuContent align="end" side="top" className={PROCESS_SLOT_MENU_CLASS}>
         {rest.map((item, index) => (
           <Fragment key={item.id}>
             {index === firstRareIndex && firstRareIndex > 0 ? <DropdownMenuSeparator /> : null}
-            <SlotRow item={item} />
+            <ProcessSlotRow item={item} />
           </Fragment>
         ))}
       </DropdownMenuContent>
@@ -117,6 +169,10 @@ function SlotButton({
       aria-label={item.name}
       title={item.blocked && item.blockedText ? item.blockedText : (item.title ?? item.name)}
       onClick={item.onSelect}
+      onMouseEnter={() => item.onHoverChange?.(true)}
+      onMouseLeave={() => item.onHoverChange?.(false)}
+      onFocus={() => item.onHoverChange?.(true)}
+      onBlur={() => item.onHoverChange?.(false)}
       className={cn(
         base,
         'shrink-0',
@@ -138,8 +194,11 @@ function SlotButton({
   );
 }
 
+/** Единый класс поповера для всех слотов панели процессов (сплит-кнопка и молния действий). */
+export const PROCESS_SLOT_MENU_CLASS = 'w-auto! max-w-[22rem] min-w-44';
+
 /** Строка списка слота: имя, причина блокировки текстом, маркер. */
-function SlotRow({ item }: { item: ProcessSlotItem }) {
+export function ProcessSlotRow({ item }: { item: ProcessSlotItem }) {
   const reasons = item.blocked && item.blockedText ? item.blockedText : null;
   return (
     <DropdownMenuItem
@@ -148,6 +207,10 @@ function SlotRow({ item }: { item: ProcessSlotItem }) {
       className="h-auto min-h-9 items-center gap-2 px-2 py-1.5"
       title={reasons ?? item.title ?? item.name}
       onSelect={item.onSelect}
+      onMouseEnter={() => item.onHoverChange?.(true)}
+      onMouseLeave={() => item.onHoverChange?.(false)}
+      onFocus={() => item.onHoverChange?.(true)}
+      onBlur={() => item.onHoverChange?.(false)}
     >
       {item.running ? (
         <Loader2
@@ -167,6 +230,49 @@ function SlotRow({ item }: { item: ProcessSlotItem }) {
         </span>
       ) : null}
     </DropdownMenuItem>
+  );
+}
+
+/** Строка мобильной шторки действий слота процесса (#1283). */
+export function MobileSlotSheetRow({
+  item,
+  onClose,
+}: {
+  item: ProcessSlotItem;
+  onClose: () => void;
+}) {
+  const reasons = item.blocked && item.blockedText ? item.blockedText : null;
+  return (
+    <button
+      type="button"
+      data-blocked={item.blocked || undefined}
+      data-slot-row-id={item.id}
+      onClick={() => {
+        onClose();
+        item.onSelect();
+      }}
+      className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground transition-colors active:bg-accent"
+    >
+      {item.running ? (
+        <Loader2
+          className="size-4 shrink-0 animate-spin text-muted-foreground"
+          strokeWidth={1.75}
+        />
+      ) : (
+        <span className="shrink-0 text-muted-foreground">{item.icon}</span>
+      )}
+      <span className="min-w-0 flex-1">
+        <span className={cn('block truncate', item.blocked && 'text-muted-foreground')}>
+          {item.name}
+        </span>
+        {reasons ? (
+          <span className="mt-0.5 flex items-center gap-1 text-xs font-normal text-muted-foreground">
+            <CircleSlash className="size-3 shrink-0 text-danger" strokeWidth={1.75} aria-hidden />
+            <span className="truncate">{reasons}</span>
+          </span>
+        ) : null}
+      </span>
+    </button>
   );
 }
 

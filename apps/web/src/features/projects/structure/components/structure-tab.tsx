@@ -1,15 +1,17 @@
 /* eslint-disable nodus-internal/max-lines-warn -- вкладка структуры: единый экран
    (дерево + диалоги + панель свойств), логика вынесена в lib/ (модель, DnD, панели) */
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { DndContext, DragOverlay } from '@dnd-kit/core';
 import type { CustomFieldValues, ProjectNode } from '@nodus/contracts';
 import { Permission, ui } from '@nodus/contracts';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
+import { subscribeProjectFolderFocus } from '../../../../shared/lib/card-bridge.js';
 import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { allowedNodeKinds } from '@nodus/contracts';
 import { useAuthStore } from '../../../../shared/auth-store.js';
+import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { projectsKeys, useProjectTypes } from '../../../../shared/api/projects-list.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { useCustomFieldFilterDefs } from '../../../../shared/custom-fields/filter-defs.js';
@@ -22,6 +24,7 @@ import {
   useTaskMovePreview,
 } from '../../../../shared/custom-fields/formula/formula-move-preview.js';
 import { openTaskCreate } from '../../../../shared/tasks/task-create-store.js';
+import { MobileFab } from '../../../../shared/ui/mobile-fab.js';
 import { EdgeHints } from '../../../../shared/ui/board/board-scroller.js';
 import { useBoardEdgeScroll } from '../../../../shared/ui/board/use-board-edge-scroll.js';
 import { uiPx } from '../../../../shared/ui/ui-scale.js';
@@ -41,6 +44,8 @@ import { StructureBulkIsland } from './structure-bulk-island.js';
 import { StructureDragPlate } from './structure-drag-plate.js';
 import { StructureDialogHost, type StructureDialog } from './structure-dialog-host.js';
 import { NodePropertiesPanel } from './node-properties-panel.js';
+import { MobileStructureList } from './mobile-structure-list.js';
+import { useFolderActionRunner } from './folder-action-runner.js';
 import { StructureRowList } from './structure-row-list.js';
 import type { StructureMenuActions } from './structure-menus.js';
 import { StructureEmpty, StructureSearchEmpty, StructureToolbar } from './structure-toolbar.js';
@@ -69,6 +74,7 @@ export function StructureTab({
   canManage: boolean;
   readOnly: boolean;
 }) {
+  const isMobile = useIsMobile();
   const queryClient = useQueryClient();
   const openCard = useOpenCard();
   const permissions = useAuthStore((s) => s.user?.permissions);
@@ -86,6 +92,15 @@ export function StructureTab({
   );
   const [dialog, setDialog] = useState<StructureDialog | null>(null);
   const { propertiesId, setPropertiesId, activeNodeId, setActiveNodeId } = useStructurePanels();
+  // При переходе к папке проекта из гейта или закрытой задачи открываем её свойства (#557).
+  useEffect(
+    () =>
+      subscribeProjectFolderFocus(projectId, (focusNodeId) => {
+        setPropertiesId(focusNodeId);
+        setActiveNodeId(focusNodeId);
+      }),
+    [projectId, setPropertiesId, setActiveNodeId],
+  );
   const [hovered, setHovered] = useState(false);
   const moveNode = useMoveNode(projectId);
   const moveTask = useMoveTaskNode(projectId);
@@ -122,6 +137,7 @@ export function StructureTab({
       if (!canEdit) return;
       moveTasks(taskIds, nodeId);
     },
+    disabled: isMobile,
   });
   const edge = useBoardEdgeScroll(containerRef, {
     pan: false,
@@ -225,6 +241,13 @@ export function StructureTab({
     });
   }
 
+  const folderActionRunner = useFolderActionRunner({
+    projectId,
+    definitions: definitions.data ?? [],
+    refs: model.customFieldRefs,
+    canEdit,
+  });
+
   const actions: StructureMenuActions = {
     createInside: (node) => setDialog({ kind: 'create', parent: node }),
     addTask: addTaskToNode,
@@ -246,99 +269,142 @@ export function StructureTab({
   const target = dnd.dropTarget;
 
   return (
-    <div className="flex h-full">
+    <div className="relative flex h-full">
       <div className="flex min-w-0 flex-1 flex-col">
-        <StructureToolbar
-          toolbar={model.toolbar}
-          defs={filterDefs}
-          fields={model.fields}
-          canEdit={canEdit}
-          onCreateNode={() => setDialog({ kind: 'create', parent: null })}
-          onExpandAll={() => model.setCollapsed(new Set())}
-          onCollapseAll={() => model.setCollapsed(new Set(model.branchIds))}
-        />
-        <DndContext {...dnd.context}>
-          <div
-            className="relative min-h-0 flex-1"
-            onPointerEnter={() => setHovered(true)}
-            onPointerLeave={() => setHovered(false)}
-          >
-            <div
-              ref={containerRef}
-              role="table"
-              aria-label={ui.projects.tabStructure}
-              className="h-full overflow-auto"
-              {...edge.handlers}
-            >
-              {model.nodes.length === 0 ? (
-                <StructureEmpty onCreateNode={() => setDialog({ kind: 'create', parent: null })} />
-              ) : (attributeView ?? model.filtered).length === 0 ? (
-                <StructureSearchEmpty onReset={() => model.toolbar.setQuery('')} />
-              ) : (
-                <>
-                  <DataTableHeader
-                    fields={layoutFields}
-                    sort={model.sort}
-                    headerChecked={model.selection.headerChecked}
-                    hasActions={false}
-                    showSelection={canEdit}
-                    style={{ gridTemplateColumns }}
-                    onToggleAll={model.selection.toggleAll}
-                    onResize={model.setWidth}
-                    onAutoFit={autoFitColumn}
-                    onCycleSort={model.cycleSort}
-                    onReorder={model.commitOrder}
-                  />
-                  <StructureRowList
-                    treeRows={treeRows}
-                    noNodeRow={noNodeRow}
-                    noNodeTasks={noNodeTasks}
-                    kindById={model.kindById}
-                    collapsed={model.collapsed}
-                    noNodeCollapsed={model.noNodeCollapsed}
-                    fields={layoutFields}
-                    attributes={model.attributeDefinitions}
-                    refs={model.nodeRefs}
-                    grid={{ templateColumns: gridTemplateColumns }}
-                    selection={model.selection}
-                    dnd={dnd}
-                    target={target}
-                    actions={actions}
-                    canEdit={canEdit}
-                    onToggleBranch={toggleBranch}
-                    onSelectNode={setActiveNodeId}
-                    activeNodeId={activeNodeId}
-                    onToggleNoNode={() => model.setNoNodeCollapsed((prev) => !prev)}
-                    onOpenTask={(id, anchor) =>
-                      openCard({ kind: 'task', id }, anchor?.getBoundingClientRect())
-                    }
-                    onMoveTasks={(ids) => setDialog({ kind: 'moveTasks', taskIds: ids })}
-                    onRemoveFromStructure={(id) => moveTasks([id], null)}
-                  />
-                </>
-              )}
-            </div>
-            <EdgeHints room={edge.room} hot={edge.hot} show={hovered} />
-            <StructureBulkIsland
-              selectedNodeIds={model.selectedNodeIds}
-              selectedTaskIds={model.selectedTaskIds}
-              pending={moveNode.isPending || moveTask.isPending || setTasksNode.isPending}
-              onClear={model.selection.clear}
-              onMoveTasks={(ids) => setDialog({ kind: 'moveTasks', taskIds: ids })}
-              onMoveNodes={(ids) => setDialog({ kind: 'moveNodes', nodeIds: ids })}
-            />
-          </div>
-          <DragOverlay>
-            {dnd.active ? (
-              <StructureDragPlate
-                active={dnd.active}
-                nodes={model.nodes}
-                kinds={model.kinds}
-                tasks={model.tasks}
+        {!isMobile || model.nodes.length > 0 ? (
+          <StructureToolbar
+            toolbar={model.toolbar}
+            defs={filterDefs}
+            fields={model.fields}
+            canEdit={canEdit}
+            onCreateNode={() => setDialog({ kind: 'create', parent: null })}
+            onExpandAll={() => model.setCollapsed(new Set())}
+            onCollapseAll={() => model.setCollapsed(new Set(model.branchIds))}
+          />
+        ) : null}
+        {isMobile ? (
+          <div className="relative min-h-0 flex-1">
+            {model.nodes.length === 0 ? (
+              <StructureEmpty
+                canEdit={canEdit}
+                onCreateNode={() => setDialog({ kind: 'create', parent: null })}
               />
-            ) : null}
-          </DragOverlay>
-        </DndContext>
+            ) : (attributeView ?? model.filtered).length === 0 ? (
+              <StructureSearchEmpty onReset={() => model.toolbar.setQuery('')} />
+            ) : (
+              <MobileStructureList
+                projectId={projectId}
+                treeRows={treeRows}
+                noNodeRow={noNodeRow}
+                noNodeTasks={noNodeTasks}
+                kindById={model.kindById}
+                collapsed={model.collapsed}
+                noNodeCollapsed={model.noNodeCollapsed}
+                canEdit={canEdit}
+                actions={actions}
+                onToggleBranch={toggleBranch}
+                onToggleNoNode={() => model.setNoNodeCollapsed((prev) => !prev)}
+                onSelectNode={(id) => {
+                  setActiveNodeId(id);
+                  setPropertiesId(id);
+                }}
+                onOpenTask={(id) => openCard({ kind: 'task', id })}
+                onMoveTasks={(ids) => setDialog({ kind: 'moveTasks', taskIds: ids })}
+                onRemoveFromStructure={(id) => moveTasks([id], null)}
+                onRunFolderAction={folderActionRunner.run}
+              />
+            )}
+          </div>
+        ) : (
+          <DndContext {...dnd.context}>
+            <div
+              className="relative min-h-0 flex-1"
+              onPointerEnter={() => setHovered(true)}
+              onPointerLeave={() => setHovered(false)}
+            >
+              <div
+                ref={containerRef}
+                role="table"
+                aria-label={ui.projects.tabStructure}
+                className="h-full overflow-auto"
+                {...edge.handlers}
+              >
+                {model.nodes.length === 0 ? (
+                  <StructureEmpty
+                    canEdit={canEdit}
+                    onCreateNode={() => setDialog({ kind: 'create', parent: null })}
+                  />
+                ) : (attributeView ?? model.filtered).length === 0 ? (
+                  <StructureSearchEmpty onReset={() => model.toolbar.setQuery('')} />
+                ) : (
+                  <>
+                    <DataTableHeader
+                      fields={layoutFields}
+                      sort={model.sort}
+                      headerChecked={model.selection.headerChecked}
+                      hasActions={false}
+                      showSelection={canEdit}
+                      style={{ gridTemplateColumns }}
+                      headerPaddingLeft={{ name: uiPx(28) }}
+                      onToggleAll={model.selection.toggleAll}
+                      onResize={model.setWidth}
+                      onAutoFit={autoFitColumn}
+                      onCycleSort={model.cycleSort}
+                      onReorder={model.commitOrder}
+                    />
+                    <StructureRowList
+                      treeRows={treeRows}
+                      noNodeRow={noNodeRow}
+                      noNodeTasks={noNodeTasks}
+                      kindById={model.kindById}
+                      collapsed={model.collapsed}
+                      noNodeCollapsed={model.noNodeCollapsed}
+                      fields={layoutFields}
+                      attributes={model.attributeDefinitions}
+                      refs={model.nodeRefs}
+                      grid={{ templateColumns: gridTemplateColumns }}
+                      selection={model.selection}
+                      dnd={dnd}
+                      target={target}
+                      actions={actions}
+                      canEdit={canEdit}
+                      onToggleBranch={toggleBranch}
+                      onSelectNode={(id) => setActiveNodeId(id)}
+                      activeNodeId={activeNodeId}
+                      onToggleNoNode={() => model.setNoNodeCollapsed((prev) => !prev)}
+                      onOpenTask={(id, anchor) =>
+                        openCard({ kind: 'task', id }, anchor?.getBoundingClientRect())
+                      }
+                      onMoveTasks={(ids) => setDialog({ kind: 'moveTasks', taskIds: ids })}
+                      onRemoveFromStructure={(id) => moveTasks([id], null)}
+                      projectId={projectId}
+                      onRunFolderAction={folderActionRunner.run}
+                    />
+                  </>
+                )}
+              </div>
+              <EdgeHints room={edge.room} hot={edge.hot} show={hovered} />
+              <StructureBulkIsland
+                selectedNodeIds={model.selectedNodeIds}
+                selectedTaskIds={model.selectedTaskIds}
+                pending={moveNode.isPending || moveTask.isPending || setTasksNode.isPending}
+                onClear={model.selection.clear}
+                onMoveTasks={(ids) => setDialog({ kind: 'moveTasks', taskIds: ids })}
+                onMoveNodes={(ids) => setDialog({ kind: 'moveNodes', nodeIds: ids })}
+              />
+            </div>
+            <DragOverlay>
+              {dnd.active ? (
+                <StructureDragPlate
+                  active={dnd.active}
+                  nodes={model.nodes}
+                  kinds={model.kinds}
+                  tasks={model.tasks}
+                />
+              ) : null}
+            </DragOverlay>
+          </DndContext>
+        )}
         {dialog ? (
           <StructureDialogHost
             projectId={projectId}
@@ -352,7 +418,14 @@ export function StructureTab({
         ) : null}
         {/* Подтверждение переноса DnD: дифф формул — до мутации. */}
         <FormulaMovePreviewDialog {...gate.dialogProps} />
+        {folderActionRunner.dialog}
       </div>
+      {isMobile && canEdit && !propertiesNode ? (
+        <MobileFab
+          label={ui.structure.createNode}
+          onClick={() => setDialog({ kind: 'create', parent: null })}
+        />
+      ) : null}
       <NodePropertiesPanel
         projectId={projectId}
         node={propertiesNode}
@@ -361,6 +434,7 @@ export function StructureTab({
         refs={model.customFieldRefs}
         canEdit={canEdit}
         onClose={() => setPropertiesId(null)}
+        onOpenTask={(id) => openCard({ kind: 'task', id })}
       />
     </div>
   );

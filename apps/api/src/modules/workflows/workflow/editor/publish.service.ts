@@ -1,4 +1,6 @@
-import { Inject, Injectable } from '@nestjs/common';
+import type { WorkflowDraftDocument } from '@nodus/contracts';
+/* eslint-disable nodus-internal/max-lines-warn -- публикация маршрута (#635): одна транзакция плана и применения */
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   DEFAULT_TRANSITION_FORM,
   ErrorCode,
@@ -34,6 +36,18 @@ import {
   type CustomFieldRegistry,
 } from '../../../custom-fields/ports/custom-field-registry.port.js';
 import {
+  FIELD_BINDING_TARGET_READER,
+  type FieldBindingTargetReader,
+} from '../../../projects/ports/field-binding-targets.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../../registries/ports/registry-reader.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../ports/process-catalog-reader.port.js';
+import {
   WORKFLOW_PRESS_ROUNDS_READER,
   type WorkflowPressRoundsReader,
 } from '../../ports/workflow-press-rounds.port.js';
@@ -41,6 +55,10 @@ import { assertLetterCatalogEditable } from '../../catalog/letter-lock.js';
 import { documentOf } from './document-of.js';
 import { applyActionPlan } from './publish-actions.js';
 import { assertPressPublishAllowed } from './press-publish-guard.js';
+import {
+  assertProjectEditorRegistryAccess,
+  collectWorkflowRegistryRefs,
+} from './publish-registry-checks.js';
 import { liveLayout, resolveLayout } from './layout.js';
 import { assertPublishable } from './publish-checks.js';
 import { publishSnapshot } from './publish-snapshot.js';
@@ -54,11 +72,12 @@ import {
 } from './publish-planner.js';
 import { WorkflowPublishRepository } from './publish.repository.js';
 import { ProcessTypesRepository } from '../../types/process-types.repository.js';
+import { TaskTemplatesRepository } from '../../templates/task-templates.repository.js';
 import { WorkflowRepository, type LoadedWorkflow } from '../workflow.repository.js';
 import { assertWorkflowVisible } from './workflow-visibility.js';
 import { WorkflowEntityRegistry } from '../engine/entity-adapter.registry.js';
 
-const NO_RULES = { conditions: [], validators: [], postFunctions: [] };
+const NO_RULES = { conditions: [], validators: [], steps: [] };
 
 /**
  * Чтение и публикация маршрута (#378, ADR-0021; «Процессы» — ADR-0024).
@@ -81,6 +100,16 @@ export class WorkflowEditorService {
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
     private readonly types: ProcessTypesRepository,
     @Inject(WORKFLOW_PRESS_ROUNDS_READER) private readonly pressRounds: WorkflowPressRoundsReader,
+    @Inject(FIELD_BINDING_TARGET_READER) private readonly nodeKinds: FieldBindingTargetReader,
+    /** Шаблоны задач (#436): публикация шага «Создать задачи по шаблону»
+     *  проверяет, что шаблон жив. */
+    private readonly templates: TaskTemplatesRepository,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
+    @Optional()
+    @Inject(PROCESS_CATALOG_READER)
+    private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   /** GET /workflows/:id — документ живого маршрута + счётчики. Маршрут
@@ -90,15 +119,41 @@ export class WorkflowEditorService {
     user: Pick<AuthUser, 'id' | 'permissions'>,
   ): Promise<WorkflowDetail> {
     const workflow = await this.findTypeWorkflow(workflowId);
-    const [row, typeIds, category] = await Promise.all([
+    const [row, category] = await Promise.all([
       this.workflows.load(workflowId),
-      this.workflows.typeIdsOf(workflowId),
       this.workflows.categoryOf(workflowId),
     ]);
-    await assertWorkflowVisible(this.types, this.membership, typeIds, user);
-    const stageEntityCounts = await this.adapters
-      .get(category)
-      .countByStages(row.stages.map((s) => s.id));
+    const typeIds = await this.typeIdsFor(workflowId, category);
+    if (category !== 'project') {
+      await assertWorkflowVisible(this.types, this.membership, typeIds, user);
+    }
+    // Скрытые значения формы, настройка обхода проверок (#635, #856) и счётчики
+    // записей по стадиям — только настройщикам своей категории; обычному читателю
+    // счётчики не отдаются, чтобы не раскрывать число секретных проектов/задач.
+    const editPermission =
+      category === 'project' ? Permission.PROJECT_SETUP_MANAGE : Permission.WORKFLOW_MANAGE;
+    const existingRefs =
+      category === 'project' && !user.permissions.includes(Permission.WORKFLOW_MANAGE)
+        ? collectWorkflowRegistryRefs({
+            transitions: row.transitions as never,
+            actions: row.actions as never,
+            rules: (Array.isArray(workflow.rules) ? workflow.rules : []) as never,
+          })
+        : null;
+    const hasAdminOnlyElements =
+      existingRefs !== null &&
+      (existingRefs.ruleRefs.length > 0 ||
+        existingRefs.ruleOwnerIds.some((ownerId) => ownerId !== user.id) ||
+        existingRefs.hasOutsideProjectMutation ||
+        existingRefs.hasOutsideProjectQuery);
+    const reader = !user.permissions.includes(editPermission) || hasAdminOnlyElements;
+    const stageEntityCounts = reader
+      ? {}
+      : await this.adapters.get(category).countByStages(
+          row.stages.map((s) => s.id),
+          undefined,
+          user,
+        );
     const refs = workflow.publishedById
       ? await this.profiles.findRefs([workflow.publishedById], undefined)
       : [];
@@ -108,10 +163,16 @@ export class WorkflowEditorService {
       version: workflow.version,
       publishedAt: workflow.publishedAt?.toISOString() ?? null,
       publishedBy: refs[0] ?? null,
-      // Значения скрытых полей формы — только настройщикам процессов.
-      document: documentOf(row, workflow.layout, workflow.creation, {
-        maskPresets: !user.permissions.includes(Permission.WORKFLOW_MANAGE),
-      }),
+      document: documentOf(
+        row,
+        workflow.layout,
+        workflow.creation,
+        {
+          maskPresets: reader,
+          maskOverride: reader,
+        },
+        workflow.rules,
+      ),
       stageEntityCounts,
     };
   }
@@ -122,12 +183,18 @@ export class WorkflowEditorService {
     workflowId: string,
     body: PublishWorkflowBody,
   ): Promise<PublishWorkflowResult> {
+    // Отсекаем пользователей без прав настройки до открытия транзакции и FOR UPDATE (без 403/404-оракула).
+    assertHasAnyWorkflowManagePermission(user);
     return this.txRunner.run(async (tx) => {
       await this.workflows.lockForUpdate(tx, workflowId);
       const workflow = await this.findTypeWorkflow(workflowId, tx);
+      const category = await this.workflows.categoryOf(workflowId, tx);
+      // Право на публикацию зависит от категории маршрута (#856): проекты —
+      // `project.setup.manage`, задачи и письма — `workflow.manage`.
+      assertCanEditWorkflow(category, user);
       // Каталог писем — только просмотр до #463/#464 (Р4).
       assertLetterCatalogEditable({
-        category: await this.workflows.categoryOf(workflowId, tx),
+        category,
         direction: await this.workflows.letterDirectionOf(workflowId, tx),
       });
       if (workflow.version !== body.baseVersion) {
@@ -137,13 +204,10 @@ export class WorkflowEditorService {
           { currentVersion: workflow.version },
         );
       }
-      // Неизвестное поле в окне/гейте — ошибка публикации, скрытое в ОКНЕ —
-      // предупреждение (в условии скрытое допустимо, Р7).
-      const category = await this.workflows.categoryOf(workflowId, tx);
-      // Форма создания проверяется против типа этого маршрута (#432): форма
-      // ссылается на атрибуты, привязанные к типу, а пресеты — на живых.
-      const typeIds = await this.workflows.typeIdsOf(workflowId, tx);
-      const typeRows = typeIds.length > 0 ? await this.types.findByIds(typeIds) : [];
+      // Форма создания и привязки атрибутов проверяются против типов маршрута (#432, #856).
+      const typeIds = await this.typeIdsFor(workflowId, category, tx);
+      const typeRows =
+        category !== 'project' && typeIds.length > 0 ? await this.types.findByIds(typeIds) : [];
       // Маршрут может обслуживать несколько типов: привязки проверяются по
       // всем (пересечение), нумерация нужна каждому типу, который реально
       // пойдёт по маршруту (#646).
@@ -151,17 +215,41 @@ export class WorkflowEditorService {
         typeRows.length > 0 &&
         typeRows.every((row) => Boolean(normalizeTypeConfig(row.config).numbering));
       const loaded = await assertPublishable(
-        { registry: this.customFields, profiles: this.profiles },
+        {
+          registry: this.customFields,
+          profiles: this.profiles,
+          types: this.types,
+          workflows: this.workflows,
+          nodeKinds: this.nodeKinds,
+          templates: this.templates,
+          registries: this.registries,
+          catalog: this.catalog,
+        },
         {
           document: body.document,
           category,
           typeIds,
           numberingConfigured,
+          actor: user,
           migrations: body.migrations,
           tx,
           load: () => this.workflows.load(workflowId, tx),
         },
       );
+      // Симметрично `NodeKindsService.update` (#856): редактор без `workflow.manage` не может
+      // перезаписать или стереть маршрут проекта, содержащий админские правила/шаги/реестры.
+      if (category === 'project' && !user.permissions.includes(Permission.WORKFLOW_MANAGE)) {
+        const existingRefs = collectWorkflowRegistryRefs({
+          transitions: loaded.transitions as never,
+          actions: loaded.actions as never,
+          rules: (Array.isArray(workflow.rules) ? workflow.rules : []) as never,
+        });
+        await assertProjectEditorRegistryAccess(this.registries, existingRefs, user, tx, {
+          customFields: this.customFields,
+          nodeKinds: this.nodeKinds,
+          catalog: this.catalog,
+        });
+      }
 
       const snapshot = await this.snapshotOf(tx, loaded, category);
       const plan = planWorkflowPublish(snapshot, body.document, body.migrations);
@@ -173,12 +261,34 @@ export class WorkflowEditorService {
         plan,
         tx,
       );
-      const gaps = missingMigrations(plan);
+      // Для маршрута проекта без `project.view_secret` требуем указать целевую стадию
+      // переноса для ЛЮБОЙ удаляемой стадии (без оракула числа/наличия секретных проектов)
+      // и возвращаем в ошибке только видимый счётчик (`visibleCounts`).
+      const hideSecretProjectCounts =
+        category === 'project' && !user.permissions.includes(Permission.PROJECT_VIEW_SECRET);
+      const gaps = hideSecretProjectCounts
+        ? plan.stageArchives
+            .filter((a) => !body.migrations.some((m) => m.fromStageId === a.stageId))
+            .map((a) => ({ stageId: a.stageId, taskCount: 0 }))
+        : missingMigrations(plan);
       if (gaps.length > 0) {
+        const stages = hideSecretProjectCounts
+          ? await (async () => {
+              const visibleCounts = await this.adapters.get(category).countByStages(
+                gaps.map((g) => g.stageId),
+                tx,
+                user,
+              );
+              return gaps.map((g) => ({
+                stageId: g.stageId,
+                taskCount: visibleCounts[g.stageId] ?? 0,
+              }));
+            })()
+          : gaps;
         throw new DomainException(
           ErrorCode.WORKFLOW_MIGRATION_REQUIRED,
           'Archived stages still have tasks',
-          { stages: gaps },
+          { stages },
         );
       }
 
@@ -206,6 +316,13 @@ export class WorkflowEditorService {
         // Форма создания — часть документа: публикуется тем же шагом, что
         // стадии и кнопки (ADR-0024 п.5). null — форма по умолчанию.
         creation: (body.document.creation ?? null) as Prisma.InputJsonValue | null,
+        // Правила процесса (#448) — тоже часть документа: без раздела
+        // («старый» клиент, скрипт по API) опубликованные правила не трогаем.
+        ...(body.document.rules === undefined
+          ? {}
+          : {
+              rules: resolveRuleRefs(body.document.rules, created.resolve) as Prisma.InputJsonValue,
+            }),
       });
       const moves = plan.moves.map((m) => ({
         fromStageId: m.fromStageId,
@@ -216,7 +333,7 @@ export class WorkflowEditorService {
         WORKFLOW_EVENTS.PUBLISHED,
         {
           workflowId,
-          typeIds: await this.workflows.typeIdsOf(workflowId, tx),
+          typeIds,
           version,
           category,
           moves,
@@ -224,11 +341,23 @@ export class WorkflowEditorService {
         },
         { actorId: user.id, aggregateType: 'workflow', aggregateId: workflowId },
       );
+      // Для маршрута проекта без `project.view_secret` возвращаем в `scheduledMoves`
+      // только число видимых пользователю проектов, не раскрывая число секретных.
+      const movedCounts =
+        category === 'project' &&
+        plan.moves.length > 0 &&
+        !user.permissions.includes(Permission.PROJECT_VIEW_SECRET)
+          ? await this.adapters.get(category).countByStages(
+              plan.moves.map((move) => move.fromStageId),
+              tx,
+              user,
+            )
+          : snapshot.taskCounts;
       return {
         version,
         publishedAt: now.toISOString(),
         scheduledMoves: plan.moves.reduce(
-          (sum, move) => sum + (snapshot.taskCounts[move.fromStageId] ?? 0),
+          (sum, move) => sum + (movedCounts[move.fromStageId] ?? 0),
           0,
         ),
       };
@@ -249,12 +378,15 @@ export class WorkflowEditorService {
     workflowId: string,
     body: SaveWorkflowLayoutBody,
   ): Promise<SaveWorkflowLayoutResult> {
+    assertHasAnyWorkflowManagePermission(user);
     return this.txRunner.run(async (tx) => {
       await this.workflows.lockForUpdate(tx, workflowId);
       const workflow = await this.findTypeWorkflow(workflowId, tx);
+      const category = await this.workflows.categoryOf(workflowId, tx);
+      assertCanEditWorkflow(category, user);
       // Расстановка холста письма — тоже правка каталога (Р4).
       assertLetterCatalogEditable({
-        category: await this.workflows.categoryOf(workflowId, tx),
+        category,
         direction: await this.workflows.letterDirectionOf(workflowId, tx),
       });
       const loaded = await this.workflows.load(workflowId, tx);
@@ -338,16 +470,77 @@ export class WorkflowEditorService {
     return { stages, transitions, resolve };
   }
 
-  /** Редактору доступны только маршруты типов — allow-list `task | letter`:
-   *  личные доски «Моего плана» и шаблон — 404 (security #378; uuid
-   *  personal-маршрутов API не отдаёт, гвард добивает), а любой новый `kind`
-   *  не становится доступным молча. Личные маршруты — временное исключение
-   *  модуля задач до #438/#439 (ADR-0024). */
+  /** Типы-владельцы маршрута: для проектов читаем `projectTypes()` через порт (I3),
+   *  для задач и писем — таблицу `workflow_scheme_entries`. */
+  private async typeIdsFor(
+    workflowId: string,
+    category: 'task' | 'letter' | 'project',
+    tx?: TransactionClient,
+  ): Promise<string[]> {
+    if (category === 'project') {
+      const projectTypes = await this.nodeKinds.projectTypes();
+      return projectTypes.filter((type) => type.workflowId === workflowId).map((type) => type.id);
+    }
+    return this.workflows.typeIdsOf(workflowId, tx);
+  }
+
+  /** Редактору доступны только маршруты типов — allow-list `task | letter | project`:
+   *  личные доски «Моего плана» и шаблон — 404 (security #378, #856). */
   private async findTypeWorkflow(workflowId: string, tx?: TransactionClient) {
     const workflow = await this.workflows.findMeta(workflowId, tx);
-    if (!workflow || !['task', 'letter'].includes(workflow.kind)) {
+    if (!workflow || !['task', 'letter', 'project'].includes(workflow.kind)) {
       throw DomainException.notFound('Workflow not found');
     }
     return workflow;
   }
+}
+
+/**
+ * Ранняя проверка до транзакции и запросов в БД (#856): без хотя бы одного
+ * права настройки процессов (`workflow.manage` или `project.setup.manage`)
+ * немедленно возвращаем 403 без захвата `FOR UPDATE` и без 403/404-оракула.
+ */
+function assertHasAnyWorkflowManagePermission(user: Pick<AuthUser, 'permissions'>): void {
+  if (
+    !user.permissions.includes(Permission.WORKFLOW_MANAGE) &&
+    !user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)
+  ) {
+    throw DomainException.forbidden('Missing workflow management permission');
+  }
+}
+
+/** Проверяет право редактирования маршрута по его категории (#856): для скрытых
+ *  маршрутов задач/писем без `workflow.manage` отвечает 404 (без 403/404-оракула). */
+function assertCanEditWorkflow(
+  category: 'task' | 'letter' | 'project',
+  user: Pick<AuthUser, 'permissions'>,
+): void {
+  if (category === 'project') {
+    if (!user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)) {
+      throw DomainException.forbidden(
+        `Missing required permission: ${Permission.PROJECT_SETUP_MANAGE}`,
+      );
+    }
+    return;
+  }
+  if (!user.permissions.includes(Permission.WORKFLOW_MANAGE)) {
+    throw DomainException.notFound('Workflow not found');
+  }
+}
+
+/** Ссылки правил на новые статусы черновика (`new:*`) → созданные id: иначе
+ *  правило «статус достигнут» на только что добавленный статус не сработает
+ *  (#448). Шаги правила ссылок на статусы не несут (ветвления у правила нет). */
+function resolveRuleRefs(
+  rules: NonNullable<WorkflowDraftDocument['rules']>,
+  resolve: (docId: string) => string | undefined,
+): NonNullable<WorkflowDraftDocument['rules']> {
+  return rules.map((rule) =>
+    rule.event.kind === 'stage_reached'
+      ? {
+          ...rule,
+          event: { ...rule.event, stageId: resolve(rule.event.stageId) ?? rule.event.stageId },
+        }
+      : rule,
+  );
 }

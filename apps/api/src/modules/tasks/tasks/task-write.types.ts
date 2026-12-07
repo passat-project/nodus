@@ -36,6 +36,10 @@ export interface NewTaskData {
   nodeId: string | null;
   source: string;
   sourceId: string | null;
+  /** Конфиденциально (#461/#463): поручение из конфиденциального письма —
+   *  видно только участникам. Ставит шаг кнопки/правила; ручная дверь
+   *  создания поле не принимает (колонка остаётся в умолчании). */
+  confidential?: boolean;
   checklistTotal: number;
   participants: { userId: string; role: string; muted: boolean }[];
   /** Значения кастомных атрибутов (#431): умолчания + ввод, проверено портом. */
@@ -72,4 +76,6 @@ export interface TaskStageMove {
   stageOrder: string;
   stateChangedAt?: Date;
   completedAt: Date | null;
+  /** Момент входа в зону «результат выдан» (null при возврате в работу, #557). */
+  resultIssuedAt?: Date | null;
 }

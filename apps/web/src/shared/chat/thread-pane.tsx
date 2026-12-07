@@ -15,7 +15,7 @@ import { focusComposerWhenFree } from './composer-focus.js';
 import { useThreadTyping } from './use-thread-typing.js';
 import { useWatchThread } from './conversation-actions.js';
 import { ChatComposer } from './chat-composer.js';
-import { useChatPrefs } from './chat-prefs.js';
+import { useChatAlignment } from './chat-layout.js';
 import { addFiles } from './composer-files.js';
 import { DayBubble } from './day-bubble.js';
 import { FeedDropzone } from './feed-dropzone.js';
@@ -89,7 +89,7 @@ export const ThreadPane = memo(function ThreadPane({
   const { data, isLoading } = useThreadMessages(conversationId, threadRootId);
   // Guardrail молнии (#177): размер беседы треда = размеру беседы.
   const me = useAuthStore((s) => s.user);
-  const align = useChatPrefs((s) => s.align);
+  const align = useChatAlignment();
   // Наблюдение и точка «есть новые» (раунд 3): состояния трэдов текущего
   // пользователя — кнопка «Следить» и индикатор чужой печати в шапке окна.
   const { data: threadStates } = useThreadStates(conversationId);

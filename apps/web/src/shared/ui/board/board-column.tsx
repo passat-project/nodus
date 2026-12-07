@@ -38,10 +38,12 @@ export function BoardColumn({
   loadingMore,
   onLoadMore,
   chipOverride,
+  headerHint,
   headerActions,
   quickAdd,
   emptyLabel,
   dropLabel,
+  dropDisabled = false,
   children,
 }: {
   stage: BoardColumnStage;
@@ -54,6 +56,8 @@ export function BoardColumn({
   onLoadMore: (stageId: string) => void;
   /** Замена чипа стадии (инлайн-инпут переименования потребителя). */
   chipOverride?: ReactNode;
+  /** Тихая подпись-подсказка в шапке справа от счётчика (например, «За последние 14 дн.»). */
+  headerHint?: string;
   /** Слот действий шапки справа (меню «⋯» потребителя). */
   headerActions?: ReactNode;
   /** Быстрое создание карточки: плюсик в шапке + инлайн-инпут в топе зоны. */
@@ -64,11 +68,14 @@ export function BoardColumn({
   };
   emptyLabel: string;
   dropLabel: string;
+  /** Колонка недоступна для сброса текущей перетаскиваемой карточки — приглушается. */
+  dropDisabled?: boolean;
   children: ReactNode;
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: stage.id });
+  const { setNodeRef, isOver } = useDroppable({ id: stage.id, disabled: dropDisabled });
   const { over } = useDndContext();
-  const overInColumn = isOver || (over !== null && cardIds.includes(String(over.id)));
+  const overInColumn =
+    !dropDisabled && (isOver || (over !== null && cardIds.includes(String(over.id))));
   const scrollRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const [addingCard, setAddingCard] = useState(false);
@@ -101,13 +108,16 @@ export function BoardColumn({
       ref={setNodeRef}
       aria-label={stage.name}
       className={cn(
-        'flex h-full flex-col rounded-lg transition-colors',
+        'flex h-full flex-col rounded-lg transition-[background-color,opacity,filter]',
         BOARD_COLUMN_CLASS,
         tone.tint,
         overInColumn && 'bg-accent/25',
+        dropDisabled && 'pointer-events-none opacity-40 grayscale',
       )}
     >
-      <header className="group flex items-center gap-1.5 px-0.5 pb-1.5">
+      {/* Фиксированная высота шапки (h-7 shrink-0): наличие/отсутствие кнопки «+»
+          и скроллбара не сдвигает верхнюю границу первой карточки между колонками. */}
+      <header className="group mb-1 flex h-7 shrink-0 items-center gap-1.5 px-0.5">
         {chipOverride ?? (
           <span
             className={cn(
@@ -119,9 +129,14 @@ export function BoardColumn({
             <span className="truncate">{stage.name}</span>
           </span>
         )}
-        <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+        <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums optical-center">
           {total !== undefined && total !== count ? `${count} ${ui.common.of} ${total}` : count}
         </span>
+        {headerHint ? (
+          <span className="truncate text-[11px] text-muted-foreground/70 optical-center">
+            · {headerHint}
+          </span>
+        ) : null}
         {quickAdd ? (
           <button
             type="button"
@@ -158,7 +173,7 @@ export function BoardColumn({
               }}
               onBlur={commitDraft}
               placeholder={quickAdd.placeholder}
-              className="h-7 shrink-0 rounded-lg border border-input bg-card px-2 text-xs outline-none focus:border-ring"
+              className="h-7 shrink-0 select-text rounded-lg border border-input bg-card px-2 text-xs outline-none focus:border-ring"
             />
           ) : null}
           {children}

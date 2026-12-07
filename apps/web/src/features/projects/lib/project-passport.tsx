@@ -2,6 +2,7 @@ import {
   Activity,
   CalendarClock,
   CalendarPlus,
+  ChevronDown,
   Eye,
   FolderOpen,
   Lock,
@@ -13,9 +14,11 @@ import {
 } from 'lucide-react';
 import type { ProjectDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { cn } from '@nodus/ui/lib/utils';
 
 import type { CardRef } from '../../../app/shell/card-stack.js';
 import { formatDate, formatDateTime } from '../../../shared/lib/format.js';
+import { stageTone } from '../../../shared/ui/board/stage-tone.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import type { EntityFieldDef } from '../../../shared/ui/entity-fields.js';
 import {
@@ -57,13 +60,38 @@ function personLink(
 export function projectPassportDefs(
   project: ProjectDetail,
   openCard: (ref: CardRef) => void,
+  routeControl?: {
+    onOpen: () => void;
+    interactive: boolean;
+  },
 ): EntityFieldDef[] {
+  const tone = stageTone[project.stage.color];
+
   return [
     {
       key: 'status',
       icon: <Activity className="size-3.5" />,
       label: ui.projects.fieldStatus,
-      render: () => <ProjectStatusChip project={project} />,
+      render: () =>
+        project.workflowId && routeControl ? (
+          <button
+            type="button"
+            onClick={routeControl.onOpen}
+            title={ui.projects.route.stageButtonHint}
+            className={cn(
+              'inline-flex h-8 max-w-full cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-xs font-medium transition-all hover:brightness-95 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+              tone.chip,
+            )}
+          >
+            <span aria-hidden className={cn('size-2 shrink-0 rounded-full', tone.dot)} />
+            <span className="truncate">{project.stage.name}</span>
+            {routeControl.interactive ? (
+              <ChevronDown className="size-3.5 shrink-0 opacity-70" strokeWidth={2} aria-hidden />
+            ) : null}
+          </button>
+        ) : (
+          <ProjectStatusChip project={project} />
+        ),
     },
     {
       key: 'visibility',

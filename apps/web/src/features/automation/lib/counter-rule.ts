@@ -1,4 +1,6 @@
 import {
+  DEFAULT_COMPANY_TIMEZONE,
+  companyDate,
   isNumberInsertionType,
   numberContainerKey,
   numberContainerReachable,
@@ -32,17 +34,13 @@ export const DEFAULT_COUNTER_RULE: NumberSeriesRule = {
 
 const counter = ui.customFields.dialog.counter;
 
-/** Части момента по Минску — как `COMPANY_TIMEZONE` сервера. */
-export function minskMoment(now: Date = new Date()): NumberMoment {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Minsk',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(now);
-  const pick = (type: Intl.DateTimeFormatPartTypes) =>
-    Number(parts.find((p) => p.type === type)?.value ?? 0);
-  return { year: pick('year'), month: pick('month'), day: pick('day') };
+/** Части момента в часовом поясе компании (по умолчанию `DEFAULT_COMPANY_TIMEZONE`). */
+export function minskMoment(
+  now: Date = new Date(),
+  timeZone: string = DEFAULT_COMPANY_TIMEZONE,
+): NumberMoment {
+  const [year = 0, month = 0, day = 0] = companyDate(now, timeZone).split('-').map(Number);
+  return { year, month, day };
 }
 
 const render = (template: readonly NumberTemplateSegment[], seq: number, at: NumberMoment) =>

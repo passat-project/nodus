@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import type { CustomFieldDefinition } from '@nodus/contracts';
 import { ErrorCode } from '@nodus/contracts';
@@ -25,6 +25,10 @@ import {
   PROCESS_TYPE_FORM_CLEANER,
   type ProcessTypeFormCleaner,
 } from '../../workflows/ports/process-type-form-cleaner.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
 import { DefinitionMapper, type FieldDefinitionRow } from './definition.mapper.js';
 import { emitDefinitionChanged } from './definition-events.js';
 import {
@@ -58,6 +62,9 @@ export class DefinitionsBindingService {
     @Inject(PROCESS_TYPE_FORM_CLEANER)
     private readonly processTypeCleaner: ProcessTypeFormCleaner,
     private readonly logger: PinoLogger,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {
     this.logger.setContext(DefinitionsBindingService.name);
   }
@@ -70,7 +77,9 @@ export class DefinitionsBindingService {
   ): Promise<CustomFieldDefinition> {
     const definition = await this.require(id);
     assertNotCompany(definition, kind, targetId);
-    await assertTargetsBindable(this.catalog, this.targets, kind, [targetId]);
+    await assertTargetsBindable(this.catalog, this.targets, kind, [targetId], {
+      registries: this.registries,
+    });
     return this.txRunner.run(async (tx) => {
       // Перечитываем под локом реестра (#646): конкурентное удаление между
       // require и bindTarget давало FK-ошибку → 500 вместо 404.
@@ -82,7 +91,9 @@ export class DefinitionsBindingService {
       // записью цель могли удалить/архивировать — привязка-сирота или
       // FK-ошибка вместо 404/422. Лок реестра сериализует с определением,
       // а справочники мест читаются заново.
-      await assertTargetsBindable(this.catalog, this.targets, kind, [targetId]);
+      await assertTargetsBindable(this.catalog, this.targets, kind, [targetId], {
+        registries: this.registries,
+      });
       await this.definitions.bindTarget(id, bindingRowKind(kind), targetId, tx);
       return this.afterChange(tx, id, actorId);
     });
@@ -112,6 +123,8 @@ export class DefinitionsBindingService {
           .filter((binding) => binding.targetKind === 'process_type')
           .map((binding) => binding.targetId);
         await this.processTypeCleaner.removeFieldFromCreationForms(id, actorId, tx, keep);
+      } else if (rowKind === 'registry_kind') {
+        await this.registries?.removeFieldFromForms(id, [targetId], tx);
       } else {
         await this.formCleaner.removeFieldFromForm(
           { kind: rowKind, id: targetId },

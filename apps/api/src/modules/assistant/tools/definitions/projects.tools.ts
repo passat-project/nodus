@@ -48,9 +48,11 @@ function projectRow(project: ProjectListItem | null): string | null {
   const id = str(project.id);
   const name = str(project.name);
   if (!id || !name) return null;
+  const stageName = str(project.stage?.name) ?? str(project.status) ?? '—';
+  const statusText = project.archivedAt ? `${stageName} (в архиве)` : stageName;
   const parts = [
     `«${name}»${str(project.code) ? ` (шифр ${str(project.code)})` : ''}`,
-    `статус ${str(project.status) ?? '—'}`,
+    `статус ${statusText}`,
     `руководитель ${nameOf(project.manager) ?? '—'}`,
     `участников ${num(project.membersCount) ?? 0}`,
   ];
@@ -121,9 +123,11 @@ export const projectsGetTool = defineTool({
     const members = asArray(asRecord(data)?.members ?? project.membersPreview)
       .map(nameOf)
       .filter(Boolean);
+    const stageName = str(project.stage?.name) ?? str(project.status) ?? '—';
+    const statusLine = `${stageName}${project.archivedAt ? ', в архиве' : ''}${project.visibility === 'secret' ? ', секретный' : ''}`;
     const lines = [
       `«${name}»${str(project.code) ? ` (шифр ${str(project.code)})` : ''} (id ${id})`,
-      `Статус: ${str(project.status) ?? '—'}${project.visibility === 'secret' ? ', секретный' : ''}`,
+      `Статус: ${statusLine}`,
       `Руководитель: ${nameOf(project.manager) ?? '—'}`,
       `Помощники: ${asArray(project.assistants).map(nameOf).filter(Boolean).join(', ') || 'нет'}`,
       `Участники (${num(project.membersCount) ?? members.length}): ${members.slice(0, 10).join(', ') || '—'}`,

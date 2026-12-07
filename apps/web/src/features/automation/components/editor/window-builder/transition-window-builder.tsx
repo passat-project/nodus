@@ -11,6 +11,7 @@ import {
   FORM_LAYOUT_LIMITS,
   LOCKABLE_SYSTEM_KEYS,
   WORKFLOW_SECTIONS_BY_CATEGORY,
+  WORKFLOW_WINDOW_FIELDS_BY_CATEGORY,
   bindingsOf,
   customFieldIdOfKey,
   customFieldKey,
@@ -25,7 +26,6 @@ import type {
   BuilderBlockOption,
   BuilderFieldInfo,
   FormBuilderHost,
-  PreviewKind,
 } from '../../../../../shared/forms/builder/builder-host.js';
 import type { BuilderBlock } from '../../../../../shared/forms/builder/builder-model.js';
 import { FormBuilder } from '../../../../../shared/forms/builder/form-builder.js';
@@ -37,7 +37,6 @@ import {
 import { CommentSection } from '../../../../../shared/workflow/transition-window/sections/comment-section.js';
 import { ResultFilesSection } from '../../../../../shared/workflow/transition-window/sections/result-files-section.js';
 import { ResultSection } from '../../../../../shared/workflow/transition-window/sections/result-section.js';
-import type { WindowDraft } from '../../../../../shared/workflow/transition-window/use-window-draft.js';
 import { PanelField } from '../../../../../shared/ui/panel/panel-kit.js';
 import { useRouteDocStore } from '../../../model/route-doc-store.js';
 import {
@@ -52,47 +51,12 @@ import {
 import { WINDOW_FIELDS } from '../../../model/transition-form.js';
 import { validatorOf, type RuleFormOwner } from '../../../model/transition-rules.js';
 import { BlockSettings } from './block-settings.js';
+import { BLOCK_PREVIEW, PREVIEW_DRAFT, SYSTEM_PREVIEW } from './transition-window-preview.js';
 
 const b = ui.forms.builder;
 const w = ui.automation.window;
 
-const SYSTEM_PREVIEW: Readonly<Record<string, PreviewKind>> = {
-  deadline: 'date',
-  plannedMinutes: 'number',
-  description: 'text',
-  assignee: 'people',
-};
-
-/** Черновик для настоящих блоков в превью: данные пустые, ввод выключен. */
-const PREVIEW_DRAFT: WindowDraft = {
-  fields: {
-    description: '',
-    deadline: null,
-    assigneeId: null,
-    plannedMinutes: null,
-    customFields: {},
-  },
-  time: { ...EMPTY_TIME_ENTRY },
-  resultText: '',
-  files: [],
-  messages: [],
-  carried: [],
-  carriedAttachments: [],
-  comment: '',
-  registration: null,
-};
-
 const noop = (): void => {};
-
-const BLOCK_PREVIEW: Readonly<Record<TransitionFormSectionKind, PreviewKind>> = {
-  fields: 'input',
-  time: 'number',
-  result: 'text',
-  result_files: 'select',
-  result_messages: 'select',
-  comment: 'text',
-  registration: 'select',
-};
 
 /**
  * Редактор окна кнопки (#496, единое ядро) — вход из раздела «Окно при
@@ -160,7 +124,11 @@ function useTransitionHost(
   return useMemo(() => {
     const byId = new Map(scoped.map((entry) => [entry.id, entry]));
     const inType = scoped.filter(
-      (entry) => !typeId || bindingsOf(entry).processTypeIds.includes(typeId),
+      (entry) =>
+        !typeId ||
+        (category === 'project'
+          ? bindingsOf(entry).projectTypeIds.includes(typeId)
+          : bindingsOf(entry).processTypeIds.includes(typeId)),
     );
     const attributeKeys = inType.map((entry) => customFieldKey(entry.id));
     const info = (key: string): BuilderFieldInfo => {
@@ -193,7 +161,11 @@ function useTransitionHost(
         lockable: true,
       };
     };
-    const hostKind = category === 'letter' ? 'letter' : 'task';
+    const hostKind = category;
+    const systemFields =
+      category === 'task'
+        ? WINDOW_FIELDS
+        : (WORKFLOW_WINDOW_FIELDS_BY_CATEGORY[category] as readonly TransitionWindowField[]);
     const blockKinds = (
       WORKFLOW_SECTIONS_BY_CATEGORY[category] as readonly TransitionFormSectionKind[]
     ).filter((kind) => kind !== 'fields');
@@ -206,7 +178,7 @@ function useTransitionHost(
       title: `${kind === 'action' ? b.titles.action : b.titles.transition} «${transition.name || w.preview}»`,
       info,
       catalog: [
-        ...WINDOW_FIELDS.map((key) => ({ key, label: info(key).label, group: 'system' as const })),
+        ...systemFields.map((key) => ({ key, label: info(key).label, group: 'system' as const })),
         ...attributeKeys.map((key) => ({
           key,
           label: info(key).label,

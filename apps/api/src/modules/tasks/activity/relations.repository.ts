@@ -29,11 +29,20 @@ export class RelationsRepository {
     });
   }
 
-  /** Связь есть или создаётся (повтор — без дубля, unique from/to/kind). */
+  /** Связь есть или создаётся (повтор — без дубля, unique from/to/kind).
+   *  `true` — связь создана этим вызовом, `false` — уже была (шаг кнопки
+   *  #634 по этому признаку не пишет повторное событие сторонам). */
   async ensure(
     tx: TransactionClient,
     r: { fromTaskId: string; toTaskId: string; kind: string; createdBy: string },
-  ): Promise<void> {
+  ): Promise<boolean> {
+    const existing = await tx.taskRelation.findUnique({
+      where: {
+        fromTaskId_toTaskId_kind: { fromTaskId: r.fromTaskId, toTaskId: r.toTaskId, kind: r.kind },
+      },
+      select: { id: true },
+    });
+    if (existing) return false;
     await tx.taskRelation.upsert({
       where: {
         fromTaskId_toTaskId_kind: { fromTaskId: r.fromTaskId, toTaskId: r.toTaskId, kind: r.kind },
@@ -41,6 +50,7 @@ export class RelationsRepository {
       update: {},
       create: r,
     });
+    return true;
   }
 
   /** Снять связь, касающуюся задачи (с любой стороны); снятая — или null. */

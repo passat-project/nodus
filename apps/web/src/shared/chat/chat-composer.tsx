@@ -1,4 +1,4 @@
-import { Mic, Paperclip, Smile } from 'lucide-react';
+import { Paperclip } from 'lucide-react';
 import type { Editor } from '@tiptap/react';
 import {
   useCallback,
@@ -14,6 +14,7 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useIsMobile } from '../lib/use-mobile.js';
 import { RichTextToolbar } from '../rich-text/rich-text-toolbar.js';
 import { ComposerFormatToggleButton, useChatToolbarOpen } from './chat-composer-format-toggle.js';
 import { addFiles } from './composer-files.js';
@@ -22,14 +23,14 @@ import { RichChatField, type RichChatFieldHandle } from './rich-chat-field.js';
 import { useComposerInputActions, useGrown } from './composer-input-utils.js';
 import { useSelectionPhase } from './selection-phase.js';
 import { EMPTY_DRAFT, useChatDrafts } from './chat-drafts.js';
-import { MediaPickerButton } from './media-picker.js';
 import { ComposerUrgentButton } from './composer-urgent.js';
 import { useComposerSendError } from './composer-errors.js';
 import { ComposerBanner } from './composer-banner.js';
 import { ComposerClipMenu } from './composer-clip-menu.js';
-import { ComposerSendButton } from './composer-send-button.js';
+import { ComposerMediaSlot, ComposerSendButton } from './composer-send-button.js';
 import { ComposerStatusLine } from './composer-status-line.js';
 import { ComposerTextField } from './composer-text-field.js';
+import { MentionInviteBanner } from './mention-invite-banner.js';
 import { flushDraftSync } from './draft-sync.js';
 import { ForwardBanner } from './forward-banner.js';
 import { useForwardPending } from './forward-pending.js';
@@ -348,7 +349,14 @@ export function ChatComposer({
       onEditLast,
     });
 
+  const isMobile = useIsMobile();
   const align = grown ? 'self-end' : 'self-center';
+  // На телефоне стандартный плейсхолдер сокращается до «Сообщение» (без троеточия), чтобы
+  // на 360px/390px всегда помещаться в 1 строку по вертикальному центру кнопок (#1283).
+  const effectivePlaceholder =
+    isMobile && placeholder === ui.chat.newMessage
+      ? ui.mobile.chat.composerPlaceholder
+      : placeholder;
 
   return (
     <form
@@ -356,7 +364,11 @@ export function ChatComposer({
       // пузырь→метка (вердикт владельца раунда 4). Меньше нельзя: этот паддинг —
       // ЕДИНСТВЕННАЯ полоса под низом ленты (метка = нижняя граница прокрутки,
       // gotchas «Фронтенд»); больше — метка «висит» по вердикту владельца.
-      className={cn('shrink-0 px-3 pt-1.5 pb-2', className)}
+      data-mobile-keyboard-safe=""
+      className={cn(
+        'shrink-0 px-3 pt-1.5 pb-[max(env(safe-area-inset-bottom,0px),8px)] md:pb-2',
+        className,
+      )}
     >
       {/* Островок ввода: ступень тона + тень вместо контура (вердикт 24.09) —
           бары режимов и трей вложений растут ВНУТРИ, строка ввода остаётся
@@ -368,7 +380,7 @@ export function ChatComposer({
           // ширину островка, выезжает из-под его верхней кромки.
           'relative rounded-2xl bg-card shadow-sm transition-all duration-200',
           selPhase === 'sel'
-            ? 'mx-auto flex w-72 items-center gap-0.5 px-2 py-1.5'
+            ? 'mx-auto flex w-[min(18rem,calc(100vw-1.5rem))] items-center gap-0.5 px-2 py-1.5 md:w-72'
             : selPhase === 'exit'
               ? 'mx-auto flex w-full items-center gap-0.5 px-2 py-1.5'
               : 'flex w-full px-2 py-1.5',
@@ -456,7 +468,8 @@ export function ChatComposer({
                 текст остаётся в поле/черновике (серверный 422 не наступает).
                 Рядом — инлайн-ошибка 409 политики важных (#177). */}
             <ComposerStatusLine limit={limit} sendError={sendError} />
-            {formattingEnabled && toolbarOpen && !voice.isRecording ? (
+            <MentionInviteBanner scope={focusId} conversationId={conversationId} />
+            {!isMobile && formattingEnabled && toolbarOpen && !voice.isRecording ? (
               <RichTextToolbar editor={richEditor} profile="chat" />
             ) : null}
             {voice.isRecording ? (
@@ -469,7 +482,7 @@ export function ChatComposer({
                 onSend={() => void voice.sendVoice()}
               />
             ) : (
-              <span className="flex items-end gap-0.5">
+              <span data-composer-row="" className="flex items-end gap-0.5">
                 {attachmentsEnabled ? (
                   <ComposerClipMenu
                     draftKey={focusId}
@@ -531,7 +544,7 @@ export function ChatComposer({
                     hasReply={draft.reply !== null}
                     hasEdit={draft.edit !== null}
                     pendingForward={pending !== null}
-                    placeholder={placeholder}
+                    placeholder={effectivePlaceholder}
                     showBubbleMenu={!toolbarOpen}
                     registerHandle={(h) => {
                       richHandleRef.current = h;
@@ -565,10 +578,10 @@ export function ChatComposer({
                     onInputFocus={onInputFocus}
                     onKeyDown={onKeyDown}
                     onPaste={onPaste}
-                    placeholder={placeholder}
+                    placeholder={effectivePlaceholder}
                   />
                 )}
-                {formattingEnabled && disabledPlaceholder === null ? (
+                {!isMobile && formattingEnabled && disabledPlaceholder === null ? (
                   <ComposerFormatToggleButton
                     open={toolbarOpen}
                     onToggle={toggleToolbar}
@@ -585,45 +598,18 @@ export function ChatComposer({
                     disabled={draft.edit !== null || pending !== null || selPhase !== 'normal'}
                   />
                 ) : null}
-                {/* Медиа-пикер (#130 → #143): вкладки «Эмодзи | Стикеры»,
-                  вставка эмодзи в каретку, стикер — мгновенная отправка;
-                  попап не крадёт «вечный курсор». Стикеры недоступны в
-                  режиме селекта/пересылки и без права поста. */}
-                {emojiPicker ? (
-                  <MediaPickerButton
-                    onPickEmoji={handleEmojiPick}
-                    onPickSticker={pickSticker}
-                    closeOnStickerPick /* #288: стикер ушёл — панель закрыта, каретка в поле */
-                    finalFocusRef={formattingEnabled ? richDomRef : inputRef}
-                    stickersDisabled={stickersDisabled}
-                    onOpenChange={setMediaPickerOpen}
-                  >
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className={cn('shrink-0 text-muted-foreground', align)}
-                      aria-label={ui.chat.emoji}
-                      title={ui.chat.emoji}
-                    >
-                      <Smile strokeWidth={1.75} />
-                    </Button>
-                  </MediaPickerButton>
-                ) : (
-                  /* Голос вместо смайлов (вердикт владельца 17.11.2026, #1172). */
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    disabled={!voiceAllowed}
-                    className={cn('shrink-0 text-muted-foreground hover:text-info', align)}
-                    aria-label={ui.chat.voiceRecordStart}
-                    title={ui.chat.voiceRecordStart}
-                    onClick={() => void voice.start()}
-                  >
-                    <Mic strokeWidth={1.75} />
-                  </Button>
-                )}
+                {/* Медиа-пикер (#130 → #143) или кнопка голоса (#1172). */}
+                <ComposerMediaSlot
+                  emojiPicker={emojiPicker}
+                  align={align}
+                  onPickEmoji={handleEmojiPick}
+                  onPickSticker={pickSticker}
+                  finalFocusRef={formattingEnabled ? richDomRef : inputRef}
+                  stickersDisabled={stickersDisabled}
+                  onOpenChange={setMediaPickerOpen}
+                  voiceAllowed={voiceAllowed}
+                  onStartVoice={() => void voice.start()}
+                />
                 <ComposerSendButton
                   sendVisible={sendVisible || (voice.hasDraft && !limit.over)}
                   editing={draft.edit !== null}

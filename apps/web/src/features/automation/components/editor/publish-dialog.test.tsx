@@ -12,6 +12,9 @@ import { ui } from '@nodus/contracts';
 const { useProcessTypes } = vi.hoisted(() => ({ useProcessTypes: vi.fn() }));
 
 vi.mock('../../api/automation-api.js', () => ({ useProcessTypes }));
+vi.mock('../../../../shared/api/projects-list.js', () => ({
+  useProjectTypes: () => ({ data: [] }),
+}));
 vi.mock('../../model/use-layout-autosave.js', () => ({
   flushLayoutAutosave: vi.fn(async () => undefined),
 }));
@@ -35,6 +38,7 @@ const stage = (id: string, name: string, systemState: 'active' | 'closed' = 'act
   systemState,
   outcome: systemState === 'closed' ? ('success' as const) : null,
   isInitial: false,
+  resultIssued: false,
   sortOrder: 0,
 });
 

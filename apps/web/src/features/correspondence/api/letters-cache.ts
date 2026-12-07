@@ -1,6 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query';
-import type { LetterBox, LetterDetail, LetterListItem } from '@nodus/contracts';
+import type {
+  ExecuteLetterTransitionResult,
+  ExecuteTransitionBody,
+  LetterBox,
+  LetterDetail,
+  LetterListItem,
+} from '@nodus/contracts';
 import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
+import { toast } from 'sonner';
 
 import { ApiError } from '../../../shared/api-client.js';
 import { lettersKeys } from '../../../shared/api/letters-keys.js';
@@ -47,6 +54,19 @@ export function listItemOf(letter: LetterDetail): LetterListItem {
     receiptMethod: letter.receiptMethod,
     project: letter.project,
     addressee: letter.addressee,
+    executor: letter.executor,
+    resolver: letter.resolver,
+    author: letter.author,
+    signedBy: letter.signedBy,
+    signedAt: letter.signedAt,
+    signMethod: letter.signMethod,
+    sentAt: letter.sentAt,
+    sendMethod: letter.sendMethod,
+    replies: letter.replies,
+    assignmentsTotal: letter.assignmentsTotal,
+    assignmentsClosed: letter.assignmentsClosed,
+    spentMinutes: letter.spentMinutes,
+    closedReason: letter.closedReason,
     responseDeadline: letter.responseDeadline,
     replyTo: letter.replyTo,
     attachmentCount: letter.attachmentCount,
@@ -56,11 +76,13 @@ export function listItemOf(letter: LetterDetail): LetterListItem {
   };
 }
 
-/** Вкладка, которой принадлежит письмо (null — ни одной: закрыто без регистрации). */
+/** Вкладка, которой принадлежит письмо (null — ни одной: входящее закрыто без регистрации). */
 export function boxOfLetter(
   letter: Pick<LetterListItem, 'registeredAt' | 'direction' | 'stage'>,
 ): LetterBox | null {
-  if (letter.registeredAt !== null) return letter.direction;
+  // Исходящее всегда живёт во вкладке «Исходящие» (и черновик, и маршрутное, и зарегистрированное, #464).
+  if (letter.direction === 'outgoing') return 'outgoing';
+  if (letter.registeredAt !== null) return 'incoming';
   return letter.stage.systemState === 'backlog' ? 'new' : null;
 }
 
@@ -154,4 +176,25 @@ export function alreadyRegisteredNumber(error: unknown): string | null {
 export function letterErrorText(error: unknown): string {
   const code = error instanceof ApiError ? error.code : undefined;
   return (code ? errorMessages[code as ErrorCode] : undefined) ?? ui.common.sendError;
+}
+
+/** Тост успеха перехода письма: регистрация с номером, закрытие нового или отправка исходящего. */
+export function toastLetterTransition(
+  result: ExecuteLetterTransitionResult,
+  wasUnregistered: boolean,
+  body?: ExecuteTransitionBody,
+) {
+  if (body?.form?.deliveryMail) {
+    toast.success(ui.letters.outgoing.sentQueuedToast);
+    return;
+  }
+  if (body?.form?.deliveryOther) {
+    toast.success(ui.letters.outgoing.sentOtherToast);
+    return;
+  }
+  if (wasUnregistered && result.letter.regNumber) {
+    toast.success(`${ui.letters.pipeline.registeredToast} ${result.letter.regNumber}`);
+  } else if (wasUnregistered && result.letter.direction === 'incoming') {
+    toast.success(ui.letters.pipeline.closedToast);
+  }
 }

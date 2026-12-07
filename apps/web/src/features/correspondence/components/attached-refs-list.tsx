@@ -65,7 +65,7 @@ export function AttachedRefsList({
               {editable ? (
                 // Действия строки — поверх даты (на ховере), колонку не
                 // занимают: в узкой колонке данных организация не сжимается.
-                <span className="absolute inset-y-0 right-1 flex items-center rounded-md bg-accent opacity-0 transition-opacity group-hover/ref:opacity-100 focus-within:opacity-100">
+                <span className="absolute inset-y-0 right-1 flex items-center rounded-md bg-accent opacity-0 transition-opacity group-hover/ref:opacity-100 focus-within:opacity-100 max-md:static max-md:bg-transparent max-md:opacity-100">
                   <button
                     type="button"
                     aria-label={`${ui.letters.attached.editTitle}: ${row.number}`}

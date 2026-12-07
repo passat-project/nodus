@@ -15,8 +15,9 @@ export function TaskTitle({ taskId }: { taskId: string }) {
   const update = useUpdateTask(taskId);
   const [draft, setDraft] = useState<string | null>(null);
   const lock = task?.fieldLocks.find((entry) => entry.key === 'title');
+  const stageReadOnly = task?.stageReadOnlyKeys?.includes('title') ?? false;
   const field = useFieldLock(lock);
-  const canEdit = Boolean(task?.access.canEdit) && field.editable;
+  const canEdit = Boolean(task?.access.canEdit) && field.editable && !stageReadOnly;
 
   if (!task) return <>{ui.tasks.task}</>;
   if (!canEdit) return <>{task.title}</>;

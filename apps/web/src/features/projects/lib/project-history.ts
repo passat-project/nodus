@@ -20,12 +20,41 @@ export function projectHistoryTitle(
       return entry.status
         ? `${ui.projects.history.statusChanged}: ${ui.projects.status[entry.status]}`
         : ui.projects.history.statusChanged;
+    case 'stage_changed': {
+      const stages =
+        entry.fromStageName && entry.toStageName
+          ? `${entry.fromStageName} → ${entry.toStageName}`
+          : (entry.toStageName ?? '');
+      const base = entry.transitionName
+        ? `${entry.transitionName}${stages ? `: ${stages}` : ''}`
+        : stages
+          ? `${ui.projects.history.stageChanged}: ${stages}`
+          : ui.projects.history.stageChanged;
+      return base;
+    }
+    case 'action_pressed':
+      return entry.actionName
+        ? `${ui.projects.history.actionPressed}: ${entry.actionName}`
+        : ui.projects.history.actionPressed;
+    case 'archived':
+      return ui.projects.history.archived;
+    case 'unarchived':
+      return ui.projects.history.unarchived;
     case 'participants_changed':
       return participantsTitle(entry);
     case 'updated':
       return entry.fields.length > 0
         ? `${ui.projects.history.updated}: ${entry.fields.map(fieldLabel).join(', ')}`
         : ui.projects.history.updated;
+    case 'node_action': {
+      const template = entry.adminBypass
+        ? ui.nodeKinds.actions.historyActionAdmin
+        : ui.nodeKinds.actions.historyAction;
+      const base = template
+        .replace('{action}', entry.actionName ?? '')
+        .replace('{node}', entry.nodeName ?? '');
+      return entry.comment ? `${base} — ${entry.comment}` : base;
+    }
   }
 }
 

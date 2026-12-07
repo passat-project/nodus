@@ -1,6 +1,6 @@
-import { ArrowRightLeft, Files, FolderPlus, Plus, Settings2, Trash2 } from 'lucide-react';
-import { Fragment } from 'react';
-import type { ProjectNode } from '@nodus/contracts';
+import { ArrowRightLeft, Files, FolderPlus, Plus, Settings2, Trash2, Zap } from 'lucide-react';
+import { Fragment, useState } from 'react';
+import type { FolderAvailableAction, ProjectNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import {
   ContextMenu,
@@ -11,6 +11,7 @@ import {
 } from '@nodus/ui/components/context-menu';
 import { cn } from '@nodus/ui/lib/utils';
 import type { RowMenuItem } from '../../../../shared/views/row-menu.js';
+import { useFolderActions } from '../api/folder-actions-api.js';
 
 /** Пункты меню строки дерева структуры (#467): один реестр на «шашку»
  *  (DropdownMenu, модель Битрикс24) и ПКМ (ContextMenu, прецедент чата —
@@ -115,19 +116,69 @@ export function taskMenuItems(taskId: string, a: TaskMenuActions): RowMenuItem[]
   ];
 }
 
-/** ПКМ-меню из того же реестра пунктов (шашка — RowMenu в row-menu.tsx). */
+/** ПКМ-меню из того же реестра пунктов (шашка — RowMenu в row-menu.tsx).
+ *  Для папок с действиями (#865) подгружает доступные действия лениво при открытии меню. */
+/** Ленивый блок действий папки внутри открытого контекстного меню (#865). */
+function LazyFolderActionItems({
+  projectId,
+  node,
+  hasOtherItems,
+  onRunFolderAction,
+}: {
+  projectId: string;
+  node: ProjectNode;
+  hasOtherItems: boolean;
+  onRunFolderAction: (node: ProjectNode, action: FolderAvailableAction) => void;
+}) {
+  const lazyActions = useFolderActions(projectId, node.id, true);
+  const items = lazyActions.data ?? [];
+  return (
+    <>
+      {lazyActions.isLoading ? (
+        <ContextMenuItem disabled>{ui.nodeKinds.actions.loadingActions}</ContextMenuItem>
+      ) : (
+        items.map((action) => (
+          <ContextMenuItem key={action.id} onSelect={() => onRunFolderAction(node, action)}>
+            <Zap className="size-3.5" />
+            {action.name}
+          </ContextMenuItem>
+        ))
+      )}
+      {items.length > 0 && hasOtherItems ? <ContextMenuSeparator /> : null}
+    </>
+  );
+}
+
 export function StructureContextMenu({
   items,
+  projectId,
+  node,
+  hasFolderActions = false,
+  onRunFolderAction,
   children,
 }: {
   items: RowMenuItem[];
+  projectId?: string;
+  node?: ProjectNode;
+  hasFolderActions?: boolean;
+  onRunFolderAction?: (node: ProjectNode, action: FolderAvailableAction) => void;
   children: React.ReactNode;
 }) {
-  if (items.length === 0) return <>{children}</>;
+  const [opened, setOpened] = useState(false);
+
+  if (items.length === 0 && !hasFolderActions) return <>{children}</>;
   return (
-    <ContextMenu>
+    <ContextMenu onOpenChange={setOpened}>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className="min-w-44">
+        {opened && hasFolderActions && projectId && node && onRunFolderAction ? (
+          <LazyFolderActionItems
+            projectId={projectId}
+            node={node}
+            hasOtherItems={items.length > 0}
+            onRunFolderAction={onRunFolderAction}
+          />
+        ) : null}
         {items.map((item) => (
           <Fragment key={item.id}>
             {item.separatorBefore ? <ContextMenuSeparator /> : null}

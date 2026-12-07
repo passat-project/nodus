@@ -13,6 +13,7 @@ import {
 import { Input } from '@nodus/ui/components/input';
 import { Label } from '@nodus/ui/components/label';
 
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import type { CustomFeedTab, SystemTabId } from '../model/feed-tabs.js';
 import { isValidTabName } from '../model/feed-tabs.js';
 import { useNotificationTabsStore } from '../model/tabs-prefs-store.js';
@@ -55,6 +56,7 @@ export function TabsSettingsDialog({
   /** true — открыто поверх Центра уведомлений (без второго blur-задника). */
   nested?: boolean;
 }) {
+  const isMobile = useIsMobile();
   const { addTab, updateTab, hiddenSystem, hideSystemTab, showSystemTab } =
     useNotificationTabsStore();
   const [name, setName] = useState(editing?.name ?? '');
@@ -97,7 +99,7 @@ export function TabsSettingsDialog({
           </DialogTitle>
         </DialogHeader>
 
-        <div className="flex flex-col gap-4">
+        <div data-mobile-form-body="" className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="notification-tab-name">{ui.notifications.tabsNameLabel}</Label>
             <Input
@@ -106,7 +108,7 @@ export function TabsSettingsDialog({
               onChange={(e) => setName(e.target.value)}
               placeholder={ui.notifications.tabsNamePlaceholder}
               maxLength={40}
-              autoFocus
+              autoFocus={!isMobile}
             />
           </div>
 

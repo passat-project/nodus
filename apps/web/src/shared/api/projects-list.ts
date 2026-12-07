@@ -1,5 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
-import type { Paginated, ProjectGroup, ProjectListItem, ProjectType } from '@nodus/contracts';
+import type {
+  Paginated,
+  ProjectGroup,
+  ProjectListItem,
+  ProjectStage,
+  ProjectType,
+} from '@nodus/contracts';
 import { PAGINATION_MAX_LIMIT } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
@@ -28,10 +34,29 @@ export const projectsKeys = {
   detail: (id: string) => [...projectsKeys.all, 'detail', id] as const,
   members: (id: string) => [...projectsKeys.all, 'members', id] as const,
   history: (id: string) => [...projectsKeys.all, 'history', id] as const,
+  /** Справочник статусов маршрутов проектов для фильтров списка (#856). */
+  stages: () => [...projectsKeys.all, 'stages'] as const,
+  /** Доступные кнопки-переходы конкретного проекта (#856). */
+  transitions: (id: string) => [...projectsKeys.all, 'transitions', id] as const,
+  /** Префикс всех кэшей переходов проектов (#856). */
+  transitionsAll: () => [...projectsKeys.all, 'transitions'] as const,
+  /** Доступные действия без смены статуса конкретного проекта (#856). */
+  actions: (id: string) => [...projectsKeys.all, 'actions', id] as const,
+  /** Префикс всех кэшей действий проектов (#856). */
+  actionsAll: () => [...projectsKeys.all, 'actions'] as const,
+  /** Префикс всех карточек проектов (инвалидация при правке маршрута). */
+  detailsAll: () => [...projectsKeys.all, 'detail'] as const,
   /** Дерево структуры проекта (#467): узлы + виды узлов. */
   structure: (id: string) => [...projectsKeys.all, 'structure', id] as const,
   /** Префикс всех деревьев: агрегаты узлов зависят от задач проекта (#467). */
   structures: () => [...projectsKeys.all, 'structure'] as const,
+  /** Префикс списка папок проекта (#435, #865). */
+  folders: (id: string) => [...projectsKeys.all, id, 'folders'] as const,
+  /** Доступные действия конкретной папки (#865). */
+  nodeActions: (projectId: string, nodeId: string) =>
+    [...projectsKeys.all, 'node-actions', projectId, nodeId] as const,
+  /** Префикс всех кэшей действий папок проекта (#865). */
+  nodeActionsAll: (projectId: string) => [...projectsKeys.all, 'node-actions', projectId] as const,
 };
 
 /** Предохранитель добора: 10 × 100 = 1000 проектов — выше штата портала. */
@@ -79,5 +104,15 @@ export function useProjectGroups() {
   return useQuery({
     queryKey: projectsKeys.groups(),
     queryFn: () => api<ProjectGroup[]>('/projects/groups'),
+  });
+}
+
+/** Справочник всех статусов маршрутов активных типов проектов (#856):
+ *  используется в серверном фильтре «Статус» журнала проектов. */
+export function useProjectStages() {
+  return useQuery({
+    queryKey: projectsKeys.stages(),
+    queryFn: () => api<ProjectStage[]>('/projects/stages'),
+    staleTime: 60_000,
   });
 }

@@ -1,5 +1,4 @@
 import {
-  FORMULA_AGGREGATE_BY_ID,
   FORMULA_FUNCTION_BY_ID,
   FORMULA_SYSTEM_FIELD_BY_KEY,
   type CustomFieldType,
@@ -7,10 +6,8 @@ import {
   type FormulaValueType,
 } from '@nodus/contracts';
 
+import { inferAggregateNode, inferRegistryLookupNode } from './infer-registry.js';
 import type { FormulaRegistryMeta, FormulaTypeIssue, FormulaTypeResult } from './types.js';
-
-/** Типы, для которых определено сравнение порядка (МИН/МАКС). */
-const ORDERED_TYPES = new Set<FormulaValueType>(['number', 'money', 'date', 'datetime', 'string']);
 
 /** Тип значения атрибута в языке формул: продолжительность — минуты (number),
  *  ссылки — id (ref), списки — массив id (list), текст/ссылка-путь — string. */
@@ -44,6 +41,7 @@ export function formulaTypeOfField(type: CustomFieldType): FormulaValueType {
     case 'task':
     case 'letter':
     case 'node':
+    case 'registry_row':
       return 'ref';
   }
 }
@@ -138,6 +136,34 @@ function inferNode(
       if (typeof node.value === 'boolean') return 'boolean';
       return 'string';
     case 'field': {
+      if (node.source.kind === 'ref_field') {
+        const refField = meta.byNumber.get(node.source.field);
+        if (!refField) {
+          return issue(
+            issues,
+            'attribute_deleted',
+            path,
+            `ref attribute ${node.source.field} is deleted`,
+            node.source.field,
+          );
+        }
+        if (
+          refField.type !== 'task' &&
+          refField.type !== 'letter' &&
+          refField.type !== 'node' &&
+          refField.type !== 'project' &&
+          refField.type !== 'counterparty' &&
+          refField.type !== 'registry_row'
+        ) {
+          return issue(
+            issues,
+            'type_mismatch',
+            path,
+            `attribute ${node.source.field} is not a record reference`,
+            node.source.field,
+          );
+        }
+      }
       const field = meta.byNumber.get(node.number);
       if (!field) {
         return issue(
@@ -226,54 +252,10 @@ function inferNode(
       });
       return spec.result === 'arg2' ? (types[1] ?? null) : spec.result;
     }
-    case 'aggregate': {
-      const spec = FORMULA_AGGREGATE_BY_ID.get(node.fn);
-      if (!spec) {
-        return issue(issues, 'type_mismatch', path, `unknown aggregate ${node.fn}`);
-      }
-      if (node.filter) {
-        const filterType = inferNode(node.filter, meta, `${path}.filter`, issues);
-        if (!accepts('boolean', filterType)) {
-          issue(issues, 'type_mismatch', `${path}.filter`, 'aggregate condition must be boolean');
-        }
-      }
-      if (node.field === undefined) return spec.result === 'field' ? null : spec.result;
-      const field = meta.byNumber.get(node.field);
-      if (!field) {
-        issue(issues, 'attribute_deleted', path, `attribute ${node.field} is deleted`, node.field);
-        return null;
-      }
-      const fieldType = formulaTypeOfField(field.type);
-      switch (node.fn) {
-        case 'sum':
-        case 'avg':
-          if (fieldType === 'money') return 'money';
-          if (fieldType === 'number') return 'number';
-          return issue(
-            issues,
-            'type_mismatch',
-            path,
-            `${node.fn} works only with numbers or money`,
-          );
-        case 'unique':
-          if (fieldType === 'list') {
-            return issue(issues, 'type_mismatch', path, 'unique works only with scalar fields');
-          }
-          return 'list';
-        case 'every':
-        case 'some':
-        case 'count':
-          return spec.result === 'field' ? fieldType : spec.result;
-        case 'last':
-          return fieldType;
-        case 'min':
-        case 'max':
-          if (!ORDERED_TYPES.has(fieldType)) {
-            return issue(issues, 'type_mismatch', path, `${node.fn} needs an ordered field`);
-          }
-          return fieldType;
-      }
-    }
+    case 'aggregate':
+      return inferAggregateNode(node, meta, path, issues, inferNode, issue);
+    case 'registry_lookup':
+      return inferRegistryLookupNode(node, meta, path, issues, inferNode, issue);
   }
 }
 

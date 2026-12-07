@@ -1,9 +1,12 @@
-import { Check, Loader2, Mic, Square } from 'lucide-react';
+import type { ComponentProps, RefObject } from 'react';
+import { Check, Loader2, Mic, Smile, Square, Sticker } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { isTouchOrMobile, useIsMobile } from '../lib/use-mobile.js';
 import { SendHexIcon } from '../ui/send-hex-icon.js';
+import { MediaPickerButton } from './media-picker.js';
 
 /** Отправка/галка и мик — ОДИН габарит ghost-кнопки (size-8):
  *  переключение не двигает строку; заливки НЕТ — гексагон в
@@ -68,6 +71,11 @@ export function ComposerSendButton({
       variant="ghost"
       size="icon"
       disabled={voiceUploading}
+      onPointerDown={(event) => {
+        // На телефоне предотвращаем потерю фокуса поля при тапе на отправку,
+        // чтобы экранная клавиатура не прыгала после каждого сообщения (#1283).
+        if (isTouchOrMobile()) event.preventDefault();
+      }}
       /* Акцент info — тот же токен, что закреп/цитаты/бар
          пересылки (вердикт 24.09: «нравится цвет цитат и
          закрепов»; смена оттенка акцента = одна строка темы). */
@@ -98,5 +106,73 @@ export function ComposerSendButton({
     >
       <Mic strokeWidth={1.75} />
     </Button>
+  );
+}
+
+/** Правый слот композера: медиа-пикер «Эмодзи | Стикеры» (#130/#143) либо кнопка голоса (#1172). */
+export function ComposerMediaSlot({
+  emojiPicker,
+  align,
+  onPickEmoji,
+  onPickSticker,
+  finalFocusRef,
+  stickersDisabled,
+  onOpenChange,
+  voiceAllowed,
+  onStartVoice,
+}: {
+  emojiPicker: boolean;
+  align: string;
+  onPickEmoji: (emoji: string) => void;
+  onPickSticker: ComponentProps<typeof MediaPickerButton>['onPickSticker'];
+  finalFocusRef: RefObject<HTMLElement | null>;
+  stickersDisabled: boolean;
+  onOpenChange: (open: boolean) => void;
+  voiceAllowed: boolean;
+  onStartVoice: () => void;
+}) {
+  const mobile = useIsMobile();
+  if (!emojiPicker) {
+    // На телефоне (ассистент) не тратим ширину на неактивную заглушку микрофона (#1283).
+    if (mobile && !voiceAllowed) return null;
+    /* Голос вместо смайлов (вердикт владельца 17.11.2026, #1172). */
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        disabled={!voiceAllowed}
+        className={cn('shrink-0 text-muted-foreground hover:text-info', align)}
+        aria-label={ui.chat.voiceRecordStart}
+        title={ui.chat.voiceRecordStart}
+        onClick={onStartVoice}
+      >
+        <Mic strokeWidth={1.75} />
+      </Button>
+    );
+  }
+  // На телефоне панель содержит только стикеры (эмодзи — на системной клавиатуре):
+  // в контекстах без стикеров (обсуждение задачи/пересылка) пустую кнопку не показываем.
+  if (mobile && stickersDisabled) return null;
+  return (
+    <MediaPickerButton
+      onPickEmoji={onPickEmoji}
+      onPickSticker={onPickSticker}
+      closeOnStickerPick /* #288: стикер ушёл — панель закрыта, каретка в поле */
+      finalFocusRef={finalFocusRef}
+      stickersDisabled={stickersDisabled}
+      onOpenChange={onOpenChange}
+    >
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className={cn('shrink-0 text-muted-foreground', align)}
+        aria-label={mobile ? ui.chat.stickerTab : ui.chat.emoji}
+        title={mobile ? ui.chat.stickerTab : ui.chat.emoji}
+      >
+        {mobile ? <Sticker strokeWidth={1.75} /> : <Smile strokeWidth={1.75} />}
+      </Button>
+    </MediaPickerButton>
   );
 }

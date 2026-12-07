@@ -141,8 +141,10 @@ jobs:
 
       - name: Lint
         env:
-          # Typed lint по всему монорепо не помещается в кучу Node по умолчанию (#1076).
-          NODE_OPTIONS: --max-old-space-size=6144
+          # Typed lint apps/web (~5.6 ГБ heap) и apps/api (~4.9 ГБ) не помещаются в 4 ГБ;
+          # публичный ubuntu-latest даёт 16 ГБ RAM, пошаговый lint-monorepo гоняет батчи
+          # последовательно и уважает этот предел (#1076, #865).
+          NODE_OPTIONS: --max-old-space-size=8192
         run: pnpm lint
 
   # Отдельная параллельная джоба typecheck + build; единственная обновляет чистый кэш turbo-build-v2
@@ -167,6 +169,10 @@ jobs:
           DATABASE_URL: postgresql://nodus:nodus_ci_password@localhost:5432/nodus
 
       - name: Typecheck (strict)
+        env:
+          # tsc для apps/api (~3.96 ГБ) и apps/web (~3.80 ГБ) вплотную к дефолтным 4 ГБ V8;
+          # при параллельном запуске turbo на 16 ГБ раннере 6 ГБ на процесс безопасно с запасом.
+          NODE_OPTIONS: --max-old-space-size=6144
         run: pnpm typecheck
 
       - name: Build

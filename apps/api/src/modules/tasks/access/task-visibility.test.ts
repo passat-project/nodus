@@ -24,7 +24,7 @@ describe('visibleTasksWhere (#37 + #52 Р3)', () => {
       { subordinateIds: async () => ['sub'] } as never,
       { viewScopeFor: async () => ({ visibleProjectIds: ['p1'], hiddenProjectIds: [] }) } as never,
       { taskIdsFor: async () => ['d1'] } as never,
-      { waitingTaskIds: async () => ['press1'] } as never,
+      { waitingRecordIds: async () => ['press1'] } as never,
     );
     await expect(resolver.resolve({ id: 'me', permissions: [] })).resolves.toMatchObject({
       subordinateIds: ['sub'],
@@ -131,5 +131,53 @@ describe('visibleTasksWhere (#37 + #52 Р3)', () => {
     );
     expect(where.OR).toHaveLength(3);
     expect(JSON.stringify(where.OR)).toContain('t-1');
+  });
+
+  it('ограниченный тип (#437): закрывает открытый проект и task.view_all, но оставляет участие, подчинённых и решающего', () => {
+    const where = visibleTasksWhere(
+      {
+        ...viewer,
+        visibleProjectIds: ['proj-open'],
+        subordinateIds: ['sub-1'],
+        deciderTaskIds: ['t-dec'],
+        restrictedTypeIds: ['type-overtime'],
+      },
+      'all',
+    );
+    // Ветка видимых проектов содержит гейт `typeId: { notIn: ['type-overtime'] }`
+    const projectBranch = where.OR?.find((b) => JSON.stringify(b).includes('proj-open'));
+    expect(JSON.stringify(projectBranch)).toContain('"notIn":["type-overtime"]');
+    // Ветка подчинённых и решающего НЕ режется ограниченным типом
+    const subBranch = where.OR?.find((b) => JSON.stringify(b).includes('sub-1'));
+    expect(JSON.stringify(subBranch)).not.toContain('type-overtime');
+
+    // У не-админа с task.view_all ветка view_all тоже гейтится restrictedTypeIds
+    const viewAllRestricted = visibleTasksWhere(
+      {
+        ...viewer,
+        permissions: [Permission.TASK_VIEW_ALL],
+        subordinateIds: ['sub-1'],
+        restrictedTypeIds: ['type-overtime'],
+      },
+      'all',
+    );
+    expect(JSON.stringify(viewAllRestricted.OR?.[1])).toContain('"notIn":["type-overtime"]');
+    // При этом ветка подчинённых сохраняется
+    expect(JSON.stringify(viewAllRestricted.OR)).toContain('sub-1');
+  });
+
+  it('выбранная роль типа (#437): открывает все неконфиденциальные задачи разрешённого типа', () => {
+    const where = visibleTasksWhere(
+      {
+        ...viewer,
+        hiddenProjectIds: ['secret-1'],
+        typeRoleAllowedTypeIds: ['type-overtime'],
+      },
+      'all',
+    );
+    const typeBranch = where.OR?.find((b) => JSON.stringify(b).includes('type-overtime'));
+    expect(typeBranch).toBeDefined();
+    expect(JSON.stringify(typeBranch)).toContain('"confidential":false');
+    expect(JSON.stringify(typeBranch)).toContain('secret-1');
   });
 });

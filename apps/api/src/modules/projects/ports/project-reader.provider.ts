@@ -16,6 +16,7 @@ import {
   type ParticipantSource,
 } from '../project-participants.repository.js';
 import { ProjectNodesRepository } from '../project-nodes.repository.js';
+import { ProjectTypesRepository } from '../project-types.repository.js';
 import { codeOf } from '../project-legacy-fields.js';
 import { ProjectsRepository, type ProjectRefRow } from '../projects.repository.js';
 import type {
@@ -28,7 +29,6 @@ import type {
   ProjectViewScope,
 } from './project-reader.port.js';
 
-const EMPTY_SCOPE: ProjectViewScope = { visibleProjectIds: [], hiddenProjectIds: [] };
 /** TTL кэша множеств видимости (Р3): паттерн feature-flag.service.ts. */
 const SCOPE_TTL_MS = 5_000;
 
@@ -59,6 +59,7 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
 
   constructor(
     private readonly projects: ProjectsRepository,
+    private readonly projectTypes: ProjectTypesRepository,
     private readonly participants: ProjectParticipantsRepository,
     private readonly nodes: ProjectNodesRepository,
     private readonly featureFlags: FeatureFlagService,
@@ -129,27 +130,41 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
   }
 
   async viewScopeFor(actor: ProjectActor): Promise<ProjectViewScope> {
-    if (!(await this.enabled())) return EMPTY_SCOPE;
-    const cached = this.scopeCache.get(actor.id);
+    if (!(await this.enabled())) return this.hiddenOnlyScope();
+    // Ключ включает флаг права на секретные проекты (аудит SEC-18): смена прав
+    // пользователя в токене сразу меняет область видимости, не дожидаясь TTL кэша.
+    const seeSecret = actor.permissions.includes(Permission.PROJECT_VIEW_SECRET);
+    const cacheKey = `${actor.id}:${seeSecret ? '1' : '0'}`;
+    const cached = this.scopeCache.get(cacheKey);
     const now = Date.now();
     if (cached && cached.expiresAt > now) return cached.scope;
     const scope = await this.buildScope(actor);
-    this.scopeCache.set(actor.id, { scope, expiresAt: now + SCOPE_TTL_MS });
+    this.scopeCache.set(cacheKey, { scope, expiresAt: now + SCOPE_TTL_MS });
     return scope;
   }
 
   /** Без кэша — путь записи значения-ссылки (#646). */
   async freshViewScopeFor(actor: ProjectActor): Promise<ProjectViewScope> {
-    if (!(await this.enabled())) return EMPTY_SCOPE;
+    if (!(await this.enabled())) return this.hiddenOnlyScope();
     return this.buildScope(actor);
   }
 
-  private async buildScope(actor: ProjectActor): Promise<ProjectViewScope> {
-    const myProjectIds = await this.projects.participantProjectIds(actor.id);
+  /**
+   * Fail-closed область видимости при выключенном фичефлаге `projects` (SEC-14):
+   * секретные проекты остаются в `hiddenProjectIds`, чтобы их задачи и письма
+   * не раскрывались при отключении модуля проектов.
+   */
+  private async hiddenOnlyScope(): Promise<ProjectViewScope> {
+    const secretIds = await this.projects.secretProjectIds();
+    return { visibleProjectIds: [], hiddenProjectIds: secretIds };
+  }
+
+  private async buildScope(actor: ProjectActor, tx?: TransactionClient): Promise<ProjectViewScope> {
+    const myProjectIds = await this.projects.participantProjectIds(actor.id, tx);
     const mine = new Set(myProjectIds);
     const seeSecret = actor.permissions.includes(Permission.PROJECT_VIEW_SECRET);
-    const openIds = await this.projects.openProjectIds();
-    const secretIds = await this.projects.secretProjectIds();
+    const openIds = await this.projects.openProjectIds(tx);
+    const secretIds = await this.projects.secretProjectIds(tx);
     const visible = seeSecret
       ? [...new Set([...openIds, ...secretIds])]
       : [...new Set([...openIds, ...myProjectIds])];
@@ -204,11 +219,14 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     };
   }
 
-  async assertTaskProjectVisible(actor: ProjectActor, projectId: string): Promise<void> {
+  async assertTaskProjectVisible(
+    actor: ProjectActor,
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<void> {
     if (!(await this.enabled())) return;
-    // Валидация записи — БЕЗ кэша: «создал проект → сразу задача» не должна
-    // зависеть от TTL/доставки инвалидации (фиды — кэшированный путь).
-    const scope = await this.buildScope(actor);
+    // Валидация записи — БЕЗ кэша; при наличии `tx` читаем внутри транзакции (DATA-02).
+    const scope = await this.buildScope(actor, tx);
     if (!scope.visibleProjectIds.includes(projectId)) {
       // Без оракула секретности: скрытый и несуществующий — один ответ (Т1).
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
@@ -216,7 +234,7 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
       });
     }
     // Архив — заморозка: новые задачи в архивный проект не создаются (Р1).
-    const project = await this.projects.findById(projectId);
+    const project = await this.projects.findById(projectId, tx);
     if (!project || project.status === 'archived') {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived', {
         projectId,
@@ -224,9 +242,9 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     }
   }
 
-  async assertProjectAttachable(projectId: string): Promise<void> {
+  async assertProjectAttachable(projectId: string, tx?: TransactionClient): Promise<void> {
     if (!(await this.enabled())) return;
-    const project = await this.projects.findById(projectId);
+    const project = await this.projects.findById(projectId, tx);
     if (!project) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
         projectId,
@@ -240,9 +258,13 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     }
   }
 
-  async assertMembersAllowed(projectId: string, userIds: readonly string[]): Promise<void> {
+  async assertMembersAllowed(
+    projectId: string,
+    userIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<void> {
     if (!(await this.enabled())) return;
-    const project = await this.projects.findById(projectId);
+    const project = await this.projects.findById(projectId, tx);
     if (!project) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is not available', {
         projectId,
@@ -257,7 +279,7 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     if (project.visibility !== 'secret') return;
     const unique = [...new Set(userIds)];
     if (unique.length === 0) return;
-    const rows = await this.participants.rowsOfProject(projectId);
+    const rows = await this.participants.rowsOfProject(projectId, tx);
     // Наблюдатель секретного проекта — только просмотр (Р2): получать задачи
     // (и права правки) он не может; участники для назначения — руководство,
     // member и task-источники.
@@ -274,9 +296,13 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     }
   }
 
-  async projectTaskRights(actorId: string, projectId: string): Promise<{ supervisor: boolean }> {
+  async projectTaskRights(
+    actorId: string,
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<{ supervisor: boolean }> {
     if (!(await this.enabled())) return { supervisor: false };
-    return { supervisor: await this.participants.isManagement(projectId, actorId) };
+    return { supervisor: await this.participants.isManagement(projectId, actorId, tx) };
   }
 
   async lockProject(
@@ -294,18 +320,22 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     await this.nodes.lockStructure(tx, projectId);
   }
 
-  async assertNodeAllowed(projectId: string, nodeId: string): Promise<void> {
+  async assertNodeAllowed(
+    projectId: string,
+    nodeId: string,
+    tx?: TransactionClient,
+  ): Promise<void> {
     if (!(await this.enabled())) return;
     // Архив — заморозка структуры (симметрично loadForStructureManage):
     // задача не переставляется по зафиксированному дереву. Снятие узла
     // (nodeId=null) сюда не приходит — вынос из структуры не блокируется.
-    const project = await this.projects.findById(projectId);
+    const project = await this.projects.findById(projectId, tx);
     if (project?.status === 'archived') {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Project is archived', { projectId });
     }
     // Без оракула: чужой проект, чужой узел и несуществующий узел — один
     // ответ (узел структуры не раскрывает соседние проекты).
-    const node = await this.nodes.findById(nodeId);
+    const node = await this.nodes.findById(nodeId, tx);
     if (!node || node.projectId !== projectId) {
       throw new DomainException(ErrorCode.PROJECT_NODE_INVALID, 'Node is not available', {
         nodeId,
@@ -313,10 +343,34 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     }
   }
 
-  async visibilityOf(projectId: string): Promise<'open' | 'secret' | null> {
+  async visibilityOf(projectId: string, tx?: TransactionClient): Promise<'open' | 'secret' | null> {
     if (!(await this.enabled())) return null;
-    const project = await this.projects.findById(projectId);
+    const project = await this.projects.findById(projectId, tx);
     return project ? (project.visibility as 'open' | 'secret') : null;
+  }
+
+  /** Место создания (#665): тип проекта — по нему решается «можно ли здесь
+   *  создавать записи этого типа». Флаг выключен — нейтрально (I10). */
+  async projectTypeOf(
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<{ id: string; name: string } | null> {
+    if (!(await this.enabled())) return null;
+    const project = await this.projects.findById(projectId, tx);
+    return project ? { id: project.type.id, name: project.type.name } : null;
+  }
+
+  /** Живые типы проектов для модели связей (#857): нейтрален при флаге off. */
+  async liveProjectTypeIds(tx?: TransactionClient): Promise<string[]> {
+    if (!(await this.enabled())) return [];
+    return this.projectTypes.liveProjectTypeIds(tx);
+  }
+
+  /** Вид папки задачи (#665): привязка работ к типу папки. */
+  async nodeKindOf(projectId: string, nodeId: string): Promise<string | null> {
+    if (!(await this.enabled())) return null;
+    const node = await this.nodes.findById(nodeId);
+    return node && node.projectId === projectId ? node.kindId : null;
   }
 
   /** Роли сотрудника в проектах (#433): источник решающих «роль в проекте». */
@@ -406,6 +460,19 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
   async refs(ids: readonly string[]): Promise<ProjectRef[]> {
     if (ids.length === 0 || !(await this.enabled())) return [];
     return this.toRefs(await this.projects.refsByIds([...ids]));
+  }
+
+  /** Видимые актору проекты портфеля (#465): пересечение проектов портфеля
+   *  с видимым срезом — секретные чужие проекты никогда не раскрываются. */
+  async visibleProjectIdsInPortfolio(actor: ProjectActor, portfolioId: string): Promise<string[]> {
+    if (!(await this.enabled())) return [];
+    const [scope, ids] = await Promise.all([
+      this.viewScopeFor(actor),
+      this.projects.idsByPortfolio(portfolioId),
+    ]);
+    if (ids.length === 0) return [];
+    const visible = new Set(scope.visibleProjectIds);
+    return ids.filter((id) => visible.has(id));
   }
 }
 

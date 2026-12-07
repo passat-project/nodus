@@ -24,6 +24,7 @@ const detail = (): WorkflowDetail => ({
         systemState: 'backlog',
         outcome: null,
         isInitial: true,
+        resultIssued: false,
         sortOrder: 0,
       },
       {
@@ -34,6 +35,7 @@ const detail = (): WorkflowDetail => ({
         systemState: 'active',
         outcome: null,
         isInitial: false,
+        resultIssued: false,
         sortOrder: 1,
       },
     ],
@@ -50,7 +52,7 @@ const detail = (): WorkflowDetail => ({
         rules: {
           conditions: [{ kind: 'role_in', roles: ['assignee'] }],
           validators: [],
-          postFunctions: [],
+          steps: [],
         },
         form: { enabled: false, sections: [] },
       },
@@ -150,7 +152,7 @@ describe('route-doc-store: действия маршрута (#633)', () => {
       rules: {
         conditions: [{ kind: 'role_in' as const, roles: ['assignee' as const] }],
         validators: [],
-        postFunctions: [],
+        steps: [],
       },
       form: { enabled: true, sections: [] },
       steps: [],
@@ -184,5 +186,68 @@ describe('route-doc-store: действия маршрута (#633)', () => {
     expect(store.getState().selection).toEqual({ kind: 'action', id });
     store.getState().removeAction(id);
     expect(store.getState().selection).toBeNull();
+  });
+
+  it('сессия создания действия: «Отмена» откатывает схему без следа, «Создать» фиксирует одним шагом undo', () => {
+    const store = freshStore();
+    store.getState().select({ kind: 'stage', id: S2 });
+
+    // Начали создавать, отредактировали имя — но нажали «Отмена».
+    const draftId = store.getState().beginCreateAction(S2);
+    store.getState().patchAction(draftId, { name: 'Черновик' });
+    expect(store.getState().creatingAction?.id).toBe(draftId);
+    expect(store.getState().dirty).toBe(false);
+    expect(store.getState().selection).toEqual({ kind: 'stage', id: S2 });
+
+    store.getState().cancelCreateAction();
+    expect(store.getState().creatingAction).toBeNull();
+    expect(store.getState().document.actions ?? []).toHaveLength(0);
+    expect(store.getState().dirty).toBe(false);
+    expect(store.getState().past).toHaveLength(0);
+
+    // Повторное создание с подтверждением «Создать» — один чистый шаг в истории.
+    const confirmedId = store.getState().beginCreateAction(S2);
+    store.getState().patchAction(confirmedId, { name: 'Готовое действие' });
+    store.getState().commitCreateAction();
+
+    expect(store.getState().creatingAction).toBeNull();
+    expect(store.getState().dirty).toBe(true);
+    expect(store.getState().past).toHaveLength(1);
+    expect((store.getState().document.actions ?? []).map((a) => a.name)).toEqual([
+      'Готовое действие',
+    ]);
+
+    store.getState().undo();
+    expect(store.getState().document.actions ?? []).toHaveLength(0);
+    expect(store.getState().dirty).toBe(false);
+  });
+
+  it('removeAction/removeElements и sync(layout) не оставляют осиротевшую сессию создания', () => {
+    const store = freshStore();
+    const draftId = store.getState().beginCreateAction(S2);
+
+    // Чужое автосохранение раскладки во время создания действия сохраняется даже после «Отмена».
+    const base = detail();
+    const serverLayout = {
+      stages: { [S1]: { x: 10, y: 20 }, [S2]: { x: 320, y: 40 } },
+      transitions: {},
+    };
+    store.getState().sync({
+      ...base,
+      document: { ...base.document, layout: serverLayout },
+    });
+    store.getState().cancelCreateAction();
+    expect(store.getState().document.layout?.stages[S2]).toEqual({ x: 320, y: 40 });
+
+    // Удаление временного действия или его статуса закрывает сессию, не ломая dirty.
+    const secondDraft = store.getState().beginCreateAction(S2);
+    store.getState().removeAction(secondDraft);
+    expect(store.getState().creatingAction).toBeNull();
+
+    store.getState().beginCreateAction(S2);
+    store.getState().removeElements([S2], []);
+    expect(store.getState().creatingAction).toBeNull();
+    expect(store.getState().dirty).toBe(true);
+    expect(draftId).toBeTruthy();
   });
 });

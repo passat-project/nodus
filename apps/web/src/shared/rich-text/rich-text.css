@@ -156,13 +156,24 @@
   overflow-wrap: anywhere;
 }
 
+.rt-prosemirror p.is-editor-empty:first-child {
+  position: relative;
+}
+
 .rt-prosemirror p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
-  float: left;
-  height: 0;
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
   color: var(--muted-foreground);
   opacity: 0.7;
   pointer-events: none;
+}
+
+.rt-prosemirror-chat p.is-editor-empty:first-child::before {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Компактный профиль мессенджера (ChatComposer / подпись вложений). */

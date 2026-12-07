@@ -102,4 +102,19 @@ describe('HomeService.getSummary', () => {
     expect(summary.birthdays.map((b) => b.user.id)).toEqual(['b']);
     expect(summary.labor).toEqual({ weeks: [], topOvertime: [] });
   });
+
+  it('не раскрывает штат и дни рождения пользователю без directory.read (S1A-10)', async () => {
+    const repository = {
+      countActiveEmployees: vi.fn(async () => 170),
+      findActiveWithBirthDate: vi.fn(async () => [U('b', '1990-10-01')]),
+    };
+    const service = new HomeService(repository as unknown as HomeRepository);
+
+    const summary = await service.getSummary({ permissions: [] });
+
+    expect(summary.stats.employeeCount).toBe(0);
+    expect(summary.birthdays).toEqual([]);
+    expect(repository.countActiveEmployees).not.toHaveBeenCalled();
+    expect(repository.findActiveWithBirthDate).not.toHaveBeenCalled();
+  });
 });

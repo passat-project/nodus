@@ -4,6 +4,7 @@ import * as React from 'react';
 import { Select as SelectPrimitive } from 'radix-ui';
 
 import { cn } from '#lib/utils';
+import { useMobileSheetMode } from '#lib/use-mobile-sheet';
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from 'lucide-react';
 
 function Select({ ...props }: React.ComponentProps<typeof SelectPrimitive.Root>) {
@@ -57,31 +58,47 @@ function SelectContent({
   align = 'center',
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
+  const mobileSheet = useMobileSheetMode();
+  const effectivePosition = mobileSheet ? 'popper' : position;
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
         data-slot="select-content"
-        data-align-trigger={position === 'item-aligned'}
+        data-mobile-sheet={mobileSheet ? 'true' : undefined}
+        data-align-trigger={effectivePosition === 'item-aligned'}
         className={cn(
           'relative z-[70] max-h-(--radix-select-content-available-height) origin-(--radix-select-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-xl bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-[align-trigger=true]:min-w-36 data-[align-trigger=true]:animate-none data-[align-trigger=false]:min-w-(--radix-select-trigger-width) data-[align-trigger=false]:max-w-[calc(100vw-1rem)] data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
-          position === 'popper' &&
+          !mobileSheet &&
+            effectivePosition === 'popper' &&
             'data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1',
           className,
         )}
-        position={position}
+        position={effectivePosition}
         align={align}
         {...props}
       >
-        <SelectScrollUpButton />
+        {mobileSheet ? (
+          <div
+            aria-hidden
+            className="mx-auto mt-2.5 mb-1.5 h-1 w-10 shrink-0 rounded-full bg-border"
+          />
+        ) : (
+          <SelectScrollUpButton />
+        )}
         <SelectPrimitive.Viewport
-          data-position={position}
+          data-slot="select-viewport"
+          data-position={effectivePosition}
           // Отступ списка — у ВЬЮПОРТА (border-box), не у контента: в popper
           // ширина = ширине поля ровно, без «вылезания» на паддинг (#311).
-          className="p-1 data-[position=popper]:h-(--radix-select-trigger-height) data-[position=popper]:w-full data-[position=popper]:min-w-(--radix-select-trigger-width)"
+          className={
+            mobileSheet
+              ? 'flex w-full flex-col gap-1 p-2'
+              : 'p-1 data-[position=popper]:h-(--radix-select-trigger-height) data-[position=popper]:w-full data-[position=popper]:min-w-(--radix-select-trigger-width)'
+          }
         >
           {children}
         </SelectPrimitive.Viewport>
-        <SelectScrollDownButton />
+        {!mobileSheet ? <SelectScrollDownButton /> : null}
       </SelectPrimitive.Content>
     </SelectPrimitive.Portal>
   );
@@ -111,7 +128,10 @@ function SelectItem({
       )}
       {...props}
     >
-      <span className="pointer-events-none absolute right-2 flex size-4 items-center justify-center">
+      <span
+        data-slot="select-item-indicator"
+        className="pointer-events-none absolute right-2 flex size-4 items-center justify-center"
+      >
         <SelectPrimitive.ItemIndicator>
           <CheckIcon className="pointer-events-none" />
         </SelectPrimitive.ItemIndicator>

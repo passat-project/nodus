@@ -113,20 +113,23 @@ export class RoleMembershipProvider implements RoleMembershipReader {
     `;
   }
 
-  /** `chain` — управленческое подразделение сотрудника и все предки;
-   *  `role_ids` — прямые роли ∪ роли активных управленческих привязок. */
+  /** `chain` — управленческое подразделение активного сотрудника и все предки;
+   *  `role_ids` — прямые роли ∪ роли активных управленческих привязок (деактивированные без ролей). */
   private roleIdsCte(userId: string): Prisma.Sql {
     return Prisma.sql`
       RECURSIVE chain(id, parent_id, depth) AS (
         SELECT d.id, d.parent_id, 0
         FROM departments d JOIN users u ON u.department_id = d.id
-        WHERE u.id = ${userId}::uuid
+        WHERE u.id = ${userId}::uuid AND u.status = 'active'
         UNION ALL
         SELECT p.id, p.parent_id, c.depth + 1
         FROM departments p JOIN chain c ON p.id = c.parent_id
         WHERE c.depth < ${MAX_DEPTH}
       ), role_ids AS (
-        SELECT role_id FROM user_roles WHERE user_id = ${userId}::uuid
+        SELECT ur.role_id
+        FROM user_roles ur
+        JOIN users u ON u.id = ur.user_id
+        WHERE ur.user_id = ${userId}::uuid AND u.status = 'active'
         UNION
         SELECT dr.role_id
         FROM department_roles dr

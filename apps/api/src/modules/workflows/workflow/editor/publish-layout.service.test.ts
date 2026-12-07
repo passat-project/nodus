@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, Permission } from '@nodus/contracts';
 
 import { WorkflowPublishRepository } from './publish.repository.js';
 import { WorkflowEditorService } from './publish.service.js';
@@ -11,7 +11,12 @@ const S2 = '00000000-0000-4000-8000-000000000002';
 const T1 = '00000000-0000-4000-8000-000000000011';
 const T2 = '00000000-0000-4000-8000-000000000012';
 const CREATED = '00000000-0000-4000-8000-0000000000dd';
-const USER = { id: 'u1', email: 'a@b.c', displayName: 'A', permissions: [] } as never;
+const USER = {
+  id: 'u1',
+  email: 'a@b.c',
+  displayName: 'A',
+  permissions: [Permission.WORKFLOW_MANAGE],
+} as never;
 
 function makeService(opts: { kind?: string; layout?: unknown } = {}) {
   const { kind = 'task', layout = null } = opts;
@@ -49,6 +54,9 @@ function makeService(opts: { kind?: string; layout?: unknown } = {}) {
     { effectiveRoles: vi.fn(async () => []) } as never,
     { findByIds: vi.fn(async () => []) } as never,
     { openTransitionIds: vi.fn(async () => new Set<string>()) } as never,
+    { nodeKinds: vi.fn(async () => []) } as never,
+    // Шаблоны задач (#436): раскладка холста их не читает.
+    { findById: vi.fn(async () => null) } as never,
   );
   return { service, calls };
 }

@@ -80,12 +80,14 @@ export function structureChanged(
       document.transitions,
       document.actions ?? [],
       document.creation ?? null,
+      document.rules ?? [],
     ]) !==
     JSON.stringify([
       baseline.stages,
       baseline.transitions,
       baseline.actions ?? [],
       baseline.creation ?? null,
+      baseline.rules ?? [],
     ])
   );
 }

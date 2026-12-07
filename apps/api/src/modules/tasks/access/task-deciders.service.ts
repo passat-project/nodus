@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
-import { matchesDecider, type ProjectRole, type WorkflowDeciderFacts } from '@nodus/contracts';
+import { matchesDecider, type DeciderSource, type ProjectRole } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import {
@@ -18,7 +18,9 @@ import {
   type WorkflowRulesReader,
 } from '../../workflows/ports/workflow-rules-reader.port.js';
 import {
-  fieldUserIdsOf,
+  buildDeciderFacts,
+  deciderSourceNeeds,
+  userFieldIdsOf,
   type DeciderTaskContext,
   type DeciderTaskRow,
 } from './task-decider-facts.js';
@@ -27,6 +29,10 @@ import { TaskDecidersRepository } from './task-deciders.repository.js';
 
 /** TTL кэша видимости решающего: фиды терпят окно, карточка — тоже (5 с). */
 const CACHE_TTL_MS = 5_000;
+/** TTL общего кэша задач-кандидатов между сотрудниками (3 с, PERF-04). */
+const CANDIDATES_TTL_MS = 3_000;
+/** Потолок записей кэша решающих в памяти (защита от утечек при росте штата). */
+const MAX_CACHE_ENTRIES = 500;
 
 /**
  * Решающие вне задачи (#433): единственный сервис, который знает, кто держит
@@ -40,6 +46,11 @@ const CACHE_TTL_MS = 5_000;
 @Injectable()
 export class TaskDeciders {
   private readonly cache = new Map<string, { expiresAt: number; ids: string[] }>();
+  /** Single-flight карта параллельных вычислений `taskIdsFor` (PERF-04: 5 колонок канбана → 1 расчёт). */
+  private readonly inFlight = new Map<string, Promise<string[]>>();
+  /** Общий кэш задач-кандидатов и его single-flight на 3 с для всех 170 сотрудников (PERF-04). */
+  private candidatesCache: { key: string; expiresAt: number; rows: DeciderTaskRow[] } | null = null;
+  private candidatesInFlight = new Map<string, Promise<DeciderTaskRow[]>>();
 
   /** Реестр атрибутов — лениво (ModuleRef): разрывает цикл инстанцирования
    *  TasksPortsModule ↔ CustomFieldsPortsModule (реестр читает ссылки задач
@@ -68,24 +79,26 @@ export class TaskDeciders {
     if (transitions.length === 0) return undefined;
 
     const sources = transitions.flatMap((transition) => transition.sources);
+    const { needFields, needManagers, needProjectRoles } = deciderSourceNeeds(transitions);
     const [managers, definitions, roles] = await Promise.all([
-      this.org.managersOf([task.creatorId, task.assigneeId], tx),
-      this.customFields.definitions({}, tx),
-      task.projectId
+      needManagers
+        ? this.org.managersOf([task.creatorId, task.assigneeId], tx)
+        : Promise.resolve(new Map<string, string>()),
+      needFields ? this.customFields.definitions({}, tx) : Promise.resolve([]),
+      needProjectRoles && task.projectId
         ? this.projects.rolesIn(actorId, [task.projectId], tx)
         : Promise.resolve<Record<string, ProjectRole[]>>({}),
     ]);
     const userFieldIds = userFieldIdsOf(definitions);
-    const facts: WorkflowDeciderFacts = {
-      userId: actorId,
-      creatorId: task.creatorId,
-      assigneeId: task.assigneeId,
-      creatorManagerId: managers.get(task.creatorId) ?? null,
-      assigneeManagerId: managers.get(task.assigneeId) ?? null,
-      projectRoles: new Set(task.projectId ? (roles[task.projectId] ?? []) : []),
-      fieldUserIds: fieldUserIdsOf(task, sources, userFieldIds),
+    const facts = buildDeciderFacts({
+      actorId,
+      task,
+      sources,
+      managers,
+      roles,
       userFieldIds,
-    };
+      needFields,
+    });
 
     return {
       facts,
@@ -99,11 +112,22 @@ export class TaskDeciders {
     };
   }
 
-  /** Id задач, где актор — решающий action-кнопки текущего статуса. */
+  /** Id задач, где актор — решающий action-кнопки текущего статуса (single-flight + ленивые источники, PERF-04). */
   async taskIdsFor(actorId: string): Promise<string[]> {
     const cached = this.cache.get(actorId);
     if (cached && cached.expiresAt > Date.now()) return cached.ids;
+    const pending = this.inFlight.get(actorId);
+    if (pending) return pending;
 
+    const promise = this.computeTaskIdsFor(actorId).finally(() => {
+      this.inFlight.delete(actorId);
+    });
+    this.inFlight.set(actorId, promise);
+    return promise;
+  }
+
+  /** Основной расчёт задач, где актор — решающий текущего статуса (вызывается через single-flight). */
+  private async computeTaskIdsFor(actorId: string): Promise<string[]> {
     const transitions = (await this.rules.deciderTransitions('task')).filter(
       (transition) => transition.intent === 'action',
     );
@@ -115,24 +139,28 @@ export class TaskDeciders {
       list.push(transition);
       byWorkflow.set(transition.workflowId, list);
     }
+    const { needFields, needManagers, needProjectRoles } = deciderSourceNeeds(transitions);
     const catchAll = transitions.some((transition) => transition.fromStageId === null);
     const stageIds = [
-      ...new Set(
-        transitions
-          .map((transition) => transition.fromStageId)
-          .filter((id): id is string => id !== null),
-      ),
+      ...new Set(transitions.map((t) => t.fromStageId).filter((id): id is string => id !== null)),
     ];
 
-    const tasks = await this.repository.findCandidates([...byWorkflow.keys()], stageIds, catchAll);
+    const tasks = await this.loadCandidates([...byWorkflow.keys()], stageIds, catchAll, needFields);
     if (tasks.length === 0) return this.remember(actorId, []);
 
+    const projectIds = needProjectRoles
+      ? [...new Set(tasks.map((task) => task.projectId).filter((id): id is string => id !== null))]
+      : [];
     const [managers, definitions, roles] = await Promise.all([
-      this.org.managersOf([...new Set(tasks.flatMap((task) => [task.creatorId, task.assigneeId]))]),
-      this.customFields.definitions({}),
-      this.projects.rolesIn(actorId, [
-        ...new Set(tasks.map((task) => task.projectId).filter((id): id is string => id !== null)),
-      ]),
+      needManagers
+        ? this.org.managersOf([
+            ...new Set(tasks.flatMap((task) => [task.creatorId, task.assigneeId])),
+          ])
+        : Promise.resolve(new Map<string, string>()),
+      needFields ? this.customFields.definitions({}) : Promise.resolve([]),
+      projectIds.length > 0
+        ? this.projects.rolesIn(actorId, projectIds)
+        : Promise.resolve<Record<string, ProjectRole[]>>({}),
     ]);
     const userFieldIds = userFieldIdsOf(definitions);
 
@@ -142,20 +170,15 @@ export class TaskDeciders {
         applicable(transition, task.stageId, task.systemState),
       );
       if (transitionsOfTask.length === 0) continue;
-      const facts: WorkflowDeciderFacts = {
-        userId: actorId,
-        creatorId: task.creatorId,
-        assigneeId: task.assigneeId,
-        creatorManagerId: managers.get(task.creatorId) ?? null,
-        assigneeManagerId: managers.get(task.assigneeId) ?? null,
-        projectRoles: new Set(task.projectId ? (roles[task.projectId] ?? []) : []),
-        fieldUserIds: fieldUserIdsOf(
-          task,
-          transitionsOfTask.flatMap((t) => t.sources),
-          userFieldIds,
-        ),
+      const facts = buildDeciderFacts({
+        actorId,
+        task,
+        sources: transitionsOfTask.flatMap((t) => t.sources),
+        managers,
+        roles,
         userFieldIds,
-      };
+        needFields,
+      });
       if (
         transitionsOfTask.some((transition) =>
           transition.sources.some((source) => matchesDecider(source, facts)),
@@ -167,6 +190,30 @@ export class TaskDeciders {
     return this.remember(actorId, result);
   }
 
+  /** Общий короткий кэш + single-flight загрузки задач-кандидатов для всех сотрудников (PERF-04). */
+  private async loadCandidates(
+    workflowIds: readonly string[],
+    stageIds: readonly string[],
+    catchAll: boolean,
+    includeCustomFields: boolean,
+  ): Promise<DeciderTaskRow[]> {
+    const key = `${[...workflowIds].sort().join(',')}|${[...stageIds].sort().join(',')}|${catchAll ? 1 : 0}|${includeCustomFields ? 1 : 0}`;
+    if (this.candidatesCache?.key === key && this.candidatesCache.expiresAt > Date.now()) {
+      return this.candidatesCache.rows;
+    }
+    const pending = this.candidatesInFlight.get(key);
+    if (pending) return pending;
+    const promise = this.repository
+      .findCandidates(workflowIds, stageIds, catchAll, includeCustomFields)
+      .then((rows) => {
+        this.candidatesCache = { key, expiresAt: Date.now() + CANDIDATES_TTL_MS, rows };
+        return rows;
+      })
+      .finally(() => this.candidatesInFlight.delete(key));
+    this.candidatesInFlight.set(key, promise);
+    return promise;
+  }
+
   /** Адресаты «Ждёт вашего решения» — делегирует общему сервису гейтов. */
   idsForStage(
     tx: TransactionClient,
@@ -174,6 +221,15 @@ export class TaskDeciders {
     stage: { id: string; systemState: string },
   ): Promise<string[]> {
     return this.recipients.idsForStage(tx, task, stage);
+  }
+
+  /** Живые и видящие задачу решающие для списка источников `decider_in` (#438). */
+  idsForSources(
+    tx: TransactionClient,
+    task: DeciderTaskRow,
+    sources: readonly DeciderSource[],
+  ): Promise<string[]> {
+    return this.recipients.idsForSources(tx, task, sources);
   }
 
   /** Решающий ли актор и вправе ли он читать задачу (#433): источник совпал,
@@ -208,6 +264,13 @@ export class TaskDeciders {
   }
 
   private remember(actorId: string, ids: string[]): string[] {
+    if (this.cache.size >= MAX_CACHE_ENTRIES) {
+      const now = Date.now();
+      for (const [k, entry] of this.cache) {
+        if (entry.expiresAt <= now) this.cache.delete(k);
+      }
+      if (this.cache.size >= MAX_CACHE_ENTRIES) this.cache.clear();
+    }
     this.cache.set(actorId, { expiresAt: Date.now() + CACHE_TTL_MS, ids });
     return ids;
   }
@@ -244,13 +307,4 @@ export class TaskDeciders {
     }
     return vacant;
   }
-}
-
-/** id user-полей из определений области (только `user`/`users`). */
-function userFieldIdsOf(definitions: readonly { id: string; type: string }[]): ReadonlySet<string> {
-  return new Set(
-    definitions
-      .filter((definition) => definition.type === 'user' || definition.type === 'users')
-      .map((definition) => definition.id),
-  );
 }

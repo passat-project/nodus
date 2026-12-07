@@ -45,7 +45,7 @@
    `UPDATE_ASSISTANT_STANDARD=1 … manifest.test.ts` — документация в том же
    коммите; README модуля обновляется вручную.
 
-## Каталог (91 инструментов)
+## Каталог (92 инструментов)
 
 | Инструмент | Название | Модуль | Вид | Эффект | Класс | Объект | API | Право | Флаг | Полка |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -111,8 +111,9 @@
 | `projects.members` | Проекты: участники | projects | чтение | read | members | участник | GET /projects/:id/members | — | projects | нет |
 | `projects.move_node` | Проекты: перенести папку | projects | запись | irreversible | update | папка | POST /projects/:id/nodes/:nodeId/move | — | projects | нет |
 | `projects.node_kinds` | Проекты: виды папок | projects | чтение | read | list | папка | GET /projects/node-kinds | — | projects | нет |
-| `projects.set_status` | Проекты: завершить или вернуть в работу | projects | запись | irreversible | transition | проект | POST /projects/:id/status | — | projects | нет |
 | `projects.structure` | Проекты: структура | projects | чтение | read | structure | структура | GET /projects/:id/structure | — | projects | нет |
+| `projects.transition` | Проекты: выполнить переход | projects | запись | irreversible | transition | проект | POST /projects/:id/transitions/:transitionId | — | projects | нет |
+| `projects.transitions` | Проекты: доступные переходы | projects | чтение | read | transitions | проект | GET /projects/:id/transitions | — | projects | нет |
 | `projects.types` | Проекты: типы | projects | чтение | read | list | справочник | GET /projects/types | — | projects | нет |
 | `projects.update` | Проекты: изменить | projects | запись | irreversible | update | проект | PATCH /projects/:id | — | projects | нет |
 | `projects.update_group` | Проекты: переименовать портфель | projects | запись | irreversible | update | портфель | PATCH /projects/groups/:id | project.manage | projects | нет |

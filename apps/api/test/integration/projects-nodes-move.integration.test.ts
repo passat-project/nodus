@@ -148,9 +148,23 @@ describe.skipIf(!process.env.DATABASE_URL)(
 
       it('архивный проект заморожен: создание узлов — 400 VALIDATION_FAILED', async () => {
         const project = await s.createProject(s.alice, { name: s.unique('Заморозка') });
-        const archive = await s.fx.api(s.alice, 'POST', `/projects/${project.id}/status`, {
-          body: { status: 'archived' },
-        });
+        for (let step = 0; step < 6; step += 1) {
+          const cur = (await (
+            await s.fx.api(s.alice, 'GET', `/projects/${project.id}`)
+          ).json()) as { stage: { systemState: string; order: number } };
+          if (cur.stage.systemState === 'closed') break;
+          const trs = (await (
+            await s.fx.api(s.alice, 'GET', `/projects/${project.id}/transitions`)
+          ).json()) as { id: string; intent: string; toStageState: string; toStageOrder: number }[];
+          const next =
+            trs.find((t) => t.toStageState === 'closed') ??
+            trs.find((t) => t.intent === 'action' && t.toStageOrder > cur.stage.order) ??
+            trs[0]!;
+          await s.fx.api(s.alice, 'POST', `/projects/${project.id}/transitions/${next.id}`, {
+            body: {},
+          });
+        }
+        const archive = await s.fx.api(s.alice, 'POST', `/projects/${project.id}/archive`);
         expect(archive.status).toBe(200);
         const frozen = await s.createNode(s.alice, project.id, {
           kindId: s.kindId,

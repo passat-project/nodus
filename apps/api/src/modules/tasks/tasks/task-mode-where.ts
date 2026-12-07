@@ -1,0 +1,66 @@
+import type { TaskListMode, TaskStagesQuery } from '@nodus/contracts';
+
+import type { Prisma } from '../../../generated/prisma/client.js';
+import { visibleTasksWhere, type Viewer } from '../access/task-visibility.js';
+
+/**
+ * Условие видимости и среза режима экрана «Задачи» (#438):
+ * - `my_actions`: видимые задачи ∩ держатель в `task_action_holders`;
+ * - `all_mine` без узкой роли: моё участие ∪ (видимые ∩ держатель шага), чтобы
+ *   согласующий (например, в «Переработке») сразу видел заявку в «Все мои»;
+ * - `all` или `role=decider`: все доступные;
+ * - без `mode`: прежний `scope` (`mine` | `all`).
+ */
+export function taskModeWhere(
+  viewer: Viewer,
+  userId: string,
+  q: { mode?: TaskListMode; role?: string; scope: 'mine' | 'all' },
+): Prisma.TaskWhereInput[] {
+  const isMyActions = q.mode === 'my_actions';
+  const includeHoldersInMine = q.mode === 'all_mine' && !q.role;
+  const scope: 'mine' | 'all' =
+    isMyActions || q.mode === 'all' || q.role === 'decider'
+      ? 'all'
+      : q.mode === 'all_mine'
+        ? 'mine'
+        : q.scope;
+  const base: Prisma.TaskWhereInput = includeHoldersInMine
+    ? {
+        OR: [
+          visibleTasksWhere(viewer, 'mine'),
+          {
+            AND: [visibleTasksWhere(viewer, 'all'), { actionHolders: { some: { userId } } }],
+          },
+        ],
+      }
+    : visibleTasksWhere(viewer, scope);
+  const parts: Prisma.TaskWhereInput[] = [base];
+  if (isMyActions) parts.push({ actionHolders: { some: { userId } } });
+  return parts;
+}
+
+/** Собирает Prisma-фильтр для счётчиков стадий экрана «Задачи» (#378, #438). */
+export function taskStagesWhere(
+  viewer: Viewer,
+  userId: string,
+  q: TaskStagesQuery,
+  now: Date,
+): Prisma.TaskWhereInput {
+  const and: Prisma.TaskWhereInput[] = taskModeWhere(viewer, userId, q);
+  if (q.role === 'decider') {
+    and.push({ id: { in: [...(viewer.deciderTaskIds ?? [])] } });
+  } else if (q.role === 'assignee') {
+    and.push({ assigneeId: userId });
+  } else if (q.role === 'creator') {
+    and.push({ creatorId: userId });
+  } else if (q.role === 'coexecutor' || q.role === 'observer') {
+    and.push({ participants: { some: { userId, role: q.role } } });
+  }
+  if (q.projectId) and.push({ projectId: q.projectId });
+  if (q.typeId) and.push({ typeId: q.typeId });
+  if (q.recentClosedDays) {
+    const cutoff = new Date(now.getTime() - q.recentClosedDays * 86_400_000);
+    and.push({ OR: [{ systemState: { not: 'closed' } }, { completedAt: { gte: cutoff } }] });
+  }
+  return { AND: and };
+}

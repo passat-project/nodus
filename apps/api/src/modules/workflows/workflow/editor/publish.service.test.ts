@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode } from '@nodus/contracts';
+import { ErrorCode, Permission } from '@nodus/contracts';
 
 import type { PublishWorkflowBody, WorkflowDocument } from '@nodus/contracts';
 import { parseRules } from '../transition-rules.js';
@@ -17,13 +17,18 @@ const S3 = '00000000-0000-4000-8000-000000000003';
 const T1 = '00000000-0000-4000-8000-000000000011';
 const T2 = '00000000-0000-4000-8000-000000000012';
 const CREATED = '00000000-0000-4000-8000-0000000000dd';
-const USER = { id: 'u1', email: 'a@b.c', displayName: 'A', permissions: [] } as never;
+const USER = {
+  id: 'u1',
+  email: 'a@b.c',
+  displayName: 'A',
+  permissions: [Permission.WORKFLOW_MANAGE],
+} as never;
 
 const rules = (extra: Record<string, unknown> = {}) =>
   parseRules({
     conditions: [{ kind: 'role_in', roles: ['assignee'] }],
     validators: [],
-    postFunctions: [],
+    steps: [],
     ...extra,
   });
 
@@ -75,6 +80,7 @@ function document(): WorkflowDocument {
         outcome: null,
         isInitial: true,
         sortOrder: 0,
+        resultIssued: false,
       },
       {
         id: 'new:ctrl',
@@ -85,6 +91,7 @@ function document(): WorkflowDocument {
         outcome: null,
         isInitial: false,
         sortOrder: 1,
+        resultIssued: false,
       },
       {
         id: 'new:done',
@@ -95,6 +102,7 @@ function document(): WorkflowDocument {
         outcome: 'success',
         isInitial: false,
         sortOrder: 2,
+        resultIssued: false,
       },
     ],
     transitions: [
@@ -109,7 +117,7 @@ function document(): WorkflowDocument {
         sortOrder: 0,
         form: { enabled: false, sections: [] },
         rules: rules({
-          postFunctions: [{ kind: 'route_if', when: 'creator_is_assignee', toStageId: 'new:done' }],
+          steps: [{ kind: 'route_if', when: 'creator_is_assignee', toStageId: 'new:done' }],
         }),
       },
       {
@@ -196,6 +204,9 @@ function makeService(
     { effectiveRoles: vi.fn(async () => []) } as never,
     { findByIds: vi.fn(async () => []) } as never,
     pressRounds as never,
+    { nodeKinds: vi.fn(async () => []) } as never,
+    // Шаблоны задач (#436): в этих сценариях шагов «Создать задачи» нет.
+    { findById: vi.fn(async () => null) } as never,
   );
   return { service, calls, pressRounds };
 }
@@ -262,10 +273,10 @@ describe('WorkflowEditorService.publish (#378)', () => {
     // Существующая «Завершить» обновлена: цель new:ctrl и route_if-цель
     // new:done — обе резолвнуты в созданный uuid (security: схема = исполняемая).
     const updateCall = (calls.transitionUpdate.mock.calls as unknown as [unknown[]])[0]![0] as {
-      data: { toStageId: string; rules: { postFunctions: { toStageId: string }[] } };
+      data: { toStageId: string; rules: { steps: { toStageId: string }[] } };
     };
     expect(updateCall.data.toStageId).toBe(CREATED);
-    expect(updateCall.data.rules.postFunctions[0]!.toStageId).toBe(CREATED);
+    expect(updateCall.data.rules.steps[0]!.toStageId).toBe(CREATED);
     // Архив вместо удаления: stageUpdate с archivedAt для S3.
     const archiveCall = (calls.stageUpdate.mock.calls as unknown as [unknown[]]).at(-1)![0] as {
       where: { id: string };
@@ -306,15 +317,12 @@ describe('WorkflowEditorService.publish (#378)', () => {
       WID,
       body({ document: doc, migrations: [{ fromStageId: S3, toStageId: S1 }] }),
     );
-    const saved = (
-      calls.workflowUpdate.mock.calls.at(-1) as unknown as [
-        {
-          data: {
-            layout: { stages: Record<string, unknown>; transitions: Record<string, unknown> };
-          };
-        },
-      ]
-    )[0].data.layout;
+    type SavedCall = [
+      {
+        data: { layout: { stages: Record<string, unknown>; transitions: Record<string, unknown> } };
+      },
+    ];
+    const saved = (calls.workflowUpdate.mock.calls.at(-1) as unknown as SavedCall)[0].data.layout;
     expect(saved.stages[S1]).toEqual({ x: 500, y: 60 });
     expect(saved.transitions[T1]).toEqual({ labelT: 0.7 });
     // Место новой стадии — из документа публикации (new:ctrl → uuid).

@@ -11,7 +11,9 @@ pre-commit:
   parallel: true
   commands:
     lint-staged:
-      run: pnpm lint-staged
+      # --max-arg-length 4000 разбивает большие пачки файлов (напр. merge-коммиты)
+      # на чанки, чтобы не упираться в лимит 8191 символ у cmd.exe на Windows.
+      run: pnpm lint-staged --max-arg-length 4000
     secrets:
       run: node scripts/secret-scan.mjs --staged
     # Локальные интервью вне публичного репо (#807): `.gitignore` не отдаёт их

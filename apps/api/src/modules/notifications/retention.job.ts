@@ -24,6 +24,7 @@ export const LOW_RETENTION_DAYS = 7;
 export class BackgroundRetentionJob implements OnModuleInit, OnModuleDestroy {
   private readonly connection: Redis;
   private readonly queue: Queue<Record<string, never>>;
+  private workerConnection?: Redis;
   private worker?: Worker<Record<string, never>>;
 
   constructor(
@@ -55,15 +56,19 @@ export class BackgroundRetentionJob implements OnModuleInit, OnModuleDestroy {
         opts: { removeOnComplete: 10, removeOnFail: 50 },
       },
     );
+    this.workerConnection = this.duplicateConnection();
     this.worker = new Worker<Record<string, never>>(
       RETENTION_QUEUE,
       async () => {
         await this.runOnce();
       },
-      { connection: this.duplicateConnection(), prefix: RETENTION_PREFIX, concurrency: 1 },
+      { connection: this.workerConnection, prefix: RETENTION_PREFIX, concurrency: 1 },
     );
     this.worker.on('failed', (_job, error) => {
       this.logger.warn({ err: error }, 'Уборка фона не удалась (повтор по расписанию)');
+    });
+    this.worker.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка воркера уборки фоновых уведомлений');
     });
   }
 
@@ -78,6 +83,7 @@ export class BackgroundRetentionJob implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
+    this.workerConnection?.disconnect();
     await this.queue.close();
     this.connection.disconnect();
   }

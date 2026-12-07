@@ -1,5 +1,7 @@
 import type { InjectionToken } from '@nestjs/common';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+
 /**
  * Read-порт задач для ссылок-значений атрибутов (Р5 #631): валидатор
  * значений и гидратор ссылок модуля custom-fields проверяют цель-задачу и
@@ -19,14 +21,19 @@ export interface TaskRefViewer {
  *  доступе; `deleted` — мягко удалённая цель («запись удалена»). */
 export interface TaskRefInfo {
   id: string;
+  number?: number;
   name: string;
   deleted: boolean;
+  /** Проект и папка задачи (для проверки согласованности контекста реестров #636). */
+  projectId?: string | null;
+  nodeId?: string | null;
 }
 
 export interface TaskRefReader {
   /** Задачи по id (включая мягко удалённые — различие «нет доступа» и
-   *  «запись удалена»); пустой список — быстрый выход. */
-  refs(taskIds: readonly string[]): Promise<TaskRefInfo[]>;
+   *  «запись удалена»); пустой список — быстрый выход. При передаче `tx`
+   *  читает в рамках текущей транзакции (видно задачи, созданные шагом). */
+  refs(taskIds: readonly string[], tx?: TransactionClient): Promise<TaskRefInfo[]>;
 
   /** Видима ли задача актёру (существует, не удалена; конфиденциальная —
    *  участник или надзор). */
@@ -40,4 +47,8 @@ export interface TaskRefReader {
     viewer: TaskRefViewer,
     opts?: { includeDeleted?: boolean },
   ): Promise<ReadonlySet<string>>;
+
+  /** Список id конфиденциальных и скрытых по типу задач, НЕ видимых актору (#636):
+   *  используется для invoker-rights SQL-фильтрации строк реестров без доступа к таблице tasks. */
+  hiddenTaskIdsFor?(viewer: TaskRefViewer): Promise<string[]>;
 }

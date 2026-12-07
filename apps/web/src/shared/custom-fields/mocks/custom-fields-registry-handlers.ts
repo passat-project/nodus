@@ -138,12 +138,14 @@ export const registryHandlers = [
           processTypeIds: [],
           projectTypeIds: [],
           nodeKindIds: [],
+          registryIds: [],
           employeeCard: false,
         }
       : {
           processTypeIds: body.bindings?.processTypeIds ?? [],
           projectTypeIds: body.bindings?.projectTypeIds ?? [],
           nodeKindIds: body.bindings?.nodeKindIds ?? [],
+          registryIds: body.bindings?.registryIds ?? [],
           employeeCard: body.bindings?.employeeCard ?? false,
         };
     const targetError = (kind: 'process-type' | 'project-type' | 'node-kind', targetId: string) => {

@@ -55,4 +55,4 @@ export const chatKeys = {
     [...chatKeys.all, 'lookup', id, [...ids].sort().join(',')] as const,
 };
 
-export type ConversationScope = 'chats' | 'entities';
+export type ConversationScope = 'chats' | 'entities' | 'all';

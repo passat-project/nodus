@@ -1,4 +1,4 @@
-import { Bot, Moon, Search, Sun } from 'lucide-react';
+import { Moon, Search, Sun } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
@@ -7,7 +7,9 @@ import { useAssistantStore } from '../../features/assistant/model/assistant-stor
 import { NotificationsBellButton } from '../../features/notifications/components/bell-button.js';
 import { useSearchStore } from '../../features/search/model/search-store.js';
 import { RunningTimerChip } from '../../features/tasks/components/running-timer-chip.js';
+import { useModuleEnabled } from '../../shared/api/module-available.js';
 import { hasTimerWidget, isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
+import { BotIcon } from '../../shared/ui/bot-icon.js';
 import { DownloadAppButton } from './download-app-button.js';
 import { PortalUpdatePlate } from './portal-update-plate.js';
 import { ProfileMenu } from './profile-menu.js';
@@ -32,11 +34,13 @@ export function GlobalUtilities({ surface }: { surface: 'topbar' | 'card' }) {
   const assistantOpen = useAssistantStore((s) => s.open);
   const setAssistantOpen = useAssistantStore((s) => s.setOpen);
   const assistantEnabled = useAssistantEnabled();
+  const tasksEnabled = useModuleEnabled('tasks', 'tasks');
+  const notificationsEnabled = useModuleEnabled('notifications', 'notifications');
 
   return (
     <div className="flex shrink-0 items-center justify-end gap-2">
-      {/* Идущий таймер учёта времени (#311) — виден из любого раздела и карточки */}
-      {hasTimerWidget() ? null : <RunningTimerChip />}
+      {/* Идущий таймер учёта времени (#311) — скрыт при выключенном модуле задач (BIZ-15) */}
+      {hasTimerWidget() || !tasksEnabled ? null : <RunningTimerChip />}
 
       {/* Плашка обновления и установка десктопа — только на основном топбаре в браузере */}
       {surface === 'topbar' ? <PortalUpdatePlate /> : null}
@@ -68,7 +72,7 @@ export function GlobalUtilities({ surface }: { surface: 'topbar' | 'card' }) {
           aria-pressed={assistantOpen}
           className="text-muted-foreground hover:bg-accent hover:text-foreground"
         >
-          <Bot />
+          <BotIcon />
         </Button>
       ) : null}
 
@@ -87,8 +91,8 @@ export function GlobalUtilities({ surface }: { surface: 'topbar' | 'card' }) {
         </span>
       </Button>
 
-      {/* Колокольчик Центра уведомлений (#1199) */}
-      <NotificationsBellButton />
+      {/* Колокольчик Центра уведомлений (#1199) — скрыт при выключенном модуле (BIZ-15) */}
+      {notificationsEnabled ? <NotificationsBellButton /> : null}
 
       {/* Меню профиля и «Что нового» */}
       <ProfileMenu />

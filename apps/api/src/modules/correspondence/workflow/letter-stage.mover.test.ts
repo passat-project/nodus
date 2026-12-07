@@ -187,4 +187,111 @@ describe('смена стадии письма (#55, Р1/Р3/Р5)', () => {
     );
     expect(registeredCalls).toHaveLength(0);
   });
+
+  it('выход исходящего из черновика проверяет наличие основного документа и готовность PDF (#464)', async () => {
+    const letters = {
+      update: vi.fn(async () => void 0),
+      fileIds: vi.fn(async () => []),
+      attachments: vi.fn(),
+    };
+    const eventBus = { emit: vi.fn(async () => void 0) };
+    const files = {
+      pdfStatus: vi.fn(),
+      ensurePdfQueued: vi.fn(async () => void 0),
+    };
+    const mover = new LetterStageMover(letters as never, eventBus as never, files as never);
+
+    letters.attachments.mockResolvedValueOnce([]);
+    await expect(
+      mover.apply(
+        {} as never,
+        letter({ direction: 'outgoing', systemState: 'backlog' }),
+        target,
+        ACTOR,
+        {
+          transitionId: 'tr',
+          cause: 'transition',
+        },
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.LETTER_DOCUMENT_REQUIRED });
+
+    letters.attachments.mockResolvedValueOnce([{ id: 'a1', fileId: 'f-doc', role: 'main' }]);
+    files.pdfStatus.mockResolvedValueOnce('pending');
+    await expect(
+      mover.apply(
+        {} as never,
+        letter({ direction: 'outgoing', systemState: 'backlog' }),
+        target,
+        ACTOR,
+        {
+          transitionId: 'tr',
+          cause: 'transition',
+        },
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.LETTER_PDF_NOT_READY });
+    expect(files.ensurePdfQueued).toHaveBeenCalledWith('f-doc');
+  });
+
+  it('регистрация ответа и отправка исходящего эмитят LETTER_REGISTERED (с replyToResolverId) и LETTER_SENT (#464)', async () => {
+    const letters = {
+      update: vi.fn(async () => void 0),
+      fileIds: vi.fn(async () => []),
+      replyTo: vi.fn(async () => ({ id: 'l-in' })),
+      findDetailById: vi.fn(async (id: string) =>
+        id === 'l-in'
+          ? { id: 'l-in', resolverId: 'u-resolver' }
+          : {
+              id: LETTER,
+              regNumber: 'Исх-2026/10',
+              sentAt: new Date('2026-12-01T12:00:00.000Z'),
+              sendMethodId: 'm-email',
+              sentToEmails: { to: ['a@b.by'], cc: [] },
+              mailMessageId: '<m@nodus.by>',
+              createdBy: 'u-author',
+            },
+      ),
+    };
+    const eventBus = { emit: vi.fn(async () => void 0) };
+    const mover = new LetterStageMover(letters as never, eventBus as never);
+
+    await mover.apply(
+      {} as never,
+      letter({ direction: 'outgoing', systemState: 'active', addresseeId: null }),
+      { ...target, code: 'ready_to_send', name: 'Готово к отправке' },
+      ACTOR,
+      {
+        transitionId: 'tr',
+        cause: 'transition',
+        numbering: { ...numbering, display: 'Исх-2026/10' },
+      },
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      CORRESPONDENCE_EVENTS.LETTER_REGISTERED,
+      expect.objectContaining({
+        direction: 'outgoing',
+        replyToLetterId: 'l-in',
+        replyToResolverId: 'u-resolver',
+      }),
+      expect.anything(),
+    );
+
+    await mover.apply(
+      {} as never,
+      letter({ direction: 'outgoing', systemState: 'active', registeredAt: new Date() }),
+      { ...target, code: 'sent', name: 'Отправлено', systemState: 'closed', outcome: 'success' },
+      ACTOR,
+      { transitionId: 'tr', cause: 'transition' },
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      CORRESPONDENCE_EVENTS.LETTER_SENT,
+      expect.objectContaining({
+        regNumber: 'Исх-2026/10',
+        viaEmail: true,
+        authorId: 'u-author',
+      }),
+      expect.anything(),
+    );
+  });
 });

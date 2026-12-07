@@ -5,7 +5,7 @@ import type {
   ProjectDetail,
   ProjectGroup,
   ProjectListItem,
-  ProjectStatus,
+  ProjectStage,
   ProjectType,
   UpdateProjectBody,
   UserRef,
@@ -70,6 +70,7 @@ export function useCreateProject() {
       const me = useAuthStore.getState().user;
       const users = cachedUsers(queryClient);
       const types = queryClient.getQueryData<ProjectType[]>(projectsKeys.types()) ?? [];
+      const stages = queryClient.getQueryData<ProjectStage[]>(projectsKeys.stages()) ?? [];
       const groups = queryClient.getQueryData<ProjectGroup[]>(projectsKeys.groups()) ?? [];
       const managerId = body.managerId ?? me?.id ?? '';
       const assistantIds = [...new Set(body.assistantIds ?? [])].filter((id) => id !== managerId);
@@ -78,6 +79,9 @@ export function useCreateProject() {
         ...new Set([managerId, ...assistantIds, ...(creatorObserver && me ? [me.id] : [])]),
       ];
       const type = types.find((entry) => entry.id === body.typeId);
+      const initialStage =
+        stages.find((entry) => entry.typeId === body.typeId && entry.order === 0) ??
+        stages.find((entry) => entry.typeId === body.typeId);
       const portfolio = groups.find((entry) => entry.id === body.portfolioId);
       const temp: ProjectListItem = {
         id: `temp-${crypto.randomUUID()}`,
@@ -96,6 +100,16 @@ export function useCreateProject() {
         // если пользователь не выбрал секретный в форме.
         visibility: body.visibility ?? 'open',
         status: 'active',
+        workflowId: type?.workflowId ?? '',
+        stage: initialStage ?? {
+          id: '',
+          name: ui.projects.status.active,
+          order: 0,
+          systemState: 'active',
+          color: 'info',
+          outcome: null,
+        },
+        archivedAt: null,
         type: type ? { id: type.id, name: type.name } : null,
         portfolio: portfolio ? { id: portfolio.id, name: portfolio.name } : null,
         client: client ?? null,
@@ -203,44 +217,7 @@ export function useUpdateProject(id: string) {
   });
 }
 
-/** Статус: завершение — метка, архив — заморозка, возврат в работу (Т6).
- *  id — переменная: одна мутация обслуживает карточку и строку журнала. */
-export function useProjectStatus() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, status }: { id: string; status: ProjectStatus }) =>
-      api<ProjectDetail>(`/projects/${id}/status`, { method: 'POST', body: { status } }),
-    onMutate: async ({ id, status }) => {
-      await queryClient.cancelQueries({ queryKey: projectsKeys.detail(id) });
-      const previous = queryClient.getQueryData<ProjectDetail>(projectsKeys.detail(id));
-      const now = new Date().toISOString();
-      replaceInJournal(queryClient, id, { status });
-      if (previous) {
-        queryClient.setQueryData<ProjectDetail>(projectsKeys.detail(id), {
-          ...previous,
-          status,
-          completedAt: status === 'completed' ? now : null,
-          archivedAt: status === 'archived' ? now : null,
-        });
-      }
-      return { previous, id };
-    },
-    onError: (error, _vars, context) => {
-      if (context?.previous) {
-        queryClient.setQueryData(projectsKeys.detail(context.id), context.previous);
-      }
-      toastApiError(error);
-    },
-    onSuccess: (project) => {
-      queryClient.setQueryData(projectsKeys.detail(project.id), project);
-      replaceInJournal(queryClient, project.id, project);
-      toast.success(ui.projects.statusChangedDone);
-    },
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: projectsKeys.all });
-    },
-  });
-}
+export { useArchiveProject, useUnarchiveProject } from './project-archive-mutations.js';
 
 /** Передача руководства (только действующий руководитель, Т5). */
 export function useTransferProject(id: string) {

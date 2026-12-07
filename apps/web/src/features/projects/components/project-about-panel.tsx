@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { ProjectDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { NodeLabel } from '@nodus/ui/components/node-label';
@@ -8,46 +9,81 @@ import { CardDataColumn } from '../../../shared/ui/entity-card/card-data-column.
 import { EntityFields } from '../../../shared/ui/entity-fields.js';
 import { RichTextView } from '../../../shared/rich-text/rich-text-view.js';
 import { useUpdateProjectCustomField } from '../api/project-member-mutations.js';
+import { useProjectActions, useProjectTransitions } from '../api/project-transitions-api.js';
 import { projectPassportDefs } from '../lib/project-passport.js';
+import { ProjectRouteDialog } from './project-route-dialog.js';
+import { useProjectActionRunner, useProjectTransitionRunner } from './project-transition-runner.js';
 
 /**
- * Вкладка «О проекте» карточки проекта (вердикт владельца 10.11.2026, #735):
- * обычная вкладка после «Задач», не статичная левая панель. Контент — на
- * общей колонке данных карточек (`CardDataColumn`): равные отступы от краёв,
- * центрирование и аккуратное расширение при растягивании области, как в
- * карточке задачи; на широкой области паспорт и «Атрибуты» раскрываются в
- * две колонки по @container. Действия проекта — в шапке карточки.
+ * Вкладка «О проекте» карточки проекта (вердикт владельца 10.11.2026, #735, #856):
+ * обычная вкладка после «Задач», не статичная левая панель. Системное поле
+ * «Статус» является единой точкой входа в окно маршрута (`ProjectRouteDialog`)
+ * с переходами и действиями проекта — шапка карточки остаётся свободной под
+ * полное название проекта без дублирования статуса.
  */
 export function ProjectAboutPanel({ project }: { project: ProjectDetail }) {
   const openCard = useOpenCard();
   const updateField = useUpdateProjectCustomField(project.id);
+  const [routeOpen, setRouteOpen] = useState(false);
+
+  const active = project.archivedAt === null;
+  const { data: transitions } = useProjectTransitions(project.id, active);
+  const { data: actions } = useProjectActions(project.id, active);
+  const transitionRunner = useProjectTransitionRunner(project);
+  const actionRunner = useProjectActionRunner(project);
+
+  const visibleTransitions = active ? (transitions ?? []) : [];
+  const visibleActions = active ? (actions ?? []) : [];
+  const hasRouteControls = visibleTransitions.length > 0 || visibleActions.length > 0;
 
   return (
-    <CardDataColumn className="@container">
-      <NodeLabel label={ui.projects.fieldDescription} />
-      <div className="mt-1 text-foreground">
-        {project.description ? (
-          <RichTextView markdown={project.description} density="card" />
-        ) : (
-          <span className="text-sm text-muted-foreground">{ui.common.notSet}</span>
-        )}
-      </div>
+    <>
+      <CardDataColumn className="@container">
+        <NodeLabel label={ui.projects.fieldDescription} />
+        <div className="mt-1 text-foreground">
+          {project.description ? (
+            <RichTextView markdown={project.description} density="card" />
+          ) : (
+            <span className="text-sm text-muted-foreground">{ui.common.notSet}</span>
+          )}
+        </div>
 
-      <EntityFields
-        defs={projectPassportDefs(project, openCard)}
-        storageKey="nodus-project-fields-v2"
-      />
+        <EntityFields
+          defs={projectPassportDefs(project, openCard, {
+            onOpen: () => setRouteOpen(true),
+            interactive: hasRouteControls,
+          })}
+          storageKey="nodus-project-fields-v2"
+        />
 
-      <CustomFieldsBlock
-        module="project"
-        targetId={project.type?.id ?? undefined}
-        values={project.customFields}
-        refs={project.customFieldRefs}
-        canEdit={project.access.canManage}
-        onChange={(fieldId, value, refs) => updateField.mutate({ fieldId, value, refs })}
-        host={{ kind: 'project', id: project.id }}
-        formulas={project.customFieldFormulas}
-      />
-    </CardDataColumn>
+        <CustomFieldsBlock
+          module="project"
+          targetId={project.type?.id ?? undefined}
+          values={project.customFields}
+          refs={project.customFieldRefs}
+          canEdit={project.access.canManage}
+          onChange={(fieldId, value, refs) => updateField.mutate({ fieldId, value, refs })}
+          host={{ kind: 'project', id: project.id }}
+          formulas={project.customFieldFormulas}
+        />
+      </CardDataColumn>
+
+      {routeOpen && project.workflowId ? (
+        <ProjectRouteDialog
+          open={routeOpen}
+          onClose={() => setRouteOpen(false)}
+          project={project}
+          transitions={visibleTransitions}
+          actions={visibleActions}
+          runningId={transitionRunner.runningId}
+          actionRunningId={actionRunner.runningId}
+          onSelectTransition={transitionRunner.run}
+          onSelectAction={actionRunner.run}
+        />
+      ) : null}
+
+      {transitionRunner.dialog}
+      {actionRunner.dialog}
+    </>
   );
 }

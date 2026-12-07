@@ -65,7 +65,10 @@ export class TypingThrottler {
     if (members === null) return true;
     const targets = new Set(members.filter((member) => member !== userId).map(userRoom));
     if (targets.size > 0) {
-      this.io.to([...targets]).emit(REALTIME_EVENTS.TYPING, event);
+      // PERF-14: исключаем сокеты в открытой комнате беседы — они уже получили событие выше.
+      const target = this.io.to([...targets]);
+      const emitter = typeof target.except === 'function' ? target.except(room) : target;
+      emitter.emit(REALTIME_EVENTS.TYPING, event);
     }
     return true;
   }

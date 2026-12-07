@@ -250,3 +250,22 @@ export async function emitMessageEditedEvent(
     { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
   );
 }
+
+/**
+ * Проверяет права на редактирование сообщения в беседе (#188, #380, #1072):
+ * редактировать можно только живое текстовое сообщение и только его автору
+ * (пересланную копию чужих слов править запрещено).
+ */
+export function assertMessageEditable(message: MessageRow | null, userId: string): MessageRow {
+  if (!message || message.deletedAt) throw DomainException.notFound('Message not found');
+  if (message.kind !== 'text') {
+    throw DomainException.forbidden('Only text messages can be edited');
+  }
+  if (message.authorId !== userId) {
+    throw DomainException.forbidden('Only author can modify this message');
+  }
+  if (message.fwdMessageId && message.fwdAuthorId !== userId) {
+    throw DomainException.forbidden('Forwarded messages cannot be edited');
+  }
+  return message;
+}

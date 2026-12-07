@@ -1,10 +1,14 @@
-import { Inject, Injectable } from '@nestjs/common';
+/* eslint-disable nodus-internal/max-lines-warn -- адаптер задач движка маршрутов: субъект, факты и роли (#635) — одна точка версии задач для движка */
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   Permission,
   TASK_EVENTS,
+  type DeciderSource,
   type FormLock,
+  type ProjectRole,
   type TransitionFormInput,
+  type WorkflowActorRole,
 } from '@nodus/contracts';
 
 import {
@@ -13,6 +17,11 @@ import {
 } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { buildStageFlagIndex } from '../../../core/lists/stage-flag-index.js';
+import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
 import type {
   WorkflowActor,
   WorkflowActorSubject,
@@ -28,10 +37,9 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
-import { actorRoles, audienceIds, planHolderIds } from '../access/task-access.js';
+import { actorRoles, audienceIds } from '../access/task-access.js';
 import { TaskDeciders } from '../access/task-deciders.service.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
-import { Placements } from '../personal/placements.js';
 import { TaskFactsRepository } from '../tasks/task-facts.repository.js';
 import { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
@@ -39,11 +47,18 @@ import type { NumberTarget } from '../../custom-fields/ports/number-host.port.js
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { StageMover } from './stage-mover.js';
 import { TaskFormApplier } from './task-form.applier.js';
+import { buildTaskSubjectsBatch } from './task-workflow-subject-batch.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { numberTaskTarget } from './task-numbering.js';
-import { PressRoundsService } from '../press/press-rounds.service.js';
 
 /** Пачка переноса/пересчёта задач публикации (своя транзакция на задачу). */
 const BATCH = 100;
+/** Системный идентификатор зрителя без прав при чтении раунда сбора для расчёта держателей. */
+const NOBODY_ID = '00000000-0000-0000-0000-000000000000';
 
 /**
  * Адаптер задач для движка «Процессов» (ADR-0024): категория `task`.
@@ -57,12 +72,13 @@ const BATCH = 100;
 export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
   static readonly workflowCategory = 'task';
   readonly category = TaskWorkflowAdapter.workflowCategory;
+  /** Для action-кнопок без условий «кто видит» держателем считается ответственный (#438). */
+  readonly defaultActionRole: WorkflowActorRole = 'assignee';
 
   constructor(
     private readonly txRunner: TransactionRunner,
     private readonly tasks: TasksRepository,
     private readonly facts: TaskFactsRepository,
-    private readonly placements: Placements,
     private readonly mover: StageMover,
     private readonly forms: TaskFormApplier,
     @Inject(CHAT_MESSAGE_ACCESS) private readonly messages: ChatMessageAccess,
@@ -72,7 +88,9 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     private readonly events: EventBus,
     private readonly query: TasksQueryRepository,
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
-    private readonly press: PressRoundsService,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
+    @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   lock = (tx: TransactionClient, taskId: string): Promise<void> => this.tasks.lock(tx, taskId);
@@ -115,7 +133,18 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       },
       actor.id,
     );
-    const pressTransitionIds = await this.press.submittableTransitionIds(tx, taskId, actor.id);
+    const pressTransitionIds = await this.press.submittableTransitionIds(
+      tx,
+      'task',
+      taskId,
+      actor.id,
+    );
+    const pressRoundExists = await this.press.hasOpenRound(tx, 'task', taskId);
+    // Роли актора в проекте записи (#635): политика обхода проверок «руководство
+    // проекта» и «роль в проекте». Личная задача — ролей нет.
+    const projectRoles = task.projectId
+      ? new Set((await this.projects.rolesIn(actor.id, [task.projectId], tx))[task.projectId] ?? [])
+      : new Set<ProjectRole>();
     return {
       workflowId: task.workflowId,
       typeId: task.typeId,
@@ -131,18 +160,44 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
           }
         : {}),
       ...(pressTransitionIds.size > 0 ? { pressTransitionIds } : {}),
-      pressRoundExists: await this.press.hasOpenRound(tx, taskId),
+      pressRoundExists,
+      projectRoles,
       facts: {
         ...gateFacts,
         activeCustomFieldIds: new Set(definitions.map((definition) => definition.id)),
-        resultFileCount: await this.messages.countResultAttachments(
-          taskId,
-          resultMessageIds,
-          resultAttachmentIds,
-          tx,
-        ),
+        resultFileCount:
+          resultMessageIds.length > 0 || resultAttachmentIds.length > 0
+            ? await this.messages.countResultAttachments(
+                taskId,
+                resultMessageIds,
+                resultAttachmentIds,
+                tx,
+              )
+            : 0,
       },
     };
+  }
+
+  /** Батч-чтение субъектов для страницы канбана/списка (PERF-01). */
+  subjectBatch(
+    tx: TransactionClient,
+    taskIds: readonly string[],
+    actor: WorkflowActor,
+  ): Promise<Map<string, WorkflowActorSubject>> {
+    return buildTaskSubjectsBatch(
+      {
+        tasks: this.tasks,
+        facts: this.facts,
+        customFields: this.customFields,
+        deciders: this.deciders,
+        projects: this.projects,
+        press: this.press,
+        messages: this.messages,
+      },
+      tx,
+      taskIds,
+      actor,
+    );
   }
 
   applyForm(
@@ -212,7 +267,7 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     // Вход в стадию с коллективной кнопкой (#434): раунд и снимок состава
     // стартуют той же транзакцией, что и смена стадии; выход из такой стадии
     // закрывает открытый раунд.
-    await this.press.ensureForStage(tx, taskId, {
+    await this.press.ensureForStage(tx, 'task', taskId, {
       notify: true,
       actorId,
       ...(meta.pressReturnUserIds ? { returnUserIds: meta.pressReturnUserIds } : {}),
@@ -233,11 +288,101 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
             title: fresh.title,
             added: [{ userId: actorId, role: 'observer' }],
             removed: [],
+            silent: true,
           },
           { actorId, aggregateType: 'task', aggregateId: fresh.id },
         );
       }
     }
+  }
+
+  /** Люди ролей задачи (#438, ADR-0026): обратная сторона `subject().roles` —
+   *  только действующие сотрудники; на конфиденциальной задаче руководство проекта
+   *  вне состава не получает ожидание. */
+  async peopleOfRoles(
+    tx: TransactionClient,
+    taskId: string,
+    roles: readonly string[],
+  ): Promise<string[]> {
+    if (roles.length === 0) return [];
+    const task = await this.tasks.findWithParticipants(taskId, tx);
+    const ids = new Set<string>();
+    const roleSet = new Set(roles);
+    if (roleSet.has('creator')) ids.add(task.creatorId);
+    if (roleSet.has('assignee')) ids.add(task.assigneeId);
+    for (const participant of task.participants) {
+      if (roleSet.has(participant.role)) ids.add(participant.userId);
+    }
+    if (roleSet.has('project_manager') && task.projectId && !task.confidential) {
+      const managers = await this.projects.usersWithRoles(
+        task.projectId,
+        ['manager', 'assistant'],
+        tx,
+      );
+      const restricted =
+        this.catalog?.restrictedTaskTypeIds &&
+        (await this.catalog.restrictedTaskTypeIds()).includes(task.typeId);
+      for (const userId of managers) {
+        // Security (#437): для задачи ограниченного типа руководитель проекта
+        // без роли допуска не попадает в task_action_holders и не получает WS-сигнал.
+        if (restricted && this.catalog?.taskVisibilityScope) {
+          const vis = await this.catalog.taskVisibilityScope(userId);
+          if (!vis.allowedRestrictedTypeIds.includes(task.typeId)) continue;
+        }
+        ids.add(userId);
+      }
+    }
+    if (ids.size === 0) return [];
+    return this.profiles.filterActiveUserIds([...ids], tx);
+  }
+
+  /** Решающие `decider_in` задачи (#438): живые сотрудники с правом видеть задачу. */
+  async decidersOf(
+    tx: TransactionClient,
+    taskId: string,
+    sources: readonly DeciderSource[],
+  ): Promise<string[]> {
+    if (sources.length === 0) return [];
+    const task = await this.tasks.findWithParticipants(taskId, tx);
+    return this.deciders.idsForSources(
+      tx,
+      {
+        id: task.id,
+        workflowId: task.workflowId,
+        stageId: task.stageId,
+        systemState: task.systemState,
+        creatorId: task.creatorId,
+        assigneeId: task.assigneeId,
+        projectId: task.projectId,
+        confidential: task.confidential,
+        customFields: task.customFields as Record<string, unknown>,
+      },
+      sources,
+    );
+  }
+
+  /** Ожидающие отметки открытого сбора задачи (#438): для `sequential` — только
+   *  первый по очереди; для `parallel` — все `waiting`/`returned`. */
+  async pressWaiting(tx: TransactionClient, taskId: string): Promise<string[]> {
+    const task = await this.tasks.findWithParticipants(taskId, tx);
+    const view = await this.press.viewForRecord('task', taskId, task.stageId, NOBODY_ID, false, tx);
+    if (!view || view.completed) return [];
+    const pending = view.entries
+      .filter((entry) => entry.state === 'waiting' || entry.state === 'returned')
+      .sort((a, b) => a.order - b.order);
+    if (pending.length === 0) return [];
+    // Отсеиваем уволенных ДО выбора первого в `sequential` (DATA-18),
+    // чтобы деактивированный участник не затмил следующего активного.
+    const active = new Set(
+      await this.profiles.filterActiveUserIds(
+        pending.map((entry) => entry.userId),
+        tx,
+      ),
+    );
+    const activePending = pending.filter((entry) => active.has(entry.userId));
+    return (view.order === 'sequential' ? activePending.slice(0, 1) : activePending).map(
+      (entry) => entry.userId,
+    );
   }
 
   async countByStages(
@@ -259,16 +404,30 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       const batch = await this.tasks.idsByStage(fromStageId, BATCH);
       if (batch.length === 0) break;
       for (const { id } of batch) {
-        await this.prepareHolders(id);
         await this.txRunner.run(async (tx) => {
           await this.tasks.lock(tx, id);
           const task = await this.tasks.findWithParticipants(id, tx);
           if (task.stageId !== fromStageId) return;
-          await this.mover.apply(tx, task, toStage, null, {
+          let resolvedStage = toStage;
+          if (resolvedStage.isResultIssued === undefined && this.catalog) {
+            const stages = await this.catalog.liveStages(task.workflowId);
+            const isResultIssued = buildStageFlagIndex(
+              stages.map((s) => ({
+                id: s.id,
+                workflowId: task.workflowId,
+                sortOrder: s.sortOrder,
+                systemState: s.systemState,
+                outcome: s.outcome,
+                resultIssued: s.resultIssued ?? false,
+              })),
+            ).issuedStageIds.has(toStage.id);
+            resolvedStage = { ...toStage, isResultIssued };
+          }
+          await this.mover.apply(tx, task, resolvedStage, null, {
             transitionId: null,
             cause: 'workflow_migration',
           });
-          await this.press.ensureForStage(tx, id);
+          await this.press.ensureForStage(tx, 'task', id);
         });
         moved += 1;
       }
@@ -276,14 +435,13 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
     return moved;
   }
 
-  /** Смена группы статуса: состояние, completedAt и «Мой план» каждой задачи. */
+  /** Смена группы статуса: состояние и completedAt каждой задачи. */
   async restateStage(stageId: string, systemState: string): Promise<number> {
     let restated = 0;
     for (;;) {
       const batch = await this.tasks.idsToRestate(stageId, systemState, BATCH);
       if (batch.length === 0) break;
       for (const { id } of batch) {
-        await this.prepareHolders(id);
         await this.txRunner.run(async (tx) => {
           await this.tasks.lock(tx, id);
           const task = await this.tasks.findWithParticipants(id, tx);
@@ -293,12 +451,6 @@ export class TaskWorkflowAdapter implements WorkflowEntityAdapter {
       }
     }
     return restated;
-  }
-
-  /** Личные маршруты держателей — до транзакции (как у кнопок маршрута). */
-  private async prepareHolders(taskId: string): Promise<void> {
-    const roster = await this.txRunner.run((tx) => this.tasks.findLiveRoster(taskId, tx));
-    if (roster) await this.placements.prepare(planHolderIds(roster));
   }
 
   async numberTarget(

@@ -13,12 +13,25 @@ const PROJECT = {
   name: 'Проект',
   color: 'blue',
   status: 'active',
-  access: { canManage: true, canTransfer: false, canJoin: false, canLeave: false },
+  workflowId: 'wf-1',
+  stage: { id: 's1', name: 'Подготовка', order: 0, systemState: 'active', color: 'info' },
+  archivedAt: null,
+  access: {
+    canManage: true,
+    canTransfer: false,
+    canJoin: false,
+    canLeave: false,
+    canArchive: false,
+    canUnarchive: false,
+  },
   myMembership: { manager: true, assistant: false, participant: true },
 };
 
 vi.mock('../api/projects-api.js', () => ({
   useProjectDetail: () => ({ data: PROJECT, isLoading: false }),
+}));
+vi.mock('../../../shared/api/read-entity-notifications.js', () => ({
+  useReadEntityNotifications: () => undefined,
 }));
 vi.mock('../../../shared/chat/chat-queries.js', () => ({
   useProjectConversation: () => ({ data: undefined }),
@@ -36,6 +49,13 @@ vi.mock('./project-tasks-tab.js', () => ({ ProjectTasksTab: () => null }));
 vi.mock('./project-channel-tab.js', () => ({ ProjectChannelTab: () => null }));
 vi.mock('./project-members-tab.js', () => ({ ProjectMembersTab: () => null }));
 vi.mock('./project-history-tab.js', () => ({ ProjectHistoryTab: () => null }));
+// #435: динамические вкладки-списки — виды рамки проекта (реестр пуст).
+vi.mock('../../../shared/views/list-ext/saved-views-api.js', () => ({
+  useProjectSavedViews: () => ({ data: [] }),
+  useCatalogSavedViews: () => ({ data: [], isSuccess: false }),
+  useCreateSavedView: () => ({ mutate: vi.fn(), isPending: false }),
+  useDeleteSavedView: () => ({ mutate: vi.fn() }),
+}));
 
 const { ProjectCard } = await import('./project-card.js');
 

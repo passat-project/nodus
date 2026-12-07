@@ -50,7 +50,8 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
   onClose,
 }: {
   task: TaskDetail;
-  onClose: () => void;
+  /** Нет на телефоне: «О задаче» там вкладка, а не выдвижная панель. */
+  onClose?: () => void;
 }) {
   // Вложения задачи = вложения её чата (#252): витрина беседы задачи,
   // строка беседы — тот же кэш by-task, что у обсуждения.
@@ -73,44 +74,60 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
     // избранное и крестик У КРАЯ справа) — на высоте полосы, border-b
     // продолжает линию; внутренних перегородок нет, единственная вертикаль —
     // структурная левая граница колонки.
-    <aside className="relative flex h-full w-full flex-col border-l border-border bg-card">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3">
-        {membersOpen ? (
-          <Button
-            variant="ghost"
-            size="icon"
-            className="shrink-0 hover:bg-accent"
-            onClick={() => setMembersOpen(false)}
-            aria-label={ui.common.back}
-            title={ui.common.back}
-          >
-            <ArrowLeft />
-          </Button>
-        ) : null}
-        <NodeLabel label={membersOpen ? ui.chat.membersPanelTitle : ui.tasks.aboutTask} />
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setFavorite((v) => !v)}
-            aria-label={ui.tasks.favorite}
-            className={cn(
-              'rounded-lg p-1.5 hover:bg-accent',
-              favorite ? 'text-warning' : 'text-muted-foreground',
-            )}
-          >
-            <Star className={cn('size-4.5', favorite && 'fill-current')} />
-          </button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="hover:bg-accent"
-            onClick={onClose}
-            aria-label={ui.common.close}
-          >
-            <X />
-          </Button>
+    <aside
+      className={cn(
+        'relative flex h-full w-full flex-col bg-card',
+        onClose && 'border-l border-border',
+      )}
+    >
+      {/* На телефоне (`!onClose`) «О задаче» уже открыто как вкладка:
+          показываем верхнюю полосу только при переходе внутрь «Участников». */}
+      {onClose || membersOpen ? (
+        <div
+          className={cn(
+            'flex shrink-0 items-center gap-2 border-b border-border px-3',
+            onClose ? 'h-10' : 'h-11',
+          )}
+        >
+          {membersOpen ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="shrink-0 hover:bg-accent"
+              onClick={() => setMembersOpen(false)}
+              aria-label={ui.common.back}
+              title={ui.common.back}
+            >
+              <ArrowLeft />
+            </Button>
+          ) : null}
+          <NodeLabel label={membersOpen ? ui.chat.membersPanelTitle : ui.tasks.aboutTask} />
+          {onClose ? (
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setFavorite((v) => !v)}
+                aria-label={ui.tasks.favorite}
+                className={cn(
+                  'rounded-lg p-1.5 hover:bg-accent',
+                  favorite ? 'text-warning' : 'text-muted-foreground',
+                )}
+              >
+                <Star className={cn('size-4.5', favorite && 'fill-current')} />
+              </button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="hover:bg-accent"
+                onClick={onClose}
+                aria-label={ui.common.close}
+              >
+                <X />
+              </Button>
+            </div>
+          ) : null}
         </div>
-      </div>
+      ) : null}
       {membersOpen && conversation ? (
         <ConversationMembersPanel conversation={conversation} onAddMembers={() => {}} />
       ) : (

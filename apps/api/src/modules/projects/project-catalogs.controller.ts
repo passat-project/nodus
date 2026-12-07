@@ -5,10 +5,12 @@ import {
   Get,
   HttpCode,
   Inject,
+  Optional,
   Param,
   Patch,
   Post,
   Query,
+  forwardRef,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -55,6 +57,11 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
+import { REGISTRY_READER, type RegistryReader } from '../registries/ports/registry-reader.port.js';
+import {
+  PROJECT_WORKFLOW_BRIDGE,
+  type ProjectWorkflowBridge,
+} from '../workflows/ports/project-workflow-bridge.port.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { ProjectGroupsRepository } from './project-groups.repository.js';
 import { ProjectTypesRepository } from './project-types.repository.js';
@@ -88,6 +95,10 @@ export class ProjectCatalogsController {
     private readonly txRunner: TransactionRunner,
     private readonly eventBus: EventBus,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
+    @Inject(PROJECT_WORKFLOW_BRIDGE) private readonly workflowBridge: ProjectWorkflowBridge,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {}
 
   // ===== Типы проектов («Автоматизация», Р6) =====
@@ -96,21 +107,29 @@ export class ProjectCatalogsController {
   @ApiOperation({ summary: 'Каталог типов проектов (живые; ?includeArchived=true — с архивом)' })
   @ApiOkResponse({ standardSchema: z.array(projectTypeSchema) })
   @ApiErrors(400, 401)
-  typesList(
+  async typesList(
+    @GetUser() user: AuthUser,
     @Query({ schema: listQuerySchema, pipes: [new ZodValidationPipe(listQuerySchema)] })
     query: {
       includeArchived: string;
     },
   ): Promise<ProjectType[]> {
-    return this.types.list(query.includeArchived === 'true');
+    const items = await this.types.list(query.includeArchived === 'true');
+    // Состав закреплённых вкладок типа виден в справочнике только администраторам типов;
+    // рабочие карточки проектов получают уже отфильтрованные вкладки в `GET /projects/:id` (#637).
+    if (user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)) return items;
+    return items.map((item) => ({ ...item, defaultTabs: [] }));
   }
 
   @Post('projects/types')
   @RequirePermissions(Permission.PROJECT_SETUP_MANAGE)
   @Audit({ action: 'project.type_create', entity: 'project_type' })
-  @ApiOperation({ summary: 'Новый тип проекта (название, значок, цвет)' })
+  @ApiOperation({
+    summary:
+      'Новый тип проекта: base.kind=simple — с нуля (название, значок, цвет), copy — копия живого типа (форма и допустимые виды папок наследуются, #857)',
+  })
   @ApiCreatedResponse({ standardSchema: projectTypeSchema })
-  @ApiErrors(400, 401, 403, 409)
+  @ApiErrors(400, 401, 403, 404, 409)
   @ApiIdempotencyKey()
   typeCreate(
     @Body({
@@ -122,10 +141,16 @@ export class ProjectCatalogsController {
   ): Promise<ProjectType> {
     return this.txRunner.run((tx) =>
       createProjectType(
-        { types: this.types, registry: this.customFields, eventBus: this.eventBus },
+        {
+          types: this.types,
+          registry: this.customFields,
+          eventBus: this.eventBus,
+          workflowBridge: this.workflowBridge,
+          registries: this.registries,
+        },
         tx,
         dto,
-        actor.id,
+        actor,
       ),
     );
   }

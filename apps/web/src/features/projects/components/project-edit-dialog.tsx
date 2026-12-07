@@ -19,10 +19,17 @@ import {
   formSlots,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
 
 import { ApiError } from '../../../shared/api-client.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { RichTextEditor } from '../../../shared/rich-text/rich-text-editor.js';
 import { useProjectTypes } from '../../../shared/api/projects-list.js';
 import { definitionsForTarget } from '../../../shared/custom-fields/module-target.js';
@@ -56,6 +63,7 @@ export function ProjectEditDialog({
   onClose: () => void;
 }) {
   const update = useUpdateProject(project.id);
+  const isMobile = useIsMobile();
   // Форма типа проекта: ссылка карточки — только id, слоты берём из
   // справочника (вместе с архивными — тип могли убрать после создания).
   const types = useProjectTypes(true);
@@ -154,13 +162,16 @@ export function ProjectEditDialog({
         showCloseButton={false}
         onInteractOutside={(event) => event.preventDefault()}
       >
-        <DialogTitle className="px-5 pt-4 text-base font-semibold">
-          {ui.projects.editTitle}
-        </DialogTitle>
-        <form onSubmit={submit} className="flex max-h-[80vh] flex-col">
-          <div className="flex flex-col gap-3 overflow-y-auto px-5 py-4">
+        <DialogHeader className="px-5 pt-4 pb-0">
+          <DialogTitle className="text-base font-semibold">{ui.projects.editTitle}</DialogTitle>
+        </DialogHeader>
+        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col md:max-h-[80vh]">
+          <div
+            data-mobile-form-body=""
+            className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4"
+          >
             <Input
-              autoFocus
+              autoFocus={!isMobile}
               value={name}
               onChange={(event) => setName(event.target.value)}
               placeholder={ui.projects.fieldName}
@@ -249,14 +260,14 @@ export function ProjectEditDialog({
               </p>
             ) : null}
           </div>
-          <div className="flex h-12 shrink-0 items-center justify-end gap-2 px-5">
+          <DialogFooter className="h-12 shrink-0 flex-row items-center justify-end gap-2 px-5">
             <Button type="button" size="sm" variant="ghost" onClick={onClose}>
               {ui.common.cancel}
             </Button>
             <Button type="submit" size="sm" disabled={!canSubmit}>
               {ui.common.save}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

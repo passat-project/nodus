@@ -29,6 +29,12 @@ export const USER_PASSWORD_RESET_ISSUED_EVENT = DIRECTORY_EVENTS.USER_PASSWORD_R
  *  жить после ротации (легитимный клиент переподключится после входа). */
 export const USER_PASSWORD_CHANGED_EVENT = DIRECTORY_EVENTS.USER_PASSWORD_CHANGED;
 
+/** Массовый отзыв сессий (`logout-all` / смена пароля в профиле, SEC-06). */
+export const USER_SESSIONS_REVOKED_EVENT = DIRECTORY_EVENTS.USER_SESSIONS_REVOKED;
+
+/** Смена прав или состава роли (SEC-18): клиенты обязаны перепройти хендшейк со свежим JWT. */
+export const ROLE_ACCESS_CHANGED_EVENT = DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED;
+
 /** Установка/снятие пака «себе» (#318): меняется только набор владельца. */
 const STICKER_INSTALL_EVENTS = new Set<string>([
   CHAT_EVENTS.STICKER_PACK_INSTALLED,
@@ -115,12 +121,34 @@ export async function routeEnvelope(
   if (
     envelope.type === USER_DEACTIVATED_EVENT ||
     envelope.type === USER_PASSWORD_RESET_ISSUED_EVENT ||
-    envelope.type === USER_PASSWORD_CHANGED_EVENT
+    envelope.type === USER_PASSWORD_CHANGED_EVENT ||
+    envelope.type === USER_SESSIONS_REVOKED_EVENT
   ) {
     if (typeof payload.userId === 'string') {
+      const room = userRoom(payload.userId);
+      // При смене пароля с сохранением текущей сессии разрешаем клиенту
+      // попытаться обновить токен: чужие сессии получат 401 и вылетят на логин,
+      // текущая вкладка переподключится бесшовно (SEC-06).
+      if (envelope.type === USER_SESSIONS_REVOKED_EVENT && payload.allowReauth === true) {
+        io.to(room).emit('auth:reauth', { reason: 'password_changed' });
+      }
       // close=true: DISCONNECT-пакет уходит до закрытия транспорта (engine.io
       // дожидается drain), клиент получает `io server disconnect` без автореконнекта.
-      io.in(userRoom(payload.userId)).disconnectSockets(true);
+      io.in(room).disconnectSockets(true);
+    }
+    return;
+  }
+
+  // SEC-18: смена прав роли отзывает access-токены в API и требует нового
+  // WS-хендшейка со свежим токеном (старые комнаты сбрасываются).
+  if (envelope.type === ROLE_ACCESS_CHANGED_EVENT) {
+    const userIds = Array.isArray(payload.userIds)
+      ? payload.userIds.filter((id): id is string => typeof id === 'string')
+      : [];
+    for (const userId of new Set(userIds)) {
+      const room = userRoom(userId);
+      io.to(room).emit('auth:reauth', { reason: 'role_access_changed' });
+      io.in(room).disconnectSockets(true);
     }
     return;
   }
@@ -181,9 +209,57 @@ export async function routeEnvelope(
     return;
   }
 
+  // Реестры (#636, CTR-05): каталожные изменения уходят в presence с минимальным
+  // `{ registryId }`; события строк сужаются до `{ registryId }` (без утечки
+  // секретных projectId/taskId/rowId) и уходят либо адресно (`audience`), либо
+  // broadcast при `realtimeBroadcast: true` (для открытых реестров без секретного контекста).
+  if (envelope.type.startsWith('registry.')) {
+    const registryId = typeof payload.registryId === 'string' ? payload.registryId : null;
+    if (!registryId) return;
+    const safeEnvelope: RealtimeEnvelope = {
+      ...envelope,
+      payload: { registryId },
+    };
+    if (
+      envelope.type === 'registry.created' ||
+      envelope.type === 'registry.updated' ||
+      envelope.type === 'registry.archived' ||
+      payload.realtimeBroadcast === true
+    ) {
+      io.to(PRESENCE_ROOM).emit(envelope.type, safeEnvelope);
+    } else {
+      emitToUsers(io, safeEnvelope, memberIdsOf(payload.audience));
+    }
+    return;
+  }
+
   // Проект (#646): адресаты — участники проекта (payload.audience), не все.
   if (PROJECT_AUDIENCE.has(envelope.type)) {
     emitToUsers(io, envelope, memberIdsOf(payload.audience));
+    return;
+  }
+
+  // Корреспонденция (#465): клиентский обработчик использует только `letterId`
+  // для инвалидации кэша; сужаем payload до `{ letterId }`, чтобы доменные поля
+  // (`projectId`, `changes`, `replyToLetterId`) не утекали в `PRESENCE_ROOM`.
+  if (envelope.type.startsWith('correspondence.')) {
+    const isBroadcast = payload.realtimeBroadcast === true;
+    // Признак `broadcast: true` помогает клиенту не устраивать шторм `GET /letters/counters`
+    // у всех 170 сотрудников при регистрации обычного письма (PERF-13).
+    const safeEnvelope: RealtimeEnvelope = {
+      ...envelope,
+      payload:
+        typeof payload.letterId === 'string'
+          ? isBroadcast
+            ? { letterId: payload.letterId, broadcast: true }
+            : { letterId: payload.letterId }
+          : {},
+    };
+    if (isBroadcast) {
+      io.to(PRESENCE_ROOM).emit(envelope.type, safeEnvelope);
+    } else {
+      emitToUsers(io, safeEnvelope, memberIdsOf(payload.audience));
+    }
     return;
   }
 
@@ -262,9 +338,17 @@ export async function routeEnvelope(
   if (!conversationId) {
     return; // message_*/reaction/pin/thread_created без беседы — некуда маршрутизировать
   }
-  io.to(convRoom(conversationId)).emit(envelope.type, envelope);
+  const cRoom = convRoom(conversationId);
+  io.to(cRoom).emit(envelope.type, envelope);
   if (LIST_EVENTS.has(envelope.type)) {
-    emitToUsers(io, envelope, await store.memberIds(conversationId));
+    // PERF-14: сокеты, уже подписанные на комнату беседы, событие уже получили —
+    // исключаем `conv:<id>`, чтобы избежать двойной доставки и трафика.
+    const uniqueUsers = new Set(await store.memberIds(conversationId));
+    for (const userId of uniqueUsers) {
+      const target = io.to(userRoom(userId));
+      const emitter = typeof target.except === 'function' ? target.except(cRoom) : target;
+      emitter.emit(envelope.type, envelope);
+    }
   }
 }
 
@@ -297,7 +381,12 @@ function withoutAudience(
   envelope: RealtimeEnvelope,
   payload: Record<string, unknown>,
 ): RealtimeEnvelope {
-  if (!('audience' in payload) && !('deciderIds' in payload) && !('participantIds' in payload)) {
+  if (
+    !('audience' in payload) &&
+    !('deciderIds' in payload) &&
+    !('participantIds' in payload) &&
+    !('realtimeBroadcast' in payload)
+  ) {
     return envelope;
   }
   const visible = { ...payload };
@@ -305,6 +394,8 @@ function withoutAudience(
   delete visible.deciderIds;
   // #434: адресный список участников сбора — тот же служебный класс.
   delete visible.participantIds;
+  // #465: служебный флаг широковещательной рассылки корреспонденции.
+  delete visible.realtimeBroadcast;
   return { ...envelope, payload: visible };
 }
 

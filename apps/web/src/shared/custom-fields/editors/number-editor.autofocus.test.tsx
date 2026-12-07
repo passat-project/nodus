@@ -35,6 +35,7 @@ const DEFINITION: CustomFieldDefinition = {
     processTypeIds: [],
     projectTypeIds: [],
     nodeKindIds: [],
+    registryIds: [],
     employeeCard: true,
   },
   requiredOnInvite: true,

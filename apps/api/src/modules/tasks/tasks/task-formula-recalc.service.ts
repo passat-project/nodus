@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { FormulaHostKind } from '@nodus/contracts';
 import { CUSTOM_FIELD_EVENTS } from '@nodus/contracts';
 
+import { withSavepoint } from '../../../core/database/savepoint.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import {
@@ -60,13 +61,16 @@ export class TaskFormulaRecalcService {
       if (!outcome || outcome.silent) continue;
       if (outcome.changed) {
         try {
-          await this.writer.apply(
-            tx,
-            actor,
-            row,
-            { customFields: { [cell.fieldId]: outcome.value } },
-            ['customFields'],
-            { formulaWrite: true, foreignWrite: opts.includeActor !== true },
+          // DATA-16: SAVEPOINT изолирует ошибку БД одной ячейки от внешней транзакции (без 25P02).
+          await withSavepoint(tx, `tf_${cell.fieldId.slice(0, 8)}`, () =>
+            this.writer.apply(
+              tx,
+              actor,
+              row,
+              { customFields: { [cell.fieldId]: outcome.value } },
+              ['customFields'],
+              { formulaWrite: true, foreignWrite: opts.includeActor !== true },
+            ),
           );
         } catch (error) {
           // Сбой одной ячейки не валит партию (Р4): «ядовитая» ячейка не
@@ -121,13 +125,16 @@ export class TaskFormulaRecalcService {
       const actor = { id: actorId ?? row.creatorId, permissions: [] as string[] };
       if (outcome.changed) {
         try {
-          await this.writer.apply(
-            tx,
-            actor,
-            row,
-            { customFields: { [cell.fieldId]: outcome.value } },
-            ['customFields'],
-            { formulaWrite: true, foreignWrite: true },
+          // DATA-16: SAVEPOINT не даёт сбою БД одной ячейки перевести батч в 25P02.
+          await withSavepoint(tx, `tf_for_${cell.fieldId.slice(0, 8)}`, () =>
+            this.writer.apply(
+              tx,
+              actor,
+              row,
+              { customFields: { [cell.fieldId]: outcome.value } },
+              ['customFields'],
+              { formulaWrite: true, foreignWrite: true },
+            ),
           );
         } catch (error) {
           this.log.warn(
@@ -143,6 +150,44 @@ export class TaskFormulaRecalcService {
           includeActor: false,
         });
       }
+    }
+  }
+
+  /**
+   * Материализация формул привязки (`field_bindings.default_formula`) задачи
+   * в `tasks.custom_fields` (BIZ-08): вычисляется в системном контексте и
+   * записывается штатным writer'ом внутри SAVEPOINT (идемпотентно).
+   */
+  async materializeBindings(
+    tx: TransactionClient,
+    actorId: string | null,
+    taskId: string,
+    opts: { placeId?: string | null; includeActor?: boolean } = {},
+  ): Promise<void> {
+    if (!this.cells.computeBindingValues) return;
+    const row0 = await this.liveRowOrNull(tx, taskId);
+    if (!row0) return;
+    await this.repo.lock(tx, taskId);
+    const row = await this.liveRowOrNull(tx, taskId);
+    if (!row) return;
+    const computed = await this.cells.computeBindingValues(tx, 'task', taskId, {
+      placeId: opts.placeId ?? row.typeId,
+    });
+    if (computed.changedFields.length === 0) return;
+    const actor = { id: actorId ?? row.creatorId, permissions: [] as string[] };
+    try {
+      await withSavepoint(tx, `tbf_${taskId.slice(0, 8)}`, () =>
+        this.writer.apply(tx, actor, row, { customFields: computed.values }, ['customFields'], {
+          formulaWrite: true,
+          foreignWrite: opts.includeActor !== true,
+        }),
+      );
+    } catch (error) {
+      this.log.warn(
+        `Формулы типа задачи ${taskId} не записаны: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
     }
   }
 

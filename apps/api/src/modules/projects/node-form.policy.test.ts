@@ -58,6 +58,8 @@ const kind = (form: NodeKind['form'], overrides: Partial<NodeKind> = {}): NodeKi
   archivedAt: null,
   form,
   capabilities: [],
+  indicators: [],
+  actions: [],
   ...overrides,
 });
 

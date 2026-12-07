@@ -78,15 +78,25 @@ describe('DispatchHandler: повторы важного (#177)', () => {
     expect(repeats.enqueue).not.toHaveBeenCalled();
   });
 
-  it('#771: прочитано до диспетчера — без доставки и повторов', async () => {
+  it('#771: прочитано до диспетчера — без доставки, повторов и Web Push', async () => {
+    const webPushQueue = { enqueue: vi.fn().mockResolvedValue(undefined) };
+    const withPush = new DispatchHandler(
+      repo as never,
+      txRunner as never,
+      repeats as never,
+      featureFlags as never,
+      webPushQueue as never,
+    );
     repo.findById.mockResolvedValue({
       id: '99999999-9999-9999-9999-999999999999',
+      priority: 'urgent',
       read_at: new Date('2026-12-01T10:00:00Z'),
       repeats_stopped_at: null,
     });
-    await handler.handle(makeEvent({}));
+    await withPush.handle(makeEvent({}));
     expect(repo.recordDelivery).not.toHaveBeenCalled();
     expect(repeats.enqueue).not.toHaveBeenCalled();
+    expect(webPushQueue.enqueue).not.toHaveBeenCalled();
   });
 
   it('#771: повторы остановлены до доставки — доставляем, но не повторяем', async () => {
@@ -98,5 +108,35 @@ describe('DispatchHandler: повторы важного (#177)', () => {
     await handler.handle(makeEvent({}));
     expect(repo.recordDelivery).toHaveBeenCalledTimes(1);
     expect(repeats.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('#1283: ставит Web Push в фоновую BullMQ-очередь для не-low приоритетов и пропускает low', async () => {
+    const webPushQueue = { enqueue: vi.fn().mockResolvedValue(undefined) };
+    const withPush = new DispatchHandler(
+      repo as never,
+      txRunner as never,
+      repeats as never,
+      featureFlags as never,
+      webPushQueue as never,
+    );
+
+    repo.findById.mockResolvedValueOnce({
+      id: '99999999-9999-9999-9999-999999999999',
+      priority: 'high',
+      read_at: null,
+      repeats_stopped_at: null,
+    });
+    await withPush.handle(makeEvent({ priority: 'high' }, 0));
+    expect(webPushQueue.enqueue).toHaveBeenCalledWith('99999999-9999-9999-9999-999999999999', 0);
+
+    webPushQueue.enqueue.mockClear();
+    repo.findById.mockResolvedValueOnce({
+      id: '99999999-9999-9999-9999-999999999999',
+      priority: 'low',
+      read_at: null,
+      repeats_stopped_at: null,
+    });
+    await withPush.handle(makeEvent({ priority: 'low' }, 0));
+    expect(webPushQueue.enqueue).not.toHaveBeenCalled();
   });
 });

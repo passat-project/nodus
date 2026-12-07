@@ -11,6 +11,7 @@ const stage = (overrides: Partial<WorkflowDraftDocument['stages'][number]> = {})
   systemState: 'active' as const,
   outcome: null,
   isInitial: true,
+  resultIssued: false,
   sortOrder: 0,
   ...overrides,
 });
@@ -24,7 +25,7 @@ const transition = (overrides: Partial<WorkflowDraftDocument['transitions'][numb
   display: 'primary' as const,
   intent: 'action' as const,
   sortOrder: 0,
-  rules: { conditions: [], validators: [], postFunctions: [] },
+  rules: { conditions: [], validators: [], steps: [] },
   form: { enabled: false, sections: [] },
   ...overrides,
 });

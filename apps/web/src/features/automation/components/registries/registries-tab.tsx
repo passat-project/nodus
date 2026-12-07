@@ -1,79 +1,224 @@
+import { Plus, Search, Settings, Table2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { CustomFieldDefinition } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { LayoutTemplate } from 'lucide-react';
+import { Input } from '@nodus/ui/components/input';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
-import { AttributeWindowBuilder } from '../../../../shared/forms/attribute-window-builder.js';
-import type { AttributeElement } from '../../../../shared/forms/attribute-form-model.js';
-import { NodeLabel } from '@nodus/ui/components/node-label';
-
-const r = ui.forms.registries;
+import {
+  useRegistries,
+  useRegistryAccessSummary,
+} from '../../../../shared/registries/api/registries-api.js';
+import { RegistryTableView } from '../../../../shared/registries/components/registry-table-view.js';
+import { RegistryCreateDialog } from './registry-create-dialog.js';
+import { RegistryListFilterMenu } from './registry-list-filter-menu.js';
+import { RegistrySettingsDialog } from './registry-settings-dialog.js';
 
 /**
- * Вкладка «Реестры» — заготовка (#496, Р12; настоящие реестры — #636):
- * демо-вид «Выдачи заданий» и его строка, которую правит ТОТ ЖЕ редактор
- * окон. Данные демонстрационные, хранение — в памяти экрана; API подключит
- * #636 тем же контрактом формы атрибутов.
+ * Вкладка «Автоматизация → Реестры» (#636):
+ * строго повторяет двухпанельную геометрию Мессенджера (`messenger-body.tsx`) и
+ * Базы знаний (`kb-space-workspace.tsx`):
+ * - обе панели на едином тоне `bg-card`, разделены `border-r border-border`;
+ * - шапка левой панели (`h-14 border-b border-border`) и единая шапка таблицы справа
+ *   (`h-14 border-b border-border`) образуют сплошную горизонтальную линию до пикселя;
+ * - слева в шапке только строка поиска и компактные иконки (архив, `+` создания реестра).
  */
 export function RegistriesTab() {
-  const definitions = useCustomFieldDefinitions('task');
-  const [elements, setElements] = useState<AttributeElement[] | null>(null);
-  const [open, setOpen] = useState(false);
-  const demo = useMemo(
-    () => elements ?? demoForm(definitions.data ?? []),
-    [elements, definitions.data],
+  const { data: summary, isLoading: summaryLoading } = useRegistryAccessSummary();
+  const canManage = summary?.canManage ?? false;
+  const hasAnyAccess = summary?.hasAnyAccess ?? false;
+
+  const [showArchived, setShowArchived] = useState(false);
+  const [search, setSearch] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const { data: registries = [], isLoading } = useRegistries({
+    includeArchived: canManage && showArchived,
+    enabled: hasAnyAccess,
+  });
+  const { data: registryDefinitions = [] } = useCustomFieldDefinitions('registry');
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return registries;
+    return registries.filter((r) => r.name.toLowerCase().includes(q));
+  }, [registries, search]);
+
+  const activeRegistry = useMemo(
+    () => registries.find((r) => r.id === selectedId) ?? filtered[0] ?? null,
+    [registries, filtered, selectedId],
   );
 
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-5">
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-base font-semibold">{r.tab}</h1>
-          <p className="text-sm text-muted-foreground">{r.lead}</p>
-        </div>
-        <div className="flex min-w-0 flex-col rounded-xl bg-card ring-1 ring-foreground/10">
-          <div className="flex h-14 min-w-0 items-center gap-3 px-4">
-            <span className="min-w-0 flex-1 truncate text-sm font-medium">{r.demoName}</span>
-            <span className="text-xs text-muted-foreground">
-              {r.rows}: {r.demoRows}
-            </span>
-            <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
-              <LayoutTemplate className="size-3.5" strokeWidth={1.75} />
-              {r.editRow}
-            </Button>
-          </div>
-          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-4 gap-y-2 border-t border-border px-4 py-3">
-            <NodeLabel label={ui.tasks.assignee} />
-            <span className="text-sm">{r.demoAssignee}</span>
-            <NodeLabel label={ui.tasks.deadline} />
-            <span className="text-sm text-muted-foreground">—</span>
-          </div>
+  const activeDefinitions = useMemo(() => {
+    if (!activeRegistry) return [];
+    return registryDefinitions.filter((d) => d.bindings.registryIds.includes(activeRegistry.id));
+  }, [registryDefinitions, activeRegistry]);
+
+  if (!summaryLoading && !hasAnyAccess) {
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center bg-card p-8">
+        <div className="flex max-w-sm flex-col items-center gap-2 text-center">
+          <Table2 className="size-8 text-muted-foreground/60" strokeWidth={1.5} />
+          <p className="text-sm font-medium text-foreground">{ui.registries.emptyList}</p>
+          <p className="text-xs text-muted-foreground">{ui.registries.emptyListHint}</p>
         </div>
       </div>
-      <AttributeWindowBuilder
-        open={open}
-        title={`${ui.forms.builder.titles.registry} · ${r.demoName}`}
-        elements={demo}
-        definitions={definitions.data ?? []}
-        formulaHostKind="task"
-        readOnly={false}
-        onDone={(next) => {
-          setElements(next);
-          setOpen(false);
-        }}
-        onClose={() => setOpen(false)}
-      />
+    );
+  }
+
+  return (
+    <div className="flex h-full min-h-0 overflow-hidden bg-card">
+      {/* Левая колонка — один в один с мессенджером: единый тон bg-card, шапка h-14. */}
+      <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-card">
+        <div className="flex h-14 shrink-0 items-center gap-1.5 border-b border-border px-2.5">
+          {/* Канон БЗ (kb-tree.tsx): фильтр — иконкой ВНУТРИ строки поиска справа,
+              снаружи справа от поиска — только «+». */}
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={ui.common.searchPlaceholder}
+              aria-label={ui.registries.searchRegistries}
+              className={cn('h-8 pl-8 text-sm', search ? 'pr-14' : 'pr-8')}
+            />
+            <div className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-0.5">
+              {search ? (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label={ui.filters.reset}
+                  className="flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3.5" strokeWidth={1.75} />
+                </button>
+              ) : null}
+              {canManage ? (
+                <RegistryListFilterMenu
+                  showArchived={showArchived}
+                  onShowArchivedChange={setShowArchived}
+                />
+              ) : null}
+            </div>
+          </div>
+          {canManage ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={ui.registries.create}
+              title={ui.registries.create}
+              onClick={() => setCreateOpen(true)}
+              className="size-8 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <Plus className="size-4" strokeWidth={1.75} />
+            </Button>
+          ) : null}
+        </div>
+
+        <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
+          {isLoading ? (
+            <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+              {ui.common.loading}
+            </p>
+          ) : filtered.length === 0 ? (
+            <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+              {ui.registries.emptyList}
+            </p>
+          ) : (
+            filtered.map((reg) => {
+              const active = reg.id === activeRegistry?.id;
+              return (
+                <button
+                  key={reg.id}
+                  type="button"
+                  onClick={() => setSelectedId(reg.id)}
+                  className={cn(
+                    'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors',
+                    active
+                      ? 'bg-accent font-medium text-foreground'
+                      : 'text-secondary-foreground hover:bg-accent/50',
+                    reg.archivedAt && 'opacity-60',
+                  )}
+                >
+                  <Table2 className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  <span className="min-w-0 flex-1 truncate">{reg.name}</span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </aside>
+
+      <section className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
+        {activeRegistry ? (
+          <>
+            <RegistryTableView
+              registry={activeRegistry}
+              definitions={activeDefinitions}
+              showTitle
+              headerRight={
+                activeRegistry.viewer.canManage ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-8 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    aria-label={ui.registries.settings}
+                    title={ui.registries.settingsTooltip}
+                    onClick={() => setSettingsOpen(true)}
+                  >
+                    <Settings className="size-4" strokeWidth={1.75} />
+                  </Button>
+                ) : null
+              }
+            />
+
+            {activeRegistry.viewer.canManage ? (
+              <RegistrySettingsDialog
+                open={settingsOpen}
+                registry={activeRegistry}
+                boundDefinitions={activeDefinitions}
+                onClose={() => setSettingsOpen(false)}
+              />
+            ) : null}
+          </>
+        ) : (
+          <>
+            {/* Продолжение сплошной горизонтальной линии h-14 даже в пустом состоянии. */}
+            <div className="h-14 shrink-0 border-b border-border" />
+            <div className="flex min-h-0 flex-1 items-center justify-center p-8">
+              <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+                <Table2 className="size-8 text-muted-foreground/60" strokeWidth={1.5} />
+                <p className="text-sm font-medium text-foreground">{ui.registries.emptyList}</p>
+                <p className="text-xs text-muted-foreground">{ui.registries.emptyListHint}</p>
+                {canManage ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="mt-1 gap-1.5"
+                    onClick={() => setCreateOpen(true)}
+                  >
+                    <Plus className="size-3.5" strokeWidth={2} />
+                    <span className="leading-none pt-px">{ui.registries.create}</span>
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </>
+        )}
+      </section>
+
+      {canManage ? (
+        <RegistryCreateDialog
+          open={createOpen}
+          onClose={() => setCreateOpen(false)}
+          onCreated={(created) => setSelectedId(created.id)}
+        />
+      ) : null}
     </div>
   );
-}
-
-/** Демо-форма строки: первые три атрибута области задач и заголовок. */
-function demoForm(definitions: readonly CustomFieldDefinition[]): AttributeElement[] {
-  const fields = definitions.slice(0, 3).map((definition) => ({
-    fieldId: definition.id,
-    state: definition.type === 'counterparty' ? ('required' as const) : ('optional' as const),
-  }));
-  return [{ kind: 'heading', id: 'dreg0001', text: 'Данные выдачи' }, ...fields];
 }

@@ -48,10 +48,10 @@ export function RailRowLink({
       className={cn(
         'relative flex h-8 items-center overflow-hidden rounded-md text-sm font-normal',
         'transition-[color,gap,padding,background-color] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]',
-        'text-sidebar-foreground/80 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground',
-        active && 'bg-sidebar-accent text-sidebar-accent-foreground',
-        collapsed ? 'mx-3' : 'mr-3 ml-[3.25rem]',
-        collapsed ? 'gap-0' : 'gap-3',
+        'text-sidebar-foreground/80 hover:bg-sidebar-accent/60 hover:text-sidebar-foreground',
+        active && 'bg-sidebar-accent font-medium text-sidebar-accent-foreground',
+        collapsed ? 'mx-3' : 'mr-2.5 ml-[3.25rem]',
+        collapsed ? 'gap-0' : 'gap-2.5',
       )}
       style={{ paddingLeft: collapsed ? uiPx(11) : uiPx(8) }}
     >
@@ -59,14 +59,14 @@ export function RailRowLink({
       <span
         className={cn(
           'truncate transition-[max-width,opacity] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]',
-          collapsed ? 'max-w-0 opacity-0' : 'max-w-40 opacity-100',
+          collapsed ? 'max-w-0 opacity-0' : 'max-w-44 opacity-100',
         )}
       >
         {m.label}
       </span>
       <span
         className={cn(
-          'ml-auto pr-2.5 font-mono text-label-sm text-muted-foreground/80 tabular-nums',
+          'ml-auto shrink-0 pr-2 font-mono text-label-sm text-muted-foreground/80 tabular-nums',
           'transition-[max-width,opacity,padding] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]',
           collapsed ? 'max-w-0 pr-0 opacity-0' : 'max-w-12 opacity-100',
         )}
@@ -146,7 +146,7 @@ export function SortableRailRow({
       {...listeners}
       aria-label={`${m.label} — ${ui.nav.dragToReorder}`}
       className={cn(
-        'relative mr-3 ml-[3.25rem] flex h-8 cursor-grab items-center gap-3 overflow-hidden rounded-md pl-2 text-sm font-normal select-none',
+        'relative mr-2.5 ml-[3.25rem] flex h-8 cursor-grab items-center gap-2.5 overflow-hidden rounded-md pl-2 text-sm font-normal select-none',
         dimmed
           ? 'text-sidebar-foreground/40'
           : 'text-sidebar-foreground/80 hover:bg-sidebar-accent/70',
@@ -158,8 +158,8 @@ export function SortableRailRow({
       }}
     >
       <m.icon className="size-[1.125rem] shrink-0" strokeWidth={1.75} />
-      <span className="max-w-40 truncate">{m.label}</span>
-      <span className="ml-auto pr-2.5 font-mono text-label-sm text-muted-foreground/80 tabular-nums">
+      <span className="max-w-44 truncate">{m.label}</span>
+      <span className="ml-auto shrink-0 pr-2 font-mono text-label-sm text-muted-foreground/80 tabular-nums">
         {badge ?? ''}
       </span>
     </div>

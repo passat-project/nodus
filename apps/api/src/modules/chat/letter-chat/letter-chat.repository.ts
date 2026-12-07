@@ -87,6 +87,20 @@ export class LetterChatRepository {
     `);
   }
 
+  /** Письма, в беседах которых состоят указанные сотрудники (SEC-18: отзыв `correspondence.register`). */
+  async letterIdsForUsers(tx: TransactionClient, userIds: readonly string[]): Promise<string[]> {
+    if (userIds.length === 0) return [];
+    const rows = await tx.$queryRaw<{ letter_id: string }[]>(Prisma.sql`
+      SELECT DISTINCT c.letter_id
+      FROM conversations c
+      JOIN conversation_members cm ON cm.conversation_id = c.id
+      WHERE c.type = 'letter'
+        AND c.letter_id IS NOT NULL
+        AND cm.user_id = ANY(${userIds}::uuid[])
+    `);
+    return rows.map((row) => row.letter_id);
+  }
+
   /** Возвращает уникальные `fileId` вложений сообщений беседы письма (для очистки кэша OCR при ADR-0050). */
   async attachmentFileIds(tx: TransactionClient, conversationId: string): Promise<string[]> {
     const rows = await tx.$queryRaw<{ file_id: string }[]>(Prisma.sql`

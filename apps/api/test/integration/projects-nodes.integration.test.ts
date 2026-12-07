@@ -231,10 +231,10 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: структура #467 �
       expect(((await cleanup.json()) as { kindIds: string[] | null }).kindIds).toBeNull();
     });
 
-    it('каталог сеет «Комплект»/«Изменение» — линейный маршрут 8 стадий Вашурова', async () => {
+    it('каталог сеет «Разработка комплекта»/«Изменение» — линейный маршрут Б10 (#557)', async () => {
       const kit = await s.fx.prisma.processType.findUnique({ where: { code: 'kit' } });
       const chg = await s.fx.prisma.processType.findUnique({ where: { code: 'chg' } });
-      expect(kit?.name).toBe('Комплект');
+      expect(kit?.name).toBe('Разработка комплекта');
       expect(chg?.name).toBe('Изменение');
       for (const workflowCode of ['task.kit', 'task.chg']) {
         const workflow = await s.fx.prisma.workflow.findUnique({ where: { code: workflowCode } });
@@ -245,6 +245,7 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: структура #467 �
         });
         expect(stages.map((stage) => stage.name)).toEqual([
           'В разработке',
+          'Костяк готов',
           'Передано заказчику на просмотр',
           'Замечания получены',
           'Согласовано',
@@ -252,9 +253,11 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: структура #467 �
           'Передано по накладной',
           'Согласование в госорганах',
           'Завершено',
+          'Отменено',
         ]);
         expect(stages[0]!.isInitial).toBe(true);
-        expect(stages.at(-1)).toMatchObject({ systemState: 'closed', outcome: 'success' });
+        expect(stages.at(-2)).toMatchObject({ systemState: 'closed', outcome: 'success' });
+        expect(stages.at(-1)).toMatchObject({ systemState: 'closed', outcome: 'cancelled' });
       }
     });
   });

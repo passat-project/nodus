@@ -1,20 +1,17 @@
-import { Inject, Injectable } from '@nestjs/common';
-import {
-  LETTER_LIMITS,
-  Permission,
-  type AuthUser,
-  type CustomFieldValues,
-  type LetterDetail,
-  type LetterListItem,
-  type LetterRef,
-  type ListLettersQuery,
-  type Paginated,
-  type UserRef,
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import type {
+  AuthUser,
+  CustomFieldValues,
+  LetterDetail,
+  LetterListItem,
+  LetterRef,
+  ListLettersQuery,
+  Paginated,
+  UserRef,
 } from '@nodus/contracts';
 import { z } from 'zod';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
-import { escapeLikePattern } from '../../../core/database/like-pattern.js';
 import { companyDate } from '../../../core/time/company-time.js';
 import { decodeCursor, encodeCursor } from '../../../core/pagination/cursor.util.js';
 import {
@@ -26,20 +23,53 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import {
+  CHAT_MEMBERSHIP_READER,
+  type ChatMembershipReader,
+} from '../../chat/membership-reader.port.js';
+import {
   COUNTERPARTY_READER,
   type CounterpartyReader,
 } from '../../crm/ports/counterparty-reader.port.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
 import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/formula-cells.port.js';
 import {
-  canRegisterLetters,
-  canViewConfidential,
-  canViewLetter,
-  letterAccessOf,
-} from '../access/letter-access.js';
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
+import {
+  TASK_ORIGIN_READER,
+  type TaskOriginReader,
+} from '../../tasks/ports/task-origin-reader.port.js';
+import {
+  SAVED_VIEW_READER,
+  type SavedViewReader,
+} from '../../views/ports/saved-view-reader.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import { canRegisterLetters, canViewLetter, letterAccessOf } from '../access/letter-access.js';
+import { LetterOutgoingMailService } from '../mail/letter-outgoing-mail.service.js';
+import { resolveLetterDefaultTabs } from './letter-default-tabs.helper.js';
 import { LetterAttachedRefsRepository } from './letter-attached-refs.repository.js';
 import { LetterDtoMapper } from './letter-dto.mapper.js';
+import { LetterHoldersRepository } from './letter-holders.repository.js';
+import {
+  boxWhere,
+  buildSearchWhere,
+  collectRequiresMyAction,
+  confidentialityWhere,
+  filterVisibleLetterIds,
+  outgoingVisibilityWhere,
+} from './letter-query-where.js';
+import { loadCompanyDefaultSigners, loadLetterResolvers } from './letter-default-signers.helper.js';
+import { LetterRelationsRepository } from './letter-relations.repository.js';
 import { LetterThreadingService } from './letter-threading.service.js';
-import type { LetterCursor, LetterDetailRow } from './letter-row.js';
+import type { LetterCursor, LetterDetailRow, LetterListRow } from './letter-row.js';
 import { LettersRepository, listOrderOf } from './letters.repository.js';
 
 const cursorSchema = z.object({ at: z.string().min(1), id: z.uuid() });
@@ -65,6 +95,28 @@ export class LettersQueryService {
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Inject(FORMULA_CELLS) private readonly formulas: FormulaCells,
+    // Поручения письма (#463): связь «поручение ← письмо» читается только
+    // портом задач (I3) — карточке нужен признак «проект заперт».
+    @Inject(TASK_ORIGIN_READER) private readonly origins: TaskOriginReader,
+    // Держатели «требует моего действия» (#463, ADR-0026 п.2) — проекция
+    // движка, карточка читает её как есть.
+    private readonly holders: LetterHoldersRepository,
+    // Сбор отметок письма (#463): раунд карточки — порт цикла движка.
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
+    // Ответы «Ответ: Исх-…» (#464) — батчевое чтение связей reply_to.
+    @Optional() private readonly relations?: LetterRelationsRepository,
+    // Значение компании «Подписанты исходящих» (#464).
+    @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
+    // Готовность почтовой отправки для карточки исходящего (#464).
+    @Optional() private readonly outgoingMail?: LetterOutgoingMailService,
+    // Непрочитанные сообщения в беседах писем для индикатора «Новое в чате» (#465).
+    @Optional()
+    @Inject(CHAT_MEMBERSHIP_READER)
+    private readonly chatMembership?: ChatMembershipReader,
+    // Закреплённые типом вкладки карточки письма и права их источников (#637).
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
+    @Optional() @Inject(REGISTRY_READER) private readonly registries?: RegistryReader,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
   ) {}
 
   async list(user: AuthUser, q: ListLettersQuery): Promise<Paginated<LetterListItem>> {
@@ -73,35 +125,56 @@ export class LettersQueryService {
     }
     const where = {
       AND: [
-        this.boxWhere(q),
+        boxWhere(q),
         ...(q.counterpartyId ? [{ counterpartyId: q.counterpartyId }] : []),
-        // Конфиденциальные вне круга зрителя строки не дают (#461, Р4):
-        // фильтр тот же, что у карточки, — по индексам адресата и участников.
-        ...(q.box === 'new' ? [] : [this.confidentialityWhere(user)]),
+        // Незарегистрированные исходящие видят только их участники (#464).
+        ...(q.box === 'outgoing' ? [outgoingVisibilityWhere(user)] : []),
+        // Конфиденциальные вне круга зрителя строки не дают (#461, Р4).
+        ...(q.box === 'new' ? [] : [confidentialityWhere(user)]),
         ...(await this.searchWhere(q.search)),
       ],
     };
     const after = q.cursor ? (decodeCursor(q.cursor, cursorSchema) as LetterCursor) : undefined;
     const rows = await this.repo.list(where, listOrderOf(q.box), after, q.limit);
     const page = rows.slice(0, q.limit);
-    const ids = page.map((row) => row.id);
-    const [counts, viewed] = await Promise.all([
-      this.repo.attachmentCounts(ids),
-      // Личный индикатор «я ещё не открывал» (редизайн #56).
-      this.repo.viewedLetterIds(user.id, ids),
-    ]);
-    // Бейджи «Ответ на …» в строке очереди «Новые» (#56, Р5); цель-конфиденциальное
-    // вне участия не показывается (#461, Р4): плоская ссылка — тот же сток, что дерево.
-    const replyTos = await this.visibleReplyTos(user, ids);
     const last = page[page.length - 1];
     const axis = listOrderOf(q.box);
     return {
-      items: await this.mapper.toListItems(page, counts, user, replyTos, viewed),
+      items: await this.pageItems(user, page),
       nextCursor:
         rows.length > q.limit && last
           ? encodeCursor({ at: last[axis]!.toISOString(), id: last.id })
           : null,
     };
+  }
+
+  /** DTO страницы писем (#435, #465: общий конвейер гидратации списка и ext-пути):
+   * счётчики файлов, личный «я открывал», бейджи «Ответ на …» / «Ответ: Исх-…»,
+   * признак «требует моего действия» и индикатор «Новое в чате». */
+  async pageItems(
+    user: AuthUser,
+    rows: readonly LetterListRow[],
+    opts?: { registrarStageIds?: ReadonlySet<string> },
+  ): Promise<LetterListItem[]> {
+    const ids = rows.map((row) => row.id);
+    const [counts, viewed, replyTos, repliesByLetter, held, unreadChat] = await Promise.all([
+      this.repo.attachmentCounts(ids),
+      this.repo.viewedLetterIds(user.id, ids),
+      this.visibleReplyTos(user, ids),
+      this.visibleReplies(user, ids),
+      typeof this.holders.heldLetterIds === 'function'
+        ? this.holders.heldLetterIds(user.id, ids)
+        : Promise.resolve(new Set<string>()),
+      this.chatMembership?.unreadLetterIds
+        ? this.chatMembership.unreadLetterIds(user.id, ids)
+        : Promise.resolve(new Set<string>()),
+    ]);
+    const requiresMyAction = collectRequiresMyAction(user, rows, held, opts?.registrarStageIds);
+    return this.mapper.toListItems(rows, counts, user, replyTos, viewed, {
+      repliesByLetter,
+      requiresMyAction,
+      unreadChat,
+    });
   }
 
   /** Карточка: видимость → права → DTO (ссылки и файлы только видимому).
@@ -116,6 +189,9 @@ export class LettersQueryService {
     const participants = await this.repo.participants(id);
     const isParticipant =
       participants.some((p) => p.userId === user.id) || row.addresseeId === user.id;
+    const isDiscussionMember = participants.some(
+      (p) => p.userId === user.id && p.role === 'participant',
+    );
     const attachments = await this.repo.attachments(id);
     const attachedRefs = await this.attached.attachedRefs(id);
     const linked = await this.repo.replyTo(id);
@@ -123,8 +199,9 @@ export class LettersQueryService {
     // номер и тема цели — тот же секрет, что карточка (#461, Р4).
     const replyTo =
       linked && (await this.visibleIds(user, [linked.id])).has(linked.id) ? linked : null;
+    const replies = (await this.visibleReplies(user, [id])).get(id) ?? [];
     const suggestion =
-      linked || row.registeredAt
+      linked || row.registeredAt || row.direction === 'outgoing'
         ? null
         : await this.threading.suggestionBySubject(row.subject, today);
     const [replySuggestion, counterpartySuggestion] = await Promise.all([
@@ -139,7 +216,7 @@ export class LettersQueryService {
     // на чтении и подмешиваются в карту значений ДО сборки DTO — ссылки
     // значений гидрируются уже по эффективным значениям.
     const formulas = (
-      await this.formulas.stateFor('letter', [id], undefined, new Map([[id, row.typeId]]))
+      await this.formulas.stateFor('letter', [id], undefined, new Map([[id, row.typeId]]), user)
     ).get(id);
     const effectiveRow: LetterDetailRow = formulas
       ? {
@@ -147,23 +224,71 @@ export class LettersQueryService {
           customFields: { ...((row.customFields ?? {}) as CustomFieldValues), ...formulas.values },
         }
       : row;
+    // Поручения письма (#463): после первого созданного проекта не сменить —
+    // признак карточки считает порт задач, не таблицы (I3).
+    const projectLocked = (await this.origins.countCreatedFrom({ kind: 'letter', id })) > 0;
+    // Держатели «требует моего действия» (#463, ADR-0026 п.2): проекция движка,
+    // пересчитывается обработчиками событий; карточка только читает.
+    const awaiting = (await this.holders.holdersOf([id])).get(id) ?? [];
+    // Раунд сбора «Кнопку жмут несколько» (#463, «Ознакомлен»; #464, «Согласовать»/«Подписать»):
+    // управляет расписавший, канцелярия или автор исходящего.
+    const press = await this.press.viewForRecord(
+      'letter',
+      id,
+      row.stageId,
+      user.id,
+      canRegisterLetters(user) ||
+        row.resolverId === user.id ||
+        (row.direction === 'outgoing' && row.createdBy === user.id),
+    );
+    const [mailSendConfigured, defaultSigners] =
+      row.direction === 'outgoing'
+        ? await Promise.all([
+            this.outgoingMail ? this.outgoingMail.canSend() : Promise.resolve(false),
+            loadCompanyDefaultSigners(this.customFields, this.profiles),
+          ])
+        : [false, []];
     const detail = await this.mapper.toDetail(
       effectiveRow,
       attachments,
-      letterAccessOf(user, row, isParticipant),
+      letterAccessOf(user, row, isParticipant, isDiscussionMember),
       user,
-      { replyTo, replySuggestion, counterpartySuggestion, attachedRefs },
+      {
+        replyTo,
+        replies,
+        replySuggestion,
+        counterpartySuggestion,
+        attachedRefs,
+        participants,
+        awaiting,
+        projectLocked,
+        mailSendConfigured,
+        defaultSigners,
+      },
     );
-    return formulas ? { ...detail, customFieldFormulas: formulas.formulas } : detail;
+    // Закреплённые типом вкладки карточки письма фильтруются на сервере по правам источников (#637).
+    // Передаём только видимый зрителю `detail.project?.id`, чтобы не раскрывать привязку к секретному проекту (Т1).
+    const defaultTabs = await resolveLetterDefaultTabs(
+      { typeId: row.typeId, projectId: detail.project?.id ?? null },
+      user,
+      { catalog: this.catalog, registries: this.registries, savedViews: this.savedViews },
+    );
+    // Раунд сбора подмешивает сервис: маппер не ходит в порты движка.
+    return {
+      ...detail,
+      press,
+      defaultTabs,
+      ...(formulas ? { customFieldFormulas: formulas.formulas } : {}),
+    };
   }
 
   /** Письмо, видимое сотруднику, или 404 (невидимое = «не найдено», Р7).
-   *  У конфиденциального состав обсуждения читается ДО проверки (#461, Р4):
-   *  участник видит письмо, прочий сотрудник — 404 без оракула. */
+   *  У конфиденциального и исходящего состав участников читается ДО проверки. */
   async visibleRow(user: AuthUser, id: string): Promise<LetterDetailRow> {
     const row = await this.repo.findDetailById(id);
     if (!row || row.deletedAt !== null) throw DomainException.notFound('Letter not found');
-    const participants = row.confidential
+    const needMembers = row.confidential || row.direction === 'outgoing';
+    const participants = needMembers
       ? new Set((await this.repo.participants(id)).map((participant) => participant.userId))
       : undefined;
     if (!canViewLetter(user, row, participants)) {
@@ -172,18 +297,22 @@ export class LettersQueryService {
     return row;
   }
 
-  /** Фильтр реестров: конфиденциальные — только участникам и держателям
-   *  права (#461, Р4). У держателя фильтра нет — видит всё. */
-  private confidentialityWhere(user: AuthUser) {
-    if (canViewConfidential(user)) return {};
-    return {
-      OR: [
-        { confidential: false },
-        { registrarId: user.id },
-        { addresseeId: user.id },
-        { participants: { some: { userId: user.id } } },
-      ],
-    };
+  /** Зарегистрированные не-аннулированные ответы на письма страницы (#464). */
+  private async visibleReplies(
+    user: AuthUser,
+    letterIds: readonly string[],
+  ): Promise<Map<string, LetterRef[]>> {
+    if (!this.relations || letterIds.length === 0) return new Map();
+    const raw = await this.relations.registeredRepliesOf(letterIds);
+    const allReplyIds = [...raw.values()].flat().map((ref) => ref.id);
+    if (allReplyIds.length === 0) return new Map();
+    const visible = await this.visibleIds(user, allReplyIds);
+    const result = new Map<string, LetterRef[]>();
+    for (const [parentId, list] of raw) {
+      const kept = list.filter((ref) => visible.has(ref.id));
+      if (kept.length > 0) result.set(parentId, kept);
+    }
+    return result;
   }
 
   /** Бейджи «Ответ на» страницы, отфильтрованные видимостью зрителя (#461). */
@@ -199,23 +328,15 @@ export class LettersQueryService {
     return new Map([...refs].filter(([, ref]) => visible.has(ref.id)));
   }
 
-  /** Из переданных писем — видимые сотруднику (конфиденциальные — участникам
-   *  и держателям права; надгробия не видны). Один батч на ссылки. */
+  /** Из переданных писем — видимые сотруднику (конфиденциальные и исходящие —
+   *  по участникам; надгробия не видны). Один батч на ссылки. */
   async visibleIds(user: AuthUser, letterIds: readonly string[]): Promise<ReadonlySet<string>> {
     const rows = await this.repo.visibilityRows([...new Set(letterIds)]);
-    const confidentialIds = rows.filter((row) => row.confidential).map((row) => row.id);
-    const participants = await this.repo.participantsOf(confidentialIds);
-    const visible = new Set<string>();
-    for (const row of rows) {
-      if (row.deletedAt !== null) continue;
-      const members = new Set(
-        participants
-          .filter((participant) => participant.letterId === row.id)
-          .map((participant) => participant.userId),
-      );
-      if (canViewLetter(user, row, members)) visible.add(row.id);
-    }
-    return visible;
+    const needMembersIds = rows
+      .filter((row) => row.confidential || row.direction === 'outgoing')
+      .map((row) => row.id);
+    const participants = await this.repo.participantsOf(needMembersIds);
+    return filterVisibleLetterIds(user, rows, participants);
   }
 
   /** Подстановка по адресу отправителя (Р6, В2): ровно один активный
@@ -230,56 +351,13 @@ export class LettersQueryService {
   }
 
   /** «Принимают решения» (#55): активные держатели `correspondence.resolve`. */
-  async resolvers(): Promise<UserRef[]> {
-    const holders = await this.membership.holdersOf(Permission.CORRESPONDENCE_RESOLVE);
-    if (holders.length === 0) return [];
-    const refs = await this.profiles.findRefs(holders.map((holder) => holder.id));
-    return refs
-      .filter((ref) => holders.some((holder) => holder.id === ref.id))
-      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'ru'))
-      .slice(0, LETTER_LIMITS.resolvers);
-  }
-
-  private boxWhere(q: ListLettersQuery) {
-    const alive = { deletedAt: null };
-    const registered = { registeredAt: { not: null } };
-    switch (q.box) {
-      case 'new':
-        return { ...alive, registeredAt: null };
-      case 'incoming':
-        return { ...alive, ...registered, direction: 'incoming' };
-      case 'outgoing':
-        return { ...alive, ...registered, direction: 'outgoing' };
-      default:
-        // Без box — только зарегистрированные обоих направлений (палитра,
-        // CRM, вкладка «Письма» контрагента): «Новые» — отдельный box и
-        // отдельное право, подмешивать их в общий поиск нельзя.
-        return { ...alive, ...registered };
-    }
+  resolvers(): Promise<UserRef[]> {
+    return loadLetterResolvers(this.membership, this.profiles);
   }
 
   private async searchWhere(search: string | undefined) {
     if (!search) return [];
     const counterpartyIds = await this.counterparties.searchIds(search, SEARCH_COUNTERPARTIES);
-    // Метасимволы LIKE — литералы (#952 F1): «%» в поле поиска не должен
-    // находить весь реестр.
-    const needle = escapeLikePattern(search);
-    return [
-      {
-        OR: [
-          { subject: { contains: needle, mode: 'insensitive' as const } },
-          { regNumber: { contains: needle, mode: 'insensitive' as const } },
-          { theirNumber: { contains: needle, mode: 'insensitive' as const } },
-          // Поиск по номеру любого приложенного письма (#461, Р8): «456»
-          // находит конверт, в котором лежит лист № 456.
-          {
-            attachedRefs: {
-              some: { number: { contains: needle, mode: 'insensitive' as const } },
-            },
-          },
-          ...(counterpartyIds.length > 0 ? [{ counterpartyId: { in: counterpartyIds } }] : []),
-        ],
-      },
-    ];
+    return buildSearchWhere(search, counterpartyIds);
   }
 }

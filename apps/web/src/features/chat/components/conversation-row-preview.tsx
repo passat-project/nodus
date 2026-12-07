@@ -1,0 +1,62 @@
+import type { ConversationListItem } from '@nodus/contracts';
+import { stripMentionTokens, stripRichTextToPlain, ui } from '@nodus/contracts';
+
+import { useAuthStore } from '../../../shared/auth-store.js';
+import { withoutPatronymic } from '../../../shared/lib/format.js';
+import { useTypingStore } from '../../../shared/socket/typing-store.js';
+
+/** Подписи превью вложений в списке бесед по типу файла. */
+const ATTACH_PREVIEW: Record<string, string> = {
+  image: ui.chat.quotePhoto,
+  video: ui.chat.quoteVideo,
+  voice: ui.chat.voice,
+  sticker: ui.chat.stickerPreview,
+};
+
+/**
+ * Превью последней строки беседы в списке чатов.
+ * Приоритет отображения: «печатает…» → серверный черновик («Черновик: …») →
+ * удалённое сообщение / текст последнего сообщения / тип вложения.
+ * На мобильной ширине текст занимает до 2 строк, на десктопе — 1 строку.
+ */
+export function ConversationRowPreview({ conversation }: { conversation: ConversationListItem }) {
+  const meId = useAuthStore((s) => s.user?.id);
+  const typing = useTypingStore((s) => s.entries[conversation.id] ?? null);
+  const typingAlive = typing !== null && typing.expiresAt > Date.now() && typing.userId !== meId;
+  if (typingAlive) {
+    const name = conversation.membersPreview.find((m) => m.id === typing.userId)?.displayName;
+    const label =
+      conversation.type === 'direct' || !name
+        ? ui.chat.typing
+        : `${withoutPatronymic(name)} ${ui.chat.typing}`;
+    return (
+      <span className="truncate text-[13px] leading-[1.35] italic text-info md:text-xs md:leading-normal">
+        {label}
+      </span>
+    );
+  }
+  const preview = conversation.draft?.text || '';
+  if (preview) {
+    return (
+      <span className="line-clamp-2 break-words text-[13px] leading-[1.35] md:line-clamp-none md:truncate md:text-xs md:leading-normal">
+        <span className="font-medium text-destructive">{ui.chat.draftLabel}:</span>{' '}
+        {stripRichTextToPlain(preview)}
+      </span>
+    );
+  }
+  const last = conversation.lastMessage;
+  const attachKind = last?.attachments[0]?.kind;
+  const attachFallback = attachKind ? (ATTACH_PREVIEW[attachKind] ?? ui.chat.quoteFile) : '';
+  const text = !last
+    ? ''
+    : last.deletedAt
+      ? ui.chat.deletedPlaceholder
+      : (last.textFormat === 'markdown'
+          ? stripRichTextToPlain(last.text)
+          : stripMentionTokens(last.text)) || attachFallback;
+  return (
+    <span className="line-clamp-2 break-words text-[13px] leading-[1.35] text-muted-foreground md:line-clamp-none md:truncate md:text-xs md:leading-normal">
+      {text}
+    </span>
+  );
+}

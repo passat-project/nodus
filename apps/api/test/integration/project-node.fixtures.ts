@@ -136,6 +136,8 @@ export async function setupProjectNodeFixture(): Promise<ProjectNodeFixture> {
       expect(apiErrorResponseSchema.parse(await res.json()).code).toBe(code);
     },
     async cleanup() {
+      // Гасим фоновый outbox до удаления папок/проектов (защита от deadlock и FK на teardown).
+      await fx.quiesce();
       const userIds = Object.values(fx.users).map((u) => u.id);
       if (state.nodeKindIds.length > 0) {
         await fx.prisma.projectNode.deleteMany({

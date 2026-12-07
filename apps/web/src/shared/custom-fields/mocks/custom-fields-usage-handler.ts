@@ -36,6 +36,7 @@ export const usageHandlers = [
         node: values.node.length,
         employee: demoUserCards.filter((card) => card.customFields[definition.id] !== undefined)
           .length,
+        registryRow: 0,
       },
       forms: formsUsingField(definition.id),
       workflows: workflowsUsingField(definition.id),
@@ -52,6 +53,7 @@ export const usageHandlers = [
           .map((id) => demoNodeKinds.find((kind) => kind.id === id))
           .filter((kind): kind is NonNullable<typeof kind> => kind !== undefined)
           .map((kind) => ({ id: kind.id, name: kind.name })),
+        registries: [],
         employeeCard: definition.bindings.employeeCard,
       },
       companyValue: definition.isCompany && definition.companyValue !== null,

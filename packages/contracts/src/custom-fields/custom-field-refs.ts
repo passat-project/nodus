@@ -21,6 +21,7 @@ export const customFieldRefKindSchema = z.enum([
   'task',
   'letter',
   'node',
+  'registry_row',
 ]);
 export type CustomFieldRefKind = z.infer<typeof customFieldRefKindSchema>;
 

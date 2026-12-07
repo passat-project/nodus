@@ -33,6 +33,7 @@ function field(id: string, name: string, requiredOnInvite: boolean): CustomField
       processTypeIds: [],
       projectTypeIds: [],
       nodeKindIds: [],
+      registryIds: [],
       employeeCard: true,
     },
     requiredOnInvite,

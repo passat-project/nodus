@@ -24,7 +24,7 @@ import { ResultRevisions } from '../activity/result-revisions.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TaskFieldsWriter, type TaskFieldsWrite } from '../tasks/task-fields.writer.js';
 import { TaskFormulaService } from '../tasks/task-formula.service.js';
-import { PressRosterService } from '../press/press-roster.service.js';
+import { WORKFLOW_PRESS, type WorkflowPress } from '../../workflows/press/workflow-press.port.js';
 import { TimeService } from '../time/time.service.js';
 
 /**
@@ -46,7 +46,7 @@ export class TaskFormApplier {
     @Inject(PROJECT_READER) private readonly projects: ProjectReader,
     @Inject(FORMULA_CELLS) private readonly formulaCells: FormulaCells,
     private readonly eventBus: EventBus,
-    private readonly press: PressRosterService,
+    @Inject(WORKFLOW_PRESS) private readonly press: WorkflowPress,
   ) {}
 
   async apply(
@@ -66,8 +66,10 @@ export class TaskFormApplier {
 
     // Окно может прислать формульные слоты (always-send) даже актору без
     // права правки. Это не его ручной ввод: переход не блокируем, поля
-    // просто не применяем (иначе 403 на пустом месте).
-    if (input.fields && access.canEdit) {
+    // просто не применяем (иначе 403 на пустом месте). Перевод шагом
+    // кнопки/правила (#634) — другое дело: окно пишется от имени системы,
+    // настройку задал автор маршрута, поэтому права нажавшего не спрашиваем.
+    if (input.fields && (access.canEdit || meta?.automation)) {
       const patch: TaskFieldsWrite = {};
       const keys: string[] = [];
       if (input.fields.description !== undefined && input.fields.description !== task.description) {
@@ -144,9 +146,9 @@ export class TaskFormApplier {
         // Прежний ответственный уходит из раунда, если его больше не даёт
         // источник; новый входит, если источник его включает (#965).
         if (previousAssigneeId) {
-          await this.press.syncRemoved(tx, taskId, [previousAssigneeId], actor);
+          await this.press.syncRemoved(tx, 'task', taskId, [previousAssigneeId], actor);
         }
-        if (patch.assigneeId) await this.press.syncAdded(tx, taskId, patch.assigneeId);
+        if (patch.assigneeId) await this.press.syncAdded(tx, 'task', taskId, patch.assigneeId);
         // Смена ответственного меняет права на СЛЕДУЮЩИЕ разделы: время и
         // итог перепроверяются по свежим ролям (иначе актор, передавший
         // задачу, дописал бы время/итог уже после передачи).
@@ -170,7 +172,7 @@ export class TaskFormApplier {
     }
 
     if (input.result) {
-      if (!access.canCheck && !meta?.pressCompletion) {
+      if (!access.canCheck && !meta?.pressCompletion && !meta?.automation) {
         throw DomainException.forbidden('Result change not allowed');
       }
       const messageIds = [...new Set(input.result.messageIds)];

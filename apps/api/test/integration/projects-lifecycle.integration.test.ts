@@ -4,6 +4,7 @@ import { Permission, projectDetailSchema } from '@nodus/contracts';
 import { TokenService } from '../../src/modules/auth/token.service.js';
 import { FeatureFlagService } from '../../src/core/feature-flags/feature-flag.service.js';
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
+import { completeProjectViaTransitions } from './project-test-helpers.js';
 
 /**
  * Трассы Т3–Т6 техплана #52 (integration): заказчик → crm-проекция,
@@ -40,12 +41,7 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т3–Т6 (in
     const mint = async (u: ChatUser, permissions: Permission[]): Promise<ChatUser> => ({
       ...u,
       token: await tokens.signAccessToken(
-        {
-          id: u.id,
-          email: u.email,
-          displayName: u.displayName,
-          permissions,
-        },
+        { id: u.id, email: u.email, displayName: u.displayName, permissions },
         'integration-test-session',
       ),
     });
@@ -59,20 +55,19 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т3–Т6 (in
     bob = await mint(fx.users.bob, base);
     carol = await mint(fx.users.carol, base);
     dave = await mint(fx.users.dave, base);
-
-    const types = (await ((await fx.api(alice, 'GET', '/projects/types')).json() as Promise<
-      { id: string }[]
-    >)) satisfies { id: string }[];
+    const types = (await (await fx.api(alice, 'GET', '/projects/types')).json()) as {
+      id: string;
+    }[];
     typeId = types[0]!.id;
   }, 120_000);
 
   afterAll(async () => {
     if (fx) {
+      // Гасим фоновый outbox до удаления проектов (защита от deadlock на teardown).
+      await fx.quiesce();
       const userIds = Object.values(fx.users).map((u) => u.id);
-      if (taskIds.length > 0) {
-        await fx.prisma.task.deleteMany({ where: { id: { in: taskIds } } });
-      }
-      if (projectIds.length > 0) {
+      if (taskIds.length) await fx.prisma.task.deleteMany({ where: { id: { in: taskIds } } });
+      if (projectIds.length) {
         await fx.prisma.conversation.deleteMany({
           where: { projectId: { in: projectIds }, type: 'project_channel' },
         });
@@ -84,9 +79,8 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т3–Т6 (in
           where: { aggregateType: 'project', aggregateId: { in: projectIds } },
         });
       }
-      if (counterpartyId) {
+      if (counterpartyId)
         await fx.prisma.counterparty.deleteMany({ where: { id: counterpartyId } });
-      }
       await fx.prisma.task.deleteMany({ where: { creatorId: { in: userIds } } });
     }
     await fx?.cleanup();
@@ -256,9 +250,12 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т3–Т6 (in
         name: `Архив ${fx.runId}`,
         managerId: alice.id,
       });
-      const archive = await fx.api(alice, 'POST', `/projects/${project.id}/status`, {
-        body: { status: 'archived' },
-      });
+      // Незавершённый проект в архив отправить нельзя (#856).
+      const prematureArchive = await fx.api(alice, 'POST', `/projects/${project.id}/archive`);
+      expect(prematureArchive.status).toBe(422);
+
+      await completeProjectViaTransitions(fx, alice, project.id);
+      const archive = await fx.api(alice, 'POST', `/projects/${project.id}/archive`);
       expect(archive.status).toBe(200);
 
       const taskInArchived = await fx.api(alice, 'POST', '/tasks', {
@@ -274,31 +271,28 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т3–Т6 (in
       expect(editByOutsider.status).toBe(403);
 
       // Архив заморожен: руководитель БЕЗ project.manage поля не правит
-      // (только возврат в работу), а с project.manage — правит.
+      // (только возврат из архива), а с project.manage — правит.
       const bobProject = await createProject(bob, {
         name: `Архив Боба ${fx.runId}`,
         managerId: bob.id,
       });
-      const bobArchive = await fx.api(bob, 'POST', `/projects/${bobProject.id}/status`, {
-        body: { status: 'archived' },
-      });
-      expect(bobArchive.status).toBe(200);
-      const editByManagerInArchive = await fx.api(bob, 'PATCH', `/projects/${bobProject.id}`, {
-        body: { description: 'правка в архиве' },
-      });
-      expect(editByManagerInArchive.status).toBe(403);
-      const bobRestore = await fx.api(bob, 'POST', `/projects/${bobProject.id}/status`, {
-        body: { status: 'active' },
-      });
-      expect(bobRestore.status).toBe(200);
+      await completeProjectViaTransitions(fx, bob, bobProject.id);
+      expect((await fx.api(bob, 'POST', `/projects/${bobProject.id}/archive`)).status).toBe(200);
+      expect(
+        (
+          await fx.api(bob, 'PATCH', `/projects/${bobProject.id}`, {
+            body: { description: 'правка в архиве' },
+          })
+        ).status,
+      ).toBe(403);
+      expect((await fx.api(bob, 'POST', `/projects/${bobProject.id}/unarchive`)).status).toBe(200);
 
-      // Возврат в работу — руководителем
-      const restore = await fx.api(alice, 'POST', `/projects/${project.id}/status`, {
-        body: { status: 'active' },
-      });
+      // Возврат из архива — руководителем: стадия маршрута сохраняется («Завершён»).
+      const restore = await fx.api(alice, 'POST', `/projects/${project.id}/unarchive`);
       expect(restore.status).toBe(200);
       const detail = projectDetailSchema.parse(await restore.json());
-      expect(detail.status).toBe('active');
+      expect(detail.status).toBe('completed');
+      expect(detail.archivedAt).toBeNull();
     });
   });
 
@@ -311,15 +305,11 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т3–Т6 (in
       });
       const task = (await taskRes.json()) as { id: string };
       taskIds.push(task.id);
-
-      // setEnabled сбрасывает флаг-кэш — выключение применяется сразу
       const flags = fx.app.get(FeatureFlagService);
       await flags.setEnabled('projects', false);
       try {
-        const list = await fx.api(alice, 'GET', '/projects');
-        expect(list.status).toBe(404);
-        const detail = await fx.api(alice, 'GET', `/tasks/${task.id}`);
-        expect(detail.status).toBe(200);
+        expect((await fx.api(alice, 'GET', '/projects')).status).toBe(404);
+        expect((await fx.api(alice, 'GET', `/tasks/${task.id}`)).status).toBe(200);
       } finally {
         await flags.setEnabled('projects', true);
       }
@@ -331,7 +321,6 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т3–Т6 (in
       });
       expect(typeRes.status).toBe(201);
       const type = (await typeRes.json()) as { id: string };
-
       const project = await createProject(alice, {
         name: `Проект временного типа ${fx.runId}`,
         typeId: type.id,

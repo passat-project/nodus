@@ -18,6 +18,7 @@ import type { FormulaCells } from '../custom-fields/ports/formula-cells.port.js'
 import type { ProjectFacts } from './project-access.js';
 import { legacyPatchToAttributes } from './project-legacy-fields.js';
 import type { ProjectGroupsRepository } from './project-groups.repository.js';
+import { eventValue } from './project-structure.values.js';
 import type { ProjectTypesRepository } from './project-types.repository.js';
 import type { ProjectFieldsPatch, ProjectRow } from './projects.repository.js';
 
@@ -42,9 +43,15 @@ export async function buildUpdatePatch(
   facts: ProjectFacts,
   body: UpdateProjectBody,
   tx?: TransactionClient,
-): Promise<{ patch: ProjectFieldsPatch; fields: string[]; assistantIds: string[] | null }> {
+): Promise<{
+  patch: ProjectFieldsPatch;
+  fields: string[];
+  assistantIds: string[] | null;
+  customFieldChanges: { fieldId: string; from: unknown; to: unknown }[];
+}> {
   const patch: ProjectFieldsPatch = {};
   const fields: string[] = [];
+  const customFieldChanges: { fieldId: string; from: unknown; to: unknown }[] = [];
   // В fields попадают только РЕАЛЬНЫЕ отличия от строки проекта (#699):
   // окно правки шлёт форму целиком, и история не должна пересказывать тело
   // запроса нетронутыми полями.
@@ -118,16 +125,16 @@ export async function buildUpdatePatch(
     body.code !== undefined ||
     body.clientId !== undefined
   ) {
-    // Шифр/заказчик — атрибуты: legacy-поля тела и customFields сливаются
-    // в один патч (явное customFields важнее), затем общий конвейер.
-    const patchBody = legacyPatchToAttributes(body, body.customFields ?? {});
     const type = await ctx.types.findById(row.typeId);
     // Эффективная форма: удалённый атрибут не должен требовать очистки
-    // несуществующего слота (#646). Значения — в транзакции писателя.
+    // несуществующего слота (#646) и не ломать legacy-поля `code`/`clientId` (BIZ-14).
     const definitions = await ctx.customFields.definitions(
       { target: { kind: 'project_type', id: row.typeId } },
       tx,
     );
+    const allowedFieldIds =
+      definitions.length > 0 ? new Set(definitions.map((d) => d.id)) : undefined;
+    const patchBody = legacyPatchToAttributes(body, body.customFields ?? {}, allowedFieldIds);
     const form = type ? effectiveProjectTypeForm(type, definitions) : { fields: [] };
     const prepared = await ctx.customFields.prepareUpdate(
       {
@@ -179,8 +186,15 @@ export async function buildUpdatePatch(
     // Только реальные изменения реестра: повтор значения не создаёт строки
     // истории (#699). Legacy-ключи не досыпаются — реестр уже сравнил их.
     fields.push(...prepared.changes.map((change) => `cf.${change.fieldId}`));
+    for (const change of prepared.changes) {
+      customFieldChanges.push({
+        fieldId: change.fieldId,
+        from: eventValue(change.from),
+        to: eventValue(change.to),
+      });
+    }
   }
-  return { patch, fields, assistantIds };
+  return { patch, fields, assistantIds, customFieldChanges };
 }
 
 /** День даты строки (UTC) совпадает с ISO-датой тела. */

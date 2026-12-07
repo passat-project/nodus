@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   customFieldKey,
   ErrorCode,
@@ -26,6 +26,10 @@ import {
   RECORD_VALUES_READER,
   type RecordValuesReader,
 } from '../../custom-fields/ports/record-values.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../../workflows/ports/process-catalog-reader.port.js';
 import { actorRoles, taskAccess } from '../access/task-access.js';
 import { TaskProjectRights } from '../access/task-project-rights.js';
 import { TaskFieldsWriter } from './task-fields.writer.js';
@@ -63,6 +67,7 @@ export class TaskFormulaService {
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     @Inject(RECORD_VALUES_READER) private readonly records: RecordValuesReader,
     private readonly recalcWriter: TaskFormulaRecalcService,
+    @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   /** Эффективная формула ячейки для редактора: смотреть может любой зритель. */
@@ -85,6 +90,8 @@ export class TaskFormulaService {
       // параллельные «правка значения» и «поставить формулу» берут строки в
       // разном порядке и ловят 40P01 (как уже сделано у письма).
       await this.repo.lock(tx, taskId);
+      // Блокировка поля на текущей стадии (#557): формула ячейки не должна обходить `readOnlyFields`.
+      await this.assertStageFieldMutable(tx, taskId, row.stageId, fieldId);
       // Формула руками — ручная правка (#496, Р4): закреплённая ячейка
       // требует причины, иначе 422 `FIELD_LOCKED` (не только в UI — I8).
       await this.assertFormulaLock(tx, taskId, row.creatorId, user, fieldId, lockReason);
@@ -123,6 +130,8 @@ export class TaskFormulaService {
       // Снятие формулы тоже меняет закреплённое значение — под тем же
       // замком и в том же порядке захвата, что PATCH (строка → ячейки).
       await this.repo.lock(tx, taskId);
+      // Снятие формулы меняет значение — на read-only стадии запрещено так же, как PATCH (#557).
+      await this.assertStageFieldMutable(tx, taskId, row.stageId, fieldId);
       await this.assertFormulaLock(tx, taskId, row.creatorId, user, fieldId, lockReason);
       // #658: снятие идемпотентно — нет ячейки, нет ни очистки значения,
       // ни второго события (адресное formula_changed шлём только по факту).
@@ -136,8 +145,40 @@ export class TaskFormulaService {
         ['customFields'],
         { formulaWrite: true },
       );
+      // BIZ-08: если под снятой своей формулой лежит формула привязки типа — сразу материализуем её.
+      await this.recalcWriter.materializeBindings?.(tx, user.id, taskId, {
+        placeId: row.typeId,
+        includeActor: true,
+      });
       await this.emitChanged(tx, user.id, taskId, fieldId, false);
     });
+  }
+
+  /**
+   * Запрещает запись/снятие формулы по полю из `readOnlyFields` текущей стадии (#557):
+   * перечитывает актуальную стадию после `FOR UPDATE` (защита от TOCTOU).
+   */
+  private async assertStageFieldMutable(
+    tx: TransactionClient,
+    taskId: string,
+    fallbackStageId: string,
+    fieldId: string,
+  ): Promise<void> {
+    if (!this.catalog) return;
+    const fresh =
+      typeof this.repo.findWithParticipants === 'function'
+        ? await this.repo.findWithParticipants(taskId, tx)
+        : null;
+    const stageId = fresh?.stageId ?? fallbackStageId;
+    const [stage] = await this.catalog.stagesByIds([stageId]);
+    const key = customFieldKey(fieldId);
+    if (stage?.readOnlyFields?.includes(key)) {
+      throw new DomainException(
+        ErrorCode.STAGE_FIELD_READ_ONLY,
+        'Field is read-only on the current stage',
+        { fields: [key] },
+      );
+    }
   }
 
   /**
@@ -216,10 +257,13 @@ export class TaskFormulaService {
     const own = await this.cells.cellsForHost('task', taskId, tx);
     const seen = new Set(mine.map((cell) => cell.cellId));
     const all = [...mine, ...own.filter((cell) => !seen.has(cell.cellId))];
-    if (all.length === 0 || all.length > SYNC_RECALC_LIMIT) return;
-    await this.recalcOwn(tx, actorId, taskId, all, sourceDepth + 1, {
-      includeActor: true,
-    });
+    if (all.length > 0 && all.length <= SYNC_RECALC_LIMIT) {
+      await this.recalcOwn(tx, actorId, taskId, all, sourceDepth + 1, {
+        includeActor: true,
+      });
+    }
+    // BIZ-08: синхронная материализация формул привязки типа в той же транзакции PATCH.
+    await this.recalcWriter.materializeBindings?.(tx, actorId, taskId, { includeActor: true });
   }
 
   /**
@@ -250,6 +294,10 @@ export class TaskFormulaService {
       await this.recalcOwn(tx, actorId, taskId, all, depth, {
         includeActor: opts.includeActorForOwnHost === true,
       });
+    // BIZ-08: материализуем формулы привязки задачи после изменения её полей/контекста.
+    await this.recalcWriter.materializeBindings?.(tx, actorId, taskId, {
+      includeActor: opts.includeActorForOwnHost === true,
+    });
     // Зависимые задачи ТОГО ЖЕ модуля (формула ребёнка «Родитель · Поле»,
     // системные поля родителя): их строки пишет tasks — I3 не нарушается.
     // Глубина та же, что у своих: обработчик следующего события сам добавит
@@ -260,6 +308,16 @@ export class TaskFormulaService {
       ...(await this.cells.dependentCellsByDepKey(`parent:task:${taskId}`, tx)),
     ].filter((cell) => cell.hostKind === 'task' && cell.hostId !== taskId);
     await this.recalcForeign(tx, actorId, [...foreign, ...linked], depth);
+  }
+
+  /** Материализация формул привязки задачи (для обработчиков событий, BIZ-08). */
+  materializeBindings(
+    tx: TransactionClient,
+    actorId: string | null,
+    taskId: string,
+    opts?: { placeId?: string | null; includeActor?: boolean },
+  ): Promise<void> {
+    return this.recalcWriter.materializeBindings?.(tx, actorId, taskId, opts) ?? Promise.resolve();
   }
 
   /** Пересчёт своих ячеек — писатель пересчёта (I5). */

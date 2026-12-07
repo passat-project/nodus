@@ -262,6 +262,7 @@ export function RichMentionEditPopover({
         }}
       />
       <PopoverContent
+        mobileSheet={false}
         align="start"
         sideOffset={6}
         className="z-70 w-64 rounded-xl border border-border bg-popover p-2.5 shadow-md"

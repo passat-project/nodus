@@ -1,6 +1,7 @@
 import type { MouseEvent } from 'react';
 import type { Notification } from '@nodus/contracts';
 
+import { router } from '../../../app/router.js';
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import type { SourceRect } from '../../../app/shell/slider-panel.js';
 import { requestMessageJump } from '../../../shared/chat/jump-store.js';
@@ -40,10 +41,10 @@ export function useOpenNotification(options?: {
  *  сообщению-причине — jump-резидентом ленты/треда (#1072). */
 export function openSourceCard(
   openCard: (
-    ref: { kind: 'messenger' | 'task' | 'letter'; id: string },
+    ref: { kind: 'messenger' | 'task' | 'letter' | 'project'; id: string },
     sourceRect?: SourceRect,
   ) => void,
-  card: { kind: 'messenger' | 'task' | 'letter'; id: string },
+  card: { kind: 'messenger' | 'task' | 'letter' | 'project'; id: string },
   threadRootId: string | null,
   sourceRect?: SourceRect,
   messageId?: string | null,
@@ -70,6 +71,21 @@ export function openNotificationReader(
   useNotificationDetailStore.getState().open(id, fromList, snapshot ?? null);
 }
 
+/** Раздел-источник уведомления, у которого нет карточки: маршрут процесса
+ *  (#448, правило отключилось после сбоев) — «Автоматизация»: её вкладка
+ *  «Процессы» и есть вход к настройке типа. Типа в уведомлении нет (источник
+ *  — маршрут), поэтому раздел открывается без выбора типа. */
+export function sourceSectionOf(item: Pick<Notification, 'sourceType'>): '/automation' | null {
+  return item.sourceType === 'workflow' ? '/automation' : null;
+}
+
+/** Переход к разделу-источнику (ссылка ридера: карточки у него нет). */
+export function openSourceSection(item: Pick<Notification, 'sourceType'>): void {
+  const section = sourceSectionOf(item);
+  if (!section || router.state.location.pathname === section) return;
+  void router.navigate({ to: section });
+}
+
 /** Карточка-источник уведомления; null — источника нет (встроенный ридер).
  *  Принимает и полное уведомление, и снимок тоста: клиентские копии маппинга
  *  sourceType → карточка обязаны совпадать (иначе тост письма уводил в ридер). */
@@ -77,10 +93,11 @@ export function sourceCardOf(
   item: Pick<Notification, 'conversationId' | 'sourceId'> & {
     sourceType?: Notification['sourceType'];
   },
-): { kind: 'messenger' | 'task' | 'letter'; id: string } | null {
+): { kind: 'messenger' | 'task' | 'letter' | 'project'; id: string } | null {
   if (item.conversationId) return { kind: 'messenger', id: item.conversationId };
   if (item.sourceType === 'task') return { kind: 'task', id: item.sourceId };
   if (item.sourceType === 'letter') return { kind: 'letter', id: item.sourceId };
+  if (item.sourceType === 'project') return { kind: 'project', id: item.sourceId };
   return null;
 }
 

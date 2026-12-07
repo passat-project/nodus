@@ -5,10 +5,12 @@ import {
   numberBackfillBodySchema,
   numberCountsQuerySchema,
   numberCountsResponseSchema,
+  numberCoverageBodySchema,
   numberCoverageResultSchema,
   numberHostAssignmentsSchema,
   numberHostKindSchema,
   type NumberHostKind,
+  numberPreviewBodySchema,
   numberPreviewResultSchema,
   Permission,
   setNumberNextBodySchema,
@@ -51,7 +53,14 @@ export class NumberingController {
   @ApiOperation({ summary: 'Охват правила: сколько существующих записей лежат внутри счёта' })
   @ApiOkResponse({ standardSchema: numberCoverageResultSchema })
   @ApiErrors(400, 401, 403)
-  coverage(@Body() body: NumberCoverageBody, @GetUser() actor: AuthUser) {
+  coverage(
+    @Body({
+      schema: numberCoverageBodySchema,
+      pipes: [new ZodValidationPipe(numberCoverageBodySchema)],
+    })
+    body: NumberCoverageBody,
+    @GetUser() actor: AuthUser,
+  ) {
     return this.txRunner.run((tx) =>
       this.numbering.coverage(tx, actor, body.rule, body.participantTypeIds),
     );
@@ -63,7 +72,14 @@ export class NumberingController {
   @ApiOperation({ summary: 'Проверка на записи: какой номер получит запись (не тратит)' })
   @ApiOkResponse({ standardSchema: numberPreviewResultSchema })
   @ApiErrors(400, 401, 403, 404)
-  preview(@Body() body: NumberPreviewBody, @GetUser() actor: AuthUser) {
+  preview(
+    @Body({
+      schema: numberPreviewBodySchema,
+      pipes: [new ZodValidationPipe(numberPreviewBodySchema)],
+    })
+    body: NumberPreviewBody,
+    @GetUser() actor: AuthUser,
+  ) {
     return this.txRunner.run((tx) => this.numbering.preview(tx, actor, body));
   }
 

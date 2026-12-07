@@ -25,6 +25,7 @@ export const ACCESS_REVOCATION_EVENTS: ReadonlySet<string> = new Set([
   DIRECTORY_EVENTS.USER_UPDATED,
   DIRECTORY_EVENTS.USER_PASSWORD_RESET_ISSUED,
   DIRECTORY_EVENTS.USER_PASSWORD_CHANGED,
+  DIRECTORY_EVENTS.USER_SESSIONS_REVOKED,
 ]);
 
 /** Тип NestJS-обработчика доменного события с декларативной подпиской `eventType`/`eventTypes`. */
@@ -40,6 +41,8 @@ export type DispatcherHandlerInstance = DomainEventHandler & {
 export interface DispatcherRetryState {
   attempts: number;
   retryAt: number;
+  /** Счётчик попыток на каждый обработчик события (DATA-10: сбой соседа не хоронит новый обработчик). */
+  handlerAttempts: Map<string, number>;
 }
 
 /** Вычисляет задержку следующего повтора события с экспоненциальным бэкоффом. */

@@ -1,5 +1,16 @@
-import { Module } from '@nestjs/common';
+import { Module, forwardRef } from '@nestjs/common';
 
+import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
+import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
+import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
+import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
+import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
+import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
+import { FolderIndicatorHydratorService } from './indicators/folder-indicator-hydrator.service.js';
+
+import { FOLDER_LIST_EXPORT_SOURCE } from '../views/list-export-source.port.js';
+import { FolderListExportSource } from './ports/folder-list-export-source.provider.js';
+import { ProjectFoldersRepository } from './project-folders.repository.js';
 import { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { ProjectGroupsRepository } from './project-groups.repository.js';
 import { ProjectParticipantsRepository } from './project-participants.repository.js';
@@ -16,11 +27,15 @@ import { ProjectNumberHostProvider } from './ports/number-host.provider.js';
 import { PROJECT_CHAT_READER, PROJECT_READER } from './ports/project-reader.port.js';
 import { NodeRefReaderProvider } from './ports/node-ref-reader.provider.js';
 import { NODE_REF_READER } from './ports/node-ref-reader.port.js';
+import { NodeKindCatalogSeederProvider } from './ports/node-kind-catalog-seeder.provider.js';
+import { NODE_KIND_CATALOG_SEEDER } from './ports/node-kind-catalog-seeder.port.js';
 import { ProjectFormulaValuesProvider } from './ports/project-formula-values.provider.js';
 import { PROJECT_FORMULA_VALUES } from './ports/project-formula-values.port.js';
 import { FieldBindingTargetsProvider } from './ports/field-binding-targets.provider.js';
 import { FIELD_BINDING_TARGET_READER } from './ports/field-binding-targets.port.js';
 import {
+  DirectoryRoleAccessScopeHandler,
+  DirectoryUserUpdatedScopeHandler,
   ProjectCreatedScopeHandler,
   ProjectParticipantsScopeHandler,
   ProjectRosterSyncedScopeHandler,
@@ -35,13 +50,28 @@ import {
  * импорта; доменные сервисы и контроллеры наружу не экспортируются.
  */
 @Module({
+  // Реестр атрибутов (источники выгрузки папок, #435): цикл с custom-fields
+  // разорван forwardRef (там — ProjectsPortsModule).
+  imports: [
+    forwardRef(() => CustomFieldsPortsModule),
+    forwardRef(() => RegistriesPortsModule),
+    forwardRef(() => TasksPortsModule),
+    forwardRef(() => WorkflowsPortsModule),
+  ],
   providers: [
+    UserProfileProvider,
+    { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
+    FolderIndicatorHydratorService,
     ProjectsRepository,
     ProjectGroupsRepository,
     ProjectParticipantsRepository,
     ProjectNodesRepository,
     NodeKindsRepository,
     ProjectTypesRepository,
+    // Ext-список и выгрузка папок проекта (#435).
+    ProjectFoldersRepository,
+    FolderListExportSource,
+    { provide: FOLDER_LIST_EXPORT_SOURCE, useExisting: FolderListExportSource },
     ProjectReaderProvider,
     { provide: PROJECT_READER, useExisting: ProjectReaderProvider },
     // Источник поисковой проекции «проект» (#952): маркер searchSourceType,
@@ -57,6 +87,9 @@ import {
     // Ссылки на папки и цели привязок атрибутов (Р3/Р5 #631).
     NodeRefReaderProvider,
     { provide: NODE_REF_READER, useExisting: NodeRefReaderProvider },
+    // Засев конфигурации системных видов папок из каталога (ADR-0021, #557).
+    NodeKindCatalogSeederProvider,
+    { provide: NODE_KIND_CATALOG_SEEDER, useExisting: NodeKindCatalogSeederProvider },
     // Проекты и папки как источники формул (#632, Р6/Р7): значения,
     // системные поля, срез папок — только через порт (I3).
     ProjectFormulaValuesProvider,
@@ -66,18 +99,22 @@ import {
     // Снятие слота формы места при unbind атрибута (#646).
     FieldBindingFormCleanerProvider,
     { provide: FIELD_BINDING_FORM_CLEANER, useExisting: FieldBindingFormCleanerProvider },
-    // Сброс кэша множеств видимости по событиям проектов (Р3).
+    // Сброс кэша множеств видимости по событиям проектов и прав сотрудников (Р3, SEC-18).
     ProjectScopeInvalidateRunner,
     ProjectCreatedScopeHandler,
     ProjectUpdatedScopeHandler,
     ProjectParticipantsScopeHandler,
     ProjectRosterSyncedScopeHandler,
+    DirectoryRoleAccessScopeHandler,
+    DirectoryUserUpdatedScopeHandler,
   ],
   exports: [
+    FOLDER_LIST_EXPORT_SOURCE,
     PROJECT_READER,
     PROJECT_CHAT_READER,
     PROJECT_FIELD_USAGE_READER,
     NODE_REF_READER,
+    NODE_KIND_CATALOG_SEEDER,
     FIELD_BINDING_TARGET_READER,
     FIELD_BINDING_FORM_CLEANER,
     PROJECT_FORMULA_VALUES,

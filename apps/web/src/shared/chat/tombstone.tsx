@@ -8,7 +8,7 @@ import { Bubble, BubbleContent } from '@nodus/ui/components/bubble';
 import { withoutPatronymic, shortPersonName } from '../lib/format.js';
 import { personTone } from '../ui/person-tone.js';
 import { BubbleOutline } from './bubble-outline.js';
-import { useChatPrefs } from './chat-prefs.js';
+import { useChatAlignment } from './chat-layout.js';
 import { MessageAuthorAvatar } from './message-avatar.js';
 import { MetaGhost, MetaPin } from './message-media-bubble.js';
 
@@ -57,7 +57,7 @@ export function TombstoneBubble({
   avatarSlot: 'avatar' | 'none';
   tail: boolean;
 }) {
-  const align = useChatPrefs((s) => s.align);
+  const align = useChatAlignment();
   const atEnd = mine && align === 'both';
   const variant = mine ? 'default' : 'card';
   return (

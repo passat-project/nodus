@@ -16,6 +16,7 @@ import {
   type TaskProjectReader,
 } from '../tasks/ports/task-project-reader.port.js';
 import { ProjectFormulaEvents } from './project-formula-events.js';
+import { materializeProjectHostBindings } from './project-binding-materialize.js';
 import { ProjectNodesRepository } from './project-nodes.repository.js';
 import { ProjectValuesWriter } from './project-values.writer.js';
 import { loadForStructureManage } from './project-structure.access.js';
@@ -111,6 +112,17 @@ export class ProjectFormulaService {
       if ((await this.cells.depthOf('project', projectId, fieldId, tx)) === null) return;
       await this.cells.remove(tx, { hostKind: 'project', hostId: projectId, fieldId });
       await this.writer.writeProject(tx, user.id, projectId, fieldId, null);
+      // BIZ-08: возвращаем значение формулы привязки типа, если она действует на это поле.
+      await materializeProjectHostBindings({
+        tx,
+        cells: this.cells,
+        writer: this.writer,
+        hostKind: 'project',
+        projectId,
+        hostId: projectId,
+        actorId: user.id,
+        includeActor: true,
+      });
       await this.events.emitChanged(tx, user.id, 'project', projectId, projectId, fieldId, false);
     });
   }
@@ -188,6 +200,17 @@ export class ProjectFormulaService {
       if ((await this.cells.depthOf('node', nodeId, fieldId, tx)) === null) return;
       await this.cells.remove(tx, { hostKind: 'node', hostId: nodeId, fieldId });
       await this.writer.writeNode(tx, user.id, projectId, nodeId, fieldId, null);
+      // BIZ-08: возвращаем значение формулы привязки вида, если она действует на это поле.
+      await materializeProjectHostBindings({
+        tx,
+        cells: this.cells,
+        writer: this.writer,
+        hostKind: 'node',
+        projectId,
+        hostId: nodeId,
+        actorId: user.id,
+        includeActor: true,
+      });
       await this.events.emitChanged(tx, user.id, 'node', nodeId, projectId, fieldId, false);
     });
   }
@@ -228,9 +251,9 @@ export class ProjectFormulaService {
     }
     const allNodes = subtreeIds(childrenByParent(tree), nodeId);
     const nodes = allNodes.slice(0, 100);
-    // Видимость актора (Р7): конфиденциальные задачи чужих не раскрываются
-    // даже в подписи диффа; потолок — диалог, а не пересчёт тысяч записей.
-    const allTaskIds = await this.taskReader.taskIdsInNodes(projectId, nodes, user.id);
+    // Видимость актора (Р7, #437): конфиденциальные задачи и задачи приватных
+    // типов не раскрываются даже в подписи диффа; потолок — диалог, а не пересчёт тысяч записей.
+    const allTaskIds = await this.taskReader.taskIdsInNodes(projectId, nodes, user);
     const taskIds = allTaskIds.slice(0, 100);
     // Дерево в БД ещё старое: подмена родителя ровно у переносимого узла —
     // остальные папки поддерева едут вместе с ним, их parentId не меняется.

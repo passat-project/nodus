@@ -63,6 +63,8 @@ export function useCreateNodeKind() {
         archivedAt: null,
         form: DEFAULT_NODE_KIND_CONFIG.form,
         capabilities: [],
+        indicators: [],
+        actions: [],
         ...body,
       };
       patchKinds(queryClient, (kinds) => [...kinds, temp]);
@@ -82,7 +84,9 @@ export function useCreateNodeKind() {
   });
 }
 
-export function useUpdateNodeKind() {
+/** `quiet` — без всплывающих уведомлений: для автосохранения вкладки «Форма
+ *  создания» (#857), где состояние пишется тихой строкой в баре рамы. */
+export function useUpdateNodeKind({ quiet = false }: { quiet?: boolean } = {}) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (vars: { id: string } & NodeKindUpdateBody) => {
@@ -101,6 +105,8 @@ export function useUpdateNodeKind() {
                 ...(vars.color !== undefined ? { color: vars.color } : {}),
                 ...(vars.form !== undefined ? { form: vars.form } : {}),
                 ...(vars.capabilities !== undefined ? { capabilities: vars.capabilities } : {}),
+                ...(vars.indicators !== undefined ? { indicators: vars.indicators } : {}),
+                ...(vars.actions !== undefined ? { actions: vars.actions } : {}),
               }
             : entry,
         ),
@@ -109,7 +115,7 @@ export function useUpdateNodeKind() {
     },
     onError: (error, _vars, context) => {
       restore(queryClient, context);
-      toastApiError(error);
+      if (!quiet) toastApiError(error);
     },
     onSettled: () => invalidate(queryClient),
   });

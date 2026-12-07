@@ -120,6 +120,7 @@ function setup(withPolls = true) {
     { enqueue: vi.fn(async () => undefined) } as never,
     { canPost: vi.fn(async () => true) } as never,
     undefined,
+    undefined,
     withPolls ? (polls as never) : undefined,
   );
   return { service, repo, conversations, polls, eventBus };

@@ -1,7 +1,10 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   ErrorCode,
+  hasUnrestrictedTaskTypeAccess,
+  isTypeVisible,
   normalizeTypeConfig,
+  taskVisibilityOf,
   typeAccessFor,
   type ProcessCategory,
   type ProcessType,
@@ -9,20 +12,33 @@ import {
   type ProcessTypeRef,
 } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
   ROLE_MEMBERSHIP_READER,
   type RoleMembershipReader,
 } from '../../../core/ports/role-membership.port.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
+import {
+  REGISTRY_READER,
+  type RegistryReader,
+} from '../../registries/ports/registry-reader.port.js';
 import { STANDARD_PROCESS_TYPE } from '../catalog/system-catalog.js';
+import { TaskTemplatesRepository } from '../templates/task-templates.repository.js';
+import { filterAllowedTaskTemplatesForEditor } from '../templates/template-access.helper.js';
 import { processTypeDto } from '../types/process-type.mapper.js';
 import { ProcessTypesRepository } from '../types/process-types.repository.js';
 import { typeSubjectOf } from '../types/type-subject.js';
-import { WorkflowRepository } from '../workflow/workflow.repository.js';
+import { parseReadOnlyFields, WorkflowRepository } from '../workflow/workflow.repository.js';
 import type {
   CatalogStage,
+  CatalogStageFlag,
   CatalogStageWithType,
   ProcessCatalogReader,
+  TaskTypeVisibilityScope,
 } from './process-catalog-reader.port.js';
 
 /**
@@ -40,6 +56,13 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     private readonly types: ProcessTypesRepository,
     private readonly workflows: WorkflowRepository,
     @Inject(ROLE_MEMBERSHIP_READER) private readonly membership: RoleMembershipReader,
+    @Optional() private readonly templates?: TaskTemplatesRepository,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
+    @Optional()
+    @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
+    private readonly customFields?: CustomFieldRegistry,
   ) {}
 
   async resolveType(
@@ -116,17 +139,22 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
       }));
   }
 
-  liveStages(workflowId: string): Promise<CatalogStage[]> {
-    return this.workflows.findStages(workflowId);
+  async liveStages(workflowId: string): Promise<CatalogStage[]> {
+    const stages = await this.workflows.findStages(workflowId);
+    return stages.map((s) => ({ ...s, readOnlyFields: parseReadOnlyFields(s.readOnlyFields) }));
   }
 
-  stagesByIds(ids: readonly string[]): Promise<CatalogStage[]> {
-    return ids.length === 0 ? Promise.resolve([]) : this.workflows.stagesByIds(ids);
+  async stagesByIds(ids: readonly string[]): Promise<CatalogStage[]> {
+    if (ids.length === 0) return [];
+    const stages = await this.workflows.stagesByIds(ids);
+    return stages.map((s) => ({ ...s, readOnlyFields: parseReadOnlyFields(s.readOnlyFields) }));
   }
 
   async findLiveStage(stageId: string): Promise<CatalogStage | null> {
     const stage = await this.workflows.findStageById(stageId);
-    return stage && stage.archivedAt === null ? stage : null;
+    return stage && stage.archivedAt === null
+      ? { ...stage, readOnlyFields: parseReadOnlyFields(stage.readOnlyFields) }
+      : null;
   }
 
   async stagesCatalog(opts: {
@@ -140,7 +168,12 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
         ...(opts.viewerId ? { actorId: opts.viewerId } : {}),
       });
       const stages = await this.workflows.findStages(type.workflowId);
-      return stages.map((s) => ({ ...s, typeId: type.id, typeName: type.name }));
+      return stages.map((s) => ({
+        ...s,
+        readOnlyFields: parseReadOnlyFields(s.readOnlyFields),
+        typeId: type.id,
+        typeName: type.name,
+      }));
     }
     const types = await this.visibleTypes(opts.category, opts.viewerId);
     const workflowMap = await this.types.workflowMap();
@@ -149,7 +182,14 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
       const workflowId = workflowMap.get(type.id);
       if (!workflowId) continue;
       const stages = await this.workflows.findStages(workflowId);
-      result.push(...stages.map((s) => ({ ...s, typeId: type.id, typeName: type.name })));
+      result.push(
+        ...stages.map((s) => ({
+          ...s,
+          readOnlyFields: parseReadOnlyFields(s.readOnlyFields),
+          typeId: type.id,
+          typeName: type.name,
+        })),
+      );
     }
     return result;
   }
@@ -166,5 +206,97 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
           subject,
         ).canView,
     );
+  }
+
+  async liveStageFlags(category: ProcessCategory): Promise<CatalogStageFlag[]> {
+    // Только живые типы категории: архивные маршруты предикатам не поставляют
+    // стадий (как живой индекс вычисления #635).
+    const types = await this.types.list('exclude', category);
+    const workflowMap = await this.types.workflowMap();
+    const workflowIds = [
+      ...new Set(
+        types.flatMap((type) => (workflowMap.has(type.id) ? [workflowMap.get(type.id)!] : [])),
+      ),
+    ];
+    if (workflowIds.length === 0) return [];
+    const stages = await this.workflows.findStagesOfWorkflows(workflowIds);
+    return stages.map((s) => ({
+      id: s.id,
+      workflowId: s.workflowId,
+      code: s.code ?? null,
+      sortOrder: s.sortOrder,
+      systemState: s.systemState,
+      outcome: s.outcome,
+      resultIssued: s.resultIssued,
+    }));
+  }
+
+  /** Срез видимости задач по типам (#437, ADR-0042 п.11): читаем все типы
+   *  категории `task` (включая архивные — архивация типа не должна раскрывать
+   *  старые приватные задачи посторонним). */
+  async taskVisibilityScope(userId: string): Promise<TaskTypeVisibilityScope> {
+    const types = await this.types.list('include', 'task');
+    const restricted = types.filter(
+      (row) => taskVisibilityOf(normalizeTypeConfig(row.config).access).mode === 'restricted',
+    );
+    if (restricted.length === 0) {
+      return { restrictedTypeIds: [], allowedRestrictedTypeIds: [] };
+    }
+    const subject = await typeSubjectOf(this.membership, userId);
+    const restrictedTypeIds: string[] = [];
+    const allowedRestrictedTypeIds: string[] = [];
+    for (const row of restricted) {
+      const config = normalizeTypeConfig(row.config);
+      if (hasUnrestrictedTaskTypeAccess({ config }, subject)) {
+        allowedRestrictedTypeIds.push(row.id);
+      } else {
+        restrictedTypeIds.push(row.id);
+      }
+    }
+    return { restrictedTypeIds, allowedRestrictedTypeIds };
+  }
+
+  /** Все типы задач (включая архивные) с ограниченной видимостью (#437). */
+  async restrictedTaskTypeIds(): Promise<string[]> {
+    const types = await this.types.list('include', 'task');
+    return types
+      .filter(
+        (row) => taskVisibilityOf(normalizeTypeConfig(row.config).access).mode === 'restricted',
+      )
+      .map((row) => row.id);
+  }
+
+  /** Виден ли тип процесса пользователю по `config.access.view` (#432/#437). */
+  async isTypeVisibleFor(typeId: string, userId: string): Promise<boolean> {
+    const row = await this.types.findById(typeId);
+    if (!row || row.archivedAt) return false;
+    const subject = await typeSubjectOf(this.membership, userId);
+    return isTypeVisible(
+      { config: normalizeTypeConfig(row.config), creatable: row.creatable },
+      subject,
+    );
+  }
+
+  /** Проверяет доступ редактора (без `workflow.manage`) к шаблону задачи в `create_tasks`. */
+  async canUseTaskTemplate(
+    templateId: string,
+    actor: { id: string; permissions: readonly string[] },
+    tx?: TransactionClient,
+  ): Promise<boolean> {
+    if (!this.templates) return false;
+    const tpl = await this.templates.findById(templateId, tx);
+    if (!tpl || tpl.archivedAt) return false;
+    const allowed = await filterAllowedTaskTemplatesForEditor(
+      {
+        types: this.types,
+        membership: this.membership,
+        registries: this.registries,
+        customFields: this.customFields,
+      },
+      [tpl],
+      actor,
+      tx,
+    );
+    return allowed.length === 1;
   }
 }

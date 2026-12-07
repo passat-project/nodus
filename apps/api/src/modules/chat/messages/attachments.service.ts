@@ -233,7 +233,10 @@ export class AttachmentsService {
   async cancel(ownerId: string, attachmentId: string): Promise<void> {
     const row = await this.repository.findUnclaimed(attachmentId, ownerId);
     if (!row) return;
-    await this.repository.deleteUnclaimed(attachmentId, ownerId);
+    // Удаляем файл в S3 только если строка реально удалена как непривязанная
+    // (защита от гонки с отправкой сообщения, успевшей сделать claim).
+    const deleted = await this.repository.deleteUnclaimed(attachmentId, ownerId);
+    if (!deleted) return;
     await this.storage.remove([row.fileId]);
   }
 
@@ -303,12 +306,16 @@ export class AttachmentsService {
         new Date(Date.now() - STALE_UPLOAD_MS),
       );
       if (stale.length === 0) return;
-      await this.repository.deleteUnclaimedByIds(
+      const deletedFileIds = await this.repository.deleteUnclaimedByIds(
         ownerId,
         stale.map((row) => row.id),
       );
-      await this.storage.remove(stale.map((row) => row.fileId));
-      this.logger.info({ ownerId, count: stale.length }, 'Убраны брошенные загрузки вложений');
+      if (deletedFileIds.length === 0) return;
+      await this.storage.remove(deletedFileIds);
+      this.logger.info(
+        { ownerId, count: deletedFileIds.length },
+        'Убраны брошенные загрузки вложений',
+      );
     } catch (error) {
       this.logger.warn({ err: error, ownerId }, 'GC брошенных загрузок не удался (не критично)');
     }

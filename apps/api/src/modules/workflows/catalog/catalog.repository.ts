@@ -1,46 +1,23 @@
 import { Injectable } from '@nestjs/common';
-import type { TransitionForm, WorkflowTransitionRules } from '@nodus/contracts';
+import type { WorkflowRule } from '@nodus/contracts';
 
-import type { Prisma } from '../../../generated/prisma/client.js';
+import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { letterSeriesTemplate } from '../numbering/number-template.js';
-
-export interface CatalogStageData {
-  name: string;
-  color: string;
-  sortOrder: number;
-  systemState: string;
-  outcome: string | null;
-  isInitial: boolean;
-}
-
-/** Строка типа процесса (полная модель — как create/findUnique). */
-type ProcessTypeRow = NonNullable<
-  Awaited<ReturnType<TransactionClient['processType']['findUnique']>>
->;
-
-export interface CatalogTransitionData {
-  name: string;
-  fromStageId: string | null;
-  toStageId: string;
-  display: string;
-  /** Смысл кнопки (#430): action | service. */
-  intent: string;
-  sortOrder: number;
-  rules: WorkflowTransitionRules;
-  form: TransitionForm;
-}
-
-/** Правила и форма перехода — JSONB (разобраны parseRules/parseForm —
- *  закрытые реестры contracts). */
-function json(data: CatalogTransitionData) {
-  return {
-    ...data,
-    rules: data.rules as Prisma.InputJsonValue,
-    // AST формул слота (#632) несёт optional-поля — на границе БД это JSON.
-    form: data.form as unknown as Prisma.InputJsonValue,
-  };
-}
+import {
+  catalogJsonFields as json,
+  type CatalogActionData,
+  type CatalogProcessTypeRow as ProcessTypeRow,
+  type CatalogStageData,
+  type CatalogTemplateData,
+  type CatalogTransitionData,
+} from './catalog-repo.types.js';
+export type {
+  CatalogActionData,
+  CatalogStageData,
+  CatalogTemplateData,
+  CatalogTransitionData,
+} from './catalog-repo.types.js';
 
 /**
  * Системный каталог маршрутов (ADR-0020/0021/0024): записи по `code` — типы
@@ -68,21 +45,32 @@ export class CatalogRepository {
       description: string;
       /** Конфигурация типа: у писем — `numbering` с id серии (#55). */
       config?: Record<string, unknown>;
+      /** Обязательный для межтиповых ссылок системный тип (например, с шаблонами):
+       *  при коллизии имени создаётся с суффиксом, чтобы не ронять старт API. */
+      fallbackOnNameClash?: boolean;
     },
   ): Promise<ProcessTypeRow | null> {
     const existing = await tx.processType.findUnique({ where: { code: def.code } });
     if (existing) return existing;
-    const clash = await tx.processType.findFirst({
-      where: { name: def.name },
-      select: { id: true },
-    });
-    if (clash) return null;
+    const { fallbackOnNameClash, ...createDef } = def;
+    let name = createDef.name;
+    const clash = await tx.processType.findFirst({ where: { name }, select: { id: true } });
+    if (clash) {
+      if (!fallbackOnNameClash) return null;
+      const candidate = `${createDef.name} (системный)`;
+      const taken = await tx.processType.findFirst({
+        where: { name: candidate },
+        select: { id: true },
+      });
+      name = taken ? `${createDef.name} (${createDef.code})` : candidate;
+    }
     // Создаётся с ревизией 0: seedOnce применит текущую ревизию каталога
     // (создание ≠ применённая ревизия).
     return tx.processType.create({
       data: {
-        ...def,
-        config: (def.config ?? {}) as Prisma.InputJsonValue,
+        ...createDef,
+        name,
+        config: (createDef.config ?? {}) as Prisma.InputJsonValue,
         isSystem: true,
         catalogRevision: 0,
       },
@@ -158,25 +146,42 @@ export class CatalogRepository {
   async applyTypeRevision(
     tx: TransactionClient,
     typeId: string,
-    def: { name: string; icon: string; color: string; description: string; sortOrder: number },
+    def: {
+      name: string;
+      icon: string;
+      color: string;
+      description: string;
+      sortOrder: number;
+    },
     revision: number,
   ): Promise<void> {
     await tx.processType.update({
       where: { id: typeId },
-      data: { ...def, catalogRevision: revision },
+      data: {
+        ...def,
+        catalogRevision: revision,
+      },
     });
   }
 
   /** Ревизия применена к маршруту: новая версия (системная публикация —
-   *  открытый у кого-то черновик получит конфликт версии, а не затрёт). */
+   *  открытый у кого-то черновик получит конфликт версии, а не затрёт).
+   *  Если каталог задал форму создания (`creation`), записываем её в `workflows.creation` (#557). */
   async applyWorkflowRevision(
     tx: TransactionClient,
     workflowId: string,
     revision: number,
+    name?: string,
+    creation?: unknown,
   ): Promise<number> {
     const row = await tx.workflow.update({
       where: { id: workflowId },
-      data: { catalogRevision: revision, version: { increment: 1 } },
+      data: {
+        ...(name ? { name } : {}),
+        ...(creation !== undefined ? { creation: creation as Prisma.InputJsonValue } : {}),
+        catalogRevision: revision,
+        version: { increment: 1 },
+      },
       select: { version: true },
     });
     return row.version;
@@ -224,8 +229,11 @@ export class CatalogRepository {
     workflowId: string,
     code: string,
     data: CatalogTransitionData,
+    id: string,
   ): Promise<void> {
-    await tx.workflowTransition.create({ data: { workflowId, code, ...json(data) } });
+    // id новых кнопок детерминирован от кодов каталога: на него ссылаются
+    // шаги `@transition:` своего маршрута ещё до записи строки (#463).
+    await tx.workflowTransition.create({ data: { id, workflowId, code, ...json(data) } });
   }
 
   async updateTransition(
@@ -243,6 +251,82 @@ export class CatalogRepository {
     await tx.workflowTransition.update({
       where: { id: transitionId },
       data: { archivedAt: now },
+    });
+  }
+
+  /** Маршрут по коду каталога: нужен ссылкам `@transition:<workflowCode>/…`
+   *  на кнопку чужого маршрута (#463). */
+  async findWorkflowIdByCode(tx: TransactionClient, code: string): Promise<string | null> {
+    const row = await tx.workflow.findUnique({ where: { code }, select: { id: true } });
+    return row?.id ?? null;
+  }
+
+  findAction(tx: TransactionClient, workflowId: string, code: string) {
+    return tx.workflowAction.findUnique({ where: { workflowId_code: { workflowId, code } } });
+  }
+
+  /** Живые действия маршрута (для архивации некаталогных при посеве). */
+  liveActions(tx: TransactionClient, workflowId: string) {
+    return tx.workflowAction.findMany({
+      where: { workflowId, archivedAt: null },
+      select: { id: true, code: true },
+    });
+  }
+
+  async createAction(
+    tx: TransactionClient,
+    workflowId: string,
+    code: string,
+    data: CatalogActionData,
+  ): Promise<void> {
+    await tx.workflowAction.create({ data: { workflowId, code, ...json(data) } });
+  }
+
+  async updateAction(
+    tx: TransactionClient,
+    actionId: string,
+    data: CatalogActionData,
+  ): Promise<void> {
+    await tx.workflowAction.update({
+      where: { id: actionId },
+      data: { ...json(data), archivedAt: null },
+    });
+  }
+
+  async archiveAction(tx: TransactionClient, actionId: string, now: Date): Promise<void> {
+    await tx.workflowAction.update({ where: { id: actionId }, data: { archivedAt: now } });
+  }
+
+  /** Шаблон задачи по стабильному id (uuid v5 от кодов типа и шаблона):
+   *  колонки кода у `task_templates` нет — ключ каталога это id. Существующий
+   *  шаблон обновляется телом каталога (таблица не различает правку руками). */
+  async upsertTemplate(tx: TransactionClient, data: CatalogTemplateData): Promise<void> {
+    const { id, typeId, sortOrder, body } = data;
+    const opt = (v: unknown) =>
+      v === null || v === undefined ? Prisma.DbNull : (v as Prisma.InputJsonValue);
+    const row = {
+      typeId,
+      sortOrder,
+      name: body.name,
+      title: body.title as unknown as Prisma.InputJsonValue,
+      description: opt(body.description),
+      fields: body.fields as unknown as Prisma.InputJsonValue,
+      assignee: opt(body.assignee),
+      deadline: opt(body.deadline),
+    };
+    await tx.taskTemplate.upsert({ where: { id }, update: row, create: { id, ...row } });
+  }
+
+  /** Правила процесса (#448) — раздел документа маршрута (`workflows.rules`),
+   *  пишется целиком, как публикация документа: правил вне каталога не остаётся. */
+  async saveRules(
+    tx: TransactionClient,
+    workflowId: string,
+    rules: readonly WorkflowRule[],
+  ): Promise<void> {
+    await tx.workflow.update({
+      where: { id: workflowId },
+      data: { rules: rules as unknown as Prisma.InputJsonValue },
     });
   }
 }

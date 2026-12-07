@@ -23,6 +23,7 @@ import {
   withEmptyNumberConfirm,
 } from '../../../shared/custom-fields/number-confirm.js';
 import { transitionErrorText } from '../../../shared/tasks/transition-error.js';
+import { toastStepFailure } from '../../../shared/workflow/step-failure.js';
 
 export { gateReasonsText, transitionErrorText } from '../../../shared/tasks/transition-error.js';
 
@@ -54,14 +55,17 @@ export function usePressAction(taskId: string) {
   const queryClient = useQueryClient();
   const idempotencyKey = useRef<string | null>(null);
   return useMutation({
-    mutationFn: (vars: { action: WorkflowAction; body: ExecuteActionBody }) => {
-      idempotencyKey.current ??= crypto.randomUUID();
-      return api<ExecuteTransitionResult>(`/tasks/${taskId}/actions/${vars.action.id}/press`, {
-        method: 'POST',
-        body: vars.body,
-        idempotencyKey: idempotencyKey.current,
-      });
-    },
+    // Пустое поле в номере (CTR-04): окно «Выдать так / Вернуться» и повтор с новым ключом.
+    mutationFn: (vars: { action: WorkflowAction; body: ExecuteActionBody }) =>
+      withEmptyNumberConfirm((confirmed) => {
+        if (confirmed) idempotencyKey.current = crypto.randomUUID();
+        idempotencyKey.current ??= crypto.randomUUID();
+        return api<ExecuteTransitionResult>(`/tasks/${taskId}/actions/${vars.action.id}/press`, {
+          method: 'POST',
+          body: confirmed ? { ...vars.body, confirmEmptyNumberParts: true } : vars.body,
+          idempotencyKey: idempotencyKey.current,
+        });
+      }),
     onSuccess: (result) => {
       idempotencyKey.current = null;
       markFreshFromMutation(taskId);
@@ -71,18 +75,19 @@ export function usePressAction(taskId: string) {
       void queryClient.invalidateQueries({ queryKey: tasksKeys.history(taskId) });
       void queryClient.invalidateQueries({ queryKey: tasksKeys.detail(taskId) });
       void queryClient.invalidateQueries({ queryKey: tasksKeys.timeEntries(taskId) });
-      for (const key of [
-        tasksKeys.listPages(),
-        tasksKeys.kanbanAll(),
-        tasksKeys.personalStages(),
-      ]) {
+      for (const key of [tasksKeys.listPages(), tasksKeys.kanbanAll(), tasksKeys.counters()]) {
         void queryClient.invalidateQueries({ queryKey: key, refetchType: 'none' });
       }
       toast.success(ui.tasks.actionDone);
     },
     onError: (error) => {
+      // «Вернуться и заполнить» (CTR-04): ничего не выдано — окно остаётся без тоста.
+      if (isNumberConfirmCancelled(error)) return;
       // Окно остаётся открытым: 422/409 показывается внутри, остальное — тостом.
-      if (!transitionWindowError(error)) toast.error(transitionErrorText(error));
+      // Отказ шага (#634) — заголовком и описанием: какую операцию отменили.
+      if (!transitionWindowError(error) && !toastStepFailure(error)) {
+        toast.error(transitionErrorText(error));
+      }
     },
   });
 }
@@ -168,11 +173,7 @@ export function useSubmitTransitionWindow(taskId: string) {
       // Агрегаты узлов дерева (#467): прогресс/часы/сроки пересчитываются
       // сервером на чтение — дерево перезапрашивается сразу, не по WS-эху.
       void queryClient.invalidateQueries({ queryKey: projectsKeys.structures() });
-      for (const key of [
-        tasksKeys.listPages(),
-        tasksKeys.kanbanAll(),
-        tasksKeys.personalStages(),
-      ]) {
+      for (const key of [tasksKeys.listPages(), tasksKeys.kanbanAll(), tasksKeys.counters()]) {
         void queryClient.invalidateQueries({ queryKey: key, refetchType: 'none' });
       }
     },
@@ -181,7 +182,9 @@ export function useSubmitTransitionWindow(taskId: string) {
       // тостом. Ключ попытки не сбрасываем — повтор идёт с тем же ключом.
       // «Вернуться и заполнить» — молча: окно с введённым остаётся.
       if (isNumberConfirmCancelled(error)) return;
-      if (!transitionWindowError(error)) toast.error(transitionErrorText(error));
+      if (!transitionWindowError(error) && !toastStepFailure(error)) {
+        toast.error(transitionErrorText(error));
+      }
     },
   });
 }
@@ -232,7 +235,9 @@ export function useExecuteTransition(taskId: string) {
     onError: (error, _vars, context) => {
       if (context?.previous) patchTask(queryClient, taskId, { stage: context.previous.stage });
       // «Вернуться и заполнить» (#630): ничего не выдано — без тоста.
-      if (!isNumberConfirmCancelled(error)) toast.error(transitionErrorText(error));
+      if (!isNumberConfirmCancelled(error) && !toastStepFailure(error)) {
+        toast.error(transitionErrorText(error));
+      }
     },
     onSettled: (_result, error) => {
       if (error) {
@@ -241,11 +246,7 @@ export function useExecuteTransition(taskId: string) {
       }
       // Без немедленного рефетча: активные доски и журнал перезапросит
       // WS-эхо одним пакетом, остальное — при следующем открытии.
-      for (const key of [
-        tasksKeys.listPages(),
-        tasksKeys.kanbanAll(),
-        tasksKeys.personalStages(),
-      ]) {
+      for (const key of [tasksKeys.listPages(), tasksKeys.kanbanAll(), tasksKeys.counters()]) {
         void queryClient.invalidateQueries({ queryKey: key, refetchType: 'none' });
       }
       // Дерево структуры (#467) — сразу: прогресс узла обязан обновиться без

@@ -3,6 +3,7 @@ import { accessStrings } from './ru-access.js';
 import { desktopStrings } from './ru-desktop.js';
 import { assistantStrings } from './ru-assistant.js';
 import { automationStrings } from './ru-automation.js';
+import { cardTabsStrings } from './ru-card-tabs.js';
 import { chatStrings } from './ru-chat.js';
 import { lettersStrings } from './ru-correspondence.js';
 import { counterpartiesStrings } from './ru-crm.js';
@@ -14,6 +15,7 @@ import { homeStrings } from './ru-home.js';
 import { employeesStrings } from './ru-employees.js';
 import { filesStrings } from './ru-files.js';
 import { kbStrings } from './ru-kb.js';
+import { mobileStrings } from './ru-mobile.js';
 import { richTextStrings } from './ru-rich-text.js';
 import { notificationsStrings } from './ru-notifications.js';
 import { taskCreateStrings } from './ru-task-create.js';
@@ -23,6 +25,7 @@ import { structureStrings } from './ru-structure.js';
 import { projectsStrings } from './ru-projects.js';
 import { searchStrings } from './ru-search.js';
 import { portalSettingsStrings } from './ru-settings.js';
+import { registriesStrings } from './ru-registries.js';
 import { whatsNewStrings } from './ru-whats-new.js';
 
 /** Русские строки кодов ошибок — в ru-errors.ts (I5: словарь вырос). */
@@ -31,6 +34,11 @@ export { errorMessages } from './ru-errors.js';
 /** Галерея дизайн-системы `/dev/ui` (#257) — отдельный экспорт: см. шапку
  *  ru-dev-ui.ts (строки не должны уезжать в прод-бандл вместе с `ui`). */
 export { devUiStrings } from './ru-dev-ui.js';
+
+/** Списки с расширением (#435): заголовки системных колонок (CSV) и уровни
+ * сохранённых настроек. */
+export { listSystemFieldLabel, listsStrings } from './ru-lists.js';
+import { listsStrings as listsUiStrings } from './ru-lists.js';
 
 /**
  * Русские UI-строки портала (I15: компоненты не содержат хард-строк).
@@ -81,6 +89,20 @@ export const ui = {
     clearSelection: 'Снять выделение',
     bulkLimit: 'За один раз можно изменить не больше записей:',
     rowMenu: 'Действия строки',
+    /** Заголовок и доступное имя колонки разделов окна настроек типа (#857). */
+    sections: 'Разделы',
+    /** Окна настроек типов (#857): один образец заголовка для задачи, письма,
+     *  проекта и папки; действия с архивом — те же в окне и в меню «⋯» строки. */
+    typeSettings: {
+      title: {
+        task: 'Настройки типа задачи',
+        letter: 'Настройки типа письма',
+        project: 'Настройки типа проекта',
+        folder: 'Настройки типа папки',
+      },
+      archive: 'Архивировать тип',
+      restore: 'Вернуть тип',
+    },
     dateToday: 'Сегодня',
     dateYesterday: 'Вчера',
     dateTomorrow: 'Завтра',
@@ -154,10 +176,14 @@ export const ui = {
     numberTo: 'До',
     /** Заголовок группы фильтров «Атрибуты» (кастомные поля, #431). */
     groupFields: 'Атрибуты',
+    groupIndicators: 'Показатели',
     any: 'Все',
     yes: 'Да',
     notFound: 'Ничего не найдено',
   },
+  /** Списки с расширением (#435): группировка/итоги/вид/CSV в панели фильтра,
+   *  вкладки-списки карточки проекта, статусы выгрузки. */
+  lists: listsUiStrings,
   nav: {
     home: 'Главная',
     tasks: 'Задачи',
@@ -241,6 +267,9 @@ export const ui = {
   letters: lettersStrings,
   counterparties: counterpartiesStrings,
   projects: projectsStrings,
+  registries: registriesStrings,
+  /** Вкладки карточки из источников (#637): реестры, списки, чаты, связи. */
+  cardSourceTabs: cardTabsStrings,
   kb: kbStrings,
   richText: richTextStrings,
   search: searchStrings,
@@ -277,6 +306,8 @@ export const ui = {
   },
   desktop: desktopStrings,
   duration: durationStrings,
+  /** Мобильная адаптация и устанавливаемый PWA (#1283). */
+  mobile: mobileStrings,
 } as const;
 
 export type UiStrings = typeof ui;

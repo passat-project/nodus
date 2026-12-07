@@ -24,6 +24,7 @@ const EXPIRY_BATCH = 50;
 export class InvitationExpiryJob implements OnModuleInit, OnModuleDestroy {
   private readonly connection: Redis;
   private readonly queue: Queue<Record<string, never>>;
+  private workerConnection?: Redis;
   private worker?: Worker<Record<string, never>>;
 
   constructor(
@@ -55,15 +56,19 @@ export class InvitationExpiryJob implements OnModuleInit, OnModuleDestroy {
         opts: { removeOnComplete: 10, removeOnFail: 50 },
       },
     );
+    this.workerConnection = this.duplicateConnection();
     this.worker = new Worker<Record<string, never>>(
       INVITATION_EXPIRY_QUEUE,
       async () => {
         await this.runOnce();
       },
-      { connection: this.duplicateConnection(), prefix: INVITATION_EXPIRY_PREFIX, concurrency: 1 },
+      { connection: this.workerConnection, prefix: INVITATION_EXPIRY_PREFIX, concurrency: 1 },
     );
     this.worker.on('failed', (_job, error) => {
       this.logger.warn({ err: error }, 'Истечение приглашений не удалось (повтор по расписанию)');
+    });
+    this.worker.on('error', (error) => {
+      this.logger.warn({ err: error }, 'Ошибка воркера истечения приглашений');
     });
   }
 
@@ -98,6 +103,7 @@ export class InvitationExpiryJob implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     await this.worker?.close();
+    this.workerConnection?.disconnect();
     await this.queue.close();
     this.connection.disconnect();
   }

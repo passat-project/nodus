@@ -257,12 +257,21 @@ describe.skipIf(!process.env.DATABASE_URL)(
     });
 
     it('проектная БЗ: секретный проект скрыт даже от kb.manage_all, архивный — read-only (409)', async () => {
-      const projectType = await fx.prisma.projectType.findFirst({ select: { id: true } });
+      const projectType = await fx.prisma.projectType.findFirst({
+        select: { id: true, workflowId: true },
+      });
       expect(projectType).toBeTruthy();
+      const initialStage = await fx.prisma.workflowStage.findFirstOrThrow({
+        where: { workflowId: projectType!.workflowId, isInitial: true },
+        select: { id: true, systemState: true },
+      });
       const secretProject = await fx.prisma.project.create({
         data: {
           name: `Секретный ${fx.runId}`,
           typeId: projectType!.id,
+          workflowId: projectType!.workflowId,
+          stageId: initialStage.id,
+          systemState: initialStage.systemState,
           managerId: member.id,
           creatorId: member.id,
           visibility: 'secret',

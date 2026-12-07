@@ -8,7 +8,8 @@ import {
   projectsJoinTool,
   projectsLeaveTool,
   projectsPartsTools,
-  projectsSetStatusTool,
+  projectsTransitionTool,
+  projectsTransitionsTool,
 } from './projects-parts.tools.js';
 import {
   projectsMoveNodeTool,
@@ -23,6 +24,7 @@ const G = '22222222-2222-4222-8222-222222222222';
 const N = '33333333-3333-4333-8333-333333333333';
 const N2 = '44444444-4444-4444-8444-444444444444';
 const K = '55555555-5555-4555-8555-555555555555';
+const TR = '66666666-6666-4666-8666-666666666666';
 
 const ctx: ToolContext = {
   authorization: 'Bearer t',
@@ -32,6 +34,9 @@ const ctx: ToolContext = {
   activate: () => undefined,
   read: vi.fn(async (path: string) => {
     if (path === `/projects/${P}`) return { id: P, name: 'Северный', code: 'Д-12' };
+    if (path === `/projects/${P}/transitions`) {
+      return [{ id: TR, name: 'Завершить', toStageName: 'Завершён', blockedBy: [] }];
+    }
     if (path === '/projects/groups') return [{ id: G, name: 'Жилые объекты' }];
     if (path === `/projects/${P}/structure`)
       return {
@@ -45,27 +50,51 @@ const ctx: ToolContext = {
   }),
 };
 
-describe('статус проекта', () => {
-  it('завершение: тело и карточка с шифром и именем', async () => {
-    const input = { projectId: P, status: 'completed' as const };
-    expect(projectsSetStatusTool.build!(input)).toEqual({
-      method: 'POST',
-      path: `/projects/${P}/status`,
-      body: { status: 'completed' },
+describe('переходы проекта', () => {
+  it('доступные переходы: GET /projects/:id/transitions и проекция кнопок', () => {
+    expect(projectsTransitionsTool.build!({ id: P })).toEqual({
+      path: `/projects/${P}/transitions`,
     });
-    expect(await projectsSetStatusTool.card!.fields(input, ctx)).toEqual(
-      expect.arrayContaining([
-        { label: 'Проект', value: 'Д-12 «Северный»' },
-        { label: 'Новый статус', value: 'завершён' },
-      ]),
+    const projected = projectsTransitionsTool.project!(
+      [
+        {
+          id: TR,
+          name: 'Завершить',
+          toStageId: K,
+          toStageName: 'Завершён',
+          toStageState: 'closed',
+          toStageOutcome: 'success',
+          toStageColor: 'green',
+          toStageOrder: 5,
+          display: 'primary',
+          intent: 'action',
+          blockedBy: [],
+          canOverride: false,
+          form: null,
+          validators: [],
+        },
+      ],
+      { id: P },
     );
-    expect(projectsSetStatusTool.card!.undo).toBeUndefined();
+    expect(projected.text).toContain('«Завершить»');
+    expect(projected.text).toContain('Завершён');
   });
 
-  it('архивация через ассистента недоступна — схема не принимает archived', () => {
-    expect(
-      projectsSetStatusTool.input.safeParse({ projectId: P, status: 'archived' }).success,
-    ).toBe(false);
+  it('выполнение перехода: тело и карточка с шифром, именем и целевым статусом', async () => {
+    const input = { projectId: P, transitionId: TR };
+    expect(projectsTransitionTool.build!(input)).toEqual({
+      method: 'POST',
+      path: `/projects/${P}/transitions/${TR}`,
+      body: {},
+    });
+    expect(await projectsTransitionTool.card!.fields(input, ctx)).toEqual(
+      expect.arrayContaining([
+        { label: 'Проект', value: 'Д-12 «Северный»' },
+        { label: 'Переход', value: 'Завершить' },
+        { label: 'Новый статус', value: 'Завершён' },
+      ]),
+    );
+    expect(projectsTransitionTool.card!.undo).toBeUndefined();
   });
 });
 

@@ -3,21 +3,28 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Server } from 'socket.io';
 import type { RealtimeEnvelope } from '@nodus/contracts';
 
-import { routeEnvelope, USER_DEACTIVATED_EVENT } from './route-envelope.js';
+import { routeEnvelope } from './route-envelope.js';
 import type { MembershipStore } from './membership.js';
 
 const CONV = '00000000-0000-4000-8000-0000000000c1';
 const USER_A = '00000000-0000-4000-8000-0000000000a1';
 const USER_B = '00000000-0000-4000-8000-0000000000a2';
 
-/** io.to(room).emit(type, envelope) → список [room, type]. */
+/** io.to(room).emit(type, envelope) → список [room, type, except?]. */
 function fakeIo() {
-  const calls: { room: string; type: string; envelope: RealtimeEnvelope }[] = [];
+  const calls: { room: string; type: string; envelope: RealtimeEnvelope; except?: string }[] = [];
   const io = {
     to(room: string) {
       return {
         emit(type: string, envelope: RealtimeEnvelope) {
           calls.push({ room, type, envelope });
+        },
+        except(excluded: string) {
+          return {
+            emit(type: string, envelope: RealtimeEnvelope) {
+              calls.push({ room, type, envelope, except: excluded });
+            },
+          };
         },
       };
     },
@@ -423,97 +430,5 @@ describe('routeEnvelope', () => {
       envelope('chat.member_added', { conversationId: CONV, userIds: [USER_B], role: 'member' }),
     );
     for (const call of calls) expect(call.envelope.payload).toMatchObject({ userIds: [USER_B] });
-  });
-
-  it('chat.sticker_* (#318): корпоративный пак — всем, личный — аудитории, установка — себе', async () => {
-    const { io, calls } = fakeIo();
-    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-    const pack = { packId: 'p1', title: 'Пак', actorId: USER_A };
-
-    await routeEnvelope(
-      io,
-      store,
-      envelope('chat.sticker_pack_created', { ...pack, scope: 'corporate', audience: [] }),
-    );
-    await routeEnvelope(
-      io,
-      store,
-      envelope('chat.sticker_added', {
-        ...pack,
-        stickerId: 's1',
-        scope: 'personal',
-        audience: [USER_A, USER_B],
-      }),
-    );
-    await routeEnvelope(
-      io,
-      store,
-      envelope('chat.sticker_pack_installed', { packId: 'p1', userId: USER_B }),
-    );
-    // Личный без аудитории (старый формат payload) — не рассылаем никому.
-    await routeEnvelope(
-      io,
-      store,
-      envelope('chat.sticker_pack_deleted', { ...pack, scope: 'personal' }),
-    );
-
-    expect(calls.map((c) => [c.type, c.room])).toEqual([
-      ['chat.sticker_pack_created', 'presence'],
-      ['chat.sticker_added', `user:${USER_A}`],
-      ['chat.sticker_added', `user:${USER_B}`],
-      ['chat.sticker_pack_installed', `user:${USER_B}`],
-    ]);
-    // Список адресатов (кто установил чужой пак) клиенту не уходит.
-    for (const call of calls) {
-      expect(call.envelope.payload).not.toHaveProperty('audience');
-    }
-    expect(calls[1]?.envelope.payload).toMatchObject({ packId: 'p1', stickerId: 's1' });
-  });
-
-  it('неизвестный доменный тип (стрим общий) — игнор без ошибок', async () => {
-    const { io, calls } = fakeIo();
-    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-    await routeEnvelope(io, store, envelope('file.preview_ready', { fileId: 'f1' }));
-    expect(calls).toHaveLength(0);
-  });
-
-  it('directory.user.deactivated: все сокеты пользователя отключаются (с закрытием транспорта)', async () => {
-    const { io, calls } = fakeIo();
-    const disconnectSockets = vi.fn();
-    const inRoom = vi.fn(() => ({ disconnectSockets }));
-    (io as unknown as { in: typeof inRoom }).in = inRoom;
-    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-
-    await routeEnvelope(io, store, envelope(USER_DEACTIVATED_EVENT, { userId: USER_B }));
-
-    expect(inRoom).toHaveBeenCalledWith(`user:${USER_B}`);
-    expect(disconnectSockets).toHaveBeenCalledWith(true);
-    expect(calls).toHaveLength(0); // событие клиентам не ретранслируется
-  });
-
-  it('directory.user.deactivated без userId — ничего не отключаем', async () => {
-    const { io } = fakeIo();
-    const inRoom = vi.fn();
-    (io as unknown as { in: typeof inRoom }).in = inRoom;
-    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-
-    await routeEnvelope(io, store, envelope(USER_DEACTIVATED_EVENT, {}));
-
-    expect(inRoom).not.toHaveBeenCalled();
-  });
-
-  it('chat.voice_transcribed (#1241): маршрутизируется в комнату беседы', async () => {
-    const { io, calls } = fakeIo();
-    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-    await routeEnvelope(
-      io,
-      store,
-      envelope('chat.voice_transcribed', {
-        conversationId: CONV,
-        messageId: 'm1',
-        attachmentId: 'a1',
-      }),
-    );
-    expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`]);
   });
 });

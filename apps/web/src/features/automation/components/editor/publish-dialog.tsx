@@ -18,85 +18,14 @@ import {
 } from '@nodus/ui/components/select';
 
 import { ApiError } from '../../../../shared/api-client.js';
-import { pluralRu } from '../../lib/plural-ru.js';
+import { useProjectTypes } from '../../../../shared/api/projects-list.js';
 import { useProcessTypes, type usePublishWorkflow } from '../../api/automation-api.js';
 import { flushLayoutAutosave } from '../../model/use-layout-autosave.js';
 import { PublishAffected } from './publish-affected.js';
+import { defaultTargetOf, migrationGaps, publishSummary } from './publish-summary.js';
 import { PublishWarnings } from './publish-warnings.js';
 
-/** Дефолт переноса: первый живой статус того же этапа, иначе начальный. */
-function defaultTargetOf(
-  baseline: WorkflowDraftDocument,
-  doc: WorkflowDraftDocument,
-  removedStageId: string,
-): string {
-  const removedStage = baseline.stages.find((s) => s.id === removedStageId);
-  if (!removedStage) return '';
-  return (
-    doc.stages.find((s) => s.systemState === removedStage.systemState)?.id ??
-    doc.stages.find((s) => s.isInitial)?.id ??
-    doc.stages[0]?.id ??
-    ''
-  );
-}
-
-/** Сводка по спеке: «+2 статуса, −1 статус, 3 кнопки изменены». */
-export function publishSummary(
-  baseline: WorkflowDraftDocument,
-  next: WorkflowDraftDocument,
-): string {
-  const addedStages = next.stages.filter((s) => !baseline.stages.some((b) => b.id === s.id)).length;
-  const removedStages = baseline.stages.filter(
-    (s) => !next.stages.some((n) => n.id === s.id),
-  ).length;
-  const addedTransitions = next.transitions.filter(
-    (t) => !baseline.transitions.some((b) => b.id === t.id),
-  ).length;
-  const removedTransitions = baseline.transitions.filter(
-    (t) => !next.transitions.some((n) => n.id === t.id),
-  ).length;
-  const changedStages = next.stages.filter((s) => {
-    const before = baseline.stages.find((b) => b.id === s.id);
-    return before && JSON.stringify(before) !== JSON.stringify(s);
-  }).length;
-  const changedTransitions = next.transitions.filter((t) => {
-    const before = baseline.transitions.find((b) => b.id === t.id);
-    return before && JSON.stringify(before) !== JSON.stringify(t);
-  }).length;
-
-  const parts: string[] = [];
-  if (addedStages) parts.push(`+${addedStages} ${pluralRu(addedStages, ui.automation.statStages)}`);
-  if (removedStages)
-    parts.push(`−${removedStages} ${pluralRu(removedStages, ui.automation.statStages)}`);
-  if (changedStages)
-    parts.push(`${changedStages} ${pluralRu(changedStages, ui.automation.stagesChangedForms)}`);
-  if (addedTransitions)
-    parts.push(`+${addedTransitions} ${pluralRu(addedTransitions, ui.automation.statButtons)}`);
-  if (removedTransitions)
-    parts.push(`−${removedTransitions} ${pluralRu(removedTransitions, ui.automation.statButtons)}`);
-  if (changedTransitions)
-    parts.push(
-      `${changedTransitions} ${pluralRu(changedTransitions, ui.automation.buttonsChangedForms)}`,
-    );
-  // Расстановка общая для всех — её правка тоже публикация.
-  if (JSON.stringify(baseline.layout ?? null) !== JSON.stringify(next.layout ?? null)) {
-    parts.push(ui.automation.publishLayoutChanged);
-  }
-  // Форма создания типа (#432) — раздел документа, публикуется версией.
-  if (JSON.stringify(baseline.creation ?? null) !== JSON.stringify(next.creation ?? null)) {
-    parts.push(ui.automation.publishCreationChanged);
-  }
-  return parts.length > 0 ? parts.join(', ') : ui.automation.publishNothingChanged;
-}
-
-/** Задачи в удаляемых статусах, о которых сервер сообщил отказом 422. */
-function migrationGaps(error: unknown): Record<string, number> {
-  if (!(error instanceof ApiError) || error.code !== ErrorCode.WORKFLOW_MIGRATION_REQUIRED) {
-    return {};
-  }
-  const stages = (error.details?.stages ?? []) as { stageId: string; count: number }[];
-  return Object.fromEntries(stages.map((s) => [s.stageId, s.count]));
-}
+export { publishSummary };
 
 /**
  * Диалог публикации — сводка изменений; для каждого удаляемого статуса с
@@ -138,9 +67,13 @@ export function PublishDialog({
   const countOf = (stageId: string) =>
     serverCounts[stageId] ?? workflow.stageEntityCounts[stageId] ?? 0;
   const { data: types = [] } = useProcessTypes('include');
-  const affectedTypes = types.filter(
-    (t) => t.archivedAt === null && workflow.typeIds.includes(t.id),
-  );
+  const { data: projectTypes = [] } = useProjectTypes(true);
+  const affectedTypes =
+    typeCategory === 'project'
+      ? projectTypes
+          .filter((t) => t.archivedAt === null && t.workflowId === workflow.id)
+          .map((t) => ({ id: t.id, name: t.name, category: 'project' as const }))
+      : types.filter((t) => t.archivedAt === null && workflow.typeIds.includes(t.id));
   const category = affectedTypes[0]?.category ?? typeCategory;
   const inFlightStageIds = new Set([...baseline.stages, ...doc.stages].map((s) => s.id));
   const inFlight = [...inFlightStageIds].reduce((sum, id) => {

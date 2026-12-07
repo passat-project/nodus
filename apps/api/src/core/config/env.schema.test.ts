@@ -128,6 +128,44 @@ describe('validateEnv', () => {
     });
   });
 
+  describe('OPS-02: запрет шаблонных секретов в production', () => {
+    it('в production блокирует плейсхолдер из .env.example и одинаковые JWT/STORAGE_URL секреты', () => {
+      expect(() =>
+        validateEnv({
+          ...VALID,
+          NODE_ENV: 'production',
+          JWT_SECRET: 'сгенерируйте-случайную-строку-32-символа',
+        }),
+      ).toThrow(/шаблонный плейсхолдер/);
+      const same = 'real-secret-value-at-least-32-characters-1234';
+      expect(() =>
+        validateEnv({
+          ...VALID,
+          NODE_ENV: 'production',
+          JWT_SECRET: same,
+          STORAGE_URL_SECRET: same,
+        }),
+      ).toThrow(/отличаться от JWT_SECRET/);
+    });
+
+    it('в production блокирует шаблонные плейсхолдеры STT/OCR/EMBEDDING/RERANKER токенов', () => {
+      for (const key of [
+        'STT_AUTH_TOKEN',
+        'OCR_AUTH_TOKEN',
+        'EMBEDDING_API_KEY',
+        'RERANKER_API_KEY',
+      ] as const) {
+        expect(() =>
+          validateEnv({
+            ...VALID,
+            NODE_ENV: 'production',
+            [key]: 'change-me-in-production-1234',
+          }),
+        ).toThrow(/шаблонный плейсхолдер/);
+      }
+    });
+  });
+
   describe('STT (#1241): пустые строки compose, схемы и токен', () => {
     it('пустые STT_BASE_URL/STT_AUTH_TOKEN/STT_MODEL из compose не валят старт при STT_ENABLED=false', () => {
       const env = validateEnv({
@@ -218,6 +256,49 @@ describe('validateEnv', () => {
       });
       expect(ok.EMBEDDING_API_KEY).toBe('embed-secret-token-min-16-chars');
       expect(ok.RERANKER_API_KEY).toBe('rerank-secret-token-min-16-chars');
+    });
+  });
+
+  describe('Web Push (#1283)', () => {
+    it('выключен по умолчанию и пропускает пустые переменные из compose', () => {
+      const env = validateEnv({
+        ...VALID,
+        WEB_PUSH_ENABLED: 'false',
+        WEB_PUSH_VAPID_PUBLIC_KEY: '',
+        WEB_PUSH_VAPID_PRIVATE_KEY: '',
+        WEB_PUSH_VAPID_SUBJECT: '',
+        WEB_PUSH_PUBLIC_ORIGIN: '',
+      });
+      expect(env.WEB_PUSH_ENABLED).toBe(false);
+      expect(env.WEB_PUSH_VAPID_PUBLIC_KEY).toBeUndefined();
+    });
+
+    it('при WEB_PUSH_ENABLED=true требует ключи VAPID и валидный subject', () => {
+      expect(() =>
+        validateEnv({ ...VALID, WEB_PUSH_ENABLED: 'true', WEB_PUSH_VAPID_PUBLIC_KEY: '' }),
+      ).toThrow(/WEB_PUSH_VAPID/);
+
+      expect(() => validateEnv({ ...VALID, WEB_PUSH_VAPID_SUBJECT: 'http://nodus.by' })).toThrow(
+        /WEB_PUSH_VAPID_SUBJECT/,
+      );
+      expect(() =>
+        validateEnv({
+          ...VALID,
+          NODE_ENV: 'production',
+          WEB_PUSH_PUBLIC_ORIGIN: 'http://nodus.by',
+        }),
+      ).toThrow(/WEB_PUSH_PUBLIC_ORIGIN/);
+
+      const ok = validateEnv({
+        ...VALID,
+        WEB_PUSH_ENABLED: 'true',
+        WEB_PUSH_VAPID_PUBLIC_KEY: 'B'.repeat(48),
+        WEB_PUSH_VAPID_PRIVATE_KEY: 'P'.repeat(43),
+        WEB_PUSH_VAPID_SUBJECT: 'mailto:admin@nodus.by',
+        WEB_PUSH_PUBLIC_ORIGIN: 'https://nodus.by',
+      });
+      expect(ok.WEB_PUSH_ENABLED).toBe(true);
+      expect(ok.WEB_PUSH_PUBLIC_ORIGIN).toBe('https://nodus.by');
     });
   });
 });

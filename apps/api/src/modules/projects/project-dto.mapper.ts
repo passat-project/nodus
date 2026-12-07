@@ -1,15 +1,18 @@
-import { Inject, Injectable } from '@nestjs/common';
-import type {
-  CustomFieldRef,
-  ProjectDetail,
-  ProjectListItem,
-  ProjectMyMembership,
-  ProjectTypeRef,
-  ProjectVisibility,
-  ProjectStatus,
-  UserRef,
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import {
+  parsePinnedCardTabs,
+  type CustomFieldRef,
+  type ProjectDetail,
+  type ProjectListItem,
+  type ProjectMyMembership,
+  type ProjectTypeRef,
+  type ProjectVisibility,
+  type ProjectStatus,
+  type TaskSystemState,
+  type UserRef,
 } from '@nodus/contracts';
 
+import { filterVisibleDefaultTabs } from '../../core/lists/card-default-tabs.helper.js';
 import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/user-profile.port.js';
 import {
   COUNTERPARTY_READER,
@@ -24,10 +27,17 @@ import {
   type FormulaCells,
   type FormulaHostState,
 } from '../custom-fields/ports/formula-cells.port.js';
+import { REGISTRY_READER, type RegistryReader } from '../registries/ports/registry-reader.port.js';
 import {
   TASK_PROJECT_READER,
   type TaskProjectReader,
 } from '../tasks/ports/task-project-reader.port.js';
+import { SAVED_VIEW_READER, type SavedViewReader } from '../views/ports/saved-view-reader.port.js';
+import {
+  PROJECT_WORKFLOW_BRIDGE,
+  type ProjectWorkflowBridge,
+  type ProjectWorkflowStage,
+} from '../workflows/ports/project-workflow-bridge.port.js';
 import { ProjectNodesRepository } from './project-nodes.repository.js';
 import {
   myMembership,
@@ -56,6 +66,23 @@ function toFacts(row: ProjectRow): ProjectFacts {
     assistantIds: Array.isArray(row.assistantIds) ? (row.assistantIds as string[]) : [],
     visibility: row.visibility as ProjectVisibility,
     status: row.status as ProjectStatus,
+    systemState: row.systemState as TaskSystemState,
+    archivedAt: row.archivedAt,
+  };
+}
+
+/** Приведение стадии маршрута из порта к DTO карточки/строки журнала (#856). */
+function toStageRef(
+  row: ProjectRow,
+  stage: ProjectWorkflowStage | undefined,
+): ProjectListItem['stage'] {
+  return {
+    id: stage?.id ?? row.stageId,
+    name: stage?.name ?? '',
+    color: stage?.color ?? 'neutral',
+    order: stage?.sortOrder ?? 0,
+    systemState: stage?.systemState ?? (row.systemState as TaskSystemState),
+    outcome: stage?.outcome ?? null,
   };
 }
 
@@ -74,6 +101,13 @@ export class ProjectDtoMapper {
     @Inject(TASK_PROJECT_READER) private readonly taskReader: TaskProjectReader,
     // Формульное состояние ячеек карточки (#632, Р9): значок fx/ошибка.
     @Inject(FORMULA_CELLS) private readonly formulas: FormulaCells,
+    // Проверка прав источников закреплённых вкладок карточки (#637).
+    @Optional() @Inject(REGISTRY_READER) private readonly registries?: RegistryReader,
+    @Optional() @Inject(SAVED_VIEW_READER) private readonly savedViews?: SavedViewReader,
+    // Гидратация стадии маршрута проекта (#856, ADR-0012).
+    @Optional()
+    @Inject(PROJECT_WORKFLOW_BRIDGE)
+    private readonly workflowBridge?: ProjectWorkflowBridge,
   ) {}
 
   async toListItems(inputs: ProjectDtoInput[]): Promise<ProjectListItem[]> {
@@ -90,6 +124,7 @@ export class ProjectDtoMapper {
       inputs.map(({ row }) => row.id),
       undefined,
       new Map(inputs.map(({ row }) => [row.id, row.typeId])),
+      inputs[0]!.viewer,
     );
     // Заказчик — по ЭФФЕКТИВНОМУ значению: формула типа может считать его,
     // и тогда в сырой строке его нет (иначе client=null при видимой колонке).
@@ -102,9 +137,12 @@ export class ProjectDtoMapper {
         inputs.map((i) => clientOf(effectiveOf(i.row))).filter((id): id is string => id !== null),
       ),
     ];
-    const [userRefs, clientRefs] = await Promise.all([
+    const [userRefs, clientRefs, stages] = await Promise.all([
       this.profiles.findRefs([...userIds]),
       this.counterparties.refs(clientIds),
+      this.workflowBridge
+        ? this.workflowBridge.stagesByIds(inputs.map(({ row }) => row.stageId))
+        : Promise.resolve(new Map<string, ProjectWorkflowStage>()),
     ]);
     const users = new Map(userRefs.map((ref) => [ref.id, ref]));
     const clients = new Map(clientRefs.map((ref) => [ref.id, ref]));
@@ -121,7 +159,7 @@ export class ProjectDtoMapper {
       inputs[0]!.viewer,
     );
     return inputs.map(({ row, participants, viewer }) =>
-      this.listItem(row, participants, viewer, users, clients, {
+      this.listItem(row, participants, viewer, users, clients, stages.get(row.stageId), {
         refs: attributeRefs,
         ...(states.has(row.id) ? { state: states.get(row.id)! } : {}),
       }),
@@ -141,6 +179,7 @@ export class ProjectDtoMapper {
       [row.id],
       undefined,
       new Map([[row.id, row.typeId]]),
+      viewer,
     );
     const state = states.get(row.id);
     // Эффективные значения: формулы типа/вида считаны на чтении (Р6).
@@ -153,16 +192,17 @@ export class ProjectDtoMapper {
       userIds.add(id);
     }
     const clientId = clientOf(effective);
-    const [refs, creatorRefs, observerRefs, userRefs, clientRefs] = await Promise.all([
+    const [refs, creatorRefs, observerRefs, userRefs, clientRefs, stage] = await Promise.all([
       this.customFields.refs(effective, viewer),
       this.profiles.findRefs([row.creatorId]),
       this.profiles.findRefs(observerIds),
       this.profiles.findRefs([...userIds]),
       clientId ? this.counterparties.refs([clientId]) : Promise.resolve([]),
+      this.workflowBridge ? this.workflowBridge.findStage(row.stageId) : Promise.resolve(null),
     ]);
     const users = new Map(userRefs.map((ref) => [ref.id, ref]));
     const clients = new Map(clientRefs.map((ref) => [ref.id, ref]));
-    const item = this.listItem(row, participants, viewer, users, clients, {
+    const item = this.listItem(row, participants, viewer, users, clients, stage ?? undefined, {
       refs,
       ...(state ? { state } : {}),
     });
@@ -172,6 +212,15 @@ export class ProjectDtoMapper {
     // запрос не нужен.
     const nodeCount = await this.nodes.countByProject(row.id);
     const hasTaskNodes = nodeCount > 0 ? await this.taskReader.hasNodeTasks(row.id) : false;
+    const rawTabs = parsePinnedCardTabs(row.type?.defaultTabsJson);
+    const defaultTabs = await filterVisibleDefaultTabs(rawTabs, 'project', viewer, {
+      canViewRegistry: this.registries
+        ? (registryId, actor) => this.registries!.canViewRegistry(registryId, actor)
+        : undefined,
+      canViewSavedView: this.savedViews
+        ? (viewId, actor) => this.savedViews!.canView(viewId, actor)
+        : undefined,
+    });
     return {
       ...item,
       description: row.description,
@@ -192,6 +241,7 @@ export class ProjectDtoMapper {
       ...(state ? { customFieldFormulas: state.formulas } : {}),
       access: projectAccess(toFacts(row), membership, viewer.permissions),
       structureSummary: { nodeCount, hasTaskNodes },
+      defaultTabs,
       createdAt: row.createdAt.toISOString(),
     };
   }
@@ -202,6 +252,7 @@ export class ProjectDtoMapper {
     viewer: ProjectViewer,
     users: Map<string, UserRef>,
     clients: Map<string, { id: string; name: string }>,
+    stage: ProjectWorkflowStage | undefined,
     attributes?: { refs: readonly CustomFieldRef[]; state?: FormulaHostState },
   ): ProjectListItem {
     const facts = toFacts(row);
@@ -224,6 +275,9 @@ export class ProjectDtoMapper {
       myMembership: membership,
       visibility: facts.visibility,
       status: facts.status,
+      workflowId: row.workflowId,
+      stage: toStageRef(row, stage),
+      archivedAt: row.archivedAt?.toISOString() ?? null,
       type: row.type ? ({ id: row.type.id, name: row.type.name } satisfies ProjectTypeRef) : null,
       portfolio: row.portfolio ? { id: row.portfolio.id, name: row.portfolio.name } : null,
       client: (() => {

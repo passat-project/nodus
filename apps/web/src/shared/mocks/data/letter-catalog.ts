@@ -5,7 +5,7 @@ import type {
   WorkflowDetail,
   WorkflowDocument,
 } from '@nodus/contracts';
-import { Permission } from '@nodus/contracts';
+import { Permission, DEFAULT_CREATION_SCOPE } from '@nodus/contracts';
 
 import { processTypeIds } from './process-type-ids.js';
 
@@ -81,19 +81,34 @@ const reason = { kind: 'comment', label: 'Причина', required: true } as c
 
 export const incomingLetterDocument: WorkflowDocument = {
   stages: [
-    { ...letterStages.new, code: 'new', outcome: null, isInitial: true, sortOrder: 0 },
+    {
+      ...letterStages.new,
+      code: 'new',
+      outcome: null,
+      isInitial: true,
+      resultIssued: false,
+      sortOrder: 0,
+    },
     {
       ...letterStages.onResolution,
       code: 'on_resolution',
       outcome: null,
       isInitial: false,
+      resultIssued: false,
       sortOrder: 0,
     },
-    { ...letterStages.notRegistered, code: 'not_registered', isInitial: false, sortOrder: 0 },
+    {
+      ...letterStages.notRegistered,
+      code: 'not_registered',
+      isInitial: false,
+      resultIssued: false,
+      sortOrder: 0,
+    },
     {
       ...letterStages.registeredByMistake,
       code: 'registered_by_mistake',
       isInitial: false,
+      resultIssued: false,
       sortOrder: 1,
     },
   ],
@@ -110,7 +125,7 @@ export const incomingLetterDocument: WorkflowDocument = {
       rules: {
         conditions: [registrar],
         validators: [],
-        postFunctions: [{ kind: 'assign_number' }],
+        steps: [{ kind: 'assign_number' }],
       },
       form: { enabled: true, title: 'Регистрация письма', sections: [{ kind: 'registration' }] },
     },
@@ -123,7 +138,7 @@ export const incomingLetterDocument: WorkflowDocument = {
       display: 'button',
       intent: 'service',
       sortOrder: 1,
-      rules: { conditions: [registrar], validators: [], postFunctions: [] },
+      rules: { conditions: [registrar], validators: [], steps: [] },
       form: { enabled: true, sections: [reason] },
     },
     {
@@ -135,7 +150,7 @@ export const incomingLetterDocument: WorkflowDocument = {
       display: 'menu',
       intent: 'service',
       sortOrder: 0,
-      rules: { conditions: [registrar], validators: [], postFunctions: [] },
+      rules: { conditions: [registrar], validators: [], steps: [] },
       form: { enabled: true, sections: [reason] },
     },
   ],
@@ -143,8 +158,21 @@ export const incomingLetterDocument: WorkflowDocument = {
 
 export const outgoingLetterDocument: WorkflowDocument = {
   stages: [
-    { ...letterStages.draft, code: 'draft', outcome: null, isInitial: true, sortOrder: 0 },
-    { ...letterStages.cancelled, code: 'cancelled', isInitial: false, sortOrder: 0 },
+    {
+      ...letterStages.draft,
+      code: 'draft',
+      outcome: null,
+      isInitial: true,
+      resultIssued: false,
+      sortOrder: 0,
+    },
+    {
+      ...letterStages.cancelled,
+      code: 'cancelled',
+      isInitial: false,
+      resultIssued: false,
+      sortOrder: 0,
+    },
   ],
   transitions: [
     {
@@ -159,7 +187,7 @@ export const outgoingLetterDocument: WorkflowDocument = {
       rules: {
         conditions: [{ kind: 'role_in', roles: ['author'] }],
         validators: [],
-        postFunctions: [],
+        steps: [],
       },
       form: { enabled: true, sections: [reason] },
     },
@@ -184,7 +212,12 @@ export const incomingLetterType: LetterType = {
   archivedAt: null,
   workflowId: LETTER_INCOMING_WORKFLOW_ID,
   numbering: { seriesId: letterSeriesIds.incoming, prefix: 'Вх', reset: 'year' },
-  config: { card, access: allAccess, numbering: { seriesId: letterSeriesIds.incoming } },
+  config: {
+    card,
+    access: allAccess,
+    creation: DEFAULT_CREATION_SCOPE,
+    numbering: { seriesId: letterSeriesIds.incoming },
+  },
 };
 
 export const outgoingLetterType: LetterType = {
@@ -202,7 +235,12 @@ export const outgoingLetterType: LetterType = {
   archivedAt: null,
   workflowId: LETTER_OUTGOING_WORKFLOW_ID,
   numbering: { seriesId: letterSeriesIds.outgoing, prefix: 'Исх', reset: 'year' },
-  config: { card, access: allAccess, numbering: { seriesId: letterSeriesIds.outgoing } },
+  config: {
+    card,
+    access: allAccess,
+    creation: DEFAULT_CREATION_SCOPE,
+    numbering: { seriesId: letterSeriesIds.outgoing },
+  },
 };
 
 export const letterProcessTypes: LetterType[] = [incomingLetterType, outgoingLetterType];

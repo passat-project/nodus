@@ -100,10 +100,10 @@ describe('RightRail — список бесед без входа ассисте
     };
     const { container } = renderRail([direct, conversation()]);
 
-    // Счётчик непрочитанных — в правом верхнем углу (-top-0.5 -right-0.5).
+    // Счётчик непрочитанных — в правом верхнем углу (-top-1 -right-1), не перекрывает инициалы.
     const badge = screen.getByLabelText(`3 ${ui.chat.unreadHint}`);
-    expect(badge.className).toContain('-top-0.5');
-    expect(badge.className).toContain('-right-0.5');
+    expect(badge.className).toContain('-top-1');
+    expect(badge.className).toContain('-right-1');
 
     // Компактная точка присутствия (7px) — в правом нижнем углу, только у личного чата.
     const dots = container.querySelectorAll('[data-presence]');

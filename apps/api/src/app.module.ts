@@ -34,8 +34,10 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { PreferencesModule } from './modules/preferences/preferences.module.js';
 import { PortalSettingsModule } from './modules/portal-settings/portal-settings.module.js';
 import { ProjectsModule } from './modules/projects/projects.module.js';
+import { RegistriesModule } from './modules/registries/registries.module.js';
 import { SearchModule } from './modules/search/search.module.js';
 import { DesktopModule } from './modules/desktop/desktop.module.js';
+import { ViewsModule } from './modules/views/views.module.js';
 import { HomeModule } from './modules/home/home.module.js';
 import { TasksModule } from './modules/tasks/tasks.module.js';
 import { WorkflowsModule } from './modules/workflows/workflows.module.js';
@@ -101,6 +103,11 @@ import { WorkflowsModule } from './modules/workflows/workflows.module.js';
     SearchModule,
     // Десктоп-оболочка (#254): публичный конфиг для тонкого клиента.
     DesktopModule,
+    // Виды списков и выгрузка CSV (#435): платформенная механика, ядро.
+    ViewsModule,
+    // Реестры (#636, ADR-0037 п.9, ADR-0042 п.8–10): операционные таблицы и
+    // справочники со своими строками, правами per-registry и счётчиками.
+    RegistriesModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: DomainExceptionFilter },
