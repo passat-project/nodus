@@ -6,15 +6,25 @@ import {
   ui,
   type SearchHit,
   type SearchResponse,
+  type SearchSourceType,
 } from '@nodus/contracts';
 
 import { clip } from '../projections.js';
 import { defineTool } from '../tool-definition.js';
 import { searchMeta } from './meta/search.meta.js';
 
+/** Любое поле выдачи — одной строкой: переводы строк/разметка не должны
+ *  подделывать строки протокола (prompt injection в названии беседы/файла). */
+function cleanText(value: string | null | undefined, max = 160): string {
+  return clip((value ?? '').replace(/\s+/g, ' ').trim(), max);
+}
+
 /** Сниппет без служебных маркеров подсветки: модель читает обычный текст. */
 function cleanSnippet(snippet: string): string {
-  return snippet.replaceAll(SEARCH_SNIPPET_START, '').replaceAll(SEARCH_SNIPPET_END, '').trim();
+  return cleanText(
+    snippet.replaceAll(SEARCH_SNIPPET_START, '').replaceAll(SEARCH_SNIPPET_END, ''),
+    240,
+  );
 }
 
 /** Мета строки выдачи: что это за сущность и по каким полям её узнать. */
@@ -23,33 +33,40 @@ function metaLine(hit: SearchHit): string {
     case 'task':
       return [
         hit.meta.number ? `№ ${hit.meta.number}` : 'номер не присвоен',
-        hit.meta.projectName ?? null,
+        cleanText(hit.meta.projectName),
         hit.meta.deadline ? `срок ${hit.meta.deadline.slice(0, 10)}` : null,
       ]
         .filter(Boolean)
         .join(' · ');
     case 'letter':
-      return [hit.meta.regNumber ?? 'без рег. номера', hit.meta.counterpartyName ?? null]
+      return [
+        cleanText(hit.meta.regNumber) || 'без рег. номера',
+        cleanText(hit.meta.counterpartyName),
+      ]
         .filter(Boolean)
         .join(' · ');
     case 'message':
       return [
-        hit.meta.conversationLabel,
-        hit.meta.authorName ?? 'автор неизвестен',
+        cleanText(hit.meta.conversationLabel),
+        cleanText(hit.meta.authorName) || 'автор неизвестен',
         `seq ${hit.meta.seq}`,
       ].join(' · ');
     case 'project':
-      return [hit.meta.code ?? 'без кода', hit.meta.status].filter(Boolean).join(' · ');
+      return [cleanText(hit.meta.code) || 'без кода', cleanText(hit.meta.status)]
+        .filter(Boolean)
+        .join(' · ');
     case 'employee':
       return [
-        hit.meta.positionName ?? null,
-        hit.meta.departmentName ?? null,
-        hit.meta.email ?? null,
+        cleanText(hit.meta.positionName),
+        cleanText(hit.meta.departmentName),
+        cleanText(hit.meta.email),
       ]
         .filter(Boolean)
         .join(' · ');
     case 'kb_page':
-      return [hit.meta.spaceName, hit.meta.pathLabel].filter(Boolean).join(' · ');
+      return [cleanText(hit.meta.spaceName), cleanText(hit.meta.pathLabel)]
+        .filter(Boolean)
+        .join(' · ');
   }
 }
 
@@ -64,18 +81,27 @@ function nextStepLine(hit: SearchHit): string {
 
 /** Форматирует одну строку выдачи. */
 function hitLines(hit: SearchHit, index: number): string[] {
-  const lines = [`${index + 1}. ${ui.search.types[hit.type]} · ${clip(hit.title, 160)}`];
+  const lines = [`${index + 1}. ${ui.search.types[hit.type]} · ${cleanText(hit.title)}`];
   const meta = metaLine(hit);
   if (meta) lines.push(`   ${meta}`);
+  if (hit.matchSource) lines.push(`   источник: ${hit.matchSource}`);
+  if (typeof hit.relevanceScore === 'number') {
+    lines.push(`   релевантность: ${hit.relevanceScore.toFixed(2)}`);
+  }
   const snippet = cleanSnippet(hit.snippet);
-  if (snippet) lines.push(`   ${clip(snippet, 360)}`);
+  if (snippet) lines.push(`   ${snippet}`);
   if (hit.matchMeta?.page || hit.matchMeta?.fileName) {
-    const file = [hit.matchMeta.fileName, hit.matchMeta.page ? `стр. ${hit.matchMeta.page}` : null]
+    const file = [
+      cleanText(hit.matchMeta.fileName),
+      hit.matchMeta.page ? `стр. ${hit.matchMeta.page}` : null,
+    ]
       .filter(Boolean)
       .join(', ');
     lines.push(`   вложение: ${file}`);
   }
-  if (hit.matchMeta?.headingTitle) lines.push(`   раздел: ${hit.matchMeta.headingTitle}`);
+  if (hit.matchMeta?.headingTitle) {
+    lines.push(`   раздел: ${cleanText(hit.matchMeta.headingTitle)}`);
+  }
   lines.push(`   ${nextStepLine(hit)}`);
   return lines;
 }
@@ -90,7 +116,7 @@ const searchInput = z
     spaceIds: z.array(z.uuid()).min(1).max(50).optional(),
     from: z.union([z.iso.datetime({ offset: true }), z.iso.date()]).optional(),
     to: z.union([z.iso.datetime({ offset: true }), z.iso.date()]).optional(),
-    limit: z.number().int().min(1).max(20).default(10),
+    limit: z.number().int().min(1).max(10).default(6),
   })
   .strict();
 
@@ -129,14 +155,24 @@ export const searchQueryTool = defineTool({
       ...(input.spaceIds ? { spaceIds: input.spaceIds.join(',') } : {}),
       ...(input.from ? { from: input.from } : {}),
       ...(input.to ? { to: input.to } : {}),
+      // В облачную LLM не отправляем конфиденциальные тексты (ADR-0044/0050).
+      excludeConfidential: 'true',
       limit: String(input.limit),
     },
   }),
   project: (data: SearchResponse, input): { text: string } => {
-    const header = `Поиск «${input.query}» (${data.mode}): найдено ${data.total}${data.totalCapped ? '+' : ''}.`;
+    const header = `Поиск «${cleanText(input.query, 200)}» (${data.mode}): найдено ${data.total}${data.totalCapped ? '+' : ''}.`;
     const lines = [header];
     if (data.degradedToInstant) {
       lines.push('Умный поиск временно недоступен — показаны точные совпадения.');
+    }
+    const facets = Object.entries(data.facets.types).filter(([, count]) => count > 0);
+    if (facets.length > 0) {
+      lines.push(
+        `Типы: ${facets
+          .map(([type, count]) => `${ui.search.types[type as SearchSourceType]} ${count}`)
+          .join(', ')}.`,
+      );
     }
     if (data.items.length === 0) {
       const hint =
