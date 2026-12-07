@@ -28,10 +28,12 @@ describe('CountBadge (#1195)', () => {
     expect(badge?.className).toContain('gap-1');
   });
 
-  it('dangerOutline рендерит компактный контурный прямоугольник без заливки', () => {
+  it('dangerOutline рендерит компактный контурный прямоугольник без заливки с оптически центрированной цифрой', () => {
     render(<CountBadge count={1} tone="dangerOutline" size="sm" />);
-    const badge = screen.getByText('1');
-    expect(badge.className).toContain('border-danger/45');
-    expect(badge.className).toContain('rounded');
+    const label = screen.getByText('1');
+    const badge = label.parentElement;
+    expect(label.className).toContain('optical-center');
+    expect(badge?.className).toContain('border-danger/45');
+    expect(badge?.className).toContain('rounded');
   });
 });
