@@ -35,7 +35,7 @@ function row(
     isActive: true,
     head: null,
     deputies: [],
-    _count: { members: 0, legalMembers: 0 },
+    _count: { members: 0 },
     ...overrides,
   };
 }

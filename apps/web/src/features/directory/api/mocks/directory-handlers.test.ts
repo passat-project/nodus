@@ -202,6 +202,29 @@ describe('моки подразделений (#982)', () => {
   });
 });
 
+describe('моки — только управленческая структура (#1060)', () => {
+  const expectValidationFailure = async (response: Response) => {
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { code: string }).code).toBe(ErrorCode.VALIDATION_FAILED);
+  };
+  const createLegal = (url: string, name: string) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, kind: 'legal' }),
+    });
+
+  it('дерево и список должностей legal → 400, как у API', async () => {
+    await expectValidationFailure(await fetch(`/api/v1${DEPARTMENTS_TREE_PATH}?kind=legal`));
+    await expectValidationFailure(await fetch(`${URL}?kind=legal`));
+  });
+
+  it('создание legal-подразделения и legal-должности отклоняется контрактом', async () => {
+    await expectValidationFailure(await createLegal(DEPARTMENTS_URL, 'Мок-юр-отдел'));
+    await expectValidationFailure(await createLegal(URL, 'Мок-юрист'));
+  });
+});
+
 describe('приглашения по ссылке (#101)', () => {
   const management = demoDepartments.find(
     (department) => department.kind === 'management' && department.isActive,

@@ -113,4 +113,38 @@ describe('FeedPostRow — полоса «Обсудить» как тумбле�
     expect(onOpenThread).toHaveBeenCalledWith('p1');
     expect(onCloseThread).not.toHaveBeenCalled();
   });
+
+  it('при выравнивании справа (atEnd) потолок 42rem задан на MessageRow, а карточка прижата вправо (#1295)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <MessageScrollerProvider autoScroll>
+          <MessageScroller className="">
+            <MessageScrollerViewport>
+              <FeedPostRow
+                {...base}
+                mine
+                atEnd
+                message={{
+                  ...message(),
+                  textFormat: 'markdown',
+                  editedAt: '2026-12-07T10:00:00Z',
+                  text: '{c:red}Длинный отредактированный пост канала с форматированием{/c}',
+                }}
+                onOpenThread={vi.fn()}
+                onCloseThread={vi.fn()}
+                openThreadId={null}
+              />
+            </MessageScrollerViewport>
+          </MessageScroller>
+        </MessageScrollerProvider>
+      </QueryClientProvider>,
+    );
+    const row = container.querySelector('[data-message-key="client-1"]') as HTMLElement;
+    const surface = container.querySelector('[data-slot="post-surface"]') as HTMLElement;
+    expect(row.className).toContain('max-w-[min(100%,42rem)]');
+    expect(surface.className).toContain('max-w-full');
+    expect(surface.className).toContain('ml-auto');
+    expect(surface.className).not.toContain('max-w-[min(100%,42rem)]');
+  });
 });

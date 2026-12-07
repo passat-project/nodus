@@ -28,6 +28,7 @@ import type { Edge, Node } from '@xyflow/react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { AnyNode } from './any-node.js';
 import { FlowMarkers } from './flow-markers.js';
 import { snapToGuides, type SnapGuide } from './snap-guides.js';
@@ -273,6 +274,7 @@ export function FlowCanvas({
   children,
 }: FlowCanvasProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const surfaceVisible = useSurfaceVisible();
   const measured = useMeasuredNodes(nodes);
   const snap = useSnapDrag(measured.nodes, onNodeDrag, onNodeDragStop);
   return (
@@ -288,9 +290,10 @@ export function FlowCanvas({
         onReconnect={interactive ? onReconnect : undefined}
         isValidConnection={isValidConnection}
         onDelete={onDelete}
-        // Delete/Backspace удаляют выделенное, только когда фокус на холсте
-        // (или нигде): клавиши в панели, поповерах и диалогах — не удаляют.
+        // Delete/Backspace удаляют выделенное, только когда холст виден (не под
+        // слайдером) и фокус на нём: клавиши в панели, поповерах и слайдерах — не удаляют.
         onBeforeDelete={async () => {
+          if (!surfaceVisible) return false;
           const active = document.activeElement;
           return (
             !active || active === document.body || (wrapperRef.current?.contains(active) ?? false)
@@ -306,7 +309,17 @@ export function FlowCanvas({
         edgesReconnectable={interactive}
         reconnectRadius={6}
         elementsSelectable={interactive || onNodeClick !== undefined}
-        deleteKeyCode={interactive ? DELETE_KEYS : null}
+        // Глобальные клавиши холста (#1307): panActivationKeyCode='Space' по умолчанию
+        // в @xyflow/react слушает window keydown с actInsideInputWithModifier=true и
+        // глотает Shift+Space (и Space на вложенном target contenteditable) в полях
+        // ввода и слайдере мессенджера; холст и так панорамируется мышью и скроллом.
+        // selectionKeyCode='Shift' не нужен при selectionOnDrag={false}; когда холст
+        // накрыт слайдером (!surfaceVisible), гасим и остальные глобальные хоткеи.
+        panActivationKeyCode={null}
+        selectionKeyCode={null}
+        deleteKeyCode={interactive && surfaceVisible ? DELETE_KEYS : null}
+        multiSelectionKeyCode={surfaceVisible ? undefined : null}
+        zoomActivationKeyCode={surfaceVisible ? undefined : null}
         nodesFocusable={interactive}
         edgesFocusable={interactive}
         connectionMode={ConnectionMode.Loose}

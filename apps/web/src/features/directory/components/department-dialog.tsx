@@ -176,7 +176,14 @@ export function DepartmentDialog({
       return;
     }
     create.mutate(
-      { name: name.trim(), kind, parentId: parentDraft, headId, deputyIds, sortOrder: 0 },
+      {
+        name: name.trim(),
+        kind: 'management',
+        parentId: parentDraft,
+        headId,
+        deputyIds,
+        sortOrder: 0,
+      },
       { onSuccess: () => onOpenChange(false) },
     );
   }

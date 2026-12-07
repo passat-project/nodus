@@ -21,6 +21,8 @@ export interface AuthProfile {
   email: string;
   displayName: string;
   status: 'active' | 'deactivated' | 'invited';
+  /** Идентификатор файла аватара (подписывается в `/auth/me`, #1299). */
+  avatarFileId?: string | null;
 }
 
 /** Идентичность для AuthUser/JWT: профиль + развёрнутые права ролей. */
@@ -81,7 +83,7 @@ export class AuthRepository {
     const client = tx ?? this.prisma;
     return client.user.findUnique({
       where: { id },
-      select: { id: true, email: true, displayName: true, status: true },
+      select: { id: true, email: true, displayName: true, status: true, avatarFileId: true },
     });
   }
 

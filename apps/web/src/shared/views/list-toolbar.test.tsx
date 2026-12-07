@@ -69,4 +69,19 @@ describe('ListToolbar: чипы активных фильтров (#559)', () =>
     fireEvent.click(screen.getByRole('button', { name: 'выбрать статус' }));
     expect(screen.getByText('Статус: Активен')).toBeTruthy();
   });
+
+  it('панель фильтров скрывается при вводе текста запроса и снова открывается кликом (#1298)', () => {
+    render(<Harness />);
+    const input = screen.getByRole('textbox', { name: 'Поиск' });
+
+    fireEvent.click(input);
+    expect(screen.getByRole('button', { name: 'Сохранить фильтр' })).toBeTruthy();
+
+    fireEvent.change(input, { target: { value: 'пассат' } });
+    expect(screen.queryByRole('button', { name: 'Сохранить фильтр' })).toBeNull();
+
+    // Повторный клик по строке поиска снова раскрывает фильтры/пресеты.
+    fireEvent.click(input);
+    expect(screen.getByRole('button', { name: 'Сохранить фильтр' })).toBeTruthy();
+  });
 });

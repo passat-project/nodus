@@ -114,7 +114,8 @@ export function PostCard({
       <div
         className={cn(
           surface.fill,
-          'relative w-fit max-w-[min(100%,42rem)] overflow-hidden rounded-xl border border-border text-left',
+          'relative w-fit max-w-full overflow-hidden rounded-xl border border-border text-left',
+          atEnd && 'ml-auto',
         )}
         data-slot="post-surface"
         data-surface={surface.tone}
@@ -167,7 +168,8 @@ export function PostCard({
       <div
         className={cn(
           surface.fill,
-          'relative w-fit max-w-[min(100%,42rem)] rounded-xl text-left transition-colors group/msg group/bubble',
+          'relative w-fit max-w-full rounded-xl text-left transition-colors group/msg group/bubble',
+          atEnd && 'ml-auto',
           // Медиа-пост — БЕЗ рамки вообще (раунд 4: даже прозрачный бордер
           // давал 1px-полосу фона вдоль картинки — background-clip:border-box
           // красит фон ПОД прозрачным бордером, инсет = «линии вокруг
@@ -355,7 +357,7 @@ export function PostCard({
           п.6, паритет с bare-медиа сообщений чата): без заливки/полей-бара;
           время остаётся чипом на картинке. */}
       {soloMedia && message.reactions.length > 0 ? (
-        <span className="mt-[3px] flex w-fit max-w-full items-end gap-2">
+        <span className={cn('mt-[3px] flex w-fit max-w-full items-end gap-2', atEnd && 'ml-auto')}>
           <MessageReactions message={message} onFilled={surface.onFilled} />
         </span>
       ) : null}

@@ -107,12 +107,13 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
         : listKey;
       await queryClient.cancelQueries({ queryKey: threadKey });
 
-      // Аватар СВОЕЙ карточки — из кэша справочника (#1021): null в темпе
-      // давал мигание «инициалы → фото» до ответа сервера. Список мог не
-      // доехать (холодный вход) — тогда как раньше, фото принесёт сервер.
+      // Аватар СВОЕЙ карточки — из кэша справочника (#1021) или напрямую из `/auth/me`
+      // (`user.avatarUrl`, #1299), чтобы при первом сообщении после F5 до загрузки
+      // справочника оптимистичный пузырь сразу показывал фото, а не кружок с инициалами.
       const meCard = queryClient
         .getQueryData<Paginated<UserListItem>>(usersListKey)
         ?.items.find((u) => u.id === user?.id);
+      const myAvatarUrl = meCard ? meCard.avatarUrl : (user?.avatarUrl ?? null);
       const optimisticPoll = vars.poll
         ? buildOptimisticPoll(
             vars.poll,
@@ -130,7 +131,7 @@ export function useSendChatMessage(conversationId: string, draftScope?: string) 
         author: {
           id: user?.id ?? '',
           displayName: user?.displayName ?? '',
-          avatarUrl: meCard?.avatarUrl ?? null,
+          avatarUrl: myAvatarUrl,
         },
         text: optimisticPoll?.view.question ?? vars.text,
         textFormat: optimisticPoll ? 'plain' : (vars.textFormat ?? 'plain'),

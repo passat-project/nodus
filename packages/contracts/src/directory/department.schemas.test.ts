@@ -4,6 +4,7 @@ import {
   createDepartmentSchema,
   departmentNodeSchema,
   departmentSchema,
+  departmentTreeQuerySchema,
   updateDepartmentSchema,
 } from './department.schemas.js';
 
@@ -105,5 +106,22 @@ describe('DTO создания и правки (#817)', () => {
 
   it('правка без deputyIds не подставляет набор (частичность #492)', () => {
     expect(Object.keys(updateDepartmentSchema.parse({ name: 'Новое имя' }))).toEqual(['name']);
+  });
+});
+
+describe('управленческая структура — единственная (#1060)', () => {
+  it('создание: kind по умолчанию — management', () => {
+    expect(createDepartmentSchema.parse({ name: 'Новый отдел' }).kind).toBe('management');
+  });
+
+  it('создание: legal отклоняется', () => {
+    expect(createDepartmentSchema.safeParse({ name: 'Юр-отдел', kind: 'legal' }).success).toBe(
+      false,
+    );
+  });
+
+  it('запрос дерева: kind по умолчанию — management, legal отклоняется', () => {
+    expect(departmentTreeQuerySchema.parse({}).kind).toBe('management');
+    expect(departmentTreeQuerySchema.safeParse({ kind: 'legal' }).success).toBe(false);
   });
 });

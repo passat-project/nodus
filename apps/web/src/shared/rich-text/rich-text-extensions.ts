@@ -1,4 +1,5 @@
-import { Node, mergeAttributes, type Extensions } from '@tiptap/react';
+import { Extension, Node, mergeAttributes, type Extensions } from '@tiptap/react';
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { Placeholder } from '@tiptap/extensions';
@@ -128,6 +129,107 @@ export const NodusMention = Node.create({
   },
 });
 
+const FORMATTING_SHORTCUTS_KEY = new PluginKey('nodusFormattingShortcuts');
+
+/**
+ * Раскладконезависимые горячие клавиши форматирования (`Ctrl/Cmd + B/I/U/E/Shift+S`)
+ * и отмены/повтора (`Ctrl/Cmd + Z/Y`) по физическому `event.code` (#1308).
+ *
+ * ProseMirror сопоставляет `Mod-b`/`Mod-i`/`Mod-u` по символу `event.key`, поэтому на
+ * русской раскладке (`и`/`ш`/`г`) форматирование не срабатывало, а `Ctrl+U`/`Ctrl+I`
+ * уходили браузеру (исходный код / боковая панель с уводом фокуса).
+ */
+export const NodusFormattingShortcuts = Extension.create({
+  name: 'nodusFormattingShortcuts',
+
+  addProseMirrorPlugins() {
+    const editor = this.editor;
+    return [
+      new Plugin({
+        key: FORMATTING_SHORTCUTS_KEY,
+        props: {
+          handleKeyDown: (_view, event) => {
+            if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) {
+              return false;
+            }
+            // Ctrl+A / Ctrl+Ф: для одиночного параграфа выделяем строго границы текста
+            // (TextSelection), а не блок целиком (AllSelection), чтобы визуальное
+            // выделение и плавающая панель не растягивались на пустой хвост композера (#1310).
+            if (!event.shiftKey && event.code === 'KeyA') {
+              event.preventDefault();
+              if (!event.repeat) {
+                const { doc } = editor.state;
+                const first = doc.firstChild;
+                if (
+                  doc.childCount === 1 &&
+                  first?.type.name === 'paragraph' &&
+                  first.content.size > 0
+                ) {
+                  editor.view.dispatch(
+                    editor.state.tr.setSelection(
+                      TextSelection.create(doc, 1, 1 + first.content.size),
+                    ),
+                  );
+                } else {
+                  editor.commands.selectAll();
+                }
+              }
+              return true;
+            }
+            // При автоповторе (`event.repeat`) всё равно гасим событие (`preventDefault` + `true`),
+            // чтобы Ctrl+U/I не просачивались в браузер и в штатный `prosemirror-keymap`,
+            // но саму команду переключения марки не дублируем (#1308).
+            const toggleFormat = (): boolean => {
+              if (!event.shiftKey && event.code === 'KeyB') {
+                if (!event.repeat) editor.commands.toggleBold();
+                return true;
+              }
+              if (!event.shiftKey && event.code === 'KeyI') {
+                if (!event.repeat) editor.commands.toggleItalic();
+                return true;
+              }
+              if (!event.shiftKey && event.code === 'KeyU') {
+                if (!event.repeat) editor.commands.toggleUnderline();
+                return true;
+              }
+              if (!event.shiftKey && event.code === 'KeyE') {
+                if (!event.repeat) editor.commands.toggleCode();
+                return true;
+              }
+              if (event.shiftKey && event.code === 'KeyS') {
+                if (!event.repeat) editor.commands.toggleStrike();
+                return true;
+              }
+              return false;
+            };
+            if (toggleFormat()) {
+              event.preventDefault();
+              return true;
+            }
+            // Undo/Redo на нелатинской раскладке (на латинице работают штатные биндинги StarterKit).
+            if (!/^[zy]$/i.test(event.key)) {
+              if (!event.shiftKey && event.code === 'KeyZ') {
+                event.preventDefault();
+                editor.commands.undo();
+                return true;
+              }
+              if (
+                (event.shiftKey && event.code === 'KeyZ') ||
+                (!event.shiftKey && event.code === 'KeyY')
+              ) {
+                event.preventDefault();
+                editor.commands.redo();
+                return true;
+              }
+            }
+            return false;
+          },
+        },
+      }),
+    ];
+  },
+});
+
 export interface RichTextExtensionOptions {
   /** Профиль редактора: chat (компактный мессенджер) | document (задачи/проекты). */
   profile: 'chat' | 'document';
@@ -162,6 +264,7 @@ export function createRichTextExtensions({
     NodusUnderline,
     NodusTextColor,
     NodusHighlight,
+    NodusFormattingShortcuts,
     Placeholder.configure({ placeholder }),
   ];
 

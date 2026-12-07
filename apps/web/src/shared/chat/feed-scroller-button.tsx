@@ -1,6 +1,7 @@
-import { ArrowDownIcon } from 'lucide-react';
+import { ArrowDownIcon, ArrowUpIcon } from 'lucide-react';
 import { useRef, type RefObject } from 'react';
 import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 import { CountBadge } from '@nodus/ui/components/count-badge';
 import { MessageScrollerButton } from '@nodus/ui/components/message-scroller';
 
@@ -10,6 +11,7 @@ import {
   isMessageFullyVisible,
   scrollMessageIntoView,
 } from './scroll-jump.js';
+import type { UnreadThreadNavState } from './unread-thread-nav.js';
 import type { FeedWindowApi } from './use-feed-window.js';
 
 /**
@@ -37,12 +39,26 @@ import type { FeedWindowApi } from './use-feed-window.js';
  * preventDefault выключает встроенный мгновенный scrollToEnd примитива во
  * всех ветках — прокрутку в конец ведёт наша анимация.
  */
+/** Цифровой бейдж-счётчик непрочитанных по центру верхней кромки кнопки (#132, #236, #1195). */
+function UnreadCountBadge({ count }: { count: number }) {
+  if (count <= 0) return null;
+  return (
+    <span
+      data-slot="feed-unread-badge"
+      className="absolute left-1/2 top-0 z-10 -translate-x-1/2 -translate-y-1/2"
+    >
+      <CountBadge count={count} size="xs" tone="bubble" />
+    </span>
+  );
+}
+
 export function FeedScrollerButton({
   firstUnreadId = null,
   viewportRef,
   unreadCount = 0,
   onBeforeNavigate,
   feedWindow = null,
+  threadUnread = null,
 }: {
   /** Таргет стрелки без плашки (ленты каналов/тредов): id первого
    *  непрочитанного корня. В беседе цель берётся из DOM-якоря плашки. */
@@ -57,27 +73,48 @@ export function FeedScrollerButton({
   /** Механика окна ленты (#1134): цель вне окна DOM — перелёт ведёт таблица
    *  окна, окно следует за экраном. */
   feedWindow?: FeedWindowApi | null;
+  /** Режим канала (#1297): когда корневые посты прочитаны, но есть непрочитанные
+   *  обсуждения — кнопка видна даже внизу ленты, показывает направление к ближайшему
+   *  треду и счётчик непрочитанных обсуждений, а по клику перелетает и открывает тред. */
+  threadUnread?: UnreadThreadNavState | null;
 }) {
-  const content = (
-    <>
-      <ArrowDownIcon />
-      <span className="sr-only">{ui.chat.scrollToUnread}</span>
-      {unreadCount > 0 ? (
-        <span
-          data-slot="feed-unread-badge"
-          className="absolute left-1/2 top-0 z-10 -translate-x-1/2 -translate-y-1/2"
-        >
-          <CountBadge count={unreadCount} size="xs" tone="bubble" />
-        </span>
-      ) : null}
-    </>
-  );
   /** Живая граница непрочитанных — по рефу: `onBeforeNavigate` (синк плашки)
    *  перерисовывает хост ДО навигации, и замыкание клика держит устаревший id
    *  — уже прочитанное сообщение. С окном ленты клетка плашки может быть
    *  вне DOM, и запасная цель — именно эта строка. */
   const liveUnreadId = useRef(firstUnreadId);
   liveUnreadId.current = firstUnreadId;
+
+  // В канале при отсутствии непрочитанных корневых постов и наличии непрочитанных
+  // обсуждений кнопка активна всегда (даже у самого низа ленты, #1297).
+  if (!firstUnreadId && threadUnread && threadUnread.count > 0) {
+    return (
+      <Button
+        type="button"
+        variant="secondary"
+        size="icon-sm"
+        data-slot="message-scroller-button"
+        data-mode="unread-thread"
+        data-direction={threadUnread.direction}
+        data-active="true"
+        title={ui.chat.scrollToUnreadThread}
+        onClick={threadUnread.onNavigate}
+        className="absolute bottom-4 inset-s-1/2 -translate-x-1/2 border-border bg-background text-foreground transition-[translate,scale,opacity] duration-200 hover:bg-muted hover:text-foreground rtl:translate-x-1/2"
+      >
+        {threadUnread.direction === 'up' ? <ArrowUpIcon /> : <ArrowDownIcon />}
+        <span className="sr-only">{ui.chat.scrollToUnreadThread}</span>
+        <UnreadCountBadge count={threadUnread.count} />
+      </Button>
+    );
+  }
+
+  const content = (
+    <>
+      <ArrowDownIcon />
+      <span className="sr-only">{ui.chat.scrollToUnread}</span>
+      <UnreadCountBadge count={unreadCount} />
+    </>
+  );
   return (
     <MessageScrollerButton
       onClick={(event) => {

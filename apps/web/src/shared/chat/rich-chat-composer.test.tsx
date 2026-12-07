@@ -221,4 +221,52 @@ describe('ChatComposer — визуальный Tiptap v3 режим (#720)', ()
     const payload = onSubmit.mock.calls[0]![0] as ComposerSubmit;
     expect(payload.text).toContain(`@[Анна](user:${uid})`);
   });
+
+  it('при двух открытых композерах (канал + обсуждение) ввод текста не перекидывает фокус на соседнее поле (#1294)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(
+          'div',
+          null,
+          createElement(ChatComposer, {
+            placeholder: 'Новое сообщение в канал…',
+            focusId: `feed:${CONV}`,
+            conversationId: CONV,
+            onSubmit: vi.fn(),
+          }),
+          createElement(ChatComposer, {
+            placeholder: 'Ответить в обсуждении…',
+            focusId: `thread:root-1`,
+            conversationId: CONV,
+            onSubmit: vi.fn(),
+          }),
+        ),
+      ),
+    );
+
+    const feedBox = await screen.findByLabelText('Новое сообщение в канал…');
+    const threadBox = await screen.findByLabelText('Ответить в обсуждении…');
+    // После монтажа обоих композеров активен тред — сбрасываем счётчики фокуса до ввода.
+    expect(document.activeElement).toBe(threadBox);
+    const feedFocusSpy = vi.spyOn(feedBox, 'focus');
+    const threadFocusSpy = vi.spyOn(threadBox, 'focus');
+
+    fireEvent.paste(threadBox, {
+      clipboardData: {
+        files: [],
+        getData: (type: string) => (type === 'text/plain' ? 'Привет' : ''),
+      },
+    });
+    await waitFor(() =>
+      expect(useChatDrafts.getState().drafts['thread:root-1']?.text).toBe('Привет'),
+    );
+
+    // Набор текста не должен вызывать unregister/register и перебрасывать фокус в канал и обратно.
+    expect(feedFocusSpy).not.toHaveBeenCalled();
+    expect(threadFocusSpy).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(threadBox);
+  });
 });

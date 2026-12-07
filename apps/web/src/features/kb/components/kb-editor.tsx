@@ -21,6 +21,7 @@ import { KbEditorToolbar } from './kb-editor-toolbar.js';
 import { createKbSafeImageExtension } from './kb-safe-image-extension.js';
 import { detectKbSlashState, KbSlashMenu, type SlashMenuState } from './kb-slash-menu.js';
 import {
+  NodusFormattingShortcuts,
   NodusHighlight,
   NodusTextColor,
   NodusUnderline,
@@ -160,6 +161,7 @@ export function KbEditor({
       NodusUnderline,
       NodusTextColor,
       NodusHighlight,
+      NodusFormattingShortcuts,
       Table.configure({ resizable: false }),
       TableRow,
       TableHeader,
