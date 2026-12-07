@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/to
 
 import { useOfficeSession } from './api.js';
 import { FileViewerBody, useViewerRoute } from './file-viewer-body.jsx';
+import { consumeEscape, isEscapePassthrough } from '../lib/overlay-layers.js';
 import { useViewerStore } from './viewer-store.js';
 import { VideoPlayerView } from './video-player-view.js';
 import { shellPanelHeight } from '../desktop/desktop-bridge.js';
@@ -67,7 +68,7 @@ export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
     (event: KeyboardEvent) => {
       // Верхний слой (Radix-поповер/меню) уже погасил Esc — его ход первый:
       // иначе один Esc закрывал бы и меню, и весь просмотр.
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented && !isEscapePassthrough(event)) return;
       if (event.key === 'Escape') {
         // Полноэкранный режим гасит сначала сам браузер: Esc там — его
         // действие, страница может получить нажатие раньше. Закрывать
@@ -77,6 +78,7 @@ export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
         // Один Esc = один слой (канон, как у лайтбокса): гасим событие, чтобы
         // карточка сущности под плеером не закрылась тем же нажатием — первый
         // Esc закрывает только вьюер, второй уже карточку (#1021).
+        consumeEscape(event);
         event.preventDefault();
         event.stopPropagation();
         closeWithInvalidate();

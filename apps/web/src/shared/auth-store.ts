@@ -4,6 +4,7 @@ import type { AuthTokens, AuthUser } from '@nodus/contracts';
 import { api, ApiError } from './api-client.js';
 import { setCurrentUserId } from './lib/current-user-id.js';
 import { resetSessionState } from './session-reset.js';
+import { preloadAvatarImage, resetPreloadedAvatars } from './ui/avatar-preload.js';
 
 type AuthStatus = 'unknown' | 'authenticated' | 'anonymous';
 
@@ -62,10 +63,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // Атомарно: токен попадает в стор ВМЕСТЕ с карточкой me — упавший /auth/me
     // не оставляет «полувход» (токен без пользователя и статуса).
     const user = await api<AuthUser>('/auth/me', { bearer: tokens.accessToken });
+    preloadAvatarImage(user.avatarUrl);
     set({ status: 'authenticated', accessToken: tokens.accessToken, user });
   },
 
   updateProfile(patch) {
+    if (patch.avatarUrl) preloadAvatarImage(patch.avatarUrl);
     set((state) => (state.user ? { user: { ...state.user, ...patch } } : state));
   },
 
@@ -77,6 +80,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await api('/auth/logout', { method: 'POST', auth: false });
     } finally {
       set(ANONYMOUS);
+      resetPreloadedAvatars();
       resetSessionState(userId);
     }
   },
@@ -133,6 +137,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (!alive) return;
         try {
           const user = await api<AuthUser>('/auth/me');
+          preloadAvatarImage(user.avatarUrl);
           set({ status: 'authenticated', user });
         } catch (error) {
           if (isSessionDead(error)) {

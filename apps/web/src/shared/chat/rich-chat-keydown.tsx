@@ -4,6 +4,7 @@ import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 
+import { markEscapePassthrough } from '../lib/overlay-layers.js';
 import { useChatDrafts } from './chat-drafts.js';
 import { detectMentionQuery } from './composer-mentions.js';
 import { useForwardPending } from './forward-pending.js';
@@ -120,7 +121,7 @@ export function handleRichChatKeyDown(
   event: KeyboardEvent,
   ctx: RichChatKeyContext,
 ): boolean {
-  if (event.isComposing || event.keyCode === 229) return false;
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
 
   if (isNewlineShortcut(event)) {
     event.preventDefault();
@@ -213,6 +214,7 @@ export function handleRichChatKeyDown(
       store.cancelEdit(ctx.focusId);
       return true;
     }
+    markEscapePassthrough(event); // обходим принудительный preventDefault в prosemirror-view (#1311)
     return false;
   }
 

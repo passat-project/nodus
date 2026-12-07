@@ -37,6 +37,7 @@ import { useConversations, useConversationMessages, useThreadStates } from './ch
 import { canPostFeed } from './conversations.js';
 import { useFeedSubmit } from './use-feed-submit.js';
 import { useConversationHost } from './use-conversation-host.js';
+import { useChannelUnreadThreadNav } from './unread-thread-nav.js';
 
 /** Строка ленты канала — корневой пост (ответы треда в ленте не рисуются). */
 export const isFeedRoot = (message: ChatMessage): boolean =>
@@ -216,6 +217,17 @@ export function ChannelFeed({
     if (myLastReadSeq === null || (conversation?.unreadCount ?? 0) === 0) return null;
     return roots.find((m) => m.seq > myLastReadSeq && !m.deletedAt)?.id ?? null;
   }, [roots, myLastReadSeq, conversation?.unreadCount]);
+  // Навигация к непрочитанным обсуждениям канала (#1297): когда корневые посты
+  // прочитаны, кнопка снизу показывает стрелку в сторону ближайшего треда со счётчиком.
+  const unreadThreadNav = useChannelUnreadThreadNav({
+    conversationId,
+    roots,
+    threadStates,
+    openThreadId,
+    viewportRef,
+    feedWindow: windowApi,
+    onOpenThread,
+  });
 
   // Протокол хоста ленты: отправка/правка, submit окна вложений, ↑-правка
   // последнего своего поста — use-feed-submit.ts.
@@ -305,6 +317,7 @@ export function ChannelFeed({
               viewportRef={viewportRef}
               unreadCount={conversation?.unreadCount ?? 0}
               feedWindow={windowApi}
+              threadUnread={unreadThreadNav}
             />
           </MessageScroller>
         </MessageScrollerProvider>

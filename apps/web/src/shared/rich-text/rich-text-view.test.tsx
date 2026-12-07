@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -142,5 +145,24 @@ describe('RichTextView (расширенный безопасный Markdown + X
     const t1 = performance.now();
     render(<RichTextView markdown={unclosed} density="article" />);
     expect(performance.now() - t1).toBeLessThan(5000);
+  });
+
+  it('рендерит два маркера подряд внутри одного слова без пробела и без горизонтального padding (#1296)', () => {
+    const { container } = render(
+      <RichTextView markdown="{bg:yellow}при{/bg}{bg:green}вет{/bg}" density="chat" />,
+    );
+    const p = container.querySelector('p')!;
+    expect(p.textContent).toBe('привет');
+    const marks = Array.from(p.querySelectorAll('mark[data-rt-bg]'));
+    expect(marks).toHaveLength(2);
+    expect(marks[0]?.getAttribute('data-rt-bg')).toBe('yellow');
+    expect(marks[1]?.getAttribute('data-rt-bg')).toBe('green');
+    expect(marks[0]?.nextSibling).toBe(marks[1]);
+
+    // Регрессионный страж CSS: горизонтальный padding у маркеров создаёт «ложный пробел» на стыке.
+    const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), 'rich-text.css');
+    const css = readFileSync(cssPath, 'utf8');
+    expect(css).toMatch(/\[data-rt-bg='purple'\]\s*\{[^}]*padding:\s*0;/);
+    expect(css).not.toMatch(/\[data-rt-bg='purple'\]\s*\{[^}]*padding:\s*0\s+[1-9]/);
   });
 });

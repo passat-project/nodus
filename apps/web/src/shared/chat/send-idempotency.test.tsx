@@ -191,6 +191,35 @@ describe('useSendChatMessage — аватар темпа из справочни
     await settle();
   });
 
+  it('холодный вход без справочника: берёт avatarUrl текущего пользователя из auth-store (#1299)', async () => {
+    const settle = stubDelayedPost();
+    const { useAuthStore } = await import('../auth-store.js');
+    useAuthStore.setState({
+      status: 'authenticated',
+      accessToken: 'test',
+      user: {
+        id: ME,
+        email: 'me@nodus.by',
+        displayName: 'Я Сам',
+        permissions: [],
+        avatarUrl: '/avatars/from-me.png',
+      },
+    });
+
+    const client = makeClient();
+    const { result } = renderHook(() => useSendChatMessage(CONV), {
+      wrapper: makeWrapper(client),
+    });
+    act(() => {
+      result.current.mutate({ text: 'первое сообщение после F5' });
+    });
+
+    const temp = await tempInCache(client, (m) => m.author.avatarUrl === '/avatars/from-me.png');
+    expect(temp?.author.id).toBe(ME);
+
+    await settle();
+  });
+
   it('кэш справочника пуст (холодный вход) — avatarUrl null, как раньше', async () => {
     const settle = stubDelayedPost();
     const { useAuthStore } = await import('../auth-store.js');

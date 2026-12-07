@@ -6,6 +6,7 @@ import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { consumeEscape, isEscapePassthrough } from '../lib/overlay-layers.js';
 import { useInfiniteSentinel } from '../views/use-infinite-sentinel.js';
 import { DRAWER_WIDTH_TRANSITION } from '../ui/panel/drawer-motion.js';
 import { useFrameReady } from '../ui/use-frame-ready.js';
@@ -66,8 +67,9 @@ export function VaultWindow({
   useEffect(() => {
     if (!isOpen) return;
     function onKey(event: KeyboardEvent) {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || (event.defaultPrevented && !isEscapePassthrough(event))) return;
       if (useViewerStore.getState().target) return;
+      consumeEscape(event);
       event.preventDefault();
       onClose();
     }

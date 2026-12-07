@@ -95,24 +95,14 @@ export function RichChatField({
   const [editMention, setEditMention] = useState<MentionEditTarget | null>(null);
   const [editLabel, setEditLabel] = useState('');
 
-  const callbacksRef = useRef({
+  const liveCallbacks = {
     onChange,
     onSubmit,
     onPasteFiles,
     onEditLast,
-    hasReply,
-    hasEdit,
-    pendingForward,
-    stickerSuggest,
-    conversationId,
-    typingThreadRootId,
-    focusId,
-  });
-  callbacksRef.current = {
-    onChange,
-    onSubmit,
-    onPasteFiles,
-    onEditLast,
+    onEditorReady,
+    registerHandle,
+    onMentionOpenChange,
     hasReply,
     hasEdit,
     pendingForward,
@@ -121,25 +111,22 @@ export function RichChatField({
     typingThreadRootId,
     focusId,
   };
+  const callbacksRef = useRef(liveCallbacks);
+  callbacksRef.current = liveCallbacks;
 
   const syntheticText = mentionHit ? `@${mentionHit.query}` : '';
   const autocomplete = useMentionAutocomplete(conversationId, syntheticText, syntheticText.length);
   const mentionOpen = mentionHit !== null && mentionHit.start !== dismissedStart;
   const pickMentionRef = useRef<(index: number) => void>(() => {});
-  const mentionRef = useRef({
-    open: mentionOpen,
-    hit: mentionHit,
-    candidates: autocomplete.candidates,
-    active: autocomplete.active,
-    setActive: autocomplete.setActive,
-  });
-  mentionRef.current = {
+  const liveMention = {
     open: mentionOpen,
     hit: mentionHit,
     candidates: autocomplete.candidates,
     active: autocomplete.active,
     setActive: autocomplete.setActive,
   };
+  const mentionRef = useRef(liveMention);
+  mentionRef.current = liveMention;
 
   const extensions = useMemo(
     () => createRichTextExtensions({ profile: 'chat', placeholder }),
@@ -234,9 +221,10 @@ export function RichChatField({
   );
   pickMentionRef.current = pickMention;
 
+  // Сообщаем родителю о состоянии панели @-автокомплита без привязки к ссылке колбэка (#1294).
   useEffect(() => {
-    onMentionOpenChange?.(mentionOpen);
-  }, [mentionOpen, onMentionOpenChange]);
+    callbacksRef.current.onMentionOpenChange?.(mentionOpen);
+  }, [mentionOpen]);
 
   useEffect(() => {
     if (!editor || value === lastEmittedRef.current) return;
@@ -245,26 +233,36 @@ export function RichChatField({
     if (value.length > 0) editor.commands.focus('end');
   }, [editor, value]);
 
+  // Передаём экземпляр редактора и императивный handle родителю только при смене editor (#1294).
   useEffect(() => {
-    onEditorReady?.(editor);
+    callbacksRef.current.onEditorReady?.(editor);
     if (!editor) {
-      registerHandle?.(null);
+      callbacksRef.current.registerHandle?.(null);
       return;
     }
-    const dom = editor.view.dom;
-    if (registerFocusOwner) registerComposer(focusId, dom);
-    registerHandle?.({
+    callbacksRef.current.registerHandle?.({
       editor,
       insertText: (val) => editor.chain().focus().insertContent(val).run(),
       focus: () => editor.commands.focus('end'),
       dismissMention: () => setDismissedStart(mentionRef.current.hit?.start ?? null),
     });
     return () => {
-      if (registerFocusOwner) unregisterComposer(focusId, dom);
-      registerHandle?.(null);
-      onEditorReady?.(null);
+      callbacksRef.current.registerHandle?.(null);
+      callbacksRef.current.onEditorReady?.(null);
     };
-  }, [editor, focusId, onEditorReady, registerFocusOwner, registerHandle]);
+  }, [editor]);
+
+  // Регистрация «вечного курсора» зависит строго от editor/focusId/registerFocusOwner (#1294):
+  // нестабильные колбэки родителя при наборе текста не должны вызывать unregisterComposer
+  // и перебрасывать фокус в соседний композер (канал ↔ обсуждение).
+  useEffect(() => {
+    if (!editor || !registerFocusOwner) return;
+    const dom = editor.view.dom;
+    registerComposer(focusId, dom);
+    return () => {
+      unregisterComposer(focusId, dom);
+    };
+  }, [editor, focusId, registerFocusOwner]);
 
   useEffect(() => {
     if (!onGrownChange || !editor) return;

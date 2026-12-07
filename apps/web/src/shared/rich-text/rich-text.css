@@ -94,10 +94,22 @@
 .rt-bg-purple,
 [data-rt-bg='purple'] {
   color: inherit;
-  border-radius: 3px;
-  padding: 0 3px;
+  border-radius: 2px;
+  /* Без горизонтального padding (#1296): выделение слова двумя маркерами не раздвигает буквы. */
+  padding: 0;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
+}
+
+/* Бесшовный стык соседних маркеров внутри одного слова (#1296). */
+[data-rt-bg]:has(+ [data-rt-bg]) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+[data-rt-bg] + [data-rt-bg] {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
 }
 
 .rt-bg-gray,
