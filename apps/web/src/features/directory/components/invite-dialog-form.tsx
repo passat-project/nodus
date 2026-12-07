@@ -14,6 +14,7 @@ import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
 import { localDateStr, parseIsoDate } from '../../../shared/ui/date-time-grid.js';
 import { useCreateInvitation, usePositions } from '../api/directory-api.js';
 import { InviteAttributesSection } from './invite-attributes-section.js';
+import { mergeRefs } from './invite-dialog-refs.js';
 import { ReferenceCombobox } from './reference-combobox.js';
 
 type FieldKey =
@@ -55,16 +56,6 @@ function rateOf(value: string): number | null {
   if (trimmed.length === 0) return null;
   const parsed = Number(trimmed.replace(',', '.'));
   return Number.isFinite(parsed) ? parsed : null;
-}
-
-/** Свежие ссылки выбранного значения поверх прежних (имя до ответа сервера). */
-function mergeRefs(
-  base: readonly CustomFieldRef[],
-  picked?: readonly CustomFieldRef[],
-): CustomFieldRef[] {
-  const merged = new Map(base.map((ref) => [`${ref.kind}:${ref.id}`, ref]));
-  for (const ref of picked ?? []) merged.set(`${ref.kind}:${ref.id}`, ref);
-  return [...merged.values()];
 }
 
 /**

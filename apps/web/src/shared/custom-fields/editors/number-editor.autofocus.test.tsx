@@ -1,0 +1,105 @@
+// @vitest-environment jsdom
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { CustomFieldDefinition } from '@nodus/contracts';
+
+import { LinkEditor } from './link-editor.js';
+import { NumberEditor } from './number-editor.js';
+
+vi.mock('../../dictionaries/queries.js', () => ({
+  useDictionaryItems: () => ({ data: [] }),
+}));
+
+/**
+ * #815: форма приглашения отключает автофокус кастомных редакторов — иначе
+ * последний из многих атрибутов уводит скролл формы вниз. Остальные формы
+ * (карточка, окно атрибута) сохраняют прежний автофокус.
+ */
+
+const DEFINITION: CustomFieldDefinition = {
+  id: '00000000-0000-4000-9000-000000000041',
+  number: 201,
+  type: 'number',
+  name: 'Количество',
+  hint: null,
+  settings: { precision: 0 },
+  dictionary: null,
+  defaultValue: null,
+  defaultRefs: [],
+  reportIndexed: false,
+  isCompany: false,
+  companyValue: null,
+  bindings: {
+    processTypeIds: [],
+    projectTypeIds: [],
+    nodeKindIds: [],
+    employeeCard: true,
+  },
+  requiredOnInvite: true,
+  sortOrder: 0,
+  createdAt: '2026-12-01T00:00:00.000Z',
+  updatedAt: '2026-12-01T00:00:00.000Z',
+};
+
+const LINK_DEFINITION: CustomFieldDefinition = {
+  ...DEFINITION,
+  id: '00000000-0000-4000-9000-000000000042',
+  number: 202,
+  type: 'link',
+  name: 'Ссылка',
+  settings: {},
+};
+
+function editor(autoFocus?: boolean) {
+  return (
+    <NumberEditor
+      definition={DEFINITION}
+      value={undefined}
+      refs={[]}
+      disabled={false}
+      variant="form"
+      autoFocus={autoFocus}
+      onCommit={vi.fn()}
+    />
+  );
+}
+
+function linkEditor(autoFocus?: boolean) {
+  return (
+    <LinkEditor
+      definition={LINK_DEFINITION}
+      value={undefined}
+      refs={[]}
+      disabled={false}
+      variant="form"
+      autoFocus={autoFocus}
+      onCommit={vi.fn()}
+    />
+  );
+}
+
+afterEach(cleanup);
+
+describe('NumberEditor autoFocus (#815)', () => {
+  it('autoFocus=false не забирает фокус при монтировании', () => {
+    render(editor(false));
+    const input = screen.getByLabelText(DEFINITION.name);
+    expect(document.activeElement).not.toBe(input);
+  });
+
+  it('по умолчанию форма фокусирует поле', async () => {
+    render(editor());
+    const input = screen.getByLabelText(DEFINITION.name);
+    await waitFor(() => expect(document.activeElement).toBe(input));
+  });
+
+  it('LinkEditor: autoFocus=false не забирает фокус, по умолчанию — фокусирует', async () => {
+    render(linkEditor(false));
+    const input = screen.getByLabelText(LINK_DEFINITION.name);
+    expect(document.activeElement).not.toBe(input);
+    cleanup();
+    render(linkEditor());
+    const focused = screen.getByLabelText(LINK_DEFINITION.name);
+    await waitFor(() => expect(document.activeElement).toBe(focused));
+  });
+});

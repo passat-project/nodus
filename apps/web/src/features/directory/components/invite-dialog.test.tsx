@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+/* eslint-disable nodus-internal/max-lines-warn -- Диалог приглашения #815: форма, обязательные атрибуты и серверные ошибки — один связный набор с общими моками и фикстурами; разделение потребовало бы дублировать setup. */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
@@ -252,6 +253,38 @@ describe('InviteDialog (#101)', () => {
     expect(await screen.findByText(ui.customFields.requiredField)).toBeTruthy();
     expect(await screen.findByText(errorMessages[ErrorCode.CUSTOM_FIELD_REQUIRED])).toBeTruthy();
     expect(attributeDefinitions.refetch).toHaveBeenCalled();
+  });
+
+  it('ошибка значения атрибута — под полем и снимается при правке', async () => {
+    attributeDefinitions.data = [REQUIRED_FIELD];
+    createInvitation.mutateAsync.mockRejectedValue(
+      new ApiError(ErrorCode.CUSTOM_FIELD_VALUE_INVALID, 'Invalid', 422, {
+        issues: [{ fieldId: REQUIRED_FIELD_ID, reason: 'invalid', message: 'bad value' }],
+      }),
+    );
+
+    render(<InviteDialog open onOpenChange={() => undefined} initialDepartmentId={DEPARTMENT_A} />);
+    fillRequired();
+    const field = await screen.findByLabelText(REQUIRED_FIELD.name);
+    fireEvent.change(field, { target: { value: 'Ведущий юрист' } });
+    fireEvent.blur(field);
+    await waitFor(() =>
+      expect(
+        (screen.getByRole('button', { name: ui.employees.inviteSubmit }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+    fireEvent.click(screen.getByRole('button', { name: ui.employees.inviteSubmit }));
+
+    expect(await screen.findByText(ui.customFields.issues.invalid)).toBeTruthy();
+    expect(
+      await screen.findByText(errorMessages[ErrorCode.CUSTOM_FIELD_VALUE_INVALID]),
+    ).toBeTruthy();
+
+    fireEvent.change(field, { target: { value: 'Главный юрист' } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(screen.queryByText(ui.customFields.issues.invalid)).toBeNull());
+    expect(screen.queryByText(errorMessages[ErrorCode.CUSTOM_FIELD_VALUE_INVALID])).toBeNull();
   });
 
   it('без звёздочек и клиентских «Укажите фамилию»: сигнал — неактивная «Далее»', () => {
