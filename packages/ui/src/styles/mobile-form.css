@@ -197,18 +197,20 @@
 
   /* Композер чата и ассистента (#1283): кнопки ровно 44px по высоте и компактные
      по ширине (38px), чтобы на 360px поле ввода помещало плейсхолдер в 1 строку;
+     без `>` — кнопка стикеров внутри `<span className="contents">` получает тот же
+     размер 38×44px и ту же иконку 21×21px, что скрепка, молния и микрофон;
      текст и курсор выровнены строго по вертикальному центру кнопок (11+22+11=44px). */
   html:not([data-desktop-shell])
     [data-mobile-keyboard-safe]
     [data-composer-row]
-    > :is(button, [role='button']) {
+    :is(button, [role='button']):not([data-compact-btn]) {
     min-width: 38px;
     min-height: 44px;
   }
   html:not([data-desktop-shell])
     [data-mobile-keyboard-safe]
     [data-composer-row]
-    > :is(button, [role='button'])
+    :is(button, [role='button']):not([data-compact-btn])
     > svg {
     width: 21px;
     height: 21px;

@@ -4,14 +4,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { useMobileLayerHistory } from './mobile-layer-history.js';
 
+interface MockState {
+  nodusOverlay?: boolean;
+  nodusOverlayDepth?: number;
+}
+
 interface MockLoc {
   href: string;
-  state: { nodusOverlay?: boolean };
+  state: MockState;
 }
 
 type Sub = (arg: { location: MockLoc; action: { type: string } }) => void;
 
-/** Мини-история роутера для проверки перехвата системной кнопки «Назад» шторками. */
+/** Мини-история роутера с поддержкой `push`, `back` и `go(-delta)` для многоуровневых шторок. */
 function createMockHistory(initialHref = '/tasks') {
   const subs = new Set<Sub>();
   const stack: MockLoc[] = [{ href: initialHref, state: {} }];
@@ -19,7 +24,10 @@ function createMockHistory(initialHref = '/tasks') {
     get location() {
       return stack[stack.length - 1]!;
     },
-    push: vi.fn((href: string, state: { nodusOverlay?: boolean }) => {
+    get depth() {
+      return stack.length;
+    },
+    push: vi.fn((href: string, state: MockState) => {
       stack.push({ href, state });
     }),
     flush: vi.fn(),
@@ -27,6 +35,12 @@ function createMockHistory(initialHref = '/tasks') {
       if (stack.length > 1) stack.pop();
       const loc = stack[stack.length - 1]!;
       subs.forEach((fn) => fn({ location: loc, action: { type: 'BACK' } }));
+    }),
+    go: vi.fn((delta: number) => {
+      const steps = Math.max(0, Math.min(stack.length - 1, -delta));
+      for (let i = 0; i < steps; i += 1) stack.pop();
+      const loc = stack[stack.length - 1]!;
+      subs.forEach((fn) => fn({ location: loc, action: { type: 'GO' } }));
     }),
     navigateAway: (href: string) => {
       stack.push({ href, state: {} });
@@ -52,6 +66,15 @@ function LayerHost({ enabled = true }: { enabled?: boolean }) {
   return null;
 }
 
+/** Создаёт и добавляет в DOM шторку/диалог Radix. */
+function mountLayer(slot: 'sheet-content' | 'dialog-content' = 'sheet-content'): HTMLDivElement {
+  const el = document.createElement('div');
+  el.setAttribute('data-slot', slot);
+  el.dataset.state = 'open';
+  document.body.appendChild(el);
+  return el;
+}
+
 describe('useMobileLayerHistory', () => {
   afterEach(() => {
     cleanup();
@@ -60,66 +83,95 @@ describe('useMobileLayerHistory', () => {
     vi.restoreAllMocks();
   });
 
-  it('пушит защитную запись при открытии шторки, закрывает её по Escape при BACK и откатывает при программном закрытии', async () => {
+  it('для вложенных шторок (Фильтры → Согласующие) пушит 2 записи и по «Назад» закрывает их строго по очереди без повторных pushState', async () => {
     vi.useFakeTimers();
     historyRef.current = createMockHistory('/tasks');
     render(<LayerHost enabled />);
 
-    const dialog = document.createElement('div');
-    dialog.setAttribute('data-slot', 'dialog-content');
-    dialog.dataset.state = 'open';
-    document.body.appendChild(dialog);
-
+    // Слой 1: открываются «Фильтры».
+    const filters = mountLayer('sheet-content');
     await act(async () => {
       await Promise.resolve();
-      vi.advanceTimersByTime(10);
     });
-
-    expect(historyRef.current.push).toHaveBeenCalledWith(
-      '/tasks',
-      expect.objectContaining({ nodusOverlay: true }),
+    expect(historyRef.current.push).toHaveBeenCalledTimes(1);
+    expect(historyRef.current.location.state).toEqual(
+      expect.objectContaining({ nodusOverlay: true, nodusOverlayDepth: 1 }),
     );
-    expect(historyRef.current.flush).toHaveBeenCalledTimes(1);
 
-    // Системная кнопка «Назад» отправляет Escape для закрытия активного слоя.
-    const onKeyDown = vi.fn();
+    // Слой 2: поверх «Фильтров» открываются «Согласующие».
+    const approvers = mountLayer('sheet-content');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(historyRef.current.push).toHaveBeenCalledTimes(2);
+    expect(historyRef.current.location.state).toEqual(
+      expect.objectContaining({ nodusOverlay: true, nodusOverlayDepth: 2 }),
+    );
+
+    // Имитация Radix DismissableLayer: каждый Escape закрывает ровно верхнюю шторку.
+    const layers = [filters, approvers];
+    const onKeyDown = vi.fn((e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        const top = layers.pop();
+        if (top) top.dataset.state = 'closed';
+      }
+    });
     document.addEventListener('keydown', onKeyDown);
-    act(() => {
-      historyRef.current.back();
-    });
-    expect(onKeyDown).toHaveBeenCalledWith(expect.objectContaining({ key: 'Escape' }));
-    document.removeEventListener('keydown', onKeyDown);
 
-    // Снова ставим защитную запись и закрываем шторку программно — запись должна откатиться.
+    // 1-е «Назад»: закрываются только «Согласующие», новых pushState НЕ делается!
     await act(async () => {
-      vi.advanceTimersByTime(10);
-    });
-    const backBefore = historyRef.current.back.mock.calls.length;
-    dialog.dataset.state = 'closed';
-    await act(async () => {
+      historyRef.current.back();
       await Promise.resolve();
       vi.advanceTimersByTime(10);
     });
-    expect(historyRef.current.back.mock.calls.length).toBeGreaterThan(backBefore);
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+    expect(approvers.dataset.state).toBe('closed');
+    expect(filters.dataset.state).toBe('open');
+    expect(historyRef.current.push).toHaveBeenCalledTimes(2);
+    expect(historyRef.current.location.state.nodusOverlayDepth).toBe(1);
+
+    // 2-е «Назад»: закрываются «Фильтры», вкладка остаётся на исходной странице.
+    await act(async () => {
+      historyRef.current.back();
+      await Promise.resolve();
+      vi.advanceTimersByTime(10);
+    });
+    expect(onKeyDown).toHaveBeenCalledTimes(2);
+    expect(filters.dataset.state).toBe('closed');
+    expect(historyRef.current.depth).toBe(1);
+    document.removeEventListener('keydown', onKeyDown);
   });
 
-  it('снимает защиту при переходе на другой URL и ничего не делает при enabled=false', async () => {
+  it('откатывает лишние записи при программном закрытии сразу двух шторок и сбрасывает стек при уходе на другой URL', async () => {
     vi.useFakeTimers();
     historyRef.current = createMockHistory('/chat');
-    const { rerender } = render(<LayerHost enabled={false} />);
-    const sheet = document.createElement('div');
-    sheet.setAttribute('data-slot', 'sheet-content');
-    document.body.appendChild(sheet);
+    render(<LayerHost enabled />);
+
+    const layer1 = mountLayer('dialog-content');
+    const layer2 = mountLayer('sheet-content');
     await act(async () => {
-      vi.advanceTimersByTime(10);
+      await Promise.resolve();
     });
-    expect(historyRef.current.push).not.toHaveBeenCalled();
+    expect(historyRef.current.depth).toBe(3);
 
-    rerender(<LayerHost enabled />);
-    expect(historyRef.current.push).toHaveBeenCalledTimes(1);
-
+    // Закрываем обе шторки кнопкой «Готово» — одним history.go(-2) возвращаемся на корень без Escape.
     const onKeyDown = vi.fn();
     document.addEventListener('keydown', onKeyDown);
+    layer1.dataset.state = 'closed';
+    layer2.dataset.state = 'closed';
+    await act(async () => {
+      await Promise.resolve();
+      vi.advanceTimersByTime(10);
+    });
+    expect(historyRef.current.go).toHaveBeenCalledWith(-2);
+    expect(historyRef.current.depth).toBe(1);
+    expect(onKeyDown).not.toHaveBeenCalled();
+
+    // Открываем шторку и уходим на другой маршрут — стек сбрасывается без Escape.
+    mountLayer('sheet-content');
+    await act(async () => {
+      await Promise.resolve();
+    });
     act(() => {
       historyRef.current.navigateAway('/tasks');
     });

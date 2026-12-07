@@ -52,6 +52,7 @@ import { NodeRail } from './node-rail.js';
 import { MobileBottomNav } from './mobile-bottom-nav.js';
 import { MobileTopBar } from './mobile-top-bar.js';
 import { useMobileSearchNavigation } from './mobile-search-navigation.js';
+import { useMobileExitGuard } from './mobile-exit-guard.js';
 import { useMobileLayerHistory } from './mobile-layer-history.js';
 import { useMobileTabSwipes } from './mobile-tab-swipes.js';
 import { useMobileSheetGestures } from './mobile-sheet-gestures.js';
@@ -90,6 +91,7 @@ export function AppShell() {
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isMobile = useIsMobile();
+  useMobileExitGuard(isMobile);
   useMobileLayerHistory(isMobile);
   useMobileTabSwipes(isMobile);
   useMobileSheetGestures(isMobile);

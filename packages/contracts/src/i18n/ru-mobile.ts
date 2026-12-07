@@ -11,6 +11,7 @@ export const mobileStrings = {
     letters: 'Письма',
     chat: 'Чаты',
     menu: 'Меню',
+    backAgainToExit: 'Нажмите «Назад» ещё раз, чтобы выйти',
   },
   /** Мобильное меню (5-я вкладка). */
   menu: {
