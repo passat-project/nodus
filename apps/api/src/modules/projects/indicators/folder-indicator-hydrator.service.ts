@@ -10,6 +10,7 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
+import { collectFormulaRegistryLookupIds } from '../../../core/lists/registry-ast.helper.js';
 import {
   REGISTRY_READER,
   type RegistryReader,
@@ -91,9 +92,24 @@ export class FolderIndicatorHydratorService {
     if (canManageSetup && canManageWorkflow) return [...kinds];
     const hidden = await this.hiddenIndicatorIds(user, kinds);
     if (canManageSetup) {
+      // Редактору без `workflow.manage` скрываем показатели закрытых реестров и маскируем
+      // внутренности действий, которые ссылаются на недоступные ему реестры.
+      const forbiddenActionRegIds = await this.forbiddenActionRegistryIds(user, kinds);
       return kinds.map((kind) => ({
         ...kind,
         indicators: (kind.indicators ?? []).filter((ind) => !hidden.has(ind.id)),
+        actions: (kind.actions ?? []).map((action) =>
+          actionReferencesAnyRegistry(action, forbiddenActionRegIds)
+            ? {
+                id: action.id,
+                name: action.name,
+                display: action.display,
+                sortOrder: action.sortOrder,
+                rules: { deciders: [], conditions: [], validators: [], steps: [] },
+                form: { enabled: false, fields: [], comment: 'hidden' as const },
+              }
+            : action,
+        ),
       }));
     }
     return kinds.map((kind) => ({
@@ -177,4 +193,63 @@ export class FolderIndicatorHydratorService {
     }
     return result;
   }
+
+  /** Множество id реестров из действий видов папок, на которые у пользователя нет права просмотра. */
+  private async forbiddenActionRegistryIds(
+    user: AuthUser,
+    kinds: readonly NodeKind[],
+  ): Promise<Set<string>> {
+    const regIds = new Set<string>();
+    for (const kind of kinds) {
+      for (const action of kind.actions ?? []) {
+        collectActionRegistryIds(action, regIds);
+      }
+    }
+    if (regIds.size === 0) return new Set();
+    if (!this.registries?.canViewRegistry) return regIds;
+    const forbidden = new Set<string>();
+    await Promise.all(
+      [...regIds].map(async (registryId) => {
+        if (!(await this.registries!.canViewRegistry(registryId, user))) {
+          forbidden.add(registryId);
+        }
+      }),
+    );
+    return forbidden;
+  }
+}
+
+/** Собирает все `registryId`, упомянутые в действии папки (шаги, `registry_rows`, `registry_lookup`). */
+function collectActionRegistryIds(
+  action: NonNullable<NodeKind['actions']>[number],
+  out: Set<string>,
+): void {
+  for (const step of action.rules.steps ?? []) {
+    if (step.kind === 'add_registry_row') out.add(step.registryId);
+  }
+  for (const cond of action.rules.conditions ?? []) {
+    if (cond.kind === 'records' && cond.query.subject.kind === 'registry_rows') {
+      out.add(cond.query.subject.registryId);
+    }
+  }
+  for (const val of action.rules.validators ?? []) {
+    if (val.kind === 'records' && val.query.subject.kind === 'registry_rows') {
+      out.add(val.query.subject.registryId);
+    }
+  }
+  collectFormulaRegistryLookupIds(action, out);
+}
+
+/** Проверяет, ссылается ли действие папки на какой-либо из запрещённых реестров. */
+function actionReferencesAnyRegistry(
+  action: NonNullable<NodeKind['actions']>[number],
+  forbidden: ReadonlySet<string>,
+): boolean {
+  if (forbidden.size === 0) return false;
+  const ids = new Set<string>();
+  collectActionRegistryIds(action, ids);
+  for (const id of ids) {
+    if (forbidden.has(id)) return true;
+  }
+  return false;
 }

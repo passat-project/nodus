@@ -221,12 +221,34 @@ export class WorkflowEditorService {
         plan,
         tx,
       );
-      const gaps = missingMigrations(plan);
+      // Для маршрута проекта без `project.view_secret` требуем указать целевую стадию
+      // переноса для ЛЮБОЙ удаляемой стадии (без оракула числа/наличия секретных проектов)
+      // и возвращаем в ошибке только видимый счётчик (`visibleCounts`).
+      const hideSecretProjectCounts =
+        category === 'project' && !user.permissions.includes(Permission.PROJECT_VIEW_SECRET);
+      const gaps = hideSecretProjectCounts
+        ? plan.stageArchives
+            .filter((a) => !body.migrations.some((m) => m.fromStageId === a.stageId))
+            .map((a) => ({ stageId: a.stageId, taskCount: 0 }))
+        : missingMigrations(plan);
       if (gaps.length > 0) {
+        const stages = hideSecretProjectCounts
+          ? await (async () => {
+              const visibleCounts = await this.adapters.get(category).countByStages(
+                gaps.map((g) => g.stageId),
+                tx,
+                user,
+              );
+              return gaps.map((g) => ({
+                stageId: g.stageId,
+                taskCount: visibleCounts[g.stageId] ?? 0,
+              }));
+            })()
+          : gaps;
         throw new DomainException(
           ErrorCode.WORKFLOW_MIGRATION_REQUIRED,
           'Archived stages still have tasks',
-          { stages: gaps },
+          { stages },
         );
       }
 

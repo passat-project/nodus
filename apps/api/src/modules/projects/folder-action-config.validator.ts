@@ -128,6 +128,9 @@ export async function assertNodeKindRegistriesAllowed(
       if (step.kind === 'add_registry_row') {
         checks.push({ registryId: step.registryId, action: 'create' });
       }
+      if ('target' in step && step.target) {
+        inspectSubject(step.target.subject, step.target.where);
+      }
       if ('condition' in step && step.condition && step.condition.kind === 'records') {
         inspectSubject(step.condition.query.subject, step.condition.query.where);
       }

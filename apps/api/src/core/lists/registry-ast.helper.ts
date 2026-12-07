@@ -1,14 +1,19 @@
 import { customFieldIdOfKey, type WorkflowStep } from '@nodus/contracts';
 
-/** Максимальная глубина обхода JSON/AST формул для защиты от переполнения стека. */
-const MAX_AST_DEPTH = 40;
+import { DomainException } from '../errors/domain-exception.js';
+
+/** Максимальная глубина обхода JSON/AST формул: с запасом выше вложенности документа; при превышении — fail-closed. */
+const MAX_AST_DEPTH = 128;
 
 /**
  * Рекурсивно собирает все `registryId` из узлов `registry_lookup` (ВПР) в произвольном
  * фрагменте документа маршрута, действий, показателей или формул привязок (#636, #856).
  */
 export function collectFormulaRegistryLookupIds(node: unknown, out: Set<string>, depth = 0): void {
-  if (depth > MAX_AST_DEPTH || node === null || typeof node !== 'object') return;
+  if (depth > MAX_AST_DEPTH) {
+    throw DomainException.forbidden('Formula nesting depth exceeds security inspection limit');
+  }
+  if (node === null || typeof node !== 'object') return;
   if (Array.isArray(node)) {
     for (const item of node) collectFormulaRegistryLookupIds(item, out, depth + 1);
     return;

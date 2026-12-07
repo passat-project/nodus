@@ -212,13 +212,16 @@ function selectionHost(selection: RecordSelection, ctx: StepCheckContext): Formu
       return 'node';
     case 'replies':
       return 'letter';
+    case 'registry_rows':
+      return 'registry_row';
     case 'ref_field': {
       const fieldId = customFieldIdOfKey(selection.subject.field);
       const definition = fieldId !== null ? ctx.definitionsById.get(fieldId) : undefined;
       if (
         definition?.type === 'letter' ||
         definition?.type === 'project' ||
-        definition?.type === 'node'
+        definition?.type === 'node' ||
+        definition?.type === 'registry_row'
       ) {
         return definition.type;
       }

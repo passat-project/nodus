@@ -131,8 +131,12 @@ export function collectWorkflowRegistryRefs(source: {
       if ('condition' in step && step.condition) {
         collectConditions([step.condition as WorkflowCondition], owner);
       }
-      if (step.kind === 'for_each') {
+      // Любой шаг с выборкой цели (`for_each`, `set_fields`, `transition`, `set_participants`,
+      // `link_records`) обязан пройти проверку реестров, `ref_field` и `ind.<id>` в `target.where`.
+      if ('target' in step && step.target) {
         inspectSubject(step.target.subject, step.target.where, owner);
+      }
+      if (step.kind === 'for_each') {
         collectSteps(step.steps, owner);
       } else if (
         step.kind === 'add_registry_row' ||
