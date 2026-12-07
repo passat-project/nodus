@@ -52,6 +52,10 @@
     border-radius: 16px 16px 0 0;
     background: var(--popover);
   }
+  /* При выделенном скролл-теле внешний лист не скроллится — шапка и футер не дёргаются на клавиатуре (#1283). */
+  html:not([data-desktop-shell]) [data-mobile-form]:has([data-mobile-form-body]) {
+    overflow-y: hidden;
+  }
   /* Диалоги без явного data-mobile-form-body сохраняют безопасные поля и отступ снизу. */
   html:not([data-desktop-shell])
     [data-mobile-form]:not(:has([data-mobile-form-body])):not(:has([data-slot='dialog-footer'])) {
@@ -193,6 +197,14 @@
     :is(input, textarea) {
     min-height: 48px;
     font-size: 16px;
+  }
+
+  /* Запас при автоскролле поля ввода в шторках и формах, чтобы не прилипало к клавиатуре и футеру (#1283). */
+  html:not([data-desktop-shell])
+    :is([data-mobile-form], [data-slot='sheet-content'])
+    :is(input, textarea, select, [contenteditable='true']) {
+    scroll-margin-top: 24px;
+    scroll-margin-bottom: 96px;
   }
 
   /* Композер чата и ассистента (#1283): кнопки ровно 44px по высоте и компактные
