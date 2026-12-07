@@ -208,7 +208,7 @@ function isEntryPaused(entry: TimeEntry, timer: RunningTimer | null | undefined)
   return timer?.entryId === entry.id && timer.state === 'paused';
 }
 
-function TimeLog({ task }: { task: TaskDetail }) {
+export function TimeLog({ task, autoFocus = true }: { task: TaskDetail; autoFocus?: boolean }) {
   const meId = useAuthStore((s) => s.user?.id);
   const query = useTimeEntries(task.id);
   const add = useAddTimeEntry(task.id);
@@ -244,7 +244,7 @@ function TimeLog({ task }: { task: TaskDetail }) {
               if (submitAttempted) setSubmitAttempted(false);
             }}
             error={fieldError}
-            autoFocus
+            autoFocus={autoFocus}
           />
           <div className="flex items-center justify-end">
             <Button size="sm" type="submit" disabled={!draft.amount.trim() || add.isPending}>

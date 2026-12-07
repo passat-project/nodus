@@ -42,6 +42,9 @@ const USERS = [
   },
 ] as const;
 
+const device = vi.hoisted(() => ({ mobile: false }));
+vi.mock('../../../shared/lib/use-mobile.js', () => ({ useIsMobile: () => device.mobile }));
+
 vi.mock('../api/chat-api.js', () => ({
   useCreateConversation: () => ({ mutate: vi.fn(), isPending: false }),
 }));
@@ -80,5 +83,32 @@ describe('ChatCreateDialog: участники (#1013)', () => {
 
     fireEvent.change(search, { target: { value: 'Иван' } });
     expect(screen.getByText('Иван Петров')).toBeTruthy();
+  });
+
+  it('на телефоне выбирает участников отдельным шагом: отмена не добавляет человека, готово сохраняет выбор и название', () => {
+    device.mobile = true;
+    try {
+      mount();
+      fireEvent.change(screen.getByLabelText(ui.chat.chatTitlePlaceholder), {
+        target: { value: 'Рабочий чат' },
+      });
+      const enter = () =>
+        fireEvent.click(screen.getByRole('button', { name: ui.chat.membersAddMore }));
+      enter();
+      expect(screen.queryByText('Анна Ночная')).toBeNull();
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Петр' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Иван Петров' }));
+      fireEvent.click(screen.getByRole('button', { name: ui.common.cancel }));
+      expect(screen.queryByText('Иван Петров')).toBeNull();
+      enter();
+      fireEvent.click(screen.getByRole('button', { name: 'Иван Петров' }));
+      fireEvent.click(screen.getByRole('button', { name: /Готово/ }));
+      expect(screen.getByText('Иван Петров')).toBeTruthy();
+      expect((screen.getByLabelText(ui.chat.chatTitlePlaceholder) as HTMLInputElement).value).toBe(
+        'Рабочий чат',
+      );
+    } finally {
+      device.mobile = false;
+    }
   });
 });

@@ -8,174 +8,106 @@ import type { MobileTaskCardProps } from './mobile-task-card.js';
 import { MobileTaskCard } from './mobile-task-card.js';
 
 vi.mock('./task-card-data-panel.js', () => ({
-  TaskCardDataPanel: ({
-    onToggleBranch,
-    onOpenChat,
-  }: {
-    onToggleBranch: () => void;
-    onOpenChat?: () => void;
-  }) => {
+  TaskCardDataPanel: () => {
     const host = useViewerHost();
     return (
-      <div data-testid="task-data">
-        <button type="button" onClick={onToggleBranch}>
-          open-branch
-        </button>
-        {onOpenChat ? (
-          <button type="button" onClick={onOpenChat}>
-            open-chat
-          </button>
-        ) : null}
-        <button
-          type="button"
-          onClick={() =>
-            host.open({
-              fileId: 'f1',
-              name: 'doc.pdf',
-              mime: 'application/pdf',
-              size: 10,
-              url: null,
-            })
-          }
-        >
-          open-file
-        </button>
-      </div>
+      <button
+        type="button"
+        onClick={() =>
+          host.open({ fileId: 'f1', name: 'doc.pdf', mime: 'application/pdf', size: 10, url: null })
+        }
+      >
+        open-file
+      </button>
     );
   },
 }));
 vi.mock('./task-branch-drawer.js', () => ({
-  TaskBranchDrawer: ({
-    onNavigate,
-    onClose,
-  }: {
-    onNavigate: (id: string) => void;
-    onClose: () => void;
-  }) => (
-    <div data-testid="task-branch">
-      <button type="button" onClick={() => onNavigate('t-next')}>
-        nav-next
-      </button>
-      <button type="button" onClick={onClose}>
-        close-branch
-      </button>
-    </div>
-  ),
+  TaskBranchDrawer: () => <div data-testid="branch" />,
 }));
 vi.mock('./task-about-drawer.js', () => ({
-  TaskAboutDrawer: ({ onClose }: { onClose: () => void }) => (
-    <div data-testid="task-about">
-      <button type="button" onClick={onClose}>
-        close-about
-      </button>
-    </div>
+  TaskAboutDrawer: ({ onClose }: { onClose?: () => void }) => (
+    <div data-testid="about" data-closable={onClose ? 'yes' : 'no'} />
   ),
 }));
-vi.mock('./task-card-side-tabs.js', () => ({
-  TaskCardSideTabs: ({
-    groupMin,
-    collapsedGroupId,
-    onToggleAbout,
-  }: {
-    groupMin: () => number;
-    collapsedGroupId: string | null;
-    onToggleAbout: () => void;
-  }) => (
-    <div data-testid="task-chat" data-min={groupMin()} data-collapsed={collapsedGroupId ?? ''}>
-      <button type="button" onClick={onToggleAbout}>
-        toggle-about
-      </button>
-    </div>
+vi.mock('./task-discussion.js', () => ({ TaskDiscussion: () => <div data-testid="chat" /> }));
+vi.mock('./mobile-task-timer.js', () => ({ MobileTaskTimer: () => <div data-testid="timer" /> }));
+vi.mock('../../../shared/card-tabs/card-source-tab-body.js', () => ({
+  CardSourceTabBody: ({ tab }: { tab: { id: string } }) => <div data-testid={`source-${tab.id}`} />,
+}));
+vi.mock('../../../shared/files/file-viewer-body.js', () => ({
+  FileViewerBody: ({ target }: { target: { name: string } }) => (
+    <div data-testid="file">{target.name}</div>
   ),
 }));
 
-/** Тесты мобильной раскладки карточки задачи (#1283). */
+/** Мобильная карточка задачи (#1283): одна полоса вкладок без вложенных областей. */
 describe('MobileTaskCard', () => {
   afterEach(cleanup);
 
   function makeProps(overrides: Partial<MobileTaskCardProps> = {}): MobileTaskCardProps {
+    const subtasks = { id: 'subtasks' };
     return {
-      task: { id: 't-1', title: 'Задача 1' } as unknown as TaskDetail,
+      task: { id: 't-1', title: 'Задача 1', subtasks: [] } as unknown as TaskDetail,
       taskId: 't-1',
       rootId: 't-1',
-      layout: {} as MobileTaskCardProps['layout'],
+      layout: { blockVisible: () => true } as unknown as MobileTaskCardProps['layout'],
       showChat: true,
       showBranch: true,
       canBack: false,
       onNavigateInCard: vi.fn(),
       onNavigateBack: vi.fn(),
       tabHost: {} as MobileTaskCardProps['tabHost'],
-      sourceTabs: {} as MobileTaskCardProps['sourceTabs'],
+      sourceTabs: {
+        tabDefs: [{ id: 'src-1', label: 'Подзадачи' }],
+        byRuntimeId: new Map([['src-1', { tab: subtasks }]]),
+      } as unknown as MobileTaskCardProps['sourceTabs'],
       relatedTasks: [],
-      tabs: {} as MobileTaskCardProps['tabs'],
-      cardTabsState: {} as MobileTaskCardProps['cardTabsState'],
-      collapsedGroupId: null,
-      rowWidth: 390,
-      onCardTabsStateChange: vi.fn(),
-      onSplitTab: vi.fn(),
-      onGroupWidthsChange: vi.fn(),
-      onActivateTab: vi.fn(),
+      tabs: {
+        files: [{ fileId: 'f1', name: 'doc.pdf', mime: 'application/pdf' }],
+      } as unknown as MobileTaskCardProps['tabs'],
       onOpenFile: vi.fn(),
-      onCloseFile: vi.fn(),
-      onAddCustomTab: vi.fn(),
-      onRemoveCustomTab: vi.fn(),
       ...overrides,
-    };
+    } as MobileTaskCardProps;
   }
 
-  it('переключает вкладки Задача / Чат / Ветка / О задаче и открывает файл во вкладке чата', () => {
-    const props = makeProps();
-    render(<MobileTaskCard {...props} />);
-
-    expect(screen.getByTestId('task-data')).toBeTruthy();
-
-    // Открытие файла через ViewerHost переводит на вкладку «Чат»
-    fireEvent.click(screen.getByRole('button', { name: 'open-file' }));
-    expect(props.onOpenFile).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('task-chat').getAttribute('data-min')).toBe('280');
-
-    // Переход в «О задаче» и закрытие обратно в «Задача»
-    fireEvent.click(screen.getByRole('button', { name: 'toggle-about' }));
-    expect(screen.getByTestId('task-about')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'close-about' }));
-    expect(screen.getByTestId('task-data')).toBeTruthy();
-
-    // Открытие «Чат» из панели данных
-    fireEvent.click(screen.getByRole('button', { name: 'open-chat' }));
-    expect(screen.getByTestId('task-chat')).toBeTruthy();
-
-    // Вкладка «Ветка»: навигация и закрытие
-    fireEvent.click(screen.getByRole('tab', { name: ui.mobile.card.taskTabBranch }));
-    expect(screen.getByTestId('task-branch')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'nav-next' }));
-    expect(props.onNavigateInCard).toHaveBeenCalledWith('t-next');
-    expect(screen.getByTestId('task-data')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'open-branch' }));
-    fireEvent.click(screen.getByRole('button', { name: 'close-branch' }));
-    expect(screen.getByTestId('task-data')).toBeTruthy();
+  it('показывает чат, вкладки источников, файлы, таймер и «О задаче» в одной полосе', () => {
+    render(<MobileTaskCard {...makeProps()} />);
+    const names = screen.getAllByRole('tab').map((t) => t.textContent);
+    expect(names).toEqual([
+      ui.mobile.card.taskTabDetails,
+      ui.mobile.card.taskTabChat,
+      'Подзадачи',
+      'doc.pdf',
+      ui.mobile.card.taskTabTimer,
+      ui.mobile.card.taskTabAbout,
+    ]);
+    fireEvent.click(screen.getByRole('tab', { name: ui.mobile.card.taskTabChat }));
+    expect(screen.getByTestId('chat')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Подзадачи' }));
+    expect(screen.getByTestId('source-subtasks')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: ui.mobile.card.taskTabTimer }));
+    expect(screen.getByTestId('timer')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: ui.mobile.card.taskTabAbout }));
+    expect(screen.getByTestId('about').dataset.closable).toBe('no');
   });
 
-  it('скрывает недоступные вкладки, когда showChat=false и showBranch=false', () => {
-    render(<MobileTaskCard {...makeProps({ showChat: false, showBranch: false })} />);
-    expect(screen.getAllByRole('tab')).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: 'open-chat' })).toBeNull();
-  });
-
-  it('принудительно схлопывает вторую группу вкладок при сохранённом десктопном сплите (#1283)', () => {
-    const splitState = {
-      groups: [
-        { id: 'g-left', tabs: ['chat'], active: 'chat' },
-        { id: 'g-right', tabs: ['file:1'], active: 'file:1' },
-      ],
-      focusedGroupId: 'g-left',
-    } as unknown as MobileTaskCardProps['cardTabsState'];
+  it('файл из поля открывается своей вкладкой; без источников остаётся ветка подзадач', () => {
+    const onOpenFile = vi.fn();
     render(
       <MobileTaskCard
-        {...makeProps({ cardTabsState: splitState, collapsedGroupId: null, rowWidth: 0 })}
+        {...makeProps({
+          onOpenFile,
+          sourceTabs: undefined,
+          layout: { blockVisible: () => false } as unknown as MobileTaskCardProps['layout'],
+        })}
       />,
     );
-    fireEvent.click(screen.getByRole('tab', { name: ui.mobile.card.taskTabChat }));
-    expect(screen.getByTestId('task-chat').getAttribute('data-collapsed')).toBe('g-right');
+    fireEvent.click(screen.getByText('open-file'));
+    expect(onOpenFile).toHaveBeenCalled();
+    expect(screen.getByTestId('file').textContent).toBe('doc.pdf');
+    expect(screen.queryByRole('tab', { name: ui.mobile.card.taskTabTimer })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: ui.tasks.branchRelations }));
+    expect(screen.getByTestId('branch')).toBeTruthy();
   });
 });

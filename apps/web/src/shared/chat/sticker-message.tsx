@@ -3,7 +3,7 @@ import type { ChatMessage, MessageAttachment } from '@nodus/contracts';
 import { Message, MessageAvatar, MessageContent } from '@nodus/ui/components/message';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { useChatPrefs } from './chat-prefs.js';
+import { useChatAlignment } from './chat-layout.js';
 import { MessageAuthorAvatar } from './message-avatar.js';
 import { MessageMeta } from './message-meta.js';
 import { MessageReactions } from './chat-message.js';
@@ -66,7 +66,7 @@ export const StickerMessageView = memo(function StickerMessageView({
   /** Пилюля реакций хозяина (ReactionPicker / пилюля личных меток). */
   children?: ReactNode;
 }) {
-  const align = useChatPrefs((s) => s.align);
+  const align = useChatAlignment();
   const atEnd = mine && align === 'both';
   const meta = attachment.sticker ?? null;
   const hasReactionsRow = reactionsRow !== undefined || message.reactions.length > 0;

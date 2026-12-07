@@ -5,6 +5,7 @@
 /* Легаси-темы «Тушь»/«Бумага» и «бумажные» утилиты — для экранов фич до их
  * переписывания (M4–M6) и dev-превью тем. В новом коде запрещены (DoD #4). */
 @import './legacy-themes.css';
+@import './mobile-form.css';
 
 @source '../';
 
@@ -753,9 +754,6 @@
        сохраняя 1.25 на десктопе и в Tauri без сдвигов;
      - запрещаем pull-to-refresh дёргание и задержку двойного тапа. */
   @media (max-width: 767.98px) {
-    :root:not([data-desktop-shell]) {
-      --ui-scale: 1;
-    }
     html:not([data-desktop-shell]),
     html:not([data-desktop-shell]) body {
       overscroll-behavior-y: contain;
@@ -1159,6 +1157,10 @@
    @layer base: по CSS Cascade Layers правила слоёв проигрывают утилитам
    Tailwind (`flex`, `pb-[...]`, `text-sm`) независимо от специфичности. */
 @media (max-width: 767.98px) {
+  /* :root sets this token outside cascade layers; the mobile override must live there too. */
+  :root:not([data-desktop-shell]) {
+    --ui-scale: 1;
+  }
   html:not([data-desktop-shell])
     input:not([type='checkbox']):not([type='radio']):not([type='range']),
   html:not([data-desktop-shell]) textarea,
@@ -1170,7 +1172,7 @@
   html:not([data-desktop-shell])
     [data-radix-popper-content-wrapper]:has([data-mobile-sheet='true']) {
     position: fixed !important;
-    inset: auto 0 0 0 !important;
+    inset: auto 0 var(--keyboard-inset, 0px) 0 !important;
     transform: none !important;
     width: 100% !important;
     min-width: 100% !important;
@@ -1185,9 +1187,7 @@
     border-top: 1px solid var(--border);
     background-color: var(--card) !important;
     padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px) !important;
-    box-shadow:
-      0 -8px 32px rgb(0 0 0 / 0.28),
-      0 0 0 100vmax rgb(0 0 0 / 0.45) !important;
+    box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--foreground) 28%, transparent) !important;
   }
   html:not([data-desktop-shell]) [data-slot='select-trigger'][data-size='default'] {
     min-height: 2.75rem;
@@ -1214,6 +1214,7 @@
   }
 }
 html[data-keyboard-open] [data-mobile-bottom-nav],
+html[data-keyboard-open] [data-mobile-journal-filter],
 html[data-keyboard-open] [data-mobile-fab] {
   display: none;
 }

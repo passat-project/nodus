@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
-import { CalendarOff, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { CalendarOff, ChevronLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-react';
 import { ABSENCE_TYPES, ui, type Absence, type UserListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@nodus/ui/components/empty';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 import { NodeLabel } from '@nodus/ui/components/node-label';
@@ -11,6 +12,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { ABSENCE_ICONS, absenceTone } from '../../../shared/absences/absence-visual.js';
 import { formatDate } from '../../../shared/lib/format.js';
 import { MobileFab } from '../../../shared/ui/mobile-fab.js';
+import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import type { TimelineGroup } from '../lib/timeline-rows.js';
 
@@ -34,6 +36,8 @@ export interface MobileAbsencesViewProps {
   onShiftPeriod: (direction: -1 | 1) => void;
   /** Вернуться к сегодняшнему дню. */
   onToday: () => void;
+  /** Переход к выбранной в календаре дате. */
+  onPickDate: (date: Date) => void;
   /** Создать новую запись об отсутствии. */
   onCreate: () => void;
   /** Открыть запись отсутствия на просмотр/правку. */
@@ -58,11 +62,14 @@ export function MobileAbsencesView({
   onQueryChange,
   onShiftPeriod,
   onToday,
+  onPickDate,
   onCreate,
   onOpenAbsence,
   onOpenEmployee,
   isLoading,
 }: MobileAbsencesViewProps) {
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [name, setName] = useState('');
   const { awayNow, upcoming, past } = useMemo(() => {
     const seen = new Set<string>();
     const entries: MobileAbsenceEntry[] = [];
@@ -167,64 +174,94 @@ export function MobileAbsencesView({
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      {/* Компактная 1-строчная шапка: навигация периода + полноценная строка поиска */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-3 py-2">
+      <div className="flex shrink-0 items-center gap-2 bg-card px-3">
         <div className="flex shrink-0 items-center gap-0.5">
           <Button
             type="button"
             variant="ghost"
             size="icon"
             aria-label={ui.absences.prevPeriod}
-            className="size-9 shrink-0"
+            className="size-11 shrink-0"
             onClick={() => onShiftPeriod(-1)}
           >
             <ChevronLeft className="size-4" />
           </Button>
-          <button
-            type="button"
-            onClick={onToday}
-            className="max-w-32 truncate rounded-lg px-1.5 py-1.5 text-sm font-medium text-foreground active:bg-accent"
+          {/* Тап по периоду — календарь в нижнем листе: прыжок к любой дате. */}
+          <DateTimePicker
+            value={null}
+            withTime={false}
+            ariaLabel={periodLabel}
+            onChange={(date) => (date ? onPickDate(date) : onToday())}
           >
-            {periodLabel}
-          </button>
+            <button
+              type="button"
+              aria-label={periodLabel}
+              className="min-h-11 rounded-lg px-1.5 py-1.5 text-sm font-medium text-foreground active:bg-accent"
+            >
+              {periodLabel}
+            </button>
+          </DateTimePicker>
           <Button
             type="button"
             variant="ghost"
             size="icon"
             aria-label={ui.absences.nextPeriod}
-            className="size-9 shrink-0"
+            className="size-11 shrink-0"
             onClick={() => onShiftPeriod(1)}
           >
             <ChevronRight className="size-4" />
           </Button>
         </div>
 
-        <div
-          className={cn(
-            'flex h-10 min-w-0 flex-1 items-center gap-1.5 rounded-xl border border-input bg-background/50 pr-1 pl-2.5 transition-colors',
-            'focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/30',
-          )}
-        >
-          <Search className="pointer-events-none size-4 shrink-0 text-muted-foreground" />
-          <input
-            value={query}
-            onChange={(event) => onQueryChange(event.target.value)}
-            placeholder={ui.common.search}
-            aria-label={ui.common.search}
-            className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-          />
-          {query ? (
-            <button
-              type="button"
-              onClick={() => onQueryChange('')}
-              aria-label={ui.filters.reset}
-              className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground active:bg-accent active:text-foreground"
-            >
-              <X className="size-4" strokeWidth={1.75} />
-            </button>
-          ) : null}
-        </div>
+        {query && (
+          <button
+            type="button"
+            aria-label={ui.filters.reset}
+            className="inline-flex min-h-11 items-center gap-1 text-xs text-primary"
+            onClick={() => onQueryChange('')}
+          >
+            {query}
+            <X className="size-3" />
+          </button>
+        )}
       </div>
+      <button
+        type="button"
+        data-mobile-journal-filter=""
+        className="absolute bottom-3 left-3 z-20 inline-flex min-h-11 items-center gap-2 rounded-full border border-border bg-card/95 px-3.5 text-[13px] font-medium"
+        onClick={() => {
+          setName(query);
+          setFiltersOpen(true);
+        }}
+      >
+        <SlidersHorizontal className="size-4" />
+        {ui.mobile.sheet.filtersTitle}
+      </button>
+      <AdaptiveSheet
+        open={filtersOpen}
+        onOpenChange={setFiltersOpen}
+        title={ui.mobile.sheet.filtersTitle}
+        footer={
+          <Button
+            className="min-h-11 w-full"
+            onClick={() => {
+              onQueryChange(name.trim());
+              setFiltersOpen(false);
+            }}
+          >
+            {ui.mobile.sheet.filtersDone}
+          </Button>
+        }
+      >
+        <label className="flex flex-col gap-2 p-4 text-sm font-medium">
+          {ui.mobile.menu.employees}
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="h-11 rounded-lg border border-input bg-transparent px-3"
+          />
+        </label>
+      </AdaptiveSheet>
 
       {/* Список отсутствий */}
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-24">

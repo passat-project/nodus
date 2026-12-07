@@ -199,10 +199,13 @@ export function AssistantBody() {
           верхнего бордюра окна. */}
       <header className="flex h-[calc(3.5rem-1px)] shrink-0 items-center gap-2 border-b border-border px-3">
         <AssistantGlyph className="size-7" />
-        <span className="shrink-0 text-sm font-semibold text-foreground">{strings.title}</span>
-        <span className="min-w-0 flex-1 truncate text-label text-muted-foreground">
-          {active?.title ?? strings.newChat}
-        </span>
+        {/* Телефон (#1283): название сессии строкой под заголовком — не режется до двух букв. */}
+        <div className="flex min-w-0 flex-1 items-baseline gap-2 max-md:flex-col max-md:gap-0">
+          <span className="shrink-0 text-sm font-semibold text-foreground">{strings.title}</span>
+          <span className="min-w-0 truncate text-label text-muted-foreground max-md:max-w-full">
+            {active?.title ?? strings.newChat}
+          </span>
+        </div>
         <AssistantMemoryPicker />
         <AssistantSessionPicker onNewChat={newChat} />
         <Button

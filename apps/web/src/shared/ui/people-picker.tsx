@@ -5,10 +5,21 @@ import { ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@nodus/ui/components/dialog';
+import { Button } from '@nodus/ui/components/button';
 
 import { AbsenceStatusOr } from '../absences/absence-badge.js';
 import { useUsersSearch } from '../api/users-list.js';
 import { withoutPatronymic } from '../lib/format.js';
+import { useIsMobile } from '../lib/use-mobile.js';
+import { MobilePeopleChoice } from './mobile-people-choice.js';
 import { PersonAvatar } from './person-avatar.js';
 
 /**
@@ -38,6 +49,7 @@ export function PeoplePicker({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const isMobile = useIsMobile();
   const [text, setText] = useState('');
   const search = useDeferredValue(text);
   const { data, isFetching } = useUsersSearch(open ? search : '');
@@ -55,6 +67,42 @@ export function PeoplePicker({
     if (!open) setText('');
   }
 
+  if (isMobile)
+    return (
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogTrigger asChild aria-label={ariaLabel} className="min-h-12 min-w-12">
+          {children}
+        </DialogTrigger>
+        <DialogContent
+          data-mobile-form=""
+          className="h-[80dvh]"
+          showCloseButton={false}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            if (e.currentTarget instanceof HTMLElement) e.currentTarget.focus();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{ariaLabel}</DialogTitle>
+          </DialogHeader>
+          <MobilePeopleChoice
+            people={people}
+            selectedIds={selectedIds}
+            query={text}
+            onQuery={setText}
+            onPick={(u) => {
+              onToggle(u.id, u);
+              if (!multiple) setOpen(false);
+            }}
+          />
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
+              {multiple ? ui.mobile.sheet.confirmSelection : ui.common.cancel}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild aria-label={ariaLabel}>

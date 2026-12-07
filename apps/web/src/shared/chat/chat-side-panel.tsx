@@ -88,6 +88,7 @@ export function ChatSidePanel({
   view = 'files',
   onMembersClose,
   onSearchBack,
+  onOpenSearch,
   onAddMembers,
   onOpenNotesSource,
 }: {
@@ -115,6 +116,7 @@ export function ChatSidePanel({
   onMembersClose?: () => void;
   /** Выход из вида поиска «назад» — к панели вложений (колонка открыта). */
   onSearchBack?: () => void;
+  onOpenSearch?: () => void;
   /** Открыть окно добавления участников (кнопка «Добавить»). */
   onAddMembers?: () => void;
   /** Клик по источнику в панели чата «Избранное» (#211 Ф3) — хост открывает
@@ -240,6 +242,15 @@ export function ChatSidePanel({
                 view === 'search' && 'hidden',
               )}
             >
+              {isMobile && onOpenSearch && (
+                <button
+                  type="button"
+                  onClick={onOpenSearch}
+                  className="mb-2 min-h-12 w-full rounded-xl bg-muted/70 px-3 text-left text-sm font-medium text-foreground"
+                >
+                  {ui.chat.searchMessages}
+                </button>
+              )}
               {isNotes ? (
                 <NotesSourcesPane
                   onOpenSource={onOpenNotesSource ?? (() => {})}

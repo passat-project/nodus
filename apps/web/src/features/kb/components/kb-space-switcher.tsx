@@ -61,7 +61,7 @@ export function KbSpaceSwitcher({
           type="button"
           aria-label={t.tabSpaces}
           title={active?.name ?? t.tabSpaces}
-          className="inline-flex h-8 min-w-0 max-w-60 items-center gap-1.5 rounded-lg px-2 text-left transition-colors hover:bg-accent/60"
+          className="inline-flex h-8 min-w-0 max-w-60 max-md:h-11 max-md:max-w-none max-md:flex-1 items-center gap-1.5 rounded-lg px-2 text-left transition-colors hover:bg-accent/60"
         >
           {active && ActiveIcon ? (
             <span

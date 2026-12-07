@@ -50,11 +50,7 @@ describe('MobileBottomNav', () => {
   });
 
   it('рендерит ровно 4 пункта (Задачи · Письма · Чаты · Меню), форматирует бейджи (вкл. 99+) и навигирует по тапу', () => {
-    const onToggleMenu = vi.fn();
-    const onCloseMenu = vi.fn();
-    render(
-      <MobileBottomNav menuOpen={false} onToggleMenu={onToggleMenu} onCloseMenu={onCloseMenu} />,
-    );
+    render(<MobileBottomNav />);
 
     expect(screen.getAllByRole('button')).toHaveLength(4);
     expect(screen.getByText('3')).toBeTruthy();
@@ -62,11 +58,10 @@ describe('MobileBottomNav', () => {
     expect(screen.getByText('5')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: new RegExp(ui.mobile.nav.tasks) }));
-    expect(onCloseMenu).toHaveBeenCalledTimes(1);
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/tasks' });
 
     fireEvent.click(screen.getByRole('button', { name: ui.mobile.nav.menu }));
-    expect(onToggleMenu).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/menu' });
   });
 
   it('плавно прокручивает контент наверх при повторном тапе по активной вкладке', () => {
@@ -77,7 +72,7 @@ describe('MobileBottomNav', () => {
     root.scrollTo = scrollTo;
     document.body.appendChild(root);
 
-    render(<MobileBottomNav menuOpen={false} onToggleMenu={vi.fn()} onCloseMenu={vi.fn()} />);
+    render(<MobileBottomNav />);
 
     fireEvent.click(screen.getByRole('button', { name: new RegExp(ui.mobile.nav.chat) }));
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });

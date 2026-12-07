@@ -17,6 +17,7 @@ vi.mock('../absences/absence-badge.js', () => ({
 import type { FilterFieldDef } from './list-filters.js';
 import { ListToolbar } from './list-toolbar.js';
 import { useListToolbar } from './use-list-toolbar.js';
+import { MobileJournalTools } from './mobile-journal-tools.js';
 
 interface TestItem {
   stage: string;
@@ -93,6 +94,28 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
   afterEach(() => {
     cleanup();
     localStorage.clear();
+  });
+
+  it('в корневом журнале нет второй лупы, отмена не применяет черновик, применённое условие можно снять', () => {
+    function Journal() {
+      const toolbar = useListToolbar('draft-journal', PRESETS);
+      return <MobileJournalTools toolbar={toolbar} defs={DEFS} builtinPresets={PRESETS} />;
+    }
+    render(<Journal />);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    const open = () =>
+      fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
+    const work = () => fireEvent.click(screen.getByRole('button', { name: 'В работе' }));
+    open();
+    work();
+    fireEvent.click(screen.getByRole('button', { name: ui.common.close }));
+    expect(screen.queryByText('Стадия: В работе')).toBeNull();
+    open();
+    work();
+    fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
+    expect(screen.getByText('Стадия: В работе')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: `${ui.filters.reset}: Стадия` }));
+    expect(screen.queryByText('Стадия: В работе')).toBeNull();
   });
 
   it('рендерит полноценную строку поиска с очисткой и кнопкой фильтра внутри справа', () => {

@@ -52,8 +52,8 @@ export function MobileEmployeeCardList({
   }
 
   return (
-    <div className="h-full overflow-y-auto px-3 pt-2.5 pb-24">
-      <div className="flex flex-col gap-2">
+    <div className="h-full overflow-y-auto px-4 pb-20">
+      <div className="flex flex-col divide-y divide-border/70">
         {users.map((user) => (
           <div
             key={user.id}
@@ -66,7 +66,7 @@ export function MobileEmployeeCardList({
                 onOpenEmployee(user);
               }
             }}
-            className="flex w-full cursor-pointer items-center gap-3 rounded-xl border border-border bg-card p-3 text-left transition-colors active:bg-accent/50"
+            className="flex min-h-16 w-full cursor-pointer items-center gap-3 py-2.5 text-left transition-colors active:bg-accent/50"
           >
             <EmployeePresenceAvatar user={user} />
 

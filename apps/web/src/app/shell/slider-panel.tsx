@@ -387,7 +387,7 @@ export function SliderPanel({
           адрес) ЛОВУШКОЙ не накрыта — клики до неё доезжают при открытой
           карточке (#1038, вердикт владельца 25.11). */}
         <div
-          className="pointer-events-auto absolute inset-x-0 bottom-0"
+          className="pointer-events-auto absolute inset-x-0 bottom-0 max-md:bottom-(--mobile-nav-h)"
           style={{ top: cardTop }}
           onClick={requestClose}
           aria-hidden="true"
@@ -403,14 +403,15 @@ export function SliderPanel({
             data-card-surface=""
             aria-labelledby={title && !headerContent ? `${id}-title` : undefined}
             style={{
-              top: cardTop,
+              top: isMobile ? undefined : cardTop,
               ...(flipStyle ?? {}),
               willChange: flipPromoted ? 'transform' : undefined,
             }}
             className={cn(
               'pointer-events-auto absolute z-20 flex flex-col overflow-hidden bg-card text-card-foreground',
               isMobile
-                ? 'inset-x-0 bottom-0 h-dvh rounded-none border-0 pb-[var(--keyboard-inset,0px)]'
+                ? // Телефон (#1283): карточка — тот же парящий остров, меню разделов видно под ней.
+                  'inset-x-2 top-[max(env(safe-area-inset-top,0px),8px)] bottom-(--mobile-nav-h) rounded-[18px] border-0 ring-1 ring-border/60'
                 : 'slider-shadow right-2 bottom-2 left-2 rounded-2xl border border-border',
               effectiveSourceRect ? 'slider-expand' : 'slider-pop',
             )}

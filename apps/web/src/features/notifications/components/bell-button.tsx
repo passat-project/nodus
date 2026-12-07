@@ -1,6 +1,7 @@
 import { Bell } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useNotificationSummary } from '../api/notifications-api.js';
 import { useNotificationDetailStore } from '../model/detail-store.js';
@@ -13,7 +14,7 @@ import { formatCount } from '../model/group-notifications.js';
  * - красное число — непрочитанные важные/высокие/средние (`attention`);
  * - тихая точка — когда важных нет, но есть непрочитанный низкий приоритет.
  */
-export function NotificationsBellButton() {
+export function NotificationsBellButton({ className }: { className?: string } = {}) {
   const summary = useNotificationSummary();
   const centerOpen = useNotificationDetailStore((s) => s.centerOpen);
   const toggleCenter = useNotificationDetailStore((s) => s.toggleCenter);
@@ -29,7 +30,10 @@ export function NotificationsBellButton() {
       aria-label={ui.notifications.bellLabel}
       title={ui.notifications.bellLabel}
       aria-pressed={centerOpen}
-      className="relative text-muted-foreground hover:bg-accent hover:text-foreground"
+      className={cn(
+        'relative text-muted-foreground hover:bg-accent hover:text-foreground',
+        className,
+      )}
     >
       <Bell className="size-4" strokeWidth={1.75} />
       {attentionCount > 0 ? (

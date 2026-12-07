@@ -32,7 +32,7 @@ import {
   useSetConversationAvatar,
 } from '../../../shared/chat/manage-api.js';
 import { PresenceDot } from '../../../shared/socket/presence-dot.js';
-import { ConversationBarActions } from './conversation-bar-actions.js';
+import { ConversationBarActions, conversationLinkedCard } from './conversation-bar-actions.js';
 import { usePresenceStatus } from '../../../shared/socket/presence-store.js';
 import { useTypingStore } from '../../../shared/socket/typing-store.js';
 import { NotesGlyph } from '../../../shared/ui/notes-glyph.js';
@@ -135,20 +135,7 @@ export function ConversationBar({
   // канал проекта → «Открыть проект» (#753), чат письма → «Открыть письмо»
   // (#754). Беседа без привязки (старые данные/моки) — без кнопки: мёртвых
   // кнопок нет.
-  const linkedCard =
-    conversation.type === 'task' && conversation.task
-      ? { label: ui.chat.openTask, ref: { kind: 'task' as const, id: conversation.task.id } }
-      : conversation.type === 'project_channel' && conversation.project
-        ? {
-            label: ui.chat.openProject,
-            ref: { kind: 'project' as const, id: conversation.project.id },
-          }
-        : conversation.type === 'letter' && conversation.letter
-          ? {
-              label: ui.chat.openLetter,
-              ref: { kind: 'letter' as const, id: conversation.letter.id },
-            }
-          : null;
+  const linkedCard = conversationLinkedCard(conversation);
 
   const avatarNode = isFavorites ? (
     <NotesGlyph className="size-9 shrink-0" />
@@ -228,7 +215,16 @@ export function ConversationBar({
         peerLink ? 'truncate text-sm font-semibold' : '-mx-1.5 truncate text-sm font-semibold'
       }
     >
-      {canEditInfo ? (
+      {isMobile ? (
+        <button
+          type="button"
+          aria-label={`${ui.mobile.chat.info}: ${title}`}
+          onClick={onPanelToggle}
+          className="block min-h-7 max-w-full truncate text-left font-semibold"
+        >
+          {title}
+        </button>
+      ) : canEditInfo ? (
         <button
           type="button"
           onClick={startEditing}
@@ -245,7 +241,20 @@ export function ConversationBar({
 
   const head = (
     <>
-      {avatarNode}
+      {isMobile && peerLink ? (
+        <button
+          type="button"
+          aria-label={`${peerLink.displayName}, ${ui.chat.openEmployeeCard}`}
+          onClick={(e) =>
+            openEmployeeCardFromChat(peerLink.id, e.currentTarget.getBoundingClientRect())
+          }
+          className="grid size-11 shrink-0 place-items-center"
+        >
+          {avatarNode}
+        </button>
+      ) : (
+        avatarNode
+      )}
       <div className="min-w-0">
         {titleNode}
         <div className="truncate text-xs font-medium text-muted-foreground">
@@ -272,7 +281,7 @@ export function ConversationBar({
     <header
       className={cn(
         'flex shrink-0 items-center border-b border-border bg-card',
-        isMobile ? 'min-h-14 gap-1.5 px-2 pt-[env(safe-area-inset-top,0px)]' : 'h-14 gap-3 px-4',
+        isMobile ? 'min-h-14 gap-1.5 px-2' : 'h-14 gap-3 px-4',
       )}
     >
       {isMobile && onBackToList ? (
@@ -285,7 +294,7 @@ export function ConversationBar({
           <ArrowLeft className="size-5" strokeWidth={1.9} />
         </button>
       ) : null}
-      {peerLink ? (
+      {peerLink && !isMobile ? (
         <button
           type="button"
           data-slot="direct-header"

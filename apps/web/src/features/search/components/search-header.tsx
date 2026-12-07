@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { registerComposer, unregisterComposer } from '../../../shared/chat/composer-focus.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { MobileSearchRefine } from './mobile-search-refine.js';
 
 /**
  * Регистрирует поле ввода поиска в механизме «вечного курсора» (`search:portal`),
@@ -113,13 +114,18 @@ export function SearchHeader({
           size="icon"
           onClick={onClose}
           aria-label={ui.common.close}
-          className="size-10 shrink-0 text-muted-foreground"
+          className="size-11 shrink-0 text-muted-foreground"
         >
           <ArrowLeft className="size-5" />
         </Button>
       ) : null}
       {/* Крупное поле ввода со стабильной лупой */}
-      <div className={cn('flex min-w-0 flex-1 items-center', isMobile ? 'gap-2' : 'gap-3')}>
+      <div
+        className={cn(
+          'flex min-w-0 flex-1 items-center',
+          isMobile ? 'h-11 gap-2 rounded-xl bg-muted/65 px-3' : 'gap-3',
+        )}
+      >
         {showInputSpinner ? (
           <Loader2
             className="size-[18px] shrink-0 animate-spin text-muted-foreground"
@@ -144,7 +150,7 @@ export function SearchHeader({
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={ui.search.placeholder}
+          placeholder={isMobile ? ui.mobile.search.placeholder : ui.search.placeholder}
           className="h-9 w-full min-w-0 bg-transparent text-[17px] leading-6 font-normal text-foreground placeholder:text-muted-foreground/65 focus:outline-none"
         />
       </div>
@@ -163,27 +169,31 @@ export function SearchHeader({
       ) : null}
 
       {/* Обёртка со встроенным title сохраняет подсказку, даже когда кнопка disabled с pointer-events-none (#1264). */}
-      <span title={smartTooltip} className="inline-flex shrink-0">
-        <Button
-          type="button"
-          size="sm"
-          data-testid="search-smart-button"
-          disabled={!semanticAvailable}
-          onClick={handleSmartClick}
-          aria-label={ui.search.mode.semantic}
-          className={cn(
-            'shrink-0 cursor-pointer gap-1.5 rounded-[10px] text-[13px] font-medium whitespace-nowrap transition-[background-color,transform,filter] active:scale-[0.97] active:brightness-95 disabled:cursor-default',
-            isMobile ? 'h-9 px-2.5' : 'h-8 px-3.5',
-          )}
-        >
-          {smartLoading ? (
-            <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
-          ) : (
-            <Sparkles className="size-3.5 shrink-0" aria-hidden />
-          )}
-          {!isMobile ? <span>{ui.search.mode.semantic}</span> : null}
-        </Button>
-      </span>
+      {isMobile ? (
+        <MobileSearchRefine />
+      ) : (
+        <span title={smartTooltip} className="inline-flex shrink-0">
+          <Button
+            type="button"
+            size="sm"
+            data-testid="search-smart-button"
+            disabled={!semanticAvailable}
+            onClick={handleSmartClick}
+            aria-label={ui.search.mode.semantic}
+            className={cn(
+              'shrink-0 cursor-pointer gap-1.5 rounded-[10px] text-[13px] font-medium whitespace-nowrap transition-[background-color,transform,filter] active:scale-[0.97] active:brightness-95 disabled:cursor-default',
+              isMobile ? 'h-9 px-2.5' : 'h-8 px-3.5',
+            )}
+          >
+            {smartLoading ? (
+              <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
+            ) : (
+              <Sparkles className="size-3.5 shrink-0" aria-hidden />
+            )}
+            <span>{ui.search.mode.semantic}</span>
+          </Button>
+        </span>
+      )}
     </div>
   );
 }

@@ -3,9 +3,11 @@ import { Calendar, FolderKanban, Lock } from 'lucide-react';
 import { ui, type ProjectListItem } from '@nodus/contracts';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@nodus/ui/components/empty';
 import { Skeleton } from '@nodus/ui/components/skeleton';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { formatDate } from '../../../shared/lib/format.js';
 import { primaryProjectRole } from '../../../shared/lib/project-role.js';
+import { identityTone } from '../../../shared/ui/identity-tone.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { ProjectIdentityIcon } from '../../../shared/ui/project-identity-icon.js';
 import { ProjectRoleChip, ProjectStatusChip } from '../../../shared/views/project-table-fields.js';
@@ -77,8 +79,8 @@ export function MobileProjectCardList({
   }
 
   return (
-    <div ref={containerRef} className="h-full overflow-y-auto px-3 pt-2.5 pb-24">
-      <div className="flex flex-col gap-2.5">
+    <div ref={containerRef} className="h-full overflow-y-auto px-4 pb-20">
+      <div className="flex flex-col gap-2.5 pt-3">
         {projects.map((project) => {
           const hasRole = primaryProjectRole(project.myMembership) !== null;
           return (
@@ -86,8 +88,12 @@ export function MobileProjectCardList({
               key={project.id}
               type="button"
               onClick={() => onOpenProject(project.id)}
-              className="flex w-full flex-col gap-2 rounded-xl border border-border bg-card p-3 text-left transition-colors active:bg-accent/50"
+              className="relative flex min-h-[68px] w-full flex-col gap-2 overflow-hidden rounded-[14px] border border-input bg-card py-3.5 pr-4 pl-5 text-left transition-colors active:bg-accent/60"
             >
+              <span
+                aria-hidden
+                className={cn('absolute inset-y-0 left-0 w-[4px]', identityTone[project.color].dot)}
+              />
               {/* Верхняя строка: иконка, шифр/портфель, замок секретности и статус */}
               <div className="flex min-w-0 items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5">
@@ -95,6 +101,11 @@ export function MobileProjectCardList({
                   {project.code ? (
                     <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
                       {project.code}
+                    </span>
+                  ) : null}
+                  {project.type ? (
+                    <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                      {project.type.name}
                     </span>
                   ) : null}
                   {project.portfolio ? (
@@ -113,12 +124,12 @@ export function MobileProjectCardList({
               </div>
 
               {/* Название проекта */}
-              <p className="line-clamp-2 text-sm leading-snug font-medium text-foreground wrap-anywhere">
+              <p className="order-first text-[17px] leading-snug font-semibold tracking-tight text-foreground wrap-anywhere">
                 {project.name}
               </p>
 
               {/* Нижняя строка: руководитель (без искусственного потолка ширины), роль и срок */}
-              <div className="flex min-w-0 items-center justify-between gap-2 pt-0.5">
+              <div className="flex min-w-0 items-center justify-between gap-2 border-t border-border pt-2.5">
                 {project.manager ? (
                   <span className="flex min-w-0 flex-1 items-center gap-1.5">
                     <PersonAvatar

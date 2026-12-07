@@ -19,6 +19,7 @@ export const PAGE_IMPORTS = {
       default: m.PasswordResetPage,
     })),
   home: () => import('./home-route.js').then((m) => ({ default: m.HomeRoute })),
+  menu: () => import('./menu-route.js').then((m) => ({ default: m.MenuRoute })),
   tasks: () =>
     import('../features/tasks/pages/tasks-page.js').then((m) => ({ default: m.TasksPage })),
   letters: () =>
@@ -51,6 +52,7 @@ const PAGE_BY_SEGMENT: Record<string, PageImportKey> = {
   '/invite': 'inviteAccept',
   '/reset': 'passwordReset',
   '/home': 'home',
+  '/menu': 'menu',
   '/tasks': 'tasks',
   '/letters': 'letters',
   '/crm': 'crm',

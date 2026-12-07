@@ -62,6 +62,7 @@ import { TasksExtTable } from '../components/tasks-ext-table.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 import { MobileFab } from '../../../shared/ui/mobile-fab.js';
+import { MobileTasksJournal } from '../components/mobile-tasks-journal.js';
 
 /** Задачи (#438): единый битриксовый селект роли «Все мои ▾» (Делаю / Поручил /
  *  Помогаю / Наблюдаю) + селект типа «Все типы ▾» слева от поиска + пресеты
@@ -93,7 +94,7 @@ export function TasksPage() {
 function TasksSection({
   view,
   mode,
-  role,
+  role: desktopRole,
   onChangeMode,
   onChangeRole,
 }: {
@@ -114,6 +115,16 @@ function TasksSection({
   // (#433, #438); у журналов проектов/сотрудника свои фиды без этого пресета.
   const presets = view === 'list' ? taskListPresets : taskBuiltinPresets;
   const toolbar = useListToolbar(viewKey, presets);
+  const isMobile = useIsMobile();
+  const filterRole = toolbar.filters.role;
+  const role = !isMobile
+    ? desktopRole
+    : filterRole === 'creator' ||
+        filterRole === 'assignee' ||
+        filterRole === 'coexecutor' ||
+        filterRole === 'observer'
+      ? filterRole
+      : undefined;
   // Серверный охват «Все доступные» и выбранный тип задачи (#438).
   const allAvailableActive = toolbar.filters.scope === 'all';
   const deciderActive = toolbar.filters.role === 'decider';
@@ -252,7 +263,6 @@ function TasksSection({
     [definitionList],
   );
 
-  const isMobile = useIsMobile();
   const effectiveView = isMobile ? 'list' : view;
   const grouped = !isMobile && effectiveView === 'list' && ext.group !== undefined;
   const serverSort: ViewSort | null =
@@ -295,113 +305,100 @@ function TasksSection({
             {ui.tasks.title}
           </h1>
         ) : null}
-        <ListToolbar
-          className={cn('min-w-0 flex-1', !isMobile && 'px-0')}
-          toolbar={toolbar}
-          defs={defs}
-          builtinPresets={presets}
-          // Выбранный тип показывает кнопка «Все типы ▾» — чип в строке поиска не дублируем.
-          hiddenChips={['type']}
-          mobileSecondary={
-            <>
-              <TaskTypePicker
-                value={filterTypeId}
-                totalCount={totalTypesCount}
-                countsByType={countsByType}
-                onChange={(nextTypeId) => toolbar.setFilter('type', nextTypeId)}
-              />
-              {!deciderActive ? (
-                <TaskModeSwitch
-                  mode={effectiveMode}
-                  role={role}
-                  onChangeMode={handleChangeMode}
-                  onChangeRole={onChangeRole}
-                />
-              ) : null}
-              {overdueChip}
-            </>
-          }
-          ext={
-            !isMobile && effectiveView === 'list'
-              ? {
-                  sections: (
-                    <FilterPanelExtSections
-                      state={ext}
-                      groupFields={groupFields}
-                      numericFields={numericFields}
-                    />
-                  ),
-                  savedViews: {
-                    views: savedViews,
-                    activeViewId,
-                    onApply: applySavedView,
-                    onDelete: (saved) => {
-                      deleteView.mutate(saved.id, {
-                        onSuccess: () => toast.success(ui.lists.panel.viewDeleted),
-                      });
+        {isMobile ? (
+          <MobileTasksJournal toolbar={toolbar} defs={defs} presets={presets} />
+        ) : (
+          <ListToolbar
+            className={cn('min-w-0 flex-1', !isMobile && 'px-0')}
+            toolbar={toolbar}
+            defs={defs}
+            builtinPresets={presets}
+            // Выбранный тип показывает кнопка «Все типы ▾» — чип в строке поиска не дублируем.
+            hiddenChips={['type']}
+            ext={
+              !isMobile && effectiveView === 'list'
+                ? {
+                    sections: (
+                      <FilterPanelExtSections
+                        state={ext}
+                        groupFields={groupFields}
+                        numericFields={numericFields}
+                      />
+                    ),
+                    savedViews: {
+                      views: savedViews,
+                      activeViewId,
+                      onApply: applySavedView,
+                      onDelete: (saved) => {
+                        deleteView.mutate(saved.id, {
+                          onSuccess: () => toast.success(ui.lists.panel.viewDeleted),
+                        });
+                      },
                     },
-                  },
-                  onSaveView: saveView,
-                  onExportCsv: () =>
-                    void exportCsv({
-                      entity: 'task',
-                      scope: { kind: 'journal' },
-                      filter: split.predicates,
-                      sort: ext.sort,
-                      columns: visibleColumnsOf(grouped ? flatFields : taskListFields),
-                    }),
-                  removedFieldIds: [...split.removedFieldIds],
-                  onReset: () => {
-                    ext.reset();
-                    setActiveViewId(undefined);
-                  },
-                }
-              : undefined
-          }
-          left={
-            <>
-              {/* Закон кнопки создания (вердикт 15.09.2026): label всегда
+                    onSaveView: saveView,
+                    onExportCsv: () =>
+                      void exportCsv({
+                        entity: 'task',
+                        scope: { kind: 'journal' },
+                        filter: split.predicates,
+                        sort: ext.sort,
+                        columns: visibleColumnsOf(grouped ? flatFields : taskListFields),
+                      }),
+                    removedFieldIds: [...split.removedFieldIds],
+                    onReset: () => {
+                      ext.reset();
+                      setActiveViewId(undefined);
+                    },
+                  }
+                : undefined
+            }
+            left={
+              <>
+                {/* Закон кнопки создания (вердикт 15.09.2026): label всегда
                   «Создать», высота = поисковой строке (h-8, size default). */}
-              <Button onClick={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}>
-                <Plus data-icon="inline-start" />
-                {ui.common.create}
-              </Button>
-              {/* Селект типа задач — сразу после «Создать», слева от поиска
+                <Button
+                  onClick={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}
+                >
+                  <Plus data-icon="inline-start" />
+                  {ui.common.create}
+                </Button>
+                {/* Селект типа задач — сразу после «Создать», слева от поиска
                   (в стиле кнопки «Портфели» из модуля «Проекты», #438). */}
-              <TaskTypePicker
-                value={filterTypeId}
-                totalCount={totalTypesCount}
-                countsByType={countsByType}
-                onChange={(nextTypeId) => toolbar.setFilter('type', nextTypeId)}
-              />
-            </>
-          }
-          right={
-            <>
-              {/* Метка просроченных стоит СЛЕВА от переключателя режимов (#438):
+                <TaskTypePicker
+                  value={filterTypeId}
+                  totalCount={totalTypesCount}
+                  countsByType={countsByType}
+                  onChange={(nextTypeId) => toolbar.setFilter('type', nextTypeId)}
+                />
+              </>
+            }
+            right={
+              <>
+                {/* Метка просроченных стоит СЛЕВА от переключателя режимов (#438):
                   когда в одном режиме просроченные есть, а в другом 0 (или идёт
                   первая загрузка), переключатель и шестерёнка вида остаются
                   прибиты к правому краю и не прыгают под курсором. */}
-              {overdueChip}
-              {!deciderActive ? (
-                <TaskModeSwitch
-                  mode={effectiveMode}
-                  role={role}
-                  onChangeMode={handleChangeMode}
-                  onChangeRole={onChangeRole}
-                />
-              ) : null}
-              {!isMobile ? (
-                <ViewSettings
-                  viewKey={viewKey}
-                  defs={
-                    grouped ? flatFields : effectiveView === 'list' ? taskListFields : cardFields
-                  }
-                />
-              ) : null}
-            </>
-          }
-        />
+                {overdueChip}
+                {!deciderActive ? (
+                  <TaskModeSwitch
+                    mode={effectiveMode}
+                    role={role}
+                    onChangeMode={handleChangeMode}
+                    onChangeRole={onChangeRole}
+                  />
+                ) : null}
+                {!isMobile ? (
+                  <ViewSettings
+                    viewKey={viewKey}
+                    defs={
+                      grouped ? flatFields : effectiveView === 'list' ? taskListFields : cardFields
+                    }
+                  />
+                ) : null}
+              </>
+            }
+          />
+        )}
       </div>
       <div className="relative min-h-0 flex-1">
         {effectiveView === 'list' ? (

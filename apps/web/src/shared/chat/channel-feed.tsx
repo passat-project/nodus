@@ -14,7 +14,7 @@ import type { ChatMessage } from '@nodus/contracts';
 import { useAuthStore } from '../auth-store.js';
 import { useChannelBlocks } from './channel-blocks.js';
 import { ChatComposer } from './chat-composer.js';
-import { useChatPrefs } from './chat-prefs.js';
+import { useChatAlignment } from './chat-layout.js';
 import { ConversationViewsLine } from './views-line.js';
 import { addFiles } from './composer-files.js';
 import { FeedDropzone } from './feed-dropzone.js';
@@ -112,7 +112,7 @@ export function ChannelFeed({
   const me = useAuthStore((s) => s.user);
   // «По обе стороны» (#151): свои посты каналов прижимаются вправо, как
   // пузыри чата; посты-карточки уважают ту же настройку, что и сообщения.
-  const align = useChatPrefs((s) => s.align);
+  const align = useChatAlignment();
   const viewportRef = useRef<HTMLDivElement>(null);
 
   const rawItems = data?.items;

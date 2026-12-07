@@ -74,7 +74,7 @@ describe('MobileTopBar', () => {
     mockPathname = '/home';
   });
 
-  it('показывает логотип Nodus на главной и открывает поиск и ИИ-ассистента', () => {
+  it('открывает единый поиск без унаследованных ограничений, не дублируя ассистента из меню', () => {
     render(<MobileTopBar />);
 
     expect(screen.getByText(ui.auth.title)).toBeTruthy();
@@ -82,8 +82,8 @@ describe('MobileTopBar', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.topbar.smartSearch }));
     expect(mockOpenSearch).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: ui.assistant.openHint }));
-    expect(mockSetAssistantOpen).toHaveBeenCalledWith(true);
+    expect(mockOpenSearch).toHaveBeenCalledWith(true);
+    expect(screen.queryByRole('button', { name: ui.assistant.openHint })).toBeNull();
   });
 
   it('показывает заголовок раздела на маршруте /tasks и подвкладки с бейджем на /letters', () => {

@@ -177,7 +177,10 @@ export function OutgoingLetterDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[92vh] max-w-[560px] flex-col gap-3 overflow-hidden rounded-[14px] p-5 sm:max-w-[560px]">
+      <DialogContent
+        data-mobile-form=""
+        className="flex max-h-[92vh] max-w-[560px] flex-col gap-3 overflow-hidden rounded-[14px] p-5 sm:max-w-[560px]"
+      >
         <DialogHeader className="shrink-0">
           <DialogTitle>{replyTo ? t.replyTitle : t.createTitle}</DialogTitle>
           <DialogDescription className={replyTo ? undefined : 'sr-only'}>
@@ -193,7 +196,10 @@ export function OutgoingLetterDialog({
         >
           {/* pb-2.5 + px-1: поглощает хитбокс Switch (after:-inset-y-2/-inset-x-3),
               чтобы не появлялся ложный скроллбар на несколько пикселей. */}
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-x-hidden overflow-y-auto px-1 pt-0.5 pb-2.5">
+          <div
+            data-mobile-form-body=""
+            className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-x-hidden overflow-y-auto px-1 pt-0.5 pb-2.5"
+          >
             {outgoingTypes.length > 1 ? (
               <div className="flex flex-col gap-1">
                 <label className="text-xs font-medium text-muted-foreground">

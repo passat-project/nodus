@@ -6,6 +6,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/po
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useProjectsList } from '../api/projects-list.js';
+import { useIsMobile } from '../lib/use-mobile.js';
+import { MobileOptionPicker } from './mobile-option-picker.js';
 import { openProjectCreate } from '../projects/project-create-store.js';
 import { ProjectIdentityIcon } from './project-identity-icon.js';
 
@@ -30,6 +32,7 @@ export function ProjectPicker({
   children?: ReactNode;
 }) {
   const { data } = useProjectsList();
+  const mobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
 
@@ -54,6 +57,23 @@ export function ProjectPicker({
     setOpen(false);
   }
 
+  if (mobile)
+    return (
+      <MobileOptionPicker
+        label={ariaLabel}
+        value={value}
+        placeholder={ui.tasks.noProject}
+        choose={onChange}
+        options={items.map((p) => ({
+          id: p.id,
+          label: p.code ? `${p.code} — ${p.name}` : p.name,
+          icon: <ProjectIdentityIcon color={p.color} className="size-7 shrink-0" />,
+        }))}
+        extra={{ label: ui.projects.createProject, run: openProjectCreate }}
+      >
+        {children}
+      </MobileOptionPicker>
+    );
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>

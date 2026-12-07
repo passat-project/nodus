@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { SearchHit, SearchMode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
@@ -9,23 +9,15 @@ import { projectsAvailable } from '../../../shared/api/projects-available.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
-import {
-  searchFacets,
-  searchHint,
-  searchHits,
-  searchMeta,
-  useSearchResults,
-} from '../api/search-api.js';
+import { useSearchCommandResults } from '../model/use-search-command-results.js';
 import { useOpenSearchHit } from '../lib/open-result.js';
 import { searchQueryReady } from '../lib/search-state.js';
+import { handleSearchInputKey } from '../lib/search-input-keys.js';
 import { useSearchStore } from '../model/search-store.js';
-import {
-  SMART_SKELETON_DELAY_MS,
-  useDelayedFlag,
-  useStableSemanticFacets,
-} from '../model/use-smart-search.js';
+import { SMART_SKELETON_DELAY_MS, useDelayedFlag } from '../model/use-smart-search.js';
 import { useRecentSearches } from '../model/use-recent-searches.js';
 import { SearchFilterBar } from './search-filter-bar.js';
+import { MobileSmartSearchChip } from './mobile-search-controls.js';
 import { SearchHeader } from './search-header.js';
 import { isConfidentTopHit } from './search-hit-badges.js';
 import { SearchResultsList } from './search-results-list.js';
@@ -42,11 +34,13 @@ const INSTANT_DEBOUNCE_MS = 200;
  * - при вводе текста всегда работает предсказуемый быстрый поиск без мерцаний;
  * - в умном поиске самым правым столбцом идёт строго коэффициент `0.00–0.99`, правее ничего нет.
  */
-export function SearchCommand() {
+export function SearchCommand({
+  mobileLayer,
+}: { mobileLayer?: { visible: boolean; close: () => void } } = {}) {
   const isMobile = useIsMobile();
   const {
-    open,
-    close: closeSearch,
+    open: storeOpen,
+    close: closeStore,
     query,
     types,
     projectId,
@@ -58,7 +52,9 @@ export function SearchCommand() {
     resetFilters,
   } = useSearchStore();
 
-  const openHit = useOpenSearchHit();
+  const open = mobileLayer?.visible ?? storeOpen;
+  const closeSearch = mobileLayer?.close ?? closeStore;
+  const openHit = useOpenSearchHit(!mobileLayer);
   const userId = useAuthStore((state) => state.user?.id);
   const userModules = useAuthStore((state) => state.user?.modules);
   const hasProjects = projectsAvailable('search', userModules);
@@ -87,40 +83,19 @@ export function SearchCommand() {
     open && smartQuery !== null && smartQuery === trimmedQuery && trimmedQuery.length >= 2;
   const activeMode: SearchMode = isSmartForCurrent ? 'semantic' : 'instant';
 
-  const result = useSearchResults(
-    {
-      q: effectiveQuery,
-      mode: activeMode,
-      types,
-      projectId: effectiveProjectId,
-      period,
-      sort,
-    },
-    { enabled: open && queryReady },
-  );
-  const { data, isFetching, isPlaceholderData, isError, error } = result;
-
-  const hits = canSearch ? searchHits(data) : [];
-  const rawFacets = canSearch ? searchFacets(data) : {};
-  const hint = canSearch ? searchHint(data) : null;
-  const meta = searchMeta(canSearch ? data : undefined);
-  const facets = useStableSemanticFacets({
+  const { result, hits, hint, meta, facets } = useSearchCommandResults({
     open,
-    scopeKey: `${userId ?? ''}\0${effectiveQuery}\0${effectiveProjectId ?? ''}\0${period}`,
+    queryReady,
+    canSearch,
+    effectiveQuery,
     activeMode,
-    responseMode: meta.mode,
-    isPlaceholderData,
     types,
-    facets: rawFacets,
-    canCapture:
-      canSearch &&
-      !isFetching &&
-      !isPlaceholderData &&
-      !isError &&
-      activeMode === 'semantic' &&
-      meta.mode === 'semantic' &&
-      types.length === 0,
+    projectId: effectiveProjectId,
+    period,
+    sort,
+    userId,
   });
+  const { data, isFetching, isPlaceholderData, isError, error } = result;
   const rawSemanticAvailable = meta.semanticAvailable;
 
   // Кешируем доступность умного поиска на время сессии: при очистке поля или сетевой ошибке
@@ -182,11 +157,11 @@ export function SearchCommand() {
   }, [trimmedQuery, activeMode, types, effectiveProjectId, period, sort]);
 
   useEffect(() => {
-    if (!open) {
+    if (!open && (!isMobile || !trimmedQuery)) {
       setSmartQuery(null);
       setImmediateQuery(null);
     }
-  }, [open]);
+  }, [open, isMobile, trimmedQuery]);
 
   useEffect(() => {
     if (!activeHit || !keyboardNavRef.current) return;
@@ -241,40 +216,22 @@ export function SearchCommand() {
     openHit(hit);
   }
 
-  function handleInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-      event.preventDefault();
-      runSmartSearch();
-      return;
-    }
-    if (event.key === 'ArrowDown') {
-      if (!hasVisibleHits) return;
-      event.preventDefault();
-      keyboardNavRef.current = true;
-      setActiveIndex((prev) => (prev + 1) % hits.length);
-      return;
-    }
-    if (event.key === 'ArrowUp') {
-      if (!hasVisibleHits) return;
-      event.preventDefault();
-      keyboardNavRef.current = true;
-      setActiveIndex((prev) => (prev <= 0 ? hits.length - 1 : prev - 1));
-      return;
-    }
-    if (event.key === 'Enter' && activeHit) {
-      event.preventDefault();
-      // Не открываем устаревший результат, пока дебаунс или placeholderData не догнали текущий текст.
-      if (isPlaceholderData || effectiveQuery !== trimmedQuery) return;
-      pick(activeHit);
-    }
-  }
-
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : closeSearch())}>
       <DialogContent
+        mobileSheet={false}
         showCloseButton={false}
         aria-describedby={undefined}
         data-smart-active={showScore ? 'true' : undefined}
+        data-mobile-route-layer={mobileLayer ? '' : undefined}
+        onOpenAutoFocus={
+          isMobile
+            ? (event) => {
+                event.preventDefault();
+                inputRef.current?.focus();
+              }
+            : undefined
+        }
         className={cn(
           // Точечный [transition-duration:300ms] не перебивает --tw-duration:100ms у animate-in/animate-out (#1264).
           // Ширина учитывает фиксированную в px типографику + rem-отступы под --ui-scale (1.0–1.25),
@@ -300,17 +257,40 @@ export function SearchCommand() {
             expanded={hasVisibleHits}
             activeOptionId={activeOptionId}
             onQueryChange={handleQueryChange}
-            onKeyDown={handleInputKeyDown}
+            onKeyDown={(e) =>
+              handleSearchInputKey(e, {
+                smart: runSmartSearch,
+                hasHits: hasVisibleHits,
+                move: (step) => {
+                  keyboardNavRef.current = true;
+                  setActiveIndex((prev) => (prev + hits.length + step) % hits.length);
+                },
+                pick: () => {
+                  if (activeHit && !isPlaceholderData && effectiveQuery === trimmedQuery)
+                    pick(activeHit);
+                },
+              })
+            }
             onRunSmartSearch={runSmartSearch}
             onClearQuery={handleClearQuery}
             onClose={closeSearch}
           />
 
-          <SearchFilterBar facets={facets} />
+          {!isMobile && <SearchFilterBar facets={facets} />}
 
           {showDegraded ? <SearchDegradedBanner /> : null}
 
           <SearchResultsList
+            preserveLayer={!!mobileLayer}
+            mobileLinksQuery={
+              isMobile &&
+              canSearch &&
+              !hasActiveFilters &&
+              !isSmartForCurrent &&
+              effectiveQuery === trimmedQuery
+                ? effectiveQuery
+                : undefined
+            }
             trimmedQuery={trimmedQuery}
             canSearch={canSearch}
             isError={isError}
@@ -341,13 +321,22 @@ export function SearchCommand() {
             onFetchNextPage={() => void result.fetchNextPage()}
           />
 
-          <SearchFooter
-            semanticAvailable={semanticAvailable}
-            total={meta.total}
-            totalCapped={meta.totalCapped}
-            tookMs={meta.tookMs}
-            hasQuery={canSearch && !isError}
-          />
+          {isMobile ? (
+            <MobileSmartSearchChip
+              available={canRunSmart}
+              active={smartButtonActive}
+              loading={showSmartSpinner}
+              onRun={runSmartSearch}
+            />
+          ) : (
+            <SearchFooter
+              semanticAvailable={semanticAvailable}
+              total={meta.total}
+              totalCapped={meta.totalCapped}
+              tookMs={meta.tookMs}
+              hasQuery={canSearch && !isError}
+            />
+          )}
         </div>
       </DialogContent>
     </Dialog>

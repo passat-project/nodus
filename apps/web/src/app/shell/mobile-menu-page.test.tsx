@@ -97,9 +97,9 @@ vi.mock('../../shared/ui/person-avatar.js', () => ({
   PersonAvatarById: () => <span data-testid="avatar" />,
 }));
 
-import { MobileMenuSheet } from './mobile-menu-sheet.js';
+import { MobileMenuPage } from './mobile-menu-page.js';
 
-describe('MobileMenuSheet', () => {
+describe('MobileMenuPage', () => {
   afterEach(() => {
     cleanup();
   });
@@ -113,14 +113,12 @@ describe('MobileMenuSheet', () => {
   });
 
   it('открывает профиль, модули, ИИ-ассистента, переключает тему и вызывает logout', () => {
-    const onOpenChange = vi.fn();
-    render(<MobileMenuSheet open onOpenChange={onOpenChange} />);
+    render(<MobileMenuPage />);
 
     expect(screen.getByText('Анна Петрова')).toBeTruthy();
 
     fireEvent.click(screen.getByText('Анна Петрова'));
     expect(mockOpenCard).toHaveBeenCalledWith({ kind: 'employee', id: 'u-1' });
-    expect(onOpenChange).toHaveBeenCalledWith(false);
 
     fireEvent.click(screen.getByText(ui.mobile.menu.projects));
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/projects' });

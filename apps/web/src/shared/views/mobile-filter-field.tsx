@@ -118,56 +118,45 @@ export function MobileFilterField<T>({
     const selected =
       typeof value === 'string' ? (def.options ?? []).find((o) => o.value === value) : undefined;
     return (
-      <div className="flex flex-col gap-1.5">
-        <span className="text-xs font-medium text-muted-foreground">{def.label}</span>
-        <div
-          className={cn(
-            'flex h-11 w-full items-center rounded-xl border transition-colors',
-            selected
-              ? 'border-primary/40 bg-primary/5 text-foreground'
-              : 'border-input bg-background/40 text-muted-foreground',
-          )}
+      <div className="flex w-full items-center border-b border-border/60">
+        <button
+          type="button"
+          onClick={onOpenSelect}
+          aria-label={def.label}
+          className="flex min-h-12 min-w-0 flex-1 items-center gap-2 py-1 text-left text-sm"
         >
+          <span className="mr-auto flex-1 font-medium">{def.label}</span>
+          {selected && selected.avatarUrl !== undefined ? (
+            <PersonAvatar
+              name={selected.label}
+              avatarUrl={selected.avatarUrl}
+              decorative
+              className="size-6 shrink-0"
+            />
+          ) : null}
+          <span
+            className={cn(
+              'max-w-[48%] break-words text-right',
+              selected ? 'font-medium text-foreground' : 'text-muted-foreground',
+            )}
+          >
+            {selected ? selected.label : ui.filters.any}
+          </span>
+          {selected && selected.avatarUrl !== undefined ? (
+            <AbsenceBadge userId={selected.value} />
+          ) : null}
+          {!selected ? <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" /> : null}
+        </button>
+        {selected ? (
           <button
             type="button"
-            onClick={onOpenSelect}
-            aria-label={def.label}
-            className="flex h-full min-w-0 flex-1 items-center gap-2.5 pr-2 pl-3.5 text-left text-sm"
+            onClick={() => onChange(undefined)}
+            aria-label={`${ui.filters.reset}: ${def.label}`}
+            className="flex size-10 shrink-0 items-center justify-center rounded-r-xl text-muted-foreground active:text-foreground"
           >
-            {selected && selected.avatarUrl !== undefined ? (
-              <PersonAvatar
-                name={selected.label}
-                avatarUrl={selected.avatarUrl}
-                decorative
-                className="size-6 shrink-0"
-              />
-            ) : null}
-            <span
-              className={cn(
-                'min-w-0 flex-1 truncate',
-                selected ? 'font-medium text-foreground' : 'text-muted-foreground',
-              )}
-            >
-              {selected ? selected.label : ui.filters.any}
-            </span>
-            {selected && selected.avatarUrl !== undefined ? (
-              <AbsenceBadge userId={selected.value} />
-            ) : null}
-            {!selected ? (
-              <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" />
-            ) : null}
+            <X className="size-4" strokeWidth={1.75} />
           </button>
-          {selected ? (
-            <button
-              type="button"
-              onClick={() => onChange(undefined)}
-              aria-label={`${ui.filters.reset}: ${def.label}`}
-              className="flex size-10 shrink-0 items-center justify-center rounded-r-xl text-muted-foreground active:text-foreground"
-            >
-              <X className="size-4" strokeWidth={1.75} />
-            </button>
-          ) : null}
-        </div>
+        ) : null}
       </div>
     );
   }

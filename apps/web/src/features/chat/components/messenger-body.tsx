@@ -89,11 +89,14 @@ export function MessengerBody({
   // бесед (название, участники, название задачи/письма), а не по загруженным
   // 50 строкам (#956).
   const [query, setQuery] = useState('');
-  const search = useDebouncedValue(query.trim(), 250);
+  const search = useDebouncedValue(isMobile ? '' : query.trim(), 250);
   // Общий список (scope=all) — для поиска активной беседы, открытой ссылкой
   // из другой вкладки; строки вкладки — свой серверный фильтр (#252).
   const { data, isError } = useConversations();
-  const tabQuery = useScopedConversations(tab === 'tasks' ? 'entities' : 'chats', search);
+  const tabQuery = useScopedConversations(
+    tab === 'tasks' ? 'entities' : isMobile ? 'all' : 'chats',
+    search,
+  );
   const tabItems = useMemo(
     () => tabQuery.data?.pages.flatMap((p) => p.items) ?? [],
     [tabQuery.data],
@@ -107,7 +110,7 @@ export function MessengerBody({
   // (чаты задач и писем — обсуждения сущностей: появляются вместе с сущностью,
   // а не из попапа мессенджера) — экспресс-форма TaskQuickCreate.
 
-  const q = query.trim().toLowerCase();
+  const q = isMobile ? '' : query.trim().toLowerCase();
 
   // Поиск как в Битриксе (вердикт владельца 24.09.2026): помимо бесед ищем
   // ЛЮДЕЙ — клик по сотруднику открывает личный чат (find-or-create direct,
@@ -245,8 +248,6 @@ export function MessengerBody({
                 chatsUnread={unread?.chats ?? 0}
                 entitiesUnread={unread?.entities ?? 0}
                 onTabChange={onTabChange}
-                query={query}
-                onQueryChange={setQuery}
               />
             ) : null}
             {/* Десктопная шапка списка бесед (на мобильном поиск встроен в строку вкладок,

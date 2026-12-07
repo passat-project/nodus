@@ -105,13 +105,14 @@ export function KbArticleHeader({
         {mobileMode && onOpenMobileTree ? (
           <Button
             type="button"
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon"
             onClick={onOpenMobileTree}
-            className="h-9 shrink-0 gap-1.5 px-2.5 text-xs font-medium text-foreground"
+            aria-label={ui.mobile.kb.sections}
+            title={ui.mobile.kb.sections}
+            className="shrink-0 text-foreground"
           >
-            <FolderTree className="size-4" strokeWidth={1.75} />
-            <span>{ui.mobile.kb.sections}</span>
+            <FolderTree strokeWidth={1.75} />
           </Button>
         ) : null}
         {spaceSwitcher ?? (
@@ -248,25 +249,18 @@ export function KbArticleHeader({
 
           {!editing && page.kind === 'page' ? (
             <>
-              <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
+              {!mobileMode ? <span aria-hidden className="mx-0.5 h-4 w-px bg-border" /> : null}
               <Button
                 type="button"
                 variant={rightOpen ? 'secondary' : 'ghost'}
-                size={mobileMode ? 'sm' : 'icon'}
+                size="icon"
                 title={mobileMode ? ui.mobile.kb.outline : t.articlePanel}
                 aria-label={mobileMode ? ui.mobile.kb.outline : t.articlePanel}
                 aria-pressed={rightOpen}
-                className={mobileMode ? 'h-9 gap-1.5 px-2.5 text-xs font-medium' : 'size-8'}
+                className="size-8"
                 onClick={onToggleRightPanel}
               >
-                {mobileMode ? (
-                  <>
-                    <ListTree className="size-4" />
-                    <span>{ui.mobile.kb.outline}</span>
-                  </>
-                ) : (
-                  <PanelRight className="size-4" />
-                )}
+                {mobileMode ? <ListTree className="size-4" /> : <PanelRight className="size-4" />}
               </Button>
             </>
           ) : null}

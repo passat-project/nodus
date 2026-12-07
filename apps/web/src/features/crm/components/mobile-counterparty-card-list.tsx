@@ -72,14 +72,14 @@ export function MobileCounterpartyCardList({
   }
 
   return (
-    <div ref={containerRef} className="h-full overflow-y-auto px-3 pt-2.5 pb-24">
-      <div className="flex flex-col gap-2">
+    <div ref={containerRef} className="h-full overflow-y-auto px-4 pb-20">
+      <div className="flex flex-col divide-y divide-border/70">
         {items.map((item) => (
           <button
             key={item.id}
             type="button"
             onClick={() => onOpenCounterparty(item.id)}
-            className="flex w-full flex-col gap-1.5 rounded-xl border border-border bg-card p-3 text-left transition-colors active:bg-accent/50"
+            className="flex min-h-16 w-full flex-col justify-center gap-1 py-3 text-left transition-colors active:bg-accent/50"
           >
             <div className="flex min-w-0 items-center justify-between gap-2">
               <span className="min-w-0 truncate text-sm font-medium text-foreground">

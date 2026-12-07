@@ -1,5 +1,5 @@
 import type { ComponentProps, RefObject } from 'react';
-import { Check, Loader2, Mic, Smile, Square } from 'lucide-react';
+import { Check, Loader2, Mic, Smile, Square, Sticker } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
@@ -131,6 +131,7 @@ export function ComposerMediaSlot({
   voiceAllowed: boolean;
   onStartVoice: () => void;
 }) {
+  const mobile = isTouchOrMobile();
   if (!emojiPicker) {
     /* Голос вместо смайлов (вердикт владельца 17.11.2026, #1172). */
     return (
@@ -162,10 +163,10 @@ export function ComposerMediaSlot({
         variant="ghost"
         size="icon"
         className={cn('shrink-0 text-muted-foreground', align)}
-        aria-label={ui.chat.emoji}
-        title={ui.chat.emoji}
+        aria-label={mobile ? ui.chat.stickerTab : ui.chat.emoji}
+        title={mobile ? ui.chat.stickerTab : ui.chat.emoji}
       >
-        <Smile strokeWidth={1.75} />
+        {mobile ? <Sticker strokeWidth={1.75} /> : <Smile strokeWidth={1.75} />}
       </Button>
     </MediaPickerButton>
   );

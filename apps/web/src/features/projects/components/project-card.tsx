@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { isPersonalTabId, isPinnedTabId, ui, type SavedView } from '@nodus/contracts';
 
+import { MobileCardTabs } from '../../../shared/ui/entity-card/mobile-card-tabs.js';
 import { CardHeaderActionsPortal } from '../../../app/shell/card-header-actions.js';
 import { kbAvailableForModules } from '../../../shared/api/kb-available.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
@@ -33,17 +34,12 @@ import {
   sideOfTab,
   type ProjectTabId,
 } from '../lib/project-tabs.js';
-import { ProjectAboutPanel } from './project-about-panel.js';
 import { ProjectAddListTabDialog } from './project-add-list-tab-dialog.js';
 import { ProjectHeaderActions } from './project-action-bar.js';
+import { ProjectBuiltinTab } from './project-builtin-tab.js';
 import { ProjectCardSkeleton } from './project-card-skeleton.js';
-import { ProjectChannelTab } from './project-channel-tab.js';
-import { ProjectHistoryTab } from './project-history-tab.js';
-import { ProjectMembersTab } from './project-members-tab.js';
 import { PROJECT_TAB_DEFS, ProjectTabsTrailing, projectViewTabDefs } from './project-tab-strip.js';
-import { ProjectTasksTab } from './project-tasks-tab.js';
 import { ProjectViewTab } from './project-view-tab.js';
-import { StructureTab } from '../structure/components/structure-tab.js';
 import { isProjectParticipant } from './project-chat.js';
 
 /** Системные вкладки + закреплённые типом + динамические списки + личные (#435, #637). */
@@ -187,31 +183,26 @@ export function ProjectCard({
         <ProjectViewTab projectId={project.id} view={view} canManage={project.access.canManage} />
       ) : null;
     }
-    switch (tabId as ProjectTabId) {
-      case 'structure':
-        return (
-          <StructureTab
-            projectId={project.id}
-            canManage={project.access.canManage}
-            readOnly={project.status === 'archived'}
-          />
-        );
-      case 'tasks':
-        return <ProjectTasksTab projectId={project.id} />;
-      case 'about':
-        return <ProjectAboutPanel project={project} />;
-      case 'kb':
-        return renderKbTab ? renderKbTab(project.id) : null;
-      case 'channel':
-        return <ProjectChannelTab project={project} conversationId={conversationId} />;
-      case 'members':
-        return <ProjectMembersTab project={project} />;
-      case 'history':
-        return <ProjectHistoryTab projectId={project.id} />;
-      default:
-        return null;
-    }
+    return (
+      <ProjectBuiltinTab
+        tabId={tabId as ProjectTabId}
+        project={project}
+        conversationId={conversationId}
+        renderKbTab={renderKbTab}
+      />
+    );
   };
+
+  if (isMobile) {
+    return (
+      <MobileCardTabs
+        label={ui.projects.tabsLabel}
+        tabs={tabDefs.map((t) => ({ id: t.id, label: t.label }))}
+        initial={state.groups[0]?.active}
+        renderPanel={panel}
+      />
+    );
+  }
 
   return (
     <div ref={rowRef} className="flex h-full min-w-0">

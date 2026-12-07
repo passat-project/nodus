@@ -86,6 +86,7 @@ describe('MobileAbsencesView', () => {
         onQueryChange={onQueryChange}
         onShiftPeriod={onShiftPeriod}
         onToday={vi.fn()}
+        onPickDate={vi.fn()}
         onCreate={onCreate}
         onOpenAbsence={onOpenAbsence}
         onOpenEmployee={onOpenEmployee}
@@ -115,7 +116,13 @@ describe('MobileAbsencesView', () => {
     fireEvent.click(screen.getByRole('button', { name: ui.absences.nextPeriod }));
     expect(onShiftPeriod).toHaveBeenCalledWith(1);
 
-    fireEvent.change(screen.getByLabelText(ui.common.search), { target: { value: 'Козлов' } });
+    expect(screen.queryByRole('textbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersTitle }));
+    fireEvent.change(screen.getByLabelText(ui.mobile.menu.employees), {
+      target: { value: 'Козлов' },
+    });
+    expect(onQueryChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: ui.mobile.sheet.filtersDone }));
     expect(onQueryChange).toHaveBeenCalledWith('Козлов');
   });
 
@@ -129,6 +136,7 @@ describe('MobileAbsencesView', () => {
         onQueryChange={vi.fn()}
         onShiftPeriod={vi.fn()}
         onToday={vi.fn()}
+        onPickDate={vi.fn()}
         onCreate={vi.fn()}
         onOpenAbsence={vi.fn()}
         onOpenEmployee={vi.fn()}
@@ -148,6 +156,7 @@ describe('MobileAbsencesView', () => {
         onQueryChange={vi.fn()}
         onShiftPeriod={vi.fn()}
         onToday={vi.fn()}
+        onPickDate={vi.fn()}
         onCreate={vi.fn()}
         onOpenAbsence={vi.fn()}
         onOpenEmployee={vi.fn()}

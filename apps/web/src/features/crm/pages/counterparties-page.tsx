@@ -17,7 +17,6 @@ import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { MobileFab } from '../../../shared/ui/mobile-fab.js';
-import { cn } from '@nodus/ui/lib/utils';
 import { useCounterpartiesPages } from '../../../shared/counterparties/queries.js';
 import {
   useCanCreateCounterparties,
@@ -55,7 +54,10 @@ export function CounterpartiesPage() {
   const search = useDebouncedValue(toolbar.query.trim(), 250);
   const [includeArchived, setIncludeArchived] = useState(false);
   const { data, isLoading, hasNextPage, isFetchingNextPage, fetchNextPage } =
-    useCounterpartiesPages({ search: search || undefined, includeArchived });
+    useCounterpartiesPages({
+      search: search || undefined,
+      includeArchived: isMobile ? toolbar.filters.archived === 'yes' : includeArchived,
+    });
   const openCard = useOpenCard();
   const canCreate = useCanCreateCounterparties();
   const canManage = useCanManageCounterparties();
@@ -94,24 +96,21 @@ export function CounterpartiesPage() {
         <ListToolbar
           className={isMobile ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-0'}
           toolbar={toolbar}
-          defs={[]}
-          searchPlaceholder={ui.counterparties.searchPlaceholder}
-          mobileInlineStart={
-            <button
-              type="button"
-              aria-pressed={includeArchived}
-              onClick={() => setIncludeArchived((v) => !v)}
-              className={cn(
-                'flex h-10 shrink-0 items-center rounded-xl border px-3 text-sm font-medium whitespace-nowrap transition-colors',
-                includeArchived
-                  ? 'border-primary/40 bg-primary/10 text-primary'
-                  : 'border-input bg-card text-foreground active:bg-accent',
-              )}
-            >
-              {ui.counterparties.showArchived}
-            </button>
+          defs={
+            isMobile
+              ? [
+                  {
+                    id: 'archived',
+                    label: ui.counterparties.showArchived,
+                    type: 'select',
+                    options: [{ value: 'yes', label: ui.filters.yes }],
+                    match: () => true,
+                  },
+                ]
+              : []
           }
-          mobileSecondary={null}
+          searchPlaceholder={ui.counterparties.searchPlaceholder}
+          mobileJournal
           left={
             canCreate ? (
               <Button onClick={() => setCreateOpen(true)}>

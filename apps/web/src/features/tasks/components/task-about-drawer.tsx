@@ -50,7 +50,8 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
   onClose,
 }: {
   task: TaskDetail;
-  onClose: () => void;
+  /** Нет на телефоне: «О задаче» там вкладка, а не выдвижная панель. */
+  onClose?: () => void;
 }) {
   // Вложения задачи = вложения её чата (#252): витрина беседы задачи,
   // строка беседы — тот же кэш by-task, что у обсуждения.
@@ -100,15 +101,17 @@ export const TaskAboutDrawer = memo(function TaskAboutDrawer({
           >
             <Star className={cn('size-4.5', favorite && 'fill-current')} />
           </button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="hover:bg-accent"
-            onClick={onClose}
-            aria-label={ui.common.close}
-          >
-            <X />
-          </Button>
+          {onClose ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="hover:bg-accent"
+              onClick={onClose}
+              aria-label={ui.common.close}
+            >
+              <X />
+            </Button>
+          ) : null}
         </div>
       </div>
       {membersOpen && conversation ? (

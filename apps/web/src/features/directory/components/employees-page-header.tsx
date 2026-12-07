@@ -74,7 +74,7 @@ export function EmployeesPageHeader({
           className="min-w-0 flex-1"
           toolbar={toolbar}
           defs={filterDefs}
-          mobileSecondary={null}
+          mobileJournal
           mobileCount={staffCount}
         />
       </div>

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { ListTodo, Mail, MessageSquare } from 'lucide-react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
@@ -10,7 +11,7 @@ import { useAuthStore } from '../../shared/auth-store.js';
 import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
 import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
 
-/** Вторичные маршруты, при которых активной считается 5-я вкладка «Меню». */
+/** Вторичные маршруты подсвечивают вкладку «Меню». */
 const SECONDARY_PREFIXES = ['/projects', '/company', '/crm', '/automation', '/settings'];
 
 /** Форматирует счётчик на бейдже нижней вкладки без раздувания ширины. */
@@ -34,15 +35,6 @@ function scrollActiveContentToTop(): void {
   }
 }
 
-export interface MobileBottomNavProps {
-  /** Открыто ли сейчас мобильное «Меню». */
-  menuOpen: boolean;
-  /** Переключение состояния мобильного «Меню». */
-  onToggleMenu: () => void;
-  /** Закрыть «Меню» при переходе на основную вкладку. */
-  onCloseMenu: () => void;
-}
-
 /**
  * Мобильная нижняя панель навигации в зоне большого пальца (ровно 4 пункта, #1283):
  * Задачи (бейдж) · Письма (бейдж) · Чаты (бейдж) · Меню (аватар сотрудника).
@@ -52,9 +44,28 @@ export interface MobileBottomNavProps {
  * - Одинаковый `font-medium` в активном/неактивном состояниях (`Δx = 0px`, `Δh = 0px`),
  *   зона касания каждой вкладки ≥ `44×44 px`, 0 обрезанных подписей на `360px`.
  */
-export function MobileBottomNav({ menuOpen, onToggleMenu, onCloseMenu }: MobileBottomNavProps) {
+export function MobileBottomNav() {
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const menuOpen = pathname === '/menu';
+  const hasCards = useRouterState({
+    select: (s) => Boolean((s.location.search as { cards?: unknown } | undefined)?.cards),
+  });
+  const navRef = useRef<HTMLElement>(null);
+  // Высота меню — для карточек: они парят над ним, а не накрывают его (#1283).
+  useEffect(() => {
+    const el = navRef.current;
+    if (!el) return;
+    const root = document.documentElement;
+    const sync = () => root.style.setProperty('--mobile-nav-measured', `${el.offsetHeight}px`);
+    sync();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
+    observer?.observe(el);
+    return () => {
+      observer?.disconnect();
+      root.style.removeProperty('--mobile-nav-measured');
+    };
+  }, []);
   const user = useAuthStore((s) => s.user);
   const tasksEnabled = useModuleEnabled('tasks', 'tasks');
   const lettersEnabled = useModuleEnabled('correspondence', 'letters');
@@ -102,9 +113,10 @@ export function MobileBottomNav({ menuOpen, onToggleMenu, onCloseMenu }: MobileB
 
   return (
     <nav
+      ref={navRef}
       data-mobile-bottom-nav=""
       aria-label={ui.mobile.nav.ariaLabel}
-      className="z-40 flex shrink-0 items-stretch border-t border-border bg-card pt-1.5 pb-[max(env(safe-area-inset-bottom,0px),8px)]"
+      className="z-40 flex shrink-0 items-stretch bg-background pb-[max(env(safe-area-inset-bottom,0px),4px)]"
     >
       {items.map((item) => {
         const Icon = item.icon;
@@ -114,30 +126,34 @@ export function MobileBottomNav({ menuOpen, onToggleMenu, onCloseMenu }: MobileB
             type="button"
             aria-current={item.active ? 'page' : undefined}
             onClick={() => {
-              onCloseMenu();
-              if (item.active) {
+              // Открытая карточка закрывается тапом по своему же разделу.
+              if (item.active && pathname === item.to && !hasCards) {
                 scrollActiveContentToTop();
                 return;
               }
               void navigate({ to: item.to });
             }}
             className={cn(
-              'relative flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 transition-colors',
+              'relative flex min-h-[62px] min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 transition-colors',
               item.active ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
             )}
           >
-            <span className="relative flex size-6 items-center justify-center">
-              <Icon className="size-5" strokeWidth={item.active ? 2.1 : 1.75} />
+            <span className="relative flex size-7 items-center justify-center">
+              <Icon aria-hidden className="size-[26px]" strokeWidth={item.active ? 2.1 : 1.8} />
               {item.badge > 0 ? (
                 <span
                   aria-label={`${item.label}: ${item.badge}`}
-                  className="absolute -top-1.5 -right-2.5 flex h-4 min-w-4 items-center justify-center rounded-sm border border-danger/30 bg-danger px-1 font-mono text-[10px] leading-none font-semibold text-destructive-foreground tabular-nums"
+                  data-mobile-nav-count=""
+                  className={cn(
+                    'absolute top-0 left-full ml-px grid place-items-center rounded-full bg-danger font-mono text-[10px] leading-none font-semibold text-destructive-foreground tabular-nums',
+                    item.badge > 99 ? 'size-[20px]' : 'size-4',
+                  )}
                 >
                   {formatBadgeCount(item.badge)}
                 </span>
               ) : null}
             </span>
-            <span className="text-[11px] leading-tight font-medium whitespace-nowrap">
+            <span className="text-[13px] leading-tight font-medium whitespace-nowrap">
               {item.label}
             </span>
           </button>
@@ -146,26 +162,25 @@ export function MobileBottomNav({ menuOpen, onToggleMenu, onCloseMenu }: MobileB
 
       <button
         type="button"
-        aria-expanded={menuOpen}
         aria-current={menuActive ? 'page' : undefined}
-        onClick={onToggleMenu}
+        onClick={() => (menuOpen ? scrollActiveContentToTop() : void navigate({ to: '/menu' }))}
         className={cn(
-          'relative flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 transition-colors',
+          'relative flex min-h-[62px] min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 transition-colors',
           menuActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
         )}
       >
-        <span className="flex size-6 items-center justify-center">
+        <span className="flex size-7 items-center justify-center">
           <PersonAvatarById
             userId={user?.id}
             name={user?.displayName ?? ''}
             decorative
             className={cn(
-              'size-6 shrink-0',
+              'size-[26px] shrink-0',
               menuActive ? 'ring-2 ring-primary' : 'ring-1 ring-border',
             )}
           />
         </span>
-        <span className="text-[11px] leading-tight font-medium whitespace-nowrap">
+        <span className="text-[13px] leading-tight font-medium whitespace-nowrap">
           {ui.mobile.nav.menu}
         </span>
       </button>

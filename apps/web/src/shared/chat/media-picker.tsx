@@ -4,6 +4,7 @@ import { ui } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useIsMobile } from '../lib/use-mobile.js';
 import { prefetchStickerPacks, type StickerSubmitPayload } from './sticker-api.js';
 import { EmojiPanel } from './emoji-picker.js';
 import { StickerPanel } from './sticker-picker.js';
@@ -72,7 +73,9 @@ export function MediaPickerButton({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<MediaTab>('emoji');
+  // Телефон (#1283): эмодзи даёт системная клавиатура — панель только стикеров.
+  const mobile = useIsMobile();
+  const [tab, setTab] = useState<MediaTab>(mobile ? 'stickers' : 'emoji');
   // #1094: вкладка стикеров после первого открытия остаётся смонтированной
   // (скрыта CSS) — возврат мгновенный, прокрутка цела, ячейки не грузятся заново.
   const [stickersMounted, setStickersMounted] = useState(false);
@@ -194,7 +197,7 @@ export function MediaPickerButton({
           <div
             role="tablist"
             aria-label={ui.chat.emoji}
-            className="flex gap-1 border-b border-border px-2 pt-2 pb-1.5"
+            className={cn('flex gap-1 border-b border-border px-2 pt-2 pb-1.5', mobile && 'hidden')}
           >
             <TabButton id="emoji" active={tab === 'emoji'} onSelect={setTab}>
               {ui.chat.emojiTab}
@@ -205,7 +208,7 @@ export function MediaPickerButton({
           </div>
           {/* Контент-зона фиксированной высоты — габарит панели не прыгает
               между вкладками (канон пикеров). */}
-          <div className="flex h-80 flex-col overflow-hidden">
+          <div className={cn('flex flex-col overflow-hidden', mobile ? 'h-[60dvh]' : 'h-80')}>
             {tab === 'emoji' ? <EmojiPanel onPick={onPickEmoji} /> : null}
             {stickersMounted ? (
               <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'stickers' && 'hidden')}>

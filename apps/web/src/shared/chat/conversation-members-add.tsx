@@ -90,101 +90,105 @@ export function AddMembersDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="gap-3 sm:max-w-md">
+      <DialogContent data-mobile-form="" className="gap-3 sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{ui.chat.membersAddMore}</DialogTitle>
         </DialogHeader>
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-            strokeWidth={1.75}
-            aria-hidden
-          />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={ui.chat.participantSearch}
-            aria-label={ui.chat.participantSearch}
-            className="h-9 pl-8 text-sm"
-            autoFocus
-          />
-        </div>
-        {picked.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {picked.map((person) => (
-              <span
-                key={person.id}
-                className="flex items-center gap-1.5 rounded-full bg-accent py-0.5 pr-1 pl-0.5 text-xs font-medium"
-              >
-                <PersonAvatar
-                  name={person.displayName}
-                  avatarUrl={person.avatarUrl}
-                  decorative
-                  className="size-5"
-                />
-                {withoutPatronymic(person.displayName)}
-                <button
-                  type="button"
-                  onClick={() => toggle(person)}
-                  aria-label={`${ui.chat.removeParticipant}: ${withoutPatronymic(person.displayName)}`}
-                  title={ui.chat.removeParticipant}
-                  className="flex size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
-                >
-                  <X className="size-3" strokeWidth={2} aria-hidden />
-                </button>
-              </span>
-            ))}
+        <div data-mobile-form-body="" className="contents">
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+              strokeWidth={1.75}
+              aria-hidden
+            />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={ui.chat.participantSearch}
+              aria-label={ui.chat.participantSearch}
+              className="h-9 pl-8 text-sm"
+              autoFocus
+            />
           </div>
-        ) : null}
-        {/* Зона списка — фиксированной высоты (канон пикеров: окно не прыгает). */}
-        <div className="-mx-2 flex h-72 flex-col overflow-y-auto">
-          {candidates.map((person: UserListItem) => {
-            const selected = pickedIds.has(person.id);
-            const details = personDetails(person);
-            return (
-              <button
-                key={person.id}
-                type="button"
-                aria-pressed={selected}
-                onClick={() => toggle(person)}
-                className={cn(
-                  'flex shrink-0 cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors',
-                  selected ? 'bg-accent' : 'hover:bg-accent/60',
-                )}
-              >
-                <PersonAvatar
-                  name={person.displayName}
-                  avatarUrl={person.avatarUrl}
-                  decorative
-                  className="size-8 shrink-0"
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">
-                    {withoutPatronymic(person.displayName)}
-                  </span>
-                  {details ? (
-                    <span className="block truncate text-xs text-muted-foreground">{details}</span>
-                  ) : null}
-                </span>
+          {picked.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {picked.map((person) => (
                 <span
-                  aria-hidden
+                  key={person.id}
+                  className="flex items-center gap-1.5 rounded-full bg-accent py-0.5 pr-1 pl-0.5 text-xs font-medium"
+                >
+                  <PersonAvatar
+                    name={person.displayName}
+                    avatarUrl={person.avatarUrl}
+                    decorative
+                    className="size-5"
+                  />
+                  {withoutPatronymic(person.displayName)}
+                  <button
+                    type="button"
+                    onClick={() => toggle(person)}
+                    aria-label={`${ui.chat.removeParticipant}: ${withoutPatronymic(person.displayName)}`}
+                    title={ui.chat.removeParticipant}
+                    className="flex size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+                  >
+                    <X className="size-3" strokeWidth={2} aria-hidden />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {/* Зона списка — фиксированной высоты (канон пикеров: окно не прыгает). */}
+          <div data-mobile-people-rows="" className="-mx-2 flex h-72 flex-col overflow-y-auto">
+            {candidates.map((person: UserListItem) => {
+              const selected = pickedIds.has(person.id);
+              const details = personDetails(person);
+              return (
+                <button
+                  key={person.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => toggle(person)}
                   className={cn(
-                    'flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors',
-                    selected
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-border',
+                    'flex shrink-0 cursor-pointer items-center gap-3 rounded-lg px-2 py-1.5 text-left transition-colors',
+                    selected ? 'bg-accent' : 'hover:bg-accent/60',
                   )}
                 >
-                  {selected ? <Check className="size-3" strokeWidth={2.5} /> : null}
-                </span>
-              </button>
-            );
-          })}
-          {candidates.length === 0 ? (
-            <span className="px-2 py-6 text-center text-xs text-muted-foreground">
-              {ui.chat.forwardEmpty}
-            </span>
-          ) : null}
+                  <PersonAvatar
+                    name={person.displayName}
+                    avatarUrl={person.avatarUrl}
+                    decorative
+                    className="size-8 shrink-0"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">
+                      {withoutPatronymic(person.displayName)}
+                    </span>
+                    {details ? (
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {details}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span
+                    aria-hidden
+                    className={cn(
+                      'flex size-5 shrink-0 items-center justify-center rounded-full border transition-colors',
+                      selected
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-border',
+                    )}
+                  >
+                    {selected ? <Check className="size-3" strokeWidth={2.5} /> : null}
+                  </span>
+                </button>
+              );
+            })}
+            {candidates.length === 0 ? (
+              <span className="px-2 py-6 text-center text-xs text-muted-foreground">
+                {ui.chat.forwardEmpty}
+              </span>
+            ) : null}
+          </div>
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>

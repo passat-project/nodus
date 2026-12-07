@@ -168,6 +168,7 @@ export function ChatWorkspace({
         view={membersView ? 'members' : searchView ? 'search' : 'files'}
         onMembersClose={closeMembers}
         onSearchBack={backFromSearch}
+        onOpenSearch={() => setSearchView(true)}
         onAddMembers={() => setAddMembersOpen(true)}
         onOpenNotesSource={setNotesSource}
       />

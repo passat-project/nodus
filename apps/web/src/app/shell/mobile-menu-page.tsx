@@ -27,26 +27,20 @@ import { useModuleEnabled } from '../../shared/api/module-available.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { isIosDevice, usePwaInstallStore } from '../../shared/lib/pwa-install.js';
-import { AdaptiveSheet } from '../../shared/ui/adaptive-sheet.js';
 import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
+import { LogoIcon } from './logo-icon.js';
+import { LogoWordmark } from './logo-wordmark.js';
 import { useShellStore } from './shell-store.js';
 import { useOpenCard } from './use-card-stack.js';
 
-export interface MobileMenuSheetProps {
-  /** Открыто ли мобильное «Меню». */
-  open: boolean;
-  /** Закрыть или открыть «Меню». */
-  onOpenChange: (open: boolean) => void;
-}
-
 /**
- * 5-я вкладка мобильной навигации («Меню», #1283):
+ * Экран мобильной навигации («Меню», #1283):
  * - карточка текущего сотрудника с быстрым переходом в профиль;
  * - рабочие модули для телефона (Проекты, База знаний, Сотрудники, Отсутствия,
  *   Контрагенты, ИИ-ассистент) — без админки и конструкторов схем;
  * - секция «Приложение» (Тёмная тема, Что нового, Установить на телефон, Выйти).
  */
-export function MobileMenuSheet({ open, onOpenChange }: MobileMenuSheetProps) {
+export function MobileMenuPage() {
   const navigate = useNavigate();
   const openCard = useOpenCard();
   const user = useAuthStore((s) => s.user);
@@ -73,22 +67,18 @@ export function MobileMenuSheet({ open, onOpenChange }: MobileMenuSheetProps) {
   const canInstallPwa =
     !isDesktopShell() && !installed && (Boolean(deferredPrompt) || isIosDevice());
 
-  /** Закрывает шторку и выполняет навигацию. */
   const goTo = (to: string, search?: Record<string, unknown>) => {
-    onOpenChange(false);
     void navigate({ to, search });
   };
 
   /** Открывает профиль текущего пользователя в стеке карточек. */
   const openOwnProfile = () => {
     if (!user) return;
-    onOpenChange(false);
     openCard({ kind: 'employee', id: user.id });
   };
 
   /** Запускает установку PWA (Android prompt или iOS инструкция). */
   const handleInstall = async () => {
-    onOpenChange(false);
     const result = await triggerInstall();
     if (result === 'accepted') {
       toast.success(ui.mobile.pwa.installedToast);
@@ -140,7 +130,6 @@ export function MobileMenuSheet({ open, onOpenChange }: MobileMenuSheetProps) {
           icon: Bot,
           label: ui.mobile.menu.assistant,
           onClick: () => {
-            onOpenChange(false);
             setAssistantOpen(true);
           },
         }
@@ -148,24 +137,29 @@ export function MobileMenuSheet({ open, onOpenChange }: MobileMenuSheetProps) {
   ].filter((item): item is NonNullable<typeof item> => item !== null);
 
   return (
-    <AdaptiveSheet open={open} onOpenChange={onOpenChange} title={ui.mobile.menu.title}>
-      <div className="flex flex-col gap-5 px-4 py-4">
+    <section aria-label={ui.mobile.menu.title} className="h-full overflow-y-auto">
+      {/* Фирменный знак продукта — здесь, а не в шапке каждого раздела (#1283). */}
+      <div className="flex items-center justify-center gap-2 pt-4 pb-1 text-foreground">
+        <LogoIcon className="size-6 shrink-0 text-port" />
+        <LogoWordmark className="text-lg tracking-[0.18em] uppercase" />
+      </div>
+      <div className="flex flex-col gap-5 px-4 pt-1 pb-5">
         {/* Центрированная карточка профиля текущего сотрудника (как в мобильном рефе) */}
         {user ? (
           <button
             type="button"
             onClick={openOwnProfile}
-            className="flex w-full flex-col items-center gap-2 rounded-2xl border border-border bg-muted/45 px-4 py-5 text-center transition-colors active:bg-accent"
+            className="flex w-full items-center gap-3 rounded-2xl bg-muted/55 px-4 py-3 text-left transition-colors active:bg-accent"
           >
             <PersonAvatarById
               userId={user.id}
               name={user.displayName}
               decorative
-              className="size-16 shrink-0 text-xl ring-1 ring-border"
+              className="size-12 shrink-0 text-lg ring-1 ring-border"
             />
-            <div className="flex max-w-full flex-col items-center gap-0.5">
+            <div className="flex min-w-0 flex-col gap-0.5">
               <span className="flex max-w-full items-center gap-1 text-base font-semibold text-foreground">
-                <span className="truncate">{user.displayName}</span>
+                <span className="break-words">{user.displayName}</span>
                 <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
               </span>
               <span className="max-w-full truncate text-xs text-muted-foreground">
@@ -229,7 +223,6 @@ export function MobileMenuSheet({ open, onOpenChange }: MobileMenuSheetProps) {
               <button
                 type="button"
                 onClick={() => {
-                  onOpenChange(false);
                   showWhatsNew(user?.id, latestWhatsNew.version, 'manual');
                 }}
                 className="flex min-h-12 w-full items-center gap-3 border-t border-border px-3.5 py-2.5 text-left text-sm font-medium text-foreground transition-colors active:bg-accent"
@@ -269,7 +262,6 @@ export function MobileMenuSheet({ open, onOpenChange }: MobileMenuSheetProps) {
             <button
               type="button"
               onClick={() => {
-                onOpenChange(false);
                 void logout();
               }}
               className="flex min-h-12 w-full items-center gap-3 border-t border-border px-3.5 py-2.5 text-left text-sm font-medium text-danger transition-colors active:bg-accent"
@@ -280,6 +272,6 @@ export function MobileMenuSheet({ open, onOpenChange }: MobileMenuSheetProps) {
           </div>
         </section>
       </div>
-    </AdaptiveSheet>
+    </section>
   );
 }

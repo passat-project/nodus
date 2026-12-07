@@ -79,6 +79,7 @@ export function NotificationsCenterDialog() {
       }}
     >
       <DialogContent
+        mobileSheet={false}
         showCloseButton={false}
         onEscapeKeyDown={(event) => {
           // Если пользователь открыл ридер из списка Центра, первый Esc

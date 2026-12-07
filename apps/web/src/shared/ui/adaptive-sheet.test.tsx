@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
@@ -34,7 +34,7 @@ describe('AdaptiveSheet', () => {
     expect(onOpenChange).toHaveBeenCalledTimes(2);
   });
 
-  it('закрывается свайпом вниз за верхнюю ручку при смещении >= 72px', () => {
+  it('закрывается свайпом вниз за верхнюю ручку при смещении >= 72px', async () => {
     const onOpenChange = vi.fn();
     render(
       <AdaptiveSheet open onOpenChange={onOpenChange} title="Действия">
@@ -49,6 +49,7 @@ describe('AdaptiveSheet', () => {
     fireEvent.pointerMove(dragArea, { clientY: 190, pointerId: 1 });
     fireEvent.pointerUp(dragArea, { clientY: 190, pointerId: 1 });
 
-    expect(onOpenChange).toHaveBeenCalledWith(false);
+    // Лист доезжает вниз от пальца и только потом закрывается.
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 });

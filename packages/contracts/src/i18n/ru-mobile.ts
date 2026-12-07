@@ -56,6 +56,8 @@ export const mobileStrings = {
   },
   /** Мобильный мессенджер (камера, шторки действий, навигация). */
   chat: {
+    all: 'Все',
+    work: 'Задачи и письма',
     backToList: 'К списку бесед',
     takePhoto: 'Сделать фото',
     photoOrVideo: 'Фото или видео',
@@ -70,10 +72,12 @@ export const mobileStrings = {
   },
   /** Мобильные карточки сущностей (вкладки, действия, контакты). */
   card: {
+    allFields: 'Все поля',
     taskTabDetails: 'Задача',
     taskTabChat: 'Чат',
     taskTabBranch: 'Подзадачи',
     taskTabAbout: 'О задаче',
+    taskTabTimer: 'Таймер',
     letterTabBody: 'Письмо',
     letterTabDetails: 'Реквизиты',
     letterTabChat: 'Чат',
@@ -106,10 +110,13 @@ export const mobileStrings = {
   },
   /** Адаптивная шторка (Bottom Sheet) и мобильные пикеры. */
   sheet: {
+    personSearch: 'Имя сотрудника',
+    confirmSelection: 'Готово',
+    firstAttach: 'Чтобы создать письмо, добавьте скан или фотографию.',
     dragHandleLabel: 'Закрыть панель',
     filtersTitle: 'Фильтры',
     filtersPresetsTitle: 'Быстрые фильтры',
-    filtersDone: 'Готово',
+    filtersDone: 'Применить',
     filtersBack: 'К фильтрам',
     pickDateTitle: 'Выбор даты',
     taskTypeTitle: 'Тип задачи',
@@ -123,5 +130,11 @@ export const mobileStrings = {
     dndTitle: 'Не беспокоить',
     assistantSessionsTitle: 'Диалоги с ИИ',
     assistantMemoryTitle: 'Память ИИ',
+  },
+  search: {
+    placeholder: 'Поиск по Nodus',
+    refine: 'Уточнить поиск',
+    goTo: 'Перейти',
+    sources: 'Где искать',
   },
 } as const;

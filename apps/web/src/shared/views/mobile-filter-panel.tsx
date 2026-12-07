@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, Check, Search, X } from 'lucide-react';
+import { Check, Search, X } from 'lucide-react';
 import { listsStrings, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
@@ -10,7 +10,13 @@ import { AbsenceBadge, AbsenceStatusCompact } from '../absences/absence-badge.js
 import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import type { FilterPanelExt } from './filter-panel.js';
-import { isActiveFilter, sameFilterState, type FilterFieldDef } from './list-filters.js';
+import {
+  isActiveFilter,
+  sameFilterState,
+  type FilterFieldDef,
+  type FilterState,
+  type FilterValue,
+} from './list-filters.js';
 import { MobileFilterField } from './mobile-filter-field.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
 
@@ -42,16 +48,34 @@ export interface MobileFilterSheetProps<T> {
  *   (никаких вложенных поповеров поверх шторки);
  * - липкий футер «Сбросить» + «Готово» в зоне большого пальца.
  */
-export function MobileFilterSheet<T>({
+export function MobileFilterSheet<T>(props: MobileFilterSheetProps<T>) {
+  return props.open ? <MobileFilterContents {...props} /> : null;
+}
+
+function MobileFilterContents<T>({
   open,
   onOpenChange,
-  toolbar,
+  toolbar: applied,
   defs,
   builtinPresets,
   ext,
 }: MobileFilterSheetProps<T>) {
   const [drillDefId, setDrillDefId] = useState<string | null>(null);
   const [optionQuery, setOptionQuery] = useState('');
+  const [filters, setFilters] = useState<FilterState>(() => ({ ...applied.filters }));
+  const [resetExt, setResetExt] = useState(false);
+  const toolbar = {
+    filters,
+    presets: applied.presets,
+    setFilters,
+    setFilter: (id: string, value: FilterValue) =>
+      setFilters((current) => {
+        const next = { ...current };
+        if (isActiveFilter(value)) next[id] = value;
+        else delete next[id];
+        return next;
+      }),
+  };
 
   const visibleDefs = defs.filter((d) => !d.hidden);
   const allPresets = [...builtinPresets, ...toolbar.presets];
@@ -84,15 +108,7 @@ export function MobileFilterSheet<T>({
 
     return (
       <div className="flex flex-col">
-        <div className="sticky top-0 z-10 flex flex-col gap-2 border-b border-border bg-card px-4 py-2.5">
-          <button
-            type="button"
-            onClick={exitDrill}
-            className="flex h-9 w-fit items-center gap-1.5 rounded-lg pr-2 text-sm font-medium text-primary active:bg-accent"
-          >
-            <ArrowLeft className="size-4 shrink-0" strokeWidth={2} />
-            <span>{ui.mobile.sheet.filtersBack}</span>
-          </button>
+        <div className="sticky top-0 z-10 flex flex-col gap-2 bg-card px-4 py-2.5 empty:hidden">
           {showSearch ? (
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -167,7 +183,7 @@ export function MobileFilterSheet<T>({
                       className="size-7 shrink-0"
                     />
                   ) : null}
-                  <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                  <span className="min-w-0 flex-1 break-words">{option.label}</span>
                   {option.avatarUrl !== undefined ? <AbsenceBadge userId={option.value} /> : null}
                   {option.avatarUrl !== undefined ? (
                     <AbsenceStatusCompact userId={option.value} />
@@ -182,7 +198,7 @@ export function MobileFilterSheet<T>({
     );
   };
 
-  const footer = !drillDef ? (
+  const footer = (
     <div className="flex items-center gap-2.5">
       <Button
         type="button"
@@ -190,28 +206,42 @@ export function MobileFilterSheet<T>({
         disabled={!hasAnyActive}
         className="h-11 px-4"
         onClick={() => {
-          toolbar.resetAll();
-          ext?.onReset?.();
+          setFilters({});
+          setResetExt(true);
         }}
       >
         {ui.filters.reset}
       </Button>
-      <Button type="button" className="h-11 flex-1" onClick={() => handleOpenChange(false)}>
+      <Button
+        type="button"
+        className="h-11 flex-1"
+        onClick={() => {
+          if (resetExt) ext?.onReset?.();
+          applied.setFilters(filters);
+          handleOpenChange(false);
+        }}
+      >
         {ui.mobile.sheet.filtersDone}
       </Button>
     </div>
-  ) : undefined;
+  );
 
   return (
     <AdaptiveSheet
       open={open}
       onOpenChange={handleOpenChange}
-      title={drillDef ? drillDef.label : ui.mobile.sheet.filtersTitle}
+      title={ui.mobile.sheet.filtersTitle}
       footer={footer}
     >
-      {drillDef ? (
-        renderDrillDown(drillDef)
-      ) : (
+      {/* Выбор значения — отдельный лист поверх фильтров: закрытие снимает только его. */}
+      <AdaptiveSheet
+        open={drillDef !== null}
+        onOpenChange={(next) => (next ? undefined : exitDrill())}
+        title={drillDef?.label ?? ''}
+      >
+        {drillDef ? renderDrillDown(drillDef) : null}
+      </AdaptiveSheet>
+      {
         <div className="flex flex-col">
           {/* Быстрые фильтры (пресеты): горизонтальная лента чипов без обрезки */}
           {allPresets.length > 0 ? (
@@ -248,14 +278,14 @@ export function MobileFilterSheet<T>({
           ) : null}
 
           {/* Одноколоночная форма параметров фильтра */}
-          <div className="flex flex-col gap-4 px-4 py-4">
+          <div className="flex flex-col gap-1 px-4 py-2">
             {visibleDefs.map((def, index) => {
               const newGroup =
                 def.group !== undefined && def.group !== visibleDefs[index - 1]?.group;
               return (
                 <div key={def.id} className="flex flex-col gap-3">
                   {newGroup ? (
-                    <div className={cn(index > 0 && 'border-t border-border/70 pt-3')}>
+                    <div className={cn(index > 0 && 'pt-3')}>
                       <NodeLabel label={def.group!} />
                     </div>
                   ) : null}
@@ -273,7 +303,7 @@ export function MobileFilterSheet<T>({
             })}
 
             {(ext?.removedFieldIds?.length ?? 0) > 0 ? (
-              <div className="flex flex-col gap-2 border-t border-border/70 pt-3">
+              <div className="flex flex-col gap-2 pt-3">
                 <NodeLabel label={ui.filters.groupFields} />
                 {ext!.removedFieldIds!.map((fieldId) => (
                   <div
@@ -295,7 +325,7 @@ export function MobileFilterSheet<T>({
             ) : null}
           </div>
         </div>
-      )}
+      }
     </AdaptiveSheet>
   );
 }

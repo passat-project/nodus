@@ -1,9 +1,19 @@
 import { Search, UserPlus } from 'lucide-react';
-import { ui } from '@nodus/contracts';
+import { ui, type ConversationListItem } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { ChatPanelToggle } from '../../../shared/chat/chat-side-panel.js';
 import { OpenCardButton } from './open-card-button.js';
+
+export function conversationLinkedCard(c: ConversationListItem) {
+  if (c.type === 'task' && c.task)
+    return { label: ui.chat.openTask, ref: { kind: 'task' as const, id: c.task.id } };
+  if (c.type === 'project_channel' && c.project)
+    return { label: ui.chat.openProject, ref: { kind: 'project' as const, id: c.project.id } };
+  if (c.type === 'letter' && c.letter)
+    return { label: ui.chat.openLetter, ref: { kind: 'letter' as const, id: c.letter.id } };
+  return null;
+}
 
 /**
  * Правая группа действий в шапке беседы: «Открыть карточку», «Добавить участников»
@@ -45,18 +55,20 @@ export function ConversationBarActions({
           <UserPlus className="size-4" strokeWidth={1.75} />
         </button>
       ) : null}
-      <button
-        type="button"
-        onClick={onOpenSearch}
-        aria-label={ui.chat.searchMessages}
-        title={ui.chat.searchMessages}
-        className={cn(
-          'shrink-0 rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
-          isMobile ? 'flex size-10 items-center justify-center' : 'p-2',
-        )}
-      >
-        <Search className="size-4" strokeWidth={1.75} />
-      </button>
+      {!isMobile && (
+        <button
+          type="button"
+          onClick={onOpenSearch}
+          aria-label={ui.chat.searchMessages}
+          title={ui.chat.searchMessages}
+          className={cn(
+            'shrink-0 rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+            isMobile ? 'flex size-10 items-center justify-center' : 'p-2',
+          )}
+        >
+          <Search className="size-4" strokeWidth={1.75} />
+        </button>
+      )}
       <ChatPanelToggle open={panelOpen} onToggle={onPanelToggle} />
     </div>
   );

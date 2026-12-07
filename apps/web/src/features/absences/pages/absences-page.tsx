@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { canManageAbsencesOf, ui, type Absence, type UpdateAbsenceBody } from '@nodus/contracts';
 
+import { localIsoDay } from '../../../shared/lib/local-day.js';
 import { useAbsenceToday } from '../../../shared/absences/absence-status-store.js';
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
@@ -191,6 +192,7 @@ export function AbsencesPage() {
             setView({ anchor: shiftPeriod(view.scale, view.anchor, direction) })
           }
           onToday={() => setView({ anchor: today })}
+          onPickDate={(date) => setView({ anchor: localIsoDay(date) ?? today })}
           onCreate={() => openCreate(scope.all ? null : scope.actorId)}
           onOpenAbsence={(absenceId) => {
             const absence = absenceById.get(absenceId);

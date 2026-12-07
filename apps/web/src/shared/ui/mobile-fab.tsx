@@ -28,14 +28,14 @@ export function MobileFab({ label, onClick, icon, className }: MobileFabProps) {
       title={label}
       onClick={onClick}
       className={cn(
-        'absolute right-4 bottom-4 z-20 flex size-14 items-center justify-center rounded-2xl',
-        'bg-primary/70 text-primary-foreground shadow-md ring-1 ring-primary-foreground/20 backdrop-blur-md',
-        'transition-transform active:scale-95 active:bg-primary/90 hover:bg-primary/85',
+        'absolute right-4 bottom-3 z-20 grid size-12 place-items-center rounded-[15px]',
+        'border border-primary/30 bg-primary/80 text-primary-foreground backdrop-blur-md',
+        'transition-colors active:bg-primary',
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
         className,
       )}
     >
-      {icon ?? <Plus className="size-6" strokeWidth={2.25} aria-hidden />}
+      {icon ?? <Plus className="size-[22px]" strokeWidth={1.8} aria-hidden />}
     </button>
   );
 }

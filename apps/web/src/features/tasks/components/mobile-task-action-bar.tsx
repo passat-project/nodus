@@ -108,7 +108,6 @@ export function MobileTaskActionBar({
   negative,
   primaryItem,
   extraItems,
-  showTime,
   pressStatusNode,
 }: MobileTaskActionBarProps) {
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -181,12 +180,6 @@ export function MobileTaskActionBar({
         ) : null}
 
         {!primaryItem && !closed ? <span className="flex-1" /> : null}
-
-        {showTime ? (
-          <div className="shrink-0">
-            <TaskTimerButton task={task} />
-          </div>
-        ) : null}
       </div>
 
       {orderedExtra.length > 0 ? (

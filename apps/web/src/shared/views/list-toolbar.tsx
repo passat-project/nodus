@@ -8,6 +8,7 @@ import { FilterPanel, type FilterPanelExt } from './filter-panel.js';
 import { useIsMobile } from '../lib/use-mobile.js';
 import { filterValueLabel, isActiveFilter, type FilterFieldDef } from './list-filters.js';
 import { MobileListToolbar } from './mobile-list-toolbar.js';
+import { MobileJournalTools } from './mobile-journal-tools.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
 
 /**
@@ -59,6 +60,7 @@ export function ListToolbar<T>({
   ext,
   mobileInlineStart,
   mobileSecondary,
+  mobileJournal,
 }: {
   toolbar: ListToolbarState;
   defs: FilterFieldDef<T>[];
@@ -76,6 +78,7 @@ export function ListToolbar<T>({
   ext?: FilterPanelExt;
   /** Один компактный пикер в той же строке слева от поиска на мобильном (напр. «Портфели», #1283). */
   mobileInlineStart?: ReactNode;
+  mobileJournal?: boolean;
   /** Компактная однострочная полоса пикеров под поиском на мобильном (`null` — без пикеров, #1283). */
   mobileSecondary?: ReactNode;
   /** Тихий счётчик (зарезервирован для обратной совместимости пропов). */
@@ -111,6 +114,13 @@ export function ListToolbar<T>({
   const isMobile = useIsMobile();
 
   if (isMobile) {
+    if (mobileJournal) {
+      return (
+        <MobileJournalTools toolbar={toolbar} defs={defs} builtinPresets={builtinPresets} ext={ext}>
+          {mobileInlineStart}
+        </MobileJournalTools>
+      );
+    }
     return (
       <MobileListToolbar
         toolbar={toolbar}

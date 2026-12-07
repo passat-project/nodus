@@ -165,7 +165,7 @@ export function LettersTable({ box }: { box: LetterBox }) {
           defs={defs}
           builtinPresets={builtinPresets}
           searchPlaceholder={ui.letters.list.searchPlaceholder}
-          mobileSecondary={null}
+          mobileJournal
           mobileCount={countLabel}
           ext={
             !isMobile

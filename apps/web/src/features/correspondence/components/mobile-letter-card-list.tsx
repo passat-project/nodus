@@ -78,8 +78,8 @@ export function MobileLetterCardList({
   }
 
   return (
-    <div ref={containerRef} className="h-full overflow-y-auto px-3 pt-2.5 pb-24">
-      <div className="flex flex-col gap-2.5">
+    <div ref={containerRef} className="h-full overflow-y-auto px-4 pb-20">
+      <div className="flex flex-col divide-y divide-border/70">
         {letters.map((letter) => {
           const unread = fresh && !letter.viewed;
           const needsAction = !fresh && Boolean(letter.requiresMyAction);
@@ -94,7 +94,7 @@ export function MobileLetterCardList({
               key={letter.id}
               type="button"
               onClick={() => onOpenLetter(letter.id)}
-              className="flex w-full flex-col gap-2 rounded-xl border border-border bg-card p-3 text-left transition-colors active:bg-accent/50"
+              className="flex min-h-[68px] w-full flex-col gap-1 py-3 text-left transition-colors active:bg-accent/50"
             >
               {/* Верхняя строка: номер + дата и стадия */}
               <div className="flex min-w-0 items-center justify-between gap-2">
@@ -123,7 +123,7 @@ export function MobileLetterCardList({
               {/* Тема письма (до 2 строк) */}
               <p
                 className={cn(
-                  'line-clamp-2 text-sm leading-snug wrap-anywhere',
+                  'order-first text-[15px] leading-snug wrap-anywhere',
                   letter.subject
                     ? unread || needsAction
                       ? 'font-semibold text-foreground'

@@ -41,7 +41,7 @@ export function SliderPanelHeader({
       data-card-topbar={cardTopbar ? 'true' : undefined}
       className={cn(
         'flex shrink-0 items-center gap-2',
-        isMobile ? 'min-h-14 px-2 pt-[env(safe-area-inset-top,0px)]' : 'h-14 pr-4 pl-3',
+        isMobile ? 'min-h-14 px-2' : 'h-14 pr-4 pl-3',
         '*:transition-opacity *:duration-100',
         (!cardTopbar || isMobile) && 'border-b border-border',
         hasSourceRect && !closing && 'content-fade',

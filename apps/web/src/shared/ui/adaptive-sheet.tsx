@@ -78,9 +78,23 @@ export function AdaptiveSheet({
     if (dragStartY.current === null) return;
     const shouldClose = dragOffset >= SWIPE_DISMISS_PX;
     dragStartY.current = null;
-    setDragOffset(0);
-    if (shouldClose) onOpenChange(false);
+    if (!shouldClose) {
+      setDragOffset(0);
+      return;
+    }
+    // Лист доезжает вниз от пальца и закрывается без повторной анимации.
+    setSwiped(true);
+    window.setTimeout(() => onOpenChange(false), 170);
   };
+  const [swiped, setSwiped] = useState(false);
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (open) {
+      setSwiped(false);
+      setDragOffset(0);
+    }
+  }
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -88,10 +102,16 @@ export function AdaptiveSheet({
         side="bottom"
         showCloseButton={false}
         overlayClassName="bg-foreground/25 dark:bg-black/55"
+        data-swiped={swiped ? '' : undefined}
         style={
-          dragOffset > 0
-            ? { transform: `translateY(${dragOffset}px)`, transition: 'none' }
-            : undefined
+          swiped
+            ? {
+                transform: 'translateY(100%)',
+                transition: 'transform 170ms cubic-bezier(0.4, 0, 1, 1)',
+              }
+            : dragOffset > 0
+              ? { transform: `translateY(${dragOffset}px)`, transition: 'none' }
+              : undefined
         }
         className={cn(
           'flex max-h-[92dvh] flex-col gap-0 overflow-hidden rounded-t-2xl border-t border-border bg-card p-0 text-card-foreground overscroll-contain',

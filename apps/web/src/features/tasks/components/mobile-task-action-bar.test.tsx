@@ -54,10 +54,10 @@ describe('MobileTaskActionBar', () => {
       />,
     );
 
-    // Главная кнопка и таймер на месте; «Приостановить» скрыто внутри шторки «⋯»
+    // Главная кнопка на месте; таймер живёт на вкладке «Таймер»; «Приостановить» — в шторке «⋯»
     fireEvent.click(screen.getByRole('button', { name: 'Завершить' }));
     expect(onPrimary).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: '0:00' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '0:00' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Приостановить' })).toBeNull();
 
     // Открытие шторки дополнительных действий

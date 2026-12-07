@@ -86,7 +86,9 @@ function statusOfFilter(value: unknown): NonNullable<ProjectJournalFilters['stat
  */
 export function ProjectsPage() {
   const isMobile = useIsMobile();
-  const [scope, setScope] = useJournalScope();
+  const [savedScope, setScope] = useJournalScope();
+  // Телефон (#1283): без переключателя «Все/Мои» — только портфели.
+  const scope = isMobile ? 'all' : savedScope;
   const toolbar = useListToolbar('projects.journal', projectBuiltinPresets);
   // Реестр колонок — хук: атрибуты портала (#632) приходят с сервера.
   const fields = useProjectTableFields();
@@ -211,7 +213,7 @@ export function ProjectsPage() {
       ]}
       onChange={setScope}
       activeClassName={SEGMENTED_ACTIVE_TONAL}
-      className={isMobile ? 'w-24 shrink-0' : 'w-32 shrink-0'}
+      className="w-32 shrink-0"
     />
   );
 
@@ -236,8 +238,8 @@ export function ProjectsPage() {
           // не дублирует её (вердикт владельца 13.11.2026). На мобильном
           // мелкий переключатель «Все/Мои» убран, «Портфели» стоят в одной строке с поиском (#1283).
           hiddenChips={['portfolio']}
+          mobileJournal
           mobileInlineStart={portfolioControl}
-          mobileSecondary={null}
           left={
             <>
               <Button type="button" onClick={openCreate}>
@@ -249,7 +251,7 @@ export function ProjectsPage() {
           }
           right={
             <>
-              {scopeControl}
+              {!isMobile ? scopeControl : null}
               {!isMobile ? <ViewSettings viewKey="projects.list" defs={fields} /> : null}
             </>
           }
@@ -287,7 +289,7 @@ export function ProjectsPage() {
         )}
       </div>
 
-      {isMobile ? <MobileFab label={ui.common.create} onClick={openCreate} /> : null}
+      {isMobile && canCreate ? <MobileFab label={ui.common.create} onClick={openCreate} /> : null}
 
       <ProjectArchiveDialog
         name={archiveTarget?.name ?? null}

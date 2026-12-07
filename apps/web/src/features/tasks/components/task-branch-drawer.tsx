@@ -31,6 +31,7 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
   onBack,
   onNavigate,
   onClose,
+  fixedTab,
 }: {
   /** Корень сессии навигации (стартовая задача карточки) — дерево от него. */
   rootId: string;
@@ -40,10 +41,13 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
   onBack: () => void;
   onNavigate: (id: string) => void;
   onClose: () => void;
+  /** Телефон (#1283): вкладка задана общей полосой карточки — своей шапки нет. */
+  fixedTab?: BranchTab;
 }) {
   const { data: branch } = useTaskBranch(rootId);
   const quick = useQuickCreate();
-  const [tab, setTab] = useState<BranchTab>('subtasks');
+  const [ownTab, setTab] = useState<BranchTab>('subtasks');
+  const tab = fixedTab ?? ownTab;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [addingTo, setAddingTo] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -174,9 +178,19 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
 
   return (
     // Ширина — колонки карточки (#365); min-w: анимация обрезает, не перекладывает.
-    <div className="flex h-full w-full min-w-[18.75rem] flex-col border-r border-border bg-card">
+    <div
+      className={cn(
+        'flex h-full w-full flex-col bg-card',
+        !fixedTab && 'min-w-[18.75rem] border-r border-border',
+      )}
+    >
       {/* Шапка: «←» — шаг назад по переходам сессии; вкладки; закрытие */}
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border pr-2 pl-1.5">
+      <div
+        className={cn(
+          'flex h-10 shrink-0 items-center gap-1 border-b border-border pr-2 pl-1.5',
+          fixedTab && 'hidden',
+        )}
+      >
         <button
           type="button"
           onClick={onBack}
