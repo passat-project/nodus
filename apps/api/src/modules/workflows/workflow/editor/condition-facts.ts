@@ -26,9 +26,11 @@ export async function conditionFactsOf(
   },
   document: WorkflowDocument,
   tx?: TransactionClient,
+  opts?: { projectTypesOnly?: boolean },
 ): Promise<ConditionFacts> {
+  const projectTypesOnly = opts?.projectTypesOnly === true;
   const [liveTypes, projectTypes, kinds] = await Promise.all([
-    deps.types.list('exclude'),
+    projectTypesOnly ? Promise.resolve([]) : deps.types.list('exclude'),
     deps.nodeKinds.projectTypes?.() ?? Promise.resolve([]),
     deps.nodeKinds.nodeKinds(),
   ]);
@@ -49,8 +51,9 @@ export async function conditionFactsOf(
   const typeIds = [...new Set(typeIsIdsOf(document))];
   const conditionStageFacts = new Map<string, Set<string>>();
   for (const typeId of typeIds) {
-    const workflowId =
-      (await deps.types.workflowIdOf(typeId)) ?? projectWorkflowByType.get(typeId) ?? null;
+    const workflowId = projectTypesOnly
+      ? (projectWorkflowByType.get(typeId) ?? null)
+      : ((await deps.types.workflowIdOf(typeId)) ?? projectWorkflowByType.get(typeId) ?? null);
     const stages = workflowId ? await deps.workflows.findStages(workflowId, tx) : [];
     conditionStageFacts.set(typeId, new Set(stages.map((stage) => stage.id)));
   }

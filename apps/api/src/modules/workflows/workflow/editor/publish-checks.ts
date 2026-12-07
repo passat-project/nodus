@@ -3,6 +3,7 @@ import {
   ErrorCode,
   hasConditionFormulas,
   hasConditionRules,
+  Permission,
   type ProcessCategory,
   type WorkflowDocument,
   type WorkflowMigration,
@@ -164,20 +165,35 @@ export async function checkDocumentForPublish(
     ctx.document.creation,
     ctx.tx,
   );
+  // Сначала проверяем границы прав редактора маршрута проекта и ссылки на реестры (403 до загрузки фактов, #856).
+  const registryProblems = await checkWorkflowRegistries(deps.registries, ctx.document, ctx.tx, {
+    category: ctx.category,
+    actor: ctx.actor,
+    customFields: deps.registry,
+    nodeKinds: deps.nodeKinds,
+    catalog: deps.catalog,
+  });
+  const projectTypesOnly =
+    ctx.category === 'project' &&
+    ctx.actor !== undefined &&
+    !ctx.actor.permissions.includes(Permission.WORKFLOW_MANAGE);
   // Живые сотрудники проверки документа: пресеты формы создания и владельцы
   // правил (#448) — уволенный владелец правила не публикуется.
   const activeUserIds = await activeUserIdsOf(creation.activeUserIds, ctx.document, deps, ctx.tx);
-  // Факты общей выборки (#635): живые типы, стадии маршрутов типов, виды папок.
+  // Факты общей выборки (#635): для редактора проекта без `workflow.manage` — только типы проектов (без оракула скрытых типов задач).
   const conditionFacts = hasConditionRules(ctx.document)
     ? await conditionFactsOf(
         { types: deps.types, workflows: deps.workflows, nodeKinds: deps.nodeKinds },
         ctx.document,
         ctx.tx,
+        { projectTypesOnly },
       )
     : undefined;
   // Шаги (#634): цель «Перевести по кнопке» обязана быть живой кнопкой
   // опубликованного маршрута своего типа. Без таких шагов — без чтений.
-  const stepTransitionFacts = await stepTransitionFactsOf(deps, ctx.document, ctx.tx);
+  const stepTransitionFacts = await stepTransitionFactsOf(deps, ctx.document, ctx.tx, {
+    projectTypesOnly,
+  });
   // Шаблоны задач (#436): шаг «Создать задачи по шаблону» публикуется только
   // с живым шаблоном — удалённый или архивный ловится здесь, а не на нажатии.
   const stepTemplateFacts = await stepTemplateFactsOf(deps, ctx.document, ctx.tx);
@@ -205,15 +221,7 @@ export async function checkDocumentForPublish(
     const definitions = await deps.registry.definitions({}, ctx.tx);
     problems.push(...checkWorkflowFormulas(ctx.document, { category: ctx.category, definitions }));
   }
-  problems.push(
-    ...(await checkWorkflowRegistries(deps.registries, ctx.document, ctx.tx, {
-      category: ctx.category,
-      actor: ctx.actor,
-      customFields: deps.registry,
-      nodeKinds: deps.nodeKinds,
-      catalog: deps.catalog,
-    })),
-  );
+  problems.push(...registryProblems);
   if (problems.some((problem) => problem.severity === 'error')) {
     throw new DomainException(
       ErrorCode.WORKFLOW_INVALID,

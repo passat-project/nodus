@@ -191,4 +191,35 @@ describe('WorkflowRulesService — журнал запусков (#448)', () => 
       ),
     ).toHaveLength(1);
   });
+
+  it('W13-1: enable чужого/системного правила проекта запрещён без workflow.manage (403)', async () => {
+    const resetState = vi.fn(async () => void 0);
+    const repo = {
+      publishedRules: vi.fn(async () => [
+        {
+          id: 'r-sys',
+          name: 'Системное',
+          ownerId: null,
+          enabled: true,
+          onAutomation: false,
+          event: { kind: 'stage_reached', stageId: 's1' },
+          conditions: [],
+          steps: [],
+        },
+      ]),
+      resetState,
+      stateOf: vi.fn(async () => null),
+    };
+    const service = new WorkflowRulesService(
+      repo as never,
+      { findMeta: vi.fn(async () => ({ kind: 'project' })) } as never,
+      { run: async (fn: (tx: unknown) => Promise<unknown>) => fn({}) } as never,
+      { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
+      { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
+    );
+    await expect(
+      service.enable({ id: 'u1', permissions: [Permission.PROJECT_SETUP_MANAGE] }, WF, 'r-sys'),
+    ).rejects.toThrow();
+    expect(resetState).not.toHaveBeenCalled();
+  });
 });

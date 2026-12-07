@@ -87,16 +87,21 @@ export class WorkflowStepMessageService {
       return;
     }
     const payload = parsed.data;
-    const conversationId = await this.conversationFor(payload);
-    if (!conversationId) return;
-    await this.txRunner.run((tx) => this.write(tx, conversationId, event, payload));
+    const target = await this.conversationFor(payload);
+    if (!target) return;
+    await this.txRunner.run((tx) =>
+      this.write(tx, target.conversationId, event, payload, target.targetProjectId),
+    );
   }
 
-  /** Беседа шага: чат записи или канал проекта; null — писать некуда. */
-  private async conversationFor(payload: WorkflowStepMessagePayload): Promise<string | null> {
+  /** Беседа шага: чат записи или канал проекта (+ id целевого проекта для проверки eventResult); null — писать некуда. */
+  private async conversationFor(
+    payload: WorkflowStepMessagePayload,
+  ): Promise<{ conversationId: string; targetProjectId: string | null } | null> {
     // Для проекта чат записи и канал проекта совпадают — пишем в канал этого проекта (#856).
     if (payload.recordKind === 'project') {
-      return this.projectChat.sync(payload.recordId, payload.authorId);
+      const conversationId = await this.projectChat.sync(payload.recordId, payload.authorId);
+      return conversationId ? { conversationId, targetProjectId: payload.recordId } : null;
     }
     if (payload.to === 'record_chat') {
       const conversationId =
@@ -108,8 +113,9 @@ export class WorkflowStepMessageService {
           { recordKind: payload.recordKind, recordId: payload.recordId },
           'chat: шаг «Написать в чат» — чата записи нет (запись удалена или без участников)',
         );
+        return null;
       }
-      return conversationId;
+      return { conversationId, targetProjectId: null };
     }
     // Канал проекта: проект записи спрашиваем у владельца данных — у задачи
     // и у письма свой read-порт (письмо проекта наружу иначе не отдаёт).
@@ -131,7 +137,8 @@ export class WorkflowStepMessageService {
       );
       return null;
     }
-    return this.projectChat.sync(projectId, payload.authorId);
+    const conversationId = await this.projectChat.sync(projectId, payload.authorId);
+    return conversationId ? { conversationId, targetProjectId: projectId } : null;
   }
 
   private async write(
@@ -139,6 +146,7 @@ export class WorkflowStepMessageService {
     conversationId: string,
     event: DomainEvent<Record<string, unknown>>,
     payload: WorkflowStepMessagePayload,
+    targetProjectId: string | null,
   ): Promise<void> {
     let authorId = payload.authorId;
     // Тот же предохранитель, что у блоков перехода (#741): автор вне состава
@@ -160,7 +168,7 @@ export class WorkflowStepMessageService {
       return;
     }
     const members = roster.members;
-    const eventResult = await this.eventResultOf(payload, tx);
+    const eventResult = await this.eventResultOf(payload, tx, targetProjectId);
     const seq = await this.writes.allocateSeqs(conversationId, 1, tx);
     const inserted = await this.writes.insertMessage(
       {
@@ -235,15 +243,18 @@ export class WorkflowStepMessageService {
   private async eventResultOf(
     payload: WorkflowStepMessagePayload,
     tx: TransactionClient,
+    targetProjectId: string | null,
   ): Promise<StepMessageBlock['eventResult']> {
     if (payload.eventRecord?.kind !== 'task') return undefined;
-    // SEC-11: при публикации в канал проекта не прикрепляем итог конфиденциальной
-    // или `restricted`-задачи, чтобы закрытые данные не утекли в общий канал открытого проекта.
+    // SEC-11: при публикации в канал проекта прикрепляем итог только неконфиденциальной
+    // открытой задачи, принадлежащей ИМЕННО этому целевому проекту (защита от утечки из секретного проекта).
     if (payload.recordKind === 'project' || payload.to === 'project_channel') {
       const publicProjectId = this.tasks.publicProjectIdOf
         ? await this.tasks.publicProjectIdOf(payload.eventRecord.id)
         : null;
-      if (!publicProjectId) return undefined;
+      if (!publicProjectId || !targetProjectId || publicProjectId !== targetProjectId) {
+        return undefined;
+      }
     }
     const snapshot = await this.origins.resultSnapshot(payload.eventRecord.id, tx);
     if (!snapshot) return undefined;

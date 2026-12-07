@@ -9,63 +9,44 @@ import {
   type WorkflowRuleRunsQuery,
   type WorkflowRuleState,
 } from '@nodus/contracts';
-import { z } from 'zod';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
+import {
   LETTER_REF_READER,
   type LetterRefReader,
 } from '../../correspondence/ports/letter-ref-reader.port.js';
+import {
+  FIELD_BINDING_TARGET_READER,
+  type FieldBindingTargetReader,
+} from '../../projects/ports/field-binding-targets.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
   REGISTRY_READER,
   type RegistryReader,
 } from '../../registries/ports/registry-reader.port.js';
 import { TASK_REF_READER, type TaskRefReader } from '../../tasks/ports/task-ref-reader.port.js';
-import { WorkflowRepository } from '../workflow/workflow.repository.js';
 import {
-  WorkflowRulesRepository,
-  type RuleRunRow,
-  type RuleStateRow,
-} from './workflow-rules.repository.js';
-
-/** Что шаг записал в журнал: номер шага и затронутые записи (без имён). */
-const storedReportSchema = z.array(
-  z.object({
-    step: z.string(),
-    kind: z.string(),
-    skipped: z.boolean(),
-    records: z.array(z.object({ kind: z.string(), id: z.uuid() })),
-  }),
-);
-
-/** Имена записей журнала: «имя или null» — невидимое смотрящему не раскрывается. */
-interface RecordNames {
-  task: Map<string, string>;
-  letter: Map<string, string>;
-  project: Map<string, string>;
-  node: Map<string, string>;
-  registryRow: Map<string, string>;
-}
-
-/** Запись в деталях отказа шага (`reason.details.record` журнала). */
-interface StepReasonRecord {
-  id: string;
-  entityKind: string;
-  name: string;
-}
-
-/** Запись отказа шага из деталей причины: без неё причина — только текст. */
-function stepRecordOf(details: Record<string, unknown>): StepReasonRecord | null {
-  const record = details['record'];
-  if (typeof record !== 'object' || record === null) return null;
-  const { id, entityKind, name } = record as Record<string, unknown>;
-  if (typeof id !== 'string' || typeof entityKind !== 'string' || typeof name !== 'string') {
-    return null;
-  }
-  return { id, entityKind, name };
-}
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../ports/process-catalog-reader.port.js';
+import {
+  assertProjectEditorRegistryAccess,
+  collectWorkflowRegistryRefs,
+} from '../workflow/editor/publish-registry-checks.js';
+import { WorkflowRepository } from '../workflow/workflow.repository.js';
+import { WorkflowRulesRepository, type RuleRunRow } from './workflow-rules.repository.js';
+import {
+  namesOfKind,
+  stateOf,
+  stepRecordOf,
+  storedReportSchema,
+  type RecordNames,
+} from './workflow-rules.service.helpers.js';
 
 /**
  * Журнал правил и их включение (#448): последние запуски («почему не
@@ -89,6 +70,15 @@ export class WorkflowRulesService {
     @Optional()
     @Inject(forwardRef(() => REGISTRY_READER))
     private readonly registries?: RegistryReader,
+    @Optional()
+    @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
+    private readonly customFields?: CustomFieldRegistry,
+    @Optional()
+    @Inject(forwardRef(() => FIELD_BINDING_TARGET_READER))
+    private readonly nodeKinds?: FieldBindingTargetReader,
+    @Optional()
+    @Inject(forwardRef(() => PROCESS_CATALOG_READER))
+    private readonly catalog?: ProcessCatalogReader,
   ) {}
 
   /** `GET /workflows/:id/rules/:ruleId/runs` — последние запуски правила. */
@@ -134,12 +124,24 @@ export class WorkflowRulesService {
     workflowId: string,
     ruleId: string,
   ): Promise<WorkflowRuleState> {
-    await this.assertWorkflow(workflowId, user);
+    const kind = await this.assertWorkflow(workflowId, user);
     const rules = await this.repo.publishedRules(workflowId);
-    if (!rules.some((rule) => rule.id === ruleId)) {
+    const rule = rules.find((item) => item.id === ruleId);
+    if (!rule) {
       throw DomainException.notFound('Rule not found');
     }
-    await this.txRunner.run((tx) => this.repo.resetState(tx, workflowId, ruleId));
+    await this.txRunner.run(async (tx) => {
+      // Редактор без `workflow.manage` не может реактивировать админское/системное правило проекта (#856).
+      if (kind === 'project' && !user.permissions.includes(Permission.WORKFLOW_MANAGE)) {
+        const refs = collectWorkflowRegistryRefs({ transitions: [], actions: [], rules: [rule] });
+        await assertProjectEditorRegistryAccess(this.registries, refs, user, tx, {
+          customFields: this.customFields,
+          nodeKinds: this.nodeKinds,
+          catalog: this.catalog,
+        });
+      }
+      await this.repo.resetState(tx, workflowId, ruleId);
+    });
     const state = await this.repo.stateOf(workflowId, ruleId);
     return stateOf(state ?? { ruleId, failures: 0, disabledAt: null });
   }
@@ -308,20 +310,4 @@ export class WorkflowRulesService {
     }
     return names;
   }
-}
-
-function namesOfKind(names: RecordNames, kind: string): Map<string, string> {
-  if (kind === 'letter') return names.letter;
-  if (kind === 'project') return names.project;
-  if (kind === 'node') return names.node;
-  if (kind === 'registry_row') return names.registryRow;
-  return names.task;
-}
-
-function stateOf(row: RuleStateRow): WorkflowRuleState {
-  return {
-    ruleId: row.ruleId,
-    failures: row.failures,
-    disabledAt: row.disabledAt?.toISOString() ?? null,
-  };
 }

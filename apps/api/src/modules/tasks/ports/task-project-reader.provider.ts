@@ -143,7 +143,9 @@ export class TaskProjectReaderProvider implements TaskProjectReader {
     `;
     const row = rows[0];
     if (!row?.project_id || row.confidential) return null;
-    if (row.type_id && this.catalog?.restrictedTaskTypeIds) {
+    if (row.type_id) {
+      // Fail-closed: без порта каталога нельзя исключить ограниченный тип задачи.
+      if (!this.catalog?.restrictedTaskTypeIds) return null;
       const restricted = await this.catalog.restrictedTaskTypeIds();
       if (restricted.includes(row.type_id)) return null;
     }

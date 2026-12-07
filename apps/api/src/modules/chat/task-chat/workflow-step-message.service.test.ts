@@ -265,4 +265,31 @@ describe('шаг «Написать в чат» (#634)', () => {
     expect(kit.writes.insertMessage).not.toHaveBeenCalled();
     expect(kit.logger.warn).toHaveBeenCalled();
   });
+
+  it('SEC-11 (W13-3): eventResult из другого проекта не прикрепляется к каналу проекта A', async () => {
+    const OTHER_PROJECT = '00000000-0000-4000-8000-000000000999';
+    const kit = setup({
+      snapshot: {
+        taskId: EVENT_TASK,
+        number: 42,
+        title: 'Секретный итог',
+        stageName: 'Закрыта',
+        outcome: 'success',
+        text: 'Секретные детали',
+      },
+    });
+    (kit.tasks as Record<string, unknown>).publicProjectIdOf = vi.fn(async (id: string) =>
+      id === EVENT_TASK ? OTHER_PROJECT : PROJECT,
+    );
+    await kit.service.post(
+      event({
+        to: 'project_channel',
+        recordKind: 'project',
+        recordId: PROJECT,
+        eventRecord: { kind: 'task', id: EVENT_TASK },
+      }),
+    );
+    const insertedPayload = kit.writes.insertMessage.mock.calls[0]![0].payload;
+    expect(insertedPayload['eventResult']).toBeUndefined();
+  });
 });

@@ -26,6 +26,7 @@ export async function stepTransitionFactsOf(
   },
   document: WorkflowDocument,
   tx: TransactionClient,
+  opts?: { projectTypesOnly?: boolean },
 ): Promise<
   | {
       byType: ReadonlyMap<string, ReadonlySet<string>>;
@@ -43,9 +44,11 @@ export async function stepTransitionFactsOf(
   );
   const byType = new Map<string, ReadonlySet<string>>();
   const collective = new Set<string>();
+  const projectTypesOnly = opts?.projectTypesOnly === true;
   for (const typeId of typeIds) {
-    const workflowId =
-      (await deps.types.workflowIdOf(typeId)) ?? projectWorkflowByType.get(typeId) ?? null;
+    const workflowId = projectTypesOnly
+      ? (projectWorkflowByType.get(typeId) ?? null)
+      : ((await deps.types.workflowIdOf(typeId)) ?? projectWorkflowByType.get(typeId) ?? null);
     const workflow = workflowId ? await deps.workflows.load(workflowId, tx) : null;
     byType.set(typeId, new Set((workflow?.transitions ?? []).map((transition) => transition.id)));
     for (const transition of workflow?.transitions ?? []) {
