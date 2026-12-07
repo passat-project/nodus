@@ -14,6 +14,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { letterRows, useLettersInfinite } from '../../../../shared/api/letters-list.js';
 import { useDebouncedValue } from '../../../../shared/lib/use-debounced-value.js';
+import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { StageChip } from '../../../../shared/ui/stage-chip.js';
 import { formatIsoDate } from '../../lib/letter-format.js';
 import {
@@ -58,6 +59,7 @@ export function OutgoingReplyPicker({
   selectedId?: string | null;
   onPick: (letter: PickedReplyLetter) => void;
 }) {
+  const isMobile = useIsMobile();
   const [query, setQuery] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [resetEpoch, setResetEpoch] = useState(0);
@@ -121,33 +123,35 @@ export function OutgoingReplyPicker({
           <SheetDescription className="sr-only">{t.replyPickerSearch}</SheetDescription>
         </SheetHeader>
 
-        <div className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-input bg-transparent pr-1 pl-2.5 transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30">
+        <div className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-input bg-transparent pr-1 pl-2.5 transition-colors focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 md:h-9 md:min-h-0 dark:bg-input/30">
           <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
-            autoFocus
+            autoFocus={!isMobile}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t.replyPickerSearch}
-            className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+            className="h-full min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground md:text-sm"
           />
           {query ? (
             <button
               type="button"
+              data-compact-btn=""
               aria-label={ui.common.close}
               onClick={() => setQuery('')}
-              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground md:size-6"
             >
               <X className="size-3.5" />
             </button>
           ) : null}
           <button
             type="button"
+            data-compact-btn=""
             aria-label={t.replyPickerFilters}
             aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen((v) => !v)}
             className={cn(
-              'inline-flex h-7 min-w-7 shrink-0 items-center justify-center rounded-md px-1.5 transition-colors',
+              'inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-md px-1.5 transition-colors md:h-7 md:min-w-7',
               filtersOpen || activeFilters > 0
                 ? 'bg-primary/10 text-primary hover:bg-primary/15'
                 : 'text-muted-foreground hover:bg-accent hover:text-foreground',

@@ -1,5 +1,6 @@
 /* eslint-disable nodus-internal/max-lines-warn -- журнал задач: шапка + ext-панель #435 (виды, CSV, атрибуты сервером) одной страницей, как прежде */
 import { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { useSearch } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
@@ -59,14 +60,27 @@ import { TaskList } from '../components/task-list.js';
 import { TaskModeSwitch, type MyTaskRole } from '../components/task-mode-switch.js';
 import { TaskTypePicker } from '../components/task-type-picker.js';
 import { TasksExtTable } from '../components/tasks-ext-table.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
+import { MobileFab } from '../../../shared/ui/mobile-fab.js';
+import { MobileTasksJournal } from '../components/mobile-tasks-journal.js';
 
 /** Задачи (#438): единый битриксовый селект роли «Все мои ▾» (Делаю / Поручил /
  *  Помогаю / Наблюдаю) + селект типа «Все типы ▾» слева от поиска + пресеты
  *  «Все доступные» и «Ждут моего решения» в строке поиска. */
-export function TasksPage() {
+export function TasksPage({
+  isActiveTab = true,
+  mobileOverlayHost,
+}: {
+  /** Активна ли вкладка «Задачи» в мобильном пейджере «Задачи и проекты» (#1283). */
+  isActiveTab?: boolean;
+  /** Неподвижный слой поверх пейджера для «Фильтров» и FAB `+`. */
+  mobileOverlayHost?: HTMLElement | null;
+} = {}) {
+  const isMobile = useIsMobile();
   const search = useSearch({ strict: false }) as { view?: string };
-  const view = search.view === 'list' ? 'list' : 'kanban';
+  // На мобильном всегда открываем одноколоночный список карточек (без канбана, #1283).
+  const view = isMobile ? 'list' : search.view === 'list' ? 'list' : 'kanban';
   const [mode, setMode] = useState<TaskListMode>('all_mine');
   const [role, setRole] = useState<MyTaskRole | undefined>(undefined);
 
@@ -81,6 +95,8 @@ export function TasksPage() {
         role={role}
         onChangeMode={setMode}
         onChangeRole={setRole}
+        isActiveTab={isActiveTab}
+        mobileOverlayHost={mobileOverlayHost}
       />
     </div>
   );
@@ -89,15 +105,19 @@ export function TasksPage() {
 function TasksSection({
   view,
   mode,
-  role,
+  role: desktopRole,
   onChangeMode,
   onChangeRole,
+  isActiveTab,
+  mobileOverlayHost,
 }: {
   view: 'list' | 'kanban';
   mode: TaskListMode;
   role?: MyTaskRole;
   onChangeMode: (next: TaskListMode) => void;
   onChangeRole: (next: MyTaskRole | undefined) => void;
+  isActiveTab: boolean;
+  mobileOverlayHost?: HTMLElement | null;
 }) {
   const viewKey = view === 'list' ? 'tasks.list' : 'tasks.kanban';
   const taskListFields = useTreeFields();
@@ -110,6 +130,16 @@ function TasksSection({
   // (#433, #438); у журналов проектов/сотрудника свои фиды без этого пресета.
   const presets = view === 'list' ? taskListPresets : taskBuiltinPresets;
   const toolbar = useListToolbar(viewKey, presets);
+  const isMobile = useIsMobile();
+  const filterRole = toolbar.filters.role;
+  const role = !isMobile
+    ? desktopRole
+    : filterRole === 'creator' ||
+        filterRole === 'assignee' ||
+        filterRole === 'coexecutor' ||
+        filterRole === 'observer'
+      ? filterRole
+      : undefined;
   // Серверный охват «Все доступные» и выбранный тип задачи (#438).
   const allAvailableActive = toolbar.filters.scope === 'all';
   const deciderActive = toolbar.filters.role === 'decider';
@@ -248,121 +278,151 @@ function TasksSection({
     [definitionList],
   );
 
-  const grouped = view === 'list' && ext.group !== undefined;
+  const effectiveView = isMobile ? 'list' : view;
+  const grouped = !isMobile && effectiveView === 'list' && ext.group !== undefined;
   const serverSort: ViewSort | null =
-    view === 'list' && ext.sort[0] ? { field: ext.sort[0].field, dir: ext.sort[0].dir } : null;
+    effectiveView === 'list' && ext.sort[0]
+      ? { field: ext.sort[0].field, dir: ext.sort[0].dir }
+      : null;
+
+  const overdueChip =
+    overdueTotal > 0 ? (
+      <button
+        type="button"
+        onClick={() => toolbar.setFilter('overdue', overdueActive ? undefined : 'yes')}
+        aria-pressed={overdueActive}
+        title={ui.tasks.showOverdue}
+        className={cn(
+          'flex shrink-0 items-center gap-1.5 whitespace-nowrap transition-colors',
+          isMobile
+            ? cn(
+                'h-8 rounded-lg border px-2.5 text-xs font-medium',
+                overdueActive
+                  ? 'border-danger/50 bg-danger/15 text-danger'
+                  : 'border-danger/30 bg-danger/5 text-danger active:bg-danger/15',
+              )
+            : cn(
+                'rounded-md px-2 py-1 text-label-sm font-semibold tracking-wide uppercase',
+                overdueActive ? 'bg-danger/15 text-danger' : 'text-danger/80 hover:bg-danger/10',
+              ),
+        )}
+      >
+        <span className="font-semibold tabular-nums leading-none pt-px">{overdueTotal}</span>
+        <span className="leading-none pt-px">{ui.tasks.summaryOverdue}</span>
+      </button>
+    ) : null;
 
   return (
     <>
-      <div className="flex h-14 shrink-0 items-center gap-3 px-6">
-        <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
-          {ui.tasks.title}
-        </h1>
-        <ListToolbar
-          className="min-w-0 flex-1 px-0"
-          toolbar={toolbar}
-          defs={defs}
-          builtinPresets={presets}
-          // Выбранный тип показывает кнопка «Все типы ▾» — чип в строке поиска не дублируем.
-          hiddenChips={['type']}
-          ext={
-            view === 'list'
-              ? {
-                  sections: (
-                    <FilterPanelExtSections
-                      state={ext}
-                      groupFields={groupFields}
-                      numericFields={numericFields}
-                    />
-                  ),
-                  savedViews: {
-                    views: savedViews,
-                    activeViewId,
-                    onApply: applySavedView,
-                    onDelete: (saved) => {
-                      deleteView.mutate(saved.id, {
-                        onSuccess: () => toast.success(ui.lists.panel.viewDeleted),
-                      });
+      <div className={cn('flex shrink-0 items-center', isMobile ? 'block' : 'h-14 gap-3 px-6')}>
+        {!isMobile ? (
+          <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
+            {ui.tasks.title}
+          </h1>
+        ) : null}
+        {isMobile ? (
+          <MobileTasksJournal
+            toolbar={toolbar}
+            defs={defs}
+            presets={presets}
+            controlsTarget={mobileOverlayHost}
+            showControls={isActiveTab}
+          />
+        ) : (
+          <ListToolbar
+            className={cn('min-w-0 flex-1', !isMobile && 'px-0')}
+            toolbar={toolbar}
+            defs={defs}
+            builtinPresets={presets}
+            // Выбранный тип показывает кнопка «Все типы ▾» — чип в строке поиска не дублируем.
+            hiddenChips={['type']}
+            ext={
+              !isMobile && effectiveView === 'list'
+                ? {
+                    sections: (
+                      <FilterPanelExtSections
+                        state={ext}
+                        groupFields={groupFields}
+                        numericFields={numericFields}
+                      />
+                    ),
+                    savedViews: {
+                      views: savedViews,
+                      activeViewId,
+                      onApply: applySavedView,
+                      onDelete: (saved) => {
+                        deleteView.mutate(saved.id, {
+                          onSuccess: () => toast.success(ui.lists.panel.viewDeleted),
+                        });
+                      },
                     },
-                  },
-                  onSaveView: saveView,
-                  onExportCsv: () =>
-                    void exportCsv({
-                      entity: 'task',
-                      scope: { kind: 'journal' },
-                      filter: split.predicates,
-                      sort: ext.sort,
-                      columns: visibleColumnsOf(grouped ? flatFields : taskListFields),
-                    }),
-                  removedFieldIds: [...split.removedFieldIds],
-                  onReset: () => {
-                    ext.reset();
-                    setActiveViewId(undefined);
-                  },
-                }
-              : undefined
-          }
-          left={
-            <>
-              {/* Закон кнопки создания (вердикт 15.09.2026): label всегда
+                    onSaveView: saveView,
+                    onExportCsv: () =>
+                      void exportCsv({
+                        entity: 'task',
+                        scope: { kind: 'journal' },
+                        filter: split.predicates,
+                        sort: ext.sort,
+                        columns: visibleColumnsOf(grouped ? flatFields : taskListFields),
+                      }),
+                    removedFieldIds: [...split.removedFieldIds],
+                    onReset: () => {
+                      ext.reset();
+                      setActiveViewId(undefined);
+                    },
+                  }
+                : undefined
+            }
+            left={
+              <>
+                {/* Закон кнопки создания (вердикт 15.09.2026): label всегда
                   «Создать», высота = поисковой строке (h-8, size default). */}
-              <Button onClick={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}>
-                <Plus data-icon="inline-start" />
-                {ui.common.create}
-              </Button>
-              {/* Селект типа задач — сразу после «Создать», слева от поиска
+                <Button
+                  onClick={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}
+                >
+                  <Plus data-icon="inline-start" />
+                  {ui.common.create}
+                </Button>
+                {/* Селект типа задач — сразу после «Создать», слева от поиска
                   (в стиле кнопки «Портфели» из модуля «Проекты», #438). */}
-              <TaskTypePicker
-                value={filterTypeId}
-                totalCount={totalTypesCount}
-                countsByType={countsByType}
-                onChange={(nextTypeId) => toolbar.setFilter('type', nextTypeId)}
-              />
-            </>
-          }
-          right={
-            <>
-              {/* Метка просроченных стоит СЛЕВА от переключателя режимов (#438):
+                <TaskTypePicker
+                  value={filterTypeId}
+                  totalCount={totalTypesCount}
+                  countsByType={countsByType}
+                  onChange={(nextTypeId) => toolbar.setFilter('type', nextTypeId)}
+                />
+              </>
+            }
+            right={
+              <>
+                {/* Метка просроченных стоит СЛЕВА от переключателя режимов (#438):
                   когда в одном режиме просроченные есть, а в другом 0 (или идёт
                   первая загрузка), переключатель и шестерёнка вида остаются
                   прибиты к правому краю и не прыгают под курсором. */}
-              {overdueTotal > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => toolbar.setFilter('overdue', overdueActive ? undefined : 'yes')}
-                  aria-pressed={overdueActive}
-                  title={ui.tasks.showOverdue}
-                  className={cn(
-                    'flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-label-sm font-semibold tracking-wide uppercase transition-colors',
-                    overdueActive
-                      ? 'bg-danger/15 text-danger'
-                      : 'text-danger/80 hover:bg-danger/10',
-                  )}
-                >
-                  <span className="font-semibold tabular-nums leading-none pt-px">
-                    {overdueTotal}
-                  </span>
-                  <span className="leading-none pt-px">{ui.tasks.summaryOverdue}</span>
-                </button>
-              ) : null}
-              {!deciderActive ? (
-                <TaskModeSwitch
-                  mode={effectiveMode}
-                  role={role}
-                  onChangeMode={handleChangeMode}
-                  onChangeRole={onChangeRole}
-                />
-              ) : null}
-              <ViewSettings
-                viewKey={viewKey}
-                defs={grouped ? flatFields : view === 'list' ? taskListFields : cardFields}
-              />
-            </>
-          }
-        />
+                {overdueChip}
+                {!deciderActive ? (
+                  <TaskModeSwitch
+                    mode={effectiveMode}
+                    role={role}
+                    onChangeMode={handleChangeMode}
+                    onChangeRole={onChangeRole}
+                  />
+                ) : null}
+                {!isMobile ? (
+                  <ViewSettings
+                    viewKey={viewKey}
+                    defs={
+                      grouped ? flatFields : effectiveView === 'list' ? taskListFields : cardFields
+                    }
+                  />
+                ) : null}
+              </>
+            }
+          />
+        )}
       </div>
       <div className="relative min-h-0 flex-1">
-        {view === 'list' ? (
+        {effectiveView === 'list' ? (
           grouped ? (
             <TasksExtTable
               mode={effectiveMode}
@@ -402,6 +462,17 @@ function TasksSection({
           />
         )}
       </div>
+      {(() => {
+        if (!isMobile || !isActiveTab) return null;
+        const fab = (
+          <MobileFab
+            label={ui.tasks.createTask}
+            onClick={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}
+            className="pointer-events-auto"
+          />
+        );
+        return mobileOverlayHost ? createPortal(fab, mobileOverlayHost) : fab;
+      })()}
     </>
   );
 }

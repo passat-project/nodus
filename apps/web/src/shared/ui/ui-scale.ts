@@ -47,9 +47,18 @@ function readUiScale(): number {
 /** Текущий множитель масштаба интерфейса (`--ui-scale`). */
 export const UI_SCALE: number = readUiScale();
 
+/**
+ * Актуальный множитель масштаба: на десктопе `>= 768px` и в Tauri стабильно `1.25`,
+ * на мобильных `< 768px` CSS переключает `--ui-scale: 1`, поэтому динамическое чтение
+ * корректно переживает и поворот экрана, и ресайз окна в DevTools/Playwright (#1283).
+ */
+export function getUiScale(): number {
+  return readUiScale();
+}
+
 /** Дизайн-px (при root 16px) → экранные px текущего масштаба. */
 export function uiPx(designPx: number): number {
-  return designPx * UI_SCALE;
+  return designPx * getUiScale();
 }
 
 /** Экранные px → ближайший ЦЕЛЫЙ физический пиксель устройства. Боксы

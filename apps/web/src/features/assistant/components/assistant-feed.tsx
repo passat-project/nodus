@@ -1,4 +1,4 @@
-import { Bot, ChevronRight, RotateCcw } from 'lucide-react';
+import { ChevronRight, RotateCcw } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import {
   ui,
@@ -30,6 +30,7 @@ import {
   type MessageRun,
 } from '../../../shared/chat/message-groups.js';
 import { MessageRunView } from '../../../shared/chat/message-run.js';
+import { BotIcon } from '../../../shared/ui/bot-icon.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { usePersonAvatarUrl } from '../../../shared/ui/use-person-avatar-url.js';
 import type { AssistantLiveRun } from '../model/assistant-store.js';
@@ -53,7 +54,7 @@ export function AssistantGlyph({ className }: { className?: string }) {
         className,
       )}
     >
-      <Bot className="size-4" />
+      <BotIcon className="size-4" />
     </span>
   );
 }

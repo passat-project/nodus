@@ -249,7 +249,7 @@ function RowAction({
         'shrink-0 text-muted-foreground transition-opacity',
         visible
           ? 'opacity-100'
-          : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100',
+          : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 max-md:opacity-100',
       )}
     >
       {children}

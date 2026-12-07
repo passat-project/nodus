@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Popover as PopoverPrimitive } from 'radix-ui';
 
 import { cn } from '#lib/utils';
+import { useMobileSheetMode } from '#lib/use-mobile-sheet';
 
 /**
  * Поповер — плавающая панель у триггера (панель фильтров и т.п.): тот же
@@ -27,21 +28,37 @@ function PopoverContent({
   align = 'start',
   sideOffset = 6,
   collisionPadding = 8,
+  mobileSheet = true,
+  children,
   ...props
-}: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+}: React.ComponentProps<typeof PopoverPrimitive.Content> & {
+  /** Телефон (#1283): поповер — нижний лист. `false` — подсказки у каретки. */
+  mobileSheet?: boolean;
+}) {
+  const sheet = useMobileSheetMode() && mobileSheet;
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
         data-slot="popover-content"
         align={align}
-        sideOffset={sideOffset}
+        data-mobile-sheet={sheet ? 'true' : undefined}
+        sideOffset={sheet ? 0 : sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
           'z-[70] w-72 origin-(--radix-popover-content-transform-origin) rounded-xl bg-popover p-3 text-popover-foreground shadow-md ring-1 ring-foreground/10 duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95',
+          sheet && 'flex flex-col overflow-y-auto overscroll-contain px-3 pt-0',
           className,
         )}
         {...props}
-      />
+      >
+        {sheet ? (
+          <span
+            aria-hidden
+            className="mx-auto mt-2 mb-2 h-1 w-10 shrink-0 rounded-full bg-border"
+          />
+        ) : null}
+        {children}
+      </PopoverPrimitive.Content>
     </PopoverPrimitive.Portal>
   );
 }

@@ -33,6 +33,7 @@ import {
 } from '@nodus/ui/components/select';
 
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
+import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { useCreateOutgoingLetter } from '../../api/letters-outgoing-mutations.js';
 import { useLetterTypes } from '../../api/letters-queries.js';
 import { OutgoingDialogFields } from './outgoing-dialog-fields.js';
@@ -64,6 +65,7 @@ export function OutgoingLetterDialog({
   replyTo?: LetterDetail;
   onCreated: (letter: LetterDetail) => void;
 }) {
+  const isMobile = useIsMobile();
   const { data: allTypes = [] } = useLetterTypes();
   const outgoingTypes = useMemo(
     () => allTypes.filter((item) => item.direction === 'outgoing' && item.viewer.canCreate),
@@ -177,7 +179,10 @@ export function OutgoingLetterDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[92vh] max-w-[560px] flex-col gap-3 overflow-hidden rounded-[14px] p-5 sm:max-w-[560px]">
+      <DialogContent
+        onInteractOutside={(event) => event.preventDefault()}
+        className="flex max-h-[92vh] max-w-[560px] flex-col gap-3 overflow-hidden rounded-[14px] p-5 sm:max-w-[560px]"
+      >
         <DialogHeader className="shrink-0">
           <DialogTitle>{replyTo ? t.replyTitle : t.createTitle}</DialogTitle>
           <DialogDescription className={replyTo ? undefined : 'sr-only'}>
@@ -193,7 +198,10 @@ export function OutgoingLetterDialog({
         >
           {/* pb-2.5 + px-1: поглощает хитбокс Switch (after:-inset-y-2/-inset-x-3),
               чтобы не появлялся ложный скроллбар на несколько пикселей. */}
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-x-hidden overflow-y-auto px-1 pt-0.5 pb-2.5">
+          <div
+            data-mobile-form-body=""
+            className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-x-hidden overflow-y-auto px-1 pt-0.5 pb-2.5"
+          >
             {outgoingTypes.length > 1 ? (
               <div className="flex flex-col gap-1">
                 <label className="text-xs font-medium text-muted-foreground">
@@ -204,7 +212,7 @@ export function OutgoingLetterDialog({
                   disabled={submitting}
                   onValueChange={setTypeId}
                 >
-                  <SelectTrigger className="h-8 text-sm">
+                  <SelectTrigger className="h-8 w-full text-sm">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -224,7 +232,7 @@ export function OutgoingLetterDialog({
                 <span className="ml-0.5 text-primary">*</span>
               </label>
               <Input
-                autoFocus
+                autoFocus={!isMobile}
                 value={subject}
                 disabled={submitting}
                 onChange={(e) => setSubject(e.target.value)}

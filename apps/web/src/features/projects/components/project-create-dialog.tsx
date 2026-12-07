@@ -19,7 +19,13 @@ import {
   formSlots,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
 import {
   Select,
@@ -41,6 +47,7 @@ import {
 } from '../../../shared/custom-fields/number-confirm.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import type { ProjectCreatePrefill } from '../../../shared/projects/project-create-store.js';
 import { useCreateProject } from '../api/project-mutations.js';
 import {
@@ -71,6 +78,7 @@ export function ProjectCreateDialog({
   onClose: () => void;
 }) {
   const me = useAuthStore((s) => s.user);
+  const isMobile = useIsMobile();
   const types = useProjectTypes();
   const create = useCreateProject();
   const [name, setName] = useState('');
@@ -176,13 +184,16 @@ export function ProjectCreateDialog({
         showCloseButton={false}
         onInteractOutside={(event) => event.preventDefault()}
       >
-        <DialogTitle className="px-5 pt-4 text-base font-semibold">
-          {ui.projects.createTitle}
-        </DialogTitle>
-        <form onSubmit={submit} className="flex max-h-[80vh] flex-col">
-          <div className="flex flex-col gap-3 overflow-y-auto px-5 py-4">
+        <DialogHeader className="px-5 pt-4 pb-0">
+          <DialogTitle className="text-base font-semibold">{ui.projects.createTitle}</DialogTitle>
+        </DialogHeader>
+        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col md:max-h-[80vh]">
+          <div
+            data-mobile-form-body=""
+            className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4"
+          >
             <Input
-              autoFocus
+              autoFocus={!isMobile}
               value={name}
               onChange={(event) => setName(event.target.value)}
               placeholder={ui.projects.fieldName}
@@ -300,14 +311,14 @@ export function ProjectCreateDialog({
           </div>
           {/* Кнопки окна — СПРАВА, как во всех окнах портала (вердикт
               владельца 07.11.2026): отмена — тихая, главное действие — primary. */}
-          <div className="flex h-12 shrink-0 items-center justify-end gap-2 px-5">
+          <DialogFooter className="h-12 shrink-0 flex-row items-center justify-end gap-2 px-5">
             <Button type="button" size="sm" variant="ghost" onClick={onClose}>
               {ui.common.cancel}
             </Button>
             <Button type="submit" size="sm" disabled={!canSubmit}>
               {ui.projects.createSubmit}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

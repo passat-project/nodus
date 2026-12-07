@@ -36,13 +36,14 @@ export function useCounterpartiesPages(params: CounterpartyPageParams) {
 
 /** Подсказки combobox: серверный поиск, прежние данные держатся, пока грузятся
  *  новые (панель не мигает). Пустой запрос — первая страница справочника. */
-export function useCounterpartyOptions(search: string) {
+export function useCounterpartyOptions(search: string, enabled = true) {
   const params: CounterpartyPageParams = {
     search: search.trim() || undefined,
     includeArchived: false,
   };
   return useQuery({
     queryKey: counterpartiesKeys.options(params.search ?? ''),
+    enabled,
     queryFn: () => api<Paginated<CounterpartyListItem>>(pageQuery(params, null, OPTIONS_LIMIT)),
     placeholderData: keepPreviousData,
     select: (page) => page.items,

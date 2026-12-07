@@ -65,7 +65,7 @@ export function ProjectMembersTab({ project }: { project: ProjectDetail }) {
     rows.filter((row) => row.source === kind).map((row) => row.user.id);
 
   return (
-    <div ref={containerRef} className="h-full overflow-y-auto p-6">
+    <div ref={containerRef} className="h-full overflow-y-auto p-4 md:p-6">
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
         <p className="text-xs text-muted-foreground">
           {secret ? ui.projects.membersHintSecret : ui.projects.membersHintOpen}
@@ -146,7 +146,7 @@ function MemberRow({
 }) {
   const removeLabel = removeKind ? memberRemovalLabel(removeKind) : null;
   return (
-    <li className="group flex h-12 items-center gap-3 border-b border-border/60 px-2 last:border-b-0 hover:bg-accent/40">
+    <li className="group flex min-h-12 items-center gap-3 border-b border-border/60 px-2 py-2 last:border-b-0 hover:bg-accent/40">
       <button
         type="button"
         onClick={onOpen}
@@ -177,7 +177,7 @@ function MemberRow({
           onClick={onRemove}
           aria-label={`${removeLabel}: ${group.user.displayName}`}
           title={removeLabel}
-          className="shrink-0 text-muted-foreground opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
+          className="shrink-0 text-muted-foreground opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100 max-md:opacity-100"
         >
           <Trash2 className="size-3.5" strokeWidth={1.75} />
         </Button>

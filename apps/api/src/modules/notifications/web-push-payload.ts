@@ -1,0 +1,264 @@
+import { isIP } from 'node:net';
+import {
+  stripMentionTokens,
+  stripRichTextToPlain,
+  ui,
+  type NotificationKind,
+} from '@nodus/contracts';
+
+import type { NotificationRow } from './notifications.repository.js';
+
+/** Потолок длины тела push-уведомления (символы; компактно на экране блокировки iOS/Android). */
+const PUSH_BODY_MAX = 180;
+
+/** Точные домены официальных Web Push-провайдеров (RFC 8030). */
+const ALLOWED_PUSH_EXACT_HOSTS = new Set([
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'push.services.mozilla.com',
+]);
+
+/** Доверенные суффиксы поддоменов официальных Web Push-провайдеров (APNs, Mozilla, WNS). */
+const ALLOWED_PUSH_HOST_SUFFIXES = [
+  '.push.apple.com',
+  '.push.services.mozilla.com',
+  '.notify.windows.com',
+] as const;
+
+/**
+ * Проверяет, что IPv4-адрес относится к локальному, приватному или зарезервированному диапазону
+ * (SSRF-защита: блокирует RFC 1918, loopback, link-local, CGNAT, benchmark, multicast, reserved).
+ */
+function isPrivateIpv4(ip: string): boolean {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b, c] = parts as [number, number, number, number];
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT (RFC 6598)
+  if (a === 169 && b === 254) return true; // link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC 1918
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // IETF / TEST-NET-1
+  if (a === 192 && b === 168) return true; // RFC 1918
+  if (a === 198 && (b === 18 || b === 19)) return true; // benchmark (RFC 2544)
+  if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
+  if (a >= 224) return true; // multicast (224/4) и reserved (240/4)
+  return false;
+}
+
+/**
+ * Проверяет, что IPv6-адрес относится к непубличному диапазону:
+ * loopback, unspecified, link-local, ULA, multicast, NAT64, 6to4, discard, documentation, IPv4-mapped.
+ */
+function isPrivateIpv6(ip: string): boolean {
+  const normalized = ip.toLowerCase();
+  if (normalized === '::1' || normalized === '::') return true;
+  if (normalized.startsWith('fe8') || normalized.startsWith('fe9')) return true;
+  if (normalized.startsWith('fea') || normalized.startsWith('feb')) return true;
+  if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true;
+  if (normalized.startsWith('ff')) return true; // multicast (ff00::/8)
+  if (normalized.startsWith('100::')) return true; // discard-only (RFC 6666)
+  if (normalized.startsWith('64:ff9b:')) return true; // NAT64 (RFC 6052 / RFC 8215)
+  if (normalized.startsWith('2002:')) return true; // 6to4 (может инкапсулировать приватный IPv4)
+  if (normalized.startsWith('2001:db8:')) return true; // documentation
+  if (normalized.startsWith('::ffff:')) {
+    const mapped = normalized.slice('::ffff:'.length);
+    return isPrivateIpv4(mapped);
+  }
+  return false;
+}
+
+/**
+ * Возвращает `true` только для публично маршрутизируемых IPv4/IPv6 адресов.
+ * Используется в кастомном `https.Agent.lookup` для защиты от DNS rebinding (#1283).
+ */
+export function isPublicRoutableIp(ip: string): boolean {
+  const clean = ip.trim().replace(/^\[|\]$/g, '');
+  const family = isIP(clean);
+  if (family === 4) return !isPrivateIpv4(clean);
+  if (family === 6) return !isPrivateIpv6(clean);
+  return false;
+}
+
+/** Проверяет, принадлежит ли хост официальному Web Push-провайдеру. */
+function isAllowedPushHost(host: string): boolean {
+  if (!host || host.endsWith('.')) return false;
+  if (isIP(host) !== 0) return false;
+  if (ALLOWED_PUSH_EXACT_HOSTS.has(host)) return true;
+  return ALLOWED_PUSH_HOST_SUFFIXES.some(
+    (suffix) => host.endsWith(suffix) && host.length > suffix.length,
+  );
+}
+
+/**
+ * Валидирует URL push-подписки перед сохранением и отправкой (#1283, SSRF-защита):
+ * - строго `https://` на стандартном порту 443 (или без указания порта);
+ * - без userinfo (`user:pass@`) и без завершающей точки (trailing dot);
+ * - хост строго из белого списка официальных Web Push-провайдеров (APNs, FCM, Mozilla, WNS).
+ */
+export function isSafePushEndpoint(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port !== '' && parsed.port !== '443') return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    return isAllowedPushHost(host);
+  } catch {
+    return false;
+  }
+}
+
+/** Строит относительный маршрут портала для перехода по клику на push-уведомление. */
+export function buildNotificationPath(
+  row: Pick<NotificationRow, 'source_type' | 'source_id' | 'conversation_id' | 'thread_root_id'>,
+): string {
+  if (row.conversation_id) {
+    return row.thread_root_id
+      ? `/chat/${row.conversation_id}?thread=${row.thread_root_id}`
+      : `/chat/${row.conversation_id}`;
+  }
+  if (row.source_type === 'task') return `/tasks?cards=task:${row.source_id}`;
+  if (row.source_type === 'letter') return `/letters?cards=letter:${row.source_id}`;
+  if (row.source_type === 'project') return `/projects?cards=project:${row.source_id}`;
+  return '/home';
+}
+
+/** Возвращает абсолютный URL для Declarative Web Push (`navigate`), если задан `publicOrigin`. */
+function resolveNavigateUrl(path: string, publicOrigin?: string): string {
+  if (!publicOrigin) return path;
+  try {
+    return new URL(path, publicOrigin).href;
+  } catch {
+    return path;
+  }
+}
+
+/** Очищает и обрезает превью уведомления до безопасной длины экрана блокировки. */
+function cleanBodyText(raw: string | null): string {
+  if (!raw) return '';
+  const cleaned = stripRichTextToPlain(stripMentionTokens(raw)).replace(/\s+/g, ' ').trim();
+  if (cleaned.length <= PUSH_BODY_MAX) return cleaned;
+  return `${cleaned.slice(0, PUSH_BODY_MAX - 1).trimEnd()}…`;
+}
+
+/** Тег группировки уведомлений на экране блокировки (модель Telegram/Slack). */
+function buildNotificationTag(
+  row: Pick<NotificationRow, 'id' | 'priority' | 'source_type' | 'source_id' | 'conversation_id'>,
+): string {
+  // Срочные («Важные») уведомления не затирают друг друга.
+  if (row.priority === 'urgent') return `urgent:${row.id}`;
+  if (row.conversation_id) return `chat:${row.conversation_id}`;
+  return `${row.source_type}:${row.source_id}`;
+}
+
+export interface DeclarativePushPayload {
+  web_push: 8030;
+  notification: {
+    title: string;
+    body: string;
+    lang: 'ru';
+    dir: 'ltr';
+    navigate: string;
+    tag: string;
+    silent: false;
+    app_badge: string;
+    data: {
+      url: string;
+      notificationId: string;
+      priority: string;
+      renotify: boolean;
+      badge: number;
+    };
+  };
+}
+
+/**
+ * Собирает единый payload в стандарте Apple Declarative Web Push (`web_push: 8030`, RFC 8030),
+ * обратно совместимый с `sw.js` на Android Chrome и iOS 16.4–18.3 (#1283):
+ * - при `masked: true` (конфиденциальное письмо, секретный проект, конфиденциальная задача)
+ *   отправляет строго обезличенный текст без темы, названия чата, имени автора и превью;
+ * - на iOS 18.4+ / iOS 26 Safari показывает уведомление и обновляет `app_badge` нативно без SW;
+ * - на Android и старых iOS Service Worker читает `payload.notification` и вызывает `showNotification`.
+ */
+export function buildDeclarativePushPayload(params: {
+  row: Pick<
+    NotificationRow,
+    | 'id'
+    | 'priority'
+    | 'kind'
+    | 'source_type'
+    | 'source_id'
+    | 'conversation_id'
+    | 'conversation_title'
+    | 'thread_root_id'
+    | 'preview'
+    | 'urgent_text'
+  >;
+  actorName: string | null;
+  badgeCount: number;
+  publicOrigin?: string;
+  /** Скрыть содержимое уведомления (конфиденциальное письмо / секретный проект). */
+  masked?: boolean;
+}): DeclarativePushPayload {
+  const { row, actorName, badgeCount, publicOrigin, masked = false } = params;
+  const path = buildNotificationPath(row);
+  const safeBadge = Math.max(0, Math.round(badgeCount));
+
+  let title: string;
+  let body: string;
+
+  if (masked) {
+    title = row.priority === 'urgent' ? `${ui.notifications.priorityUrgent}: Nodus` : 'Nodus';
+    body =
+      row.source_type === 'letter' ? ui.mobile.push.redactedLetter : ui.mobile.push.redactedGeneric;
+  } else {
+    const kindTitle =
+      ui.notifications.kindTitles[row.kind as NotificationKind] ?? ui.notifications.detailTitle;
+
+    // Заголовок как в Telegram/Slack: для чатов — название беседы или имя отправителя;
+    // для задач/писем — понятный тип события (имя автора добавляется в тело, если есть).
+    title = kindTitle;
+    if (row.conversation_id) {
+      title = row.conversation_title || actorName || kindTitle;
+      if (row.priority === 'urgent') {
+        title = `${ui.notifications.priorityUrgent}: ${title}`;
+      }
+    } else if (row.priority === 'urgent') {
+      title = `${ui.notifications.priorityUrgent}: ${kindTitle}`;
+    }
+
+    const rawText = row.priority === 'urgent' ? (row.urgent_text ?? row.preview) : row.preview;
+    const text = cleanBodyText(rawText);
+    body = text;
+    if (row.conversation_id && row.conversation_title && actorName && text) {
+      body = `${actorName}: ${text}`;
+    } else if (!body) {
+      body = actorName ? `${actorName} · ${kindTitle}` : kindTitle;
+    }
+  }
+
+  return {
+    web_push: 8030,
+    notification: {
+      title,
+      body,
+      lang: 'ru',
+      dir: 'ltr',
+      navigate: resolveNavigateUrl(path, publicOrigin),
+      tag: buildNotificationTag(row),
+      silent: false,
+      app_badge: String(safeBadge),
+      data: {
+        url: path,
+        notificationId: row.id,
+        priority: row.priority,
+        renotify: true,
+        badge: safeBadge,
+      },
+    },
+  };
+}

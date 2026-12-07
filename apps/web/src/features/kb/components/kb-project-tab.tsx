@@ -37,7 +37,7 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
 
   if (isLoading || !data) {
     return (
-      <div className="space-y-3 p-6">
+      <div className="space-y-3 p-4 md:p-6">
         <Skeleton className="h-9 w-64" />
         <Skeleton className="h-64 w-full" />
       </div>
@@ -117,7 +117,7 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
           />
         </div>
       ) : (
-        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+        <div className="flex flex-1 flex-col items-center justify-center p-4 text-center md:p-8">
           <BookOpen className="mb-3 size-10 text-muted-foreground/50" />
           <h3 className="text-base font-semibold text-foreground">{t.emptyProjectKbTitle}</h3>
           <p className="mt-1 max-w-md text-sm text-muted-foreground">{t.emptyProjectKbHint}</p>
@@ -152,9 +152,11 @@ export function KbProjectTab({ projectId }: { projectId: string }) {
             <DialogTitle>{t.linkSpaceDialogTitle}</DialogTitle>
           </DialogHeader>
           {linkableCorporate.length === 0 ? (
-            <p className="py-4 text-sm text-muted-foreground">{t.linkSpaceEmpty}</p>
+            <p data-mobile-form-body="" className="py-4 text-sm text-muted-foreground">
+              {t.linkSpaceEmpty}
+            </p>
           ) : (
-            <div className="space-y-1.5 py-2">
+            <div data-mobile-form-body="" className="space-y-1.5 py-2">
               {linkableCorporate.map((space) => (
                 <button
                   key={space.id}

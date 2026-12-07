@@ -112,9 +112,13 @@ export function employeeProfileDefs(args: {
       // Длинная почта ужимается многоточием внутри колонки (как имя
       // руководителя), полное значение — в подсказке (#999).
       render: () => (
-        <span className="min-w-0 truncate text-sm" title={card.email}>
+        <a
+          href={`mailto:${card.email}`}
+          className="min-w-0 truncate text-sm text-info hover:underline"
+          title={card.email}
+        >
           {card.email}
-        </span>
+        </a>
       ),
     },
     {
@@ -122,7 +126,16 @@ export function employeeProfileDefs(args: {
       icon: <Phone className="size-3.5" />,
       label: ui.employees.fieldPhone,
       render: () =>
-        card.mobilePhone ? <span className={monoValue}>{card.mobilePhone}</span> : ui.common.notSet,
+        card.mobilePhone ? (
+          <a
+            href={`tel:${card.mobilePhone.replace(/[^+\d]/g, '')}`}
+            className={`${monoValue} text-info hover:underline`}
+          >
+            {card.mobilePhone}
+          </a>
+        ) : (
+          ui.common.notSet
+        ),
     },
     {
       key: 'city',

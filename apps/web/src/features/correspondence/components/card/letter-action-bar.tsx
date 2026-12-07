@@ -2,13 +2,21 @@ import { ArrowRight, Check, Loader2, Reply, Stamp, X, Zap, type LucideIcon } fro
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { LetterDetail, WorkflowTransition } from '@nodus/contracts';
-import { ErrorCode, errorMessages, isFinalState, ui } from '@nodus/contracts';
+import {
+  effectiveWindowSections,
+  ErrorCode,
+  errorMessages,
+  isFinalState,
+  PRESS_WINDOW_SECTION_KINDS,
+  ui,
+} from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
 import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { ApiError } from '../../../../shared/api-client.js';
 import { lettersKeys } from '../../../../shared/api/letters-keys.js';
+import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { gateReasonsText } from '../../../../shared/tasks/transition-error.js';
 import { stageTone } from '../../../../shared/ui/board/stage-tone.js';
 import {
@@ -71,6 +79,7 @@ export function LetterActionBar({
   onInvite: () => void;
   onDeleteSpam: () => void;
 }) {
+  const isMobile = useIsMobile();
   const { data: transitions } = useLetterTransitions(letter.id);
   const runner = useLetterTransitionRunner(letter);
   const actionRunner = useLetterActionRunner(letter);
@@ -152,6 +161,29 @@ export function LetterActionBar({
     );
   }
 
+  /** Запуск перехода из шторки/меню с поддержкой коллективного голосования и прямой регистрации. */
+  function selectTransition(t: WorkflowTransition) {
+    const round =
+      letter.press && !letter.press.completed && letter.press.transitionId === t.id
+        ? letter.press
+        : null;
+    if (round) {
+      const mine = round.myEntry?.state === 'pressed';
+      if (!round.canSubmit || mine || submitPress.isPending) return;
+      const hasPressForm = effectiveWindowSections(t.form, {
+        validators: t.validators,
+      }).some(
+        (s) =>
+          s.origin === 'form' && (PRESS_WINDOW_SECTION_KINDS as readonly string[]).includes(s.kind),
+      );
+      if (hasPressForm) setPressOpen(t);
+      else submitPress.mutate({ letterId: letter.id });
+      return;
+    }
+    if (isRegistration(t)) runRegistration(t);
+    else runner.run(t);
+  }
+
   const renderButton = (t: WorkflowTransition, main: boolean) => {
     // После завершения раунда (`completed: true`), если автопереход откатился
     // по гейту, показываем обычный переход, чтобы письмо не застряло на disabled-кнопке.
@@ -186,7 +218,10 @@ export function LetterActionBar({
         className={cn(
           btn,
           main
-            ? 'min-w-0 bg-primary text-primary-foreground hover:bg-primary-hover'
+            ? cn(
+                'min-w-0 bg-primary text-primary-foreground hover:bg-primary-hover',
+                isMobile && 'h-11 flex-1 justify-center rounded-xl',
+              )
             : 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground @max-[580px]:hidden',
           dimmed(t) && 'opacity-50',
         )}
@@ -195,7 +230,7 @@ export function LetterActionBar({
         {/* max-w-56: «Закрыть без регистрации» (самая длинная подпись маршрута)
             влезает целиком; при узкой левой зоне (@max-[580px]) вторичные кнопки
             переезжают в меню «⋯» с полными названиями вместо безымянных стрелок. */}
-        <span className="max-w-56 min-w-0 truncate">{t.name}</span>
+        <span className={cn('min-w-0 truncate', !isMobile && 'max-w-56')}>{t.name}</span>
       </button>
     );
   };
@@ -203,21 +238,22 @@ export function LetterActionBar({
   return (
     // gap-1: при типовой ширине левой зоны (1600px экрана) в бар влезают все
     // подписи маршрута без обрезки — замер живого DOM (#56 редизайн).
-    <div className="flex w-full min-w-0 items-center gap-1">
+    <div className={cn('flex w-full min-w-0 items-center', isMobile ? 'gap-2' : 'gap-1')}>
       {runner.dialog}
       {closed ? (
         <span
           className={cn(
-            'inline-flex h-8 shrink-0 items-center gap-2 rounded-md border px-3 text-sm font-medium',
+            'inline-flex min-w-0 shrink-0 items-center gap-2 rounded-md border px-3 text-sm font-medium',
+            isMobile ? 'h-11 flex-1 justify-center rounded-xl' : 'h-8',
             stageTone[letter.stage.color].chip,
           )}
         >
           {letter.stage.outcome === 'success' ? (
-            <Check className="size-4" strokeWidth={2} />
+            <Check className="size-4 shrink-0" strokeWidth={2} />
           ) : (
-            <X className="size-4" strokeWidth={2} />
+            <X className="size-4 shrink-0" strokeWidth={2} />
           )}
-          {letter.stage.name}
+          <span className="truncate">{letter.stage.name}</span>
         </span>
       ) : null}
       {primary ? renderButton(primary, true) : null}
@@ -244,12 +280,12 @@ export function LetterActionBar({
         canDeleteSpam={letter.access.canDeleteSpam}
         baseClassName={btn}
         iconOf={transitionIcon}
-        onSelectTransition={(t) => (isRegistration(t) ? runRegistration(t) : runner.run(t))}
+        onSelectTransition={selectTransition}
         onSelectAction={(action) => actionRunner.run(action)}
         onInvite={onInvite}
         onDeleteSpam={onDeleteSpam}
       />
-      <span className="ml-auto" />
+      {!isMobile ? <span className="ml-auto" /> : null}
       {letter.access.canReply ? (
         <button
           type="button"
@@ -257,11 +293,15 @@ export function LetterActionBar({
           title={ui.letters.outgoing.replyButton}
           className={cn(
             btn,
-            'border border-border text-foreground hover:bg-accent @max-[580px]:px-2',
+            isMobile
+              ? 'size-11 justify-center rounded-xl border border-border px-0 text-foreground active:bg-accent'
+              : 'border border-border text-foreground hover:bg-accent @max-[580px]:px-2',
           )}
         >
           <Reply className="size-4 shrink-0" strokeWidth={1.75} />
-          <span className="@max-[640px]:hidden">{ui.letters.outgoing.replyButton}</span>
+          {!isMobile ? (
+            <span className="@max-[640px]:hidden">{ui.letters.outgoing.replyButton}</span>
+          ) : null}
         </button>
       ) : null}
       <LetterActionModals

@@ -12,6 +12,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import { cachedConversation } from './chat-queries.js';
+import {
+  MESSAGE_SURFACE_SELECTOR,
+  MobileMessageMenuPortal,
+  useMobileMessageMenu,
+} from './mobile-message-sheet.js';
 import { useMarkMessageAsResult, useMessageToTask } from './conversation-actions.js';
 import { chatMessageUrl } from './messenger-nav.js';
 import { useChatDrafts } from './chat-drafts.js';
@@ -111,6 +116,7 @@ export function MessageMenu({
   const [menuOpen, setMenuOpen] = useState(false);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const triggerRef = useRef<HTMLSpanElement>(null);
+  const mobileMenu = useMobileMessageMenu(captureSelection);
 
   function captureSelection() {
     const selection = window.getSelection();
@@ -343,19 +349,13 @@ export function MessageMenu({
             // месту строки ленты не открывает меню: стоп для Radix-триггера
             // (его слушатель — фаза бабблинга этого же span), нативное меню
             // браузера не глушим.
-            const target = event.target as HTMLElement | null;
-            const onSurface = target?.closest?.(
-              // sticker-body/sticker-glyph (#288): плита стикера в ленте
-              // переехала на тело «цитата+глиф» (surface остался у постов
-              // канала) — ПКМ по стикеру обязан открывать меню как раньше.
-              '[data-slot="bubble-content"], [data-slot="post-surface"], [data-slot="message-tombstone"], [data-slot="sticker-surface"], [data-slot="sticker-body"], [data-slot="sticker-glyph"], [data-slot="media-message"]',
-            );
-            if (!onSurface) {
+            if (!(event.target as HTMLElement | null)?.closest?.(MESSAGE_SURFACE_SELECTOR)) {
               event.stopPropagation();
               return;
             }
             captureSelection();
           }}
+          {...mobileMenu.triggerProps}
           onDoubleClick={replyOnDoubleClick}
           data-chat-message={message.id}
           data-chat-scope={scope}
@@ -385,6 +385,12 @@ export function MessageMenu({
           </span>
         ))}
       </ContextMenuContent>
+      <MobileMessageMenuPortal
+        menu={mobileMenu}
+        message={message}
+        selection={selection}
+        onRun={runMenuItem}
+      />
     </ContextMenu>
   );
 }

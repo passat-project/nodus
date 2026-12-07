@@ -1,36 +1,36 @@
-import { Megaphone, Plus, Search, SquarePen, Users, X } from 'lucide-react';
+import { Plus, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ui, type ConversationListItem, type UserListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@nodus/ui/components/dropdown-menu';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { Input } from '@nodus/ui/components/input';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { api } from '../../../shared/api-client.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useActiveUsersList } from '../../../shared/api/users-list.js';
 import { invalidateConversationLists } from '../../../shared/chat/conversation-list-invalidation.js';
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placeholder.js';
+import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import {
   useActiveConversation,
+  useChatUnreadSummary,
   useScopedConversations,
 } from '../../../shared/chat/chat-queries.js';
 import { ChatHostNavigationContext } from '../../../shared/chat/chat-host.js';
 import { ConversationOpenResponder } from '../../../shared/chat/conversation-open-responder.js';
 import { prefetchStickerPacks } from '../../../shared/chat/sticker-api.js';
-import { withoutPatronymic } from '../../../shared/lib/format.js';
-import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { openTaskCreate } from '../../../shared/tasks/task-create-store.js';
 import { useConversations } from '../api/chat-api.js';
 import { ChatCreateDialog, type CreateConversationKind } from './chat-create-dialog.js';
+import { ChatCreateTrigger } from './chat-create-trigger.js';
+import { MessengerPeopleMatches } from './messenger-people-matches.js';
 import { ChatSettings } from './chat-settings.js';
 import { ChatWorkspace } from './chat-workspace.js';
+import { MobileMessengerLists } from './mobile-messenger-lists.js';
 import { ConversationList } from './conversation-list.js';
 import { VoiceMessengerExitGuard } from '../../../shared/chat/voice/voice-mini-player.js';
 import { useExternalMessengerTab } from './use-external-messenger-tab.js';
@@ -57,6 +57,7 @@ export function MessengerBody({
   conversationId,
   onSelectConversation,
   onOpenConversation,
+  onBackToList,
   threadRootId,
   onOpenThread,
   onCloseThread,
@@ -72,6 +73,8 @@ export function MessengerBody({
    *  страница — один navigate, карточка — локальное состояние; по умолчанию —
    *  композиция onSelectConversation + onOpenThread (два шага). */
   onOpenConversation?: (conversationId: string, threadRootId: string | null) => void;
+  /** Возврат к списку бесед на мобильном (< 768px, #1283). */
+  onBackToList?: () => void;
   threadRootId: string | null;
   onOpenThread: (rootId: string) => void;
   onCloseThread: () => void;
@@ -79,16 +82,21 @@ export function MessengerBody({
    *  беседы (#719). Не передан — хост владеет вкладкой сам (страница `?tab=`). */
   onTabChange?: (tab: ChatTab) => void;
 }) {
+  const isMobile = useIsMobile();
+  const { data: unread } = useChatUnreadSummary();
   // Локальный поиск людей + серверный поиск бесед (модель Битрикс24:
   // «Найти сотрудника или чат»). Debounce 250 мс: сервер ищет по ВСЕЙ базе
   // бесед (название, участники, название задачи/письма), а не по загруженным
   // 50 строкам (#956).
   const [query, setQuery] = useState('');
-  const search = useDebouncedValue(query.trim(), 250);
+  const search = useDebouncedValue(isMobile ? '' : query.trim(), 250);
   // Общий список (scope=all) — для поиска активной беседы, открытой ссылкой
   // из другой вкладки; строки вкладки — свой серверный фильтр (#252).
   const { data, isError } = useConversations();
-  const tabQuery = useScopedConversations(tab === 'tasks' ? 'entities' : 'chats', search);
+  const tabQuery = useScopedConversations(
+    tab === 'tasks' ? 'entities' : isMobile ? 'all' : 'chats',
+    search,
+  );
   const tabItems = useMemo(
     () => tabQuery.data?.pages.flatMap((p) => p.items) ?? [],
     [tabQuery.data],
@@ -102,7 +110,7 @@ export function MessengerBody({
   // (чаты задач и писем — обсуждения сущностей: появляются вместе с сущностью,
   // а не из попапа мессенджера) — экспресс-форма TaskQuickCreate.
 
-  const q = query.trim().toLowerCase();
+  const q = isMobile ? '' : query.trim().toLowerCase();
 
   // Поиск как в Битриксе (вердикт владельца 24.09.2026): помимо бесед ищем
   // ЛЮДЕЙ — клик по сотруднику открывает личный чат (find-or-create direct,
@@ -208,6 +216,7 @@ export function MessengerBody({
   // Подмодуль «Настройка» (вердикт владельца 14.09.2026, модель Битрикс24):
   // отдельная страница мессенджера без списка бесед.
   if (tab === 'settings') {
+    if (isMobile) return <DesktopOnlyPlaceholder sectionTitle={ui.chat.tabSettings} />;
     return (
       <div className="relative flex h-full flex-col">
         <ChatSettings />
@@ -215,165 +224,143 @@ export function MessengerBody({
     );
   }
 
+  // На мобильном master-detail: если открыта беседа — скрываем список бесед;
+  // если беседа не выбрана — показываем список бесед на 100% ширины (#1283).
+  const showList = !isMobile || !active;
+  const showWorkspace = !isMobile || Boolean(active);
+
   return (
     <ChatHostNavigationContext.Provider value={hostNavigation}>
       {/* Глобальные запросы «открыть беседу» (цитата с карточки избранного,
           #306) исполняются навигацией этого хоста. */}
       <ConversationOpenResponder />
+      <VoiceMessengerExitGuard />
       <div className="relative flex h-full">
-        {/* Список бесед — на тоне панели (`card`), как весь хром мессенджера:
-          отдельная бежевая ступень колонки давала «зоопарк оттенков» в
-          светлой теме (вердикт владельца 14.09.2026); зону от списка
-          отделяет hairline border-r. */}
-        <aside className="flex w-80 shrink-0 flex-col border-r border-border bg-card">
-          {/* Шапка списка бесед — ВЫСОТОЙ h-14, как шапка беседы справа:
-            горизонтальные линии двух зон совпадают (вердикт владельца
-            12.09.2026: линии не совпадали — 48px против 56px). */}
-          <div className="flex h-14 shrink-0 items-center border-b border-border px-2">
-            <div className="relative min-w-0 flex-1">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={ui.common.searchPlaceholder}
-                aria-label={ui.common.search}
-                className="h-8 pr-7 pl-8 text-sm"
+        {showList ? (
+          <aside
+            className={cn(
+              'relative flex flex-col bg-card',
+              isMobile ? 'min-w-0 flex-1' : 'w-80 shrink-0 border-r border-border',
+            )}
+          >
+            {isMobile && onTabChange ? (
+              <MobileMessengerLists
+                tab={tab === 'tasks' ? 'tasks' : 'chats'}
+                chatsUnread={unread?.chats ?? 0}
+                entitiesUnread={unread?.entities ?? 0}
+                activeId={conversationId}
+                onTabChange={onTabChange}
+                onSelect={(conversation) =>
+                  conversation.hidden
+                    ? void revealAndOpen(conversation)
+                    : onSelectConversation(conversation.id, conversation.type)
+                }
               />
-              {query ? (
-                <button
-                  type="button"
-                  onClick={() => setQuery('')}
-                  aria-label={ui.filters.reset}
-                  className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-                >
-                  <X className="size-3.5" strokeWidth={1.75} />
-                </button>
-              ) : null}
-            </div>
-            {/* Кнопка СПРАВА от поиска — СВОЯ у каждой вкладки (#96, вердикт
-              владельца 24.09.2026): на «Чатах» попап команд «Групповой чат»/
-              «Канал» (реф Bitrix24, #91; команда открывает окно настройки
-              чата), на «Чатах задач и писем» — создание ЗАДАЧИ (обсуждения
-              сущностей рождаются с сущностью, попап мессенджера там неуместен).
-              Вкладка «Настройка» уходит выше и кнопки не имеет. */}
-            {tab === 'chats' ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
+            ) : null}
+            {/* Десктопная шапка списка бесед (на мобильном вкладки и списки живут
+                в бесшовном MobileMessengerLists, а FAB создания закреплён поверх него, #1283). */}
+            {!isMobile ? (
+              <div className="flex h-14 shrink-0 items-center border-b border-border px-2">
+                <div className="relative min-w-0 flex-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={ui.common.searchPlaceholder}
+                    aria-label={ui.common.search}
+                    className="h-8 pr-7 pl-8 text-sm"
+                  />
+                  {query ? (
+                    <button
+                      type="button"
+                      onClick={() => setQuery('')}
+                      aria-label={ui.filters.reset}
+                      className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="size-3.5" strokeWidth={1.75} />
+                    </button>
+                  ) : null}
+                </div>
+                {tab === 'chats' ? (
+                  <ChatCreateTrigger onSelectKind={setCreateKind} />
+                ) : (
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon"
                     className="ml-1.5 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
-                    aria-label={ui.chat.createChat}
-                    title={ui.chat.createChat}
+                    aria-label={ui.tasks.createTask}
+                    title={ui.tasks.createTask}
+                    onClick={() => openTaskCreate()}
                   >
-                    <SquarePen className="size-4" strokeWidth={1.75} />
+                    <Plus className="size-4" strokeWidth={1.75} />
                   </Button>
-                </DropdownMenuTrigger>
-                {/* Попап команд: ЛЕВАЯ кромка попапа = левая кромка кнопки
-                  (вердикт владельца 24.09: align start без смещения). */}
-                <DropdownMenuContent align="start" className="w-56">
-                  <DropdownMenuItem onClick={() => setCreateKind('group')}>
-                    <Users className="size-4" strokeWidth={1.75} />
-                    {ui.chat.createGroupChat}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => setCreateKind('project_channel')}>
-                    <Megaphone className="size-4" strokeWidth={1.75} />
-                    {ui.chat.createChannel}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="ml-1.5 shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
-                aria-label={ui.tasks.createTask}
-                title={ui.tasks.createTask}
-                onClick={() => openTaskCreate()}
-              >
-                <Plus className="size-4" strokeWidth={1.75} />
-              </Button>
-            )}
-          </div>
-          {createKind ? (
-            <ChatCreateDialog
-              kind={createKind}
-              onCreated={(conversationId) => {
-                setCreateKind(null);
-                onSelectConversation(conversationId);
-              }}
-              onClose={() => setCreateKind(null)}
-            />
-          ) : null}
-          {/* Экспресс-форма задачи (#96) — общий компонент shared/tasks: создаёт
-            задачу, тостом подтверждает и закрывается; её чат задачи появится
-            во вкладке вместе с сущностью (обсуждения — от сущностей, не от
-            мессенджера). */}
-          {peopleMatches.length > 0 ? (
-            // Секция людей над списком бесед: та же геометрия строк (мягкий
-            // ховер, rounded-lg), подпись «Написать» справа.
-            <div className="flex flex-col pb-1">
-              <div className="px-4 pt-3 pb-1 text-label-sm text-muted-foreground">
-                {ui.chat.searchPeopleSection}
+                )}
               </div>
-              {peopleMatches.map((person: UserListItem) => (
-                <button
-                  key={person.id}
-                  type="button"
-                  onClick={() => void openDirectChat(person.id)}
-                  className="mx-1 flex w-[calc(100%-0.625rem)] items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-accent/40"
-                >
-                  <PersonAvatar
-                    name={person.displayName}
-                    avatarUrl={person.avatarUrl}
-                    decorative
-                    className="size-9"
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">
-                      {withoutPatronymic(person.displayName)}
-                    </span>
-                    <span className="block truncate text-label-sm text-muted-foreground">
-                      {ui.chat.searchPeopleHint}
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : null}
-          <ConversationList
-            conversations={items}
-            isLoading={tabQuery.isLoading}
-            hasNextPage={tabQuery.hasNextPage}
-            isFetchingNextPage={tabQuery.isFetchingNextPage}
-            onLoadMore={() => void tabQuery.fetchNextPage()}
-            activeId={conversationId}
-            emptyLabel={tab === 'tasks' ? ui.chat.taskChatsEmpty : ui.common.empty}
-            onSelect={(conversation) =>
-              conversation.hidden
-                ? void revealAndOpen(conversation)
-                : onSelectConversation(conversation.id, conversation.type)
-            }
-          />
-          <VoiceMessengerExitGuard />
-        </aside>
+            ) : null}
+            {createKind ? (
+              <ChatCreateDialog
+                kind={createKind}
+                onCreated={(conversationId) => {
+                  setCreateKind(null);
+                  onSelectConversation(conversationId);
+                }}
+                onClose={() => setCreateKind(null)}
+              />
+            ) : null}
+            {!(isMobile && onTabChange) ? (
+              <>
+                {/* Экспресс-форма задачи (#96) — общий компонент shared/tasks: создаёт
+                задачу, тостом подтверждает и закрывается; её чат задачи появится
+                во вкладке вместе с сущностью (обсуждения — от сущностей, не от
+                мессенджера). */}
+                <MessengerPeopleMatches
+                  people={peopleMatches}
+                  onPick={(userId) => void openDirectChat(userId)}
+                />
+                <ConversationList
+                  conversations={items}
+                  isLoading={tabQuery.isLoading}
+                  hasNextPage={tabQuery.hasNextPage}
+                  isFetchingNextPage={tabQuery.isFetchingNextPage}
+                  onLoadMore={() => void tabQuery.fetchNextPage()}
+                  activeId={conversationId}
+                  emptyLabel={tab === 'tasks' ? ui.chat.taskChatsEmpty : ui.common.empty}
+                  onSelect={(conversation) =>
+                    conversation.hidden
+                      ? void revealAndOpen(conversation)
+                      : onSelectConversation(conversation.id, conversation.type)
+                  }
+                />
+              </>
+            ) : null}
+            {isMobile ? (
+              tab === 'chats' ? (
+                <ChatCreateTrigger variant="fab" onSelectKind={setCreateKind} />
+              ) : (
+                <MobileFab label={ui.tasks.createTask} onClick={() => openTaskCreate()} />
+              )
+            ) : null}
+          </aside>
+        ) : null}
 
-        {active ? (
-          <ChatWorkspace
-            conversation={active}
-            threadRootId={threadRootId}
-            onOpenThread={onOpenThread}
-            onCloseThread={onCloseThread}
-          />
-        ) : (
-          <div className="flex flex-1 items-center justify-center">
-            <Empty>
-              <EmptyTitle>{ui.chat.selectConversation}</EmptyTitle>
-            </Empty>
-          </div>
-        )}
+        {showWorkspace ? (
+          active ? (
+            <ChatWorkspace
+              conversation={active}
+              threadRootId={threadRootId}
+              onOpenThread={onOpenThread}
+              onCloseThread={onCloseThread}
+              onBackToList={onBackToList}
+            />
+          ) : (
+            <div className="flex flex-1 items-center justify-center">
+              <Empty>
+                <EmptyTitle>{ui.chat.selectConversation}</EmptyTitle>
+              </Empty>
+            </div>
+          )
+        ) : null}
       </div>
     </ChatHostNavigationContext.Provider>
   );

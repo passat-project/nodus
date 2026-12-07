@@ -114,7 +114,7 @@ describe('FilterPanel ext: сохранение вида, CSV, удалённы�
       />,
     );
     fireEvent.click(screen.getByText('Сохранить как вид'));
-    const input = screen.getByPlaceholderText('Название вида…');
+    const input = screen.getByPlaceholderText('Название вида');
     fireEvent.change(input, { target: { value: 'Переработки' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(onSaveView).toHaveBeenCalledWith('Переработки');

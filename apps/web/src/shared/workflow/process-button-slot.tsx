@@ -1,4 +1,4 @@
-﻿import { Fragment, type ReactNode } from 'react';
+﻿import { Fragment, useState, type ReactNode } from 'react';
 import { ChevronUp, CircleSlash, Loader2 } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import {
@@ -9,6 +9,9 @@ import {
   DropdownMenuTrigger,
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
+
+import { useIsMobile } from '../lib/use-mobile.js';
+import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
 
 /** Одна кнопка слота панели: переход или действие без смены статуса. */
 export interface ProcessSlotItem {
@@ -58,6 +61,8 @@ export function ProcessButtonSlot({
   main?: boolean;
   slotLabel: string;
 }) {
+  const isMobile = useIsMobile();
+  const [sheetOpen, setSheetOpen] = useState(false);
   const ordered = [...items.filter((item) => !item.rare), ...items.filter((item) => item.rare)];
   if (ordered.length === 0) return null;
   const [first, ...rest] = ordered;
@@ -67,6 +72,41 @@ export function ProcessButtonSlot({
   if (!first) return null;
 
   const firstRareIndex = rest.findIndex((item) => item.rare);
+
+  if (isMobile) {
+    return (
+      <>
+        <div className="inline-flex items-stretch" role="group" aria-label={slotLabel}>
+          {first.pressNode ?? <SlotButton item={first} main={main} attached />}
+          <button
+            type="button"
+            aria-label={slotLabel}
+            aria-expanded={sheetOpen}
+            title={slotLabel}
+            onClick={() => setSheetOpen(true)}
+            className={cn(
+              'inline-flex h-9 w-8 shrink-0 items-center justify-center rounded-r-md border border-transparent text-muted-foreground active:bg-accent',
+              focusRing,
+            )}
+          >
+            <ChevronUp className="size-3.5" strokeWidth={1.75} />
+          </button>
+        </div>
+        <AdaptiveSheet open={sheetOpen} onOpenChange={setSheetOpen} title={slotLabel}>
+          <div className="flex flex-col gap-0.5 p-2">
+            {rest.map((item, index) => (
+              <Fragment key={item.id}>
+                {index === firstRareIndex && firstRareIndex > 0 ? (
+                  <div className="my-1 h-px bg-border" />
+                ) : null}
+                <MobileSlotSheetRow item={item} onClose={() => setSheetOpen(false)} />
+              </Fragment>
+            ))}
+          </div>
+        </AdaptiveSheet>
+      </>
+    );
+  }
 
   return (
     <DropdownMenu>
@@ -190,6 +230,49 @@ export function ProcessSlotRow({ item }: { item: ProcessSlotItem }) {
         </span>
       ) : null}
     </DropdownMenuItem>
+  );
+}
+
+/** Строка мобильной шторки действий слота процесса (#1283). */
+export function MobileSlotSheetRow({
+  item,
+  onClose,
+}: {
+  item: ProcessSlotItem;
+  onClose: () => void;
+}) {
+  const reasons = item.blocked && item.blockedText ? item.blockedText : null;
+  return (
+    <button
+      type="button"
+      data-blocked={item.blocked || undefined}
+      data-slot-row-id={item.id}
+      onClick={() => {
+        onClose();
+        item.onSelect();
+      }}
+      className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground transition-colors active:bg-accent"
+    >
+      {item.running ? (
+        <Loader2
+          className="size-4 shrink-0 animate-spin text-muted-foreground"
+          strokeWidth={1.75}
+        />
+      ) : (
+        <span className="shrink-0 text-muted-foreground">{item.icon}</span>
+      )}
+      <span className="min-w-0 flex-1">
+        <span className={cn('block truncate', item.blocked && 'text-muted-foreground')}>
+          {item.name}
+        </span>
+        {reasons ? (
+          <span className="mt-0.5 flex items-center gap-1 text-xs font-normal text-muted-foreground">
+            <CircleSlash className="size-3 shrink-0 text-danger" strokeWidth={1.75} aria-hidden />
+            <span className="truncate">{reasons}</span>
+          </span>
+        ) : null}
+      </span>
+    </button>
   );
 }
 

@@ -10,10 +10,12 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from '@nodus/ui/components/context-menu';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { avatarIssueMessage, validateAvatarFile } from '../../../shared/chat/avatar-upload.js';
 import { CustomFieldsBlock } from '../../../shared/custom-fields/custom-fields-block.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { EntityFields } from '../../../shared/ui/entity-fields.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import { useRemoveMyAvatar, useSetMyAvatar } from '../api/directory-api.js';
@@ -67,6 +69,7 @@ export function EmployeeProfileTab({
   /** Своя карточка (#186): фото кликабельно — загрузка/смена/удаление. */
   canEditAvatar?: boolean;
 }) {
+  const isMobile = useIsMobile();
   const openCard = useOpenCard();
   const setAvatar = useSetMyAvatar();
   const removeAvatar = useRemoveMyAvatar();
@@ -91,30 +94,34 @@ export function EmployeeProfileTab({
     <PersonAvatar
       name={card.displayName}
       avatarUrl={card.avatarUrl}
-      className="size-44"
-      fallbackClass="text-4xl"
+      className={isMobile ? 'size-24' : 'size-28 md:size-44'}
+      fallbackClass={isMobile ? 'text-2xl' : 'text-2xl md:text-4xl'}
     />
   );
 
   return (
-    <div className="h-full overflow-x-hidden overflow-y-auto p-6">
+    <div
+      className={cn(
+        'h-full overflow-x-hidden overflow-y-auto',
+        isMobile ? 'px-5 py-6' : 'p-4 md:p-6',
+      )}
+    >
       <div className="mx-auto w-full max-w-6xl">
-        {/* Фото и поля: до 46rem — колонкой с воздухом между блоками, дальше —
-            поля СПРАВА от фото. Порог детерминированный: прежний `flex-wrap`
-            переключался по фактическому переносу (~46-47rem), а заголовок по
-            `@max-[43rem]` уже получил отступ — в зазоре 43-46rem он прижимался
-            к аватару (приёмка 18.11.2026).
-            Поля — СВОЙ контейнер: базовая раскладка 1↔2 считается по их ширине;
-            в профиле второй порог (ширина ЗОНЫ) возвращает стадию двух колонок
-            на широкой зоне (#923, className у EntityFields). */}
-        <div className="flex flex-col gap-y-7 @min-[46rem]/zone:flex-row @min-[46rem]/zone:items-start @min-[46rem]/zone:gap-x-8 @min-[46rem]/zone:gap-y-0">
-          {/* Фото профиля: клик — выбрать, ПКМ — сменить/убрать (канон
-              контекстных меню). Кнопки правки из-под аватара убраны в нижнюю
-              полосу карточки (#923). `self-start` — фото ВСЕГДА у левого края:
-              в колонкой раскладке (поля под фото) флекс-колонка по умолчанию
-              растягивается на всю ширину и центрировала большое фото
-              (вердикт 18.11.2026). */}
-          <div className="flex shrink-0 flex-col items-center gap-2.5 self-start">
+        <div
+          className={cn(
+            'flex flex-col gap-y-6',
+            !isMobile &&
+              'gap-y-7 @min-[46rem]/zone:flex-row @min-[46rem]/zone:items-start @min-[46rem]/zone:gap-x-8 @min-[46rem]/zone:gap-y-0',
+          )}
+        >
+          {/* Фото профиля: на десктопе — у левого края (`self-start`), на мобильном —
+              центрированный hero-блок с ФИО, должностью и индикатором присутствия (#1283). */}
+          <div
+            className={cn(
+              'flex shrink-0 flex-col items-center gap-2.5',
+              isMobile ? 'w-full self-center text-center' : 'self-start',
+            )}
+          >
             {canEditAvatar ? (
               <ContextMenu>
                 <ContextMenuTrigger asChild>
@@ -123,12 +130,24 @@ export function EmployeeProfileTab({
                     onClick={() => avatarInputRef.current?.click()}
                     aria-label={card.avatarUrl ? ui.common.avatarChange : ui.common.avatarUpload}
                     title={card.avatarUrl ? ui.common.avatarChange : ui.common.avatarUpload}
-                    className="group relative size-44 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-port"
+                    className={cn(
+                      'group relative rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-port',
+                      isMobile ? 'size-24' : 'size-28 md:size-44',
+                    )}
                   >
                     {photo}
-                    <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
-                      <Camera className="size-7" strokeWidth={1.75} aria-hidden />
-                    </span>
+                    {isMobile ? (
+                      <span
+                        aria-hidden
+                        className="absolute right-0 bottom-0 flex size-8 items-center justify-center rounded-full border-2 border-card bg-primary text-primary-foreground shadow-xs"
+                      >
+                        <Camera className="size-4" strokeWidth={1.75} />
+                      </span>
+                    ) : (
+                      <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/45 text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+                        <Camera className="size-7" strokeWidth={1.75} aria-hidden />
+                      </span>
+                    )}
                   </button>
                 </ContextMenuTrigger>
                 <ContextMenuContent>
@@ -154,6 +173,16 @@ export function EmployeeProfileTab({
               aria-hidden
               tabIndex={-1}
             />
+            {isMobile ? (
+              <div className="flex flex-col items-center gap-0.5 px-2">
+                <h2 className="text-lg leading-snug font-semibold text-foreground">
+                  {card.displayName}
+                </h2>
+                {listItem.positionName ? (
+                  <p className="text-sm text-muted-foreground">{listItem.positionName}</p>
+                ) : null}
+              </div>
+            ) : null}
             <div className="flex flex-col items-center gap-1">
               <NodeChip tone={presenceTone[presenceStatus]}>
                 <span
@@ -173,29 +202,22 @@ export function EmployeeProfileTab({
               ) : null}
             </div>
           </div>
-          {/* Поля — справа от фото на широкой зоне (#923). Явная лестница
-              (#814): ≥ 55rem контейнера — сетка 2 колонки; 22–55rem — строка
-              «метка слева, значение справа» без переноса; < 22rem — метка над
-              значением. Случайного `flex-wrap` между ступенями больше нет —
-              компенсации ритма для «развалившейся» строки не нужны. */}
           <div className="@container min-w-0 w-full max-w-[56rem] @min-[46rem]/zone:flex-1 @min-[46rem]/zone:basis-[30rem]">
             <ProfileSectionHeading label={ui.employees.profileInfo} />
-            <EntityFields
-              defs={employeeProfileDefs({ card, listItem, manager, openCard })}
-              storageKey={VISIBILITY_KEY}
-              stackBelow="22rem"
-              className="mt-1.5 @min-[55rem]/zone:grid-cols-2"
-            />
+            <div
+              className={cn(
+                isMobile && 'mt-2 rounded-2xl border border-border bg-muted/20 px-4 py-1.5',
+              )}
+            >
+              <EntityFields
+                defs={employeeProfileDefs({ card, listItem, manager, openCard })}
+                storageKey={VISIBILITY_KEY}
+                stackBelow="22rem"
+                className={cn(!isMobile && 'mt-1.5 @min-[55rem]/zone:grid-cols-2')}
+              />
+            </div>
           </div>
         </div>
-        {/* Кастомные атрибуты (#814): группа внизу блока профиля, после
-            системных полей и перед «Подчинёнными». Только показ: значения
-            правит сам сотрудник (свои, через /me) или администратор (чужие,
-            в окне «Редактировать профиль»); пустые строки видны всем как
-            «Не задано». Заголовок — тот же
-            `ProfileSectionHeading`, что у «Информации» и «Подчинённых»: в
-            одной карточке не два языка заголовков. `@container` — чтобы
-            сетка группы переключала 1↔2 колонки по ширине ЗОНЫ, как поля. */}
         <div className="@container">
           <CustomFieldsBlock
             module="employee"
@@ -204,26 +226,22 @@ export function EmployeeProfileTab({
             canEdit={false}
             title={ui.employees.customAttributes}
             stackBelow="22rem"
-            className="mt-9"
+            className={isMobile ? 'mt-6' : 'mt-9'}
             heading={(count) => (
               <ProfileSectionHeading label={ui.employees.customAttributes} count={count} />
             )}
             onChange={() => undefined}
           />
         </div>
-        <div className="mt-9">
+        <div className={isMobile ? 'mt-6' : 'mt-9'}>
           <ProfileSectionHeading label={ui.employees.subordinates} count={subordinates.length} />
         </div>
-        {/* Сетка подчинённых — та же container-query логика, что у полей:
-            узко 1 колонка (должность под именем), широко 2 (должность
-            справа, `min-w-0` + truncate — без горизонтального скролла).
-            Аватар — по центру блока «имя + должность» (как было), а метка
-            «заместитель» стоит СПРАВА от имени, не третьей строкой даже в
-            самой узкой колонке (вердикт 18.11.2026). Замы идут ПЕРВЫМИ
-            в списке (порядок считает `profileSubordinates`). */}
         <div
           data-slot="profile-subordinates"
-          className="mt-1.5 grid grid-cols-1 gap-x-12 gap-y-0.5 @min-[55rem]:grid-cols-2"
+          className={cn(
+            'grid grid-cols-1 gap-x-12 gap-y-0.5 @min-[55rem]:grid-cols-2',
+            isMobile ? 'mt-2 rounded-2xl border border-border bg-muted/20 px-4 py-2' : 'mt-1.5',
+          )}
         >
           {subordinates.length === 0 ? (
             <p className="py-1 text-sm text-muted-foreground">{ui.common.empty}</p>

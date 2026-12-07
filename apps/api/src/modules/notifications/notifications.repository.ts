@@ -14,7 +14,7 @@ import { USER_PROFILE_READER, type UserProfileReader } from '../../core/ports/us
 import { CHAT_MESSAGE_LIVENESS, type ChatMessageLiveness } from '../chat/message-liveness.port.js';
 import type { UserRef } from '@nodus/contracts';
 
-interface NotificationRow {
+export interface NotificationRow {
   id: string;
   seq: bigint;
   user_id: string;
@@ -394,7 +394,7 @@ export class NotificationsRepository {
   /** Запись доставки по каналу (журнал доставок, C11/D6). */
   async recordDelivery(
     notificationId: string,
-    channel: 'ws' | 'repeat',
+    channel: 'ws' | 'repeat' | 'push',
     attempt: number,
     tx?: TransactionClient,
   ): Promise<void> {

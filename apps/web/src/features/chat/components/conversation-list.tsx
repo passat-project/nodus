@@ -1,7 +1,7 @@
 import { BellOff, Clock, EyeOff, Pin } from 'lucide-react';
 import { Fragment, useRef } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
-import { stripMentionTokens, stripRichTextToPlain, ui } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -9,14 +9,13 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
-import { formatListTimestamp, withoutPatronymic } from '../../../shared/lib/format.js';
+import { formatListTimestamp } from '../../../shared/lib/format.js';
 import { chatConversationUrl } from '../../../shared/chat/messenger-nav.js';
 import { openInNewTab } from '../../../shared/lib/tab-bridge.js';
 import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
 import { ConversationAvatar } from '../../../shared/chat/conversation-avatar.js';
 import { directPeer } from '../../../shared/chat/conversations.js';
 import { ReadTicks } from '../../../shared/chat/read-ticks.js';
-import { useTypingStore } from '../../../shared/socket/typing-store.js';
 import { useInfiniteSentinel } from '../../../shared/views/use-infinite-sentinel.js';
 import {
   conversationTitle,
@@ -25,6 +24,7 @@ import {
   splitSearchConversations,
 } from '../lib/conversations.js';
 import { ConversationMenu } from './conversation-menu.js';
+import { ConversationRowPreview } from './conversation-row-preview.js';
 
 /**
  * Список бесед мессенджера (механика Телеграма, грамматика «Инструмента»):
@@ -40,56 +40,6 @@ import { ConversationMenu } from './conversation-menu.js';
  * (без заголовка-секции и без заливки).
  */
 
-/** Превью последней строки беседы. Черновик вместо превью последнего
- *  сообщения (реф Telegram/Bitrix24, #91): КРАСНЫМ — только слово «Черновик»,
- *  сам текст обычным цветом превью (вердикт 25.09, модель Telegram).
- *  Источник — ТОЛЬКО серверный draft беседы (вердикт 25.09: во время набора
- *  в списке ничего не меняется; метка появляется после ухода из чата).
- *  «Печатает…» (#104 раунд 2, модель Telegram: и в шапке, и в списке) —
- *  ВЫШЕ превью и черновика на время TTL; direct — «печатает…», группы/
- *  каналы — «Имя печатает…»; своя печать не показывается. */
-/** Подписи превью вложений в списке бесед по типу файла. */
-const ATTACH_PREVIEW: Record<string, string> = {
-  image: ui.chat.quotePhoto,
-  video: ui.chat.quoteVideo,
-  voice: ui.chat.voice,
-  sticker: ui.chat.stickerPreview,
-};
-
-function RowPreview({ conversation }: { conversation: ConversationListItem }) {
-  const meId = useAuthStore((s) => s.user?.id);
-  const typing = useTypingStore((s) => s.entries[conversation.id] ?? null);
-  const typingAlive = typing !== null && typing.expiresAt > Date.now() && typing.userId !== meId;
-  if (typingAlive) {
-    const name = conversation.membersPreview.find((m) => m.id === typing.userId)?.displayName;
-    const label =
-      conversation.type === 'direct' || !name
-        ? ui.chat.typing
-        : `${withoutPatronymic(name)} ${ui.chat.typing}`;
-    return <span className="truncate text-xs italic text-info">{label}</span>;
-  }
-  const preview = conversation.draft?.text || '';
-  if (preview) {
-    return (
-      <span className="truncate text-xs">
-        <span className="font-medium text-destructive">{ui.chat.draftLabel}:</span>{' '}
-        {stripRichTextToPlain(preview)}
-      </span>
-    );
-  }
-  const last = conversation.lastMessage;
-  const attachKind = last?.attachments[0]?.kind;
-  const attachFallback = attachKind ? (ATTACH_PREVIEW[attachKind] ?? ui.chat.quoteFile) : '';
-  // Превью списка — однострочный truncate без сырой разметки и токенов упоминаний (#720).
-  const text = !last
-    ? ''
-    : last.deletedAt
-      ? ui.chat.deletedPlaceholder
-      : (last.textFormat === 'markdown'
-          ? stripRichTextToPlain(last.text)
-          : stripMentionTokens(last.text)) || attachFallback;
-  return <span className="truncate text-xs text-muted-foreground">{text}</span>;
-}
 export function ConversationList({
   conversations,
   isLoading,
@@ -204,7 +154,8 @@ export function ConversationList({
             // все подсветки списка стоят на одной вертикали. Ритм текста единый
             // (mx + border + px = 1rem обычной строки px-4): аватары и время
             // вне рамки и внутри — на одной вертикали на любом шаге --ui-scale.
-            'flex items-center gap-3 rounded-lg py-2.5 text-left transition-colors hover:bg-accent/40',
+            // На телефоне строки просторнее (аватар 48px, превью в 2 строки, #1283); на ПК — компактный ритм.
+            'flex items-start gap-3 rounded-lg py-3 text-left transition-colors hover:bg-accent/40 md:items-center md:py-2.5',
             inPinnedArea
               ? 'w-full rounded-[calc(var(--radius-xl)-1px)] px-[calc(0.75rem-1px)]'
               : // Ширина = 100% минус боковые поля 5px: кнопка — inline-level
@@ -218,13 +169,13 @@ export function ConversationList({
           <ConversationAvatar
             conversation={conversation}
             meId={meId}
-            className="size-9"
+            className="size-12 md:size-9"
             presenceRing={active ? 'accent' : 'card'}
           />
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline justify-between gap-2">
               <span className="flex min-w-0 items-center gap-1">
-                <span className="truncate text-sm font-medium">
+                <span className="truncate text-[15px] leading-snug font-medium md:text-sm md:leading-normal">
                   {conversationTitle(conversation, meId)}
                 </span>
                 {/* Собеседника нет на месте (#1097): значок причины справа от
@@ -285,8 +236,8 @@ export function ConversationList({
                 </span>
               ) : null}
             </span>
-            <span className="mt-0.5 flex items-center justify-between gap-2">
-              <RowPreview conversation={conversation} />
+            <span className="mt-0.5 flex items-start justify-between gap-2 md:items-center">
+              <ConversationRowPreview conversation={conversation} />
               {/* «Посмотреть позже» прячет счётчик до нового сообщения. */}
               {conversation.unreadCount > 0 && !conversation.snoozed ? (
                 <NodeChip tone="danger" className="shrink-0">
@@ -303,7 +254,7 @@ export function ConversationList({
   return (
     <div
       ref={scrollRef}
-      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
+      className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-24 md:pb-0"
       data-no-scrollbar
     >
       {/* overflow-x-hidden: горизонтального скролла в списке быть не должно

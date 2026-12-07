@@ -17,12 +17,14 @@ import {
 } from '@nodus/ui/components/dropdown-menu';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { PressRing } from '../../../../shared/ui/press-ring.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { TransitionWindow } from '../../../../shared/workflow/transition-window/transition-window.js';
 import { letterWindowContextOf } from '../letter-transition-runner.js';
 import { ConfirmActorSection } from '../outgoing/confirm-actor-section.js';
 import { OutgoingLetterDialog } from '../outgoing/outgoing-letter-dialog.js';
+import { MobileLetterMoreSheet } from './mobile-letter-more-sheet.js';
 
 /** Кнопка коллективного сбора отметок (#463/#464) с кольцом прогресса «n/m». */
 export function LetterPressButton({
@@ -60,7 +62,7 @@ export function LetterPressButton({
       className={cn(
         baseClassName,
         main && canPress
-          ? 'bg-primary text-primary-foreground hover:bg-primary-hover'
+          ? 'bg-primary text-primary-foreground hover:bg-primary-hover max-md:h-11 max-md:flex-1 max-md:justify-center max-md:rounded-xl'
           : 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground',
         !canPress && 'cursor-default hover:bg-transparent',
       )}
@@ -70,7 +72,7 @@ export function LetterPressButton({
       ) : (
         <PressRing pressed={round.pressed} total={round.total} />
       )}
-      <span className="max-w-56 min-w-0 truncate">{transition.name}</span>
+      <span className="min-w-0 truncate md:max-w-56">{transition.name}</span>
       <span className="font-mono text-label-sm tabular-nums opacity-80">
         {round.pressed}/{round.total}
       </span>
@@ -171,11 +173,29 @@ export function LetterActionMoreMenu({
   onInvite: () => void;
   onDeleteSpam: () => void;
 }) {
+  const isMobile = useIsMobile();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [isNarrow, setIsNarrow] = useState(false);
   const hasAlwaysMenu = menu.length > 0 || canDeleteSpam || canInvite;
   const hasOverflowMenu = visible.length > 0 || slotActions.length > 0;
   if (!hasAlwaysMenu && !hasOverflowMenu) return null;
+
+  if (isMobile) {
+    return (
+      <MobileLetterMoreSheet
+        visible={visible}
+        slotActions={slotActions}
+        menu={menu}
+        canInvite={canInvite}
+        canDeleteSpam={canDeleteSpam}
+        iconOf={iconOf}
+        onSelectTransition={onSelectTransition}
+        onSelectAction={onSelectAction}
+        onInvite={onInvite}
+        onDeleteSpam={onDeleteSpam}
+      />
+    );
+  }
 
   const showOverflow = isNarrow && hasOverflowMenu;
 

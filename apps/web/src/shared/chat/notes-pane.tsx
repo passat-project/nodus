@@ -15,7 +15,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '../auth-store.js';
 import { useConversationMessages, useConversations } from './chat-queries.js';
 import { ChatComposer } from './chat-composer.js';
-import { useChatPrefs } from './chat-prefs.js';
+import { useChatAlignment } from './chat-layout.js';
 import { addFiles } from './composer-files.js';
 import { FeedDropzone } from './feed-dropzone.js';
 import type { ComposerSelection } from './selection-island.js';
@@ -69,7 +69,7 @@ export function NotesPane({ conversationId }: { conversationId: string }) {
   const listQuery = useConversations();
   const conversation = listQuery.data?.items.find((c) => c.id === conversationId) ?? null;
   const meId = useAuthStore((s) => s.user?.id ?? null);
-  const align = useChatPrefs((s) => s.align);
+  const align = useChatAlignment();
 
   // Реконсилейшн серверного черновика — синхронно до рендера композера (#132).
   useState(() => {

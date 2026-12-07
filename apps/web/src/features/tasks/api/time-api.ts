@@ -12,6 +12,7 @@ import { toast } from 'sonner';
 import { api, ApiError } from '../../../shared/api-client.js';
 import { invalidateAfterTaskMutation } from '../../../shared/api/task-invalidate.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
+import { isMobileViewport } from '../../../shared/lib/use-mobile.js';
 
 /** Учёт времени (I14): записи задачи, ручной ввод и таймер. Таймер у
  *  сотрудника один — запуск на другой задаче останавливает прежний. */
@@ -57,7 +58,10 @@ export function useAddTimeEntry(taskId: string) {
   return useMutation({
     mutationFn: (body: TimeEntryCreateBody) =>
       api<TimeEntry>(`/tasks/${taskId}/time-entries`, { method: 'POST', body }),
-    onSuccess: () => toast.success(ui.tasks.timeLogged),
+    onSuccess: () => {
+      // На мобильном экране запись сразу видна в списке — всплывашка снизу перекрывает интерфейс (#1283).
+      if (!isMobileViewport()) toast.success(ui.tasks.timeLogged);
+    },
     onError: (error) => toast.error(errorText(error)),
     onSettled: () => settle(taskId),
   });
@@ -139,7 +143,7 @@ export function useStartTimer(taskId: string) {
       queryClient.setQueryData(tasksKeys.timer(), timer);
       // Таймер один на сотрудника: прежний остановлен — его минуты записаны.
       if (previous && previous.task.id !== taskId) {
-        toast.info(`${ui.tasks.timerSwitched}${previous.task.number}`);
+        if (!isMobileViewport()) toast.info(`${ui.tasks.timerSwitched}${previous.task.number}`);
         settle(previous.task.id);
       }
     },
@@ -213,7 +217,8 @@ export function usePauseTimer() {
     },
     onSuccess: (timer) => {
       queryClient.setQueryData(tasksKeys.timer(), timer);
-      toast.success(ui.tasks.timerPaused);
+      // На мобильном статус виден на самой капсуле/кнопке — лишние тосты снизу отключены (#1283).
+      if (!isMobileViewport()) toast.success(ui.tasks.timerPaused);
     },
     onError: (error, _vars, previous) => {
       queryClient.setQueryData(tasksKeys.timer(), previous);
@@ -247,7 +252,7 @@ export function useResumeTimer() {
     },
     onSuccess: (timer) => {
       queryClient.setQueryData(tasksKeys.timer(), timer);
-      toast.success(ui.tasks.timerResumed);
+      if (!isMobileViewport()) toast.success(ui.tasks.timerResumed);
     },
     onError: (error, _vars, previous) => {
       queryClient.setQueryData(tasksKeys.timer(), previous);

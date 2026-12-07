@@ -146,12 +146,16 @@ export function DashboardAdaptiveView({
       {ordered.map((widget) => {
         const minHeight =
           widget.layout.h * ROW_HEIGHT_PX + Math.max(0, widget.layout.h - 1) * GRID_GAP_PX;
+        // Для графиков оставляем фиксированную высоту контейнера ECharts, для KPI —
+        // компактную высоту (без пустых провалов), для остальных — `minHeight` (#1283).
+        const isChartWidget = widget.kind === 'chart';
+        const stackHeight = widget.kind === 'kpi' ? Math.min(minHeight, 112) : minHeight;
         return (
           <div
             key={widget.id}
             data-grid-item-id={widget.id}
             className="min-w-0"
-            style={{ height: `${minHeight}px` }}
+            style={isChartWidget ? { height: `${minHeight}px` } : { minHeight: `${stackHeight}px` }}
           >
             <WidgetFrame
               widget={widget}

@@ -44,7 +44,7 @@ export function CardRelatedRecordsTab(props: CardRelatedRecordsTabProps) {
     }
 
     return (
-      <div className="h-full overflow-y-auto overflow-x-hidden bg-card px-6 py-5">
+      <div className="h-full overflow-y-auto overflow-x-hidden bg-card px-6 py-5 max-md:px-4 max-md:py-3">
         <div className="flex min-w-0 flex-col gap-6">
           {props.relations.length > 0 ? (
             <section className="flex min-w-0 flex-col gap-2">
@@ -60,7 +60,7 @@ export function CardRelatedRecordsTab(props: CardRelatedRecordsTabProps) {
                         event.currentTarget.getBoundingClientRect(),
                       )
                     }
-                    className="flex min-w-0 items-center gap-3 px-3.5 py-2.5 text-left transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-accent/50"
+                    className="flex min-w-0 items-center gap-3 px-3.5 py-2.5 text-left transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-accent/50 active:bg-accent max-md:min-h-12"
                   >
                     <span
                       className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs text-muted-foreground"
@@ -105,7 +105,7 @@ export function CardRelatedRecordsTab(props: CardRelatedRecordsTabProps) {
                         event.currentTarget.getBoundingClientRect(),
                       )
                     }
-                    className="flex min-w-0 items-center gap-3 px-3.5 py-2.5 text-left transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-accent/50"
+                    className="flex min-w-0 items-center gap-3 px-3.5 py-2.5 text-left transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-accent/50 active:bg-accent max-md:min-h-12"
                   >
                     <ListTodo
                       className="size-3.5 shrink-0 text-muted-foreground"
@@ -237,7 +237,7 @@ export function CardRelatedRecordsTab(props: CardRelatedRecordsTabProps) {
                         event.currentTarget.getBoundingClientRect(),
                       )
                     }
-                    className="flex min-w-0 items-center gap-3 px-3.5 py-2.5 text-left transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-accent/50"
+                    className="flex min-w-0 items-center gap-3 px-3.5 py-2.5 text-left transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-accent/50 active:bg-accent max-md:min-h-12"
                   >
                     <FileText
                       className="size-3.5 shrink-0 text-muted-foreground"

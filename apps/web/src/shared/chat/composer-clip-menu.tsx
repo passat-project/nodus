@@ -1,10 +1,12 @@
-import { ChartColumn, FileText, Image, Paperclip } from 'lucide-react';
+import { Camera, ChartColumn, FileText, Image, Paperclip } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useIsTouchOrMobile } from '../lib/use-mobile.js';
+import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
 import { addFiles } from './composer-files.js';
 import { usePollDialog } from './dialog-stores.js';
 
@@ -49,10 +51,13 @@ export function ComposerClipMenu({
   /** Опросы только в корневой ленте беседы, не в треде/без беседы. */
   pollEnabled?: boolean;
 }) {
+  const isTouchOrMobile = useIsTouchOrMobile();
   const clipRef = useRef<HTMLButtonElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [sideOffset, setSideOffset] = useState(4);
   const [alignOffset, setAlignOffset] = useState(0);
   const closeTimer = useRef<number | null>(null);
@@ -98,8 +103,13 @@ export function ComposerClipMenu({
     setOpen(true);
   }
 
-  /** Клик по скрепке — сразу проводник «Все файлы» (модель Telegram). */
-  function openFilePicker() {
+  /** Клик по скрепке: на десктопе — сразу проводник (модель Telegram),
+   *  на телефоне — шторка выбора «Сделать фото / Галерея / Файл / Опрос» (#1283). */
+  function handleClipClick() {
+    if (isTouchOrMobile) {
+      if (!disabled) setMobileSheetOpen(true);
+      return;
+    }
     closePanel();
     fileInputRef.current?.click();
   }
@@ -111,14 +121,16 @@ export function ComposerClipMenu({
 
   function onPickType(input: HTMLInputElement | null) {
     closePanel();
+    setMobileSheetOpen(false);
     input?.click();
   }
 
   return (
     <>
       <Popover
-        open={open}
+        open={!isTouchOrMobile && open}
         onOpenChange={(next) => {
+          if (isTouchOrMobile) return;
           // Esc/внешний клик закрывают сразу; уход курсора — через scheduleClose.
           if (next) openPanel();
           else closePanel();
@@ -133,19 +145,26 @@ export function ComposerClipMenu({
             className={cn('shrink-0 text-muted-foreground', align)}
             aria-label={ui.chat.attachFile}
             aria-haspopup="menu"
-            aria-expanded={open}
+            aria-expanded={isTouchOrMobile ? mobileSheetOpen : open}
             title={ui.chat.attachFile}
             disabled={disabled}
             onMouseEnter={(event) => {
+              if (isTouchOrMobile) return;
               // Выделение текста: указатель заезжает на скрепку с зажатой
               // кнопкой мыши — это не наведение, панель не открываем (#620).
               if (event.buttons !== 0) return;
               openPanel();
             }}
-            onMouseLeave={scheduleClose}
-            onFocus={openPanel}
-            onBlur={scheduleClose}
-            onClick={openFilePicker}
+            onMouseLeave={() => {
+              if (!isTouchOrMobile) scheduleClose();
+            }}
+            onFocus={() => {
+              if (!isTouchOrMobile) openPanel();
+            }}
+            onBlur={() => {
+              if (!isTouchOrMobile) scheduleClose();
+            }}
+            onClick={handleClipClick}
           >
             <Paperclip strokeWidth={1.75} />
           </Button>
@@ -197,9 +216,67 @@ export function ComposerClipMenu({
           ) : null}
         </PopoverContent>
       </Popover>
+      {/* Мобильная шторка выбора вложения с камерой телефона (#1283). */}
+      {isTouchOrMobile ? (
+        <AdaptiveSheet
+          open={mobileSheetOpen}
+          onOpenChange={setMobileSheetOpen}
+          title={ui.chat.attachFile}
+        >
+          <div className="flex flex-col gap-1 px-3 py-3">
+            <button
+              type="button"
+              onClick={() => onPickType(cameraInputRef.current)}
+              className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
+            >
+              <Camera className="size-5 shrink-0 text-primary" strokeWidth={1.75} />
+              <span>{ui.mobile.chat.takePhoto}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onPickType(photoInputRef.current)}
+              className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
+            >
+              <Image className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              <span>{ui.mobile.chat.photoOrVideo}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onPickType(fileInputRef.current)}
+              className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
+            >
+              <FileText className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              <span>{ui.mobile.chat.attachFile}</span>
+            </button>
+            {pollEnabled ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileSheetOpen(false);
+                  if (conversationId) usePollDialog.getState().open(conversationId);
+                }}
+                className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground active:bg-accent"
+              >
+                <ChartColumn className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                <span>{ui.mobile.chat.createPoll}</span>
+              </button>
+            ) : null}
+          </div>
+        </AdaptiveSheet>
+      ) : null}
       {/* Скрытые инпуты ВСЕГДА смонтированы: e2e ставит файлы напрямую в
           input[accept] (chat-attachments-live), клик скрепки/пунктов меню
           только программно их «нажимает». */}
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        hidden
+        onChange={onPickFiles}
+        tabIndex={-1}
+        aria-hidden
+      />
       <input
         ref={photoInputRef}
         type="file"

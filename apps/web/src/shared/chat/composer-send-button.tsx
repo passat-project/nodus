@@ -1,9 +1,10 @@
 import type { ComponentProps, RefObject } from 'react';
-import { Check, Loader2, Mic, Smile, Square } from 'lucide-react';
+import { Check, Loader2, Mic, Smile, Square, Sticker } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { isTouchOrMobile, useIsMobile } from '../lib/use-mobile.js';
 import { SendHexIcon } from '../ui/send-hex-icon.js';
 import { MediaPickerButton } from './media-picker.js';
 
@@ -70,6 +71,11 @@ export function ComposerSendButton({
       variant="ghost"
       size="icon"
       disabled={voiceUploading}
+      onPointerDown={(event) => {
+        // На телефоне предотвращаем потерю фокуса поля при тапе на отправку,
+        // чтобы экранная клавиатура не прыгала после каждого сообщения (#1283).
+        if (isTouchOrMobile()) event.preventDefault();
+      }}
       /* Акцент info — тот же токен, что закреп/цитаты/бар
          пересылки (вердикт 24.09: «нравится цвет цитат и
          закрепов»; смена оттенка акцента = одна строка темы). */
@@ -125,7 +131,10 @@ export function ComposerMediaSlot({
   voiceAllowed: boolean;
   onStartVoice: () => void;
 }) {
+  const mobile = useIsMobile();
   if (!emojiPicker) {
+    // На телефоне (ассистент) не тратим ширину на неактивную заглушку микрофона (#1283).
+    if (mobile && !voiceAllowed) return null;
     /* Голос вместо смайлов (вердикт владельца 17.11.2026, #1172). */
     return (
       <Button
@@ -142,6 +151,9 @@ export function ComposerMediaSlot({
       </Button>
     );
   }
+  // На телефоне панель содержит только стикеры (эмодзи — на системной клавиатуре):
+  // в контекстах без стикеров (обсуждение задачи/пересылка) пустую кнопку не показываем.
+  if (mobile && stickersDisabled) return null;
   return (
     <MediaPickerButton
       onPickEmoji={onPickEmoji}
@@ -156,10 +168,10 @@ export function ComposerMediaSlot({
         variant="ghost"
         size="icon"
         className={cn('shrink-0 text-muted-foreground', align)}
-        aria-label={ui.chat.emoji}
-        title={ui.chat.emoji}
+        aria-label={mobile ? ui.chat.stickerTab : ui.chat.emoji}
+        title={mobile ? ui.chat.stickerTab : ui.chat.emoji}
       >
-        <Smile strokeWidth={1.75} />
+        {mobile ? <Sticker strokeWidth={1.75} /> : <Smile strokeWidth={1.75} />}
       </Button>
     </MediaPickerButton>
   );

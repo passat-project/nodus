@@ -4,6 +4,7 @@ import { ui } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useIsMobile } from '../lib/use-mobile.js';
 import { prefetchStickerPacks, type StickerSubmitPayload } from './sticker-api.js';
 import { EmojiPanel } from './emoji-picker.js';
 import { StickerPanel } from './sticker-picker.js';
@@ -72,7 +73,14 @@ export function MediaPickerButton({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<MediaTab>('emoji');
+  // Телефон (#1283): эмодзи даёт системная клавиатура — панель только стикеров.
+  const mobile = useIsMobile();
+  const [tab, setTab] = useState<MediaTab>(mobile ? 'stickers' : 'emoji');
+  const [prevMobile, setPrevMobile] = useState(mobile);
+  if (prevMobile !== mobile) {
+    setPrevMobile(mobile);
+    setTab(mobile ? 'stickers' : 'emoji');
+  }
   // #1094: вкладка стикеров после первого открытия остаётся смонтированной
   // (скрыта CSS) — возврат мгновенный, прокрутка цела, ячейки не грузятся заново.
   const [stickersMounted, setStickersMounted] = useState(false);
@@ -124,6 +132,7 @@ export function MediaPickerButton({
           // открывается и тут же закрывается кликом (#1111).
           onPointerDown={clearHoverTimers}
           onMouseEnter={(event) => {
+            if (mobile) return;
             // Возврат курсора отменяет запланированное закрытие — в том числе
             // когда панель ещё открыта (иначе она гаснет, хотя курсор уже на
             // кнопке, #1111).
@@ -138,6 +147,7 @@ export function MediaPickerButton({
             }, OPEN_HOVER_DELAY_MS);
           }}
           onMouseLeave={() => {
+            if (mobile) return;
             clearHoverTimers();
             if (open && openViaRef.current === 'hover') scheduleCloseOnLeave();
           }}
@@ -160,7 +170,7 @@ export function MediaPickerButton({
         <PopoverContent
           side="top"
           align="end"
-          className="w-88 p-0"
+          className="w-[min(22rem,calc(100vw-1.5rem))] p-0 md:w-88"
           // «Клик пинит» (канон #288): ЛЮБОЕ нажатие внутри панели — серия
           // эмодзи, вкладка, «⋯» пака — переводит панель в режим «открыта
           // кликом» (живёт до явного закрытия). Без пина модальное меню «⋯»
@@ -183,9 +193,9 @@ export function MediaPickerButton({
           // клик мимо и выбор стикера (closeOnStickerPick), #1112.
           onFocusOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => {
-            // Каретка возвращается в ПОЛЕ, не на кнопку Smile (#288): клик по
-            // стикеру уводил фокус в панель, закрытие — на триггер.
-            if (closeOnStickerPick && finalFocusRef?.current) {
+            // Каретка возвращается в ПОЛЕ на десктопе (#288); на телефоне не
+            // выкидываем экранную клавиатуру после закрытия панели стикеров (#1283).
+            if (!mobile && closeOnStickerPick && finalFocusRef?.current) {
               event.preventDefault();
               finalFocusRef.current.focus();
             }
@@ -194,7 +204,7 @@ export function MediaPickerButton({
           <div
             role="tablist"
             aria-label={ui.chat.emoji}
-            className="flex gap-1 border-b border-border px-2 pt-2 pb-1.5"
+            className={cn('flex gap-1 border-b border-border px-2 pt-2 pb-1.5', mobile && 'hidden')}
           >
             <TabButton id="emoji" active={tab === 'emoji'} onSelect={setTab}>
               {ui.chat.emojiTab}
@@ -205,7 +215,7 @@ export function MediaPickerButton({
           </div>
           {/* Контент-зона фиксированной высоты — габарит панели не прыгает
               между вкладками (канон пикеров). */}
-          <div className="flex h-80 flex-col overflow-hidden">
+          <div className={cn('flex flex-col overflow-hidden', mobile ? 'h-[60dvh]' : 'h-80')}>
             {tab === 'emoji' ? <EmojiPanel onPick={onPickEmoji} /> : null}
             {stickersMounted ? (
               <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'stickers' && 'hidden')}>

@@ -5,7 +5,10 @@ import { Popover, PopoverAnchor, PopoverContent } from '@nodus/ui/components/pop
 import { cn } from '@nodus/ui/lib/utils';
 
 import { FilterPanel, type FilterPanelExt } from './filter-panel.js';
+import { useIsMobile } from '../lib/use-mobile.js';
 import { filterValueLabel, isActiveFilter, type FilterFieldDef } from './list-filters.js';
+import { MobileListToolbar } from './mobile-list-toolbar.js';
+import { MobileJournalTools } from './mobile-journal-tools.js';
 import type { FilterPreset, ListToolbarState } from './use-list-toolbar.js';
 
 /**
@@ -55,6 +58,11 @@ export function ListToolbar<T>({
   hiddenChips = [],
   searchPlaceholder = ui.common.searchPlaceholder,
   ext,
+  mobileInlineStart,
+  mobileSecondary,
+  mobileJournal,
+  mobileControlsTarget,
+  mobileShowControls = true,
 }: {
   toolbar: ListToolbarState;
   defs: FilterFieldDef<T>[];
@@ -70,6 +78,17 @@ export function ListToolbar<T>({
   /** Расширение панели #435 (группировка/итоги/виды/CSV); без него — прежняя
    *  панель, журналы без расширения не меняются. */
   ext?: FilterPanelExt;
+  /** Один компактный пикер в той же строке слева от поиска на мобильном (напр. «Портфели», #1283). */
+  mobileInlineStart?: ReactNode;
+  mobileJournal?: boolean;
+  /** Компактная однострочная полоса пикеров под поиском на мобильном (`null` — без пикеров, #1283). */
+  mobileSecondary?: ReactNode;
+  /** Тихий счётчик (зарезервирован для обратной совместимости пропов). */
+  mobileCount?: ReactNode;
+  /** Портал-контейнер для кнопки фильтров поверх свайп-пейджера (#1283). */
+  mobileControlsTarget?: HTMLElement | null;
+  /** Показывать ли кнопку фильтров (false у неактивной вкладки пейджера). */
+  mobileShowControls?: boolean;
 }) {
   const [panelOpen, setPanelOpen] = useState(false);
   // Gotcha (docs/gotchas/frontend.md «Radix Popover из фокуса»): открывать панель
@@ -98,20 +117,50 @@ export function ListToolbar<T>({
     toolbar.presets.length > 0 ||
     ext !== undefined;
 
+  const isMobile = useIsMobile();
+
+  if (isMobile) {
+    if (mobileJournal) {
+      return (
+        <MobileJournalTools
+          toolbar={toolbar}
+          defs={defs}
+          builtinPresets={builtinPresets}
+          ext={ext}
+          hiddenChips={hiddenChips}
+          hasPanel={hasPanel}
+          controlsTarget={mobileControlsTarget}
+          showControls={mobileShowControls}
+        >
+          {mobileInlineStart}
+        </MobileJournalTools>
+      );
+    }
+    return (
+      <MobileListToolbar
+        toolbar={toolbar}
+        defs={defs}
+        activeDefs={activeDefs}
+        builtinPresets={builtinPresets}
+        hasPanel={hasPanel}
+        ext={ext}
+        mobileInlineStart={mobileInlineStart}
+        mobileSecondary={mobileSecondary}
+        left={left}
+        right={right}
+        className={className}
+      />
+    );
+  }
+
   return (
     <div className={cn('flex h-10 shrink-0 items-center gap-2 px-4', className)}>
       {left}
       <Popover open={hasPanel && panelOpen} onOpenChange={setPanelOpen}>
         <PopoverAnchor asChild>
-          {/* Поисковая строка — композитный контрол (модель Битрикс24):
-              применённые фильтры — ЧИПАМИ ВНУТРИ поля слева, текст запроса —
-              после них; в фокусе (панель открыта) поле РАСШИРЯЕТСЯ ДО ШИРИНЫ
-              панели фильтра */}
           <div
             ref={anchorRef}
             className={cn(
-              // Сжимается (до min-w-28 в узких боковых вкладках карточек #637), а не
-              // выталкивает слот `right` (шестерёнку вида) за край рамы.
               'relative min-w-28 shrink transition-[width] duration-200',
               panelOpen ? 'w-[min(36rem,calc(100vw-3rem))]' : 'w-[28rem]',
             )}
@@ -123,9 +172,6 @@ export function ListToolbar<T>({
               )}
             >
               <Search className="pointer-events-none size-3.5 shrink-0 text-muted-foreground" />
-              {/* Чипы активных фильтров — ВНУТРИ поля (модель Битрикс24);
-                  суммарно ≤ 80% ширины поля (вердикт владельца), значение —
-                  с truncate, остальное место — тексту запроса */}
               <div className="flex max-w-[80%] shrink-0 items-center gap-1 overflow-hidden">
                 {activeDefs.map((def) => (
                   <span

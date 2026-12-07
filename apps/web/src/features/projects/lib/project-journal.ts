@@ -43,6 +43,25 @@ export interface ProjectJournalFilters {
   clientId?: string;
 }
 
+/** Соответствие id колонки таблицы `projects.list` полю серверной сортировки (#856). */
+export const PROJECT_SERVER_SORT_FIELD: Readonly<Record<string, ProjectSortField>> = {
+  code: 'code',
+  name: 'name',
+  status: 'stage',
+  endDate: 'endDate',
+  activityAt: 'activity',
+};
+
+/** Выбранная папка из фильтра журнала: `all` — «Все проекты» (#559). */
+export function folderOfFilter(value: unknown): string {
+  return typeof value === 'string' && value !== '' ? value : 'all';
+}
+
+/** Фильтр системного архива: по умолчанию архивные скрыты (`exclude`). */
+export function archivedOfFilter(value: unknown): ProjectArchivedFilter | undefined {
+  return value === 'exclude' || value === 'only' || value === 'all' ? value : undefined;
+}
+
 /** Параметры запроса журнала (пустые значения не уходят в URL). */
 export function projectJournalParams(
   filters: ProjectJournalFilters,

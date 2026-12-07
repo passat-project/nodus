@@ -174,13 +174,13 @@ export function KbPage() {
   return (
     <div className="flex h-full min-h-0 overflow-hidden bg-card">
       {(spacesLoading && !activeSpaceId) || waitingInitialDirectPage ? (
-        <div className="flex flex-1 gap-4 p-6">
-          <div className="w-64 space-y-2">
+        <div className="flex flex-1 gap-4 p-4 md:p-6">
+          <div className="hidden w-64 space-y-2 md:block">
             <Skeleton className="h-10 w-full" />
             <Skeleton className="h-8 w-full" />
             <Skeleton className="h-8 w-4/5" />
           </div>
-          <div className="flex-1 space-y-3">
+          <div className="min-w-0 flex-1 space-y-3">
             <Skeleton className="h-8 w-1/2" />
             <Skeleton className="h-4 w-full" />
             <Skeleton className="h-4 w-3/4" />

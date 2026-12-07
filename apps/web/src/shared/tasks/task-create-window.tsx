@@ -5,6 +5,7 @@ import {
   ErrorCode,
   companyDate,
   errorMessages,
+  isFormDecor,
   isTitleHidden,
   ui,
 } from '@nodus/contracts';
@@ -19,6 +20,7 @@ import { useCanManageWorkflows } from '../api/use-can-manage-workflows.js';
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
 import { TaskChecklistSheet } from './task-checklist-sheet.js';
 import { TaskCreateChips } from './task-create-chips.js';
+import { TaskCreateActions } from './task-create-actions.js';
 import { TaskCreateHead } from './task-create-head.js';
 import {
   emptyDraft,
@@ -29,6 +31,7 @@ import {
   type TaskCreatePrefill,
 } from './task-create-draft.js';
 import { type CreateFailure } from './task-create-errors.js';
+import { useIsMobile } from '../lib/use-mobile.js';
 import { TaskCreateFormBody } from './task-create-form-body.js';
 import { FormSkeleton } from './task-create-skeleton.js';
 import { TaskCreateFailure } from './task-create-secret-members.js';
@@ -50,7 +53,6 @@ import {
   handleCreateDialogEscape,
   mergeFormulaPrefillIntoDraft,
   resolveWindowTypeAndForm,
-  taskCreateSubmitLabel,
   wideWindow,
   withTitleSlot,
   type TaskCreatePreview,
@@ -100,6 +102,7 @@ export function TaskCreateWindow({
   const [invalidKeys, setInvalidKeys] = useState<ReadonlySet<string>>(new Set());
   const [failure, setFailure] = useState<CreateFailure | null>(null);
   const [checklistOpen, setChecklistOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const projectId = (draft.values.project as string | undefined) ?? prefill?.projectId;
   const structure = useTaskCreateStructure(projectId, prefill?.parentId);
   // «Где создаётся» (#665): место решает, какие типы предлагать, и
@@ -125,6 +128,7 @@ export function TaskCreateWindow({
       setInvalidKeys(new Set());
       setFailure(null);
       setChecklistOpen(false);
+      setExpanded(false);
       trackingRef.current = createTrackingRefs();
     }
   }
@@ -216,10 +220,30 @@ export function TaskCreateWindow({
     retryCreate,
   });
 
+  const isMobile = useIsMobile();
+  const compact = isMobile && !expanded;
+  const visibleForm = compact
+    ? {
+        ...form,
+        fields: form.fields.filter(
+          (s) =>
+            !isFormDecor(s) && (s.required || ['assignee', 'deadline', 'project'].includes(s.key)),
+        ),
+      }
+    : form;
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent
-        className={cn('gap-0 overflow-hidden p-0', wideWindow(form) ? 'max-w-2xl' : 'max-w-lg')}
+        data-mobile-form-actions=""
+        data-mobile-expanded={isMobile && !compact ? '' : undefined}
+        className={cn(
+          'gap-0 overflow-hidden p-0',
+          wideWindow(form) ? 'max-w-2xl' : 'max-w-lg',
+          isMobile &&
+            (compact
+              ? 'max-h-[88dvh]'
+              : 'h-dvh max-h-dvh rounded-none pt-[env(safe-area-inset-top,0px)]'),
+        )}
         aria-describedby={undefined}
         showCloseButton={false}
         onInteractOutside={(event) => event.preventDefault()}
@@ -230,9 +254,15 @@ export function TaskCreateWindow({
         <DialogTitle className="sr-only">{ui.taskCreate.title}</DialogTitle>
         <form
           onSubmit={fixable ? fixAndCreate : submit}
-          className="relative flex max-h-[80vh] min-w-0 flex-col"
+          className={cn(
+            'relative flex min-w-0 flex-col',
+            isMobile ? 'min-h-0 flex-1' : 'max-h-[80vh]',
+          )}
         >
-          <div className="flex flex-col gap-3 overflow-y-auto p-4 pb-3">
+          <div
+            data-mobile-form-body=""
+            className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-3 [overflow-anchor:none]"
+          >
             <TaskCreateHead
               title={draft.title}
               hidden={isTitleHidden(form)}
@@ -253,7 +283,7 @@ export function TaskCreateWindow({
               types={types}
               value={shownType?.id ?? ''}
               disabled={Boolean(preview) || typesLoading || types.length === 0}
-              showSettings={canManage && !preview}
+              showSettings={!isMobile && canManage && !preview}
               dirty={dirty}
               onChange={(typeId) => {
                 trackingRef.current.autoType = null;
@@ -268,7 +298,7 @@ export function TaskCreateWindow({
             ) : shownType ? (
               <TaskCreateFormBody
                 type={shownType}
-                form={form}
+                form={visibleForm}
                 values={draft.values}
                 definitions={fieldDefs}
                 invalidKeys={shownInvalidKeys}
@@ -288,11 +318,21 @@ export function TaskCreateWindow({
             />
 
             <TaskCreateChips
-              chips={form.chips}
+              chips={compact ? [] : form.chips}
               draft={draft}
               onChange={editDraft}
               onOpenChecklist={() => setChecklistOpen(true)}
             />
+            {compact && (
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-12 w-full"
+                onClick={() => setExpanded(true)}
+              >
+                {ui.mobile.card.allFields}
+              </Button>
+            )}
 
             {failure ? <TaskCreateFailure failure={failure} {...notice} /> : null}
             {pastDateKeys.length > 0 ? (
@@ -313,19 +353,13 @@ export function TaskCreateWindow({
 
           {/* Кнопки окна — СПРАВА, как во всех окнах портала (вердикт
               владельца 07.11.2026): отмена — тихая, «Создать» — primary. */}
-          <div className="flex h-12 shrink-0 items-center justify-end gap-2 px-4">
-            <Button size="sm" variant="ghost" type="button" onClick={onClose}>
-              {ui.common.cancel}
-            </Button>
-            <Button
-              size="sm"
-              type="submit"
-              disabled={!canSubmit || create.isPending || fixing}
-              aria-describedby={missingCount > 0 ? 'task-create-missing' : undefined}
-            >
-              {taskCreateSubmitLabel(fixing, fixable)}
-            </Button>
-          </div>
+          <TaskCreateActions
+            onClose={onClose}
+            disabled={!canSubmit || create.isPending || fixing}
+            fixing={fixing}
+            fixable={fixable}
+            missingCount={missingCount}
+          />
           {preview ? (
             <p className="px-4 pb-3 text-xs text-muted-foreground">{ui.taskCreate.previewNote}</p>
           ) : null}

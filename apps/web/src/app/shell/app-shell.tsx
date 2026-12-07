@@ -1,17 +1,23 @@
 import { Suspense, useCallback, useEffect } from 'react';
-import { Outlet, useNavigate } from '@tanstack/react-router';
+import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
 import type { OpenLetterEvent } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Skeleton } from '@nodus/ui/components/skeleton';
-import { Toaster } from '@nodus/ui/components/sonner';
 import { TooltipProvider } from '@nodus/ui/components/tooltip';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useAssistantHotkey } from '../../features/assistant/components/assistant-entry.js';
 import { AssistantPanel } from '../../features/assistant/components/assistant-panel.js';
+import { useNotificationSummary } from '../../features/notifications/api/notifications-api.js';
 import { useTabsController } from '../../features/portal-tabs/model/use-tabs-controller.js';
 import { SearchCommand } from '../../features/search/components/search-command.js';
 import { registerCardBridge, registerReplaceTopMessenger } from '../../shared/lib/card-bridge.js';
 import { SurfaceVisibilityProvider } from '../../shared/lib/surface-visibility.js';
+import { useAppBadge } from '../../shared/lib/use-app-badge.js';
+import { useIsMobile } from '../../shared/lib/use-mobile.js';
+import { syncExistingWebPush } from '../../shared/lib/web-push.js';
+import { MobileChatLayout } from '../../shared/chat/chat-layout.js';
+import { useVisualViewportKeyboard } from '../../shared/lib/use-visual-viewport-keyboard.js';
 import { startAttentionTracking } from '../../shared/attention/attention-store.js';
 import { startModalLayerTracking } from '../../shared/attention/modal-layers.js';
 import { stageMessengerNavigation, stageMessengerThread } from '../../shared/chat/messenger-nav.js';
@@ -31,6 +37,7 @@ import { useAbsenceStatusSync } from '../../shared/absences/use-absence-status-s
 import { useUnreadTitle } from '../../shared/chat/unread-title.js';
 import { useDesktopBridge } from '../../shared/desktop/use-desktop-bridge.js';
 import { useTimerWidgetBridge } from '../../features/tasks/model/timer-widget-bridge.js';
+import { MobileFloatingTimer } from '../../features/tasks/components/mobile-floating-timer.js';
 import { desktopSetUiTheme, isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { useChatSocket } from '../../shared/socket/use-chat-socket.js';
 import { WsDebugBadge } from '../../shared/socket/ws-debug-badge.js';
@@ -38,10 +45,20 @@ import { PopupDebugBadge } from '../../shared/desktop/popup-diagnostics-badge.js
 import { FileServersSync } from '../../features/settings/components/file-servers-sync.js';
 import { CircuitFrame } from './circuit-frame.js';
 import { CardStackHost } from './card-stack-host.js';
+import { AppToaster } from './app-toaster.js';
 import { EdgeScrollbar } from './edge-scrollbar.js';
 import { LiveGraph } from './live-graph.js';
 import { startLayoutJitterLogger } from './layout-jitter-logger.js';
 import { NodeRail } from './node-rail.js';
+import { MobileBottomNav } from './mobile-bottom-nav.js';
+import { MobileTopBar } from './mobile-top-bar.js';
+import { useMobileSearchNavigation } from './mobile-search-navigation.js';
+import { useMobileExitGuard } from './mobile-exit-guard.js';
+import { useMobileLayerHistory } from './mobile-layer-history.js';
+import { useMobileTabSwipes } from './mobile-tab-swipes.js';
+import { useMobileSheetGestures } from './mobile-sheet-gestures.js';
+import { useMobileAssistantHistory } from './mobile-assistant-history.js';
+import { PwaInstallBanner, PwaIosInstallSheet } from './pwa-install-ui.js';
 import { startModuleWarmup } from './module-warmup.js';
 import { EDGE_W_COLLAPSED, RightRail } from './right-rail.js';
 import { useRailHidden } from './rail-visibility.js';
@@ -73,10 +90,30 @@ function ShellFallback() {
 export function AppShell() {
   const theme = useShellStore((s) => s.theme);
   const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isMobile = useIsMobile();
+  useMobileExitGuard(isMobile);
+  useMobileLayerHistory(isMobile);
+  useMobileTabSwipes(isMobile);
+  useMobileSheetGestures(isMobile);
+  useMobileAssistantHistory(isMobile);
   const openCard = useOpenCard();
   const openCards = useOpenCards();
   const cardStack = useCardStack();
+  const mobileSearch = useMobileSearchNavigation(isMobile, cardStack.length > 0);
   const replaceTopCard = useReplaceTopCard();
+
+  // Отслеживание экранной клавиатуры на мобильных (iOS Safari + Android Chrome).
+  useVisualViewportKeyboard(isMobile);
+
+  // Синхронизация красного счётчика на иконке установленного PWA (Badging API).
+  const { data: notificationSummary } = useNotificationSummary();
+  useAppBadge(notificationSummary?.attention ?? 0);
+
+  // При чтении беседы сохраняем разделы внизу, но не дублируем её собственную шапку.
+  const inMobileConversation =
+    isMobile && pathname.startsWith('/chat/') && pathname.length > '/chat/'.length;
+  // Меню разделов видно всегда (#1283): карточки, беседы и окно ИИ «Nodus» парят над ним.
   // Ссылки портала (#644, #1126): внутренние карточки — стеком, адреса своего
   // портала — роутером (модификатор/средний клик — новой вкладкой), внешние в
   // десктопе — системным браузером через мост open_external.
@@ -85,9 +122,9 @@ export function AppShell() {
     useCallback((href: string) => void navigate({ href }), [navigate]),
   );
   // Геометрия вьюера вложений = канон карточек (ADR-0009): правый край у
-  // служебной полосы; на модуле мессенджера полоса скрыта — stripW=0.
+  // служебной полосы; на модуле мессенджера и на мобильном полоса скрыта — stripW=0.
   const railHidden = useRailHidden();
-  const viewerStripW = railHidden ? 0 : EDGE_W_COLLAPSED;
+  const viewerStripW = isMobile || railHidden ? 0 : EDGE_W_COLLAPSED;
   useAssistantHotkey();
   // WS чата (#104): живёт с сессией, тихий статус; поллинг — fallback.
   useChatSocket();
@@ -128,6 +165,8 @@ export function AppShell() {
     // Чанки остальных разделов и движок PDF — в свободное время (#1051):
     // следующий клик по разделу не ждёт загрузки.
     void startModuleWarmup();
+    // Тихая пересинхронизация Web Push подписки, если разрешение уже выдано (#1283).
+    void syncExistingWebPush();
     // #1032: всё, что навешивает слушатели/циклы, снимается при размонтировании
     // (иначе rAF-логгер и подписки живут после сноса дерева).
     return () => {
@@ -197,6 +236,11 @@ export function AppShell() {
     // persisted-выбор ставит inline-скрипт index.html — без вспышки).
     if (theme === 'light') delete root.dataset.theme;
     else root.dataset.theme = theme;
+    // Синхронизация системной статус-строки PWA (Android/iOS) с темой портала (#1283).
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', theme === 'dark' ? '#0a0a0b' : '#f4f2f0');
+    }
     // Десктоп-оболочка (#254): попапы следуют теме ПРИЛОЖЕНИЯ, не Windows.
     void desktopSetUiTheme(theme);
   }, [theme]);
@@ -205,90 +249,114 @@ export function AppShell() {
   useSearchShortcut();
 
   return (
-    <TooltipProvider>
-      {/* Снимок разрешённых файловых серверов (#558) для действий у пути. */}
-      <FileServersSync />
-      <a
-        href="#content"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:border focus:border-border focus:bg-card focus:px-3 focus:py-2 focus:text-sm"
-      >
-        {ui.common.skipToContent}
-      </a>
-      <div className="flex h-screen flex-col overflow-hidden bg-background">
-        {/* Панель безрамочного окна (#1038): первая строка окна над всей
+    <MobileChatLayout value={isMobile}>
+      <TooltipProvider>
+        {/* Снимок разрешённых файловых серверов (#558) для действий у пути. */}
+        <FileServersSync />
+        <a
+          href="#content"
+          className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:border focus:border-border focus:bg-card focus:px-3 focus:py-2 focus:text-sm"
+        >
+          {ui.common.skipToContent}
+        </a>
+        <div
+          className={cn(
+            'flex flex-col overflow-hidden bg-background',
+            // Отступ под клавиатуру — только когда поле в самой оболочке (композер чата, карточка):
+            // клавиатура из шторки не сжимает приложение под ней (#1283).
+            isMobile ? 'h-dvh pb-[var(--shell-keyboard-inset,0px)]' : 'h-screen',
+          )}
+        >
+          {/* Панель безрамочного окна (#1038): первая строка окна над всей
             мягкой рамой — только в оболочке; каркас ниже не меняется. */}
-        {inShell ? <ShellPanel /> : null}
-        <div className="flex min-h-0 min-w-0 flex-1">
-          {stressMode ? <LiveGraph /> : null}
-          <NodeRail />
-          <div className="relative flex min-w-0 flex-1">
-            {/* Мягкая рама: топбар + рабочая зона ОДНОЙ мягкой панелью (18px,
-                фон «лист»). Служебная полоса (профиль + коллеги) — ЗА пределами
-                рамы, в правом периметре (план владельца 14.09.2026, R4): у рамы
-                нет правого отступа, её правый край = левый край полосы; щель
-                периметра 8px — справа от полосы (mr-2 полосы). Полоса всегда
-                свёрнута (40px), только список бесед: вход в ассистента —
-                роботом в топбаре (#1021), окно — оверлей внутри рамы,
-                геометрию рамы/карточек не двигает; скроллбар страниц —
-                у правого шва рамы. */}
-            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-              <div
-                // relative — якорь и обрезка окна ассистента: absolute-потомок
-                // без позиционированного предка якорится к колонке и НЕ
-                // обрезается overflow-hidden рамы (торчал над шапкой и за края).
-                className="frame-shadow relative mt-2 mb-2 ml-2 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-card"
-                data-soft-frame
-              >
-                <TopBar />
-                {/* Личные уведомления — колонка ПОД линией топбара (#1038):
+          {inShell ? <ShellPanel /> : null}
+          <div className="flex min-h-0 min-w-0 flex-1">
+            {!isMobile && stressMode ? <LiveGraph /> : null}
+            {!isMobile ? <NodeRail /> : null}
+            <div className="relative flex min-w-0 flex-1">
+              {/* Мягкая рама рабочей области: на десктопе и телефоне — парящая карточка на фоне (#1283). */}
+              <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+                <div
+                  // relative — якорь и обрезка окна ассистента: absolute-потомок
+                  // без позиционированного предка якорится к колонке и НЕ
+                  // обрезается overflow-hidden рамы (торчал над шапкой и за края).
+                  className={cn(
+                    'relative flex min-h-0 flex-1 flex-col overflow-hidden bg-card',
+                    // Телефон (#1283): та же парящая рама, что на десктопе, — единая
+                    // карточка `bg-card` с мягкой тенью `frame-shadow` в светлой теме
+                    // и без теней с тонким контуром в тёмной теме над фоном `bg-background`.
+                    isMobile
+                      ? 'frame-shadow mx-2 mt-[max(env(safe-area-inset-top,0px),8px)] mb-1.5 rounded-[18px] dark:ring-1 dark:ring-border/80'
+                      : 'frame-shadow mt-2 mb-2 ml-2 rounded-2xl',
+                  )}
+                  data-soft-frame
+                >
+                  {isMobile ? (
+                    inMobileConversation ? null : (
+                      <>
+                        <MobileTopBar onSearch={mobileSearch.open} />
+                        <PwaInstallBanner />
+                      </>
+                    )
+                  ) : (
+                    <TopBar />
+                  )}
+                  {/* Личные уведомления — колонка ПОД линией топбара (#1038):
                     absolute внутри рамы, якорится к реальному низу шапки
                     (3.5rem в том же rem-пространстве + ясный зазор), правый
                     край — по кромке иконок шапки (right-4 = её px-4). */}
-                <NotificationToasts />
-                <div id="content" className="relative flex min-h-0 flex-1 flex-col">
-                  {/* Непустой стек карточек НАКРЫВАЕТ страницу (ADR-0009):
+                  <NotificationToasts />
+                  <div id="content" className="relative flex min-h-0 flex-1 flex-col">
+                    {/* Непустой стек карточек НАКРЫВАЕТ страницу (ADR-0009):
                       поверхность раздела не видна — её чаты не читают и не
                       глушат попапы (#770). Карточки живут снаружи провайдера. */}
-                  <SurfaceVisibilityProvider visible={cardStack.length === 0}>
-                    <Suspense fallback={<ShellFallback />}>
-                      <Outlet />
-                    </Suspense>
-                  </SurfaceVisibilityProvider>
+                    <SurfaceVisibilityProvider visible={cardStack.length === 0}>
+                      <Suspense fallback={<ShellFallback />}>
+                        <Outlet />
+                      </Suspense>
+                    </SurfaceVisibilityProvider>
+                  </div>
+                  {/* Мобильный плавающий таймер внизу по центру островка между «Фильтры» и `+` (#1283). */}
+                  {isMobile && !inMobileConversation && cardStack.length === 0 ? (
+                    <MobileFloatingTimer />
+                  ) : null}
+                  {/* Окно ассистента: плавающий лист поверх правой части рамы
+                    (на мобильном — полноэкранный оверлей поверх всего экрана). */}
+                  <AssistantPanel />
                 </div>
-                {/* Окно ассистента: плавающий лист поверх правой части рамы
-                    (внутри рамы — обрезка её скруглением, структура не едет). */}
-                <AssistantPanel />
+                {isMobile ? <MobileBottomNav /> : null}
+                {/* Стек карточек сущностей поверх раздела (ADR-0009, ?cards=) */}
+                <CardStackHost />
               </div>
-              {/* Стек карточек сущностей поверх раздела (ADR-0009, ?cards=) */}
-              <CardStackHost />
+              {!isMobile ? <RightRail /> : null}
             </div>
-            <RightRail />
           </div>
         </div>
-      </div>
-      <CircuitFrame />
-      <EdgeScrollbar />
-      <WsDebugBadge />
-      {/* Диагностика попапов (#811): только ?wsdebug=1, журнал решений гейта. */}
-      <PopupDebugBadge />
-      <SearchCommand />
-      <NotificationsCenterDialog />
-      <WhatsNewPanel />
-      <ChatDialogHosts />
-      {/* Единое окно создания задачи (#432): один хост на все входы. */}
-      <TaskCreateHost />
-      {/* Окно настроек типа (#857): карточки типов живут в стеке `?cards=`
+        {!isMobile ? <CircuitFrame /> : null}
+        {!isMobile ? <EdgeScrollbar /> : null}
+        {isMobile && <PwaIosInstallSheet />}
+        <WsDebugBadge />
+        {/* Диагностика попапов (#811): только ?wsdebug=1, журнал решений гейта. */}
+        <PopupDebugBadge />
+        <SearchCommand mobileLayer={mobileSearch.layer} />
+        <NotificationsCenterDialog />
+        <WhatsNewPanel />
+        <ChatDialogHosts />
+        {/* Единое окно создания задачи (#432): один хост на все входы. */}
+        <TaskCreateHost />
+        {/* Окно настроек типа (#857): карточки типов живут в стеке `?cards=`
           поверх ЛЮБОГО раздела и переживают смену раздела (ADR-0009) —
           их шестерёнка и «⋯ → Настройки типа…» обязаны работать и вне
           «Автоматизации», поэтому хост монтирует шелл, а не маршрут. */}
-      <TypeSettingsHost />
-      {/* Единое окно создания проекта (#52): журнал и пикер проекта. */}
-      <ProjectCreateHost />
-      {/* Окно «В номере есть незаполненное поле» (#630): одно на все
+        <TypeSettingsHost />
+        {/* Единое окно создания проекта (#52): журнал и пикер проекта. */}
+        <ProjectCreateHost />
+        {/* Окно «В номере есть незаполненное поле» (#630): одно на все
           действия, выдающие номер (кнопка процесса, создание, смена типа). */}
-      <NumberConfirmHost />
-      <AttachmentViewer stripW={viewerStripW} />
-      <Toaster richColors theme={theme} />
-    </TooltipProvider>
+        <NumberConfirmHost />
+        <AttachmentViewer stripW={viewerStripW} />
+        <AppToaster theme={theme} isMobile={isMobile} />
+      </TooltipProvider>
+    </MobileChatLayout>
   );
 }

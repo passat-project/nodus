@@ -1,4 +1,4 @@
-import { Loader2, Star, Upload, X } from 'lucide-react';
+import { Camera, Loader2, Paperclip, Star, Upload, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { LetterDetail } from '@nodus/contracts';
 import { LETTER_LIMITS, ui } from '@nodus/contracts';
@@ -21,6 +21,7 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 
 import { FileTypeIcon } from '../../../shared/files/file-type-icon.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { formatBytes, plural } from '../../../shared/lib/format.js';
 import { useCreateManualLetter } from '../api/letters-mutations.js';
 import { useLetterTypes } from '../api/letters-queries.js';
@@ -42,6 +43,8 @@ export function ManualLetterDialog({
   onCreated: (letter: LetterDetail) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const photoRef = useRef<HTMLInputElement>(null);
+  const mobile = useIsMobile();
   const [files, setFiles] = useState<File[]>([]);
   const [mainIndex, setMainIndex] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -111,26 +114,68 @@ export function ManualLetterDialog({
         </DialogHeader>
 
         <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragging(false);
-            add(e.dataTransfer.files);
-          }}
-          className={cn(
-            'flex flex-col items-center gap-2 rounded-[14px] border border-dashed px-4 py-6 text-center transition-colors',
-            dragging ? 'border-port bg-accent/40' : 'border-border',
-          )}
+          data-mobile-form-body=""
+          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto"
         >
-          <Upload className="size-5 text-muted-foreground" strokeWidth={1.5} aria-hidden />
-          <p className="text-sm text-muted-foreground">{ui.letters.manual.drop}</p>
-          <Button variant="outline" size="sm" onClick={() => inputRef.current?.click()}>
-            {ui.letters.manual.pick}
-          </Button>
+          {mobile && !files.length && (
+            <p className="text-sm text-muted-foreground">{ui.mobile.sheet.firstAttach}</p>
+          )}
+          {mobile ? (
+            <div className="flex flex-col gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-12 w-full justify-start gap-3 px-4"
+                onClick={() => inputRef.current?.click()}
+              >
+                <Paperclip aria-hidden />
+                {ui.letters.manual.pick}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-12 w-full justify-start gap-3 px-4"
+                onClick={() => photoRef.current?.click()}
+              >
+                <Camera aria-hidden />
+                {ui.mobile.chat.takePhoto}
+              </Button>
+              <input
+                ref={photoRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                hidden
+                onChange={(e) => {
+                  add(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+          ) : (
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                add(e.dataTransfer.files);
+              }}
+              className={cn(
+                'flex flex-col items-center gap-2 rounded-[14px] border border-dashed px-4 py-6 text-center transition-colors',
+                dragging ? 'border-port bg-accent/40' : 'border-border',
+              )}
+            >
+              <Upload className="size-5 text-muted-foreground" strokeWidth={1.5} aria-hidden />
+              <p className="text-sm text-muted-foreground">{ui.letters.manual.drop}</p>
+              <Button variant="outline" size="sm" onClick={() => inputRef.current?.click()}>
+                {ui.letters.manual.pick}
+              </Button>
+            </div>
+          )}
           <input
             ref={inputRef}
             type="file"
@@ -141,89 +186,91 @@ export function ManualLetterDialog({
               e.target.value = '';
             }}
           />
-        </div>
 
-        {files.length > 0 ? (
-          <ul
-            className="flex min-h-0 flex-col gap-1 overflow-y-auto"
-            aria-label={ui.letters.fields.files}
-          >
-            {files.map((file, index) => {
-              const main = index === mainIndex;
-              const large = file.size > LETTER_LIMITS.fileBytes;
-              return (
-                <li
-                  key={`${file.name}-${index}`}
-                  className="flex items-center gap-2.5 rounded-[10px] px-2 py-1.5 hover:bg-accent/40"
-                >
-                  <FileTypeIcon
-                    mime={file.type}
-                    className="size-4 shrink-0 text-muted-foreground"
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm" title={file.name}>
-                      {file.name}
+          {files.length > 0 ? (
+            <ul
+              className={cn('flex flex-col gap-1', mobile ? 'shrink-0' : 'min-h-0 overflow-y-auto')}
+              aria-label={ui.letters.fields.files}
+            >
+              {files.map((file, index) => {
+                const main = index === mainIndex;
+                const large = file.size > LETTER_LIMITS.fileBytes;
+                return (
+                  <li
+                    key={`${file.name}-${index}`}
+                    className="flex items-center gap-2.5 rounded-[10px] px-2 py-1.5 hover:bg-accent/40"
+                  >
+                    <FileTypeIcon
+                      mime={file.type}
+                      className="size-4 shrink-0 text-muted-foreground"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm" title={file.name}>
+                        {file.name}
+                      </span>
+                      <span
+                        className={cn(
+                          'block text-xs',
+                          large ? 'text-danger' : 'text-muted-foreground',
+                        )}
+                      >
+                        <span className="font-mono tabular-nums">{formatBytes(file.size)}</span>
+                        {large ? ` — ${ui.letters.manual.tooLarge}` : null}
+                        {main ? ` · ${ui.letters.manual.main}` : null}
+                      </span>
                     </span>
-                    <span
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-pressed={main}
+                      aria-label={main ? ui.letters.manual.main : ui.letters.manual.makeMain}
+                      title={main ? ui.letters.manual.main : ui.letters.manual.makeMain}
+                      onClick={() => setMainIndex(index)}
                       className={cn(
-                        'block text-xs',
-                        large ? 'text-danger' : 'text-muted-foreground',
+                        main ? 'text-port' : 'text-muted-foreground',
+                        mobile && 'size-12',
                       )}
                     >
-                      <span className="font-mono tabular-nums">{formatBytes(file.size)}</span>
-                      {large ? ` — ${ui.letters.manual.tooLarge}` : null}
-                      {main ? ` · ${ui.letters.manual.main}` : null}
-                    </span>
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-pressed={main}
-                    aria-label={main ? ui.letters.manual.main : ui.letters.manual.makeMain}
-                    title={main ? ui.letters.manual.main : ui.letters.manual.makeMain}
-                    onClick={() => setMainIndex(index)}
-                    className={main ? 'text-port' : 'text-muted-foreground'}
-                  >
-                    <Star className={cn(main && 'fill-current')} />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={ui.letters.manual.remove}
-                    title={ui.letters.manual.remove}
-                    onClick={() => remove(index)}
-                    className="text-muted-foreground"
-                  >
-                    <X />
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
-        ) : null}
+                      <Star className={cn(main && 'fill-current')} />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={ui.letters.manual.remove}
+                      title={ui.letters.manual.remove}
+                      onClick={() => remove(index)}
+                      className={cn('text-muted-foreground', mobile && 'size-12')}
+                    >
+                      <X />
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
 
-        {tooMany ? <p className="text-xs text-danger">{ui.letters.manual.tooMany}</p> : null}
+          {tooMany ? <p className="text-xs text-danger">{ui.letters.manual.tooMany}</p> : null}
 
-        {incoming.length > 1 ? (
-          <div className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-muted-foreground">
-              {ui.letters.manual.type}
-            </span>
-            <Select value={chosenType ?? undefined} onValueChange={setTypeId}>
-              <SelectTrigger className="h-8 w-full text-sm" aria-label={ui.letters.manual.type}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {incoming.map((type) => (
-                  <SelectItem key={type.id} value={type.id}>
-                    {type.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        ) : null}
-
+          {incoming.length > 1 ? (
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-muted-foreground">
+                {ui.letters.manual.type}
+              </span>
+              <Select value={chosenType ?? undefined} onValueChange={setTypeId}>
+                <SelectTrigger className="h-8 w-full text-sm" aria-label={ui.letters.manual.type}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {incoming.map((type) => (
+                    <SelectItem key={type.id} value={type.id}>
+                      {type.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          ) : null}
+        </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => close(false)} disabled={create.isPending}>
             {ui.common.cancel}

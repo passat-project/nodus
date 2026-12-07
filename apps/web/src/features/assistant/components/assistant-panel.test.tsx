@@ -88,9 +88,10 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
   // Системное «уменьшить движение» включено, но портал его игнорирует
   // (#1035): контент монтируется по тому же таймеру, что и в оболочке.
-  vi.stubGlobal('matchMedia', () => ({
-    matches: true,
-    media: '',
+  // Медиа-запросы мобильного вьюпорта остаются false (десктопный тест).
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('prefers-reduced-motion'),
+    media: query,
     onchange: null,
     addEventListener() {},
     removeEventListener() {},

@@ -13,6 +13,8 @@ import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
 import { formatListTimestamp } from '../../../shared/lib/format.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import {
   DRAWER_WIDTH_OPACITY_TRANSITION,
@@ -38,6 +40,7 @@ export interface KbRightPanelProps {
  * содержит оглавление TOC, метаданные и вложения статьи, а также историю версий с восстановлением.
  */
 export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightPanelProps) {
+  const isMobile = useIsMobile();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const visible = open && page !== null;
   // Удерживаем последнюю статью на время схлопывания ширины, чтобы при
@@ -48,9 +51,18 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
   const { upload, remove } = useKbPageFiles(pageId ?? '');
 
   const toc = shownPage ? extractMarkdownToc(shownPage.contentMarkdown) : [];
-  const canEdit = Boolean(shownPage?.access.canEdit && shownPage.status !== 'archived');
+  const canEdit =
+    !isMobile && Boolean(shownPage?.access.canEdit && shownPage.status !== 'archived');
 
   const scrollToHeading = (slug: string) => {
+    if (isMobile) {
+      onClose();
+      // На мобильном дожидаемся кадра закрытия шторки, чтобы снялся scroll-lock.
+      requestAnimationFrame(() => {
+        document.getElementById(slug)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      });
+      return;
+    }
     const el = document.getElementById(slug);
     el?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   };
@@ -65,6 +77,194 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
     toast.success(t.fileUploaded);
   };
 
+  const bodyContent = shownPage ? (
+    <div className="flex h-full flex-col">
+      {!isMobile ? (
+        <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-2.5">
+          <div className="flex items-center gap-1 rounded-lg bg-muted p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => onTabChange('toc')}
+              className={cn(
+                'flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors',
+                tab === 'toc'
+                  ? 'bg-segmented-active text-segmented-active-foreground'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <ListTree className="size-3.5" />
+              {t.toc}
+            </button>
+            <button
+              type="button"
+              onClick={() => onTabChange('revisions')}
+              className={cn(
+                'flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors',
+                tab === 'revisions'
+                  ? 'bg-segmented-active text-segmented-active-foreground'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <History className="size-3.5" />
+              <span className="tabular-nums">v{shownPage.version}</span>
+            </button>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={ui.common.close}
+            className="size-7"
+            onClick={onClose}
+          >
+            <X className="size-3.5" />
+          </Button>
+        </div>
+      ) : null}
+
+      <div className={cn('min-h-0 flex-1 overflow-y-auto', isMobile ? 'p-4' : 'p-3')}>
+        {tab === 'toc' || isMobile ? (
+          <div className="space-y-5">
+            <div>
+              {!isMobile ? <NodeLabel label={t.toc} className="mb-2" /> : null}
+              {toc.length === 0 ? (
+                <p className="text-xs text-muted-foreground">{t.tocEmpty}</p>
+              ) : (
+                <nav className="space-y-1">
+                  {toc.map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => scrollToHeading(entry.id)}
+                      style={{ paddingLeft: `${(entry.level - 1) * 10}px` }}
+                      className={cn(
+                        'block w-full text-left leading-snug text-muted-foreground transition-colors hover:text-foreground',
+                        isMobile ? 'py-2 text-sm' : 'py-0.5 text-xs',
+                      )}
+                    >
+                      {entry.title}
+                    </button>
+                  ))}
+                </nav>
+              )}
+            </div>
+
+            <div className="space-y-2.5 border-t border-border pt-4">
+              <NodeLabel label={t.infoPanel} />
+              {shownPage.author ? (
+                <MetaPerson
+                  label={t.author}
+                  name={shownPage.author.displayName}
+                  avatarUrl={shownPage.author.avatarUrl}
+                />
+              ) : null}
+              {shownPage.updatedBy ? (
+                <MetaPerson
+                  label={t.updatedBy}
+                  name={shownPage.updatedBy.displayName}
+                  avatarUrl={shownPage.updatedBy.avatarUrl}
+                  extra={formatListTimestamp(shownPage.updatedAt)}
+                />
+              ) : null}
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-muted-foreground">{t.version}</span>
+                <span className="font-mono tabular-nums">v{shownPage.version}</span>
+              </div>
+            </div>
+
+            <div className="space-y-2.5 border-t border-border pt-4">
+              <NodeLabel label={t.attachments} />
+              <input
+                ref={fileInputRef}
+                type="file"
+                className="hidden"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) void handleFilePicked(file);
+                }}
+              />
+              {shownPage.attachments.length > 0 ? (
+                <div className="space-y-1.5">
+                  {shownPage.attachments.map((att) => (
+                    <div
+                      key={att.fileId}
+                      className="group flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2 py-1.5 text-xs"
+                    >
+                      <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
+                      <a
+                        href={att.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-w-0 flex-1 truncate hover:underline"
+                      >
+                        {att.name}
+                      </a>
+                      <a
+                        href={att.url}
+                        download={att.name}
+                        aria-label={att.name}
+                        className="text-muted-foreground hover:text-foreground"
+                      >
+                        <Download className="size-3.5" />
+                      </a>
+                      {canEdit ? (
+                        <button
+                          type="button"
+                          aria-label={t.removeAttachment}
+                          onClick={() => remove.mutate(att.fileId)}
+                          className="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:text-danger"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : !canEdit ? (
+                <p className="text-xs text-muted-foreground">{t.attachmentsEmpty}</p>
+              ) : null}
+              {canEdit ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 w-full justify-center gap-1.5 text-xs"
+                  disabled={upload.isPending}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Upload className="size-3.5" />
+                  {t.uploadFile}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : (
+          <KbRevisionsPanel
+            page={shownPage}
+            active={visible && tab === 'revisions'}
+            canEdit={canEdit}
+          />
+        )}
+      </div>
+    </div>
+  ) : null;
+
+  if (isMobile) {
+    return (
+      <AdaptiveSheet
+        open={visible}
+        onOpenChange={(next) => {
+          if (!next) onClose();
+        }}
+        title={ui.mobile.kb.outline}
+        noBodyScroll
+      >
+        {bodyContent}
+      </AdaptiveSheet>
+    );
+  }
+
   return (
     <aside
       aria-hidden={!visible}
@@ -75,173 +275,7 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
         visible ? 'w-56 opacity-100' : 'w-0 border-l-0 opacity-0',
       )}
     >
-      {shownPage ? (
-        <div className="flex h-full w-56 flex-col">
-          <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-2.5">
-            <div className="flex items-center gap-1 rounded-lg bg-muted p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => onTabChange('toc')}
-                className={cn(
-                  'flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors',
-                  tab === 'toc'
-                    ? 'bg-segmented-active text-segmented-active-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <ListTree className="size-3.5" />
-                {t.toc}
-              </button>
-              <button
-                type="button"
-                onClick={() => onTabChange('revisions')}
-                className={cn(
-                  'flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors',
-                  tab === 'revisions'
-                    ? 'bg-segmented-active text-segmented-active-foreground'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <History className="size-3.5" />
-                <span className="tabular-nums">v{shownPage.version}</span>
-              </button>
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={ui.common.close}
-              className="size-7"
-              onClick={onClose}
-            >
-              <X className="size-3.5" />
-            </Button>
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            {tab === 'toc' ? (
-              <div className="space-y-5">
-                <div>
-                  <NodeLabel label={t.toc} className="mb-2" />
-                  {toc.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">{t.tocEmpty}</p>
-                  ) : (
-                    <nav className="space-y-1">
-                      {toc.map((entry) => (
-                        <button
-                          key={entry.id}
-                          type="button"
-                          onClick={() => scrollToHeading(entry.id)}
-                          style={{ paddingLeft: `${(entry.level - 1) * 10}px` }}
-                          className="block w-full py-0.5 text-left text-xs leading-snug text-muted-foreground transition-colors hover:text-foreground"
-                        >
-                          {entry.title}
-                        </button>
-                      ))}
-                    </nav>
-                  )}
-                </div>
-
-                <div className="space-y-2.5 border-t border-border pt-4">
-                  <NodeLabel label={t.infoPanel} />
-                  {shownPage.author ? (
-                    <MetaPerson
-                      label={t.author}
-                      name={shownPage.author.displayName}
-                      avatarUrl={shownPage.author.avatarUrl}
-                    />
-                  ) : null}
-                  {shownPage.updatedBy ? (
-                    <MetaPerson
-                      label={t.updatedBy}
-                      name={shownPage.updatedBy.displayName}
-                      avatarUrl={shownPage.updatedBy.avatarUrl}
-                      extra={formatListTimestamp(shownPage.updatedAt)}
-                    />
-                  ) : null}
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-muted-foreground">{t.version}</span>
-                    <span className="font-mono tabular-nums">v{shownPage.version}</span>
-                  </div>
-                </div>
-
-                <div className="space-y-2.5 border-t border-border pt-4">
-                  <NodeLabel label={t.attachments} />
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    className="hidden"
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      event.target.value = '';
-                      if (file) void handleFilePicked(file);
-                    }}
-                  />
-                  {shownPage.attachments.length > 0 ? (
-                    <div className="space-y-1.5">
-                      {shownPage.attachments.map((att) => (
-                        <div
-                          key={att.fileId}
-                          className="group flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2 py-1.5 text-xs"
-                        >
-                          <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
-                          <a
-                            href={att.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="min-w-0 flex-1 truncate hover:underline"
-                          >
-                            {att.name}
-                          </a>
-                          <a
-                            href={att.url}
-                            download={att.name}
-                            aria-label={att.name}
-                            className="text-muted-foreground hover:text-foreground"
-                          >
-                            <Download className="size-3.5" />
-                          </a>
-                          {canEdit ? (
-                            <button
-                              type="button"
-                              aria-label={t.removeAttachment}
-                              onClick={() => remove.mutate(att.fileId)}
-                              className="text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:text-danger"
-                            >
-                              <Trash2 className="size-3.5" />
-                            </button>
-                          ) : null}
-                        </div>
-                      ))}
-                    </div>
-                  ) : !canEdit ? (
-                    <p className="text-xs text-muted-foreground">{t.attachmentsEmpty}</p>
-                  ) : null}
-                  {canEdit ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-8 w-full justify-center gap-1.5 text-xs"
-                      disabled={upload.isPending}
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      <Upload className="size-3.5" />
-                      {t.uploadFile}
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            ) : (
-              <KbRevisionsPanel
-                page={shownPage}
-                active={visible && tab === 'revisions'}
-                canEdit={canEdit}
-              />
-            )}
-          </div>
-        </div>
-      ) : null}
+      {shownPage ? <div className="flex h-full w-56 flex-col">{bodyContent}</div> : null}
     </aside>
   );
 }

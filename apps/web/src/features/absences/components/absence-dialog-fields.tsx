@@ -220,6 +220,7 @@ export function SubstituteField({
       {value ? (
         <button
           type="button"
+          data-compact-btn=""
           onClick={() => onChange(null)}
           aria-label={`${ui.common.remove}: ${label}`}
           className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none"

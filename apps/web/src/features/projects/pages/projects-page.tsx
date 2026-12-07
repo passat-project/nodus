@@ -1,17 +1,15 @@
 import { useDeferredValue, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Archive, Plus, RotateCcw } from 'lucide-react';
-import type {
-  ProjectArchivedFilter,
-  ProjectListItem,
-  ProjectSortField,
-  ViewSort,
-} from '@nodus/contracts';
+import type { ProjectListItem, ViewSort } from '@nodus/contracts';
 import { isFinalState, Permission, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { openProjectCreate } from '../../../shared/projects/project-create-store.js';
+import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/segmented-control.js';
 import { DataTable, type DataTableExt } from '../../../shared/views/data-table.js';
 import { ListToolbar } from '../../../shared/views/list-toolbar.js';
@@ -34,51 +32,23 @@ import {
 import { useArchiveProject, useUnarchiveProject } from '../api/project-mutations.js';
 import { useProjectGroups, useProjectsJournal } from '../api/projects-api.js';
 import { ProjectArchiveDialog } from '../components/project-archive-dialog.js';
+import { MobileProjectCardList } from '../components/mobile-project-card-list.js';
 import { PortfolioDeleteDialog, PortfolioRenameDialog } from '../components/portfolio-dialogs.js';
 import { PortfolioMenu } from '../components/portfolio-menu.js';
-import type { ProjectJournalFilters, ProjectRoleFilter } from '../lib/project-journal.js';
+import {
+  archivedOfFilter,
+  folderOfFilter,
+  PROJECT_SERVER_SORT_FIELD,
+  type ProjectJournalFilters,
+  type ProjectRoleFilter,
+} from '../lib/project-journal.js';
+import { useJournalScope } from '../lib/use-journal-scope.js';
 import { canEditProject } from '../lib/project-edit-rights.js';
 import {
   buildPortfolioFolders,
   portfolioFilterOf,
   type PortfolioFolder,
 } from '../lib/portfolio-folders.js';
-
-const SCOPE_KEY = 'nodus-projects-scope-v1';
-
-/** Соответствие id колонки таблицы `projects.list` полю серверной сортировки (#856). */
-const PROJECT_SERVER_SORT_FIELD: Readonly<Record<string, ProjectSortField>> = {
-  code: 'code',
-  name: 'name',
-  status: 'stage',
-  endDate: 'endDate',
-  activityAt: 'activity',
-};
-
-/** «Все / Мои» журнала: «Все» — весь видимый срез (открытые + секретные
- *  моего участия), «Мои» — только моё участие; выбор помнится. */
-function useJournalScope(): ['all' | 'mine', (scope: 'all' | 'mine') => void] {
-  const [scope, setScope] = useState<'all' | 'mine'>(() =>
-    localStorage.getItem(SCOPE_KEY) === 'mine' ? 'mine' : 'all',
-  );
-  return [
-    scope,
-    (next) => {
-      localStorage.setItem(SCOPE_KEY, next);
-      setScope(next);
-    },
-  ];
-}
-
-/** Выбранная папка из фильтра журнала: `all` — «Все проекты» (#559). */
-function folderOfFilter(value: unknown): string {
-  return typeof value === 'string' && value !== '' ? value : 'all';
-}
-
-/** Фильтр системного архива: по умолчанию архивные скрыты (`exclude`). */
-function archivedOfFilter(value: unknown): ProjectArchivedFilter | undefined {
-  return value === 'exclude' || value === 'only' || value === 'all' ? value : undefined;
-}
 
 /**
  * Проекты: журнал канонической таблицей (shared/views, ключ `projects.list`)
@@ -90,8 +60,19 @@ function archivedOfFilter(value: unknown): ProjectArchivedFilter | undefined {
  * кнопкам маршрута; в контекстном меню строки — только «В архив» (для
  * завершённых) и «Вернуть из архива».
  */
-export function ProjectsPage() {
-  const [scope, setScope] = useJournalScope();
+export function ProjectsPage({
+  isActiveTab = true,
+  mobileOverlayHost,
+}: {
+  /** Активна ли вкладка «Проекты» в мобильном пейджере «Задачи и проекты» (#1283). */
+  isActiveTab?: boolean;
+  /** Неподвижный слой поверх пейджера для «Фильтров» и FAB `+`. */
+  mobileOverlayHost?: HTMLElement | null;
+} = {}) {
+  const isMobile = useIsMobile();
+  const [savedScope, setScope] = useJournalScope();
+  // Телефон (#1283): без переключателя «Все/Мои» — весь видимый срез, а портфель выбирается в «Фильтрах».
+  const scope = isMobile ? 'all' : savedScope;
   const [serverSort, setServerSort] = useState<ViewSort | null>(null);
   const toolbar = useListToolbar('projects.journal', projectBuiltinPresets);
   // Реестр колонок — хук: атрибуты портала (#632) приходят с сервера.
@@ -204,100 +185,136 @@ export function ProjectsPage() {
     return [...base, ...actions];
   }
 
+  const openCreate = () =>
+    openProjectCreate(
+      selection !== 'all' && selection !== 'none' ? { portfolioId: selection } : {},
+    );
+
+  const portfolioControl = (
+    <PortfolioMenu
+      tree={folders}
+      selection={selection}
+      canCreate={canCreate}
+      canManage={canManageAny}
+      allLabel={scope === 'mine' ? ui.projects.portfolioMyProjects : undefined}
+      onCreate={(name) => createFolder.mutate(name)}
+      onSelect={selectFolder}
+      onRename={setRenameFolderTarget}
+      onDelete={setDeleteFolderTarget}
+    />
+  );
+
+  const scopeControl = (
+    <SegmentedControl
+      size="sm"
+      ariaLabel={ui.projects.title}
+      value={scope}
+      options={[
+        { value: 'all', label: ui.projects.scopeAll },
+        { value: 'mine', label: ui.projects.scopeMine },
+      ]}
+      onChange={setScope}
+      activeClassName={SEGMENTED_ACTIVE_TONAL}
+      className="w-32 shrink-0"
+    />
+  );
+
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-col">
-      <div className="flex h-14 shrink-0 items-center gap-3 px-6">
-        <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
-          {ui.projects.title}
-          <span className="ml-2 align-middle font-mono text-label-lg font-normal text-muted-foreground tabular-nums">
-            {items.length}
-            {hasNextPage ? '+' : ''}
-          </span>
-        </h1>
+      <div className={isMobile ? 'shrink-0' : 'flex h-14 shrink-0 items-center gap-3 px-6'}>
+        {!isMobile ? (
+          <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
+            {ui.projects.title}
+            <span className="ml-2 align-middle font-mono text-label-lg font-normal text-muted-foreground tabular-nums">
+              {items.length}
+              {hasNextPage ? '+' : ''}
+            </span>
+          </h1>
+        ) : null}
         <ListToolbar
-          className="min-w-0 flex-1 px-0"
+          className={isMobile ? 'min-w-0 flex-1' : 'min-w-0 flex-1 px-0'}
           toolbar={toolbar}
           defs={filterDefs}
           builtinPresets={projectBuiltinPresets}
-          // Имя выбранной папки носит кнопка «Портфели» — чип в строке фильтров
-          // не дублирует её (вердикт владельца 13.11.2026).
-          hiddenChips={['portfolio']}
+          // Десктоп: имя выбранной папки носит кнопка «Портфели» — чип в строке
+          // фильтров не дублирует её (вердикт 13.11.2026). Телефон (#1283):
+          // верхняя кнопка «Портфели» убрана, портфель выбирается внутри «Фильтров»
+          // и при выборе отображается чипом сброса и счётчиком.
+          hiddenChips={isMobile ? [] : ['portfolio']}
+          mobileJournal
+          mobileControlsTarget={mobileOverlayHost}
+          mobileShowControls={isActiveTab}
           left={
             <>
-              <Button
-                type="button"
-                onClick={() =>
-                  openProjectCreate(
-                    selection !== 'all' && selection !== 'none' ? { portfolioId: selection } : {},
-                  )
-                }
-              >
+              <Button type="button" onClick={openCreate}>
                 <Plus data-icon="inline-start" />
                 {ui.common.create}
               </Button>
-              {/* Как в Битрикс24: папки-портфели — сразу после «Создать»,
-                  перед фильтрами и строкой поиска. */}
-              <PortfolioMenu
-                tree={folders}
-                selection={selection}
-                canCreate={canCreate}
-                canManage={canManageAny}
-                allLabel={scope === 'mine' ? ui.projects.portfolioMyProjects : undefined}
-                onCreate={(name) => createFolder.mutate(name)}
-                onSelect={selectFolder}
-                onRename={setRenameFolderTarget}
-                onDelete={setDeleteFolderTarget}
-              />
+              {portfolioControl}
             </>
           }
           right={
             <>
-              <SegmentedControl
-                size="sm"
-                ariaLabel={ui.projects.title}
-                value={scope}
-                options={[
-                  { value: 'all', label: ui.projects.scopeAll },
-                  { value: 'mine', label: ui.projects.scopeMine },
-                ]}
-                onChange={setScope}
-                activeClassName={SEGMENTED_ACTIVE_TONAL}
-                className="w-32 shrink-0"
-              />
-              <ViewSettings viewKey="projects.list" defs={fields} />
+              {!isMobile ? scopeControl : null}
+              {!isMobile ? <ViewSettings viewKey="projects.list" defs={fields} /> : null}
             </>
           }
         />
       </div>
 
       <div className="min-h-0 flex-1">
-        <DataTable
-          viewKey="projects.list"
-          defs={fields}
-          rows={items}
-          rowKey={(project) => project.id}
-          isLoading={isLoading}
-          hasNextPage={hasNextPage}
-          isFetchingNextPage={isFetchingNextPage}
-          onLoadMore={() => void fetchNextPage()}
-          onOpenRow={(project, rowEl) =>
-            openCard({ kind: 'project', id: project.id }, rowEl.getBoundingClientRect())
-          }
-          rowMenu={rowMenu}
-          ext={tableExt}
-          label={ui.projects.title}
-          emptyTitle={filtering ? ui.projects.journalEmptyFiltered : ui.projects.journalEmpty}
-        />
+        {isMobile ? (
+          <MobileProjectCardList
+            projects={items}
+            isLoading={isLoading}
+            hasNextPage={hasNextPage}
+            isFetchingNextPage={isFetchingNextPage}
+            onLoadMore={() => void fetchNextPage()}
+            onOpenProject={(projectId) => openCard({ kind: 'project', id: projectId })}
+            emptyTitle={filtering ? ui.projects.journalEmptyFiltered : ui.projects.journalEmpty}
+          />
+        ) : (
+          <DataTable
+            viewKey="projects.list"
+            defs={fields}
+            rows={items}
+            rowKey={(project) => project.id}
+            isLoading={isLoading}
+            hasNextPage={hasNextPage}
+            isFetchingNextPage={isFetchingNextPage}
+            onLoadMore={() => void fetchNextPage()}
+            onOpenRow={(project, rowEl) =>
+              openCard({ kind: 'project', id: project.id }, rowEl.getBoundingClientRect())
+            }
+            rowMenu={rowMenu}
+            ext={tableExt}
+            label={ui.projects.title}
+            emptyTitle={filtering ? ui.projects.journalEmptyFiltered : ui.projects.journalEmpty}
+          />
+        )}
       </div>
+
+      {isMobile && isActiveTab && canCreate ? (
+        mobileOverlayHost ? (
+          createPortal(
+            <MobileFab
+              label={ui.common.create}
+              onClick={openCreate}
+              className="pointer-events-auto"
+            />,
+            mobileOverlayHost,
+          )
+        ) : (
+          <MobileFab label={ui.common.create} onClick={openCreate} />
+        )
+      ) : null}
 
       <ProjectArchiveDialog
         name={archiveTarget?.name ?? null}
         open={archiveTarget !== null}
         onCancel={() => setArchiveTarget(null)}
         onConfirm={() => {
-          if (archiveTarget) {
-            archiveMutation.mutate({ id: archiveTarget.id });
-          }
+          if (archiveTarget) archiveMutation.mutate({ id: archiveTarget.id });
           setArchiveTarget(null);
         }}
       />

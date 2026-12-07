@@ -66,6 +66,8 @@
    ```
    Второй счётчик должен быть > 0; окно поиска на проде отдаёт строки
    (проверка владельцем живым взглядом: Ctrl+K).
+6. Включение Web Push на телефоны (#1283, однократно на сервер — по умолчанию выключено, `WEB_PUSH_ENABLED=false`):
+   сгенерировать пару VAPID-ключей (`docker exec nodus_api npx web-push generate-vapid-keys`), добавить в `/srv/nodus/.env` переменные `WEB_PUSH_ENABLED=true`, `WEB_PUSH_VAPID_PUBLIC_KEY`, `WEB_PUSH_VAPID_PRIVATE_KEY`, `WEB_PUSH_VAPID_SUBJECT`, `WEB_PUSH_PUBLIC_ORIGIN=https://<домен>` и перезапустить `api`. Подробная инструкция и проверка портов — в `docs/runbooks/company-server-setup.md` (раздел «Web Push уведомления на телефоны»), памятка для сотрудников — `docs/runbooks/mobile-pwa-install-guide.md`.
 
 **Первый переход с локальной сборки** (один раз на хост): `up -d` пересоздаёт
 только сервисы с изменившимся конфигом, поэтому инфраструктурные контейнеры

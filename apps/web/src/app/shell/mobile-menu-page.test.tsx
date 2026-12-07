@@ -1,0 +1,151 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ui } from '@nodus/contracts';
+
+const mockNavigate = vi.fn();
+const mockOpenCard = vi.fn();
+const mockLogout = vi.fn();
+const mockToggleTheme = vi.fn();
+const mockSetAssistantOpen = vi.fn();
+const mockTriggerInstall = vi.fn().mockResolvedValue('accepted');
+const mockShowWhatsNew = vi.fn();
+
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => mockNavigate,
+}));
+
+vi.mock('../../shared/lib/pwa-install.js', () => ({
+  isIosDevice: () => false,
+  usePwaInstallStore: (
+    sel: (s: {
+      deferredPrompt: object;
+      isInstalled: boolean;
+      triggerInstall: typeof mockTriggerInstall;
+    }) => unknown,
+  ) =>
+    sel({
+      deferredPrompt: {},
+      isInstalled: false,
+      triggerInstall: mockTriggerInstall,
+    }),
+}));
+
+vi.mock('../../features/whats-new/model/releases.js', () => ({
+  LATEST_RELEASE: { version: '1.2.3' },
+}));
+
+vi.mock('../../features/whats-new/model/whats-new-store.js', () => ({
+  isUnseen: () => true,
+  useWhatsNewStore: (
+    sel: (s: { seen: Record<string, string>; show: typeof mockShowWhatsNew }) => unknown,
+  ) => sel({ seen: {}, show: mockShowWhatsNew }),
+}));
+
+vi.mock('sonner', () => ({
+  toast: { success: vi.fn() },
+}));
+
+vi.mock('./use-card-stack.js', () => ({
+  useOpenCard: () => mockOpenCard,
+}));
+
+vi.mock('../../shared/auth-store.js', () => ({
+  useAuthStore: (
+    sel: (s: {
+      user: { id: string; displayName: string; email: string };
+      logout: typeof mockLogout;
+    }) => unknown,
+  ) =>
+    sel({
+      user: { id: 'u-1', displayName: 'Анна Петрова', email: 'anna@nodus.by' },
+      logout: mockLogout,
+    }),
+}));
+
+vi.mock('./shell-store.js', () => ({
+  useShellStore: (sel: (s: { theme: 'light'; toggleTheme: typeof mockToggleTheme }) => unknown) =>
+    sel({ theme: 'light', toggleTheme: mockToggleTheme }),
+}));
+
+vi.mock('../../shared/api/module-available.js', () => ({
+  useModuleEnabled: () => true,
+}));
+
+vi.mock('../../shared/api/absences-available.js', () => ({
+  absencesAvailable: () => true,
+}));
+
+vi.mock('../../shared/api/kb-available.js', () => ({
+  kbAvailable: () => true,
+}));
+
+vi.mock('../../features/assistant/model/use-assistant-enabled.js', () => ({
+  useAssistantEnabled: () => true,
+}));
+
+vi.mock('../../features/assistant/model/assistant-store.js', () => ({
+  useAssistantStore: (sel: (s: { setOpen: typeof mockSetAssistantOpen }) => unknown) =>
+    sel({ setOpen: mockSetAssistantOpen }),
+}));
+
+vi.mock('../../shared/desktop/desktop-bridge.js', () => ({
+  isDesktopShell: () => false,
+}));
+
+vi.mock('../../shared/ui/person-avatar.js', () => ({
+  PersonAvatarById: () => <span data-testid="avatar" />,
+}));
+
+import { MobileMenuPage } from './mobile-menu-page.js';
+
+describe('MobileMenuPage', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  beforeEach(() => {
+    mockNavigate.mockReset();
+    mockOpenCard.mockReset();
+    mockLogout.mockReset();
+    mockToggleTheme.mockReset();
+    mockSetAssistantOpen.mockReset();
+  });
+
+  it('открывает профиль и вторичные модули (без дублей Проектов и ИИ), переключает тему и вызывает logout', () => {
+    render(<MobileMenuPage />);
+
+    expect(screen.getByText('Анна Петрова')).toBeTruthy();
+
+    // Проекты (вкладка Задачи) и NodusAI (центр нижнего бара) не дублируются в «Меню».
+    expect(screen.queryByText(ui.mobile.menu.projects)).toBeNull();
+    expect(screen.queryByText(ui.mobile.menu.assistant)).toBeNull();
+
+    fireEvent.click(screen.getByText('Анна Петрова'));
+    expect(mockOpenCard).toHaveBeenCalledWith({ kind: 'employee', id: 'u-1' });
+
+    fireEvent.click(screen.getByText(ui.mobile.menu.kb));
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/company/kb' });
+
+    fireEvent.click(screen.getByText(ui.mobile.menu.employees));
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/company', search: {} });
+
+    fireEvent.click(screen.getByText(ui.mobile.menu.absences));
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/company', search: { view: 'absences' } });
+
+    fireEvent.click(screen.getByText(ui.mobile.menu.crm));
+    expect(mockNavigate).toHaveBeenCalledWith({ to: '/crm' });
+
+    fireEvent.click(screen.getByRole('switch'));
+    expect(mockToggleTheme).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText(ui.mobile.menu.whatsNew));
+    expect(mockShowWhatsNew).toHaveBeenCalledWith('u-1', '1.2.3', 'manual');
+
+    fireEvent.click(screen.getByText(ui.mobile.menu.installApp));
+    expect(mockTriggerInstall).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText(ui.mobile.menu.logout));
+    expect(mockLogout).toHaveBeenCalledTimes(1);
+  });
+});

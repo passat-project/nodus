@@ -9,6 +9,8 @@ import { entityPickerRowClass } from '../ui/entity-picker-popover.js';
 
 import { AbsenceBadge, AbsenceStatusCompact } from '../absences/absence-badge.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
+import { useIsMobile } from '../lib/use-mobile.js';
+import { MobileOptionPicker } from '../ui/mobile-option-picker.js';
 import type { FilterOption } from './list-filters.js';
 
 /**
@@ -40,6 +42,7 @@ export function FilterCombobox({
   // дисмиссит его с инверсией после нашего onClick).
   const anchorRef = useRef<HTMLDivElement>(null);
   const selected = options.find((o) => o.value === value);
+  const mobile = useIsMobile();
   const q = text.trim().toLowerCase();
   const filtered = q ? options.filter((o) => o.label.toLowerCase().includes(q)) : options;
 
@@ -49,6 +52,35 @@ export function FilterCombobox({
     setOpen(false);
   }
 
+  if (mobile)
+    return (
+      <MobileOptionPicker
+        label={ariaLabel}
+        value={value}
+        choose={onChange}
+        placeholder={placeholder ?? ui.filters.any}
+        options={options.map((o) => ({
+          id: o.value,
+          label: o.label,
+          icon:
+            o.avatarUrl !== undefined ? (
+              <PersonAvatar
+                name={o.label}
+                avatarUrl={o.avatarUrl}
+                decorative
+                className="size-9 shrink-0"
+              />
+            ) : undefined,
+          detail:
+            o.avatarUrl !== undefined ? (
+              <>
+                <AbsenceBadge userId={o.value} />
+                <AbsenceStatusCompact userId={o.value} />
+              </>
+            ) : undefined,
+        }))}
+      />
+    );
   return (
     <Popover
       open={open}

@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { ErrorCode, Permission, ui, type DashboardPeriod } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { ApiError } from '../../../shared/api-client.js';
@@ -121,19 +122,20 @@ export function HomeDashboardPage() {
     }
   };
 
+  const isMobile = useIsMobile();
   if (dashboardQuery.isPending) {
     return (
       <div ref={viewportRef} className="w-full min-w-0">
         <div className="mx-auto w-full max-w-[1960px] space-y-4 px-4 pb-8 pt-2">
-          <div className="h-9 w-72 animate-pulse rounded-lg bg-muted" />
-          <div className="grid grid-cols-4 gap-4">
+          <div className="h-9 w-72 max-w-full animate-pulse rounded-lg bg-muted" />
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-4">
             {[0, 1, 2, 3].map((i) => (
               <div key={i} className="node-panel h-28 animate-pulse bg-muted/50" />
             ))}
           </div>
-          <div className="grid grid-cols-12 gap-4">
-            <div className="node-panel col-span-8 h-72 animate-pulse bg-muted/50" />
-            <div className="node-panel col-span-4 h-72 animate-pulse bg-muted/50" />
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+            <div className="node-panel h-72 animate-pulse bg-muted/50 md:col-span-8" />
+            <div className="node-panel h-72 animate-pulse bg-muted/50 md:col-span-4" />
           </div>
         </div>
       </div>
@@ -171,8 +173,8 @@ export function HomeDashboardPage() {
     <div ref={viewportRef} className="w-full min-w-0">
       <div className={cn('mx-auto flex w-full flex-col gap-4 px-4 pb-8 pt-2', containerMaxWidth)}>
         <DashboardToolbar
-          isEditing={editor.isEditing}
-          canEdit={canEdit}
+          isEditing={!isMobile && editor.isEditing}
+          canEdit={canEdit && !isMobile}
           hasRemoteUpdate={editor.hasRemoteUpdate}
           canUndo={editor.canUndo}
           canRedo={editor.canRedo}

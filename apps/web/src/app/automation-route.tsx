@@ -1,7 +1,10 @@
 import { useEffect } from 'react';
 import { useNavigate } from '@tanstack/react-router';
+import { ui } from '@nodus/contracts';
 
 import { AutomationPage } from '../features/automation/pages/automation-page.js';
+import { useIsMobile } from '../shared/lib/use-mobile.js';
+import { DesktopOnlyPlaceholder } from '../shared/ui/desktop-only-placeholder.js';
 import { useArchiveNodeKind } from '../features/projects/node-kinds/api/node-kinds-api.js';
 import { useSetProjectTypeArchived } from '../features/projects/api/project-catalog-mutations.js';
 import {
@@ -27,14 +30,19 @@ import { preloadTypeCardEntries } from './shell/card-type-entry.js';
  * смену раздела, и шестерёнка бара обязана работать и вне «Автоматизации».
  */
 export function AutomationRoute() {
+  const isMobile = useIsMobile();
   const navigate = useNavigate();
   const archiveProject = useSetProjectTypeArchived();
   const archiveKind = useArchiveNodeKind();
   // Тела карточек типов — ленивый кусок вне стартового пакета: грузим при
   // входе в раздел, чтобы клик по строке списка открыл карточку без ожидания.
   useEffect(() => {
-    void preloadTypeCardEntries();
-  }, []);
+    if (!isMobile) void preloadTypeCardEntries();
+  }, [isMobile]);
+
+  if (isMobile) {
+    return <DesktopOnlyPlaceholder sectionTitle={ui.nav.automation} />;
+  }
 
   return (
     <>
