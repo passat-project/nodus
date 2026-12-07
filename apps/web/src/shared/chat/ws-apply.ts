@@ -15,7 +15,7 @@ import type {
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
 import { normalizeSentVoiceListened } from './voice/ws-apply-voice.js';
-import { patchConversationReadAt } from './ws-apply-conversations.js';
+import { applyOwnReadEvent, patchConversationReadAt } from './ws-apply-conversations.js';
 
 /**
  * Локальное применение chat.message_sent в кэш (раунд 3 «буря рефечей» +
@@ -27,17 +27,15 @@ import { patchConversationReadAt } from './ws-apply-conversations.js';
  *    отправки не двигается; работает и когда эхо обгоняет REST-ответ, и из
  *    другой вкладки).
  * 2. Сообщение уже применено (id в кэше) — тихо.
- * 3. Непрерывность seq по последней НЕ-темповой записи (seq= last+1; пустой
- *    кэш — seq=1) — вставка ПЕРЕД хвостом темпов (чужие/свои летящие всегда
- *    «новее» подтверждаемого сообщения).
+ * 3. Непрерывность seq по последней НЕ-темповой записи (seq= last+1; пустой кэш — seq=1) —
+ *    вставка ПЕРЕД хвостом темпов (чужие/свои летящие всегда «новее» подтверждаемого сообщения).
  *
  * Дыра в seq, отсутствие кэша ИЛИ недописанное окно открытого треда → false:
  * вызывающий инвалидирует ленту (коалесцинг — invalidation-batcher; префикс
  * messages(id) покрывает и тред-ключи). Окно треда содержит только
  * корень+ответы, а seq — общий по беседе, поэтому непрерывность в окне треда
  * держится не всегда: не смогли дописать туда — рефеч обязателен, иначе окно
- * молчит до попутного события (замечание валидатора: «случайное исцеление —
- * не механизм»).
+ * молчит до попутного события (замечание валидатора: «случайное исцеление — не механизм»).
  */
 export function applySentMessage(
   queryClient: QueryClient,
@@ -240,19 +238,20 @@ function nextReactions(
 
 /** Локальное применение chat.message_read (#124, «шторм квитанций» аудита
  *  #123): чужое прочтение патчит readBy/readAt МОИХ сообщений ленты и
- *  открытого треда (префикс ключа) БЕЗ рефеча. Свой read — тихо (мой бейдж и
- *  точки трэдов гасит успех собственного POST /read; readBy себя не включает).
+ *  открытого треда (префикс ключа) БЕЗ рефеча. Своё прочтение (в т.ч. с
+ *  другого устройства) — `applyOwnReadEvent`: курсор/бейдж/сводка; попапы и
+ *  тосты гасит вызывающий (socket-invalidation).
  *  Ref читателя — из membersPreview беседы в кэше списка; нет кэша/ref —
  *  false: вызывающий инвалидирует по-старому. */
 export function applyReadEvent(
   queryClient: QueryClient,
   payload: Pick<
     ChatMessageReadPayload,
-    'conversationId' | 'userId' | 'upToSeq' | 'readAt' | 'threadRootId'
+    'conversationId' | 'userId' | 'upToSeq' | 'readAt' | 'threadRootId' | 'unreadCount' | 'lastSeq'
   >,
 ): boolean {
   const meId = useAuthStore.getState().user?.id ?? null;
-  if (payload.userId === meId) return true; // своё прочтение — патчить нечего
+  if (payload.userId === meId) return applyOwnReadEvent(queryClient, payload);
   // Список бесед (#799): галка «прочитано» у СВОЕГО последнего сообщения
   // обновляется локально, без рефетча (полная инвалидация списка на каждую
   // квитанцию — «шторм квитанций» #123). Патч живёт в обоих формах кэша

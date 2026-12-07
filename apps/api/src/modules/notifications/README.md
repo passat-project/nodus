@@ -68,6 +68,14 @@ NotificationPriority>` не даст собрать код без строки.
   kind по контексту события; priority из декларативной таблицы `KIND_PRIORITY`;
   mute понижает до `low` (срочное пробивает). Snooze/DND/«открытый чат» —
   подавления клиента (контекст вкладки), журнал честен.
+- **Прочитано на любом устройстве (#771)**: `ChatMembershipReader.conversationState`
+  отдаёт `lastReadSeq`/`lastReadAt`; получатель с `lastReadSeq >= seq` строку
+  журнала не получает (read-before-journal: квитанция могла обогнать разбор
+  `message_sent`). Правка не уведомляет, если сообщение прочитано ПОСЛЕ неё
+  (`lastReadSeq >= seq && lastReadAt >= editedAt`). `DispatchHandler`
+  перепроверяет `read_at`/`repeats_stopped_at` перед записью ws-доставки и
+  постановкой повтора; сам WS-фан-аут уже ушёл из outbox — клиент гасит
+  прочитанное по `messageSeq`, snapshot несёт `messageSeq`/`sourceUpdatedAt`.
 - **Задачи (#37, #378)**: `task-notifications.ts` — чистая функция над
   payload `task.*`; смены состояния — по фазам контракта (ADR-0020,
   дополнение 2): вход в «Утверждение» — постановщику «Ждёт утверждения»;

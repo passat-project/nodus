@@ -152,6 +152,12 @@ describe('команды на границе', () => {
     expect(bridge.dismissPopups).toHaveBeenCalledWith(CONV);
   });
 
+  it('dismissPopups передаёт watermark прочтения (#771)', async () => {
+    const { bridge } = installBridge();
+    await desktopDismissPopups(CONV, 42);
+    expect(bridge.dismissPopups).toHaveBeenCalledWith(CONV, 42);
+  });
+
   it('состояние обновления фильтруется контрактом (#263)', async () => {
     const { bridge } = installBridge();
     bridge.getUpdateState.mockResolvedValue({ status: 'available', version: '1.0.1' });

@@ -4,8 +4,17 @@ import type { RealtimeEnvelope } from '@nodus/contracts';
 
 import { resetRecentInvalidations } from '../api/task-invalidate.js';
 import { useAuthStore } from '../auth-store.js';
+import { desktopDismissPopups } from '../desktop/desktop-bridge.js';
 import { useCommentsLive } from '../tasks/comments-live.js';
+import { notificationMessagesRead } from './notification-bridge.js';
 import { createRealtimeInvalidator } from './socket-invalidation.js';
+
+vi.mock('../desktop/desktop-bridge.js', () => ({
+  desktopDismissPopups: vi.fn(async () => undefined),
+}));
+vi.mock('./notification-bridge.js', () => ({
+  notificationMessagesRead: vi.fn(),
+}));
 
 /** queryClient-шпион: фиксирует инвалидированные ключи; кэшей нет (ws-apply
  *  вернёт false — message_sent обязан дойти до коалесцированного рефеча). */
@@ -49,6 +58,7 @@ function flushWindows(): void {
 // предыдущего теста гасило бы инвалидацию следующего.
 afterEach(() => {
   resetRecentInvalidations();
+  vi.clearAllMocks();
 });
 
 describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () => {
@@ -148,16 +158,36 @@ describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () =>
     vi.useRealTimers();
   });
 
-  it('message_read СВОЙ — тишина (бейдж гасит успех POST /read)', () => {
+  it('message_read СВОЙ — сводка догоняет, watermark гасит попапы/тосты (#771)', () => {
     vi.useFakeTimers();
     useAuthStore.setState({
       user: { id: ME, displayName: 'Я', email: 'me@nodus.by', permissions: [] },
     });
     const { client, invalidateQueries } = fakeQueryClient();
     const invalidator = createRealtimeInvalidator(client as never);
+
+    // Без upToSeq/unreadCount точное число неизвестно — список и сводка перечитываются префиксом, лента нет.
     invalidator.handle(envelope('chat.message_read', { conversationId: CONV, userId: ME }));
     flushWindows();
-    expect(invalidateQueries).not.toHaveBeenCalled();
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ['chat', 'conversations'],
+    });
+    expect(invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ['chat', 'messages', CONV] });
+
+    vi.mocked(desktopDismissPopups).mockClear();
+    vi.mocked(notificationMessagesRead).mockClear();
+    invalidator.handle(
+      envelope('chat.message_read', {
+        conversationId: CONV,
+        userId: ME,
+        upToSeq: 7,
+        unreadCount: 0,
+      }),
+    );
+    flushWindows();
+    expect(desktopDismissPopups).toHaveBeenCalledWith(CONV, 7);
+    expect(notificationMessagesRead).toHaveBeenCalledWith({ conversationId: CONV, upToSeq: 7 });
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['chat', 'threadStates', CONV] });
     invalidator.dispose();
     vi.useRealTimers();
     useAuthStore.setState({ user: null });

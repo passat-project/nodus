@@ -61,6 +61,8 @@ pub(crate) struct ActivePopup {
     /// id попапа (messageId беседы / notificationId письма): дедуп повторов
     /// (#880) — повтор срочного с тем же id не создаёт второе окно.
     pub(crate) popup_id: String,
+    /// seq сообщения-причины (#771): гашение по watermark прочтения.
+    pub(crate) message_seq: Option<u64>,
     /// Фактическая высота окна (логические px): мини-UI измерил контент и
     /// прислал `popup_set_height`. Стек раскладывается по ЭТИМ высотам —
     /// никаких захардкоженных «88/124», которые разъезжаются с ui-scale.
@@ -165,6 +167,7 @@ fn payload_to_json(payload: &PopupPayload, theme: &str) -> serde_json::Value {
         "avatarUrl": payload.avatar_url,
         "preview": payload.preview,
         "previewAttachment": payload.preview_attachment.unwrap_or(false),
+        "messageSeq": payload.message_seq,
         "urgent": payload.urgent,
         "canReply": payload.can_reply,
         // Длительность таяния — из того же конфига, что и таймер закрытия
@@ -193,6 +196,7 @@ pub(crate) fn show(app: &AppHandle, payload: crate::bridge::PopupPayload) {
     let dismiss_key = payload.dismiss_key().to_string();
     let urgent = payload.urgent;
     let popup_id = payload.id.clone();
+    let message_seq = payload.message_seq;
     log::info!(
         "popups::show: id={} dismissKey={} urgent={}",
         payload.id,
@@ -240,6 +244,7 @@ pub(crate) fn show(app: &AppHandle, payload: crate::bridge::PopupPayload) {
             dismiss_key,
             urgent,
             popup_id,
+            message_seq,
             fade: FadePolicy::new(activity::monotonic_ms()),
             height: POPUP_H,
             hover: false,
@@ -594,13 +599,18 @@ pub fn on_popup_destroyed(app: &AppHandle, label: &str) {
 /// Погасить попапы источника: портал зовёт при открытии беседы ИЛИ письма
 /// (#618) — ключ один и тот же (модель Telegram unlinkHistory: открыл
 /// источник, его уведомления больше не висят).
-pub fn dismiss_for_target(app: &AppHandle, key: &str) {
+///
+/// #771: `up_to_seq` — прочтение на другом устройстве. Гасим только попапы
+/// сообщений `seq <= upToSeq`; более новое непрочитанное остаётся. `None` —
+/// прежнее поведение (открыл источник — гаснет вся беседа).
+pub fn dismiss_for_target(app: &AppHandle, key: &str, up_to_seq: Option<u64>) {
     let labels: Vec<String> = {
         let mut s = stack(app);
-        s.pending.retain(|p| p.dismiss_key() != key);
+        s.pending
+            .retain(|p| !dismissable_payload(p, key, up_to_seq));
         s.active
             .iter()
-            .filter(|p| p.dismiss_key == key)
+            .filter(|p| dismissable_active(p, key, up_to_seq))
             .map(|p| p.label.clone())
             .collect()
     };
@@ -609,6 +619,25 @@ pub fn dismiss_for_target(app: &AppHandle, key: &str) {
             let _ = w.close();
         }
     }
+}
+
+/// Попап источника подпадает под гашение (#771): без watermark — все, с
+/// watermark — только сообщения не новее него. Попап без seq (письмо/старое
+/// событие) при явном watermark не гасим: «более новое» неизвестно.
+fn dismissable_payload(p: &PopupPayload, key: &str, up_to_seq: Option<u64>) -> bool {
+    p.dismiss_key() == key
+        && match up_to_seq {
+            None => true,
+            Some(limit) => p.message_seq.is_some_and(|seq| seq <= limit),
+        }
+}
+
+fn dismissable_active(p: &ActivePopup, key: &str, up_to_seq: Option<u64>) -> bool {
+    p.dismiss_key == key
+        && match up_to_seq {
+            None => true,
+            Some(limit) => p.message_seq.is_some_and(|seq| seq <= limit),
+        }
 }
 
 /// «Скрыть все»: закрыть стек и очередь (бейджи не трогаем — их ведёт портал).
@@ -880,6 +909,7 @@ mod tests {
             preview_attachment: None,
             urgent: false,
             can_reply: true,
+            message_seq: None,
             download: None,
         }
     }
@@ -905,6 +935,7 @@ mod tests {
                 dismiss_key: format!("conv-{k}"),
                 urgent: false,
                 popup_id: format!("m-{k}"),
+                message_seq: None,
                 fade: FadePolicy::new(0),
                 height: POPUP_H,
                 hover: false,
@@ -971,6 +1002,51 @@ mod tests {
         s.pending.push_back(payload("m2", "conv-2"));
         s.pending.retain(|p| p.dismiss_key() != "conv-1");
         assert_eq!(s.pending.pop_front().map(|p| p.id), Some("m2".into()));
+    }
+
+    #[test]
+    fn гашение_по_seq_не_трогает_новые() {
+        let mut s = PopupStack::default();
+        let mut old = payload("m1", "conv-1");
+        old.message_seq = Some(3);
+        let mut new = payload("m2", "conv-1");
+        new.message_seq = Some(7);
+        let mut other = payload("m3", "conv-2");
+        other.message_seq = Some(2);
+        s.pending.push_back(old);
+        s.pending.push_back(new);
+        s.pending.push_back(other);
+
+        // Watermark 5: старый попап беседы гаснет, новый и чужая беседа — нет.
+        s.pending
+            .retain(|p| !dismissable_payload(p, "conv-1", Some(5)));
+        assert_eq!(
+            s.pending.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            vec!["m2", "m3"]
+        );
+
+        // Без watermark — прежнее поведение: вся беседа.
+        s.pending
+            .retain(|p| !dismissable_payload(p, "conv-1", None));
+        assert_eq!(s.pending.len(), 1);
+
+        // Активный попап: тот же фильтр по seq.
+        occupy(&mut s, 2);
+        s.active[0].dismiss_key = "conv-x".into();
+        s.active[1].dismiss_key = "conv-x".into();
+        s.active[0].message_seq = Some(2);
+        s.active[1].message_seq = Some(9);
+        let kept: Vec<&str> = s
+            .active
+            .iter()
+            .filter(|p| !dismissable_active(p, "conv-x", Some(5)))
+            .map(|p| p.label.as_str())
+            .collect();
+        assert_eq!(
+            kept,
+            vec!["popup-1"],
+            "попап с seq 2 гаснет, seq 9 остаётся"
+        );
     }
 
     /** Письмо (#618): ключ гашения попапов — letterId, чат не задет. */
@@ -1051,6 +1127,7 @@ mod tests {
             avatar_url: None,
             preview: String::new(),
             preview_attachment: None,
+            message_seq: None,
             urgent: false,
             can_reply: false,
             download: Some(crate::bridge::PopupDownload {

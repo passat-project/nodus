@@ -20,6 +20,8 @@ export interface CreatedNotificationRow {
   priority: string;
   kind: string;
   source_id: string;
+  /** seq сообщения-источника (#771): в снимок как `messageSeq`. */
+  source_seq?: bigint;
   conversation_id: string | null;
   conversation_title: string | null;
   message_id: string | null;
@@ -49,10 +51,22 @@ export async function dispatchCreatedNotifications(opts: {
   actorId: string | null;
   actorName: string | null;
   sourceType?: NotificationSnapshot['sourceType'];
+  /** Момент правки источника (#771): маркер «это событие о правке». */
+  sourceUpdatedAt?: string;
   aggregateId: string;
 }): Promise<string[]> {
-  const { tx, created, service, repo, eventBus, actorId, actorName, sourceType, aggregateId } =
-    opts;
+  const {
+    tx,
+    created,
+    service,
+    repo,
+    eventBus,
+    actorId,
+    actorName,
+    sourceType,
+    sourceUpdatedAt,
+    aggregateId,
+  } = opts;
   if (created.length === 0) return [];
 
   // #1142/#1278: DND проверяем одним батчем (фолбэк на `shouldDeliver` для лёгких unit-моков).
@@ -78,6 +92,10 @@ export async function dispatchCreatedNotifications(opts: {
         messageId: row.message_id,
         threadRootId: row.thread_root_id,
         preview: row.preview,
+        ...(row.conversation_id !== null && row.source_seq !== undefined
+          ? { messageSeq: Number(row.source_seq) }
+          : {}),
+        ...(sourceUpdatedAt ? { sourceUpdatedAt } : {}),
         actorName,
         silent: !deliverFlags[0],
       },
@@ -102,13 +120,21 @@ export async function dispatchCreatedNotifications(opts: {
     );
   }
 
-  const shared = extractUniformShared(created, sourceType, actorName);
+  const shared = extractUniformShared(created, sourceType, actorName, sourceUpdatedAt);
   for (let offset = 0; offset < created.length; offset += NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS) {
     const sliceRows = created.slice(offset, offset + NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS);
     const sliceFlags = deliverFlags.slice(offset, offset + NOTIFICATION_DISPATCH_BATCH_MAX_ITEMS);
     const payload = shared
       ? buildCompactBatchPayload(shared, sliceRows, sliceFlags)
-      : { items: buildLegacyBatchItems(sliceRows, sliceFlags, sourceType, actorName) };
+      : {
+          items: buildLegacyBatchItems(
+            sliceRows,
+            sliceFlags,
+            sourceType,
+            actorName,
+            sourceUpdatedAt,
+          ),
+        };
     await eventBus.emit(
       tx,
       NOTIFICATION_EVENTS.DISPATCH_BATCH,
@@ -126,6 +152,7 @@ function buildLegacyBatchItems(
   deliverFlags: ReadonlyArray<boolean>,
   sourceType: NotificationSnapshot['sourceType'] | undefined,
   actorName: string | null,
+  sourceUpdatedAt: string | undefined,
 ): NotificationDispatchPayload[] {
   return rows.map((row, idx) => ({
     snapshot: {
@@ -140,6 +167,10 @@ function buildLegacyBatchItems(
       messageId: row.message_id,
       threadRootId: row.thread_root_id,
       preview: row.preview,
+      ...(row.conversation_id !== null && row.source_seq !== undefined
+        ? { messageSeq: Number(row.source_seq) }
+        : {}),
+      ...(sourceUpdatedAt ? { sourceUpdatedAt } : {}),
       actorName,
       silent: !deliverFlags[idx],
     },
@@ -156,6 +187,7 @@ function extractUniformShared(
   created: ReadonlyArray<CreatedNotificationRow>,
   sourceType: NotificationSnapshot['sourceType'] | undefined,
   actorName: string | null,
+  sourceUpdatedAt: string | undefined,
 ): NotificationBatchSharedSnapshot | null {
   const first = created[0];
   if (!first) return null;
@@ -167,7 +199,8 @@ function extractUniformShared(
       row.conversation_title !== first.conversation_title ||
       row.message_id !== first.message_id ||
       row.thread_root_id !== first.thread_root_id ||
-      row.preview !== first.preview
+      row.preview !== first.preview ||
+      row.source_seq !== first.source_seq
     ) {
       return null;
     }
@@ -180,6 +213,10 @@ function extractUniformShared(
     messageId: first.message_id,
     threadRootId: first.thread_root_id,
     preview: first.preview,
+    ...(first.conversation_id !== null && first.source_seq !== undefined
+      ? { messageSeq: Number(first.source_seq) }
+      : {}),
+    ...(sourceUpdatedAt ? { sourceUpdatedAt } : {}),
     actorName,
   };
 }

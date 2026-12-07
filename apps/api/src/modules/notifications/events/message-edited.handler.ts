@@ -16,6 +16,8 @@ interface MessageEditedPayload {
   authorId?: string;
   text?: string;
   seq?: number;
+  /** Момент правки (#771): прочитанное после него не уведомляем. */
+  editedAt?: string;
   /** Ответ треда (#974): правка уходит только наблюдателям обсуждения. */
   threadRootId?: string | null;
   /** Дифф упоминаний правки (#239): пусто у событий до #239. */
@@ -74,6 +76,7 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
           authorId: payload.authorId,
           text: payload.text ?? '',
           seq: payload.seq,
+          ...(payload.editedAt ? { editedAt: payload.editedAt } : {}),
           threadRootId: payload.threadRootId ?? null,
           mentionedUserIds: payload.mentionedUserIds ?? [],
           previousMentionedUserIds: payload.previousMentionedUserIds ?? [],
@@ -101,6 +104,7 @@ export class MessageEditedHandler implements DomainEventHandler<MessageEditedPay
         eventBus: this.eventBus,
         actorId: payload.authorId!,
         actorName,
+        sourceUpdatedAt: payload.editedAt,
         aggregateId: payload.messageId!,
       });
     });

@@ -70,6 +70,8 @@ describe('MessagesService.readConversation: область квитанции (#
         upToSeq: 4,
         threadRootId: null,
         readAt: readAt.toISOString(),
+        unreadCount: 0,
+        lastSeq: 10,
       },
       { actorId: ME, aggregateType: 'conversation', aggregateId: CONV },
     );
@@ -92,6 +94,8 @@ describe('MessagesService.readConversation: область квитанции (#
         upToSeq: 9,
         threadRootId: ROOT,
         readAt: readAt.toISOString(),
+        unreadCount: 0,
+        lastSeq: 10,
       },
       { actorId: ME, aggregateType: 'conversation', aggregateId: CONV },
     );
@@ -116,6 +120,8 @@ describe('MessagesService.readConversation: область квитанции (#
         upToSeq: 9,
         threadRootId: ROOT,
         readAt: '2026-09-25T12:00:00.000Z',
+        unreadCount: 0,
+        lastSeq: 10,
       },
       { actorId: ME, aggregateType: 'conversation', aggregateId: CONV },
     );

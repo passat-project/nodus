@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   CHAT_EVENTS,
   CORRESPONDENCE_EVENTS,
@@ -15,8 +15,15 @@ import {
 } from '@nodus/contracts';
 
 import { tasksKeys } from '../api/tasks-keys.js';
-import { DOMAIN_EVENTS, isFirstDelivery } from './socket-client.js';
+import { notificationRead } from './notification-bridge.js';
+import { DOMAIN_EVENTS, dispatchNotification, isFirstDelivery } from './socket-client.js';
 import { createRealtimeInvalidator } from './socket-invalidation.js';
+
+vi.mock('./notification-bridge.js', () => ({
+  notificationDispatched: vi.fn(),
+  notificationRead: vi.fn(),
+  notificationMessagesRead: vi.fn(),
+}));
 
 /**
  * Дедуп доставки message_sent (#254): gateway fanout шлёт событие и в
@@ -196,5 +203,21 @@ describe('DOMAIN_EVENTS: ловушка «событие роутера без �
     expect(routerKeysFor(CUSTOM_FIELD_EVENTS.FORMULA_CHANGED)).toContainEqual(
       tasksKeys.detail(HOST_ID),
     );
+  });
+});
+
+describe('dispatchNotification: notification.read (#771)', () => {
+  it('пробрасывает только строковые id для точечного гашения тостов', () => {
+    dispatchNotification({
+      type: 'notification.read',
+      seq: 1,
+      ts: '2026-12-01T00:00:00.000Z',
+      payload: {
+        userId: OTHER,
+        sourceId: 'src-1',
+        notificationIds: ['n1', 42, null, 'n2'],
+      },
+    });
+    expect(notificationRead).toHaveBeenCalledWith(OTHER, 'src-1', ['n1', 'n2']);
   });
 });

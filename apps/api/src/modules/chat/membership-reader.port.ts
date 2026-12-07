@@ -10,6 +10,13 @@ export interface ChatMemberState {
   userId: string;
   /** Звук выключен: ярус понижается до background (ADR-0016 §3). */
   muted: boolean;
+  /** Курсор беседы (бейдж непрочитанного, #771): уведомление о сообщении
+   *  с `seq <= lastReadSeq` не создаётся — прочтено на любом устройстве.
+   *  Нет поля (старые реализации порта/фикстуры) — считаем непрочитанным. */
+  lastReadSeq?: number;
+  /** Момент последнего продвижения курсора; правка после прочтения не
+   *  уведомляет (`lastReadAt >= editedAt`). */
+  lastReadAt?: string | null;
 }
 
 export interface ChatConversationState {

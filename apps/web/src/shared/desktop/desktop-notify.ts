@@ -11,6 +11,7 @@ import { isUserActive } from '../attention/attention-store.js';
 import { isModalLayerOpen } from '../attention/modal-layers.js';
 import { withoutPatronymic } from '../lib/format.js';
 import { chatKeys } from '../chat/chat-keys.js';
+import { cachedConversation } from '../chat/chat-queries.js';
 import { getOpenConversation } from '../chat/open-conversation.js';
 import { isOpenThreadMatch } from '../chat/open-thread.js';
 import { threadNotifyAllowed } from '../chat/thread-notify-gate.js';
@@ -62,6 +63,13 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
   const meId = useAuthStore.getState().user?.id ?? null;
   if (incoming.author.id === meId) {
     record(ids, 'own');
+    return;
+  }
+  // #771: сообщение уже прочитано на этом/другом устройстве (read-событие
+  // обогнало live-путь) — попап не показываем. Кэша беседы нет — не гадаем.
+  const cached = cachedConversation(queryClient, conversationId);
+  if (cached && (cached.myLastReadSeq ?? 0) >= incoming.seq) {
+    record(ids, 'read');
     return;
   }
 
@@ -154,6 +162,7 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
       avatarUrl: resolveAvatarUrl(incoming.author.avatarUrl),
       preview: heading.byline ? ui.desktop.popupByline(heading.byline, preview) : preview,
       previewAttachment,
+      messageSeq: incoming.seq,
       urgent,
       canReply: true,
     })

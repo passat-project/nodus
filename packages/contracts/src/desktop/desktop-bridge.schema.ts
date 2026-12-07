@@ -78,6 +78,9 @@ export const popupPayloadSchema = z
     preview: z.string().max(500),
     /** Превью — метка вложения («Фотография», #254): попап красит её акцентом. */
     previewAttachment: z.boolean().optional(),
+    /** seq сообщения-причины (#771): оболочка гасит попапы с `seq <= upToSeq`
+     *  при прочтении беседы на другом устройстве, более новые не трогает. */
+    messageSeq: z.number().int().min(0).optional(),
     /** Важное (ADR-0016): попап висит до реакции, мигание критичное. */
     urgent: z.boolean(),
     /** Разрешён ли быстрый ответ из попапа (только личные/групповые беседы). */
@@ -97,6 +100,7 @@ export const POPUP_DIAGNOSTIC_REASONS = [
   'not_shell',
   'invalid_payload',
   'own',
+  'read',
   'not_active',
   'looking',
   'muted',

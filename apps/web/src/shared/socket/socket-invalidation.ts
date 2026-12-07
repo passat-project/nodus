@@ -37,6 +37,7 @@ import { pushCustomFieldKeys } from './custom-fields-invalidation.js';
 import { createEchoBatcher, isOwnEvent, type EchoAwareBatcher } from './echo-batcher.js';
 import { pushHomeKeys } from './home-invalidation.js';
 import { pushNodeKindKeys } from './node-kinds-invalidation.js';
+import { syncOwnRead } from './read-sync.js';
 import { pushProjectKeys } from './project-invalidation.js';
 import { pushTaskKeys } from './task-invalidation.js';
 import { pushWorkflowKeys } from './workflow-invalidation.js';
@@ -243,12 +244,13 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           return;
         }
         case 'chat.message_read': {
-          // Шторм квитанций (аудит #123): чужое прочтение патчит readBy автора
-          // ЛОКАЛЬНО (ws-apply) — без рефеча ленты и БЕЗ инвалидации списка
-          // бесед/состояний (свой бейдж гасит успех собственного POST /read,
-          // точки трэдов — тоже). Нет кэша для патча — прежние инвалидации.
+          // Чужое прочтение патчит readBy без рефеча (#123); своё — догон бейджа/сводки (#771).
           const applied = applyReadEvent(queryClient, payload as never);
-          if (!applied) {
+          const own = payload.userId === useAuthStore.getState().user?.id;
+          if (own && conversationId && typeof payload.upToSeq === 'number') {
+            syncOwnRead(conversationId, payload.upToSeq);
+            push(batcher, conversationId, 'states');
+          } else if (!applied) {
             push(batcher, conversationId, 'messages');
             push(batcher, conversationId, 'states');
           }

@@ -435,7 +435,9 @@ TTL/автоудаление сообщений — вне продукта на
 `chat.member_added` · `chat.member_removed` (#186) ·
 `chat.member_role_changed` (#186) · `chat.message_sent`
 (+`thread_created` первым ответом) · `chat.message_edited` ·
-`chat.message_deleted` (payload.obliterated) · `chat.message_read` (upToSeq) ·
+`chat.message_deleted` (payload.obliterated) · `chat.message_read` (upToSeq —
+галкам; unreadCount — точный личный остаток, уходит только в user-комнату
+читателя для его устройств, #771) ·
 `chat.message_pinned` / `chat.message_unpinned` · `chat.reaction_added` /
 `chat.reaction_removed` · `chat.attachment_updated` (мост `file.version_created`
 → беседы с вложением; подписка `events/file-version.handler.ts`, #182 — версия

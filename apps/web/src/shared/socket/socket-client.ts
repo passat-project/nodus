@@ -189,6 +189,7 @@ export function connectChatSocket(queryClient: QueryClient): void {
     void queryClient.invalidateQueries({ queryKey: chatKeys.conversations() });
     for (const conversationId of joinedConversations) {
       void queryClient.invalidateQueries({ queryKey: chatKeys.messages(conversationId) });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.threadStates(conversationId) });
       emitJoin(conversationId);
     }
     void queryClient.invalidateQueries({ queryKey: ['notifications'] });
@@ -336,9 +337,8 @@ export function isFirstDelivery(payload: unknown): boolean {
   return true;
 }
 
-/** Будила журнала (#100): тосты/гашение — через мост в фичу. */ function dispatchNotification(
-  envelope: RealtimeEnvelope,
-): void {
+/** Будила журнала (#100): тосты/гашение — через мост в фичу. */
+export function dispatchNotification(envelope: RealtimeEnvelope): void {
   const payload = (envelope.payload ?? {}) as Record<string, unknown>;
   if (envelope.type === 'notification.dispatch_requested') {
     const snapshot = payload.snapshot as Record<string, unknown> | null;
@@ -352,7 +352,10 @@ export function isFirstDelivery(payload: unknown): boolean {
   }
   if (envelope.type === 'notification.read') {
     if (typeof payload.userId === 'string') {
-      notificationRead(payload.userId, (payload.sourceId as string | null) ?? null);
+      const ids = Array.isArray(payload.notificationIds)
+        ? payload.notificationIds.filter((id): id is string => typeof id === 'string')
+        : null;
+      notificationRead(payload.userId, (payload.sourceId as string | null) ?? null, ids);
     }
   }
 }

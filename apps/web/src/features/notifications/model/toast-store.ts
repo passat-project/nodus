@@ -41,6 +41,9 @@ export interface PersonalToast {
   count: number;
   attempt: number;
   addedAt: number;
+  /** Максимальный `messageSeq` среди схлопнутых сообщений пачки (#771):
+   *  прочтение до более раннего seq не гасит тост с непрочитанным хвостом. */
+  maxMessageSeq?: number;
 }
 
 interface NotificationsToastState {
@@ -56,6 +59,11 @@ interface NotificationsToastState {
 
   push: (snapshot: NotificationSnapshot, attempt: number) => void;
   dismissPersonal: (key: string) => void;
+  /** Прочтение беседы на другом устройстве (#771): гасим тосты-сообщения до
+   *  watermark; без `messageSeq` (старый сервер) не гадаем — живёт TTL. */
+  dismissForRead: (conversationId: string, upToSeq: number) => void;
+  /** Одиночное уведомление прочитано (клик/другое устройство). */
+  dismissByNotificationIds: (notificationIds: readonly string[]) => void;
   clearPersonal: () => void;
   dismissActions: () => void;
   /** Синхронизация сводной карточки с журналом (#616): внимание угасло —
@@ -171,25 +179,49 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
       // свежие данные: иначе две смены срока за 60 с дают «+1» со старым сроком.
       const refreshSnapshot = !CHAT_NEW_MESSAGE_KINDS.has(snapshot.kind);
       set({
-        personal: state.personal.map((t) =>
-          t === existing
-            ? {
-                ...t,
-                snapshot: refreshSnapshot ? snapshot : t.snapshot,
-                count: t.count + 1,
-                addedAt: now,
-              }
-            : t,
-        ),
+        personal: state.personal.map((t) => {
+          if (t !== existing) return t;
+          const prevMax = t.maxMessageSeq ?? t.snapshot.messageSeq;
+          const maxMessageSeq =
+            prevMax !== undefined && snapshot.messageSeq !== undefined
+              ? Math.max(prevMax, snapshot.messageSeq)
+              : (snapshot.messageSeq ?? prevMax);
+          return {
+            ...t,
+            snapshot: refreshSnapshot ? snapshot : t.snapshot,
+            count: t.count + 1,
+            addedAt: now,
+            maxMessageSeq,
+          };
+        }),
       });
       return;
     }
-    const personal = [...state.personal, { key, snapshot, count: 1, attempt, addedAt: now }];
+    const personal = [
+      ...state.personal,
+      { key, snapshot, count: 1, attempt, addedAt: now, maxMessageSeq: snapshot.messageSeq },
+    ];
     // F2: кап 4 видимых — старейшее вытесняется.
     set({ personal: personal.slice(Math.max(0, personal.length - PERSONAL_TOAST_CAP)) });
   },
 
   dismissPersonal: (key) => set((s) => ({ personal: s.personal.filter((t) => t.key !== key) })),
+  dismissForRead: (conversationId, upToSeq) =>
+    set((s) => ({
+      personal: s.personal.filter((t) => {
+        const seq = t.maxMessageSeq ?? t.snapshot.messageSeq;
+        return !(
+          t.snapshot.conversationId === conversationId &&
+          seq !== undefined &&
+          seq <= upToSeq
+        );
+      }),
+    })),
+  dismissByNotificationIds: (notificationIds) => {
+    if (notificationIds.length === 0) return;
+    const ids = new Set(notificationIds);
+    set((s) => ({ personal: s.personal.filter((t) => !ids.has(t.snapshot.notificationId)) }));
+  },
   clearPersonal: () => set({ personal: [] }),
   dismissActions: () => set({ actions: { count: 0, latest: null } }),
   syncWithAttention: (attention) => {

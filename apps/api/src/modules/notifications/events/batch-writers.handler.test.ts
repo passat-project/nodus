@@ -21,6 +21,7 @@ describe('MailNotificationWriter и TaskNotificationWriter: пакетный fan
         priority: 'urgent',
         kind: 'letter.arrived',
         source_id: SOURCE_ID,
+        source_seq: 0n,
         conversation_id: null,
         conversation_title: null,
         message_id: null,
@@ -34,6 +35,7 @@ describe('MailNotificationWriter и TaskNotificationWriter: пакетный fan
         priority: 'medium',
         kind: 'letter.arrived',
         source_id: SOURCE_ID,
+        source_seq: 0n,
         conversation_id: null,
         conversation_title: null,
         message_id: null,
@@ -46,7 +48,7 @@ describe('MailNotificationWriter и TaskNotificationWriter: пакетный fan
       recordDeliveriesBatch: vi.fn(async () => undefined),
     };
     const txRunner = { run: vi.fn((cb: (tx: string) => unknown) => cb(TX)) };
-    const eventBus = { emit: vi.fn(async () => undefined) };
+    const eventBus = { emit: vi.fn() };
     const featureFlags = { isEnabled: vi.fn(async () => true) };
     const membership = { holdersOf: vi.fn(async () => [{ id: U1 }, { id: U2 }]) };
     const notifications = {
@@ -103,6 +105,9 @@ describe('MailNotificationWriter и TaskNotificationWriter: пакетный fan
       }),
       expect.objectContaining({ aggregateType: 'notification', aggregateId: SOURCE_ID }),
     );
+    // #771: у письма нет seq сообщения — messageSeq не подставляем (0 глушил бы тосты).
+    const batchPayload = eventBus.emit.mock.calls[0]![2] as { shared: Record<string, unknown> };
+    expect(batchPayload.shared).not.toHaveProperty('messageSeq');
     expect(repeats.enqueue).toHaveBeenCalledWith(created[0]!.id);
   });
 
@@ -140,7 +145,7 @@ describe('MailNotificationWriter и TaskNotificationWriter: пакетный fan
       recordDeliveriesBatch: vi.fn(async () => undefined),
     };
     const txRunner = { run: vi.fn((cb: (tx: string) => unknown) => cb(TX)) };
-    const eventBus = { emit: vi.fn(async () => undefined) };
+    const eventBus = { emit: vi.fn() };
     const featureFlags = { isEnabled: vi.fn(async () => true) };
     const notifications = {
       shouldDeliver: vi.fn(async () => true),
