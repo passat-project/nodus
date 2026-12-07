@@ -6,8 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CreationForm } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-/** Полный цикл окна создания через TaskCreateHost: закрытие и успешное
- *  создание не должны переносить данные в следующее открытие (#1279). */
+/** Acceptance полного цикла через TaskCreateHost: закрытие и успешное
+ *  создание не переносят данные в следующее открытие (#1279). Механическую
+ *  регрессию (новый экземпляр окна на каждое открытие) ловит
+ *  `task-create-host-key.test.tsx` — на старом хосте он красный; jsdom не
+ *  воспроизводит тайминг Tiptap/Radix, поэтому этот файл — пользовательский
+ *  контракт, а не red-тест бага. */
 
 const h = vi.hoisted(() => {
   const creationForm: CreationForm = {
@@ -87,7 +91,7 @@ function setDescription(next: string): void {
   });
 }
 
-describe('TaskCreateHost — чистое окно при переоткрытии (#1279)', () => {
+describe('TaskCreateHost — acceptance переоткрытия (#1279)', () => {
   beforeEach(() => {
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     h.prefill = { values: {}, version: 0 };
