@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- сценарии приглашений #101 и обязательных атрибутов #815 живут в одном наборе моков сервиса */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DIRECTORY_EVENTS,
@@ -27,6 +28,18 @@ const DTO: CreateInvitationDto = {
 };
 
 const RAW_TOKEN = 'raw-token-'.padEnd(64, 'x');
+
+const REQUIRED_FIELD = {
+  id: 'field-required-1',
+  name: 'Юридическая должность',
+  requiredOnInvite: true,
+  bindings: {
+    processTypeIds: [],
+    projectTypeIds: [],
+    nodeKindIds: [],
+    employeeCard: true,
+  },
+};
 
 function tokenEntry(overrides: Record<string, unknown> = {}) {
   return {
@@ -82,6 +95,11 @@ describe('InvitationsService (админ, #101)', () => {
   };
   const managers = { recomputeUsers: vi.fn() };
   const guard = { assertEffectiveRolesHeld: vi.fn() };
+  const fields = {
+    lockRegistry: vi.fn(),
+    prepareUpdate: vi.fn(async () => ({ next: {}, changes: [] })),
+    definitions: vi.fn(),
+  };
   const tx = { run: vi.fn(async (fn: (client: unknown) => unknown) => fn({})) };
 
   let service: InvitationsService;
@@ -89,6 +107,7 @@ describe('InvitationsService (админ, #101)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     tx.run.mockImplementation(async (fn: (client: unknown) => unknown) => fn({}));
+    fields.definitions.mockResolvedValue([]);
     service = new InvitationsService(
       invitations as never,
       users as never,
@@ -98,6 +117,7 @@ describe('InvitationsService (админ, #101)', () => {
       references as never,
       managers as never,
       guard as never,
+      fields as never,
     );
   });
 
@@ -161,6 +181,59 @@ describe('InvitationsService (админ, #101)', () => {
       const expires = new Date(result.expiresAt).getTime();
       expect(expires - Date.now()).toBeGreaterThan(INVITE_TTL_MS - 5_000);
     });
+
+    it('обязательный атрибут не заполнен → 422 CUSTOM_FIELD_REQUIRED со списком', async () => {
+      users.emailExists.mockResolvedValue(false);
+      fields.definitions.mockResolvedValue([REQUIRED_FIELD]);
+      fields.prepareUpdate.mockResolvedValue({ next: {}, changes: [] });
+
+      await expect(service.createInvitation(DTO, ACTOR)).rejects.toMatchObject({
+        code: ErrorCode.CUSTOM_FIELD_REQUIRED,
+        httpStatus: 422,
+        details: {
+          fields: [{ fieldId: REQUIRED_FIELD.id, name: REQUIRED_FIELD.name }],
+        },
+      });
+      expect(users.create).not.toHaveBeenCalled();
+    });
+
+    it('значения обязательных атрибутов уходят в карточку приглашённого', async () => {
+      users.emailExists.mockResolvedValue(false);
+      users.create.mockResolvedValue({ id: 'user-1', email: DTO.email });
+      invitations.createToken.mockResolvedValue({
+        id: 'token-1',
+        userId: 'user-1',
+        expiresAt: new Date(Date.now() + INVITE_TTL_MS),
+      });
+      fields.definitions.mockResolvedValue([REQUIRED_FIELD]);
+      fields.prepareUpdate.mockResolvedValue({
+        next: { [REQUIRED_FIELD.id]: 'Ведущий юрист' },
+        changes: [],
+      });
+
+      await service.createInvitation(
+        { ...DTO, customFields: { [REQUIRED_FIELD.id]: 'Ведущий юрист' } },
+        ACTOR,
+      );
+
+      expect(fields.lockRegistry).toHaveBeenCalled();
+      expect(fields.prepareUpdate).toHaveBeenCalledWith(
+        {
+          current: {},
+          patch: { [REQUIRED_FIELD.id]: 'Ведущий юрист' },
+          actor: ACTOR,
+          target: { kind: 'employee' },
+        },
+        expect.anything(),
+      );
+      expect(users.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          customFields: { [REQUIRED_FIELD.id]: 'Ведущий юрист' },
+        }),
+        expect.anything(),
+      );
+    });
+
     it('гонка уникального email (P2002) → DIRECTORY_EMAIL_TAKEN', async () => {
       users.emailExists.mockResolvedValue(false);
       users.create.mockRejectedValue(Object.assign(new Error('unique'), { code: 'P2002' }));

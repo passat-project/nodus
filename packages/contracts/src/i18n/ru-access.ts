@@ -68,7 +68,7 @@ export const accessStrings = {
   membersEmpty: 'В роли пока никого нет',
   tabUsers: 'Сотрудники',
   tabDepartments: 'Подразделения',
-  searchPlaceholder: 'Поиск…',
+  searchPlaceholder: 'Поиск',
   notFound: 'Никого не нашли',
   membersCount: (users: number, departments: number): string => {
     const parts: string[] = [];

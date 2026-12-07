@@ -3,6 +3,10 @@ import type { ChatMessageReadPayload, ConversationListItem, Paginated } from '@n
 
 import { chatKeys } from './chat-keys.js';
 
+/** Патчи списка бесед по read-событиям: чужие галки и своё прочтение с
+ *  другого устройства (#771) — одна ответственность (I5). */
+export { applyOwnReadEvent } from './read-receipt-cache.js';
+
 /** Патч списка бесед после чужой квитанции (#799): у СВОЕГО последнего
  *  сообщения, покрытого upToSeq и ещё не прочитанного, выставляем readAt —
  *  галка в строке списка становится «прочитано» без рефетча. readAt — момент

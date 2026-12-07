@@ -106,7 +106,7 @@ export const customFieldsStrings = {
   page: {
     title: 'Атрибуты',
     moduleFilter: 'Модуль',
-    searchPlaceholder: 'Поиск атрибута…',
+    searchPlaceholder: 'Поиск атрибута',
     empty: 'Атрибутов пока нет',
     emptySearch: 'Ничего не нашлось',
     /** Фильтр «Глобальные» без результатов. */
@@ -204,6 +204,9 @@ export const customFieldsStrings = {
     /** Цвет варианта (Р6 #631): палитра-точка. */
     optionColor: 'Цвет варианта',
     optionNoColor: 'Без цвета',
+    /** #815: секция приглашения в окне атрибута — только у карточки сотрудника. */
+    inviteSection: 'Приглашение сотрудника',
+    requiredOnInvite: 'Обязательный атрибут',
     defaultValue: 'Значение по умолчанию',
     defaultNone: 'Нет',
     defaultStatic: 'Значение',
@@ -313,6 +316,8 @@ export const customFieldsStrings = {
     /** Счётчик в карточке сотрудника не поддерживаем (#814). */
     counterEmployee: 'Счётчик нельзя использовать в карточке сотрудника',
   },
+  /** #815: обязательный при приглашении атрибут не заполнен. */
+  requiredField: 'Обязательное поле',
   /** Причины отказа сервера в значениях (details.issues[].reason). */
   issues: {
     unknown: 'Атрибут не найден — возможно, его удалили',

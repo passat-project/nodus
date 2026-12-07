@@ -108,6 +108,8 @@ describe.skipIf(!process.env.DATABASE_URL)(
 
     afterAll(async () => {
       if (fx) {
+        // Гасим фоновый outbox до удаления проектов (защита от deadlock на teardown).
+        await fx.quiesce();
         const { alice: a, bob: b, carol: c, dave: d } = fx.users;
         const userIds = [a.id, b.id, c.id, d.id];
         const projects = await fx.prisma.project.findMany({

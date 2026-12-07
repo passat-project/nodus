@@ -1,9 +1,10 @@
 import { z } from 'zod';
 
 /**
- * Подразделения (directory.Department) — дерево оргструктуры.
- * kind=management — управленческая структура (по ней работают БП и задачи);
- * kind=legal — юридическая (трудовая книжка; эпик M2 #18: структуры расходятся).
+ * Подразделения (directory.Department) — дерево управленческой оргструктуры
+ * (по ней работают БП и задачи). Юридические справочники удалены миграцией
+ * #1060: `kind=legal` остаётся legacy-значением enum в ответных схемах, в
+ * запросах (создание, дерево) отклоняется.
  * У подразделения — руководитель (headId) и ЗАМЕСТИТЕЛИ (связь
  * `department_deputies`, #817): несколько человек, порядок — порядок добавления.
  */
@@ -52,19 +53,20 @@ export interface DepartmentNode extends Department {
 }
 
 /**
- * Запрос дерева оргструктуры (UI «Подразделения», #84): какая из пары
- * структур (kind) нужна; ответ — лес корней DepartmentNode (children рекурсивно).
- * Бэкенд: GET /api/v1/directory/departments/tree?kind=…
+ * Запрос дерева оргструктуры (UI «Подразделения», #84): управленческая
+ * структура. Юридические справочники удалены (#1060); `legal` — legacy в
+ * ответных схемах, но не в запросах.
  */
 export const departmentTreeQuerySchema = z.object({
-  kind: orgUnitKindSchema.default('management'),
+  kind: z.literal('management').default('management'),
 });
 
 export type DepartmentTreeQuery = z.infer<typeof departmentTreeQuerySchema>;
 
 export const createDepartmentSchema = z.object({
   name: z.string().trim().min(1).max(256),
-  kind: orgUnitKindSchema.default('management'),
+  /** Только управленческая структура: юридические справочники удалены (#1060). */
+  kind: z.literal('management').default('management'),
   parentId: z.uuid().nullable().default(null),
   headId: z.uuid().nullable().default(null),
   /** Ни одного: пустой массив — «без заместителей» (значение по умолчанию). */
@@ -86,10 +88,9 @@ export type CreateDepartmentDto = z.infer<typeof createDepartmentSchema>;
  * права подразделения считает только management-цепочка. Неизвестные ключи
  * zod отбрасывает.
  *
- * `parentId: null` у управленческого не-корня — не открепление в корень, а
- * ошибка (`DIRECTORY_DEPARTMENT_ROOT_FORBIDDEN`, 409): корень структуры один,
- * у главной карточки компании родителя нет вовсе (#982). Юридической
- * структуре можно — там корней несколько.
+ * `parentId: null` у не-корня — не открепление в корень, а ошибка
+ * (`DIRECTORY_DEPARTMENT_ROOT_FORBIDDEN`, 409): корень структуры один,
+ * у главной карточки компании родителя нет вовсе (#982).
  */
 export const updateDepartmentSchema = z
   .object({

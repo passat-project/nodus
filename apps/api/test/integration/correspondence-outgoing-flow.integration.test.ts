@@ -117,6 +117,8 @@ describe.skipIf(!process.env.DATABASE_URL)(
     afterAll(async () => {
       delete process.env.MAIL_SMTP_MODE;
       if (!c) return;
+      // Гасим фоновый outbox до ручного удаления писем/проектов (защита от deadlock на teardown).
+      await c.fx.quiesce();
       if (createdLetterIds.length > 0) {
         await c.fx.prisma.pressRound.deleteMany({
           where: { entityKind: 'letter', entityId: { in: createdLetterIds } },

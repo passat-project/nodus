@@ -178,47 +178,61 @@ function PeopleField({
     onChange(selected.includes(id) ? selected.filter((entry) => entry !== id) : [...selected, id]);
 
   return (
-    <div
-      className={cn(
-        'flex min-h-8 min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-input px-1.5 py-1',
-        invalid && 'border-danger',
-      )}
+    <PeoplePicker
+      selectedIds={selected}
+      multiple
+      ariaLabel={label}
+      onToggle={(id) => toggle(id)}
+      width="field"
     >
-      {selected.length === 0 ? (
-        <span className="px-1 text-xs text-muted-foreground">{ui.common.notSet}</span>
-      ) : (
-        selected.map((id) => (
-          <span
-            key={id}
-            className="flex items-center gap-1 rounded-md bg-accent py-0.5 pr-1 pl-0.5 text-xs"
-          >
-            <PersonAvatar
-              name={byId.get(id)?.displayName ?? ''}
-              avatarUrl={byId.get(id)?.avatarUrl ?? null}
-              className="size-4"
-            />
-            <span className="max-w-28 truncate">{byId.get(id)?.displayName ?? id}</span>
-            <AbsenceBadge userId={id} className="size-3" />
-            <button
-              type="button"
-              onClick={() => toggle(id)}
-              aria-label={`${ui.common.remove}: ${byId.get(id)?.displayName ?? ''}`}
-              className="rounded-sm text-muted-foreground hover:text-foreground"
+      {/* Поле-триггер не притворяется кнопкой: внутри живут кнопки удаления
+          чипов, поэтому контейнер — группа, а открывает список настоящая
+          кнопка «+» (Enter/Space работают нативно, #1195). */}
+      <div
+        role="group"
+        aria-label={label}
+        className={cn(
+          'flex min-h-8 w-full min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-input px-1.5 py-1',
+          invalid && 'border-danger',
+        )}
+      >
+        {selected.length === 0 ? (
+          <span className="px-1 text-xs text-muted-foreground">{ui.common.notSet}</span>
+        ) : (
+          selected.map((id) => (
+            <span
+              key={id}
+              className="flex items-center gap-1 rounded-md bg-accent py-0.5 pr-1 pl-0.5 text-xs"
             >
-              <X className="size-3" strokeWidth={2} />
-            </button>
-          </span>
-        ))
-      )}
-      <PeoplePicker selectedIds={selected} multiple ariaLabel={label} onToggle={(id) => toggle(id)}>
+              <PersonAvatar
+                name={byId.get(id)?.displayName ?? ''}
+                avatarUrl={byId.get(id)?.avatarUrl ?? null}
+                className="size-4"
+              />
+              <span className="max-w-28 truncate">{byId.get(id)?.displayName ?? id}</span>
+              <AbsenceBadge userId={id} className="size-[0.6rem]" />
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  toggle(id);
+                }}
+                aria-label={`${ui.common.remove}: ${byId.get(id)?.displayName ?? ''}`}
+                className="rounded-sm text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-[0.6rem]" strokeWidth={2} />
+              </button>
+            </span>
+          ))
+        )}
         <button
           type="button"
-          className="ml-auto flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-          aria-label={`${ui.common.add}: ${label}`}
+          aria-label={label}
+          className="ml-auto flex size-[1.2rem] shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
-          <Plus className="size-3.5" strokeWidth={1.75} />
+          <Plus className="size-[0.8rem]" strokeWidth={2} />
         </button>
-      </PeoplePicker>
-    </div>
+      </div>
+    </PeoplePicker>
   );
 }

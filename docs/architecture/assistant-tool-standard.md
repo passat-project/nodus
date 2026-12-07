@@ -45,7 +45,7 @@
    `UPDATE_ASSISTANT_STANDARD=1 … manifest.test.ts` — документация в том же
    коммите; README модуля обновляется вручную.
 
-## Каталог (91 инструментов)
+## Каталог (92 инструментов)
 
 | Инструмент | Название | Модуль | Вид | Эффект | Класс | Объект | API | Право | Флаг | Полка |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -118,6 +118,7 @@
 | `projects.update` | Проекты: изменить | projects | запись | irreversible | update | проект | PATCH /projects/:id | — | projects | нет |
 | `projects.update_group` | Проекты: переименовать портфель | projects | запись | irreversible | update | портфель | PATCH /projects/groups/:id | project.manage | projects | нет |
 | `projects.update_node` | Проекты: изменить папку | projects | запись | irreversible | update | папка | PATCH /projects/:id/nodes/:nodeId | — | projects | нет |
+| `search.query` | Поиск по порталу | search | чтение | read | search | информация портала | GET /search | — | assistant | да |
 | `tasks.actions` | Задачи: действия маршрута | tasks | чтение | read | transitions | задача | GET /tasks/:id/actions | — | tasks | нет |
 | `tasks.add_participant` | Задачи: добавить участника | tasks | запись | irreversible | create | участник | POST /tasks/:id/participants | — | tasks | нет |
 | `tasks.add_relation` | Задачи: связать задачи | tasks | запись | irreversible | create | связь | POST /tasks/:id/relations | — | tasks | нет |

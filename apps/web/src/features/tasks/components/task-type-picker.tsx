@@ -84,13 +84,14 @@ export function TaskTypePicker({
       <PopoverContent
         align="start"
         sideOffset={6}
-        className="w-72 p-0"
+        collisionPadding={8}
+        className="w-[22rem] p-0"
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
         <div className="flex h-9 items-center border-b border-border/60 px-2.5">
           <NodeLabel label={ui.tasks.typesTitle} />
         </div>
-        <div className="max-h-72 overflow-y-auto p-1">
+        <div className="max-h-[min(18rem,var(--radix-popover-content-available-height))] overflow-y-auto p-1">
           <button
             type="button"
             role="option"

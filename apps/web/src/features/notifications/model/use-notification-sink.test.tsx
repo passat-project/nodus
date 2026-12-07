@@ -7,6 +7,7 @@ import type { NotificationSnapshot } from '@nodus/contracts';
 
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { notifyDesktopJournal } from '../../../shared/desktop/journal-popup.js';
+import { chatKeys } from '../../../shared/chat/chat-keys.js';
 import { notificationsKeys } from '../../../shared/notifications-keys.js';
 import {
   registerNotificationSink,
@@ -110,6 +111,88 @@ describe('useNotificationSink: канал по контуру', () => {
     expect(useNotificationsToastStore.getState().personal).toHaveLength(0);
     expect(notifyDesktopJournal).not.toHaveBeenCalled();
     expect(invalidate).toHaveBeenCalledWith({ queryKey: notificationsKeys.all });
+  });
+
+  it('прочтение беседы на другом устройстве гасит тост до watermark (#771)', () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    mount();
+    sink?.dispatched({ ...snap(4), messageSeq: 3 }, 0);
+    expect(useNotificationsToastStore.getState().personal).toHaveLength(1);
+
+    sink?.messagesRead({ conversationId: CONV, upToSeq: 5 });
+    expect(useNotificationsToastStore.getState().personal).toHaveLength(0);
+  });
+
+  it('watermark ниже сообщения тоста — более новое остаётся (#771)', () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    mount();
+    sink?.dispatched({ ...snap(5), messageSeq: 3 }, 0);
+
+    sink?.messagesRead({ conversationId: CONV, upToSeq: 0 });
+    expect(useNotificationsToastStore.getState().personal).toHaveLength(1);
+  });
+
+  it('notification.read с id гасит тост точечно (#771)', () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    mount();
+    sink?.dispatched(snap(6), 0);
+    sink?.read({ userId: ME, sourceId: CONV, notificationIds: ['n6'] });
+    expect(useNotificationsToastStore.getState().personal).toHaveLength(0);
+  });
+
+  it('уже прочитанное (read-курсор) не всплывает, журнал обновляется (#771)', () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    const { queryClient } = mount();
+    queryClient.setQueryData(chatKeys.conversations(), {
+      items: [{ id: CONV, myLastReadSeq: 5 }],
+      nextCursor: null,
+    });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    sink?.dispatched({ ...snap(7), messageSeq: 3 }, 0);
+
+    expect(useNotificationsToastStore.getState().personal).toHaveLength(0);
+    expect(notifyDesktopJournal).not.toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: notificationsKeys.all });
+  });
+
+  it('задача/письмо с messageSeq: 0 не глушатся (#771, регрессия)', () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    mount();
+    sink?.dispatched(
+      {
+        ...snap(8),
+        kind: 'letter.arrived',
+        priority: 'medium',
+        conversationId: null,
+        sourceId: 'letter-1',
+        messageSeq: 0,
+      },
+      0,
+    );
+
+    expect(useNotificationsToastStore.getState().actions.count).toBe(1);
+    expect(notifyDesktopJournal).not.toHaveBeenCalled();
+  });
+
+  it('правка прочитанного сообщения не глушится read-гейтом (#771)', () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    const { queryClient } = mount();
+    queryClient.setQueryData(chatKeys.conversations(), {
+      items: [{ id: CONV, myLastReadSeq: 5 }],
+      nextCursor: null,
+    });
+    sink?.dispatched(
+      {
+        ...snap(9),
+        kind: 'chat.message_edited',
+        priority: 'high',
+        messageSeq: 3,
+        sourceUpdatedAt: '2026-12-01T10:00:00.000Z',
+      },
+      0,
+    );
+
+    expect(useNotificationsToastStore.getState().personal).toHaveLength(1);
   });
 
   it('размонтирование снимает синк', () => {

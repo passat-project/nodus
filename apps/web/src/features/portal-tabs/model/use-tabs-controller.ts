@@ -33,6 +33,33 @@ function tabHref(location: { pathname: string; searchStr: string }): string {
   return location.pathname + location.searchStr;
 }
 
+/** Минимальный срез роутера для проверки существования маршрута. */
+type RouteMatcher = {
+  getMatchedRoutes?: (
+    pathname: string,
+  ) => [ReadonlyArray<{ id: string }>, Record<string, string>, unknown];
+};
+
+/**
+ * Проверяет, ведёт ли адрес вкладки на существующий маршрут внутри оболочки
+ * `AppShell` (`shell`). Удалённые/перемещённые разделы (например `/employees`,
+ * `/kb` после #1239) и страницы вне оболочки (`/login`, `/invite/*`, `/reset/*`)
+ * отклоняются, чтобы персист вкладок не загонял десктоп в вечный 404 (#1290).
+ */
+export function isValidShellTabUrl(router: RouteMatcher, href: string): boolean {
+  if (!href.startsWith('/')) return false;
+  const pathname = href.split('?')[0]?.split('#')[0] ?? '';
+  if (!pathname) return false;
+  // Минимальные моки роутера в unit-тестах без getMatchedRoutes считаются валидными.
+  if (typeof router.getMatchedRoutes !== 'function') return true;
+  const [branch, rawParams, foundRoute] = router.getMatchedRoutes(pathname);
+  // getMatchedRoutes работает в fuzzy-режиме: несовпавший хвост под живым
+  // префиксом (например `/company/deleted`) попадает в `rawParams['**']`,
+  // и сам роутер отдаёт по нему 404 (#1290).
+  if (!foundRoute || rawParams['**']) return false;
+  return branch.some((route) => route.id === '/shell' || route.id === 'shell');
+}
+
 export function useTabsController(): void {
   const router = useRouter();
 
@@ -59,14 +86,18 @@ export function useTabsController(): void {
   );
 
   // (в) старт сессии — useLayoutEffect: полоса вкладок уже отрисована в кадре
-  // (ShellPanel — потомок), seeding/restore ДО краски — без вспышки пустой полосы.
+  // (ShellPanel — потомок), санация + seeding/restore ДО краски — без вспышки
+  // пустой полосы и без редиректа на удалённые маршруты (#1290).
   useLayoutEffect(() => {
     if (!isDesktopShell()) return;
-    const state = usePortalTabsStore.getState();
+    const isValid = (url: string) => isValidShellTabUrl(router, url);
     const current = tabHref(router.state.location);
+    const fallback = isValid(current) ? current : '/home';
+    usePortalTabsStore.getState().sanitizeTabs(isValid, fallback);
+    const state = usePortalTabsStore.getState();
     const tab = activeTab(state);
     if (!tab) {
-      state.seedFromLocation(current);
+      state.seedFromLocation(fallback);
       return;
     }
     if (tab.url !== current) void router.navigate({ href: tab.url, replace: true });
@@ -74,10 +105,18 @@ export function useTabsController(): void {
 
   useEffect(() => {
     if (!isDesktopShell()) return;
+    const isValid = (url: string) => isValidShellTabUrl(router, url);
     return usePortalTabsStore.subscribe((state, prev) => {
       if (state.navSeq === prev.navSeq) return;
       const tab = activeTab(state);
-      if (tab) void router.navigate({ href: tab.url, replace: false });
+      if (!tab) return;
+      if (!isValid(tab.url)) {
+        state.sanitizeTabs(isValid, '/home');
+        const recovered = activeTab(usePortalTabsStore.getState());
+        if (recovered) void router.navigate({ href: recovered.url, replace: true });
+        return;
+      }
+      void router.navigate({ href: tab.url, replace: false });
     });
   }, [router]);
 
@@ -85,6 +124,7 @@ export function useTabsController(): void {
     if (!isDesktopShell()) return;
     return router.subscribe('onResolved', ({ toLocation }) => {
       const href = tabHref(toLocation);
+      if (!isValidShellTabUrl(router, href)) return;
       const state = usePortalTabsStore.getState();
       const tab = activeTab(state);
       if (!tab || href === tab.url) return; // «своя» навигация — уже учтена

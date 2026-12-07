@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import {
   DIRECTORY_EVENTS,
   ErrorCode,
@@ -14,12 +14,17 @@ import type { TransactionClient } from '../../core/database/transaction-runner.j
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
 import { EventBus } from '../../core/events/event-bus.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../custom-fields/ports/custom-field-registry.port.js';
 import { InvitationsRepository, type UserTokenKind } from './invitations.repository.js';
 import { ManagerDerivationService } from './manager-derivation.service.js';
 import { ReferenceGuard } from './reference-guard.service.js';
 import { RoleAssignmentGuard } from './role-assignment-guard.service.js';
 import { UsersRepository } from './users.repository.js';
 import { buildDisplayName } from './user-dto.js';
+import { prepareCreateEmployeeFields } from './users-custom-fields.js';
 
 /** Сроки ссылок (#101): приглашение — 7 дней, сброс пароля — 24 часа. */
 export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -53,6 +58,7 @@ export class InvitationsService {
     private readonly references: ReferenceGuard,
     private readonly managers: ManagerDerivationService,
     private readonly guard: RoleAssignmentGuard,
+    @Inject(CUSTOM_FIELD_REGISTRY) private readonly fields: CustomFieldRegistry,
   ) {}
 
   /** Новый сотрудник сразу строкой «Приглашён» + одноразовая ссылка. */
@@ -66,6 +72,14 @@ export class InvitationsService {
         await this.references.ensureDepartment(dto.departmentId, 'management', 'departmentId', tx);
         await this.references.lockPositions([dto.positionId], tx);
         await this.references.ensurePosition(dto.positionId, 'management', 'positionId', tx);
+        // Атрибуты сотрудника (#815): валидация и проверка обязательных под
+        // локом реестра (порядок локов: ссылки → реестр → user).
+        const customFields = await prepareCreateEmployeeFields(
+          this.fields,
+          dto.customFields,
+          actor,
+          tx,
+        );
         const created = await this.users.create(
           {
             email,
@@ -83,6 +97,7 @@ export class InvitationsService {
             // сам не правит, после активации в карточке их уже не заполнить.
             workRate: dto.workRate,
             hiredAt: dto.hiredAt,
+            customFields,
           },
           tx,
         );

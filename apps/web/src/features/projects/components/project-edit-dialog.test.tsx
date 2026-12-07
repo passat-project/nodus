@@ -239,7 +239,7 @@ describe('ProjectEditDialog: атрибуты слотами формы типа
     render(<ProjectEditDialog project={project} onClose={() => undefined} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Заказчик' }));
-    fireEvent.click(screen.getByRole('button', { name: /Галургия/ }));
+    fireEvent.click(screen.getByRole('option', { name: /Галургия/ }));
 
     fireEvent.click(screen.getByRole('button', { name: ui.common.save }));
     expect(updateMutate).toHaveBeenCalledTimes(1);

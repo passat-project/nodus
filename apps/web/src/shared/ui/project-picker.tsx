@@ -1,25 +1,29 @@
-import { FolderOpen, Plus, Search, X } from 'lucide-react';
+import { FolderOpen, Plus, X } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
-import { Input } from '@nodus/ui/components/input';
-import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useProjectsList } from '../api/projects-list.js';
 import { openProjectCreate } from '../projects/project-create-store.js';
+import {
+  EntityPickerOption,
+  EntityPickerPopover,
+  type EntityPickerWidth,
+} from './entity-picker-popover.js';
 import { ProjectIdentityIcon } from './project-identity-icon.js';
 
 /**
- * Выбор проекта (модель Битрикс24): со своим поиском по коду/названию и
- * пунктом «Создать проект» внизу. При стандартном полноширинном триггере формы
- * поповер совпадает по ширине с самим полем (`--radix-popover-trigger-width`),
- * а при компактном инлайн-триггере (`children`) раскрывается на `22rem`.
+ * Выбор проекта (модель Битрикс24): поиск по коду/названию, длинные названия
+ * не обрезаются жёсткой шириной окна — в форме список строго по полю, в
+ * карточке — единый инлайн-стандарт 22rem (#1195). Внизу — «Создать проект»
+ * (единое окно модуля, вердикт владельца 15.09.2026).
  */
 export function ProjectPicker({
   value,
   onChange,
   ariaLabel,
   children,
+  width = 'field',
 }: {
   /** id выбранного проекта; undefined — «Без проекта». */
   value: string | undefined;
@@ -28,6 +32,8 @@ export function ProjectPicker({
   /** Свой триггер (поле карточки — значение строкой вместо полноширинного
    *  поля формы; сброс тогда — забота хозяина). */
   children?: ReactNode;
+  /** Ширина списка: поле формы — по триггеру, инлайн-чип — 22rem (#1195). */
+  width?: EntityPickerWidth;
 }) {
   const { data } = useProjectsList();
   const [open, setOpen] = useState(false);
@@ -55,9 +61,17 @@ export function ProjectPicker({
   }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        {children ?? (
+    <EntityPickerPopover
+      open={open}
+      onOpenChange={setOpen}
+      width={width}
+      searchValue={query}
+      onSearchChange={setQuery}
+      searchPlaceholder={ui.common.searchPlaceholder}
+      isEmpty={filtered.length === 0}
+      emptyText={ui.filters.notFound}
+      trigger={
+        children ?? (
           <button
             type="button"
             aria-label={ariaLabel}
@@ -66,7 +80,10 @@ export function ProjectPicker({
             {selected ? (
               <ProjectIdentityIcon color={selected.color} className="size-4 shrink-0" />
             ) : (
-              <FolderOpen className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+              <FolderOpen
+                className="size-[0.8rem] shrink-0 text-muted-foreground"
+                strokeWidth={1.75}
+              />
             )}
             <span
               className={cn(
@@ -98,76 +115,46 @@ export function ProjectPicker({
                 }}
                 className="rounded p-0.5 text-muted-foreground hover:text-foreground"
               >
-                <X className="size-3" strokeWidth={1.75} />
+                <X className="size-[0.6rem]" strokeWidth={1.75} />
               </span>
             ) : null}
           </button>
-        )}
-      </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        className={cn('p-0', children ? 'w-[22rem]' : 'w-[var(--radix-popover-trigger-width)]')}
-      >
-        <div className="border-b border-border p-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={ui.common.searchPlaceholder}
-              aria-label={ui.common.search}
-              className="h-8 pl-8 text-sm"
-              autoFocus
-            />
-          </div>
-        </div>
-        <div className="max-h-72 overflow-y-auto p-1.5">
-          {filtered.map((project) => (
-            <button
-              key={project.id}
-              type="button"
-              onClick={() => choose(project.id)}
-              className={cn(
-                'flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors hover:bg-accent',
-                project.id === value && 'bg-accent/60',
-              )}
-            >
-              <ProjectIdentityIcon color={project.color} className="size-5 shrink-0" />
-              <span
-                className="min-w-0 flex-1 truncate text-sm"
-                title={project.code ? `${project.code} — ${project.name}` : project.name}
-              >
-                {project.code ? (
-                  <span className="font-mono text-label-sm text-muted-foreground">
-                    {project.code}
-                  </span>
-                ) : null}{' '}
-                {project.name}
-              </span>
-            </button>
-          ))}
-          {filtered.length === 0 ? (
-            <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-              {ui.filters.notFound}
-            </div>
-          ) : null}
-        </div>
-        {/* «Создать проект» — единое окно модуля (вердикт владельца 15.09.2026):
-            открывается из любого пикера, вторых форм нет. */}
-        <div className="p-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false);
-              openProjectCreate();
-            }}
-            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        )
+      }
+      footer={
+        // «Создать проект» — единое окно модуля (вердикт владельца 15.09.2026):
+        // открывается из любого пикера, вторых форм нет.
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            openProjectCreate();
+          }}
+          className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
+        >
+          <Plus className="size-4" strokeWidth={1.75} />
+          {ui.projects.createProject}
+        </button>
+      }
+    >
+      {filtered.map((project) => (
+        <EntityPickerOption
+          key={project.id}
+          selected={project.id === value}
+          onSelect={() => choose(project.id)}
+        >
+          <ProjectIdentityIcon color={project.color} className="size-[1.2rem] shrink-0" />
+          <span
+            className="min-w-0 flex-1 truncate"
+            title={project.code ? `${project.code} — ${project.name}` : project.name}
           >
-            <Plus className="size-4" strokeWidth={1.75} />
-            {ui.projects.createProject}
-          </button>
-        </div>
-      </PopoverContent>
-    </Popover>
+            {project.code ? (
+              <span className="font-mono text-label-sm text-muted-foreground">{project.code}</span>
+            ) : null}{' '}
+            {project.name}
+          </span>
+        </EntityPickerOption>
+      ))}
+    </EntityPickerPopover>
   );
 }

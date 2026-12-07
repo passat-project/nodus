@@ -30,6 +30,22 @@ describe('popupPayloadSchema (#618)', () => {
     expect(parsed.success).toBe(true);
   });
 
+  it('messageSeq — seq сообщения для гашения по watermark (#771)', () => {
+    const parsed = popupPayloadSchema.safeParse({
+      ...base,
+      conversationId: CONVERSATION_ID,
+      messageSeq: 42,
+    });
+    expect(parsed.success && parsed.data.messageSeq).toBe(42);
+    expect(
+      popupPayloadSchema.safeParse({
+        ...base,
+        conversationId: CONVERSATION_ID,
+        messageSeq: -1,
+      }).success,
+    ).toBe(false);
+  });
+
   it('письмо без беседы — валидно (Поступило письмо)', () => {
     const parsed = popupPayloadSchema.safeParse({
       ...base,
@@ -185,6 +201,13 @@ describe('popupDiagnosticSchema (#811)', () => {
         conversationId: null,
         reason: 'rejected',
         detail: 'title_empty',
+      }).success,
+    ).toBe(true);
+    expect(
+      popupDiagnosticSchema.safeParse({
+        messageId: null,
+        conversationId: null,
+        reason: 'read',
       }).success,
     ).toBe(true);
     expect(

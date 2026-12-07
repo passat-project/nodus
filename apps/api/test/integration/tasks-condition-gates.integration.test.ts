@@ -89,6 +89,8 @@ describe.skipIf(!process.env.DATABASE_URL)('tasks: проверки общей �
 
   afterAll(async () => {
     if (fx) {
+      // Гасим фоновый outbox до удаления задач/проектов (защита от deadlock на teardown).
+      await fx.quiesce();
       if (taskIds.length > 0) {
         await fx.prisma.task.updateMany({
           where: { parentId: { in: taskIds } },

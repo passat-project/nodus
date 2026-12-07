@@ -9,7 +9,13 @@ export interface NotificationSink {
   /** Уведомление создано/повторено (тост по ярусу + счётчики). */
   dispatched: (snapshot: NotificationSnapshot, attempt: number) => void;
   /** Гашение (вкладки синхронны, D2). */
-  read: (payload: { userId: string; sourceId: string | null }) => void;
+  read: (payload: {
+    userId: string;
+    sourceId: string | null;
+    notificationIds: string[] | null;
+  }) => void;
+  /** Прочтение беседы на любом устройстве (#771): погасить тосты до seq. */
+  messagesRead: (payload: { conversationId: string; upToSeq: number }) => void;
 }
 
 let sink: NotificationSink | null = null;
@@ -23,6 +29,18 @@ export function notificationDispatched(snapshot: NotificationSnapshot, attempt: 
   sink?.dispatched(snapshot, attempt);
 }
 
-export function notificationRead(userId: string, sourceId: string | null): void {
-  sink?.read({ userId, sourceId });
+export function notificationRead(
+  userId: string,
+  sourceId: string | null,
+  notificationIds: string[] | null = null,
+): void {
+  sink?.read({ userId, sourceId, notificationIds });
+}
+
+/** Прочтение беседы (своё, с любого устройства) — тост до watermark гаснет. */
+export function notificationMessagesRead(payload: {
+  conversationId: string;
+  upToSeq: number;
+}): void {
+  sink?.messagesRead(payload);
 }

@@ -151,6 +151,9 @@ export const employeesStrings = {
   invitePosition: 'Должность',
   inviteDepartment: 'Подразделение',
   inviteSubmit: 'Далее',
+  /** #815: в приглашении — только обязательные кастомные атрибуты. */
+  inviteRequiredAttributes: 'Обязательные кастомные атрибуты',
+  inviteAttributesLoadError: 'Не удалось загрузить атрибуты сотрудника',
   inviteLinkTitle: 'Ссылка-приглашение готова',
   inviteLinkLead:
     'Передайте ссылку сотруднику вручную — письмо пока не отправляется. Ссылка одноразовая и действует до указанной даты.',

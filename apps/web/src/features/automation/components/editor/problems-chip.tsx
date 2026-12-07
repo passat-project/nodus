@@ -44,7 +44,10 @@ export function ProblemsChip({
           <span className="inline @min-[1120px]:hidden @max-[680px]:hidden">{problems.length}</span>
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="nokey w-80 rounded-[14px] p-1.5">
+      <PopoverContent
+        align="start"
+        className="nokey max-h-[min(18rem,var(--radix-popover-content-available-height))] w-80 overflow-y-auto rounded-[14px] p-1.5"
+      >
         {problems.map((problem, index) => (
           <button
             key={`${problem.code}-${problem.actionId ?? problem.stageId ?? problem.transitionId ?? index}`}

@@ -83,6 +83,9 @@ export function PersonAvatar({
         />
       ) : null}
       <AvatarFallback
+        // Если фото задано, задерживаем показ инициалов на 150 мс (#1299): при
+        // декодировании кэшированного фото кружок с инициалами не мелькает.
+        delayMs={avatarUrl ? 150 : undefined}
         className={cn('text-xs font-semibold', fallbackClass)}
         style={{ backgroundColor: tone.bg, color: tone.fg }}
         aria-hidden={hidden}

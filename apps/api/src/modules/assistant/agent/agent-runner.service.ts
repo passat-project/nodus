@@ -55,6 +55,7 @@ const PRIVATE_PREVIEW_TOOLS: ReadonlySet<string> = new Set([
   'files.extract_text',
   'files.search_in_file',
   'files.read_pages',
+  'search.query',
 ]);
 
 /** Параметры прогона: всё, что нужно циклу, передаётся явно. */

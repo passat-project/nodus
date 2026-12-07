@@ -1,3 +1,4 @@
+/* eslint-disable nodus-internal/max-lines-warn -- создание/правка сотрудника и обязательные атрибуты #815 делят общий набор моков и фикстур */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ErrorCode, Permission } from '@nodus/contracts';
 
@@ -39,6 +40,12 @@ describe('UsersService: создание и правка сотрудника', 
   const passwords = { hash: vi.fn() };
   const tx = { run: vi.fn((cb: (t: string) => unknown) => cb('tx-handle')) };
   const eventBus = { emit: vi.fn() };
+  const fields = {
+    refs: vi.fn(),
+    lockRegistry: vi.fn(),
+    prepareUpdate: vi.fn(),
+    definitions: vi.fn(),
+  };
 
   let service: UsersService;
 
@@ -47,6 +54,8 @@ describe('UsersService: создание и правка сотрудника', 
     membership.effectiveRoleIds.mockResolvedValue([]);
     roles.lockByCodeForUpdate.mockResolvedValue(null);
     users.findDepartmentId.mockResolvedValue(null);
+    fields.prepareUpdate.mockResolvedValue({ next: {}, changes: [] });
+    fields.definitions.mockResolvedValue([]);
     const guard = new RoleAssignmentGuard(roles as never, membership as never);
     const references = new ReferenceGuard(users as never, departments as never, positions as never);
     service = new UsersService(
@@ -62,7 +71,7 @@ describe('UsersService: создание и правка сотрудника', 
       managers as never,
       { process: vi.fn() } as never,
       { subordinateIds: vi.fn(), managerChainOf: vi.fn() } as never,
-      { refs: vi.fn(), lockRegistry: vi.fn(), prepareUpdate: vi.fn() } as never,
+      fields as never,
     );
   });
 
@@ -96,6 +105,67 @@ describe('UsersService: создание и правка сотрудника', 
         expect.objectContaining({ actorId: 'admin-1' }),
       );
       expect(card.email).toBe('new@nodus.by');
+    });
+
+    it('обязательный при приглашении атрибут не заполнен → 422 со списком', async () => {
+      users.emailExists.mockResolvedValue(false);
+      roles.countByIds.mockResolvedValue(1);
+      passwords.hash.mockResolvedValue('argon2-hash');
+      fields.definitions.mockResolvedValue([
+        {
+          id: 'field-required-1',
+          name: 'Юридическая должность',
+          requiredOnInvite: true,
+          bindings: {
+            processTypeIds: [],
+            projectTypeIds: [],
+            nodeKindIds: [],
+            employeeCard: true,
+          },
+        },
+      ]);
+
+      await expect(service.createUser(CREATE_DTO, actor())).rejects.toMatchObject({
+        code: ErrorCode.CUSTOM_FIELD_REQUIRED,
+        httpStatus: 422,
+        details: {
+          fields: [{ fieldId: 'field-required-1', name: 'Юридическая должность' }],
+        },
+      });
+      expect(users.create).not.toHaveBeenCalled();
+    });
+
+    it('значения атрибутов сохраняются при прямом создании', async () => {
+      users.emailExists.mockResolvedValue(false);
+      roles.countByIds.mockResolvedValue(1);
+      passwords.hash.mockResolvedValue('argon2-hash');
+      users.create.mockResolvedValue(cardRow());
+      users.findCardById.mockResolvedValue(cardRow());
+      fields.prepareUpdate.mockResolvedValue({
+        next: { 'field-required-1': 'Ведущий юрист' },
+        changes: [],
+      });
+
+      await service.createUser(
+        { ...CREATE_DTO, customFields: { 'field-required-1': 'Ведущий юрист' } },
+        actor(),
+      );
+
+      expect(fields.prepareUpdate).toHaveBeenCalledWith(
+        {
+          current: {},
+          patch: { 'field-required-1': 'Ведущий юрист' },
+          actor: actor(),
+          target: { kind: 'employee' },
+        },
+        'tx-handle',
+      );
+      expect(users.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          customFields: { 'field-required-1': 'Ведущий юрист' },
+        }),
+        'tx-handle',
+      );
     });
 
     it('занятый email → DIRECTORY_EMAIL_TAKEN, создания нет', async () => {

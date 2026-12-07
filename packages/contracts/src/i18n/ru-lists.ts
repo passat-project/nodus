@@ -85,7 +85,7 @@ export const listsStrings = {
     totalValue: 'Значение',
     exportCsv: 'Выгрузить CSV',
     saveView: 'Сохранить как вид',
-    viewNamePlaceholder: 'Название вида…',
+    viewNamePlaceholder: 'Название вида',
     savedViews: 'Сохранённые виды',
     deleteView: 'Удалить вид',
     viewDeleted: 'Вид удалён',

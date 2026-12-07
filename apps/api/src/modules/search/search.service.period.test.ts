@@ -14,7 +14,12 @@ describe('SearchService: разбор границ периода from/to и fal
   }) => {
     const repo = {
       search: vi.fn<
-        (params: { from?: Date; toExclusive?: Date; cursor?: unknown }) => Promise<{
+        (params: {
+          from?: Date;
+          toExclusive?: Date;
+          cursor?: unknown;
+          excludeConfidential?: boolean;
+        }) => Promise<{
           rows: never[];
           counts: never[];
         }>
@@ -102,5 +107,26 @@ describe('SearchService: разбор границ периода from/to и fal
     expect(response.mode).toBe('instant');
     expect(response.degradedToInstant).toBe(true);
     expect(repo.search.mock.calls[0]?.[0]?.cursor).toBeNull();
+  });
+
+  it('пробрасывает excludeConfidential в repo.search (false по умолчанию, true для ИИ, #1277)', async () => {
+    const { service, repo } = makeService();
+
+    await service.search(actor, {
+      q: 'договор',
+      mode: 'instant',
+      sort: 'relevance',
+      limit: 10,
+    });
+    expect(repo.search.mock.calls[0]?.[0]?.excludeConfidential).toBe(false);
+
+    await service.search(actor, {
+      q: 'договор',
+      mode: 'instant',
+      sort: 'relevance',
+      limit: 10,
+      excludeConfidential: true,
+    });
+    expect(repo.search.mock.calls[1]?.[0]?.excludeConfidential).toBe(true);
   });
 });

@@ -66,6 +66,9 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т1/Т2/Т2b 
 
   afterAll(async () => {
     if (!fx) return;
+    // Гасим фоновый outbox до удаления проектов — исключает deadlock с
+    // фоновым `SELECT ... FROM projects WHERE id = $1 FOR UPDATE` при синке ростера.
+    await fx.quiesce();
     const userIds = Object.values(fx.users).map((u) => u.id);
     const projectIds = (
       await fx.prisma.project.findMany({

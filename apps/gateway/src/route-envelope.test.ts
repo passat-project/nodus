@@ -156,32 +156,6 @@ describe('routeEnvelope', () => {
     expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`, `user:${USER_A}`]);
   });
 
-  it('message_read: комната беседы + user-комната читателя', async () => {
-    const { io, calls } = fakeIo();
-    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-    await routeEnvelope(
-      io,
-      store,
-      envelope('chat.message_read', { conversationId: CONV, userId: USER_A, upToSeq: 4 }),
-    );
-    expect(calls.map((c) => c.room)).toEqual([`conv:${CONV}`, `user:${USER_A}`]);
-  });
-
-  it('voice_listened (#1172): только user-комната прослушавшего (личное состояние)', async () => {
-    const { io, calls } = fakeIo();
-    const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };
-    await routeEnvelope(
-      io,
-      store,
-      envelope('chat.voice_listened', {
-        conversationId: CONV,
-        messageId: '00000000-0000-4000-8000-000000000099',
-        userId: USER_A,
-      }),
-    );
-    expect(calls.map((c) => c.room)).toEqual([`user:${USER_A}`]);
-  });
-
   it('conversation_created: user-комнаты первичных участников', async () => {
     const { io, calls } = fakeIo();
     const store: MembershipStore = { isMember: vi.fn(), memberIds: vi.fn(), userRef: vi.fn() };

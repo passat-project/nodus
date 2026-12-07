@@ -108,6 +108,7 @@ export function TaskBulkIsland({
         selectedIds={[]}
         onToggle={(assigneeId) => run({ kind: 'set_assignee', assigneeId })}
         ariaLabel={ui.tasks.bulkAssignee}
+        width="inline"
       >
         <button type="button" className={action} tabIndex={visible ? 0 : -1}>
           <ActionLabel icon={<User className="size-4" strokeWidth={1.75} />}>

@@ -99,6 +99,7 @@ export class UrgentRepeatWorker implements OnModuleInit, OnModuleDestroy {
             messageId: row.message_id,
             threadRootId: row.thread_root_id,
             preview: row.preview,
+            ...(row.conversation_id !== null ? { messageSeq: Number(row.source_seq) } : {}),
             actorName: null,
           },
           attempt,

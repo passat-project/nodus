@@ -127,7 +127,7 @@ describe('NodeKindChangeStep: обязательные атрибуты ново
     expect(apply).toHaveProperty('disabled', true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Марка' }));
-    fireEvent.click(screen.getByRole('button', { name: MARK_OV }));
+    fireEvent.click(screen.getByRole('option', { name: MARK_OV }));
 
     await waitFor(() => expect(apply).toHaveProperty('disabled', false));
     fireEvent.click(apply);

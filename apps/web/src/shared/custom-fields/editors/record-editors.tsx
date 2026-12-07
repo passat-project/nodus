@@ -1,18 +1,15 @@
-import { ArrowLeft, Search } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { CustomFieldRefKind } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Input } from '@nodus/ui/components/input';
-import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
-import { cn } from '@nodus/ui/lib/utils';
-
 import { useDebouncedValue } from '../../lib/use-debounced-value.js';
 import { useLettersInfinite, letterRows } from '../../api/letters-list.js';
 import { projectsAvailable } from '../../api/projects-available.js';
 import { useProjectStructure } from '../../api/project-structure.js';
 import { useProjectsList } from '../../api/projects-list.js';
 import { useTasksSearch } from '../../api/tasks-search.js';
+import { EntityPickerOption, EntityPickerPopover } from '../../ui/entity-picker-popover.js';
 import { CustomFieldValueView, refsById } from '../value-view.js';
 import { EditorTrigger, type EditorProps } from './editor-kit.js';
 
@@ -60,21 +57,14 @@ function OptionRow({
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        'flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left text-sm hover:bg-accent/60',
-        on ? 'text-port' : 'text-secondary-foreground',
-      )}
-    >
+    <EntityPickerOption selected={on} onSelect={onClick}>
       <span className="min-w-0 flex-1 truncate">{option.label}</span>
       {option.hint ? (
         <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
           {option.hint}
         </span>
       ) : null}
-    </button>
+    </EntityPickerOption>
   );
 }
 
@@ -116,7 +106,7 @@ function RefPopover({
   };
 
   return (
-    <Popover
+    <EntityPickerPopover
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
@@ -125,8 +115,14 @@ function RefPopover({
           onClosed?.();
         }
       }}
-    >
-      <PopoverTrigger asChild>
+      width={props.variant === 'inline' ? 'inline' : 'field'}
+      header={header}
+      searchValue={text}
+      onSearchChange={onTextChange}
+      searchPlaceholder={ui.common.searchPlaceholder}
+      isEmpty={visible.length === 0}
+      emptyText={ui.filters.notFound}
+      trigger={
         <EditorTrigger
           variant={props.variant}
           disabled={props.disabled}
@@ -139,42 +135,19 @@ function RefPopover({
             refs={refsById(props.refs)}
           />
         </EditorTrigger>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-80 p-1.5">
-        {header}
-        <div className="relative mb-1">
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={text}
-            onChange={(e) => onTextChange(e.target.value)}
-            placeholder={ui.common.searchPlaceholder}
-            aria-label={ui.common.search}
-            className="h-8 pl-8 text-sm"
-            autoFocus
-          />
-        </div>
-        <div className="h-64 overflow-y-auto" data-no-scrollbar>
-          {visible.length === 0 ? (
-            <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-              {ui.filters.notFound}
-            </p>
-          ) : (
-            visible.map((option) => (
-              <OptionRow
-                key={option.id}
-                option={option}
-                on={props.value === option.id}
-                onClick={() =>
-                  onPick
-                    ? onPick(option)
-                    : commitRef(props.onCommit, kind, option, close, props.value)
-                }
-              />
-            ))
-          )}
-        </div>
-      </PopoverContent>
-    </Popover>
+      }
+    >
+      {visible.map((option) => (
+        <OptionRow
+          key={option.id}
+          option={option}
+          on={props.value === option.id}
+          onClick={() =>
+            onPick ? onPick(option) : commitRef(props.onCommit, kind, option, close, props.value)
+          }
+        />
+      ))}
+    </EntityPickerPopover>
   );
 }
 

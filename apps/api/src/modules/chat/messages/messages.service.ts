@@ -232,6 +232,11 @@ export class MessagesService {
         // участнику беседы, участие в треде (уведомления) не меняется.
         threadAdvanced = await this.threadReads.advance(threadRootId, userId, target, tx);
       }
+      // Остаток непрочитанного — тем же предикатом, что список бесед, в этой же
+      // транзакции: клиент применяет число сервера, а не угадывает (#1127).
+      // #771: число входит в событие — другое устройство того же сотрудника
+      // гасит бейдж точно, без ожидания опроса.
+      const unreadCount = await this.conversations.unreadCountFor(conversationId, userId, tx);
       if (advanced || threadAdvanced) {
         await this.eventBus.emit(
           tx,
@@ -247,13 +252,13 @@ export class MessagesService {
               !advanced && threadAdvanced
                 ? new Date().toISOString()
                 : (lastReadAt ?? new Date()).toISOString(),
+            // #771: точный остаток и последний seq беседы для синхронизации других устройств.
+            unreadCount,
+            lastSeq: Number(lastSeq),
           },
           { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
         );
       }
-      // Остаток непрочитанного — тем же предикатом, что список бесед, в этой же
-      // транзакции: клиент применяет число сервера, а не угадывает (#1127).
-      const unreadCount = await this.conversations.unreadCountFor(conversationId, userId, tx);
       return { upToSeq: Number(target), lastSeq: Number(lastSeq), unreadCount };
     });
   }

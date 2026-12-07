@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
+import { createElement, type ReactNode } from 'react';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { SurfaceVisibilityProvider } from '../../../../shared/lib/surface-visibility.js';
 
 const layers = vi.hoisted(() => ({ popper: false, modal: false }));
 
@@ -86,5 +89,21 @@ describe('useNodePanelEscape (#1030)', () => {
       );
     });
     expect(active.onClose).not.toHaveBeenCalled();
+  });
+
+  it('при скрытой поверхности под слайдером (visible=false) Esc не перехватывается (#1311)', () => {
+    const onClose = vi.fn();
+    const resetKind = vi.fn();
+    renderHook(
+      () => useNodePanelEscape({ enabled: true, pendingKind: false, onClose, resetKind }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(SurfaceVisibilityProvider, { visible: false, children }),
+      },
+    );
+    const event = pressEscape();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(resetKind).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
   });
 });

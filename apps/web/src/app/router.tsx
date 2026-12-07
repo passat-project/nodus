@@ -11,7 +11,7 @@ import { AppShell } from './shell/app-shell.js';
 import { automationBeforeLoad } from './legacy-automation-search.js';
 import { PAGE_IMPORTS, preloadPage } from './page-imports.js';
 import { RAIL_MODULES } from './shell/nav-registry.js';
-import { NotFoundScreen, RouterErrorScreen } from './shell/system-screens.js';
+import { RootNotFoundScreen, RootRouterErrorScreen } from './shell/system-screens.js';
 import { resolveHidden, resolveOrder } from './shell/ui-prefs.js';
 import { useUiPrefsStore } from '../shared/preferences/ui-prefs-store.js';
 import { isModuleEnabledFor } from '../shared/api/module-available.js';
@@ -66,9 +66,9 @@ export function RootGate() {
 
 const rootRoute = createRootRoute({
   component: RootGate,
-  // Системные экраны — русские, с выходом на главную (аудит #45).
-  errorComponent: RouterErrorScreen,
-  notFoundComponent: NotFoundScreen,
+  // Системные экраны — русские, с выходом на главную (аудит #45) и панелью окна в оболочке (#1290).
+  errorComponent: RootRouterErrorScreen,
+  notFoundComponent: RootNotFoundScreen,
   // Search свободной формы (разделные параметры + стек карточек): identity
   // validateSearch даёт тип Record<string, unknown> для search-апдейтеров
   // navigate и наследование параметров дочерними маршрутами.

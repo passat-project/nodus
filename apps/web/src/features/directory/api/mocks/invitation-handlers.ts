@@ -5,14 +5,20 @@ import {
   acceptPasswordResetSchema,
   createInvitationSchema,
   ErrorCode,
+  missingRequiredOnInvite,
 } from '@nodus/contracts';
 
+import { demoCustomFieldDefinitions } from '../../../../shared/mocks/data/custom-fields.js';
 import {
   patchRuntimeUser,
   rememberRuntimeUser,
   removeRuntimeUser,
 } from '../../../../shared/mocks/data/runtime-users.js';
 import { getMockActor } from '../../../../shared/mocks/mock-actor.js';
+import {
+  applyEmployeeFieldsPatch,
+  invalidCustomFieldResponse,
+} from './directory-mock-custom-fields.js';
 import { createInvitationTokenState } from './invitation-token-state.js';
 
 /** Состояние directory-мока для приглашений (#101): список, карточки и
@@ -69,6 +75,26 @@ export function invitationHandlers(state: InvitationMockState) {
           { status: 400 },
         );
       }
+      // Атрибуты сотрудника (#815) — как сервер: та же грамматика значений и
+      // обязательность без умолчаний (карточка сотрудника их не исполняет).
+      const prepared = applyEmployeeFieldsPatch({}, parsed.data.customFields ?? {});
+      if (prepared.issues.length > 0) return invalidCustomFieldResponse(prepared.issues);
+      const missing = missingRequiredOnInvite(demoCustomFieldDefinitions, prepared.next);
+      if (missing.length > 0) {
+        return HttpResponse.json(
+          {
+            code: ErrorCode.CUSTOM_FIELD_REQUIRED,
+            message: 'Required custom fields are missing',
+            details: {
+              fields: missing.map((definition) => ({
+                fieldId: definition.id,
+                name: definition.name,
+              })),
+            },
+          },
+          { status: 422 },
+        );
+      }
       const now = new Date().toISOString();
       const id = crypto.randomUUID();
       const displayName = [parsed.data.lastName, parsed.data.firstName]
@@ -97,6 +123,7 @@ export function invitationHandlers(state: InvitationMockState) {
         birthDate: null,
         hiredAt: parsed.data.hiredAt,
         workdayStart: null,
+        customFields: prepared.next,
         roles: [],
         invitedAt: now,
         activatedAt: null,

@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
+import { consumeEscape, markEscapePassthrough } from '../../shared/lib/overlay-layers.js';
 import { usePanelExpanded } from '../../shared/lib/panel-expanded.js';
 import { SliderPanel, type SliderPanelHandle } from './slider-panel.js';
 
@@ -248,6 +249,42 @@ describe('SliderPanel: Esc и popper-слои (#1021)', () => {
     appendWrapper('<div data-state="open" role="tooltip">подсказка</div>');
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('Esc из редактора с markEscapePassthrough закрывает слайдер, но consumeEscape останавливает закрытие (#1311)', () => {
+    const onClose = vi.fn();
+    render(
+      <SliderPanel title="Мессенджер" onClose={onClose}>
+        <div />
+      </SliderPanel>,
+    );
+
+    // Имитируем принудительный preventDefault из prosemirror-view captureKeyDown (keyCode 27)
+    // после того, как RichChatField не обработал Escape и пометил событие на проброс.
+    const passthrough = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      keyCode: 27,
+      bubbles: true,
+      cancelable: true,
+    });
+    markEscapePassthrough(passthrough);
+    passthrough.preventDefault();
+    window.dispatchEvent(passthrough);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Если промежуточный слой (VaultWindow/AttachmentViewer) потребил Escape — слайдер не закрывается.
+    onClose.mockClear();
+    const consumed = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      keyCode: 27,
+      bubbles: true,
+      cancelable: true,
+    });
+    markEscapePassthrough(consumed);
+    consumed.preventDefault();
+    consumeEscape(consumed);
+    window.dispatchEvent(consumed);
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
 

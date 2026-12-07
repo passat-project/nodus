@@ -12,6 +12,7 @@ import { AuthRepository, type SessionRow } from './auth.repository.js';
 import { IdentityLoader } from './identity.loader.js';
 import { LoginThrottleService } from './login-throttle.service.js';
 import { PasswordService } from '../../core/crypto/password.service.js';
+import { SignedUrlService } from '../../core/crypto/signed-url.service.js';
 import { RevokedUsersStore } from './revoked-users.store.js';
 import { TokenService } from './token.service.js';
 
@@ -60,6 +61,7 @@ export class AuthService {
     private readonly audit: AuditRepository,
     private readonly loginThrottle: LoginThrottleService,
     private readonly featureFlags: FeatureFlagService,
+    private readonly signedUrls: SignedUrlService,
     @Optional() private readonly revokedUsers?: RevokedUsersStore,
     @Optional() private readonly eventBus?: EventBus,
     @Optional() private readonly txRunner?: TransactionRunner,
@@ -340,7 +342,7 @@ export class AuthService {
   }
 
   /** Карточка текущего пользователя: свежие права + включённые модули
-   *  (Р14 #52 — клиент не зовёт маршруты выключенного модуля). */
+   *  (Р14 #52) + подписанный URL своего аватара (#1299). */
   async getMe(userId: string): Promise<AuthUser> {
     const identity = await this.identityLoader.load(userId);
     if (!identity || identity.status !== 'active') {
@@ -351,6 +353,9 @@ export class AuthService {
       modules: await this.featureFlags.enabledModules(),
       companyTimezone: companyTimeZone(),
       departmentId: identity.departmentId ?? null,
+      avatarUrl: identity.avatarFileId
+        ? this.signedUrls.fileContentUrl(identity.avatarFileId)
+        : null,
     };
   }
 

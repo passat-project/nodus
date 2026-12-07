@@ -32,7 +32,7 @@ interface NodusDesktopGlobal {
    *  старая установленная команд не знает, веб показывает пустой список. */
   downloadsList?(): Promise<unknown>;
   downloadReveal?(path: string): Promise<void>;
-  dismissPopups(conversationId: string): Promise<void>;
+  dismissPopups(conversationId: string, upToSeq?: number): Promise<void>;
   /** Плашка таймера (#1049): пуш состояния (null — скрыть). Только новые
    *  оболочки — установленная старая команды не знает, веб молча no-op. */
   setTimerWidgetState?(state: unknown): Promise<void>;

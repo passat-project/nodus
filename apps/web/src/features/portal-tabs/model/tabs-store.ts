@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware';
 import { z } from 'zod';
 
 import { zodPersistMerge } from '../../../shared/lib/persist-zod.js';
+import { computeSanitizedTabs } from './tabs-sanitize.js';
 
 /**
  * Вкладки браузерного типа (#1038 фаза C, ADR-0055): полоса живёт в панели
@@ -55,6 +56,10 @@ export interface TabsState {
   /** Конечная позиция после переупорядочивания; клампится в незакреплённый диапазон. */
   moveTab(id: string, index: number): void;
   setTabTitle(title: string | undefined): void;
+  /** Вычищает вкладки и истории с несуществующими маршрутами (#1290). */
+  sanitizeTabs(isValidUrl: (url: string) => boolean, fallbackUrl: string): void;
+  /** Сбрасывает адрес и историю активной вкладки (выход из 404/ошибки, #1290). */
+  replaceActiveUrl(url: string): void;
   back(): void;
   forward(): void;
 }
@@ -232,6 +237,22 @@ export const usePortalTabsStore = create<TabsState>()(
         const tab = activeTabOf(state);
         if (!tab || (tab.title ?? undefined) === title) return;
         set({ tabs: state.tabs.map((t) => (t.id === tab.id ? { ...t, title } : t)) });
+      },
+
+      sanitizeTabs(isValidUrl, fallbackUrl) {
+        const sanitized = computeSanitizedTabs(get(), isValidUrl, fallbackUrl, makeTabId);
+        if (sanitized) set(sanitized);
+      },
+
+      replaceActiveUrl(url) {
+        const state = get();
+        const tab = activeTabOf(state);
+        if (!tab) return;
+        // Снимаем сессионный title (например «Чат·Имя» при выходе из 404/ошибки).
+        set({
+          tabs: state.tabs.map((t) => (t.id === tab.id ? { ...t, url, title: undefined } : t)),
+          histories: { ...state.histories, [tab.id]: { entries: [url], index: 0 } },
+        });
       },
 
       back() {

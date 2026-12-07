@@ -35,6 +35,7 @@ export * from './forms/field-lock.js';
 export * from './forms/attribute-form.js';
 export * from './custom-fields/system-fields.js';
 export * from './custom-fields/custom-field-values.js';
+export * from './custom-fields/employee-invite.js';
 export * from './custom-fields/formula.js';
 export * from './custom-fields/formula-catalog.js';
 export * from './custom-fields/formula-text.js';

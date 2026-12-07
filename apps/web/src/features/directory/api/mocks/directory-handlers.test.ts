@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+/* eslint-disable nodus-internal/max-lines-warn -- моки directory: должности, подразделения и приглашения делят общий MSW-стенд и демо-данные */
 import { setupServer } from 'msw/node';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ErrorCode, type DepartmentNode } from '@nodus/contracts';
@@ -202,12 +203,38 @@ describe('моки подразделений (#982)', () => {
   });
 });
 
+describe('моки — только управленческая структура (#1060)', () => {
+  const expectValidationFailure = async (response: Response) => {
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { code: string }).code).toBe(ErrorCode.VALIDATION_FAILED);
+  };
+  const createLegal = (url: string, name: string) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, kind: 'legal' }),
+    });
+
+  it('дерево и список должностей legal → 400, как у API', async () => {
+    await expectValidationFailure(await fetch(`/api/v1${DEPARTMENTS_TREE_PATH}?kind=legal`));
+    await expectValidationFailure(await fetch(`${URL}?kind=legal`));
+  });
+
+  it('создание legal-подразделения и legal-должности отклоняется контрактом', async () => {
+    await expectValidationFailure(await createLegal(DEPARTMENTS_URL, 'Мок-юр-отдел'));
+    await expectValidationFailure(await createLegal(URL, 'Мок-юрист'));
+  });
+});
+
 describe('приглашения по ссылке (#101)', () => {
   const management = demoDepartments.find(
     (department) => department.kind === 'management' && department.isActive,
   )!;
 
-  async function createInvite(email: string): Promise<{
+  async function createInvite(
+    email: string,
+    customFields?: Record<string, string>,
+  ): Promise<{
     id: string;
     token: string;
     path: string;
@@ -223,6 +250,7 @@ describe('приглашения по ссылке (#101)', () => {
         middleName: null,
         positionId: positionId('Директор'),
         departmentId: management.id,
+        ...(customFields ? { customFields } : {}),
       }),
     });
     expect(response.status).toBe(201);
@@ -273,6 +301,51 @@ describe('приглашения по ссылке (#101)', () => {
     const list = await fetch('/api/v1/directory/users?limit=100');
     const items = ((await list.json()) as { items: { email: string; status: string }[] }).items;
     expect(items.find((user) => user.email === email)?.status).toBe('active');
+  });
+
+  it('обязательный атрибут (#815): 422 без значения, с значением — в карточке', async () => {
+    const template = demoCustomFieldDefinitions.find((entry) => entry.bindings.employeeCard)!;
+    const fieldId = crypto.randomUUID();
+    const fieldName = `Обязательный ${fieldId}`;
+    demoCustomFieldDefinitions.push({
+      ...template,
+      id: fieldId,
+      name: fieldName,
+      requiredOnInvite: true,
+    });
+    try {
+      const email = `invite-required-${fieldId}@nodus.local`;
+      const body = {
+        email,
+        lastName: 'Приглашённый',
+        firstName: 'Иван',
+        middleName: null,
+        positionId: positionId('Директор'),
+        departmentId: management.id,
+      };
+      const rejected = await fetch('/api/v1/directory/invitations', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      expect(rejected.status).toBe(422);
+      const error = (await rejected.json()) as {
+        code: string;
+        details: { fields: { fieldId: string; name: string }[] };
+      };
+      expect(error.code).toBe(ErrorCode.CUSTOM_FIELD_REQUIRED);
+      expect(error.details.fields).toEqual([{ fieldId, name: fieldName }]);
+
+      const created = await createInvite(email, { [fieldId]: 'Ведущий юрист' });
+      const card = await fetch(`/api/v1/directory/users/${created.id}`);
+      expect(card.status).toBe(200);
+      expect(
+        ((await card.json()) as { customFields: Record<string, unknown> }).customFields[fieldId],
+      ).toBe('Ведущий юрист');
+    } finally {
+      const index = demoCustomFieldDefinitions.findIndex((entry) => entry.id === fieldId);
+      if (index >= 0) demoCustomFieldDefinitions.splice(index, 1);
+    }
   });
 
   it('перевыпуск гасит прежнюю ссылку, отмена убирает строку', async () => {

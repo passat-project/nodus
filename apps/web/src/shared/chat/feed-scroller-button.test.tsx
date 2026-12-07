@@ -219,4 +219,36 @@ describe('FeedScrollerButton', () => {
     rerender(<FeedScrollerButton viewportRef={ref(viewport)} unreadCount={0} />);
     expect(screen.queryByText('99+')).toBeNull();
   });
+
+  it('режим непрочитанных обсуждений канала (#1297): показывает стрелку направления, счётчик и вызывает onNavigate', () => {
+    const viewport = makeViewport('');
+    const onNavigate = vi.fn();
+    const { rerender } = render(
+      <FeedScrollerButton
+        viewportRef={ref(viewport)}
+        threadUnread={{ count: 3, direction: 'up', onNavigate }}
+      />,
+    );
+    const btn = screen.getByRole('button');
+    expect(btn.getAttribute('data-mode')).toBe('unread-thread');
+    expect(btn.getAttribute('data-direction')).toBe('up');
+    expect(btn.getAttribute('data-active')).toBe('true');
+    expect(screen.getByText('3')).toBeTruthy();
+
+    fireEvent.click(btn);
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(fastEnd).not.toHaveBeenCalled();
+
+    // При наличии непрочитанного корневого поста внизу приоритет у обычной стрелки вниз.
+    rerender(
+      <FeedScrollerButton
+        viewportRef={ref(viewport)}
+        firstUnreadId="root-9"
+        unreadCount={4}
+        threadUnread={{ count: 3, direction: 'up', onNavigate }}
+      />,
+    );
+    expect(screen.getByRole('button').getAttribute('data-mode')).toBeNull();
+    expect(screen.getByText('4')).toBeTruthy();
+  });
 });

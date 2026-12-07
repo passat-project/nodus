@@ -2,7 +2,35 @@ import { Link } from '@tanstack/react-router';
 import { Button } from '@nodus/ui/components/button';
 import { ui } from '@nodus/contracts';
 
+import { usePortalTabsStore } from '../../features/portal-tabs/model/tabs-store.js';
+import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { useRemoveBootSplash } from '../boot-splash.js';
+import { ShellPanel } from './shell-panel.js';
+
+/**
+ * Сбрасывает активную вкладку оболочки на `/home` перед выходом «На главную»
+ * (#1290): разрывает петлю, когда активная вкладка хранит удалённый или
+ * падающий адрес и контроллер после монтирования AppShell вернул бы сюда снова.
+ * В браузере вкладок нет — вызов безопасный no-op.
+ */
+function resetActiveTabToHome(): void {
+  usePortalTabsStore.getState().replaceActiveUrl('/home');
+}
+
+/**
+ * Рамка корневого системного экрана (вне `AppShell`): в десктоп-оболочке
+ * оставляет верхнюю панель окна `ShellPanel` (как `LoginPage`, #1038, #1290),
+ * чтобы безрамочное окно не теряло кнопки окна, drag-зону и меню сервера.
+ */
+function RootSystemFrame({ children }: { children: React.ReactNode }) {
+  if (!isDesktopShell()) return <>{children}</>;
+  return (
+    <div className="flex min-h-screen flex-col bg-background">
+      <ShellPanel />
+      <div className="flex flex-1 flex-col">{children}</div>
+    </div>
+  );
+}
 
 /**
  * Системные экраны роутера (аудит #45: голые «Not Found»/«Something went
@@ -37,7 +65,9 @@ export function RouterErrorScreen({ error }: { error: unknown }) {
     <SystemScreen title={ui.common.errorTitle} description={ui.common.errorDescription}>
       <Button onClick={() => window.location.reload()}>{ui.common.reload}</Button>
       <Button variant="outline" asChild>
-        <Link to="/">{ui.common.backHome}</Link>
+        <Link to="/" onClick={resetActiveTabToHome}>
+          {ui.common.backHome}
+        </Link>
       </Button>
     </SystemScreen>
   );
@@ -47,8 +77,28 @@ export function NotFoundScreen() {
   return (
     <SystemScreen title={ui.common.notFoundTitle} description={ui.common.notFoundDescription}>
       <Button asChild>
-        <Link to="/">{ui.common.backHome}</Link>
+        <Link to="/" onClick={resetActiveTabToHome}>
+          {ui.common.backHome}
+        </Link>
       </Button>
     </SystemScreen>
+  );
+}
+
+/** Корневой экран ошибки роутера (вне `AppShell`): в оболочке с `ShellPanel`. */
+export function RootRouterErrorScreen({ error }: { error: unknown }) {
+  return (
+    <RootSystemFrame>
+      <RouterErrorScreen error={error} />
+    </RootSystemFrame>
+  );
+}
+
+/** Корневой экран 404 (вне `AppShell`): в оболочке с `ShellPanel`. */
+export function RootNotFoundScreen() {
+  return (
+    <RootSystemFrame>
+      <NotFoundScreen />
+    </RootSystemFrame>
   );
 }

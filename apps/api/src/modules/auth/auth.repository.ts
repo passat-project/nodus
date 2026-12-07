@@ -23,6 +23,8 @@ export interface AuthProfile {
   status: 'active' | 'deactivated' | 'invited';
   /** Текущее управленческое подразделение сотрудника (#437). */
   departmentId?: string | null;
+  /** Идентификатор файла аватара (подписывается в `/auth/me`, #1299). */
+  avatarFileId?: string | null;
 }
 
 /** Идентичность для AuthUser/JWT: профиль + развёрнутые права ролей. */
@@ -83,7 +85,14 @@ export class AuthRepository {
     const client = tx ?? this.prisma;
     return client.user.findUnique({
       where: { id },
-      select: { id: true, email: true, displayName: true, status: true, departmentId: true },
+      select: {
+        id: true,
+        email: true,
+        displayName: true,
+        status: true,
+        departmentId: true,
+        avatarFileId: true,
+      },
     });
   }
 

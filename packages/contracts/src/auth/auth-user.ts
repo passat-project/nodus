@@ -24,6 +24,9 @@ export const authUserSchema = z.object({
   /** Текущее управленческое подразделение сотрудника (#437) — только в ответе
    *  `/auth/me` для предзаполнения умолчания «подразделение автора». */
   departmentId: z.uuid().nullable().optional(),
+  /** Подписанный URL аватара пользователя (#1299) — только в ответе `/auth/me`
+   *  (НЕ в JWT): оптимистичные сообщения и топбар показывают фото сразу после F5. */
+  avatarUrl: z.string().nullable().optional(),
 });
 
 export type AuthUser = z.infer<typeof authUserSchema>;

@@ -72,6 +72,12 @@ describe('форма определения поля', () => {
     ).toBe(false);
   });
 
+  it('обязательный при приглашении: по умолчанию false, правка принимает флаг', () => {
+    const created = createCustomFieldBodySchema.parse({ type: 'text', name: 'Поле' });
+    expect(created.requiredOnInvite).toBe(false);
+    expect(updateCustomFieldBodySchema.safeParse({ requiredOnInvite: true }).success).toBe(true);
+  });
+
   it('правка: пустое тело отвергается, справочник неизменен', () => {
     expect(updateCustomFieldBodySchema.safeParse({}).success).toBe(false);
     expect(updateCustomFieldBodySchema.safeParse({ name: 'Новое' }).success).toBe(true);

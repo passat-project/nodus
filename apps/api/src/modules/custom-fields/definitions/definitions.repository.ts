@@ -18,6 +18,7 @@ const definitionSelect = {
   reportIndexed: true,
   isCompany: true,
   employeeCard: true,
+  requiredOnInvite: true,
   sortOrder: true,
   createdAt: true,
   updatedAt: true,
@@ -41,6 +42,8 @@ export interface FieldDefinitionWriteData {
   /** «Карточка сотрудника» (#814): место использования без цели; required —
    *  create обязан записать флаг (optional дал бы молчаливую потерю места). */
   employeeCard: boolean;
+  /** Обязательный при приглашении (#815): только вместе с employeeCard. */
+  requiredOnInvite: boolean;
   sortOrder: number;
   createdById: string | null;
 }

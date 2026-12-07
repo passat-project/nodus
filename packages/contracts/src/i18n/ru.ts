@@ -165,7 +165,7 @@ export const ui = {
   filters: {
     reset: 'Сбросить',
     save: 'Сохранить фильтр',
-    savePlaceholder: 'Название фильтра…',
+    savePlaceholder: 'Название фильтра',
     pin: 'Применять по умолчанию',
     unpin: 'Не применять по умолчанию',
     deletePreset: 'Удалить фильтр',
@@ -293,6 +293,7 @@ export const ui = {
       not_shell: 'не оболочка',
       invalid_payload: 'событие не разобрано',
       own: 'своё сообщение',
+      read: 'уже прочитано',
       not_active: 'гейт пропустил',
       looking: 'чат на виду — тишина',
       muted: 'беседа заглушена',

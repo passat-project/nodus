@@ -27,6 +27,8 @@ export const ASSISTANT_TOOL_MODULES = [
   'system',
   /** Вложения: чтение текста PDF/DOCX (#922). */
   'files',
+  /** Единый поиск по порталу (#1277). */
+  'search',
   /** Внешние серверы MCP (`ext.exa.web_search_exa`, Ф3/#901). */
   'ext',
 ] as const;

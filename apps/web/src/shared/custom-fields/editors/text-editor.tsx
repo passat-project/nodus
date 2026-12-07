@@ -28,11 +28,16 @@ export function TextEditor(props: EditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    if (props.variant === 'form') setText(current);
-  }, [current, props.variant]);
+    if (props.variant !== 'form') return;
+    // При commitOnChange не перезатираем текст в активном поле (например,
+    // хвостовой пробел между словами до завершения набора).
+    const node = multiline ? textareaRef.current : inputRef.current;
+    if (props.commitOnChange && node && document.activeElement === node) return;
+    setText(current);
+  }, [current, multiline, props.commitOnChange, props.variant]);
 
   useEffect(() => {
-    if (!editing) return;
+    if (!editing || props.autoFocus === false) return;
     // Карточка/чат могут перехватить фокус сразу после клика: ставим курсор
     // в следующем кадре, когда инпут уже в DOM и родительские обработчики
     // клика отработали.
@@ -44,7 +49,7 @@ export function TextEditor(props: EditorProps) {
       node.setSelectionRange(end, end);
     });
     return () => cancelAnimationFrame(frame);
-  }, [editing, multiline]);
+  }, [editing, multiline, props.autoFocus]);
 
   const commit = () => {
     const next = text.trim();
@@ -85,8 +90,14 @@ export function TextEditor(props: EditorProps) {
     disabled: props.disabled,
     'aria-label': props.definition.name,
     maxLength: multiline ? CUSTOM_FIELD_LIMITS.longText : CUSTOM_FIELD_LIMITS.text,
-    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-      setText(e.target.value),
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const raw = e.target.value;
+      setText(raw);
+      if (props.commitOnChange && props.variant === 'form') {
+        const next = raw.trim();
+        if (next !== current.trim()) props.onCommit(next.length > 0 ? next : null);
+      }
+    },
     onBlur: commit,
     onKeyDown: (e: React.KeyboardEvent) => {
       if (e.key === 'Escape') {

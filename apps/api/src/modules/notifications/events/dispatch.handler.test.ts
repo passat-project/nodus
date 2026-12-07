@@ -77,4 +77,26 @@ describe('DispatchHandler: повторы важного (#177)', () => {
     expect(repo.recordDelivery).not.toHaveBeenCalled();
     expect(repeats.enqueue).not.toHaveBeenCalled();
   });
+
+  it('#771: прочитано до диспетчера — без доставки и повторов', async () => {
+    repo.findById.mockResolvedValue({
+      id: '99999999-9999-9999-9999-999999999999',
+      read_at: new Date('2026-12-01T10:00:00Z'),
+      repeats_stopped_at: null,
+    });
+    await handler.handle(makeEvent({}));
+    expect(repo.recordDelivery).not.toHaveBeenCalled();
+    expect(repeats.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('#771: повторы остановлены до доставки — доставляем, но не повторяем', async () => {
+    repo.findById.mockResolvedValue({
+      id: '99999999-9999-9999-9999-999999999999',
+      read_at: null,
+      repeats_stopped_at: new Date('2026-12-01T09:00:00Z'),
+    });
+    await handler.handle(makeEvent({}));
+    expect(repo.recordDelivery).toHaveBeenCalledTimes(1);
+    expect(repeats.enqueue).not.toHaveBeenCalled();
+  });
 });

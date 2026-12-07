@@ -8,7 +8,7 @@
 
 Обновить: `UPDATE_ASSISTANT_SURFACE=1 pnpm --filter @nodus/api exec vitest run src/modules/assistant/tools/surface.test.ts`
 
-Всего инструментов: **91** (запись: 45).
+Всего инструментов: **92** (запись: 45).
 
 | Инструмент | Название | Вид | Модуль | API | Право | Флаг | Горячая |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -81,6 +81,7 @@
 | `projects.update` | Проекты: изменить | запись | projects | PATCH /projects/:id | — | projects | нет |
 | `projects.update_group` | Проекты: переименовать портфель | запись | projects | PATCH /projects/groups/:id | project.manage | projects | нет |
 | `projects.update_node` | Проекты: изменить папку | запись | projects | PATCH /projects/:id/nodes/:nodeId | — | projects | нет |
+| `search.query` | Поиск по порталу | чтение | search | GET /search | — | assistant | да |
 | `tasks.actions` | Задачи: действия маршрута | чтение | tasks | GET /tasks/:id/actions | — | tasks | нет |
 | `tasks.add_participant` | Задачи: добавить участника | запись | tasks | POST /tasks/:id/participants | — | tasks | нет |
 | `tasks.add_relation` | Задачи: связать задачи | запись | tasks | POST /tasks/:id/relations | — | tasks | нет |

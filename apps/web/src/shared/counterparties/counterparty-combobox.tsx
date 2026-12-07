@@ -174,7 +174,11 @@ export function CounterpartyCombobox({
         </button>
       </PopoverTrigger>
 
-      <PopoverContent align="start" className="w-[var(--radix-popover-trigger-width)] p-0">
+      <PopoverContent
+        align="start"
+        collisionPadding={8}
+        className="w-[var(--radix-popover-trigger-width)] p-0"
+      >
         <div className="border-b border-border p-2">
           <div className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -200,12 +204,11 @@ export function CounterpartyCombobox({
             />
           </div>
         </div>
-
         <div
           ref={listRef}
           role="listbox"
           aria-label={ariaLabel}
-          className="max-h-72 overflow-y-auto p-1.5"
+          className="max-h-[min(18rem,var(--radix-popover-content-available-height))] overflow-y-auto p-1.5"
         >
           {pickEntries.map((entry, index) => {
             const selected = entry.ref.id === value?.id;

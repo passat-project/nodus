@@ -127,6 +127,7 @@ export class SearchService {
       projectId: request.projectId,
       conversationId: request.conversationId,
       restrictToKbSpaces,
+      excludeConfidential: request.excludeConfidential === true,
       from: request.from ? parseSearchFrom(request.from) : undefined,
       toExclusive: request.to ? parseSearchToExclusive(request.to) : undefined,
       counterpartyIds,

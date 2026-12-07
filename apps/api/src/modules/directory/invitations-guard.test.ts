@@ -28,6 +28,7 @@ function setup() {
     {} as never,
     {} as never,
     guard as never,
+    {} as never,
   );
   return { service, invitations, guard };
 }

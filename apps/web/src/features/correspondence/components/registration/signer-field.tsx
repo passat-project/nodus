@@ -11,6 +11,7 @@ import { useAddContactPerson } from '../../../../shared/counterparties/mutations
 import { useCounterpartyCard } from '../../../../shared/counterparties/queries.js';
 import { useCanManageCounterparties } from '../../../../shared/counterparties/use-crm-permissions.js';
 import { useActiveOption } from '../../../../shared/ui/use-active-option.js';
+import { entityPickerRowClass } from '../../../../shared/ui/entity-picker-popover.js';
 
 /**
  * Подписант (#55): контакт корреспондента — список его действующих
@@ -172,15 +173,16 @@ export function SignerField({
       </PopoverAnchor>
       <PopoverContent
         align="start"
+        collisionPadding={8}
         onOpenAutoFocus={(e) => e.preventDefault()}
         onInteractOutside={(e) => {
           if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
         }}
-        className="w-(--radix-popover-anchor-width) p-1"
+        className="flex max-h-(--radix-popover-content-available-height) w-(--radix-popover-anchor-width) flex-col overflow-hidden p-1"
       >
         {creating ? (
           <form
-            className="flex flex-col gap-2 p-1.5"
+            className="flex min-h-0 flex-col gap-2 overflow-y-auto p-1.5"
             onSubmit={(e) => {
               e.preventDefault();
               submitContact();
@@ -218,7 +220,7 @@ export function SignerField({
           <div
             role="listbox"
             aria-label={ui.letters.fields.signer}
-            className="max-h-60 overflow-y-auto"
+            className="max-h-60 min-h-0 overflow-y-auto"
           >
             {entries.map((entry, index) =>
               entry === 'create' ? (
@@ -228,7 +230,8 @@ export function SignerField({
                   data-active={index === nav.active || undefined}
                   onClick={startCreate}
                   className={cn(
-                    'flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-sm text-info hover:bg-accent/60',
+                    entityPickerRowClass(),
+                    'text-info',
                     index === nav.active && 'bg-accent/60',
                   )}
                 >
@@ -245,9 +248,8 @@ export function SignerField({
                   onClick={() => choose(entry)}
                   onPointerMove={() => nav.setActive(index)}
                   className={cn(
-                    'flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-sm hover:bg-accent/60',
+                    entityPickerRowClass(entry.id === value?.id),
                     index === nav.active && 'bg-accent/60',
-                    entry.id === value?.id ? 'text-port' : 'text-secondary-foreground',
                   )}
                 >
                   <span className="min-w-0 flex-1 truncate">{entry.fullName}</span>

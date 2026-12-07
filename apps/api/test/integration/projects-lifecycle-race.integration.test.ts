@@ -50,6 +50,8 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: гонки статусо�
 
   afterAll(async () => {
     if (fx) {
+      // Гасим фоновый outbox до удаления проектов (защита от deadlock на teardown).
+      await fx.quiesce();
       if (projectIds.length > 0) {
         await fx.prisma.conversation.deleteMany({
           where: { projectId: { in: projectIds }, type: 'project_channel' },

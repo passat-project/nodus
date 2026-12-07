@@ -63,6 +63,8 @@ describe.skipIf(!process.env.DATABASE_URL)('projects: трассы Т3–Т6 (in
 
   afterAll(async () => {
     if (fx) {
+      // Гасим фоновый outbox до удаления проектов (защита от deadlock на teardown).
+      await fx.quiesce();
       const userIds = Object.values(fx.users).map((u) => u.id);
       if (taskIds.length) await fx.prisma.task.deleteMany({ where: { id: { in: taskIds } } });
       if (projectIds.length) {

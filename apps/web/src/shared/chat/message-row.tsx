@@ -21,6 +21,7 @@ export function MessageRow({
   selectable = false,
   selected = false,
   onToggle,
+  className,
   children,
 }: {
   messageId: string;
@@ -30,6 +31,8 @@ export function MessageRow({
   selectable?: boolean;
   selected?: boolean;
   onToggle?: (shiftKey: boolean) => void;
+  /** Дополнительные классы обёртки строки (например, потолок ширины поста канала #1295). */
+  className?: string;
   children: ReactNode;
 }) {
   const flashing = useFlashStore((s) => s.messageId === messageId);
@@ -45,6 +48,7 @@ export function MessageRow({
         'relative min-w-0 rounded-lg',
         flashing && 'message-flash',
         selectable && 'cursor-pointer select-none',
+        className,
       )}
       onClickCapture={
         selectable

@@ -125,7 +125,7 @@ describe('NodeCreateDialog: длинная марка не ломает форм
     fireEvent.keyDown(screen.getByLabelText('Код'), { key: 'Enter' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Марка' }));
-    fireEvent.click(await screen.findByRole('button', { name: LONG_MARK }));
+    fireEvent.click(await screen.findByRole('option', { name: LONG_MARK }));
 
     // Длинное имя не теряется: оно целиком живёт в title (подсказка при наведении).
     expect(screen.getByTitle(LONG_MARK)).toBeTruthy();

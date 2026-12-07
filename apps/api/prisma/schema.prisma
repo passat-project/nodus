@@ -104,8 +104,8 @@ enum Gender {
 }
 
 /// Вид орг-единицы: management — управленческая структура (по ней живут БП
-/// и задачи), legal — юридическая (трудовая книжка). Эпик M2: структуры
-/// расходятся (BIM-отдел юридически в «Группе ГИПов»).
+/// и задачи). legal — legacy-значение enum: юридические справочники удалены
+/// миграцией #1060, новых данных нет.
 enum OrgUnitKind {
   management
   legal
@@ -133,8 +133,6 @@ model User {
   managerId         String? @map("manager_id") @db.Uuid
   departmentId      String? @map("department_id") @db.Uuid
   positionId        String? @map("position_id") @db.Uuid
-  legalDepartmentId String? @map("legal_department_id") @db.Uuid
-  legalPositionId   String? @map("legal_position_id") @db.Uuid
 
   // Контактный блок карточки
   mobilePhone    String?   @map("mobile_phone")
@@ -170,8 +168,6 @@ model User {
   subordinates    User[]      @relation("UserManager")
   department      Department? @relation("DepartmentMembers", fields: [departmentId], references: [id], onDelete: SetNull)
   position        Position?   @relation("ManagementPosition", fields: [positionId], references: [id], onDelete: SetNull)
-  legalDepartment Department? @relation("LegalDepartmentMembers", fields: [legalDepartmentId], references: [id], onDelete: SetNull)
-  legalPosition   Position?   @relation("LegalPosition", fields: [legalPositionId], references: [id], onDelete: SetNull)
 
   roles               UserRole[]
   sessions            Session[]
@@ -203,10 +199,8 @@ model User {
   @@index([status, lastName, firstName, id])
   @@index([managerId])
   @@index([departmentId])
-  /// FK SetNull-проверки при архивации справочников и фильтр юр. структуры.
+  /// FK SetNull-проверки при архивации справочников.
   @@index([positionId])
-  @@index([legalDepartmentId])
-  @@index([legalPositionId])
   @@map("users")
 }
 
@@ -233,7 +227,6 @@ model Department {
   deputies DepartmentDeputy[]
 
   members      User[] @relation("DepartmentMembers")
-  legalMembers User[] @relation("LegalDepartmentMembers")
 
   /// Роли, привязанные к подразделению (#379, ADR-0034).
   roles DepartmentRole[]
@@ -264,7 +257,8 @@ model DepartmentDeputy {
   @@map("department_deputies")
 }
 
-/// Должность — плоский справочник; kind: management | legal (эпик M2).
+/// Должность — плоский справочник управленческой структуры (юридические
+/// удалены миграцией #1060).
 model Position {
   id        String      @id @default(uuid()) @db.Uuid
   name      String
@@ -275,7 +269,6 @@ model Position {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
 
   users      User[] @relation("ManagementPosition")
-  legalUsers User[] @relation("LegalPosition")
 
   @@unique([name, kind])
   @@map("positions")
@@ -2366,6 +2359,10 @@ model FieldDefinition {
   /// вводится вручную. Привязок к целям может не быть; XOR с isCompany
   /// (CHECK миграции). Меняется PATCH-ом вместе с набором bindings.
   employeeCard  Boolean @default(false) @map("employee_card")
+  /// Обязательный при приглашении сотрудника (#815): только у атрибута с
+  /// employee_card (CHECK `field_definitions_required_on_invite_employee_check`).
+  /// На существующих сотрудников не ретроактивен — проверяется при создании.
+  requiredOnInvite Boolean @default(false) @map("required_on_invite")
   sortOrder     Int     @default(0) @map("sort_order")
   /// Автор определения — plain UUID без FK (пользователь живёт в auth, I3).
   createdById   String? @map("created_by_id") @db.Uuid

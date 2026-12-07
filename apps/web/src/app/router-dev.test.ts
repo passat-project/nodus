@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { isValidShellTabUrl } from '../features/portal-tabs/model/use-tabs-controller.js';
 import { router } from './router.js';
 
 /**
@@ -69,5 +70,30 @@ describe('router: dev-галерея', () => {
     expect(pagesRoute?.parentRoute.fullPath).toBe('/company');
     expect(Object.keys(router.routesByPath)).not.toContain('/kb');
     expect(Object.keys(router.routesByPath)).not.toContain('/employees');
+  });
+
+  it('isValidShellTabUrl на реальном роутере допускает разделы shell и отклоняет удалённые /employees, /kb и вне-shell (#1290)', () => {
+    expect(isValidShellTabUrl(router, '/home')).toBe(true);
+    expect(isValidShellTabUrl(router, '/tasks?view=kanban')).toBe(true);
+    expect(isValidShellTabUrl(router, '/company')).toBe(true);
+    expect(isValidShellTabUrl(router, '/company?view=structure')).toBe(true);
+    expect(isValidShellTabUrl(router, '/company/kb')).toBe(true);
+    expect(isValidShellTabUrl(router, '/company/kb/pages/page-1')).toBe(true);
+    expect(isValidShellTabUrl(router, '/chat/conv-1?thread=t-1')).toBe(true);
+
+    expect(isValidShellTabUrl(router, '/employees')).toBe(false);
+    expect(isValidShellTabUrl(router, '/employees?view=structure')).toBe(false);
+    expect(isValidShellTabUrl(router, '/kb')).toBe(false);
+    expect(isValidShellTabUrl(router, '/kb/spaces/s-1')).toBe(false);
+    expect(isValidShellTabUrl(router, '/deleted-section')).toBe(false);
+    // Несуществующие вложенные пути под живыми разделами (fuzzy-хвост `rawParams['**']`).
+    expect(isValidShellTabUrl(router, '/tasks/deleted')).toBe(false);
+    expect(isValidShellTabUrl(router, '/company/deleted')).toBe(false);
+    expect(isValidShellTabUrl(router, '/company/kb/deleted')).toBe(false);
+    expect(isValidShellTabUrl(router, '/company/kb/pages/p1/extra')).toBe(false);
+    expect(isValidShellTabUrl(router, '/chat/1/2')).toBe(false);
+    expect(isValidShellTabUrl(router, '/login')).toBe(false);
+    expect(isValidShellTabUrl(router, '/invite/tok-1')).toBe(false);
+    expect(isValidShellTabUrl(router, '/reset/tok-1')).toBe(false);
   });
 });

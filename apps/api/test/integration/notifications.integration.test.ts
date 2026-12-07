@@ -541,5 +541,36 @@ describe.skipIf(!process.env.DATABASE_URL)(
       };
       expect(summaryAfter.attention).toBe(summaryBefore.attention);
     });
+
+    it('#771: прочитано до разбора message_sent — строка журнала не создаётся', async () => {
+      const res = await fx.api(alice, 'POST', '/chat/conversations', {
+        body: { type: 'group', title: `ReadBefore ${fx.runId}`, memberIds: [bob.id] },
+        key: `notif-read-before-conv-${fx.runId}`,
+      });
+      expect(res.status).toBe(201);
+      const conversationId = ((await res.json()) as { id: string }).id;
+
+      const sent = await fx.api(alice, 'POST', `/chat/conversations/${conversationId}/messages`, {
+        body: { text: 'прочитано раньше журнала' },
+        key: `notif-read-before-msg-${fx.runId}`,
+      });
+      expect(sent.status).toBe(201);
+      const message = (await sent.json()) as { id: string; seq: number };
+
+      // Квитанция ДО прогона outbox: курсор беседы уже сдвинут, когда
+      // message_sent.handler читает состав — read-before-journal.
+      const read = await fx.api(bob, 'POST', `/chat/conversations/${conversationId}/read`, {
+        body: { upToSeq: message.seq },
+        key: `notif-read-before-read-${fx.runId}`,
+      });
+      expect(read.status).toBe(200);
+
+      await runPipeline();
+
+      const rows = await prisma.notification.count({
+        where: { userId: bob.id, conversationId },
+      });
+      expect(rows).toBe(0);
+    });
   },
 );

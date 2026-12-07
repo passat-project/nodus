@@ -11,6 +11,7 @@ import { isUserActive } from '../attention/attention-store.js';
 import { isModalLayerOpen } from '../attention/modal-layers.js';
 import { withoutPatronymic } from '../lib/format.js';
 import { chatKeys } from '../chat/chat-keys.js';
+import { cachedConversation } from '../chat/chat-queries.js';
 import { getOpenConversation } from '../chat/open-conversation.js';
 import { isOpenThreadMatch } from '../chat/open-thread.js';
 import { threadNotifyAllowed } from '../chat/thread-notify-gate.js';
@@ -62,6 +63,13 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
   const meId = useAuthStore.getState().user?.id ?? null;
   if (incoming.author.id === meId) {
     record(ids, 'own');
+    return;
+  }
+  // #771: сообщение уже прочитано на этом/другом устройстве (read-событие
+  // обогнало live-путь) — попап не показываем. Кэша беседы нет — не гадаем.
+  const cached = cachedConversation(queryClient, conversationId);
+  if (cached && (cached.myLastReadSeq ?? 0) >= incoming.seq) {
+    record(ids, 'read');
     return;
   }
 
@@ -154,6 +162,7 @@ export function notifyDesktopMessage(payload: unknown, queryClient: QueryClient)
       avatarUrl: resolveAvatarUrl(incoming.author.avatarUrl),
       preview: heading.byline ? ui.desktop.popupByline(heading.byline, preview) : preview,
       previewAttachment,
+      messageSeq: incoming.seq,
       urgent,
       canReply: true,
     })
@@ -212,7 +221,10 @@ function rawId(payload: unknown, key: string): string | null {
   return typeof value === 'string' ? value : null;
 }
 
-/** Метка вложения для превью попапа: вид носителя + число (как Telegram). */
+/** Метка вложения для превью попапа: вид носителя + число (как Telegram).
+ *  Голосовое — по `kind`, а не по `previewKind`: серверная классификация
+ *  относит весь звук к медиапросмотрщику (`video`), и без этой ветки
+ *  голосовое подписывалось «Видеозаписью» (#1293). */
 function attachmentLabel(
   attachments: { kind: string; previewKind?: string; mime: string }[],
   t: typeof ui.desktop,
@@ -223,19 +235,21 @@ function attachmentLabel(
   const label =
     first.kind === 'sticker'
       ? t.attachmentSticker
-      : first.previewKind === 'image'
-        ? attachments.length > 1
-          ? t.attachmentImages
-          : t.attachmentImage
-        : first.previewKind === 'video'
-          ? t.attachmentVideo
-          : first.previewKind === 'pdf'
-            ? t.attachmentPdf
-            : first.previewKind === 'office'
-              ? t.attachmentOffice
-              : mime.startsWith('audio/')
-                ? t.attachmentAudio
-                : t.attachmentFile;
+      : first.kind === 'voice'
+        ? ui.chat.voice
+        : first.previewKind === 'image'
+          ? attachments.length > 1
+            ? t.attachmentImages
+            : t.attachmentImage
+          : first.previewKind === 'video'
+            ? t.attachmentVideo
+            : first.previewKind === 'pdf'
+              ? t.attachmentPdf
+              : first.previewKind === 'office'
+                ? t.attachmentOffice
+                : mime.startsWith('audio/')
+                  ? t.attachmentAudio
+                  : t.attachmentFile;
   return attachments.length > 1 ? `${label} ×${attachments.length}` : label;
 }
 

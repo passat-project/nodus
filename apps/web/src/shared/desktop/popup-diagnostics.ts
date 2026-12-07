@@ -18,6 +18,7 @@ export type PopupGateReason =
   | 'not_shell'
   | 'invalid_payload'
   | 'own'
+  | 'read'
   | 'not_active'
   | 'looking'
   | 'muted'
@@ -45,6 +46,7 @@ const REASONS: ReadonlySet<string> = new Set<PopupGateReason>([
   'not_shell',
   'invalid_payload',
   'own',
+  'read',
   'not_active',
   'looking',
   'muted',

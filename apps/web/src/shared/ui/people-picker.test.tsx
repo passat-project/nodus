@@ -29,7 +29,7 @@ describe('PeoplePicker: поиск при повторном открытии', 
     fireEvent.change(search, { target: { value: 'Ив' } });
     expect((search as HTMLInputElement).value).toBe('Ив');
 
-    fireEvent.click(screen.getByRole('button', { name: /Иванов Иван/ }));
+    fireEvent.click(screen.getByRole('option', { name: /Иванов Иван/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Исполнитель' }));
 
     expect((screen.getByRole('textbox') as HTMLInputElement).value).toBe('');

@@ -31,6 +31,8 @@ export interface FieldDefinitionRow {
   /** «Карточка сотрудника» (#814): место использования без цели; значения
    *  в `users.custom_fields`. */
   employeeCard: boolean;
+  /** Обязательный при приглашении (#815): только вместе с employeeCard. */
+  requiredOnInvite: boolean;
   sortOrder: number;
   createdAt: Date;
   updatedAt: Date;
@@ -161,6 +163,7 @@ export class DefinitionMapper {
       reportIndexed: row.reportIndexed,
       isCompany: row.isCompany,
       companyValue: (row.companyValue?.value ?? null) as CustomFieldDefinition['companyValue'],
+      requiredOnInvite: row.requiredOnInvite,
       // Привязки по видам целей; порядок детерминирован — id по возрастанию.
       bindings: bindingsOf(row),
       // Формулы мест (#632, Р6): у каждой привязки своя; пусто — нет формул.

@@ -127,6 +127,7 @@ export function DecidersSection({
                 multiple
                 selectedIds={source.userIds}
                 ariaLabel={ui.automation.deciders.sources.employees}
+                width="inline"
                 onToggle={(userId) =>
                   update(index, {
                     kind: 'employees',

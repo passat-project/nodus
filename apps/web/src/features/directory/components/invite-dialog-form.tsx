@@ -1,6 +1,7 @@
+/* eslint-disable nodus-internal/max-lines-warn -- форма приглашения (#101 + атрибуты #815): состояние и разметка одного окна; секция атрибутов вынесена в invite-attributes-section */
 import { useEffect, useState } from 'react';
-import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
-import type { InvitationCreated } from '@nodus/contracts';
+import { ErrorCode, errorMessages, missingRequiredOnInvite, ui } from '@nodus/contracts';
+import type { CustomFieldRef, CustomFieldValues, InvitationCreated } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Field, FieldGroup, FieldLabel } from '@nodus/ui/components/field';
 import { Input } from '@nodus/ui/components/input';
@@ -8,9 +9,12 @@ import { Input } from '@nodus/ui/components/input';
 import { ApiError } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
 import { useDepartmentsList } from '../../../shared/api/departments-list.js';
+import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
 import { localDateStr, parseIsoDate } from '../../../shared/ui/date-time-grid.js';
 import { useCreateInvitation, usePositions } from '../api/directory-api.js';
+import { InviteAttributesSection } from './invite-attributes-section.js';
+import { mergeRefs } from './invite-dialog-refs.js';
 import { ReferenceCombobox } from './reference-combobox.js';
 
 type FieldKey =
@@ -84,6 +88,12 @@ export function InviteDialogForm({
   const [workRate, setWorkRate] = useState('');
   const [hiredAt, setHiredAt] = useState('');
   const [errors, setErrors] = useState<FieldErrors>({});
+  const attributesQuery = useCustomFieldDefinitions('employee');
+  const attributeDefinitions = attributesQuery.data ?? [];
+  const [customFields, setCustomFields] = useState<CustomFieldValues>({});
+  const [customFieldRefs, setCustomFieldRefs] = useState<CustomFieldRef[]>([]);
+  const [attributeErrors, setAttributeErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Открытие из другого подразделения подставляет ЕГО отдел (#101): useState
   // помнил только первый монтированный — приглашение уходило не туда.
@@ -91,19 +101,85 @@ export function InviteDialogForm({
     setDepartmentId(initialDepartmentId);
   }, [initialDepartmentId]);
 
+  const attributesReady = !attributesQuery.isLoading && !attributesQuery.isError;
+  const missingRequired = missingRequiredOnInvite(attributeDefinitions, customFields);
   const complete =
     lastName.trim().length > 0 &&
     firstName.trim().length > 0 &&
     email.trim().length > 0 &&
     positionId !== null &&
-    departmentId !== null;
+    departmentId !== null &&
+    attributesReady &&
+    missingRequired.length === 0;
+
+  function commitAttribute(
+    fieldId: string,
+    value: CustomFieldValues[string] | null,
+    picked?: readonly CustomFieldRef[],
+  ): void {
+    setCustomFields((current) => {
+      const next = { ...current };
+      if (value === null) delete next[fieldId];
+      else next[fieldId] = value;
+      return next;
+    });
+    if (picked && picked.length > 0) {
+      setCustomFieldRefs((current) => mergeRefs(current, picked));
+    }
+    setAttributeErrors((current) => {
+      if (!current[fieldId]) return current;
+      const next = { ...current };
+      delete next[fieldId];
+      return next;
+    });
+    setFormError(null);
+  }
 
   function clearError(key: FieldKey): void {
     setErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
   }
 
+  function mapAttributeError(error: ApiError): boolean {
+    if (error.code === ErrorCode.CUSTOM_FIELD_REQUIRED) {
+      const raw = Array.isArray(error.details?.fields) ? error.details.fields : [];
+      const next: Record<string, string> = {};
+      for (const entry of raw) {
+        if (!entry || typeof entry !== 'object') continue;
+        const fieldId = (entry as { fieldId?: unknown }).fieldId;
+        if (typeof fieldId === 'string') next[fieldId] = ui.customFields.requiredField;
+      }
+      setAttributeErrors(next);
+      setFormError(errorMessages[ErrorCode.CUSTOM_FIELD_REQUIRED]);
+      // Пока окно было открыто, могли добавить ещё один обязательный атрибут —
+      // перечитываем реестр, чтобы показать его поле.
+      void attributesQuery.refetch();
+      return true;
+    }
+    if (error.code === ErrorCode.CUSTOM_FIELD_VALUE_INVALID) {
+      const raw = Array.isArray(error.details?.issues) ? error.details.issues : [];
+      const next: Record<string, string> = {};
+      for (const entry of raw) {
+        if (!entry || typeof entry !== 'object') continue;
+        const fieldId = (entry as { fieldId?: unknown }).fieldId;
+        if (typeof fieldId !== 'string') continue;
+        const reason = (entry as { reason?: unknown }).reason;
+        const text =
+          typeof reason === 'string'
+            ? (ui.customFields.issues as Record<string, string>)[reason]
+            : undefined;
+        next[fieldId] = text ?? errorMessages[ErrorCode.CUSTOM_FIELD_VALUE_INVALID];
+      }
+      setAttributeErrors(next);
+      setFormError(errorMessages[ErrorCode.CUSTOM_FIELD_VALUE_INVALID]);
+      return true;
+    }
+    return false;
+  }
+
   async function submit(): Promise<void> {
     setErrors({});
+    setAttributeErrors({});
+    setFormError(null);
     try {
       const result = await create.mutateAsync({
         email: email.trim().toLowerCase(),
@@ -114,9 +190,11 @@ export function InviteDialogForm({
         departmentId: departmentId!,
         workRate: rateOf(workRate),
         hiredAt: hiredAt.trim() || null,
+        ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
       });
       onCreated(result);
     } catch (err) {
+      if (err instanceof ApiError && mapAttributeError(err)) return;
       const mapped = err instanceof ApiError ? fieldErrorFromApi(err) : null;
       if (mapped) {
         setErrors(mapped);
@@ -129,13 +207,13 @@ export function InviteDialogForm({
   return (
     <form
       noValidate
-      className="flex flex-col gap-4 pt-2"
+      className="flex min-h-0 flex-1 flex-col gap-4 pt-2"
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
       }}
     >
-      <FieldGroup>
+      <FieldGroup className="min-h-0 flex-1 overflow-y-auto pr-1">
         <div className="grid grid-cols-2 gap-3">
           <Field data-invalid={errors.lastName ? true : undefined}>
             <FieldLabel htmlFor="invite-last-name">{ui.employees.inviteLastName}</FieldLabel>
@@ -262,9 +340,25 @@ export function InviteDialogForm({
             {errors.hiredAt ? <p className="text-xs text-destructive">{errors.hiredAt}</p> : null}
           </Field>
         </div>
+        <InviteAttributesSection
+          definitions={attributeDefinitions}
+          values={customFields}
+          refs={customFieldRefs}
+          errors={attributeErrors}
+          loading={attributesQuery.isLoading}
+          error={attributesQuery.isError}
+          onRetry={() => void attributesQuery.refetch()}
+          onCommit={commitAttribute}
+        />
       </FieldGroup>
 
-      <div className="flex justify-end gap-2">
+      {formError ? (
+        <p role="alert" className="text-xs text-destructive">
+          {formError}
+        </p>
+      ) : null}
+
+      <div className="flex shrink-0 justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onClose}>
           {ui.common.cancel}
         </Button>

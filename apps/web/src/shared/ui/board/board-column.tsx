@@ -116,19 +116,19 @@ export function BoardColumn({
         {chipOverride ?? (
           <span
             className={cn(
-              'inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 text-label-sm font-semibold tracking-wide uppercase select-none',
+              'inline-flex h-[1.2rem] max-w-full items-center gap-1 rounded-md border px-1.5 optical-center text-label-sm font-semibold tracking-wide uppercase select-none',
               tone.chip,
             )}
           >
-            <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', tone.dot)} />
-            <span className="truncate leading-none pt-px">{stage.name}</span>
+            <span aria-hidden className={cn('size-[0.3rem] shrink-0 rounded-full', tone.dot)} />
+            <span className="truncate">{stage.name}</span>
           </span>
         )}
-        <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums leading-none pt-px">
+        <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums optical-center">
           {total !== undefined && total !== count ? `${count} ${ui.common.of} ${total}` : count}
         </span>
         {headerHint ? (
-          <span className="truncate text-[11px] text-muted-foreground/70 leading-none pt-px">
+          <span className="truncate text-[11px] text-muted-foreground/70 optical-center">
             · {headerHint}
           </span>
         ) : null}

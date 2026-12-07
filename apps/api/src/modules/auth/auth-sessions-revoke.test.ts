@@ -28,6 +28,7 @@ describe('AuthService session revocation (SEC-06)', () => {
       {} as never,
       {} as never,
       {} as never,
+      {} as never,
       revokedUsers as never,
       eventBus as never,
       txRunner as never,

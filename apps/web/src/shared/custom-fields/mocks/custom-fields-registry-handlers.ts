@@ -28,7 +28,7 @@ import {
   settingsIssue,
   typeCategorySets,
 } from './custom-fields-mock-utils.js';
-import { employeeCardIssue } from './custom-fields-employee-mock.js';
+import { employeeCardIssue, requiredOnInviteIssue } from './custom-fields-employee-mock.js';
 import { counterPreview } from '../../mocks/data/numbering-store.js';
 import { invalidTriggers, unreachableTargets } from './numbering-hosts.js';
 import { seedCreatedCounter } from './numbering-responses.js';
@@ -88,6 +88,12 @@ export const registryHandlers = [
       employeeCard: body.bindings?.employeeCard,
     });
     if (employeeIssue) return employeeIssue;
+    const requiredIssue = requiredOnInviteIssue({
+      requiredOnInvite: body.requiredOnInvite,
+      employeeCard: body.bindings?.employeeCard,
+      isCompany: body.isCompany,
+    });
+    if (requiredIssue) return requiredIssue;
     // Настройки справочника/валюты (#646) — та же проверка, что на PATCH.
     const settingsRejected = settingsIssue(body.type, body.settings);
     if (settingsRejected) return settingsRejected;
@@ -184,6 +190,7 @@ export const registryHandlers = [
       defaultRefs: [],
       reportIndexed: body.reportIndexed,
       isCompany: body.isCompany,
+      requiredOnInvite: body.requiredOnInvite,
       companyValue: null,
       bindings,
       bindingFormulas: body.bindingFormulas ?? {},

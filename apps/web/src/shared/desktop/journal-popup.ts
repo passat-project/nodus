@@ -105,7 +105,7 @@ function showUrgentRepeat(snapshot: NotificationSnapshot, queryClient: QueryClie
       conversationId,
       threadRootId: snapshot.threadRootId,
       messageId: snapshot.messageId,
-      seq: null,
+      seq: snapshot.messageSeq ?? null,
     });
   }
   // Откуда повтор (#1080): группа — название беседы, автор перед текстом.
@@ -121,6 +121,7 @@ function showUrgentRepeat(snapshot: NotificationSnapshot, queryClient: QueryClie
     id,
     conversationId: conversationId ?? undefined,
     threadRootId: snapshot.threadRootId ?? undefined,
+    messageSeq: snapshot.messageSeq,
     title:
       heading?.title || snapshot.conversationTitle || ui.notifications.kindTitles['urgent.message'],
     preview: heading?.byline ? ui.desktop.popupByline(heading.byline, text) : text,

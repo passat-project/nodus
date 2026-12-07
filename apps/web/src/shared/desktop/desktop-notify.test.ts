@@ -59,12 +59,19 @@ describe('notifyDesktopMessage', () => {
       expect.objectContaining({
         title: 'Иван Петрович',
         preview: 'Доброе утро',
+        messageSeq: 1,
         urgent: false,
         canReply: true,
         conversationId: CONV,
       }),
     );
     expect(window.nodusDesktop?.flashTaskbar).toHaveBeenCalledWith(false);
+  });
+
+  it('уже прочитано (read-курсор беседы) — попап не показывается (#771)', () => {
+    setShellVisibleFromShell(false);
+    notifyDesktopMessage(messagePayload(), queryClientWith({}, {}, { myLastReadSeq: 1 }));
+    expect(window.nodusDesktop?.showPopup).not.toHaveBeenCalled();
   });
 
   it('своё сообщение — тишина', () => {
@@ -218,6 +225,44 @@ describe('notifyDesktopMessage', () => {
     );
     await flush();
     expect(window.nodusDesktop?.showPopup).toHaveBeenCalled();
+  });
+
+  it('#1293: голосовое без текста — «Голосовое сообщение», а не «Видеозапись»', () => {
+    setShellVisibleFromShell(false);
+    const withVoice = messagePayload({
+      message: {
+        ...messagePayload().message,
+        text: '',
+        attachments: [
+          {
+            id: '00000000-0000-4000-8000-0000000000a2',
+            fileId: '00000000-0000-4000-8000-0000000000f2',
+            name: 'voice.webm',
+            size: 54321,
+            mime: 'audio/webm',
+            kind: 'voice',
+            sticker: null,
+            url: null,
+            thumbnailUrl: null,
+            // Серверная классификация: весь звук идёт маршрутом медиапросмотрщика.
+            previewKind: 'video',
+            pdfUrl: null,
+            width: null,
+            height: null,
+            durationMs: 4200,
+            waveform: [10, 40, 20],
+            listened: false,
+          },
+        ],
+      },
+    });
+    notifyDesktopMessage(withVoice, queryClientWith({}));
+    expect(window.nodusDesktop?.showPopup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        preview: 'Голосовое сообщение',
+        previewAttachment: true,
+      }),
+    );
   });
 
   it('пустой текст заменяется заглушкой вложения', () => {

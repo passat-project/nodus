@@ -59,7 +59,7 @@ import {
   replaceBindings,
   requireDefinition,
 } from './definition-guards.js';
-import { assertEmployeeCardShape } from './employee-guards.js';
+import { assertEmployeeCardShape, assertRequiredOnInviteShape } from './employee-guards.js';
 import { DefinitionsRepository, type FieldDefinitionWriteData } from './definitions.repository.js';
 import { FormulaBindingService } from '../formulas/formula-binding.service.js';
 import { CustomFieldValueValidator } from '../values/value-validator.js';
@@ -113,6 +113,11 @@ export class DefinitionsService {
     // «Карточка сотрудника» (#814): место использования без цели — вместе с
     // глобальной переменной нельзя, счётчику недоступно (422 с reason).
     assertEmployeeCardShape(dto.bindings?.employeeCard, dto);
+    // #815: обязательность при приглашении — только у карточки сотрудника.
+    assertRequiredOnInviteShape(dto.requiredOnInvite, {
+      employeeCard: dto.bindings?.employeeCard,
+      isCompany: dto.isCompany,
+    });
     await assertSettingsUsable(
       this.dictionaries,
       dto.type,
@@ -167,6 +172,7 @@ export class DefinitionsService {
         reportIndexed: dto.reportIndexed,
         isCompany: dto.isCompany,
         employeeCard: bindings.employeeCard,
+        requiredOnInvite: dto.requiredOnInvite,
         sortOrder,
         createdById: actorId,
       };
@@ -264,6 +270,12 @@ export class DefinitionsService {
         type: dto.type ?? fresh.type,
         isCompany: fresh.isCompany,
       });
+      // #815: обязательность при приглашении проверяется по новому состоянию под
+      // локом — снятие карточки без явного снятия флага не проходит.
+      assertRequiredOnInviteShape(dto.requiredOnInvite ?? fresh.requiredOnInvite, {
+        employeeCard: nextBindings.employeeCard,
+        isCompany: fresh.isCompany,
+      });
       const currentOnCreate = fresh.bindings
         .filter((binding) => binding.numberOnCreate === true)
         .map((binding) => binding.targetId);
@@ -304,6 +316,7 @@ export class DefinitionsService {
         data.defaultValue = nextDefault as FieldDefinitionWriteData['defaultValue'];
       }
       if (dto.reportIndexed !== undefined) data.reportIndexed = dto.reportIndexed;
+      if (dto.requiredOnInvite !== undefined) data.requiredOnInvite = dto.requiredOnInvite;
       if (dto.bindings !== undefined) data.employeeCard = dto.bindings.employeeCard;
       await this.definitions.update(id, data, tx);
       if (dto.bindings !== undefined) {

@@ -60,6 +60,8 @@ export interface ChatTestFixture<T extends string = string> {
   ): Promise<Response>;
   /** Список бесед пользователя (контракт paginated(conversationListItem)). */
   listConversations(user: ChatUser): Promise<Paginated<ConversationListItem>>;
+  /** Погасить фоновый outbox до ручного удаления записей в `afterAll` (защита от deadlock/FK). */
+  quiesce(): Promise<void>;
   /** Уборка: беседы/сообщения/события/аудит/пользователи прогона. */
   cleanup(): Promise<void>;
 }
@@ -181,6 +183,9 @@ export async function setupChatFixture<T extends string>(
       const res = await fixture.api(user, 'GET', '/chat/conversations?limit=100');
       expect(res.status).toBe(200);
       return paginatedSchema(conversationListItemSchema).parse(await res.json());
+    },
+    async quiesce() {
+      await quiesceOutbox(app.get(EventDispatcher));
     },
     async cleanup() {
       try {

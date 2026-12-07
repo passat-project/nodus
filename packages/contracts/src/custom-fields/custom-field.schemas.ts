@@ -207,6 +207,12 @@ export const customFieldDefinitionSchema = z.object({
    *  могут его не присылать (пусто = имени нет). */
   companyRefs: z.array(customFieldRefSchema).optional(),
   bindings: customFieldBindingsSchema,
+  /** Обязательный при приглашении сотрудника (#815): только у атрибута с
+   *  местом «Карточка сотрудника». Значение проверяется при приглашении и
+   *  прямом создании сотрудника; на существующих не ретроактивен.
+   *  Опционально в DTO: старые моки/клиенты могут не присылать (= false),
+   *  сервер всегда отдаёт колонку. */
+  requiredOnInvite: z.boolean().optional(),
   /** Формулы типа/вида по привязкам (#632, Р6): ключ — id цели привязки
    *  (тип процесса, тип проекта, вид папки), значение — AST. Формула живёт
    *  на привязке «атрибут × место», а не на атрибуте: у одного атрибута в
@@ -324,6 +330,9 @@ export const createCustomFieldBodySchema = z
     defaultValue: customFieldDefaultSchema.nullable().optional(),
     reportIndexed: z.boolean().default(false),
     isCompany: z.boolean().default(false),
+    /** Обязательный при приглашении (#815): только вместе с
+     *  `bindings.employeeCard` (доменная 422 на сервере). */
+    requiredOnInvite: z.boolean().default(false),
     /** Привязки сразу (диалог одношаговый): живые цели своих видов
      *  (проверяет сервер — 422 CUSTOM_FIELD_BINDING_INVALID). Глобальной
      *  переменной привязки запрещены — доменная 422 на сервере (не 400
@@ -360,6 +369,9 @@ export const updateCustomFieldBodySchema = z
     settings: customFieldSettingsPatchSchema.optional(),
     defaultValue: customFieldDefaultSchema.nullable().optional(),
     reportIndexed: z.boolean().optional(),
+    /** Обязательный при приглашении (#815): только вместе с
+     *  `bindings.employeeCard` (доменная 422 на сервере). */
+    requiredOnInvite: z.boolean().optional(),
     /** Полный набор привязок (замена целиком); точечные привязки —
      *  PUT/DELETE .../bindings/:kind/:targetId. */
     bindings: customFieldBindingsSchema.optional(),

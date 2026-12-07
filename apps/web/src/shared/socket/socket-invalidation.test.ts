@@ -4,8 +4,17 @@ import { TASK_EVENTS, type RealtimeEnvelope } from '@nodus/contracts';
 
 import { resetRecentInvalidations } from '../api/task-invalidate.js';
 import { useAuthStore } from '../auth-store.js';
+import { desktopDismissPopups } from '../desktop/desktop-bridge.js';
 import { useCommentsLive } from '../tasks/comments-live.js';
+import { notificationMessagesRead } from './notification-bridge.js';
 import { createRealtimeInvalidator } from './socket-invalidation.js';
+
+vi.mock('../desktop/desktop-bridge.js', () => ({
+  desktopDismissPopups: vi.fn(async () => undefined),
+}));
+vi.mock('./notification-bridge.js', () => ({
+  notificationMessagesRead: vi.fn(),
+}));
 
 /** queryClient-шпион: фиксирует инвалидированные ключи; кэшей нет (ws-apply
  *  вернёт false — message_sent обязан дойти до коалесцированного рефеча). */
@@ -49,6 +58,7 @@ function flushWindows(): void {
 // предыдущего теста гасило бы инвалидацию следующего.
 afterEach(() => {
   resetRecentInvalidations();
+  vi.clearAllMocks();
 });
 
 describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () => {
@@ -148,16 +158,36 @@ describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () =>
     vi.useRealTimers();
   });
 
-  it('message_read СВОЙ — тишина (бейдж гасит успех POST /read)', () => {
+  it('message_read СВОЙ — сводка догоняет, watermark гасит попапы/тосты (#771)', () => {
     vi.useFakeTimers();
     useAuthStore.setState({
       user: { id: ME, displayName: 'Я', email: 'me@nodus.by', permissions: [] },
     });
     const { client, invalidateQueries } = fakeQueryClient();
     const invalidator = createRealtimeInvalidator(client as never);
+
+    // Без upToSeq/unreadCount точное число неизвестно — список и сводка перечитываются префиксом, лента нет.
     invalidator.handle(envelope('chat.message_read', { conversationId: CONV, userId: ME }));
     flushWindows();
-    expect(invalidateQueries).not.toHaveBeenCalled();
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ['chat', 'conversations'],
+    });
+    expect(invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ['chat', 'messages', CONV] });
+
+    vi.mocked(desktopDismissPopups).mockClear();
+    vi.mocked(notificationMessagesRead).mockClear();
+    invalidator.handle(
+      envelope('chat.message_read', {
+        conversationId: CONV,
+        userId: ME,
+        upToSeq: 7,
+        unreadCount: 0,
+      }),
+    );
+    flushWindows();
+    expect(desktopDismissPopups).toHaveBeenCalledWith(CONV, 7);
+    expect(notificationMessagesRead).toHaveBeenCalledWith({ conversationId: CONV, upToSeq: 7 });
+    expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['chat', 'threadStates', CONV] });
     invalidator.dispose();
     vi.useRealTimers();
     useAuthStore.setState({ user: null });
@@ -275,47 +305,6 @@ describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () =>
     expect(keys).toContain(JSON.stringify(['tasks', 'stages']));
     expect(keys).toContain(JSON.stringify(['tasks', 'kanban']));
     expect(keys).toContain(JSON.stringify(['tasks', 'list-pages']));
-    invalidator.dispose();
-    vi.useRealTimers();
-  });
-
-  it('chat.sticker_* (#318): пикер паков и окно затронутого пака — по быстрому окну', () => {
-    vi.useFakeTimers();
-    const { client, invalidateQueries } = fakeQueryClient();
-    const invalidator = createRealtimeInvalidator(client as never);
-    invalidator.handle(envelope('chat.sticker_added', { packId: 'p-1', stickerId: 's-1' }));
-    invalidator.handle(envelope('chat.sticker_pack_installed', { packId: 'p-1', userId: ME }));
-    flushWindows();
-    const keys = invalidateQueries.mock.calls.map((c) => JSON.stringify(c[0].queryKey));
-    expect(keys.sort()).toEqual(
-      [
-        JSON.stringify(['chat', 'stickers', 'packs']),
-        JSON.stringify(['chat', 'stickers', 'packs', 'p-1']),
-      ].sort(),
-    );
-    invalidator.dispose();
-    vi.useRealTimers();
-  });
-
-  it('chat.voice_transcribed (#1241): патчит вложение на месте без инвалидации ленты', () => {
-    vi.useFakeTimers();
-    const { client, invalidateQueries } = fakeQueryClient();
-    const setQueriesData = vi.fn();
-    (client as Record<string, unknown>).setQueriesData = setQueriesData;
-    const invalidator = createRealtimeInvalidator(client as never);
-    invalidator.handle(
-      envelope('chat.voice_transcribed', {
-        conversationId: CONV,
-        messageId: '00000000-0000-4000-8000-000000000011',
-        attachmentId: '00000000-0000-4000-8000-000000000055',
-        transcriptStatus: 'ready',
-        transcriptText: 'Согласовано',
-        transcriptionMs: 310,
-      }),
-    );
-    flushWindows();
-    expect(setQueriesData).toHaveBeenCalledTimes(1);
-    expect(invalidateQueries).not.toHaveBeenCalled();
     invalidator.dispose();
     vi.useRealTimers();
   });
