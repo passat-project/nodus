@@ -87,8 +87,14 @@ export function StructureToolbar({
   );
 }
 
-/** Пустое состояние структуры: узлов ещё нет — первый узел отсюда. */
-export function StructureEmpty({ onCreateNode }: { onCreateNode: () => void }) {
+/** Пустое состояние структуры: узлов ещё нет — при праве правки первый узел отсюда. */
+export function StructureEmpty({
+  canEdit = true,
+  onCreateNode,
+}: {
+  canEdit?: boolean;
+  onCreateNode: () => void;
+}) {
   return (
     <Empty className="min-h-96 border-0">
       <EmptyMedia variant="icon">
@@ -96,14 +102,16 @@ export function StructureEmpty({ onCreateNode }: { onCreateNode: () => void }) {
       </EmptyMedia>
       <EmptyHeader>
         <EmptyTitle>{ui.structure.empty}</EmptyTitle>
-        <EmptyDescription>{ui.structure.emptyHint}</EmptyDescription>
+        {canEdit ? <EmptyDescription>{ui.structure.emptyHint}</EmptyDescription> : null}
       </EmptyHeader>
-      <EmptyContent>
-        <Button type="button" onClick={onCreateNode}>
-          <FolderPlus data-icon="inline-start" />
-          {ui.structure.createNode}
-        </Button>
-      </EmptyContent>
+      {canEdit ? (
+        <EmptyContent>
+          <Button type="button" onClick={onCreateNode}>
+            <FolderPlus data-icon="inline-start" />
+            {ui.structure.createNode}
+          </Button>
+        </EmptyContent>
+      ) : null}
     </Empty>
   );
 }

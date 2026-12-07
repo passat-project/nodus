@@ -255,13 +255,13 @@ export class CustomFieldValueValidator {
       sets.proj.size > 0 ? this.visibleProjectIds(actor) : empty,
       sets.tProj.size > 0 ? this.existingProjectIds([...sets.tProj], tx) : empty,
       sets.task.size > 0 && actor ? this.tasks.visibleForMany([...sets.task], actor) : empty,
-      sets.tTask.size > 0 ? idsOf(this.tasks.refs([...sets.tTask])) : empty,
+      sets.tTask.size > 0 ? idsOf(this.tasks.refs([...sets.tTask], tx)) : empty,
       sets.letter.size > 0 && actor ? this.letters.visibleForMany([...sets.letter], actor) : empty,
-      sets.tLetter.size > 0 ? idsOf(this.letters.refs([...sets.tLetter])) : empty,
+      sets.tLetter.size > 0 ? idsOf(this.letters.refs([...sets.tLetter], tx)) : empty,
       sets.node.size > 0 && actor
         ? this.nodes.visibleForMany([...sets.node], actor, { fresh: true })
         : empty,
-      sets.tNode.size > 0 ? idsOf(this.nodes.refs([...sets.tNode])) : empty,
+      sets.tNode.size > 0 ? idsOf(this.nodes.refs([...sets.tNode], tx)) : empty,
       this.registries && registryChecks.length > 0
         ? Promise.all(
             registryChecks.map(async (item) => {

@@ -116,7 +116,7 @@ export function nodeCell(
       const treeIndicators = (kind?.indicators ?? []).filter((ind) => ind.showInTree);
       const shownName = row.node.displayTitle ?? row.node.name;
       return (
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 flex-1 items-center gap-2">
           <span
             aria-hidden
             className={cn(
@@ -129,7 +129,7 @@ export function nodeCell(
           >
             <NodeKindGlyph icon={kind?.icon ?? 'folder'} className="size-3.5" />
           </span>
-          <span className="truncate text-sm font-semibold" title={shownName}>
+          <span className="min-w-14 truncate text-sm font-semibold" title={shownName}>
             {shownName}
           </span>
           {treeIndicators.map((ind) => {

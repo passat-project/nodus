@@ -289,7 +289,10 @@ export function StructureTab({
               {...edge.handlers}
             >
               {model.nodes.length === 0 ? (
-                <StructureEmpty onCreateNode={() => setDialog({ kind: 'create', parent: null })} />
+                <StructureEmpty
+                  canEdit={canEdit}
+                  onCreateNode={() => setDialog({ kind: 'create', parent: null })}
+                />
               ) : (attributeView ?? model.filtered).length === 0 ? (
                 <StructureSearchEmpty onReset={() => model.toolbar.setQuery('')} />
               ) : (

@@ -135,23 +135,26 @@ export function FolderIndicatorCell({
       const stageBadge = (
         <span
           className={cn(
-            'inline-flex h-5 shrink-0 items-center gap-1.5 rounded-md border border-border/70 bg-accent/50 px-1.5 text-xs font-medium leading-none text-foreground',
+            'inline-flex h-5 items-center gap-1.5 rounded-md border border-border/70 bg-accent/50 px-1.5 text-xs font-medium leading-none text-foreground',
+            variant === 'tree' ? 'min-w-0 max-w-full overflow-hidden' : 'shrink-0',
           )}
           title={value.stageName}
         >
           <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', dotClass)} />
-          <span className="whitespace-nowrap">
+          <span className={variant === 'tree' ? 'truncate' : 'whitespace-nowrap'}>
             {value.stageName || ui.nodeKinds.indicators.emptyDash}
           </span>
         </span>
       );
 
+      const showExtraActive = value.extraCount > 0 && !value.resultIssued;
+
       if (variant === 'tree') {
         return (
-          <span className="inline-flex h-5 shrink-0 items-center gap-1">
+          <span className="inline-flex h-5 min-w-0 max-w-full items-center gap-1">
             {stageBadge}
-            {value.extraCount > 0 ? (
-              <span className="inline-flex h-5 items-center rounded bg-muted px-1 font-mono text-[11px] leading-none text-muted-foreground tabular-nums">
+            {showExtraActive ? (
+              <span className="inline-flex h-5 shrink-0 items-center rounded bg-muted px-1 font-mono text-[11px] leading-none text-muted-foreground tabular-nums">
                 {ui.nodeKinds.indicators.extraActive.replace('{count}', String(value.extraCount))}
               </span>
             ) : null}
@@ -164,7 +167,7 @@ export function FolderIndicatorCell({
           <div className="flex flex-col gap-1">
             <div className="flex flex-wrap items-center gap-1.5">
               {stageBadge}
-              {value.extraCount > 0 ? (
+              {showExtraActive ? (
                 <span className="inline-flex h-5 items-center rounded bg-muted px-1.5 font-mono text-[11px] leading-none text-muted-foreground tabular-nums">
                   {ui.nodeKinds.indicators.extraActive.replace('{count}', String(value.extraCount))}
                 </span>

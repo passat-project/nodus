@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { LetterRefInfo, LetterRefReader, LetterRefViewer } from './letter-ref-reader.port.js';
 import { LETTER_VISIBILITY_READER, type LetterVisibilityReader } from './letter-visibility.port.js';
 
@@ -17,9 +18,10 @@ export class LetterRefReaderProvider implements LetterRefReader {
     @Inject(LETTER_VISIBILITY_READER) private readonly visibility: LetterVisibilityReader,
   ) {}
 
-  async refs(letterIds: readonly string[]): Promise<LetterRefInfo[]> {
+  async refs(letterIds: readonly string[], tx?: TransactionClient): Promise<LetterRefInfo[]> {
     if (letterIds.length === 0) return [];
-    const rows = await this.prisma.letter.findMany({
+    const db = tx ?? this.prisma;
+    const rows = await db.letter.findMany({
       where: { id: { in: [...letterIds] } },
       select: {
         id: true,
@@ -33,7 +35,7 @@ export class LetterRefReaderProvider implements LetterRefReader {
     const counterpartyIds = [
       ...new Set(rows.map((row) => row.counterpartyId).filter((id): id is string => id !== null)),
     ];
-    const counterparties = await this.prisma.counterparty.findMany({
+    const counterparties = await db.counterparty.findMany({
       where: { id: { in: counterpartyIds } },
       select: { id: true, shortName: true },
     });

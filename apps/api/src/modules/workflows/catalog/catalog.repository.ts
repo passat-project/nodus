@@ -152,35 +152,33 @@ export class CatalogRepository {
       color: string;
       description: string;
       sortOrder: number;
-      creationForm?: unknown;
     },
     revision: number,
   ): Promise<void> {
-    const { creationForm, ...rest } = def;
     await tx.processType.update({
       where: { id: typeId },
       data: {
-        ...rest,
-        ...(creationForm !== undefined
-          ? { creationForm: creationForm as Prisma.InputJsonValue }
-          : {}),
+        ...def,
         catalogRevision: revision,
       },
     });
   }
 
   /** Ревизия применена к маршруту: новая версия (системная публикация —
-   *  открытый у кого-то черновик получит конфликт версии, а не затрёт). */
+   *  открытый у кого-то черновик получит конфликт версии, а не затрёт).
+   *  Если каталог задал форму создания (`creation`), записываем её в `workflows.creation` (#557). */
   async applyWorkflowRevision(
     tx: TransactionClient,
     workflowId: string,
     revision: number,
     name?: string,
+    creation?: unknown,
   ): Promise<number> {
     const row = await tx.workflow.update({
       where: { id: workflowId },
       data: {
         ...(name ? { name } : {}),
+        ...(creation !== undefined ? { creation: creation as Prisma.InputJsonValue } : {}),
         catalogRevision: revision,
         version: { increment: 1 },
       },

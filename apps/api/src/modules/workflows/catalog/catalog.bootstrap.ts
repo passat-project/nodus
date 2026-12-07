@@ -247,7 +247,7 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     await this.repo.applyTypeRevision(
       tx,
       type.id,
-      { name, icon, color, description, sortOrder, ...(creationForm ? { creationForm } : {}) },
+      { name, icon, color, description, sortOrder },
       def.revision,
     );
 
@@ -321,7 +321,9 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     }
     await seedRules(ctx, def.rules ?? [], ids.fieldNumbers);
 
-    const version = await this.repo.applyWorkflowRevision(tx, workflowId, def.revision, def.name);
+    const version = creationForm
+      ? await this.repo.applyWorkflowRevision(tx, workflowId, def.revision, def.name, creationForm)
+      : await this.repo.applyWorkflowRevision(tx, workflowId, def.revision, def.name);
     await this.eventBus.emit(
       tx,
       WORKFLOW_EVENTS.PUBLISHED,

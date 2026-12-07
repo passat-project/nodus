@@ -51,6 +51,19 @@ describe('TaskRefReaderProvider.refs (Р5 #631)', () => {
       { id: T2, name: 'Запросить ТЗ', deleted: true },
     ]);
   });
+
+  it('при передаче tx читает задачи внутри транзакции (видит задачи, созданные шагом)', async () => {
+    const { provider, prisma } = make([], false);
+    const tx = {
+      task: {
+        findMany: vi.fn(async () => [{ id: T1, title: 'Изм. 1 — ОВ1.1', deletedAt: null }]),
+      },
+    };
+    const res = await provider.refs([T1], tx as never);
+    expect(tx.task.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.task.findMany).not.toHaveBeenCalled();
+    expect(res).toEqual([{ id: T1, name: 'Изм. 1 — ОВ1.1', deleted: false }]);
+  });
 });
 
 describe('TaskRefReaderProvider.visibleFor (Р5 #631)', () => {

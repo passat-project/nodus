@@ -217,6 +217,26 @@ export function NodePropertiesPanel({
                 два ответа на один вопрос в одной панели). */}
             {targetKind ? null : (
               <>
+                {(folderActions.data?.length ?? 0) > 0 ? (
+                  <section className="flex flex-col gap-2">
+                    <NodeLabel label={ui.nodeKinds.actions.sectionTitle} />
+                    <div className="flex flex-wrap gap-1.5">
+                      {folderActions.data!.map((action) => (
+                        <Button
+                          key={action.id}
+                          size="sm"
+                          variant="secondary"
+                          disabled={actionRunner.isPending}
+                          onClick={() => actionRunner.run(shownNode, action)}
+                        >
+                          <Zap className="size-3.5" />
+                          {action.name}
+                        </Button>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+
                 {indicators.length > 0 ? (
                   <section className="flex flex-col gap-2">
                     <NodeLabel label={ui.nodeKinds.indicators.sectionTitle} />
@@ -239,26 +259,6 @@ export function NodePropertiesPanel({
                             onOpenTask={onOpenTask}
                           />
                         </div>
-                      ))}
-                    </div>
-                  </section>
-                ) : null}
-
-                {(folderActions.data?.length ?? 0) > 0 ? (
-                  <section className="flex flex-col gap-2">
-                    <NodeLabel label={ui.nodeKinds.actions.sectionTitle} />
-                    <div className="flex flex-wrap gap-1.5">
-                      {folderActions.data!.map((action) => (
-                        <Button
-                          key={action.id}
-                          size="sm"
-                          variant="secondary"
-                          disabled={actionRunner.isPending}
-                          onClick={() => actionRunner.run(shownNode, action)}
-                        >
-                          <Zap className="size-3.5" />
-                          {action.name}
-                        </Button>
                       ))}
                     </div>
                   </section>

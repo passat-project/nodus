@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { ViewerResolver, visibleTasksWhere } from '../access/task-visibility.js';
 import { TasksQueryRepository } from '../tasks/tasks-query.repository.js';
 import type { TaskRefInfo, TaskRefReader, TaskRefViewer } from './task-ref-reader.port.js';
@@ -18,9 +19,9 @@ export class TaskRefReaderProvider implements TaskRefReader {
     private readonly viewers: ViewerResolver,
   ) {}
 
-  async refs(taskIds: readonly string[]): Promise<TaskRefInfo[]> {
+  async refs(taskIds: readonly string[], tx?: TransactionClient): Promise<TaskRefInfo[]> {
     if (taskIds.length === 0) return [];
-    const rows = await this.prisma.task.findMany({
+    const rows = await (tx ?? this.prisma).task.findMany({
       where: { id: { in: [...taskIds] } },
       select: {
         id: true,
