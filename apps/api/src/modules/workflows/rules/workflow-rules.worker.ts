@@ -36,6 +36,7 @@ import {
 } from './workflow-rules.queue.js';
 import { RuleRunDuplicateError, WorkflowRulesRepository } from './workflow-rules.repository.js';
 import {
+  canOwnerRunOnProjectHost,
   conditionHostOf,
   eventChainOf,
   failureReasonOf,
@@ -180,6 +181,11 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
       return this.record({ data, ruleId, status: 'skipped', reason: skip, report: [] });
     }
     const enabled = rule!;
+    // Защита секретных проектов (#856): правило с владельцем не исполняется на невидимом ему проекте/папке.
+    const hostDeps = { projects: this.projects, roles: this.roles };
+    if (!(await canOwnerRunOnProjectHost(data, enabled.ownerId, payload, hostDeps))) {
+      return 'skipped';
+    }
     const actor = enabled.ownerId ? { id: enabled.ownerId, permissions: [] } : SYSTEM_ACTOR;
     const host = conditionHostOf(recordKind, recordId, enabled.event.kind, payload);
     // Цепочка правил (#448): изменение сделано предыдущим правилом — глубина

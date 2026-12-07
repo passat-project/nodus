@@ -42,6 +42,45 @@ export function eventChainOf(payload: Record<string, unknown>): number {
 }
 
 /**
+ * Проверяет, имеет ли владелец правила (`ownerId !== null`) доступ к проекту-хосту
+ * (`recordKind: 'project' | 'node'`, fail-closed, #856): защищает секретные проекты
+ * от модификации, оракулов счётчиков и автоотключения правилами редактора `project.setup.manage`.
+ */
+export async function canOwnerRunOnProjectHost(
+  data: Pick<RuleJobData, 'recordKind' | 'recordId'>,
+  ownerId: string | null,
+  payload: Record<string, unknown>,
+  deps: { projects?: ProjectReader; roles?: RoleMembershipReader },
+): Promise<boolean> {
+  if (!ownerId || (data.recordKind !== 'project' && data.recordKind !== 'node')) return true;
+  if (!deps.projects || !deps.roles) return false;
+  const permissions = await deps.roles.effectivePermissions(ownerId);
+  if (
+    permissions.includes(Permission.WORKFLOW_MANAGE) ||
+    permissions.includes(Permission.PROJECT_VIEW_SECRET)
+  ) {
+    return true;
+  }
+  let projectId: string | null =
+    data.recordKind === 'project'
+      ? data.recordId
+      : typeof payload['projectId'] === 'string'
+        ? payload['projectId']
+        : null;
+  if (
+    !projectId &&
+    data.recordKind === 'node' &&
+    typeof deps.projects.numberContext === 'function'
+  ) {
+    const ctx = await deps.projects.numberContext([], [data.recordId]);
+    projectId = ctx.nodes[0]?.projectId ?? null;
+  }
+  if (!projectId) return false;
+  const refs = await deps.projects.refsFor({ id: ownerId, permissions }, [projectId]);
+  return refs.some((ref) => ref.id === projectId);
+}
+
+/**
  * Скрывает `ownerId` при автоотключении правила на невидимом владельцу проекте
  * (защита от side-channel оракула по секретным проектам, #856).
  */
@@ -51,24 +90,8 @@ export async function safeDisabledOwnerId(
   payload: Record<string, unknown>,
   deps: { projects?: ProjectReader; roles?: RoleMembershipReader },
 ): Promise<string | null> {
-  if (!ownerId || (data.recordKind !== 'project' && data.recordKind !== 'node')) return ownerId;
-  if (!deps.projects || !deps.roles) return null;
-  const projectId =
-    data.recordKind === 'project'
-      ? data.recordId
-      : typeof payload['projectId'] === 'string'
-        ? payload['projectId']
-        : null;
-  const permissions = await deps.roles.effectivePermissions(ownerId);
-  if (
-    permissions.includes(Permission.WORKFLOW_MANAGE) ||
-    permissions.includes(Permission.PROJECT_VIEW_SECRET)
-  ) {
-    return ownerId;
-  }
-  if (!projectId) return null;
-  const refs = await deps.projects.refsFor({ id: ownerId, permissions }, [projectId]);
-  return refs.some((ref) => ref.id === projectId) ? ownerId : null;
+  if (!ownerId) return null;
+  return (await canOwnerRunOnProjectHost(data, ownerId, payload, deps)) ? ownerId : null;
 }
 
 /** Строит `ConditionHost` для запуска правила (со снимком контекста для `registry_row_deleted`, #636). */
