@@ -10,10 +10,16 @@ export function MobileTasksJournal({
   toolbar,
   defs,
   presets,
+  controlsTarget,
+  showControls = true,
 }: {
   toolbar: ListToolbarState;
   defs: FilterFieldDef<TaskListItem>[];
   presets: FilterPreset[];
+  /** Неподвижный слой поверх `MobileTabPager`, чтобы «Фильтры» не двигались при свайпе (#1283). */
+  controlsTarget?: HTMLElement | null;
+  /** Показывать ли кнопку «Фильтры» (false для фоновой вкладки в пейджере). */
+  showControls?: boolean;
 }) {
   const { data: types } = useAliveProcessTypes();
   const mobileDefs = defs.map((def) => {
@@ -33,5 +39,13 @@ export function MobileTasksJournal({
       };
     return def;
   });
-  return <MobileJournalTools toolbar={toolbar} defs={mobileDefs} builtinPresets={presets} />;
+  return (
+    <MobileJournalTools
+      toolbar={toolbar}
+      defs={mobileDefs}
+      builtinPresets={presets}
+      controlsTarget={controlsTarget}
+      showControls={showControls}
+    />
+  );
 }

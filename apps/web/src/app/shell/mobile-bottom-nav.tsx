@@ -12,7 +12,7 @@ import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
 import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
 
 /** Вторичные маршруты подсвечивают вкладку «Меню». */
-const SECONDARY_PREFIXES = ['/projects', '/company', '/crm', '/automation', '/settings'];
+const SECONDARY_PREFIXES = ['/company', '/crm', '/automation', '/settings'];
 
 /** Форматирует счётчик на бейдже нижней вкладки без раздувания ширины. */
 function formatBadgeCount(n: number): string {
@@ -91,7 +91,12 @@ export function MobileBottomNav() {
       to: '/tasks' as const,
       label: ui.mobile.nav.tasks,
       icon: ListTodo,
-      active: !menuOpen && (pathname === '/tasks' || pathname.startsWith('/tasks/')),
+      active:
+        !menuOpen &&
+        (pathname === '/tasks' ||
+          pathname.startsWith('/tasks/') ||
+          pathname === '/projects' ||
+          pathname.startsWith('/projects/')),
       badge: taskCounters?.actionRequired ?? 0,
       visible: tasksEnabled,
     },

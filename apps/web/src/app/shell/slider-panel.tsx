@@ -410,8 +410,8 @@ export function SliderPanel({
             className={cn(
               'pointer-events-auto absolute z-20 flex flex-col overflow-hidden bg-card text-card-foreground',
               isMobile
-                ? // Телефон (#1283): карточка — тот же парящий остров, меню разделов видно под ней.
-                  'inset-x-2 top-[max(env(safe-area-inset-top,0px),8px)] bottom-(--mobile-nav-h) rounded-[18px] border-0 ring-1 ring-border/60'
+                ? // Телефон (#1283): карточка — тот же парящий остров (`frame-shadow` в светлой, контур без теней в тёмной).
+                  'frame-shadow inset-x-2 top-[max(env(safe-area-inset-top,0px),8px)] bottom-(--mobile-nav-h) rounded-[18px] border-0 dark:ring-1 dark:ring-border/80'
                 : 'slider-shadow right-2 bottom-2 left-2 rounded-2xl border border-border',
               effectiveSourceRect ? 'slider-expand' : 'slider-pop',
             )}

@@ -59,7 +59,7 @@ export function MobileTaskListView({
   }
 
   return (
-    <div ref={containerRef} className="h-full overflow-y-auto bg-background px-3 pt-3 pb-24">
+    <div ref={containerRef} className="h-full overflow-y-auto px-3 pt-3 pb-24">
       <div className="flex flex-col gap-3">
         {tasks.map((task) => (
           <MobileTaskItem key={task.id} task={task} showProject={showProject} onOpen={onOpenTask} />

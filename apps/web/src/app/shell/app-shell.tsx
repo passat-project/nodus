@@ -279,10 +279,11 @@ export function AppShell() {
                   // обрезается overflow-hidden рамы (торчал над шапкой и за края).
                   className={cn(
                     'relative flex min-h-0 flex-1 flex-col overflow-hidden bg-card',
-                    // Телефон (#1283): та же парящая рама, что на десктопе, — карточка
-                    // с зазорами на фирменном фоне, разделы снизу на фоне.
+                    // Телефон (#1283): та же парящая рама, что на десктопе, — единая
+                    // карточка `bg-card` с мягкой тенью `frame-shadow` в светлой теме
+                    // и без теней с тонким контуром в тёмной теме над фоном `bg-background`.
                     isMobile
-                      ? 'mx-2 mt-[max(env(safe-area-inset-top,0px),8px)] mb-1 rounded-[18px] ring-1 ring-border/60'
+                      ? 'frame-shadow mx-2 mt-[max(env(safe-area-inset-top,0px),8px)] mb-1.5 rounded-[18px] dark:ring-1 dark:ring-border/80'
                       : 'frame-shadow mt-2 mb-2 ml-2 rounded-2xl',
                   )}
                   data-soft-frame

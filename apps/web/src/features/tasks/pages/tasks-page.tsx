@@ -1,5 +1,6 @@
 /* eslint-disable nodus-internal/max-lines-warn -- журнал задач: шапка + ext-панель #435 (виды, CSV, атрибуты сервером) одной страницей, как прежде */
 import { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 import { useSearch } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
@@ -67,7 +68,15 @@ import { MobileTasksJournal } from '../components/mobile-tasks-journal.js';
 /** Задачи (#438): единый битриксовый селект роли «Все мои ▾» (Делаю / Поручил /
  *  Помогаю / Наблюдаю) + селект типа «Все типы ▾» слева от поиска + пресеты
  *  «Все доступные» и «Ждут моего решения» в строке поиска. */
-export function TasksPage() {
+export function TasksPage({
+  isActiveTab = true,
+  mobileOverlayHost,
+}: {
+  /** Активна ли вкладка «Задачи» в мобильном пейджере «Задачи и проекты» (#1283). */
+  isActiveTab?: boolean;
+  /** Неподвижный слой поверх пейджера для «Фильтров» и FAB `+`. */
+  mobileOverlayHost?: HTMLElement | null;
+} = {}) {
   const isMobile = useIsMobile();
   const search = useSearch({ strict: false }) as { view?: string };
   // На мобильном всегда открываем одноколоночный список карточек (без канбана, #1283).
@@ -86,6 +95,8 @@ export function TasksPage() {
         role={role}
         onChangeMode={setMode}
         onChangeRole={setRole}
+        isActiveTab={isActiveTab}
+        mobileOverlayHost={mobileOverlayHost}
       />
     </div>
   );
@@ -97,12 +108,16 @@ function TasksSection({
   role: desktopRole,
   onChangeMode,
   onChangeRole,
+  isActiveTab,
+  mobileOverlayHost,
 }: {
   view: 'list' | 'kanban';
   mode: TaskListMode;
   role?: MyTaskRole;
   onChangeMode: (next: TaskListMode) => void;
   onChangeRole: (next: MyTaskRole | undefined) => void;
+  isActiveTab: boolean;
+  mobileOverlayHost?: HTMLElement | null;
 }) {
   const viewKey = view === 'list' ? 'tasks.list' : 'tasks.kanban';
   const taskListFields = useTreeFields();
@@ -306,7 +321,13 @@ function TasksSection({
           </h1>
         ) : null}
         {isMobile ? (
-          <MobileTasksJournal toolbar={toolbar} defs={defs} presets={presets} />
+          <MobileTasksJournal
+            toolbar={toolbar}
+            defs={defs}
+            presets={presets}
+            controlsTarget={mobileOverlayHost}
+            showControls={isActiveTab}
+          />
         ) : (
           <ListToolbar
             className={cn('min-w-0 flex-1', !isMobile && 'px-0')}
@@ -441,12 +462,17 @@ function TasksSection({
           />
         )}
       </div>
-      {isMobile ? (
-        <MobileFab
-          label={ui.tasks.createTask}
-          onClick={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}
-        />
-      ) : null}
+      {(() => {
+        if (!isMobile || !isActiveTab) return null;
+        const fab = (
+          <MobileFab
+            label={ui.tasks.createTask}
+            onClick={() => openTaskCreate(filterTypeId ? { typeId: filterTypeId } : {})}
+            className="pointer-events-auto"
+          />
+        );
+        return mobileOverlayHost ? createPortal(fab, mobileOverlayHost) : fab;
+      })()}
     </>
   );
 }

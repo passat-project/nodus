@@ -8,6 +8,7 @@ export const mobileStrings = {
     ariaLabel: 'Основная навигация',
     home: 'Главная',
     tasks: 'Задачи',
+    tasksAndProjects: 'Задачи и проекты',
     letters: 'Письма',
     chat: 'Чаты',
     menu: 'Меню',

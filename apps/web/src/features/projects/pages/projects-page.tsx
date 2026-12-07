@@ -1,4 +1,5 @@
 import { useDeferredValue, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Archive, CheckCircle2, Plus, RotateCcw } from 'lucide-react';
 import type { ProjectListItem } from '@nodus/contracts';
 import { Permission, ui } from '@nodus/contracts';
@@ -84,7 +85,15 @@ function statusOfFilter(value: unknown): NonNullable<ProjectJournalFilters['stat
  * пагинацией; чипы активных фильтров и пресеты — общая строка инструментов.
  * Открытие — карточка проекта в стеке.
  */
-export function ProjectsPage() {
+export function ProjectsPage({
+  isActiveTab = true,
+  mobileOverlayHost,
+}: {
+  /** Активна ли вкладка «Проекты» в мобильном пейджере «Задачи и проекты» (#1283). */
+  isActiveTab?: boolean;
+  /** Неподвижный слой поверх пейджера для «Фильтров» и FAB `+`. */
+  mobileOverlayHost?: HTMLElement | null;
+} = {}) {
   const isMobile = useIsMobile();
   const [savedScope, setScope] = useJournalScope();
   // Телефон (#1283): без переключателя «Все/Мои» — только портфели.
@@ -240,6 +249,8 @@ export function ProjectsPage() {
           hiddenChips={['portfolio']}
           mobileJournal
           mobileInlineStart={portfolioControl}
+          mobileControlsTarget={mobileOverlayHost}
+          mobileShowControls={isActiveTab}
           left={
             <>
               <Button type="button" onClick={openCreate}>
@@ -289,7 +300,20 @@ export function ProjectsPage() {
         )}
       </div>
 
-      {isMobile && canCreate ? <MobileFab label={ui.common.create} onClick={openCreate} /> : null}
+      {isMobile && isActiveTab && canCreate ? (
+        mobileOverlayHost ? (
+          createPortal(
+            <MobileFab
+              label={ui.common.create}
+              onClick={openCreate}
+              className="pointer-events-auto"
+            />,
+            mobileOverlayHost,
+          )
+        ) : (
+          <MobileFab label={ui.common.create} onClick={openCreate} />
+        )
+      ) : null}
 
       <ProjectArchiveDialog
         name={archiveTarget?.name ?? null}

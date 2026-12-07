@@ -74,7 +74,7 @@ export function MobileTaskTimer({ task }: { task: TaskDetail }) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background">
+    <div className="flex min-h-0 flex-1 flex-col bg-card">
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-4">
         <div className="flex flex-col items-center gap-1 pb-6">
           <span className="font-mono text-4xl font-semibold tracking-tight tabular-nums sm:text-5xl">
@@ -92,7 +92,10 @@ export function MobileTaskTimer({ task }: { task: TaskDetail }) {
               const live = e.method === 'timer' && e.endedAt === null;
               const livePaused = live && paused && timer?.entryId === e.id;
               return (
-                <li key={e.id} className="flex items-center gap-3 rounded-2xl bg-card px-3 py-2.5">
+                <li
+                  key={e.id}
+                  className="flex items-center gap-3 rounded-2xl border border-border/70 bg-muted/35 px-3 py-2.5"
+                >
                   <PersonAvatar
                     name={e.user.displayName}
                     avatarUrl={e.user.avatarUrl}

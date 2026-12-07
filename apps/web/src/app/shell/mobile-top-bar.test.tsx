@@ -86,10 +86,10 @@ describe('MobileTopBar', () => {
     expect(screen.queryByRole('button', { name: ui.assistant.openHint })).toBeNull();
   });
 
-  it('показывает заголовок раздела на маршрутах /tasks и /letters (подвкладки писем живут в пейджере)', () => {
+  it('показывает «Задачи и проекты» на /tasks и заголовок на /letters (подвкладки живут в пейджере)', () => {
     mockPathname = '/tasks';
     const { rerender } = render(<MobileTopBar />);
-    expect(screen.getByRole('heading', { name: ui.nav.tasks })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: ui.mobile.nav.tasksAndProjects })).toBeTruthy();
 
     mockPathname = '/letters';
     rerender(<MobileTopBar />);

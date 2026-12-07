@@ -30,6 +30,7 @@ export function MobileTopBar({ onSearch }: { onSearch?: () => void }) {
 
   const openSearch = useSearchStore((s) => s.openSearch);
   const tasksEnabled = useModuleEnabled('tasks', 'tasks');
+  const projectsEnabled = useModuleEnabled('projects', 'projects');
   const notificationsEnabled = useModuleEnabled('notifications', 'notifications');
 
   const search = new URLSearchParams(searchStr);
@@ -40,13 +41,15 @@ export function MobileTopBar({ onSearch }: { onSearch?: () => void }) {
   const title =
     pathname === '/menu'
       ? ui.mobile.menu.title
-      : module?.id === 'company'
-        ? rawTabs.find((tab) => tab.isActive(search, permissions, pathname))?.label
-        : module?.id === 'crm'
-          ? ui.mobile.menu.crm
-          : module?.id === 'chat'
-            ? ui.mobile.nav.chat
-            : module?.label;
+      : (module?.id === 'tasks' && projectsEnabled) || (module?.id === 'projects' && tasksEnabled)
+        ? ui.mobile.nav.tasksAndProjects
+        : module?.id === 'company'
+          ? rawTabs.find((tab) => tab.isActive(search, permissions, pathname))?.label
+          : module?.id === 'crm'
+            ? ui.mobile.menu.crm
+            : module?.id === 'chat'
+              ? ui.mobile.nav.chat
+              : module?.label;
 
   return (
     <header data-mobile-topbar="" className="shrink-0 bg-card">
