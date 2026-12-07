@@ -148,7 +148,7 @@ describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () =>
     vi.useRealTimers();
   });
 
-  it('message_read СВОЙ — тишина (бейдж гасит успех POST /read)', () => {
+  it('message_read СВОЙ — сводка непрочитанного догоняет, лента не трогается (#771)', () => {
     vi.useFakeTimers();
     useAuthStore.setState({
       user: { id: ME, displayName: 'Я', email: 'me@nodus.by', permissions: [] },
@@ -157,7 +157,12 @@ describe('createRealtimeInvalidator (коалесцинг, раунд 3)', () =>
     const invalidator = createRealtimeInvalidator(client as never);
     invalidator.handle(envelope('chat.message_read', { conversationId: CONV, userId: ME }));
     flushWindows();
-    expect(invalidateQueries).not.toHaveBeenCalled();
+    // Без unreadCount в событии точное число неизвестно — сводка перечитывается,
+    // а лента/список бесед остаются нетронутыми (шторм квитанций #123).
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ['chat', 'conversations', 'unread-summary'],
+    });
+    expect(invalidateQueries).not.toHaveBeenCalledWith({ queryKey: ['chat', 'messages', CONV] });
     invalidator.dispose();
     vi.useRealTimers();
     useAuthStore.setState({ user: null });

@@ -211,6 +211,9 @@ export const chatMessageReadPayloadSchema = z.object({
   readAt: z.iso.datetime(),
   /** Область чтения (#1026): null/нет — лента беседы, uuid — ответы треда. */
   threadRootId: z.uuid().nullable().optional(),
+  /** Точный остаток непрочитанного после квитанции (#771): другое
+   *  устройство того же сотрудника применяет число сервера, не угадывает. */
+  unreadCount: z.number().int().min(0).optional(),
 });
 export type ChatMessageReadPayload = z.infer<typeof chatMessageReadPayloadSchema>;
 

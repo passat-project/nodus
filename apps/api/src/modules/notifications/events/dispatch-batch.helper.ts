@@ -20,6 +20,8 @@ export interface CreatedNotificationRow {
   priority: string;
   kind: string;
   source_id: string;
+  /** seq сообщения-источника (#771): в снимок как `messageSeq`. */
+  source_seq?: bigint;
   conversation_id: string | null;
   conversation_title: string | null;
   message_id: string | null;
@@ -78,6 +80,7 @@ export async function dispatchCreatedNotifications(opts: {
         messageId: row.message_id,
         threadRootId: row.thread_root_id,
         preview: row.preview,
+        ...(row.source_seq !== undefined ? { messageSeq: Number(row.source_seq) } : {}),
         actorName,
         silent: !deliverFlags[0],
       },
@@ -140,6 +143,7 @@ function buildLegacyBatchItems(
       messageId: row.message_id,
       threadRootId: row.thread_root_id,
       preview: row.preview,
+      ...(row.source_seq !== undefined ? { messageSeq: Number(row.source_seq) } : {}),
       actorName,
       silent: !deliverFlags[idx],
     },
@@ -167,7 +171,8 @@ function extractUniformShared(
       row.conversation_title !== first.conversation_title ||
       row.message_id !== first.message_id ||
       row.thread_root_id !== first.thread_root_id ||
-      row.preview !== first.preview
+      row.preview !== first.preview ||
+      row.source_seq !== first.source_seq
     ) {
       return null;
     }
@@ -180,6 +185,7 @@ function extractUniformShared(
     messageId: first.message_id,
     threadRootId: first.thread_root_id,
     preview: first.preview,
+    ...(first.source_seq !== undefined ? { messageSeq: Number(first.source_seq) } : {}),
     actorName,
   };
 }

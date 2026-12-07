@@ -44,6 +44,9 @@ export const notificationSnapshotSchema = z.object({
   threadRootId: z.uuid().nullable(),
   /** Короткое превью текста (null — без текста). */
   preview: z.string().nullable(),
+  /** seq сообщения-источника (#771): гашение попапа/тоста по watermark
+   *  прочтения с другого устройства; нет у не-чатовых видов. */
+  messageSeq: z.number().int().min(0).optional(),
   /** Имя актора для тоста (null — системное/повтор без имени). */
   actorName: z.string().nullable(),
   /** #1142: тихая доставка — окно «Не беспокоить». Клиент обновляет журнал
@@ -75,6 +78,8 @@ export const notificationBatchSharedSnapshotSchema = z.object({
   messageId: z.uuid().nullable(),
   threadRootId: z.uuid().nullable(),
   preview: z.string().nullable(),
+  /** seq сообщения-источника (#771), общий для однородной пачки. */
+  messageSeq: z.number().int().min(0).optional(),
   actorName: z.string().nullable(),
 });
 export type NotificationBatchSharedSnapshot = z.infer<typeof notificationBatchSharedSnapshotSchema>;

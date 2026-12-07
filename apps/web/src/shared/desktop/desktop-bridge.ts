@@ -121,11 +121,16 @@ export async function desktopOpenExternal(url: string): Promise<void> {
 /**
  * Погасить попапы беседы: хост чата зовёт при открытии беседы (модель
  * Telegram unlinkHistory — открыл чат, его уведомления больше не висят).
+ * #771: с `upToSeq` — прочтение на другом устройстве: оболочка гасит только
+ * попапы сообщений до watermark, более новое непрочитанное остаётся.
  */
-export async function desktopDismissPopups(conversationId: string): Promise<void> {
+export async function desktopDismissPopups(
+  conversationId: string,
+  upToSeq?: number,
+): Promise<void> {
   const bridge = getDesktopBridge();
   if (!bridge) return;
-  await bridge.dismissPopups(conversationId);
+  await bridge.dismissPopups(conversationId, upToSeq);
 }
 
 /**

@@ -33,7 +33,7 @@ export async function showEditPopup(
     conversationId,
     threadRootId: snapshot.threadRootId,
     messageId: snapshot.messageId,
-    seq: null,
+    seq: snapshot.messageSeq ?? null,
   });
   const author = await editAuthor(conversationId, snapshot.messageId);
   // Откуда правка (#1080): в группе/канале/задаче — название беседы в
@@ -48,6 +48,7 @@ export async function showEditPopup(
     id,
     conversationId,
     threadRootId: snapshot.threadRootId ?? undefined,
+    messageSeq: snapshot.messageSeq,
     title: heading.title || ui.notifications.kindTitles['chat.message_edited'],
     avatarUrl: resolveAvatarUrl(author?.avatarUrl),
     preview: heading.byline

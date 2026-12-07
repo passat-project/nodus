@@ -141,3 +141,70 @@ describe('toast-store syncWithAttention (#616)', () => {
     expect(useNotificationsToastStore.getState().actions).toBe(before);
   });
 });
+
+describe('toast-store dismiss: прочтение на другом устройстве (#771)', () => {
+  const CONV2 = '44444444-4444-4444-4444-444444444444';
+
+  beforeEach(() => {
+    const now = Date.now();
+    useNotificationsToastStore.setState({
+      personal: [
+        { key: 'a', snapshot: snap(1, { messageSeq: 3 }), count: 1, attempt: 0, addedAt: now },
+        { key: 'b', snapshot: snap(2, { messageSeq: 9 }), count: 1, attempt: 0, addedAt: now },
+        {
+          key: 'c',
+          snapshot: snap(3, { conversationId: CONV2, sourceId: CONV2, messageSeq: 1 }),
+          count: 1,
+          attempt: 0,
+          addedAt: now,
+        },
+        {
+          key: 'd',
+          snapshot: snap(4, { messageSeq: undefined }),
+          count: 1,
+          attempt: 0,
+          addedAt: now,
+        },
+      ],
+      actions: { count: 0, latest: null },
+      mutedConversations: new Set(),
+      snoozedConversations: new Set(),
+      dnd: { enabled: false, start: '22:00', end: '08:00' },
+    });
+  });
+
+  it('гасит сообщения до watermark, более новое и чужие беседы остаются', () => {
+    useNotificationsToastStore.getState().dismissForRead(CONV, 5);
+    expect(useNotificationsToastStore.getState().personal.map((t) => t.key)).toEqual([
+      'b',
+      'c',
+      'd',
+    ]);
+  });
+
+  it('без messageSeq не гадаем — тост живёт до TTL', () => {
+    const now = Date.now();
+    useNotificationsToastStore.setState({
+      personal: [
+        {
+          key: 'd',
+          snapshot: snap(4, { messageSeq: undefined }),
+          count: 1,
+          attempt: 0,
+          addedAt: now,
+        },
+      ],
+    });
+    useNotificationsToastStore.getState().dismissForRead(CONV, 100);
+    expect(useNotificationsToastStore.getState().personal.map((t) => t.key)).toEqual(['d']);
+  });
+
+  it('точечное прочтение уведомления гасит по notificationId', () => {
+    useNotificationsToastStore.getState().dismissByNotificationIds(['n2']);
+    expect(useNotificationsToastStore.getState().personal.map((t) => t.key)).toEqual([
+      'a',
+      'c',
+      'd',
+    ]);
+  });
+});

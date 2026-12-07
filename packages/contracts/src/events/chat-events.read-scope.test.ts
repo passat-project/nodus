@@ -32,4 +32,11 @@ describe('chatMessageReadPayloadSchema: область чтения (#1026)', ()
   it('threadRootId не uuid — отклоняется', () => {
     expect(() => chatMessageReadPayloadSchema.parse({ ...base, threadRootId: 'root-1' })).toThrow();
   });
+
+  it('unreadCount — точный остаток для других устройств (#771)', () => {
+    expect(chatMessageReadPayloadSchema.parse({ ...base, unreadCount: 0 })).toMatchObject({
+      unreadCount: 0,
+    });
+    expect(() => chatMessageReadPayloadSchema.parse({ ...base, unreadCount: -1 })).toThrow();
+  });
 });

@@ -57,6 +57,10 @@ export class DispatchHandler implements DomainEventHandler<DispatchPayload> {
     const alive = await this.repo.findById(snapshot.userId, snapshot.notificationId);
     if (!alive) return;
 
+    // #771: прочтение могло обогнать диспетчер (read-before-dispatch) —
+    // прочитанное не доставляем и не журналируем как ws-доставку.
+    if (alive.read_at != null) return;
+
     await this.txRunner.run(async (tx) => {
       await this.repo.recordDelivery(
         snapshot.notificationId,
@@ -64,7 +68,8 @@ export class DispatchHandler implements DomainEventHandler<DispatchPayload> {
         attempt,
         tx,
       );
-      if (snapshot.priority === 'urgent' && attempt === 0) {
+      // Ответ/реакция/прочтение остановили повторы до этой доставки (#770).
+      if (snapshot.priority === 'urgent' && attempt === 0 && alive.repeats_stopped_at == null) {
         await this.repeats.enqueue(snapshot.notificationId);
       }
     });

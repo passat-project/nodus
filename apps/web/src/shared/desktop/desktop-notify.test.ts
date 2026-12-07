@@ -59,12 +59,19 @@ describe('notifyDesktopMessage', () => {
       expect.objectContaining({
         title: 'Иван Петрович',
         preview: 'Доброе утро',
+        messageSeq: 1,
         urgent: false,
         canReply: true,
         conversationId: CONV,
       }),
     );
     expect(window.nodusDesktop?.flashTaskbar).toHaveBeenCalledWith(false);
+  });
+
+  it('уже прочитано (read-курсор беседы) — попап не показывается (#771)', () => {
+    setShellVisibleFromShell(false);
+    notifyDesktopMessage(messagePayload(), queryClientWith({}, {}, { myLastReadSeq: 1 }));
+    expect(window.nodusDesktop?.showPopup).not.toHaveBeenCalled();
   });
 
   it('своё сообщение — тишина', () => {

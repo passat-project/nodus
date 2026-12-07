@@ -4,7 +4,7 @@ import type { ConversationListItem, Paginated } from '@nodus/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
 import { chatKeys } from './chat-keys.js';
-import { applyReadReceipt } from './read-receipt-cache.js';
+import { applyOwnReadEvent, applyReadReceipt } from './read-receipt-cache.js';
 
 /**
  * Подтверждение квитанции просмотров в кэше (#1127): число непрочитанного
@@ -166,6 +166,44 @@ describe('applyReadReceipt — число непрочитанного из от
 
     expect(invalidate).not.toHaveBeenCalled();
     expect(refetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('applyOwnReadEvent — прочтение на другом устройстве (#771)', () => {
+  it('дочитал до конца: бейдж/сводка гасятся точной разницей', () => {
+    const client = clientWithList(row(CONV), row(OTHER));
+    client.setQueryData(chatKeys.unreadSummary(), { chats: 16, entities: 0, total: 16 });
+
+    applyOwnReadEvent(client, { conversationId: CONV, upToSeq: 20, unreadCount: 0 });
+
+    expect(listRow(client)).toMatchObject({ unreadCount: 0, myLastReadSeq: 20 });
+    expect(listRow(client, OTHER)).toMatchObject({ unreadCount: 8, myLastReadSeq: 10 });
+    expect(client.getQueryData(chatKeys.unreadSummary())).toEqual({
+      chats: 8,
+      entities: 0,
+      total: 8,
+    });
+  });
+
+  it('в кэше есть сообщения новее watermark — счётчик не гасим, отметка двигается', () => {
+    const client = clientWithList(row(CONV, { unreadCount: 9, lastSeq: 25 }));
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    applyOwnReadEvent(client, { conversationId: CONV, upToSeq: 16, unreadCount: 4 });
+
+    expect(listRow(client)).toMatchObject({ unreadCount: 9, myLastReadSeq: 16 });
+    // Число из события отстало от кэша — сводка переспрашивается, не гадаем.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.unreadSummary() });
+  });
+
+  it('без unreadCount в событии двигаем только курсор, сводку перечитываем', () => {
+    const client = clientWithList(row(CONV));
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    applyOwnReadEvent(client, { conversationId: CONV, upToSeq: 16 });
+
+    expect(listRow(client)).toMatchObject({ unreadCount: 8, myLastReadSeq: 16 });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.unreadSummary() });
   });
 });
 

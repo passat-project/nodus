@@ -53,6 +53,12 @@ describe('notificationSnapshotSchema: тихая доставка (#1142)', () =
     const parsed = notificationSnapshotSchema.safeParse({ ...base, silent: true });
     expect(parsed.success && parsed.data.silent).toBe(true);
   });
+
+  it('messageSeq — seq сообщения для гашения на другом устройстве (#771)', () => {
+    const parsed = notificationSnapshotSchema.safeParse({ ...base, messageSeq: 12 });
+    expect(parsed.success && parsed.data.messageSeq).toBe(12);
+    expect(notificationSnapshotSchema.safeParse({ ...base, messageSeq: -1 }).success).toBe(false);
+  });
 });
 
 describe('notificationDispatchBatchPayloadSchema (#1278, #1281)', () => {

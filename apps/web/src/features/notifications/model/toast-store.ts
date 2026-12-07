@@ -56,6 +56,11 @@ interface NotificationsToastState {
 
   push: (snapshot: NotificationSnapshot, attempt: number) => void;
   dismissPersonal: (key: string) => void;
+  /** Прочтение беседы на другом устройстве (#771): гасим тосты-сообщения до
+   *  watermark; без `messageSeq` (старый сервер) не гадаем — живёт TTL. */
+  dismissForRead: (conversationId: string, upToSeq: number) => void;
+  /** Одиночное уведомление прочитано (клик/другое устройство). */
+  dismissByNotificationIds: (notificationIds: readonly string[]) => void;
   clearPersonal: () => void;
   dismissActions: () => void;
   /** Синхронизация сводной карточки с журналом (#616): внимание угасло —
@@ -190,6 +195,22 @@ export const useNotificationsToastStore = create<NotificationsToastState>((set, 
   },
 
   dismissPersonal: (key) => set((s) => ({ personal: s.personal.filter((t) => t.key !== key) })),
+  dismissForRead: (conversationId, upToSeq) =>
+    set((s) => ({
+      personal: s.personal.filter(
+        (t) =>
+          !(
+            t.snapshot.conversationId === conversationId &&
+            t.snapshot.messageSeq !== undefined &&
+            t.snapshot.messageSeq <= upToSeq
+          ),
+      ),
+    })),
+  dismissByNotificationIds: (notificationIds) => {
+    if (notificationIds.length === 0) return;
+    const ids = new Set(notificationIds);
+    set((s) => ({ personal: s.personal.filter((t) => !ids.has(t.snapshot.notificationId)) }));
+  },
   clearPersonal: () => set({ personal: [] }),
   dismissActions: () => set({ actions: { count: 0, latest: null } }),
   syncWithAttention: (attention) => {

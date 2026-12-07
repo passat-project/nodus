@@ -14,6 +14,7 @@ import type {
 
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
+import { applyOwnReadEvent } from './read-receipt-cache.js';
 import { normalizeSentVoiceListened } from './voice/ws-apply-voice.js';
 import { patchConversationReadAt } from './ws-apply-conversations.js';
 
@@ -27,9 +28,8 @@ import { patchConversationReadAt } from './ws-apply-conversations.js';
  *    отправки не двигается; работает и когда эхо обгоняет REST-ответ, и из
  *    другой вкладки).
  * 2. Сообщение уже применено (id в кэше) — тихо.
- * 3. Непрерывность seq по последней НЕ-темповой записи (seq= last+1; пустой
- *    кэш — seq=1) — вставка ПЕРЕД хвостом темпов (чужие/свои летящие всегда
- *    «новее» подтверждаемого сообщения).
+ * 3. Непрерывность seq по последней НЕ-темповой записи (seq= last+1; пустой кэш — seq=1) —
+ *    вставка ПЕРЕД хвостом темпов (чужие/свои летящие всегда «новее» подтверждаемого сообщения).
  *
  * Дыра в seq, отсутствие кэша ИЛИ недописанное окно открытого треда → false:
  * вызывающий инвалидирует ленту (коалесцинг — invalidation-batcher; префикс
@@ -252,7 +252,7 @@ export function applyReadEvent(
   >,
 ): boolean {
   const meId = useAuthStore.getState().user?.id ?? null;
-  if (payload.userId === meId) return true; // своё прочтение — патчить нечего
+  if (payload.userId === meId) return applyOwnReadEvent(queryClient, payload);
   // Список бесед (#799): галка «прочитано» у СВОЕГО последнего сообщения
   // обновляется локально, без рефетча (полная инвалидация списка на каждую
   // квитанцию — «шторм квитанций» #123). Патч живёт в обоих формах кэша

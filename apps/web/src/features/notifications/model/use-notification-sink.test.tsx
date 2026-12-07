@@ -112,6 +112,33 @@ describe('useNotificationSink: канал по контуру', () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: notificationsKeys.all });
   });
 
+  it('прочтение беседы на другом устройстве гасит тост до watermark (#771)', () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    mount();
+    sink?.dispatched({ ...snap(4), messageSeq: 3 }, 0);
+    expect(useNotificationsToastStore.getState().personal).toHaveLength(1);
+
+    sink?.messagesRead({ conversationId: CONV, upToSeq: 5 });
+    expect(useNotificationsToastStore.getState().personal).toHaveLength(0);
+  });
+
+  it('watermark ниже сообщения тоста — более новое остаётся (#771)', () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    mount();
+    sink?.dispatched({ ...snap(5), messageSeq: 3 }, 0);
+
+    sink?.messagesRead({ conversationId: CONV, upToSeq: 0 });
+    expect(useNotificationsToastStore.getState().personal).toHaveLength(1);
+  });
+
+  it('notification.read с id гасит тост точечно (#771)', () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    mount();
+    sink?.dispatched(snap(6), 0);
+    sink?.read({ userId: ME, sourceId: CONV, notificationIds: ['n6'] });
+    expect(useNotificationsToastStore.getState().personal).toHaveLength(0);
+  });
+
   it('размонтирование снимает синк', () => {
     const { unmount } = mount();
     unmount();

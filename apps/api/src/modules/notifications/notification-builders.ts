@@ -37,6 +37,8 @@ export interface MessageEditedInsertEvent {
     /** Формат текста после правки (#720, ADR-0063). */
     textFormat?: string;
     seq: number;
+    /** Момент правки (#771): правка после прочтения не уведомляет. */
+    editedAt?: string;
     /** Ответ треда — правка уходит только наблюдателям треда (#974). */
     threadRootId?: string | null;
     mentionedUserIds?: string[];
@@ -57,6 +59,10 @@ export function buildInsertsFromMessageEvent(
   state: ChatConversationState,
   threadWatcherIds: string[],
 ): NotificationInsert[] {
+  // #771: получатель, уже прочитавший беседу до seq сообщения (на этом или
+  // другом устройстве), уведомления не получает — гонка read-before-journal
+  // закрыта здесь, до создания строк.
+  const members = state.members.filter((m) => (m.lastReadSeq ?? 0) < event.payload.seq);
   const resolved = resolveMessageNotifications({
     conversationType: state.type,
     authorId: event.payload.authorId,
@@ -64,7 +70,7 @@ export function buildInsertsFromMessageEvent(
     threadRootId: event.payload.threadRootId,
     mentionedUserIds: event.payload.mentionedUserIds,
     threadWatcherIds,
-    members: state.members,
+    members,
   });
   // Превью центра — БЕЗ токенов упоминаний и без сырой разметки Markdown (#224, #720):
   // стрип ДО обрезки, чтобы slice не разрезал токен или тег посередине.
@@ -117,16 +123,26 @@ export function buildInsertsFromEditedEvent(
   const directNew = new Set(event.payload.directMentionedUserIds ?? []);
   const threadRootId = event.payload.threadRootId ?? null;
   const watchers = new Set(threadWatcherIds);
+  // #771: правку не уведомляем, если сообщение уже прочитано ПОСЛЕ неё
+  // (курсор дошёл до seq и метка чтения позже editedAt). Прочитал раньше
+  // правки — уведомление нужно: текст на экране изменился.
+  const editedAtMs = event.payload.editedAt ? Date.parse(event.payload.editedAt) : Number.NaN;
+  const members = state.members.filter((m) => {
+    if ((m.lastReadSeq ?? 0) < event.payload.seq) return true;
+    const readAtMs = m.lastReadAt == null ? Number.NaN : Date.parse(m.lastReadAt);
+    if (Number.isNaN(editedAtMs) || Number.isNaN(readAtMs)) return true;
+    return readAtMs < editedAtMs;
+  });
   // #974: правка ответа в обсуждении — только наблюдателям треда (иначе
   // правка в канале на 170 человек будила всех); правка ленты — как раньше,
   // всем членам беседы. Новый @упомянутый получает уведомление в любом случае.
   const audience = new Set<string>(
     threadRootId === null
-      ? state.members.map((m) => m.userId)
-      : state.members.filter((m) => watchers.has(m.userId)).map((m) => m.userId),
+      ? members.map((m) => m.userId)
+      : members.filter((m) => watchers.has(m.userId)).map((m) => m.userId),
   );
   for (const userId of mentioned) audience.add(userId);
-  return state.members
+  return members
     .filter((m) => m.userId !== event.payload.authorId && audience.has(m.userId))
     .map((m) => {
       // Первый личный тэг — high (broadcast в истории его НЕ глушит,

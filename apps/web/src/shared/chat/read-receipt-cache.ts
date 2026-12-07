@@ -1,5 +1,6 @@
 import type { InfiniteData, QueryClient } from '@tanstack/react-query';
 import type {
+  ChatMessageReadPayload,
   ChatUnreadSummary,
   ConversationListItem,
   Paginated,
@@ -126,4 +127,53 @@ export async function applyReadReceipt(
       flying.map((query) => queryClient.refetchQueries({ queryKey: query.queryKey, exact: true })),
     );
   }
+}
+
+/**
+ * Прочтение на ДРУГОМ устройстве (#771): своё `chat.message_read` двигает
+ * `myLastReadSeq` во всех копиях строки, а точный остаток сервера
+ * (`unreadCount` события) применяет только к копии, которая не знает
+ * сообщений новее квитанции, — более новое непрочитанное не гасим.
+ * Сводка правится разницей, как у собственного POST /read (#1127).
+ */
+export function applyOwnReadEvent(
+  queryClient: QueryClient,
+  payload: Pick<ChatMessageReadPayload, 'conversationId' | 'upToSeq' | 'unreadCount'>,
+): boolean {
+  const { conversationId, upToSeq, unreadCount } = payload;
+  const bush = chatKeys.conversations();
+  const counted = queryClient
+    .getQueriesData<Cached>({ queryKey: bush })
+    .flatMap(([, data]) => (data ? itemsOf(data) : []))
+    .find(
+      (row) =>
+        row.id === conversationId &&
+        (row.myLastReadSeq ?? 0) <= upToSeq &&
+        (row.lastMessage?.seq ?? 0) <= upToSeq,
+    );
+
+  queryClient.setQueriesData<Cached>({ queryKey: bush }, (data) => {
+    if (!data) return data;
+    const items = itemsOf(data);
+    if (!items.some((row) => row.id === conversationId)) return data;
+    return replaceItems(
+      data,
+      items.map((row) => {
+        if (row.id !== conversationId) return row;
+        const fresh =
+          unreadCount !== undefined &&
+          (row.myLastReadSeq ?? 0) <= upToSeq &&
+          (row.lastMessage?.seq ?? 0) <= upToSeq;
+        return {
+          ...row,
+          myLastReadSeq: Math.max(row.myLastReadSeq ?? 0, upToSeq),
+          ...(fresh ? { unreadCount } : {}),
+        };
+      }),
+    );
+  });
+
+  if (counted && unreadCount !== undefined) adjustSummary(queryClient, counted, unreadCount);
+  else void queryClient.invalidateQueries({ queryKey: chatKeys.unreadSummary() });
+  return true;
 }

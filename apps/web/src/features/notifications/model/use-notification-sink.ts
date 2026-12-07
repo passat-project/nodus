@@ -37,8 +37,15 @@ export function useNotificationSink(): void {
         void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary() });
         void queryClient.invalidateQueries({ queryKey: notificationsKeys.all });
       },
-      read: () => {
+      read: ({ notificationIds }) => {
+        if (notificationIds) {
+          useNotificationsToastStore.getState().dismissByNotificationIds(notificationIds);
+        }
         void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary() });
+      },
+      messagesRead: ({ conversationId, upToSeq }) => {
+        // #771: тост-сообщение, уже прочитанное на другом устройстве, гаснет.
+        useNotificationsToastStore.getState().dismissForRead(conversationId, upToSeq);
       },
     });
     return () => registerNotificationSink(null);

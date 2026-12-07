@@ -43,7 +43,7 @@ pub fn initialization_script(shell_version: &str) -> String {
     openExternal: function (url) {{ return invoke('open_external', {{ url: url }}); }},
     openUncPath: function (path, servers) {{ return invoke('open_unc_path', {{ path: path, servers: servers }}); }},
     revealUncPath: function (path, servers) {{ return invoke('reveal_unc_path', {{ path: path, servers: servers }}); }},
-    dismissPopups: function (conversationId) {{ return invoke('dismiss_popups', {{ conversationId: conversationId }}); }},
+    dismissPopups: function (conversationId, upToSeq) {{ return invoke('dismiss_popups', {{ conversationId: conversationId, upToSeq: upToSeq }}); }},
     setUiTheme: function (theme) {{ return invoke('set_ui_theme', {{ theme: theme }}); }},
     getShellInfo: function () {{ return invoke('get_shell_info'); }},
     getUpdateState: function () {{ return invoke('get_update_state'); }},
@@ -166,6 +166,10 @@ pub struct PopupPayload {
     pub preview_attachment: Option<bool>,
     pub urgent: bool,
     pub can_reply: bool,
+    /// seq сообщения-причины (#771): гашение попапов при прочтении беседы на
+    /// другом устройстве — только `seq <= upToSeq`, более новые остаются.
+    /// Нет у писем/скачиваний и попапов без сообщения.
+    pub message_seq: Option<u64>,
     /// Файл скачан (#647): создаёт ТОЛЬКО оболочка (не портал).
     pub download: Option<PopupDownload>,
 }
@@ -290,10 +294,11 @@ pub struct PopupDiagnostic {
 }
 
 /// Закрытый список причин: неизвестная строка не попадает в лог (инъекция).
-const POPUP_DIAGNOSTIC_REASONS: [&str; 10] = [
+const POPUP_DIAGNOSTIC_REASONS: [&str; 11] = [
     "not_shell",
     "invalid_payload",
     "own",
+    "read",
     "not_active",
     "looking",
     "muted",
@@ -385,11 +390,15 @@ pub fn set_ui_theme(app: AppHandle, theme: String) -> Result<(), String> {
 /// (#618, модель Telegram — открыл источник, его уведомления не висят
 /// устаревшими). Только закрывает окна/вычищает очередь, ничего не создаёт.
 #[tauri::command]
-pub fn dismiss_popups(app: AppHandle, conversation_id: String) -> Result<(), String> {
+pub fn dismiss_popups(
+    app: AppHandle,
+    conversation_id: String,
+    up_to_seq: Option<u64>,
+) -> Result<(), String> {
     if !is_valid_conversation(&conversation_id) {
         return Err("invalid_payload".into());
     }
-    popups::dismiss_for_target(&app, &conversation_id);
+    popups::dismiss_for_target(&app, &conversation_id, up_to_seq);
     Ok(())
 }
 
@@ -587,6 +596,7 @@ mod tests {
             avatar_url: None,
             preview: "Привет".into(),
             preview_attachment: None,
+            message_seq: None,
             urgent: false,
             can_reply: true,
             download: None,

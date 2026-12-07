@@ -192,6 +192,8 @@ export function connectChatSocket(queryClient: QueryClient): void {
       emitJoin(conversationId);
     }
     void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    // #771: read мог случиться на другом устройстве, пока были offline.
+    void queryClient.invalidateQueries({ queryKey: chatKeys.conversations() });
     // Таймер учёта времени (#1049): за обрыв его могли поставить на паузу
     // или продолжить с другого устройства (события личные и пропущены) —
     // табло и чип перечитывают состояние, не ждут staleTime.
@@ -352,7 +354,10 @@ export function isFirstDelivery(payload: unknown): boolean {
   }
   if (envelope.type === 'notification.read') {
     if (typeof payload.userId === 'string') {
-      notificationRead(payload.userId, (payload.sourceId as string | null) ?? null);
+      const ids = Array.isArray(payload.notificationIds)
+        ? payload.notificationIds.filter((id): id is string => typeof id === 'string')
+        : null;
+      notificationRead(payload.userId, (payload.sourceId as string | null) ?? null, ids);
     }
   }
 }
