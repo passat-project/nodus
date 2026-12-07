@@ -248,8 +248,9 @@ export const usePortalTabsStore = create<TabsState>()(
         const state = get();
         const tab = activeTabOf(state);
         if (!tab) return;
+        // Снимаем сессионный title (например «Чат·Имя» при выходе из 404/ошибки).
         set({
-          tabs: withCurrentUrl(state.tabs, tab.id, url),
+          tabs: state.tabs.map((t) => (t.id === tab.id ? { ...t, url, title: undefined } : t)),
           histories: { ...state.histories, [tab.id]: { entries: [url], index: 0 } },
         });
       },

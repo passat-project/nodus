@@ -86,6 +86,12 @@ describe('router: dev-галерея', () => {
     expect(isValidShellTabUrl(router, '/kb')).toBe(false);
     expect(isValidShellTabUrl(router, '/kb/spaces/s-1')).toBe(false);
     expect(isValidShellTabUrl(router, '/deleted-section')).toBe(false);
+    // Несуществующие вложенные пути под живыми разделами (fuzzy-хвост `rawParams['**']`).
+    expect(isValidShellTabUrl(router, '/tasks/deleted')).toBe(false);
+    expect(isValidShellTabUrl(router, '/company/deleted')).toBe(false);
+    expect(isValidShellTabUrl(router, '/company/kb/deleted')).toBe(false);
+    expect(isValidShellTabUrl(router, '/company/kb/pages/p1/extra')).toBe(false);
+    expect(isValidShellTabUrl(router, '/chat/1/2')).toBe(false);
     expect(isValidShellTabUrl(router, '/login')).toBe(false);
     expect(isValidShellTabUrl(router, '/invite/tok-1')).toBe(false);
     expect(isValidShellTabUrl(router, '/reset/tok-1')).toBe(false);

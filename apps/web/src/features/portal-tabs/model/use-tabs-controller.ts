@@ -52,8 +52,11 @@ export function isValidShellTabUrl(router: RouteMatcher, href: string): boolean 
   if (!pathname) return false;
   // Минимальные моки роутера в unit-тестах без getMatchedRoutes считаются валидными.
   if (typeof router.getMatchedRoutes !== 'function') return true;
-  const [branch, , foundRoute] = router.getMatchedRoutes(pathname);
-  if (!foundRoute) return false;
+  const [branch, rawParams, foundRoute] = router.getMatchedRoutes(pathname);
+  // getMatchedRoutes работает в fuzzy-режиме: несовпавший хвост под живым
+  // префиксом (например `/company/deleted`) попадает в `rawParams['**']`,
+  // и сам роутер отдаёт по нему 404 (#1290).
+  if (!foundRoute || rawParams['**']) return false;
   return branch.some((route) => route.id === '/shell' || route.id === 'shell');
 }
 

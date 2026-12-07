@@ -112,15 +112,16 @@ describe('tabs-sanitize: санация устаревших маршрутов 
     expect(usePortalTabsStore.getState().tabs).toBe(tabsBefore);
   });
 
-  it('replaceActiveUrl сбрасывает адрес и историю активной вкладки', () => {
+  it('replaceActiveUrl сбрасывает адрес, историю и сессионный заголовок активной вкладки', () => {
     usePortalTabsStore.setState({
-      tabs: [{ id: 'b', url: '/employees', pinned: false }],
+      tabs: [{ id: 'b', url: '/chat/123', pinned: false, title: 'Чат·Иван' }],
       activeId: 'b',
-      histories: { b: { entries: ['/home', '/employees'], index: 1 } },
+      histories: { b: { entries: ['/home', '/chat/123'], index: 1 } },
     });
     usePortalTabsStore.getState().replaceActiveUrl('/home');
     const state = usePortalTabsStore.getState();
     expect(state.tabs[0]!.url).toBe('/home');
+    expect(state.tabs[0]!.title).toBeUndefined();
     expect(state.histories['b']).toEqual({ entries: ['/home'], index: 0 });
   });
 });
