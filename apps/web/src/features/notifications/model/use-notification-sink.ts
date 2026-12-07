@@ -55,7 +55,6 @@ export function useNotificationSink(): void {
         }
         // #771: журнал другого устройства сходится без F5 — не только сводка.
         void queryClient.invalidateQueries({ queryKey: notificationsKeys.all });
-        void queryClient.invalidateQueries({ queryKey: notificationsKeys.summary() });
       },
       messagesRead: ({ conversationId, upToSeq }) => {
         // #771: тост-сообщение, уже прочитанное на другом устройстве, гаснет.
