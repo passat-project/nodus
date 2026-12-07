@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Bot, ListTodo, Mail, MessageSquare } from 'lucide-react';
+import { ListTodo, Mail, MessageSquare } from 'lucide-react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -11,6 +11,7 @@ import { useModuleEnabled } from '../../shared/api/module-available.js';
 import { useTaskCounters } from '../../shared/api/tasks-counters.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { useChatUnreadSummary } from '../../shared/chat/chat-queries.js';
+import { BotIcon } from '../../shared/ui/bot-icon.js';
 import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
 
 /** Вторичные маршруты подсвечивают вкладку «Меню». */
@@ -215,7 +216,7 @@ export function MobileBottomNav() {
           )}
         >
           <span className="relative flex size-7 items-center justify-center">
-            <Bot aria-hidden className="size-[26px]" strokeWidth={assistantOpen ? 2.1 : 1.8} />
+            <BotIcon aria-hidden className="size-[26px]" strokeWidth={assistantOpen ? 2.1 : 1.8} />
           </span>
           <span className="text-[13px] leading-tight font-medium whitespace-nowrap">
             {ui.mobile.nav.nodus}

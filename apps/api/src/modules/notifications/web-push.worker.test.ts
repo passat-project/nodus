@@ -21,7 +21,7 @@ describe('WebPushQueue и WebPushWorker (#1283, ADR-0064)', () => {
   it('воркер пропускает отсутствующие и уже прочитанные уведомления и доставляет живые', async () => {
     const repo = { findRaw: vi.fn() };
     const webPush = {
-      isEnabled: vi.fn().mockReturnValue(false),
+      isConfigured: vi.fn().mockReturnValue(false),
       sendForNotification: vi.fn().mockResolvedValue(undefined),
     };
     const logger = { setContext: vi.fn(), warn: vi.fn() };

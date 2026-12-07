@@ -7,9 +7,8 @@ import type { WebPushService } from './web-push.service.js';
 const USER: AuthUser = {
   id: '11111111-1111-4111-8111-111111111111',
   email: 'ivanov@nodus.local',
-  role: 'user',
   displayName: 'Иванов Иван',
-  sessionId: 'sess-1',
+  permissions: [],
 };
 
 const SUMMARY = {

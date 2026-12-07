@@ -112,16 +112,17 @@ describe('MobileMenuPage', () => {
     mockSetAssistantOpen.mockReset();
   });
 
-  it('открывает профиль, модули, ИИ-ассистента, переключает тему и вызывает logout', () => {
+  it('открывает профиль и вторичные модули (без дублей Проектов и ИИ), переключает тему и вызывает logout', () => {
     render(<MobileMenuPage />);
 
     expect(screen.getByText('Анна Петрова')).toBeTruthy();
 
+    // Проекты (вкладка Задачи) и NodusAI (центр нижнего бара) не дублируются в «Меню».
+    expect(screen.queryByText(ui.mobile.menu.projects)).toBeNull();
+    expect(screen.queryByText(ui.mobile.menu.assistant)).toBeNull();
+
     fireEvent.click(screen.getByText('Анна Петрова'));
     expect(mockOpenCard).toHaveBeenCalledWith({ kind: 'employee', id: 'u-1' });
-
-    fireEvent.click(screen.getByText(ui.mobile.menu.projects));
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/projects' });
 
     fireEvent.click(screen.getByText(ui.mobile.menu.kb));
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/company/kb' });
@@ -134,9 +135,6 @@ describe('MobileMenuPage', () => {
 
     fireEvent.click(screen.getByText(ui.mobile.menu.crm));
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/crm' });
-
-    fireEvent.click(screen.getByText(ui.mobile.menu.assistant));
-    expect(mockSetAssistantOpen).toHaveBeenCalledWith(true);
 
     fireEvent.click(screen.getByRole('switch'));
     expect(mockToggleTheme).toHaveBeenCalledTimes(1);

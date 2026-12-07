@@ -11,6 +11,7 @@ import {
   disableWebPush,
   enableWebPush,
   getWebPushSupport,
+  unsubscribeLocalWebPush,
   urlBase64ToUint8Array,
 } from './web-push.js';
 
@@ -111,6 +112,27 @@ describe('web-push client (#1283)', () => {
       method: 'DELETE',
       body: { endpoint: 'https://fcm.googleapis.com/fcm/send/device-1' },
     });
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('unsubscribeLocalWebPush снимает только локальную подписку без запроса к API', async () => {
+    const unsubscribe = vi.fn().mockResolvedValue(true);
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        ready: Promise.resolve({
+          pushManager: {
+            getSubscription: vi.fn().mockResolvedValue({
+              endpoint: 'https://fcm.googleapis.com/fcm/send/device-2',
+              unsubscribe,
+            }),
+          },
+        }),
+      },
+    });
+
+    await unsubscribeLocalWebPush();
+    expect(mockApi).not.toHaveBeenCalled();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
   });
 });

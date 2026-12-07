@@ -153,7 +153,7 @@ export class WebPushService {
   }
 
   /** Включён ли Web Push на сервере с валидными VAPID-ключами. */
-  isEnabled(): boolean {
+  isConfigured(): boolean {
     return this.config.enabled;
   }
 

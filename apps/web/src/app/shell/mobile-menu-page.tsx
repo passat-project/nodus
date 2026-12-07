@@ -1,12 +1,10 @@
 import {
   BookOpen,
-  Bot,
   BriefcaseBusiness,
   CalendarOff,
   ChevronRight,
   CircleHelp,
   Download,
-  FolderOpen,
   LogOut,
   Moon,
   Users,
@@ -17,8 +15,6 @@ import { ui } from '@nodus/contracts';
 import { Switch } from '@nodus/ui/components/switch';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { useAssistantEnabled } from '../../features/assistant/model/use-assistant-enabled.js';
-import { useAssistantStore } from '../../features/assistant/model/assistant-store.js';
 import { LATEST_RELEASE } from '../../features/whats-new/model/releases.js';
 import { isUnseen, useWhatsNewStore } from '../../features/whats-new/model/whats-new-store.js';
 import { absencesAvailable } from '../../shared/api/absences-available.js';
@@ -35,9 +31,9 @@ import { useOpenCard } from './use-card-stack.js';
 /**
  * Экран мобильной навигации («Меню», #1283):
  * - карточка текущего сотрудника с быстрым переходом в профиль;
- * - рабочие модули для телефона (Проекты, База знаний, Сотрудники, Отсутствия,
- *   Контрагенты, ИИ-ассистент) — без админки и конструкторов схем;
- * - секция «Приложение» (Тёмная тема, Что нового, Установить на телефон, Выйти).
+ * - вторичные рабочие модули для телефона (База знаний, Сотрудники, Отсутствия,
+ *   Контрагенты) — без дублей «Проекты» (во вкладке Задачи) и «NodusAI» (кнопка по центру);
+ * - секция «Приложение» (Тёмная тема, Push-уведомления, Что нового, Установить на телефон, Выйти).
  */
 export function MobileMenuPage() {
   const navigate = useNavigate();
@@ -47,10 +43,7 @@ export function MobileMenuPage() {
   const theme = useShellStore((s) => s.theme);
   const toggleTheme = useShellStore((s) => s.toggleTheme);
 
-  const projectsEnabled = useModuleEnabled('projects', 'projects');
   const crmEnabled = useModuleEnabled('crm', 'crm');
-  const assistantEnabled = useAssistantEnabled();
-  const setAssistantOpen = useAssistantStore((s) => s.setOpen);
   const kbEnabled = kbAvailable();
   const absencesEnabled = absencesAvailable();
 
@@ -85,14 +78,6 @@ export function MobileMenuPage() {
   };
 
   const workItems = [
-    projectsEnabled
-      ? {
-          id: 'projects',
-          icon: FolderOpen,
-          label: ui.mobile.menu.projects,
-          onClick: () => goTo('/projects'),
-        }
-      : null,
     kbEnabled
       ? {
           id: 'kb',
@@ -121,16 +106,6 @@ export function MobileMenuPage() {
           icon: BriefcaseBusiness,
           label: ui.mobile.menu.crm,
           onClick: () => goTo('/crm'),
-        }
-      : null,
-    assistantEnabled
-      ? {
-          id: 'assistant',
-          icon: Bot,
-          label: ui.mobile.menu.assistant,
-          onClick: () => {
-            setAssistantOpen(true);
-          },
         }
       : null,
   ].filter((item): item is NonNullable<typeof item> => item !== null);

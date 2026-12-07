@@ -97,7 +97,7 @@ describe('WebPushService (#1283, ADR-0064)', () => {
     delete process.env.WEB_PUSH_ENABLED;
     const service = makeService();
 
-    expect(service.isEnabled()).toBe(false);
+    expect(service.isConfigured()).toBe(false);
     expect(service.getPublicConfig()).toEqual({ enabled: false, publicKey: null });
     await service.sendForNotification(makeRow(), 0);
     expect(pushRepo.listByUserId).not.toHaveBeenCalled();
@@ -119,7 +119,7 @@ describe('WebPushService (#1283, ADR-0064)', () => {
     });
 
     const service = makeService();
-    expect(service.isEnabled()).toBe(true);
+    expect(service.isConfigured()).toBe(true);
     expect(service.getPublicConfig()).toEqual({ enabled: true, publicKey: VAPID_KEYS.publicKey });
 
     await expect(

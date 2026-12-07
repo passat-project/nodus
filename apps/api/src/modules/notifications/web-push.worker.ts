@@ -28,7 +28,7 @@ export class WebPushWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit(): void {
-    if (isWorkersDisabled() || !this.webPush.isEnabled()) return;
+    if (isWorkersDisabled() || !this.webPush.isConfigured()) return;
     const url = process.env.REDIS_URL;
     if (!url) throw new Error('REDIS_URL не задан');
     this.connection = createRedisClient(

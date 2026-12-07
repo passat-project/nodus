@@ -1,4 +1,4 @@
-import { Bot, Moon, Search, Sun } from 'lucide-react';
+import { Moon, Search, Sun } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 
@@ -9,6 +9,7 @@ import { useSearchStore } from '../../features/search/model/search-store.js';
 import { RunningTimerChip } from '../../features/tasks/components/running-timer-chip.js';
 import { useModuleEnabled } from '../../shared/api/module-available.js';
 import { hasTimerWidget, isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
+import { BotIcon } from '../../shared/ui/bot-icon.js';
 import { DownloadAppButton } from './download-app-button.js';
 import { PortalUpdatePlate } from './portal-update-plate.js';
 import { ProfileMenu } from './profile-menu.js';
@@ -71,7 +72,7 @@ export function GlobalUtilities({ surface }: { surface: 'topbar' | 'card' }) {
           aria-pressed={assistantOpen}
           className="text-muted-foreground hover:bg-accent hover:text-foreground"
         >
-          <Bot />
+          <BotIcon />
         </Button>
       ) : null}
 

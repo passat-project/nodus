@@ -10,7 +10,7 @@ export const mobileStrings = {
     tasks: 'Задачи',
     tasksAndProjects: 'Задачи и проекты',
     letters: 'Письма',
-    nodus: 'Nodus',
+    nodus: 'NodusAI',
     chat: 'Чаты',
     menu: 'Меню',
     backAgainToExit: 'Нажмите «Назад» ещё раз, чтобы выйти',
