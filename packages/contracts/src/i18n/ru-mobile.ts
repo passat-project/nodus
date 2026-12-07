@@ -153,5 +153,7 @@ export const mobileStrings = {
     disabledToast: 'Push-уведомления отключены на этом устройстве',
     permissionDeniedToast: 'Браузер заблокировал уведомления — проверьте настройки',
     failedToast: 'Не удалось настроить push-уведомления',
+    redactedLetter: 'Новое конфиденциальное письмо в Nodus',
+    redactedGeneric: 'Новое уведомление — откройте Nodus',
   },
 } as const;

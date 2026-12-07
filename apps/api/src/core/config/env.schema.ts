@@ -58,6 +58,15 @@ function looksLikePlaceholder(value: string | undefined): boolean {
 const emptyToUndefined = (value: unknown) =>
   typeof value === 'string' && value.trim() === '' ? undefined : value;
 
+/** Проверяет, что строка является https:// URL (строго защищённый транспорт). */
+function isHttpsUrl(url: string): boolean {
+  try {
+    return new URL(url).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 /** Проверяет, что строка является http:// или https:// URL (защита от file://, ftp:// и т.п.). */
 function isHttpUrl(url: string): boolean {
   try {
@@ -319,12 +328,12 @@ const envSchema = z
     WEB_PUSH_VAPID_PUBLIC_KEY: z.preprocess(emptyToUndefined, z.string().min(32).optional()),
     /** Приватный VAPID-ключ подписи push-запросов (хранится только в .env сервера). */
     WEB_PUSH_VAPID_PRIVATE_KEY: z.preprocess(emptyToUndefined, z.string().min(32).optional()),
-    /** Идентификатор отправителя VAPID (`mailto:admin@nodus.by` или `https://nodus.by`). */
+    /** Идентификатор отправителя VAPID (`mailto:admin@nodus.by` или `https://nodus.by`, RFC 8292). */
     WEB_PUSH_VAPID_SUBJECT: z.preprocess(
       emptyToUndefined,
       z
         .string()
-        .refine((v) => v.startsWith('mailto:') || isHttpUrl(v), 'Ожидается mailto:… или https://…')
+        .refine((v) => v.startsWith('mailto:') || isHttpsUrl(v), 'Ожидается mailto:… или https://…')
         .optional(),
     ),
     /** Публичный origin портала (например `https://nodus.by`) для абсолютного `navigate` URL в Safari Declarative Web Push. */
@@ -390,6 +399,13 @@ const envSchema = z
         code: 'custom',
         path: ['STORAGE_URL_SECRET'],
         message: 'в production STORAGE_URL_SECRET должен отличаться от JWT_SECRET',
+      });
+    }
+    if (env.WEB_PUSH_PUBLIC_ORIGIN && !isHttpsUrl(env.WEB_PUSH_PUBLIC_ORIGIN)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['WEB_PUSH_PUBLIC_ORIGIN'],
+        message: 'в production WEB_PUSH_PUBLIC_ORIGIN обязан начинаться с https://',
       });
     }
   });

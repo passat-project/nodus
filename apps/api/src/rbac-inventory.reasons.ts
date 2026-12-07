@@ -271,6 +271,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /notifications/:id/read': SELF,
   'POST /notifications/push/subscriptions': SELF,
   'DELETE /notifications/push/subscriptions': SELF,
+  'DELETE /notifications/push/subscriptions/:id': SELF,
   'POST /chat/conversations': CHAT_MEMBERSHIP,
   'PATCH /chat/conversations/:id': CHAT_MEMBERSHIP,
   'PUT /chat/conversations/:id/draft': CHAT_MEMBERSHIP,

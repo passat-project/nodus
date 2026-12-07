@@ -201,10 +201,39 @@ export const pushVapidConfigSchema = z.object({
 });
 export type PushVapidConfig = z.infer<typeof pushVapidConfigSchema>;
 
-/** Ключи шифрования браузерной подписки Web Push (RFC 8291, base64url). */
+/** Декодирует base64url в байты (работает и в Node.js, и в браузере без Buffer). */
+function decodeBase64UrlBytes(raw: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9_-]+={0,2}$/.test(raw)) return null;
+  const base64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  try {
+    const binary = globalThis.atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+/** Ключи шифрования браузерной подписки Web Push (RFC 8291, base64url):
+ *  - `p256dh`: ровно 65 байт несжатой точки P-256 (префикс 0x04);
+ *  - `auth`: ровно 16 байт секрета аутентификации. */
 export const pushSubscriptionKeysSchema = z.object({
-  p256dh: z.string().trim().min(16).max(256),
-  auth: z.string().trim().min(8).max(128),
+  p256dh: z
+    .string()
+    .trim()
+    .refine((value) => {
+      const bytes = decodeBase64UrlBytes(value);
+      return bytes !== null && bytes.length === 65 && bytes[0] === 0x04;
+    }, 'Ожидается ключ P-256 (65 байт в base64url, префикс 0x04)'),
+  auth: z
+    .string()
+    .trim()
+    .refine((value) => {
+      const bytes = decodeBase64UrlBytes(value);
+      return bytes !== null && bytes.length === 16;
+    }, 'Ожидается секрет auth (16 байт в base64url)'),
 });
 export type PushSubscriptionKeys = z.infer<typeof pushSubscriptionKeysSchema>;
 

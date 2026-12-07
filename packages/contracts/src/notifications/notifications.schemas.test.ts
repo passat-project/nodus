@@ -5,7 +5,7 @@ import {
   notificationDispatchBatchPayloadSchema,
   notificationSnapshotSchema,
 } from './notification-events.js';
-import { notificationSettingsSchema } from './notifications.schemas.js';
+import { notificationSettingsSchema, pushSubscriptionKeysSchema } from './notifications.schemas.js';
 
 /** DND-время (#843): «99:99» — не время суток, только 00:00…23:59. */
 describe('notificationSettingsSchema: время «не беспокоить»', () => {
@@ -105,6 +105,40 @@ describe('notificationDispatchBatchPayloadSchema (#1278, #1281)', () => {
     }));
     expect(
       notificationDispatchBatchPayloadSchema.safeParse({ shared, recipients: overflow }).success,
+    ).toBe(false);
+  });
+});
+
+describe('pushSubscriptionKeysSchema (RFC 8291, #1283)', () => {
+  const validP256dhBytes = new Uint8Array(65);
+  validP256dhBytes[0] = 0x04;
+  for (let i = 1; i < 65; i += 1) validP256dhBytes[i] = i;
+  const validP256dh = Buffer.from(validP256dhBytes).toString('base64url');
+  const validAuth = Buffer.from(new Uint8Array(16).fill(7)).toString('base64url');
+
+  it('принимает валидные ключи P-256 (65 байт, 0x04) и auth (16 байт)', () => {
+    expect(
+      pushSubscriptionKeysSchema.safeParse({ p256dh: validP256dh, auth: validAuth }).success,
+    ).toBe(true);
+  });
+
+  it('отклоняет неверную длину, неверный префикс и мусорный base64url', () => {
+    const wrongPrefix = new Uint8Array(validP256dhBytes);
+    wrongPrefix[0] = 0x02;
+    expect(
+      pushSubscriptionKeysSchema.safeParse({
+        p256dh: Buffer.from(wrongPrefix).toString('base64url'),
+        auth: validAuth,
+      }).success,
+    ).toBe(false);
+    expect(
+      pushSubscriptionKeysSchema.safeParse({ p256dh: 'short-key', auth: validAuth }).success,
+    ).toBe(false);
+    expect(
+      pushSubscriptionKeysSchema.safeParse({ p256dh: validP256dh, auth: 'too-short' }).success,
+    ).toBe(false);
+    expect(
+      pushSubscriptionKeysSchema.safeParse({ p256dh: '!!!invalid!!!', auth: validAuth }).success,
     ).toBe(false);
   });
 });

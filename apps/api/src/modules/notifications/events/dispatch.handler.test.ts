@@ -77,4 +77,30 @@ describe('DispatchHandler: повторы важного (#177)', () => {
     expect(repo.recordDelivery).not.toHaveBeenCalled();
     expect(repeats.enqueue).not.toHaveBeenCalled();
   });
+
+  it('#1283: ставит Web Push в фоновую BullMQ-очередь для не-low приоритетов и пропускает low', async () => {
+    const webPushQueue = { enqueue: vi.fn().mockResolvedValue(undefined) };
+    const withPush = new DispatchHandler(
+      repo as never,
+      txRunner as never,
+      repeats as never,
+      featureFlags as never,
+      webPushQueue as never,
+    );
+
+    repo.findById.mockResolvedValueOnce({
+      id: '99999999-9999-9999-9999-999999999999',
+      priority: 'high',
+    });
+    await withPush.handle(makeEvent({ priority: 'high' }, 0));
+    expect(webPushQueue.enqueue).toHaveBeenCalledWith('99999999-9999-9999-9999-999999999999', 0);
+
+    webPushQueue.enqueue.mockClear();
+    repo.findById.mockResolvedValueOnce({
+      id: '99999999-9999-9999-9999-999999999999',
+      priority: 'low',
+    });
+    await withPush.handle(makeEvent({ priority: 'low' }, 0));
+    expect(webPushQueue.enqueue).not.toHaveBeenCalled();
+  });
 });

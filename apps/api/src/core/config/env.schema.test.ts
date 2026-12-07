@@ -278,6 +278,17 @@ describe('validateEnv', () => {
         validateEnv({ ...VALID, WEB_PUSH_ENABLED: 'true', WEB_PUSH_VAPID_PUBLIC_KEY: '' }),
       ).toThrow(/WEB_PUSH_VAPID/);
 
+      expect(() => validateEnv({ ...VALID, WEB_PUSH_VAPID_SUBJECT: 'http://nodus.by' })).toThrow(
+        /WEB_PUSH_VAPID_SUBJECT/,
+      );
+      expect(() =>
+        validateEnv({
+          ...VALID,
+          NODE_ENV: 'production',
+          WEB_PUSH_PUBLIC_ORIGIN: 'http://nodus.by',
+        }),
+      ).toThrow(/WEB_PUSH_PUBLIC_ORIGIN/);
+
       const ok = validateEnv({
         ...VALID,
         WEB_PUSH_ENABLED: 'true',

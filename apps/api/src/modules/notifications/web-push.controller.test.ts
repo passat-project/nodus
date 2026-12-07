@@ -41,22 +41,26 @@ describe('WebPushController', () => {
     expect(res).toEqual({ items: [SUMMARY] });
   });
 
-  it('сохраняет и удаляет подписку в скоупе текущего пользователя', async () => {
+  it('сохраняет, удаляет по endpoint и удалённо отзывает подписку по id в скоупе текущего пользователя', async () => {
     const service = {
       upsertSubscription: vi.fn().mockResolvedValue(SUMMARY),
       deleteSubscription: vi.fn().mockResolvedValue({ deleted: 1 }),
+      deleteSubscriptionById: vi.fn().mockResolvedValue({ deleted: 1 }),
     } as unknown as WebPushService;
     const controller = new WebPushController(service);
 
     const body = {
       endpoint: SUMMARY.endpoint,
       keys: { p256dh: 'p256dh-key-1234567890', auth: 'auth-key-1234' },
-      deviceLabel: 'Android',
+      userAgent: 'Android',
     };
     expect(await controller.upsert(USER, body)).toEqual(SUMMARY);
     expect(service.upsertSubscription).toHaveBeenCalledWith(USER.id, body);
 
     expect(await controller.remove(USER, { endpoint: SUMMARY.endpoint })).toEqual({ deleted: 1 });
     expect(service.deleteSubscription).toHaveBeenCalledWith(USER.id, SUMMARY.endpoint);
+
+    expect(await controller.removeById(USER, SUMMARY.id)).toEqual({ deleted: 1 });
+    expect(service.deleteSubscriptionById).toHaveBeenCalledWith(USER.id, SUMMARY.id);
   });
 });

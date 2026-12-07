@@ -1,116 +1,186 @@
 import { describe, expect, it } from 'vitest';
+import { ui } from '@nodus/contracts';
 
 import {
   buildDeclarativePushPayload,
   buildNotificationPath,
+  isPublicRoutableIp,
   isSafePushEndpoint,
 } from './web-push-payload.js';
 
-describe('web-push-payload', () => {
-  it('пропускает только публичные HTTPS endpoint и блокирует SSRF/приватные адреса', () => {
+describe('isSafePushEndpoint и isPublicRoutableIp (SSRF-защита Web Push, #1283)', () => {
+  it('принимает официальные HTTPS push-провайдеры на порту 443', () => {
     expect(isSafePushEndpoint('https://fcm.googleapis.com/fcm/send/abc123')).toBe(true);
-    expect(isSafePushEndpoint('https://web.push.apple.com/QABCDEF')).toBe(true);
+    expect(isSafePushEndpoint('https://fcm.googleapis.com:443/fcm/send/abc123')).toBe(true);
+    expect(isSafePushEndpoint('https://web.push.apple.com/QBj123')).toBe(true);
     expect(isSafePushEndpoint('https://updates.push.services.mozilla.com/wpush/v2/xyz')).toBe(true);
-
-    // Опасные/приватные адреса обязаны отклоняться.
-    expect(isSafePushEndpoint('http://fcm.googleapis.com/fcm/send/abc')).toBe(false);
-    expect(isSafePushEndpoint('https://localhost/push')).toBe(false);
-    expect(isSafePushEndpoint('https://127.0.0.1/push')).toBe(false);
-    expect(isSafePushEndpoint('https://10.0.0.5/push')).toBe(false);
-    expect(isSafePushEndpoint('https://192.168.1.94/push')).toBe(false);
-    expect(isSafePushEndpoint('https://172.16.0.10/push')).toBe(false);
-    expect(isSafePushEndpoint('https://169.254.169.254/latest/meta-data')).toBe(false);
-    expect(isSafePushEndpoint('https://[::1]/push')).toBe(false);
-    expect(isSafePushEndpoint('https://nodus-api.internal/push')).toBe(false);
-    expect(isSafePushEndpoint('https://user:pass@fcm.googleapis.com/push')).toBe(false);
+    expect(isSafePushEndpoint('https://wns2-par02p.notify.windows.com/w/?token=1')).toBe(true);
   });
 
-  it('строит точные маршруты перехода для чата, треда, задачи и письма', () => {
+  it('отклоняет не-HTTPS, произвольные домены, trailing dot, нестандартные порты, userinfo и IP', () => {
+    for (const url of [
+      'http://fcm.googleapis.com/fcm/send/abc',
+      'https://evil.example.com/push',
+      'https://127.0.0.1.nip.io/push',
+      'https://fcm.googleapis.com./fcm/send/abc',
+      'https://fcm.googleapis.com:8443/fcm/send/abc',
+      'https://user:pass@fcm.googleapis.com/fcm/send/abc',
+      'https://localhost/push',
+      'https://localhost./push',
+      'https://127.0.0.1/push',
+      'https://192.168.1.94/push',
+      'https://[64:ff9b::127.0.0.1]/push',
+      'not-a-url',
+    ]) {
+      expect(isSafePushEndpoint(url), url).toBe(false);
+    }
+  });
+
+  it('отличает публичные IP от приватных/зарезервированных IPv4 и IPv6 (NAT64/6to4/multicast)', () => {
+    expect(isPublicRoutableIp('142.250.74.206')).toBe(true);
+    expect(isPublicRoutableIp('2606:4700:4700::1111')).toBe(true);
+    for (const ip of [
+      '127.0.0.1',
+      '10.0.0.1',
+      '172.16.0.1',
+      '192.168.1.1',
+      '169.254.169.254',
+      '100.64.0.1',
+      '198.18.0.1',
+      '224.0.0.1',
+      '240.0.0.1',
+      '0.0.0.0',
+      '::1',
+      '::',
+      'fe80::1',
+      'fd00::1',
+      'ff02::1',
+      '100::1',
+      '64:ff9b::7f00:1',
+      '2002:7f00:1::1',
+      '::ffff:127.0.0.1',
+      'not-an-ip',
+    ]) {
+      expect(isPublicRoutableIp(ip), ip).toBe(false);
+    }
+  });
+});
+
+describe('buildNotificationPath и buildDeclarativePushPayload', () => {
+  it('строит корректные маршруты для чата, треда, задачи, письма и проекта', () => {
     expect(
       buildNotificationPath({
-        source_type: 'message',
-        source_id: 's1',
+        source_type: 'chat',
+        source_id: 'c1',
         conversation_id: 'c1',
         thread_root_id: null,
       }),
     ).toBe('/chat/c1');
     expect(
       buildNotificationPath({
-        source_type: 'message',
-        source_id: 's1',
+        source_type: 'chat',
+        source_id: 'c1',
         conversation_id: 'c1',
-        thread_root_id: 't1',
+        thread_root_id: 'm1',
       }),
-    ).toBe('/chat/c1?thread=t1');
+    ).toBe('/chat/c1?thread=m1');
     expect(
       buildNotificationPath({
         source_type: 'task',
-        source_id: 'task-1',
+        source_id: 't1',
         conversation_id: null,
         thread_root_id: null,
       }),
-    ).toBe('/tasks?cards=task:task-1');
+    ).toBe('/tasks?cards=task:t1');
     expect(
       buildNotificationPath({
         source_type: 'letter',
-        source_id: 'let-1',
+        source_id: 'l1',
         conversation_id: null,
         thread_root_id: null,
       }),
-    ).toBe('/letters?cards=letter:let-1');
+    ).toBe('/letters?cards=letter:l1');
+    expect(
+      buildNotificationPath({
+        source_type: 'project',
+        source_id: 'p1',
+        conversation_id: null,
+        thread_root_id: null,
+      }),
+    ).toBe('/projects?cards=project:p1');
   });
 
-  it('собирает стандартный Declarative Web Push JSON (web_push: 8030) с тегом, бейджем и чистым текстом', () => {
+  it('собирает Declarative Web Push (8030) с очисткой markdown/упоминаний и группировкой по tag', () => {
     const payload = buildDeclarativePushPayload({
       row: {
-        id: 'notif-1',
+        id: 'n-1',
         priority: 'high',
         kind: 'chat.mention',
-        source_type: 'message',
-        source_id: 'msg-1',
-        conversation_id: 'conv-1',
-        conversation_title: 'Объект 05-26',
+        source_type: 'chat',
+        source_id: 'c-1',
+        conversation_id: 'c-1',
+        conversation_title: 'Проект АЭС',
         thread_root_id: null,
-        preview: '**Срочно** проверь чертежи @[Иван](user:11111111-1111-1111-1111-111111111111)',
+        preview:
+          '**Срочно** @[Иванов Иван](user:11111111-1111-4111-8111-111111111111) проверь смету',
         urgent_text: null,
       },
-      actorName: 'Анна Соколова',
-      badgeCount: 4,
+      actorName: 'Петров Пётр',
+      badgeCount: 5,
       publicOrigin: 'https://nodus.by',
     });
 
     expect(payload.web_push).toBe(8030);
-    expect(payload.notification.title).toBe('Объект 05-26');
-    expect(payload.notification.body).toBe('Анна Соколова: Срочно проверь чертежи Иван');
-    expect(payload.notification.navigate).toBe('https://nodus.by/chat/conv-1');
-    expect(payload.notification.tag).toBe('chat:conv-1');
-    expect(payload.notification.app_badge).toBe('4');
-    expect(payload.notification.silent).toBe(false);
-    expect(payload.notification.data.url).toBe('/chat/conv-1');
-    expect(payload.notification.data.badge).toBe(4);
+    expect(payload.notification.title).toBe('Проект АЭС');
+    expect(payload.notification.body).toBe('Петров Пётр: Срочно Иванов Иван проверь смету');
+    expect(payload.notification.navigate).toBe('https://nodus.by/chat/c-1');
+    expect(payload.notification.tag).toBe('chat:c-1');
+    expect(payload.notification.app_badge).toBe('5');
   });
 
-  it('для urgent не склеивает тег, берёт urgent_text и подписывает «Важное»', () => {
-    const payload = buildDeclarativePushPayload({
+  it('при masked=true скрывает тему, название беседы, автора и текст на экране блокировки', () => {
+    const letterPush = buildDeclarativePushPayload({
       row: {
-        id: 'notif-urgent-9',
-        priority: 'urgent',
-        kind: 'urgent.message',
-        source_type: 'message',
-        source_id: 'msg-9',
-        conversation_id: 'conv-2',
+        id: 'n-secret-1',
+        priority: 'high',
+        kind: 'letter.received',
+        source_type: 'letter',
+        source_id: 'l-1',
+        conversation_id: null,
         conversation_title: null,
         thread_root_id: null,
-        preview: 'Коротко',
-        urgent_text: 'А'.repeat(250),
+        preview: 'Секретный договор № 999 на 5 млн',
+        urgent_text: null,
       },
-      actorName: 'Дмитрий Козлов',
-      badgeCount: 1,
+      actorName: 'Директор',
+      badgeCount: 2,
+      masked: true,
     });
+    expect(letterPush.notification.title).toBe('Nodus');
+    expect(letterPush.notification.body).toBe(ui.mobile.push.redactedLetter);
+    expect(JSON.stringify(letterPush)).not.toContain('Секретный договор');
+    expect(JSON.stringify(letterPush)).not.toContain('Директор');
 
-    expect(payload.notification.title).toContain('Дмитрий Козлов');
-    expect(payload.notification.tag).toBe('urgent:notif-urgent-9');
-    expect(payload.notification.body.length).toBeLessThanOrEqual(180);
-    expect(payload.notification.body.endsWith('…')).toBe(true);
+    const urgentSecretPush = buildDeclarativePushPayload({
+      row: {
+        id: 'n-secret-2',
+        priority: 'urgent',
+        kind: 'urgent.message',
+        source_type: 'chat',
+        source_id: 'c-secret',
+        conversation_id: 'c-secret',
+        conversation_title: 'Секретный проект X',
+        thread_root_id: null,
+        preview: 'Конфиденциально',
+        urgent_text: 'Закрытая смета объекта',
+      },
+      actorName: 'ГИП',
+      badgeCount: 1,
+      masked: true,
+    });
+    expect(urgentSecretPush.notification.title).toBe(`${ui.notifications.priorityUrgent}: Nodus`);
+    expect(urgentSecretPush.notification.body).toBe(ui.mobile.push.redactedGeneric);
+    expect(JSON.stringify(urgentSecretPush)).not.toContain('Секретный проект');
+    expect(JSON.stringify(urgentSecretPush)).not.toContain('Закрытая смета');
   });
 });

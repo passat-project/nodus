@@ -3,7 +3,7 @@ import type { AuthTokens, AuthUser } from '@nodus/contracts';
 
 import { api, ApiError } from './api-client.js';
 import { setCurrentUserId } from './lib/current-user-id.js';
-import { disableWebPush } from './lib/web-push.js';
+import { disableWebPush, unsubscribeLocalWebPush } from './lib/web-push.js';
 import { resetSessionState } from './session-reset.js';
 
 type AuthStatus = 'unknown' | 'authenticated' | 'anonymous';
@@ -116,6 +116,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (isSessionDead(error) && (get().user?.id ?? null) === actorId) {
           set(ANONYMOUS);
           resetSessionState(actorId);
+          void unsubscribeLocalWebPush();
         }
         return false;
       } finally {

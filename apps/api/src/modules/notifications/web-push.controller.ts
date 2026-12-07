@@ -1,4 +1,13 @@
-import { Body, Controller, Delete, Get, HttpCode, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
@@ -74,6 +83,7 @@ export class WebPushController {
   @ApiOperation({ summary: 'Отключить Web Push на текущем устройстве' })
   @ApiOkResponse({ standardSchema: z.object({ deleted: z.number().int().min(0) }) })
   @ApiErrors(400, 401, 404)
+  @ApiIdempotencyKey()
   @Audit({ action: 'notification.push_unsubscribe', entity: 'notification' })
   remove(
     @GetUser() user: AuthUser,
@@ -84,5 +94,19 @@ export class WebPushController {
     body: DeletePushSubscriptionBody,
   ): Promise<{ deleted: number }> {
     return this.service.deleteSubscription(user.id, body.endpoint);
+  }
+
+  @Delete('subscriptions/:id')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Удалённо отозвать Web Push подписку устройства по идентификатору' })
+  @ApiOkResponse({ standardSchema: z.object({ deleted: z.number().int().min(1) }) })
+  @ApiErrors(400, 401, 404)
+  @ApiIdempotencyKey()
+  @Audit({ action: 'notification.push_revoke_device', entity: 'notification' })
+  removeById(
+    @GetUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<{ deleted: number }> {
+    return this.service.deleteSubscriptionById(user.id, id);
   }
 }

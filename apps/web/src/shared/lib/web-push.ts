@@ -151,6 +151,21 @@ export async function disableWebPush(): Promise<void> {
 }
 
 /**
+ * Снимает только локальную push-подписку браузера без запроса к API:
+ * вызывается при пассивном истечении сессии (401), чтобы на общем устройстве
+ * браузер не принимал чужие уведомления до входа следующего сотрудника (#1283).
+ */
+export async function unsubscribeLocalWebPush(): Promise<void> {
+  const sub = await getCurrentPushSubscription();
+  if (!sub) return;
+  try {
+    await sub.unsubscribe();
+  } catch {
+    /* игнорируем ошибку локальной отписки */
+  }
+}
+
+/**
  * Тихая синхронизация уже существующей подписки после входа в портал:
  * перепривязывает `endpoint` устройства к текущему сотруднику, если разрешение уже выдано.
  */

@@ -52,9 +52,18 @@ import { NotificationsService } from './notifications.service.js';
 import { BackgroundRetentionJob } from './retention.job.js';
 import { UrgentRepeatQueue } from './urgent-repeat.queue.js';
 import { UrgentRepeatWorker } from './urgent-repeat.worker.js';
+import {
+  PushRevokeOnDeactivatedHandler,
+  PushRevokeOnPasswordChangedHandler,
+  PushRevokeOnPasswordResetHandler,
+  PushRevokeOnSessionsRevokedHandler,
+} from './events/push-revoke.handler.js';
 import { WebPushController } from './web-push.controller.js';
+import { WebPushPrivacyService } from './web-push-privacy.service.js';
+import { WebPushQueue } from './web-push.queue.js';
 import { WebPushRepository } from './web-push.repository.js';
 import { WebPushService } from './web-push.service.js';
+import { WebPushWorker } from './web-push.worker.js';
 
 /**
  * Модуль notifications (#100, ADR-0016; приоритеты — ADR-0017): журнал
@@ -81,7 +90,14 @@ import { WebPushService } from './web-push.service.js';
     NotificationsRepository,
     NotificationsService,
     WebPushRepository,
+    WebPushPrivacyService,
     WebPushService,
+    WebPushQueue,
+    WebPushWorker,
+    PushRevokeOnDeactivatedHandler,
+    PushRevokeOnSessionsRevokedHandler,
+    PushRevokeOnPasswordResetHandler,
+    PushRevokeOnPasswordChangedHandler,
     MessageSentHandler,
     MessageEditedHandler,
     MessageDeletedHandler,

@@ -25,7 +25,8 @@ export class WebPushRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Сохраняет или обновляет подписку по `endpoint`.
+   * Сохраняет или обновляет подписку по `endpoint` и атомарно подрезает хвост сверх лимита
+   * в одной транзакции (исключает гонку при конкурентных регистрациях устройств).
    * Если на том же устройстве вошёл другой сотрудник, `endpoint` перепривязывается к нему,
    * чтобы уведомления прежнего владельца больше не приходили на это устройство.
    */
@@ -33,42 +34,59 @@ export class WebPushRepository {
     userId: string,
     input: { endpoint: string; p256dh: string; auth: string; userAgent: string | null },
   ): Promise<PushSubscriptionRecord> {
-    const saved = await this.prisma.pushSubscription.upsert({
-      where: { endpoint: input.endpoint },
-      create: {
-        userId,
-        endpoint: input.endpoint,
-        p256dh: input.p256dh,
-        auth: input.auth,
-        userAgent: input.userAgent,
-      },
-      update: {
-        userId,
-        p256dh: input.p256dh,
-        auth: input.auth,
-        userAgent: input.userAgent,
-      },
-    });
-
-    // Подрезаем самые старые записи сверх лимита на пользователя.
-    const overflow = await this.prisma.pushSubscription.findMany({
-      where: { userId },
-      orderBy: { updatedAt: 'desc' },
-      skip: MAX_SUBSCRIPTIONS_PER_USER,
-      select: { id: true },
-    });
-    if (overflow.length > 0) {
-      await this.prisma.pushSubscription.deleteMany({
-        where: { id: { in: overflow.map((row) => row.id) } },
+    return this.prisma.$transaction(async (tx) => {
+      const saved = await tx.pushSubscription.upsert({
+        where: { endpoint: input.endpoint },
+        create: {
+          userId,
+          endpoint: input.endpoint,
+          p256dh: input.p256dh,
+          auth: input.auth,
+          userAgent: input.userAgent,
+        },
+        update: {
+          userId,
+          p256dh: input.p256dh,
+          auth: input.auth,
+          userAgent: input.userAgent,
+        },
       });
-    }
-    return saved;
+
+      const overflow = await tx.pushSubscription.findMany({
+        where: { userId },
+        orderBy: { updatedAt: 'desc' },
+        skip: MAX_SUBSCRIPTIONS_PER_USER,
+        select: { id: true },
+      });
+      if (overflow.length > 0) {
+        await tx.pushSubscription.deleteMany({
+          where: { id: { in: overflow.map((row) => row.id) } },
+        });
+      }
+      return saved;
+    });
   }
 
-  /** Удаляет подписку устройства строго у её владельца (IDOR-защита). */
+  /** Удаляет подписку устройства строго у её владельца по `endpoint` (IDOR-защита). */
   async deleteByEndpoint(userId: string, endpoint: string): Promise<number> {
     const res = await this.prisma.pushSubscription.deleteMany({
       where: { userId, endpoint },
+    });
+    return res.count;
+  }
+
+  /** Удаляет подписку устройства строго у её владельца по `id` (удалённый отзыв потерянного устройства). */
+  async deleteById(userId: string, id: string): Promise<number> {
+    const res = await this.prisma.pushSubscription.deleteMany({
+      where: { id, userId },
+    });
+    return res.count;
+  }
+
+  /** Удаляет ВСЕ push-подписки сотрудника (деактивация, `logout-all`, смена/сброс пароля). */
+  async deleteAllByUserId(userId: string): Promise<number> {
+    const res = await this.prisma.pushSubscription.deleteMany({
+      where: { userId },
     });
     return res.count;
   }
