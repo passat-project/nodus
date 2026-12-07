@@ -1,0 +1,282 @@
+//! Детектор активности пользователя на уровне всего ПК для статуса присутствия
+//! («В сети» / «Отошёл», #1316).
+//!
+//! В отличие от `activity.rs` (который намеренно игнорирует движение мыши ради
+//! угасания попапов), здесь используется штатный таймер бездействия Windows
+//! (`GetLastInputInfo` + `GetTickCount` с безопасным 32-битным переполнением)
+//! и состояние текущей сессии (`WTSQuerySessionInformationW` / `WTSSessionInfoEx`):
+//! - работа в любых программах (AutoCAD/Revit/Excel) при Nodus в трее держит
+//!   статус «В сети»;
+//! - 5 минут без ввода (мышь, колесо, клики, клавиши) → «Отошёл»;
+//! - блокировка экрана (`Win+L`) или отключение RDP → «Отошёл» мгновенно (≤ 2 с).
+//!
+//! Никакие клавиши, названия окон и история активности не логируются и не
+//! сохраняются — в портал уходит только булевый переход `system-activity`.
+
+use std::ffi::c_void;
+use std::mem::size_of;
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use tauri::AppHandle;
+use windows::core::PWSTR;
+use windows::Win32::System::RemoteDesktop::{
+    WTSActive, WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
+    WTS_CONNECTSTATE_CLASS, WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
+};
+use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+
+use crate::{bridge, portal};
+
+/// Порог бездействия всего ПК, после которого статус переходит в «Отошёл»
+/// (5 минут — зеркало `PRESENCE_AWAY_AFTER_MS` на gateway, #772 / #1316).
+pub const IDLE_AWAY_MS: u32 = 5 * 60 * 1_000;
+
+/// Интервал опроса состояния сессии и простоя ПК (2 секунды — блокировка
+/// `Win+L` и возврат к ПК доставляются почти мгновенно без нагрузки на CPU).
+const POLL_INTERVAL_MS: u64 = 2_000;
+
+/// Последнее зафиксированное состояние активности ПК (дедуп событий в портал).
+static LAST_ACTIVE: Mutex<Option<bool>> = Mutex::new(None);
+/// Флаг однократного логирования сбоя WTS, чтобы не засорять журнал каждые 2 с.
+static WTS_ERR_LOGGED: AtomicBool = AtomicBool::new(false);
+
+/// Снимок текущей системной активности ПК.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PresenceSample {
+    /// Истина, если сотрудник сейчас за ПК (сессия не заблокирована и простой < 5 мин).
+    active: bool,
+    /// Истина, если экран заблокирован (`Win+L`) или RDP-сессия отключена.
+    locked: bool,
+}
+
+/// RAII-обёртка над буфером памяти, выделенным `WTSQuerySessionInformationW`:
+/// гарантирует вызов `WTSFreeMemory` при любом пути выхода из функции.
+struct WtsBufferGuard(*mut c_void);
+
+impl Drop for WtsBufferGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                WTSFreeMemory(self.0);
+            }
+        }
+    }
+}
+
+/// Разница 32-битных тиков Windows с корректным переполнением (~49.7 суток).
+pub(crate) fn elapsed_ticks_ms(now_tick: u32, last_input_tick: u32) -> u32 {
+    now_tick.wrapping_sub(last_input_tick)
+}
+
+/// Определяет по полям `WTSINFOEX_LEVEL1_W`, заблокирована ли или отключена сессия.
+///
+/// На Windows 10/11 (целевые ОС оболочки): `WTS_SESSIONSTATE_LOCK` (0) = экран
+/// заблокирован (`Win+L`), `WTS_SESSIONSTATE_UNLOCK` (1) = разблокирован.
+/// Любое состояние подключения кроме `WTSActive` (например, `WTSDisconnected`
+/// при закрытии окна RDP) также означает отсутствие пользователя за экраном.
+pub(crate) fn session_flags_locked(state: WTS_CONNECTSTATE_CLASS, session_flags: i32) -> bool {
+    if state != WTSActive {
+        return true;
+    }
+    session_flags as u32 == WTS_SESSIONSTATE_LOCK
+}
+
+/// Чистая функция расчёта активности ПК по флагу блокировки и времени простоя.
+pub(crate) fn evaluate_active(
+    session_locked: bool,
+    idle_ms: Option<u32>,
+    away_after_ms: u32,
+) -> bool {
+    if session_locked {
+        return false;
+    }
+    // Если ОС временно не отдала время ввода, но сессия открыта — не ломаем
+    // статус ложным «Отошёл».
+    idle_ms.is_none_or(|ms| ms < away_after_ms)
+}
+
+/// Время простоя текущей пользовательской сессии (мс) по `GetLastInputInfo`.
+fn system_idle_ms() -> Option<u32> {
+    let mut info = LASTINPUTINFO {
+        cbSize: size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    let ok = unsafe { GetLastInputInfo(&mut info) }.as_bool();
+    if !ok {
+        return None;
+    }
+    let now_tick = unsafe { GetTickCount() };
+    Some(elapsed_ticks_ms(now_tick, info.dwTime))
+}
+
+/// Запрос состояния текущей сессии Windows (локальной или RDP) через WTS.
+/// Возвращает `Some(true)` при блокировке экрана или отключении RDP.
+fn is_session_locked() -> Option<bool> {
+    let mut raw_ptr = PWSTR(null_mut());
+    let mut bytes_returned: u32 = 0;
+    let res = unsafe {
+        WTSQuerySessionInformationW(
+            Some(WTS_CURRENT_SERVER_HANDLE),
+            WTS_CURRENT_SESSION,
+            WTSSessionInfoEx,
+            &mut raw_ptr,
+            &mut bytes_returned,
+        )
+    };
+    if let Err(e) = res {
+        if !WTS_ERR_LOGGED.swap(true, Ordering::Relaxed) {
+            log::warn!("системная активность: WTSQuerySessionInformationW не ответил: {e}");
+        }
+        return None;
+    }
+    let _guard = WtsBufferGuard(raw_ptr.0 as *mut c_void);
+    if raw_ptr.0.is_null() || (bytes_returned as usize) < size_of::<WTSINFOEXW>() {
+        return None;
+    }
+    // SAFETY: Windows гарантирует выровненный буфер `WTSINFOEXW` длиной >= `size_of::<WTSINFOEXW>()`,
+    // а при `Level == 1` активен вариант union `WTSInfoExLevel1`.
+    let (state, flags) = unsafe {
+        let info = &*(raw_ptr.0 as *const WTSINFOEXW);
+        if info.Level != 1 {
+            return None;
+        }
+        let level1 = &info.Data.WTSInfoExLevel1;
+        (level1.SessionState, level1.SessionFlags)
+    };
+    Some(session_flags_locked(state, flags))
+}
+
+/// Снимает актуальное состояние активности ПК (сессия + таймер простоя).
+fn sample_presence() -> PresenceSample {
+    let locked = is_session_locked().unwrap_or(false);
+    let idle = if locked { None } else { system_idle_ms() };
+    let active = evaluate_active(locked, idle, IDLE_AWAY_MS);
+    PresenceSample { active, locked }
+}
+
+/// Отправляет событие `system-activity` в загруженный портал.
+fn push_state(app: &AppHandle, active: bool) {
+    bridge::push_to_portal(
+        app,
+        "system-activity",
+        &serde_json::json!({ "active": active }),
+    );
+}
+
+/// Один шаг фонового опроса: пушит событие в портал только при фактической смене.
+fn poll_once(app: &AppHandle) {
+    let sample = sample_presence();
+    let changed = {
+        let mut last = LAST_ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = *last;
+        *last = Some(sample.active);
+        prev != Some(sample.active)
+    };
+    if changed {
+        log::info!(
+            "системная активность: active={} locked={}",
+            sample.active,
+            sample.locked
+        );
+        if portal::is_ready(app) {
+            push_state(app, sample.active);
+        }
+    }
+}
+
+/// Запускает фоновый поток опроса системной активности ПК (один раз на старте).
+pub fn start(app: AppHandle) {
+    // Инициализируем начальное значение сразу, чтобы первый тик не шумел лишним переходом.
+    let initial = sample_presence();
+    {
+        let mut last = LAST_ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        *last = Some(initial.active);
+    }
+    let spawned = std::thread::Builder::new()
+        .name("system-presence".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(POLL_INTERVAL_MS));
+            poll_once(&app);
+        });
+    if let Err(e) = spawned {
+        log::warn!("поток системной активности не запущен: {e}");
+    }
+}
+
+/// Вызывается на `shell_ready` (старт или F5 портала): снимает свежий статус
+/// ПК и безусловно доставляет его порталу, переключая веб-модель в системный режим.
+pub fn on_portal_ready(app: &AppHandle) {
+    let sample = sample_presence();
+    {
+        let mut last = LAST_ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        *last = Some(sample.active);
+    }
+    push_state(app, sample.active);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::RemoteDesktop::{
+        WTSDisconnected, WTS_SESSIONSTATE_UNKNOWN, WTS_SESSIONSTATE_UNLOCK,
+    };
+
+    /// Переполнение 32-битного GetTickCount (~49.7 суток) не должно ломать расчёт простоя.
+    #[test]
+    fn elapsed_ticks_handles_u32_wraparound() {
+        assert_eq!(elapsed_ticks_ms(10_500, 10_000), 500);
+        assert_eq!(elapsed_ticks_ms(10_000, 10_000), 0);
+        // Переход через u32::MAX: 1000 мс до границы + 1 тик переполнения + 500 мс после = 1501 мс.
+        assert_eq!(elapsed_ticks_ms(500, u32::MAX - 1_000), 1_501);
+    }
+
+    /// Порог 5 минут, блокировка экрана и fallback при отсутствии данных ОС.
+    #[test]
+    fn evaluate_active_respects_lock_and_threshold() {
+        assert!(evaluate_active(false, Some(0), IDLE_AWAY_MS));
+        assert!(evaluate_active(false, Some(IDLE_AWAY_MS - 1), IDLE_AWAY_MS));
+        assert!(!evaluate_active(false, Some(IDLE_AWAY_MS), IDLE_AWAY_MS));
+        assert!(!evaluate_active(
+            false,
+            Some(IDLE_AWAY_MS + 60_000),
+            IDLE_AWAY_MS
+        ));
+        // Блокировка экрана (Win+L) мгновенно переводит в неактивность даже при 0 мс простоя.
+        assert!(!evaluate_active(true, Some(0), IDLE_AWAY_MS));
+        assert!(!evaluate_active(true, None, IDLE_AWAY_MS));
+        // Если ОС не вернула время ввода, но сессия открыта — безопасный дефолт true.
+        assert!(evaluate_active(false, None, IDLE_AWAY_MS));
+    }
+
+    /// Флаги сессии Windows 10/11: LOCK и отключение RDP считаются блокировкой.
+    #[test]
+    fn session_flags_detect_lock_and_rdp_disconnect() {
+        assert!(!session_flags_locked(
+            WTSActive,
+            WTS_SESSIONSTATE_UNLOCK as i32
+        ));
+        assert!(!session_flags_locked(
+            WTSActive,
+            WTS_SESSIONSTATE_UNKNOWN as i32
+        ));
+        assert!(session_flags_locked(
+            WTSActive,
+            WTS_SESSIONSTATE_LOCK as i32
+        ));
+        assert!(session_flags_locked(
+            WTSDisconnected,
+            WTS_SESSIONSTATE_UNLOCK as i32
+        ));
+    }
+
+    /// Живой вызов Win32 API на Windows-хосте: не падает и возвращает валидный простой.
+    #[test]
+    fn win32_probes_succeed_on_windows() {
+        assert!(system_idle_ms().is_some());
+        let _ = is_session_locked();
+    }
+}

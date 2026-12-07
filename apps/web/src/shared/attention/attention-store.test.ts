@@ -11,6 +11,7 @@ import {
   resetAttentionForTests,
   setShellFocused,
   setShellVisible,
+  setSystemActive,
   startAttentionTracking,
   subscribeAttention,
   USER_ACTIVE_WINDOW_MS,
@@ -241,6 +242,70 @@ describe('presenceActive (статус присутствия, #772)', () => {
     setShellVisible(true);
     expect(isPresenceActive()).toBe(true);
     expect(seen).toEqual([false, true]);
+  });
+});
+
+describe('systemActive (активность всего ПК от десктоп-оболочки, #1316)', () => {
+  it('systemActive=true держит presenceActive даже в трее и при протухшем вводе в окне Nodus', () => {
+    const now = 1_000_000;
+    resetAttentionForTests({
+      visible: false,
+      focused: false,
+      shellVisible: false,
+      shellFocused: false,
+      lastInputAt: 0,
+    });
+    expect(isPresenceActive(now)).toBe(false);
+
+    setSystemActive(true);
+    expect(isPresenceActive(now)).toBe(true);
+    // Внимание и право «прочитано» не затрагиваются, lastInputAt не обновляется.
+    expect(isWindowAttentive(now)).toBe(false);
+    expect(isUserActive(now)).toBe(false);
+    expect(getAttention().lastInputAt).toBe(0);
+  });
+
+  it('systemActive=true не делает userActive истинным даже при открытом окне в фокусе', () => {
+    const now = 1_000_000;
+    resetAttentionForTests({
+      visible: true,
+      focused: true,
+      shellVisible: true,
+      shellFocused: true,
+      lastInputAt: now - USER_ACTIVE_WINDOW_MS - 1_000,
+    });
+    expect(isUserActive(now)).toBe(false);
+    setSystemActive(true);
+    expect(isUserActive(now)).toBe(false);
+    expect(isPresenceActive(now)).toBe(true);
+  });
+
+  it('systemActive=false (5 мин простоя ПК или Win+L) мгновенно переводит в away и будит подписчика', () => {
+    resetAttentionForTests({ lastInputAt: Date.now() });
+    setSystemActive(true);
+    const seen: boolean[] = [];
+    subscribeAttention(() => seen.push(isPresenceActive()));
+
+    // Повторное true не шумит.
+    setSystemActive(true);
+    expect(seen).toEqual([]);
+
+    setSystemActive(false);
+    expect(isPresenceActive()).toBe(false);
+    expect(seen).toEqual([false]);
+
+    setSystemActive(true);
+    expect(isPresenceActive()).toBe(true);
+    expect(seen).toEqual([false, true]);
+  });
+
+  it('systemActive=null возвращает браузерный/фолбэк-режим по видимости окна', () => {
+    resetAttentionForTests({ shellVisible: false, lastInputAt: Date.now() });
+    setSystemActive(true);
+    expect(isPresenceActive()).toBe(true);
+
+    setSystemActive(null);
+    expect(isPresenceActive()).toBe(false);
   });
 });
 

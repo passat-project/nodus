@@ -540,6 +540,9 @@ pub fn shell_ready(app: AppHandle) {
         route_deep_link(&app, &link);
     }
     crate::updates::on_portal_ready(&app);
+    // Доставляем актуальную системную активность ПК сразу после готовности
+    // слушателей портала (в т.ч. после F5), переключая присутствие в режим ПК (#1316).
+    crate::system_presence::on_portal_ready(&app);
 }
 
 /// Разбор `nodus://…` и доставка в веб (или очередь до готовности портала):

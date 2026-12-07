@@ -269,6 +269,18 @@ export const shellFocusEventSchema = z.object({
 export type ShellFocusEvent = z.infer<typeof shellFocusEventSchema>;
 
 /**
+ * Событие «оболочка → веб»: активность пользователя на уровне всего ПК (#1316).
+ * Оболочка опрашивает штатный таймер бездействия ОС (`GetLastInputInfo`, порог
+ * 5 мин) и состояние сессии (`WTSQuerySessionInformationW`: блокировка `Win+L`
+ * или отключение RDP сразу переводят в `active: false`). Влияет только на
+ * статус присутствия («В сети / Отошёл»), не на квитанции «прочитано» и попапы.
+ */
+export const systemActivityEventSchema = z.object({
+  active: z.boolean(),
+});
+export type SystemActivityEvent = z.infer<typeof systemActivityEventSchema>;
+
+/**
  * Состояние автообновления оболочки (пассивный поток #263): idle — обновления
  * нет/проверка не находила; downloading — скачивает; available — скачано и
  * ждёт решения пользователя (зелёная точка на кнопке «Скачать приложение»).
@@ -289,6 +301,9 @@ export const DESKTOP_BRIDGE_EVENTS = {
   openLetter: 'open-letter',
   shellVisibility: 'shell-visibility',
   shellFocus: 'shell-focus',
+  /** Активность на уровне всего ПК и блокировка экрана (#1316): payload —
+   *  `systemActivityEventSchema` (`{ active: boolean }`). */
+  systemActivity: 'system-activity',
   updateState: 'update-state',
   /** Загрузка завершилась (эпик #1038): payload — `downloadEntrySchema`,
    *  полная запись реестра (панель «Загрузки» портала живёт на ней). */

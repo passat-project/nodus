@@ -11,13 +11,14 @@ import {
   shellInfoSchema,
   shellUpdateStateSchema,
   shellVisibilityEventSchema,
+  systemActivityEventSchema,
   type OpenConversationEvent,
   type OpenLetterEvent,
   type OpenUrlEvent,
   type PopupReplyEvent,
   type ShellUpdateState,
 } from '@nodus/contracts';
-import { setShellFocused, setShellVisible } from '../attention/attention-store.js';
+import { setShellFocused, setShellVisible, setSystemActive } from '../attention/attention-store.js';
 
 import { notifyDownloadFinished } from './desktop-bridge-files.js';
 import { getDesktopBridge } from './desktop-bridge-global.js';
@@ -234,6 +235,11 @@ export function bindDesktopShellEvents(handlers: {
     onDesktopEvent(DESKTOP_BRIDGE_EVENTS.shellFocus, shellFocusEventSchema, (payload) =>
       setShellFocused(payload.focused),
     ),
+    // Системная активность всего ПК и блокировка экрана (#1316): переводит
+    // статус присутствия на уровень ОС, не затрагивая «прочитано» и попапы.
+    onDesktopEvent(DESKTOP_BRIDGE_EVENTS.systemActivity, systemActivityEventSchema, (payload) =>
+      setSystemActive(payload.active),
+    ),
     // Завершение загрузки (эпик #1038): валидная запись — всем подписчикам
     // реестра (registerDownloadsListener), панель «Загрузки» обновляется живьём.
     onDesktopEvent(DESKTOP_BRIDGE_EVENTS.downloadFinished, downloadEntrySchema, (entry) => {
@@ -242,5 +248,8 @@ export function bindDesktopShellEvents(handlers: {
   ];
   // Оболочка доставляет отложенный deep link только после этого сигнала.
   void getDesktopBridge()?.shellReady();
-  return () => unsubs.forEach((u) => u());
+  return () => {
+    unsubs.forEach((u) => u());
+    setSystemActive(null);
+  };
 }

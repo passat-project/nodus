@@ -16,6 +16,7 @@ mod popups;
 mod portal;
 mod reanchor;
 mod state;
+mod system_presence;
 mod timer_widget;
 mod tray_menu;
 mod unc_paths;
@@ -143,6 +144,9 @@ pub fn run() {
             // Активность пользователя (клик/клавиша, без движения мыши) —
             // арбитр угасания попапов (#254, модель Telegram).
             activity::start();
+            // Системная активность всего ПК (5 мин простоя) и блокировка экрана
+            // (`Win+L`) — источник статуса «В сети / Отошёл» (#1316).
+            system_presence::start(handle.clone());
             // Точка обновления в долгих сессиях: периодическая проверка
             // (стартовая и on_portal_ready уже позади, #263).
             updates::start_periodic_check(handle.clone());

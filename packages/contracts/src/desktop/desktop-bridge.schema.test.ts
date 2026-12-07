@@ -8,6 +8,7 @@ import {
   popupDiagnosticSchema,
   popupPayloadSchema,
   shellFocusEventSchema,
+  systemActivityEventSchema,
 } from './desktop-bridge.schema.js';
 
 /** Протокол моста оболочки (#618, #647): цель попапа — ровно одна (беседа,
@@ -130,6 +131,16 @@ describe('shellFocusEventSchema (#770)', () => {
     expect(shellFocusEventSchema.safeParse({ focused: 'да' }).success).toBe(false);
     expect(shellFocusEventSchema.safeParse({}).success).toBe(false);
     expect(DESKTOP_BRIDGE_EVENTS.shellFocus).toBe('shell-focus');
+  });
+});
+
+describe('systemActivityEventSchema (#1316)', () => {
+  it('системная активность ПК — строгий boolean, событие в каталоге', () => {
+    expect(systemActivityEventSchema.safeParse({ active: true }).success).toBe(true);
+    expect(systemActivityEventSchema.safeParse({ active: false }).success).toBe(true);
+    expect(systemActivityEventSchema.safeParse({ active: 1 }).success).toBe(false);
+    expect(systemActivityEventSchema.safeParse({}).success).toBe(false);
+    expect(DESKTOP_BRIDGE_EVENTS.systemActivity).toBe('system-activity');
   });
 });
 
