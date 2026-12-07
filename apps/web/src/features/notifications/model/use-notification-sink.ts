@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import { registerNotificationSink } from '../../../shared/socket/notification-bridge.js';
 import { notificationsKeys } from '../../../shared/notifications-keys.js';
+import { cachedConversation } from '../../../shared/chat/chat-queries.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { notifyDesktopJournal } from '../../../shared/desktop/journal-popup.js';
 import { useNotificationsToastStore } from './toast-store.js';
@@ -26,8 +27,14 @@ export function useNotificationSink(): void {
   useEffect(() => {
     registerNotificationSink({
       dispatched: (snapshot, attempt) => {
+        // #771: read мог обогнать журнал (гонка read-before-journal) — уже
+        // прочитанное не всплывает; журнал/бейдж при этом обновляются.
+        const readUpTo = snapshot.conversationId
+          ? (cachedConversation(queryClient, snapshot.conversationId)?.myLastReadSeq ?? 0)
+          : 0;
+        const alreadyRead = snapshot.messageSeq !== undefined && snapshot.messageSeq <= readUpTo;
         // #1142: серверная тишина DND — журнал/бейдж обновляем, тост/попап нет.
-        if (!snapshot.silent) {
+        if (!snapshot.silent && !alreadyRead) {
           if (isDesktopShell()) {
             notifyDesktopJournal(snapshot, attempt, queryClient);
           } else {

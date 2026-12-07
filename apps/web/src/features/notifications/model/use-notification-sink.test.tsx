@@ -7,6 +7,7 @@ import type { NotificationSnapshot } from '@nodus/contracts';
 
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { notifyDesktopJournal } from '../../../shared/desktop/journal-popup.js';
+import { chatKeys } from '../../../shared/chat/chat-keys.js';
 import { notificationsKeys } from '../../../shared/notifications-keys.js';
 import {
   registerNotificationSink,
@@ -137,6 +138,21 @@ describe('useNotificationSink: канал по контуру', () => {
     sink?.dispatched(snap(6), 0);
     sink?.read({ userId: ME, sourceId: CONV, notificationIds: ['n6'] });
     expect(useNotificationsToastStore.getState().personal).toHaveLength(0);
+  });
+
+  it('уже прочитанное (read-курсор) не всплывает, журнал обновляется (#771)', () => {
+    vi.mocked(isDesktopShell).mockReturnValue(false);
+    const { queryClient } = mount();
+    queryClient.setQueryData(chatKeys.conversations(), {
+      items: [{ id: CONV, myLastReadSeq: 5 }],
+      nextCursor: null,
+    });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    sink?.dispatched({ ...snap(7), messageSeq: 3 }, 0);
+
+    expect(useNotificationsToastStore.getState().personal).toHaveLength(0);
+    expect(notifyDesktopJournal).not.toHaveBeenCalled();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: notificationsKeys.all });
   });
 
   it('размонтирование снимает синк', () => {
