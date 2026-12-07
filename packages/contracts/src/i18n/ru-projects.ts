@@ -272,4 +272,15 @@ export const projectsStrings = {
   portfolioDeleteConfirmBody:
     'Проекты останутся в журнале — они перейдут в «Без портфеля». Действие необратимо.',
   portfolioDeletedDone: 'Портфель удалён, проекты — в «Без портфеля»',
+  /** Окно маршрута проекта при клике на поле «Статус» во вкладке «О проекте» (#856). */
+  route: {
+    title: 'Маршрут',
+    mapHeading: 'Этапы маршрута',
+    noTransitions: 'С этого этапа нет доступных переходов',
+    archivedHint: 'Проект в архиве — переходы недоступны',
+    openEditor: 'Настроить схему',
+    stageButtonHint: 'Открыть маршрут и переходы',
+    autoBadge: 'Авто',
+    actionsTrigger: 'Действия проекта',
+  },
 } as const;

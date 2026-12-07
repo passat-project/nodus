@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { WorkflowDocument } from '@nodus/contracts';
 
 import { conditionFactsOf } from './condition-facts.js';
+import { stepTransitionFactsOf } from './publish-step-facts.js';
 
 /**
  * Факты общей выборки (#635) для публикации: предикат type_is из условия
@@ -126,5 +127,80 @@ describe('conditionFactsOf — type_is из условий шагов (#448/#634
 
     expect([...facts.conditionStageFacts.keys()]).toEqual([TYPE]);
     expect(made.workflows.findStages).toHaveBeenCalledTimes(1);
+  });
+
+  it('тип проекта берёт маршрут из projectTypes и не падает на 404 от types.workflowIdOf (#856)', async () => {
+    const PROJECT_TYPE = '44444444-4444-4444-8444-444444444444';
+    const MISSING_TYPE = '55555555-5555-4555-8555-555555555555';
+    const made = deps();
+    made.types.workflowIdOf.mockRejectedValue(new Error('not found'));
+    (made.nodeKinds as Record<string, unknown>).projectTypes = vi.fn(async () => [
+      { id: PROJECT_TYPE, archived: false, workflowId: WORKFLOW },
+    ]);
+    const document = docWith({
+      rules: [
+        {
+          id: 'r1',
+          conditions: [selection(PROJECT_TYPE), selection(MISSING_TYPE)],
+          steps: [],
+        },
+      ],
+    });
+
+    const facts = await conditionFactsOf(made as never, document);
+
+    expect(facts.conditionTypeFacts.has(PROJECT_TYPE)).toBe(true);
+    expect(facts.conditionStageFacts.get(PROJECT_TYPE)).toEqual(new Set([STAGE]));
+    expect(facts.conditionStageFacts.get(MISSING_TYPE)).toEqual(new Set());
+    expect(made.workflows.findStages).toHaveBeenCalledWith(WORKFLOW, undefined);
+  });
+});
+
+describe('stepTransitionFactsOf — маршруты типов проектов (#856)', () => {
+  it('для шага transition по типу проекта берёт маршрут из projectTypes без падения на 404', async () => {
+    const PROJECT_TYPE = '44444444-4444-4444-8444-444444444444';
+    const TRANSITION = '66666666-6666-4666-8666-666666666666';
+    const types = {
+      list: vi.fn(async () => []),
+      workflowIdOf: vi.fn(async () => {
+        throw new Error('404 not found');
+      }),
+    };
+    const workflows = {
+      load: vi.fn(async () => ({
+        transitions: [{ id: TRANSITION, press: null }],
+      })),
+    };
+    const nodeKinds = {
+      nodeKinds: vi.fn(async () => []),
+      projectTypes: vi.fn(async () => [
+        { id: PROJECT_TYPE, archived: false, workflowId: WORKFLOW },
+      ]),
+    };
+    const document = docWith({
+      rules: [
+        {
+          id: 'r1',
+          conditions: [],
+          steps: [
+            {
+              kind: 'transition',
+              condition: null,
+              target: { subject: { kind: 'self' }, where: [] },
+              to: { kind: 'button', typeId: PROJECT_TYPE, transitionId: TRANSITION },
+            },
+          ],
+        },
+      ],
+    });
+
+    const facts = await stepTransitionFactsOf(
+      { types, workflows, nodeKinds } as never,
+      document,
+      {} as never,
+    );
+
+    expect(facts?.byType.get(PROJECT_TYPE)).toEqual(new Set([TRANSITION]));
+    expect(types.workflowIdOf).not.toHaveBeenCalled();
   });
 });

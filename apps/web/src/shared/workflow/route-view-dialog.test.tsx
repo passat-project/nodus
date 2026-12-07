@@ -85,10 +85,10 @@ describe('RouteViewDialog (#856)', () => {
     expect(navigateMock).toHaveBeenCalledTimes(1);
     const call = navigateMock.mock.calls[0]?.[0] as {
       to: string;
-      search: (prev: Record<string, unknown>) => Record<string, unknown>;
+      search: Record<string, unknown>;
     };
     expect(call.to).toBe('/automation');
-    expect(call.search({})).toMatchObject({ tab: 'processes', ptype: 'pt-1' });
+    expect(call.search).toEqual({ tab: 'processes', ptype: 'pt-1' });
   });
 
   it('скрывает «Открыть в редакторе» без прав и поддерживает legacy-проп task', () => {

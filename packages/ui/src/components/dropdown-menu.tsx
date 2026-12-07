@@ -4,8 +4,69 @@ import { DropdownMenu as DropdownMenuPrimitive } from 'radix-ui';
 import { cn } from '#lib/utils';
 import { CheckIcon, ChevronRightIcon } from 'lucide-react';
 
-function DropdownMenu({ ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />;
+/** Активное выпадающее меню верхнего уровня: внутри слайдер-карточек с
+ *  `pointer-events-auto` соседний триггер остаётся кликабельным, поэтому
+ *  открытие нового меню мгновенно закрывает предыдущее без стопки попапов. */
+let activeMenu: { id: symbol; close: () => void } | null = null;
+
+/** Синхронизирует глобальный слот открытого меню верхнего уровня. */
+function syncActiveMenu(id: symbol, isOpen: boolean, close: () => void) {
+  if (isOpen) {
+    if (activeMenu && activeMenu.id !== id) activeMenu.close();
+    activeMenu = { id, close };
+  } else if (activeMenu?.id === id) {
+    activeMenu = null;
+  }
+}
+
+function DropdownMenu({
+  open,
+  defaultOpen,
+  onOpenChange,
+  ...props
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
+  const idRef = React.useRef<symbol | null>(null);
+  if (!idRef.current) idRef.current = Symbol('dropdown-menu');
+  const isControlled = open !== undefined;
+  const [internalOpen, setInternalOpen] = React.useState(defaultOpen ?? false);
+  const currentOpen = isControlled ? open : internalOpen;
+  const onOpenChangeRef = React.useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+
+  const closeSelf = React.useCallback(() => {
+    if (!isControlled) setInternalOpen(false);
+    onOpenChangeRef.current?.(false);
+  }, [isControlled]);
+
+  React.useEffect(() => {
+    const id = idRef.current!;
+    syncActiveMenu(id, currentOpen, closeSelf);
+    return () => syncActiveMenu(id, false, closeSelf);
+  }, [currentOpen, closeSelf]);
+
+  const handleOpenChange = React.useCallback(
+    (next: boolean) => {
+      if (isControlled) {
+        // Для controlled-меню не записываем себя до подтверждения родителем —
+        // только закрываем чужое открытое меню, а регистрация пройдёт в эффекте.
+        if (next && activeMenu && activeMenu.id !== idRef.current) activeMenu.close();
+      } else {
+        syncActiveMenu(idRef.current!, next, closeSelf);
+        setInternalOpen(next);
+      }
+      onOpenChangeRef.current?.(next);
+    },
+    [isControlled, closeSelf],
+  );
+
+  return (
+    <DropdownMenuPrimitive.Root
+      data-slot="dropdown-menu"
+      open={currentOpen}
+      onOpenChange={handleOpenChange}
+      {...props}
+    />
+  );
 }
 
 function DropdownMenuPortal({

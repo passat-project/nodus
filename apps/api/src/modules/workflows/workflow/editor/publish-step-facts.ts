@@ -46,9 +46,12 @@ export async function stepTransitionFactsOf(
   const collective = new Set<string>();
   const projectTypesOnly = opts?.projectTypesOnly === true;
   for (const typeId of typeIds) {
+    // Типы проектов живут в `projectWorkflowByType`; `workflowIdOf` бросает
+    // 404 для отсутствующего типа процесса, поэтому обязательно `.catch(() => null)`.
     const workflowId = projectTypesOnly
       ? (projectWorkflowByType.get(typeId) ?? null)
-      : ((await deps.types.workflowIdOf(typeId)) ?? projectWorkflowByType.get(typeId) ?? null);
+      : (projectWorkflowByType.get(typeId) ??
+        (await deps.types.workflowIdOf(typeId).catch(() => null)));
     const workflow = workflowId ? await deps.workflows.load(workflowId, tx) : null;
     byType.set(typeId, new Set((workflow?.transitions ?? []).map((transition) => transition.id)));
     for (const transition of workflow?.transitions ?? []) {

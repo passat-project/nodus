@@ -51,9 +51,12 @@ export async function conditionFactsOf(
   const typeIds = [...new Set(typeIsIdsOf(document))];
   const conditionStageFacts = new Map<string, Set<string>>();
   for (const typeId of typeIds) {
+    // Типы проектов живут в `projectWorkflowByType`; `workflowIdOf` бросает
+    // 404 для отсутствующего типа процесса, поэтому обязательно `.catch(() => null)`.
     const workflowId = projectTypesOnly
       ? (projectWorkflowByType.get(typeId) ?? null)
-      : ((await deps.types.workflowIdOf(typeId)) ?? projectWorkflowByType.get(typeId) ?? null);
+      : (projectWorkflowByType.get(typeId) ??
+        (await deps.types.workflowIdOf(typeId).catch(() => null)));
     const stages = workflowId ? await deps.workflows.findStages(workflowId, tx) : [];
     conditionStageFacts.set(typeId, new Set(stages.map((stage) => stage.id)));
   }

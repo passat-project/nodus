@@ -40,7 +40,6 @@ import { ProjectCardSkeleton } from './project-card-skeleton.js';
 import { ProjectChannelTab } from './project-channel-tab.js';
 import { ProjectHistoryTab } from './project-history-tab.js';
 import { ProjectMembersTab } from './project-members-tab.js';
-import { ProjectProcessBar } from './project-process-bar.js';
 import { PROJECT_TAB_DEFS, ProjectTabsTrailing, projectViewTabDefs } from './project-tab-strip.js';
 import { ProjectTasksTab } from './project-tasks-tab.js';
 import { ProjectViewTab } from './project-view-tab.js';
@@ -49,10 +48,12 @@ import { isProjectParticipant } from './project-chat.js';
 
 /**
  * Карточка проекта (#52, ADR-0009; раскладка — вердикт владельца 10.11.2026,
- * #735/#746, #856): полотно областей вкладок (`CardTabAreas`), кликабельный
- * статус маршрута и системный архив в шапке (`ProjectHeaderActions`), а внизу
- * на всю ширину карточки — полоса кнопок маршрута (`ProjectProcessBar`, #856;
- * скрыта полностью, когда кнопок нет). «О проекте» — обычная вкладка после
+ * #735/#746, #856): полотно областей вкладок (`CardTabAreas`), тихие правка и
+ * меню «⋯» (включая системный архив) в шапке (`ProjectHeaderActions`), а
+ * управление маршрутом и действиями — через кликабельное поле «Статус» во
+ * вкладке «О проекте» (`ProjectRouteDialog`: локальная схема сверху, родные
+ * кнопки переходов и молния действий снизу). Нижней полосы кнопок нет — вся
+ * высота карточки отдана вкладкам. «О проекте» — обычная вкладка после
  * «Задач», кнопка раскладки — `SquareSplitHorizontal/Combine` в правом слоте
  * полосы вкладок (#1199).
  * Области (1–2), порядок, DnD и ширины — общий движок `CardTabAreas`;
@@ -274,9 +275,6 @@ export function ProjectCard({
           />
         ) : null}
       </div>
-
-      {/* Нижняя полоса кнопок маршрута на всю ширину карточки (#856): при 0 кнопок — 0 px. */}
-      <ProjectProcessBar project={project} />
 
       {addListGroup ? (
         <ProjectAddListTabDialog

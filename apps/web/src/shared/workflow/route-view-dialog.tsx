@@ -10,7 +10,6 @@ import { Workflow, X } from 'lucide-react';
 import { useAuthStore } from '../auth-store.js';
 import { FlowCanvas } from '../flow/flow-canvas.js';
 import { buildRouteGraph } from '../flow/route-graph.js';
-import { replaceProcessesSurface } from './processes-surface-search.js';
 import { useWorkflowDetail } from './workflow-api.js';
 
 /** Данные сущности для просмотра схемы маршрута (задача или проект, #378, #856). */
@@ -94,15 +93,16 @@ export function RouteViewDialog({
                 size="sm"
                 onClick={() => {
                   onClose();
+                  // Чистый search без `prev.cards`, чтобы карточка сущности
+                  // закрывалась и не перекрывала открывшийся конструктор схемы.
                   void navigate({
                     to: '/automation',
-                    search: (prev) =>
-                      replaceProcessesSurface(
-                        { ...prev, tab: 'processes' },
-                        resolved?.projectTypeId
-                          ? { ptype: resolved.projectTypeId }
-                          : { type: typeId },
-                      ),
+                    search: {
+                      tab: 'processes',
+                      ...(resolved?.projectTypeId
+                        ? { ptype: resolved.projectTypeId }
+                        : { type: typeId }),
+                    },
                   });
                 }}
               >

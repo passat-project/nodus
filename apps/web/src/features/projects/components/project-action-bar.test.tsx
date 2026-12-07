@@ -19,24 +19,17 @@ vi.mock('../api/project-member-mutations.js', () => ({
   useJoinProject: () => ({ mutate: mocks.joinMutate, isPending: false }),
   useLeaveProject: () => ({ mutate: mocks.leaveMutate, isPending: false }),
 }));
-vi.mock('../api/project-transitions-api.js', () => ({
-  useProjectTransitions: () => ({ data: [] }),
-}));
 vi.mock('./project-edit-dialog.js', () => ({ ProjectEditDialog: () => null }));
 vi.mock('./project-transfer-dialog.js', () => ({ ProjectTransferDialog: () => null }));
-vi.mock('../../../shared/workflow/route-view-dialog.js', () => ({
-  RouteViewDialog: ({ open }: { open: boolean }) =>
-    open ? <div data-testid="route-view-dialog" /> : null,
-}));
 
 import { ProjectHeaderActions } from './project-action-bar.js';
 
-/** Фабрика `ProjectDetail` для тестов шапки карточки проекта (#856). */
+/** Фабрика `ProjectDetail` для тестов минималистичной шапки карточки проекта (#856). */
 function makeProject(overrides: Partial<ProjectDetail> = {}): ProjectDetail {
   return {
     id: '10000000-0000-4000-8000-000000000001',
     code: '2026-01',
-    name: 'Договор А',
+    name: 'Проект А',
     color: 'blue',
     manager: null,
     assistants: [],
@@ -53,7 +46,7 @@ function makeProject(overrides: Partial<ProjectDetail> = {}): ProjectDetail {
       outcome: 'success',
     },
     archivedAt: null,
-    type: { id: '11111111-1111-4111-8111-111111111111', name: 'Договор' },
+    type: { id: '11111111-1111-4111-8111-111111111111', name: 'Рабочий тип' },
     portfolio: null,
     client: null,
     membersCount: 1,
@@ -94,14 +87,13 @@ beforeEach(() => vi.clearAllMocks());
 afterEach(cleanup);
 
 describe('ProjectHeaderActions (#856)', () => {
-  it('показывает кликабельный чип статуса и открывает «В архив» для завершённого проекта', async () => {
+  it('не дублирует статус и молнию в шапке и открывает «В архив» для завершённого проекта', async () => {
     const project = makeProject();
     render(<ProjectHeaderActions project={project} />);
 
-    // Чип статуса открывает просмотр схемы маршрута.
-    const stageBtn = screen.getByRole('button', { name: 'Завершён' });
-    fireEvent.click(stageBtn);
-    expect(await screen.findByTestId('route-view-dialog')).toBeTruthy();
+    // В шапке нет ни дубля чипа статуса, ни молнии действий.
+    expect(screen.queryByRole('button', { name: 'Завершён' })).toBeNull();
+    expect(screen.queryByRole('button', { name: ui.projects.route.actionsTrigger })).toBeNull();
 
     // В меню «⋯» нет «Завершить»/«Вернуть в работу», но есть «В архив».
     openActionsMenu();

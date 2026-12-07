@@ -117,18 +117,32 @@ export function useProjectTransitionRunner(project: ProjectDetail) {
     execute.reset();
   };
 
-  const run = (transition: WorkflowTransition) => {
+  const run = (
+    transition: WorkflowTransition,
+    opts?: {
+      onDialogOpened?: () => void;
+      onInstantSuccess?: () => void;
+      onInstantError?: () => void;
+    },
+  ) => {
     if (execute.isPending) return;
     execute.reset();
     if (transition.form || (transition.stepInputs?.length ?? 0) > 0) {
+      opts?.onDialogOpened?.();
       setOpen(transition);
       return;
     }
     if (transition.blockedBy.length > 0) {
+      opts?.onDialogOpened?.();
       setBlocked(transition);
       return;
     }
-    execute.mutate({ transition, body: {} });
+    execute.mutate(
+      { transition, body: {} },
+      opts?.onInstantSuccess || opts?.onInstantError
+        ? { onSuccess: opts.onInstantSuccess, onError: opts.onInstantError }
+        : undefined,
+    );
   };
 
   const dialog = (
@@ -187,14 +201,16 @@ export function useProjectActionRunner(project: ProjectDetail) {
     press.reset();
   };
 
-  const run = (action: WorkflowAction) => {
+  const run = (action: WorkflowAction, opts?: { onDialogOpened?: () => void }) => {
     if (press.isPending) return;
     press.reset();
     if (action.form || (action.stepInputs?.length ?? 0) > 0) {
+      opts?.onDialogOpened?.();
       setOpen(action);
       return;
     }
     if (action.blockedBy.length > 0) {
+      opts?.onDialogOpened?.();
       setBlocked(action);
       return;
     }

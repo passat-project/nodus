@@ -25,6 +25,8 @@ export interface ProcessSlotItem {
   rare?: boolean;
   /** Коллективная кнопка: готовая составная кнопка (кольцо + название). */
   pressNode?: ReactNode;
+  /** Подсветка связи на схеме маршрута при наведении/фокусе на кнопку (#856). */
+  onHoverChange?: (hovered: boolean) => void;
   onSelect: () => void;
 }
 
@@ -68,16 +70,26 @@ export function ProcessButtonSlot({
 
   return (
     <DropdownMenu>
-      <div className="inline-flex items-stretch" role="group" aria-label={slotLabel}>
+      <div
+        className={cn(
+          'inline-flex items-stretch rounded-md',
+          !first.pressNode && (main ? 'bg-primary' : 'bg-muted/50'),
+        )}
+        role="group"
+        aria-label={slotLabel}
+      >
         {first.pressNode ?? <SlotButton item={first} main={main} attached />}
         <DropdownMenuTrigger
           aria-label={slotLabel}
           title={slotLabel}
           className={cn(
-            // Разделителя между кнопкой и стрелкой нет (замечание владельца
-            // 17.11): полоска «резала» панель рядом с «Приостановить».
-            'group/slot inline-flex h-9 w-7 shrink-0 items-center justify-center rounded-r-md border border-transparent text-muted-foreground',
-            'hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground',
+            // Единый силуэт split-кнопки без наружной рамки, с тонкой
+            // вертикальной линией-разделителем между действием и стрелкой
+            // (как на карточках канбана; решение владельца 07.12).
+            'group/slot inline-flex h-9 w-7 shrink-0 items-center justify-center rounded-r-md border-y border-r border-l border-transparent transition-colors',
+            main
+              ? 'border-l-primary-foreground/20 text-primary-foreground hover:bg-primary-hover data-[state=open]:bg-primary-hover'
+              : 'border-l-border/70 text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground',
             focusRing,
           )}
         >
@@ -87,11 +99,11 @@ export function ProcessButtonSlot({
           />
         </DropdownMenuTrigger>
       </div>
-      <DropdownMenuContent align="end" side="top" className="w-auto! max-w-[22rem] min-w-44">
+      <DropdownMenuContent align="end" side="top" className={PROCESS_SLOT_MENU_CLASS}>
         {rest.map((item, index) => (
           <Fragment key={item.id}>
             {index === firstRareIndex && firstRareIndex > 0 ? <DropdownMenuSeparator /> : null}
-            <SlotRow item={item} />
+            <ProcessSlotRow item={item} />
           </Fragment>
         ))}
       </DropdownMenuContent>
@@ -117,6 +129,10 @@ function SlotButton({
       aria-label={item.name}
       title={item.blocked && item.blockedText ? item.blockedText : (item.title ?? item.name)}
       onClick={item.onSelect}
+      onMouseEnter={() => item.onHoverChange?.(true)}
+      onMouseLeave={() => item.onHoverChange?.(false)}
+      onFocus={() => item.onHoverChange?.(true)}
+      onBlur={() => item.onHoverChange?.(false)}
       className={cn(
         base,
         'shrink-0',
@@ -138,8 +154,11 @@ function SlotButton({
   );
 }
 
+/** Единый класс поповера для всех слотов панели процессов (сплит-кнопка и молния действий). */
+export const PROCESS_SLOT_MENU_CLASS = 'w-auto! max-w-[22rem] min-w-44';
+
 /** Строка списка слота: имя, причина блокировки текстом, маркер. */
-function SlotRow({ item }: { item: ProcessSlotItem }) {
+export function ProcessSlotRow({ item }: { item: ProcessSlotItem }) {
   const reasons = item.blocked && item.blockedText ? item.blockedText : null;
   return (
     <DropdownMenuItem
@@ -148,6 +167,10 @@ function SlotRow({ item }: { item: ProcessSlotItem }) {
       className="h-auto min-h-9 items-center gap-2 px-2 py-1.5"
       title={reasons ?? item.title ?? item.name}
       onSelect={item.onSelect}
+      onMouseEnter={() => item.onHoverChange?.(true)}
+      onMouseLeave={() => item.onHoverChange?.(false)}
+      onFocus={() => item.onHoverChange?.(true)}
+      onBlur={() => item.onHoverChange?.(false)}
     >
       {item.running ? (
         <Loader2
