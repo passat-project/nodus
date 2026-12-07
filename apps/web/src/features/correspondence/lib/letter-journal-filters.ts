@@ -175,24 +175,22 @@ export function useLetterJournalFilterDefs(
       if (portfolioDef) defs.push(portfolioDef);
     }
     if (!fresh) {
-      defs.push(
-        {
-          id: 'confidential',
-          label: ui.letters.confidential.badge,
-          type: 'select',
-          options: yesOption,
-          match: (letter, v) => v !== 'yes' || letter.confidential,
-        },
-        {
-          id: 'preset',
-          label: ui.letters.title,
-          type: 'select',
-          hidden: true,
-          options: presetOptions,
-          match: () => true,
-        },
-      );
+      defs.push({
+        id: 'confidential',
+        label: ui.letters.confidential.badge,
+        type: 'select',
+        options: yesOption,
+        match: (letter, v) => v !== 'yes' || letter.confidential,
+      });
     }
+    defs.push({
+      id: 'preset',
+      label: ui.letters.title,
+      type: 'select',
+      hidden: true,
+      options: presetOptions,
+      match: () => true,
+    });
     return [...defs, ...cfDefs];
   }, [
     box,

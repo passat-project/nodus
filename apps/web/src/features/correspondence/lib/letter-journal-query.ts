@@ -69,7 +69,15 @@ export function visibleLetterColumnsOf(fields: readonly { id: string }[]): ListV
 
 /** Встроенные серверные пресеты журнала по вкладке (#465). */
 export function letterJournalPresets(box: LetterBox): FilterPreset[] {
-  if (box === 'new') return [];
+  if (box === 'new') {
+    return [
+      {
+        id: 'closed_unregistered',
+        name: LETTER_PRESET_LABELS.closed_unregistered,
+        state: { preset: 'closed_unregistered' },
+      },
+    ];
+  }
   if (box === 'outgoing') {
     return [
       {
@@ -123,17 +131,14 @@ const UUID_FILTER_MAP: readonly [string, keyof LettersListFilters][] = [
 /** Собирает серверные query-параметры журнала из состояния панели фильтров (#465).
  *  Поддерживает обратную совместимость со старыми сохранёнными фильтрами
  *  (`mine: 'yes'`, `overdue: 'yes'`, не-UUID значения уходят в клиентский fallback). */
-export function extractServerLetterFilters(
-  state: FilterState,
-  box: LetterBox,
-  closedUnregistered: boolean,
-): { server: LettersListFilters; serverFieldIds: ReadonlySet<string> } {
+export function extractServerLetterFilters(state: FilterState): {
+  server: LettersListFilters;
+  serverFieldIds: ReadonlySet<string>;
+} {
   const server: LettersListFilters = {};
   const serverFieldIds = new Set<string>();
 
-  if (box === 'new' && closedUnregistered) {
-    server.preset = 'closed_unregistered';
-  } else if (typeof state.preset === 'string' && state.preset in LETTER_PRESET_LABELS) {
+  if (typeof state.preset === 'string' && state.preset in LETTER_PRESET_LABELS) {
     server.preset = state.preset as LetterListPreset;
     serverFieldIds.add('preset');
   } else if (state.mine === 'yes') {
