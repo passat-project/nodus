@@ -1,26 +1,15 @@
 /**
- * Единый источник «внимание пользователя» (#770, ADR-0038): один ответ на
- * вопрос «человек действительно смотрит?» для квитанций прочтения, попапов и
- * догона ленты. Раньше каждый гейт собирал своё: планировщик квитанций знал
- * только `document.visibilityState`, оболочка — только скрытие в трей, а
- * попапы — `document.hasFocus()`; WebView2 при minimize/трее может оставлять
- * вкладку «видимой», и ушедший домой пользователь «читал» всю переписку.
+ * Единый источник «внимание пользователя» (#770, ADR-0038): один ответ на вопрос
+ * «человек действительно смотрит?» для квитанций прочтения, попапов и догона ленты.
  *
- * Три уровня (внешняя сверка — Telegram/Element/Cinny/TalkJS, тело #770):
- *  - `windowAttentive` = вкладка видима + окно в фокусе + оболочка видима и
- *    в фокусе (свёрнута ≠ фокус) — «окно на виду»;
- *  - `userActive` = `windowAttentive` + ввод (клик/клавиша/колесо/движение
- *    мыши) за 30 с — ТОЛЬКО это даёт право ставить «прочитано»;
- *  - `presenceActive` = приложение видимо + ввод за 5 мин (статус «отошёл»,
- *    #772; фокус не обязателен — окно может быть за другим приложением).
+ * Три уровня (внешняя сверка — Telegram/Element/Cinny/TalkJS, #770):
+ *  - `windowAttentive` = вкладка видима + окно и оболочка в фокусе (не свёрнута, не трей);
+ *  - `userActive` = `windowAttentive` + ввод в окне за 30 с — право ставить «прочитано»;
+ *  - `presenceActive` = в оболочке (#1316) — системная активность всего ПК (`systemActive`,
+ *    5 мин простоя ОС / мгновенный away при `Win+L`); в браузере и старых оболочках
+ *    (`systemActive === null`, #772) — приложение видимо + ввод за 5 мин.
  *
- * Возврат фокуса считается активностью (свежий ввод): «вернулся и смотрю» —
- * видимое дочитывается сразу. Потеря внимания — сигнал квитанциям
- * зафиксировать увиденное ДО ухода, а не копить новое в фоне.
- *
- * Стор без React: подписчики — обычные колбэки (переходы `windowAttentive` /
- * `userActive`), события — passive-слушатели. Пороги и событие ввода —
- * константы; UI-строк здесь нет.
+ * Возврат фокуса считается активностью; стор без React, слушатели passive.
  */
 
 /** Окно «пользователь действует»: ввод не старше 30 с. */
@@ -41,6 +30,8 @@ export interface AttentionSnapshot {
   shellFocused: boolean;
   /** Момент последнего замеченного ввода (ms, Date.now). */
   lastInputAt: number;
+  /** Активность всего ПК от оболочки (`null` в браузере и старых оболочках, #1316). */
+  systemActive: boolean | null;
 }
 
 export interface AttentionFlags {
@@ -64,6 +55,7 @@ function initialSnapshot(): AttentionSnapshot {
       shellVisible: true,
       shellFocused: true,
       lastInputAt: 0,
+      systemActive: null,
     };
   }
   const focused = document.hasFocus();
@@ -76,6 +68,7 @@ function initialSnapshot(): AttentionSnapshot {
     // уже в фокусе в момент старта, считаем активностью (иначе первые 30 с
     // не читались бы вообще).
     lastInputAt: focused ? Date.now() : 0,
+    systemActive: null,
   };
 }
 
@@ -94,7 +87,10 @@ export function attentionFlags(now: number = Date.now()): AttentionFlags {
   return {
     windowAttentive,
     userActive: windowAttentive && activeFor <= USER_ACTIVE_WINDOW_MS,
-    presenceActive: state.visible && state.shellVisible && activeFor <= PRESENCE_ACTIVE_WINDOW_MS,
+    presenceActive:
+      state.systemActive !== null
+        ? state.systemActive
+        : state.visible && state.shellVisible && activeFor <= PRESENCE_ACTIVE_WINDOW_MS,
   };
 }
 
@@ -108,7 +104,7 @@ export function isUserActive(now: number = Date.now()): boolean {
   return attentionFlags(now).userActive;
 }
 
-/** Присутствие («отошёл» — #772): видимо + ввод за 5 мин, фокус не нужен. */
+/** Присутствие («отошёл» — #772, #1316): в оболочке — активность ПК, иначе видимо + ввод за 5 мин. */
 export function isPresenceActive(now: number = Date.now()): boolean {
   return attentionFlags(now).presenceActive;
 }
@@ -136,7 +132,7 @@ function scheduleExpiry(): void {
   const now = Date.now();
   const windowAttentive =
     state.visible && state.focused && state.shellVisible && state.shellFocused;
-  const presenceVisible = state.visible && state.shellVisible;
+  const presenceVisible = state.systemActive === null && state.visible && state.shellVisible;
   let nextDelay: number | null = null;
   if (windowAttentive) {
     const remainingUser = state.lastInputAt + USER_ACTIVE_WINDOW_MS - now;
@@ -195,6 +191,16 @@ export function setShellVisible(visible: boolean): void {
 export function setShellFocused(focused: boolean): void {
   if (state.shellFocused === focused) return;
   commit({ shellFocused: focused }, focused);
+}
+
+/**
+ * Системная активность ПК от десктоп-оболочки (#1316): при `boolean` управляет
+ * `presenceActive` независимо от видимости окна и НЕ трогает `lastInputAt`/чтение;
+ * `null` возвращает браузерный/фолбэк-режим.
+ */
+export function setSystemActive(active: boolean | null): void {
+  if (state.systemActive === active) return;
+  commit({ systemActive: active }, false);
 }
 
 function noteInput(): void {
@@ -279,6 +285,7 @@ export function resetAttentionForTests(overrides: Partial<AttentionSnapshot> = {
     shellVisible: true,
     shellFocused: true,
     lastInputAt: Date.now(),
+    systemActive: null,
     ...overrides,
   };
   lastNotified = attentionFlags();

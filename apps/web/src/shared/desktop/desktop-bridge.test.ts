@@ -17,6 +17,7 @@ import {
 } from './desktop-bridge.js';
 import {
   getAttention,
+  isPresenceActive,
   isUserActive,
   isWindowAttentive,
   resetAttentionForTests,
@@ -280,7 +281,24 @@ describe('видимость и фокус оболочки (#770)', () => {
     expect(isWindowAttentive()).toBe(true);
     emit('shell-focus', 'не объект');
 
+    // Системная активность ПК (#1316): трей не роняет presenceActive при active=true;
+    // active=false (5 мин простоя или Win+L) переводит в away; кривой payload отбрасывается.
+    emit('shell-visibility', { visible: false });
+    expect(isPresenceActive()).toBe(false);
+    emit('system-activity', { active: true });
+    expect(isPresenceActive()).toBe(true);
+    expect(isWindowAttentive()).toBe(false);
+    emit('system-activity', { active: 'да' });
+    expect(isPresenceActive()).toBe(true);
+    emit('system-activity', { active: false });
+    expect(isPresenceActive()).toBe(false);
+    emit('system-activity', { active: true });
+    expect(isPresenceActive()).toBe(true);
+
     un();
+    // При отписке systemActive сбрасывается в null (возврат к фолбэк-режиму).
+    expect(getAttention().systemActive).toBeNull();
+    expect(isPresenceActive()).toBe(false);
     emit('popup-reply', { id: 'm3', conversationId: CONV, text: 'после отписки' });
     expect(onReply).toHaveBeenCalledTimes(1);
   });
