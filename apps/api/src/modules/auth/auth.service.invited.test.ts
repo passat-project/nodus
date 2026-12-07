@@ -33,6 +33,7 @@ describe('AuthService: приглашённый (#101)', () => {
       audit as never,
       loginThrottle as never,
       {} as never,
+      {} as never,
     );
   });
 

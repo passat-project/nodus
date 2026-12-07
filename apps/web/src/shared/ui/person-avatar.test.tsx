@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { UserListItem } from '@nodus/contracts';
 
 import { usersListKey } from '../api/users-list.js';
+import { useAuthStore } from '../auth-store.js';
 import { stubLoadedImage } from '../../test/stub-loaded-image.js';
+import { preloadAvatarImage, resetPreloadedAvatars } from './avatar-preload.js';
 import { PersonAvatar, PersonAvatarById } from './person-avatar.js';
 
 /**
@@ -46,6 +48,8 @@ let restoreImage: (() => void) | null = null;
 afterEach(() => {
   restoreImage?.();
   restoreImage = null;
+  useAuthStore.setState({ user: null });
+  resetPreloadedAvatars();
   cleanup();
 });
 
@@ -139,5 +143,50 @@ describe('PersonAvatarById — фото из единого кэша справ�
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(fallbackText(container)).toBe('АП');
     fetchSpy.mockRestore();
+  });
+
+  it('холодный вход без справочника: для текущего пользователя берёт avatarUrl из auth-store (#1299)', () => {
+    restoreImage = stubLoadedImage();
+    useAuthStore.setState({
+      user: {
+        id: USER_ID,
+        email: 'anna@nodus.local',
+        displayName: 'Анна Первая',
+        permissions: [],
+        avatarUrl: PHOTO,
+      },
+    });
+    const { container } = renderInQuery(
+      <PersonAvatarById userId={USER_ID} name="Анна Первая" decorative />,
+    );
+    expect(avatarImg(container)?.getAttribute('src')).toBe(PHOTO);
+  });
+
+  it('при заданном avatarUrl fallback-инициалы не вспыхивают синхронно до загрузки фото (#1299)', () => {
+    const { container } = render(<PersonAvatar name="Иван Петров" avatarUrl={PHOTO} />);
+    expect(fallbackText(container)).toBeNull();
+  });
+
+  it('preloadAvatarImage запускает загрузку один раз на URL и сбрасывается через resetPreloadedAvatars (#1299)', () => {
+    const srcs: string[] = [];
+    class MockImage {
+      decoding = '';
+      set src(v: string) {
+        srcs.push(v);
+      }
+    }
+    vi.stubGlobal('Image', MockImage);
+    try {
+      preloadAvatarImage(PHOTO);
+      preloadAvatarImage(PHOTO);
+      preloadAvatarImage(null);
+      expect(srcs).toEqual([PHOTO]);
+
+      resetPreloadedAvatars();
+      preloadAvatarImage(PHOTO);
+      expect(srcs).toEqual([PHOTO, PHOTO]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
