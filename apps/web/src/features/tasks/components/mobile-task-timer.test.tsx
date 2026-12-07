@@ -136,7 +136,7 @@ describe('MobileTaskTimer', () => {
     });
 
     render(<MobileTaskTimer task={taskStub} />);
-    expect(screen.getByText(ui.tasks.timer.paused)).toBeTruthy();
+    expect(screen.getByText(ui.mobile.timer.pausedBadge)).toBeTruthy();
     expect(screen.getByText(/Проверка чертежей/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: ui.tasks.timeDelete }));

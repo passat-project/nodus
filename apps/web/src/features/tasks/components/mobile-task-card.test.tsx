@@ -77,9 +77,9 @@ describe('MobileTaskCard', () => {
     expect(names).toEqual([
       ui.mobile.card.taskTabDetails,
       ui.mobile.card.taskTabChat,
+      ui.mobile.card.taskTabTimer,
       'Подзадачи',
       'doc.pdf',
-      ui.mobile.card.taskTabTimer,
       ui.mobile.card.taskTabAbout,
     ]);
     fireEvent.click(screen.getByRole('tab', { name: ui.mobile.card.taskTabChat }));

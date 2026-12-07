@@ -78,7 +78,7 @@ export interface MobileTaskCardProps {
 
 /**
  * Мобильная одноколоночная раскладка карточки задачи (`< 768px`, #1283):
- * единая полоса вкладок (`Задача · Чат · Подзадачи · Связи · Таймер · О задаче`),
+ * единая полоса вкладок (`Задача · Чат · Таймер · Подзадачи · Связи · О задаче`),
  * бесшовный двухпанельный свайп-пейджер с затемнением (`MobileTabPager`)
  * и сохранением состояния посещённых вкладок.
  */
@@ -111,12 +111,13 @@ export function MobileTaskCard({
     return related ? `${related.id}:subtasks` : 'branch:subtasks';
   })();
 
-  // Одна полоса вкладок телефона: без вложенных областей, «+» и настройки видов.
+  // Одна полоса вкладок телефона: главные «Задача · Чат · Таймер» первыми, остальные правее.
   const mobileTabs: MobileTabItem[] = [
     { id: 'details', label: ui.mobile.card.taskTabDetails },
     ...(showChat
       ? [{ id: 'chat', label: ui.mobile.card.taskTabChat, badge: conversation?.unreadCount }]
       : []),
+    ...(layout.blockVisible('time') ? [{ id: 'timer', label: ui.mobile.card.taskTabTimer }] : []),
     // «Связанные записи» на телефоне — две вкладки той же полосы, без групп внутри.
     ...sourceDefs.flatMap<MobileTabItem>((def) =>
       sourceTabs?.byRuntimeId.get(def.id)?.tab.source?.kind === 'related_records'
@@ -147,7 +148,6 @@ export function MobileTaskCard({
         if (mobileTab === fileTabId(file.fileId)) setMobileTab('details');
       },
     })),
-    ...(layout.blockVisible('time') ? [{ id: 'timer', label: ui.mobile.card.taskTabTimer }] : []),
     // Вкладка «О задаче» содержит историю событий — нужна даже при выключенном чате.
     { id: 'about', label: ui.mobile.card.taskTabAbout },
   ];
