@@ -12,7 +12,7 @@ import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { inputModality } from '../../shared/lib/input-modality.js';
-import { hasOpenPopperLayer } from '../../shared/lib/overlay-layers.js';
+import { hasOpenPopperLayer, isEscapePassthrough } from '../../shared/lib/overlay-layers.js';
 import { isModalLayerOpen } from '../../shared/attention/modal-layers.js';
 import { SurfaceVisibilityProvider } from '../../shared/lib/surface-visibility.js';
 import { shellPanelHeight } from '../../shared/desktop/desktop-bridge.js';
@@ -262,7 +262,10 @@ export function SliderPanel({
       // Esc внутри открытого меню/поповера Radix закрывает МЕНЮ, не слайдер:
       // этот слушатель на window видит то же событие ПОСЛЕ document-обработчиков
       // Radix (баблинг document → window), поэтому отфильтровываем обработанное.
-      if (event.defaultPrevented) return;
+      // Исключение (#1311): `prosemirror-view` принудительно вызывает preventDefault()
+      // на каждом Escape (keyCode === 27), даже если редактор его не обрабатывал —
+      // такие события помечены `markEscapePassthrough` и должны закрывать слайдер.
+      if (event.defaultPrevented && !isEscapePassthrough(event)) return;
       if (hasOpenPopperLayer() || isModalLayerOpen()) return;
       requestCloseRef.current();
     };

@@ -4,6 +4,7 @@ import { Editor } from '@tiptap/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
+import { isEscapePassthrough } from '../lib/overlay-layers.js';
 import { createRichTextExtensions } from '../rich-text/rich-text-extensions.js';
 import { useChatDrafts } from './chat-drafts.js';
 import { useForwardPending } from './forward-pending.js';
@@ -247,5 +248,28 @@ describe('утилиты @упоминаний и RichMentionEditPopover (#720)'
 
     fireEvent.click(screen.getByRole('button', { name: ui.common.remove }));
     expect(onRemove).toHaveBeenCalledTimes(1);
+  });
+
+  it('помечает свободный Escape на проброс (markEscapePassthrough), но не при активном ответе или чужом preventDefault (#1311)', () => {
+    const { editor, destroy } = makeChatEditor('Привет');
+    try {
+      // Чистый композер: Escape помечен для проброса в SliderPanel.
+      const freeEsc = keyEvt('Escape');
+      expect(handleRichChatKeyDown(editor.view, freeEsc, makeCtx())).toBe(false);
+      expect(isEscapePassthrough(freeEsc)).toBe(true);
+
+      // При активном ответе Escape потребляется композером, метка проброса не ставится.
+      const replyEsc = keyEvt('Escape');
+      expect(handleRichChatKeyDown(editor.view, replyEsc, makeCtx({ hasReply: true }))).toBe(true);
+      expect(isEscapePassthrough(replyEsc)).toBe(false);
+
+      // Если верхний слой (тред/лайтбокс) уже вызвал preventDefault — метка проброса не ставится.
+      const handledEsc = keyEvt('Escape');
+      handledEsc.preventDefault();
+      expect(handleRichChatKeyDown(editor.view, handledEsc, makeCtx())).toBe(false);
+      expect(isEscapePassthrough(handledEsc)).toBe(false);
+    } finally {
+      destroy();
+    }
   });
 });

@@ -3,6 +3,7 @@ import { stripMentionTokens, ui } from '@nodus/contracts';
 import { useEffect } from 'react';
 import { toast } from 'sonner';
 
+import { consumeEscape } from '../lib/overlay-layers.js';
 import { withoutPatronymic } from '../lib/format.js';
 import { useDeleteDialog } from './dialog-stores.js';
 import { confirmedIdsOf } from './selection-confirmed.js';
@@ -54,6 +55,7 @@ export function useSelectionKeys(
         return;
       }
       if (event.key === 'Escape') {
+        consumeEscape(event);
         event.preventDefault();
         store.exit();
         return;
