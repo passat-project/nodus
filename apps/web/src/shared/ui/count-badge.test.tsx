@@ -27,4 +27,11 @@ describe('CountBadge (#1195)', () => {
     const badge = screen.getByTestId('badge-icon').parentElement;
     expect(badge?.className).toContain('gap-1');
   });
+
+  it('dangerOutline рендерит компактный контурный прямоугольник без заливки', () => {
+    render(<CountBadge count={1} tone="dangerOutline" size="sm" />);
+    const badge = screen.getByText('1');
+    expect(badge.className).toContain('border-danger/45');
+    expect(badge.className).toContain('rounded');
+  });
 });

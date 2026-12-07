@@ -117,18 +117,14 @@ describe('бар рамы маршрута: «слева добавлять, с�
         [...tool.querySelectorAll('span')].map((span) => [span.textContent, span.className]),
       ).toEqual([[full, 'hidden @min-[1120px]:inline']]);
     }
-    // Ниже полной ступени бар показывает знак действия: «+» — новый статус,
-    // «⇄» — переход; на широкой — «+» рядом с полной подписью.
+    // У каждого инструмента строго ОДНА иконка: «+» — новый статус, «⇄» — переход
+    // (никаких двойных иконок на узкой или широкой ступени).
     expect([...stage.querySelectorAll('svg')].map((icon) => icon.getAttribute('class'))).toEqual([
-      'lucide lucide-plus size-3.5 block @min-[1120px]:hidden',
-      'lucide lucide-plus hidden @min-[1120px]:block',
+      'lucide lucide-plus size-3.5 shrink-0',
     ]);
     expect(
       [...transition.querySelectorAll('svg')].map((icon) => icon.getAttribute('class')),
-    ).toEqual([
-      'lucide lucide-arrow-right-left size-3.5 block @min-[1120px]:hidden',
-      'lucide lucide-plus hidden @min-[1120px]:block',
-    ]);
+    ).toEqual(['lucide lucide-arrow-right-left size-3.5 shrink-0']);
   });
 
   it('«Сбросить» и «Упорядочить» в баре не живут — они на холсте', () => {

@@ -198,7 +198,9 @@ describe('вкладка «Атрибуты»: реестр (#631)', () => {
     fireEvent.pointerDown(chip, { button: 0, pointerType: 'mouse' });
     fireEvent.click(chip);
 
-    fireEvent.click(await screen.findByRole('menuitem', { name: ui.customFields.modules.letter }));
+    fireEvent.click(
+      await screen.findByRole('option', { name: new RegExp(ui.customFields.modules.letter) }),
+    );
     await waitFor(() => expect(spies.navigate).toHaveBeenCalledTimes(1));
     const search = spies.navigate.mock.calls[0]?.[0]?.search as (prev: unknown) => unknown;
     expect(search({ tab: 'fields' })).toEqual({ tab: 'fields', module: 'letter' });
@@ -310,9 +312,8 @@ describe('вкладка «Атрибуты»: карточка сотрудни
 
   it('в фильтре модулей есть пункт «Сотрудники»', async () => {
     renderTab();
-    const trigger = screen.getByText(/Модуль/).closest('button');
-    expect(trigger).not.toBeNull();
-    fireEvent.pointerDown(trigger!, { button: 0, pointerType: 'mouse' });
+    const trigger = screen.getByRole('button', { name: /Модуль/ });
+    fireEvent.click(trigger);
     expect(await screen.findByText(ui.customFields.modules.employee)).toBeTruthy();
   });
 });

@@ -4,6 +4,7 @@ import { snapPx } from '@nodus/ui/components/node-edge';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CircuitFrame } from './circuit-frame.js';
+import { measureCircuit } from './circuit-geometry.js';
 
 /**
  * Вспышка контура и width-транзиции контейнеров (баг владельца 14.10.2026:
@@ -220,5 +221,47 @@ describe('вспышка контура на смене модуля с width-т
     expect(d).toContain('403.5');
     expect(d).toContain('250.5');
     expect(d).not.toContain('103.5');
+  });
+});
+
+describe('центр точки вкладки при наличии счётчика справа', () => {
+  it('measureCircuit и measureCardCircuit берут X по [data-tab-label], а не по всей ссылке со счётчиком', () => {
+    mountShellDom();
+    const header = document.querySelector('[data-topbar]')!;
+    const tab = document.createElement('a');
+    tab.setAttribute('data-tab-port', '');
+    tab.setAttribute('data-active', 'true');
+    // Ссылка расширена из-за счётчика справа (центр ссылки = 260), а само
+    // слово «Чаты» лежит в [216..264] (центр = 240).
+    tab.getBoundingClientRect = () => rect(200, 12, 120, 32);
+    const label = document.createElement('span');
+    label.setAttribute('data-tab-label', '');
+    label.textContent = 'Чаты';
+    label.getBoundingClientRect = () => rect(216, 18, 48, 20);
+    const badge = document.createElement('span');
+    badge.textContent = '99+';
+    tab.append(label, badge);
+    header.append(tab);
+
+    const shellGeo = measureCircuit('/chat', false);
+    expect(shellGeo?.tabs).toEqual([{ active: true, x: 240, label: 'Чаты' }]);
+
+    // То же в режиме полноэкранной карточки мессенджера (`measureCardCircuit`).
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    dialog.getBoundingClientRect = () => rect(0, 0, 1200, 800);
+    const cardHeader = document.createElement('header');
+    cardHeader.setAttribute('data-card-topbar', '');
+    cardHeader.getBoundingClientRect = () => rect(0, 0, 1200, 56);
+    const cardTab = tab.cloneNode(true) as HTMLElement;
+    cardTab.getBoundingClientRect = () => rect(200, 12, 120, 32);
+    const cardLabel = cardTab.querySelector<HTMLElement>('[data-tab-label]')!;
+    cardLabel.getBoundingClientRect = () => rect(216, 18, 48, 20);
+    cardHeader.append(cardTab);
+    dialog.append(cardHeader);
+    document.body.append(dialog);
+
+    const cardGeo = measureCircuit('/chat', true);
+    expect(cardGeo?.tabs).toEqual([{ active: true, x: 240, label: 'Чаты' }]);
   });
 });

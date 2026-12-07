@@ -34,9 +34,11 @@ export function MessengerTabs({
     return 0;
   };
 
+  const unreadChats = unread?.chats ?? 0;
+  const unreadEntities = unread?.entities ?? 0;
   useEffect(() => {
     window.dispatchEvent(new Event(CIRCUIT_REMEASURE));
-  }, [tab]);
+  }, [tab, unreadChats, unreadEntities]);
 
   return (
     <nav className="flex h-full min-w-0 flex-1 items-center">

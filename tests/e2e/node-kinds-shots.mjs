@@ -56,10 +56,10 @@ for (const theme of ['light', 'dark']) {
   await page.goto(`${base}/automation?tab=processes&ptype=${DOGOVOR}`);
   await shot('01-canvas');
 
-  // 1b. Узел «Создание проекта» включает вкладку «Форма создания» (единая
+  // 1b. Узел «Создание проекта» включает вкладку «Форма» (единая
   // модель, #857): редактор окна целиком во вкладке, с автосохранением.
   await page.getByRole('button', { name: 'Создание проекта' }).click();
-  await page.getByRole('tab', { name: 'Форма создания' }).waitFor();
+  await page.getByRole('tab', { name: 'Форма' }).waitFor();
   await shot('01b-project-form-tab');
 
   // 2. Меню строки типа — «Настройки типа» (компактное окно).
@@ -74,23 +74,23 @@ for (const theme of ['light', 'dark']) {
   await page.keyboard.press('Escape');
   await page.waitForTimeout(400);
 
-  // 3. Страница «Какие папки здесь бывают» — на всю правую область (#857).
-  await page.getByRole('tab', { name: /Какие папки здесь бывают/ }).click();
+  // 3. Страница «Типы папок» — на всю правую область (#857).
+  await page.getByRole('tab', { name: /Типы папок/ }).click();
   await shot('04-type-kinds');
 
   // 4. Экран типа папки — из строки «Комплект» (вся рабочая область):
-  //    первая вкладка — «Форма создания».
+  //    первая вкладка — «Форма».
   await page
     .getByRole('button', { name: /Комплект/ })
     .first()
     .click();
-  await page.getByRole('tab', { name: 'Форма создания' }).waitFor();
+  await page.getByRole('tab', { name: 'Форма' }).waitFor();
   await shot('05-kind-screen');
 
-  // 5. Вкладки экрана типа папки: «Типы задач в папке» и «Где используется».
-  await page.getByRole('tab', { name: 'Типы задач в папке' }).click();
+  // 5. Вкладки экрана типа папки: «Типы задач» и «Использование».
+  await page.getByRole('tab', { name: 'Типы задач' }).click();
   await shot('06-kind-works');
-  await page.getByRole('tab', { name: 'Где используется' }).click();
+  await page.getByRole('tab', { name: 'Использование' }).click();
   await shot('07-kind-usage');
 
   // 6. В тип проекта — строкой колонки (крошек «назад» у рамы нет).

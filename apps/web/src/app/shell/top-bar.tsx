@@ -87,9 +87,12 @@ export function TopBar() {
   // Шлём перемер ПОСЛЕ коммита нового data-active (грамматика MessengerTabs),
   // иначе точка фокуса и вспышка застревают на прежнем подмодуле (баг #91).
   const activeTabId = tabs.find((t) => t.isActive(search, permissions, pathname))?.id ?? null;
+  const unreadChats = unread?.chats ?? 0;
+  const unreadEntities = unread?.entities ?? 0;
+  const newIncomingLetters = letterCounters?.newIncoming ?? 0;
   useLayoutEffect(() => {
     window.dispatchEvent(new Event(CIRCUIT_REMEASURE));
-  }, [activeTabId, module?.id]);
+  }, [activeTabId, module?.id, unreadChats, unreadEntities, newIncomingLetters]);
 
   // Фон НЕ красим: топбар живёт ВНУТРИ мягкой рамы и наследует её «лист» —
   // собственная заливка bg-background прятала верхнюю ступень рамы

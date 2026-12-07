@@ -107,12 +107,16 @@ export function measureCircuit(pathname = '/', cardMode = false): CircuitGeometr
   // Вкладки — ТОЛЬКО из топбара шелла: глобальный запрос ловил порты вкладок
   // закрывающейся фулскрин-карточки (на wake-замере она ещё в DOM) — после
   // закрытия слайдера на основном окне оставались «отростки» засечек (баг #91).
-  // Подпись — только метка, без счётчика непрочитанных (tabLabelOf).
-  const tabs = [...header.querySelectorAll<HTMLElement>('[data-tab-port]')].map((el) => ({
-    active: el.dataset.active === 'true',
-    x: centerOf(el).x,
-    label: tabLabelOf(el),
-  }));
+  // Центр точки считаем строго по метке `[data-tab-label]`, БЕЗ счётчика
+  // непрочитанных: счётчик правее названия не смещает точку гребёнки.
+  const tabs = [...header.querySelectorAll<HTMLElement>('[data-tab-port]')].map((el) => {
+    const labelEl = el.querySelector<HTMLElement>('[data-tab-label]') ?? el;
+    return {
+      active: el.dataset.active === 'true',
+      x: centerOf(labelEl).x,
+      label: tabLabelOf(el),
+    };
+  });
   const leftEl = document.querySelector<HTMLElement>('[data-left-node]');
   // Узел шва ЛЕЖИТ на оси шапки по определению — DOM-якорь рейки даёт только X.
   // Его рем-вертикаль плывёт на дробном UI-масштабе (×1.25: 63×1.25+1 = 79.75
@@ -180,11 +184,14 @@ function measureCardCircuit(pathname: string): CircuitGeometry | null {
   // карточкой нет) — приём схлопнутой рейки; to — базовый маршрут модуля
   // (стабильная сигнатура, #235).
   const junction: NodeEdgePoint = { x: leftNode.x + 2.5, y: axisY };
-  const tabs = [...header.querySelectorAll<HTMLElement>('[data-tab-port]')].map((el) => ({
-    active: el.dataset.active === 'true',
-    x: centerOf(el).x,
-    label: tabLabelOf(el),
-  }));
+  const tabs = [...header.querySelectorAll<HTMLElement>('[data-tab-port]')].map((el) => {
+    const labelEl = el.querySelector<HTMLElement>('[data-tab-label]') ?? el;
+    return {
+      active: el.dataset.active === 'true',
+      x: centerOf(labelEl).x,
+      label: tabLabelOf(el),
+    };
+  });
   return {
     junction,
     axisY,

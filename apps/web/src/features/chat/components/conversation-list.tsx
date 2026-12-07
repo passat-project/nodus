@@ -3,7 +3,7 @@ import { Fragment, useRef } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
-import { NodeChip } from '@nodus/ui/components/node-chip';
+import { CountBadge } from '@nodus/ui/components/count-badge';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
 
@@ -240,9 +240,12 @@ export function ConversationList({
               <ConversationRowPreview conversation={conversation} />
               {/* «Посмотреть позже» прячет счётчик до нового сообщения. */}
               {conversation.unreadCount > 0 && !conversation.snoozed ? (
-                <NodeChip tone="danger" className="shrink-0">
-                  {conversation.unreadCount}
-                </NodeChip>
+                <CountBadge
+                  count={conversation.unreadCount}
+                  tone="dangerOutline"
+                  size="sm"
+                  max={null}
+                />
               ) : null}
             </span>
           </span>

@@ -27,24 +27,16 @@ export interface RouteBarHosts {
 
 /** Ступени ширины бара — литералами (сканер Tailwind не соберёт класс из
  *  конкатенации), контейнер задаёт рама. От 1120px — «+ Добавить статус»,
- *  «+ Добавить переход» с подписью. Ниже — только знаки: «+» и «⇄».
+ *  «⇄ Добавить переход» с подписью. Ниже — только знаки: «+» и «⇄».
  *  Короткие подписи «Статус»/«Переход» без знака отвергнуты (владелец:
- *  читались ещё двумя вкладками), а знак с подписью на рабочей ширине
- *  владельца (1536 → рама 766px) не влезает: у рамы типа с тремя вкладками
- *  и чипом проблем запас был ровно 0 — «+ Статус ⇄ Переход» отрезали третью
- *  вкладку («Где созда…»). Знаки в баре читаются действием (тулбар-модель),
- *  полные имена — `title` и `aria-label` на всех ступенях.
- *
- *  Условия ступеней не пересекаются, поэтому порядок правил в CSS не важен. */
+ *  читались ещё двумя вкладками), а знак с подписью на узкой ширине рамы
+ *  съедал место вкладок. Знаки в баре читаются действием (тулбар-модель),
+ *  полные имена — `title` и `aria-label` на всех ступенях. */
 const TOOL_CLASS = 'gap-1 pr-1.5 @min-[1120px]:pr-2 @max-[1120px]:px-2';
 /** Полная подпись — только на широкой ступени. */
 const FULL_LABEL = 'hidden @min-[1120px]:inline';
-/** Иконка рядом с полной подписью — только на широкой ступени. */
-const FULL_ICON = 'hidden @min-[1120px]:block';
-/** Знак действия — на всех ступенях ниже полной. Кегль 14px: иконка по
- *  умолчанию (20px) раздувала icon-кнопку бара, а на рабочей ширине
- *  владельца место у вкладок на счету. */
-const ACTION_ICON = 'size-3.5 block @min-[1120px]:hidden';
+/** Единственная иконка инструмента: 14px на всех ступенях (не дублируется в DOM). */
+const TOOL_ICON = 'size-3.5 shrink-0';
 
 /**
  * Инструмент бара — тихая кнопка «иконка + подпись», один калибр с главной
@@ -53,19 +45,18 @@ const ACTION_ICON = 'size-3.5 block @min-[1120px]:hidden';
  */
 function toolButton({
   label,
-  icons,
+  icon,
   props = {},
 }: {
   /** Полное название — доступное имя и `title` на всех ступенях. */
   label: string;
-  /** Иконка узкой ступени (без подписи) и — если своя — иконка широкой. */
-  icons: { alone: React.ReactNode; withFull?: React.ReactNode };
+  /** Единственная иконка кнопки — одна и та же на узкой и широкой ступенях. */
+  icon: React.ReactNode;
   props?: { onClick?: () => void };
 }) {
   return (
     <Button variant="ghost" aria-label={label} title={label} className={TOOL_CLASS} {...props}>
-      {icons.alone}
-      {icons.withFull}
+      {icon}
       <span className={FULL_LABEL}>{label}</span>
     </Button>
   );
@@ -84,20 +75,14 @@ function RouteBarTools({
     <>
       {toolButton({
         label: ui.automation.addStage,
-        icons: {
-          alone: <Plus className={ACTION_ICON} />,
-          withFull: <Plus data-icon="inline-start" className={FULL_ICON} />,
-        },
+        icon: <Plus className={TOOL_ICON} />,
         props: { onClick: onAddStage },
       })}
       {addTransition(
         toolButton({
           label: ui.automation.addTransitionLabel,
           // Знак отличает инструменты: «+» — новый статус, «⇄» — переход.
-          icons: {
-            alone: <ArrowRightLeft className={ACTION_ICON} />,
-            withFull: <Plus data-icon="inline-start" className={FULL_ICON} />,
-          },
+          icon: <ArrowRightLeft className={TOOL_ICON} />,
         }),
       )}
     </>

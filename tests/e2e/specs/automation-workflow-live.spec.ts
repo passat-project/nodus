@@ -50,14 +50,14 @@ test.describe('«Процессы»: от типа до публикации (#4
     await expect(row).toBeVisible({ timeout: 15_000 });
 
     // 3. Рама нового типа — маршрут пришёл с сервера (GET /workflows/:id):
-    //    вкладки «Маршрут · Форма создания · Где создаётся», активен «Маршрут»;
+    //    вкладки «Маршрут · Форма · Применение», активен «Маршрут»;
     //    инструменты бара — с полными именами; статусы видны.
     const tabs = page.getByRole('tablist', { name: 'Разделы типа' });
     await expect(tabs.getByRole('tab', { name: 'Маршрут' })).toHaveAttribute(
       'aria-selected',
       'true',
     );
-    for (const name of ['Форма создания', 'Где создаётся']) {
+    for (const name of ['Форма', 'Применение']) {
       await expect(tabs.getByRole('tab', { name })).toBeVisible();
     }
     await expect(page.getByRole('button', { name: 'Добавить статус' })).toBeVisible();
