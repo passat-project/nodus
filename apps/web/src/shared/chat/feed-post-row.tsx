@@ -63,12 +63,17 @@ export const FeedPostRow = memo(function FeedPostRow({
   return (
     <MessageScrollerItem messageId={message.id} style={style}>
       <div className={cn('flex w-full min-w-0', atEnd ? 'justify-end' : 'justify-start')}>
+        {/* Потолок ширины поста задан прямо на flex-элементе MessageRow (#1295):
+            процент внутри max-w-[min(100%,42rem)] на вложенном PostCard
+            игнорировался при intrinsic-расчёте MessageRow, из-за чего при atEnd
+            и ширине ленты > 42rem пост отрывался от правого края к центру. */}
         <MessageRow
           messageId={message.id}
           selectionKey={message.clientMessageId}
           selectable={selectionActive && !deleted}
           selected={selected}
           onToggle={onToggle}
+          className="max-w-[min(100%,42rem)]"
         >
           {deleted ? (
             <PostCard
