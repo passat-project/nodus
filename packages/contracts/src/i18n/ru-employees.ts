@@ -151,12 +151,8 @@ export const employeesStrings = {
   invitePosition: 'Должность',
   inviteDepartment: 'Подразделение',
   inviteSubmit: 'Далее',
-  /** #815: обязательные и необязательные атрибуты сотрудника в приглашении. */
-  inviteRequiredAttributes: 'Обязательные атрибуты',
-  inviteOptionalAttributes: 'Необязательные атрибуты',
-  inviteOptionalShow: 'Показать необязательные',
-  inviteOptionalHide: 'Скрыть необязательные',
-  inviteRequiredMissing: 'Заполните обязательные атрибуты',
+  /** #815: в приглашении — только обязательные кастомные атрибуты. */
+  inviteRequiredAttributes: 'Обязательные кастомные атрибуты',
   inviteAttributesLoadError: 'Не удалось загрузить атрибуты сотрудника',
   inviteLinkTitle: 'Ссылка-приглашение готова',
   inviteLinkLead:

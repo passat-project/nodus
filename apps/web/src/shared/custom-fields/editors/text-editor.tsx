@@ -32,7 +32,7 @@ export function TextEditor(props: EditorProps) {
   }, [current, props.variant]);
 
   useEffect(() => {
-    if (!editing) return;
+    if (!editing || props.autoFocus === false) return;
     // Карточка/чат могут перехватить фокус сразу после клика: ставим курсор
     // в следующем кадре, когда инпут уже в DOM и родительские обработчики
     // клика отработали.
@@ -44,7 +44,7 @@ export function TextEditor(props: EditorProps) {
       node.setSelectionRange(end, end);
     });
     return () => cancelAnimationFrame(frame);
-  }, [editing, multiline]);
+  }, [editing, multiline, props.autoFocus]);
 
   const commit = () => {
     const next = text.trim();

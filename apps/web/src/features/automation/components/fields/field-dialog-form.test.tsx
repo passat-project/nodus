@@ -180,8 +180,9 @@ describe('место использования «Карточка сотруд�
     );
   });
 
-  it('обязательность при приглашении: переключатель виден только с карточкой', () => {
+  it('обязательный атрибут: секция приглашения видна только с карточкой', () => {
     const onChange = renderWith(employeeDraft);
+    expect(screen.getByText(ui.customFields.dialog.inviteSection)).not.toBeNull();
     fireEvent.click(screen.getByRole('switch', { name: ui.customFields.dialog.requiredOnInvite }));
     expect(onChange).toHaveBeenCalledWith({ requiredOnInvite: true });
 
@@ -193,6 +194,7 @@ describe('место использования «Карточка сотруд�
     expect(
       screen.queryByRole('switch', { name: ui.customFields.dialog.requiredOnInvite }),
     ).toBeNull();
+    expect(screen.queryByText(ui.customFields.dialog.inviteSection)).toBeNull();
   });
 
   it('«Атрибут записей» возвращает обычный вид', () => {

@@ -26,8 +26,8 @@ export function LinkEditor(props: EditorProps) {
   }, [current, props.variant]);
 
   useEffect(() => {
-    if (editing) inputRef.current?.focus();
-  }, [editing]);
+    if (editing && props.autoFocus !== false) inputRef.current?.focus();
+  }, [editing, props.autoFocus]);
 
   function commit() {
     const next = text.trim();

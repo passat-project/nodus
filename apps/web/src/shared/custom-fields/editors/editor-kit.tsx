@@ -14,6 +14,9 @@ export interface EditorProps {
   refs: readonly CustomFieldRef[];
   disabled: boolean;
   variant: EditorVariant;
+  /** Фокус в поле при монтировании (только form-вариант). Форма приглашения
+   *  отключает: иначе последний из многих атрибутов уводит скролл вниз. */
+  autoFocus?: boolean;
   /** `refs` — ссылка выбранного значения: оптимистичная правка кладёт её в
    *  кэш сразу, не дожидаясь ответа сервера (Р6). */
   onCommit: (value: CustomFieldValue | null, refs?: CustomFieldRef[]) => void;

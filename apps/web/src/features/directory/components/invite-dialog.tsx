@@ -3,6 +3,7 @@ import type { InvitationCreated } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@nodus/ui/components/dialog';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { InviteDialogForm } from './invite-dialog-form.js';
 import { TokenLinkField } from './invitation-link-dialog.js';
@@ -48,11 +49,18 @@ export function InviteDialog({
         else close();
       }}
     >
-      <DialogContent className="w-full sm:max-w-lg">
-        <DialogTitle>
+      <DialogContent
+        className={cn(
+          'w-full sm:max-w-lg',
+          // Форма приглашения — фиксированная высота: середина скроллится,
+          // заголовок и кнопки закреплены. Шаг «ссылка» остаётся компактным.
+          created === null && 'flex h-[min(90dvh,32rem)] flex-col overflow-hidden',
+        )}
+      >
+        <DialogTitle className="shrink-0">
           {created ? ui.employees.inviteLinkTitle : ui.employees.inviteTitle}
         </DialogTitle>
-        <DialogDescription>
+        <DialogDescription className="shrink-0">
           {created ? ui.employees.inviteLinkLead : ui.employees.inviteLead}
         </DialogDescription>
 

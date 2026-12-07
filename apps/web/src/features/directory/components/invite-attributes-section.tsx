@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type { CustomFieldDefinition, CustomFieldRef, CustomFieldValues } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -9,8 +8,9 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 import { CustomFieldEditor } from '../../../shared/custom-fields/value-editor.js';
 
 /**
- * Атрибуты сотрудника в форме приглашения (#815): обязательные — всегда
- * раскрыты, необязательные — свёрнутая группа, чтобы форма не пухла.
+ * Обязательные кастомные атрибуты в форме приглашения (#815): только
+ * определения с флагом `requiredOnInvite`. Необязательные employee-атрибуты
+ * в приглашении не показываются — они живут в карточке сотрудника.
  * Значения не подставляются из умолчаний: карточка сотрудника их не
  * исполняет (#814), обязательное поле заполняется явно.
  */
@@ -37,12 +37,8 @@ export function InviteAttributesSection({
     picked?: readonly CustomFieldRef[],
   ) => void;
 }) {
-  const [optionalOpen, setOptionalOpen] = useState(false);
   const required = definitions.filter(
     (definition) => definition.requiredOnInvite === true && definition.bindings.employeeCard,
-  );
-  const optional = definitions.filter(
-    (definition) => definition.requiredOnInvite !== true && definition.bindings.employeeCard,
   );
 
   if (loading) {
@@ -67,6 +63,8 @@ export function InviteAttributesSection({
     );
   }
 
+  if (required.length === 0) return null;
+
   function renderField(definition: CustomFieldDefinition) {
     return (
       <Field key={definition.id} data-invalid={errors[definition.id] ? true : undefined}>
@@ -76,6 +74,7 @@ export function InviteAttributesSection({
           value={values[definition.id]}
           refs={refs}
           variant="form"
+          autoFocus={false}
           onCommit={(value, picked) => onCommit(definition.id, value, picked)}
         />
         {errors[definition.id] ? (
@@ -85,32 +84,10 @@ export function InviteAttributesSection({
     );
   }
 
-  if (required.length === 0 && optional.length === 0) return null;
-
   return (
-    <>
-      {required.length > 0 ? (
-        <div className="flex flex-col gap-3">
-          <NodeLabel label={ui.employees.inviteRequiredAttributes} />
-          {required.map(renderField)}
-        </div>
-      ) : null}
-      {optional.length > 0 ? (
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <NodeLabel label={`${ui.employees.inviteOptionalAttributes} · ${optional.length}`} />
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => setOptionalOpen((open) => !open)}
-            >
-              {optionalOpen ? ui.employees.inviteOptionalHide : ui.employees.inviteOptionalShow}
-            </Button>
-          </div>
-          {optionalOpen ? optional.map(renderField) : null}
-        </div>
-      ) : null}
-    </>
+    <div className="flex flex-col gap-3">
+      <NodeLabel label={ui.employees.inviteRequiredAttributes} />
+      {required.map(renderField)}
+    </div>
   );
 }

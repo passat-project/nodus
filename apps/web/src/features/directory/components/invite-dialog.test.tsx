@@ -218,14 +218,14 @@ describe('InviteDialog (#101)', () => {
     );
   });
 
-  it('необязательные атрибуты свёрнуты, раскрываются по кнопке', async () => {
+  it('в приглашении только обязательные кастомные атрибуты', async () => {
     attributeDefinitions.data = [REQUIRED_FIELD, OPTIONAL_FIELD];
     render(<InviteDialog open onOpenChange={() => undefined} initialDepartmentId={DEPARTMENT_A} />);
     await screen.findByLabelText(REQUIRED_FIELD.name);
 
+    expect(screen.getByText(ui.employees.inviteRequiredAttributes)).toBeTruthy();
     expect(screen.queryByLabelText(OPTIONAL_FIELD.name)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: ui.employees.inviteOptionalShow }));
-    expect(screen.getByLabelText(OPTIONAL_FIELD.name)).toBeTruthy();
+    expect(screen.queryByText('Необязательные атрибуты')).toBeNull();
   });
 
   it('серверный список незаполненных подсвечивает поля и перечитывает реестр', async () => {

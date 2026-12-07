@@ -209,21 +209,19 @@ export function FieldDialogForm({
               })
             }
           />
-          {draft.bindings.employeeCard && !draft.isCompany ? (
-            <div className="pl-7">
-              <SettingRow
-                label={ui.customFields.dialog.requiredOnInvite}
-                hint={ui.customFields.dialog.requiredOnInviteHint}
-              >
-                <Switch
-                  checked={draft.requiredOnInvite}
-                  disabled={disabled}
-                  aria-label={ui.customFields.dialog.requiredOnInvite}
-                  onCheckedChange={(requiredOnInvite) => onChange({ requiredOnInvite })}
-                />
-              </SettingRow>
-            </div>
-          ) : null}
+        </Section>
+      ) : null}
+
+      {draft.bindings.employeeCard && !draft.isCompany ? (
+        <Section label={ui.customFields.dialog.inviteSection}>
+          <SettingRow label={ui.customFields.dialog.requiredOnInvite}>
+            <Switch
+              checked={draft.requiredOnInvite}
+              disabled={disabled}
+              aria-label={ui.customFields.dialog.requiredOnInvite}
+              onCheckedChange={(requiredOnInvite) => onChange({ requiredOnInvite })}
+            />
+          </SettingRow>
         </Section>
       ) : null}
 

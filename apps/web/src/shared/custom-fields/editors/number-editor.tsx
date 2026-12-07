@@ -56,8 +56,8 @@ export function NumberEditor(props: EditorProps) {
   }, [initial, props.variant]);
 
   useEffect(() => {
-    if (editing) inputRef.current?.focus();
-  }, [editing]);
+    if (editing && props.autoFocus !== false) inputRef.current?.focus();
+  }, [editing, props.autoFocus]);
 
   function commit() {
     const next = parseNumber(text, precision);

@@ -216,13 +216,13 @@ export function InviteDialogForm({
   return (
     <form
       noValidate
-      className="flex flex-col gap-4 pt-2"
+      className="flex min-h-0 flex-1 flex-col gap-4 pt-2"
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
       }}
     >
-      <FieldGroup>
+      <FieldGroup className="min-h-0 flex-1 overflow-y-auto pr-1">
         <div className="grid grid-cols-2 gap-3">
           <Field data-invalid={errors.lastName ? true : undefined}>
             <FieldLabel htmlFor="invite-last-name">{ui.employees.inviteLastName}</FieldLabel>
@@ -367,7 +367,7 @@ export function InviteDialogForm({
         </p>
       ) : null}
 
-      <div className="flex justify-end gap-2">
+      <div className="flex shrink-0 justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onClose}>
           {ui.common.cancel}
         </Button>
