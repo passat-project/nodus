@@ -24,6 +24,7 @@ const row = (overrides: Partial<FieldDefinitionRow> = {}): FieldDefinitionRow =>
   reportIndexed: false,
   isCompany: false,
   employeeCard: false,
+  requiredOnInvite: false,
   sortOrder: 0,
   createdAt: NOW,
   updatedAt: NOW,

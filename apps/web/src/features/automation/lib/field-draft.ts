@@ -74,6 +74,8 @@ export interface FieldDraft {
    *  (иначе редактор показывает «Запись недоступна», #646). */
   companyRefs: CustomFieldRef[];
   reportIndexed: boolean;
+  /** Обязательный при приглашении сотрудника (#815): только с employeeCard. */
+  requiredOnInvite: boolean;
   /** «Где используется» (Р3): типы задач/писем, типы проектов, виды папок. */
   bindings: CustomFieldBindings;
   /** Формулы типа/вида по привязкам (#632): id цели → AST. */
@@ -104,6 +106,7 @@ export const emptyDraft: FieldDraft = {
   companyValue: null,
   companyRefs: [],
   reportIndexed: false,
+  requiredOnInvite: false,
   bindings: EMPTY_CUSTOM_FIELD_BINDINGS,
   bindingFormulas: {},
   numbering: DEFAULT_COUNTER_RULE,
@@ -159,6 +162,7 @@ export function draftOf(
     companyValue: definition.companyValue,
     companyRefs: [...(definition.companyRefs ?? [])],
     reportIndexed: definition.reportIndexed,
+    requiredOnInvite: definition.requiredOnInvite === true,
     bindings: {
       processTypeIds: [...definition.bindings.processTypeIds],
       projectTypeIds: [...definition.bindings.projectTypeIds],
@@ -218,6 +222,7 @@ export function draftDefinition(
     defaultRefs: [],
     reportIndexed: false,
     isCompany: false,
+    requiredOnInvite: draft.requiredOnInvite,
     companyValue: null,
     bindings: EMPTY_CUSTOM_FIELD_BINDINGS,
     bindingFormulas: draft.bindingFormulas,

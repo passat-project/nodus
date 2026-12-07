@@ -199,6 +199,9 @@ export const ErrorCode = {
   /** Значение кастомного поля не прошло проверку (#431, ADR-0029):
    *  details.issues[] — { fieldId, reason: unknown|invalid|not_found|inactive|not_in_type, message }. */
   CUSTOM_FIELD_VALUE_INVALID: 'CUSTOM_FIELD_VALUE_INVALID',
+  /** Не заполнены обязательные при приглашении атрибуты сотрудника (#815):
+   *  details.fields[] — { fieldId, name }. */
+  CUSTOM_FIELD_REQUIRED: 'CUSTOM_FIELD_REQUIRED',
   /** Имя занято атрибутом портала; details — { suggestion: {definitionId, name} } (#431, В3). */
   CUSTOM_FIELD_NAME_TAKEN: 'CUSTOM_FIELD_NAME_TAKEN',
   /** Смена типа несовместима с хранимыми значениями; details — { from, to } (#431, Р3). */

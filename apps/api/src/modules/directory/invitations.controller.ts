@@ -42,7 +42,7 @@ export class InvitationsController {
   @Audit({ action: 'directory.invitation.create', entity: 'user' })
   @ApiOperation({ summary: 'Пригласить сотрудника по одноразовой ссылке (7 дней)' })
   @ApiCreatedResponse({ standardSchema: invitationCreatedSchema })
-  @ApiErrors(400, 401, 403, 409)
+  @ApiErrors(400, 401, 403, 409, 422)
   create(
     @Body({
       schema: createInvitationSchema,

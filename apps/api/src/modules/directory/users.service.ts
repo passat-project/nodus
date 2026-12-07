@@ -36,6 +36,7 @@ import { RoleAssignmentGuard } from './role-assignment-guard.service.js';
 import { RolesRepository } from './roles.repository.js';
 import { UsersRepository } from './users.repository.js';
 import { buildDisplayName, toUserCard } from './user-dto.js';
+import { prepareCreateEmployeeFields } from './users-custom-fields.js';
 import { updateUserOf } from './users-update.js';
 import { removeMyAvatarOf, setMyAvatarOf, type AvatarDeps } from './users-avatars.js';
 import { assertRolesExist, updateMyProfileOf } from './users-profile.js';
@@ -127,6 +128,13 @@ export class UsersService {
       await this.references.ensureDepartment(dto.departmentId, 'management', 'departmentId', tx);
       await this.references.lockPositions([dto.positionId], tx);
       await this.references.ensurePosition(dto.positionId, 'management', 'positionId', tx);
+      // Атрибуты сотрудника (#815): валидация и проверка обязательных на прямом создании.
+      const customFields = await prepareCreateEmployeeFields(
+        this.fields,
+        dto.customFields,
+        actor,
+        tx,
+      );
       const created = await this.users.create(
         {
           email: dto.email,
@@ -137,6 +145,7 @@ export class UsersService {
           displayName: buildDisplayName(dto),
           departmentId: dto.departmentId,
           positionId: dto.positionId,
+          customFields,
         },
         tx,
       );

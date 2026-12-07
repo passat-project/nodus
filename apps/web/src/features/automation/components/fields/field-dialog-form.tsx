@@ -200,17 +200,21 @@ export function FieldDialogForm({
             bindingFormulas={draft.bindingFormulas}
             onBindingFormulasChange={(bindingFormulas) => onChange({ bindingFormulas })}
             disabled={disabled}
-            onChange={(bindings) => onChange({ bindings })}
+            onChange={(bindings) =>
+              onChange({
+                bindings,
+                // #815: флаг имеет смысл только с «Карточкой сотрудника» —
+                // снятие галочки сбрасывает его в черновике.
+                ...(bindings.employeeCard ? {} : { requiredOnInvite: false }),
+              })
+            }
           />
         </Section>
       ) : null}
 
       {family ? (
         <div
-          className={cn(
-            'grid gap-5',
-            hasSettings && !draft.isCompany && family !== 'counter' && 'grid-cols-2',
-          )}
+          className={cn('grid gap-5', !draft.isCompany && family !== 'counter' && 'grid-cols-2')}
         >
           {hasSettings ? (
             <Section label={ui.customFields.dialog.settings}>
@@ -236,6 +240,18 @@ export function FieldDialogForm({
                   disabled={disabled}
                   aria-label={ui.customFields.dialog.reportIndexed}
                   onCheckedChange={(reportIndexed) => onChange({ reportIndexed })}
+                />
+              </SettingRow>
+            </Section>
+          ) : null}
+          {draft.bindings.employeeCard && !draft.isCompany ? (
+            <Section label={ui.customFields.dialog.inviteSection}>
+              <SettingRow label={ui.customFields.dialog.requiredOnInvite}>
+                <Switch
+                  checked={draft.requiredOnInvite}
+                  disabled={disabled}
+                  aria-label={ui.customFields.dialog.requiredOnInvite}
+                  onCheckedChange={(requiredOnInvite) => onChange({ requiredOnInvite })}
                 />
               </SettingRow>
             </Section>

@@ -247,6 +247,26 @@ describe('«Карточка сотрудника» (#814): тело созда�
     expect(createCustomFieldBodySchema.safeParse(body).success).toBe(true);
   });
 
+  it('обязательность при приглашении уходит только с карточкой сотрудника', () => {
+    const draft = {
+      ...employeeDraft,
+      requiredOnInvite: true,
+    };
+    expect(createBody(draft, {}).requiredOnInvite).toBe(true);
+    expect(
+      createBody({ ...draft, bindings: { ...draft.bindings, employeeCard: false } }, {})
+        .requiredOnInvite,
+    ).toBe(false);
+  });
+
+  it('правка: включение обязательности уходит в тело', () => {
+    const saved = definition({
+      bindings: { processTypeIds: [], projectTypeIds: [], nodeKindIds: [], employeeCard: true },
+    });
+    const draft = { ...draftOf(saved, []), requiredOnInvite: true };
+    expect(patchBody(saved, draft, null)).toMatchObject({ requiredOnInvite: true });
+  });
+
   it('правка: снятие галочки уходит в bindings, механики записей отправляются', () => {
     const saved = definition({
       name: 'Юридическая должность',

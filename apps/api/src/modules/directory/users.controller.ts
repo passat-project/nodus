@@ -155,7 +155,7 @@ export class UsersController {
   @Audit({ action: 'directory.user.create', entity: 'user' })
   @ApiOperation({ summary: 'Создание сотрудника (администратор)' })
   @ApiCreatedResponse({ standardSchema: userCardSchema })
-  @ApiErrors(400, 401, 403, 409)
+  @ApiErrors(400, 401, 403, 409, 422)
   @ApiIdempotencyKey()
   create(
     @Body({ schema: createUserSchema, pipes: [new ZodValidationPipe(createUserSchema)] })

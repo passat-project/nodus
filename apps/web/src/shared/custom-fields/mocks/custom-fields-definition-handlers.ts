@@ -14,7 +14,7 @@ import { counterUpdateResponse } from './numbering-responses.js';
 
 import { demoCustomFieldDefinitions, demoFieldById } from '../../mocks/data/custom-fields.js';
 import { demoUserCards } from '../../mocks/data/users.js';
-import { employeeCardIssue } from './custom-fields-employee-mock.js';
+import { employeeCardIssue, requiredOnInviteIssue } from './custom-fields-employee-mock.js';
 import { demoNodeKinds } from '../../mocks/data/project-nodes.js';
 import { demoProjectTypes } from '../../mocks/data/projects.js';
 import {
@@ -172,6 +172,12 @@ export const definitionHandlers = [
       employeeCard: body.bindings?.employeeCard ?? definition.bindings.employeeCard,
     });
     if (employeeIssue) return employeeIssue;
+    const requiredIssue = requiredOnInviteIssue({
+      requiredOnInvite: body.requiredOnInvite ?? definition.requiredOnInvite,
+      employeeCard: body.bindings?.employeeCard ?? definition.bindings.employeeCard,
+      isCompany: definition.isCompany,
+    });
+    if (requiredIssue) return requiredIssue;
     if (body.type && !isCompatibleTypeChange(definition.type, body.type)) {
       return error(
         ErrorCode.CUSTOM_FIELD_TYPE_CHANGE_INCOMPATIBLE,
@@ -246,6 +252,7 @@ export const definitionHandlers = [
     if (body.hint !== undefined) definition.hint = body.hint;
     if (body.type !== undefined) definition.type = body.type;
     if (body.reportIndexed !== undefined) definition.reportIndexed = body.reportIndexed;
+    if (body.requiredOnInvite !== undefined) definition.requiredOnInvite = body.requiredOnInvite;
     if (body.defaultValue !== undefined) definition.defaultValue = body.defaultValue;
     if (body.settings !== undefined) definition.settings = nextSettings;
     if (body.bindingFormulas !== undefined) definition.bindingFormulas = body.bindingFormulas;

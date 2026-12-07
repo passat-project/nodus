@@ -13,6 +13,23 @@ function error(code: string, message: string, status: number, details?: unknown)
  *  (`VALIDATION_FAILED` 422 `details.reason='employee_counter'`). Механики
  *  мест-записей (умолчание/отчёты/формулы/нумерация) разрешены: они относятся
  *  к записям, карточка их не исполняет. */
+export function requiredOnInviteIssue(input: {
+  requiredOnInvite?: boolean;
+  employeeCard?: boolean;
+  isCompany?: boolean;
+}): ReturnType<typeof error> | null {
+  if (input.requiredOnInvite !== true) return null;
+  if (input.isCompany === true || input.employeeCard !== true) {
+    return error(
+      ErrorCode.CUSTOM_FIELD_BINDING_INVALID,
+      'Required on invite is available only for the employee card',
+      422,
+      { reason: 'required_without_employee' },
+    );
+  }
+  return null;
+}
+
 export function employeeCardIssue(input: {
   type: string;
   isCompany?: boolean;
