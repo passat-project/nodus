@@ -108,7 +108,7 @@ describe('MobileListToolbar и MobileFilterSheet', () => {
     const work = () => fireEvent.click(screen.getByRole('button', { name: 'В работе' }));
     open();
     work();
-    fireEvent.click(screen.getByRole('button', { name: ui.common.close }));
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByText('Стадия: В работе')).toBeNull();
     open();
     work();

@@ -93,17 +93,19 @@ describe('ChatCreateDialog: участники (#1013)', () => {
         target: { value: 'Рабочий чат' },
       });
       const enter = () =>
-        fireEvent.click(screen.getByRole('button', { name: ui.chat.membersAddMore }));
+        fireEvent.click(screen.getByRole('button', { name: ui.chat.participants }));
       enter();
       expect(screen.queryByText('Анна Ночная')).toBeNull();
       fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Петр' } });
       fireEvent.click(screen.getByRole('button', { name: 'Иван Петров' }));
-      fireEvent.click(screen.getByRole('button', { name: ui.common.cancel }));
-      expect(screen.queryByText('Иван Петров')).toBeNull();
+      fireEvent.keyDown(screen.getByRole('dialog', { name: ui.chat.participants }), {
+        key: 'Escape',
+      });
+      expect(screen.queryByText('ИП')).toBeNull();
       enter();
       fireEvent.click(screen.getByRole('button', { name: 'Иван Петров' }));
       fireEvent.click(screen.getByRole('button', { name: /Готово/ }));
-      expect(screen.getByText('Иван Петров')).toBeTruthy();
+      expect(screen.getByText('ИП')).toBeTruthy();
       expect((screen.getByLabelText(ui.chat.chatTitlePlaceholder) as HTMLInputElement).value).toBe(
         'Рабочий чат',
       );

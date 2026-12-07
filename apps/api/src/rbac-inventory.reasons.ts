@@ -129,6 +129,8 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /notifications/summary': SELF,
   'GET /notifications/settings': SELF,
   'GET /notifications/:id/deliveries': SELF,
+  'GET /notifications/push/vapid-key': SELF,
+  'GET /notifications/push/subscriptions': SELF,
   'GET /tasks/timer': SELF,
   'GET /workflows/:id':
     'схема маршрута без персональных данных — решение владельца: типы и схемы видят все (#378, #428)',
@@ -258,6 +260,8 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'PATCH /notifications/settings': SELF,
   'POST /notifications/read-by-source': SELF,
   'POST /notifications/:id/read': SELF,
+  'POST /notifications/push/subscriptions': SELF,
+  'DELETE /notifications/push/subscriptions': SELF,
   'POST /chat/conversations': CHAT_MEMBERSHIP,
   'PATCH /chat/conversations/:id': CHAT_MEMBERSHIP,
   'PUT /chat/conversations/:id/draft': CHAT_MEMBERSHIP,
