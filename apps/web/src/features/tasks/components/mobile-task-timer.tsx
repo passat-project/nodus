@@ -159,26 +159,32 @@ export function MobileTaskTimer({ task }: { task: TaskDetail }) {
         ) : null}
       </div>
       {canLog ? (
-        <div className="flex shrink-0 gap-2 border-t border-border bg-card px-4 py-3">
+        <div className="flex min-h-16 shrink-0 items-center gap-2 border-t border-border bg-card px-3 py-2.5">
           <button
             type="button"
             aria-label={ui.tasks.timeAdd}
             onClick={() => setAdding(true)}
-            className="inline-flex min-h-14 min-w-14 items-center justify-center rounded-2xl bg-muted text-foreground"
+            className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground transition-colors active:bg-accent"
           >
-            <Plus className="size-6" />
+            <Plus className="size-5" strokeWidth={1.75} />
           </button>
           <button
             type="button"
             disabled={busy}
             onClick={() => (running ? pause.mutate() : paused ? resume.mutate() : start.mutate())}
             className={cn(
-              'inline-flex min-h-14 flex-1 items-center justify-center gap-2 rounded-2xl text-base font-semibold disabled:opacity-60',
-              running ? 'bg-warning-soft text-warning' : 'bg-primary text-primary-foreground',
+              'inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl px-3.5 text-sm font-medium transition-colors disabled:opacity-60',
+              running
+                ? 'bg-warning-soft text-warning active:bg-warning-soft/80'
+                : 'bg-primary text-primary-foreground active:bg-primary-hover',
             )}
           >
-            {running ? <PauseGlyph className="size-5" /> : <Play className="size-5" />}
-            {label}
+            {running ? (
+              <PauseGlyph className="size-4 shrink-0" />
+            ) : (
+              <Play className="size-4 shrink-0" strokeWidth={1.75} />
+            )}
+            <span className="truncate whitespace-nowrap">{label}</span>
           </button>
           {here ? (
             <button
@@ -186,9 +192,9 @@ export function MobileTaskTimer({ task }: { task: TaskDetail }) {
               disabled={busy}
               onClick={() => stop.mutate()}
               aria-label={ui.tasks.timer.stop}
-              className="inline-flex min-h-14 min-w-14 items-center justify-center rounded-2xl bg-muted text-foreground disabled:opacity-60"
+              className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground transition-colors active:bg-accent disabled:opacity-60"
             >
-              <Square className="size-5" fill="currentColor" />
+              <Square className="size-4" fill="currentColor" />
             </button>
           ) : null}
         </div>

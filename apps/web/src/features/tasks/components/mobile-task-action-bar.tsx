@@ -129,7 +129,7 @@ export function MobileTaskActionBar({
         {closed ? (
           <span
             className={cn(
-              'inline-flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg border px-3 text-sm font-medium',
+              'inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border px-3.5 text-sm font-medium',
               negative ? stageTone.danger.chip : stageTone.success.chip,
             )}
           >
@@ -156,7 +156,7 @@ export function MobileTaskActionBar({
               }
               onClick={primaryItem.onSelect}
               className={cn(
-                'inline-flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-lg bg-primary px-3.5 text-sm font-medium text-primary-foreground transition-colors active:bg-primary-hover',
+                'inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-3.5 text-sm font-medium text-primary-foreground transition-colors active:bg-primary-hover',
                 primaryItem.blocked && 'opacity-50',
               )}
             >
@@ -181,7 +181,7 @@ export function MobileTaskActionBar({
             aria-expanded={sheetOpen}
             title={ui.mobile.card.moreProcessActions}
             onClick={() => setSheetOpen(true)}
-            className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground transition-colors active:bg-accent"
+            className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground transition-colors active:bg-accent"
           >
             <MoreHorizontal className="size-5" strokeWidth={1.75} />
           </button>

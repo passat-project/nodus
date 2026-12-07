@@ -52,7 +52,12 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
   const [draft, setDraft] = useState('');
 
   function openTask(id: string) {
-    if (id === currentId) return;
+    if (id === currentId) {
+      // На телефоне во вкладке «Подзадачи» тап по строке текущей задачи
+      // возвращает к её основной вкладке «Задача», а не игнорируется (#1283).
+      if (fixedTab) onClose();
+      return;
+    }
     onNavigate(id);
   }
 
@@ -78,14 +83,16 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
     const hasChildren = node.children.length > 0;
     const isCollapsed = collapsed.has(node.id);
     const isCurrent = node.id === currentId;
+    const mobileRow = Boolean(fixedTab);
     return (
       <div key={node.id}>
         <div
           className={cn(
-            'group flex items-center gap-1.5 rounded-md py-1 pr-1 pl-1.5 transition-colors',
+            'group flex items-center gap-1.5 transition-colors',
+            mobileRow ? 'min-h-12 rounded-xl px-2 py-1.5' : 'rounded-md py-1 pr-1 pl-1.5',
             isCurrent
               ? 'bg-accent text-foreground'
-              : 'text-secondary-foreground hover:bg-accent/50',
+              : 'text-secondary-foreground hover:bg-accent/50 active:bg-accent',
           )}
           style={{ marginLeft: depth * 14 }}
         >
@@ -94,7 +101,10 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
               type="button"
               onClick={() => toggle(node.id)}
               aria-label={isCollapsed ? ui.tasks.expandBranch : ui.tasks.collapseBranch}
-              className="shrink-0 text-muted-foreground hover:text-foreground"
+              className={cn(
+                'shrink-0 text-muted-foreground hover:text-foreground',
+                mobileRow && 'grid size-8 place-items-center rounded-lg active:bg-accent',
+              )}
             >
               {isCollapsed ? (
                 <ChevronRight className="size-3.5" strokeWidth={1.75} />
@@ -103,37 +113,53 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
               )}
             </button>
           ) : (
-            <span className="size-3.5 shrink-0" />
+            <span className={cn('shrink-0', mobileRow ? 'size-4' : 'size-3.5')} />
           )}
-          <span
-            aria-hidden
-            className={cn(
-              'size-1.5 shrink-0 rounded-full',
-              stageTone[node.stageColor ?? 'neutral'].dot,
-            )}
-            title={node.stageName ?? undefined}
-          />
           {node.hidden ? (
             // Задача зрителю не видна (#343): только номер, без перехода.
-            <span
-              className="min-w-0 flex-1 truncate text-left text-sm text-muted-foreground"
-              title={ui.tasks.branchHiddenNode}
-            >
-              {node.title}
-            </span>
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <span
+                aria-hidden
+                className={cn(
+                  'size-1.5 shrink-0 rounded-full',
+                  stageTone[node.stageColor ?? 'neutral'].dot,
+                )}
+                title={node.stageName ?? undefined}
+              />
+              <span
+                className="min-w-0 flex-1 truncate text-left text-sm text-muted-foreground"
+                title={ui.tasks.branchHiddenNode}
+              >
+                {node.title}
+              </span>
+              <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+                {node.number}
+              </span>
+            </div>
           ) : (
             <button
               type="button"
               onClick={() => openTask(node.id)}
-              className="min-w-0 flex-1 truncate text-left text-sm"
+              className={cn(
+                'flex min-w-0 flex-1 items-center gap-2 text-left text-sm',
+                mobileRow && 'min-h-10',
+              )}
               title={node.title}
             >
-              {node.title}
+              <span
+                aria-hidden
+                className={cn(
+                  'size-1.5 shrink-0 rounded-full',
+                  stageTone[node.stageColor ?? 'neutral'].dot,
+                )}
+                title={node.stageName ?? undefined}
+              />
+              <span className="min-w-0 flex-1 truncate">{node.title}</span>
+              <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+                {node.number}
+              </span>
             </button>
           )}
-          <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-            {node.number}
-          </span>
           {node.hidden ? (
             // Пустышка той же ширины, что «+» (p-0.5 + size-3.5): колонка
             // номеров не съезжает у скрытого узла (приёмка #343).
@@ -144,13 +170,19 @@ export const TaskBranchDrawer = memo(function TaskBranchDrawer({
             <button
               type="button"
               aria-label={ui.tasks.subtasks}
-              onClick={() => {
+              onClick={(e) => {
+                e.stopPropagation();
                 setAddingTo(node.id);
                 setDraft('');
               }}
-              className="shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-accent hover:text-foreground max-md:opacity-100"
+              className={cn(
+                'shrink-0 text-muted-foreground transition-opacity hover:bg-accent hover:text-foreground',
+                mobileRow
+                  ? 'grid size-10 place-items-center rounded-xl active:bg-accent'
+                  : 'rounded p-0.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-md:opacity-100',
+              )}
             >
-              <Plus className="size-3.5" strokeWidth={1.75} />
+              <Plus className={mobileRow ? 'size-4' : 'size-3.5'} strokeWidth={1.75} />
             </button>
           )}
         </div>

@@ -1,5 +1,6 @@
-import { FilePlus2, Inbox, MailCheck, Send } from 'lucide-react';
+import { FilePlus2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { LetterBox, LetterListItem, ViewSort } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -39,31 +40,10 @@ import {
   visibleLetterColumnsOf,
 } from '../lib/letter-journal-query.js';
 import { LettersEmpty, LettersLoadError } from './letters-empty.js';
-import { LettersHeader, NewBoxModeToggle } from './letters-header.js';
+import { LETTER_JOURNAL_COPY, LettersHeader, NewBoxModeToggle } from './letters-header.js';
 import { ManualLetterDialog } from './manual-letter-dialog.js';
 import { MobileLetterCardList } from './mobile-letter-card-list.js';
 import { OutgoingLetterDialog } from './outgoing/outgoing-letter-dialog.js';
-
-const journal = {
-  new: {
-    label: ui.letters.tabs.new,
-    icon: MailCheck,
-    empty: ui.letters.list.newEmpty,
-    hint: ui.letters.list.newEmptyHint,
-  },
-  incoming: {
-    label: ui.letters.tabs.incoming,
-    icon: Inbox,
-    empty: ui.letters.list.incomingEmpty,
-    hint: ui.letters.list.incomingEmptyHint,
-  },
-  outgoing: {
-    label: ui.letters.tabs.outgoing,
-    icon: Send,
-    empty: ui.letters.list.outgoingEmpty,
-    hint: ui.letters.list.outgoingEmptyHint,
-  },
-} as const;
 
 const letterKey = (letter: LetterListItem) => letter.id;
 
@@ -73,9 +53,19 @@ const letterKey = (letter: LetterListItem) => letter.id;
  * сортировка («мои сверху», № по моменту регистрации), группировка, итоги и
  * CSV работают на сервере; выпадающего списка видов над журналом нет (13.11).
  */
-export function LettersTable({ box }: { box: LetterBox }) {
+export function LettersTable({
+  box,
+  isActiveTab = true,
+  mobileOverlayHost,
+}: {
+  box: LetterBox;
+  /** Активна ли эта вкладка в мобильном `MobileTabPager` (скрывает дубли FAB/фильтров у фоновых панелей). */
+  isActiveTab?: boolean;
+  /** Неподвижный слой поверх `MobileTabPager`, чтобы «Фильтры» и FAB не двигались при свайпе (#1283). */
+  mobileOverlayHost?: HTMLElement | null;
+}) {
   const isMobile = useIsMobile();
-  const copy = journal[box];
+  const copy = LETTER_JOURNAL_COPY[box];
   const [closedUnregistered, setClosedUnregistered] = useState(false);
   const viewKey = box === 'new' && closedUnregistered ? 'letters.new.closed' : `letters.${box}`;
   const builtinPresets = useMemo(() => letterJournalPresets(box), [box]);
@@ -172,14 +162,8 @@ export function LettersTable({ box }: { box: LetterBox }) {
           searchPlaceholder={ui.letters.list.searchPlaceholder}
           mobileJournal
           mobileCount={countLabel}
-          mobileInlineStart={
-            box === 'new' ? (
-              <NewBoxModeToggle
-                closedUnregistered={closedUnregistered}
-                onChange={setClosedUnregistered}
-              />
-            ) : undefined
-          }
+          mobileControlsTarget={mobileOverlayHost}
+          mobileShowControls={isActiveTab}
           ext={
             !isMobile
               ? {
@@ -287,12 +271,19 @@ export function LettersTable({ box }: { box: LetterBox }) {
           />
         )}
       </div>
-      {isMobile && (box === 'new' || (box === 'outgoing' && canCreateOutgoing)) ? (
-        <MobileFab
-          label={box === 'outgoing' ? ui.letters.outgoing.createButton : ui.common.create}
-          onClick={() => (box === 'outgoing' ? setOutgoingOpen(true) : setManualOpen(true))}
-        />
-      ) : null}
+      {(() => {
+        const showFab =
+          isMobile && isActiveTab && (box === 'new' || (box === 'outgoing' && canCreateOutgoing));
+        if (!showFab) return null;
+        const fab = (
+          <MobileFab
+            label={box === 'outgoing' ? ui.letters.outgoing.createButton : ui.common.create}
+            onClick={() => (box === 'outgoing' ? setOutgoingOpen(true) : setManualOpen(true))}
+            className="pointer-events-auto"
+          />
+        );
+        return mobileOverlayHost ? createPortal(fab, mobileOverlayHost) : fab;
+      })()}
       {box === 'new' ? (
         <ManualLetterDialog
           open={manualOpen}

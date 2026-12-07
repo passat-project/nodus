@@ -11,6 +11,7 @@ import type { CardSourceTabsBundle } from '../../../shared/card-tabs/use-card-so
 import { FileViewerBody } from '../../../shared/files/file-viewer-body.js';
 import { ViewerHostProvider } from '../../../shared/files/viewer-host.js';
 import { useViewerStore } from '../../../shared/files/viewer-store.js';
+import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
 import type { CardTabsState } from '../../../shared/ui/entity-card/card-tabs-types.js';
 import {
   MobileTabPager,
@@ -89,7 +90,6 @@ export function MobileTaskCard({
   showChat,
   showBranch,
   canBack,
-  onNavigateInCard,
   onNavigateBack,
   tabHost,
   sourceTabs,
@@ -154,13 +154,22 @@ export function MobileTaskCard({
 
   const active = mobileTabs.some((t) => t.id === mobileTab) ? mobileTab : 'details';
 
+  /** Открытие карточки другой задачи поверх стека (возврат по стрелке «Назад» в родителя, #1283). */
+  const openRelatedTask = (nextId: string) => {
+    if (nextId === taskId) {
+      setMobileTab('details');
+      return;
+    }
+    openCardViaBridge({ kind: 'task', id: nextId });
+  };
+
   const renderPanel = (tabId: string) => {
     if (tabId === 'details') {
       return (
         <TaskCardDataPanel
           task={task}
           layout={layout}
-          onOpenSubtask={onNavigateInCard}
+          onOpenSubtask={openRelatedTask}
           showBranch={false}
           branchOpen={false}
           onToggleBranch={() => setMobileTab(firstSubtasksTabId)}
@@ -180,10 +189,7 @@ export function MobileTaskCard({
           currentId={taskId}
           canBack={canBack}
           onBack={onNavigateBack}
-          onNavigate={(nextId) => {
-            onNavigateInCard(nextId);
-            setMobileTab('details');
-          }}
+          onNavigate={openRelatedTask}
           onClose={() => setMobileTab('details')}
         />
       );

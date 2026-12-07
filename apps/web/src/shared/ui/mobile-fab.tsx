@@ -28,7 +28,7 @@ export function MobileFab({ label, onClick, icon, className }: MobileFabProps) {
       title={label}
       onClick={onClick}
       className={cn(
-        'absolute right-4 bottom-3 z-20 grid size-12 place-items-center rounded-[15px]',
+        'absolute right-4 bottom-3 z-30 grid size-12 place-items-center rounded-[15px]',
         'border border-primary/30 bg-primary/80 text-primary-foreground backdrop-blur-md',
         'transition-colors active:bg-primary',
         'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',

@@ -1,8 +1,31 @@
+import { Inbox, MailCheck, Send } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+
+/** Заголовки, иконки и тексты пустых состояний ящиков корреспонденции (#55). */
+export const LETTER_JOURNAL_COPY = {
+  new: {
+    label: ui.letters.tabs.new,
+    icon: MailCheck,
+    empty: ui.letters.list.newEmpty,
+    hint: ui.letters.list.newEmptyHint,
+  },
+  incoming: {
+    label: ui.letters.tabs.incoming,
+    icon: Inbox,
+    empty: ui.letters.list.incomingEmpty,
+    hint: ui.letters.list.incomingEmptyHint,
+  },
+  outgoing: {
+    label: ui.letters.tabs.outgoing,
+    icon: Send,
+    empty: ui.letters.list.outgoingEmpty,
+    hint: ui.letters.list.outgoingEmptyHint,
+  },
+} as const;
 
 /** Переключатель очереди «Новые» / «Закрытые без регистрации» для канцелярии (#465). */
 export function NewBoxModeToggle({

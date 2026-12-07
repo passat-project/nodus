@@ -86,7 +86,7 @@ describe('MobileTopBar', () => {
     expect(screen.queryByRole('button', { name: ui.assistant.openHint })).toBeNull();
   });
 
-  it('показывает заголовок раздела на маршруте /tasks и подвкладки с бейджем на /letters', () => {
+  it('показывает заголовок раздела на маршрутах /tasks и /letters (подвкладки писем живут в пейджере)', () => {
     mockPathname = '/tasks';
     const { rerender } = render(<MobileTopBar />);
     expect(screen.getByRole('heading', { name: ui.nav.tasks })).toBeTruthy();
@@ -94,6 +94,6 @@ describe('MobileTopBar', () => {
     mockPathname = '/letters';
     rerender(<MobileTopBar />);
     expect(screen.getByRole('heading', { name: ui.nav.letters })).toBeTruthy();
-    expect(screen.getByText('2')).toBeTruthy();
+    expect(screen.queryByRole('navigation')).toBeNull();
   });
 });

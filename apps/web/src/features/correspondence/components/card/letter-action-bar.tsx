@@ -216,7 +216,7 @@ export function LetterActionBar({
           main
             ? cn(
                 'min-w-0 bg-primary text-primary-foreground hover:bg-primary-hover',
-                isMobile && 'h-10 flex-1 justify-center rounded-lg',
+                isMobile && 'h-11 flex-1 justify-center rounded-xl',
               )
             : 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground @max-[580px]:hidden',
           dimmed(t) && 'opacity-50',
@@ -240,7 +240,7 @@ export function LetterActionBar({
         <span
           className={cn(
             'inline-flex min-w-0 shrink-0 items-center gap-2 rounded-md border px-3 text-sm font-medium',
-            isMobile ? 'h-10 flex-1 justify-center rounded-lg' : 'h-8',
+            isMobile ? 'h-11 flex-1 justify-center rounded-xl' : 'h-8',
             stageTone[letter.stage.color].chip,
           )}
         >
@@ -290,7 +290,7 @@ export function LetterActionBar({
           className={cn(
             btn,
             isMobile
-              ? 'size-10 justify-center rounded-lg border border-border px-0 text-foreground active:bg-accent'
+              ? 'size-11 justify-center rounded-xl border border-border px-0 text-foreground active:bg-accent'
               : 'border border-border text-foreground hover:bg-accent @max-[580px]:px-2',
           )}
         >

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { SlidersHorizontal, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 
@@ -11,6 +12,10 @@ type Props<T> = Omit<MobileFilterSheetProps<T>, 'open' | 'onOpenChange'> & {
   hiddenChips?: readonly string[];
   /** Есть ли фильтры/пресеты для отображения кнопки «Фильтры». */
   hasPanel?: boolean;
+  /** Неподвижный слой поверх `MobileTabPager` — кнопка фильтров не ездит и не мерцает при свайпе (#1283). */
+  controlsTarget?: HTMLElement | null;
+  /** Показывать ли кнопку «Фильтры» (false для неактивных вкладок внутри пейджера). */
+  showControls?: boolean;
 };
 
 /** В корневом журнале поиск принадлежит оболочке; место над списком занимают только реальные условия. */
@@ -18,6 +23,8 @@ export function MobileJournalTools<T>({
   children,
   hiddenChips = [],
   hasPanel = true,
+  controlsTarget,
+  showControls = true,
   ...props
 }: Props<T>) {
   const { toolbar, defs } = props;
@@ -25,6 +32,24 @@ export function MobileJournalTools<T>({
   const active = defs.filter(
     (d) => !hiddenChips.includes(d.id) && isActiveFilter(toolbar.filters[d.id]),
   );
+  const filterButton =
+    hasPanel && showControls ? (
+      <button
+        type="button"
+        data-mobile-journal-filter=""
+        aria-label={ui.mobile.sheet.filtersTitle}
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+        className="pointer-events-auto absolute bottom-3 left-3 z-30 inline-flex min-h-11 items-center gap-2 rounded-full border border-border bg-card/95 px-3.5 text-[13px] font-medium text-foreground backdrop-blur-sm active:bg-accent"
+      >
+        <SlidersHorizontal className="size-4" aria-hidden />
+        {ui.mobile.sheet.filtersTitle}
+        {active.length > 0 && (
+          <span className="font-mono text-xs text-primary tabular-nums">{active.length}</span>
+        )}
+      </button>
+    ) : null;
+
   return (
     <>
       {(children || active.length > 0 || toolbar.query) && (
@@ -57,25 +82,12 @@ export function MobileJournalTools<T>({
           )}
         </div>
       )}
-      {hasPanel ? (
-        <>
-          <button
-            type="button"
-            data-mobile-journal-filter=""
-            aria-label={ui.mobile.sheet.filtersTitle}
-            aria-expanded={open}
-            onClick={() => setOpen(true)}
-            className="absolute bottom-3 left-3 z-20 inline-flex min-h-11 items-center gap-2 rounded-full border border-border bg-card/95 px-3.5 text-[13px] font-medium text-foreground backdrop-blur-sm active:bg-accent"
-          >
-            <SlidersHorizontal className="size-4" aria-hidden />
-            {ui.mobile.sheet.filtersTitle}
-            {active.length > 0 && (
-              <span className="font-mono text-xs text-primary tabular-nums">{active.length}</span>
-            )}
-          </button>
-          <MobileFilterSheet open={open} onOpenChange={setOpen} {...props} />
-        </>
-      ) : null}
+      {filterButton
+        ? controlsTarget
+          ? createPortal(filterButton, controlsTarget)
+          : filterButton
+        : null}
+      {hasPanel ? <MobileFilterSheet open={open} onOpenChange={setOpen} {...props} /> : null}
     </>
   );
 }

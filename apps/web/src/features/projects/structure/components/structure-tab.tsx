@@ -23,6 +23,7 @@ import {
   useTaskMovePreview,
 } from '../../../../shared/custom-fields/formula/formula-move-preview.js';
 import { openTaskCreate } from '../../../../shared/tasks/task-create-store.js';
+import { MobileFab } from '../../../../shared/ui/mobile-fab.js';
 import { EdgeHints } from '../../../../shared/ui/board/board-scroller.js';
 import { useBoardEdgeScroll } from '../../../../shared/ui/board/use-board-edge-scroll.js';
 import { uiPx } from '../../../../shared/ui/ui-scale.js';
@@ -259,15 +260,17 @@ export function StructureTab({
   return (
     <div className="relative flex h-full">
       <div className="flex min-w-0 flex-1 flex-col">
-        <StructureToolbar
-          toolbar={model.toolbar}
-          defs={filterDefs}
-          fields={model.fields}
-          canEdit={canEdit}
-          onCreateNode={() => setDialog({ kind: 'create', parent: null })}
-          onExpandAll={() => model.setCollapsed(new Set())}
-          onCollapseAll={() => model.setCollapsed(new Set(model.branchIds))}
-        />
+        {!isMobile || model.nodes.length > 0 ? (
+          <StructureToolbar
+            toolbar={model.toolbar}
+            defs={filterDefs}
+            fields={model.fields}
+            canEdit={canEdit}
+            onCreateNode={() => setDialog({ kind: 'create', parent: null })}
+            onExpandAll={() => model.setCollapsed(new Set())}
+            onCollapseAll={() => model.setCollapsed(new Set(model.branchIds))}
+          />
+        ) : null}
         <DndContext {...dnd.context}>
           <div
             className="relative min-h-0 flex-1"
@@ -373,6 +376,12 @@ export function StructureTab({
         <FormulaMovePreviewDialog {...gate.dialogProps} />
         {folderActionRunner.dialog}
       </div>
+      {isMobile && canEdit && !propertiesNode ? (
+        <MobileFab
+          label={ui.structure.createNode}
+          onClick={() => setDialog({ kind: 'create', parent: null })}
+        />
+      ) : null}
       <NodePropertiesPanel
         projectId={projectId}
         node={propertiesNode}

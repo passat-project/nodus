@@ -71,7 +71,7 @@ export function MobileLetterMoreSheet({
         aria-label={ui.letters.pipeline.more}
         aria-expanded={open}
         title={ui.letters.pipeline.more}
-        className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground transition-colors active:bg-accent"
+        className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-border bg-card text-foreground transition-colors active:bg-accent"
       >
         <MoreHorizontal className="size-5" strokeWidth={1.75} />
       </button>

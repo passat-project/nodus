@@ -61,6 +61,8 @@ export function ListToolbar<T>({
   mobileInlineStart,
   mobileSecondary,
   mobileJournal,
+  mobileControlsTarget,
+  mobileShowControls = true,
 }: {
   toolbar: ListToolbarState;
   defs: FilterFieldDef<T>[];
@@ -83,6 +85,10 @@ export function ListToolbar<T>({
   mobileSecondary?: ReactNode;
   /** Тихий счётчик (зарезервирован для обратной совместимости пропов). */
   mobileCount?: ReactNode;
+  /** Портал-контейнер для кнопки фильтров поверх свайп-пейджера (#1283). */
+  mobileControlsTarget?: HTMLElement | null;
+  /** Показывать ли кнопку фильтров (false у неактивной вкладки пейджера). */
+  mobileShowControls?: boolean;
 }) {
   const [panelOpen, setPanelOpen] = useState(false);
   // Gotcha (docs/gotchas/frontend.md «Radix Popover из фокуса»): открывать панель
@@ -123,6 +129,8 @@ export function ListToolbar<T>({
           ext={ext}
           hiddenChips={hiddenChips}
           hasPanel={hasPanel}
+          controlsTarget={mobileControlsTarget}
+          showControls={mobileShowControls}
         >
           {mobileInlineStart}
         </MobileJournalTools>

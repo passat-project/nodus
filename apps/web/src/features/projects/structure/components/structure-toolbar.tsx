@@ -52,7 +52,7 @@ export function StructureToolbar({
         toolbar={toolbar}
         defs={defs}
         left={
-          canEdit ? (
+          !isMobile && canEdit ? (
             <Button type="button" onClick={onCreateNode}>
               <FolderPlus data-icon="inline-start" />
               {ui.structure.createNode}
@@ -60,37 +60,41 @@ export function StructureToolbar({
           ) : null
         }
         right={
-          <>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              title={ui.structure.expandAll}
-              aria-label={ui.structure.expandAll}
-              onClick={onExpandAll}
-            >
-              <ChevronsUpDown className="size-3.5" strokeWidth={1.75} />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              title={ui.structure.collapseAll}
-              aria-label={ui.structure.collapseAll}
-              onClick={onCollapseAll}
-            >
-              <ChevronsDownUp className="size-3.5" strokeWidth={1.75} />
-            </Button>
-            {!isMobile ? <ViewSettings viewKey={STRUCTURE_VIEW_KEY} defs={fields} /> : null}
-          </>
+          !isMobile ? (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                title={ui.structure.expandAll}
+                aria-label={ui.structure.expandAll}
+                onClick={onExpandAll}
+              >
+                <ChevronsUpDown className="size-3.5" strokeWidth={1.75} />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                title={ui.structure.collapseAll}
+                aria-label={ui.structure.collapseAll}
+                onClick={onCollapseAll}
+              >
+                <ChevronsDownUp className="size-3.5" strokeWidth={1.75} />
+              </Button>
+              <ViewSettings viewKey={STRUCTURE_VIEW_KEY} defs={fields} />
+            </>
+          ) : null
         }
       />
     </CardTabToolbar>
   );
 }
 
-/** Пустое состояние структуры: узлов ещё нет — первый узел отсюда. */
+/** Пустое состояние структуры: на десктопе кнопка «Создать папку» по центру,
+ *  на мобильном создание идёт через единый FAB `+` под правым пальцем (#1283). */
 export function StructureEmpty({ onCreateNode }: { onCreateNode: () => void }) {
+  const isMobile = useIsMobile();
   return (
     <Empty className="min-h-96 border-0">
       <EmptyMedia variant="icon">
@@ -100,12 +104,14 @@ export function StructureEmpty({ onCreateNode }: { onCreateNode: () => void }) {
         <EmptyTitle>{ui.structure.empty}</EmptyTitle>
         <EmptyDescription>{ui.structure.emptyHint}</EmptyDescription>
       </EmptyHeader>
-      <EmptyContent>
-        <Button type="button" onClick={onCreateNode}>
-          <FolderPlus data-icon="inline-start" />
-          {ui.structure.createNode}
-        </Button>
-      </EmptyContent>
+      {!isMobile ? (
+        <EmptyContent>
+          <Button type="button" onClick={onCreateNode}>
+            <FolderPlus data-icon="inline-start" />
+            {ui.structure.createNode}
+          </Button>
+        </EmptyContent>
+      ) : null}
     </Empty>
   );
 }

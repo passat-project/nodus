@@ -62,7 +62,7 @@ export function LetterPressButton({
       className={cn(
         baseClassName,
         main && canPress
-          ? 'bg-primary text-primary-foreground hover:bg-primary-hover max-md:h-10 max-md:flex-1 max-md:justify-center max-md:rounded-lg'
+          ? 'bg-primary text-primary-foreground hover:bg-primary-hover max-md:h-11 max-md:flex-1 max-md:justify-center max-md:rounded-xl'
           : 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground',
         !canPress && 'cursor-default hover:bg-transparent',
       )}

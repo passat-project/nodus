@@ -30,7 +30,7 @@ import { ChatCreateTrigger } from './chat-create-trigger.js';
 import { MessengerPeopleMatches } from './messenger-people-matches.js';
 import { ChatSettings } from './chat-settings.js';
 import { ChatWorkspace } from './chat-workspace.js';
-import { MobileChatFilterPills } from './mobile-chat-filter-pills.js';
+import { MobileMessengerLists } from './mobile-messenger-lists.js';
 import { ConversationList } from './conversation-list.js';
 import { VoiceMessengerExitGuard } from '../../../shared/chat/voice/voice-mini-player.js';
 import { useExternalMessengerTab } from './use-external-messenger-tab.js';
@@ -244,15 +244,21 @@ export function MessengerBody({
             )}
           >
             {isMobile && onTabChange ? (
-              <MobileChatFilterPills
-                tab={tab}
+              <MobileMessengerLists
+                tab={tab === 'tasks' ? 'tasks' : 'chats'}
                 chatsUnread={unread?.chats ?? 0}
                 entitiesUnread={unread?.entities ?? 0}
+                activeId={conversationId}
                 onTabChange={onTabChange}
+                onSelect={(conversation) =>
+                  conversation.hidden
+                    ? void revealAndOpen(conversation)
+                    : onSelectConversation(conversation.id, conversation.type)
+                }
               />
             ) : null}
-            {/* Десктопная шапка списка бесед (на мобильном поиск встроен в строку вкладок,
-                а кнопка создания вынесена в полупрозрачный FAB снизу справа, #1283). */}
+            {/* Десктопная шапка списка бесед (на мобильном вкладки и списки живут
+                в бесшовном MobileMessengerLists, а FAB создания закреплён поверх него, #1283). */}
             {!isMobile ? (
               <div className="flex h-14 shrink-0 items-center border-b border-border px-2">
                 <div className="relative min-w-0 flex-1">
@@ -302,28 +308,32 @@ export function MessengerBody({
                 onClose={() => setCreateKind(null)}
               />
             ) : null}
-            {/* Экспресс-форма задачи (#96) — общий компонент shared/tasks: создаёт
-            задачу, тостом подтверждает и закрывается; её чат задачи появится
-            во вкладке вместе с сущностью (обсуждения — от сущностей, не от
-            мессенджера). */}
-            <MessengerPeopleMatches
-              people={peopleMatches}
-              onPick={(userId) => void openDirectChat(userId)}
-            />
-            <ConversationList
-              conversations={items}
-              isLoading={tabQuery.isLoading}
-              hasNextPage={tabQuery.hasNextPage}
-              isFetchingNextPage={tabQuery.isFetchingNextPage}
-              onLoadMore={() => void tabQuery.fetchNextPage()}
-              activeId={conversationId}
-              emptyLabel={tab === 'tasks' ? ui.chat.taskChatsEmpty : ui.common.empty}
-              onSelect={(conversation) =>
-                conversation.hidden
-                  ? void revealAndOpen(conversation)
-                  : onSelectConversation(conversation.id, conversation.type)
-              }
-            />
+            {!(isMobile && onTabChange) ? (
+              <>
+                {/* Экспресс-форма задачи (#96) — общий компонент shared/tasks: создаёт
+                задачу, тостом подтверждает и закрывается; её чат задачи появится
+                во вкладке вместе с сущностью (обсуждения — от сущностей, не от
+                мессенджера). */}
+                <MessengerPeopleMatches
+                  people={peopleMatches}
+                  onPick={(userId) => void openDirectChat(userId)}
+                />
+                <ConversationList
+                  conversations={items}
+                  isLoading={tabQuery.isLoading}
+                  hasNextPage={tabQuery.hasNextPage}
+                  isFetchingNextPage={tabQuery.isFetchingNextPage}
+                  onLoadMore={() => void tabQuery.fetchNextPage()}
+                  activeId={conversationId}
+                  emptyLabel={tab === 'tasks' ? ui.chat.taskChatsEmpty : ui.common.empty}
+                  onSelect={(conversation) =>
+                    conversation.hidden
+                      ? void revealAndOpen(conversation)
+                      : onSelectConversation(conversation.id, conversation.type)
+                  }
+                />
+              </>
+            ) : null}
             {isMobile ? (
               tab === 'chats' ? (
                 <ChatCreateTrigger variant="fab" onSelectKind={setCreateKind} />
