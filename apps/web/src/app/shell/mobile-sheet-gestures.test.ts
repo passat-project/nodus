@@ -91,8 +91,8 @@ describe('useMobileSheetGestures', () => {
 
     expect(sheet.style.transform).toBe('translate3d(0, 100%, 0)');
 
-    // После анимации уезда отправляется Escape.
-    vi.advanceTimersByTime(240);
+    // После плавной анимации уезда (280–340ms) отправляется Escape.
+    vi.advanceTimersByTime(360);
     expect(esc).toHaveBeenCalledTimes(1);
 
     // Лист остался в DOM (Escape перехвачен формой) — анти-deadlock возвращает его на экран.

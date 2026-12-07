@@ -1,23 +1,20 @@
 import { isEditableElement } from './use-visual-viewport-keyboard.js';
 
 /** Порог свайпа вниз (px), при котором сначала сворачивается открытая клавиатура. */
-const KEYBOARD_DISMISS_PX = 48;
-/** Быстрый свайп вниз (px и px/ms) для сворачивания открытой клавиатуры. */
-const KEYBOARD_DISMISS_FLICK_PX = 28;
-const KEYBOARD_DISMISS_FLICK_VELOCITY = 0.5;
+const KEYBOARD_DISMISS_PX = 64;
 
-/** Пороги закрытия обычной шторки (список, меню, пустая форма): доля высоты и границы в px. */
-const CLEAN_DISTANCE_RATIO = 0.35;
-const CLEAN_MIN_DISTANCE_PX = 110;
-const CLEAN_MAX_DISTANCE_PX = 200;
-/** Уверенный быстрый бросок вниз для обычной шторки (защита от случайного скролла наверх). */
-const CLEAN_FLICK_MIN_PX = 72;
-const CLEAN_FLICK_MIN_VELOCITY = 0.65;
+/**
+ * Пороги закрытия обычной шторки (список, меню, пустая форма) — строго по дистанции,
+ * без зависимости от скорости: быстрое короткое смахивание шторку не закрывает (#1283).
+ */
+const CLEAN_DISTANCE_RATIO = 0.4;
+const CLEAN_MIN_DISTANCE_PX = 150;
+const CLEAN_MAX_DISTANCE_PX = 260;
 
-/** Пороги закрытия заполненной формы (есть введённый текст): длинный осознанный свайп без короткого флика. */
-const DIRTY_DISTANCE_RATIO = 0.45;
-const DIRTY_MIN_DISTANCE_PX = 160;
-const DIRTY_MAX_DISTANCE_PX = 280;
+/** Пороги закрытия заполненной формы (есть введённый текст): осознанное протягивание на половину высоты. */
+const DIRTY_DISTANCE_RATIO = 0.5;
+const DIRTY_MIN_DISTANCE_PX = 200;
+const DIRTY_MAX_DISTANCE_PX = 320;
 
 /** Типы `<input>`, не являющиеся пользовательским текстовым вводом формы (или служебный поиск). */
 const NON_FORM_INPUT_TYPES = new Set([
@@ -52,7 +49,7 @@ export function isSheetKeyboardActive(sheet: HTMLElement): boolean {
 
 /**
  * Проверяет, содержит ли шторка-форма уже введённые пользователем данные (dirty state),
- * чтобы защитить их от случайного смахивания коротким жестом (#1283).
+ * чтобы защитить их от случайного закрытия (#1283).
  */
 export function hasSheetUserInput(sheet: HTMLElement): boolean {
   const isFormSheet = sheet.matches('[data-mobile-form]') || sheet.querySelector('form') !== null;
@@ -101,38 +98,23 @@ export function getSheetDismissDistancePx(sheetHeight: number, dirty: boolean): 
 }
 
 /**
- * Принимает решение по завершении свайпа вниз по шторке (#1283):
- * 1. Если открыта клавиатура в поле этой шторки — первый свайп вниз только убирает клавиатуру;
- * 2. Если в форме уже есть введённые данные — короткий флик отключён, нужно протянуть ≥ 45% высоты;
- * 3. Для списков, меню и пустых форм — дистанция ≥ 35% высоты или уверенный флик вниз.
+ * Принимает решение по завершении свайпа вниз по шторке (#1283, вердикт владельца 07.12):
+ * 1. Если открыта клавиатура в поле этой шторки — первый свайп вниз (≥ 64px) только убирает её;
+ * 2. Закрытие шторки — строго по пройденной дистанции, без зависимости от скорости (короткий
+ *    быстрый жест не захлопывает форму): ≥ 40% высоты (150–260px) для обычных шторок и ≥ 50%
+ *    (200–320px) для формы с введённым текстом.
  */
 export function resolveSheetSwipeAction(params: {
   sheet: HTMLElement;
   dy: number;
-  velocity: number;
-  /** Смещение на последнем шаге жеста: отрицательное означает, что палец потянули обратно вверх. */
-  lastStepDy?: number;
 }): SheetSwipeAction {
-  const { sheet, dy, velocity, lastStepDy = 1 } = params;
-  const movingDown = lastStepDy >= 0;
+  const { sheet, dy } = params;
 
   if (isSheetKeyboardActive(sheet)) {
-    const dismissKeyboard =
-      dy >= KEYBOARD_DISMISS_PX ||
-      (movingDown &&
-        dy >= KEYBOARD_DISMISS_FLICK_PX &&
-        velocity >= KEYBOARD_DISMISS_FLICK_VELOCITY);
-    return dismissKeyboard ? 'dismiss-keyboard' : 'snap-back';
+    return dy >= KEYBOARD_DISMISS_PX ? 'dismiss-keyboard' : 'snap-back';
   }
 
   const dirty = hasSheetUserInput(sheet);
   const threshold = getSheetDismissDistancePx(sheet.offsetHeight, dirty);
-  if (dy >= threshold) return 'close';
-
-  // Заполненную форму нельзя случайно закрыть коротким быстрым смахиванием.
-  if (!dirty && movingDown && dy >= CLEAN_FLICK_MIN_PX && velocity >= CLEAN_FLICK_MIN_VELOCITY) {
-    return 'close';
-  }
-
-  return 'snap-back';
+  return dy >= threshold ? 'close' : 'snap-back';
 }

@@ -40,11 +40,11 @@ describe('AdaptiveSheet', () => {
       </AdaptiveSheet>,
     );
 
-    // Свайп вниз прямо из тела шторки (под большим пальцем, не дотягиваясь до верха).
+    // Осознанный свайп вниз (≥ 150px) прямо из тела шторки плавно закрывает её.
     const bodyItem = screen.getByText('Нижний пункт меню');
-    const t1 = [{ clientX: 150, clientY: 500 }];
-    const t2 = [{ clientX: 150, clientY: 520 }];
-    const t3 = [{ clientX: 150, clientY: 620 }];
+    const t1 = [{ clientX: 150, clientY: 400 }];
+    const t2 = [{ clientX: 150, clientY: 420 }];
+    const t3 = [{ clientX: 150, clientY: 600 }];
     fireEvent.touchStart(bodyItem, { touches: t1, changedTouches: t1 });
     fireEvent.touchMove(bodyItem, { touches: t2, changedTouches: t2 });
     fireEvent.touchMove(bodyItem, { touches: t3, changedTouches: t3 });

@@ -1,3 +1,49 @@
+/** Сохранённые инлайн-стили элемента (`[значение, приоритет]`). */
+export type SavedStyle = Record<string, [string, string]>;
+
+/** Сохраняет текущие инлайн-свойства элемента для точного восстановления при отпускании. */
+export function captureStyle(el: HTMLElement, props: readonly string[]): SavedStyle {
+  const saved: SavedStyle = {};
+  for (const prop of props) {
+    saved[prop] = [el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)];
+  }
+  return saved;
+}
+
+/** Восстанавливает сохранённые инлайн-свойства элемента. */
+export function restoreStyle(el: HTMLElement, props: readonly string[], saved: SavedStyle): void {
+  for (const prop of props) {
+    el.style.removeProperty(prop);
+    const [value, priority] = saved[prop] ?? ['', ''];
+    if (value) el.style.setProperty(prop, value, priority);
+  }
+}
+
+/** Ключ кэша верхней кромки клавиатуры: размер экрана + ориентация. */
+function keyboardCacheKey(): string {
+  const portrait = window.innerHeight >= window.innerWidth ? 'p' : 'l';
+  return `nodus-kb-top:${window.screen?.width ?? 0}x${window.screen?.height ?? 0}:${portrait}`;
+}
+
+/** Читает запомненную верхнюю кромку клавиатуры (px от верха экрана). */
+export function readCachedKeyboardTop(): number | null {
+  try {
+    const value = Number(window.localStorage.getItem(keyboardCacheKey()) ?? Number.NaN);
+    return Number.isFinite(value) && value > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Запоминает устоявшуюся верхнюю кромку клавиатуры. */
+export function writeCachedKeyboardTop(value: number): void {
+  try {
+    window.localStorage.setItem(keyboardCacheKey(), String(Math.round(value)));
+  } catch {
+    /* приватный режим без localStorage — работаем без кэша */
+  }
+}
+
 /** Комфортный запас (px) сверху и снизу вокруг сфокусированного поля ввода. */
 const TOP_MARGIN_PX = 20;
 /** Запас над клавиатурой/футером; используется и контроллером шторок. */

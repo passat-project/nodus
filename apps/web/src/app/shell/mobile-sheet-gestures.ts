@@ -25,9 +25,6 @@ export function useMobileSheetGestures(enabled: boolean) {
           el: HTMLElement;
           y: number;
           originY: number;
-          lastY: number;
-          lastStepDy: number;
-          activeTime: number;
           dy: number;
           active: boolean;
         }
@@ -44,11 +41,13 @@ export function useMobileSheetGestures(enabled: boolean) {
 
     const snapBack = (el: HTMLElement) => {
       delete el.dataset.swiped;
-      el.style.transition = `transform 240ms ${SHEET_EASE}`;
+      // Приоритет !important гарантирует плавный возврат, даже если контроллер клавиатуры
+      // ещё не отпустил свой inline transition на шторке (#1283).
+      el.style.setProperty('transition', `transform 280ms ${SHEET_EASE}`, 'important');
       el.style.transform = '';
       later(() => {
-        if (!drag || drag.el !== el) el.style.transition = '';
-      }, 250);
+        if (!drag || drag.el !== el) el.style.removeProperty('transition');
+      }, 290);
     };
 
     const down = (e: TouchEvent) => {
@@ -68,9 +67,6 @@ export function useMobileSheetGestures(enabled: boolean) {
         el,
         y: t.clientY,
         originY: t.clientY,
-        lastY: t.clientY,
-        lastStepDy: 0,
-        activeTime: e.timeStamp,
         dy: 0,
         active: false,
       };
@@ -94,13 +90,8 @@ export function useMobileSheetGestures(enabled: boolean) {
         if (dy < 10) return;
         drag.active = true;
         drag.originY = t.clientY;
-        drag.lastY = t.clientY;
-        drag.lastStepDy = 0;
-        drag.activeTime = e.timeStamp;
-        drag.el.style.transition = 'none';
+        drag.el.style.setProperty('transition', 'none', 'important');
       }
-      drag.lastStepDy = t.clientY - drag.lastY;
-      drag.lastY = t.clientY;
       drag.dy = Math.max(0, t.clientY - drag.originY);
       drag.el.style.transform = `translate3d(0, ${drag.dy}px, 0)`;
     };
@@ -111,18 +102,14 @@ export function useMobileSheetGestures(enabled: boolean) {
       if (d?.active) snapBack(d.el);
     };
 
-    const up = (e: TouchEvent) => {
+    const up = () => {
       const d = drag;
       drag = undefined;
       if (!d?.active) return;
-      const dt = Math.max(1, e.timeStamp - d.activeTime);
-      const velocity = d.dy / dt;
       const { el } = d;
       const action = resolveSheetSwipeAction({
         sheet: el,
         dy: d.dy,
-        velocity,
-        lastStepDy: d.lastStepDy,
       });
       if (action === 'dismiss-keyboard') {
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -130,12 +117,10 @@ export function useMobileSheetGestures(enabled: boolean) {
         return;
       }
       if (action === 'close') {
-        const remaining = Math.max(80, el.offsetHeight - d.dy);
-        const duration = Math.max(
-          140,
-          Math.min(220, Math.round(remaining / Math.max(velocity, 1.2))),
-        );
-        el.style.transition = `transform ${duration}ms ${SHEET_EASE}`;
+        // Плавный доезд за нижний край (280–340ms): не схлопывается мгновенно, а мягко уходит вниз.
+        const remainingRatio = Math.max(0, 1 - d.dy / Math.max(1, el.offsetHeight));
+        const duration = Math.round(280 + remainingRatio * 60);
+        el.style.setProperty('transition', `transform ${duration}ms ${SHEET_EASE}`, 'important');
         el.style.transform = 'translate3d(0, 100%, 0)';
         el.dataset.swiped = '';
         later(() => {

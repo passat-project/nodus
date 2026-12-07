@@ -73,9 +73,6 @@ export function AdaptiveSheet({
   const dragRef = useRef<{
     y: number;
     originY: number;
-    lastY: number;
-    lastStepDy: number;
-    time: number;
     dy: number;
     active: boolean;
     pointerId: number | null;
@@ -104,21 +101,20 @@ export function AdaptiveSheet({
   const snapBack = () => {
     const el = contentRef.current;
     if (!el) return;
-    el.style.transition = `transform 220ms ${SHEET_EASE}`;
+    el.style.setProperty('transition', `transform 280ms ${SHEET_EASE}`, 'important');
     el.style.transform = '';
     clearCloseTimer();
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
       if (contentRef.current && !dragRef.current?.active) {
-        contentRef.current.style.transition = '';
+        contentRef.current.style.removeProperty('transition');
       }
-    }, 230);
+    }, 290);
   };
 
   /** Старт жеста закрытия (из любого места шторки при scrollTop === 0 или за верхнюю шапку). */
   const beginDrag = (
     clientY: number,
-    timeStamp: number,
     target: EventTarget | null,
     pointerId: number | null,
     fromHandle = false,
@@ -138,9 +134,6 @@ export function AdaptiveSheet({
     dragRef.current = {
       y: clientY,
       originY: clientY,
-      lastY: clientY,
-      lastStepDy: 0,
-      time: timeStamp,
       dy: 0,
       active: false,
       pointerId,
@@ -148,7 +141,7 @@ export function AdaptiveSheet({
   };
 
   /** Обновление позиции листа за пальцем напрямую через DOM (60fps без ре-рендеров). */
-  const updateDrag = (clientY: number, timeStamp: number) => {
+  const updateDrag = (clientY: number) => {
     const drag = dragRef.current;
     const el = contentRef.current;
     if (!drag || !el) return;
@@ -161,13 +154,8 @@ export function AdaptiveSheet({
       if (rawDy < 8) return;
       drag.active = true;
       drag.originY = clientY;
-      drag.lastY = clientY;
-      drag.lastStepDy = 0;
-      drag.time = timeStamp;
-      el.style.transition = 'none';
+      el.style.setProperty('transition', 'none', 'important');
     }
-    drag.lastStepDy = clientY - drag.lastY;
-    drag.lastY = clientY;
     drag.dy = Math.max(0, clientY - drag.originY);
     el.style.transform = `translate3d(0, ${drag.dy}px, 0)`;
   };
@@ -179,19 +167,15 @@ export function AdaptiveSheet({
     if (drag?.active) snapBack();
   };
 
-  /** Завершение свайпа: скрытие клавиатуры, закрытие по безопасной политике или мягкий возврат. */
-  const endDrag = (timeStamp: number) => {
+  /** Завершение свайпа: скрытие клавиатуры, плавный уезд по дистанции или мягкий возврат. */
+  const endDrag = () => {
     const drag = dragRef.current;
     dragRef.current = null;
     const el = contentRef.current;
     if (!drag?.active || !el) return;
-    const dt = Math.max(1, timeStamp - drag.time);
-    const velocity = drag.dy / dt;
     const action = resolveSheetSwipeAction({
       sheet: el,
       dy: drag.dy,
-      velocity,
-      lastStepDy: drag.lastStepDy,
     });
     if (action === 'dismiss-keyboard') {
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -202,14 +186,16 @@ export function AdaptiveSheet({
       snapBack();
       return;
     }
-    el.style.transition = `transform 190ms ${SHEET_EASE}`;
+    const remainingRatio = Math.max(0, 1 - drag.dy / Math.max(1, el.offsetHeight));
+    const duration = Math.round(280 + remainingRatio * 60);
+    el.style.setProperty('transition', `transform ${duration}ms ${SHEET_EASE}`, 'important');
     el.style.transform = 'translate3d(0, 100%, 0)';
     setSwiped(true);
     clearCloseTimer();
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
       onOpenChange(false);
-    }, 180);
+    }, duration);
   };
 
   return (
@@ -227,7 +213,7 @@ export function AdaptiveSheet({
             cancelDrag();
             return;
           }
-          beginDrag(touch.clientY, event.timeStamp, event.target, null);
+          beginDrag(touch.clientY, event.target, null);
         }}
         onTouchMove={(event) => {
           if (!dragRef.current) return;
@@ -235,9 +221,9 @@ export function AdaptiveSheet({
             cancelDrag();
             return;
           }
-          updateDrag(event.touches[0]!.clientY, event.timeStamp);
+          updateDrag(event.touches[0]!.clientY);
         }}
-        onTouchEnd={(event) => endDrag(event.timeStamp)}
+        onTouchEnd={() => endDrag()}
         onTouchCancel={cancelDrag}
         onPointerDown={(event) => {
           // На сенсорных экранах ведёт touch-пайплайн без блокировки скролла; мышь/стилус — через pointer.
@@ -245,19 +231,19 @@ export function AdaptiveSheet({
           const fromHandle =
             event.target instanceof Element &&
             Boolean(event.target.closest('[data-sheet-drag-zone]'));
-          beginDrag(event.clientY, event.timeStamp, event.target, event.pointerId, fromHandle);
+          beginDrag(event.clientY, event.target, event.pointerId, fromHandle);
         }}
         onPointerMove={(event) => {
           if (event.pointerType === 'touch' || dragRef.current?.pointerId !== event.pointerId) {
             return;
           }
-          updateDrag(event.clientY, event.timeStamp);
+          updateDrag(event.clientY);
         }}
         onPointerUp={(event) => {
           if (event.pointerType === 'touch' || dragRef.current?.pointerId !== event.pointerId) {
             return;
           }
-          endDrag(event.timeStamp);
+          endDrag();
         }}
         onPointerCancel={(event) => {
           if (event.pointerType === 'touch') return;
@@ -318,7 +304,10 @@ export function AdaptiveSheet({
 
         {/* Опциональный липкий футер с учётом системного нижнего отступа */}
         {footer ? (
-          <div className="shrink-0 border-t border-border bg-popover px-4 pt-3 pb-[max(env(safe-area-inset-bottom,0px),12px)]">
+          <div
+            data-sheet-footer=""
+            className="relative z-[2] shrink-0 border-t border-border bg-popover px-4 pt-3 pb-[max(env(safe-area-inset-bottom,0px),12px)]"
+          >
             {footer}
           </div>
         ) : null}

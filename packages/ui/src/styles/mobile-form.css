@@ -321,18 +321,31 @@
     min-width: 40px;
   }
 
-  /* Листы выезжают снизу и уезжают вниз по кривой iOS sheet (без тягучего ease-in);
-     после жеста свайпа вниз — без повторной анимации. */
+  /* Все нижние шторки (Dialog, Popover/Select, AdaptiveSheet) выезжают снизу за 300ms и
+     плавно уезжают вниз за 280ms по единой кривой iOS sheet (без резкого 100-150ms fade-out);
+     после жеста свайпа вниз — без повторной анимации (#1283). */
   html:not([data-desktop-shell])
-    :is([data-mobile-form], [data-mobile-sheet='true'])[data-state='open'] {
+    :is(
+      [data-mobile-form],
+      [data-mobile-sheet='true'],
+      [data-slot='sheet-content'][data-side='bottom']
+    )[data-state='open'] {
     animation: nodus-sheet-in 300ms var(--mobile-ease-sheet);
   }
   html:not([data-desktop-shell])
-    :is([data-mobile-form], [data-mobile-sheet='true'])[data-state='closed'] {
-    animation: nodus-sheet-out 220ms var(--mobile-ease-sheet) forwards;
+    :is(
+      [data-mobile-form],
+      [data-mobile-sheet='true'],
+      [data-slot='sheet-content'][data-side='bottom']
+    )[data-state='closed'] {
+    animation: nodus-sheet-out 280ms var(--mobile-ease-sheet) forwards;
   }
   html:not([data-desktop-shell])
-    :is([data-mobile-form], [data-mobile-sheet='true'])[data-swiped][data-state='closed'] {
+    :is(
+      [data-mobile-form],
+      [data-mobile-sheet='true'],
+      [data-slot='sheet-content'][data-side='bottom']
+    )[data-swiped][data-state='closed'] {
     animation: none;
   }
   html:not([data-desktop-shell]) [data-mobile-form]::before {
@@ -344,10 +357,6 @@
     margin-top: 8px;
     border-radius: 999px;
     background: var(--border);
-  }
-
-  html:not([data-desktop-shell]) [data-slot='sheet-content'][data-swiped][data-state='closed'] {
-    animation: none;
   }
 }
 

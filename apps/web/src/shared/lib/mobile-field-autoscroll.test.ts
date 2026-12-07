@@ -133,17 +133,30 @@ describe('mobile-field-autoscroll', () => {
     controller.release();
   });
 
-  it('высокую форму ужимает до места над клавиатурой, не уводя шапку за экран', () => {
+  it('высокую форму ужимает над клавиатурой через GPU-подъём футера, а затем бесшовно фиксирует высоту', () => {
+    vi.useFakeTimers();
     const controller = createSheetKeyboardController({ layoutHeight: () => 800, pan: () => 0 });
     const { sheet, input } = makeSheet(20, 780);
+    const footer = document.createElement('div');
+    footer.setAttribute('data-slot', 'dialog-footer');
+    sheet.appendChild(footer);
 
     controller.focusIn(input, true, 480);
-    // Верх остаётся у безопасного отступа (12px), низ встаёт на клавиатуру: высота 468px.
-    expect(sheet.style.getPropertyValue('height')).toBe('468px');
+    // Во время 220ms движения height остаётся 780px (0 layout-лагов), а верх, clip-path и футер
+    // едут на GPU синхронно: 780 - 468 = 312px.
     expect(sheet.style.getPropertyValue('translate')).toBe('0 -8px');
+    expect(sheet.style.getPropertyValue('clip-path')).toBe('inset(0 0 312px 0)');
+    expect(footer.style.getPropertyValue('transform')).toBe('translate3d(0, -312px, 0)');
+
+    // После окончания движения высота фиксируется в 468px, а временные clip-path/transform очищаются.
+    vi.advanceTimersByTime(250);
+    expect(sheet.style.getPropertyValue('height')).toBe('468px');
+    expect(sheet.style.getPropertyValue('clip-path')).toBe('');
+    expect(footer.style.getPropertyValue('transform')).toBe('');
 
     controller.release();
     expect(sheet.style.getPropertyValue('height')).toBe('');
     expect(sheet.style.getPropertyValue('translate')).toBe('');
+    expect(footer.style.getPropertyValue('transform')).toBe('');
   });
 });
