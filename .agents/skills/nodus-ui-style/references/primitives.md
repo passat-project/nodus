@@ -196,7 +196,7 @@ render: (task) => <PersonCell user={task.assignee} />,   // UserRef | string | n
 - `field` — список по ширине поля-триггера (`w-(--radix-popover-trigger-width)`), `inline` — единый стандарт 22rem;
 - список — `h-[16rem]` + `min-h-0`, поповер — `max-h-(--radix-popover-content-available-height)` + `flex flex-col overflow-hidden`: на низком экране ужимается, габарит не прыгает;
 - поиск/шапка/футер закреплены (`shrink-0`), строки — `EntityPickerOption`/`entityPickerRowClass` с зазором `gap-0.5`;
-- клавиатура: ↑/↓/Home/End/Enter работают из поиска и со строк (Home/End в поле поиска двигают каретку), Tab доходит до listbox, Esc закрывает; `triggerAriaLabel` задаёт имя кнопки, собственный `aria-label` ребёнка важнее;
+- клавиатура: ↑/↓ работают из поиска и со строк; Home/End/Enter — со строк (Home/End в поле поиска двигают каретку), Tab доходит до listbox, Esc закрывает; `triggerAriaLabel` задаёт имя кнопки, собственный `aria-label` ребёнка важнее;
 - ручные ширины и вложенные `overflow-y-auto` запрещены; страж — `ui-standard.guard.test.ts`.
 
 ### CountBadge — счётчик-пилюля (`@nodus/ui/components/count-badge`)
