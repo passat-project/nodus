@@ -17,8 +17,8 @@ export const FLICK_VELOCITY = 0.32;
 export const COMMIT_RATIO = 0.26;
 /** Максимальный ход упругого сопротивления на крайней вкладке (px). */
 const RUBBER_MAX_PX = 18;
-/** Кривая плавной посадки страниц и индикатора (iOS / Material 3). */
-export const PAGER_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+/** Кривая плавной читаемой посадки страниц и индикатора (iOS / Material 3). */
+export const PAGER_EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
 
 export interface PagerDragFrame {
   /** Текущее смещение активной панели (px). */
@@ -89,7 +89,7 @@ export function insideHorizontalScroller(target: Element, root: Element): boolea
   return false;
 }
 
-/** Рассчитывает длительность плавной доводки (ms) в зависимости от остатка пути и скорости. */
+/** Рассчитывает длительность плавной доводки (ms) в комфортном диапазоне [260..340] без мелькания. */
 export function computeSettleDuration(
   width: number,
   progress: number,
@@ -97,10 +97,10 @@ export function computeSettleDuration(
   vx: number,
   edge: boolean,
 ): number {
-  if (edge) return 220;
+  if (edge) return 260;
   const remaining = commit ? width * (1 - progress) : width * progress;
   const speed = Math.max(Math.abs(vx), 0.75);
-  return Math.max(170, Math.min(280, Math.round(remaining / speed)));
+  return Math.max(260, Math.min(340, Math.round(remaining / speed)));
 }
 
 /** Определяет, должен ли свайп зафиксировать переход на соседнюю вкладку. */

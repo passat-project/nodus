@@ -31,8 +31,8 @@ export interface MobileTabPagerProps {
   className?: string;
 }
 
-/** Длительность плавного перехода при тапе по кнопке вкладки (ms). */
-const TAP_SLIDE_MS = 230;
+/** Длительность плавного перехода при тапе по кнопке вкладки (ms, канон iOS/Material 3). */
+const TAP_SLIDE_MS = 280;
 
 /**
  * Бесшовный мобильный пейджер вкладок карточки (#1283):
@@ -186,14 +186,14 @@ export function MobileTabPager({
 
     const offset = Math.min(width * 0.28, 120);
     incoming.style.transition = 'none';
-    incoming.style.transform = `translate3d(${tapExit.dir * offset}px, 0, 0) scale(0.985)`;
+    incoming.style.transform = `translate3d(${tapExit.dir * offset}px, 0, 0)`;
     if (incomingScrim) {
       incomingScrim.style.transition = 'none';
       incomingScrim.style.opacity = '0.85';
     }
     if (outgoing) {
       outgoing.style.transition = 'none';
-      outgoing.style.transform = 'translate3d(0, 0, 0) scale(1)';
+      outgoing.style.transform = 'translate3d(0, 0, 0)';
     }
     if (outgoingScrim) {
       outgoingScrim.style.transition = 'none';
@@ -206,14 +206,14 @@ export function MobileTabPager({
     const tTransform = `transform ${TAP_SLIDE_MS}ms ${PAGER_EASE}`;
     const tOpacity = `opacity ${TAP_SLIDE_MS}ms ${PAGER_EASE}`;
     incoming.style.transition = tTransform;
-    incoming.style.transform = 'translate3d(0, 0, 0) scale(1)';
+    incoming.style.transform = 'translate3d(0, 0, 0)';
     if (incomingScrim) {
       incomingScrim.style.transition = tOpacity;
       incomingScrim.style.opacity = '0';
     }
     if (outgoing) {
       outgoing.style.transition = `${tTransform}, ${tOpacity}`;
-      outgoing.style.transform = `translate3d(${-tapExit.dir * offset}px, 0, 0) scale(0.985)`;
+      outgoing.style.transform = `translate3d(${-tapExit.dir * offset}px, 0, 0)`;
       outgoing.style.opacity = '0';
     }
     if (outgoingScrim) {
@@ -311,7 +311,7 @@ export function MobileTabPager({
               style={
                 isNeighbor && dragNeighbor
                   ? {
-                      transform: `translate3d(${dragNeighbor.dir > 0 ? '100%' : '-100%'}, 0, 0) scale(0.976)`,
+                      transform: `translate3d(${dragNeighbor.dir > 0 ? '100%' : '-100%'}, 0, 0)`,
                     }
                   : isDormant
                     ? { contentVisibility: 'hidden' }

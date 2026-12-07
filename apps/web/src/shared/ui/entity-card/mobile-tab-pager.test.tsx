@@ -81,10 +81,10 @@ describe('tab-pager-math', () => {
     ).toBe(false);
   });
 
-  it('computeSettleDuration возвращает 220ms на краю и зажимает длительность в [170..280]', () => {
-    expect(computeSettleDuration(390, 0.2, false, 0, true)).toBe(220);
-    expect(computeSettleDuration(390, 0.9, true, -2, false)).toBe(170);
-    expect(computeSettleDuration(390, 0.1, true, -0.1, false)).toBe(280);
+  it('computeSettleDuration возвращает 260ms на краю и зажимает длительность в [260..340]', () => {
+    expect(computeSettleDuration(390, 0.2, false, 0, true)).toBe(260);
+    expect(computeSettleDuration(390, 0.9, true, -2, false)).toBe(260);
+    expect(computeSettleDuration(390, 0.1, true, -0.1, false)).toBe(340);
   });
 
   it('tabButtonRect и setIndicatorGeometry безопасно работают с null и DOM-узлами', () => {
@@ -224,7 +224,7 @@ describe('MobileTabPager', () => {
 
     // По завершении таймера переход полностью очищает inline-стили и у входящей, и у ушедшей панели.
     act(() => {
-      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(320);
     });
     expect(panelA?.style.opacity).toBe('');
     expect(panelA?.style.transform).toBe('');
@@ -240,7 +240,7 @@ describe('MobileTabPager', () => {
     const panelB = document.querySelector<HTMLElement>('[data-tab-panel="b"]');
     expect(panelB?.style.opacity).toBe('0');
     act(() => {
-      vi.advanceTimersByTime(300);
+      vi.advanceTimersByTime(320);
     });
     expect(screen.getByRole('tab', { name: /Задача/ }).getAttribute('aria-selected')).toBe('true');
     expect(panelA?.style.opacity).toBe('');

@@ -85,8 +85,8 @@ export function useTabPagerGesture({
       if (cur) {
         cur.style.transition = 'none';
         cur.style.willChange = 'transform';
-        const scale = frame.edge ? 1 : 1 - frame.progress * 0.024;
-        cur.style.transform = `translate3d(${frame.dx}px, 0, 0) scale(${scale})`;
+        // Панели едут вплотную 1:1 без scale: уменьшение открывало светлую щель между экранами (#1283).
+        cur.style.transform = `translate3d(${frame.dx}px, 0, 0)`;
       }
       if (curScrim) {
         curScrim.style.transition = 'none';
@@ -95,8 +95,7 @@ export function useTabPagerGesture({
       if (next && !frame.edge) {
         next.style.transition = 'none';
         next.style.willChange = 'transform';
-        const scale = 0.976 + frame.progress * 0.024;
-        next.style.transform = `translate3d(${frame.dx + frame.dir * frame.width}px, 0, 0) scale(${scale})`;
+        next.style.transform = `translate3d(${frame.dx + frame.dir * frame.width}px, 0, 0)`;
       }
       if (nextScrim && !frame.edge) {
         nextScrim.style.transition = 'none';
@@ -153,8 +152,8 @@ export function useTabPagerGesture({
       if (cur) {
         cur.style.transition = tTransform;
         cur.style.transform = commit
-          ? `translate3d(${-s.dir * w}px, 0, 0) scale(0.976)`
-          : 'translate3d(0, 0, 0) scale(1)';
+          ? `translate3d(${-s.dir * w}px, 0, 0)`
+          : 'translate3d(0, 0, 0)';
       }
       if (curScrim) {
         curScrim.style.transition = tOpacity;
@@ -163,8 +162,8 @@ export function useTabPagerGesture({
       if (next && !s.edge) {
         next.style.transition = tTransform;
         next.style.transform = commit
-          ? 'translate3d(0, 0, 0) scale(1)'
-          : `translate3d(${s.dir * w}px, 0, 0) scale(0.976)`;
+          ? 'translate3d(0, 0, 0)'
+          : `translate3d(${s.dir * w}px, 0, 0)`;
       }
       if (nextScrim && !s.edge) {
         nextScrim.style.transition = tOpacity;
