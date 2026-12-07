@@ -1,7 +1,16 @@
 import type { ProcessCategory, WorkflowDraftTransition } from '@nodus/contracts';
 import { WORKFLOW_VALIDATORS_BY_CATEGORY, ui } from '@nodus/contracts';
 import type { LucideIcon } from 'lucide-react';
-import { AppWindow, Eye, ListFilter, ShieldCheck, UserCheck, Users, Workflow } from 'lucide-react';
+import {
+  AppWindow,
+  Eye,
+  ListFilter,
+  ShieldCheck,
+  SlidersHorizontal,
+  UserCheck,
+  Users,
+  Workflow,
+} from 'lucide-react';
 
 import { plural } from '../../../../../shared/lib/format.js';
 import { deciderSourcesOf } from '../../../model/transition-rules.js';
@@ -13,11 +22,12 @@ import { deciderSourcesOf } from '../../../model/transition-rules.js';
  * просмотр видимости, особых правил и окна), порядок — как в панели.
  */
 export type SettingsSection =
-  'roles' | 'deciders' | 'press' | 'conditions' | 'checks' | 'steps' | 'window';
+  'general' | 'roles' | 'deciders' | 'press' | 'conditions' | 'checks' | 'steps' | 'window';
 
 export type SettingsOwner = 'transition' | 'action';
 
 const TASK_TRANSITION: readonly SettingsSection[] = [
+  'general',
   'roles',
   'deciders',
   'press',
@@ -27,6 +37,7 @@ const TASK_TRANSITION: readonly SettingsSection[] = [
   'window',
 ];
 const LETTER_TRANSITION: readonly SettingsSection[] = [
+  'general',
   'roles',
   'press',
   'conditions',
@@ -35,6 +46,7 @@ const LETTER_TRANSITION: readonly SettingsSection[] = [
   'window',
 ];
 const TASK_ACTION: readonly SettingsSection[] = [
+  'general',
   'roles',
   'deciders',
   'conditions',
@@ -44,6 +56,7 @@ const TASK_ACTION: readonly SettingsSection[] = [
 ];
 /** У письма решающих нет — действие письма раздел не показывает. */
 const LETTER_ACTION: readonly SettingsSection[] = [
+  'general',
   'roles',
   'conditions',
   'checks',
@@ -51,8 +64,9 @@ const LETTER_ACTION: readonly SettingsSection[] = [
   'window',
 ];
 
-/** У проекта решающих и коллективного нажатия нет — только роли, условия, проверки, шаги и окно (#856). */
+/** У проекта решающих и коллективного нажатия нет — только основное, роли, условия, проверки, шаги и окно (#856). */
 const PROJECT_TRANSITION: readonly SettingsSection[] = [
+  'general',
   'roles',
   'conditions',
   'checks',
@@ -60,6 +74,7 @@ const PROJECT_TRANSITION: readonly SettingsSection[] = [
   'window',
 ];
 const PROJECT_ACTION: readonly SettingsSection[] = [
+  'general',
   'roles',
   'conditions',
   'checks',
@@ -77,6 +92,7 @@ export function sectionsOf(owner: SettingsOwner, category: ProcessCategory) {
 }
 
 export const SECTION_ICON: Record<SettingsSection, LucideIcon> = {
+  general: SlidersHorizontal,
   roles: Eye,
   deciders: UserCheck,
   press: Users,
@@ -89,6 +105,8 @@ export const SECTION_ICON: Record<SettingsSection, LucideIcon> = {
 export function sectionLabel(section: SettingsSection, owner: SettingsOwner): string {
   const p = ui.automation.panel;
   switch (section) {
+    case 'general':
+      return ui.automation.settings.general;
     case 'roles':
       return p.sectionWhoSees;
     case 'deciders':

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import type {
   CustomFieldModule,
   WorkflowDraftAction,
@@ -6,11 +7,13 @@ import type {
   WorkflowDraftTransition,
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 
 import type { RouteEditorTypeRef } from '../route-editor.js';
 
 import { SettingsSplitDialog } from '../../../../../shared/ui/settings-split-dialog.js';
 import { TransitionWindowBuilder } from '../window-builder/transition-window-builder.js';
+import { ElementGeneralSection } from './element-general-section.js';
 import {
   SECTION_ICON,
   sectionBadge,
@@ -49,6 +52,9 @@ export function ElementSettingsDialog({
   section,
   onSection,
   onClose,
+  creating = false,
+  onConfirmCreate,
+  onDelete,
 }: {
   target: SettingsTarget;
   document: WorkflowDraftDocument;
@@ -58,6 +64,12 @@ export function ElementSettingsDialog({
   section: SettingsSection;
   onSection: (section: SettingsSection) => void;
   onClose: () => void;
+  /** Режим создания нового действия: кнопки «Отмена» и «Создать» в футере. */
+  creating?: boolean;
+  /** Подтверждение создания нового действия (фиксация в черновике схемы). */
+  onConfirmCreate?: () => void;
+  /** Удаление существующего действия прямо из футера окна. */
+  onDelete?: () => void;
 }) {
   const [builderOpen, setBuilderOpen] = useState(false);
   const owner: SettingsOwner = target.kind;
@@ -90,12 +102,42 @@ export function ElementSettingsDialog({
   }
 
   const common = { scope, typeId: type.id, readOnly, category, kind: owner } as const;
+  const dialogTitle = creating
+    ? s.titleCreateAction
+    : `${owner === 'action' ? s.titleAction : s.titleTransition} «${element.name}»`;
+  const dialogSubtitle = creating
+    ? `${place} · ${s.subtitleCreateAction}`
+    : `${place} · ${readOnly ? s.subtitleReadOnly : s.subtitle}`;
+  const footerActions =
+    creating && onConfirmCreate ? (
+      <>
+        <Button type="button" variant="ghost" onClick={onClose}>
+          {ui.common.cancel}
+        </Button>
+        <Button type="button" disabled={!element.name.trim()} onClick={onConfirmCreate}>
+          {s.createActionSubmit}
+        </Button>
+      </>
+    ) : undefined;
+  const footerDanger =
+    !creating && !readOnly && onDelete ? (
+      <Button
+        type="button"
+        variant="ghost"
+        className="text-danger hover:bg-danger/10 hover:text-danger"
+        onClick={onDelete}
+      >
+        <Trash2 className="size-4" strokeWidth={1.75} />
+        {ui.automation.panel.deleteAction}
+      </Button>
+    ) : undefined;
+
   return (
     <SettingsSplitDialog
       size="wide"
       className="nokey"
-      title={`${owner === 'action' ? s.titleAction : s.titleTransition} «${element.name}»`}
-      subtitle={`${place} · ${readOnly ? s.subtitleReadOnly : s.subtitle}`}
+      title={dialogTitle}
+      subtitle={dialogSubtitle}
       sectionsLabel={s.sections}
       sections={sections.map((id) => ({
         id,
@@ -105,8 +147,19 @@ export function ElementSettingsDialog({
       }))}
       active={active}
       onActivate={(id) => onSection(id as SettingsSection)}
+      danger={footerDanger}
+      actions={footerActions}
       onClose={onClose}
     >
+      {active === 'general' ? (
+        <ElementGeneralSection
+          target={target}
+          document={doc}
+          readOnly={readOnly}
+          category={category}
+          autoFocusName={creating}
+        />
+      ) : null}
       {active === 'roles' ? (
         <RolesSection transition={element} readOnly={readOnly} category={category} kind={owner} />
       ) : null}

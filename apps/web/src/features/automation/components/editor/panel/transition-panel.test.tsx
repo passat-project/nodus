@@ -4,14 +4,15 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { WorkflowDraftDocument, WorkflowDraftTransition } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-const { patchTransition, setTransitionPrimary } = vi.hoisted(() => ({
+const { patchTransition, setTransitionPrimary, select } = vi.hoisted(() => ({
   patchTransition: vi.fn(),
   setTransitionPrimary: vi.fn(),
+  select: vi.fn(),
 }));
 
 vi.mock('../../../model/route-doc-store.js', () => ({
   useRouteDocStore: {
-    getState: () => ({ patchTransition, setTransitionPrimary }),
+    getState: () => ({ patchTransition, setTransitionPrimary, select }),
   },
 }));
 
@@ -59,21 +60,34 @@ describe('TransitionPanel: смысл кнопки и сводка шагов (#
     expect(sectionSummaries(noSteps, document).steps).toBe(ui.automation.steps.summaryEmpty);
   });
 
-  it('сегмент «служебная» пишет intent в документ', () => {
+  it('в правой панели только два режима показа, есть возврат к статусу и переход в «Дополнительно»', () => {
+    const onOpenSection = vi.fn();
     render(
       <TransitionPanel
         transition={transition}
         document={document}
         readOnly={false}
         autoFocusName={false}
-        onOpenSection={() => undefined}
+        onOpenSection={onOpenSection}
       />,
     );
 
+    // Только 2 режима: «Главная» и «Обычная», без «В «Ещё»» и без блока «Смысл кнопки».
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
     fireEvent.click(
-      screen.getByRole('radio', { name: ui.automation.panel.intentSegments.service }),
+      screen.getByRole('radio', { name: ui.automation.panel.displaySegments.button }),
     );
-    expect(patchTransition).toHaveBeenCalledWith('t1', { intent: 'service' });
+    expect(patchTransition).toHaveBeenCalledWith('t1', { display: 'button' });
+
+    // Кнопка возврата к исходному статусу.
+    fireEvent.click(
+      screen.getByRole('button', { name: new RegExp(ui.automation.panel.backToStage) }),
+    );
+    expect(select).toHaveBeenCalledWith({ kind: 'stage', id: 's1' });
+
+    // Строка «Дополнительно» открывает центральное окно на разделе «Основное».
+    fireEvent.click(screen.getByText(ui.automation.panel.advancedSection));
+    expect(onOpenSection).toHaveBeenCalledWith('general');
   });
 
   it('сводка «Кто жмёт» перечисляет все источники (#433)', () => {

@@ -8,8 +8,7 @@ import { Plus } from 'lucide-react';
 
 import { useRouteDocStore } from '../../../model/route-doc-store.js';
 import { AddTransitionPopover } from '../add-transition-popover.js';
-import { ProcessPreview } from '../process-preview.js';
-import { PanelAction, PanelField, SectionLink } from '../../../../../shared/ui/panel/panel-kit.js';
+import { PanelAction, SectionLink } from '../../../../../shared/ui/panel/panel-kit.js';
 import { ReorderButtons as Reorder } from './reorder-buttons.js';
 
 const bySortOrder = (a: WorkflowDraftTransition, b: WorkflowDraftTransition) =>
@@ -38,10 +37,8 @@ export function stageButtonsSummary(doc: WorkflowDraftDocument, stageId: string)
 }
 
 /**
- * Раздел «Кнопки из статуса» (переход внутрь из панели статуса): кнопки по
- * порядку в карточке (клик — панель кнопки, стрелки — порядок), добавление
- * перехода и «Как увидят в карточке задачи». Всё о кнопках статуса — в одном
- * месте, в корне панели — только сводка.
+ * Раздел «Кнопки из статуса» в панели статуса: кнопки по порядку (клик —
+ * панель кнопки, стрелки — порядок) и добавление нового перехода.
  */
 export function StageButtonsSection({
   stage,
@@ -59,49 +56,43 @@ export function StageButtonsSection({
   const mode = (t: WorkflowDraftTransition) => ui.automation.panel.displaySegments[t.display];
 
   return (
-    <>
-      <div className="flex min-w-0 flex-col">
-        {own.map((t, index) => (
-          <SectionLink
-            key={t.id}
-            title={t.name}
-            summary={`→ ${stageName(t.toStageId)} · ${mode(t)}`}
-            onClick={() => open(t.id)}
-            actions={
-              readOnly ? undefined : (
-                <Reorder
-                  index={index}
-                  count={own.length}
-                  onMove={(to) => store().moveTransition(t.id, to)}
-                />
-              )
-            }
-          />
-        ))}
-        {fromAny.map((t) => (
-          <SectionLink
-            key={t.id}
-            title={t.name}
-            summary={`→ ${stageName(t.toStageId)} · ${ui.automation.panel.fromAnyStatus} · ${mode(t)}`}
-            onClick={() => open(t.id)}
-          />
-        ))}
-        {own.length + fromAny.length === 0 ? (
-          <p className="py-2 text-sm text-muted-foreground">{ui.automation.panel.noButtons}</p>
-        ) : null}
-        {!readOnly ? (
-          <AddTransitionPopover
-            document={doc}
-            defaultFrom={stage.id}
-            onPick={(from, to) => store().addTransition(from, to)}
-            trigger={<PanelAction icon={Plus}>{ui.automation.addTransitionLabel}</PanelAction>}
-          />
-        ) : null}
-      </div>
-
-      <PanelField label={ui.automation.previewTitle}>
-        <ProcessPreview transitions={[...own, ...fromAny]} />
-      </PanelField>
-    </>
+    <div className="flex min-w-0 flex-col">
+      {own.map((t, index) => (
+        <SectionLink
+          key={t.id}
+          title={t.name}
+          summary={`→ ${stageName(t.toStageId)} · ${mode(t)}`}
+          onClick={() => open(t.id)}
+          actions={
+            readOnly ? undefined : (
+              <Reorder
+                index={index}
+                count={own.length}
+                onMove={(to) => store().moveTransition(t.id, to)}
+              />
+            )
+          }
+        />
+      ))}
+      {fromAny.map((t) => (
+        <SectionLink
+          key={t.id}
+          title={t.name}
+          summary={`→ ${stageName(t.toStageId)} · ${ui.automation.panel.fromAnyStatus} · ${mode(t)}`}
+          onClick={() => open(t.id)}
+        />
+      ))}
+      {own.length + fromAny.length === 0 ? (
+        <p className="py-2 text-sm text-muted-foreground">{ui.automation.panel.noButtons}</p>
+      ) : null}
+      {!readOnly ? (
+        <AddTransitionPopover
+          document={doc}
+          defaultFrom={stage.id}
+          onPick={(from, to) => store().addTransition(from, to)}
+          trigger={<PanelAction icon={Plus}>{ui.automation.addTransitionLabel}</PanelAction>}
+        />
+      ) : null}
+    </div>
   );
 }

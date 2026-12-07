@@ -42,8 +42,8 @@ const stage = {
   sortOrder: 0,
 } as unknown as WorkflowDraftStage;
 
-describe('StagePanel: отметка «Результат выдан» (#635)', () => {
-  it('тумблер ставит resultIssued в документ статуса', () => {
+describe('StagePanel: отметка «Результат выдан» и разгрузка в «Дополнительно» (#635, #856)', () => {
+  it('редкие флаги свёрнуты в «Дополнительно», тумблер ставит resultIssued', () => {
     render(
       <StagePanel
         stage={stage}
@@ -54,12 +54,18 @@ describe('StagePanel: отметка «Результат выдан» (#635)', 
       />,
     );
 
+    // По умолчанию блок свёрнут — «Как увидят в карточке» удалён.
+    expect(screen.queryByText(ui.automation.resultIssued)).toBeNull();
+    fireEvent.click(
+      screen.getByRole('button', { name: new RegExp(ui.automation.panel.advancedSection) }),
+    );
+
     const row = screen.getByText(ui.automation.resultIssued).closest('label')!;
     fireEvent.click(within(row).getByRole('switch'));
     expect(patchStage).toHaveBeenCalledWith('s1', { resultIssued: true });
   });
 
-  it('отметка включена — тумблер отражает документ', () => {
+  it('активная отметка видна в сводке «Дополнительно» и отражается тумблером', () => {
     render(
       <StagePanel
         stage={{ ...stage, resultIssued: true }}
@@ -69,7 +75,16 @@ describe('StagePanel: отметка «Результат выдан» (#635)', 
         autoFocusName={false}
       />,
     );
-    const row = screen.getByText(ui.automation.resultIssued).closest('label')!;
+    const toggleBtn = screen.getByRole('button', {
+      name: new RegExp(ui.automation.panel.advancedSection),
+    });
+    expect(toggleBtn.textContent).toContain(ui.automation.resultIssued);
+
+    fireEvent.click(toggleBtn);
+    const row = screen
+      .getAllByText(ui.automation.resultIssued)
+      .find((el) => el.closest('label'))!
+      .closest('label')!;
     const toggle = within(row).getByRole('switch');
     expect(toggle.getAttribute('data-state')).toBe('checked');
     expect(screen.getByText(ui.automation.resultIssuedHint)).toBeTruthy();

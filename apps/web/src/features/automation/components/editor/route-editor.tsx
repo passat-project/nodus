@@ -158,10 +158,20 @@ function RouteEditorInner({
   }, [baseline, doc.stages, type.isSystem]);
   // Живые типы/стадии/виды папок для проверок общей выборки (#635): мёртвая
   // ссылка ловится в редакторе теми же кодами, что и на публикации.
-  const conditionFacts = useConditionFacts(doc);
+  // Временный черновик создаваемого действия исключён до нажатия «Создать»,
+  // чтобы на фоне не мигали ошибки пустого окна и красная рамка статуса.
+  const creatingActionId = useRouteDocStore((s) => s.creatingAction?.id ?? null);
+  const checkedDoc = useMemo(
+    () =>
+      creatingActionId
+        ? { ...doc, actions: (doc.actions ?? []).filter((a) => a.id !== creatingActionId) }
+        : doc,
+    [doc, creatingActionId],
+  );
+  const conditionFacts = useConditionFacts(checkedDoc);
   const problems = useMemo(
     () =>
-      checkWorkflowDocument(doc, {
+      checkWorkflowDocument(checkedDoc, {
         customFields: customFieldFacts,
         category: type.category,
         definitions,
@@ -171,7 +181,7 @@ function RouteEditorInner({
         ...conditionFacts,
       }),
     [
-      doc,
+      checkedDoc,
       customFieldFacts,
       definitions,
       type.category,

@@ -9,7 +9,7 @@ import type {
 import { ui } from '@nodus/contracts';
 
 const store = vi.hoisted(() => ({
-  addAction: vi.fn(),
+  beginCreateAction: vi.fn(),
   removeAction: vi.fn(),
   moveAction: vi.fn(),
   select: vi.fn(),
@@ -81,16 +81,18 @@ describe('StageActionsSection (#633)', () => {
     expect(stageActions(doc(actions), S1).own.map((a) => a.id)).toEqual(['a1']);
   });
 
-  it('«Добавить действие» создаёт действие статуса; корзина удаляет', () => {
+  it('«Добавить действие» запускает создание в центральном окне; корзина удаляет', () => {
+    const onCreateAction = vi.fn();
     render(
       <StageActionsSection
         stage={stage}
         document={doc([action('a1', { name: 'Своё' })])}
         readOnly={false}
+        onCreateAction={onCreateAction}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: /Добавить действие/ }));
-    expect(store.addAction).toHaveBeenCalledWith(S1);
+    expect(onCreateAction).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: ui.automation.panel.deleteAction }));
     expect(store.removeAction).toHaveBeenCalledWith('a1');
