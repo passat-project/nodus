@@ -178,11 +178,11 @@ export function SignerField({
         onInteractOutside={(e) => {
           if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
         }}
-        className="max-h-[min(16rem,var(--radix-popover-content-available-height))] w-(--radix-popover-anchor-width) overflow-y-auto p-1"
+        className="flex max-h-(--radix-popover-content-available-height) w-(--radix-popover-anchor-width) flex-col overflow-hidden p-1"
       >
         {creating ? (
           <form
-            className="flex flex-col gap-2 p-1.5"
+            className="flex min-h-0 flex-col gap-2 overflow-y-auto p-1.5"
             onSubmit={(e) => {
               e.preventDefault();
               submitContact();
@@ -220,7 +220,7 @@ export function SignerField({
           <div
             role="listbox"
             aria-label={ui.letters.fields.signer}
-            className="max-h-60 overflow-y-auto"
+            className="max-h-60 min-h-0 overflow-y-auto"
           >
             {entries.map((entry, index) =>
               entry === 'create' ? (

@@ -124,12 +124,12 @@ export function EmployeeCombobox({
         // Фокус остаётся в поле ввода: без guard'а Radix переносил фокус в
         // список, и после первой буквы ввод уходил из поля (#768).
         onOpenAutoFocus={(event) => event.preventDefault()}
-        className="max-h-[min(15rem,var(--radix-popover-content-available-height))] w-(--radix-popover-trigger-width) overflow-hidden p-1"
+        className="flex max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width) flex-col overflow-hidden p-1"
         onPointerDown={() => {
           fromPointer.current = true;
         }}
       >
-        <div className="max-h-[min(15rem,var(--radix-popover-content-available-height))] overflow-y-auto">
+        <div className="max-h-60 min-h-0 overflow-y-auto">
           {filtered.length === 0 && (
             <span className="block px-2 py-1.5 text-xs text-muted-foreground">
               {ui.filters.notFound}

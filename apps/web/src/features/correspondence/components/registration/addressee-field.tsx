@@ -179,10 +179,15 @@ export function AddresseeField({
         onInteractOutside={(e) => {
           if (anchorRef.current?.contains(e.target as Node)) e.preventDefault();
         }}
-        className="max-h-[min(16rem,var(--radix-popover-content-available-height))] w-(--radix-popover-anchor-width) overflow-y-auto p-1"
+        className="flex max-h-(--radix-popover-content-available-height) w-(--radix-popover-anchor-width) flex-col overflow-hidden p-1"
       >
-        {/* Фиксированная высота зоны списка — поповер не прыгает при поиске. */}
-        <div ref={listRef} role="listbox" aria-label={ariaLabel} className="h-64 overflow-y-auto">
+        {/* Фиксированная высота зоны списка — поповер не прыгает при поиске; min-h-0 ужимает список на низких экранах. */}
+        <div
+          ref={listRef}
+          role="listbox"
+          aria-label={ariaLabel}
+          className="h-64 min-h-0 overflow-y-auto"
+        >
           {top.length > 0 ? <GroupTitle label={ui.letters.form.resolversGroup} /> : null}
           {top.map((user, index) => renderOption(user, index))}
           {rest.length > 0 ? <GroupTitle label={ui.letters.form.allEmployeesGroup} /> : null}
