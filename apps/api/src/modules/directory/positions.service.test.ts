@@ -257,12 +257,7 @@ describe('PositionsService', () => {
       await service.reassign('pos-1', { targetId: 'pos-2' }, 'admin-1');
 
       expect(positions.lockMany).toHaveBeenCalledWith(['pos-1', 'pos-2'], 'tx-handle');
-      expect(positions.reassignHolders).toHaveBeenCalledWith(
-        'pos-1',
-        'pos-2',
-        'management',
-        'tx-handle',
-      );
+      expect(positions.reassignHolders).toHaveBeenCalledWith('pos-1', 'pos-2', 'tx-handle');
       expect(eventBus.emit).toHaveBeenCalledWith(
         'tx-handle',
         'directory.position.updated',
