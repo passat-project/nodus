@@ -135,7 +135,7 @@ describe('WorkflowRulesService — состояния правил (#448)', () =
 });
 
 describe('WorkflowRulesService — имена записей журнала (#448)', () => {
-  it('отчёт шагов: имена видимых записей, чужие виды — без имени', async () => {
+  it('отчёт шагов: отдаёт только видимые смотрящему записи, скрытые и недоступные исключаются', async () => {
     const { service, tasks } = makeService([
       row({
         report: [
@@ -156,12 +156,9 @@ describe('WorkflowRulesService — имена записей журнала (#44
     const [run] = await service.runs(USER, WF, 'r1', { limit: 10 });
 
     expect(run?.recordName).toBe('Согласовать узел');
+    // Невидимые записи отчёта (`OTHER`, недоступная папка `NODE`) полностью скрываются — без утечки UUID.
     expect(run?.report[0]?.records).toEqual([
       { kind: 'task', id: RECORD, name: 'Согласовать узел' },
-      // Запись отчёта, которую смотрящий не видит, имени не раскрывает.
-      { kind: 'task', id: OTHER, name: null },
-      // Папка — не запись журнала: имя не резолвится вовсе.
-      { kind: 'node', id: NODE, name: null },
     ]);
     // Имена собираются и по отчёту шагов, а не только по самой записи.
     expect(tasks.refs).toHaveBeenCalledWith([RECORD, OTHER]);

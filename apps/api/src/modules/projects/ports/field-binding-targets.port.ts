@@ -17,6 +17,8 @@ export interface FieldBindingTarget {
   workflowId?: string;
   /** Идентификаторы показателей вида папки (`node_kinds.config.indicators`, #557). */
   indicatorIds?: readonly string[];
+  /** Привязка показателей реестрового источника `indicatorId → registryId` (для контроля прав). */
+  indicatorRegistryIds?: Readonly<Record<string, string>>;
 }
 
 export interface FieldBindingTargetReader {

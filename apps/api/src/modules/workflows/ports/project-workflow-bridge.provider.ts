@@ -1,17 +1,19 @@
 import { randomUUID } from 'node:crypto';
 
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
-import {
-  DEFAULT_TRANSITION_FORM,
-  type ProjectStage,
-  type StageColor,
-  type StageOutcome,
-  type TaskSystemState,
-} from '@nodus/contracts';
+import type { ProjectStage, StageColor, StageOutcome, TaskSystemState } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import {
+  CUSTOM_FIELD_REGISTRY,
+  type CustomFieldRegistry,
+} from '../../custom-fields/ports/custom-field-registry.port.js';
+import {
+  FIELD_BINDING_TARGET_READER,
+  type FieldBindingTargetReader,
+} from '../../projects/ports/field-binding-targets.port.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 import {
   REGISTRY_READER,
@@ -23,6 +25,7 @@ import {
 } from '../workflow/editor/publish-registry-checks.js';
 import { WorkflowRepository } from '../workflow/workflow.repository.js';
 import {
+  buildSimpleProjectWorkflowSeed,
   remapBridgeJsonIds,
   remapBridgeLayout,
   remapBridgeRules,
@@ -33,13 +36,6 @@ import type {
   ProjectWorkflowBridge,
   ProjectWorkflowStage,
 } from './project-workflow-bridge.port.js';
-
-/** Правило доступа по умолчанию для простого маршрута проекта: руководитель и помощники. */
-const DEFAULT_PROJECT_TRANSITION_RULES = {
-  conditions: [{ kind: 'role_in', roles: ['manager', 'assistant'] }],
-  validators: [],
-  steps: [],
-} as const;
 
 /**
  * Реализация моста `PROJECT_WORKFLOW_BRIDGE` (#856): все чтения и записи
@@ -53,94 +49,24 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
     @Optional()
     @Inject(forwardRef(() => REGISTRY_READER))
     private readonly registries?: RegistryReader,
+    @Optional()
+    @Inject(forwardRef(() => CUSTOM_FIELD_REGISTRY))
+    private readonly customFields?: CustomFieldRegistry,
+    @Optional()
+    @Inject(FIELD_BINDING_TARGET_READER)
+    private readonly nodeKinds?: FieldBindingTargetReader,
   ) {}
 
   async createSimpleProjectWorkflow(
     tx: TransactionClient,
     name: string,
   ): Promise<{ workflowId: string; initialStageId: string }> {
-    const now = new Date();
     const workflowId = randomUUID();
-    const activeStageId = randomUUID();
-    const closedStageId = randomUUID();
-
-    await tx.workflow.create({
-      data: {
-        id: workflowId,
-        code: null,
-        name,
-        kind: 'project',
-        isSystem: false,
-        isTemplate: false,
-        version: 1,
-        publishedAt: now,
-        catalogRevision: 0,
-        layout: {},
-        rules: [],
-      },
-    });
-
-    await tx.workflowStage.createMany({
-      data: [
-        {
-          id: activeStageId,
-          workflowId,
-          code: null,
-          name: 'Действует',
-          color: 'info',
-          sortOrder: 0,
-          systemState: 'active',
-          outcome: null,
-          resultIssued: false,
-          isInitial: true,
-        },
-        {
-          id: closedStageId,
-          workflowId,
-          code: null,
-          name: 'Завершён',
-          color: 'success',
-          sortOrder: 1,
-          systemState: 'closed',
-          outcome: 'success',
-          resultIssued: false,
-          isInitial: false,
-        },
-      ],
-    });
-
-    await tx.workflowTransition.createMany({
-      data: [
-        {
-          id: randomUUID(),
-          workflowId,
-          code: null,
-          name: 'Завершить',
-          fromStageId: activeStageId,
-          toStageId: closedStageId,
-          display: 'primary',
-          intent: 'action',
-          sortOrder: 0,
-          rules: DEFAULT_PROJECT_TRANSITION_RULES as unknown as Prisma.InputJsonValue,
-          form: DEFAULT_TRANSITION_FORM as unknown as Prisma.InputJsonValue,
-        },
-        {
-          id: randomUUID(),
-          workflowId,
-          code: null,
-          name: 'Вернуть в работу',
-          fromStageId: closedStageId,
-          toStageId: activeStageId,
-          display: 'button',
-          intent: 'service',
-          sortOrder: 0,
-          rules: DEFAULT_PROJECT_TRANSITION_RULES as unknown as Prisma.InputJsonValue,
-          form: DEFAULT_TRANSITION_FORM as unknown as Prisma.InputJsonValue,
-        },
-      ],
-    });
-
-    return { workflowId, initialStageId: activeStageId };
+    const seed = buildSimpleProjectWorkflowSeed(workflowId, name, new Date());
+    await tx.workflow.create({ data: seed.workflow });
+    await tx.workflowStage.createMany({ data: seed.stages });
+    await tx.workflowTransition.createMany({ data: seed.transitions });
+    return { workflowId, initialStageId: seed.activeStageId };
   }
 
   async copyProjectWorkflow(
@@ -164,7 +90,10 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
         actions: loaded.actions as never,
         rules: (Array.isArray(meta.rules) ? meta.rules : []) as never,
       });
-      await assertProjectEditorRegistryAccess(this.registries, refs, actor, tx);
+      await assertProjectEditorRegistryAccess(this.registries, refs, actor, tx, {
+        customFields: this.customFields,
+        nodeKinds: this.nodeKinds,
+      });
     }
 
     const now = new Date();

@@ -5,10 +5,12 @@ import {
   Get,
   HttpCode,
   Inject,
+  Optional,
   Param,
   Patch,
   Post,
   Query,
+  forwardRef,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -55,6 +57,7 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
+import { REGISTRY_READER, type RegistryReader } from '../registries/ports/registry-reader.port.js';
 import {
   PROJECT_WORKFLOW_BRIDGE,
   type ProjectWorkflowBridge,
@@ -93,6 +96,9 @@ export class ProjectCatalogsController {
     private readonly eventBus: EventBus,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Inject(PROJECT_WORKFLOW_BRIDGE) private readonly workflowBridge: ProjectWorkflowBridge,
+    @Optional()
+    @Inject(forwardRef(() => REGISTRY_READER))
+    private readonly registries?: RegistryReader,
   ) {}
 
   // ===== Типы проектов («Автоматизация», Р6) =====
@@ -140,6 +146,7 @@ export class ProjectCatalogsController {
           registry: this.customFields,
           eventBus: this.eventBus,
           workflowBridge: this.workflowBridge,
+          registries: this.registries,
         },
         tx,
         dto,

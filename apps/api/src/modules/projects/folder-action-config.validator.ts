@@ -8,7 +8,13 @@ import {
 
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
+import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
 import type { RegistryReader } from '../registries/ports/registry-reader.port.js';
+import {
+  collectFormulaRegistryLookupIds,
+  collectWhereIndicatorIds,
+  refFieldIdOfSubject,
+} from '../../core/lists/registry-ast.helper.js';
 import type { ProjectActor } from './ports/project-reader.port.js';
 
 /**
@@ -87,41 +93,75 @@ export async function assertNodeKindRegistriesAllowed(
   cfg: {
     actions?: readonly FolderActionDef[];
     indicators?: readonly FolderIndicatorDef[];
+    existingIndicators?: readonly FolderIndicatorDef[];
+    customFields?: CustomFieldRegistry;
+    sourceBindingPlaceId?: string;
   },
   actor?: ProjectActor,
 ): Promise<void> {
   if (!registries) return;
   const checks: { registryId: string; action: 'create' | 'view' }[] = [];
+  const refFieldIds = new Set<string>();
+  const indIds = new Set<string>();
+  const formulaRegIds = new Set<string>();
+  const inspectSubject = (subject: unknown, where: unknown): void => {
+    collectWhereIndicatorIds(where, indIds);
+    const refFid = refFieldIdOfSubject(subject);
+    if (refFid) refFieldIds.add(refFid);
+    if (
+      subject &&
+      typeof subject === 'object' &&
+      (subject as { kind?: unknown }).kind === 'registry_rows' &&
+      typeof (subject as { registryId?: unknown }).registryId === 'string'
+    ) {
+      checks.push({ registryId: (subject as { registryId: string }).registryId, action: 'view' });
+    }
+  };
   for (const action of cfg.actions ?? []) {
     for (const cond of action.rules.conditions ?? []) {
-      if (cond.kind === 'records' && cond.query.subject.kind === 'registry_rows') {
-        checks.push({ registryId: cond.query.subject.registryId, action: 'view' });
-      }
+      if (cond.kind === 'records') inspectSubject(cond.query.subject, cond.query.where);
     }
     for (const val of action.rules.validators ?? []) {
-      if (val.kind === 'records' && val.query.subject.kind === 'registry_rows') {
-        checks.push({ registryId: val.query.subject.registryId, action: 'view' });
-      }
+      if (val.kind === 'records') inspectSubject(val.query.subject, val.query.where);
     }
     for (const step of action.rules.steps) {
       if (step.kind === 'add_registry_row') {
         checks.push({ registryId: step.registryId, action: 'create' });
       }
-      if (
-        'condition' in step &&
-        step.condition &&
-        step.condition.kind === 'records' &&
-        step.condition.query.subject.kind === 'registry_rows'
-      ) {
-        checks.push({ registryId: step.condition.query.subject.registryId, action: 'view' });
+      if ('condition' in step && step.condition && step.condition.kind === 'records') {
+        inspectSubject(step.condition.query.subject, step.condition.query.where);
       }
     }
   }
+  const allIndicators = [...(cfg.existingIndicators ?? []), ...(cfg.indicators ?? [])];
   for (const ind of cfg.indicators ?? []) {
     if (ind.source.kind === 'registry_rows') {
       checks.push({ registryId: ind.source.registryId, action: 'view' });
     }
   }
+  for (const ind of allIndicators) {
+    if (indIds.has(ind.id) && ind.source.kind === 'registry_rows') {
+      checks.push({ registryId: ind.source.registryId, action: 'view' });
+    }
+  }
+  collectFormulaRegistryLookupIds(cfg.actions, formulaRegIds);
+  collectFormulaRegistryLookupIds(cfg.indicators, formulaRegIds);
+  if (cfg.customFields && (refFieldIds.size > 0 || cfg.sourceBindingPlaceId)) {
+    const defs = await cfg.customFields.definitions({}, tx);
+    for (const def of defs) {
+      if (refFieldIds.has(def.id) && def.type === 'registry_row') {
+        const regId = (def.settings as { registryId?: unknown } | null)?.registryId;
+        if (typeof regId === 'string') formulaRegIds.add(regId);
+      }
+      if (cfg.sourceBindingPlaceId && def.bindingFormulas?.[cfg.sourceBindingPlaceId]) {
+        collectFormulaRegistryLookupIds(
+          def.bindingFormulas[cfg.sourceBindingPlaceId],
+          formulaRegIds,
+        );
+      }
+    }
+  }
+  for (const regId of formulaRegIds) checks.push({ registryId: regId, action: 'view' });
   if (checks.length === 0) return;
   const restricted = actor !== undefined && !actor.permissions.includes(Permission.WORKFLOW_MANAGE);
   const seen = new Set<string>();

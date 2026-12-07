@@ -70,14 +70,17 @@ export class NodeKindsService {
       if (await this.kinds.nameTaken(dto.name, null, tx)) throw nameTaken(dto.name);
       if (source) {
         await this.assertForm(tx, source.form);
-        if (source.actions?.length || source.indicators?.length) {
-          await assertNodeKindRegistriesAllowed(
-            this.registries,
-            tx,
-            { actions: source.actions, indicators: source.indicators },
-            actorObj,
-          );
-        }
+        await assertNodeKindRegistriesAllowed(
+          this.registries,
+          tx,
+          {
+            actions: source.actions,
+            indicators: source.indicators,
+            customFields: this.registry,
+            sourceBindingPlaceId: source.id,
+          },
+          actorObj,
+        );
       }
       const created = await this.kinds.create(tx, {
         name: dto.name,
@@ -158,7 +161,12 @@ export class NodeKindsService {
         await assertNodeKindRegistriesAllowed(
           this.registries,
           tx,
-          { actions: dto.actions, indicators: dto.indicators },
+          {
+            actions: dto.actions,
+            indicators: dto.indicators,
+            existingIndicators: current.indicators,
+            customFields: this.registry,
+          },
           actorObj,
         );
       }

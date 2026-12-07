@@ -42,7 +42,13 @@ describe('FieldBindingTargetsProvider (Р3 #631)', () => {
   it('виды папок — тот же контракт; архивные включаются', async () => {
     const { provider, prisma } = make();
     expect(await provider.nodeKinds()).toEqual([
-      { id: 'nk-1', name: 'Комплект', archived: false, indicatorIds: [] },
+      {
+        id: 'nk-1',
+        name: 'Комплект',
+        archived: false,
+        indicatorIds: [],
+        indicatorRegistryIds: {},
+      },
     ]);
     expect(prisma.nodeKind.findMany).toHaveBeenCalledWith({
       select: { id: true, name: true, archivedAt: true, config: true },

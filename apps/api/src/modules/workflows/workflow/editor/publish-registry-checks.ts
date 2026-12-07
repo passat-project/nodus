@@ -11,8 +11,16 @@ import {
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../../core/errors/domain-exception.js';
+import type { CustomFieldRegistry } from '../../../custom-fields/ports/custom-field-registry.port.js';
+import type { FieldBindingTargetReader } from '../../../projects/ports/field-binding-targets.port.js';
 import type { ProjectActor } from '../../../projects/ports/project-reader.port.js';
 import type { RegistryReader } from '../../../registries/ports/registry-reader.port.js';
+import {
+  collectFormulaRegistryLookupIds,
+  collectWhereIndicatorIds,
+  refFieldIdOfSubject,
+  stepsMutateExternalRefField,
+} from '../../../../core/lists/registry-ast.helper.js';
 
 interface RegistryStepRef {
   kind: 'add_registry_row' | 'update_registry_row' | 'delete_registry_row';
@@ -32,7 +40,7 @@ const STEP_REGISTRY_ACTION: Record<RegistryStepRef['kind'], 'create' | 'edit' | 
   delete_registry_row: 'delete',
 };
 
-/** Собирает все ссылки на реестры (шаги записи, триггеры правил, выборки `records` в условиях и проверках). */
+/** Собирает все ссылки на реестры, `ref_field`, показатели `ind.*`, ВПР и кросс-записные мутации. */
 export function collectWorkflowRegistryRefs(source: {
   transitions: readonly {
     id: string;
@@ -56,22 +64,49 @@ export function collectWorkflowRegistryRefs(source: {
     conditions?: readonly WorkflowCondition[];
     steps?: readonly WorkflowStep[];
   }[];
+  creation?: unknown;
 }): {
   stepRefs: RegistryStepRef[];
   ruleRefs: { registryId: string; ruleId: string }[];
   viewRefs: RegistryViewRef[];
+  refFieldIds: Set<string>;
+  indicatorIds: Set<string>;
+  formulaRegistryIds: Set<string>;
+  hasExternalRefMutation: boolean;
 } {
   const stepRefs: RegistryStepRef[] = [];
   const ruleRefs: { registryId: string; ruleId: string }[] = [];
   const viewRefs: RegistryViewRef[] = [];
+  const refFieldIds = new Set<string>();
+  const indicatorIds = new Set<string>();
+  const formulaRegistryIds = new Set<string>();
+  let hasExternalRefMutation = false;
+
+  const inspectSubject = (
+    subject: unknown,
+    where: unknown,
+    owner: RegistryStepRef['owner'],
+  ): void => {
+    collectWhereIndicatorIds(where, indicatorIds);
+    const refFid = refFieldIdOfSubject(subject);
+    if (refFid) refFieldIds.add(refFid);
+    if (
+      subject &&
+      typeof subject === 'object' &&
+      (subject as { kind?: unknown }).kind === 'registry_rows' &&
+      typeof (subject as { registryId?: unknown }).registryId === 'string'
+    ) {
+      viewRefs.push({ registryId: (subject as { registryId: string }).registryId, owner });
+    }
+  };
 
   const collectConditions = (
     conditions: readonly WorkflowCondition[] | undefined,
     owner: RegistryStepRef['owner'],
   ): void => {
     for (const cond of conditions ?? []) {
-      if (cond.kind === 'records' && cond.query.subject.kind === 'registry_rows') {
-        viewRefs.push({ registryId: cond.query.subject.registryId, owner });
+      if (cond.kind === 'records') {
+        inspectSubject(cond.query.subject, cond.query.where, owner);
       }
     }
   };
@@ -81,8 +116,8 @@ export function collectWorkflowRegistryRefs(source: {
     owner: RegistryStepRef['owner'],
   ): void => {
     for (const val of validators ?? []) {
-      if (val.kind === 'records' && val.query.subject.kind === 'registry_rows') {
-        viewRefs.push({ registryId: val.query.subject.registryId, owner });
+      if (val.kind === 'records') {
+        inspectSubject(val.query.subject, val.query.where, owner);
       }
     }
   };
@@ -91,14 +126,13 @@ export function collectWorkflowRegistryRefs(source: {
     steps: readonly WorkflowStep[] | undefined,
     owner: RegistryStepRef['owner'],
   ): void => {
+    if (stepsMutateExternalRefField(steps)) hasExternalRefMutation = true;
     for (const step of steps ?? []) {
       if ('condition' in step && step.condition) {
         collectConditions([step.condition as WorkflowCondition], owner);
       }
       if (step.kind === 'for_each') {
-        if (step.target.subject.kind === 'registry_rows') {
-          viewRefs.push({ registryId: step.target.subject.registryId, owner });
-        }
+        inspectSubject(step.target.subject, step.target.where, owner);
         collectSteps(step.steps, owner);
       } else if (
         step.kind === 'add_registry_row' ||
@@ -135,19 +169,32 @@ export function collectWorkflowRegistryRefs(source: {
       ruleRefs.push({ registryId: r.event.registryId, ruleId: r.id });
     }
   }
-  return { stepRefs, ruleRefs, viewRefs };
+  // Собираем все `registry_lookup` (ВПР) во всех формулах документа (условия, проверки, шаги, окна).
+  collectFormulaRegistryLookupIds(source, formulaRegistryIds);
+
+  return {
+    stepRefs,
+    ruleRefs,
+    viewRefs,
+    refFieldIds,
+    indicatorIds,
+    formulaRegistryIds,
+    hasExternalRefMutation,
+  };
 }
 
 /**
- * Проверяет права редактора маршрута проекта без `workflow.manage` на все триггеры,
- * шаги записи и выборки `records` по реестрам (используется при публикации и при
- * копировании типа проекта, #856).
+ * Проверяет права редактора маршрута проекта без `workflow.manage`:
+ * - запрет триггеров `registry_row_*` и кросс-записных мутирующих шагов по `ref_field`;
+ * - контроль прав на реестры в шагах, `records`-выборках, `ref_field` (`registry_row`),
+ *   показателях `ind.<id>` и формулах `registry_lookup` (ВПР).
  */
 export async function assertProjectEditorRegistryAccess(
   registries: RegistryReader | undefined,
   refs: ReturnType<typeof collectWorkflowRegistryRefs>,
   actor: ProjectActor,
   tx: TransactionClient,
+  deps?: { customFields?: CustomFieldRegistry; nodeKinds?: FieldBindingTargetReader },
 ): Promise<void> {
   if (actor.permissions.includes(Permission.WORKFLOW_MANAGE)) return;
   if (refs.ruleRefs.length > 0) {
@@ -155,7 +202,32 @@ export async function assertProjectEditorRegistryAccess(
       'Registry triggers in project workflows require workflow.manage permission',
     );
   }
+  if (refs.hasExternalRefMutation) {
+    throw DomainException.forbidden(
+      'Cross-record ref_field mutations in project workflows require workflow.manage permission',
+    );
+  }
   if (!registries) return;
+
+  const extraViewIds = new Set<string>(refs.formulaRegistryIds);
+  if (refs.refFieldIds.size > 0 && deps?.customFields) {
+    const defs = await deps.customFields.definitions({}, tx);
+    for (const def of defs) {
+      if (!refs.refFieldIds.has(def.id) || def.type !== 'registry_row') continue;
+      const regId = (def.settings as { registryId?: unknown } | null)?.registryId;
+      if (typeof regId === 'string') extraViewIds.add(regId);
+    }
+  }
+  if (refs.indicatorIds.size > 0 && deps?.nodeKinds) {
+    const kinds = await deps.nodeKinds.nodeKinds();
+    for (const kind of kinds) {
+      for (const indId of refs.indicatorIds) {
+        const regId = kind.indicatorRegistryIds?.[indId];
+        if (regId) extraViewIds.add(regId);
+      }
+    }
+  }
+
   const checked = new Set<string>();
   const requireAction = async (
     registryId: string,
@@ -178,27 +250,33 @@ export async function assertProjectEditorRegistryAccess(
   for (const ref of refs.viewRefs) {
     await requireAction(ref.registryId, 'view');
   }
+  for (const regId of extraViewIds) {
+    await requireAction(regId, 'view');
+  }
 }
 
 /**
- * Серверная проверка ссылок на реестры при публикации маршрута (#636, #856):
- * - реестр в шагах `add/update/delete_registry_row`, выборках `records` и правилах
- *   `registry_row_*` должен существовать и быть активным (не архивным);
- * - при публикации маршрута проекта без `workflow.manage` (только `project.setup.manage`):
- *   триггеры `registry_row_*` запрещены (403), а для каждого шага и выборки `records`
- *   требуется право на целевой реестр (иначе 403 без раскрытия закрытого реестра).
+ * Серверная проверка ссылок на реестры при публикации маршрута (#636, #856).
  */
 export async function checkWorkflowRegistries(
   registries: RegistryReader | undefined,
   document: WorkflowDocument,
   tx: TransactionClient,
-  opts?: { category?: ProcessCategory; actor?: ProjectActor },
+  opts?: {
+    category?: ProcessCategory;
+    actor?: ProjectActor;
+    customFields?: CustomFieldRegistry;
+    nodeKinds?: FieldBindingTargetReader;
+  },
 ): Promise<WorkflowProblem[]> {
   if (!registries) return [];
 
   const refs = collectWorkflowRegistryRefs(document);
   if (opts?.category === 'project' && opts.actor !== undefined) {
-    await assertProjectEditorRegistryAccess(registries, refs, opts.actor, tx);
+    await assertProjectEditorRegistryAccess(registries, refs, opts.actor, tx, {
+      customFields: opts.customFields,
+      nodeKinds: opts.nodeKinds,
+    });
   }
 
   const allIds = [

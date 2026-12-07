@@ -244,42 +244,61 @@ export class RuleEventWriter {
     });
   }
 
-  /** Событие папки: правила вида из документов всех опубликованных маршрутов,
-   *  одно задание на маршрут (ключ задания — `маршрут × папка × событие`). */
+  /**
+   * Событие папки (#448/#856): выбираем правила ТОЛЬКО из опубликованного маршрута
+   * проекта, которому принадлежит эта папка (изоляция между типами проектов и
+   * защита чужих/секретных проектов от кросс-маршрутного вмешательства).
+   */
   private async writeNode(
     event: DomainEvent<Record<string, unknown>>,
     facts: NodeEventFacts,
   ): Promise<void> {
-    const kindId = facts.kindId ?? (await this.nodeKindOf(facts.nodeId));
-    if (!kindId) return;
-    const candidates = await this.repo.rulesForNodeKind(kindId);
-    const byWorkflow = new Map<string, string[]>();
-    for (const { workflowId, rule } of candidates) {
-      if (rule.enabled === false) continue;
-      if (!nodeEventMatches(rule.event, kindId, facts)) continue;
-      const ruleIds = byWorkflow.get(workflowId);
-      if (ruleIds) ruleIds.push(rule.id);
-      else byWorkflow.set(workflowId, [rule.id]);
-    }
-    await this.queue.enqueue(
-      [...byWorkflow].map(([workflowId, ruleIds]) => ({
+    const payloadProjectId = str(event.payload.projectId);
+    const node = !facts.kindId || !payloadProjectId ? await this.nodeHostOf(facts.nodeId) : null;
+    const kindId = facts.kindId ?? node?.kindId ?? null;
+    const projectId = payloadProjectId ?? node?.projectId ?? null;
+    if (!kindId || !projectId) return;
+    const workflowId = await this.projectWorkflowIdOf(projectId);
+    if (!workflowId) return;
+    const rules = await this.repo.publishedRules(workflowId);
+    const ruleIds = rules
+      .filter((rule) => rule.enabled !== false && nodeEventMatches(rule.event, kindId, facts))
+      .map((rule) => rule.id);
+    if (ruleIds.length === 0) return;
+    await this.queue.enqueue([
+      {
         workflowId,
         ruleIds,
         recordKind: 'node' as const,
         recordId: facts.nodeId,
         eventId: event.id,
-      })),
-    );
+      },
+    ]);
   }
 
-  /** Вид папки, если событие его не несёт (правка без смены вида): читается
-   *  портом общей выборки (`self`) — чужих таблиц модуль не читает (I3). */
-  private async nodeKindOf(nodeId: string): Promise<string | null> {
+  /** Вид и проект папки читаются портом общей выборки (`self`) без чтения чужих таблиц (I3). */
+  private async nodeHostOf(
+    nodeId: string,
+  ): Promise<{ kindId: string | null; projectId: string | null } | null> {
     const { records } = await this.records.selection(
       { kind: 'node', id: nodeId },
       { kind: 'self' },
     );
-    return records[0]?.typeId ?? null;
+    const rec = records[0];
+    if (!rec) return null;
+    return { kindId: rec.typeId ?? null, projectId: rec.projectId ?? null };
+  }
+
+  /** Маршрут проекта по `projectId` через порт общей выборки + справочник типов проектов (I3). */
+  private async projectWorkflowIdOf(projectId: string): Promise<string | null> {
+    const { records } = await this.records.selection(
+      { kind: 'project', id: projectId },
+      { kind: 'self' },
+    );
+    const typeId = records[0]?.typeId;
+    if (!typeId || typeof this.bindingTargets?.projectTypes !== 'function') return null;
+    const projectTypes = await this.bindingTargets.projectTypes();
+    return projectTypes.find((t) => t.id === typeId)?.workflowId ?? null;
   }
 
   /** Событие строки реестра (#636): ищем правила указанного вида (`created`/`updated`/`deleted`)

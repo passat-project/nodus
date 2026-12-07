@@ -178,15 +178,30 @@ export class ProjectsRepository {
     };
   }
 
-  /** Число проектов в каждой из указанных стадий (диалог публикации маршрута, #856). */
+  /**
+   * Число проектов в каждой из указанных стадий (диалог публикации маршрута, #856).
+   * Если передан `visibleForUserId` (пользователь без `project.view_secret`), считаются
+   * только открытые проекты и секретные проекты, где он участвует.
+   */
   async countByStages(
     stageIds: readonly string[],
     tx?: TransactionClient,
+    visibleForUserId?: string,
   ): Promise<Record<string, number>> {
     if (stageIds.length === 0) return {};
     const rows = await (tx ?? this.prisma).project.groupBy({
       by: ['stageId'],
-      where: { stageId: { in: [...new Set(stageIds)] } },
+      where: {
+        stageId: { in: [...new Set(stageIds)] },
+        ...(visibleForUserId
+          ? {
+              OR: [
+                { visibility: 'open' },
+                { participants: { some: { userId: visibleForUserId } } },
+              ],
+            }
+          : {}),
+      },
       _count: { _all: true },
     });
     const counts: Record<string, number> = {};

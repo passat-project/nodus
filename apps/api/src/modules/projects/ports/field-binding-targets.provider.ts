@@ -31,11 +31,20 @@ export class FieldBindingTargetsProvider implements FieldBindingTargetReader {
       select: { id: true, name: true, archivedAt: true, config: true },
       orderBy: { name: 'asc' },
     });
-    return rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      archived: row.archivedAt !== null,
-      indicatorIds: normalizeNodeKindConfig(row.config).indicators.map((i) => i.id),
-    }));
+    return rows.map((row) => {
+      const indicators = normalizeNodeKindConfig(row.config).indicators;
+      const indicatorRegistryIds: Record<string, string> = {};
+      for (const ind of indicators) {
+        if (ind.source.kind === 'registry_rows')
+          indicatorRegistryIds[ind.id] = ind.source.registryId;
+      }
+      return {
+        id: row.id,
+        name: row.name,
+        archived: row.archivedAt !== null,
+        indicatorIds: indicators.map((i) => i.id),
+        indicatorRegistryIds,
+      };
+    });
   }
 }

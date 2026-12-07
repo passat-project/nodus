@@ -1,7 +1,20 @@
 import { randomUUID } from 'node:crypto';
-import type { StageColor, StageOutcome, TaskSystemState } from '@nodus/contracts';
+import {
+  DEFAULT_TRANSITION_FORM,
+  type StageColor,
+  type StageOutcome,
+  type TaskSystemState,
+} from '@nodus/contracts';
 
+import type { Prisma } from '../../../generated/prisma/client.js';
 import type { ProjectWorkflowStage } from './project-workflow-bridge.port.js';
+
+/** Правило доступа по умолчанию для простого маршрута проекта: руководитель и помощники. */
+const DEFAULT_PROJECT_TRANSITION_RULES = {
+  conditions: [{ kind: 'role_in', roles: ['manager', 'assistant'] }],
+  validators: [],
+  steps: [],
+} as const;
 
 /** Минимальная строка таблицы `workflow_stages` для маппинга в DTO моста проектов. */
 export interface BridgeStageRow {
@@ -95,4 +108,80 @@ export function remapBridgeRules(
     >;
     return { ...remapped, id: randomUUID() };
   });
+}
+
+/** Собирает стартовый набор записей для простого маршрута проекта («Действует» → «Завершён», #856). */
+export function buildSimpleProjectWorkflowSeed(workflowId: string, name: string, now: Date) {
+  const activeStageId = randomUUID();
+  const closedStageId = randomUUID();
+  return {
+    activeStageId,
+    workflow: {
+      id: workflowId,
+      code: null,
+      name,
+      kind: 'project',
+      isSystem: false,
+      isTemplate: false,
+      version: 1,
+      publishedAt: now,
+      catalogRevision: 0,
+      layout: {},
+      rules: [],
+    },
+    stages: [
+      {
+        id: activeStageId,
+        workflowId,
+        code: null,
+        name: 'Действует',
+        color: 'info',
+        sortOrder: 0,
+        systemState: 'active',
+        outcome: null,
+        resultIssued: false,
+        isInitial: true,
+      },
+      {
+        id: closedStageId,
+        workflowId,
+        code: null,
+        name: 'Завершён',
+        color: 'success',
+        sortOrder: 1,
+        systemState: 'closed',
+        outcome: 'success',
+        resultIssued: false,
+        isInitial: false,
+      },
+    ],
+    transitions: [
+      {
+        id: randomUUID(),
+        workflowId,
+        code: null,
+        name: 'Завершить',
+        fromStageId: activeStageId,
+        toStageId: closedStageId,
+        display: 'primary',
+        intent: 'action',
+        sortOrder: 0,
+        rules: DEFAULT_PROJECT_TRANSITION_RULES as unknown as Prisma.InputJsonValue,
+        form: DEFAULT_TRANSITION_FORM as unknown as Prisma.InputJsonValue,
+      },
+      {
+        id: randomUUID(),
+        workflowId,
+        code: null,
+        name: 'Вернуть в работу',
+        fromStageId: closedStageId,
+        toStageId: activeStageId,
+        display: 'button',
+        intent: 'service',
+        sortOrder: 0,
+        rules: DEFAULT_PROJECT_TRANSITION_RULES as unknown as Prisma.InputJsonValue,
+        form: DEFAULT_TRANSITION_FORM as unknown as Prisma.InputJsonValue,
+      },
+    ],
+  };
 }

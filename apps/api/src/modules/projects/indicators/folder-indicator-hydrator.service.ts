@@ -83,10 +83,19 @@ export class FolderIndicatorHydratorService {
   }
 
   /** Снять чувствительные детали `actions` (`override`/`deciders`/`steps`) и скрытые
-   *  показатели реестров из каталога видов для пользователей без `project.setup.manage`. */
+   *  показатели реестров из каталога видов: показатели закрытых реестров скрываются
+   *  также от пользователей с `project.setup.manage` без `workflow.manage`. */
   async sanitizeKindsForUser(user: AuthUser, kinds: readonly NodeKind[]): Promise<NodeKind[]> {
-    if (user.permissions.includes(Permission.PROJECT_SETUP_MANAGE)) return [...kinds];
+    const canManageSetup = user.permissions.includes(Permission.PROJECT_SETUP_MANAGE);
+    const canManageWorkflow = user.permissions.includes(Permission.WORKFLOW_MANAGE);
+    if (canManageSetup && canManageWorkflow) return [...kinds];
     const hidden = await this.hiddenIndicatorIds(user, kinds);
+    if (canManageSetup) {
+      return kinds.map((kind) => ({
+        ...kind,
+        indicators: (kind.indicators ?? []).filter((ind) => !hidden.has(ind.id)),
+      }));
+    }
     return kinds.map((kind) => ({
       ...kind,
       indicators: (kind.indicators ?? []).filter((ind) => !hidden.has(ind.id)),

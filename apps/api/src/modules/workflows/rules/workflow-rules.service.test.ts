@@ -34,10 +34,13 @@ const stepReason = (details: Record<string, unknown>) => ({
   details: { step: '1', stepKind: 'transition', reason: 'blocked', ...details },
 });
 
-function makeService(rows: RuleRunRow[], visible: readonly string[] = []) {
+function makeService(rows: RuleRunRow[], visible: readonly string[] = [RECORD]) {
   const repo = { runs: vi.fn(async () => rows) };
   const tasks = {
-    refs: vi.fn(async () => [{ id: FAILED, name: 'Согласовать узел В-12' }]),
+    refs: vi.fn(async () => [
+      { id: RECORD, name: 'Хост-задача' },
+      { id: FAILED, name: 'Согласовать узел В-12' },
+    ]),
     visibleForMany: vi.fn(async () => new Set(visible)),
   };
   const letters = {
@@ -66,7 +69,7 @@ describe('WorkflowRulesService — журнал запусков (#448)', () => 
           }),
         ),
       ],
-      [FAILED],
+      [RECORD, FAILED],
     );
 
     const [run] = await made.service.runs(USER, WF, 'r1', { limit: 50 });
@@ -157,5 +160,10 @@ describe('WorkflowRulesService — журнал запусков (#448)', () => 
     );
     expect(runs.map((r) => r.id)).toEqual(['run-open']);
     expect(runs[0]?.recordName).toBe('Открытый');
+  });
+
+  it('журнал скрывает строки с невидимым хостом task или registry_row', async () => {
+    const made = makeService([row({ kind: 'chain' })], []);
+    expect(await made.service.runs(USER, WF, 'r1', { limit: 50 })).toEqual([]);
   });
 });

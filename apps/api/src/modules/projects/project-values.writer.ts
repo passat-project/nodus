@@ -62,13 +62,16 @@ export class ProjectValuesWriter {
     await this.nodes.lockNode(tx, projectId, nodeId);
   }
 
-  /** Значение формулы в атрибутах проекта (Р4): `false` — без изменений. */
+  /** Значение формулы/шага в атрибутах проекта (Р4): `false` — без изменений.
+   *  `trusted` по умолчанию `true` (пересчёт формул); шаг процесса передаёт `false`
+   *  для констант из конфигурации, чтобы ссылки проходили проверку видимости. */
   async writeProject(
     tx: TransactionClient,
     actorId: string | null,
     projectId: string,
     fieldId: string,
     value: CustomFieldValue | null,
+    opts: { trusted?: boolean } = {},
   ): Promise<boolean> {
     if (!(await this.lockProject(tx, projectId))) return false;
     const fresh = await this.projects.findById(projectId, tx);
@@ -79,7 +82,7 @@ export class ProjectValuesWriter {
         patch: { [fieldId]: value },
         actor: systemActor(actorId, fresh.creatorId),
         target: { kind: 'project_type', id: fresh.typeId },
-        trusted: true,
+        trusted: opts.trusted ?? true,
       },
       tx,
     );
@@ -119,7 +122,7 @@ export class ProjectValuesWriter {
     nodeId: string,
     fieldId: string,
     value: CustomFieldValue | null,
-    opts: { includeActor?: boolean } = {},
+    opts: { includeActor?: boolean; trusted?: boolean } = {},
   ): Promise<boolean> {
     await this.lockNode(tx, projectId, nodeId);
     const node = await this.nodes.findInProject(projectId, nodeId, tx);
@@ -130,7 +133,7 @@ export class ProjectValuesWriter {
         patch: { [fieldId]: value },
         actor: systemActor(actorId, null),
         target: { kind: 'node_kind', id: node.kindId },
-        trusted: true,
+        trusted: opts.trusted ?? true,
       },
       tx,
     );

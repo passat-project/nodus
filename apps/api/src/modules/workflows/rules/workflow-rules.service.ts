@@ -101,14 +101,10 @@ export class WorkflowRulesService {
     await this.assertWorkflow(workflowId, user);
     const rows = await this.repo.runs(workflowId, ruleId, query.limit);
     const names = await this.namesOf(user, rows);
-    // Для хостов `project` и `node` полностью скрываем строки невидимых секретных проектов,
-    // чтобы журнал не раскрывал UUID, таймстемпы и исход условий по секретному проекту (#856).
+    // Скрываем строки журнала по невидимым смотрящему записям всех видов, чтобы журнал
+    // не раскрывал UUID, таймстемпы и исход условий по секретным/чужим сущностям (#856).
     return rows
-      .filter((row) => {
-        if (row.recordKind === 'project') return names.project.has(row.recordId);
-        if (row.recordKind === 'node') return names.node.has(row.recordId);
-        return true;
-      })
+      .filter((row) => namesOfKind(names, row.recordKind).has(row.recordId))
       .map((row) => this.runOf(row, names));
   }
 
@@ -169,7 +165,6 @@ export class WorkflowRulesService {
     const report = storedReportSchema.safeParse(row.report);
     const reason = row.reason === null ? null : workflowRuleRunReasonSchema.safeParse(row.reason);
     const status = workflowRuleRunStatusSchema.safeParse(row.status);
-    const hideInvisibleReportRefs = recordKind === 'project' || recordKind === 'node';
     return {
       id: row.id,
       ruleId: row.ruleId,
@@ -194,10 +189,7 @@ export class WorkflowRulesService {
         ? report.data.map((entry) => ({
             ...entry,
             records: entry.records
-              .filter(
-                (record) =>
-                  !hideInvisibleReportRefs || namesOfKind(names, record.kind).has(record.id),
-              )
+              .filter((record) => namesOfKind(names, record.kind).has(record.id))
               .map((record) => ({
                 kind: record.kind,
                 id: record.id,

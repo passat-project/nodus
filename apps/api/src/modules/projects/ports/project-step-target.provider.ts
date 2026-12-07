@@ -128,9 +128,15 @@ export class ProjectStepTarget implements WorkflowStepTarget {
   ): Promise<void> {
     // Срока задачи и приоритета у проекта нет: шаг с таким полем — ошибка настройки.
     assertNoDeadlinePriority(values, 'Project');
-    if (values.system?.endDate !== undefined && this.projects) {
+    const customFields = values.customFields ?? {};
+    const hasCustom = Object.keys(customFields).length > 0;
+    const hasEndDate = values.system?.endDate !== undefined;
+    if (!hasEndDate && !hasCustom) return;
+    // Архивный проект заморожен для любых шагов (`endDate` и `customFields`, #856).
+    let current = null;
+    if (this.projects) {
       await this.writer.lockProject(tx, recordId);
-      const current =
+      current =
         typeof this.projects.findById === 'function'
           ? await this.projects.findById(recordId, tx)
           : null;
@@ -141,7 +147,9 @@ export class ProjectStepTarget implements WorkflowStepTarget {
           { projectId: recordId },
         );
       }
-      const endsAt = values.system.endDate === null ? null : new Date(values.system.endDate);
+    }
+    if (hasEndDate && this.projects) {
+      const endsAt = values.system!.endDate === null ? null : new Date(values.system!.endDate!);
       await this.projects.update(tx, recordId, { endsAt });
       if (this.eventBus && current) {
         const audience = this.participants
@@ -159,8 +167,7 @@ export class ProjectStepTarget implements WorkflowStepTarget {
         );
       }
     }
-    const customFields = values.customFields ?? {};
-    if (Object.keys(customFields).length === 0) return;
+    if (!hasCustom) return;
     // Формульная ячейка руками не пишется (#632/#660): шаг пишет от имени
     // системы, но результат формулы ему не принадлежит — 422, как у PATCH.
     await assertCellsWritable(
@@ -170,6 +177,7 @@ export class ProjectStepTarget implements WorkflowStepTarget {
       recordId,
       Object.keys(customFields),
     );
+    const trustedSet = new Set(values.trustedFieldIds ?? []);
     for (const [fieldId, value] of Object.entries(customFields)) {
       await this.writer.writeProject(
         tx,
@@ -177,6 +185,7 @@ export class ProjectStepTarget implements WorkflowStepTarget {
         recordId,
         fieldId,
         value as CustomFieldValue | null,
+        { trusted: trustedSet.has(fieldId) },
       );
     }
   }
@@ -262,8 +271,25 @@ export class NodeStepTarget implements WorkflowStepTarget {
     // узлу, отсутствующий узел — нечего писать (как `writeNode` → false).
     const node = await this.nodes.findById(recordId, tx);
     if (!node) return;
+    // Заморозка архивного проекта распространяется на все его папки (#856).
+    if (this.projects) {
+      await this.writer.lockProject(tx, node.projectId);
+      const parent =
+        typeof this.projects.findById === 'function'
+          ? await this.projects.findById(node.projectId, tx)
+          : null;
+      if (parent?.archivedAt) {
+        throw new DomainException(
+          ErrorCode.PROJECT_ARCHIVED,
+          'Archived project cannot be modified',
+          { projectId: node.projectId },
+        );
+      }
+    }
     await assertCellsWritable(this.formulaCells, tx, 'node', recordId, Object.keys(customFields));
+    const trustedSet = new Set(values.trustedFieldIds ?? []);
     for (const [fieldId, value] of Object.entries(customFields)) {
+      // `includeActor: false`: актор автоматизации/шага не добавляется в WS-аудиторию папки.
       await this.writer.writeNode(
         tx,
         by.actorId,
@@ -271,6 +297,7 @@ export class NodeStepTarget implements WorkflowStepTarget {
         recordId,
         fieldId,
         value as CustomFieldValue | null,
+        { includeActor: false, trusted: trustedSet.has(fieldId) },
       );
     }
   }

@@ -300,6 +300,7 @@ export interface WorkflowEntityAdapter {
   countByStages(
     stageIds: readonly string[],
     tx?: TransactionClient,
+    actor?: { id: string; permissions: readonly string[] },
   ): Promise<Record<string, number>>;
 
   /** Фоновый перенос сущностей архивированной стадии (своя транзакция на

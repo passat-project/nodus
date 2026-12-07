@@ -153,4 +153,104 @@ describe('checkWorkflowRegistries (#636, #856)', () => {
       }),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });
+
+  it('проект без workflow.manage: registry_lookup, ind.<id>, ref_field и кросс-записная мутация → 403', async () => {
+    const IND_ID = '00000000-0000-4000-8000-000000000077';
+    const CF_ID = '00000000-0000-4000-8000-000000000088';
+    const docLookup = makeDoc({});
+    docLookup.transitions.push({
+      id: '00000000-0000-4000-8000-000000000012',
+      name: 'ВПР',
+      fromStageId: STAGE_ID,
+      toStageId: STAGE_ID,
+      display: 'secondary',
+      intent: 'default',
+      sortOrder: 0,
+      rules: {
+        conditions: [
+          {
+            kind: 'formula',
+            formula: { kind: 'registry_lookup', registryId: REG_ID, scope: 'all', where: [] },
+          },
+        ],
+        validators: [],
+        steps: [],
+      },
+      form: { comment: 'none', fields: [] },
+    } as never);
+    await expect(
+      checkWorkflowRegistries(makeRegistries(false), docLookup, tx, {
+        category: 'project',
+        actor: projectSetupOnly,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    const docInd = makeDoc({});
+    docInd.transitions.push({
+      id: '00000000-0000-4000-8000-000000000013',
+      name: 'Показатель',
+      fromStageId: STAGE_ID,
+      toStageId: STAGE_ID,
+      display: 'secondary',
+      intent: 'default',
+      sortOrder: 0,
+      rules: {
+        conditions: [
+          {
+            kind: 'records',
+            query: {
+              subject: { kind: 'project_folders' },
+              where: [{ field: `ind.${IND_ID}`, op: 'filled' }],
+              quantifier: 'all',
+            },
+          },
+        ],
+        validators: [],
+        steps: [],
+      },
+      form: { comment: 'none', fields: [] },
+    } as never);
+    const nodeKinds = {
+      projectTypes: vi.fn(async () => []),
+      nodeKinds: vi.fn(async () => [
+        { id: 'nk', name: 'К', archived: false, indicatorRegistryIds: { [IND_ID]: REG_ID } },
+      ]),
+    };
+    await expect(
+      checkWorkflowRegistries(makeRegistries(false), docInd, tx, {
+        category: 'project',
+        actor: projectSetupOnly,
+        nodeKinds: nodeKinds as never,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    const docCrossMut = makeDoc({});
+    docCrossMut.transitions.push({
+      id: '00000000-0000-4000-8000-000000000014',
+      name: 'Чужая запись',
+      fromStageId: STAGE_ID,
+      toStageId: STAGE_ID,
+      display: 'secondary',
+      intent: 'default',
+      sortOrder: 0,
+      rules: {
+        conditions: [],
+        validators: [],
+        steps: [
+          {
+            kind: 'set_fields',
+            target: { subject: { kind: 'ref_field', field: `cf.${CF_ID}` }, where: [] },
+            writes: [],
+          },
+        ],
+      },
+      form: { comment: 'none', fields: [] },
+    } as never);
+    await expect(
+      checkWorkflowRegistries(makeRegistries(true), docCrossMut, tx, {
+        category: 'project',
+        actor: projectSetupOnly,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+  });
 });

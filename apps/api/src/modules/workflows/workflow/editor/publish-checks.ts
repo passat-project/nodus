@@ -206,6 +206,8 @@ export async function checkDocumentForPublish(
     ...(await checkWorkflowRegistries(deps.registries, ctx.document, ctx.tx, {
       category: ctx.category,
       actor: ctx.actor,
+      customFields: deps.registry,
+      nodeKinds: deps.nodeKinds,
     })),
   );
   if (problems.some((problem) => problem.severity === 'error')) {

@@ -245,12 +245,15 @@ export class ProjectWorkflowAdapter implements WorkflowEntityAdapter {
     );
   }
 
-  /** Число проектов в каждой из указанных стадий (диалог публикации). */
+  /** Число проектов в каждой из указанных стадий (для редактора без `project.view_secret` — только видимые). */
   countByStages(
     stageIds: readonly string[],
     tx?: TransactionClient,
+    actor?: { id: string; permissions: readonly string[] },
   ): Promise<Record<string, number>> {
-    return this.projects.countByStages(stageIds, tx);
+    const visibleForUserId =
+      actor && !actor.permissions.includes(Permission.PROJECT_VIEW_SECRET) ? actor.id : undefined;
+    return this.projects.countByStages(stageIds, tx, visibleForUserId);
   }
 
   /** Фоновый перенос проектов архивируемой стадии при публикации маршрута. */

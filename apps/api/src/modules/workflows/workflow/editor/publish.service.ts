@@ -124,7 +124,11 @@ export class WorkflowEditorService {
     const reader = !user.permissions.includes(editPermission);
     const stageEntityCounts = reader
       ? {}
-      : await this.adapters.get(category).countByStages(row.stages.map((s) => s.id));
+      : await this.adapters.get(category).countByStages(
+          row.stages.map((s) => s.id),
+          undefined,
+          user,
+        );
     const refs = workflow.publishedById
       ? await this.profiles.findRefs([workflow.publishedById], undefined)
       : [];
@@ -275,11 +279,23 @@ export class WorkflowEditorService {
         },
         { actorId: user.id, aggregateType: 'workflow', aggregateId: workflowId },
       );
+      // Для маршрута проекта без `project.view_secret` возвращаем в `scheduledMoves`
+      // только число видимых пользователю проектов, не раскрывая число секретных.
+      const movedCounts =
+        category === 'project' &&
+        plan.moves.length > 0 &&
+        !user.permissions.includes(Permission.PROJECT_VIEW_SECRET)
+          ? await this.adapters.get(category).countByStages(
+              plan.moves.map((move) => move.fromStageId),
+              tx,
+              user,
+            )
+          : snapshot.taskCounts;
       return {
         version,
         publishedAt: now.toISOString(),
         scheduledMoves: plan.moves.reduce(
-          (sum, move) => sum + (snapshot.taskCounts[move.fromStageId] ?? 0),
+          (sum, move) => sum + (movedCounts[move.fromStageId] ?? 0),
           0,
         ),
       };
