@@ -70,7 +70,7 @@ export async function ensureDefinition(
   });
   if (byId) return byId;
   const byName = await prisma.fieldDefinition.findFirst({
-    where: { name: { equals: def.name, mode: 'insensitive' } },
+    where: { name: { equals: def.name, mode: 'insensitive' }, type: def.type },
     select: { id: true, number: true },
   });
   if (byName) return byName;

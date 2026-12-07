@@ -122,7 +122,8 @@ export class StepInputs implements WorkflowStepInputsReader {
     steps: readonly WorkflowStep[],
   ): Promise<StepInputDescriptor[]> {
     const hasInteractive = steps.some(
-      (step) => step.kind === 'create_tasks' || (step.kind === 'add_registry_row' && step.form === true),
+      (step) =>
+        step.kind === 'create_tasks' || (step.kind === 'add_registry_row' && step.form === true),
     );
     if (!hasInteractive) return [];
     const source = await this.sourceOf(tx, host, actor);
@@ -348,9 +349,7 @@ export class StepInputs implements WorkflowStepInputsReader {
       stepId,
     );
     const byValue = new Map(
-      origins.flatMap((origin) =>
-        origin.valueKey === null ? [] : [[origin.valueKey, origin] as const],
-      ),
+      origins.filter((o) => o.valueKey !== null).map((o) => [o.valueKey!, o] as const),
     );
     if (byValue.size === 0) return new Map();
     const visible = await this.tasks.visibleForMany(
@@ -358,11 +357,9 @@ export class StepInputs implements WorkflowStepInputsReader {
       actor,
     );
     return new Map(
-      [...byValue].map(([valueKey, origin]) => [
-        valueKey,
-        visible.has(origin.taskId)
-          ? { taskId: origin.taskId, name: origin.name }
-          : { taskId: null, name: null },
+      [...byValue].map(([k, o]) => [
+        k,
+        visible.has(o.taskId) ? { taskId: o.taskId, name: o.name } : { taskId: null, name: null },
       ]),
     );
   }

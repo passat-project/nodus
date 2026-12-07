@@ -32,6 +32,7 @@ import {
   restoreLetterInLists,
   snapshotLetterInList,
   syncLetterInLists,
+  toastLetterTransition,
 } from './letters-cache.js';
 
 /**
@@ -65,6 +66,7 @@ export function useExecuteLetterTransition() {
       letterId: string;
       transition: WorkflowTransition;
       body: ExecuteTransitionBody;
+      wasUnregistered?: boolean;
     }) =>
       withEmptyNumberConfirm((confirmed) => {
         const slot = `${vars.letterId}:${vars.transition.id}`;
@@ -82,6 +84,10 @@ export function useExecuteLetterTransition() {
       }),
     onSuccess: (result, vars) => {
       attempts.current.delete(`${vars.letterId}:${vars.transition.id}`);
+      // Тост показываем в onSuccess мутации ДО applyLetter (и до автозакрытия карточки
+      // в useCloseAfterRegistration): per-call onSuccess мог пропускаться после unmount.
+      const prev = queryClient.getQueryData<LetterDetail>(lettersKeys.detail(vars.letterId));
+      toastLetterTransition(result, vars.wasUnregistered ?? prev?.registeredAt === null, vars.body);
       applyLetter(queryClient, result.letter);
       queryClient.setQueryData(lettersKeys.transitions(result.letter.id), result.transitions);
       // Действия статуса (#633) и поручения (#463) зависят от новой стадии и

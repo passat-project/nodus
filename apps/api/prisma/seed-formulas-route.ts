@@ -24,7 +24,6 @@ import {
 } from './seed-formulas-support.js';
 
 /** Детерминированные UUID из посева Б10 (`20261214110000_seed_b10_kit_catalog`). */
-const KIT_NODE_KIND_ID = '33333333-3333-4333-8333-333333333307';
 const KIT_FILE_FIELD_ID = '55700000-0000-4000-8000-000000000001';
 const KIT_FILE_LOCK = [`cf.${KIT_FILE_FIELD_ID}`];
 
@@ -50,7 +49,9 @@ export async function createRoute(prisma: PrismaClient, args: RouteArgs): Promis
       config: {
         creation: {
           excludedProjectTypeIds: [],
-          folderKindId: KIT_NODE_KIND_ID,
+          // Демо-мир формул (#632) держит комплекты в папках вида «Здание по генплану»
+          // и проверяет перенос между зданиями — не ограничиваем видом «Комплект».
+          folderKindId: null,
           withoutProject: false,
         },
       } as Prisma.InputJsonValue,

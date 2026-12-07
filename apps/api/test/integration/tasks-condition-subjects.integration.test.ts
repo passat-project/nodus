@@ -493,13 +493,12 @@ describe.skipIf(!process.env.DATABASE_URL)(
       // Системный маршрут без отметок: выдана = закрыта успешно.
       const std = await w.reasonOf(w.bob, host, 'issued:std');
       expect(std?.records?.map((r) => r.name)).toEqual([`st-done ${w.runId}`]);
-      // Маршрут Т3 с отметкой на «printed»: выданы printed и всё после
-      // (done/cancelled/rejected), до отметки (draft) — не выдана.
+      // Маршрут Т3 с отметкой на «printed»: выданы printed и успешные после неё
+      // (done); отменённые/отклонённые (cancelled/rejected) и стадии до отметки
+      // (draft) выданным результатом не считаются (#557).
       const none = await w.reasonOf(w.bob, host, 'issued:t3:none');
       expect(none?.records?.map((r) => r.name).sort()).toEqual(
-        ['т3-printed', 'т3-done', 'т3-cancelled', 'т3-rejected']
-          .map((x) => `${x} ${w.runId}`)
-          .sort(),
+        ['т3-printed', 'т3-done'].map((x) => `${x} ${w.runId}`).sort(),
       );
       // «Все (типа Т3 и выданы)»: квантор all идёт по ПОЛНОЙ выборке
       // подзадач — записи чужого типа не проходят type_is и становятся
