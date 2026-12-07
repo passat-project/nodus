@@ -8,6 +8,15 @@ import type {
   WorkflowStageName,
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@nodus/ui/components/dialog';
 import {
   Select,
   SelectContent,
@@ -79,6 +88,7 @@ export function StagePanel({
   const patch = (value: Partial<WorkflowDraftStage>) => store().patchStage(stage.id, value);
   const anyButton = doc.transitions.find((t) => t.fromStageId === null && t.toStageId === stage.id);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const activeFlags: string[] = [];
   if (stage.isInitial) activeFlags.push(ui.automation.isInitial);
@@ -261,14 +271,38 @@ export function StagePanel({
       </div>
 
       {!readOnly ? (
-        <PanelDanger onClick={() => store().removeStage(stage.id)}>
-          {ui.automation.deleteStage}
-          {taskCount > 0 ? (
-            <span className="ml-1 text-xs text-muted-foreground">
-              · {taskCount} {ui.automation.deleteStageTasksNote}
-            </span>
-          ) : null}
-        </PanelDanger>
+        <>
+          <PanelDanger onClick={() => setDeleteOpen(true)}>{ui.automation.deleteStage}</PanelDanger>
+          <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+            <DialogContent className="nokey sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>
+                  {`${ui.automation.panel.deleteStageConfirmTitle} «${stage.name}»?`}
+                </DialogTitle>
+                <DialogDescription>
+                  {taskCount > 0
+                    ? `${ui.automation.panel.deleteStageConfirmTasksPrefix} ${taskCount}. ${ui.automation.panel.deleteStageConfirmTasksSuffix} ${ui.automation.panel.deleteStageConfirmBody}`
+                    : ui.automation.panel.deleteStageConfirmBody}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button type="button" variant="ghost" onClick={() => setDeleteOpen(false)}>
+                  {ui.common.cancel}
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => {
+                    setDeleteOpen(false);
+                    store().removeStage(stage.id);
+                  }}
+                >
+                  {ui.automation.deleteStage}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </>
       ) : null}
     </>
   );

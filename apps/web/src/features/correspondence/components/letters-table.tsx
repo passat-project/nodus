@@ -40,7 +40,7 @@ import {
   visibleLetterColumnsOf,
 } from '../lib/letter-journal-query.js';
 import { LettersEmpty, LettersLoadError } from './letters-empty.js';
-import { LETTER_JOURNAL_COPY, LettersHeader, NewBoxModeToggle } from './letters-header.js';
+import { LETTER_JOURNAL_COPY, LettersHeader } from './letters-header.js';
 import { ManualLetterDialog } from './manual-letter-dialog.js';
 import { MobileLetterCardList } from './mobile-letter-card-list.js';
 import { OutgoingLetterDialog } from './outgoing/outgoing-letter-dialog.js';
@@ -48,10 +48,11 @@ import { OutgoingLetterDialog } from './outgoing/outgoing-letter-dialog.js';
 const letterKey = (letter: LetterListItem) => letter.id;
 
 /**
- * Журнал писем вкладки (#55, #435, #464, #465): «Новые» (с переключением на
- * «Закрытые без регистрации»), «Входящие» и «Исходящие». Все пресеты, фильтры,
- * сортировка («мои сверху», № по моменту регистрации), группировка, итоги и
- * CSV работают на сервере; выпадающего списка видов над журналом нет (13.11).
+ * Журнал писем вкладки (#55, #435, #464, #465): «Новые», «Входящие» и
+ * «Исходящие». Все пресеты (включая «Закрытые без регистрации» в панели
+ * фильтров вкладки «Новые»), фильтры, сортировка («мои сверху», № по моменту
+ * регистрации), группировка, итоги и CSV работают на сервере; выпадающего
+ * списка видов над журналом нет (13.11).
  */
 export function LettersTable({
   box,
@@ -66,8 +67,7 @@ export function LettersTable({
 }) {
   const isMobile = useIsMobile();
   const copy = LETTER_JOURNAL_COPY[box];
-  const [closedUnregistered, setClosedUnregistered] = useState(false);
-  const viewKey = box === 'new' && closedUnregistered ? 'letters.new.closed' : `letters.${box}`;
+  const viewKey = `letters.${box}`;
   const builtinPresets = useMemo(() => letterJournalPresets(box), [box]);
   const toolbar = useListToolbar(viewKey, builtinPresets);
   const ext = useListExt();
@@ -82,10 +82,11 @@ export function LettersTable({
       ),
     [letterTypes],
   );
+  const showClosedReason = box === 'new' && toolbar.filters.preset === 'closed_unregistered';
   const fields = useLetterTableFields({
     box,
     typeGlyphs,
-    showClosedReason: box === 'new' && closedUnregistered,
+    showClosedReason,
   });
 
   const split = useMemo(
@@ -93,8 +94,8 @@ export function LettersTable({
     [toolbar.filters, definitionList],
   );
   const { server: journalFilters, serverFieldIds } = useMemo(
-    () => extractServerLetterFilters(toolbar.filters, box, closedUnregistered),
-    [toolbar.filters, box, closedUnregistered],
+    () => extractServerLetterFilters(toolbar.filters),
+    [toolbar.filters],
   );
   const serverFilters = useMemo(
     () => ({ ...journalFilters, ...(search ? { search } : {}) }),
@@ -186,23 +187,16 @@ export function LettersTable({
                   removedFieldIds: [...split.removedFieldIds],
                   onReset: () => {
                     ext.reset();
-                    setClosedUnregistered(false);
                   },
                 }
               : undefined
           }
           left={
             box === 'new' ? (
-              <div className="flex shrink-0 flex-nowrap items-center gap-2">
-                <Button onClick={() => setManualOpen(true)} className="shrink-0">
-                  <FilePlus2 data-icon="inline-start" />
-                  {ui.common.create}
-                </Button>
-                <NewBoxModeToggle
-                  closedUnregistered={closedUnregistered}
-                  onChange={setClosedUnregistered}
-                />
-              </div>
+              <Button onClick={() => setManualOpen(true)} className="shrink-0">
+                <FilePlus2 data-icon="inline-start" />
+                {ui.common.create}
+              </Button>
             ) : box === 'outgoing' ? (
               <Button onClick={() => setOutgoingOpen(true)} className="shrink-0">
                 <FilePlus2 data-icon="inline-start" />

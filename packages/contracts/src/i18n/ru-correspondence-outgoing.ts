@@ -108,7 +108,6 @@ export const ruCorrespondenceOutgoing = {
     presetAwaitingMyClose: 'Ждёт моего закрытия',
     presetMyOutgoing: 'Я — автор',
     presetConfidential: 'Конфиденциальные (мои)',
-    filterActiveNew: 'Новые',
     filterClosedUnregistered: 'Закрытые без регистрации',
     closedReasonColumn: 'Причина закрытия',
     assignmentsColumn: 'Поручения',

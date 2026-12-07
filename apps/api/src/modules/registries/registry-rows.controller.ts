@@ -20,7 +20,6 @@ import {
 } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
-  annulRegistryRowBodySchema,
   createRegistryRowBodySchema,
   listRegistryRowsQuerySchema,
   listResultSchema,
@@ -28,7 +27,6 @@ import {
   registryRowLookupResponseSchema,
   registryRowSchema,
   updateRegistryRowBodySchema,
-  type AnnulRegistryRowBody,
   type AuthUser,
   type CreateRegistryRowBody,
   type ListRegistryRowsQuery,
@@ -168,27 +166,5 @@ export class RegistryRowsController {
     @Param('rowId', new ZodValidationPipe(idParamSchema)) rowId: string,
   ): Promise<void> {
     await this.service.deleteRow(user, registryId, rowId);
-  }
-
-  @Post(':rowId/annul')
-  @HttpCode(HttpStatus.OK)
-  @Audit({ action: 'registry.row_annul', entity: 'registry_row' })
-  @ApiOperation({ summary: 'Аннулировать строку реестра с указанием причины' })
-  @ApiParam({ name: 'registryId', schema: { type: 'string', format: 'uuid' } })
-  @ApiParam({ name: 'rowId', schema: { type: 'string', format: 'uuid' } })
-  @ApiOkResponse({ standardSchema: registryRowSchema })
-  @ApiErrors(400, 401, 403, 404, 409, 422)
-  @ApiIdempotencyKey()
-  annulRow(
-    @GetUser() user: AuthUser,
-    @Param('registryId', new ZodValidationPipe(idParamSchema)) registryId: string,
-    @Param('rowId', new ZodValidationPipe(idParamSchema)) rowId: string,
-    @Body({
-      schema: annulRegistryRowBodySchema,
-      pipes: [new ZodValidationPipe(annulRegistryRowBodySchema)],
-    })
-    body: AnnulRegistryRowBody,
-  ) {
-    return this.service.annulRow(user, registryId, rowId, body);
   }
 }

@@ -194,8 +194,6 @@ export class RegistryRowsRepository {
       limit: number;
       orderDir?: 'asc' | 'desc';
       after?: { createdAt: Date; id: string };
-      /** Включать аннулированные строки (по умолчанию `false` — исключаются, #557). */
-      includeAnnulled?: boolean;
     },
     tx?: TransactionClient,
   ): Promise<RegistryRowRecord[]> {
@@ -212,7 +210,6 @@ export class RegistryRowsRepository {
     return this.db(tx).registryRow.findMany({
       where: {
         registryId: params.registryId,
-        ...(params.includeAnnulled ? {} : { annulledAt: null }),
         ...(params.projectId !== undefined ? { projectId: params.projectId } : {}),
         ...(params.nodeId !== undefined ? { nodeId: params.nodeId } : {}),
         ...(params.taskId !== undefined ? { taskId: params.taskId } : {}),
@@ -246,15 +243,6 @@ export class RegistryRowsRepository {
     return this.db(tx).registryRow.update({ where: { id: rowId }, data: { customFields } });
   }
 
-  /** Аннулирование строки реестра с сохранением в журнале и фиксацией причины (#557). */
-  annul(
-    rowId: string,
-    data: { annulledAt: Date; annulledBy: string; annulReason: string },
-    tx?: TransactionClient,
-  ): Promise<RegistryRowRecord> {
-    return this.db(tx).registryRow.update({ where: { id: rowId }, data });
-  }
-
   /** Строки реестра, ссылающиеся на запись `refId` через любое JSONB-поле (пересчёт `ref`-формул, #557). */
   async findIdsReferencingValue(
     registryId: string,
@@ -263,7 +251,7 @@ export class RegistryRowsRepository {
   ): Promise<string[]> {
     const rows = await this.db(tx).$queryRaw<{ id: string }[]>`
       SELECT id::text AS id FROM registry_rows
-      WHERE registry_id = ${registryId}::uuid AND annulled_at IS NULL
+      WHERE registry_id = ${registryId}::uuid
         AND EXISTS (SELECT 1 FROM jsonb_each_text(custom_fields) kv WHERE kv.value = ${refId})
       LIMIT 500`;
     return rows.map((r) => r.id);

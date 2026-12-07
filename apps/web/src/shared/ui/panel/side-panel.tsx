@@ -3,7 +3,7 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
-import { X } from 'lucide-react';
+import { ArrowLeft, X } from 'lucide-react';
 
 import { useFrameReady } from '../use-frame-ready.js';
 import { hasOpenPopperLayer } from '../../lib/overlay-layers.js';
@@ -34,6 +34,8 @@ export function SidePanel({
   open,
   title,
   leading,
+  onBack,
+  backLabel,
   onClose,
   children,
 }: {
@@ -41,6 +43,10 @@ export function SidePanel({
   title: string;
   /** Плитка идентичности перед заголовком (значок сущности в цвете). */
   leading?: React.ReactNode;
+  /** Кнопка «Назад» слева в шапке на одной линии с заголовком и крестиком. */
+  onBack?: () => void;
+  /** Подпись кнопки «Назад» для тултипа и скринридера. */
+  backLabel?: string;
   onClose: () => void;
   children: React.ReactNode;
 }) {
@@ -71,6 +77,18 @@ export function SidePanel({
           удаляют выделенное на холсте (фильтр клавиш React Flow). */}
       <aside className="nokey flex h-full w-[384px] flex-col border-l border-border bg-card">
         <div className="flex h-14 shrink-0 items-center gap-1 border-b border-border px-3">
+          {onBack ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="shrink-0 hover:bg-accent"
+              onClick={onBack}
+              aria-label={backLabel ?? ui.common.back}
+              title={backLabel ?? ui.common.back}
+            >
+              <ArrowLeft />
+            </Button>
+          ) : null}
           {leading ? <span className="shrink-0">{leading}</span> : null}
           <NodeLabel label={title} className="min-w-0 truncate pl-1" />
           <Button

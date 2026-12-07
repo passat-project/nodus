@@ -19,7 +19,7 @@ const PF_ID = '40000000-0000-4000-8000-000000000001';
 const TYPE_ID = '50000000-0000-4000-8000-000000000001';
 
 describe('letter-journal-query (#465)', () => {
-  it('letterJournalPresets возвращает 6 пресетов для incoming, 3 для outgoing и 0 для new', () => {
+  it('letterJournalPresets возвращает 6 пресетов для incoming, 3 для outgoing и 1 для new', () => {
     expect(letterJournalPresets('incoming').map((p) => p.id)).toEqual([
       'action_required',
       'unanswered',
@@ -33,26 +33,22 @@ describe('letter-journal-query (#465)', () => {
       'mine',
       'confidential',
     ]);
-    expect(letterJournalPresets('new')).toEqual([]);
+    expect(letterJournalPresets('new').map((p) => p.id)).toEqual(['closed_unregistered']);
   });
 
   it('extractServerLetterFilters переводит серверные поля и поддерживает обратную совместимость', () => {
-    const res = extractServerLetterFilters(
-      {
-        preset: 'unanswered',
-        stage: STAGE_ID,
-        counterparty: CP_ID,
-        project: PRJ_ID,
-        portfolio: PF_ID,
-        addressee: U1,
-        executor: U2,
-        regDate: { from: '2026-01-01', to: '2026-12-31' },
-        responseDeadline: { from: '2026-06-01' },
-        confidential: 'yes',
-      },
-      'incoming',
-      false,
-    );
+    const res = extractServerLetterFilters({
+      preset: 'unanswered',
+      stage: STAGE_ID,
+      counterparty: CP_ID,
+      project: PRJ_ID,
+      portfolio: PF_ID,
+      addressee: U1,
+      executor: U2,
+      regDate: { from: '2026-01-01', to: '2026-12-31' },
+      responseDeadline: { from: '2026-06-01' },
+      confidential: 'yes',
+    });
     expect(res.server).toEqual({
       preset: 'unanswered',
       stageId: STAGE_ID,
@@ -70,17 +66,17 @@ describe('letter-journal-query (#465)', () => {
     expect(res.serverFieldIds.has('confidential')).toBe(true);
 
     // Старые сохранённые фильтры (mine/overdue и строковое имя контрагента).
-    const legacy = extractServerLetterFilters(
-      { mine: 'yes', counterparty: 'ОАО Старое имя' },
-      'incoming',
-      false,
-    );
+    const legacy = extractServerLetterFilters({
+      mine: 'yes',
+      counterparty: 'ОАО Старое имя',
+    });
     expect(legacy.server).toEqual({ preset: 'mine' });
     expect(legacy.serverFieldIds.has('counterparty')).toBe(false);
 
-    // «Закрытые без регистрации» в «Новых».
-    const closed = extractServerLetterFilters({}, 'new', true);
+    // Пресет «Закрытые без регистрации» в фильтре строки поиска вкладки «Новые».
+    const closed = extractServerLetterFilters({ preset: 'closed_unregistered' });
     expect(closed.server.preset).toBe('closed_unregistered');
+    expect(closed.serverFieldIds.has('preset')).toBe(true);
   });
 
   it('алиасы колонок и видимые колонки CSV корректно маппятся в серверные поля', () => {

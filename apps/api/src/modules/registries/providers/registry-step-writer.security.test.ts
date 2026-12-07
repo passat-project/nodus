@@ -1,12 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode, type CustomFieldDefinition } from '@nodus/contracts';
+import type { CustomFieldDefinition } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { RegistryRecord } from '../registries.repository.js';
-import type { RegistryRowRecord } from '../registry-rows.repository.js';
 import { RegistryStepWriterProvider } from './registry-step-writer.provider.js';
 
-/** Security-тесты шагов реестров: фильтрация `userValues` по `formJson` и защита аннулированных строк (#557). */
+/** Security-тесты шагов реестров: фильтрация `userValues` по `formJson` (#557). */
 
 const REG_ID = '00000000-0000-4000-8000-000000000001';
 const F_VISIBLE = '00000000-0000-4000-8000-000000000011';
@@ -97,49 +96,5 @@ describe('RegistryStepWriterProvider security (#557)', () => {
       }),
       expect.anything(),
     );
-  });
-
-  it('deleteMatchingRowsFromStep пропускает аннулированные строки после lockAndReload', async () => {
-    const annulledRow: RegistryRowRecord = {
-      id: '00000000-0000-4000-8000-000000000091',
-      registryId: REG_ID,
-      projectId: CTX.projectId,
-      nodeId: CTX.nodeId,
-      taskId: null,
-      letterId: null,
-      customFields: {},
-      createdBy: ACTOR_ID,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      annulledAt: new Date('2026-12-07T00:00:00.000Z'),
-      annulledBy: ACTOR_ID,
-      annulReason: 'Ошибочный выпуск',
-    };
-    const deleteById = vi.fn(async () => undefined);
-    const provider = new RegistryStepWriterProvider(
-      { findById: vi.fn(async () => REGISTRY) } as never,
-      {
-        findById: vi.fn(async () => annulledRow),
-        lockForUpdate: vi.fn(async () => true),
-        deleteById,
-      } as never,
-      { emit: vi.fn(async () => undefined) } as never,
-      { definitions: vi.fn(async () => []) } as never,
-      {} as never,
-      {} as never,
-    );
-
-    const res = await provider.deleteMatchingRowsFromStep({} as TransactionClient, {
-      registryId: REG_ID,
-      scope: 'ref_field',
-      refRowId: annulledRow.id,
-      where: [],
-      match: 'latest',
-      context: CTX,
-    });
-
-    expect(res).toEqual([]);
-    expect(deleteById).not.toHaveBeenCalled();
-    expect(ErrorCode.REGISTRY_ROW_ANNULLED).toBe('REGISTRY_ROW_ANNULLED');
   });
 });

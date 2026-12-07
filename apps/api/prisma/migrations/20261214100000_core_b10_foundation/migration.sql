@@ -1,5 +1,5 @@
 -- Фундамент ядра под состояние полей на статусе, момент выдачи результата,
--- идемпотентный посев видов папок/реестров и режим «только добавление» с аннулированием строк (#557, ADR-0021, ADR-0037, ADR-0042).
+-- идемпотентный посев видов папок/реестров и режим «только добавление» (#557, ADR-0021, ADR-0037, ADR-0042).
 
 -- 1. Поля «только чтение» на статусе маршрута (ADR-0037 п.4).
 ALTER TABLE "workflow_stages"
@@ -65,12 +65,3 @@ ALTER TABLE "registries"
   ADD COLUMN "catalog_revision" INTEGER NOT NULL DEFAULT 0;
 
 CREATE UNIQUE INDEX "registries_code_key" ON "registries" ("code");
-
--- 5. Аннулирование строк реестра без физического удаления и освобождения номеров (#557).
-ALTER TABLE "registry_rows"
-  ADD COLUMN "annulled_at" TIMESTAMPTZ,
-  ADD COLUMN "annulled_by" UUID,
-  ADD COLUMN "annul_reason" TEXT;
-
-CREATE INDEX "registry_rows_registry_annulled_idx"
-  ON "registry_rows" ("registry_id", "annulled_at");

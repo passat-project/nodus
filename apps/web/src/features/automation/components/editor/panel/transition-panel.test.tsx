@@ -4,15 +4,14 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { WorkflowDraftDocument, WorkflowDraftTransition } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-const { patchTransition, setTransitionPrimary, select } = vi.hoisted(() => ({
+const { patchTransition, setTransitionPrimary } = vi.hoisted(() => ({
   patchTransition: vi.fn(),
   setTransitionPrimary: vi.fn(),
-  select: vi.fn(),
 }));
 
 vi.mock('../../../model/route-doc-store.js', () => ({
   useRouteDocStore: {
-    getState: () => ({ patchTransition, setTransitionPrimary, select }),
+    getState: () => ({ patchTransition, setTransitionPrimary }),
   },
 }));
 
@@ -60,9 +59,9 @@ describe('TransitionPanel: смысл кнопки и сводка шагов (#
     expect(sectionSummaries(noSteps, document).steps).toBe(ui.automation.steps.summaryEmpty);
   });
 
-  it('в правой панели только два режима показа, есть возврат к статусу и переход в «Дополнительно»', () => {
+  it('в правой панели только два режима показа, строка «Дополнительно» — только у задач', () => {
     const onOpenSection = vi.fn();
-    render(
+    const { rerender } = render(
       <TransitionPanel
         transition={transition}
         document={document}
@@ -72,22 +71,29 @@ describe('TransitionPanel: смысл кнопки и сводка шагов (#
       />,
     );
 
-    // Только 2 режима: «Главная» и «Обычная», без «В «Ещё»» и без блока «Смысл кнопки».
+    // Только 2 режима: «Главная» и «Обычная», без длинных подсказок и без блока «Смысл кнопки».
     expect(screen.getAllByRole('radio')).toHaveLength(2);
     fireEvent.click(
       screen.getByRole('radio', { name: ui.automation.panel.displaySegments.button }),
     );
     expect(patchTransition).toHaveBeenCalledWith('t1', { display: 'button' });
 
-    // Кнопка возврата к исходному статусу.
-    fireEvent.click(
-      screen.getByRole('button', { name: new RegExp(ui.automation.panel.backToStage) }),
-    );
-    expect(select).toHaveBeenCalledWith({ kind: 'stage', id: 's1' });
-
-    // Строка «Дополнительно» открывает центральное окно на разделе «Основное».
+    // Строка «Дополнительно» у задачи открывает центральное окно на разделе «Основное».
     fireEvent.click(screen.getByText(ui.automation.panel.advancedSection));
     expect(onOpenSection).toHaveBeenCalledWith('general');
+
+    // У проекта строки «Дополнительно» нет.
+    rerender(
+      <TransitionPanel
+        transition={transition}
+        document={document}
+        readOnly={false}
+        autoFocusName={false}
+        category="project"
+        onOpenSection={onOpenSection}
+      />,
+    );
+    expect(screen.queryByText(ui.automation.panel.advancedSection)).toBeNull();
   });
 
   it('сводка «Кто жмёт» перечисляет все источники (#433)', () => {

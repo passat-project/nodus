@@ -3626,7 +3626,7 @@ model Registry {
   accessJson      Json      @default("{\"view\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"create\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"edit\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]},\"delete\":{\"mode\":\"restricted\",\"roleIds\":[],\"departmentIds\":[],\"userIds\":[]}}") @map("access_json")
   formJson        Json      @default("{\"fields\":[]}") @map("form_json")
   titleFieldId    String?   @map("title_field_id") @db.Uuid
-  /// Режим «только добавление»: физическое удаление строк запрещено всем (409), доступно только аннулирование (#557).
+  /// Режим «только добавление»: физическое удаление строк запрещено всем (409; #557).
   appendOnly      Boolean   @default(false) @map("append_only")
   /// Правился руками в редакторе: повторный посев не перезаписывает (ADR-0021).
   customizedAt    DateTime? @map("customized_at") @db.Timestamptz()
@@ -3652,12 +3652,6 @@ model RegistryRow {
   taskId       String?   @map("task_id") @db.Uuid
   letterId     String?   @map("letter_id") @db.Uuid
   customFields Json      @default("{}") @map("custom_fields")
-  /// Момент аннулирования строки без удаления и освобождения номера (#557).
-  annulledAt   DateTime? @map("annulled_at") @db.Timestamptz()
-  /// Кто аннулировал строку (plain UUID, I3).
-  annulledBy   String?   @map("annulled_by") @db.Uuid
-  /// Обязательная причина аннулирования.
-  annulReason  String?   @map("annul_reason")
   createdBy    String    @map("created_by") @db.Uuid
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
@@ -3665,7 +3659,6 @@ model RegistryRow {
   registry Registry @relation(fields: [registryId], references: [id], onDelete: Cascade)
 
   @@index([registryId, createdAt(sort: Desc), id(sort: Desc)], map: "registry_rows_registry_created_idx")
-  @@index([registryId, annulledAt], map: "registry_rows_registry_annulled_idx")
   @@index([registryId, projectId], map: "registry_rows_registry_project_idx")
   @@index([registryId, nodeId], map: "registry_rows_registry_node_idx")
   @@index([registryId, taskId], map: "registry_rows_registry_task_idx")

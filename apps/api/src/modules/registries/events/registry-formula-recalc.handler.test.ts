@@ -196,7 +196,7 @@ describe('RegistryFormulaRecalcHandler (BIZ-08, BIZ-09, PERF-03)', () => {
     ).resolves.toBeUndefined();
   });
 
-  it('TASK_EVENTS.STAGE_CHANGED и REGISTRY_EVENTS.ROW_ANNULLED пересчитывают зависимые ref-формулы (#557)', async () => {
+  it('TASK_EVENTS.STAGE_CHANGED и REGISTRY_EVENTS.ROW_DELETED пересчитывают зависимые ref-формулы (#557)', async () => {
     const { handler, rows, formulaCells } = setup();
     (rows as Record<string, unknown>).findIdsReferencingValue = vi.fn(async () => [ROW_ID]);
     await handler.handle(makeEvent(TASK_EVENTS.STAGE_CHANGED, { taskId: TASK_ID }));
@@ -207,7 +207,7 @@ describe('RegistryFormulaRecalcHandler (BIZ-08, BIZ-09, PERF-03)', () => {
     expect(rows.updateCustomFields).toHaveBeenCalled();
 
     rows.updateCustomFields.mockClear();
-    await handler.handle(makeEvent(REGISTRY_EVENTS.ROW_ANNULLED, { registryId: REG_ID }));
+    await handler.handle(makeEvent(REGISTRY_EVENTS.ROW_DELETED, { registryId: REG_ID }));
     expect(formulaCells.bindingTargetsForChange).toHaveBeenCalledWith({
       targetKind: 'registry_kind',
       registryId: REG_ID,

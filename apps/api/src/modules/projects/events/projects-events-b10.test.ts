@@ -9,7 +9,6 @@ import type { FormulaCells } from '../../custom-fields/ports/formula-cells.port.
 import type { ProjectFormulaRecalcService } from '../project-formula-recalc.service.js';
 import {
   FolderIndicatorsEventRunner,
-  RegistryRowAnnulledFolderIndicatorsHandler,
   RegistryRowDeletedFolderIndicatorsHandler,
   RegistryRowUpdatedFolderIndicatorsHandler,
   TaskTimeLoggedFolderIndicatorsHandler,
@@ -79,7 +78,7 @@ describe('Событийные обработчики проектов Б9/Б10 
     expect(formulas.recalcNodes).toHaveBeenCalledWith(tx, U_ID, P_ID, [N_ID], 1);
   });
 
-  it('TaskTimeLogged и RegistryRow(Updated/Deleted/Annulled) запускают пересчёт показателей папки', async () => {
+  it('TaskTimeLogged и RegistryRow(Updated/Deleted) запускают пересчёт показателей папки', async () => {
     const runner = {
       recalcForTask: vi.fn(async () => undefined),
       recalcForRegistryRow: vi.fn(async () => undefined),
@@ -107,10 +106,7 @@ describe('Событийные обработчики проектов Б9/Б10 
     await new RegistryRowDeletedFolderIndicatorsHandler(runner).handle(
       mkEvent(REGISTRY_EVENTS.ROW_DELETED, rowPayload),
     );
-    await new RegistryRowAnnulledFolderIndicatorsHandler(runner).handle(
-      mkEvent(REGISTRY_EVENTS.ROW_ANNULLED, { ...rowPayload, reason: 'Ошибка' }),
-    );
 
-    expect(runner.recalcForRegistryRow).toHaveBeenCalledTimes(3);
+    expect(runner.recalcForRegistryRow).toHaveBeenCalledTimes(2);
   });
 });

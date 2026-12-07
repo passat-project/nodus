@@ -420,8 +420,6 @@ export const ErrorCode = {
   REGISTRY_SCOPE_FORBIDDEN: 'REGISTRY_SCOPE_FORBIDDEN',
   /** Реестр работает в режиме «только добавление»: удаление строк запрещено (409; #557). */
   REGISTRY_APPEND_ONLY: 'REGISTRY_APPEND_ONLY',
-  /** Строка реестра аннулирована и закрыта от изменений (409; #557). */
-  REGISTRY_ROW_ANNULLED: 'REGISTRY_ROW_ANNULLED',
   /** Нельзя добавить подзадачу к закрытой задаче (409; #557). */
   TASK_PARENT_CLOSED: 'TASK_PARENT_CLOSED',
   /** Нельзя сменить тип закрытой задачи (409; #557). */

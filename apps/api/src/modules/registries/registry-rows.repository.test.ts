@@ -166,7 +166,6 @@ describe('RegistryRowsRepository (#636)', () => {
     expect(registryRow.findMany).toHaveBeenLastCalledWith({
       where: {
         registryId: REG_ID,
-        annulledAt: null,
         projectId: PROJ_ID,
         nodeId: NODE_ID,
         taskId: TASK_ID,

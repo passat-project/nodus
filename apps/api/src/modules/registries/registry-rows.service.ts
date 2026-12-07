@@ -3,7 +3,6 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   REGISTRY_EVENTS,
-  type AnnulRegistryRowBody,
   type AuthUser,
   type CreateRegistryRowBody,
   type CustomFieldDefinition,
@@ -49,14 +48,12 @@ import {
   stripReadOnlyOnCreate,
 } from './registry-row.helpers.js';
 import { RegistryRowsHydrator } from './registry-rows-hydrator.js';
-import { executeAnnulRegistryRow } from './registry-row-annul.helper.js';
 import type { RegistryRecord } from './registries.repository.js';
 import {
   assertFreshRegistryActive,
   assertFreshRegistryAllowsDelete,
   assertRegistryAllowsDelete,
   assertRegistryPatchMutable,
-  assertRegistryRowNotAnnulled,
   finalizeRegistryRowMutation,
   lockVisibleRegistryRow,
 } from './registry-rows-guards.js';
@@ -195,7 +192,6 @@ export class RegistryRowsService {
       await assertFreshRegistryActive(tx, registry);
       // DATA-03: блокируем строку реестра `FOR UPDATE` до чтения JSONB.
       const current = await this.lockRow(tx, registry, rowId, user);
-      assertRegistryRowNotAnnulled(current, 'Annulled registry row cannot be edited');
 
       const locked = await this.formulaCells.lockedFieldIds(
         tx,
@@ -245,7 +241,7 @@ export class RegistryRowsService {
     });
   }
 
-  /** Удаление строки реестра (запрещено при `appendOnly` и для аннулированных строк; номера счётчиков не освобождаются). */
+  /** Удаление строки реестра (запрещено при `appendOnly`; номера счётчиков не освобождаются). */
   async deleteRow(user: AuthUser, registryId: string, rowId: string): Promise<void> {
     const { registry, viewer } = await this.query.requireRegistryAccess(user, registryId, 'view');
     assertRegistryAllowsDelete(registry);
@@ -254,7 +250,6 @@ export class RegistryRowsService {
     await this.txRunner.run(async (tx) => {
       await assertFreshRegistryAllowsDelete(tx, registry);
       const current = await this.lockRow(tx, registry, rowId, user);
-      assertRegistryRowNotAnnulled(current, 'Annulled registry row cannot be deleted');
       await this.formulaCells.cleanupHost(tx, 'registry_row', rowId);
       await this.rows.deleteById(rowId, tx);
       await emitRegistryRowEvent(
@@ -266,30 +261,6 @@ export class RegistryRowsService {
         user.id,
       );
     });
-  }
-
-  /** Аннулирование строки реестра с обязательной причиной (#557): строка остаётся в журнале. */
-  annulRow(
-    user: AuthUser,
-    registryId: string,
-    rowId: string,
-    body: AnnulRegistryRowBody,
-  ): Promise<RegistryRow> {
-    return executeAnnulRegistryRow(
-      {
-        query: this.query,
-        rows: this.rows,
-        access: this.access,
-        hydrator: this.hydrator,
-        txRunner: this.txRunner,
-        eventBus: this.eventBus,
-        cfRegistry: this.cfRegistry,
-      },
-      user,
-      registryId,
-      rowId,
-      body,
-    );
   }
 
   private lockRow(tx: TransactionClient, registry: RegistryRecord, rowId: string, user: AuthUser) {

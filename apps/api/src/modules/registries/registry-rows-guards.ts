@@ -102,13 +102,6 @@ export async function lockVisibleRegistryRow(
   return current;
 }
 
-/** Отклоняет мутацию аннулированной строки реестра (409 `REGISTRY_ROW_ANNULLED`). */
-export function assertRegistryRowNotAnnulled(row: RegistryRowRecord, message: string): void {
-  if (row.annulledAt) {
-    throw new DomainException(ErrorCode.REGISTRY_ROW_ANNULLED, message, undefined, 409);
-  }
-}
-
 /** Отклоняет удаление строки в реестре с флагом `appendOnly` (409 `REGISTRY_APPEND_ONLY`). */
 export function assertRegistryAllowsDelete(registry: RegistryRecord): void {
   if (registry.archivedAt) {
@@ -247,7 +240,6 @@ export function maskRegistryAccessForViewer(
     create: mask(parsedAccess.create),
     edit: mask(parsedAccess.edit),
     delete: mask(parsedAccess.delete),
-    ...(parsedAccess.annul ? { annul: mask(parsedAccess.annul) } : {}),
   };
 }
 

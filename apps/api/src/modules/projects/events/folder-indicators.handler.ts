@@ -5,7 +5,6 @@ import {
   TASK_EVENTS,
   WORKFLOW_EVENTS,
   projectNodeKindChangedPayloadSchema,
-  registryRowAnnulledEventPayloadSchema,
   registryRowCreatedEventPayloadSchema,
   registryRowDeletedEventPayloadSchema,
   registryRowUpdatedEventPayloadSchema,
@@ -239,23 +238,6 @@ export class RegistryRowDeletedFolderIndicatorsHandler {
   constructor(private readonly runner: FolderIndicatorsEventRunner) {}
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const p = registryRowDeletedEventPayloadSchema.safeParse(event.payload);
-    if (p.success)
-      await this.runner.recalcForRegistryRow(
-        p.data.registryId,
-        p.data.nodeId,
-        p.data.projectId,
-        event.actorId ?? null,
-      );
-  }
-}
-
-/** Аннулирование строки реестра исключает её из показателей папки (#557). */
-@Injectable()
-export class RegistryRowAnnulledFolderIndicatorsHandler {
-  static readonly eventType = REGISTRY_EVENTS.ROW_ANNULLED;
-  constructor(private readonly runner: FolderIndicatorsEventRunner) {}
-  async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
-    const p = registryRowAnnulledEventPayloadSchema.safeParse(event.payload);
     if (p.success)
       await this.runner.recalcForRegistryRow(
         p.data.registryId,
