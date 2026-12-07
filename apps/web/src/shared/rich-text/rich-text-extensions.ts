@@ -152,32 +152,35 @@ export const NodusFormattingShortcuts = Extension.create({
             if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) {
               return false;
             }
-            if (!event.repeat) {
+            // При автоповторе (`event.repeat`) всё равно гасим событие (`preventDefault` + `true`),
+            // чтобы Ctrl+U/I не просачивались в браузер и в штатный `prosemirror-keymap`,
+            // но саму команду переключения марки не дублируем (#1308).
+            const toggleFormat = (): boolean => {
               if (!event.shiftKey && event.code === 'KeyB') {
-                event.preventDefault();
-                editor.commands.toggleBold();
+                if (!event.repeat) editor.commands.toggleBold();
                 return true;
               }
               if (!event.shiftKey && event.code === 'KeyI') {
-                event.preventDefault();
-                editor.commands.toggleItalic();
+                if (!event.repeat) editor.commands.toggleItalic();
                 return true;
               }
               if (!event.shiftKey && event.code === 'KeyU') {
-                event.preventDefault();
-                editor.commands.toggleUnderline();
+                if (!event.repeat) editor.commands.toggleUnderline();
                 return true;
               }
               if (!event.shiftKey && event.code === 'KeyE') {
-                event.preventDefault();
-                editor.commands.toggleCode();
+                if (!event.repeat) editor.commands.toggleCode();
                 return true;
               }
               if (event.shiftKey && event.code === 'KeyS') {
-                event.preventDefault();
-                editor.commands.toggleStrike();
+                if (!event.repeat) editor.commands.toggleStrike();
                 return true;
               }
+              return false;
+            };
+            if (toggleFormat()) {
+              event.preventDefault();
+              return true;
             }
             // Undo/Redo на нелатинской раскладке (на латинице работают штатные биндинги StarterKit).
             if (!/^[zy]$/i.test(event.key)) {

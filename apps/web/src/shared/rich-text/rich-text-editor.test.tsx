@@ -256,6 +256,12 @@ describe('RichTextEditor (профиль document, #720)', () => {
       expect(press({ key: 'г', code: 'KeyU', ctrlKey: true }).defaultPrevented).toBe(true);
       expect(editor.isActive('underline')).toBe(true);
 
+      // Автоповтор (`repeat: true`) гасит браузерный хоткей, но не сбрасывает марку обратно.
+      expect(press({ key: 'г', code: 'KeyU', ctrlKey: true, repeat: true }).defaultPrevented).toBe(
+        true,
+      );
+      expect(editor.isActive('underline')).toBe(true);
+
       expect(
         press({ key: 'Ы', code: 'KeyS', ctrlKey: true, shiftKey: true }).defaultPrevented,
       ).toBe(true);
