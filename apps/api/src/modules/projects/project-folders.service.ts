@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
+  SYSTEM_FIELD_IDS,
   type AuthUser,
   type FolderListItem,
   type ListFoldersQuery,
@@ -120,10 +121,13 @@ export class ProjectFoldersService {
         const indVals = indicatorsByNode?.get(row.id);
         const cf = (row.customFields ?? {}) as FolderListItem['customFields'];
         const titleFormula = kindFormulaById.get(row.kindId);
+        const nodeCodeRaw = cf[SYSTEM_FIELD_IDS.nodeCode];
+        const code =
+          typeof nodeCodeRaw === 'string' && nodeCodeRaw.trim().length > 0 ? nodeCodeRaw : row.code;
         const displayTitle = titleFormula
           ? renderFolderDisplayTitle(
               titleFormula,
-              { name: row.name, code: row.code, customFields: cf },
+              { name: row.name, code, customFields: cf },
               indVals,
             )
           : undefined;

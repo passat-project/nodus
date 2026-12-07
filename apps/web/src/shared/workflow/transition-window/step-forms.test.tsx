@@ -72,17 +72,29 @@ vi.mock('../../custom-fields/value-editor.js', () => ({
   CustomFieldEditor: ({
     definition,
     value,
+    refs,
     onCommit,
   }: {
     definition: CustomFieldDefinition;
     value: unknown;
-    onCommit: (v: unknown) => void;
+    refs?: { id: string; name: string }[];
+    onCommit: (v: unknown, committedRefs?: { kind: string; id: string; name: string }[]) => void;
   }) => (
-    <input
-      aria-label={definition.name}
-      value={typeof value === 'string' ? value : ''}
-      onChange={(e) => onCommit(e.target.value || null)}
-    />
+    <div>
+      <input
+        aria-label={definition.name}
+        value={typeof value === 'string' ? value : ''}
+        onChange={(e) =>
+          onCommit(
+            e.target.value || null,
+            e.target.value
+              ? [{ kind: 'dictionary_item', id: e.target.value, name: `Имя:${e.target.value}` }]
+              : [],
+          )
+        }
+      />
+      <span data-testid={`refs-${definition.id}`}>{(refs ?? []).map((r) => r.name).join(',')}</span>
+    </div>
   ),
 }));
 
@@ -133,14 +145,19 @@ describe('Формы шагов окна перехода/действия (#557
     const input = screen.getByLabelText('Получатель');
     fireEvent.change(input, { target: { value: 'ООО Тест' } });
     expect(onChange).toHaveBeenCalledWith({ [F_TEXT]: 'ООО Тест' });
+    // Переданные из onCommit refs сохраняются и возвращаются в CustomFieldEditor.
+    expect(screen.getByTestId(`refs-${F_TEXT}`).textContent).toContain('Имя:ООО Тест');
   });
 
-  it('StepTaskForm учитывает hideTitle, обязательные cf.* поля и позволяет редактировать атрибуты', () => {
+  it('StepTaskForm учитывает hideTitle, подписи/обязательность системных слотов и сохраняет refs', () => {
     const form: NonNullable<StepInputDescriptor['form']> = {
       typeId: 'type-1',
       creation: {
         hideTitle: true,
-        fields: [{ key: `cf.${F_TEXT}`, label: null, required: true, preset: null }],
+        fields: [
+          { key: 'description', label: 'Что меняем', required: true, preset: null },
+          { key: `cf.${F_TEXT}`, label: null, required: true, preset: null },
+        ],
         chips: [],
       },
       defaults: { title: 'Авто', customFields: {} },
@@ -150,15 +167,24 @@ describe('Формы шагов окна перехода/действия (#557
       [F_TEXT]: 'X',
     });
     expect(isStepTaskFormComplete(form, {})).toBe(false);
-    expect(isStepTaskFormComplete(form, { customFields: { [F_TEXT]: 'Заполнено' } })).toBe(true);
+    // Без обязательного системного поля description форма не полна.
+    expect(isStepTaskFormComplete(form, { customFields: { [F_TEXT]: 'Заполнено' } })).toBe(false);
+    expect(
+      isStepTaskFormComplete(form, {
+        description: 'Меняем вентиляцию',
+        customFields: { [F_TEXT]: 'Заполнено' },
+      }),
+    ).toBe(true);
 
     const onChange = vi.fn();
     wrap(<StepTaskForm form={form} task={{}} disabled={false} onChange={onChange} />);
     expect(screen.queryByDisplayValue('Авто')).toBeNull();
+    expect(screen.getByText('Что меняем')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Получатель'), { target: { value: 'Причина' } });
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({ customFields: { [F_TEXT]: 'Причина' } }),
     );
+    expect(screen.getByTestId(`refs-${F_TEXT}`).textContent).toContain('Имя:Причина');
   });
 
   it('buildExecuteBody включает endDate при изменении или при наличии формулы', () => {

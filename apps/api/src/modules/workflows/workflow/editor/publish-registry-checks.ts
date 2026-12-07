@@ -16,6 +16,7 @@ import type { FieldBindingTargetReader } from '../../../projects/ports/field-bin
 import type { ProjectActor } from '../../../projects/ports/project-reader.port.js';
 import type { RegistryReader } from '../../../registries/ports/registry-reader.port.js';
 import {
+  collectFormulaRefFieldNumbers,
   collectFormulaRegistryLookupIds,
   collectWhereIndicatorIds,
   refFieldIdOfSubject,
@@ -70,6 +71,7 @@ export function collectWorkflowRegistryRefs(source: {
   ruleRefs: { registryId: string; ruleId: string }[];
   viewRefs: RegistryViewRef[];
   refFieldIds: Set<string>;
+  refFieldNumbers: Set<number>;
   indicatorIds: Set<string>;
   formulaRegistryIds: Set<string>;
   hasExternalRefMutation: boolean;
@@ -78,6 +80,7 @@ export function collectWorkflowRegistryRefs(source: {
   const ruleRefs: { registryId: string; ruleId: string }[] = [];
   const viewRefs: RegistryViewRef[] = [];
   const refFieldIds = new Set<string>();
+  const refFieldNumbers = new Set<number>();
   const indicatorIds = new Set<string>();
   const formulaRegistryIds = new Set<string>();
   let hasExternalRefMutation = false;
@@ -173,14 +176,16 @@ export function collectWorkflowRegistryRefs(source: {
       ruleRefs.push({ registryId: r.event.registryId, ruleId: r.id });
     }
   }
-  // Собираем все `registry_lookup` (ВПР) во всех формулах документа (условия, проверки, шаги, окна).
+  // Собираем все `registry_lookup` (ВПР) и числовые `ref_field` во всех формулах документа.
   collectFormulaRegistryLookupIds(source, formulaRegistryIds);
+  collectFormulaRefFieldNumbers(source, refFieldNumbers);
 
   return {
     stepRefs,
     ruleRefs,
     viewRefs,
     refFieldIds,
+    refFieldNumbers,
     indicatorIds,
     formulaRegistryIds,
     hasExternalRefMutation,
@@ -214,10 +219,11 @@ export async function assertProjectEditorRegistryAccess(
   if (!registries) return;
 
   const extraViewIds = new Set<string>(refs.formulaRegistryIds);
-  if (refs.refFieldIds.size > 0 && deps?.customFields) {
+  if ((refs.refFieldIds.size > 0 || refs.refFieldNumbers.size > 0) && deps?.customFields) {
     const defs = await deps.customFields.definitions({}, tx);
     for (const def of defs) {
-      if (!refs.refFieldIds.has(def.id) || def.type !== 'registry_row') continue;
+      const matched = refs.refFieldIds.has(def.id) || refs.refFieldNumbers.has(def.number);
+      if (!matched || def.type !== 'registry_row') continue;
       const regId = (def.settings as { registryId?: unknown } | null)?.registryId;
       if (typeof regId === 'string') extraViewIds.add(regId);
     }

@@ -27,6 +27,29 @@ export function collectFormulaRegistryLookupIds(node: unknown, out: Set<string>,
   }
 }
 
+/**
+ * Рекурсивно собирает числовые номера атрибутов из Formula AST узлов
+ * `source: { kind: 'ref_field', field: <number> }` для контроля ссылок на
+ * закрытые реестры (тип атрибута `registry_row`, #636, #856).
+ */
+export function collectFormulaRefFieldNumbers(node: unknown, out: Set<number>, depth = 0): void {
+  if (depth > MAX_AST_DEPTH) {
+    throw DomainException.forbidden('Formula nesting depth exceeds security inspection limit');
+  }
+  if (node === null || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const item of node) collectFormulaRefFieldNumbers(item, out, depth + 1);
+    return;
+  }
+  const obj = node as Record<string, unknown>;
+  if (obj.kind === 'ref_field' && typeof obj.field === 'number') {
+    out.add(obj.field);
+  }
+  for (const val of Object.values(obj)) {
+    collectFormulaRefFieldNumbers(val, out, depth + 1);
+  }
+}
+
 /** Собирает идентификаторы показателей `ind.<uuid>` из массива предикатов `where`. */
 export function collectWhereIndicatorIds(where: unknown, out: Set<string>): void {
   if (!Array.isArray(where)) return;

@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   isCustomFieldValueFilled,
   isFieldFormSlot,
+  type CustomFieldRef,
   type CustomFieldValue,
   type StepInputDescriptor,
 } from '@nodus/contracts';
@@ -10,6 +11,18 @@ import { useCustomFieldDefinitions } from '../../custom-fields/queries.js';
 import { CustomFieldEditor } from '../../custom-fields/value-editor.js';
 
 type RegistryFormDescriptor = NonNullable<StepInputDescriptor['registryForm']>;
+
+/** Сливает ссылки пользовательских полей без дублей (приоритет у свежих). */
+function mergeFieldRefs(
+  prev: readonly CustomFieldRef[],
+  added: readonly CustomFieldRef[],
+): CustomFieldRef[] {
+  if (added.length === 0) return [...prev];
+  const byKey = new Map<string, CustomFieldRef>();
+  for (const r of prev) byKey.set(`${r.kind}:${r.id}`, r);
+  for (const r of added) byKey.set(`${r.kind}:${r.id}`, r);
+  return [...byKey.values()];
+}
 
 /**
  * Проверяет заполненность обязательных пользовательских полей формы строки реестра
@@ -33,7 +46,7 @@ export function isRegistryFormComplete(
 /**
  * Форма ввода колонок новой строки реестра в окне шага (`add_registry_row` с `form: true`, #557):
  * показывает все видимые поля формы реестра, кроме предзаполняемых шагом (`lockedFieldIds`),
- * счётчиков и формульных колонок; использует единый `CustomFieldEditor`.
+ * счётчиков и формульных колонок; использует единый `CustomFieldEditor` с сохранением `refs`.
  */
 export function StepRegistryForm({
   registryForm,
@@ -57,6 +70,14 @@ export function StepRegistryForm({
       ),
     [allDefs, registryForm.registryId],
   );
+
+  // Накапливаем refs из `onCommit`, чтобы выбранные справочные и ссылочные значения
+  // отображались именем записи, а не как «Запись недоступна».
+  const [pickedRefs, setPickedRefs] = useState<CustomFieldRef[]>([]);
+  const refs = useMemo(() => {
+    const defaults = [...defById.values()].flatMap((d) => d.defaultRefs ?? []);
+    return mergeFieldRefs(defaults, pickedRefs);
+  }, [defById, pickedRefs]);
 
   const visibleSlots = useMemo(() => {
     const slots = registryForm.form.fields.filter(isFieldFormSlot);
@@ -96,10 +117,13 @@ export function StepRegistryForm({
             <CustomFieldEditor
               definition={def}
               value={current[slot.fieldId]}
-              refs={[]}
+              refs={refs}
               disabled={disabled}
               variant="form"
-              onCommit={(val) => {
+              onCommit={(val, committedRefs) => {
+                if (committedRefs && committedRefs.length > 0) {
+                  setPickedRefs((prev) => mergeFieldRefs(prev, committedRefs));
+                }
                 const next = { ...current };
                 if (val === null) delete next[slot.fieldId];
                 else next[slot.fieldId] = val;

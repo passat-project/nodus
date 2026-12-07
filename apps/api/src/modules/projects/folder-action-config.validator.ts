@@ -11,6 +11,7 @@ import { DomainException } from '../../core/errors/domain-exception.js';
 import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
 import type { RegistryReader } from '../registries/ports/registry-reader.port.js';
 import {
+  collectFormulaRefFieldNumbers,
   collectFormulaRegistryLookupIds,
   collectWhereIndicatorIds,
   refFieldIdOfSubject,
@@ -102,6 +103,7 @@ export async function assertNodeKindRegistriesAllowed(
   if (!registries) return;
   const checks: { registryId: string; action: 'create' | 'view' }[] = [];
   const refFieldIds = new Set<string>();
+  const refFieldNumbers = new Set<number>();
   const indIds = new Set<string>();
   const formulaRegIds = new Set<string>();
   const inspectSubject = (subject: unknown, where: unknown): void => {
@@ -149,18 +151,27 @@ export async function assertNodeKindRegistriesAllowed(
   }
   collectFormulaRegistryLookupIds(cfg.actions, formulaRegIds);
   collectFormulaRegistryLookupIds(cfg.indicators, formulaRegIds);
-  if (cfg.customFields && (refFieldIds.size > 0 || cfg.sourceBindingPlaceId)) {
+  collectFormulaRefFieldNumbers(cfg.actions, refFieldNumbers);
+  collectFormulaRefFieldNumbers(cfg.indicators, refFieldNumbers);
+  if (
+    cfg.customFields &&
+    (refFieldIds.size > 0 || refFieldNumbers.size > 0 || cfg.sourceBindingPlaceId)
+  ) {
     const defs = await cfg.customFields.definitions({}, tx);
+    // Сначала соберём `ref_field` из формул привязок копируемой основы, затем резолвим номера в registryId.
+    if (cfg.sourceBindingPlaceId) {
+      for (const def of defs) {
+        const bf = def.bindingFormulas?.[cfg.sourceBindingPlaceId];
+        if (!bf) continue;
+        collectFormulaRegistryLookupIds(bf, formulaRegIds);
+        collectFormulaRefFieldNumbers(bf, refFieldNumbers);
+      }
+    }
     for (const def of defs) {
-      if (refFieldIds.has(def.id) && def.type === 'registry_row') {
+      const matched = refFieldIds.has(def.id) || refFieldNumbers.has(def.number);
+      if (matched && def.type === 'registry_row') {
         const regId = (def.settings as { registryId?: unknown } | null)?.registryId;
         if (typeof regId === 'string') formulaRegIds.add(regId);
-      }
-      if (cfg.sourceBindingPlaceId && def.bindingFormulas?.[cfg.sourceBindingPlaceId]) {
-        collectFormulaRegistryLookupIds(
-          def.bindingFormulas[cfg.sourceBindingPlaceId],
-          formulaRegIds,
-        );
       }
     }
   }

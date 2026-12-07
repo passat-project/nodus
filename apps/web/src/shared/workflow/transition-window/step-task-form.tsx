@@ -1,5 +1,10 @@
-import { useMemo } from 'react';
-import type { CustomFieldValue, StepInputDescriptor, StepTaskInput } from '@nodus/contracts';
+import { useMemo, useState } from 'react';
+import type {
+  CustomFieldRef,
+  CustomFieldValue,
+  StepInputDescriptor,
+  StepTaskInput,
+} from '@nodus/contracts';
 import {
   creationSlots,
   customFieldIdOfKey,
@@ -17,6 +22,18 @@ import { DateTimePicker } from '../../ui/date-time-picker.js';
 import { PeopleField } from '../../ui/people-field.js';
 
 type FormDescriptor = NonNullable<StepInputDescriptor['form']>;
+
+/** Сливает ссылки пользовательских полей без дублей (приоритет у свежих). */
+function mergeFieldRefs(
+  prev: readonly CustomFieldRef[],
+  added: readonly CustomFieldRef[],
+): CustomFieldRef[] {
+  if (added.length === 0) return [...prev];
+  const byKey = new Map<string, CustomFieldRef>();
+  for (const r of prev) byKey.set(`${r.kind}:${r.id}`, r);
+  for (const r of added) byKey.set(`${r.kind}:${r.id}`, r);
+  return [...byKey.values()];
+}
 
 /** Ввод формы задачи шага: введённое поверх значений шаблона. */
 export function stepTaskValue(
@@ -37,7 +54,7 @@ export function stepTaskValue(
   };
 }
 
-/** Проверка полноты формы задачи шага (учитывает `hideTitle` и обязательные `cf.*` слоты, #557). */
+/** Проверка полноты формы задачи шага (`hideTitle`, системные и `cf.*` обязательные слоты, #557). */
 export function isStepTaskFormComplete(
   form: FormDescriptor,
   task: StepTaskInput | undefined,
@@ -47,6 +64,9 @@ export function isStepTaskFormComplete(
   const cf = value.customFields ?? {};
   for (const slot of creationSlots(form.creation)) {
     if (slot.preset !== null || !slot.required) continue;
+    if (slot.key === 'description' && !value.description?.trim()) return false;
+    if (slot.key === 'assignee' && !value.assigneeId) return false;
+    if (slot.key === 'deadline' && !value.deadline) return false;
     const fieldId = customFieldIdOfKey(slot.key);
     if (fieldId && !isCustomFieldValueFilled(cf[fieldId])) return false;
   }
@@ -55,8 +75,8 @@ export function isStepTaskFormComplete(
 
 /**
  * Форма создаваемой задачи в окне шага (#463, #557):
- * системные поля + видимые атрибуты формы создания типа задачи (`cf.*`);
- * при `hideTitle: true` поле названия скрывается (вычисляется сервером).
+ * системные поля (с учётом подписей и обязательности слотов формы создания)
+ * и видимые атрибуты (`cf.*`); при `hideTitle: true` поле названия скрывается.
  */
 export function StepTaskForm({
   form,
@@ -71,18 +91,34 @@ export function StepTaskForm({
 }) {
   const value = stepTaskValue(form, task);
   const titleHidden = isTitleHidden(form.creation);
+  const slots = useMemo(() => creationSlots(form.creation), [form.creation]);
+  const slotByKey = useMemo(() => new Map(slots.map((slot) => [slot.key, slot])), [slots]);
   const visibleCfSlots = useMemo(
     () =>
-      creationSlots(form.creation)
+      slots
         .filter((slot) => slot.preset === null && customFieldIdOfKey(slot.key) !== null)
         .map((slot) => ({ slot, fieldId: customFieldIdOfKey(slot.key)! })),
-    [form.creation],
+    [slots],
   );
   const { data: taskDefs = [] } = useCustomFieldDefinitions('task', visibleCfSlots.length > 0);
   const defById = useMemo(() => new Map(taskDefs.map((d) => [d.id, d])), [taskDefs]);
+  // Накапливаем refs из `onCommit` (для enum/letter/user/record-полей), чтобы выбранные
+  // значения не показывались как «Запись недоступна».
+  const [pickedRefs, setPickedRefs] = useState<CustomFieldRef[]>([]);
+  const refs = useMemo(() => {
+    const defaults = taskDefs.flatMap((d) => d.defaultRefs ?? []);
+    return mergeFieldRefs(defaults, pickedRefs);
+  }, [taskDefs, pickedRefs]);
 
   const set = (next: Partial<StepTaskInput>) => onChange({ ...value, ...next });
-  const setCustomField = (fieldId: string, val: CustomFieldValue | null) => {
+  const setCustomField = (
+    fieldId: string,
+    val: CustomFieldValue | null,
+    committedRefs?: readonly CustomFieldRef[],
+  ) => {
+    if (committedRefs && committedRefs.length > 0) {
+      setPickedRefs((prev) => mergeFieldRefs(prev, committedRefs));
+    }
     const nextCf: Record<string, CustomFieldValue> = { ...(value.customFields ?? {}) };
     if (val === null) delete nextCf[fieldId];
     else nextCf[fieldId] = val;
@@ -93,6 +129,9 @@ export function StepTaskForm({
     return list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
   };
   const t = ui.tasks;
+  const descSlot = slotByKey.get('description');
+  const assigneeSlot = slotByKey.get('assignee');
+  const deadlineSlot = slotByKey.get('deadline');
 
   return (
     <div className="grid min-w-0 grid-cols-2 gap-x-3 gap-y-2.5">
@@ -109,7 +148,10 @@ export function StepTaskForm({
         </label>
       )}
       <label className="col-span-2 flex min-w-0 flex-col gap-1">
-        <span className="text-xs text-muted-foreground">{t.description}</span>
+        <span className="text-xs text-muted-foreground">
+          {descSlot?.label ?? t.description}
+          {descSlot?.required ? <span className="ml-0.5 text-danger">*</span> : null}
+        </span>
         <Textarea
           value={value.description ?? ''}
           maxLength={5000}
@@ -119,21 +161,27 @@ export function StepTaskForm({
         />
       </label>
       <div className="flex min-w-0 flex-col gap-1">
-        <span className="text-xs text-muted-foreground">{t.assignee}</span>
+        <span className="text-xs text-muted-foreground">
+          {assigneeSlot?.label ?? t.assignee}
+          {assigneeSlot?.required ? <span className="ml-0.5 text-danger">*</span> : null}
+        </span>
         <PeopleField
           selectedIds={value.assigneeId ? [value.assigneeId] : []}
           placeholder={ui.automation.templates.window.assigneeMissing}
-          ariaLabel={t.assignee}
+          ariaLabel={assigneeSlot?.label ?? t.assignee}
           disabled={disabled}
           onToggle={(id) => set({ assigneeId: id })}
         />
       </div>
       <div className="flex min-w-0 flex-col gap-1">
-        <span className="text-xs text-muted-foreground">{t.deadline}</span>
+        <span className="text-xs text-muted-foreground">
+          {deadlineSlot?.label ?? t.deadline}
+          {deadlineSlot?.required ? <span className="ml-0.5 text-danger">*</span> : null}
+        </span>
         <DateTimePicker
           value={value.deadline ? new Date(value.deadline) : null}
           onChange={(date) => set({ deadline: date ? date.toISOString() : undefined })}
-          ariaLabel={t.deadline}
+          ariaLabel={deadlineSlot?.label ?? t.deadline}
           clearLabel={t.removeDeadline}
         >
           <Button type="button" variant="outline" disabled={disabled} className="justify-start">
@@ -163,10 +211,10 @@ export function StepTaskForm({
             <CustomFieldEditor
               definition={def}
               value={value.customFields?.[fieldId]}
-              refs={[]}
+              refs={refs}
               disabled={disabled}
               variant="form"
-              onCommit={(val) => setCustomField(fieldId, val)}
+              onCommit={(val, committedRefs) => setCustomField(fieldId, val, committedRefs)}
             />
           </div>
         );
