@@ -192,6 +192,7 @@ describe('search.query (#1277)', () => {
     expect(text).toContain('стр. 4');
     expect(text).toContain('ui.open_entity kind="task"');
     expect(text).toContain('ui.open_entity kind="conversation"');
+    expect(text).toContain(`статья базы знаний (id ${ID})`);
     expect(text).not.toContain(SEARCH_SNIPPET_START);
     expect(text).not.toContain(SEARCH_SNIPPET_END);
   });
@@ -252,6 +253,62 @@ describe('search.query (#1277)', () => {
       { query: 'гарантия', mode: 'semantic', limit: 10 } as never,
     ).text;
     expect(degraded).toContain('Умный поиск временно недоступен');
+  });
+
+  it('дедуплицирует types и spaceIds, обрезает длинный сниппет и переживает пустой ответ (#1277)', () => {
+    const request = searchQueryTool.build?.({
+      query: 'договор',
+      mode: 'instant',
+      types: ['letter', 'letter', 'task'],
+      spaceIds: [ID, ID],
+      limit: 6,
+    } as never);
+    expect(request?.query?.types).toBe('letter,task');
+    expect(request?.query?.spaceIds).toBe(ID);
+
+    const longSnippet = 'а'.repeat(300);
+    const projected = searchQueryTool.project?.(
+      response({
+        total: 1,
+        items: [
+          {
+            id: ID,
+            title: 'Закупка',
+            snippet: longSnippet,
+            score: 0.9,
+            match: 'exact',
+            reasons: ['body'],
+            sourceCreatedAt: '2026-11-01T09:00:00.000Z',
+            type: 'task',
+            meta: { number: 1, projectId: null, projectName: null, deadline: null },
+          },
+        ],
+      }),
+      { query: 'закупка', mode: 'instant', limit: 6 } as never,
+    ).text;
+    expect(projected).not.toContain(longSnippet);
+    expect(projected).toContain('…');
+
+    expect(
+      searchQueryTool.project?.(
+        null as never,
+        {
+          query: 'договор',
+          mode: 'instant',
+          limit: 6,
+        } as never,
+      ).text,
+    ).toContain('пустой ответ сервера');
+    expect(
+      searchQueryTool.project?.(
+        {} as never,
+        {
+          query: 'договор',
+          mode: 'instant',
+          limit: 6,
+        } as never,
+      ).text,
+    ).toContain('Ничего не найдено');
   });
 
   it('инструмент в каталоге, на горячей полке и с валидным стандартом', () => {

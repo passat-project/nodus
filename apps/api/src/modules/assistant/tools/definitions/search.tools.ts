@@ -9,7 +9,7 @@ import {
   type SearchSourceType,
 } from '@nodus/contracts';
 
-import { clip } from '../projections.js';
+import { asTyped, clip } from '../projections.js';
 import { defineTool } from '../tool-definition.js';
 import { searchMeta } from './meta/search.meta.js';
 
@@ -75,7 +75,9 @@ function nextStepLine(hit: SearchHit): string {
   if (hit.type === 'message') {
     return `ссылка: ui.open_entity kind="conversation" id="${hit.meta.conversationId}" (messageId ${hit.meta.messageId})`;
   }
-  if (hit.type === 'kb_page') return 'статья базы знаний: открой её в разделе «База знаний»';
+  if (hit.type === 'kb_page') {
+    return `статья базы знаний (id ${hit.id}): открой её в разделе «База знаний»`;
+  }
   return `ссылка: ui.open_entity kind="${hit.type}" id="${hit.id}"`;
 }
 
@@ -149,10 +151,10 @@ export const searchQueryTool = defineTool({
     query: {
       q: input.query,
       mode: input.mode,
-      ...(input.types ? { types: input.types.join(',') } : {}),
+      ...(input.types ? { types: [...new Set(input.types)].join(',') } : {}),
       ...(input.projectId ? { projectId: input.projectId } : {}),
       ...(input.conversationId ? { conversationId: input.conversationId } : {}),
-      ...(input.spaceIds ? { spaceIds: input.spaceIds.join(',') } : {}),
+      ...(input.spaceIds ? { spaceIds: [...new Set(input.spaceIds)].join(',') } : {}),
       ...(input.from ? { from: input.from } : {}),
       ...(input.to ? { to: input.to } : {}),
       // В облачную LLM не отправляем конфиденциальные тексты (ADR-0044/0050).
@@ -161,12 +163,18 @@ export const searchQueryTool = defineTool({
     },
   }),
   project: (data: SearchResponse, input): { text: string } => {
-    const header = `Поиск «${cleanText(input.query, 200)}» (${data.mode}): найдено ${data.total}${data.totalCapped ? '+' : ''}.`;
+    const payload = asTyped<SearchResponse>(data);
+    if (!payload) {
+      return { text: `Поиск «${cleanText(input.query, 200)}»: пустой ответ сервера.` };
+    }
+    const mode = payload.mode ?? input.mode;
+    const total = typeof payload.total === 'number' ? payload.total : 0;
+    const header = `Поиск «${cleanText(input.query, 200)}» (${mode}): найдено ${total}${payload.totalCapped ? '+' : ''}.`;
     const lines = [header];
-    if (data.degradedToInstant) {
+    if (payload.degradedToInstant) {
       lines.push('Умный поиск временно недоступен — показаны точные совпадения.');
     }
-    const facets = Object.entries(data.facets.types).filter(([, count]) => count > 0);
+    const facets = Object.entries(payload.facets?.types ?? {}).filter(([, count]) => count > 0);
     if (facets.length > 0) {
       lines.push(
         `Типы: ${facets
@@ -174,18 +182,19 @@ export const searchQueryTool = defineTool({
           .join(', ')}.`,
       );
     }
-    if (data.items.length === 0) {
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    if (items.length === 0) {
       const hint =
-        data.hint === 'stopwords'
+        payload.hint === 'stopwords'
           ? ' Запрос состоит из служебных слов — уточните формулировку.'
-          : data.hint === 'index_empty'
+          : payload.hint === 'index_empty'
             ? ' Индекс поиска пока пуст.'
             : '';
       lines.push(`Ничего не найдено.${hint}`);
       return { text: lines.join('\n') };
     }
-    data.items.forEach((hit, index) => lines.push(...hitLines(hit as SearchHit, index)));
-    if (data.nextCursor) lines.push('Есть ещё совпадения — уточните запрос или фильтры.');
+    items.forEach((hit, index) => lines.push(...hitLines(hit as SearchHit, index)));
+    if (payload.nextCursor) lines.push('Есть ещё совпадения — уточните запрос или фильтры.');
     return { text: lines.join('\n') };
   },
 });

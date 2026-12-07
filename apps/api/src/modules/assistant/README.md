@@ -191,7 +191,7 @@ handshake ограничен одной попыткой (404 внутри не�
 | projects      | `list`, `get`, `structure`, `members`, `types`, `groups`, `node_kinds`, `create`, `create_group`, `set_status`, `join`, `leave`, `update_group`, `update_node`, `move_node`                                                              |
 | letters       | `list`, `get`, `transitions`, `relations`, `attachments`, `actions`, `history`, `update`, `set_main_document`, `add_participant`, `join`, `add_relation`, `press_action`                                                                 |
 | chat          | `conversations`, `messages`, `task_conversation`, `send`, `direct_message`, `members`, `create_conversation`, `add_members`, `set_member_role`, `save_draft`, `edit_message`, `pin_message`, `unpin_message`, `react`, `forward_message` |
-| files         | `extract_text` (PDF/DOCX, ADR-0050)                                                                                                                                                                                                      |
+| files         | `extract_text`, `search_in_file`, `read_pages` (PDF/DOCX/OCR, ADR-0050)                                                                                                                                                                  |
 | search        | `query` (единый поиск: задачи, письма, сообщения, проекты, сотрудники, База знаний; #1277)                                                                                                                                               |
 | directory     | `find_users`, `get_user`, `departments`                                                                                                                                                                                                  |
 | me            | `get` (профиль, руководитель, отдел, подчинённые)                                                                                                                                                                                        |
@@ -202,7 +202,7 @@ handshake ограничен одной попыткой (404 внутри не�
 | служебные     | `context.get`, `tools.search`, `ui.open_entity`                                                                                                                                                                                          |
 | ext (Ф3)      | `exa.web_search_exa`, `exa.web_fetch_exa`                                                                                                                                                                                                |
 
-Всего 89 инструментов (партии #927–#932, #1277). Опасные и необратимые операции —
+Всего 91 инструмент (партии #927–#932, #1277). Опасные и необратимые операции —
 удаление сущностей, массовые действия, **роли и права портала**, публикация/архив
 процессов, формулы, смена типа — в каталог **не входят**: только отдельное
 решение владельца. Роли участника беседы (`chat.set_member_role`) — действие
