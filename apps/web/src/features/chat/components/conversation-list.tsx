@@ -1,7 +1,7 @@
 import { BellOff, Clock, EyeOff, Pin } from 'lucide-react';
 import { Fragment, useRef } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
-import { stripMentionTokens, stripRichTextToPlain, ui } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { NodeChip } from '@nodus/ui/components/node-chip';
 import { Skeleton } from '@nodus/ui/components/skeleton';
@@ -9,14 +9,13 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
-import { formatListTimestamp, withoutPatronymic } from '../../../shared/lib/format.js';
+import { formatListTimestamp } from '../../../shared/lib/format.js';
 import { chatConversationUrl } from '../../../shared/chat/messenger-nav.js';
 import { openInNewTab } from '../../../shared/lib/tab-bridge.js';
 import { AbsenceBadge } from '../../../shared/absences/absence-badge.js';
 import { ConversationAvatar } from '../../../shared/chat/conversation-avatar.js';
 import { directPeer } from '../../../shared/chat/conversations.js';
 import { ReadTicks } from '../../../shared/chat/read-ticks.js';
-import { useTypingStore } from '../../../shared/socket/typing-store.js';
 import { useInfiniteSentinel } from '../../../shared/views/use-infinite-sentinel.js';
 import {
   conversationTitle,
@@ -25,6 +24,7 @@ import {
   splitSearchConversations,
 } from '../lib/conversations.js';
 import { ConversationMenu } from './conversation-menu.js';
+import { ConversationRowPreview } from './conversation-row-preview.js';
 
 /**
  * Список бесед мессенджера (механика Телеграма, грамматика «Инструмента»):
@@ -40,64 +40,6 @@ import { ConversationMenu } from './conversation-menu.js';
  * (без заголовка-секции и без заливки).
  */
 
-/** Превью последней строки беседы. Черновик вместо превью последнего
- *  сообщения (реф Telegram/Bitrix24, #91): КРАСНЫМ — только слово «Черновик»,
- *  сам текст обычным цветом превью (вердикт 25.09, модель Telegram).
- *  Источник — ТОЛЬКО серверный draft беседы (вердикт 25.09: во время набора
- *  в списке ничего не меняется; метка появляется после ухода из чата).
- *  «Печатает…» (#104 раунд 2, модель Telegram: и в шапке, и в списке) —
- *  ВЫШЕ превью и черновика на время TTL; direct — «печатает…», группы/
- *  каналы — «Имя печатает…»; своя печать не показывается. */
-/** Подписи превью вложений в списке бесед по типу файла. */
-const ATTACH_PREVIEW: Record<string, string> = {
-  image: ui.chat.quotePhoto,
-  video: ui.chat.quoteVideo,
-  voice: ui.chat.voice,
-  sticker: ui.chat.stickerPreview,
-};
-
-function RowPreview({ conversation }: { conversation: ConversationListItem }) {
-  const meId = useAuthStore((s) => s.user?.id);
-  const typing = useTypingStore((s) => s.entries[conversation.id] ?? null);
-  const typingAlive = typing !== null && typing.expiresAt > Date.now() && typing.userId !== meId;
-  if (typingAlive) {
-    const name = conversation.membersPreview.find((m) => m.id === typing.userId)?.displayName;
-    const label =
-      conversation.type === 'direct' || !name
-        ? ui.chat.typing
-        : `${withoutPatronymic(name)} ${ui.chat.typing}`;
-    return (
-      <span className="truncate text-[13px] leading-[1.35] italic text-info md:text-xs md:leading-normal">
-        {label}
-      </span>
-    );
-  }
-  const preview = conversation.draft?.text || '';
-  if (preview) {
-    return (
-      <span className="line-clamp-2 break-words text-[13px] leading-[1.35] md:line-clamp-none md:truncate md:text-xs md:leading-normal">
-        <span className="font-medium text-destructive">{ui.chat.draftLabel}:</span>{' '}
-        {stripRichTextToPlain(preview)}
-      </span>
-    );
-  }
-  const last = conversation.lastMessage;
-  const attachKind = last?.attachments[0]?.kind;
-  const attachFallback = attachKind ? (ATTACH_PREVIEW[attachKind] ?? ui.chat.quoteFile) : '';
-  // На телефоне превью в 2 строки для читаемости (как в Битрикс24/Telegram, #1283); на ПК — 1 строка (#720).
-  const text = !last
-    ? ''
-    : last.deletedAt
-      ? ui.chat.deletedPlaceholder
-      : (last.textFormat === 'markdown'
-          ? stripRichTextToPlain(last.text)
-          : stripMentionTokens(last.text)) || attachFallback;
-  return (
-    <span className="line-clamp-2 break-words text-[13px] leading-[1.35] text-muted-foreground md:line-clamp-none md:truncate md:text-xs md:leading-normal">
-      {text}
-    </span>
-  );
-}
 export function ConversationList({
   conversations,
   isLoading,
@@ -295,7 +237,7 @@ export function ConversationList({
               ) : null}
             </span>
             <span className="mt-0.5 flex items-start justify-between gap-2 md:items-center">
-              <RowPreview conversation={conversation} />
+              <ConversationRowPreview conversation={conversation} />
               {/* «Посмотреть позже» прячет счётчик до нового сообщения. */}
               {conversation.unreadCount > 0 && !conversation.snoozed ? (
                 <NodeChip tone="danger" className="shrink-0">

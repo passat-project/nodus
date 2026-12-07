@@ -28,6 +28,7 @@ import { useAuthStore } from '../../shared/auth-store.js';
 import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { isIosDevice, usePwaInstallStore } from '../../shared/lib/pwa-install.js';
 import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
+import { WebPushToggle } from '../../shared/ui/web-push-toggle.js';
 import { useShellStore } from './shell-store.js';
 import { useOpenCard } from './use-card-stack.js';
 
@@ -210,6 +211,9 @@ export function MobileMenuPage() {
                 onCheckedChange={() => toggleTheme()}
               />
             </div>
+
+            {/* Push-уведомления на этом устройстве (скрыт, если WEB_PUSH_ENABLED=false, #1283) */}
+            <WebPushToggle variant="menuRow" />
 
             {/* Что нового */}
             {latestWhatsNew ? (

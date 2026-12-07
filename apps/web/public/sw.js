@@ -1,16 +1,14 @@
 /* global self */
 /*
- * Минимальный безопасный Service Worker для устанавливаемого PWA Nodus (#1283).
+ * Service Worker для устанавливаемого PWA и Web Push Nodus (#1283).
  *
  * Осознанно НЕ регистрирует обработчик `fetch`:
- * - Chromium (108+/2024–2026) и Safari не требуют `fetch` handler для установки
- *   PWA и WebAPK (а пустой `fetch` лишь замедляет каждую навигацию);
+ * - Chromium и Safari не требуют `fetch` handler для установки PWA/WebAPK;
  * - отсутствие кэширования `/api/`, `/version.json` и ассетов гарантирует 100%
- *   свежесть данных, штатную работу детекта обновлений портала и 0 конфликтов
- *   с ONLYOFFICE и `mockServiceWorker.js`.
+ *   свежесть данных, штатную работу детекта обновлений и 0 конфликтов с ONLYOFFICE.
  *
- * Задел под Фазу 3 (Web Push): безопасная обработка клика по уведомлению
- * с жёсткой проверкой same-origin.
+ * Поддерживает стандарт Apple Declarative Web Push (`web_push: 8030`) с полной
+ * обратной совместимостью для Android Chrome и iOS 16.4–18.3.
  */
 
 self.addEventListener('install', () => {
@@ -27,14 +25,8 @@ self.addEventListener('activate', (event) => {
  */
 function resolveSafeTargetUrl(rawUrl) {
   const fallback = new URL('/home', self.location.origin).href;
-  if (
-    typeof rawUrl !== 'string' ||
-    !rawUrl.startsWith('/') ||
-    rawUrl.startsWith('//') ||
-    rawUrl.startsWith('/\\')
-  ) {
-    return fallback;
-  }
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0) return fallback;
+  if (rawUrl.startsWith('//') || rawUrl.startsWith('/\\')) return fallback;
   try {
     const target = new URL(rawUrl, self.location.origin);
     if (
@@ -49,6 +41,80 @@ function resolveSafeTargetUrl(rawUrl) {
     return fallback;
   }
 }
+
+/** Разбирает входящий Declarative Web Push или плоский JSON с безопасным фолбэком. */
+function parsePushPayload(event) {
+  const fallback = {
+    title: 'Nodus',
+    body: 'Новое уведомление',
+    url: '/home',
+    tag: undefined,
+    renotify: false,
+    silent: false,
+    badge: null,
+  };
+  if (!event.data) return fallback;
+  try {
+    const raw = event.data.json();
+    if (!raw || typeof raw !== 'object') return fallback;
+    const notif = raw.notification && typeof raw.notification === 'object' ? raw.notification : raw;
+    const data = notif.data && typeof notif.data === 'object' ? notif.data : {};
+    const title =
+      typeof notif.title === 'string' && notif.title.trim() ? notif.title.trim() : fallback.title;
+    const body = typeof notif.body === 'string' ? notif.body : fallback.body;
+    const url =
+      typeof data.url === 'string'
+        ? data.url
+        : typeof notif.navigate === 'string'
+          ? notif.navigate
+          : fallback.url;
+    const tag = typeof notif.tag === 'string' && notif.tag ? notif.tag : undefined;
+    const badgeRaw =
+      typeof data.badge === 'number'
+        ? data.badge
+        : typeof notif.app_badge === 'string'
+          ? Number.parseInt(notif.app_badge, 10)
+          : Number.NaN;
+    return {
+      title,
+      body,
+      url,
+      tag,
+      renotify: Boolean(data.renotify),
+      silent: Boolean(notif.silent),
+      badge: Number.isFinite(badgeRaw) && badgeRaw >= 0 ? badgeRaw : null,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+self.addEventListener('push', (event) => {
+  const parsed = parsePushPayload(event);
+  // Жёсткое правило iOS Safari: каждый push обязан показывать видимое уведомление,
+  // иначе WebKit автоматически отзывает подписку устройства.
+  const showPromise = self.registration.showNotification(parsed.title, {
+    body: parsed.body,
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    lang: 'ru',
+    dir: 'ltr',
+    tag: parsed.tag,
+    renotify: Boolean(parsed.tag && parsed.renotify),
+    silent: parsed.silent,
+    data: { url: parsed.url },
+  });
+
+  const badgePromise =
+    parsed.badge !== null && self.navigator && typeof self.navigator.setAppBadge === 'function'
+      ? (parsed.badge > 0
+          ? self.navigator.setAppBadge(parsed.badge)
+          : self.navigator.clearAppBadge()
+        ).catch(() => undefined)
+      : Promise.resolve();
+
+  event.waitUntil(Promise.all([showPromise, badgePromise]));
+});
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();

@@ -1,0 +1,116 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mockApi = vi.fn();
+vi.mock('../api-client.js', () => ({
+  api: (...args: unknown[]) => mockApi(...args),
+}));
+
+import {
+  detectDeviceLabel,
+  disableWebPush,
+  enableWebPush,
+  getWebPushSupport,
+  urlBase64ToUint8Array,
+} from './web-push.js';
+
+describe('web-push client (#1283)', () => {
+  const origNotification = window.Notification;
+  const origPushManager = (window as { PushManager?: unknown }).PushManager;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Object.defineProperty(window, 'PushManager', { configurable: true, value: function () {} });
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window, 'Notification', { configurable: true, value: origNotification });
+    Object.defineProperty(window, 'PushManager', { configurable: true, value: origPushManager });
+    vi.restoreAllMocks();
+  });
+
+  it('корректно декодирует base64url VAPID-ключ в Uint8Array', () => {
+    const bytes = urlBase64ToUint8Array('SGVsbG8');
+    expect(Array.from(bytes)).toEqual([72, 101, 108, 108, 111]);
+  });
+
+  it('формирует понятную короткую подпись устройства без лишнего fingerprinting', () => {
+    expect(detectDeviceLabel()).toContain('·');
+  });
+
+  it('включает push строго после requestPermission, подписывает браузер и отправляет ключи на API', async () => {
+    const subscribe = vi.fn().mockResolvedValue({
+      endpoint: 'https://fcm.googleapis.com/fcm/send/device-1',
+      toJSON: () => ({ keys: { p256dh: 'p256dh-key-1234567890', auth: 'auth-key-1234' } }),
+    });
+    const getSubscription = vi.fn().mockResolvedValue(null);
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { ready: Promise.resolve({ pushManager: { getSubscription, subscribe } }) },
+    });
+    Object.defineProperty(window, 'Notification', {
+      configurable: true,
+      value: {
+        permission: 'default',
+        requestPermission: vi.fn().mockResolvedValue('granted'),
+      },
+    });
+    mockApi.mockResolvedValue({ id: 'sub-1' });
+
+    expect(getWebPushSupport()).toBe('supported');
+    const result = await enableWebPush({ enabled: true, publicKey: 'SGVsbG8tV0VCLVBVU0gtS0VZ' });
+    expect(result).toBe('enabled');
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    expect(mockApi).toHaveBeenCalledWith(
+      '/notifications/push/subscriptions',
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
+  it('при отказе пользователя в разрешении не подписывает браузер и не вызывает API', async () => {
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { ready: Promise.resolve({ pushManager: { getSubscription: vi.fn() } }) },
+    });
+    Object.defineProperty(window, 'Notification', {
+      configurable: true,
+      value: {
+        permission: 'default',
+        requestPermission: vi.fn().mockResolvedValue('denied'),
+      },
+    });
+
+    const result = await enableWebPush({ enabled: true, publicKey: 'SGVsbG8tV0VCLVBVU0gtS0VZ' });
+    expect(result).toBe('denied');
+    expect(mockApi).not.toHaveBeenCalled();
+  });
+
+  it('при отключении удаляет подписку на сервере и отписывает браузер', async () => {
+    const unsubscribe = vi.fn().mockResolvedValue(true);
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        ready: Promise.resolve({
+          pushManager: {
+            getSubscription: vi.fn().mockResolvedValue({
+              endpoint: 'https://fcm.googleapis.com/fcm/send/device-1',
+              unsubscribe,
+            }),
+          },
+        }),
+      },
+    });
+    Object.defineProperty(window, 'Notification', {
+      configurable: true,
+      value: { permission: 'granted' },
+    });
+    mockApi.mockResolvedValue({ deleted: 1 });
+
+    await disableWebPush();
+    expect(mockApi).toHaveBeenCalledWith('/notifications/push/subscriptions', {
+      method: 'DELETE',
+      body: { endpoint: 'https://fcm.googleapis.com/fcm/send/device-1' },
+    });
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+});

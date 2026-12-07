@@ -1,0 +1,92 @@
+import { Injectable } from '@nestjs/common';
+
+import { PrismaService } from '../../core/database/prisma.service.js';
+
+/** Потолок одновременно сохранённых push-устройств на одного сотрудника (защита от замусоривания). */
+const MAX_SUBSCRIPTIONS_PER_USER = 20;
+
+export interface PushSubscriptionRecord {
+  id: string;
+  userId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userAgent: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/**
+ * Репозиторий таблицы `push_subscriptions` (#1283, patterns.md):
+ * единственная точка доступа к подпискам Web Push через Prisma.
+ */
+@Injectable()
+export class WebPushRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Сохраняет или обновляет подписку по `endpoint`.
+   * Если на том же устройстве вошёл другой сотрудник, `endpoint` перепривязывается к нему,
+   * чтобы уведомления прежнего владельца больше не приходили на это устройство.
+   */
+  async upsert(
+    userId: string,
+    input: { endpoint: string; p256dh: string; auth: string; userAgent: string | null },
+  ): Promise<PushSubscriptionRecord> {
+    const saved = await this.prisma.pushSubscription.upsert({
+      where: { endpoint: input.endpoint },
+      create: {
+        userId,
+        endpoint: input.endpoint,
+        p256dh: input.p256dh,
+        auth: input.auth,
+        userAgent: input.userAgent,
+      },
+      update: {
+        userId,
+        p256dh: input.p256dh,
+        auth: input.auth,
+        userAgent: input.userAgent,
+      },
+    });
+
+    // Подрезаем самые старые записи сверх лимита на пользователя.
+    const overflow = await this.prisma.pushSubscription.findMany({
+      where: { userId },
+      orderBy: { updatedAt: 'desc' },
+      skip: MAX_SUBSCRIPTIONS_PER_USER,
+      select: { id: true },
+    });
+    if (overflow.length > 0) {
+      await this.prisma.pushSubscription.deleteMany({
+        where: { id: { in: overflow.map((row) => row.id) } },
+      });
+    }
+    return saved;
+  }
+
+  /** Удаляет подписку устройства строго у её владельца (IDOR-защита). */
+  async deleteByEndpoint(userId: string, endpoint: string): Promise<number> {
+    const res = await this.prisma.pushSubscription.deleteMany({
+      where: { userId, endpoint },
+    });
+    return res.count;
+  }
+
+  /** Удаляет протухшие/отозванные подписки (`404`/`410` от APNs/FCM) по списку id. */
+  async deleteByIds(ids: string[]): Promise<number> {
+    if (ids.length === 0) return 0;
+    const res = await this.prisma.pushSubscription.deleteMany({
+      where: { id: { in: ids } },
+    });
+    return res.count;
+  }
+
+  /** Все активные push-подписки пользователя (от свежих к старым). */
+  async listByUserId(userId: string): Promise<PushSubscriptionRecord[]> {
+    return this.prisma.pushSubscription.findMany({
+      where: { userId },
+      orderBy: { updatedAt: 'desc' },
+    });
+  }
+}

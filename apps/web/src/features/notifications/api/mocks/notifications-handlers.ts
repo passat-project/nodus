@@ -195,4 +195,27 @@ export const notificationsHandlers = [
       ],
     });
   }),
+
+  // Web Push (#1283): в мок-режиме выключен по умолчанию (как при WEB_PUSH_ENABLED=false).
+  http.get('/api/v1/notifications/push/vapid-key', () => {
+    return HttpResponse.json({ enabled: false, publicKey: null });
+  }),
+
+  http.get('/api/v1/notifications/push/subscriptions', () => {
+    return HttpResponse.json({ items: [] });
+  }),
+
+  http.post('/api/v1/notifications/push/subscriptions', () => {
+    const now = new Date().toISOString();
+    return HttpResponse.json({
+      id: '00000000-0000-4000-8000-000000000001',
+      userAgent: 'Mock Browser',
+      createdAt: now,
+      updatedAt: now,
+    });
+  }),
+
+  http.delete('/api/v1/notifications/push/subscriptions', () => {
+    return HttpResponse.json({ deleted: 1 });
+  }),
 ];

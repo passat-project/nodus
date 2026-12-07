@@ -16,6 +16,7 @@ import { registerCardBridge, registerReplaceTopMessenger } from '../../shared/li
 import { SurfaceVisibilityProvider } from '../../shared/lib/surface-visibility.js';
 import { useAppBadge } from '../../shared/lib/use-app-badge.js';
 import { useIsMobile } from '../../shared/lib/use-mobile.js';
+import { syncExistingWebPush } from '../../shared/lib/web-push.js';
 import { MobileChatLayout } from '../../shared/chat/chat-layout.js';
 import { useVisualViewportKeyboard } from '../../shared/lib/use-visual-viewport-keyboard.js';
 import { startAttentionTracking } from '../../shared/attention/attention-store.js';
@@ -163,6 +164,8 @@ export function AppShell() {
     // Чанки остальных разделов и движок PDF — в свободное время (#1051):
     // следующий клик по разделу не ждёт загрузки.
     void startModuleWarmup();
+    // Тихая пересинхронизация Web Push подписки, если разрешение уже выдано (#1283).
+    void syncExistingWebPush();
     // #1032: всё, что навешивает слушатели/циклы, снимается при размонтировании
     // (иначе rAF-логгер и подписки живут после сноса дерева).
     return () => {

@@ -10,6 +10,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
+import { WebPushToggle } from '../../../shared/ui/web-push-toggle.js';
 import {
   useNotificationSettings,
   useUpdateNotificationSettings,
@@ -104,6 +105,9 @@ export function NotificationDndPopover() {
           />
         </div>
       </div>
+
+      {/* Переключатель push-уведомлений устройства (показывается только при WEB_PUSH_ENABLED=true) */}
+      <WebPushToggle variant="compact" />
     </div>
   );
 

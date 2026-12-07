@@ -211,31 +211,15 @@ const envSchema = z
      *  только схемы `http:`/`https:`). Пустая строка из compose трактуется как дефолт (#580). */
     STT_BASE_URL: z
       .preprocess(
-        (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-        z
-          .url()
-          .refine((url) => {
-            try {
-              const { protocol } = new URL(url);
-              return protocol === 'http:' || protocol === 'https:';
-            } catch {
-              return false;
-            }
-          }, 'Допустимы только схемы http:// или https://')
-          .optional(),
+        emptyToUndefined,
+        z.url().refine(isHttpUrl, 'Допустимы только схемы http:// или https://').optional(),
       )
       .default('http://stt:9007'),
     /** Bearer-токен доступа к локальному STT-серверу (≥ 16 символов, обязателен при STT_ENABLED). */
-    STT_AUTH_TOKEN: z.preprocess(
-      (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-      z.string().min(16).optional(),
-    ),
+    STT_AUTH_TOKEN: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
     /** Имя модели распознавания, передаваемое в `POST /v1/audio/transcriptions`. */
     STT_MODEL: z
-      .preprocess(
-        (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-        z.string().min(1).max(120).optional(),
-      )
+      .preprocess(emptyToUndefined, z.string().min(1).max(120).optional())
       .default('gigaam-v3-e2e-ctc'),
     /** Таймаут HTTP-запроса транскрибации (мс): запас под холодный старт + 15 мин аудио. */
     STT_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(90_000),
@@ -248,25 +232,12 @@ const envSchema = z
     /** Внутренний адрес локального OCR-сервиса (`ocr` в `nodus_internal`). */
     OCR_BASE_URL: z
       .preprocess(
-        (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-        z
-          .url()
-          .refine((url) => {
-            try {
-              const { protocol } = new URL(url);
-              return protocol === 'http:' || protocol === 'https:';
-            } catch {
-              return false;
-            }
-          }, 'Допустимы только схемы http:// или https://')
-          .optional(),
+        emptyToUndefined,
+        z.url().refine(isHttpUrl, 'Допустимы только схемы http:// или https://').optional(),
       )
       .default('http://ocr:9008'),
     /** Bearer-токен доступа к локальному OCR-серверу (≥ 16 символов, обязателен при OCR_ENABLED). */
-    OCR_AUTH_TOKEN: z.preprocess(
-      (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
-      z.string().min(16).optional(),
-    ),
+    OCR_AUTH_TOKEN: z.preprocess(emptyToUndefined, z.string().min(16).optional()),
     /** Таймаут одного HTTP-запроса пачки OCR (мс). */
     OCR_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(600_000).default(180_000),
     /** Параллелизм BullMQ-воркера `file-ocr` (по умолчанию 1 — не перегружаем CPU/RAM). */
@@ -342,6 +313,25 @@ const envSchema = z
       .default('bge-reranker-v2-m3-Q8_0'),
     /** Таймаут реранкера в горячем пути `Ctrl+K` (мс; с graceful fallback, #1262). */
     RERANKER_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(6_000),
+    /** Web Push уведомления на телефоны (iOS/Android PWA, #1283): выключены по умолчанию (I11). */
+    WEB_PUSH_ENABLED: z.preprocess(emptyToUndefined, z.stringbool().optional()).default(false),
+    /** Публичный VAPID-ключ (base64url, RFC 8292), отдаётся клиенту для подписки браузера. */
+    WEB_PUSH_VAPID_PUBLIC_KEY: z.preprocess(emptyToUndefined, z.string().min(32).optional()),
+    /** Приватный VAPID-ключ подписи push-запросов (хранится только в .env сервера). */
+    WEB_PUSH_VAPID_PRIVATE_KEY: z.preprocess(emptyToUndefined, z.string().min(32).optional()),
+    /** Идентификатор отправителя VAPID (`mailto:admin@nodus.by` или `https://nodus.by`). */
+    WEB_PUSH_VAPID_SUBJECT: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .refine((v) => v.startsWith('mailto:') || isHttpUrl(v), 'Ожидается mailto:… или https://…')
+        .optional(),
+    ),
+    /** Публичный origin портала (например `https://nodus.by`) для абсолютного `navigate` URL в Safari Declarative Web Push. */
+    WEB_PUSH_PUBLIC_ORIGIN: z.preprocess(
+      emptyToUndefined,
+      z.url().refine(isHttpUrl, 'Допустимы только схемы http:// или https://').optional(),
+    ),
   })
   .refine((env) => !env.OFFICE_ENABLED || Boolean(env.OFFICE_JWT_SECRET), {
     message: 'OFFICE_JWT_SECRET обязателен при OFFICE_ENABLED',
@@ -355,6 +345,18 @@ const envSchema = z
     message: 'OCR_AUTH_TOKEN (≥ 16 символов) обязателен при OCR_ENABLED',
     path: ['OCR_AUTH_TOKEN'],
   })
+  .refine(
+    (env) =>
+      !env.WEB_PUSH_ENABLED ||
+      (Boolean(env.WEB_PUSH_VAPID_PUBLIC_KEY) &&
+        Boolean(env.WEB_PUSH_VAPID_PRIVATE_KEY) &&
+        Boolean(env.WEB_PUSH_VAPID_SUBJECT)),
+    {
+      message:
+        'WEB_PUSH_VAPID_PUBLIC_KEY, WEB_PUSH_VAPID_PRIVATE_KEY и WEB_PUSH_VAPID_SUBJECT обязательны при WEB_PUSH_ENABLED',
+      path: ['WEB_PUSH_VAPID_PRIVATE_KEY'],
+    },
+  )
   .superRefine((env, ctx) => {
     // OPS-02: в production запрещаем запуск с незаменёнными плейсхолдерами из `.env.example`
     // и с совпадающими секретами JWT и подписи файловых ссылок.
@@ -371,6 +373,7 @@ const envSchema = z
       'OCR_AUTH_TOKEN',
       'EMBEDDING_API_KEY',
       'RERANKER_API_KEY',
+      'WEB_PUSH_VAPID_PRIVATE_KEY',
     ] as const;
     for (const key of secretFields) {
       const value = env[key];

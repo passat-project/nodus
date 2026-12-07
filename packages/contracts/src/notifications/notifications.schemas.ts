@@ -186,9 +186,46 @@ export type UpdateNotificationSettingsBody = z.infer<typeof updateNotificationSe
 
 /** Запись журнала доставок одного уведомления (D6: когда и каким каналом). */
 export const notificationDeliverySchema = z.object({
-  channel: z.enum(['ws', 'repeat']),
-  /** Попытка повтора (channel='repeat': 1..N); ws — 0. */
+  channel: z.enum(['ws', 'repeat', 'push']),
+  /** Попытка повтора (channel='repeat': 1..N); ws/push — 0. */
   attempt: z.number().int().min(0),
   deliveredAt: z.iso.datetime(),
 });
 export type NotificationDelivery = z.infer<typeof notificationDeliverySchema>;
+
+/** Публичная конфигурация Web Push (#1283): клиент запрашивает VAPID-ключ перед подпиской. */
+export const pushVapidConfigSchema = z.object({
+  enabled: z.boolean(),
+  publicKey: z.string().min(32).nullable(),
+});
+export type PushVapidConfig = z.infer<typeof pushVapidConfigSchema>;
+
+/** Ключи шифрования браузерной подписки Web Push (RFC 8291, base64url). */
+export const pushSubscriptionKeysSchema = z.object({
+  p256dh: z.string().trim().min(16).max(256),
+  auth: z.string().trim().min(8).max(128),
+});
+export type PushSubscriptionKeys = z.infer<typeof pushSubscriptionKeysSchema>;
+
+/** Регистрация или обновление подписки устройства на Web Push (#1283). */
+export const upsertPushSubscriptionBodySchema = z.object({
+  endpoint: z.url({ protocol: /^https$/ }).max(2048),
+  keys: pushSubscriptionKeysSchema,
+  userAgent: z.string().trim().max(200).optional(),
+});
+export type UpsertPushSubscriptionBody = z.infer<typeof upsertPushSubscriptionBodySchema>;
+
+/** Удаление подписки устройства (отключение в настройках или при выходе из аккаунта). */
+export const deletePushSubscriptionBodySchema = z.object({
+  endpoint: z.url({ protocol: /^https$/ }).max(2048),
+});
+export type DeletePushSubscriptionBody = z.infer<typeof deletePushSubscriptionBodySchema>;
+
+/** Безопасная карточка подключённого устройства без секретных ключей и полного endpoint. */
+export const pushSubscriptionSummarySchema = z.object({
+  id: z.uuid(),
+  userAgent: z.string().nullable(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type PushSubscriptionSummary = z.infer<typeof pushSubscriptionSummarySchema>;

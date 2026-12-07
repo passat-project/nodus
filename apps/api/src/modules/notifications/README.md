@@ -49,10 +49,18 @@ NotificationPriority>` не даст собрать код без строки.
   источник (source_type/source_id + conversation/message ids), preview,
   urgent_text (полный текст важного), read_at, repeats_stopped_at; дедуп
   `(event_id, user_id)`.
-- `notification_deliveries` — журнал доставок (канал ws/repeat + попытка).
+- `notification_deliveries` — журнал доставок (канал ws/repeat/push + попытка).
 - `notification_settings` — DND-расписание per user. Частичный патч —
   один `INSERT … ON CONFLICT DO UPDATE` с `COALESCE` (поле вне патча
   остаётся из строки/дефолта; параллельные патчи разных полей не теряются).
+- `push_subscriptions` (#1283) — подписки браузеров/телефонов на Web Push
+  (`user_id`, уникальный `endpoint`, ключи `p256dh`/`auth`, `user_agent`).
+  При `WEB_PUSH_ENABLED=false` (дефолт, I11) сервис молчит и не делает внешних
+  запросов; при `WEB_PUSH_ENABLED=true` `DispatchHandler` отправляет уведомления
+  в стандарте Declarative Web Push (`web_push: 8030`, RFC 8030) с `Urgency: high`
+  для `urgent`/`high`, уважает DND (кроме `urgent`), пропускает `low`, отклоняет
+  приватные/не-HTTPS endpoint (SSRF-защита) и автоматически удаляет протухшие
+  подписки (`404`/`410`). Эндпоинты: `/api/v1/notifications/push/{vapid-key,subscriptions}`.
 
 ## Механика
 

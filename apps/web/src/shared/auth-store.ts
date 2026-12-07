@@ -3,6 +3,7 @@ import type { AuthTokens, AuthUser } from '@nodus/contracts';
 
 import { api, ApiError } from './api-client.js';
 import { setCurrentUserId } from './lib/current-user-id.js';
+import { disableWebPush } from './lib/web-push.js';
 import { resetSessionState } from './session-reset.js';
 
 type AuthStatus = 'unknown' | 'authenticated' | 'anonymous';
@@ -74,6 +75,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // иначе личные данные завершившейся сессии остались бы в браузере.
     const userId = get().user?.id ?? null;
     try {
+      // Сначала снимаем Web Push подписку устройства, пока access-токен ещё валиден (#1283).
+      await disableWebPush().catch(() => undefined);
       await api('/auth/logout', { method: 'POST', auth: false });
     } finally {
       set(ANONYMOUS);

@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import type { DomainEvent, DomainEventHandler } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { NotificationsRepository } from '../notifications.repository.js';
 import { UrgentRepeatQueue } from '../urgent-repeat.queue.js';
+import { WebPushService } from '../web-push.service.js';
 
 interface DispatchPayload {
   snapshot: {
@@ -37,12 +38,14 @@ interface DispatchPayload {
 @Injectable()
 export class DispatchHandler implements DomainEventHandler<DispatchPayload> {
   static readonly eventType = 'notification.dispatch_requested';
+  private readonly logger = new Logger(DispatchHandler.name);
 
   constructor(
     private readonly repo: NotificationsRepository,
     private readonly txRunner: TransactionRunner,
     private readonly repeats: UrgentRepeatQueue,
     private readonly featureFlags: FeatureFlagService,
+    @Optional() private readonly webPush?: WebPushService,
   ) {}
 
   async handle(event: DomainEvent<DispatchPayload>): Promise<void> {
@@ -68,5 +71,17 @@ export class DispatchHandler implements DomainEventHandler<DispatchPayload> {
         await this.repeats.enqueue(snapshot.notificationId);
       }
     });
+
+    // Web Push (#1283): внешняя отправка вне транзакции БД и в try/catch,
+    // чтобы временный сбой APNs/FCM не уводил outbox в бесконечный ретрай.
+    if (this.webPush) {
+      try {
+        await this.webPush.sendForNotification(alive, attempt);
+      } catch (error) {
+        this.logger.warn(
+          `Ошибка отправки Web Push для уведомления ${alive.id}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
   }
 }

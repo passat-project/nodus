@@ -1,0 +1,235 @@
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import * as webpush from 'web-push';
+import {
+  ErrorCode,
+  type PushSubscriptionSummary,
+  type PushVapidConfig,
+  type UpsertPushSubscriptionBody,
+} from '@nodus/contracts';
+
+import { DomainException } from '../../core/errors/domain-exception.js';
+import { NotificationsRepository, type NotificationRow } from './notifications.repository.js';
+import { NotificationsService } from './notifications.service.js';
+import { buildDeclarativePushPayload, isSafePushEndpoint } from './web-push-payload.js';
+import { WebPushRepository, type PushSubscriptionRecord } from './web-push.repository.js';
+
+/** Токен переопределения функции отправки Web Push (для юнит-тестов без сети). */
+export const WEB_PUSH_SENDER = Symbol('WEB_PUSH_SENDER');
+
+/** Минимальный интерфейс отправки одного push-запроса (совместим с `web-push`). */
+export type WebPushSender = (
+  subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
+  payload: string,
+  options: { TTL: number; urgency: 'high' | 'normal'; timeout: number },
+) => Promise<unknown>;
+
+/** Время жизни push-сообщения на сервере Apple/Google, пока телефон офлайн (24 часа). */
+const PUSH_TTL_SECONDS = 86_400;
+/** Таймаут HTTP-запроса до push-сервиса (мс), чтобы медленный хост не держал воркер. */
+const PUSH_TIMEOUT_MS = 10_000;
+/** HTTP-коды протухшей или отозванной подписки, которую нужно удалить из БД (RFC 8030). */
+const GONE_STATUS_CODES = new Set([404, 410]);
+
+interface WebPushRuntimeConfig {
+  enabled: boolean;
+  publicKey: string | null;
+  privateKey: string | null;
+  subject: string | null;
+  publicOrigin?: string;
+}
+
+/** Читает конфигурацию Web Push из `process.env` (при `WEB_PUSH_ENABLED !== 'true'` — тишина, I11). */
+function readRuntimeConfig(env: NodeJS.ProcessEnv = process.env): WebPushRuntimeConfig {
+  const rawEnabled = (env.WEB_PUSH_ENABLED ?? '').trim().toLowerCase();
+  const enabled = rawEnabled === 'true' || rawEnabled === '1';
+  const publicKey = env.WEB_PUSH_VAPID_PUBLIC_KEY?.trim() || null;
+  const privateKey = env.WEB_PUSH_VAPID_PRIVATE_KEY?.trim() || null;
+  const subject = env.WEB_PUSH_VAPID_SUBJECT?.trim() || null;
+  const publicOrigin = env.WEB_PUSH_PUBLIC_ORIGIN?.trim() || undefined;
+  const ready = enabled && Boolean(publicKey) && Boolean(privateKey) && Boolean(subject);
+  return { enabled: ready, publicKey: ready ? publicKey : null, privateKey, subject, publicOrigin };
+}
+
+/** Извлекает HTTP-код из ошибки библиотеки `web-push`. */
+function extractPushStatusCode(error: unknown): number | null {
+  if (typeof error !== 'object' || error === null || !('statusCode' in error)) return null;
+  const code = (error as { statusCode?: unknown }).statusCode;
+  return typeof code === 'number' ? code : null;
+}
+
+/** Безопасное имя хоста endpoint для логов (без токена пути подписки). */
+function endpointHost(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname;
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
+ * Сервис Web Push уведомлений (#1283, Фаза 3):
+ * - строго уважает `WEB_PUSH_ENABLED=false` (I11: ноль внешних запросов без настройки VAPID);
+ * - защищает от SSRF (`isSafePushEndpoint`) и IDOR (подписки привязаны к `@GetUser()`);
+ * - отправляет в стандарте Declarative Web Push (`web_push: 8030`) с `Urgency: high` для
+ *   важных/высоких приоритетов (устойчивость к Android Doze);
+ * - уважает DND-расписание (`urgent` пробивает DND), игнорирует фоновый `low`;
+ * - автоматически удаляет мёртвые подписки (`404`/`410`).
+ */
+@Injectable()
+export class WebPushService {
+  private readonly logger = new Logger(WebPushService.name);
+  private readonly config: WebPushRuntimeConfig;
+  private readonly sender: WebPushSender;
+
+  constructor(
+    private readonly pushRepo: WebPushRepository,
+    private readonly notificationsRepo: NotificationsRepository,
+    private readonly notificationsService: NotificationsService,
+    @Optional() @Inject(WEB_PUSH_SENDER) customSender?: WebPushSender,
+  ) {
+    this.config = readRuntimeConfig();
+    if (
+      this.config.enabled &&
+      this.config.subject &&
+      this.config.publicKey &&
+      this.config.privateKey
+    ) {
+      webpush.setVapidDetails(this.config.subject, this.config.publicKey, this.config.privateKey);
+    }
+    this.sender =
+      customSender ?? ((sub, payload, options) => webpush.sendNotification(sub, payload, options));
+  }
+
+  /** Публичная конфигурация для браузера (без приватного ключа). */
+  getPublicConfig(): PushVapidConfig {
+    return {
+      enabled: this.config.enabled,
+      publicKey: this.config.publicKey,
+    };
+  }
+
+  /** Список подключённых устройств пользователя без секретных ключей и полных endpoint. */
+  async listSubscriptions(userId: string): Promise<PushSubscriptionSummary[]> {
+    const rows = await this.pushRepo.listByUserId(userId);
+    return rows.map((row) => ({
+      id: row.id,
+      userAgent: row.userAgent,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    }));
+  }
+
+  /** Регистрирует или обновляет подписку браузера на push-уведомления. */
+  async upsertSubscription(
+    userId: string,
+    body: UpsertPushSubscriptionBody,
+  ): Promise<PushSubscriptionSummary> {
+    if (!this.config.enabled) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Web Push отключён на сервере');
+    }
+    if (!isSafePushEndpoint(body.endpoint)) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_FAILED,
+        'Недопустимый адрес push-сервиса (разрешён только публичный HTTPS)',
+      );
+    }
+    const saved = await this.pushRepo.upsert(userId, {
+      endpoint: body.endpoint,
+      p256dh: body.keys.p256dh,
+      auth: body.keys.auth,
+      userAgent: body.userAgent?.trim() || null,
+    });
+    return {
+      id: saved.id,
+      userAgent: saved.userAgent,
+      createdAt: saved.createdAt.toISOString(),
+      updatedAt: saved.updatedAt.toISOString(),
+    };
+  }
+
+  /** Удаляет подписку устройства текущего пользователя (отключение в настройках / logout). */
+  async deleteSubscription(userId: string, endpoint: string): Promise<{ deleted: number }> {
+    const deleted = await this.pushRepo.deleteByEndpoint(userId, endpoint);
+    return { deleted };
+  }
+
+  /**
+   * Отправляет Web Push по живой строке журнала уведомлений (`DispatchHandler`).
+   * Никогда не бросает исключение наружу, чтобы недоступность APNs/FCM не ломала WS-доставку.
+   */
+  async sendForNotification(row: NotificationRow, attempt: number): Promise<void> {
+    if (!this.config.enabled) return;
+    // Фоновый low-приоритет не будит телефон (спека #1283).
+    if (row.priority === 'low') return;
+
+    const allowed = await this.notificationsService.shouldDeliver(row.user_id, row.priority);
+    if (!allowed) return;
+
+    const subscriptions = await this.pushRepo.listByUserId(row.user_id);
+    if (subscriptions.length === 0) return;
+
+    const [summary, actorName] = await Promise.all([
+      this.notificationsService.summary(row.user_id),
+      row.actor_id ? this.notificationsService.actorName(row.actor_id) : Promise.resolve(null),
+    ]);
+
+    const payloadJson = JSON.stringify(
+      buildDeclarativePushPayload({
+        row,
+        actorName,
+        badgeCount: summary.attention,
+        publicOrigin: this.config.publicOrigin,
+      }),
+    );
+
+    const urgency: 'high' | 'normal' =
+      row.priority === 'urgent' || row.priority === 'high' ? 'high' : 'normal';
+
+    const { delivered, staleIds } = await this.deliverToAll(subscriptions, payloadJson, urgency);
+
+    if (staleIds.length > 0) {
+      await this.pushRepo.deleteByIds(staleIds);
+    }
+    if (delivered > 0) {
+      await this.notificationsRepo.recordDelivery(row.id, 'push', attempt);
+    }
+  }
+
+  /** Параллельная отправка на все устройства пользователя с отловом протухших 404/410. */
+  private async deliverToAll(
+    subscriptions: PushSubscriptionRecord[],
+    payloadJson: string,
+    urgency: 'high' | 'normal',
+  ): Promise<{ delivered: number; staleIds: string[] }> {
+    const staleIds: string[] = [];
+    let delivered = 0;
+
+    await Promise.allSettled(
+      subscriptions.map(async (sub) => {
+        if (!isSafePushEndpoint(sub.endpoint)) {
+          staleIds.push(sub.id);
+          return;
+        }
+        try {
+          await this.sender(
+            { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+            payloadJson,
+            { TTL: PUSH_TTL_SECONDS, urgency, timeout: PUSH_TIMEOUT_MS },
+          );
+          delivered += 1;
+        } catch (error) {
+          const status = extractPushStatusCode(error);
+          if (status !== null && GONE_STATUS_CODES.has(status)) {
+            staleIds.push(sub.id);
+            return;
+          }
+          this.logger.warn(
+            `Web Push не доставлен (host=${endpointHost(sub.endpoint)}, status=${status ?? 'network'})`,
+          );
+        }
+      }),
+    );
+
+    return { delivered, staleIds };
+  }
+}

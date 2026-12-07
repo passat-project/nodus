@@ -51,6 +51,9 @@ import { NotificationsService } from './notifications.service.js';
 import { BackgroundRetentionJob } from './retention.job.js';
 import { UrgentRepeatQueue } from './urgent-repeat.queue.js';
 import { UrgentRepeatWorker } from './urgent-repeat.worker.js';
+import { WebPushController } from './web-push.controller.js';
+import { WebPushRepository } from './web-push.repository.js';
+import { WebPushService } from './web-push.service.js';
 
 /**
  * Модуль notifications (#100, ADR-0016; приоритеты — ADR-0017): журнал
@@ -64,7 +67,7 @@ import { UrgentRepeatWorker } from './urgent-repeat.worker.js';
  */
 @Module({
   imports: [ChatPortsModule, TasksPortsModule, CorrespondencePortsModule],
-  controllers: [NotificationsController],
+  controllers: [NotificationsController, WebPushController],
   providers: [
     // Профили сотрудников: read-порт ADR-0012 (users — core-shared); провайдер
     // объявляется каждым модулем-потребителем (прецедент ChatModule).
@@ -76,6 +79,8 @@ import { UrgentRepeatWorker } from './urgent-repeat.worker.js';
     { provide: ROLE_MEMBERSHIP_READER, useClass: RoleMembershipProvider },
     NotificationsRepository,
     NotificationsService,
+    WebPushRepository,
+    WebPushService,
     MessageSentHandler,
     MessageEditedHandler,
     MessageDeletedHandler,
