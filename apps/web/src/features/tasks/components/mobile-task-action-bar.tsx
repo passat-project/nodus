@@ -116,6 +116,12 @@ export function MobileTaskActionBar({
     ...extraItems.filter((item) => item.rare),
   ];
   const firstRareIndex = orderedExtra.findIndex((item) => item.rare);
+  const hasAny =
+    closed || Boolean(primaryItem) || Boolean(pressStatusNode) || orderedExtra.length > 0;
+
+  if (!hasAny) {
+    return <span data-mobile-action-empty="" className="hidden" />;
+  }
 
   return (
     <>
@@ -162,7 +168,9 @@ export function MobileTaskActionBar({
               <span className="truncate whitespace-nowrap">{primaryItem.name}</span>
             </button>
           )
-        ) : null}
+        ) : (
+          <span className="flex-1" />
+        )}
 
         {pressStatusNode ? <div className="shrink-0">{pressStatusNode}</div> : null}
 
@@ -178,8 +186,6 @@ export function MobileTaskActionBar({
             <MoreHorizontal className="size-5" strokeWidth={1.75} />
           </button>
         ) : null}
-
-        {!primaryItem && !closed ? <span className="flex-1" /> : null}
       </div>
 
       {orderedExtra.length > 0 ? (

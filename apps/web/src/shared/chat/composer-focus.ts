@@ -271,6 +271,8 @@ export function hasVisibleComposer(id: string): boolean {
  *  удаление, откреп — баг #91): диалог не знает scope ленты (feed/Conversation),
  *  пробуем оба ключа зарегистрированных композеров беседы. */
 export function focusConversationComposerWhenFree(conversationId: string, deadlineMs = 600): void {
+  // На телефоне закрытие диалогов пересылки/удаления не должно выкидывать клавиатуру (#1283).
+  if (isTouchOrMobile()) return;
   for (const key of [`conversation:${conversationId}`, `feed:${conversationId}`]) {
     if (registry.has(key)) {
       focusComposerWhenFree(key, deadlineMs);

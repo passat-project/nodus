@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -13,6 +13,10 @@ import { cn } from '@nodus/ui/lib/utils';
 
 /** Порог свайпа вниз (px), после которого шторка закрывается. */
 const SWIPE_DISMISS_PX = 72;
+/** Быстрый флик вниз (px/ms) закрывает шторку даже при коротком движении. */
+const SWIPE_DISMISS_VELOCITY = 0.45;
+/** Единая кривая закрытия листа (Vaul / iOS sheet). */
+const SHEET_EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
 
 export interface AdaptiveSheetProps {
   /** Управляет открытием шторки. */
@@ -33,15 +37,19 @@ export interface AdaptiveSheetProps {
   className?: string;
   /** Если true — скрывает текстовый заголовок визуально, оставляя его для скринридеров. */
   srOnlyTitle?: boolean;
+  /** Показывать ли затемняющий задник (`false` — для вложенной шторки поверх другой). */
+  overlay?: boolean;
+  /** Отключить внешний скролл тела, когда внутри есть собственный flex-скроллер. */
+  noBodyScroll?: boolean;
 }
 
 /**
  * Мобильная шторка (Bottom Sheet, #1283) по канону NN/g и `nodus-ui-style`:
- * - `max-h-[92dvh]`, верхняя ручка-индикатор (интерактивная кнопка + свайп вниз),
- *   явная кнопка закрытия `X` (канон NN/g), `overscroll-behavior: contain`,
- *   учёт `safe-area-inset-bottom`;
- * - использует общий `@nodus/ui/components/sheet` (автоматическая интеграция с
- *   `modal-layers.ts`, фокус-трапом и Esc без новых зависимостей).
+ * - высота учитывает `--visual-viewport-height` и `--keyboard-inset` (не уезжает под
+ *   клавиатуру iOS Safari);
+ * - верхняя ручка-индикатор поддерживает плавный свайп вниз с учётом скорости (flick)
+ *   и безопасный откат при `pointercancel`;
+ * - явная кнопка закрытия `X`, `overscroll-behavior: contain`, `safe-area-inset-bottom`.
  */
 export function AdaptiveSheet({
   open,
@@ -53,40 +61,23 @@ export function AdaptiveSheet({
   footer,
   className,
   srOnlyTitle = false,
+  overlay = true,
+  noBodyScroll = false,
 }: AdaptiveSheetProps) {
-  const dragStartY = useRef<number | null>(null);
+  const dragStartRef = useRef<{ y: number; time: number } | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
   const [dragOffset, setDragOffset] = useState(0);
-
-  /** Начало вертикального свайпа за верхнюю ручку. */
-  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    dragStartY.current = event.clientY;
-    setDragOffset(0);
-  };
-
-  /** Отслеживание смещения пальца вниз (захват pointer только после начала реального свайпа). */
-  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (dragStartY.current === null) return;
-    const delta = Math.max(0, event.clientY - dragStartY.current);
-    if (delta > 6 && !event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-      event.currentTarget.setPointerCapture?.(event.pointerId);
-    }
-    setDragOffset(delta);
-  };
-
-  /** Завершение свайпа: закрытие при превышении порога или возврат на место. */
-  const handlePointerEnd = () => {
-    if (dragStartY.current === null) return;
-    const shouldClose = dragOffset >= SWIPE_DISMISS_PX;
-    dragStartY.current = null;
-    if (!shouldClose) {
-      setDragOffset(0);
-      return;
-    }
-    // Лист доезжает вниз от пальца и закрывается без повторной анимации.
-    setSwiped(true);
-    window.setTimeout(() => onOpenChange(false), 170);
-  };
   const [swiped, setSwiped] = useState(false);
+
+  const clearCloseTimer = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => clearCloseTimer, []);
+
   const [wasOpen, setWasOpen] = useState(open);
   if (wasOpen !== open) {
     setWasOpen(open);
@@ -96,25 +87,71 @@ export function AdaptiveSheet({
     }
   }
 
+  /** Начало вертикального свайпа за верхнюю ручку. */
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    clearCloseTimer();
+    dragStartRef.current = { y: event.clientY, time: event.timeStamp };
+    setDragOffset(0);
+  };
+
+  /** Отслеживание смещения пальца вниз (захват pointer только после начала свайпа). */
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStartRef.current) return;
+    const delta = Math.max(0, event.clientY - dragStartRef.current.y);
+    if (delta > 6 && !event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    }
+    setDragOffset(delta);
+  };
+
+  /** Откат при системной отмене касания (`pointercancel`) — шторка никогда не закрывается случайно. */
+  const handlePointerCancel = () => {
+    dragStartRef.current = null;
+    setDragOffset(0);
+  };
+
+  /** Завершение свайпа: закрытие по дистанции или быстрому флику, иначе упругий возврат. */
+  const handlePointerEnd = (event: React.PointerEvent<HTMLDivElement>) => {
+    const start = dragStartRef.current;
+    if (!start) return;
+    dragStartRef.current = null;
+    const dt = Math.max(1, event.timeStamp - start.time);
+    const velocity = dragOffset / dt;
+    const shouldClose =
+      dragOffset >= SWIPE_DISMISS_PX || (dragOffset >= 32 && velocity >= SWIPE_DISMISS_VELOCITY);
+    if (!shouldClose) {
+      setDragOffset(0);
+      return;
+    }
+    // Лист доезжает вниз от пальца по кривой iOS sheet и закрывается без повторной анимации.
+    setSwiped(true);
+    clearCloseTimer();
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      onOpenChange(false);
+    }, 180);
+  };
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="bottom"
         showCloseButton={false}
+        overlay={overlay}
         overlayClassName="bg-foreground/25 dark:bg-black/55"
         data-swiped={swiped ? '' : undefined}
         style={
           swiped
             ? {
-                transform: 'translateY(100%)',
-                transition: 'transform 170ms cubic-bezier(0.4, 0, 1, 1)',
+                transform: 'translate3d(0, 100%, 0)',
+                transition: `transform 190ms ${SHEET_EASE}`,
               }
             : dragOffset > 0
-              ? { transform: `translateY(${dragOffset}px)`, transition: 'none' }
+              ? { transform: `translate3d(0, ${dragOffset}px, 0)`, transition: 'none' }
               : undefined
         }
         className={cn(
-          'flex max-h-[92dvh] flex-col gap-0 overflow-hidden rounded-t-2xl border-t border-border bg-card p-0 text-card-foreground overscroll-contain',
+          'flex max-h-[min(92dvh,calc(var(--visual-viewport-height,100dvh)-max(env(safe-area-inset-top,0px),16px)))] flex-col gap-0 overflow-hidden rounded-t-2xl border-t border-border bg-popover p-0 text-popover-foreground overscroll-contain',
           !footer && 'pb-[max(env(safe-area-inset-bottom,0px),16px)]',
           className,
         )}
@@ -125,10 +162,11 @@ export function AdaptiveSheet({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerEnd}
-          onPointerCancel={handlePointerEnd}
+          onPointerCancel={handlePointerCancel}
         >
           <button
             type="button"
+            data-sheet-handle=""
             onClick={() => onOpenChange(false)}
             aria-label={ui.mobile.sheet.dragHandleLabel}
             className="flex h-5 w-16 items-center justify-center rounded-full focus-visible:ring-1 focus-visible:ring-ring"
@@ -167,12 +205,19 @@ export function AdaptiveSheet({
           </Button>
         </SheetHeader>
 
-        {/* Прокручиваемое тело шторки */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
+        {/* Прокручиваемое тело шторки (или flex-контейнер при собственном скроллере) */}
+        <div
+          className={cn(
+            'min-h-0 flex-1 overscroll-contain',
+            noBodyScroll ? 'flex flex-col overflow-hidden' : 'overflow-y-auto',
+          )}
+        >
+          {children}
+        </div>
 
         {/* Опциональный липкий футер с учётом системного нижнего отступа */}
         {footer ? (
-          <div className="shrink-0 border-t border-border bg-card px-4 pt-3 pb-[max(env(safe-area-inset-bottom,0px),12px)]">
+          <div className="shrink-0 border-t border-border bg-popover px-4 pt-3 pb-[max(env(safe-area-inset-bottom,0px),12px)]">
             {footer}
           </div>
         ) : null}

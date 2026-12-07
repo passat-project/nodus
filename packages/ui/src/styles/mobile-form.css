@@ -1,5 +1,14 @@
 /* На телефоне нижняя граница формы принадлежит действиям, скроллится только тело. */
 @media (max-width: 767.98px) {
+  html:not([data-desktop-shell]) {
+    --mobile-nav-h: calc(var(--mobile-nav-measured, 0px) + 4px);
+    --mobile-ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+    --mobile-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  html[data-keyboard-open]:not([data-desktop-shell]) {
+    --mobile-nav-h: var(--keyboard-inset, 0px);
+  }
+
   html:not([data-desktop-shell]) [data-slot='switch'] {
     width: 44px;
     height: 26px;
@@ -13,9 +22,15 @@
     translate: 18px 0;
     --tw-translate-x: 18px;
   }
-  html:not([data-desktop-shell]) :is([data-mobile-topbar], [data-card-surface]) [role='tab'] {
+
+  /* Вкладки в карточках и верхних полосах разделов — комфортная высота 48px. */
+  html:not([data-desktop-shell])
+    :is([data-mobile-topbar], [data-card-surface], [data-mobile-tabs])
+    [role='tab'] {
     min-height: 48px;
+    font-size: 15px;
   }
+
   html:not([data-desktop-shell]) [data-mobile-form] {
     inset: auto 0 var(--keyboard-inset, 0px);
     translate: none;
@@ -37,14 +52,33 @@
     border-radius: 16px 16px 0 0;
     background: var(--popover);
   }
+  /* Диалоги без явного data-mobile-form-body сохраняют безопасные поля и отступ снизу. */
+  html:not([data-desktop-shell])
+    [data-mobile-form]:not(:has([data-mobile-form-body])):not(:has([data-slot='dialog-footer'])) {
+    gap: 12px;
+    padding: 8px 16px max(env(safe-area-inset-bottom, 0px), 16px);
+  }
+  html:not([data-desktop-shell])
+    [data-mobile-form]:not(:has([data-mobile-form-body])):has([data-slot='dialog-footer'])
+    > :not([data-slot='dialog-header']):not([data-slot='dialog-footer']):not(
+      [data-dialog-close-x]
+    ) {
+    padding-inline: 16px;
+  }
   html:not([data-desktop-shell]) [data-mobile-form] [data-slot='dialog-header'] {
     flex: none;
     padding: 16px 16px 8px;
+  }
+  html:not([data-desktop-shell])
+    [data-mobile-form]:has([data-dialog-close-x])
+    [data-slot='dialog-header'] {
+    padding-right: 52px;
   }
   html:not([data-desktop-shell]) [data-mobile-form] [data-mobile-form-body] {
     display: flex;
     flex-direction: column;
     min-height: 0;
+    flex: 1 1 auto;
     gap: 12px;
     padding: 8px 16px 12px;
     overflow: auto;
@@ -57,12 +91,13 @@
     bottom: 0;
     z-index: 2;
     margin-top: auto;
+    margin-inline: 0;
+    margin-bottom: 0;
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
     flex: none;
     height: auto;
     gap: 10px;
-    margin: 0;
     padding: 10px 16px max(env(safe-area-inset-bottom, 0px), 12px);
     background: var(--popover);
     border-top: 1px solid var(--border);
@@ -79,7 +114,7 @@
     border-radius: 12px;
   }
   html:not([data-desktop-shell])
-    [data-mobile-form]
+    :is([data-mobile-form], [data-mobile-form-actions])
     [data-slot='dialog-footer']
     > button:only-child {
     grid-column: 1 / -1;
@@ -95,24 +130,33 @@
       [data-slot='input'],
       [aria-expanded='true'],
       [aria-expanded='false']
-    ) {
+    ):not([data-compact-btn]) {
     min-height: 48px;
     max-width: 100%;
   }
 
   /* Глобальная сенсорная сетка телефона (#1283): палец, а не курсор. */
-  html:not([data-desktop-shell]) [data-slot='button']:not([data-size^='icon']) {
+  html:not([data-desktop-shell])
+    [data-slot='button']:not([data-size^='icon']):not([data-variant='link']):not(
+      [data-compact-btn]
+    ) {
     min-height: 44px;
     padding-inline: 14px;
     font-size: 15px;
+  }
+  html:not([data-desktop-shell])
+    [data-slot='button']:not([data-size^='icon']):not([data-variant='link']):not(
+      [data-compact-btn]
+    ):not(.rounded-full) {
     border-radius: 12px;
   }
-  html:not([data-desktop-shell]) [data-slot='button'][data-size^='icon'] {
+  html:not([data-desktop-shell]) [data-slot='button'][data-size^='icon']:not([data-compact-btn]) {
     min-width: 44px;
     min-height: 44px;
   }
-  html:not([data-desktop-shell]) [data-slot='button'] svg:not([class*='size-']),
-  html:not([data-desktop-shell]) [data-slot='button'][data-size^='icon'] svg {
+  html:not([data-desktop-shell])
+    [data-slot='button']:not([data-compact-btn])
+    svg:not([class*='size-']) {
     width: 20px;
     height: 20px;
   }
@@ -129,21 +173,18 @@
     width: 22px;
     height: 22px;
   }
-  html:not([data-desktop-shell]) [role='tab'] {
-    min-height: 48px;
-    font-size: 15px;
-  }
+  /* Только встроенный крестик закрытия диалога/шторки, не текстовые DialogClose asChild. */
   html:not([data-desktop-shell])
     :is([data-mobile-form], [data-slot='sheet-content'])
-    [data-slot='dialog-close'],
-  html:not([data-desktop-shell]) [data-slot='sheet-close'] {
+    [data-dialog-close-x],
+  html:not([data-desktop-shell]) [data-sheet-close-x] {
     width: 44px;
     height: 44px;
   }
-  /* Поповер на телефоне — нижний лист с крупными строками выбора. */
+  /* Поповер на телефоне — нижний лист с крупными строками выбора (кроме компактных кнопок). */
   html:not([data-desktop-shell])
     [data-slot='popover-content'][data-mobile-sheet='true']
-    :is(button, [role='option'], [role='menuitem'], a[href]) {
+    :is(button, [role='option'], [role='menuitem'], a[href]):not([data-compact-btn]) {
     min-height: 48px;
     font-size: 15px;
   }
@@ -153,25 +194,40 @@
     min-height: 48px;
     font-size: 16px;
   }
-  /* Композер чата: каждая кнопка — полноценная цель пальца. */
-  html:not([data-desktop-shell]) [data-mobile-keyboard-safe] :is(button, [role='button']) {
-    min-width: 44px;
+
+  /* Композер чата и ассистента (#1283): кнопки ровно 44px по высоте и компактные
+     по ширине (38px), чтобы на 360px поле ввода помещало плейсхолдер в 1 строку;
+     текст и курсор выровнены строго по вертикальному центру кнопок (11+22+11=44px). */
+  html:not([data-desktop-shell])
+    [data-mobile-keyboard-safe]
+    [data-composer-row]
+    > :is(button, [role='button']) {
+    min-width: 38px;
     min-height: 44px;
   }
-  html:not([data-desktop-shell]) [data-mobile-keyboard-safe] :is(button, [role='button']) > svg {
-    width: 22px;
-    height: 22px;
+  html:not([data-desktop-shell])
+    [data-mobile-keyboard-safe]
+    [data-composer-row]
+    > :is(button, [role='button'])
+    > svg {
+    width: 21px;
+    height: 21px;
   }
-  html:not([data-desktop-shell]) [data-mobile-keyboard-safe] [contenteditable='true'] {
+  html:not([data-desktop-shell])
+    [data-mobile-keyboard-safe]
+    :is([contenteditable='true'], [data-slot='textarea'], [data-mention-mirror]) {
     min-height: 44px;
     font-size: 16px;
+    line-height: 22px;
+    padding-top: 11px;
+    padding-bottom: 11px;
   }
   html:not([data-desktop-shell]) [data-thread-strip] {
     min-height: 44px;
     font-size: 14px;
   }
 
-  /* Внутри карточек, окон и листов любой кликабельный элемент — не меньше 40px. */
+  /* Внутри карточек, окон и листов кликабельные элементы — не меньше 40px (кроме компактных). */
   html:not([data-desktop-shell])
     :where(
       [data-card-surface],
@@ -182,7 +238,9 @@
     :where(button, [role='button']):not(
       [role='tab'],
       [data-slot='switch'],
-      [data-slot='checkbox']
+      [data-slot='checkbox'],
+      [data-compact-btn],
+      [data-sheet-handle]
     ) {
     min-height: 40px;
   }
@@ -193,18 +251,25 @@
       [data-mobile-form-actions],
       [data-slot='sheet-content']
     )
-    :where(button, [role='button']):has(> svg:only-child) {
+    :where(button, [role='button']):not(
+      [role='tab'],
+      [data-slot='switch'],
+      [data-slot='checkbox'],
+      [data-compact-btn],
+      [data-sheet-handle]
+    ):has(> svg:only-child) {
     min-width: 40px;
   }
 
-  /* Листы выезжают снизу и уезжают вниз; после жеста — без повторной анимации. */
+  /* Листы выезжают снизу и уезжают вниз по кривой iOS sheet (без тягучего ease-in);
+     после жеста свайпа вниз — без повторной анимации. */
   html:not([data-desktop-shell])
     :is([data-mobile-form], [data-mobile-sheet='true'])[data-state='open'] {
-    animation: nodus-sheet-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    animation: nodus-sheet-in 300ms var(--mobile-ease-sheet);
   }
   html:not([data-desktop-shell])
     :is([data-mobile-form], [data-mobile-sheet='true'])[data-state='closed'] {
-    animation: nodus-sheet-out 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
+    animation: nodus-sheet-out 220ms var(--mobile-ease-sheet) forwards;
   }
   html:not([data-desktop-shell])
     :is([data-mobile-form], [data-mobile-sheet='true'])[data-swiped][data-state='closed'] {
@@ -224,25 +289,18 @@
   html:not([data-desktop-shell]) [data-slot='sheet-content'][data-swiped][data-state='closed'] {
     animation: none;
   }
-  /* Во время листания вкладок значки у полосы (панель чата и т.п.) не мигают. */
-  html[data-tab-swiping] [role='tablist'] ~ * {
-    opacity: 0;
-    transition: opacity 120ms;
-  }
 }
+
 @keyframes nodus-sheet-in {
   from {
-    transform: translateY(100%);
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
   }
 }
 @keyframes nodus-sheet-out {
   to {
-    transform: translateY(100%);
+    transform: translate3d(0, 100%, 0);
   }
-}
-html {
-  --mobile-nav-h: calc(var(--mobile-nav-measured, 0px) + 4px);
-}
-html[data-keyboard-open] {
-  --mobile-nav-h: var(--keyboard-inset, 0px);
 }

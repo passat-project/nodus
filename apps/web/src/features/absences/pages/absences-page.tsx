@@ -185,6 +185,7 @@ export function AbsencesPage() {
         <MobileAbsencesView
           groups={board.groups}
           today={today}
+          anchor={view.anchor}
           periodLabel={periodLabel(view.scale, view.anchor)}
           query={board.toolbar.query}
           onQueryChange={board.toolbar.setQuery}

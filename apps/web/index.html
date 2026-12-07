@@ -22,15 +22,15 @@
          выбор тёмной (zustand persist, ключ nodus-shell-v1) ставим до первой
          отрисовки — без вспышки светлой у вернувшегося «тёмного» пользователя. -->
     <script>
+      if (window.nodusDesktop) {
+        document.documentElement.dataset.desktopShell = 'true';
+      }
       try {
         var shellState = JSON.parse(localStorage.getItem('nodus-shell-v1'));
         if (shellState && shellState.state && shellState.state.theme === 'dark') {
           document.documentElement.dataset.theme = 'dark';
           var themeMeta = document.querySelector('meta[name="theme-color"]');
           if (themeMeta) themeMeta.setAttribute('content', '#0a0a0b');
-        }
-        if (window.nodusDesktop) {
-          document.documentElement.dataset.desktopShell = 'true';
         }
       } catch {
         /* битый/пустой persist — дефолтная светлая */

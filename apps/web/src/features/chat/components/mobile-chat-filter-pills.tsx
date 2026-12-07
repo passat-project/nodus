@@ -21,12 +21,12 @@ export function MobileChatFilterPills({
   ];
 
   return (
-    <div className="flex shrink-0 flex-col bg-card">
+    <div data-mobile-tabs="" className="flex shrink-0 flex-col bg-card">
       <div
         role="tablist"
         aria-label={ui.nav.chat}
         data-no-scrollbar
-        className="flex h-11 items-center gap-1 border-b border-border/60 px-3"
+        className="flex h-12 items-center gap-1 border-b border-border/60 px-3"
       >
         {tabs.map((item) => {
           const selected = tab === item.id;

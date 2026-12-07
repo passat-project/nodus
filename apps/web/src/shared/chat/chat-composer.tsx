@@ -351,6 +351,12 @@ export function ChatComposer({
 
   const isMobile = useIsMobile();
   const align = grown ? 'self-end' : 'self-center';
+  // На телефоне стандартный плейсхолдер сокращается до «Сообщение» (без троеточия), чтобы
+  // на 360px/390px всегда помещаться в 1 строку по вертикальному центру кнопок (#1283).
+  const effectivePlaceholder =
+    isMobile && placeholder === ui.chat.newMessage
+      ? ui.mobile.chat.composerPlaceholder
+      : placeholder;
 
   return (
     <form
@@ -463,7 +469,7 @@ export function ChatComposer({
                 Рядом — инлайн-ошибка 409 политики важных (#177). */}
             <ComposerStatusLine limit={limit} sendError={sendError} />
             <MentionInviteBanner scope={focusId} conversationId={conversationId} />
-            {formattingEnabled && toolbarOpen && !voice.isRecording ? (
+            {!isMobile && formattingEnabled && toolbarOpen && !voice.isRecording ? (
               <RichTextToolbar editor={richEditor} profile="chat" />
             ) : null}
             {voice.isRecording ? (
@@ -476,7 +482,7 @@ export function ChatComposer({
                 onSend={() => void voice.sendVoice()}
               />
             ) : (
-              <span className="flex items-end gap-0.5">
+              <span data-composer-row="" className="flex items-end gap-0.5">
                 {attachmentsEnabled ? (
                   <ComposerClipMenu
                     draftKey={focusId}
@@ -538,7 +544,7 @@ export function ChatComposer({
                     hasReply={draft.reply !== null}
                     hasEdit={draft.edit !== null}
                     pendingForward={pending !== null}
-                    placeholder={placeholder}
+                    placeholder={effectivePlaceholder}
                     showBubbleMenu={!toolbarOpen}
                     registerHandle={(h) => {
                       richHandleRef.current = h;
@@ -572,7 +578,7 @@ export function ChatComposer({
                     onInputFocus={onInputFocus}
                     onKeyDown={onKeyDown}
                     onPaste={onPaste}
-                    placeholder={placeholder}
+                    placeholder={effectivePlaceholder}
                   />
                 )}
                 {!isMobile && formattingEnabled && disabledPlaceholder === null ? (

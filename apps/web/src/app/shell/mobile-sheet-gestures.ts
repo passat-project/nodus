@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 
-const sheet = '[data-mobile-form],[data-mobile-sheet="true"]';
+const SHEET_SELECTOR = '[data-mobile-form],[data-mobile-sheet="true"]';
+const SHEET_EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';
 
 function scrolledInside(target: Element, root: Element): boolean {
   for (let el: Element | null = target; el && el !== root.parentElement; el = el.parentElement) {
@@ -9,25 +10,75 @@ function scrolledInside(target: Element, root: Element): boolean {
   return false;
 }
 
-/** Нижний лист закрывается жестом вниз: лист идёт за пальцем и уезжает за край. */
+/**
+ * Нижний лист закрывается жестом вниз: лист идёт за пальцем и плавно уезжает по кривой iOS sheet.
+ * Защищён от `touchcancel`/мультитача и от перехваченного `Escape` (например, вложенный пикер
+ * в `ChatCreateDialog` — если лист не закрылся, он мягко возвращается вместо блокировки экрана).
+ */
 export function useMobileSheetGestures(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
-    let drag: { el: HTMLElement; y: number; time: number; dy: number; active: boolean } | undefined;
+    let drag:
+      | {
+          el: HTMLElement;
+          y: number;
+          originY: number;
+          activeTime: number;
+          dy: number;
+          active: boolean;
+        }
+      | undefined;
+    const timers = new Set<number>();
+
+    const later = (fn: () => void, ms: number) => {
+      const id = window.setTimeout(() => {
+        timers.delete(id);
+        fn();
+      }, ms);
+      timers.add(id);
+    };
+
+    const snapBack = (el: HTMLElement) => {
+      delete el.dataset.swiped;
+      el.style.transition = `transform 240ms ${SHEET_EASE}`;
+      el.style.transform = '';
+      later(() => {
+        if (!drag || drag.el !== el) el.style.transition = '';
+      }, 250);
+    };
+
     const down = (e: TouchEvent) => {
+      // При втором касании (touches.length >= 2) или повторном старте поверх активного жеста
+      // сначала откатываем смещённую шторку, чтобы transform не зависал на полпути.
+      const prev = drag;
       drag = undefined;
+      if (prev?.active) snapBack(prev.el);
       const t = e.touches[0];
       if (!t || e.touches.length !== 1 || !(e.target instanceof Element)) return;
-      const el = e.target.closest<HTMLElement>(sheet);
+      const el = e.target.closest<HTMLElement>(SHEET_SELECTOR);
       if (!el || el.dataset.state === 'closed') return;
       if (e.target.closest('input, textarea, [contenteditable=true], [role=slider]')) return;
       const nearTop = t.clientY - el.getBoundingClientRect().top < 64;
       if (!nearTop && scrolledInside(e.target, el)) return;
-      drag = { el, y: t.clientY, time: e.timeStamp, dy: 0, active: false };
+      drag = {
+        el,
+        y: t.clientY,
+        originY: t.clientY,
+        activeTime: e.timeStamp,
+        dy: 0,
+        active: false,
+      };
     };
+
     const move = (e: TouchEvent) => {
-      const t = e.touches[0];
-      if (!drag || !t) return;
+      if (!drag) return;
+      if (e.touches.length !== 1) {
+        const current = drag;
+        drag = undefined;
+        if (current.active) snapBack(current.el);
+        return;
+      }
+      const t = e.touches[0]!;
       const dy = t.clientY - drag.y;
       if (!drag.active) {
         if (dy < -6) {
@@ -36,23 +87,40 @@ export function useMobileSheetGestures(enabled: boolean) {
         }
         if (dy < 10) return;
         drag.active = true;
+        drag.originY = t.clientY;
+        drag.activeTime = e.timeStamp;
         drag.el.style.transition = 'none';
       }
-      drag.dy = Math.max(0, dy);
-      drag.el.style.transform = `translateY(${drag.dy}px)`;
+      drag.dy = Math.max(0, t.clientY - drag.originY);
+      drag.el.style.transform = `translate3d(0, ${drag.dy}px, 0)`;
     };
+
+    const cancel = () => {
+      const d = drag;
+      drag = undefined;
+      if (d?.active) snapBack(d.el);
+    };
+
     const up = (e: TouchEvent) => {
       const d = drag;
       drag = undefined;
       if (!d?.active) return;
-      const fast = d.dy > 40 && e.timeStamp - d.time < 280;
+      const dt = Math.max(1, e.timeStamp - d.activeTime);
+      const velocity = d.dy / dt;
+      const fast = d.dy > 36 && velocity > 0.4;
       const { el } = d;
       if (fast || d.dy > Math.min(140, el.offsetHeight * 0.3)) {
-        el.style.transition = 'transform 180ms cubic-bezier(0.4, 0, 1, 1)';
-        el.style.transform = 'translateY(100%)';
+        const remaining = Math.max(80, el.offsetHeight - d.dy);
+        const duration = Math.max(
+          140,
+          Math.min(220, Math.round(remaining / Math.max(velocity, 1.2))),
+        );
+        el.style.transition = `transform ${duration}ms ${SHEET_EASE}`;
+        el.style.transform = 'translate3d(0, 100%, 0)';
         el.dataset.swiped = '';
-        setTimeout(() => {
-          (el.querySelector('[data-slot="select-viewport"]') ?? el).dispatchEvent(
+        later(() => {
+          const target = el.querySelector('[data-slot="select-viewport"]') ?? el;
+          target.dispatchEvent(
             new KeyboardEvent('keydown', {
               key: 'Escape',
               code: 'Escape',
@@ -60,20 +128,36 @@ export function useMobileSheetGestures(enabled: boolean) {
               cancelable: true,
             }),
           );
-        }, 170);
+          // Страховка от перехваченного Escape (вложенный пикер внутри диалога):
+          // если лист остался открыт, возвращаем его на экран вместо блокировки интерфейса.
+          later(() => {
+            if (el.isConnected && el.dataset.state !== 'closed') {
+              snapBack(el);
+            }
+          }, 50);
+        }, duration);
       } else {
-        el.style.transition = 'transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)';
-        el.style.transform = '';
-        setTimeout(() => (el.style.transition = ''), 230);
+        snapBack(el);
       }
     };
+
     document.addEventListener('touchstart', down, { passive: true });
     document.addEventListener('touchmove', move, { passive: true });
     document.addEventListener('touchend', up, { passive: true });
+    document.addEventListener('touchcancel', cancel, { passive: true });
+    window.addEventListener('blur', cancel);
     return () => {
       document.removeEventListener('touchstart', down);
       document.removeEventListener('touchmove', move);
       document.removeEventListener('touchend', up);
+      document.removeEventListener('touchcancel', cancel);
+      window.removeEventListener('blur', cancel);
+      for (const id of timers) window.clearTimeout(id);
+      timers.clear();
+      if (drag?.active) {
+        drag.el.style.transform = '';
+        drag.el.style.transition = '';
+      }
     };
   }, [enabled]);
 }

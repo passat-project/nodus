@@ -98,6 +98,9 @@ export function TaskActionBar({
     isMobile ? 'flex-wrap' : 'flex-nowrap',
   );
   if (!transitions) {
+    // На мобильном таймер вынесен во вкладку «Таймер», поэтому при загрузке
+    // переходов не мигаем десктопной кнопкой таймера в нижнем баре.
+    if (isMobile) return <span data-mobile-action-empty="" className="hidden" />;
     return (
       <div className={barCls}>
         <span className="ml-auto" />

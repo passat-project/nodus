@@ -155,16 +155,28 @@ export function SearchHeader({
         />
       </div>
 
-      {/* Маленький круглый крестик очистки текста (виден только при непустом запросе) */}
+      {/* Круглый крестик очистки текста: на телефоне расширенная тач-зона 40×40 (виден только при непустом запросе) */}
       {hasQuery ? (
         <button
           type="button"
           onClick={onClearQuery}
           aria-label={ui.search.clear}
           title={ui.search.clear}
-          className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-muted/85 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:scale-95"
+          className={cn(
+            'flex shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors active:scale-95',
+            isMobile
+              ? 'size-10 hover:text-foreground'
+              : 'size-6 bg-muted/85 hover:bg-accent hover:text-foreground',
+          )}
         >
-          <X className="size-3.5" strokeWidth={2} />
+          <span
+            className={cn(
+              'flex items-center justify-center rounded-full',
+              isMobile && 'size-6 bg-muted/85',
+            )}
+          >
+            <X className="size-3.5" strokeWidth={2} />
+          </span>
         </button>
       ) : null}
 

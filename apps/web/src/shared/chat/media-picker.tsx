@@ -76,6 +76,11 @@ export function MediaPickerButton({
   // Телефон (#1283): эмодзи даёт системная клавиатура — панель только стикеров.
   const mobile = useIsMobile();
   const [tab, setTab] = useState<MediaTab>(mobile ? 'stickers' : 'emoji');
+  const [prevMobile, setPrevMobile] = useState(mobile);
+  if (prevMobile !== mobile) {
+    setPrevMobile(mobile);
+    setTab(mobile ? 'stickers' : 'emoji');
+  }
   // #1094: вкладка стикеров после первого открытия остаётся смонтированной
   // (скрыта CSS) — возврат мгновенный, прокрутка цела, ячейки не грузятся заново.
   const [stickersMounted, setStickersMounted] = useState(false);
@@ -127,6 +132,7 @@ export function MediaPickerButton({
           // открывается и тут же закрывается кликом (#1111).
           onPointerDown={clearHoverTimers}
           onMouseEnter={(event) => {
+            if (mobile) return;
             // Возврат курсора отменяет запланированное закрытие — в том числе
             // когда панель ещё открыта (иначе она гаснет, хотя курсор уже на
             // кнопке, #1111).
@@ -141,6 +147,7 @@ export function MediaPickerButton({
             }, OPEN_HOVER_DELAY_MS);
           }}
           onMouseLeave={() => {
+            if (mobile) return;
             clearHoverTimers();
             if (open && openViaRef.current === 'hover') scheduleCloseOnLeave();
           }}
@@ -186,9 +193,9 @@ export function MediaPickerButton({
           // клик мимо и выбор стикера (closeOnStickerPick), #1112.
           onFocusOutside={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => {
-            // Каретка возвращается в ПОЛЕ, не на кнопку Smile (#288): клик по
-            // стикеру уводил фокус в панель, закрытие — на триггер.
-            if (closeOnStickerPick && finalFocusRef?.current) {
+            // Каретка возвращается в ПОЛЕ на десктопе (#288); на телефоне не
+            // выкидываем экранную клавиатуру после закрытия панели стикеров (#1283).
+            if (!mobile && closeOnStickerPick && finalFocusRef?.current) {
               event.preventDefault();
               finalFocusRef.current.focus();
             }
@@ -208,7 +215,12 @@ export function MediaPickerButton({
           </div>
           {/* Контент-зона фиксированной высоты — габарит панели не прыгает
               между вкладками (канон пикеров). */}
-          <div className={cn('flex flex-col overflow-hidden', mobile ? 'h-[60dvh]' : 'h-80')}>
+          <div
+            className={cn(
+              'flex flex-col overflow-hidden',
+              mobile ? 'h-[min(60dvh,calc(var(--visual-viewport-height,100dvh)-80px))]' : 'h-80',
+            )}
+          >
             {tab === 'emoji' ? <EmojiPanel onPick={onPickEmoji} /> : null}
             {stickersMounted ? (
               <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'stickers' && 'hidden')}>

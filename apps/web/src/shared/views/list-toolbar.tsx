@@ -116,7 +116,14 @@ export function ListToolbar<T>({
   if (isMobile) {
     if (mobileJournal) {
       return (
-        <MobileJournalTools toolbar={toolbar} defs={defs} builtinPresets={builtinPresets} ext={ext}>
+        <MobileJournalTools
+          toolbar={toolbar}
+          defs={defs}
+          builtinPresets={builtinPresets}
+          ext={ext}
+          hiddenChips={hiddenChips}
+          hasPanel={hasPanel}
+        >
           {mobileInlineStart}
         </MobileJournalTools>
       );

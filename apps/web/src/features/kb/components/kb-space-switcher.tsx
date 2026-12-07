@@ -212,7 +212,7 @@ export function KbProjectSpaceSwitcher({
           type="button"
           aria-label={t.tabSpaces}
           title={triggerTitle}
-          className="inline-flex h-8 min-w-0 max-w-56 items-center gap-1.5 rounded-lg px-2 text-left transition-colors hover:bg-accent/60"
+          className="inline-flex h-8 min-w-0 max-w-56 max-md:h-11 max-md:max-w-none max-md:flex-1 items-center gap-1.5 rounded-lg px-2 text-left transition-colors hover:bg-accent/60"
         >
           <span className="flex size-5 shrink-0 items-center justify-center rounded bg-muted text-primary ring-1 ring-border">
             {isOwnActive ? <BookOpen className="size-3" /> : <Link2 className="size-3" />}

@@ -80,11 +80,17 @@ export function AssistantPanel() {
 
   useEffect(() => {
     if (!open) return;
+    // На телефоне ассистент открывается полноэкранным оверлеем без десктопной
+    // width-анимации — монтируем тело сразу, без 300ms пустого экрана (#1283).
+    if (isMobile) {
+      setReady(true);
+      return;
+    }
     // Контент монтируется после кадра ширины — ВСЕГДА (#1035): системное
     // «уменьшить движение» портал не гасит, поведение как в оболочке.
     const t = window.setTimeout(() => setReady(true), DRAWER_DURATION_MS + 10);
     return () => window.clearTimeout(t);
-  }, [open]);
+  }, [isMobile, open]);
 
   // Esc гасит окно ассистента РАНЬШЕ карточек стека (окно поверх них):
   // preventDefault отфильтровывает слушатель SliderPanel; открытый поповер
@@ -146,8 +152,10 @@ export function AssistantPanel() {
       className={cn(
         isMobile
           ? cn(
-              'fixed inset-0 z-[65] flex flex-col overflow-hidden bg-card pt-[env(safe-area-inset-top,0px)] pb-[var(--keyboard-inset,0px)] transition-opacity duration-200',
-              open ? 'visible opacity-100' : 'pointer-events-none invisible opacity-0',
+              'fixed inset-x-0 top-0 z-[65] flex h-dvh flex-col overflow-hidden bg-card pt-[env(safe-area-inset-top,0px)] pb-[var(--keyboard-inset,0px)] transition-[opacity,transform] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              open
+                ? 'visible translate-y-0 opacity-100'
+                : 'pointer-events-none invisible translate-y-3 opacity-0',
             )
           : cn(
               'slider-shadow absolute right-0 bottom-0 z-[60] overflow-hidden rounded-tl-2xl rounded-bl-2xl rounded-br-2xl border border-(--assistant-edge) bg-card',
@@ -157,9 +165,9 @@ export function AssistantPanel() {
       )}
       style={isMobile ? undefined : { width: open ? effWidth : 0, top }}
     >
-      {ready ? (
+      {ready || (isMobile && open) ? (
         <div
-          className="content-fade flex h-full flex-col"
+          className={cn('flex h-full flex-col', !isMobile && 'content-fade')}
           style={isMobile ? { width: '100%' } : { width: effWidth }}
         >
           <AssistantBody />

@@ -38,12 +38,14 @@ export function AssistantMemoryPicker() {
 
   const listBody = (
     <>
-      <div className="flex items-center justify-between px-1.5 pt-1 pb-1">
-        <span className="text-label font-medium text-foreground">{strings.memoryTitle}</span>
-        <span className="font-mono text-badge text-muted-foreground tabular-nums">
-          {items.length} {strings.memoryCounter} {limit}
-        </span>
-      </div>
+      {!isMobile ? (
+        <div className="flex items-center justify-between px-1.5 pt-1 pb-1">
+          <span className="text-label font-medium text-foreground">{strings.memoryTitle}</span>
+          <span className="font-mono text-badge text-muted-foreground tabular-nums">
+            {items.length} {strings.memoryCounter} {limit}
+          </span>
+        </div>
+      ) : null}
       <p className="px-1.5 pb-2 text-badge text-muted-foreground">{strings.memoryHint}</p>
       <div className="flex flex-col gap-1 overflow-y-auto">
         {items.length === 0 ? (
@@ -87,6 +89,11 @@ export function AssistantMemoryPicker() {
           open={open}
           onOpenChange={setOpen}
           title={ui.mobile.sheet.assistantMemoryTitle}
+          headerActions={
+            <span className="pr-1 font-mono text-xs text-muted-foreground tabular-nums">
+              {items.length} {strings.memoryCounter} {limit}
+            </span>
+          }
         >
           <div className="p-3">{listBody}</div>
         </AdaptiveSheet>

@@ -130,8 +130,8 @@ export function MobileSearchRefine() {
               </div>
               {hasProjects && (
                 <button type="button" className={row} onClick={() => setPage('project')}>
-                  {labels.project}
-                  <span className="ml-auto text-muted-foreground">
+                  <span className="shrink-0">{labels.project}</span>
+                  <span className="ml-auto min-w-0 truncate text-muted-foreground">
                     {projects.data?.items.find((p) => p.id === state.projectId)?.name ??
                       labels.anyProject}
                   </span>
@@ -139,11 +139,11 @@ export function MobileSearchRefine() {
                 </button>
               )}
               <button type="button" className={row} onClick={() => setPage('period')}>
-                {labels.period}
-                <span className="ml-auto text-muted-foreground">
+                <span className="shrink-0">{labels.period}</span>
+                <span className="ml-auto min-w-0 truncate text-muted-foreground">
                   {state.period === 'any' ? labels.anyPeriod : labels[state.period]}
                 </span>
-                <ChevronRight className="size-4" />
+                <ChevronRight className="size-4 shrink-0" />
               </button>
               <div className="grid grid-cols-2 gap-1">
                 {(['relevance', 'newest'] as const).map((s) => (

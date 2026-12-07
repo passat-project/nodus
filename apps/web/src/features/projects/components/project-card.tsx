@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { isPersonalTabId, isPinnedTabId, ui, type SavedView } from '@nodus/contracts';
 
-import { MobileCardTabs } from '../../../shared/ui/entity-card/mobile-card-tabs.js';
+import { MobileProjectCard } from './mobile-project-card.js';
 import { CardHeaderActionsPortal } from '../../../app/shell/card-header-actions.js';
 import { kbAvailableForModules } from '../../../shared/api/kb-available.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
@@ -195,10 +195,12 @@ export function ProjectCard({
 
   if (isMobile) {
     return (
-      <MobileCardTabs
-        label={ui.projects.tabsLabel}
-        tabs={tabDefs.map((t) => ({ id: t.id, label: t.label }))}
-        initial={state.groups[0]?.active}
+      <MobileProjectCard
+        key={project.id}
+        project={project}
+        tabDefs={tabDefs}
+        initialTab={state.groups[0]?.active}
+        conversation={conversation}
         renderPanel={panel}
       />
     );

@@ -152,6 +152,11 @@ export function LettersTable({ box }: { box: LetterBox }) {
   const failed = activeQuery.isError && !activeQuery.data;
   const pristine = activeQuery.isSuccess && rows.length === 0 && !hasActiveServerFilter;
 
+  const canCreateOutgoing = useMemo(
+    () =>
+      (letterTypes ?? []).some((item) => item.direction === 'outgoing' && item.viewer.canCreate),
+    [letterTypes],
+  );
   const countLabel = activeQuery.isSuccess
     ? `${rows.length}${activeQuery.hasNextPage ? '+' : ''}`
     : undefined;
@@ -167,6 +172,14 @@ export function LettersTable({ box }: { box: LetterBox }) {
           searchPlaceholder={ui.letters.list.searchPlaceholder}
           mobileJournal
           mobileCount={countLabel}
+          mobileInlineStart={
+            box === 'new' ? (
+              <NewBoxModeToggle
+                closedUnregistered={closedUnregistered}
+                onChange={setClosedUnregistered}
+              />
+            ) : undefined
+          }
           ext={
             !isMobile
               ? {
@@ -196,7 +209,7 @@ export function LettersTable({ box }: { box: LetterBox }) {
           }
           left={
             box === 'new' ? (
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <div className="flex shrink-0 flex-nowrap items-center gap-2">
                 <Button onClick={() => setManualOpen(true)} className="shrink-0">
                   <FilePlus2 data-icon="inline-start" />
                   {ui.common.create}
@@ -274,7 +287,7 @@ export function LettersTable({ box }: { box: LetterBox }) {
           />
         )}
       </div>
-      {isMobile && (box === 'new' || box === 'outgoing') ? (
+      {isMobile && (box === 'new' || (box === 'outgoing' && canCreateOutgoing)) ? (
         <MobileFab
           label={box === 'outgoing' ? ui.letters.outgoing.createButton : ui.common.create}
           onClick={() => (box === 'outgoing' ? setOutgoingOpen(true) : setManualOpen(true))}

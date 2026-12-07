@@ -379,6 +379,8 @@
 
   /* Едва заметный скроллбар (тон темы). */
   --scrollbar: rgb(0 0 0 / 0.14);
+  /* Мягкое затемнение страниц во время интерактивного свайпа вкладок (#1283). */
+  --swipe-scrim: rgb(18 22 30 / 0.24);
 
   /* Временно: константы легаси-палитры — нужны «бумажным» утилитам экранов
    * фич до их переписывания (M4–M6); в новом коде не использовать. */
@@ -541,6 +543,7 @@
   --glow: rgb(255 255 255 / 0.65);
   --slider-shadow: none;
   --scrollbar: rgb(255 255 255 / 0.1);
+  --swipe-scrim: rgb(0 0 0 / 0.54);
 }
 
 /* Панель «инструмента»: плоская заливка, тонкий бордюр, радиус поверхности
@@ -1168,6 +1171,15 @@
     font-size: 16px;
   }
 
+  /* На телефоне скрываем нативные 3px-скроллбары, чтобы при свайпах и прокрутке
+     не появлялись резкие вертикальные полосы на границе панелей (#1283). */
+  html:not([data-desktop-shell]) * {
+    scrollbar-width: none;
+  }
+  html:not([data-desktop-shell]) *::-webkit-scrollbar {
+    display: none;
+  }
+
   /* Полноширинный Bottom Sheet и тач-строки ≥ 48px для всех Radix Select и DropdownMenu (#1283) */
   html:not([data-desktop-shell])
     [data-radix-popper-content-wrapper]:has([data-mobile-sheet='true']) {
@@ -1179,18 +1191,28 @@
     max-width: 100% !important;
     z-index: 80 !important;
   }
+  html:not([data-desktop-shell])
+    [data-radix-popper-content-wrapper]:has(
+      [data-slot='dropdown-menu-sub-content'][data-mobile-sheet='true']
+    ) {
+    z-index: 85 !important;
+  }
   html:not([data-desktop-shell]) [data-mobile-sheet='true'] {
     width: 100% !important;
     max-width: 100% !important;
-    max-height: 75dvh !important;
+    max-height: min(
+      75dvh,
+      calc(var(--visual-viewport-height, 100dvh) - max(env(safe-area-inset-top, 0px), 16px))
+    ) !important;
     border-radius: 1rem 1rem 0 0 !important;
     border-top: 1px solid var(--border);
-    background-color: var(--card) !important;
+    background-color: var(--popover) !important;
     padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px) !important;
-    box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--foreground) 28%, transparent) !important;
+    /* Семантический токен затемнения фона шторки: одинаково корректно в светлой и тёмной теме (#1283). */
+    box-shadow: 0 0 0 100vmax var(--swipe-scrim) !important;
   }
   html:not([data-desktop-shell]) [data-slot='select-trigger'][data-size='default'] {
-    min-height: 2.75rem;
+    min-height: 3rem;
     border-radius: 0.75rem;
     padding-inline: 0.875rem;
   }

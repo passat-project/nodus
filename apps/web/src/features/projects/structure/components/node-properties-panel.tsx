@@ -110,6 +110,7 @@ export function NodePropertiesPanel({
 
   return (
     <div
+      data-no-swipe=""
       aria-hidden={node === null}
       inert={node === null}
       className={cn(

@@ -173,11 +173,10 @@ export function ChatSidePanel({
       style={!isMobile && widthPx ? { width: shown ? widthPx : 0 } : undefined}
     >
       <aside
+        data-no-swipe=""
         className={cn(
           'relative flex h-full flex-col bg-card',
-          isMobile
-            ? 'w-full pt-[env(safe-area-inset-top,0px)]'
-            : cn('border-l border-border', !widthPx && 'w-[18.75rem]'),
+          isMobile ? 'w-full' : cn('border-l border-border', !widthPx && 'w-[18.75rem]'),
         )}
         style={!isMobile && widthPx ? { width: widthPx } : undefined}
       >
@@ -309,7 +308,7 @@ export function ChatPanelToggle({ open, onToggle }: { open: boolean; onToggle: (
       aria-label={ui.chat.panelTitle}
       title={ui.chat.panelTitle}
       className={cn(
-        'shrink-0 rounded-lg p-2 transition-colors hover:bg-accent',
+        'flex shrink-0 items-center justify-center rounded-lg p-2 transition-colors hover:bg-accent max-md:size-10',
         open ? 'text-foreground' : 'text-muted-foreground',
       )}
     >

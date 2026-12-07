@@ -83,7 +83,7 @@ export function TaskChecklist({ task }: { task: TaskDetail }) {
                   onClick={() => deleteItem.mutate({ itemId: item.id })}
                   aria-label={ui.tasks.checklistDelete}
                   title={ui.tasks.checklistDelete}
-                  className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 hover:text-foreground focus-visible:opacity-100"
+                  className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 hover:text-foreground focus-visible:opacity-100 max-md:opacity-100"
                 >
                   <X className="size-3.5" strokeWidth={1.75} />
                 </button>

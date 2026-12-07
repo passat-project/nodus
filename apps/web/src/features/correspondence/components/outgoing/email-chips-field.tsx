@@ -83,9 +83,11 @@ export function EmailChipsField({
               {email}
               <button
                 type="button"
+                data-compact-btn=""
                 disabled={disabled}
                 aria-label={`${t.removeAttachment}: ${email}`}
                 onClick={() => onChange(emails.filter((x) => x !== email))}
+                className="inline-flex size-5 items-center justify-center rounded"
               >
                 <X className="size-3" />
               </button>

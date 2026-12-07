@@ -13,6 +13,7 @@ import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
 import { formatListTimestamp } from '../../../shared/lib/format.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { KbMarkdownView } from './kb-markdown-view.js';
 
 const t = ui.kb;
@@ -43,7 +44,7 @@ export function KbSpaceOverview({
   onSelectPage: (pageId: string) => void;
 }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+    <div className="flex flex-1 flex-col items-center justify-center p-4 text-center md:p-8">
       <div className="max-w-md space-y-3">
         <h2 className="text-lg font-semibold text-foreground">{space?.name ?? t.overviewTitle}</h2>
         <p className="text-sm text-muted-foreground">
@@ -117,6 +118,7 @@ export function KbNodeTitleDialog({
   onClose: () => void;
   onSubmit: (event: React.FormEvent) => void;
 }) {
+  const isMobile = useIsMobile();
   /** Заголовок модального окна в зависимости от режима (создание или переименование). */
   const heading =
     dialog?.mode === 'rename' ? t.rename : dialog?.kind === 'folder' ? t.newFolder : t.newPage;
@@ -127,14 +129,16 @@ export function KbNodeTitleDialog({
         <DialogHeader>
           <DialogTitle>{heading}</DialogTitle>
         </DialogHeader>
-        <form onSubmit={onSubmit} className="space-y-4">
-          <Input
-            autoFocus
-            value={title}
-            onChange={(event) => onTitleChange(event.target.value)}
-            placeholder={t.titlePlaceholder}
-            required
-          />
+        <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col gap-4">
+          <div data-mobile-form-body="">
+            <Input
+              autoFocus={!isMobile}
+              value={title}
+              onChange={(event) => onTitleChange(event.target.value)}
+              placeholder={t.titlePlaceholder}
+              required
+            />
+          </div>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>
               {ui.common.cancel}

@@ -240,11 +240,11 @@ export function TaskCreateWindow({
           'gap-0 overflow-hidden p-0',
           wideWindow(form) ? 'max-w-2xl' : 'max-w-lg',
           isMobile &&
-            'inset-x-0 top-auto bottom-[var(--keyboard-inset,0px)] flex w-screen max-w-none translate-x-0 translate-y-0 flex-col border-0 pb-[max(env(safe-area-inset-bottom,0px),4px)] sm:max-w-none',
+            'inset-x-0 top-auto bottom-[var(--keyboard-inset,0px)] flex w-screen max-w-none translate-x-0 translate-y-0 flex-col border-0 sm:max-w-none',
           isMobile &&
             (compact
-              ? 'max-h-[calc(88dvh-var(--keyboard-inset,0px))] rounded-t-2xl rounded-b-none'
-              : 'h-[calc(100dvh-var(--keyboard-inset,0px))] max-h-dvh rounded-none pt-[env(safe-area-inset-top,0px)]'),
+              ? 'max-h-[min(88dvh,calc(var(--visual-viewport-height,100dvh)-16px))] rounded-t-2xl rounded-b-none'
+              : 'h-[var(--visual-viewport-height,100dvh)] max-h-[var(--visual-viewport-height,100dvh)] rounded-none pt-[env(safe-area-inset-top,0px)]'),
         )}
         aria-describedby={undefined}
         showCloseButton={false}
@@ -254,9 +254,6 @@ export function TaskCreateWindow({
         }
       >
         <DialogTitle className="sr-only">{ui.taskCreate.title}</DialogTitle>
-        {compact && (
-          <span aria-hidden className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-border" />
-        )}
         <form
           onSubmit={fixable ? fixAndCreate : submit}
           className={cn(
@@ -264,7 +261,7 @@ export function TaskCreateWindow({
             isMobile ? 'min-h-0 flex-1' : 'max-h-[80vh]',
           )}
         >
-          <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4 pb-3">
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-3">
             <TaskCreateHead
               title={draft.title}
               hidden={isTitleHidden(form)}

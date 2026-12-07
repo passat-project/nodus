@@ -62,7 +62,7 @@ export function LetterPressButton({
       className={cn(
         baseClassName,
         main && canPress
-          ? 'bg-primary text-primary-foreground hover:bg-primary-hover'
+          ? 'bg-primary text-primary-foreground hover:bg-primary-hover max-md:h-10 max-md:flex-1 max-md:justify-center max-md:rounded-lg'
           : 'min-w-0 shrink text-muted-foreground hover:bg-accent hover:text-foreground',
         !canPress && 'cursor-default hover:bg-transparent',
       )}
@@ -72,7 +72,7 @@ export function LetterPressButton({
       ) : (
         <PressRing pressed={round.pressed} total={round.total} />
       )}
-      <span className="max-w-56 min-w-0 truncate">{transition.name}</span>
+      <span className="min-w-0 truncate md:max-w-56">{transition.name}</span>
       <span className="font-mono text-label-sm tabular-nums opacity-80">
         {round.pressed}/{round.total}
       </span>

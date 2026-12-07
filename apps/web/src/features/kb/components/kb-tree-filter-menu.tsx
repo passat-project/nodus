@@ -43,6 +43,7 @@ export function KbTreeFilterMenu({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
+          data-compact-btn=""
           title={t.filterButton}
           aria-label={t.filterButton}
           className={cn(

@@ -269,8 +269,7 @@ export function AppShell() {
             {!isMobile && stressMode ? <LiveGraph /> : null}
             {!isMobile ? <NodeRail /> : null}
             <div className="relative flex min-w-0 flex-1">
-              {/* Мягкая рама: на десктопе — парящая панель (18px, отступы 8px),
-                на мобильном (< 768px) — 100% ширины без скруглений и рамок (#1283). */}
+              {/* Мягкая рама рабочей области: на десктопе и телефоне — парящая карточка на фоне (#1283). */}
               <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
                 <div
                   // relative — якорь и обрезка окна ассистента: absolute-потомок

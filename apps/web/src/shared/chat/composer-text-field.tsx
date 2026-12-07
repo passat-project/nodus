@@ -45,7 +45,7 @@ export function ComposerTextField({
   placeholder: string;
 }) {
   return (
-    <span className="relative flex min-w-0 flex-1 flex-col">
+    <span className="relative flex min-w-0 flex-1 flex-col self-center">
       {mentions.open ? (
         <MentionAutocompletePanel
           candidates={mentions.autocomplete.candidates}
@@ -78,7 +78,7 @@ export function ComposerTextField({
         // сохраняло полную — переносы расходились, и на длинном тексте
         // каретка/выделение уезжали на строку (#409). Ширина пары обязана
         // совпадать всегда; прокрутка остаётся колесом/клавишами/выделением.
-        className="max-h-[45vh] min-h-8 flex-1 resize-none rounded-lg border-0 bg-transparent px-1.5 py-1.5 text-base text-transparent caret-foreground shadow-none ring-0 [scrollbar-width:none] focus-visible:border-0 focus-visible:ring-0 md:text-sm dark:bg-transparent [&::-webkit-scrollbar]:hidden"
+        className="max-h-[30dvh] min-h-8 flex-1 resize-none rounded-lg border-0 bg-transparent px-1.5 py-1.5 text-base text-transparent caret-foreground shadow-none ring-0 [scrollbar-width:none] focus-visible:border-0 focus-visible:ring-0 md:max-h-[45vh] md:text-sm dark:bg-transparent [&::-webkit-scrollbar]:hidden"
         onFocus={onInputFocus}
         onChange={(e) => {
           useChatDrafts.getState().setText(focusId, e.target.value);

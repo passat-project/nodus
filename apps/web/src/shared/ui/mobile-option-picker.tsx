@@ -18,12 +18,13 @@ interface Option {
   detail?: ReactNode;
 }
 
-/** Ввод внутри открытого списка фильтрует значения; само поле не вызывает клавиатуру. */
+/** Ввод внутри открытого списка фильтрует значения; само поле не вызывает клавиатуру (#1283). */
 export function MobileOptionPicker({
   label,
   placeholder,
   options,
   value,
+  loading = false,
   choose,
   children,
   extra,
@@ -32,6 +33,8 @@ export function MobileOptionPicker({
   placeholder: string;
   options: Option[];
   value?: string;
+  /** Первичная загрузка вариантов — не мигаем «Ничего не найдено». */
+  loading?: boolean;
   choose: (id: string | undefined) => void;
   children?: ReactNode;
   extra?: { label: string; run: () => void };
@@ -65,7 +68,6 @@ export function MobileOptionPicker({
         )}
       </DialogTrigger>
       <DialogContent
-        data-mobile-form=""
         className="h-[80dvh]"
         aria-describedby={undefined}
         showCloseButton={false}
@@ -87,15 +89,15 @@ export function MobileOptionPicker({
             className="h-12 w-full rounded-xl border border-input bg-transparent px-3"
           />
         </div>
-        <div className="min-h-0 overflow-y-auto overscroll-contain px-3">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3">
           {!q && (
             <button
               type="button"
-              className="flex min-h-14 w-full items-center justify-between gap-3 rounded-lg px-3 text-left text-muted-foreground"
+              className="flex min-h-14 w-full items-center justify-between gap-3 rounded-lg px-3 text-left text-muted-foreground active:bg-accent"
               onClick={() => pick()}
             >
               {placeholder}
-              {!selected && <Check className="size-5" />}
+              {!selected && <Check className="size-5 shrink-0 text-primary" />}
             </button>
           )}
           {filtered.map((o) => (
@@ -107,20 +109,24 @@ export function MobileOptionPicker({
               className="flex min-h-14 w-full items-center gap-3 border-b border-border/60 px-3 py-2 text-left text-[15px] active:bg-accent"
             >
               {o.icon}
-              <span className="min-w-0 flex-1 break-words">
-                {o.label}
-                {o.detail}
+              <span className="min-w-0 flex-1">
+                <span className="block break-words">{o.label}</span>
+                {o.detail ? (
+                  <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                    {o.detail}
+                  </span>
+                ) : null}
               </span>
               {o.id === value && <Check className="size-5 shrink-0 text-primary" />}
             </button>
           ))}
-          {!filtered.length && (
-            <p className="p-4 text-sm text-muted-foreground">{ui.filters.notFound}</p>
+          {!loading && filtered.length === 0 && (
+            <p className="p-4 text-center text-sm text-muted-foreground">{ui.filters.notFound}</p>
           )}
           {extra && (
             <button
               type="button"
-              className="min-h-14 w-full px-3 text-left text-primary"
+              className="min-h-14 w-full px-3 text-left text-primary active:bg-accent"
               onClick={() => {
                 change(false);
                 extra.run();

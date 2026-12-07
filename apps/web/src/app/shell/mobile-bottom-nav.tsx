@@ -53,11 +53,17 @@ export function MobileBottomNav() {
   });
   const navRef = useRef<HTMLElement>(null);
   // Высота меню — для карточек: они парят над ним, а не накрывают его (#1283).
+  // При открытой клавиатуре панель скрывается через display:none (offsetHeight === 0):
+  // не затираем замеренную высоту нулём, иначе карточка прыгает при закрытии клавиатуры.
   useEffect(() => {
     const el = navRef.current;
     if (!el) return;
     const root = document.documentElement;
-    const sync = () => root.style.setProperty('--mobile-nav-measured', `${el.offsetHeight}px`);
+    const sync = () => {
+      if (el.offsetHeight > 0) {
+        root.style.setProperty('--mobile-nav-measured', `${el.offsetHeight}px`);
+      }
+    };
     sync();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
     observer?.observe(el);
@@ -163,7 +169,9 @@ export function MobileBottomNav() {
       <button
         type="button"
         aria-current={menuActive ? 'page' : undefined}
-        onClick={() => (menuOpen ? scrollActiveContentToTop() : void navigate({ to: '/menu' }))}
+        onClick={() =>
+          menuOpen && !hasCards ? scrollActiveContentToTop() : void navigate({ to: '/menu' })
+        }
         className={cn(
           'relative flex min-h-[62px] min-w-0 flex-1 flex-col items-center justify-center gap-1 px-1 transition-colors',
           menuActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground',

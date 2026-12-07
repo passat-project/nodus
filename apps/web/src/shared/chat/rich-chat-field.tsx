@@ -3,6 +3,7 @@ import { EditorContent, useEditor, type Editor } from '@tiptap/react';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { suppressShellContextMenu } from '../desktop/shell-context-menu.js';
+import { isTouchOrMobile } from '../lib/use-mobile.js';
 import { RichTextBubbleMenu } from '../rich-text/rich-text-bubble-menu.js';
 import { createRichTextExtensions } from '../rich-text/rich-text-extensions.js';
 import '../rich-text/rich-text.css';
@@ -157,7 +158,7 @@ export function RichChatField({
         'aria-multiline': 'true',
         'aria-label': placeholder,
         class: cn(
-          'rt-prosemirror rt-prosemirror-chat max-h-[45vh] min-h-8 overflow-y-auto px-1.5 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+          'rt-prosemirror rt-prosemirror-chat max-h-[30dvh] min-h-8 overflow-y-auto px-1.5 py-1.5 [scrollbar-width:none] md:max-h-[45vh] [&::-webkit-scrollbar]:hidden',
           className,
         ),
       },
@@ -242,7 +243,8 @@ export function RichChatField({
     if (!editor || value === lastEmittedRef.current) return;
     lastEmittedRef.current = value;
     editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
-    if (value.length > 0) editor.commands.focus('end');
+    // На телефоне восстановление черновика при входе не должно выкидывать клавиатуру (#1283).
+    if (value.length > 0 && !isTouchOrMobile()) editor.commands.focus('end');
   }, [editor, value]);
 
   useEffect(() => {

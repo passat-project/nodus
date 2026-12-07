@@ -4,7 +4,7 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { isTouchOrMobile } from '../lib/use-mobile.js';
+import { isTouchOrMobile, useIsMobile } from '../lib/use-mobile.js';
 import { SendHexIcon } from '../ui/send-hex-icon.js';
 import { MediaPickerButton } from './media-picker.js';
 
@@ -131,8 +131,10 @@ export function ComposerMediaSlot({
   voiceAllowed: boolean;
   onStartVoice: () => void;
 }) {
-  const mobile = isTouchOrMobile();
+  const mobile = useIsMobile();
   if (!emojiPicker) {
+    // На телефоне (ассистент) не тратим ширину на неактивную заглушку микрофона (#1283).
+    if (mobile && !voiceAllowed) return null;
     /* Голос вместо смайлов (вердикт владельца 17.11.2026, #1172). */
     return (
       <Button
@@ -149,6 +151,9 @@ export function ComposerMediaSlot({
       </Button>
     );
   }
+  // На телефоне панель содержит только стикеры (эмодзи — на системной клавиатуре):
+  // в контекстах без стикеров (обсуждение задачи/пересылка) пустую кнопку не показываем.
+  if (mobile && stickersDisabled) return null;
   return (
     <MediaPickerButton
       onPickEmoji={onPickEmoji}

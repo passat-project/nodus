@@ -45,7 +45,7 @@ export function NotificationDndPopover() {
       title={ui.notifications.dndTitle}
       onClick={isMobile ? () => setSheetOpen(true) : undefined}
       className={cn(
-        'text-muted-foreground hover:bg-accent hover:text-foreground',
+        'text-muted-foreground hover:bg-accent hover:text-foreground max-md:size-10',
         enabled && 'text-warning hover:text-warning',
       )}
     >
@@ -61,8 +61,12 @@ export function NotificationDndPopover() {
     <div className="flex flex-col gap-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-sm font-medium text-foreground">{ui.notifications.dndTitle}</div>
-          <p className="mt-0.5 text-xs text-muted-foreground">{ui.notifications.dndHint}</p>
+          {!isMobile ? (
+            <div className="text-sm font-medium text-foreground">{ui.notifications.dndTitle}</div>
+          ) : null}
+          <p className={cn('text-xs text-muted-foreground', !isMobile && 'mt-0.5')}>
+            {ui.notifications.dndHint}
+          </p>
         </div>
         <Switch
           checked={enabled}

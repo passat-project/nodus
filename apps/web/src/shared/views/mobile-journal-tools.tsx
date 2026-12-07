@@ -5,17 +5,30 @@ import { ui } from '@nodus/contracts';
 import { filterValueLabel, isActiveFilter } from './list-filters.js';
 import { MobileFilterSheet, type MobileFilterSheetProps } from './mobile-filter-panel.js';
 
-type Props<T> = Omit<MobileFilterSheetProps<T>, 'open' | 'onOpenChange'> & { children?: ReactNode };
+type Props<T> = Omit<MobileFilterSheetProps<T>, 'open' | 'onOpenChange'> & {
+  children?: ReactNode;
+  /** Id фильтров, чьё значение уже показано отдельным контролом (например, «Портфели»). */
+  hiddenChips?: readonly string[];
+  /** Есть ли фильтры/пресеты для отображения кнопки «Фильтры». */
+  hasPanel?: boolean;
+};
 
 /** В корневом журнале поиск принадлежит оболочке; место над списком занимают только реальные условия. */
-export function MobileJournalTools<T>({ children, ...props }: Props<T>) {
+export function MobileJournalTools<T>({
+  children,
+  hiddenChips = [],
+  hasPanel = true,
+  ...props
+}: Props<T>) {
   const { toolbar, defs } = props;
   const [open, setOpen] = useState(false);
-  const active = defs.filter((d) => isActiveFilter(toolbar.filters[d.id]));
+  const active = defs.filter(
+    (d) => !hiddenChips.includes(d.id) && isActiveFilter(toolbar.filters[d.id]),
+  );
   return (
     <>
       {(children || active.length > 0 || toolbar.query) && (
-        <div className="flex shrink-0 flex-wrap items-center gap-1 px-3 pb-1">
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 px-3 pt-2 pb-1">
           {children}
           {active.map((d) => (
             <button
@@ -25,7 +38,7 @@ export function MobileJournalTools<T>({ children, ...props }: Props<T>) {
               className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-lg px-2 text-left text-xs text-primary"
               onClick={() => toolbar.setFilter(d.id, undefined)}
             >
-              <span>
+              <span className="truncate">
                 {d.label}: {filterValueLabel(d, toolbar.filters[d.id])}
               </span>
               <X className="size-3 shrink-0" />
@@ -34,30 +47,35 @@ export function MobileJournalTools<T>({ children, ...props }: Props<T>) {
           {toolbar.query && (
             <button
               type="button"
-              className="inline-flex min-h-11 items-center gap-1 text-xs text-primary"
+              aria-label={`${ui.filters.reset}: ${toolbar.query}`}
+              className="inline-flex min-h-11 max-w-full items-center gap-1 text-xs text-primary"
               onClick={() => toolbar.setQuery('')}
             >
-              {toolbar.query}
-              <X className="size-3" />
+              <span className="truncate">{toolbar.query}</span>
+              <X className="size-3 shrink-0" />
             </button>
           )}
         </div>
       )}
-      <button
-        type="button"
-        data-mobile-journal-filter=""
-        aria-label={ui.mobile.sheet.filtersTitle}
-        aria-expanded={open}
-        onClick={() => setOpen(true)}
-        className="absolute bottom-3 left-3 z-20 inline-flex min-h-11 items-center gap-2 rounded-full border border-border bg-card/95 px-3.5 text-[13px] font-medium text-foreground backdrop-blur-sm active:bg-accent"
-      >
-        <SlidersHorizontal className="size-4" aria-hidden />
-        {ui.mobile.sheet.filtersTitle}
-        {active.length > 0 && (
-          <span className="font-mono text-xs text-primary tabular-nums">{active.length}</span>
-        )}
-      </button>
-      {open && <MobileFilterSheet open onOpenChange={setOpen} {...props} />}
+      {hasPanel ? (
+        <>
+          <button
+            type="button"
+            data-mobile-journal-filter=""
+            aria-label={ui.mobile.sheet.filtersTitle}
+            aria-expanded={open}
+            onClick={() => setOpen(true)}
+            className="absolute bottom-3 left-3 z-20 inline-flex min-h-11 items-center gap-2 rounded-full border border-border bg-card/95 px-3.5 text-[13px] font-medium text-foreground backdrop-blur-sm active:bg-accent"
+          >
+            <SlidersHorizontal className="size-4" aria-hidden />
+            {ui.mobile.sheet.filtersTitle}
+            {active.length > 0 && (
+              <span className="font-mono text-xs text-primary tabular-nums">{active.length}</span>
+            )}
+          </button>
+          <MobileFilterSheet open={open} onOpenChange={setOpen} {...props} />
+        </>
+      ) : null}
     </>
   );
 }

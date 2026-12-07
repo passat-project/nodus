@@ -234,6 +234,7 @@ export function MessengerBody({
       {/* Глобальные запросы «открыть беседу» (цитата с карточки избранного,
           #306) исполняются навигацией этого хоста. */}
       <ConversationOpenResponder />
+      <VoiceMessengerExitGuard />
       <div className="relative flex h-full">
         {showList ? (
           <aside
@@ -323,7 +324,6 @@ export function MessengerBody({
                   : onSelectConversation(conversation.id, conversation.type)
               }
             />
-            <VoiceMessengerExitGuard />
             {isMobile ? (
               tab === 'chats' ? (
                 <ChatCreateTrigger variant="fab" onSelectKind={setCreateKind} />

@@ -78,7 +78,7 @@ export function MobileLetterCardList({
   }
 
   return (
-    <div ref={containerRef} className="h-full overflow-y-auto px-4 pb-20">
+    <div ref={containerRef} className="h-full overflow-y-auto px-4 pb-24">
       <div className="flex flex-col divide-y divide-border/70">
         {letters.map((letter) => {
           const unread = fresh && !letter.viewed;

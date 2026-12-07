@@ -21,6 +21,7 @@ import { api } from '../api-client.js';
 import { usersKeys } from '../api/users-list.js';
 import { useAuthStore } from '../auth-store.js';
 import { withoutPatronymic } from '../lib/format.js';
+import { useIsMobile } from '../lib/use-mobile.js';
 import { PersonAvatar } from '../ui/person-avatar.js';
 import { useAddMembers, useConversationMembers } from './manage-api.js';
 
@@ -40,6 +41,7 @@ export function AddMembersDialog({
   onClose: () => void;
 }) {
   const meId = useAuthStore((s) => s.user?.id);
+  const isMobile = useIsMobile();
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
   const [picked, setPicked] = useState<UserListItem[]>([]);
@@ -90,12 +92,12 @@ export function AddMembersDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent data-mobile-form="" className="gap-3 sm:max-w-md">
+      <DialogContent className="gap-3 max-md:h-[80dvh] sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{ui.chat.membersAddMore}</DialogTitle>
         </DialogHeader>
-        <div data-mobile-form-body="" className="contents">
-          <div className="relative">
+        <div data-mobile-form-body="" className="flex min-h-0 flex-1 flex-col gap-3 md:contents">
+          <div className="relative shrink-0">
             <Search
               className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
               strokeWidth={1.75}
@@ -107,11 +109,11 @@ export function AddMembersDialog({
               placeholder={ui.chat.participantSearch}
               aria-label={ui.chat.participantSearch}
               className="h-9 pl-8 text-sm"
-              autoFocus
+              autoFocus={!isMobile}
             />
           </div>
           {picked.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex shrink-0 flex-wrap gap-1.5">
               {picked.map((person) => (
                 <span
                   key={person.id}
@@ -126,10 +128,11 @@ export function AddMembersDialog({
                   {withoutPatronymic(person.displayName)}
                   <button
                     type="button"
+                    data-compact-btn=""
                     onClick={() => toggle(person)}
                     aria-label={`${ui.chat.removeParticipant}: ${withoutPatronymic(person.displayName)}`}
                     title={ui.chat.removeParticipant}
-                    className="flex size-4 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+                    className="flex size-5 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
                   >
                     <X className="size-3" strokeWidth={2} aria-hidden />
                   </button>
@@ -137,8 +140,11 @@ export function AddMembersDialog({
               ))}
             </div>
           ) : null}
-          {/* Зона списка — фиксированной высоты (канон пикеров: окно не прыгает). */}
-          <div data-mobile-people-rows="" className="-mx-2 flex h-72 flex-col overflow-y-auto">
+          {/* Зона списка — фиксированной высоты на десктопе, flex-1 на телефоне без двойного скролла. */}
+          <div
+            data-mobile-people-rows=""
+            className="-mx-2 flex min-h-0 flex-1 flex-col overflow-y-auto md:h-72 md:flex-none"
+          >
             {candidates.map((person: UserListItem) => {
               const selected = pickedIds.has(person.id);
               const details = personDetails(person);

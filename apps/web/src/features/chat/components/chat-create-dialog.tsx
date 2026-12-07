@@ -52,7 +52,7 @@ export function ChatCreateDialog({
   onClose: () => void;
 }) {
   const me = useAuthStore((s) => s.user);
-  const { data: users } = useActiveUsersList();
+  const { data: users, isPending: usersPending } = useActiveUsersList();
   const create = useCreateConversation();
   const setAvatar = useSetConversationAvatar();
 
@@ -150,7 +150,6 @@ export function ChatCreateDialog({
       {/* #694: карточка не выходит за экран — шапка и футер закреплены,
           прокручивается только тело (оба раскрытых раздела дают ~900px). */}
       <DialogContent
-        data-mobile-form=""
         showCloseButton={!isMobile}
         onInteractOutside={isMobile ? (e) => e.preventDefault() : undefined}
         onEscapeKeyDown={
@@ -162,7 +161,11 @@ export function ChatCreateDialog({
               }
             : undefined
         }
-        className="grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-2xl"
+        className={
+          isMobile && picking
+            ? 'h-[80dvh] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-2xl'
+            : 'grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-2xl'
+        }
       >
         <DialogHeader className="px-5 pt-4 pr-12 pb-2">
           <DialogTitle>
@@ -181,6 +184,7 @@ export function ChatCreateDialog({
             people={candidates}
             selectedIds={picking}
             query={pickQuery}
+            loading={usersPending && candidates.length === 0}
             onQuery={setPickQuery}
             onPick={(person) =>
               setPicking(
@@ -219,6 +223,7 @@ export function ChatCreateDialog({
                 {avatarPreview ? (
                   <button
                     type="button"
+                    data-compact-btn=""
                     onClick={() => setAvatarFile(null)}
                     aria-label={ui.common.avatarRemove}
                     title={ui.common.avatarRemove}
@@ -281,16 +286,15 @@ export function ChatCreateDialog({
                         className="size-4"
                       />
                       {withoutPatronymic(person.displayName)}
-                      {!isMobile && (
-                        <button
-                          type="button"
-                          onClick={() => setMemberIds(memberIds.filter((m) => m !== id))}
-                          aria-label={ui.chat.removeParticipant}
-                          className="text-muted-foreground hover:text-foreground"
-                        >
-                          <X className="size-3" strokeWidth={2} />
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        data-compact-btn=""
+                        onClick={() => setMemberIds(memberIds.filter((m) => m !== id))}
+                        aria-label={ui.chat.removeParticipant}
+                        className="flex size-5 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="size-3" strokeWidth={2} />
+                      </button>
                     </span>
                   );
                 })}

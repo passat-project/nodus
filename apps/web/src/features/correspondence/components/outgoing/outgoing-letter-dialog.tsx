@@ -33,6 +33,7 @@ import {
 } from '@nodus/ui/components/select';
 
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
+import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { useCreateOutgoingLetter } from '../../api/letters-outgoing-mutations.js';
 import { useLetterTypes } from '../../api/letters-queries.js';
 import { OutgoingDialogFields } from './outgoing-dialog-fields.js';
@@ -64,6 +65,7 @@ export function OutgoingLetterDialog({
   replyTo?: LetterDetail;
   onCreated: (letter: LetterDetail) => void;
 }) {
+  const isMobile = useIsMobile();
   const { data: allTypes = [] } = useLetterTypes();
   const outgoingTypes = useMemo(
     () => allTypes.filter((item) => item.direction === 'outgoing' && item.viewer.canCreate),
@@ -178,7 +180,7 @@ export function OutgoingLetterDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        data-mobile-form=""
+        onInteractOutside={(event) => event.preventDefault()}
         className="flex max-h-[92vh] max-w-[560px] flex-col gap-3 overflow-hidden rounded-[14px] p-5 sm:max-w-[560px]"
       >
         <DialogHeader className="shrink-0">
@@ -210,7 +212,7 @@ export function OutgoingLetterDialog({
                   disabled={submitting}
                   onValueChange={setTypeId}
                 >
-                  <SelectTrigger className="h-8 text-sm">
+                  <SelectTrigger className="h-8 w-full text-sm">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -230,7 +232,7 @@ export function OutgoingLetterDialog({
                 <span className="ml-0.5 text-primary">*</span>
               </label>
               <Input
-                autoFocus
+                autoFocus={!isMobile}
                 value={subject}
                 disabled={submitting}
                 onChange={(e) => setSubject(e.target.value)}

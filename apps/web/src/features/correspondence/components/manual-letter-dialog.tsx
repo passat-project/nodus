@@ -102,7 +102,6 @@ export function ManualLetterDialog({
   return (
     <Dialog open={open} onOpenChange={close}>
       <DialogContent
-        data-mobile-form=""
         showCloseButton={false}
         onInteractOutside={(e) => e.preventDefault()}
         className="flex max-h-[90vh] max-w-[560px] flex-col gap-4 rounded-[14px] p-5 sm:max-w-[560px]"
@@ -114,7 +113,10 @@ export function ManualLetterDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div data-mobile-form-body="" className="contents">
+        <div
+          data-mobile-form-body=""
+          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto"
+        >
           {mobile && !files.length && (
             <p className="text-sm text-muted-foreground">{ui.mobile.sheet.firstAttach}</p>
           )}

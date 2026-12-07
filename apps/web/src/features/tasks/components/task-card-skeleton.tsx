@@ -1,10 +1,38 @@
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
-/** Скелетон карточки по форме реальной раскладки (та же запомненная ширина
- *  левой панели данных — без скачка границы при подстановке данных; полоса
- *  вкладок и замоноличенный бар действий внизу — как у загруженной карточки):
- *  читается как «карточка прогружается», а не как единый тёмный прямоугольник. */
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+
+/** Скелетон карточки по форме реальной раскладки: на мобильном — одноколоночный
+ *  вид с полосой вкладок, полями и нижней панелью; на десктопе — та же запомненная
+ *  ширина левой панели данных без скачка границы при подстановке данных. */
 export function TaskCardSkeleton({ dataW }: { dataW: number }) {
+  const isMobile = useIsMobile();
+
+  if (isMobile) {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="flex h-12 shrink-0 items-center gap-4 border-b border-border px-4">
+          <Skeleton className="h-4 w-16" />
+          <Skeleton className="h-4 w-12" />
+          <Skeleton className="h-4 w-14" />
+        </div>
+        <div className="min-h-0 flex-1 space-y-4 overflow-hidden p-4">
+          <div className="space-y-2">
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-4 w-11/12" />
+            <Skeleton className="h-4 w-3/4" />
+          </div>
+          <Skeleton className="h-24 w-full rounded-xl" />
+          <Skeleton className="h-24 w-full rounded-xl" />
+        </div>
+        <div className="flex h-16 shrink-0 items-center gap-2 border-t border-border px-4">
+          <Skeleton className="h-10 flex-1 rounded-lg" />
+          <Skeleton className="size-10 shrink-0 rounded-lg" />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className="grid h-full min-h-0"

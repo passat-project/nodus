@@ -92,7 +92,7 @@ export function NotificationsCenterDialog() {
         className={cn(
           'flex h-[min(78vh,640px)] min-h-[380px] flex-col gap-0 overflow-hidden bg-popover p-0 text-popover-foreground sm:max-w-[740px]',
           isMobile &&
-            'inset-0 top-0 left-0 h-dvh max-h-dvh min-h-0 w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 pt-[env(safe-area-inset-top,0px)] pb-[var(--keyboard-inset,0px)] sm:max-w-none',
+            'inset-0 top-0 left-0 h-[var(--visual-viewport-height,100dvh)] max-h-[var(--visual-viewport-height,100dvh)] min-h-0 w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 pt-[env(safe-area-inset-top,0px)] pb-[max(var(--keyboard-inset,0px),env(safe-area-inset-bottom,0px))] sm:max-w-none',
         )}
       >
         <DialogTitle className="sr-only">{ui.notifications.centerTitle}</DialogTitle>
@@ -101,8 +101,8 @@ export function NotificationsCenterDialog() {
           <NotificationReader inline />
         ) : (
           <>
-            {/* Шапка Центра: на десктопе в одну строку, на узком мобильном — 2 чистых ряда без переполнения (#1283). */}
-            <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2.5 sm:h-14 sm:flex-nowrap sm:px-5 sm:py-0">
+            {/* Шапка Центра: на десктопе в одну строку, на мобильном (< 768px) — 2 чистых ряда без переполнения (#1283). */}
+            <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2.5 md:h-14 md:flex-nowrap md:px-5 md:py-0">
               <div className="flex items-center gap-2">
                 <span className="text-base font-semibold text-foreground">
                   {ui.notifications.centerTitle}
@@ -114,7 +114,7 @@ export function NotificationsCenterDialog() {
                 ) : null}
               </div>
 
-              <div className="order-3 w-full sm:order-2 sm:w-auto">
+              <div className="order-3 w-full md:order-2 md:w-auto">
                 <SegmentedControl
                   value={mode}
                   options={MODE_OPTIONS}
@@ -126,7 +126,7 @@ export function NotificationsCenterDialog() {
                 />
               </div>
 
-              <div className="order-2 ml-auto flex items-center gap-1 sm:order-3">
+              <div className="order-2 ml-auto flex items-center gap-1 md:order-3">
                 <NotificationDndPopover />
                 <Button
                   type="button"
@@ -143,7 +143,7 @@ export function NotificationsCenterDialog() {
 
             {/* Строка поиска по превью (серверный ?q= с debounce 200 мс):
                 без нижней линии — у поля своя рамка, объединено с полосой вкладок. */}
-            <div className="shrink-0 px-4 pt-3 pb-1 sm:px-5">
+            <div className="shrink-0 px-4 pt-3 pb-1 md:px-5">
               <div className="relative flex items-center">
                 <Search
                   className="pointer-events-none absolute left-3 size-4 text-muted-foreground"
@@ -154,7 +154,7 @@ export function NotificationsCenterDialog() {
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder={ui.notifications.searchPlaceholder}
                   aria-label={ui.notifications.searchPlaceholder}
-                  className="h-9 pr-8 pl-9 text-sm"
+                  className="h-11 pr-11 pl-9 text-base md:h-9 md:pr-8 md:text-sm"
                 />
                 {query.length > 0 ? (
                   <Button
@@ -163,7 +163,7 @@ export function NotificationsCenterDialog() {
                     size="icon-sm"
                     aria-label={ui.notifications.searchClear}
                     onClick={() => setQuery('')}
-                    className="absolute right-1 size-7 text-muted-foreground hover:text-foreground"
+                    className="absolute right-1 size-9 text-muted-foreground hover:text-foreground md:size-7"
                   >
                     <X className="size-3.5" strokeWidth={1.75} />
                   </Button>

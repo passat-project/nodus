@@ -60,6 +60,7 @@ export function KbMobileTreeSheet({
       open={open}
       onOpenChange={onOpenChange}
       title={ui.mobile.kb.sections}
+      noBodyScroll
       className="h-[80dvh]"
     >
       <KbMobileTree

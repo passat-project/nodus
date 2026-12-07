@@ -254,7 +254,7 @@ export function LetterRelationNode({
           </span>
         ) : null}
         {menu.length > 0 ? (
-          <span className="mr-1 shrink-0 opacity-0 transition-opacity group-hover/node:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100">
+          <span className="mr-1 shrink-0 opacity-0 transition-opacity group-hover/node:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100 max-md:opacity-100">
             <RowMenu items={menu} />
           </span>
         ) : null}

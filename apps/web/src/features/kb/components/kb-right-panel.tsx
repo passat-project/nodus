@@ -55,7 +55,14 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
     !isMobile && Boolean(shownPage?.access.canEdit && shownPage.status !== 'archived');
 
   const scrollToHeading = (slug: string) => {
-    if (isMobile) onClose();
+    if (isMobile) {
+      onClose();
+      // На мобильном дожидаемся кадра закрытия шторки, чтобы снялся scroll-lock.
+      requestAnimationFrame(() => {
+        document.getElementById(slug)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      });
+      return;
+    }
     const el = document.getElementById(slug);
     el?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   };
@@ -119,7 +126,7 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
         {tab === 'toc' || isMobile ? (
           <div className="space-y-5">
             <div>
-              <NodeLabel label={t.toc} className="mb-2" />
+              {!isMobile ? <NodeLabel label={t.toc} className="mb-2" /> : null}
               {toc.length === 0 ? (
                 <p className="text-xs text-muted-foreground">{t.tocEmpty}</p>
               ) : (
@@ -251,6 +258,7 @@ export function KbRightPanel({ open, tab, page, onTabChange, onClose }: KbRightP
           if (!next) onClose();
         }}
         title={ui.mobile.kb.outline}
+        noBodyScroll
       >
         {bodyContent}
       </AdaptiveSheet>

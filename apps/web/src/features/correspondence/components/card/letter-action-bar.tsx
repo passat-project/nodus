@@ -2,7 +2,14 @@ import { ArrowRight, Check, Loader2, Reply, Stamp, X, Zap, type LucideIcon } fro
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { LetterDetail, WorkflowTransition } from '@nodus/contracts';
-import { ErrorCode, errorMessages, isFinalState, ui } from '@nodus/contracts';
+import {
+  effectiveWindowSections,
+  ErrorCode,
+  errorMessages,
+  isFinalState,
+  PRESS_WINDOW_SECTION_KINDS,
+  ui,
+} from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 import { toast } from 'sonner';
 
@@ -150,6 +157,29 @@ export function LetterActionBar({
     );
   }
 
+  /** Запуск перехода из шторки/меню с поддержкой коллективного голосования и прямой регистрации. */
+  function selectTransition(t: WorkflowTransition) {
+    const round =
+      letter.press && !letter.press.completed && letter.press.transitionId === t.id
+        ? letter.press
+        : null;
+    if (round) {
+      const mine = round.myEntry?.state === 'pressed';
+      if (!round.canSubmit || mine || submitPress.isPending) return;
+      const hasPressForm = effectiveWindowSections(t.form, {
+        validators: t.validators,
+      }).some(
+        (s) =>
+          s.origin === 'form' && (PRESS_WINDOW_SECTION_KINDS as readonly string[]).includes(s.kind),
+      );
+      if (hasPressForm) setPressOpen(t);
+      else submitPress.mutate({ letterId: letter.id });
+      return;
+    }
+    if (isRegistration(t)) runRegistration(t);
+    else runner.run(t);
+  }
+
   const renderButton = (t: WorkflowTransition, main: boolean) => {
     // После завершения раунда (`completed: true`), если автопереход откатился
     // по гейту, показываем обычный переход, чтобы письмо не застряло на disabled-кнопке.
@@ -196,7 +226,7 @@ export function LetterActionBar({
         {/* max-w-56: «Закрыть без регистрации» (самая длинная подпись маршрута)
             влезает целиком; при узкой левой зоне (@max-[580px]) вторичные кнопки
             переезжают в меню «⋯» с полными названиями вместо безымянных стрелок. */}
-        <span className="max-w-56 min-w-0 truncate">{t.name}</span>
+        <span className={cn('min-w-0 truncate', !isMobile && 'max-w-56')}>{t.name}</span>
       </button>
     );
   };
@@ -209,17 +239,17 @@ export function LetterActionBar({
       {closed ? (
         <span
           className={cn(
-            'inline-flex shrink-0 items-center gap-2 rounded-md border px-3 text-sm font-medium',
+            'inline-flex min-w-0 shrink-0 items-center gap-2 rounded-md border px-3 text-sm font-medium',
             isMobile ? 'h-10 flex-1 justify-center rounded-lg' : 'h-8',
             stageTone[letter.stage.color].chip,
           )}
         >
           {letter.stage.outcome === 'success' ? (
-            <Check className="size-4" strokeWidth={2} />
+            <Check className="size-4 shrink-0" strokeWidth={2} />
           ) : (
-            <X className="size-4" strokeWidth={2} />
+            <X className="size-4 shrink-0" strokeWidth={2} />
           )}
-          {letter.stage.name}
+          <span className="truncate">{letter.stage.name}</span>
         </span>
       ) : null}
       {primary ? renderButton(primary, true) : null}
@@ -246,7 +276,7 @@ export function LetterActionBar({
         canDeleteSpam={letter.access.canDeleteSpam}
         baseClassName={btn}
         iconOf={transitionIcon}
-        onSelectTransition={(t) => (isRegistration(t) ? runRegistration(t) : runner.run(t))}
+        onSelectTransition={selectTransition}
         onSelectAction={(action) => actionRunner.run(action)}
         onInvite={onInvite}
         onDeleteSpam={onDeleteSpam}

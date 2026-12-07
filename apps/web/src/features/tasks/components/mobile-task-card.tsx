@@ -1,27 +1,29 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { ui, type ConversationListItem, type TaskDetail } from '@nodus/contracts';
-import { revealTab } from '../../../shared/lib/reveal-tab.js';
-import { cn } from '@nodus/ui/lib/utils';
 
 import type {
   CardTabHostContext,
   CardTabRelatedTask,
 } from '../../../shared/card-tabs/card-tabs-model.js';
+import { CardRelatedRecordsTab } from '../../../shared/card-tabs/card-related-records-tab.js';
+import { CardSourceTabBody } from '../../../shared/card-tabs/card-source-tab-body.js';
 import type { CardSourceTabsBundle } from '../../../shared/card-tabs/use-card-source-tabs.js';
+import { FileViewerBody } from '../../../shared/files/file-viewer-body.js';
 import { ViewerHostProvider } from '../../../shared/files/viewer-host.js';
+import { useViewerStore } from '../../../shared/files/viewer-store.js';
 import type { CardTabsState } from '../../../shared/ui/entity-card/card-tabs-types.js';
+import {
+  MobileTabPager,
+  type MobileTabItem,
+} from '../../../shared/ui/entity-card/mobile-tab-pager.js';
 import type { useTaskCardLayout } from '../lib/task-card-type-layout.js';
 import { fileIdOf, fileTabId, type TaskTabId, type TaskTabsState } from '../lib/task-tabs.js';
+import { MobileTaskTimer } from './mobile-task-timer.js';
 import { TaskAboutDrawer } from './task-about-drawer.js';
 import { TaskBranchDrawer } from './task-branch-drawer.js';
 import { TaskCardDataPanel } from './task-card-data-panel.js';
-import { MobileTaskTimer } from './mobile-task-timer.js';
-import { TaskCardSideTabs } from './task-card-side-tabs.js';
+import type { TaskCardSideTabs } from './task-card-side-tabs.js';
 import { TaskDiscussion } from './task-discussion.js';
-import { CardRelatedRecordsTab } from '../../../shared/card-tabs/card-related-records-tab.js';
-import { CardSourceTabBody } from '../../../shared/card-tabs/card-source-tab-body.js';
-import { FileViewerBody } from '../../../shared/files/file-viewer-body.js';
-import { useViewerStore } from '../../../shared/files/viewer-store.js';
 
 export interface MobileTaskCardProps {
   /** Текущая задача. */
@@ -75,8 +77,9 @@ export interface MobileTaskCardProps {
 
 /**
  * Мобильная одноколоночная раскладка карточки задачи (`< 768px`, #1283):
- * единая полоса вкладок (`Задача · Чат · Ветка · О задаче`), 100% ширины
- * и Sticky Action Bar с кнопками бизнес-процессов внизу.
+ * единая полоса вкладок (`Задача · Чат · Подзадачи · Связи · Таймер · О задаче`),
+ * бесшовный двухпанельный свайп-пейджер с затемнением (`MobileTabPager`)
+ * и сохранением состояния посещённых вкладок.
  */
 export function MobileTaskCard({
   task,
@@ -92,57 +95,134 @@ export function MobileTaskCard({
   sourceTabs,
   relatedTasks,
   tabs,
+  conversation,
   onOpenFile,
+  onCloseFile,
 }: MobileTaskCardProps) {
   const [mobileTab, setMobileTab] = useState<string>('details');
   const openFullscreen = useViewerStore((s) => s.open);
   const sourceDefs = sourceTabs?.tabDefs ?? [];
 
+  // Идентификатор первой вкладки подзадач (для переключения из тела задачи).
+  const firstSubtasksTabId = (() => {
+    const related = sourceDefs.find(
+      (def) => sourceTabs?.byRuntimeId.get(def.id)?.tab.source?.kind === 'related_records',
+    );
+    return related ? `${related.id}:subtasks` : 'branch:subtasks';
+  })();
+
   // Одна полоса вкладок телефона: без вложенных областей, «+» и настройки видов.
-  const mobileTabs = [
-    { id: 'details', label: ui.mobile.card.taskTabDetails, visible: true },
-    { id: 'chat', label: ui.mobile.card.taskTabChat, visible: showChat },
+  const mobileTabs: MobileTabItem[] = [
+    { id: 'details', label: ui.mobile.card.taskTabDetails },
+    ...(showChat
+      ? [{ id: 'chat', label: ui.mobile.card.taskTabChat, badge: conversation?.unreadCount }]
+      : []),
     // «Связанные записи» на телефоне — две вкладки той же полосы, без групп внутри.
-    ...sourceDefs.flatMap((def) =>
+    ...sourceDefs.flatMap<MobileTabItem>((def) =>
       sourceTabs?.byRuntimeId.get(def.id)?.tab.source?.kind === 'related_records'
         ? [
             {
               id: `${def.id}:subtasks`,
               label: ui.cardSourceTabs.relatedRecords.subtasksGroup,
-              visible: true,
             },
             {
               id: `${def.id}:relations`,
               label: ui.cardSourceTabs.relatedRecords.relationsGroup,
-              visible: true,
             },
           ]
-        : [{ id: def.id, label: def.label, visible: true }],
+        : [{ id: def.id, label: def.label }],
     ),
-    {
-      id: 'branch:subtasks',
-      label: ui.tasks.subtasks,
-      visible: showBranch && sourceDefs.length === 0,
-    },
-    {
-      id: 'branch:relations',
-      label: ui.tasks.branchRelations,
-      visible: showBranch && sourceDefs.length === 0,
-    },
-    ...tabs.files.map((file) => ({ id: fileTabId(file.fileId), label: file.name, visible: true })),
-    { id: 'timer', label: ui.mobile.card.taskTabTimer, visible: layout.blockVisible('time') },
-    { id: 'about', label: ui.mobile.card.taskTabAbout, visible: showChat },
-  ].filter((t) => t.visible);
+    ...(showBranch && sourceDefs.length === 0
+      ? [
+          { id: 'branch:subtasks', label: ui.tasks.subtasks },
+          { id: 'branch:relations', label: ui.tasks.branchRelations },
+        ]
+      : []),
+    ...tabs.files.map<MobileTabItem>((file) => ({
+      id: fileTabId(file.fileId),
+      label: file.name,
+      closable: true,
+      onClose: () => {
+        onCloseFile(file.fileId);
+        if (mobileTab === fileTabId(file.fileId)) setMobileTab('details');
+      },
+    })),
+    ...(layout.blockVisible('time') ? [{ id: 'timer', label: ui.mobile.card.taskTabTimer }] : []),
+    // Вкладка «О задаче» содержит историю событий — нужна даже при выключенном чате.
+    { id: 'about', label: ui.mobile.card.taskTabAbout },
+  ];
 
   const active = mobileTabs.some((t) => t.id === mobileTab) ? mobileTab : 'details';
-  const stripRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    revealTab(stripRef.current?.querySelector('[aria-selected=true]'));
-  }, [active]);
-  const [sourceId, section] = active.split(':') as [string, 'subtasks' | 'relations' | undefined];
-  const source = sourceTabs?.byRuntimeId.get(sourceId);
-  const fileId = fileIdOf(active as TaskTabId);
-  const file = fileId ? tabs.files.find((entry) => entry.fileId === fileId) : undefined;
+
+  const renderPanel = (tabId: string) => {
+    if (tabId === 'details') {
+      return (
+        <TaskCardDataPanel
+          task={task}
+          layout={layout}
+          onOpenSubtask={onNavigateInCard}
+          showBranch={false}
+          branchOpen={false}
+          onToggleBranch={() => setMobileTab(firstSubtasksTabId)}
+          onOpenChat={showChat ? () => setMobileTab('chat') : undefined}
+        />
+      );
+    }
+    if (tabId === 'chat') {
+      return <TaskDiscussion taskId={task.id} />;
+    }
+    const [sourceId, section] = tabId.split(':') as [string, 'subtasks' | 'relations' | undefined];
+    if (sourceId === 'branch') {
+      return (
+        <TaskBranchDrawer
+          fixedTab={section === 'relations' ? 'relations' : 'subtasks'}
+          rootId={rootId}
+          currentId={taskId}
+          canBack={canBack}
+          onBack={onNavigateBack}
+          onNavigate={(nextId) => {
+            onNavigateInCard(nextId);
+            setMobileTab('details');
+          }}
+          onClose={() => setMobileTab('details')}
+        />
+      );
+    }
+    if (tabId === 'timer') {
+      return <MobileTaskTimer task={task} />;
+    }
+    if (tabId === 'about') {
+      return <TaskAboutDrawer task={task} />;
+    }
+    const source = sourceTabs?.byRuntimeId.get(sourceId);
+    if (source && section) {
+      return (
+        <CardRelatedRecordsTab
+          hostKind="task"
+          relations={section === 'relations' ? relatedTasks : []}
+          subtasks={section === 'subtasks' ? task.subtasks : []}
+        />
+      );
+    }
+    if (source) {
+      return (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <CardSourceTabBody
+            tab={source.tab}
+            host={tabHost}
+            relatedTasks={relatedTasks}
+            subtasks={task.subtasks}
+          />
+        </div>
+      );
+    }
+    const fileId = fileIdOf(tabId as TaskTabId);
+    const file = fileId ? tabs.files.find((entry) => entry.fileId === fileId) : undefined;
+    if (file) {
+      return <FileViewerBody target={file} fit="width" onFullscreen={() => openFullscreen(file)} />;
+    }
+    return null;
+  };
 
   return (
     <ViewerHostProvider
@@ -151,86 +231,13 @@ export function MobileTaskCard({
         setMobileTab(fileTabId(target.fileId));
       }}
     >
-      <div className="flex h-full min-w-0 flex-col bg-card">
-        <div
-          ref={stripRef}
-          role="tablist"
-          aria-label={ui.tasks.title}
-          data-no-scrollbar
-          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-card px-2"
-        >
-          {mobileTabs.map((t) => {
-            const selected = active === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => setMobileTab(t.id)}
-                className={cn(
-                  'flex h-12 max-w-56 shrink-0 items-center truncate border-b-2 px-3 text-[15px] font-medium whitespace-nowrap transition-colors',
-                  selected
-                    ? 'border-primary text-foreground'
-                    : 'border-transparent text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {t.label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-          {active === 'details' ? (
-            <TaskCardDataPanel
-              task={task}
-              layout={layout}
-              onOpenSubtask={onNavigateInCard}
-              showBranch={false}
-              branchOpen={false}
-              onToggleBranch={() => setMobileTab('branch:subtasks')}
-              onOpenChat={showChat ? () => setMobileTab('chat') : undefined}
-            />
-          ) : active === 'chat' ? (
-            <TaskDiscussion taskId={task.id} />
-          ) : sourceId === 'branch' ? (
-            <TaskBranchDrawer
-              fixedTab={section === 'relations' ? 'relations' : 'subtasks'}
-              rootId={rootId}
-              currentId={taskId}
-              canBack={canBack}
-              onBack={onNavigateBack}
-              onNavigate={(nextId) => {
-                onNavigateInCard(nextId);
-                setMobileTab('details');
-              }}
-              onClose={() => setMobileTab('details')}
-            />
-          ) : active === 'timer' ? (
-            <MobileTaskTimer task={task} />
-          ) : active === 'about' ? (
-            <TaskAboutDrawer task={task} />
-          ) : source && section ? (
-            <CardRelatedRecordsTab
-              hostKind="task"
-              relations={section === 'relations' ? relatedTasks : []}
-              subtasks={section === 'subtasks' ? task.subtasks : []}
-            />
-          ) : source ? (
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <CardSourceTabBody
-                tab={source.tab}
-                host={tabHost}
-                relatedTasks={relatedTasks}
-                subtasks={task.subtasks}
-              />
-            </div>
-          ) : file ? (
-            <FileViewerBody target={file} fit="width" onFullscreen={() => openFullscreen(file)} />
-          ) : null}
-        </div>
-      </div>
+      <MobileTabPager
+        label={ui.tasks.title}
+        tabs={mobileTabs}
+        activeId={active}
+        onTabChange={setMobileTab}
+        renderPanel={renderPanel}
+      />
     </ViewerHostProvider>
   );
 }

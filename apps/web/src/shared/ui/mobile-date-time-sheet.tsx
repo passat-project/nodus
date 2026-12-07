@@ -150,7 +150,7 @@ export function MobileDateTimeSheet({
                 }}
                 className={cn(
                   'h-9 shrink-0 rounded-full border px-3 text-xs font-medium whitespace-nowrap transition-colors',
-                  beforeMin && 'cursor-not-allowed opacity-40',
+                  beforeMin && 'cursor-default opacity-40',
                   selected
                     ? 'border-primary/40 bg-primary/12 text-primary'
                     : 'border-border bg-muted/40 text-foreground active:bg-accent',
@@ -239,9 +239,7 @@ export function MobileDateTimeSheet({
                     }}
                     className={cn(
                       'flex h-10 items-center justify-center rounded-xl text-sm tabular-nums transition-colors',
-                      beforeMin
-                        ? 'cursor-not-allowed text-muted-foreground/30'
-                        : 'active:bg-accent',
+                      beforeMin ? 'cursor-default text-muted-foreground/30' : 'active:bg-accent',
                       !beforeMin && !cell.inMonth && 'text-muted-foreground/45',
                       !beforeMin && cell.inMonth && weekend && !selected && 'text-muted-foreground',
                       !beforeMin && today && !selected && 'font-semibold text-primary',

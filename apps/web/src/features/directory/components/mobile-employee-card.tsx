@@ -9,9 +9,12 @@ import {
   type UserListItem,
 } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { cn } from '@nodus/ui/lib/utils';
 
 import { ChatPanelToggle, ChatSidePanel } from '../../../shared/chat/chat-side-panel.js';
+import {
+  MobileTabPager,
+  type MobileTabItem,
+} from '../../../shared/ui/entity-card/mobile-tab-pager.js';
 import { EmployeeActionsMenu } from './employee-actions-menu.js';
 import { EmployeeProjectsTab, EmployeeTasksTab } from './employee-journal-tabs.js';
 import { EmployeeProfileDialog } from './employee-profile-dialog.js';
@@ -57,9 +60,8 @@ export interface MobileEmployeeCardProps {
 
 /**
  * Одноколоночная мобильная карточка сотрудника (`< 768px`, #1283):
- * верхняя полоса вкладок (`Профиль · Чат · Задачи · Проекты`), быстрые
- * кнопки связи (`Позвонить`, `Написать`, `Почта`) в профиле и полноэкранный
- * чат с панелью «О беседе».
+ * верхняя полоса вкладок (`Профиль · Чат · Задачи · Проекты`) на базе бесшовного
+ * `MobileTabPager`, быстрые кнопки связи без переполнения на 360px и полноэкранный чат.
  */
 export function MobileEmployeeCard({
   card,
@@ -82,24 +84,33 @@ export function MobileEmployeeCard({
   const [tab, setTab] = useState<MobileEmployeeTab>('profile');
   const [editOpen, setEditOpen] = useState(false);
   const [chatInfoOpen, setChatInfoOpen] = useState(false);
+  const [prevCardId, setPrevCardId] = useState(card.id);
+
+  // Сброс активной вкладки и локальных окон при подмене сотрудника в той же карточке стека.
+  if (prevCardId !== card.id) {
+    setPrevCardId(card.id);
+    setTab('profile');
+    setEditOpen(false);
+    setChatInfoOpen(false);
+  }
 
   const isInvited = card.status === 'invited';
 
-  const tabs: { id: MobileEmployeeTab; label: string; count?: number }[] = [
+  const tabs: MobileTabItem[] = [
     { id: 'profile', label: ui.mobile.card.employeeTabProfile },
     ...(!isInvited
       ? [
           {
-            id: 'chat' as const,
+            id: 'chat',
             label: isOwnCard ? ui.chat.notes : ui.mobile.card.employeeTabChat,
           },
           {
-            id: 'tasks' as const,
+            id: 'tasks',
             label: ui.mobile.card.employeeTabTasks,
             count: tasks.length || undefined,
           },
           {
-            id: 'projects' as const,
+            id: 'projects',
             label: ui.mobile.card.employeeTabProjects,
             count: projects.length || undefined,
           },
@@ -107,132 +118,113 @@ export function MobileEmployeeCard({
       : []),
   ];
 
-  function selectTab(next: MobileEmployeeTab) {
-    setTab(next);
-    if (next === 'chat') onEnsureChatLoaded();
+  function selectTab(next: string) {
+    const nextTab = next as MobileEmployeeTab;
+    setTab(nextTab);
+    if (nextTab === 'chat') onEnsureChatLoaded();
   }
 
   const sanitizedPhone = card.mobilePhone ? card.mobilePhone.replace(/[^+\d]/g, '') : null;
 
+  const renderPanel = (tabId: string) => {
+    if (tabId === 'profile') {
+      return (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <EmployeeProfileTab
+              card={card}
+              listItem={listItem}
+              manager={manager}
+              subordinates={subordinates}
+              deputyIds={deputyIds}
+              presenceStatus={presenceStatus}
+              canEditAvatar={isOwnCard}
+            />
+          </div>
+
+          {/* Единая нижняя панель профиля (safe-area уже заложен под MobileBottomNav) */}
+          {isOwnCard || (isInvited && canManage) ? (
+            <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-3 py-2.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                className="h-11 flex-1 gap-2"
+                onClick={() => setEditOpen(true)}
+              >
+                <Pencil className="size-4" strokeWidth={1.75} />
+                {ui.employees.editProfile}
+              </Button>
+              {canManage ? <EmployeeActionsMenu card={card} onCloseCard={onCloseCard} /> : null}
+            </div>
+          ) : !isInvited ? (
+            <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-3 py-2.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                className="h-11 min-w-0 flex-1 gap-2"
+                onClick={() => selectTab('chat')}
+              >
+                <MessageSquare className="size-4 shrink-0" strokeWidth={1.75} />
+                <span className="truncate">{ui.mobile.card.writeMessage}</span>
+              </Button>
+              {sanitizedPhone ? (
+                <Button
+                  asChild
+                  size={canManage && card.email ? 'icon' : 'sm'}
+                  variant="outline"
+                  className={
+                    canManage && card.email ? 'size-11 shrink-0' : 'h-11 shrink-0 gap-2 px-3'
+                  }
+                >
+                  <a href={`tel:${sanitizedPhone}`} aria-label={ui.mobile.card.call}>
+                    <Phone className="size-4 shrink-0" strokeWidth={1.75} />
+                    {!(canManage && card.email) ? <span>{ui.mobile.card.call}</span> : null}
+                  </a>
+                </Button>
+              ) : null}
+              {card.email ? (
+                <Button asChild size="icon" variant="outline" className="size-11 shrink-0">
+                  <a href={`mailto:${card.email}`} aria-label={ui.mobile.card.writeEmail}>
+                    <Mail className="size-4" strokeWidth={1.75} />
+                  </a>
+                </Button>
+              ) : null}
+              {canManage ? (
+                <EmployeeActionsMenu
+                  card={card}
+                  onEdit={() => setEditOpen(true)}
+                  onCloseCard={onCloseCard}
+                />
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      );
+    }
+    if (tabId === 'chat') return isInvited ? <InvitedCardPanel /> : chat;
+    if (tabId === 'tasks') return <EmployeeTasksTab userId={card.id} onCreateTask={onCreateTask} />;
+    return <EmployeeProjectsTab userId={card.id} />;
+  };
+
   return (
     <div className="relative flex h-full min-w-0 flex-col bg-card">
-      {/* Полоса вкладок с неизменным font-weight (Δx = 0px, Δh = 0px) */}
-      <div className="flex shrink-0 items-center border-b border-border bg-card px-2">
-        <div
-          role="tablist"
-          aria-label={ui.employees.tabsLabel}
-          data-no-scrollbar
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-        >
-          {tabs.map((item) => {
-            const selected = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => selectTab(item.id)}
-                className={cn(
-                  'flex h-10 shrink-0 items-center gap-1 border-b-2 px-2 text-sm font-medium whitespace-nowrap transition-colors',
-                  selected
-                    ? 'border-primary text-foreground'
-                    : 'border-transparent text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <span>{item.label}</span>
-                {item.count ? (
-                  <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                    {item.count}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-
-        {tab === 'chat' && directConversationId ? (
-          <ChatPanelToggle open={chatInfoOpen} onToggle={() => setChatInfoOpen((prev) => !prev)} />
-        ) : null}
-      </div>
-
-      {/* Тело выбранной вкладки */}
-      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {tab === 'profile' ? (
-          <div className="flex min-h-0 flex-1 flex-col">
-            <div className="min-h-0 flex-1 overflow-hidden">
-              <EmployeeProfileTab
-                card={card}
-                listItem={listItem}
-                manager={manager}
-                subordinates={subordinates}
-                deputyIds={deputyIds}
-                presenceStatus={presenceStatus}
-                canEditAvatar={isOwnCard}
-              />
-            </div>
-
-            {/* Единая нижняя панель профиля в зоне большого пальца (#1283):
-                - свой профиль: кнопка «Редактировать профиль» + шторка действий (если админ);
-                - чужой активный профиль: «Написать» / «Позвонить» / «Почта» + «⋯» (с правкой для админа);
-                - приглашённый: правка и управление приглашением для админа. */}
-            {isOwnCard || (isInvited && canManage) ? (
-              <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-4 py-2.5 pb-[max(env(safe-area-inset-bottom,0px),10px)]">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  className="h-11 flex-1 gap-2"
-                  onClick={() => setEditOpen(true)}
-                >
-                  <Pencil className="size-4" strokeWidth={1.75} />
-                  {ui.employees.editProfile}
-                </Button>
-                {canManage ? <EmployeeActionsMenu card={card} onCloseCard={onCloseCard} /> : null}
-              </div>
-            ) : !isInvited ? (
-              <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-4 py-2.5 pb-[max(env(safe-area-inset-bottom,0px),10px)]">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="default"
-                  className="h-11 flex-1 gap-2"
-                  onClick={() => selectTab('chat')}
-                >
-                  <MessageSquare className="size-4" strokeWidth={1.75} />
-                  {ui.mobile.card.writeMessage}
-                </Button>
-                {sanitizedPhone ? (
-                  <Button asChild size="sm" variant="outline" className="h-11 flex-1 gap-2">
-                    <a href={`tel:${sanitizedPhone}`}>
-                      <Phone className="size-4" strokeWidth={1.75} />
-                      {ui.mobile.card.call}
-                    </a>
-                  </Button>
-                ) : null}
-                {card.email ? (
-                  <Button asChild size="icon" variant="outline" className="size-11 shrink-0">
-                    <a href={`mailto:${card.email}`} aria-label={ui.mobile.card.writeEmail}>
-                      <Mail className="size-4" strokeWidth={1.75} />
-                    </a>
-                  </Button>
-                ) : null}
-                {canManage ? (
-                  <EmployeeActionsMenu
-                    card={card}
-                    onEdit={() => setEditOpen(true)}
-                    onCloseCard={onCloseCard}
-                  />
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        {tab === 'chat' ? isInvited ? <InvitedCardPanel /> : chat : null}
-        {tab === 'tasks' ? <EmployeeTasksTab userId={card.id} onCreateTask={onCreateTask} /> : null}
-        {tab === 'projects' ? <EmployeeProjectsTab userId={card.id} /> : null}
-      </div>
+      <MobileTabPager
+        label={ui.employees.tabsLabel}
+        tabs={tabs}
+        activeId={tab}
+        onTabChange={selectTab}
+        trailing={
+          tab === 'chat' && directConversationId ? (
+            <ChatPanelToggle
+              open={chatInfoOpen}
+              onToggle={() => setChatInfoOpen((prev) => !prev)}
+            />
+          ) : null
+        }
+        renderPanel={renderPanel}
+      />
 
       {editOpen ? (
         <EmployeeProfileDialog
@@ -250,7 +242,7 @@ export function MobileEmployeeCard({
           open={chatInfoOpen}
           onClose={() => setChatInfoOpen(false)}
           title={ui.chat.aboutChat}
-          headerClass="h-10"
+          headerClass="h-12"
         />
       ) : null}
     </div>

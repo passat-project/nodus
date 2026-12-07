@@ -86,6 +86,7 @@ function SelectContent({
           <SelectScrollUpButton />
         )}
         <SelectPrimitive.Viewport
+          data-slot="select-viewport"
           data-position={effectivePosition}
           // Отступ списка — у ВЬЮПОРТА (border-box), не у контента: в popper
           // ширина = ширине поля ровно, без «вылезания» на паддинг (#311).

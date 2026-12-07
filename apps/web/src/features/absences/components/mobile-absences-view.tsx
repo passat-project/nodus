@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { CalendarOff, ChevronLeft, ChevronRight, SlidersHorizontal, X } from 'lucide-react';
 import { ABSENCE_TYPES, ui, type Absence, type UserListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { parseIsoDate } from '../../../shared/ui/date-time-grid.js';
 import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
 import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@nodus/ui/components/empty';
 import { NodeChip } from '@nodus/ui/components/node-chip';
@@ -26,6 +27,8 @@ export interface MobileAbsencesViewProps {
   groups: readonly TimelineGroup[];
   /** Текущая дата YYYY-MM-DD. */
   today: string;
+  /** Якорная дата просматриваемого периода YYYY-MM-DD. */
+  anchor?: string;
   /** Читаемый заголовок периода (например, «Декабрь 2026»). */
   periodLabel: string;
   /** Строка поиска. */
@@ -57,6 +60,7 @@ export interface MobileAbsencesViewProps {
 export function MobileAbsencesView({
   groups,
   today,
+  anchor,
   periodLabel,
   query,
   onQueryChange,
@@ -188,7 +192,7 @@ export function MobileAbsencesView({
           </Button>
           {/* Тап по периоду — календарь в нижнем листе: прыжок к любой дате. */}
           <DateTimePicker
-            value={null}
+            value={parseIsoDate(anchor ?? today)}
             withTime={false}
             ariaLabel={periodLabel}
             onChange={(date) => (date ? onPickDate(date) : onToday())}
@@ -217,11 +221,11 @@ export function MobileAbsencesView({
           <button
             type="button"
             aria-label={ui.filters.reset}
-            className="inline-flex min-h-11 items-center gap-1 text-xs text-primary"
+            className="inline-flex min-h-11 min-w-0 items-center gap-1 text-xs text-primary"
             onClick={() => onQueryChange('')}
           >
-            {query}
-            <X className="size-3" />
+            <span className="truncate">{query}</span>
+            <X className="size-3 shrink-0" />
           </button>
         )}
       </div>

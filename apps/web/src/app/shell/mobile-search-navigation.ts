@@ -17,13 +17,19 @@ export function useMobileSearchNavigation(mobile: boolean, covered: boolean) {
     });
   }
   function close() {
-    if (window.history.state?.nodusMobileSearch) window.history.back();
-    else
+    const state = window.history.state as {
+      nodusMobileSearch?: boolean;
+      nodusOverlay?: boolean;
+    } | null;
+    if (state?.nodusMobileSearch && !state.nodusOverlay) {
+      window.history.back();
+    } else {
       void navigate({
         to: '.',
         replace: true,
         search: (prev) => ({ ...prev, mobileSearch: undefined }),
       });
+    }
   }
   return { open, layer: mobile && marked ? { visible: !covered, close } : undefined };
 }

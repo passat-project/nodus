@@ -82,7 +82,7 @@ export function MobileTopBar({ onSearch }: { onSearch?: () => void }) {
             </span>
           </div>
         ) : (
-          <h1 className="min-w-0 flex-1 text-lg font-semibold tracking-tight text-foreground">
+          <h1 className="min-w-0 flex-1 truncate text-lg font-semibold tracking-tight text-foreground">
             {title ?? ui.auth.title}
           </h1>
         )}

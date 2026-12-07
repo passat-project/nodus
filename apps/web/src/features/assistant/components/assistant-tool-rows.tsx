@@ -4,6 +4,8 @@ import { ui, type AssistantToolCall } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { openCardViaBridge } from '../../../shared/lib/card-bridge.js';
+import { isTouchOrMobile } from '../../../shared/lib/use-mobile.js';
+import { useAssistantStore } from '../model/assistant-store.js';
 import { cardRefFromHref } from './assistant-card-link.js';
 import { assistantToolLabel } from './assistant-tool-label.js';
 
@@ -163,5 +165,8 @@ function ToolStatusIcon({ status }: { status: AssistantToolCall['status'] }) {
  */
 export function openCardFromHref(href: string): void {
   const ref = cardRefFromHref(href);
-  if (ref) openCardViaBridge(ref);
+  if (!ref) return;
+  // На телефоне ассистент перекрывает слайдер (z-[65] > z-50): сворачиваем его, чтобы открыть карточку (#1283).
+  if (isTouchOrMobile()) useAssistantStore.getState().setOpen(false);
+  openCardViaBridge(ref);
 }

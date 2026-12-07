@@ -52,7 +52,7 @@ export function AssistantBypassButton({
       aria-label={strings.bypassTitle}
       title={active ? strings.bypassActiveHint : strings.bypassHint}
       className={cn(
-        'shrink-0',
+        'shrink-0 self-center',
         active ? 'bg-primary/10 text-primary hover:bg-primary/15' : 'text-muted-foreground',
       )}
       onPointerDown={start}

@@ -124,12 +124,13 @@ export function NotificationsFeed({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Полоса вкладок-фильтров — фиксирована над прокручиваемым списком. */}
-      <div className="shrink-0 border-b border-border px-5 py-2.5">
+      {/* Полоса вкладок-фильтров — на мобильном в одну прокручиваемую строку, чтобы «+» не падал на 2-й ряд. */}
+      <div className="shrink-0 border-b border-border px-4 py-2 md:px-5 md:py-2.5">
         <div
           role="tablist"
           aria-label={ui.notifications.centerTitle}
-          className="flex flex-wrap items-center gap-1.5"
+          data-no-scrollbar
+          className="flex flex-nowrap items-center gap-1.5 overflow-x-auto md:flex-wrap md:overflow-visible"
         >
           {tabs.map((t) => (
             <FeedTabButton
@@ -149,7 +150,7 @@ export function NotificationsFeed({
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="text-muted-foreground"
+            className="shrink-0 text-muted-foreground"
             aria-label={ui.notifications.tabAdd}
             title={ui.notifications.tabAdd}
             onClick={() => openSettings(null)}
@@ -160,7 +161,7 @@ export function NotificationsFeed({
       </div>
 
       {/* Тело списка занимает всю оставшуюся высоту окна (без прыжков). */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 pb-[max(1rem,env(safe-area-inset-bottom,0px))] md:px-5 md:py-4">
         {loading ? (
           <div className="flex flex-col gap-2.5">
             <Skeleton className="h-16 w-full rounded-xl" />

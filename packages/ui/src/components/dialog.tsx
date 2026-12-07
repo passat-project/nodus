@@ -72,7 +72,6 @@ function DialogContent({
       {overlay ? <DialogOverlay /> : null}
       <DialogPrimitive.Content
         data-slot="dialog-content"
-        data-mobile-form={mobile ? '' : undefined}
         className={cn(
           // Потолок высоты — обязанность примитива (#694): без него окно выше
           // вьюпорта центрируется и симметрично вылезает сверху и снизу, футер
@@ -84,10 +83,11 @@ function DialogContent({
           className,
         )}
         {...props}
+        data-mobile-form={mobile ? '' : undefined}
       >
         {children}
         {showCloseButton && (
-          <DialogPrimitive.Close data-slot="dialog-close" asChild>
+          <DialogPrimitive.Close data-slot="dialog-close" data-dialog-close-x="" asChild>
             <Button variant="ghost" className="absolute top-2 right-2" size="icon-sm">
               <XIcon />
               <span className="sr-only">Close</span>

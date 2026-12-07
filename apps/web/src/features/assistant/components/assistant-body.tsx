@@ -197,12 +197,14 @@ export function AssistantBody() {
           нижняя линия шапки пиксель-в-пиксель совпадает с разделителем
           карточки мессенджера (h-14); линия графа на оси рисуется поверх
           верхнего бордюра окна. */}
-      <header className="flex h-[calc(3.5rem-1px)] shrink-0 items-center gap-2 border-b border-border px-3">
-        <AssistantGlyph className="size-7" />
-        {/* Телефон (#1283): название сессии строкой под заголовком — не режется до двух букв. */}
-        <div className="flex min-w-0 flex-1 items-baseline gap-2 max-md:flex-col max-md:gap-0">
-          <span className="shrink-0 text-sm font-semibold text-foreground">{strings.title}</span>
-          <span className="min-w-0 truncate text-label text-muted-foreground max-md:max-w-full">
+      <header className="flex h-[calc(3.5rem-1px)] shrink-0 items-center gap-1 border-b border-border px-2.5 md:gap-2 md:px-3">
+        <AssistantGlyph className="size-7 shrink-0" />
+        {/* Телефон (#1283): название сессии строкой под заголовком — заголовок не выталкивает X на 360px. */}
+        <div className="flex min-w-0 flex-1 items-baseline gap-2 max-md:flex-col max-md:items-start max-md:gap-0">
+          <span className="max-w-full truncate text-sm font-semibold text-foreground md:shrink-0">
+            {strings.title}
+          </span>
+          <span className="min-w-0 max-w-full truncate text-label text-muted-foreground">
             {active?.title ?? strings.newChat}
           </span>
         </div>

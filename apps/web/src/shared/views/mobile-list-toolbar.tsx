@@ -86,11 +86,12 @@ export function MobileListToolbar<T>({
             onChange={(e) => toolbar.setQuery(e.target.value)}
             placeholder={ui.common.search}
             aria-label={ui.common.search}
-            className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground md:text-sm"
           />
           {toolbar.query ? (
             <button
               type="button"
+              data-compact-btn=""
               onClick={() => toolbar.setQuery('')}
               aria-label={ui.filters.reset}
               className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground active:bg-accent active:text-foreground"
@@ -101,6 +102,7 @@ export function MobileListToolbar<T>({
           {hasPanel ? (
             <button
               type="button"
+              data-compact-btn=""
               onClick={() => setPanelOpen(true)}
               aria-label={ui.mobile.sheet.filtersTitle}
               aria-expanded={panelOpen}
@@ -139,9 +141,10 @@ export function MobileListToolbar<T>({
               </span>
               <button
                 type="button"
+                data-compact-btn=""
                 onClick={() => toolbar.setFilter(def.id, undefined)}
                 aria-label={`${ui.filters.reset}: ${def.label}`}
-                className="flex size-5 items-center justify-center rounded-full active:bg-primary/20"
+                className="flex size-6 items-center justify-center rounded-full active:bg-primary/20"
               >
                 <X className="size-3" strokeWidth={2} />
               </button>

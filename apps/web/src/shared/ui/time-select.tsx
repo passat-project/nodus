@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useIsMobile } from '../lib/use-mobile.js';
+import { AdaptiveSheet } from './adaptive-sheet.js';
 import { stepTimeOption } from './date-time-grid.js';
 
 /** Шаг прокрутки списка по клику/удержанию стрелки (три строки по 28 px). */
@@ -11,12 +13,9 @@ const HOLD_SCROLL_MS = 90;
 
 /**
  * Компактный выбор часов или минут в подвале `DateTimePicker` (#1100):
- * - ширина выпадающего списка строго совпадает с чипом-триггером;
- * - единый размер шрифта `text-sm` без галочки; текущий выбор подсвечен как ховер;
- * - стрелки прокрутки вверх/вниз всегда присутствуют в DOM фиксированной малой
- *   высоты (`h-5`), поэтому список не «прыгает» на крайних положениях прокрутки;
- * - колесо мыши по триггеру (`passive: false`) и стрелки клавиатуры меняют
- *   значение без раскрытия списка.
+ * - на десктопе — узкий выпадающий список со стрелками прокрутки и колесом мыши;
+ * - на телефоне (`< 768px`, #1283) — вложенная полноширинная шторка с 4-колоночной
+ *   сеткой крупных кнопок `h-12` (выбор в один тап без двойного затемнения).
  */
 export function TimeSelect({
   value,
@@ -29,6 +28,7 @@ export function TimeSelect({
   label: string;
   onChange: (next: string) => void;
 }) {
+  const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const [canUp, setCanUp] = useState(false);
   const [canDown, setCanDown] = useState(false);
@@ -40,11 +40,10 @@ export function TimeSelect({
   latestRef.current = { value, options, onChange };
 
   // Нативный слушатель с `{ passive: false }`: React 19 регистрирует проп
-  // `onWheel` пассивно, из-за чего `preventDefault()` игнорируется и прокрутка
-  // уходит на контейнер под поповером (#1100).
+  // `onWheel` пассивно, из-за чего `preventDefault()` игнорируется (#1100).
   useEffect(() => {
     const el = triggerRef.current;
-    if (!el) return;
+    if (!el || isMobile) return;
     const handleWheel = (event: WheelEvent) => {
       if (event.deltaY === 0) return;
       event.preventDefault();
@@ -53,7 +52,7 @@ export function TimeSelect({
     };
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => el.removeEventListener('wheel', handleWheel);
-  }, []);
+  }, [isMobile]);
 
   const syncScrollBounds = useCallback(() => {
     const el = listRef.current;
@@ -70,7 +69,7 @@ export function TimeSelect({
   useEffect(() => stopHoldScroll, [stopHoldScroll]);
 
   useEffect(() => {
-    if (!open) {
+    if (!open || isMobile) {
       stopHoldScroll();
       return;
     }
@@ -79,7 +78,7 @@ export function TimeSelect({
       syncScrollBounds();
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [open, syncScrollBounds, stopHoldScroll]);
+  }, [isMobile, open, syncScrollBounds, stopHoldScroll]);
 
   function scrollStep(direction: -1 | 1) {
     const el = listRef.current;
@@ -91,6 +90,52 @@ export function TimeSelect({
   function startHoldScroll(direction: -1 | 1) {
     stopHoldScroll();
     holdTimerRef.current = window.setInterval(() => scrollStep(direction), HOLD_SCROLL_MS);
+  }
+
+  if (isMobile) {
+    return (
+      <>
+        <button
+          ref={triggerRef}
+          type="button"
+          role="combobox"
+          aria-expanded={open}
+          aria-label={label}
+          onClick={() => setOpen(true)}
+          className="flex h-11 min-w-18 items-center justify-between gap-1.5 rounded-xl border border-input bg-transparent px-3 text-base font-medium tabular-nums active:bg-accent"
+        >
+          <span>{value}</span>
+          <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        </button>
+        <AdaptiveSheet open={open} onOpenChange={setOpen} title={label} overlay={false}>
+          <div role="listbox" aria-label={label} className="grid grid-cols-4 gap-2 p-4">
+            {options.map((item) => {
+              const selected = item === value;
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => {
+                    onChange(item);
+                    setOpen(false);
+                  }}
+                  className={cn(
+                    'flex h-12 items-center justify-center rounded-xl border text-base font-medium tabular-nums transition-colors active:bg-accent',
+                    selected
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border bg-card text-foreground',
+                  )}
+                >
+                  {item}
+                </button>
+              );
+            })}
+          </div>
+        </AdaptiveSheet>
+      </>
+    );
   }
 
   return (

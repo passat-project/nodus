@@ -69,7 +69,13 @@ export function FilterCombobox({
                 className="size-9 shrink-0"
               />
             ) : undefined,
-          detail: o.avatarUrl !== undefined ? <AbsenceStatusCompact userId={o.value} /> : undefined,
+          detail:
+            o.avatarUrl !== undefined ? (
+              <>
+                <AbsenceBadge userId={o.value} />
+                <AbsenceStatusCompact userId={o.value} />
+              </>
+            ) : undefined,
         }))}
       />
     );

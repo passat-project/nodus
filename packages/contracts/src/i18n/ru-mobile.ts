@@ -59,6 +59,7 @@ export const mobileStrings = {
     all: 'Все',
     work: 'Задачи и письма',
     backToList: 'К списку бесед',
+    composerPlaceholder: 'Сообщение',
     takePhoto: 'Сделать фото',
     photoOrVideo: 'Фото или видео',
     attachFile: 'Файл',

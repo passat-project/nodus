@@ -76,14 +76,13 @@ export function TaskCardDataPanel({
         {layout.blockVisible('result') ? <TaskResultSection task={task} /> : null}
       </CardDataColumn>
 
-      {/* Замоноличенный нижний бар: на мобильном всегда ровно 1 стабильная строка
-          кнопок процесса + таймер, без лишней дублирующей кнопки «Чат задачи». */}
+      {/* Замоноличенный нижний бар: на мобильном — одна строка кнопок процесса
+          без дублирования safe-area (его даёт нижняя панель); если действий нет,
+          пустая полоса скрывается. */}
       <div
         className={cn(
           'flex shrink-0 items-center border-t border-border bg-card',
-          isMobile
-            ? 'min-h-16 px-3 py-2.5 pb-[max(env(safe-area-inset-bottom,0px),10px)]'
-            : 'h-16 px-5',
+          isMobile ? 'min-h-16 px-3 py-2.5 has-[[data-mobile-action-empty]]:hidden' : 'h-16 px-5',
         )}
       >
         <TaskActionBar

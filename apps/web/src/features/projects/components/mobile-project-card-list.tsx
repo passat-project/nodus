@@ -79,10 +79,11 @@ export function MobileProjectCardList({
   }
 
   return (
-    <div ref={containerRef} className="h-full overflow-y-auto px-4 pb-20">
+    <div ref={containerRef} className="h-full overflow-y-auto px-4 pb-24">
       <div className="flex flex-col gap-2.5 pt-3">
         {projects.map((project) => {
           const hasRole = primaryProjectRole(project.myMembership) !== null;
+          const hasFooter = Boolean(project.manager || hasRole || project.endDate);
           return (
             <button
               key={project.id}
@@ -104,7 +105,7 @@ export function MobileProjectCardList({
                     </span>
                   ) : null}
                   {project.type ? (
-                    <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                    <span className="min-w-0 truncate rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                       {project.type.name}
                     </span>
                   ) : null}
@@ -128,34 +129,36 @@ export function MobileProjectCardList({
                 {project.name}
               </p>
 
-              {/* Нижняя строка: руководитель (без искусственного потолка ширины), роль и срок */}
-              <div className="flex min-w-0 items-center justify-between gap-2 border-t border-border pt-2.5">
-                {project.manager ? (
-                  <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <PersonAvatar
-                      name={project.manager.displayName}
-                      avatarUrl={project.manager.avatarUrl}
-                      decorative
-                      className="size-6 shrink-0"
-                    />
-                    <span className="min-w-0 truncate text-xs text-muted-foreground">
-                      {project.manager.displayName}
+              {/* Нижняя строка: руководитель, роль и срок — скрываем, если пустая. */}
+              {hasFooter ? (
+                <div className="flex min-w-0 items-center justify-between gap-2 border-t border-border pt-2.5">
+                  {project.manager ? (
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                      <PersonAvatar
+                        name={project.manager.displayName}
+                        avatarUrl={project.manager.avatarUrl}
+                        decorative
+                        className="size-6 shrink-0"
+                      />
+                      <span className="min-w-0 truncate text-xs text-muted-foreground">
+                        {project.manager.displayName}
+                      </span>
                     </span>
-                  </span>
-                ) : (
-                  <span />
-                )}
+                  ) : (
+                    <span />
+                  )}
 
-                <div className="flex shrink-0 items-center gap-2">
-                  {hasRole ? <ProjectRoleChip project={project} /> : null}
-                  {project.endDate ? (
-                    <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground tabular-nums">
-                      <Calendar className="size-3" strokeWidth={1.75} />
-                      {formatDate(project.endDate)}
-                    </span>
-                  ) : null}
+                  <div className="flex shrink-0 items-center gap-2">
+                    {hasRole ? <ProjectRoleChip project={project} /> : null}
+                    {project.endDate ? (
+                      <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground tabular-nums">
+                        <Calendar className="size-3" strokeWidth={1.75} />
+                        {formatDate(project.endDate)}
+                      </span>
+                    ) : null}
+                  </div>
                 </div>
-              </div>
+              ) : null}
             </button>
           );
         })}

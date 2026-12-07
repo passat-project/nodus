@@ -28,8 +28,6 @@ import { useAuthStore } from '../../shared/auth-store.js';
 import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { isIosDevice, usePwaInstallStore } from '../../shared/lib/pwa-install.js';
 import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
-import { LogoIcon } from './logo-icon.js';
-import { LogoWordmark } from './logo-wordmark.js';
 import { useShellStore } from './shell-store.js';
 import { useOpenCard } from './use-card-stack.js';
 
@@ -138,12 +136,7 @@ export function MobileMenuPage() {
 
   return (
     <section aria-label={ui.mobile.menu.title} className="h-full overflow-y-auto">
-      {/* Фирменный знак продукта — здесь, а не в шапке каждого раздела (#1283). */}
-      <div className="flex items-center justify-center gap-2 pt-4 pb-1 text-foreground">
-        <LogoIcon className="size-6 shrink-0 text-port" />
-        <LogoWordmark className="text-lg tracking-[0.18em] uppercase" />
-      </div>
-      <div className="flex flex-col gap-5 px-4 pt-1 pb-5">
+      <div className="flex flex-col gap-5 px-4 pt-3 pb-5">
         {/* Центрированная карточка профиля текущего сотрудника (как в мобильном рефе) */}
         {user ? (
           <button
