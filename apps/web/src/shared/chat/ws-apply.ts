@@ -14,9 +14,8 @@ import type {
 
 import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
-import { applyOwnReadEvent } from './read-receipt-cache.js';
 import { normalizeSentVoiceListened } from './voice/ws-apply-voice.js';
-import { patchConversationReadAt } from './ws-apply-conversations.js';
+import { applyOwnReadEvent, patchConversationReadAt } from './ws-apply-conversations.js';
 
 /**
  * Локальное применение chat.message_sent в кэш (раунд 3 «буря рефечей» +
@@ -36,8 +35,7 @@ import { patchConversationReadAt } from './ws-apply-conversations.js';
  * messages(id) покрывает и тред-ключи). Окно треда содержит только
  * корень+ответы, а seq — общий по беседе, поэтому непрерывность в окне треда
  * держится не всегда: не смогли дописать туда — рефеч обязателен, иначе окно
- * молчит до попутного события (замечание валидатора: «случайное исцеление —
- * не механизм»).
+ * молчит до попутного события (замечание валидатора: «случайное исцеление — не механизм»).
  */
 export function applySentMessage(
   queryClient: QueryClient,

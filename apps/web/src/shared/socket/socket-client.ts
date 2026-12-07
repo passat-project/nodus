@@ -192,15 +192,13 @@ export function connectChatSocket(queryClient: QueryClient): void {
       emitJoin(conversationId);
     }
     void queryClient.invalidateQueries({ queryKey: ['notifications'] });
-    // #771: read мог случиться на другом устройстве, пока были offline.
-    void queryClient.invalidateQueries({ queryKey: chatKeys.conversations() });
+    void queryClient.invalidateQueries({ queryKey: chatKeys.all }); // #771: чат целиком
     // Таймер учёта времени (#1049): за обрыв его могли поставить на паузу
     // или продолжить с другого устройства (события личные и пропущены) —
     // табло и чип перечитывают состояние, не ждут staleTime.
     void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
     // Статусы отсутствий (#1097): догоняем пропущенные за обрыв `absence.*` события.
-    void queryClient.invalidateQueries({ queryKey: absencesKeys.current() });
-    void queryClient.invalidateQueries({ queryKey: absencesKeys.windows() });
+    void queryClient.invalidateQueries({ queryKey: absencesKeys.all });
     // Реконнект = сервер жив и, возможно, уже обновлён: подписчики реестра
     // (#1038, детект версии портала) сверяют /version.json со сборкой.
     notifySocketReconnect();
@@ -338,9 +336,8 @@ export function isFirstDelivery(payload: unknown): boolean {
   return true;
 }
 
-/** Будила журнала (#100): тосты/гашение — через мост в фичу. */ function dispatchNotification(
-  envelope: RealtimeEnvelope,
-): void {
+/** Будила журнала (#100): тосты/гашение — через мост в фичу. */
+export function dispatchNotification(envelope: RealtimeEnvelope): void {
   const payload = (envelope.payload ?? {}) as Record<string, unknown>;
   if (envelope.type === 'notification.dispatch_requested') {
     const snapshot = payload.snapshot as Record<string, unknown> | null;

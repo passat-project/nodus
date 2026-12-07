@@ -12,7 +12,6 @@ import { wasInvalidatedRecently } from '../api/task-invalidate.js';
 import { chatKeys } from '../chat/chat-keys.js';
 import { conversationRowKeys } from '../chat/conversation-rows.js';
 import { cachedConversation } from '../chat/chat-queries.js';
-import { desktopDismissPopups } from '../desktop/desktop-bridge.js';
 import {
   invalidateConversationLists,
   isConversationListsKey,
@@ -37,8 +36,8 @@ import { pushAbsenceKeys } from './absences-invalidation.js';
 import { pushCustomFieldKeys } from './custom-fields-invalidation.js';
 import { createEchoBatcher, isOwnEvent, type EchoAwareBatcher } from './echo-batcher.js';
 import { pushHomeKeys } from './home-invalidation.js';
-import { notificationMessagesRead } from './notification-bridge.js';
 import { pushNodeKindKeys } from './node-kinds-invalidation.js';
+import { syncOwnRead } from './read-sync.js';
 import { pushProjectKeys } from './project-invalidation.js';
 import { pushTaskKeys } from './task-invalidation.js';
 import { pushWorkflowKeys } from './workflow-invalidation.js';
@@ -245,13 +244,11 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           return;
         }
         case 'chat.message_read': {
-          // Чужое прочтение патчит readBy без рефеча (#123); своё — догон
-          // бейджа/сводки и гашение попапов/тостов до watermark (#771).
+          // Чужое прочтение патчит readBy без рефеча (#123); своё — догон бейджа/сводки (#771).
           const applied = applyReadEvent(queryClient, payload as never);
           const own = payload.userId === useAuthStore.getState().user?.id;
           if (own && conversationId && typeof payload.upToSeq === 'number') {
-            notificationMessagesRead({ conversationId, upToSeq: payload.upToSeq });
-            void desktopDismissPopups(conversationId, payload.upToSeq);
+            syncOwnRead(conversationId, payload.upToSeq);
             push(batcher, conversationId, 'states');
           } else if (!applied) {
             push(batcher, conversationId, 'messages');
