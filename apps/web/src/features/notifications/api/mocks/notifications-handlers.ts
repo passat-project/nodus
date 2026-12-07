@@ -218,4 +218,8 @@ export const notificationsHandlers = [
   http.delete('/api/v1/notifications/push/subscriptions', () => {
     return HttpResponse.json({ deleted: 1 });
   }),
+
+  http.delete('/api/v1/notifications/push/subscriptions/:id', () => {
+    return HttpResponse.json({ deleted: 1 });
+  }),
 ];

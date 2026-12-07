@@ -10,7 +10,10 @@ import {
   detectDeviceLabel,
   disableWebPush,
   enableWebPush,
+  getCurrentPushSubscription,
   getWebPushSupport,
+  listWebPushSubscriptions,
+  revokeWebPushSubscription,
   unsubscribeLocalWebPush,
   urlBase64ToUint8Array,
 } from './web-push.js';
@@ -45,9 +48,13 @@ describe('web-push client (#1283)', () => {
       toJSON: () => ({ keys: { p256dh: 'p256dh-key-1234567890', auth: 'auth-key-1234' } }),
     });
     const getSubscription = vi.fn().mockResolvedValue(null);
+    const reg = { active: {}, pushManager: { getSubscription, subscribe } };
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
-      value: { ready: Promise.resolve({ pushManager: { getSubscription, subscribe } }) },
+      value: {
+        getRegistration: vi.fn().mockResolvedValue(reg),
+        ready: Promise.resolve(reg),
+      },
     });
     Object.defineProperty(window, 'Notification', {
       configurable: true,
@@ -71,7 +78,12 @@ describe('web-push client (#1283)', () => {
   it('при отказе пользователя в разрешении не подписывает браузер и не вызывает API', async () => {
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
-      value: { ready: Promise.resolve({ pushManager: { getSubscription: vi.fn() } }) },
+      value: {
+        getRegistration: vi.fn().mockResolvedValue({
+          active: {},
+          pushManager: { getSubscription: vi.fn() },
+        }),
+      },
     });
     Object.defineProperty(window, 'Notification', {
       configurable: true,
@@ -88,17 +100,20 @@ describe('web-push client (#1283)', () => {
 
   it('при отключении удаляет подписку на сервере и отписывает браузер', async () => {
     const unsubscribe = vi.fn().mockResolvedValue(true);
+    const reg = {
+      active: {},
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue({
+          endpoint: 'https://fcm.googleapis.com/fcm/send/device-1',
+          unsubscribe,
+        }),
+      },
+    };
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
       value: {
-        ready: Promise.resolve({
-          pushManager: {
-            getSubscription: vi.fn().mockResolvedValue({
-              endpoint: 'https://fcm.googleapis.com/fcm/send/device-1',
-              unsubscribe,
-            }),
-          },
-        }),
+        getRegistration: vi.fn().mockResolvedValue(reg),
+        ready: Promise.resolve(reg),
       },
     });
     Object.defineProperty(window, 'Notification', {
@@ -117,22 +132,67 @@ describe('web-push client (#1283)', () => {
 
   it('unsubscribeLocalWebPush снимает только локальную подписку без запроса к API', async () => {
     const unsubscribe = vi.fn().mockResolvedValue(true);
+    const reg = {
+      active: {},
+      pushManager: {
+        getSubscription: vi.fn().mockResolvedValue({
+          endpoint: 'https://fcm.googleapis.com/fcm/send/device-2',
+          unsubscribe,
+        }),
+      },
+    };
     Object.defineProperty(navigator, 'serviceWorker', {
       configurable: true,
       value: {
-        ready: Promise.resolve({
-          pushManager: {
-            getSubscription: vi.fn().mockResolvedValue({
-              endpoint: 'https://fcm.googleapis.com/fcm/send/device-2',
-              unsubscribe,
-            }),
-          },
-        }),
+        getRegistration: vi.fn().mockResolvedValue(reg),
+        ready: Promise.resolve(reg),
       },
     });
 
     await unsubscribeLocalWebPush();
     expect(mockApi).not.toHaveBeenCalled();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it('не зависает на navigator.serviceWorker.ready при отсутствии SW (dev / приватная вкладка)', async () => {
+    // По спецификации SW `ready` никогда не резолвится без зарегистрированного SW.
+    const neverResolvingReady = new Promise(() => {});
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        getRegistration: vi.fn().mockResolvedValue(undefined),
+        ready: neverResolvingReady,
+      },
+    });
+    Object.defineProperty(window, 'Notification', {
+      configurable: true,
+      value: { permission: 'granted' },
+    });
+
+    await expect(getCurrentPushSubscription()).resolves.toBeNull();
+    await expect(disableWebPush()).resolves.toBeUndefined();
+    await expect(unsubscribeLocalWebPush()).resolves.toBeUndefined();
+    expect(mockApi).not.toHaveBeenCalled();
+  });
+
+  it('запрашивает список устройств и отзывает конкретное устройство по id', async () => {
+    const items = [
+      {
+        id: '11111111-1111-4111-8111-111111111111',
+        userAgent: 'iPhone · Safari',
+        createdAt: '2026-12-07T10:00:00.000Z',
+        updatedAt: '2026-12-07T10:00:00.000Z',
+      },
+    ];
+    mockApi.mockResolvedValueOnce({ items }).mockResolvedValueOnce({ deleted: 1 });
+
+    await expect(listWebPushSubscriptions()).resolves.toEqual(items);
+    await revokeWebPushSubscription(items[0]!.id);
+    expect(mockApi).toHaveBeenNthCalledWith(1, '/notifications/push/subscriptions');
+    expect(mockApi).toHaveBeenNthCalledWith(
+      2,
+      `/notifications/push/subscriptions/${items[0]!.id}`,
+      { method: 'DELETE' },
+    );
   });
 });

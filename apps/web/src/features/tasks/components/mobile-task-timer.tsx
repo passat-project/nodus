@@ -103,25 +103,8 @@ export function MobileTaskTimer({ task }: { task: TaskDetail }) {
                     className="size-9 shrink-0"
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-2 font-mono text-[15px] font-semibold tabular-nums">
-                      <span>{duration(e.minutes)}</span>
-                      {live ? (
-                        <span
-                          className={cn(
-                            'inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-sans text-[11px] font-medium',
-                            livePaused
-                              ? 'bg-warning-soft text-warning'
-                              : 'bg-success-soft text-success',
-                          )}
-                        >
-                          {livePaused ? (
-                            <PauseGlyph className="size-3" />
-                          ) : (
-                            <Play className="size-3" strokeWidth={2} />
-                          )}
-                          {livePaused ? ui.tasks.timer.paused : ui.tasks.timerRunning}
-                        </span>
-                      ) : null}
+                    <span className="block font-mono text-[15px] font-semibold whitespace-nowrap tabular-nums">
+                      {duration(e.minutes)}
                     </span>
                     <span className="block text-xs break-words text-muted-foreground">
                       {[
@@ -132,7 +115,25 @@ export function MobileTaskTimer({ task }: { task: TaskDetail }) {
                         .join(' · ')}
                     </span>
                   </span>
-                  {e.user.id === meId && e.endedAt !== null ? (
+                  {live ? (
+                    <span
+                      className={cn(
+                        'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap',
+                        livePaused
+                          ? 'bg-warning-soft text-warning'
+                          : 'bg-success-soft text-success',
+                      )}
+                    >
+                      <span
+                        aria-hidden
+                        className={cn(
+                          'size-1.5 rounded-full',
+                          livePaused ? 'bg-warning' : 'animate-pulse bg-success',
+                        )}
+                      />
+                      {livePaused ? ui.mobile.timer.pausedBadge : ui.mobile.timer.runningBadge}
+                    </span>
+                  ) : e.user.id === meId && e.endedAt !== null ? (
                     <button
                       type="button"
                       disabled={remove.isPending}

@@ -242,7 +242,8 @@ export class WebPushService {
     const [summary, actorName, masked] = await Promise.all([
       this.notificationsService.summary(row.user_id),
       row.actor_id ? this.notificationsService.actorName(row.actor_id) : Promise.resolve(null),
-      this.privacy ? this.privacy.shouldMask(row) : Promise.resolve(false),
+      // Fail-closed (ADR-0064): если сервис приватности не внедрён, содержимое маскируется.
+      this.privacy ? this.privacy.shouldMask(row) : Promise.resolve(true),
     ]);
 
     const payloadJson = JSON.stringify(

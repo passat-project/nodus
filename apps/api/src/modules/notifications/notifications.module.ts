@@ -8,6 +8,7 @@ import { ChatPortsModule } from '../chat/chat-ports.module.js';
 import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
+import { DispatchBatchWebPushHandler } from './events/dispatch-batch-web-push.handler.js';
 import { DispatchHandler } from './events/dispatch.handler.js';
 import { ChatMemberRemovedNotifyHandler } from './events/chat-member-removed.handler.js';
 import { LetterDeletedNotifyHandler } from './events/letter-deleted.handler.js';
@@ -115,6 +116,7 @@ import { WebPushWorker } from './web-push.worker.js';
     MessageReadHandler,
     ReactionAddedHandler,
     DispatchHandler,
+    DispatchBatchWebPushHandler,
     // Задачи (#37): назначение/выполнение/возврат/просрочка — по событиям task.*.
     TaskNotificationWriter,
     TaskCreatedNotifyHandler,

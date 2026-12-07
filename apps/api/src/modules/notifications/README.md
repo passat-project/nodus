@@ -57,9 +57,10 @@ NotificationPriority>` не даст собрать код без строки.
 - `push_subscriptions` (#1283, ADR-0064) — подписки браузеров/телефонов на Web Push
   (`user_id`, уникальный `endpoint`, ключи `p256dh`/`auth`, `user_agent`).
   При `WEB_PUSH_ENABLED=false` (дефолт, I11) очередь и воркер не стартуют и не делают
-  внешних запросов; при `WEB_PUSH_ENABLED=true` `DispatchHandler` ставит задачу в
-  BullMQ-очередь `notification-web-push` (`WebPushQueue` → `WebPushWorker`), не блокируя
-  `EventDispatcher`. Доставка идёт в стандарте Declarative Web Push (`web_push: 8030`,
+  внешних запросов; при `WEB_PUSH_ENABLED=true` одиночные доставки (`DispatchHandler` на
+  `notification.dispatch_requested`) и групповые пакеты (`DispatchBatchWebPushHandler` на
+  `notification.dispatch_batch`, #1278/#1283) ставят задачи в BullMQ-очередь
+  `notification-web-push` (`WebPushQueue` → `WebPushWorker`), не блокируя `EventDispatcher`. Доставка идёт в стандарте Declarative Web Push (`web_push: 8030`,
   RFC 8030) с `Urgency: high` для `urgent`/`high`, уважает DND (кроме `urgent`),
   пропускает `low`, проверяет allowlist официальных push-доменов и DNS-rebinding через
   кастомный `https.Agent`, маскирует текст конфиденциальных писем и секретных проектов

@@ -16,6 +16,7 @@ vi.mock('sonner', () => ({
 describe('WebPushToggle', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(webPush, 'listWebPushSubscriptions').mockResolvedValue([]);
     Object.defineProperty(window, 'Notification', {
       configurable: true,
       value: { permission: 'default' },
@@ -99,5 +100,43 @@ describe('WebPushToggle', () => {
     render(<WebPushToggle variant="compact" />);
     expect(await screen.findByText(ui.mobile.push.hintDenied)).toBeTruthy();
     expect((screen.getByRole('switch') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('показывает список подключённых устройств и позволяет удалённо отозвать устройство', async () => {
+    vi.spyOn(webPush, 'getWebPushSupport').mockReturnValue('supported');
+    vi.spyOn(webPush, 'fetchWebPushConfig').mockResolvedValue({ enabled: true, publicKey: 'BPub' });
+    vi.spyOn(webPush, 'getCurrentPushSubscription').mockResolvedValue(null);
+    vi.spyOn(webPush, 'listWebPushSubscriptions').mockResolvedValue([
+      {
+        id: '11111111-1111-4111-8111-111111111111',
+        userAgent: 'iPhone · Safari',
+        createdAt: '2026-12-07T10:00:00.000Z',
+        updatedAt: '2026-12-07T10:00:00.000Z',
+      },
+      {
+        id: '22222222-2222-4222-8222-222222222222',
+        userAgent: null,
+        createdAt: '2026-12-07T11:00:00.000Z',
+        updatedAt: '2026-12-07T11:00:00.000Z',
+      },
+    ]);
+    const revokeSpy = vi.spyOn(webPush, 'revokeWebPushSubscription').mockResolvedValue();
+
+    render(<WebPushToggle variant="menuRow" />);
+    expect(await screen.findByText(ui.mobile.push.devicesTitle)).toBeTruthy();
+    expect(screen.getByText('iPhone · Safari')).toBeTruthy();
+    expect(screen.getByText(ui.mobile.push.deviceUnnamed)).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: `${ui.mobile.push.revokeDevice}: iPhone · Safari`,
+      }),
+    );
+
+    await waitFor(() =>
+      expect(revokeSpy).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111'),
+    );
+    await waitFor(() => expect(screen.queryByText('iPhone · Safari')).toBeNull());
+    expect(screen.getByText(ui.mobile.push.deviceUnnamed)).toBeTruthy();
   });
 });

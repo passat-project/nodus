@@ -38,6 +38,7 @@ import { useAbsenceStatusSync } from '../../shared/absences/use-absence-status-s
 import { useUnreadTitle } from '../../shared/chat/unread-title.js';
 import { useDesktopBridge } from '../../shared/desktop/use-desktop-bridge.js';
 import { useTimerWidgetBridge } from '../../features/tasks/model/timer-widget-bridge.js';
+import { MobileFloatingTimer } from '../../features/tasks/components/mobile-floating-timer.js';
 import { desktopSetUiTheme, isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
 import { useChatSocket } from '../../shared/socket/use-chat-socket.js';
 import { WsDebugBadge } from '../../shared/socket/ws-debug-badge.js';
@@ -315,6 +316,10 @@ export function AppShell() {
                       </Suspense>
                     </SurfaceVisibilityProvider>
                   </div>
+                  {/* Мобильный плавающий таймер внизу по центру островка между «Фильтры» и `+` (#1283). */}
+                  {isMobile && !inMobileConversation && cardStack.length === 0 ? (
+                    <MobileFloatingTimer />
+                  ) : null}
                   {/* Окно ассистента: плавающий лист поверх правой части рамы
                     (на мобильном — полноэкранный оверлей поверх всего экрана). */}
                   <AssistantPanel />

@@ -155,5 +155,19 @@ export const mobileStrings = {
     failedToast: 'Не удалось настроить push-уведомления',
     redactedLetter: 'Новое конфиденциальное письмо в Nodus',
     redactedGeneric: 'Новое уведомление — откройте Nodus',
+    devicesTitle: 'Подключённые устройства',
+    deviceUnnamed: 'Устройство',
+    revokeDevice: 'Отключить устройство',
+    deviceRevokedToast: 'Устройство отключено от уведомлений',
+  },
+  /** Мобильный таймер учёта времени (парящая капсула внизу и шторка управления, #1283). */
+  timer: {
+    activeTitle: 'Таймер задачи',
+    runningBadge: 'Идёт',
+    pausedBadge: 'Пауза',
+    openTask: 'Открыть задачу',
+    pauseShort: 'Пауза',
+    resumeShort: 'Продолжить',
+    stopShort: 'Остановить',
   },
 } as const;

@@ -1,8 +1,13 @@
-import type { PushVapidConfig } from '@nodus/contracts';
+import type { PushSubscriptionSummary, PushVapidConfig } from '@nodus/contracts';
 
 import { api } from '../api-client.js';
 import { isDesktopShell } from '../desktop/desktop-bridge.js';
 import { isIosDevice, isStandalonePwa } from './pwa-install.js';
+
+/** Предельное время ожидания Service Worker / сетевой отписки, чтобы `logout()` никогда не зависал. */
+const PUSH_OP_TIMEOUT_MS = 2500;
+/** Предельное время ожидания активации Service Worker при явном включении push пользователем. */
+const PUSH_ENABLE_SW_TIMEOUT_MS = 5000;
 
 /** Статус поддержки Web Push на текущем устройстве. */
 export type WebPushSupport = 'supported' | 'ios-needs-install' | 'unsupported';
@@ -63,6 +68,46 @@ export function detectDeviceLabel(): string {
   return `${os} · ${browser}`;
 }
 
+/** Ограничивает промис таймаутом и возвращает `fallback`, не оставляя висячего таймера. */
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
+ * Возвращает активную регистрацию Service Worker без бесконечного ожидания:
+ * `navigator.serviceWorker.ready` по спецификации никогда не резолвится, если SW не зарегистрирован
+ * (например, на `vite dev`, `live-stack --dev` или в приватной вкладке), что вешало бы `logout()`.
+ */
+async function getActiveServiceWorkerRegistration(
+  timeoutMs = PUSH_OP_TIMEOUT_MS,
+): Promise<ServiceWorkerRegistration | null> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
+  const sw = navigator.serviceWorker;
+  if (typeof sw.getRegistration !== 'function') return null;
+  try {
+    const reg = await withTimeout(sw.getRegistration(), timeoutMs, undefined);
+    if (!reg) return null;
+    if (reg.active) return reg;
+    // SW уже зарегистрирован и устанавливается/ожидает активации — ждём ограниченное время.
+    if (reg.installing || reg.waiting) {
+      return await withTimeout(sw.ready, timeoutMs, null);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /** Запрашивает публичный VAPID-ключ и доступность Web Push на сервере. */
 export async function fetchWebPushConfig(): Promise<PushVapidConfig> {
   try {
@@ -72,12 +117,32 @@ export async function fetchWebPushConfig(): Promise<PushVapidConfig> {
   }
 }
 
-/** Возвращает активную браузерную подписку, если Service Worker готов. */
+/** Возвращает список подключённых к Web Push устройств текущего пользователя. */
+export async function listWebPushSubscriptions(): Promise<PushSubscriptionSummary[]> {
+  try {
+    const res = await api<{ items: PushSubscriptionSummary[] }>(
+      '/notifications/push/subscriptions',
+    );
+    return Array.isArray(res.items) ? res.items : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Удалённо отзывает Web Push подписку выбранного устройства по её идентификатору. */
+export async function revokeWebPushSubscription(id: string): Promise<void> {
+  await api(`/notifications/push/subscriptions/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+/** Возвращает активную браузерную подписку, если Service Worker зарегистрирован и активен. */
 export async function getCurrentPushSubscription(): Promise<PushSubscription | null> {
   if (getWebPushSupport() !== 'supported') return null;
   try {
-    const reg = await navigator.serviceWorker.ready;
-    return await reg.pushManager.getSubscription();
+    const reg = await getActiveServiceWorkerRegistration(PUSH_OP_TIMEOUT_MS);
+    if (!reg) return null;
+    return await withTimeout(reg.pushManager.getSubscription(), PUSH_OP_TIMEOUT_MS, null);
   } catch {
     return null;
   }
@@ -118,7 +183,8 @@ export async function enableWebPush(
   const config = prefetchedConfig ?? (await fetchWebPushConfig());
   if (!config.enabled || !config.publicKey) return 'disabled-on-server';
 
-  const reg = await navigator.serviceWorker.ready;
+  const reg = await getActiveServiceWorkerRegistration(PUSH_ENABLE_SW_TIMEOUT_MS);
+  if (!reg) return 'unsupported';
   let sub = await reg.pushManager.getSubscription();
   if (!sub) {
     sub = await reg.pushManager.subscribe({
@@ -130,21 +196,29 @@ export async function enableWebPush(
   return 'enabled';
 }
 
-/** Отключает push-уведомления на устройстве и удаляет подписку на сервере. */
+/** Отключает push-уведомления на устройстве и удаляет подписку на сервере (с таймаутом для `logout`). */
 export async function disableWebPush(): Promise<void> {
   const sub = await getCurrentPushSubscription();
   if (!sub) return;
   const endpoint = sub.endpoint;
   try {
-    await api('/notifications/push/subscriptions', {
-      method: 'DELETE',
-      body: { endpoint },
-    });
+    await withTimeout(
+      api('/notifications/push/subscriptions', {
+        method: 'DELETE',
+        body: { endpoint },
+      }).catch(() => undefined),
+      PUSH_OP_TIMEOUT_MS,
+      undefined,
+    );
   } catch {
     // Даже при недоступности сети снимаем локальную подписку браузера.
   }
   try {
-    await sub.unsubscribe();
+    await withTimeout(
+      sub.unsubscribe().catch(() => false),
+      PUSH_OP_TIMEOUT_MS,
+      false,
+    );
   } catch {
     /* игнорируем ошибку локальной отписки */
   }
@@ -159,7 +233,11 @@ export async function unsubscribeLocalWebPush(): Promise<void> {
   const sub = await getCurrentPushSubscription();
   if (!sub) return;
   try {
-    await sub.unsubscribe();
+    await withTimeout(
+      sub.unsubscribe().catch(() => false),
+      PUSH_OP_TIMEOUT_MS,
+      false,
+    );
   } catch {
     /* игнорируем ошибку локальной отписки */
   }

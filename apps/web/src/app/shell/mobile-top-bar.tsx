@@ -5,7 +5,6 @@ import { Button } from '@nodus/ui/components/button';
 
 import { NotificationsBellButton } from '../../features/notifications/components/bell-button.js';
 import { useSearchStore } from '../../features/search/model/search-store.js';
-import { RunningTimerChip } from '../../features/tasks/components/running-timer-chip.js';
 import { useModuleEnabled } from '../../shared/api/module-available.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { LogoIcon } from './logo-icon.js';
@@ -68,7 +67,6 @@ export function MobileTopBar({ onSearch }: { onSearch?: () => void }) {
         )}
 
         <div className="flex shrink-0 items-center gap-0.5">
-          {tasksEnabled ? <RunningTimerChip /> : null}
           <PortalUpdatePlate />
           <Button
             type="button"

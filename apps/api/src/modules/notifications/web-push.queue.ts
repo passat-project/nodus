@@ -63,6 +63,31 @@ export class WebPushQueue implements OnModuleDestroy {
     }
   }
 
+  /** Ставит пачку задач доставки Web Push одним вызовом `addBulk` (групповые чаты / массовые уведомления). */
+  async enqueueBatch(notificationIds: readonly string[], attempt: number): Promise<void> {
+    if (!this.queue || notificationIds.length === 0) return;
+    try {
+      await this.queue.addBulk(
+        notificationIds.map((notificationId) => ({
+          name: 'deliver',
+          data: { notificationId, attempt },
+          opts: {
+            jobId: `wpush-${notificationId}-${attempt}`,
+            attempts: 2,
+            backoff: { type: 'exponential', delay: 3_000 },
+            removeOnComplete: true,
+            removeOnFail: 200,
+          },
+        })),
+      );
+    } catch (error) {
+      this.logger.warn(
+        { count: notificationIds.length, err: error },
+        'Пакетная постановка Web Push в очередь не удалась (не критично)',
+      );
+    }
+  }
+
   async onModuleDestroy(): Promise<void> {
     await this.queue?.close();
     this.connection?.disconnect();

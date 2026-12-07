@@ -1,4 +1,4 @@
-import type { AuthUser } from '@nodus/contracts';
+import type { AuthUser, PushSubscriptionSummary } from '@nodus/contracts';
 import { describe, expect, it, vi } from 'vitest';
 
 import { WebPushController } from './web-push.controller.js';
@@ -11,12 +11,13 @@ const USER: AuthUser = {
   permissions: [],
 };
 
-const SUMMARY = {
+const ENDPOINT = 'https://fcm.googleapis.com/fcm/send/token-1';
+
+const SUMMARY: PushSubscriptionSummary = {
   id: '22222222-2222-4222-8222-222222222222',
-  endpoint: 'https://fcm.googleapis.com/fcm/send/token-1',
-  deviceLabel: 'Android',
+  userAgent: 'Android',
   createdAt: '2026-12-07T12:00:00.000Z',
-  lastUsedAt: '2026-12-07T12:00:00.000Z',
+  updatedAt: '2026-12-07T12:00:00.000Z',
 };
 
 describe('WebPushController', () => {
@@ -49,15 +50,15 @@ describe('WebPushController', () => {
     const controller = new WebPushController(service);
 
     const body = {
-      endpoint: SUMMARY.endpoint,
+      endpoint: ENDPOINT,
       keys: { p256dh: 'p256dh-key-1234567890', auth: 'auth-key-1234' },
       userAgent: 'Android',
     };
     expect(await controller.upsert(USER, body)).toEqual(SUMMARY);
     expect(service.upsertSubscription).toHaveBeenCalledWith(USER.id, body);
 
-    expect(await controller.remove(USER, { endpoint: SUMMARY.endpoint })).toEqual({ deleted: 1 });
-    expect(service.deleteSubscription).toHaveBeenCalledWith(USER.id, SUMMARY.endpoint);
+    expect(await controller.remove(USER, { endpoint: ENDPOINT })).toEqual({ deleted: 1 });
+    expect(service.deleteSubscription).toHaveBeenCalledWith(USER.id, ENDPOINT);
 
     expect(await controller.removeById(USER, SUMMARY.id)).toEqual({ deleted: 1 });
     expect(service.deleteSubscriptionById).toHaveBeenCalledWith(USER.id, SUMMARY.id);

@@ -9,6 +9,9 @@
   html[data-keyboard-open]:not([data-desktop-shell]) {
     --mobile-nav-h: var(--shell-keyboard-inset, 0px);
   }
+  html[data-keyboard-open]:not([data-desktop-shell]) [data-mobile-floating-timer] {
+    display: none;
+  }
 
   html:not([data-desktop-shell]) [data-slot='switch'] {
     width: 44px;
