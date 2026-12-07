@@ -29,7 +29,7 @@ describe('search.query (#1277)', () => {
       mode: 'semantic',
       types: ['letter', 'kb_page'],
       projectId: ID,
-      conversationId: null,
+      conversationId: ID,
       spaceIds: [ID],
       from: '2026-11-01',
       to: '2026-12-01',
@@ -43,6 +43,7 @@ describe('search.query (#1277)', () => {
         mode: 'semantic',
         types: 'letter,kb_page',
         projectId: ID,
+        conversationId: ID,
         spaceIds: ID,
         from: '2026-11-01',
         to: '2026-12-01',
@@ -50,6 +51,12 @@ describe('search.query (#1277)', () => {
         limit: '7',
       },
     });
+  });
+
+  it('strict: лишние поля, короткий query и limit > 10 отклоняются', () => {
+    expect(searchQueryTool.input.safeParse({ query: 'договор', extra: true }).success).toBe(false);
+    expect(searchQueryTool.input.safeParse({ query: 'д', limit: 5 }).success).toBe(false);
+    expect(searchQueryTool.input.safeParse({ query: 'договор', limit: 11 }).success).toBe(false);
   });
 
   it('по умолчанию: mode instant, limit 6, конфиденциальное исключено', () => {
