@@ -86,7 +86,7 @@ export function VoiceMiniPlayer({
       role="region"
       aria-label={ui.chat.voiceMiniPlayerLabel}
       className={cn(
-        'relative flex h-10 shrink-0 items-center gap-2 border-b border-border bg-card px-3',
+        'relative flex h-10 shrink-0 items-center gap-1.5 border-b border-border bg-card px-2.5 md:gap-2 md:px-3 max-md:h-11',
         className,
       )}
     >
@@ -96,11 +96,12 @@ export function VoiceMiniPlayer({
             type="button"
             variant="ghost"
             size="icon-xs"
+            data-compact-btn=""
             disabled={!hasPrev}
             onClick={() => useVoicePlayerStore.getState().playPrev()}
             aria-label={ui.chat.voiceMiniPlayerPrev}
             title={ui.chat.voiceMiniPlayerPrev}
-            className="size-6 shrink-0 text-info hover:text-info disabled:text-muted-foreground disabled:opacity-35"
+            className="size-7 shrink-0 text-info hover:text-info disabled:text-muted-foreground disabled:opacity-35 md:size-6"
           >
             <Rewind className="size-3.5 fill-current" strokeWidth={1.5} />
           </Button>
@@ -110,10 +111,11 @@ export function VoiceMiniPlayer({
           type="button"
           variant="ghost"
           size="icon-xs"
+          data-compact-btn=""
           onClick={handleToggle}
           aria-label={playing ? ui.chat.voicePause : ui.chat.voicePlay}
           title={playing ? ui.chat.voicePause : ui.chat.voicePlay}
-          className="size-6 shrink-0 text-info hover:text-info"
+          className="size-8 shrink-0 text-info hover:text-info md:size-6"
         >
           {loading ? (
             <Loader2 className="size-3.5 animate-spin" strokeWidth={2} />
@@ -129,11 +131,12 @@ export function VoiceMiniPlayer({
             type="button"
             variant="ghost"
             size="icon-xs"
+            data-compact-btn=""
             disabled={!hasNext}
             onClick={() => useVoicePlayerStore.getState().playNext()}
             aria-label={ui.chat.voiceMiniPlayerNext}
             title={ui.chat.voiceMiniPlayerNext}
-            className="size-6 shrink-0 text-info hover:text-info disabled:text-muted-foreground disabled:opacity-35"
+            className="size-7 shrink-0 text-info hover:text-info disabled:text-muted-foreground disabled:opacity-35 md:size-6"
           >
             <FastForward className="size-3.5 fill-current" strokeWidth={1.5} />
           </Button>
@@ -142,13 +145,16 @@ export function VoiceMiniPlayer({
 
       <button
         type="button"
+        data-compact-btn=""
         onClick={handleJump}
         title={ui.chat.voiceMiniPlayerJump}
         className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
       >
         <Mic className="size-3 shrink-0 text-info" strokeWidth={1.75} />
         <span className="truncate text-xs font-semibold text-foreground">{active.authorName}</span>
-        <span className="truncate text-xs text-muted-foreground">{ui.chat.voice}</span>
+        <span className="hidden truncate text-xs text-muted-foreground sm:inline">
+          {ui.chat.voice}
+        </span>
       </button>
 
       <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
@@ -157,10 +163,11 @@ export function VoiceMiniPlayer({
 
       <button
         type="button"
+        data-compact-btn=""
         onClick={() => useVoicePlayerStore.getState().cycleSpeed()}
         aria-label={`${ui.chat.voiceSpeed} ${formatVoiceSpeed(playbackRate)}`}
         title={ui.chat.voiceSpeed}
-        className="inline-flex h-5 shrink-0 items-center justify-center rounded-md bg-muted px-1.5 pt-[1.5px] font-mono text-[11px] leading-none font-medium text-foreground/80 tabular-nums transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="inline-flex h-6 shrink-0 items-center justify-center rounded-md bg-muted px-1.5 pt-[1.5px] font-mono text-[11px] leading-none font-medium text-foreground/80 tabular-nums transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:h-5"
       >
         {formatVoiceSpeed(playbackRate)}
       </button>
@@ -169,10 +176,11 @@ export function VoiceMiniPlayer({
         type="button"
         variant="ghost"
         size="icon-xs"
+        data-compact-btn=""
         onClick={() => useVoicePlayerStore.getState().stop()}
         aria-label={ui.chat.voiceMiniPlayerClose}
         title={ui.chat.voiceMiniPlayerClose}
-        className="shrink-0 text-muted-foreground"
+        className="size-8 shrink-0 text-muted-foreground md:size-6"
       >
         <X className="size-3.5" strokeWidth={1.75} />
       </Button>

@@ -1,4 +1,4 @@
-import { Camera, Search, SquareArrowOutUpRight, UserPlus } from 'lucide-react';
+import { ArrowLeft, Camera } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -9,11 +9,12 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from '@nodus/ui/components/context-menu';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { avatarIssueMessage, validateAvatarFile } from '../../../shared/chat/avatar-upload.js';
-import { ChatPanelToggle } from '../../../shared/chat/chat-side-panel.js';
 import { openEmployeeCardFromChat } from '../../../shared/chat/employee-card-nav.js';
 import { AbsenceStatusOr } from '../../../shared/absences/absence-badge.js';
 import { buildSubtitle, findPeer, memberName } from '../../../shared/chat/conversation-subtitle.js';
@@ -31,6 +32,7 @@ import {
   useSetConversationAvatar,
 } from '../../../shared/chat/manage-api.js';
 import { PresenceDot } from '../../../shared/socket/presence-dot.js';
+import { ConversationBarActions, conversationLinkedCard } from './conversation-bar-actions.js';
 import { usePresenceStatus } from '../../../shared/socket/presence-store.js';
 import { useTypingStore } from '../../../shared/socket/typing-store.js';
 import { NotesGlyph } from '../../../shared/ui/notes-glyph.js';
@@ -62,6 +64,7 @@ export function ConversationBar({
   onOpenSearch,
   onOpenMembers,
   onAddMembers,
+  onBackToList,
 }: {
   conversation: ConversationListItem;
   panelOpen: boolean;
@@ -70,7 +73,10 @@ export function ConversationBar({
   onOpenSearch: () => void;
   onOpenMembers: () => void;
   onAddMembers: () => void;
+  /** Мобильный возврат из открытой беседы к списку бесед (#1283). */
+  onBackToList?: () => void;
 }) {
+  const isMobile = useIsMobile();
   const meId = useAuthStore((s) => s.user?.id);
   const openCard = useOpenCard();
   const typing = useTypingStore((s) => s.entries[conversation.id] ?? null);
@@ -129,20 +135,7 @@ export function ConversationBar({
   // канал проекта → «Открыть проект» (#753), чат письма → «Открыть письмо»
   // (#754). Беседа без привязки (старые данные/моки) — без кнопки: мёртвых
   // кнопок нет.
-  const linkedCard =
-    conversation.type === 'task' && conversation.task
-      ? { label: ui.chat.openTask, ref: { kind: 'task' as const, id: conversation.task.id } }
-      : conversation.type === 'project_channel' && conversation.project
-        ? {
-            label: ui.chat.openProject,
-            ref: { kind: 'project' as const, id: conversation.project.id },
-          }
-        : conversation.type === 'letter' && conversation.letter
-          ? {
-              label: ui.chat.openLetter,
-              ref: { kind: 'letter' as const, id: conversation.letter.id },
-            }
-          : null;
+  const linkedCard = conversationLinkedCard(conversation);
 
   const avatarNode = isFavorites ? (
     <NotesGlyph className="size-9 shrink-0" />
@@ -219,10 +212,21 @@ export function ConversationBar({
     // сторон; сама кнопка усекает длинное название (многоточие).
     <div
       className={
-        peerLink ? 'truncate text-sm font-semibold' : '-mx-1.5 truncate text-sm font-semibold'
+        peerLink || isMobile
+          ? 'truncate text-sm font-semibold'
+          : '-mx-1.5 truncate text-sm font-semibold'
       }
     >
-      {canEditInfo ? (
+      {isMobile ? (
+        <button
+          type="button"
+          aria-label={`${ui.mobile.chat.info}: ${title}`}
+          onClick={onPanelToggle}
+          className="block min-h-7 max-w-full truncate text-left font-semibold"
+        >
+          {title}
+        </button>
+      ) : canEditInfo ? (
         <button
           type="button"
           onClick={startEditing}
@@ -239,7 +243,20 @@ export function ConversationBar({
 
   const head = (
     <>
-      {avatarNode}
+      {isMobile && peerLink ? (
+        <button
+          type="button"
+          aria-label={`${peerLink.displayName}, ${ui.chat.openEmployeeCard}`}
+          onClick={(e) =>
+            openEmployeeCardFromChat(peerLink.id, e.currentTarget.getBoundingClientRect())
+          }
+          className="grid size-11 shrink-0 place-items-center"
+        >
+          {avatarNode}
+        </button>
+      ) : (
+        avatarNode
+      )}
       <div className="min-w-0">
         {titleNode}
         <div className="truncate text-xs font-medium text-muted-foreground">
@@ -263,8 +280,23 @@ export function ConversationBar({
   );
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-4">
-      {peerLink ? (
+    <header
+      className={cn(
+        'flex shrink-0 items-center border-b border-border bg-card',
+        isMobile ? 'min-h-14 gap-1.5 px-2' : 'h-14 gap-3 px-4',
+      )}
+    >
+      {isMobile && onBackToList ? (
+        <button
+          type="button"
+          onClick={onBackToList}
+          aria-label={ui.mobile.chat.backToList}
+          className="flex size-11 shrink-0 items-center justify-center rounded-lg text-foreground transition-colors active:bg-accent"
+        >
+          <ArrowLeft className="size-5" strokeWidth={1.9} />
+        </button>
+      ) : null}
+      {peerLink && !isMobile ? (
         <button
           type="button"
           data-slot="direct-header"
@@ -280,12 +312,17 @@ export function ConversationBar({
           // же вертикали, что в шапках групп/«Заметок» (замер: avatar.x =
           // header.x + px-4) — переключение бесед не двигает контент. Фокус —
           // ring: `border-ring` без ширины границы невидим (border нет).
-          className="-ml-1.5 flex min-w-0 cursor-pointer items-center gap-3 rounded-lg px-1.5 py-1.5 text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-1 focus-visible:ring-ring"
+          className={cn(
+            'flex min-w-0 flex-1 cursor-pointer items-center rounded-lg py-1.5 text-left outline-none transition-colors hover:bg-accent/60 focus-visible:ring-1 focus-visible:ring-ring',
+            isMobile ? 'gap-2 px-1' : '-ml-1.5 flex-initial gap-3 px-1.5',
+          )}
         >
           {head}
         </button>
       ) : (
-        head
+        <div className={cn('flex min-w-0 items-center', isMobile ? 'flex-1 gap-2' : 'gap-3')}>
+          {head}
+        </div>
       )}
       {canEditInfo ? (
         <input
@@ -298,53 +335,16 @@ export function ConversationBar({
           tabIndex={-1}
         />
       ) : null}
-      <div className="ml-auto flex shrink-0 items-center gap-2">
-        {linkedCard ? (
-          <OpenCardButton label={linkedCard.label} onClick={() => openCard(linkedCard.ref)} />
-        ) : null}
-        {showMembersControls && canAddMembers(conversation) ? (
-          <button
-            type="button"
-            onClick={onAddMembers}
-            aria-label={ui.chat.membersAddMore}
-            title={ui.chat.membersAddMore}
-            className="shrink-0 rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <UserPlus className="size-4" strokeWidth={1.75} />
-          </button>
-        ) : null}
-        {/* Лупа поиска (все чаты, канон Telegram — #171 ревизия 04.10,
-            раунд 3): слева от тоггла панели; клик раскрывает ПРАВУЮ панель
-            в режиме поиска (строка + топ-выдача + воронка фильтров,
-            модель Битрикс24 — вердикт владельца). */}
-        <button
-          type="button"
-          onClick={onOpenSearch}
-          aria-label={ui.chat.searchMessages}
-          title={ui.chat.searchMessages}
-          className="shrink-0 rounded-lg p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-        >
-          <Search className="size-4" strokeWidth={1.75} />
-        </button>
-        <ChatPanelToggle open={panelOpen} onToggle={onPanelToggle} />
-      </div>
+      <ConversationBarActions
+        isMobile={isMobile}
+        linkedCardLabel={linkedCard?.label}
+        onOpenLinkedCard={linkedCard ? () => openCard(linkedCard.ref) : undefined}
+        showAddMembers={showMembersControls && canAddMembers(conversation)}
+        onAddMembers={onAddMembers}
+        onOpenSearch={onOpenSearch}
+        panelOpen={panelOpen}
+        onPanelToggle={onPanelToggle}
+      />
     </header>
-  );
-}
-
-/** Кнопка сущности беседы в баре (#753/#754): «Открыть задачу/проект/письмо» —
- *  один вид на все типы (текст + иконка, рамка, до «Добавить участников»/
- *  поиска/тоггла), открывает карточку сущности поверх мессенджера (стек
- *  ADR-0009). */
-function OpenCardButton({ label, onClick }: { label: string; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-input hover:text-foreground"
-    >
-      {label}
-      <SquareArrowOutUpRight className="size-3.5" strokeWidth={1.75} />
-    </button>
   );
 }

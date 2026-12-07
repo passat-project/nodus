@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ui, type KbTreeItem } from '@nodus/contracts';
 import { toast } from 'sonner';
 
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import {
   useCreateKbPage,
   useKbPage,
@@ -14,16 +15,14 @@ import {
 } from '../api/kb-queries.js';
 import { pickDefaultKbPageId, pickFirstKbPageInFolder } from '../lib/kb-tree-utils.js';
 import { KbArticleHeader } from './kb-article-header.js';
+import { KbArticleBody } from './kb-article-body.js';
 import { parseKbVersionConflict } from './kb-editor-helpers.js';
-import { KbEditor, type KbVersionConflictInfo } from './kb-editor.js';
+import type { KbVersionConflictInfo } from './kb-editor.js';
 import { KbRightPanel } from './kb-right-panel.js';
 import { KbSpaceDialog } from './kb-space-dialog.js';
 import {
-  KbArticleSkeleton,
   KbNodeTitleDialog,
-  KbPageReaderBody,
   KbReadOnlyBanner,
-  KbSpaceOverview,
   type KbNodeDialogState,
 } from './kb-space-overview.js';
 import { KbTreePane } from './kb-tree-pane.js';
@@ -59,6 +58,8 @@ export function KbSpaceWorkspace({
   renderSpaceSwitcher,
   onDirtyChange,
 }: KbSpaceWorkspaceProps) {
+  const isMobile = useIsMobile();
+  const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [editing, setEditing] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -221,36 +222,40 @@ export function KbSpaceWorkspace({
       <KbReadOnlyBanner reason={space?.access.readOnlyReason} />
 
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        <KbTreePane
-          embedded={embedded}
-          loading={treeQuery.isLoading}
-          spaceId={spaceId}
-          items={treeItems}
-          selectedPageId={selectedPageId}
-          canEdit={canEdit}
-          includeArchived={includeArchived}
-          onToggleArchived={setIncludeArchived}
-          onSelectPage={guardSelectPage}
-          onCreateNode={openCreate}
-          onRename={openRename}
-          onTogglePin={togglePin}
-          onArchive={(item) => void handleArchiveItem(item)}
-          onRestore={(item) => lifecycle.restore.mutate(item.id)}
-          onDelete={(item) => void handleDeleteItem(item)}
-          onMove={(pageId, parentId, position) =>
-            movePage.mutate({ pageId, input: { parentId, position } })
-          }
-        />
+        {!isMobile ? (
+          <KbTreePane
+            embedded={embedded}
+            loading={treeQuery.isLoading}
+            spaceId={spaceId}
+            items={treeItems}
+            selectedPageId={selectedPageId}
+            canEdit={canEdit}
+            includeArchived={includeArchived}
+            onToggleArchived={setIncludeArchived}
+            onSelectPage={guardSelectPage}
+            onCreateNode={openCreate}
+            onRename={openRename}
+            onTogglePin={togglePin}
+            onArchive={(item) => void handleArchiveItem(item)}
+            onRestore={(item) => lifecycle.restore.mutate(item.id)}
+            onDelete={(item) => void handleDeleteItem(item)}
+            onMove={(pageId, parentId, position) =>
+              movePage.mutate({ pageId, input: { parentId, position } })
+            }
+          />
+        ) : null}
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
           <KbArticleHeader
             page={activePage}
             spaceName={space?.name}
-            editing={editing}
+            editing={isMobile ? false : editing}
             rightOpen={rightOpen}
             actionsDisabled={isStalePlaceholder}
+            mobileMode={isMobile}
+            onOpenMobileTree={() => setMobileTreeOpen(true)}
             spaceSwitcher={renderSpaceSwitcher?.({
-              canManage: Boolean(space?.access.canManage),
+              canManage: !isMobile && Boolean(space?.access.canManage),
               onOpenSettings: openSettings,
             })}
             onSelectBreadcrumb={guardSelectPage}
@@ -273,47 +278,35 @@ export function KbSpaceWorkspace({
             onOpenSpaceSettings={openSettings}
           />
 
-          {!activePage ? (
-            selectedPageId && (pageLoading || page?.kind === 'folder') ? (
-              <KbArticleSkeleton />
-            ) : (
-              <KbSpaceOverview
-                space={space}
-                treeItems={treeItems}
-                canEdit={canEdit}
-                onCreateNode={openCreate}
-                onSelectPage={guardSelectPage}
-              />
-            )
-          ) : (
-            <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-              {editing && activePage.access.canEdit && activePage.status !== 'archived' ? (
-                <KbEditor
-                  key={`${activePage.id}-v${activePage.version}`}
-                  initialTitle={activePage.title}
-                  initialMarkdown={activePage.contentMarkdown}
-                  attachments={activePage.attachments}
-                  saving={updatePage.isPending}
-                  conflict={conflict}
-                  onSave={handleSaveEditor}
-                  onCancel={() => (!dirty || window.confirm(t.unsavedConfirm)) && resetEditor()}
-                  onLoadFresh={() => {
-                    setConflict(null);
-                    setDirty(false);
-                    void refetchPage();
-                  }}
-                  onUploadFile={(file) => pageFiles.upload.mutateAsync({ file })}
-                  onDirtyChange={setDirty}
-                />
-              ) : (
-                <KbPageReaderBody
-                  page={activePage}
-                  onNavigatePage={guardSelectPage}
-                  followUrlHash={!embedded}
-                />
-              )}
-            </div>
-          )}
+          <KbArticleBody
+            spaceId={spaceId}
+            space={space}
+            treeItems={treeItems}
+            selectedPageId={selectedPageId}
+            activePage={activePage}
+            pageKind={page?.kind}
+            pageLoading={pageLoading}
+            isMobile={isMobile}
+            mobileTreeOpen={mobileTreeOpen}
+            onMobileTreeOpenChange={setMobileTreeOpen}
+            canEdit={canEdit}
+            editing={editing}
+            dirty={dirty}
+            embedded={embedded}
+            saving={updatePage.isPending}
+            conflict={conflict}
+            onSelectPage={guardSelectPage}
+            onCreateNode={openCreate}
+            onSaveEditor={handleSaveEditor}
+            onResetEditor={resetEditor}
+            onLoadFresh={() => {
+              setConflict(null);
+              setDirty(false);
+              void refetchPage();
+            }}
+            onUploadFile={(file) => pageFiles.upload.mutateAsync({ file })}
+            onDirtyChange={setDirty}
+          />
         </div>
 
         <KbRightPanel

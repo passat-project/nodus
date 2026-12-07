@@ -27,40 +27,43 @@ vi.mock('../api/directory-api.js', () => ({
   useUpdateDepartment: () => mutations.update,
 }));
 
-/** Пикер замов (#817) ищет сотрудников через useUsersSearch — в тесте без сети. */
+/** Пикер замов (#817) и мобильный справочник (#1283) — в тесте без сети. */
+const mockedUsersResponse = {
+  data: {
+    items: [
+      {
+        id: 'u-1',
+        displayName: 'Иванов Иван',
+        status: 'active',
+        avatarUrl: null,
+        positionName: null,
+        departmentName: null,
+        email: 'u-1@test.local',
+        managerId: null,
+        departmentId: null,
+        positionId: null,
+      },
+      {
+        id: 'u-2',
+        displayName: 'Петров Пётр',
+        status: 'active',
+        avatarUrl: null,
+        positionName: null,
+        departmentName: null,
+        email: 'u-2@test.local',
+        managerId: null,
+        departmentId: null,
+        positionId: null,
+      },
+    ],
+    nextCursor: null,
+  },
+  isFetching: false,
+};
+
 vi.mock('../../../shared/api/users-list.js', () => ({
-  useUsersSearch: () => ({
-    data: {
-      items: [
-        {
-          id: 'u-1',
-          displayName: 'Иванов Иван',
-          status: 'active',
-          avatarUrl: null,
-          positionName: null,
-          departmentName: null,
-          email: 'u-1@test.local',
-          managerId: null,
-          departmentId: null,
-          positionId: null,
-        },
-        {
-          id: 'u-2',
-          displayName: 'Петров Пётр',
-          status: 'active',
-          avatarUrl: null,
-          positionName: null,
-          departmentName: null,
-          email: 'u-2@test.local',
-          managerId: null,
-          departmentId: null,
-          positionId: null,
-        },
-      ],
-      nextCursor: null,
-    },
-    isFetching: false,
-  }),
+  useUsersSearch: () => mockedUsersResponse,
+  useActiveUsersList: () => mockedUsersResponse,
 }));
 
 const person = (id: string, displayName: string, status: UserListItem['status']): UserListItem => ({

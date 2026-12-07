@@ -15,6 +15,7 @@ import { homeStrings } from './ru-home.js';
 import { employeesStrings } from './ru-employees.js';
 import { filesStrings } from './ru-files.js';
 import { kbStrings } from './ru-kb.js';
+import { mobileStrings } from './ru-mobile.js';
 import { richTextStrings } from './ru-rich-text.js';
 import { notificationsStrings } from './ru-notifications.js';
 import { taskCreateStrings } from './ru-task-create.js';
@@ -304,6 +305,8 @@ export const ui = {
   },
   desktop: desktopStrings,
   duration: durationStrings,
+  /** Мобильная адаптация и устанавливаемый PWA (#1283). */
+  mobile: mobileStrings,
 } as const;
 
 export type UiStrings = typeof ui;

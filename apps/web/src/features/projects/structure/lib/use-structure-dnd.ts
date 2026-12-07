@@ -90,6 +90,7 @@ export function useStructureDnd({
   expand,
   onDropNode,
   onDropTasks,
+  disabled = false,
 }: {
   nodes: ProjectNode[];
   /** Узел раскрыт (для «низ = первым ребёнком»). */
@@ -103,14 +104,18 @@ export function useStructureDnd({
     afterId?: string,
   ) => void;
   onDropTasks: (taskIds: string[], nodeId: string | null) => void;
+  /** Отключает PointerSensor (на мобильном тач-скролл не должен перехватываться DnD). */
+  disabled?: boolean;
 }): StructureDnd {
   const [active, setActive] = useState<DragPayload | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   const expandTimer = useRef<number | null>(null);
-  const sensors = useSensors(
+  const desktopSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor),
   );
+  const emptySensors = useSensors();
+  const sensors = disabled ? emptySensors : desktopSensors;
   const activeRef = useRef<DragPayload | null>(null);
   activeRef.current = active;
   const targetRef = useRef<DropTarget | null>(null);

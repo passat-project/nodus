@@ -117,3 +117,27 @@ node /opt/nodus-repo/scripts/prod-backup.mjs --mode pre-release --prod-dir /srv/
 - Переключение версии портала за 1 минуту без пересборки:
   `node /opt/nodus-repo/scripts/prod-deploy.mjs --version <предыдущая> --prod-dir /srv/nodus`
 - Полное восстановление БД из дампа (только с подтверждением владельца) — см. `docs/runbooks/prod-update.md`.
+
+## Web Push уведомления на телефоны (#1283)
+
+По умолчанию Web Push выключен (`WEB_PUSH_ENABLED=false`, инвариант **I11**): портал не делает исходящих запросов к Apple/Google.
+
+Чтобы включить push-уведомления на iPhone и Android:
+
+1. **Обязателен публичный доверенный HTTPS-домен** (Let's Encrypt или Cloudflare Tunnel). На самоподписанных сертификатах и `tls internal` браузеры блокируют установку PWA и Web Push.
+2. **Сгенерируйте пару VAPID-ключей** один раз (при смене ключей всем сотрудникам придётся переподписать устройства):
+   ```bash
+   docker compose exec api npx web-push generate-vapid-keys
+   # или локально:
+   pnpm --filter @nodus/api exec web-push generate-vapid-keys
+   ```
+3. **Заполните в `/srv/nodus/.env`:**
+   ```dotenv
+   WEB_PUSH_ENABLED=true
+   WEB_PUSH_VAPID_PUBLIC_KEY=<публичный-ключ>
+   WEB_PUSH_VAPID_PRIVATE_KEY=<приватный-ключ>
+   WEB_PUSH_VAPID_SUBJECT=mailto:admin@company.by
+   WEB_PUSH_PUBLIC_ORIGIN=https://nodus.company.by
+   ```
+4. **Проверьте исходящий порт `443/tcp`** с сервера до `https://*.push.apple.com` (Apple APNs) и `https://fcm.googleapis.com` (Google FCM).
+5. Перезапустите `api`: `docker compose up -d api`. После этого в мобильном разделе **«Меню → Push-уведомления»** и в настройках колокольчика автоматически появится переключатель включения уведомлений. Памятка для сотрудников — `docs/runbooks/mobile-pwa-install-guide.md`.

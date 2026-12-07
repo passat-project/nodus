@@ -5,6 +5,7 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { DataTableHeader } from '../../../shared/views/data-table-header.js';
 import { LEADING_COL_W, type RowMenuItem } from '../../../shared/views/row-menu.js';
 import type { ListExtParams } from '../../../shared/views/list-ext/list-ext-query.js';
@@ -28,6 +29,7 @@ import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import { TaskListRow } from './task-list-row.js';
 import { TaskBulkIsland } from './task-bulk-island.js';
 import { TaskDeleteDialog } from './task-delete-dialog.js';
+import { MobileTaskCardList } from './mobile-task-card-list.js';
 import { TasksEmpty } from './tasks-empty.js';
 
 /**
@@ -84,6 +86,7 @@ export function TaskList({
     typeId,
   );
   const openCard = useOpenCard();
+  const isMobile = useIsMobile();
   const prefetch = usePrefetchTask();
   // Удаление из журнала (канон меню строки, 25.10.2026): пункт виден тому, кому
   // сервер разрешит удаление — постановщику или держателю task.manage_any.
@@ -227,6 +230,30 @@ export function TaskList({
     },
     [canManageAny, meId, openCard],
   );
+
+  // На мобильном (< 768px) показываем чистый одноколоночный список карточек
+  // вместо широкой горизонтальной таблицы (#1283).
+  if (isMobile) {
+    const hasFilters = Boolean(
+      search ||
+      typeId ||
+      (filter && Object.values(filter.state).some((v) => v !== undefined && v !== '')),
+    );
+    return (
+      <MobileTaskCardList
+        tasks={visible.map((row) => row.task)}
+        isLoading={isLoading}
+        isFetchingNextPage={isFetchingNextPage}
+        hasFilters={hasFilters}
+        mode={mode}
+        onOpenTask={(id) => openCard({ kind: 'task', id })}
+        onCreate={onCreate}
+        onShowAllMine={onShowAllMine}
+        containerRef={containerRef}
+        sentinelRef={sentinelRef}
+      />
+    );
+  }
 
   if (isLoading) {
     return (

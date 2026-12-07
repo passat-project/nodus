@@ -14,6 +14,7 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useIsMobile } from '../lib/use-mobile.js';
 import { RichTextToolbar } from '../rich-text/rich-text-toolbar.js';
 import { ComposerFormatToggleButton, useChatToolbarOpen } from './chat-composer-format-toggle.js';
 import { addFiles } from './composer-files.js';
@@ -348,7 +349,14 @@ export function ChatComposer({
       onEditLast,
     });
 
+  const isMobile = useIsMobile();
   const align = grown ? 'self-end' : 'self-center';
+  // На телефоне стандартный плейсхолдер сокращается до «Сообщение» (без троеточия), чтобы
+  // на 360px/390px всегда помещаться в 1 строку по вертикальному центру кнопок (#1283).
+  const effectivePlaceholder =
+    isMobile && placeholder === ui.chat.newMessage
+      ? ui.mobile.chat.composerPlaceholder
+      : placeholder;
 
   return (
     <form
@@ -356,7 +364,11 @@ export function ChatComposer({
       // пузырь→метка (вердикт владельца раунда 4). Меньше нельзя: этот паддинг —
       // ЕДИНСТВЕННАЯ полоса под низом ленты (метка = нижняя граница прокрутки,
       // gotchas «Фронтенд»); больше — метка «висит» по вердикту владельца.
-      className={cn('shrink-0 px-3 pt-1.5 pb-2', className)}
+      data-mobile-keyboard-safe=""
+      className={cn(
+        'shrink-0 px-3 pt-1.5 pb-[max(env(safe-area-inset-bottom,0px),8px)] md:pb-2',
+        className,
+      )}
     >
       {/* Островок ввода: ступень тона + тень вместо контура (вердикт 24.09) —
           бары режимов и трей вложений растут ВНУТРИ, строка ввода остаётся
@@ -368,7 +380,7 @@ export function ChatComposer({
           // ширину островка, выезжает из-под его верхней кромки.
           'relative rounded-2xl bg-card shadow-sm transition-all duration-200',
           selPhase === 'sel'
-            ? 'mx-auto flex w-72 items-center gap-0.5 px-2 py-1.5'
+            ? 'mx-auto flex w-[min(18rem,calc(100vw-1.5rem))] items-center gap-0.5 px-2 py-1.5 md:w-72'
             : selPhase === 'exit'
               ? 'mx-auto flex w-full items-center gap-0.5 px-2 py-1.5'
               : 'flex w-full px-2 py-1.5',
@@ -457,7 +469,7 @@ export function ChatComposer({
                 Рядом — инлайн-ошибка 409 политики важных (#177). */}
             <ComposerStatusLine limit={limit} sendError={sendError} />
             <MentionInviteBanner scope={focusId} conversationId={conversationId} />
-            {formattingEnabled && toolbarOpen && !voice.isRecording ? (
+            {!isMobile && formattingEnabled && toolbarOpen && !voice.isRecording ? (
               <RichTextToolbar editor={richEditor} profile="chat" />
             ) : null}
             {voice.isRecording ? (
@@ -470,7 +482,7 @@ export function ChatComposer({
                 onSend={() => void voice.sendVoice()}
               />
             ) : (
-              <span className="flex items-end gap-0.5">
+              <span data-composer-row="" className="flex items-end gap-0.5">
                 {attachmentsEnabled ? (
                   <ComposerClipMenu
                     draftKey={focusId}
@@ -532,7 +544,7 @@ export function ChatComposer({
                     hasReply={draft.reply !== null}
                     hasEdit={draft.edit !== null}
                     pendingForward={pending !== null}
-                    placeholder={placeholder}
+                    placeholder={effectivePlaceholder}
                     showBubbleMenu={!toolbarOpen}
                     registerHandle={(h) => {
                       richHandleRef.current = h;
@@ -566,10 +578,10 @@ export function ChatComposer({
                     onInputFocus={onInputFocus}
                     onKeyDown={onKeyDown}
                     onPaste={onPaste}
-                    placeholder={placeholder}
+                    placeholder={effectivePlaceholder}
                   />
                 )}
-                {formattingEnabled && disabledPlaceholder === null ? (
+                {!isMobile && formattingEnabled && disabledPlaceholder === null ? (
                   <ComposerFormatToggleButton
                     open={toolbarOpen}
                     onToggle={toggleToolbar}

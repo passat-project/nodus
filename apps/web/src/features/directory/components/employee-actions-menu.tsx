@@ -12,7 +12,6 @@ import {
 import type { InvitationCreated, IssuePasswordResetResponse, UserCard } from '@nodus/contracts';
 import { Permission, SystemRole, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@nodus/ui/components/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,6 +22,7 @@ import {
 
 import { useRoles } from '../../../shared/api/roles.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import {
   useActivateUser,
   useCancelInvitation,
@@ -31,9 +31,8 @@ import {
   useReissueInvitation,
   useUpdateUser,
 } from '../api/directory-api.js';
-import { InvitationLinkDialog } from './invitation-link-dialog.js';
-
-type ConfirmAction = 'deactivate' | 'grant' | 'revoke' | 'reset' | 'cancel-invitation';
+import { EmployeeActionDialogs, type EmployeeConfirmAction } from './employee-action-dialogs.js';
+import { MobileEmployeeActionsSheet } from './mobile-employee-actions-sheet.js';
 
 /**
  * Нижняя полоса профиля (#923) — только левая зона карточки, вне скролла:
@@ -93,10 +92,15 @@ export function EmployeeProfileBar({
 export function EmployeeActionsMenu({
   card,
   onCloseCard,
+  onEdit,
 }: {
   card: UserCard;
   onCloseCard?: () => void;
+  /** Опциональное действие редактирования для мобильной шторки чужого профиля (#1283). */
+  onEdit?: () => void;
 }) {
+  const isMobile = useIsMobile();
+  const [sheetOpen, setSheetOpen] = useState(false);
   const meId = useAuthStore((state) => state.user?.id);
   const isSelf = card.id === meId;
   const { data: roles } = useRoles();
@@ -115,7 +119,7 @@ export function EmployeeActionsMenu({
   const [link, setLink] = useState<IssuePasswordResetResponse | InvitationCreated | null>(null);
   const grant = useUpdateUser(card.id, { successMessage: ui.employees.grantAdminDone });
   const revoke = useUpdateUser(card.id, { successMessage: ui.employees.revokeAdminDone });
-  const [confirm, setConfirm] = useState<ConfirmAction | null>(null);
+  const [confirm, setConfirm] = useState<EmployeeConfirmAction | null>(null);
   const pending =
     deactivate.isPending ||
     grant.isPending ||
@@ -129,7 +133,7 @@ export function EmployeeActionsMenu({
     return add ? [...ids, roleId] : ids;
   }
 
-  function run(action: ConfirmAction) {
+  function run(action: EmployeeConfirmAction) {
     if (action === 'deactivate') deactivate.mutate();
     if (action === 'grant' && adminRole)
       grant.mutate({ body: { roleIds: roleIds(true, adminRole.id) } });
@@ -155,170 +159,127 @@ export function EmployeeActionsMenu({
     setConfirm(null);
   }
 
-  const texts: Record<ConfirmAction, { title: string; text: string; confirm: string }> = {
-    deactivate: {
-      title: ui.employees.deactivateTitle,
-      text: ui.employees.deactivateText,
-      confirm: ui.employees.deactivateConfirm,
-    },
-    grant: {
-      title: ui.employees.grantAdminTitle,
-      text: ui.employees.grantAdminText,
-      confirm: ui.employees.grantAdmin,
-    },
-    revoke: {
-      title: ui.employees.revokeAdminTitle,
-      text: ui.employees.revokeAdminText,
-      confirm: ui.employees.revokeAdmin,
-    },
-    reset: {
-      title: ui.employees.resetConfirmTitle,
-      text: ui.employees.resetConfirmText,
-      confirm: ui.employees.resetLink,
-    },
-    'cancel-invitation': {
-      title: ui.employees.inviteCancelTitle,
-      text: ui.employees.inviteCancelText,
-      confirm: ui.employees.inviteCancelConfirm,
-    },
-  };
-  const current = confirm ? texts[confirm] : null;
-  const isInviteLink = link?.path.startsWith('/invite/') ?? false;
-
   return (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="ghost"
-            size="lg"
-            className="shrink-0 px-2.5 text-muted-foreground"
-            aria-label={ui.employees.actions}
-            title={ui.employees.actions}
-          >
-            {/* Три точки — на любой ширине: подпись «Действия» и шеврон
-                убраны, меню открывается вверх (вердикт приёмки 18.11.2026). */}
-            <MoreHorizontal className="size-4" aria-hidden />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent side="top" align="start" className="w-60">
-          {card.status === 'invited' ? (
-            <>
-              <DropdownMenuItem
-                disabled={reissue.isPending}
-                onSelect={() => {
-                  void reissue
-                    .mutateAsync()
-                    .then((result) => setLink(result))
-                    .catch(() => undefined);
-                }}
-              >
-                <RotateCcw />
-                {ui.employees.inviteReissue}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                variant="destructive"
-                onSelect={() => setConfirm('cancel-invitation')}
-              >
-                <UserMinus />
-                {ui.employees.inviteCancel}
-              </DropdownMenuItem>
-            </>
-          ) : card.status === 'active' ? (
-            <>
-              <DropdownMenuItem
-                variant="destructive"
-                disabled={isSelf}
-                title={isSelf ? ui.employees.selfDeactivateHint : undefined}
-                onSelect={() => setConfirm('deactivate')}
-              >
-                <UserMinus />
-                {ui.employees.deactivateEmployee}
-              </DropdownMenuItem>
-              {adminRole ? (
-                <>
-                  <DropdownMenuSeparator />
-                  {isAdmin ? (
-                    <DropdownMenuItem onSelect={() => setConfirm('revoke')}>
-                      <ShieldMinus />
-                      {ui.employees.revokeAdmin}
-                    </DropdownMenuItem>
-                  ) : (
-                    <DropdownMenuItem onSelect={() => setConfirm('grant')}>
-                      <ShieldPlus />
-                      {ui.employees.grantAdmin}
-                    </DropdownMenuItem>
-                  )}
-                </>
-              ) : null}
-              {canReset && !isSelf ? (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={() => setConfirm('reset')}>
-                    <KeyRound />
-                    {ui.employees.resetLink}
-                  </DropdownMenuItem>
-                </>
-              ) : null}
-            </>
-          ) : (
-            <DropdownMenuItem onSelect={() => activate.mutate()}>
-              <UserCheck />
-              {ui.employees.activateEmployee}
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      <Dialog open={current !== null} onOpenChange={(open) => (open ? null : setConfirm(null))}>
-        <DialogContent className="w-full bg-card sm:max-w-md" showCloseButton={false}>
-          <DialogTitle className="text-lg leading-tight font-semibold text-foreground">
-            {current?.title}
-          </DialogTitle>
-          {/* Подтверждение адресное: без имени непонятно, кого увольняем
-              (в меню карточка могла остаться от прошлого сотрудника). */}
-          {current ? (
-            <p
-              className="-mt-2 min-w-0 truncate text-sm font-medium text-foreground"
-              title={card.displayName}
-            >
-              {card.displayName}
-            </p>
-          ) : null}
-          <p className="text-sm text-muted-foreground">{current?.text}</p>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setConfirm(null)}>
-              {ui.common.cancel}
-            </Button>
-            <Button
-              variant={
-                confirm === 'deactivate' || confirm === 'cancel-invitation'
-                  ? 'destructive'
-                  : 'default'
-              }
-              disabled={pending}
-              onClick={() => confirm && run(confirm)}
-            >
-              {current?.confirm}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {link ? (
-        <InvitationLinkDialog
-          open
-          onOpenChange={(open) => (open ? undefined : setLink(null))}
-          title={isInviteLink ? ui.employees.inviteLinkTitle : ui.employees.resetLinkDone}
-          lead={isInviteLink ? ui.employees.inviteLinkLead : ui.employees.resetLinkLead}
-          link={`${window.location.origin}${link.path}`}
-          expiresAt={link.expiresAt}
-          expiresLabel={
-            isInviteLink ? ui.employees.inviteLinkExpires : ui.employees.resetLinkExpires
-          }
+      {isMobile ? (
+        <MobileEmployeeActionsSheet
+          open={sheetOpen}
+          onOpenChange={setSheetOpen}
+          card={card}
+          isSelf={isSelf}
+          hasAdminRole={Boolean(adminRole)}
+          isAdmin={isAdmin}
+          canReset={canReset}
+          reissuePending={reissue.isPending}
+          onEdit={onEdit}
+          onReissue={() => {
+            void reissue
+              .mutateAsync()
+              .then((result) => setLink(result))
+              .catch(() => undefined);
+          }}
+          onCancelInvitation={() => setConfirm('cancel-invitation')}
+          onDeactivate={() => setConfirm('deactivate')}
+          onActivate={() => activate.mutate()}
+          onGrantAdmin={() => setConfirm('grant')}
+          onRevokeAdmin={() => setConfirm('revoke')}
+          onResetPassword={() => setConfirm('reset')}
         />
-      ) : null}
+      ) : (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="lg"
+              className="shrink-0 px-2.5 text-muted-foreground"
+              aria-label={ui.employees.actions}
+              title={ui.employees.actions}
+            >
+              {/* Три точки — на любой ширине: подпись «Действия» и шеврон
+                убраны, меню открывается вверх (вердикт приёмки 18.11.2026). */}
+              <MoreHorizontal className="size-4" aria-hidden />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="top" align="start" className="w-60">
+            {card.status === 'invited' ? (
+              <>
+                <DropdownMenuItem
+                  disabled={reissue.isPending}
+                  onSelect={() => {
+                    void reissue
+                      .mutateAsync()
+                      .then((result) => setLink(result))
+                      .catch(() => undefined);
+                  }}
+                >
+                  <RotateCcw />
+                  {ui.employees.inviteReissue}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => setConfirm('cancel-invitation')}
+                >
+                  <UserMinus />
+                  {ui.employees.inviteCancel}
+                </DropdownMenuItem>
+              </>
+            ) : card.status === 'active' ? (
+              <>
+                <DropdownMenuItem
+                  variant="destructive"
+                  disabled={isSelf}
+                  title={isSelf ? ui.employees.selfDeactivateHint : undefined}
+                  onSelect={() => setConfirm('deactivate')}
+                >
+                  <UserMinus />
+                  {ui.employees.deactivateEmployee}
+                </DropdownMenuItem>
+                {adminRole ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    {isAdmin ? (
+                      <DropdownMenuItem onSelect={() => setConfirm('revoke')}>
+                        <ShieldMinus />
+                        {ui.employees.revokeAdmin}
+                      </DropdownMenuItem>
+                    ) : (
+                      <DropdownMenuItem onSelect={() => setConfirm('grant')}>
+                        <ShieldPlus />
+                        {ui.employees.grantAdmin}
+                      </DropdownMenuItem>
+                    )}
+                  </>
+                ) : null}
+                {canReset && !isSelf ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => setConfirm('reset')}>
+                      <KeyRound />
+                      {ui.employees.resetLink}
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+              </>
+            ) : (
+              <DropdownMenuItem onSelect={() => activate.mutate()}>
+                <UserCheck />
+                {ui.employees.activateEmployee}
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+
+      <EmployeeActionDialogs
+        card={card}
+        confirm={confirm}
+        pending={pending}
+        link={link}
+        onCloseConfirm={() => setConfirm(null)}
+        onConfirm={run}
+        onCloseLink={() => setLink(null)}
+      />
     </>
   );
 }

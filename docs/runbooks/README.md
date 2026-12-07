@@ -8,7 +8,8 @@
 - **уже есть: `host-reboot.md`** — возврат nodus.by в строй после перезагрузки хоста (Docker Desktop AutoStart + туннель профилем `tunnel`);
 - **уже есть: `prod-update.md`** — выкатка выпуска `vX.Y.Z` на прод, смок, откат (полный цикл выпуска — навык `nodus-release`);
 - **уже есть: `mail-reception.md`** — включение/выключение приёма почты общего ящика на проде: ключи `.env`, рубильник `mail-reception`, проверка и диагностика;
-- **уже есть: `company-server-setup.md`** — первичная установка Nodus на чистом Linux-хосте компании (Ubuntu Server, Docker Engine, Caddy HTTPS без Cloudflare, лимиты ОЗУ, GFS-бэкапы, `#1221`);
+- **уже есть: `company-server-setup.md`** — первичная установка Nodus на чистом Linux-хосте компании (Ubuntu Server, Docker Engine, Caddy HTTPS без Cloudflare, лимиты ОЗУ, GFS-бэкапы, `#1221`, а также включение Web Push / VAPID `#1283`);
+- **уже есть: `mobile-pwa-install-guide.md`** — памятка сотрудникам по установке Nodus на телефон (iPhone Safari PWA / Android Chrome) и включению push-уведомлений (`#1283`);
 
 - бэкап и восстановление (PostgreSQL + MinIO, проверка восстановления, `#472`);
 - TLS: внутренний CA и ротация сертификатов (dev: Cloudflare Tunnel — см. ADR-0002; прод: Caddy);

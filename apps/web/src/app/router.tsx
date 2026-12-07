@@ -35,6 +35,7 @@ const LoginPage = pageLoader(PAGE_IMPORTS.login);
 const InviteAcceptPage = pageLoader(PAGE_IMPORTS.inviteAccept);
 const PasswordResetPage = pageLoader(PAGE_IMPORTS.passwordReset);
 const HomePage = pageLoader(PAGE_IMPORTS.home);
+const MenuPage = pageLoader(PAGE_IMPORTS.menu);
 const TasksPage = pageLoader(PAGE_IMPORTS.tasks);
 const LettersPage = pageLoader(PAGE_IMPORTS.letters);
 const CounterpartiesPage = pageLoader(PAGE_IMPORTS.crm);
@@ -129,6 +130,12 @@ const homeRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: '/home',
   component: HomePage,
+});
+
+const mobileMenuRoute = createRoute({
+  getParentRoute: () => shellRoute,
+  path: '/menu',
+  component: MenuPage,
 });
 
 /**
@@ -285,6 +292,7 @@ const routeTree = rootRoute.addChildren([
   shellRoute.addChildren([
     indexRoute,
     homeRoute,
+    mobileMenuRoute,
     tasksRoute,
     lettersRoute,
     crmRoute,

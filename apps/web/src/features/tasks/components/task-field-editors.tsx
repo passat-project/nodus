@@ -1,4 +1,4 @@
-import { ChevronDown } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 import type { TaskDetail, TaskPriority } from '@nodus/contracts';
 import { isOpenState, taskPrioritySchema, ui } from '@nodus/contracts';
@@ -21,6 +21,8 @@ import { NodeChip } from '@nodus/ui/components/node-chip';
 
 import { useFieldLock } from '../../../shared/forms/field-lock-ui.js';
 import { formatDuration } from '../../../shared/lib/minutes.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
 import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
 import { DeadlineChip } from '../../../shared/ui/deadline-chip.js';
 import { DurationInput } from '../../../shared/ui/duration-input.js';
@@ -114,12 +116,57 @@ export function TaskDeadlineField({
 }
 
 export function TaskPriorityField({ task, lock }: { task: TaskDetail; lock?: TaskFieldLock }) {
+  const isMobile = useIsMobile();
+  const [sheetOpen, setSheetOpen] = useState(false);
   const update = useUpdateTask(task.id);
   const { editable, request, dialog } = useFieldLock(lock);
   const chip = (
     <NodeChip tone={priorityTone[task.priority]}>{ui.tasks.priority[task.priority]}</NodeChip>
   );
   if (!task.access.canEdit || !editable) return chip;
+
+  const pickPriority = (p: TaskPriority) => {
+    setSheetOpen(false);
+    if (p === task.priority) return;
+    request((reason) => update.mutate({ priority: p, ...(reason ? { lockReason: reason } : {}) }));
+  };
+
+  if (isMobile) {
+    return (
+      <>
+        {dialog}
+        <button
+          type="button"
+          aria-label={ui.tasks.fieldPriority}
+          onClick={() => setSheetOpen(true)}
+          className={valueButton}
+        >
+          {chip}
+          <ChevronDown className="size-3 text-muted-foreground" strokeWidth={1.75} />
+        </button>
+        <AdaptiveSheet
+          open={sheetOpen}
+          onOpenChange={setSheetOpen}
+          title={ui.mobile.sheet.priorityTitle}
+        >
+          <div className="flex flex-col gap-0.5 p-2">
+            {taskPrioritySchema.options.map((p: TaskPriority) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => pickPriority(p)}
+                className="flex min-h-12 w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left active:bg-accent"
+              >
+                <NodeChip tone={priorityTone[p]}>{ui.tasks.priority[p]}</NodeChip>
+                {p === task.priority ? <Check className="size-4 text-primary" /> : null}
+              </button>
+            ))}
+          </div>
+        </AdaptiveSheet>
+      </>
+    );
+  }
+
   return (
     <>
       {dialog}
@@ -130,15 +177,7 @@ export function TaskPriorityField({ task, lock }: { task: TaskDetail; lock?: Tas
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="w-44">
           {taskPrioritySchema.options.map((p: TaskPriority) => (
-            <DropdownMenuItem
-              key={p}
-              onSelect={() =>
-                p !== task.priority &&
-                request((reason) =>
-                  update.mutate({ priority: p, ...(reason ? { lockReason: reason } : {}) }),
-                )
-              }
-            >
+            <DropdownMenuItem key={p} onSelect={() => pickPriority(p)}>
               <NodeChip tone={priorityTone[p]}>{ui.tasks.priority[p]}</NodeChip>
             </DropdownMenuItem>
           ))}

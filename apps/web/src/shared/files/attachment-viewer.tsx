@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { Download, Pencil, X } from 'lucide-react';
+import { ArrowLeft, Download, Pencil, X } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 
 import { Button } from '@nodus/ui/components/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useOfficeSession } from './api.js';
 import { FileViewerBody, useViewerRoute } from './file-viewer-body.jsx';
 import { useViewerStore } from './viewer-store.js';
 import { VideoPlayerView } from './video-player-view.js';
 import { shellPanelHeight } from '../desktop/desktop-bridge.js';
+import { useIsMobile } from '../lib/use-mobile.js';
 import { uiPx } from '../ui/ui-scale.js';
 
 /**
@@ -36,6 +38,7 @@ import { uiPx } from '../ui/ui-scale.js';
  * документов, плееру она не нужна.
  */
 export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
+  const isMobile = useIsMobile();
   const target = useViewerStore((s) => s.target);
   const close = useViewerStore((s) => s.close);
   const queryClient = useQueryClient();
@@ -117,13 +120,15 @@ export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
   }
 
   const session = sessionQuery.data ?? null;
-  const canSwitchToEdit = route.kind === 'office' && mode === 'view' && session?.canEdit === true;
+  // Редактирование ONLYOFFICE — только на компьютере (#1283): на телефоне
+  // доступен просмотр (PDF/изображения/текст) и скачивание.
+  const canSwitchToEdit =
+    !isMobile && route.kind === 'office' && mode === 'view' && session?.canEdit === true;
   const downloadUrl = target.url;
 
-  // Верхняя кромка окна = канон карточек: в оболочке — под строкой панели
-  // (клики по панели доезжают: обёртка pointer-events-none, ловят только
-  // фон от кромки и само окно), в браузере — от края окна.
-  const frameTop = uiPx(8) + shellPanelHeight();
+  // Верхняя кромка окна = канон карточек: на мобильном — от самого верха (0),
+  // на десктопе — зазор 8css + высота панели оболочки.
+  const frameTop = isMobile ? 0 : uiPx(8) + shellPanelHeight();
   return createPortal(
     <div
       className="pointer-events-none fixed inset-0 z-[80]"
@@ -137,10 +142,31 @@ export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
         onClick={closeWithInvalidate}
       />
       <div
-        className="pointer-events-auto absolute bottom-2 left-2 flex flex-col overflow-hidden rounded-2xl border bg-card shadow-xl transition-[right] duration-200"
-        style={{ top: frameTop, right: stripW }}
+        className={cn(
+          'pointer-events-auto absolute flex flex-col overflow-hidden bg-card transition-[right] duration-200',
+          isMobile
+            ? 'inset-0 rounded-none border-0 shadow-none'
+            : 'bottom-2 left-2 rounded-2xl border shadow-xl',
+        )}
+        style={isMobile ? undefined : { top: frameTop, right: stripW }}
       >
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+        <header
+          className={cn(
+            'flex shrink-0 items-center border-b',
+            isMobile ? 'min-h-14 gap-2 px-2 pt-[env(safe-area-inset-top,0px)]' : 'h-14 gap-3 px-4',
+          )}
+        >
+          {isMobile ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-11 shrink-0"
+              onClick={closeWithInvalidate}
+              aria-label={ui.common.back}
+            >
+              <ArrowLeft className="size-5" />
+            </Button>
+          ) : null}
           <div className="min-w-0 flex-1">
             <p className="truncate text-[15px] font-medium" title={target.name}>
               {target.name}
@@ -161,24 +187,32 @@ export function AttachmentViewer({ stripW = 0 }: { stripW?: number }) {
           {downloadUrl ? (
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button asChild variant="ghost" size="icon-sm" aria-label={ui.files.download}>
+                <Button
+                  asChild
+                  variant="ghost"
+                  size={isMobile ? 'icon' : 'icon-sm'}
+                  className={cn(isMobile && 'size-11')}
+                  aria-label={ui.files.download}
+                >
                   <a href={downloadUrl} download={target.name}>
-                    <Download />
+                    <Download className={cn(isMobile && 'size-5')} />
                   </a>
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{ui.files.download}</TooltipContent>
             </Tooltip>
           ) : null}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={closeWithInvalidate}
-            aria-label={ui.files.close}
-            autoFocus
-          >
-            <X />
-          </Button>
+          {!isMobile ? (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={closeWithInvalidate}
+              aria-label={ui.files.close}
+              autoFocus
+            >
+              <X />
+            </Button>
+          ) : null}
         </header>
 
         <div className="min-h-0 flex-1">

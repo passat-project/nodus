@@ -205,7 +205,10 @@ export const KbMarkdownView = memo(function KbMarkdownView({
             );
           },
           table: ({ children }) => (
-            <div className="my-4 min-w-0 overflow-x-auto rounded-lg border border-border">
+            <div
+              data-no-swipe=""
+              className="my-4 min-w-0 overflow-x-auto rounded-lg border border-border"
+            >
               <table className="w-full border-collapse text-sm">{children}</table>
             </div>
           ),

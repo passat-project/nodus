@@ -1,7 +1,7 @@
-import { Fragment, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useContext, type CSSProperties, type ReactNode } from 'react';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { useChatPrefs } from './chat-prefs.js';
+import { MobileChatLayout, useChatAlignment } from './chat-layout.js';
 import { MessageAuthorAvatar } from './message-avatar.js';
 import type { MessageRun } from './message-groups.js';
 import type { RunPart } from './message-run-parts.js';
@@ -96,7 +96,8 @@ export function MessageRunView({
   // «По обе стороны»: своя серия зеркалится — аватар справа (баг-урок 30.09:
   // свои серии несут аватар так же, как чужие). Хук — ДО условия (Rules of
   // Hooks: закорачивание && пропускал вызов у mine-серий — P1 валидатора).
-  const prefAlign = useChatPrefs((s) => s.align);
+  const mobile = useContext(MobileChatLayout);
+  const prefAlign = useChatAlignment();
   const align = alignProp ?? prefAlign;
   const atEnd = run.mine && align === 'both';
   const opensSeries = part?.head ?? true;
@@ -108,11 +109,13 @@ export function MessageRunView({
       className={cn(
         omitAvatar ? 'col-span-full grid min-w-0 grid-cols-subgrid' : 'grid min-w-0 gap-x-2',
         spacing === 'feed' ? 'gap-y-1.5' : 'gap-y-0.5',
-        !omitAvatar &&
-          (atEnd ? 'grid-cols-[minmax(0,1fr)_2rem]' : 'grid-cols-[2rem_minmax(0,1fr)]'),
+        !omitAvatar && mobile && atEnd
+          ? 'grid-cols-1'
+          : !omitAvatar &&
+              (atEnd ? 'grid-cols-[minmax(0,1fr)_2rem]' : 'grid-cols-[2rem_minmax(0,1fr)]'),
       )}
     >
-      {omitAvatar ? null : (
+      {omitAvatar || (mobile && atEnd) ? null : (
         <div
           data-slot="message-run-avatar"
           className="sticky bottom-2 self-end"

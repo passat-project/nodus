@@ -156,6 +156,7 @@ export function MentionFieldOverlay({
     <>
       <div
         ref={overlayRef}
+        data-mention-mirror=""
         aria-hidden
         // Метрики — РОВНО классы textarea (базовые text-base md:text-sm +
         // композерные px-1.5 py-1.5), без собственных модификаторов

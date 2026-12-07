@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import type { DomainEvent, DomainEventHandler } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import { NotificationsRepository } from '../notifications.repository.js';
 import { UrgentRepeatQueue } from '../urgent-repeat.queue.js';
+import { WebPushQueue } from '../web-push.queue.js';
 
 interface DispatchPayload {
   snapshot: {
@@ -43,6 +44,7 @@ export class DispatchHandler implements DomainEventHandler<DispatchPayload> {
     private readonly txRunner: TransactionRunner,
     private readonly repeats: UrgentRepeatQueue,
     private readonly featureFlags: FeatureFlagService,
+    @Optional() private readonly webPushQueue?: WebPushQueue,
   ) {}
 
   async handle(event: DomainEvent<DispatchPayload>): Promise<void> {
@@ -68,5 +70,11 @@ export class DispatchHandler implements DomainEventHandler<DispatchPayload> {
         await this.repeats.enqueue(snapshot.notificationId);
       }
     });
+
+    // Web Push (#1283, ADR-0064): постановка в фоновую BullMQ-очередь вне транзакции БД,
+    // чтобы внешние HTTPS-вызовы APNs/FCM никогда не блокировали EventDispatcher.
+    if (this.webPushQueue && alive.priority !== 'low') {
+      await this.webPushQueue.enqueue(alive.id, attempt);
+    }
   }
 }

@@ -180,6 +180,38 @@ describe('useResumeTimer (#1049)', () => {
     await waitFor(() => expect(readTimer(client)).toEqual(seed));
     expect(toast.error).toHaveBeenCalled();
   });
+
+  it('на мобильном экране не показывает зелёный toast при паузе и продолжении (#1283)', async () => {
+    const origMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: vi.fn().mockReturnValue({ matches: true }),
+    });
+    try {
+      const { client } = setup();
+      client.setQueryData(tasksKeys.timer(), timerOf('running', 50));
+      api
+        .mockResolvedValueOnce(timerOf('paused', 50))
+        .mockResolvedValueOnce(timerOf('running', 50));
+
+      const pause = renderHook(() => usePauseTimer(), { wrapper: wrapper(client) });
+      await act(async () => {
+        await pause.result.current.mutateAsync();
+      });
+
+      const resume = renderHook(() => useResumeTimer(), { wrapper: wrapper(client) });
+      await act(async () => {
+        await resume.result.current.mutateAsync();
+      });
+
+      expect(toast.success).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: origMatchMedia,
+      });
+    }
+  });
 });
 
 describe('useStartTimer: форма оптимистичной записи (#1049)', () => {

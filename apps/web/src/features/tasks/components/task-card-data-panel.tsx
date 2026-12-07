@@ -3,6 +3,7 @@ import type { TaskDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { CardDataColumn } from '../../../shared/ui/entity-card/card-data-column.js';
 import { TaskActionBar } from './task-stage-controls.js';
 import { TaskChecklist } from './task-checklist.js';
@@ -37,12 +38,15 @@ export function TaskCardDataPanel({
   showBranch: boolean;
   branchOpen: boolean;
   onToggleBranch: () => void;
+  /** Необязательный обработчик перехода в чат задачи (зарезервировано для совместимости). */
+  onOpenChat?: () => void;
 }) {
+  const isMobile = useIsMobile();
   return (
     <>
       <CardDataColumn
         gutter={
-          showBranch ? (
+          !isMobile && showBranch ? (
             <button
               type="button"
               onClick={onToggleBranch}
@@ -72,11 +76,15 @@ export function TaskCardDataPanel({
         {layout.blockVisible('result') ? <TaskResultSection task={task} /> : null}
       </CardDataColumn>
 
-      {/* Замоноличенный нижний бар: главные кнопки движения/завершения всегда
-          под рукой, не уезжают со скроллом (модель Битрикса). Высота h-16 =
-          высоте композера чата: их верхние линии образуют ОДНУ горизонталь
-          через границу зон (вердикт владельца). */}
-      <div className="flex h-16 shrink-0 items-center border-t border-border px-5">
+      {/* Замоноличенный нижний бар: на мобильном — одна строка кнопок процесса
+          без дублирования safe-area (его даёт нижняя панель); если действий нет,
+          пустая полоса скрывается. */}
+      <div
+        className={cn(
+          'flex shrink-0 items-center border-t border-border bg-card',
+          isMobile ? 'min-h-16 px-3 py-2.5 has-[[data-mobile-action-empty]]:hidden' : 'h-16 px-5',
+        )}
+      >
         <TaskActionBar
           task={task}
           showTime={layout.blockVisible('time')}

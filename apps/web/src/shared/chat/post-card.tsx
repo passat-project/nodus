@@ -142,6 +142,7 @@ export function PostCard({
             type="button"
             onClick={onToggleThread}
             aria-expanded={threadOpen}
+            data-thread-strip=""
             className="flex h-8 w-full cursor-pointer items-center gap-2 border-t border-border/60 bg-current/10 px-2.5 text-left transition-colors hover:bg-current/20"
           >
             <ThreadStrip
@@ -332,6 +333,7 @@ export function PostCard({
             type="button"
             onClick={onToggleThread}
             aria-expanded={threadOpen}
+            data-thread-strip=""
             className="flex h-8 w-full cursor-pointer items-center gap-2 border-t border-border/60 bg-current/10 px-2.5 text-left transition-colors hover:bg-current/20"
           >
             <ThreadStrip

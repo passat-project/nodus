@@ -7,6 +7,9 @@ import { useHeaderGeometry } from '../lib/use-header-geometry.js';
 import { activeStaffCount } from '../../../shared/lib/staff-count.js';
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { DesktopOnlyPlaceholder } from '../../../shared/ui/desktop-only-placeholder.js';
+import { MobileFab } from '../../../shared/ui/mobile-fab.js';
 import { DataTable } from '../../../shared/views/data-table.js';
 import { makeCardRowMenuItems } from '../../../shared/views/card-row-menu.js';
 import {
@@ -25,6 +28,7 @@ import { EmployeesPageHeader } from '../components/employees-page-header.js';
 import { EmployeesStructureCanvas } from '../components/employees-structure-canvas.js';
 import { PANEL_RESERVE, PANEL_TOGGLE_BELOW } from '../lib/structure-header-geometry.js';
 import { InviteDialog } from '../components/invite-dialog.js';
+import { MobileEmployeeCardList } from '../components/mobile-employee-card-list.js';
 import { PositionsPanel } from '../components/positions-panel.js';
 import { buildDepartmentCardStats } from '../lib/department-card-stats.js';
 import { findDepartment } from '../lib/department-tree.js';
@@ -51,6 +55,7 @@ type RightPanel = 'dept' | 'positions';
  * канвас — `employees-structure-canvas` (I5).
  */
 export function EmployeesPage() {
+  const isMobile = useIsMobile();
   const search = useSearch({ strict: false }) as Record<string, unknown>;
   const rawView = typeof search.view === 'string' ? search.view : undefined;
   const tab: EmployeesTab = resolveEmployeesTab(rawView);
@@ -194,6 +199,16 @@ export function EmployeesPage() {
     openCard({ kind: 'employee', id: user.id }, rowEl.getBoundingClientRect());
   }
 
+  const openInvite = (departmentId: string | null = null) => {
+    setInviteDepartmentId(departmentId);
+    setInviteOpen(true);
+  };
+
+  // На мобильном граф оргструктуры заменяем понятной заглушкой со ссылкой на список сотрудников (#1283).
+  if (isMobile && tab === 'structure') {
+    return <DesktopOnlyPlaceholder sectionTitle={ui.employees.structure} showEmployeesLink />;
+  }
+
   return (
     <div ref={rootRef} data-employees-page className="relative flex h-full flex-col">
       <EmployeesPageHeader
@@ -207,31 +222,36 @@ export function EmployeesPage() {
         toolbar={toolbar}
         filterDefs={filterDefs}
         defs={defs}
-        onInvite={() => {
-          setInviteDepartmentId(null);
-          setInviteOpen(true);
-        }}
+        onInvite={() => openInvite()}
         onTogglePositions={togglePositions}
         onPickDepartment={pickDepartment}
         onPickEmployee={pickEmployee}
       />
       <div className="min-h-0 flex-1">
         {tab === 'list' ? (
-          <DataTable
-            viewKey="directory.employees"
-            /* Массовых действий нет — выбор строк не предлагаем (#962). */
-            selectable={false}
-            defs={defs}
-            rows={rows}
-            rowKey={(user) => user.id}
-            isLoading={isLoading}
-            onOpenRow={openEmployee}
-            rowMenu={(user) =>
-              makeCardRowMenuItems({ kind: 'employee', id: user.id }, openCard, {
-                openLabel: ui.employees.openProfile,
-              })
-            }
-          />
+          isMobile ? (
+            <MobileEmployeeCardList
+              users={rows}
+              isLoading={isLoading}
+              onOpenEmployee={(user) => openCard({ kind: 'employee', id: user.id })}
+            />
+          ) : (
+            <DataTable
+              viewKey="directory.employees"
+              /* Массовых действий нет — выбор строк не предлагаем (#962). */
+              selectable={false}
+              defs={defs}
+              rows={rows}
+              rowKey={(user) => user.id}
+              isLoading={isLoading}
+              onOpenRow={openEmployee}
+              rowMenu={(user) =>
+                makeCardRowMenuItems({ kind: 'employee', id: user.id }, openCard, {
+                  openLabel: ui.employees.openProfile,
+                })
+              }
+            />
+          )
         ) : (
           <EmployeesStructureCanvas
             loading={isLoading || tree.isLoading}
@@ -259,10 +279,7 @@ export function EmployeesPage() {
           activeDepartmentIds={activeIds}
           highlightUserId={highlightUserId}
           topShift={topShift}
-          onInvite={(departmentId) => {
-            setInviteDepartmentId(departmentId);
-            setInviteOpen(true);
-          }}
+          onInvite={(departmentId) => openInvite(departmentId)}
           onEdit={(node) => setDeptDialog({ open: true, parentId: null, editing: node })}
           onTransfer={setTransferNode}
           onDelete={setDeleteNode}
@@ -278,6 +295,9 @@ export function EmployeesPage() {
           canManage={canManage}
           onClose={() => setRightPanel('dept')}
         />
+      ) : null}
+      {isMobile && tab === 'list' && canManage ? (
+        <MobileFab label={ui.employees.invite} onClick={() => openInvite()} />
       ) : null}
       <InviteDialog
         open={inviteOpen}

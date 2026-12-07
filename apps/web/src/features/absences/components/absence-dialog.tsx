@@ -1,7 +1,14 @@
 import { useState } from 'react';
 import { ui, type Absence, type AbsenceViewerScope, type UserListItem } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@nodus/ui/components/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@nodus/ui/components/dialog';
 
 import { formatAbsencePeriod } from '../../../shared/absences/absence-text.js';
 import { withoutPatronymic } from '../../../shared/lib/format.js';
@@ -15,8 +22,9 @@ import { AbsenceFormBody } from './absence-form-body.js';
 export type AbsenceDialogMode =
   { kind: 'create'; prefill: AbsenceFormPrefill } | { kind: 'edit'; absence: Absence };
 
-const TITLE = 'px-5 pt-4 text-base font-semibold';
-const FOOTER = 'flex h-12 shrink-0 items-center justify-end gap-2 px-5';
+const HEADER = 'px-5 pt-4 pb-0';
+const TITLE = 'text-base font-semibold';
+const FOOTER = 'h-12 shrink-0 flex-row items-center justify-end gap-2 px-5';
 
 /**
  * Окно отсутствия (#1097): создание, правка, просмотр и удаление записи.
@@ -61,11 +69,16 @@ export function AbsenceDialog({
       >
         {absence && confirmDelete ? (
           <>
-            <DialogTitle className={TITLE}>{ui.absences.deleteTitle}</DialogTitle>
-            <DialogDescription className="px-5 py-4 text-sm text-muted-foreground">
+            <DialogHeader className={HEADER}>
+              <DialogTitle className={TITLE}>{ui.absences.deleteTitle}</DialogTitle>
+            </DialogHeader>
+            <DialogDescription
+              data-mobile-form-body=""
+              className="px-5 py-4 text-sm text-muted-foreground"
+            >
               {ui.absences.deleteText(name, ui.absences.types[absence.type], period)}
             </DialogDescription>
-            <div className={FOOTER}>
+            <DialogFooter className={FOOTER}>
               <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(false)}>
                 {ui.common.cancel}
               </Button>
@@ -79,12 +92,14 @@ export function AbsenceDialog({
               >
                 {ui.absences.delete}
               </Button>
-            </div>
+            </DialogFooter>
           </>
         ) : absence && readOnly ? (
           <>
-            <DialogTitle className={TITLE}>{ui.absences.dialogEdit}</DialogTitle>
-            <div className="flex flex-col gap-3 px-5 py-4 text-sm">
+            <DialogHeader className={HEADER}>
+              <DialogTitle className={TITLE}>{ui.absences.dialogEdit}</DialogTitle>
+            </DialogHeader>
+            <div data-mobile-form-body="" className="flex flex-col gap-3 px-5 py-4 text-sm">
               <div className="flex min-w-0 items-center gap-2">
                 <PersonAvatar
                   name={person?.displayName ?? ''}
@@ -125,17 +140,19 @@ export function AbsenceDialog({
                 {readOnlyHint}
               </DialogDescription>
             </div>
-            <div className={FOOTER}>
+            <DialogFooter className={FOOTER}>
               <Button size="sm" variant="ghost" onClick={onClose}>
                 {ui.common.close}
               </Button>
-            </div>
+            </DialogFooter>
           </>
         ) : (
           <>
-            <DialogTitle className={TITLE}>
-              {absence ? ui.absences.dialogEdit : ui.absences.dialogNew}
-            </DialogTitle>
+            <DialogHeader className={HEADER}>
+              <DialogTitle className={TITLE}>
+                {absence ? ui.absences.dialogEdit : ui.absences.dialogNew}
+              </DialogTitle>
+            </DialogHeader>
             <AbsenceFormBody
               editing={absence}
               prefill={mode.kind === 'create' ? mode.prefill : {}}

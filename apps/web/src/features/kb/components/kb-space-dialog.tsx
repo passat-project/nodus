@@ -190,58 +190,60 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
           <DialogTitle>{isEdit ? t.spaceDialogEditTitle : t.spaceDialogCreateTitle}</DialogTitle>
         </DialogHeader>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground">{t.fieldName}</label>
-            <Input
-              value={name}
-              maxLength={KB_LIMITS.spaceNameMax}
-              onChange={(event) => setName(event.target.value)}
-              placeholder={t.fieldNamePlaceholder}
-              required
+        <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col gap-4">
+          <div data-mobile-form-body="" className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">{t.fieldName}</label>
+              <Input
+                value={name}
+                maxLength={KB_LIMITS.spaceNameMax}
+                onChange={(event) => setName(event.target.value)}
+                placeholder={t.fieldNamePlaceholder}
+                required
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-muted-foreground">
+                {t.fieldDescription}
+              </label>
+              <Textarea
+                value={description}
+                maxLength={KB_LIMITS.spaceDescriptionMax}
+                rows={2}
+                onChange={(event) => setDescription(event.target.value)}
+                placeholder={t.fieldDescriptionPlaceholder}
+              />
+            </div>
+
+            <KbSpaceAppearanceSection
+              icon={icon}
+              tone={tone}
+              curatorId={curatorId}
+              users={users}
+              onIconChange={setIcon}
+              onToneChange={setTone}
+              onCuratorChange={setCuratorId}
+            />
+
+            <KbSpaceAccessSection
+              isProject={isProject}
+              readMode={readMode}
+              editMode={editMode}
+              projectEditMode={projectEditMode}
+              rules={rules}
+              roles={roles}
+              departments={departments}
+              users={users}
+              onReadModeChange={setReadMode}
+              onEditModeChange={setEditMode}
+              onProjectEditModeChange={setProjectEditMode}
+              onAddRule={handleAddRule}
+              onRemoveRule={handleRemoveRule}
             />
           </div>
 
-          <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground">
-              {t.fieldDescription}
-            </label>
-            <Textarea
-              value={description}
-              maxLength={KB_LIMITS.spaceDescriptionMax}
-              rows={2}
-              onChange={(event) => setDescription(event.target.value)}
-              placeholder={t.fieldDescriptionPlaceholder}
-            />
-          </div>
-
-          <KbSpaceAppearanceSection
-            icon={icon}
-            tone={tone}
-            curatorId={curatorId}
-            users={users}
-            onIconChange={setIcon}
-            onToneChange={setTone}
-            onCuratorChange={setCuratorId}
-          />
-
-          <KbSpaceAccessSection
-            isProject={isProject}
-            readMode={readMode}
-            editMode={editMode}
-            projectEditMode={projectEditMode}
-            rules={rules}
-            roles={roles}
-            departments={departments}
-            users={users}
-            onReadModeChange={setReadMode}
-            onEditModeChange={setEditMode}
-            onProjectEditModeChange={setProjectEditMode}
-            onAddRule={handleAddRule}
-            onRemoveRule={handleRemoveRule}
-          />
-
-          <DialogFooter className="flex flex-row items-center justify-between gap-2 pt-1 sm:justify-between">
+          <DialogFooter className="flex flex-col-reverse items-stretch gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
             {space ? (
               <Button
                 type="button"
@@ -265,17 +267,21 @@ export function KbSpaceDialog({ open, space, onOpenChange, onSaved }: KbSpaceDia
                 )}
               </Button>
             ) : (
-              <span />
+              <span className="hidden sm:inline" />
             )}
 
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
-                {ui.common.cancel}
-              </Button>
-              <Button type="submit" size="sm" disabled={saving || !name.trim()}>
-                {ui.common.save}
-              </Button>
-            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="sm:ml-auto"
+              onClick={() => onOpenChange(false)}
+            >
+              {ui.common.cancel}
+            </Button>
+            <Button type="submit" size="sm" disabled={saving || !name.trim()}>
+              {ui.common.save}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>

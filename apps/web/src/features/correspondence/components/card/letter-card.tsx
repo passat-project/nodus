@@ -25,6 +25,7 @@ import {
   splitActiveTab,
 } from '../../../../shared/ui/entity-card/card-tabs-actions.js';
 import { usePanelExpanded } from '../../../../shared/lib/panel-expanded.js';
+import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { DRAWER_WIDTH_TRANSITION } from '../../../../shared/ui/panel/drawer-motion.js';
 import { useElementWidth } from '../../../../shared/ui/use-element-width.js';
 import { useDeleteSpamLetter, useJoinLetter } from '../../api/letters-mutations.js';
@@ -45,6 +46,7 @@ import { LetterResolutionBlock } from './letter-resolution-block.js';
 import { LetterFilesBlock } from './letter-files-block.js';
 import { LetterRelationsDrawer } from './letter-relations-drawer.js';
 import { LetterSideTabs } from './letter-side-tabs.js';
+import { MobileLetterCard } from './mobile-letter-card.js';
 // Побочный эффект: превью ссылок на письма в чате (link-previews); карточка —
 // eager-импорт стека, поэтому реестр заполнен на старте.
 import '../letter-link-preview.js';
@@ -56,6 +58,7 @@ import '../letter-link-preview.js';
  * и панель беседы. Ширины решает общий solver; порядок и вкладки — личные.
  */
 export function LetterCard({ letterId }: { letterId: string }) {
+  const isMobile = useIsMobile();
   const { data: letter, isLoading, error } = useLetterDetail(letterId);
   useReadEntityNotifications('letter', letterId);
   useMarkLetterViewed(letterId);
@@ -141,6 +144,36 @@ export function LetterCard({ letterId }: { letterId: string }) {
   }
 
   const onJoin = () => join.mutate(undefined, { onSuccess: activateChat });
+
+  if (isMobile) {
+    return (
+      <>
+        <MobileLetterCard
+          letter={letter}
+          conversation={conversation}
+          joining={join.isPending}
+          onJoin={onJoin}
+          onInvite={() => setInviteOpen(true)}
+          onDeleteSpam={() => setSpamOpen(true)}
+          branch={branch}
+        />
+        <SpamConfirmDialog
+          open={spamOpen}
+          onCancel={() => setSpamOpen(false)}
+          onConfirm={() => {
+            setSpamOpen(false);
+            closeCard();
+            deleteSpam.mutate(letter.id);
+          }}
+        />
+        <InviteParticipantDialog
+          letterId={letter.id}
+          open={inviteOpen}
+          onOpenChange={setInviteOpen}
+        />
+      </>
+    );
+  }
 
   return (
     <div className="flex h-full min-w-0 flex-col">

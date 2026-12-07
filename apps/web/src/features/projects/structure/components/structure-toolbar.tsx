@@ -12,6 +12,7 @@ import {
 } from '@nodus/ui/components/empty';
 
 import { CardTabToolbar } from '../../../../shared/ui/entity-card/card-tab-toolbar.js';
+import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { ListToolbar } from '../../../../shared/views/list-toolbar.js';
 import type { FilterFieldDef } from '../../../../shared/views/list-filters.js';
 import type { ListToolbarState } from '../../../../shared/views/use-list-toolbar.js';
@@ -43,6 +44,7 @@ export function StructureToolbar({
   onExpandAll: () => void;
   onCollapseAll: () => void;
 }) {
+  const isMobile = useIsMobile();
   return (
     <CardTabToolbar>
       <ListToolbar
@@ -50,7 +52,7 @@ export function StructureToolbar({
         toolbar={toolbar}
         defs={defs}
         left={
-          canEdit ? (
+          !isMobile && canEdit ? (
             <Button type="button" onClick={onCreateNode}>
               <FolderPlus data-icon="inline-start" />
               {ui.structure.createNode}
@@ -58,36 +60,39 @@ export function StructureToolbar({
           ) : null
         }
         right={
-          <>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              title={ui.structure.expandAll}
-              aria-label={ui.structure.expandAll}
-              onClick={onExpandAll}
-            >
-              <ChevronsUpDown className="size-3.5" strokeWidth={1.75} />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              title={ui.structure.collapseAll}
-              aria-label={ui.structure.collapseAll}
-              onClick={onCollapseAll}
-            >
-              <ChevronsDownUp className="size-3.5" strokeWidth={1.75} />
-            </Button>
-            <ViewSettings viewKey={STRUCTURE_VIEW_KEY} defs={fields} />
-          </>
+          !isMobile ? (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                title={ui.structure.expandAll}
+                aria-label={ui.structure.expandAll}
+                onClick={onExpandAll}
+              >
+                <ChevronsUpDown className="size-3.5" strokeWidth={1.75} />
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                title={ui.structure.collapseAll}
+                aria-label={ui.structure.collapseAll}
+                onClick={onCollapseAll}
+              >
+                <ChevronsDownUp className="size-3.5" strokeWidth={1.75} />
+              </Button>
+              <ViewSettings viewKey={STRUCTURE_VIEW_KEY} defs={fields} />
+            </>
+          ) : null
         }
       />
     </CardTabToolbar>
   );
 }
 
-/** Пустое состояние структуры: узлов ещё нет — при праве правки первый узел отсюда. */
+/** Пустое состояние структуры: при праве правки на десктопе кнопка «Создать папку» по центру,
+ *  на мобильном создание идёт через единый FAB `+` под правым пальцем (#1283). */
 export function StructureEmpty({
   canEdit = true,
   onCreateNode,
@@ -95,6 +100,7 @@ export function StructureEmpty({
   canEdit?: boolean;
   onCreateNode: () => void;
 }) {
+  const isMobile = useIsMobile();
   return (
     <Empty className="min-h-96 border-0">
       <EmptyMedia variant="icon">
@@ -104,7 +110,7 @@ export function StructureEmpty({
         <EmptyTitle>{ui.structure.empty}</EmptyTitle>
         {canEdit ? <EmptyDescription>{ui.structure.emptyHint}</EmptyDescription> : null}
       </EmptyHeader>
-      {canEdit ? (
+      {canEdit && !isMobile ? (
         <EmptyContent>
           <Button type="button" onClick={onCreateNode}>
             <FolderPlus data-icon="inline-start" />

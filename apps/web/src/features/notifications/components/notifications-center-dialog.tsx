@@ -4,8 +4,10 @@ import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useDebouncedValue } from '../../../shared/lib/use-debounced-value.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { SEGMENTED_ACTIVE_TONAL, SegmentedControl } from '../../../shared/ui/segmented-control.js';
 import {
   flattenNotificationPages,
@@ -35,6 +37,7 @@ const MODE_OPTIONS: ReadonlyArray<{ value: NotificationsFeedMode; label: string 
  * открывается `NotificationReader` со стрелкой «К списку».
  */
 export function NotificationsCenterDialog() {
+  const isMobile = useIsMobile();
   const open = useNotificationDetailStore((s) => s.centerOpen);
   const notificationId = useNotificationDetailStore((s) => s.notificationId);
   const openedFromList = useNotificationDetailStore((s) => s.openedFromList);
@@ -76,6 +79,7 @@ export function NotificationsCenterDialog() {
       }}
     >
       <DialogContent
+        mobileSheet={false}
         showCloseButton={false}
         onEscapeKeyDown={(event) => {
           // Если пользователь открыл ридер из списка Центра, первый Esc
@@ -85,7 +89,11 @@ export function NotificationsCenterDialog() {
             backToList();
           }
         }}
-        className="flex h-[min(78vh,640px)] min-h-[380px] flex-col gap-0 overflow-hidden bg-popover p-0 text-popover-foreground sm:max-w-[740px]"
+        className={cn(
+          'flex h-[min(78vh,640px)] min-h-[380px] flex-col gap-0 overflow-hidden bg-popover p-0 text-popover-foreground sm:max-w-[740px]',
+          isMobile &&
+            'inset-0 top-0 left-0 h-dvh max-h-dvh min-h-0 w-screen max-w-none translate-x-0 translate-y-0 rounded-none border-0 pt-[env(safe-area-inset-top,0px)] pb-[max(var(--keyboard-inset,0px),env(safe-area-inset-bottom,0px))] sm:max-w-none',
+        )}
       >
         <DialogTitle className="sr-only">{ui.notifications.centerTitle}</DialogTitle>
 
@@ -93,8 +101,8 @@ export function NotificationsCenterDialog() {
           <NotificationReader inline />
         ) : (
           <>
-            {/* Шапка Центра: заголовок + счётчик + «Новые/История» + DND + закрыть. */}
-            <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border px-5">
+            {/* Шапка Центра: на десктопе в одну строку, на мобильном (< 768px) — 2 чистых ряда без переполнения (#1283). */}
+            <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-2.5 md:h-14 md:flex-nowrap md:px-5 md:py-0">
               <div className="flex items-center gap-2">
                 <span className="text-base font-semibold text-foreground">
                   {ui.notifications.centerTitle}
@@ -106,17 +114,19 @@ export function NotificationsCenterDialog() {
                 ) : null}
               </div>
 
-              <SegmentedControl
-                value={mode}
-                options={MODE_OPTIONS}
-                onChange={setMode}
-                size="sm"
-                layout="grid"
-                activeClassName={SEGMENTED_ACTIVE_TONAL}
-                ariaLabel={ui.notifications.centerTitle}
-              />
+              <div className="order-3 w-full md:order-2 md:w-auto">
+                <SegmentedControl
+                  value={mode}
+                  options={MODE_OPTIONS}
+                  onChange={setMode}
+                  size="sm"
+                  layout="grid"
+                  activeClassName={SEGMENTED_ACTIVE_TONAL}
+                  ariaLabel={ui.notifications.centerTitle}
+                />
+              </div>
 
-              <div className="ml-auto flex items-center gap-1">
+              <div className="order-2 ml-auto flex items-center gap-1 md:order-3">
                 <NotificationDndPopover />
                 <Button
                   type="button"
@@ -124,6 +134,7 @@ export function NotificationsCenterDialog() {
                   size="icon-sm"
                   aria-label={ui.common.close}
                   onClick={closeCenter}
+                  className="max-md:size-10"
                 >
                   <X className="size-4" strokeWidth={1.75} />
                 </Button>
@@ -132,7 +143,7 @@ export function NotificationsCenterDialog() {
 
             {/* Строка поиска по превью (серверный ?q= с debounce 200 мс):
                 без нижней линии — у поля своя рамка, объединено с полосой вкладок. */}
-            <div className="shrink-0 px-5 pt-3 pb-1">
+            <div className="shrink-0 px-4 pt-3 pb-1 md:px-5">
               <div className="relative flex items-center">
                 <Search
                   className="pointer-events-none absolute left-3 size-4 text-muted-foreground"
@@ -143,7 +154,7 @@ export function NotificationsCenterDialog() {
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder={ui.notifications.searchPlaceholder}
                   aria-label={ui.notifications.searchPlaceholder}
-                  className="h-9 pr-8 pl-9 text-sm"
+                  className="h-11 pr-11 pl-9 text-base md:h-9 md:pr-8 md:text-sm"
                 />
                 {query.length > 0 ? (
                   <Button
@@ -152,7 +163,7 @@ export function NotificationsCenterDialog() {
                     size="icon-sm"
                     aria-label={ui.notifications.searchClear}
                     onClick={() => setQuery('')}
-                    className="absolute right-1 size-7 text-muted-foreground hover:text-foreground"
+                    className="absolute right-1 size-9 text-muted-foreground hover:text-foreground md:size-7"
                   >
                     <X className="size-3.5" strokeWidth={1.75} />
                   </Button>

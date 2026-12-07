@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorCode, errorMessages } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { useReplaceTopCard } from '../../../app/shell/use-card-stack.js';
 import { ApiError } from '../../../shared/api-client.js';
 import { useReadEntityNotifications } from '../../../shared/api/read-entity-notifications.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import type {
   CardTabHostContext,
   CardTabRelatedTask,
@@ -30,6 +30,7 @@ import { DRAWER_WIDTH_TRANSITION } from '../../../shared/ui/panel/drawer-motion.
 import { useElementWidth } from '../../../shared/ui/use-element-width.js';
 import { useTaskDetail, useTaskRelations } from '../api/tasks-api.js';
 import { useBranchWidth } from '../lib/use-branch-width.js';
+import { useTaskBranchNav } from '../lib/use-task-branch-nav.js';
 import { useTaskCardLayout } from '../lib/task-card-type-layout.js';
 import { fileTabId, type TaskTabId } from '../lib/task-tabs.js';
 import { useTaskTabs } from '../lib/use-task-tabs.js';
@@ -38,6 +39,7 @@ import { TaskBranchDrawer } from './task-branch-drawer.js';
 import { TaskCardDataPanel } from './task-card-data-panel.js';
 import { TaskCardSideTabs } from './task-card-side-tabs.js';
 import { TaskCardSkeleton } from './task-card-skeleton.js';
+import { MobileTaskCard } from './mobile-task-card.js';
 // Побочный эффект: регистрация превью ссылки на задачу в чате (#645).
 import './task-link-preview.js';
 
@@ -56,16 +58,22 @@ const ABOUT_W = 360;
  * областями без ремаунта (зум/скролл живы).
  */
 export function TaskCard({ taskId }: { taskId: string }) {
+  const isMobile = useIsMobile();
   const { data: task, isLoading, error } = useTaskDetail(taskId);
   const { data: relationsPage } = useTaskRelations(taskId);
   useReadEntityNotifications('task', taskId);
   const { data: conversation } = useTaskConversation(taskId);
-  const [branchOpen, setBranchOpen] = useState(false);
-  const [branchMounted, setBranchMounted] = useState(false);
   const { tabs, openFile, closeFile, activateTab } = useTaskTabs(taskId);
-  const replaceTopCard = useReplaceTopCard();
-  const [rootId] = useState(taskId);
-  const [history, setHistory] = useState<string[]>([]);
+  const {
+    rootId,
+    history,
+    branchOpen,
+    branchMounted,
+    navigateInCard,
+    navigateBack,
+    closeBranch,
+    toggleBranch,
+  } = useTaskBranchNav(taskId);
 
   const relatedTasks: CardTabRelatedTask[] | undefined = useMemo(
     () =>
@@ -97,26 +105,6 @@ export function TaskCard({ taskId }: { taskId: string }) {
     [sourceTabs.runtimeIds],
   );
 
-  const navigateInCard = useCallback(
-    (id: string) => {
-      if (id === taskId) return;
-      setHistory((h) => [...h, taskId]);
-      setBranchMounted(true);
-      setBranchOpen(true);
-      replaceTopCard({ kind: 'task', id });
-    },
-    [taskId, replaceTopCard],
-  );
-
-  const navigateBack = useCallback(() => {
-    setHistory((h) => {
-      const prev = h[h.length - 1];
-      if (!prev) return h;
-      replaceTopCard({ kind: 'task', id: prev });
-      return h.slice(0, -1);
-    });
-  }, [replaceTopCard]);
-
   const rowRef = useRef<HTMLDivElement>(null);
   const branchRef = useRef<HTMLDivElement>(null);
   const dataRef = useRef<HTMLDivElement>(null);
@@ -133,7 +121,6 @@ export function TaskCard({ taskId }: { taskId: string }) {
   const animateWidth = panelExpanded && rowWidth > 0;
   const branch = useBranchWidth({ rowRef, branchRef, chatRef: noChatRef });
   const [dataDragging, setDataDragging] = useState(false);
-  const closeBranch = useCallback(() => setBranchOpen(false), []);
   const fileTabs = tabs.files.map((file) => fileTabId(file.fileId));
   const cardTabs = useCardTabs({
     kind: 'task',
@@ -201,6 +188,39 @@ export function TaskCard({ taskId }: { taskId: string }) {
   const showChat = layout.blockVisible('chat');
   const showBranch = layout.blockVisible('subtasks') || layout.blockVisible('relations');
 
+  // Мобильная одноколоночная раскладка карточки задачи (< 768px, #1283).
+  if (isMobile) {
+    return (
+      <MobileTaskCard
+        task={task}
+        taskId={taskId}
+        rootId={rootId}
+        layout={layout}
+        showChat={showChat}
+        showBranch={showBranch}
+        canBack={history.length > 0}
+        onNavigateInCard={navigateInCard}
+        onNavigateBack={navigateBack}
+        tabHost={tabHost}
+        sourceTabs={sourceTabs}
+        relatedTasks={relatedTasks ?? []}
+        tabs={tabs}
+        conversation={conversation}
+        cardTabsState={state}
+        collapsedGroupId={solved.collapsedGroupId}
+        rowWidth={rowWidth}
+        onCardTabsStateChange={cardTabs.setState}
+        onSplitTab={cardTabs.splitIntoTwo}
+        onGroupWidthsChange={cardTabs.setGroupWidths}
+        onActivateTab={(tab: TaskTabId) => activateTab(tab)}
+        onOpenFile={openFile}
+        onCloseFile={closeFile}
+        onAddCustomTab={cardTabs.addCustomTab}
+        onRemoveCustomTab={cardTabs.removeCustomTab}
+      />
+    );
+  }
+
   return (
     <ViewerHostProvider open={openFile}>
       <div className="flex h-full min-w-0">
@@ -245,10 +265,7 @@ export function TaskCard({ taskId }: { taskId: string }) {
               onOpenSubtask={navigateInCard}
               showBranch={showBranch}
               branchOpen={branchOpen}
-              onToggleBranch={() => {
-                setBranchMounted(true);
-                setBranchOpen((v) => !v);
-              }}
+              onToggleBranch={toggleBranch}
             />
             <CardDataSplitter
               dataRef={dataRef}

@@ -5,6 +5,8 @@ import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
+import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
 import { PortfolioCreateField } from './portfolio-create-field.js';
 import { PortfolioFoldersList } from './portfolio-folders-list.js';
 import {
@@ -59,6 +61,7 @@ export function PortfolioMenu({
   onRename,
   onDelete,
 }: PortfolioMenuProps) {
+  const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
 
@@ -84,27 +87,88 @@ export function PortfolioMenu({
       ? ui.projects.portfoliosTitle
       : folderLabel(tree, selection, { all: allLabel, none: ui.projects.portfolioNone });
 
+  const hasSelection = selection !== tree.all.id;
+  const triggerButton = (
+    <button
+      type="button"
+      aria-label={`${ui.projects.portfoliosTitle}: ${triggerLabel}`}
+      aria-expanded={open}
+      title={triggerLabel}
+      onClick={isMobile ? () => setOpen(true) : undefined}
+      className={cn(
+        'flex min-w-0 shrink-0 items-center whitespace-nowrap transition-colors focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30',
+        isMobile
+          ? cn(
+              'h-10 max-w-full gap-1.5 rounded-xl border px-3 text-sm font-medium',
+              hasSelection
+                ? 'border-primary/40 bg-primary/10 text-primary'
+                : 'border-input bg-card text-foreground active:bg-accent',
+            )
+          : 'h-8 gap-1.5 rounded-lg border border-input px-2.5 text-sm text-muted-foreground hover:bg-accent/40 hover:text-foreground',
+      )}
+    >
+      <FolderTree className={cn('shrink-0', isMobile ? 'size-4' : 'size-3.5')} aria-hidden />
+      <span className={cn('min-w-0 truncate', !isMobile && 'max-w-52')}>{triggerLabel}</span>
+      <ChevronDown
+        className={cn('size-3.5 shrink-0 transition-transform duration-150', open && 'rotate-180')}
+        aria-hidden
+      />
+    </button>
+  );
+
+  const listBody = (
+    <>
+      {creating ? (
+        <div className="border-b border-border/60 p-2">
+          <PortfolioCreateField
+            onCancel={() => setCreating(false)}
+            onSubmit={(name) => {
+              onCreate(name);
+              setCreating(false);
+              setOpen(false);
+            }}
+          />
+        </div>
+      ) : null}
+
+      <PortfolioFoldersList
+        tree={tree}
+        selection={selection}
+        allLabel={allLabel}
+        canManage={canManage}
+        onSelect={selectFolder}
+        onRename={setupFolder(onRename)}
+        onDelete={setupFolder(onDelete)}
+      />
+    </>
+  );
+
+  if (isMobile) {
+    return (
+      <>
+        {triggerButton}
+        <AdaptiveSheet open={open} onOpenChange={setOpen} title={ui.mobile.sheet.portfolioTitle}>
+          <div className="p-2">
+            {canCreate && !creating ? (
+              <button
+                type="button"
+                onClick={() => setCreating(true)}
+                className="mb-1 flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-primary transition-colors active:bg-accent"
+              >
+                <Plus className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+                <span>{ui.projects.portfolioCreate}</span>
+              </button>
+            ) : null}
+            {listBody}
+          </div>
+        </AdaptiveSheet>
+      </>
+    );
+  }
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={`${ui.projects.portfoliosTitle}: ${triggerLabel}`}
-          aria-expanded={open}
-          title={triggerLabel}
-          className="flex h-8 min-w-0 shrink-0 items-center gap-1.5 rounded-lg border border-input px-2.5 text-sm text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30"
-        >
-          <FolderTree className="size-3.5 shrink-0" aria-hidden />
-          <span className="max-w-52 truncate">{triggerLabel}</span>
-          <ChevronDown
-            className={cn(
-              'size-3.5 shrink-0 transition-transform duration-150',
-              open && 'rotate-180',
-            )}
-            aria-hidden
-          />
-        </button>
-      </PopoverTrigger>
+      <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
       <PopoverContent
         align="start"
         sideOffset={6}
@@ -135,29 +199,7 @@ export function PortfolioMenu({
             </button>
           ) : null}
         </div>
-
-        {creating ? (
-          <div className="border-b border-border/60 p-1">
-            <PortfolioCreateField
-              onCancel={() => setCreating(false)}
-              onSubmit={(name) => {
-                onCreate(name);
-                setCreating(false);
-                setOpen(false);
-              }}
-            />
-          </div>
-        ) : null}
-
-        <PortfolioFoldersList
-          tree={tree}
-          selection={selection}
-          allLabel={allLabel}
-          canManage={canManage}
-          onSelect={selectFolder}
-          onRename={setupFolder(onRename)}
-          onDelete={setupFolder(onDelete)}
-        />
+        {listBody}
       </PopoverContent>
     </Popover>
   );

@@ -168,6 +168,12 @@ services:
       RERANKER_API_KEY: ${RERANKER_API_KEY:-}
       RERANKER_MODEL: ${RERANKER_MODEL:-bge-reranker-v2-m3-Q8_0}
       RERANKER_TIMEOUT_MS: ${RERANKER_TIMEOUT_MS:-6000}
+      # Web Push уведомления (iOS/Android PWA, #1283): выключены по умолчанию (I11).
+      WEB_PUSH_ENABLED: ${WEB_PUSH_ENABLED:-false}
+      WEB_PUSH_VAPID_PUBLIC_KEY: ${WEB_PUSH_VAPID_PUBLIC_KEY:-}
+      WEB_PUSH_VAPID_PRIVATE_KEY: ${WEB_PUSH_VAPID_PRIVATE_KEY:-}
+      WEB_PUSH_VAPID_SUBJECT: ${WEB_PUSH_VAPID_SUBJECT:-}
+      WEB_PUSH_PUBLIC_ORIGIN: ${WEB_PUSH_PUBLIC_ORIGIN:-}
     ports:
       # 127.0.0.1: api/gateway доступны хосту (k6, dev-таргет) и nginx web-контейнера
       # по внутренней сети; в LAN не торчат (аудит #123, вердикт 27.09).

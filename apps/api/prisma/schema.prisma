@@ -1169,6 +1169,27 @@ model NotificationSetting {
   @@map("notification_settings")
 }
 
+/// Подписки устройств на Web Push (#1283, RFC 8030 + VAPID).
+/// Plain UUID `userId` (I3: users — ядро auth); `endpoint` уникален и при
+/// перелогине на том же устройстве перепривязывается к новому пользователю.
+model PushSubscription {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  /// URL push-сервиса (Apple APNs / Google FCM / Mozilla autopush), только https://.
+  endpoint  String   @unique
+  /// Публичный ECDH-ключ браузера (base64url, RFC 8291).
+  p256dh    String
+  /// Секрет аутентификации браузера (base64url, RFC 8291).
+  auth      String
+  /// Короткая подпись устройства («iPhone · Safari», «Android · Chrome»).
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
 /// Личные настройки интерфейса сотрудника (#745): навигация и раскладка
 /// карточек. Одна строка на пользователя, `data` — валидированный
 /// `UiPreferences` (JSONB), формат — packages/contracts. Plain UUID без FK

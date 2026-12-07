@@ -236,7 +236,7 @@ export function TransitionWindow({
             submit();
           }
         }}
-        className="flex max-h-[90vh] max-w-[640px] flex-col gap-4 overflow-hidden rounded-[14px] p-5 sm:max-w-[640px]"
+        className="flex max-h-[90dvh] max-w-[calc(100vw-1rem)] flex-col gap-4 overflow-hidden rounded-[14px] p-4 sm:max-w-[640px] sm:p-5"
       >
         <DialogHeader className="shrink-0">
           <DialogTitle>{title ?? (transition.form?.title || transition.name)}</DialogTitle>

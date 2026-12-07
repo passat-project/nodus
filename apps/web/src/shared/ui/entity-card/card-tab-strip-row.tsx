@@ -1,6 +1,7 @@
 import type { KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
 
+import { useIsMobile } from '../../lib/use-mobile.js';
 import type { CardTabGroup } from './card-tabs-model.js';
 import { CardTabStrip, type CardTabDef } from './card-tab-strip.js';
 
@@ -55,6 +56,7 @@ export function CardTabStripRow({
   registerGroup: (groupId: string, el: HTMLDivElement | null) => void;
   registerStrip: (groupId: string, el: HTMLDivElement | null) => void;
 }) {
+  const isMobile = useIsMobile();
   return (
     <div className="flex h-10 shrink-0 border-b border-border bg-card">
       {groups.map((group, index) => (
@@ -80,7 +82,7 @@ export function CardTabStripRow({
             onClose={onCloseTab}
             trailing={trailing(group)}
             actions={
-              index === groups.length - 1 && layoutButton ? (
+              index === groups.length - 1 && layoutButton && !isMobile ? (
                 <>
                   {layoutButton}
                   {actions(group, tabById.get(group.active))}
@@ -89,7 +91,7 @@ export function CardTabStripRow({
                 actions(group, tabById.get(group.active))
               )
             }
-            hint={index === groups.length - 1 ? hint : null}
+            hint={index === groups.length - 1 && !isMobile ? hint : null}
             groupId={group.id}
             draggingTabId={draggingTabId}
             onTabPointerDown={(tabId, event) => onTabPointerDown(group.id, tabId, event)}

@@ -8,6 +8,7 @@ import { ChatPortsModule } from '../chat/chat-ports.module.js';
 import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
+import { DispatchBatchWebPushHandler } from './events/dispatch-batch-web-push.handler.js';
 import { DispatchHandler } from './events/dispatch.handler.js';
 import { ChatMemberRemovedNotifyHandler } from './events/chat-member-removed.handler.js';
 import { LetterDeletedNotifyHandler } from './events/letter-deleted.handler.js';
@@ -52,6 +53,18 @@ import { NotificationsService } from './notifications.service.js';
 import { BackgroundRetentionJob } from './retention.job.js';
 import { UrgentRepeatQueue } from './urgent-repeat.queue.js';
 import { UrgentRepeatWorker } from './urgent-repeat.worker.js';
+import {
+  PushRevokeOnDeactivatedHandler,
+  PushRevokeOnPasswordChangedHandler,
+  PushRevokeOnPasswordResetHandler,
+  PushRevokeOnSessionsRevokedHandler,
+} from './events/push-revoke.handler.js';
+import { WebPushController } from './web-push.controller.js';
+import { WebPushPrivacyService } from './web-push-privacy.service.js';
+import { WebPushQueue } from './web-push.queue.js';
+import { WebPushRepository } from './web-push.repository.js';
+import { WebPushService } from './web-push.service.js';
+import { WebPushWorker } from './web-push.worker.js';
 
 /**
  * Модуль notifications (#100, ADR-0016; приоритеты — ADR-0017): журнал
@@ -65,7 +78,7 @@ import { UrgentRepeatWorker } from './urgent-repeat.worker.js';
  */
 @Module({
   imports: [ChatPortsModule, TasksPortsModule, CorrespondencePortsModule, ProjectsPortsModule],
-  controllers: [NotificationsController],
+  controllers: [NotificationsController, WebPushController],
   providers: [
     // Профили сотрудников: read-порт ADR-0012 (users — core-shared); провайдер
     // объявляется каждым модулем-потребителем (прецедент ChatModule).
@@ -77,6 +90,15 @@ import { UrgentRepeatWorker } from './urgent-repeat.worker.js';
     { provide: ROLE_MEMBERSHIP_READER, useClass: RoleMembershipProvider },
     NotificationsRepository,
     NotificationsService,
+    WebPushRepository,
+    WebPushPrivacyService,
+    WebPushService,
+    WebPushQueue,
+    WebPushWorker,
+    PushRevokeOnDeactivatedHandler,
+    PushRevokeOnSessionsRevokedHandler,
+    PushRevokeOnPasswordResetHandler,
+    PushRevokeOnPasswordChangedHandler,
     MessageSentHandler,
     MessageEditedHandler,
     MessageDeletedHandler,
@@ -94,6 +116,7 @@ import { UrgentRepeatWorker } from './urgent-repeat.worker.js';
     MessageReadHandler,
     ReactionAddedHandler,
     DispatchHandler,
+    DispatchBatchWebPushHandler,
     // Задачи (#37): назначение/выполнение/возврат/просрочка — по событиям task.*.
     TaskNotificationWriter,
     TaskCreatedNotifyHandler,

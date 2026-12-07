@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import { ErrorCode, errorMessages, ui } from '@nodus/contracts';
 import type { InvitationCreated } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { DialogFooter } from '@nodus/ui/components/dialog';
 import { Field, FieldGroup, FieldLabel } from '@nodus/ui/components/field';
 import { Input } from '@nodus/ui/components/input';
 
 import { ApiError } from '../../../shared/api-client.js';
 import { toastApiError } from '../../../shared/api/error-toast.js';
 import { useDepartmentsList } from '../../../shared/api/departments-list.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { DateTimePicker } from '../../../shared/ui/date-time-picker.js';
 import { localDateStr, parseIsoDate } from '../../../shared/ui/date-time-grid.js';
 import { useCreateInvitation, usePositions } from '../api/directory-api.js';
@@ -72,6 +74,7 @@ export function InviteDialogForm({
   onCreated: (created: InvitationCreated) => void;
   onClose: () => void;
 }) {
+  const isMobile = useIsMobile();
   const departments = useDepartmentsList();
   const positions = usePositions('management');
   const create = useCreateInvitation();
@@ -129,149 +132,155 @@ export function InviteDialogForm({
   return (
     <form
       noValidate
-      className="flex flex-col gap-4 pt-2"
+      className="flex min-h-0 flex-1 flex-col gap-4 pt-2"
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
       }}
     >
-      <FieldGroup>
-        <div className="grid grid-cols-2 gap-3">
-          <Field data-invalid={errors.lastName ? true : undefined}>
-            <FieldLabel htmlFor="invite-last-name">{ui.employees.inviteLastName}</FieldLabel>
+      <div data-mobile-form-body="" className="min-h-0 flex-1 overflow-y-auto">
+        <FieldGroup>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field data-invalid={errors.lastName ? true : undefined}>
+              <FieldLabel htmlFor="invite-last-name">{ui.employees.inviteLastName}</FieldLabel>
+              <Input
+                id="invite-last-name"
+                autoFocus={!isMobile}
+                value={lastName}
+                aria-invalid={errors.lastName ? true : undefined}
+                onChange={(e) => {
+                  setLastName(e.target.value);
+                  clearError('lastName');
+                }}
+              />
+              {errors.lastName ? (
+                <p className="text-xs text-destructive">{errors.lastName}</p>
+              ) : null}
+            </Field>
+            <Field data-invalid={errors.firstName ? true : undefined}>
+              <FieldLabel htmlFor="invite-first-name">{ui.employees.inviteFirstName}</FieldLabel>
+              <Input
+                id="invite-first-name"
+                value={firstName}
+                aria-invalid={errors.firstName ? true : undefined}
+                onChange={(e) => {
+                  setFirstName(e.target.value);
+                  clearError('firstName');
+                }}
+              />
+              {errors.firstName ? (
+                <p className="text-xs text-destructive">{errors.firstName}</p>
+              ) : null}
+            </Field>
+          </div>
+          <Field>
+            <FieldLabel htmlFor="invite-middle-name">{ui.employees.inviteMiddleName}</FieldLabel>
             <Input
-              id="invite-last-name"
-              autoFocus
-              value={lastName}
-              aria-invalid={errors.lastName ? true : undefined}
-              onChange={(e) => {
-                setLastName(e.target.value);
-                clearError('lastName');
-              }}
+              id="invite-middle-name"
+              value={middleName}
+              onChange={(e) => setMiddleName(e.target.value)}
             />
-            {errors.lastName ? <p className="text-xs text-destructive">{errors.lastName}</p> : null}
           </Field>
-          <Field data-invalid={errors.firstName ? true : undefined}>
-            <FieldLabel htmlFor="invite-first-name">{ui.employees.inviteFirstName}</FieldLabel>
+          <Field data-invalid={errors.email ? true : undefined}>
+            <FieldLabel htmlFor="invite-email">{ui.employees.inviteEmail}</FieldLabel>
             <Input
-              id="invite-first-name"
-              value={firstName}
-              aria-invalid={errors.firstName ? true : undefined}
+              id="invite-email"
+              type="email"
+              placeholder={ui.employees.inviteEmailPlaceholder}
+              value={email}
+              aria-invalid={errors.email ? true : undefined}
               onChange={(e) => {
-                setFirstName(e.target.value);
-                clearError('firstName');
+                setEmail(e.target.value);
+                clearError('email');
               }}
             />
-            {errors.firstName ? (
-              <p className="text-xs text-destructive">{errors.firstName}</p>
+            {errors.email ? <p className="text-xs text-destructive">{errors.email}</p> : null}
+          </Field>
+          <Field data-invalid={errors.positionId ? true : undefined}>
+            <FieldLabel>{ui.employees.invitePosition}</FieldLabel>
+            <ReferenceCombobox
+              value={positionId}
+              onChange={(id) => {
+                setPositionId(id);
+                clearError('positionId');
+              }}
+              options={(positions.data ?? []).map((position) => ({
+                id: position.id,
+                label: position.name,
+              }))}
+              ariaLabel={ui.employees.invitePosition}
+              allowClear={false}
+            />
+            {errors.positionId ? (
+              <p className="text-xs text-destructive">{errors.positionId}</p>
             ) : null}
           </Field>
-        </div>
-        <Field>
-          <FieldLabel htmlFor="invite-middle-name">{ui.employees.inviteMiddleName}</FieldLabel>
-          <Input
-            id="invite-middle-name"
-            value={middleName}
-            onChange={(e) => setMiddleName(e.target.value)}
-          />
-        </Field>
-        <Field data-invalid={errors.email ? true : undefined}>
-          <FieldLabel htmlFor="invite-email">{ui.employees.inviteEmail}</FieldLabel>
-          <Input
-            id="invite-email"
-            type="email"
-            placeholder={ui.employees.inviteEmailPlaceholder}
-            value={email}
-            aria-invalid={errors.email ? true : undefined}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              clearError('email');
-            }}
-          />
-          {errors.email ? <p className="text-xs text-destructive">{errors.email}</p> : null}
-        </Field>
-        <Field data-invalid={errors.positionId ? true : undefined}>
-          <FieldLabel>{ui.employees.invitePosition}</FieldLabel>
-          <ReferenceCombobox
-            value={positionId}
-            onChange={(id) => {
-              setPositionId(id);
-              clearError('positionId');
-            }}
-            options={(positions.data ?? []).map((position) => ({
-              id: position.id,
-              label: position.name,
-            }))}
-            ariaLabel={ui.employees.invitePosition}
-            allowClear={false}
-          />
-          {errors.positionId ? (
-            <p className="text-xs text-destructive">{errors.positionId}</p>
-          ) : null}
-        </Field>
-        <Field data-invalid={errors.departmentId ? true : undefined}>
-          <FieldLabel>{ui.employees.inviteDepartment}</FieldLabel>
-          <ReferenceCombobox
-            value={departmentId}
-            onChange={(id) => {
-              setDepartmentId(id);
-              clearError('departmentId');
-            }}
-            options={departments
-              .filter((department) => department.isActive)
-              .map((department) => ({ id: department.id, label: department.name }))}
-            ariaLabel={ui.employees.inviteDepartment}
-            allowClear={false}
-          />
-          {errors.departmentId ? (
-            <p className="text-xs text-destructive">{errors.departmentId}</p>
-          ) : null}
-        </Field>
-        {/* HR-поля необязательны и правятся только администратором (#101). */}
-        <div className="grid grid-cols-2 gap-3">
-          <Field data-invalid={errors.workRate ? true : undefined}>
-            <FieldLabel htmlFor="invite-work-rate">{ui.employees.fieldWorkRate}</FieldLabel>
-            <Input
-              id="invite-work-rate"
-              type="number"
-              min={0}
-              max={2}
-              step={0.25}
-              value={workRate}
-              aria-invalid={errors.workRate ? true : undefined}
-              onChange={(e) => {
-                setWorkRate(e.target.value);
-                clearError('workRate');
+          <Field data-invalid={errors.departmentId ? true : undefined}>
+            <FieldLabel>{ui.employees.inviteDepartment}</FieldLabel>
+            <ReferenceCombobox
+              value={departmentId}
+              onChange={(id) => {
+                setDepartmentId(id);
+                clearError('departmentId');
               }}
+              options={departments
+                .filter((department) => department.isActive)
+                .map((department) => ({ id: department.id, label: department.name }))}
+              ariaLabel={ui.employees.inviteDepartment}
+              allowClear={false}
             />
-            {errors.workRate ? <p className="text-xs text-destructive">{errors.workRate}</p> : null}
+            {errors.departmentId ? (
+              <p className="text-xs text-destructive">{errors.departmentId}</p>
+            ) : null}
           </Field>
-          <Field data-invalid={errors.hiredAt ? true : undefined}>
-            <FieldLabel>{ui.employees.fieldHiredAt}</FieldLabel>
-            <DateTimePicker
-              value={parseIsoDate(hiredAt)}
-              onChange={(date) => {
-                setHiredAt(date ? localDateStr(date) : '');
-                clearError('hiredAt');
-              }}
-              ariaLabel={ui.employees.fieldHiredAt}
-              placeholder={ui.common.notSet}
-              withTime={false}
-              format="full"
-            />
-            {errors.hiredAt ? <p className="text-xs text-destructive">{errors.hiredAt}</p> : null}
-          </Field>
-        </div>
-      </FieldGroup>
+          {/* HR-поля необязательны и правятся только администратором (#101). */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field data-invalid={errors.workRate ? true : undefined}>
+              <FieldLabel htmlFor="invite-work-rate">{ui.employees.fieldWorkRate}</FieldLabel>
+              <Input
+                id="invite-work-rate"
+                type="number"
+                min={0}
+                max={2}
+                step={0.25}
+                value={workRate}
+                aria-invalid={errors.workRate ? true : undefined}
+                onChange={(e) => {
+                  setWorkRate(e.target.value);
+                  clearError('workRate');
+                }}
+              />
+              {errors.workRate ? (
+                <p className="text-xs text-destructive">{errors.workRate}</p>
+              ) : null}
+            </Field>
+            <Field data-invalid={errors.hiredAt ? true : undefined}>
+              <FieldLabel>{ui.employees.fieldHiredAt}</FieldLabel>
+              <DateTimePicker
+                value={parseIsoDate(hiredAt)}
+                onChange={(date) => {
+                  setHiredAt(date ? localDateStr(date) : '');
+                  clearError('hiredAt');
+                }}
+                ariaLabel={ui.employees.fieldHiredAt}
+                placeholder={ui.common.notSet}
+                withTime={false}
+                format="full"
+              />
+              {errors.hiredAt ? <p className="text-xs text-destructive">{errors.hiredAt}</p> : null}
+            </Field>
+          </div>
+        </FieldGroup>
+      </div>
 
-      <div className="flex justify-end gap-2">
+      <DialogFooter>
         <Button type="button" variant="ghost" onClick={onClose}>
           {ui.common.cancel}
         </Button>
         <Button type="submit" disabled={!complete || create.isPending}>
           {ui.employees.inviteSubmit}
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }

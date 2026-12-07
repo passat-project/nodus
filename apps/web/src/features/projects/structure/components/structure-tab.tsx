@@ -11,6 +11,7 @@ import { subscribeProjectFolderFocus } from '../../../../shared/lib/card-bridge.
 import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { allowedNodeKinds } from '@nodus/contracts';
 import { useAuthStore } from '../../../../shared/auth-store.js';
+import { useIsMobile } from '../../../../shared/lib/use-mobile.js';
 import { projectsKeys, useProjectTypes } from '../../../../shared/api/projects-list.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { useCustomFieldFilterDefs } from '../../../../shared/custom-fields/filter-defs.js';
@@ -23,6 +24,7 @@ import {
   useTaskMovePreview,
 } from '../../../../shared/custom-fields/formula/formula-move-preview.js';
 import { openTaskCreate } from '../../../../shared/tasks/task-create-store.js';
+import { MobileFab } from '../../../../shared/ui/mobile-fab.js';
 import { EdgeHints } from '../../../../shared/ui/board/board-scroller.js';
 import { useBoardEdgeScroll } from '../../../../shared/ui/board/use-board-edge-scroll.js';
 import { uiPx } from '../../../../shared/ui/ui-scale.js';
@@ -71,6 +73,7 @@ export function StructureTab({
   canManage: boolean;
   readOnly: boolean;
 }) {
+  const isMobile = useIsMobile();
   const queryClient = useQueryClient();
   const openCard = useOpenCard();
   const permissions = useAuthStore((s) => s.user?.permissions);
@@ -133,6 +136,7 @@ export function StructureTab({
       if (!canEdit) return;
       moveTasks(taskIds, nodeId);
     },
+    disabled: isMobile,
   });
   const edge = useBoardEdgeScroll(containerRef, {
     pan: false,
@@ -264,17 +268,19 @@ export function StructureTab({
   const target = dnd.dropTarget;
 
   return (
-    <div className="flex h-full">
+    <div className="relative flex h-full">
       <div className="flex min-w-0 flex-1 flex-col">
-        <StructureToolbar
-          toolbar={model.toolbar}
-          defs={filterDefs}
-          fields={model.fields}
-          canEdit={canEdit}
-          onCreateNode={() => setDialog({ kind: 'create', parent: null })}
-          onExpandAll={() => model.setCollapsed(new Set())}
-          onCollapseAll={() => model.setCollapsed(new Set(model.branchIds))}
-        />
+        {!isMobile || model.nodes.length > 0 ? (
+          <StructureToolbar
+            toolbar={model.toolbar}
+            defs={filterDefs}
+            fields={model.fields}
+            canEdit={canEdit}
+            onCreateNode={() => setDialog({ kind: 'create', parent: null })}
+            onExpandAll={() => model.setCollapsed(new Set())}
+            onCollapseAll={() => model.setCollapsed(new Set(model.branchIds))}
+          />
+        ) : null}
         <DndContext {...dnd.context}>
           <div
             className="relative min-h-0 flex-1"
@@ -328,7 +334,12 @@ export function StructureTab({
                     actions={actions}
                     canEdit={canEdit}
                     onToggleBranch={toggleBranch}
-                    onSelectNode={setActiveNodeId}
+                    onSelectNode={(id) => {
+                      setActiveNodeId(id);
+                      // На телефоне нет ПКМ-меню: тап по папке сразу открывает полноэкранную
+                      // панель свойств с показателями и кнопками действий папки (#865, #1283).
+                      if (isMobile) setPropertiesId(id);
+                    }}
                     activeNodeId={activeNodeId}
                     onToggleNoNode={() => model.setNoNodeCollapsed((prev) => !prev)}
                     onOpenTask={(id, anchor) =>
@@ -378,6 +389,12 @@ export function StructureTab({
         <FormulaMovePreviewDialog {...gate.dialogProps} />
         {folderActionRunner.dialog}
       </div>
+      {isMobile && canEdit && !propertiesNode ? (
+        <MobileFab
+          label={ui.structure.createNode}
+          onClick={() => setDialog({ kind: 'create', parent: null })}
+        />
+      ) : null}
       <NodePropertiesPanel
         projectId={projectId}
         node={propertiesNode}

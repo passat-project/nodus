@@ -5,6 +5,7 @@ import { Dialog as DialogPrimitive } from 'radix-ui';
 
 import { cn } from '#lib/utils';
 import { Button } from '#components/button';
+import { useMobileSheetMode } from '#lib/use-mobile-sheet';
 import { XIcon } from 'lucide-react';
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
@@ -45,9 +46,12 @@ function DialogContent({
   showCloseButton = true,
   overlay = true,
   animateOpen = true,
+  mobileSheet = true,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean;
+  /** Телефон (#1283): окно — нижний лист с действиями у края. `false` — своя раскладка. */
+  mobileSheet?: boolean;
   /** Затемняющий задник окна. `false` — окно ПОВЕРХ окна (вложенный лист:
    *  родительское окно остаётся читаемым, второй blur его не съедает). */
   overlay?: boolean;
@@ -62,6 +66,9 @@ function DialogContent({
   // название, URL) — поля и футер уезжают за max-width карточки (#615, тот же
   // класс, что #277). С minmax(0,1fr) длинный текст ужимается и обрезается
   // своим truncate, а не распирает окно.
+  const isMobileViewport = useMobileSheetMode();
+  const mobile = isMobileViewport && mobileSheet;
+  const { onOpenAutoFocus, ...restProps } = props;
   return (
     <DialogPortal>
       {overlay ? <DialogOverlay /> : null}
@@ -77,11 +84,25 @@ function DialogContent({
           animateOpen && 'data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95',
           className,
         )}
-        {...props}
+        onOpenAutoFocus={
+          onOpenAutoFocus ??
+          (isMobileViewport
+            ? (e) => {
+                // На телефоне не выкидываем клавиатуру во время анимации открытия формы (включая
+                // окна с `mobileSheet={false}` вроде создания задачи) — фокус на лист, ввод по тапу (#1283).
+                e.preventDefault();
+                if (e.currentTarget instanceof HTMLElement) {
+                  e.currentTarget.focus({ preventScroll: true });
+                }
+              }
+            : undefined)
+        }
+        {...restProps}
+        data-mobile-form={mobile ? '' : undefined}
       >
         {children}
-        {showCloseButton && (
-          <DialogPrimitive.Close data-slot="dialog-close" asChild>
+        {showCloseButton && !mobile && (
+          <DialogPrimitive.Close data-slot="dialog-close" data-dialog-close-x="" asChild>
             <Button variant="ghost" className="absolute top-2 right-2" size="icon-sm">
               <XIcon />
               <span className="sr-only">Close</span>

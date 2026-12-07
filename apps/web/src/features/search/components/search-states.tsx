@@ -165,8 +165,8 @@ export function SearchFooter({
   hasQuery: boolean;
 }) {
   return (
-    <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-border/60 bg-muted/15 px-5 py-2.5 text-[11.5px] text-muted-foreground">
-      <div className="flex flex-wrap items-center gap-3.5">
+    <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-border/60 bg-muted/15 px-4 py-2.5 text-[11.5px] text-muted-foreground md:px-5">
+      <div className="hidden flex-wrap items-center gap-3.5 md:flex">
         <span className="inline-flex items-center gap-1.5">
           <kbd className="rounded border border-border bg-card px-1.5 py-0.5 font-mono text-[10px] leading-none">
             ↑↓

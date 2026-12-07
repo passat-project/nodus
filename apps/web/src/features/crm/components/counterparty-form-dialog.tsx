@@ -2,10 +2,18 @@ import { useState, type ReactNode } from 'react';
 import type { CounterpartyListItem } from '@nodus/contracts';
 import { normalizeUnp, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { useCreateCounterparty } from '../../../shared/counterparties/mutations.js';
 import { useSimilarCounterparties } from '../../../shared/counterparties/queries.js';
 import { useUpdateCounterparty } from '../api/counterparty-edit.js';
@@ -63,6 +71,7 @@ export function CounterpartyFormDialog({
   /** Что правим (карточка или строка реестра); null — создание. */
   target?: CounterpartyEditTarget | null;
 }) {
+  const isMobile = useIsMobile();
   const create = useCreateCounterparty();
   const update = useUpdateCounterparty(target?.id ?? '');
   const openCard = useOpenCard();
@@ -124,20 +133,22 @@ export function CounterpartyFormDialog({
         showCloseButton={false}
         onInteractOutside={(e) => e.preventDefault()}
       >
-        <DialogTitle className="text-base font-semibold text-foreground">
-          {target ? ui.counterparties.editTitle : ui.counterparties.create}
-        </DialogTitle>
-        <div className="mt-2 flex flex-col gap-3">
+        <DialogHeader>
+          <DialogTitle className="text-base font-semibold text-foreground">
+            {target ? ui.counterparties.editTitle : ui.counterparties.create}
+          </DialogTitle>
+        </DialogHeader>
+        <div data-mobile-form-body="" className="mt-2 flex flex-col gap-3">
           <Field label={ui.counterparties.fieldFullName}>
             <Input
-              autoFocus
+              autoFocus={!isMobile}
               value={draft.fullName}
               onChange={(e) => set('fullName')(e.target.value)}
               placeholder={ui.counterparties.fullNamePlaceholder}
               className="h-8 text-sm"
             />
           </Field>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label={ui.counterparties.fieldShortName}>
               <Input
                 value={draft.shortName}
@@ -156,7 +167,12 @@ export function CounterpartyFormDialog({
             </Field>
           </div>
 
-          <div className="flex h-5 flex-wrap items-center gap-2 text-xs text-warning">
+          <div
+            className={cn(
+              'flex flex-wrap items-center gap-2 text-xs text-warning md:min-h-5',
+              !unpTaken && 'hidden md:flex',
+            )}
+          >
             {unpTaken ? (
               <>
                 <span>
@@ -178,7 +194,7 @@ export function CounterpartyFormDialog({
             ) : null}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label={ui.counterparties.email}>
               <Input
                 type="email"
@@ -215,14 +231,14 @@ export function CounterpartyFormDialog({
             />
           )}
         </div>
-        <div className="flex items-center justify-end gap-2">
+        <DialogFooter>
           <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
             {ui.common.cancel}
           </Button>
           <Button size="sm" disabled={!valid || Boolean(unpTaken) || pending} onClick={submit}>
             {target ? ui.common.save : ui.common.create}
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

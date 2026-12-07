@@ -1,7 +1,14 @@
-import type { CSSProperties, ReactNode, RefCallback, RefObject } from 'react';
+import {
+  useContext,
+  type CSSProperties,
+  type ReactNode,
+  type RefCallback,
+  type RefObject,
+} from 'react';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { FeedWindowRange } from './feed-window-core.js';
+import { MobileChatLayout } from './chat-layout.js';
 import type { FeedBlock, FeedSeriesMeta } from './feed-window-types.js';
 
 /**
@@ -103,6 +110,7 @@ export function FeedWindowBlocks({
   blocks: readonly FeedBlock[];
 }): ReactNode {
   const grouped = groupVisibleBlocks(blocks.slice(window.range.start, window.range.end));
+  const mobile = useContext(MobileChatLayout);
   return (
     <>
       <div
@@ -140,7 +148,11 @@ export function FeedWindowBlocks({
             data-feed-series={series.key}
             className={cn(
               'grid min-w-0 gap-x-2',
-              series.atEnd ? 'grid-cols-[minmax(0,1fr)_2rem]' : 'grid-cols-[2rem_minmax(0,1fr)]',
+              series.atEnd
+                ? mobile
+                  ? 'grid-cols-1'
+                  : 'grid-cols-[minmax(0,1fr)_2rem]'
+                : 'grid-cols-[2rem_minmax(0,1fr)]',
             )}
           >
             {parts.map((block, partIndex) => {
@@ -164,16 +176,18 @@ export function FeedWindowBlocks({
                 поверх пустой колонки `subgrid` — клик по аватару всегда открывает
                 карточку сотрудника. `sticky bottom-2 self-end` работает нативно на
                 всю высоту объединённой группы частей без JS. */}
-            <div
-              data-slot="message-run-avatar"
-              className={cn('sticky bottom-2 z-[1] self-end', avatarTopOffset)}
-              style={{
-                gridColumn: series.atEnd ? 2 : 1,
-                gridRow: `1 / ${parts.length + 1}`,
-              }}
-            >
-              {series.renderAvatar()}
-            </div>
+            {(!mobile || !series.atEnd) && (
+              <div
+                data-slot="message-run-avatar"
+                className={cn('sticky bottom-2 z-[1] self-end', avatarTopOffset)}
+                style={{
+                  gridColumn: series.atEnd ? 2 : 1,
+                  gridRow: `1 / ${parts.length + 1}`,
+                }}
+              >
+                {series.renderAvatar()}
+              </div>
+            )}
           </div>
         );
       })}

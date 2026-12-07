@@ -172,8 +172,14 @@ export function OutgoingDialogFields({
                   <span className="font-mono text-xs text-muted-foreground tabular-nums">
                     {formatBytes(mainFile.size)}
                   </span>
-                  <button type="button" onClick={() => onMainFileChange(null)}>
-                    <X className="size-3.5 text-muted-foreground hover:text-foreground" />
+                  <button
+                    type="button"
+                    data-compact-btn=""
+                    aria-label={ui.common.remove}
+                    onClick={() => onMainFileChange(null)}
+                    className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="size-3.5" />
                   </button>
                 </div>
               ) : (
@@ -218,11 +224,14 @@ export function OutgoingDialogFields({
                       <span className="min-w-0 flex-1 truncate">{file.name}</span>
                       <button
                         type="button"
+                        data-compact-btn=""
+                        aria-label={ui.common.remove}
                         onClick={() =>
                           onAttachmentsChange((prev) => prev.filter((_, i) => i !== idx))
                         }
+                        className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:text-foreground"
                       >
-                        <X className="size-3.5 text-muted-foreground hover:text-foreground" />
+                        <X className="size-3.5" />
                       </button>
                     </div>
                   ))}

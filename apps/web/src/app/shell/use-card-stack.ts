@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
+import { isMobileViewport } from '../../shared/lib/use-mobile.js';
 
 import { parseCardStack, sameCard, serializeCardStack, type CardRef } from './card-stack.js';
 import { useShellStore } from './shell-store.js';
@@ -23,6 +24,7 @@ export function useOpenCard(): (ref: CardRef, sourceRect?: SourceRect) => void {
       setLastSource(sourceRect ?? null);
       void navigate({
         to: '.',
+        state: isMobileViewport() ? (prev) => ({ ...prev, nodusMobileCard: true }) : undefined,
         search: (prev) => {
           const stack = parseCardStack(prev.cards);
           const top = stack[stack.length - 1];
@@ -90,6 +92,10 @@ export function useReplaceTopCard(): (ref: CardRef) => void {
 export function useCloseCard(): () => void {
   const navigate = useNavigate();
   return useCallback(() => {
+    if (isMobileViewport() && window.history.state?.nodusMobileCard) {
+      window.history.back();
+      return;
+    }
     void navigate({
       to: '.',
       replace: true,

@@ -5,10 +5,21 @@ import { ui } from '@nodus/contracts';
 import { Input } from '@nodus/ui/components/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@nodus/ui/components/dialog';
+import { Button } from '@nodus/ui/components/button';
 
 import { AbsenceStatusOr } from '../absences/absence-badge.js';
-import { useUsersSearch } from '../api/users-list.js';
+import { useActiveUsersList, useUsersSearch } from '../api/users-list.js';
 import { withoutPatronymic } from '../lib/format.js';
+import { useIsMobile } from '../lib/use-mobile.js';
+import { MobilePeopleChoice } from './mobile-people-choice.js';
 import { PersonAvatar } from './person-avatar.js';
 
 /**
@@ -38,12 +49,26 @@ export function PeoplePicker({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const isMobile = useIsMobile();
   const [text, setText] = useState('');
   const search = useDeferredValue(text);
-  const { data, isFetching } = useUsersSearch(open ? search : '');
+  // На телефоне читаем общий предзагруженный справочник активных сотрудников:
+  // список открывается мгновенно без сетевого мигания и «Ничего не найдено» (#1283).
+  const activeUsers = useActiveUsersList({ enabled: isMobile });
+  const desktopSearch = useUsersSearch(!isMobile && open ? search : '');
   const selected = new Set(selectedIds);
   const excluded = new Set(excludeIds);
-  const people = (data?.items ?? []).filter((u) => !excluded.has(u.id));
+  const q = search.trim().toLocaleLowerCase();
+  const people = isMobile
+    ? (activeUsers.data?.items ?? []).filter(
+        (u) =>
+          !excluded.has(u.id) &&
+          (!q ||
+            u.displayName.toLocaleLowerCase().includes(q) ||
+            (u.positionName?.toLocaleLowerCase().includes(q) ?? false)),
+      )
+    : (desktopSearch.data?.items ?? []).filter((u) => !excluded.has(u.id));
+  const isFetching = isMobile ? activeUsers.isFetching : desktopSearch.isFetching;
 
   // Сброс поиска при закрытии — во время рендера (канон React, аудит #45):
   // в одиночном режиме выбор закрывает поповер программно (`setOpen(false)`),
@@ -55,6 +80,51 @@ export function PeoplePicker({
     if (!open) setText('');
   }
 
+  if (isMobile)
+    return (
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogTrigger asChild aria-label={ariaLabel}>
+          {children}
+        </DialogTrigger>
+        <DialogContent
+          overlay={false}
+          className="h-[80dvh]"
+          aria-describedby={undefined}
+          showCloseButton={false}
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            if (e.currentTarget instanceof HTMLElement) {
+              e.currentTarget.focus({ preventScroll: true });
+            }
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{ariaLabel}</DialogTitle>
+          </DialogHeader>
+          <MobilePeopleChoice
+            people={people}
+            allPeople={activeUsers.data?.items ?? []}
+            selectedIds={selectedIds}
+            query={text}
+            multiple={multiple}
+            loading={activeUsers.isPending && people.length === 0}
+            onQuery={setText}
+            onPick={(u) => {
+              onToggle(u.id, u);
+              if (!multiple) setOpen(false);
+            }}
+          />
+          {multiple ? (
+            <DialogFooter>
+              <Button type="button" onClick={() => setOpen(false)}>
+                {ui.mobile.sheet.confirmSelection}
+                {selectedIds.length > 0 ? ` (${selectedIds.length})` : ''}
+              </Button>
+            </DialogFooter>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+    );
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild aria-label={ariaLabel}>

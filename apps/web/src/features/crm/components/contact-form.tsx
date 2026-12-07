@@ -13,6 +13,7 @@ import {
 import { Input } from '@nodus/ui/components/input';
 
 import { useAddContactPerson } from '../../../shared/counterparties/mutations.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { useUpdateContactPerson } from '../api/counterparty-edit.js';
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -41,6 +42,7 @@ export function ContactFormDialog({
   contact?: ContactPerson | null;
   onClose: () => void;
 }) {
+  const isMobile = useIsMobile();
   const add = useAddContactPerson(counterpartyId);
   const update = useUpdateContactPerson(counterpartyId, contact?.id ?? '');
   const [fullName, setFullName] = useState(contact?.fullName ?? '');
@@ -64,37 +66,43 @@ export function ContactFormDialog({
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <DialogContent className="max-w-lg">
-        <form onSubmit={submit} className="flex flex-col gap-4">
+      <DialogContent className="max-w-lg" onInteractOutside={(event) => event.preventDefault()}>
+        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col gap-4">
           <DialogHeader>
             <DialogTitle>
               {contact ? ui.counterparties.contactEditTitle : ui.counterparties.contactNewTitle}
             </DialogTitle>
             <DialogDescription>{ui.counterparties.contactFormHint}</DialogDescription>
           </DialogHeader>
-          <Field label={ui.counterparties.contactName}>
-            <Input autoFocus value={fullName} onChange={(e) => setFullName(e.target.value)} />
-          </Field>
-          <Field label={ui.counterparties.contactPosition}>
-            <Input value={position} onChange={(e) => setPosition(e.target.value)} />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label={ui.counterparties.contactPhone}>
+          <div data-mobile-form-body="" className="flex flex-col gap-4">
+            <Field label={ui.counterparties.contactName}>
               <Input
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                className="font-mono text-label-sm"
+                autoFocus={!isMobile}
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
               />
             </Field>
-            <Field label={ui.counterparties.contactEmail}>
-              <Input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="font-mono text-label-sm"
-              />
+            <Field label={ui.counterparties.contactPosition}>
+              <Input value={position} onChange={(e) => setPosition(e.target.value)} />
             </Field>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label={ui.counterparties.contactPhone}>
+                <Input
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="font-mono text-label-sm"
+                />
+              </Field>
+              <Field label={ui.counterparties.contactEmail}>
+                <Input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="font-mono text-label-sm"
+                />
+              </Field>
+            </div>
           </div>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>

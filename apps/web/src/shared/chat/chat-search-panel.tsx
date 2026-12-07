@@ -10,6 +10,7 @@ import { formatDayLabel } from './message-groups.js';
 import { FavoriteHitRow } from './favorite-hit-row.js';
 import { useConversationMessages } from './chat-queries.js';
 import { useFavoriteIds, useFavoriteLabels, useFavorites } from './favorites-api.js';
+import { isTouchOrMobile } from '../lib/use-mobile.js';
 import { useJumpStore } from './jump-store.js';
 import { filterNotesFlow, mergeNotesFlow, type NotesFilter } from './notes-flow.js';
 
@@ -197,7 +198,9 @@ export function ChatSearchPanel({
   function jump(entry: { id: string; threadRootId: string | null }) {
     // Классический прыжок с подсветкой: лента/витрина скроллятся к
     // messageId, вспышка — штатная (jump-store + JumpResponder хоста).
+    // На телефоне панель поиска полноэкранная — сразу закрываем её (#1283).
     useJumpStore.getState().request(conversationId, entry.id, entry.threadRootId);
+    if (isTouchOrMobile()) onClose();
   }
 
   return (

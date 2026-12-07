@@ -1,10 +1,12 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { isPersonalTabId, isPinnedTabId, ui } from '@nodus/contracts';
 
+import { MobileProjectCard } from './mobile-project-card.js';
 import { CardHeaderActionsPortal } from '../../../app/shell/card-header-actions.js';
 import { kbAvailableForModules } from '../../../shared/api/kb-available.js';
 import { useReadEntityNotifications } from '../../../shared/api/read-entity-notifications.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { CardAddTabDialog } from '../../../shared/card-tabs/card-add-tab-dialog.js';
 import { CardSourceTabBody } from '../../../shared/card-tabs/card-source-tab-body.js';
 import type { CardTabHostContext } from '../../../shared/card-tabs/card-tabs-model.js';
@@ -32,18 +34,13 @@ import {
   savedViewIdOfTab,
   type ProjectTabId,
 } from '../lib/project-tabs.js';
-import { ProjectAboutPanel } from './project-about-panel.js';
 import { ProjectAddListTabDialog } from './project-add-list-tab-dialog.js';
 import { ProjectHeaderActions } from './project-action-bar.js';
+import { ProjectBuiltinTab } from './project-builtin-tab.js';
 import { sideOfTab, stableTabsOf } from './project-card-helpers.js';
 import { ProjectCardSkeleton } from './project-card-skeleton.js';
-import { ProjectChannelTab } from './project-channel-tab.js';
-import { ProjectHistoryTab } from './project-history-tab.js';
-import { ProjectMembersTab } from './project-members-tab.js';
 import { PROJECT_TAB_DEFS, ProjectTabsTrailing, projectViewTabDefs } from './project-tab-strip.js';
-import { ProjectTasksTab } from './project-tasks-tab.js';
 import { ProjectViewTab } from './project-view-tab.js';
-import { StructureTab } from '../structure/components/structure-tab.js';
 import { isProjectParticipant } from './project-chat.js';
 
 /**
@@ -71,6 +68,7 @@ export function ProjectCard({
   /** Слот вкладки «База знаний» проекта (композируется в `card-stack-host.tsx`, I6). */
   renderKbTab?: (projectId: string) => ReactNode;
 }) {
+  const isMobile = useIsMobile();
   const { data: project, isLoading } = useProjectDetail(projectId);
   useReadEntityNotifications('project', projectId);
   const participant = project ? isProjectParticipant(project) : false;
@@ -172,31 +170,28 @@ export function ProjectCard({
         <ProjectViewTab projectId={project.id} view={view} canManage={project.access.canManage} />
       ) : null;
     }
-    switch (tabId as ProjectTabId) {
-      case 'structure':
-        return (
-          <StructureTab
-            projectId={project.id}
-            canManage={project.access.canManage}
-            readOnly={project.archivedAt !== null}
-          />
-        );
-      case 'tasks':
-        return <ProjectTasksTab projectId={project.id} />;
-      case 'about':
-        return <ProjectAboutPanel project={project} />;
-      case 'kb':
-        return renderKbTab ? renderKbTab(project.id) : null;
-      case 'channel':
-        return <ProjectChannelTab project={project} conversationId={conversationId} />;
-      case 'members':
-        return <ProjectMembersTab project={project} />;
-      case 'history':
-        return <ProjectHistoryTab projectId={project.id} />;
-      default:
-        return null;
-    }
+    return (
+      <ProjectBuiltinTab
+        tabId={tabId as ProjectTabId}
+        project={project}
+        conversationId={conversationId}
+        renderKbTab={renderKbTab}
+      />
+    );
   };
+
+  if (isMobile) {
+    return (
+      <MobileProjectCard
+        key={project.id}
+        project={project}
+        tabDefs={tabDefs}
+        initialTab={state.groups[0]?.active}
+        conversation={conversation}
+        renderPanel={panel}
+      />
+    );
+  }
 
   return (
     <div className="flex h-full min-w-0 flex-col">
@@ -246,7 +241,9 @@ export function ProjectCard({
                 />
               ) : null
             }
-            hintText={panelRequested && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined}
+            hintText={
+              !isMobile && panelRequested && !solved.panelRendered ? PANEL_HIDDEN_HINT : undefined
+            }
             layoutButton={
               <CardLayoutButton
                 groupCount={state.groups.length}
@@ -267,7 +264,7 @@ export function ProjectCard({
           <ChatSidePanel
             conversationId={conversation.id}
             conversation={conversation}
-            open={solved.panelRendered}
+            open={isMobile ? panelRequested : solved.panelRendered}
             onClose={() => cardTabs.setPanelOpen(false)}
             title={ui.chat.aboutProject}
             headerClass="h-10"
@@ -281,11 +278,8 @@ export function ProjectCard({
           projectId={project.id}
           canManage={project.access.canManage}
           open
-          onOpenChange={(open) => {
-            if (!open) setAddListGroup(null);
-          }}
+          onOpenChange={(open) => !open && setAddListGroup(null)}
           onSaved={(view) => {
-            // Новый список — в область, чей «+» нажат (#1076).
             setPlacement({ groupId: addListGroup, tabId: `view:${view.id}` });
             void savedViews.refetch();
           }}
@@ -295,9 +289,7 @@ export function ProjectCard({
       {addRegistryGroup ? (
         <CardAddTabDialog
           open
-          onOpenChange={(open) => {
-            if (!open) setAddRegistryGroup(null);
-          }}
+          onOpenChange={(open) => !open && setAddRegistryGroup(null)}
           host={tabHost}
           currentCount={sourceTabs.customCount}
           onlySources={['registry']}
