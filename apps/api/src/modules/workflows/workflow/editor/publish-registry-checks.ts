@@ -47,6 +47,12 @@ export async function assertProjectEditorRegistryAccess(
       'Registry triggers in project workflows require workflow.manage permission',
     );
   }
+  // Запрет имперсонации через чужой `rule.ownerId` или `ownerId: null` (`SYSTEM_ACTOR`) без `workflow.manage` (#856).
+  if (refs.ruleOwnerIds.some((ownerId) => ownerId !== actor.id)) {
+    throw DomainException.forbidden(
+      'Project workflow rules without workflow.manage must have ownerId equal to current user',
+    );
+  }
   if (refs.hasOutsideProjectMutation) {
     throw DomainException.forbidden(
       'Cross-record mutations outside project scope require workflow.manage permission',

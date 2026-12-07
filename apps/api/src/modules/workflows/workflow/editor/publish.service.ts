@@ -143,6 +143,7 @@ export class WorkflowEditorService {
     const hasAdminOnlyElements =
       existingRefs !== null &&
       (existingRefs.ruleRefs.length > 0 ||
+        existingRefs.ruleOwnerIds.some((ownerId) => ownerId !== user.id) ||
         existingRefs.hasOutsideProjectMutation ||
         existingRefs.hasOutsideProjectQuery);
     const reader = !user.permissions.includes(editPermission) || hasAdminOnlyElements;

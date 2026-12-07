@@ -288,12 +288,23 @@ describe('RegistryFormulaValuesProvider (#636)', () => {
     });
     expect(isolated.map((r) => r.id)).toEqual(['r2', 'r5']);
 
-    // W11-1: при scope='project'/'folder' isolateHostProject режет чужой проект (r3) и скрытые задачи (r4), сохраняя открытые (r1).
+    // W11-1 + W12-1: при scope='project'/'folder' и scope='self' на project/node режет чужой проект (r3) и скрытые задачи (r4).
     const projScope = await provider.rowsInScope(REG_ID, 'project', ctxProj, {
       unrestricted: true,
       isolateHostProject: true,
     });
     expect(projScope.map((r) => r.id)).toEqual(['r1', 'r2', 'r5', 'r6']);
+    const selfProjScope = await provider.rowsInScope(REG_ID, 'self', ctxProj, {
+      unrestricted: true,
+      isolateHostProject: true,
+    });
+    expect(selfProjScope.map((r) => r.id)).toEqual(['r1', 'r2', 'r5', 'r6']);
+    const ctxNode = { hostKind: 'node' as const, hostId: NODE_ID, projectId: PROJ_A, nodeId: null };
+    const selfNodeScope = await provider.rowsInScope(REG_ID, 'self', ctxNode, {
+      unrestricted: true,
+      isolateHostProject: true,
+    });
+    expect(selfNodeScope.map((r) => r.id)).toEqual(['r1', 'r2', 'r5', 'r6']);
   });
 
   it('record без актора: своя строка задачи в том же секретном проекте читается, из чужого — нет (#557)', async () => {

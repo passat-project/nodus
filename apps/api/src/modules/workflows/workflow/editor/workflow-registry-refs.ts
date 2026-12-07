@@ -47,6 +47,7 @@ export function collectWorkflowRegistryRefs(source: {
   }[];
   rules?: readonly {
     id: string;
+    ownerId?: string | null;
     event: { kind: string; registryId?: string };
     conditions?: readonly WorkflowCondition[];
     steps?: readonly WorkflowStep[];
@@ -55,6 +56,7 @@ export function collectWorkflowRegistryRefs(source: {
 }): {
   stepRefs: RegistryStepRef[];
   ruleRefs: { registryId: string; ruleId: string }[];
+  ruleOwnerIds: (string | null)[];
   viewRefs: RegistryViewRef[];
   refFieldIds: Set<string>;
   refFieldNumbers: Set<number>;
@@ -66,6 +68,7 @@ export function collectWorkflowRegistryRefs(source: {
 } {
   const stepRefs: RegistryStepRef[] = [];
   const ruleRefs: { registryId: string; ruleId: string }[] = [];
+  const ruleOwnerIds: (string | null)[] = [];
   const viewRefs: RegistryViewRef[] = [];
   const refFieldIds = new Set<string>();
   const refFieldNumbers = new Set<number>();
@@ -146,6 +149,7 @@ export function collectWorkflowRegistryRefs(source: {
   }
   for (const r of source.rules ?? []) {
     const owner = { ruleId: r.id };
+    ruleOwnerIds.push(r.ownerId ?? null);
     collectQueries(r.conditions, owner);
     collectSteps(r.steps, owner);
     if (
@@ -164,6 +168,7 @@ export function collectWorkflowRegistryRefs(source: {
   return {
     stepRefs,
     ruleRefs,
+    ruleOwnerIds,
     viewRefs,
     refFieldIds,
     refFieldNumbers,

@@ -196,7 +196,13 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
     }
 
     const hostProject = host.hostKind === 'project' ? host.hostId : host.projectId;
-    const predicate = await this.buildRowPredicate(registryId, scope, hostProject, opts);
+    const predicate = await this.buildRowPredicate(
+      registryId,
+      scope,
+      hostProject,
+      host.hostKind,
+      opts,
+    );
     if (!predicate) return [];
 
     // Потолок сканирования (защита от DoS при множестве скрытых строк).
@@ -280,6 +286,7 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
     registryId: string,
     scope: 'self' | 'folder' | 'project' | 'all',
     hostProject: string | null,
+    hostKind: RegistryLookupHostContext['hostKind'],
     opts?: RegistryFormulaReadOptions,
   ): Promise<((row: RegistryRowRecord) => boolean) | null> {
     if (opts?.unrestricted) {
@@ -291,7 +298,11 @@ export class RegistryFormulaValuesProvider implements RegistryFormulaValues {
           row.letterId === null &&
           row.nodeId === null;
       }
-      if (opts.isolateHostProject && (scope === 'project' || scope === 'folder')) {
+      const isolateProjectOrNodeScope =
+        scope === 'project' ||
+        scope === 'folder' ||
+        (scope === 'self' && (hostKind === 'project' || hostKind === 'node'));
+      if (opts.isolateHostProject && isolateProjectOrNodeScope) {
         // Изоляция оракула по строкам реестра, привязанным к письмам или конфиденциальным/restricted задачам (#856).
         const visibility = await this.access.resolveVisibilityFilter(PROJECT_SCOPE_TASK_PROBE, {
           registryId,

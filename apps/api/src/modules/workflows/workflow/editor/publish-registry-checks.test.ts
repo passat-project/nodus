@@ -281,5 +281,35 @@ describe('checkWorkflowRegistries (#636, #856)', () => {
         actor: projectSetupOnly,
       }),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    // W12-2: правило с чужим ownerId или ownerId: null без workflow.manage — 403, со своим — OK.
+    const ruleBase = {
+      id: '00000000-0000-4000-8000-000000000016',
+      name: 'Правило',
+      enabled: true,
+      onAutomation: false,
+      event: { kind: 'stage_reached', stageId: STAGE_ID },
+      conditions: [],
+      steps: [],
+    };
+    const opts = { category: 'project' as const, actor: projectSetupOnly };
+    for (const ownerId of [null, '00000000-0000-4000-8000-000000000999']) {
+      await expect(
+        checkWorkflowRegistries(
+          makeRegistries(true),
+          { ...makeDoc({}), rules: [{ ...ruleBase, ownerId }] } as never,
+          tx,
+          opts,
+        ),
+      ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    }
+    await expect(
+      checkWorkflowRegistries(
+        makeRegistries(true),
+        { ...makeDoc({}), rules: [{ ...ruleBase, ownerId: projectSetupOnly.id }] } as never,
+        tx,
+        opts,
+      ),
+    ).resolves.toEqual([]);
   });
 });
