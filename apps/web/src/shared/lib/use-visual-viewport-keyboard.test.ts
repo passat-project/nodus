@@ -160,4 +160,52 @@ describe('use-visual-viewport-keyboard', () => {
     expect(document.documentElement.dataset.keyboardOpen).toBeUndefined();
     expect(document.documentElement.dataset.mobileShell).toBeUndefined();
   });
+
+  it('повторный тап по уже активному полю (клавиатуру свернули «Назад») снова берёт шторку под контроль', () => {
+    const listeners = new Map<string, Set<() => void>>();
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: {
+        height: 800,
+        offsetTop: 0,
+        scale: 1,
+        addEventListener: (type: string, cb: () => void) => {
+          if (!listeners.has(type)) listeners.set(type, new Set());
+          listeners.get(type)!.add(cb);
+        },
+        removeEventListener: (type: string, cb: () => void) => listeners.get(type)?.delete(cb),
+      },
+    });
+    Object.defineProperty(document.documentElement, 'clientHeight', {
+      configurable: true,
+      value: 800,
+    });
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0);
+      return 1;
+    });
+
+    const sheet = document.createElement('div');
+    sheet.setAttribute('data-mobile-form', '');
+    Object.defineProperty(sheet, 'offsetTop', { configurable: true, value: 560 });
+    Object.defineProperty(sheet, 'offsetHeight', { configurable: true, value: 240 });
+    const input = document.createElement('input');
+    sheet.appendChild(input);
+    document.body.appendChild(sheet);
+    // Поле уже в фокусе, клавиатура свёрнута — focusin при тапе не придёт.
+    input.focus();
+
+    const hook = renderHook(() => useVisualViewportKeyboard(true));
+    expect(sheet.style.getPropertyValue('translate')).toBe('');
+
+    act(() => {
+      input.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    // Шторка прибита по верху и сразу едет над ожидаемой клавиатурой — браузер её не дёргает.
+    expect(sheet.style.getPropertyValue('top')).toBe('560px');
+    expect(sheet.style.getPropertyValue('translate')).toBe('0 -352px');
+
+    hook.unmount();
+    expect(sheet.style.getPropertyValue('top')).toBe('');
+  });
 });

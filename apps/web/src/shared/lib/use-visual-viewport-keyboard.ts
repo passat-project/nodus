@@ -184,6 +184,17 @@ export function useVisualViewportKeyboard(enabled: boolean): void {
       else delete root.dataset.keyboardOpen;
       if (open && window.scrollY !== 0) window.scrollTo(0, 0);
 
+      // Страховка: клавиатура открылась в шторке мимо тапа/фокуса (программно, после
+      // вставки) — всё равно берём шторку под контроль, не отдавая её браузеру.
+      if (
+        open &&
+        !sheets.isLocked() &&
+        active instanceof HTMLElement &&
+        isEditableElement(active)
+      ) {
+        sheets.focusIn(active, true, kbTop);
+      }
+
       sheets.sync(kbTop);
     };
 
@@ -202,12 +213,31 @@ export function useVisualViewportKeyboard(enabled: boolean): void {
       schedule();
     };
 
+    /**
+     * Тап по УЖЕ активному полю: клавиатуру свернули «Назад», фокус остался в поле, и повторный
+     * тап снова открывает клавиатуру БЕЗ события focusin. Раньше в этот момент шторку двигал сам
+     * браузер со скачками (второй тап дёргался, первый нет, #1283). Именно click, а не
+     * pointerdown: начало прокрутки формы пальцем по полю не должно поднимать шторку.
+     */
+    const onClick = (e: MouseEvent) => {
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement) || !isEditableElement(active)) return;
+      if (target !== active && !active.contains(target)) return;
+      const { open, kbTop } = measure();
+      if (open && sheets.isLocked()) return; // клавиатура стоит — это перестановка курсора
+      sheets.focusIn(active, open, kbTop);
+      schedule();
+    };
+
     apply();
     vv.addEventListener('resize', schedule);
     vv.addEventListener('scroll', schedule);
     vk?.addEventListener('geometrychange', schedule);
     window.addEventListener('focusin', onFocusIn);
     window.addEventListener('focusout', schedule);
+    window.addEventListener('click', onClick, true);
 
     return () => {
       if (frameId !== 0) cancelAnimationFrame(frameId);
@@ -224,6 +254,7 @@ export function useVisualViewportKeyboard(enabled: boolean): void {
       }
       window.removeEventListener('focusin', onFocusIn);
       window.removeEventListener('focusout', schedule);
+      window.removeEventListener('click', onClick, true);
       clearVars();
     };
   }, [enabled]);
