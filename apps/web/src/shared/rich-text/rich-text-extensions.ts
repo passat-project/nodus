@@ -1,5 +1,5 @@
 import { Extension, Node, mergeAttributes, type Extensions } from '@tiptap/react';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { Placeholder } from '@tiptap/extensions';
@@ -151,6 +151,30 @@ export const NodusFormattingShortcuts = Extension.create({
           handleKeyDown: (_view, event) => {
             if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) {
               return false;
+            }
+            // Ctrl+A / Ctrl+Ф: для одиночного параграфа выделяем строго границы текста
+            // (TextSelection), а не блок целиком (AllSelection), чтобы визуальное
+            // выделение и плавающая панель не растягивались на пустой хвост композера (#1310).
+            if (!event.shiftKey && event.code === 'KeyA') {
+              event.preventDefault();
+              if (!event.repeat) {
+                const { doc } = editor.state;
+                const first = doc.firstChild;
+                if (
+                  doc.childCount === 1 &&
+                  first?.type.name === 'paragraph' &&
+                  first.content.size > 0
+                ) {
+                  editor.view.dispatch(
+                    editor.state.tr.setSelection(
+                      TextSelection.create(doc, 1, 1 + first.content.size),
+                    ),
+                  );
+                } else {
+                  editor.commands.selectAll();
+                }
+              }
+              return true;
             }
             // При автоповторе (`event.repeat`) всё равно гасим событие (`preventDefault` + `true`),
             // чтобы Ctrl+U/I не просачивались в браузер и в штатный `prosemirror-keymap`,

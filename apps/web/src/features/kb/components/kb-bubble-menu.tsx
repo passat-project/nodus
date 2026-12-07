@@ -14,6 +14,7 @@ import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { RichTextColorPopover } from '../../../shared/rich-text/rich-text-color-popover.js';
+import { measureSelectionBox } from '../../../shared/rich-text/rich-text-selection-rect.js';
 
 const t = ui.kb;
 
@@ -32,16 +33,16 @@ function computeBubblePosition(editor: Editor): BubblePosition | null {
   if (!selectedText.trim()) return null;
 
   try {
-    const start = editor.view.coordsAtPos(selection.from);
-    const end = editor.view.coordsAtPos(selection.to);
-    const centerX = (start.left + end.right) / 2;
+    const box = measureSelectionBox(editor);
+    if (!box) return null;
+    const centerX = (box.left + box.right) / 2;
     const minLeft = 12;
     const maxLeft =
       typeof window !== 'undefined' ? Math.max(minLeft, window.innerWidth - 280) : 600;
-    const topAnchor = Math.min(start.top, end.top) - 12;
+    const topAnchor = box.top - 12;
     const fitsAbove = topAnchor >= 56;
     return {
-      top: fitsAbove ? topAnchor : Math.max(start.bottom, end.bottom) + 12,
+      top: fitsAbove ? topAnchor : box.bottom + 12,
       left: Math.min(maxLeft, Math.max(minLeft, centerX - 130)),
       placement: fitsAbove ? 'top' : 'bottom',
     };
