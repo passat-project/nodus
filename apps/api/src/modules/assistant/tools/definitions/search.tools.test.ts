@@ -135,6 +135,8 @@ describe('search.query (#1277)', () => {
             projectId: null,
             pathLabel: 'Регламенты → Приёмка',
           },
+          matchSource: 'kb_section',
+          matchMeta: { headingTitle: 'Приёмка' },
         },
         {
           id: ID,
@@ -179,6 +181,7 @@ describe('search.query (#1277)', () => {
     expect(text).toContain('Сотрудники · Иванов Иван');
     expect(text).toContain('Типы:');
     expect(text).toContain('релевантность: 0.87');
+    expect(text).toContain('раздел: Приёмка');
     expect(text).toContain('стр. 4');
     expect(text).toContain('ui.open_entity kind="task"');
     expect(text).toContain('ui.open_entity kind="conversation"');
