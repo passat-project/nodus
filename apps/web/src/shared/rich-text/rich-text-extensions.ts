@@ -1,4 +1,5 @@
-import { Node, mergeAttributes, type Extensions } from '@tiptap/react';
+import { Extension, Node, mergeAttributes, type Extensions } from '@tiptap/react';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
 import { Placeholder } from '@tiptap/extensions';
@@ -128,6 +129,80 @@ export const NodusMention = Node.create({
   },
 });
 
+const FORMATTING_SHORTCUTS_KEY = new PluginKey('nodusFormattingShortcuts');
+
+/**
+ * Раскладконезависимые горячие клавиши форматирования (`Ctrl/Cmd + B/I/U/E/Shift+S`)
+ * и отмены/повтора (`Ctrl/Cmd + Z/Y`) по физическому `event.code` (#1308).
+ *
+ * ProseMirror сопоставляет `Mod-b`/`Mod-i`/`Mod-u` по символу `event.key`, поэтому на
+ * русской раскладке (`и`/`ш`/`г`) форматирование не срабатывало, а `Ctrl+U`/`Ctrl+I`
+ * уходили браузеру (исходный код / боковая панель с уводом фокуса).
+ */
+export const NodusFormattingShortcuts = Extension.create({
+  name: 'nodusFormattingShortcuts',
+
+  addProseMirrorPlugins() {
+    const editor = this.editor;
+    return [
+      new Plugin({
+        key: FORMATTING_SHORTCUTS_KEY,
+        props: {
+          handleKeyDown: (_view, event) => {
+            if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) {
+              return false;
+            }
+            if (!event.repeat) {
+              if (!event.shiftKey && event.code === 'KeyB') {
+                event.preventDefault();
+                editor.commands.toggleBold();
+                return true;
+              }
+              if (!event.shiftKey && event.code === 'KeyI') {
+                event.preventDefault();
+                editor.commands.toggleItalic();
+                return true;
+              }
+              if (!event.shiftKey && event.code === 'KeyU') {
+                event.preventDefault();
+                editor.commands.toggleUnderline();
+                return true;
+              }
+              if (!event.shiftKey && event.code === 'KeyE') {
+                event.preventDefault();
+                editor.commands.toggleCode();
+                return true;
+              }
+              if (event.shiftKey && event.code === 'KeyS') {
+                event.preventDefault();
+                editor.commands.toggleStrike();
+                return true;
+              }
+            }
+            // Undo/Redo на нелатинской раскладке (на латинице работают штатные биндинги StarterKit).
+            if (!/^[zy]$/i.test(event.key)) {
+              if (!event.shiftKey && event.code === 'KeyZ') {
+                event.preventDefault();
+                editor.commands.undo();
+                return true;
+              }
+              if (
+                (event.shiftKey && event.code === 'KeyZ') ||
+                (!event.shiftKey && event.code === 'KeyY')
+              ) {
+                event.preventDefault();
+                editor.commands.redo();
+                return true;
+              }
+            }
+            return false;
+          },
+        },
+      }),
+    ];
+  },
+});
+
 export interface RichTextExtensionOptions {
   /** Профиль редактора: chat (компактный мессенджер) | document (задачи/проекты). */
   profile: 'chat' | 'document';
@@ -162,6 +237,7 @@ export function createRichTextExtensions({
     NodusUnderline,
     NodusTextColor,
     NodusHighlight,
+    NodusFormattingShortcuts,
     Placeholder.configure({ placeholder }),
   ];
 
