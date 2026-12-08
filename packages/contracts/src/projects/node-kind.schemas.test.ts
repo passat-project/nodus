@@ -44,12 +44,12 @@ describe('normalizeNodeKindConfig', () => {
     ).toEqual(DEFAULT_NODE_KIND_CONFIG.form);
   });
 
-  it('возможности нормализуются: без дублей, в порядке enum, legacy document_changes отбрасывается', () => {
+  it('возможности нормализуются: без дублей, в порядке enum, legacy document_changes и schema_row отбрасываются', () => {
     expect(
       normalizeNodeKindConfig({
         capabilities: ['schema_row', 'document_changes', 'pulse_row', 'schema_row', 'unknown'],
       }).capabilities,
-    ).toEqual(['pulse_row', 'schema_row']);
+    ).toEqual(['pulse_row']);
   });
 
   it('лишние ключи конфигурации отбрасываются', () => {
@@ -174,9 +174,9 @@ describe('nodeKindHas / nodeKindCapabilitiesOf', () => {
     expect(nodeKindHas({ capabilities: ['pulse_row'] }, 'pulse_row')).toBe(true);
     expect(nodeKindHas({ capabilities: [] }, 'pulse_row')).toBe(false);
     expect(nodeKindHas({}, 'pulse_row')).toBe(false);
-    expect(nodeKindCapabilitiesOf({ capabilities: ['schema_row', 'schema_row'] })).toEqual([
-      'schema_row',
-    ]);
+    expect(
+      nodeKindCapabilitiesOf({ capabilities: ['pulse_row', 'pulse_row', 'schema_row'] }),
+    ).toEqual(['pulse_row']);
   });
 
   it('indicatorFieldKey / indicatorIdOfKey и nodeKindUpdateBodySchema с indicators/actions (#865)', () => {

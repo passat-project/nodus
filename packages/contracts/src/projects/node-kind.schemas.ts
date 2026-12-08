@@ -73,8 +73,8 @@ export const NODE_KIND_LIMITS = {
 
 /** Возможности вида — закрытый список (порядок = порядок показа). Поведение
  *  включают только они: кода под конкретный вид нет. Переключатель
- *  `document_changes` снят в #865 (ADR-0042): его заменяют показатели и действия. */
-export const nodeKindCapabilitySchema = z.enum(['pulse_row', 'schema_row']);
+ *  `document_changes` снят в #865 (ADR-0042), `schema_row` снят в #38 (ADR-0065). */
+export const nodeKindCapabilitySchema = z.enum(['pulse_row']);
 export type NodeKindCapability = z.infer<typeof nodeKindCapabilitySchema>;
 
 /** Порядок переключателей и чипов возможностей. */

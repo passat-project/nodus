@@ -106,7 +106,7 @@ export const demoNodeKinds: NodeKind[] = [
         { fieldId: MARKA_FIELD_ID, state: 'required' },
       ],
     },
-    capabilities: ['pulse_row', 'schema_row'],
+    capabilities: ['pulse_row'],
     indicators: [],
     actions: [],
   },

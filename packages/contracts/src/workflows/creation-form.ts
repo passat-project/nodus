@@ -13,6 +13,7 @@ import {
   FORM_LAYOUT_LIMITS,
   formDecorSchema,
   formFieldLayoutShape,
+  formWindowWidthSchema,
   isFormDecor,
   type FormDecor,
 } from '../forms/form-layout.js';
@@ -157,6 +158,8 @@ export const creationFormSchema = z
     hideTitle: z.boolean().optional(),
     /** Замки окна создания (#496, Р4): закрепить после создания. */
     locks: formLocksSchema.optional(),
+    /** Ширина окна формы (#468, ADR-0065 п.3): обычное или широкое. */
+    windowWidth: formWindowWidthSchema.optional(),
   })
   .strict();
 export type CreationForm = z.infer<typeof creationFormSchema>;

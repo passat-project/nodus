@@ -113,9 +113,9 @@ describe('окно настроек типа папки — компактное
 
     // Включённая возможность снимается из списка.
     cleanup();
-    setup({ patch: { capabilities: ['pulse_row', 'schema_row'] } });
+    setup({ patch: { capabilities: ['pulse_row'] } });
     fireEvent.click(capabilitySwitch(ui.nodeKinds.capabilities.pulse_row.title));
-    expect(api.update).toHaveBeenCalledWith({ id: 'k1', capabilities: ['schema_row'] });
+    expect(api.update).toHaveBeenCalledWith({ id: 'k1', capabilities: [] });
   });
 
   it('архивация закрывает окно через onSuccess и просит хост снять карточку типа', () => {

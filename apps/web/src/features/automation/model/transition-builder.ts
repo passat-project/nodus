@@ -7,7 +7,7 @@ import type {
   TransitionWindowFieldKey,
   WorkflowDraftTransition,
 } from '@nodus/contracts';
-import { isFormDecor, windowItems } from '@nodus/contracts';
+import { isFormDecor, ui, windowItems } from '@nodus/contracts';
 
 import type {
   BuilderBlock,
@@ -120,6 +120,18 @@ function sectionOfBlock(block: BuilderBlock<TransitionExtra>): TransitionFormSec
         ...(label ? { label } : {}),
         ...(hint ? { hint } : {}),
       };
+    case 'project_composition':
+      return {
+        kind: 'project_composition',
+        ...(label ? { label } : {}),
+        ...(hint ? { hint } : {}),
+      };
+    case 'page_break':
+      return {
+        kind: 'page_break',
+        id: globalThis.crypto.randomUUID(),
+        label: label ?? ui.projectScheme.forms.pageBreak,
+      };
     case 'fields':
       return base;
   }
@@ -149,7 +161,7 @@ export function transitionToBuilder(form: Form, rules?: Rules): BuilderValue<Tra
       kind: 'block',
       block: entry.kind,
       label: entry.label ?? null,
-      hint: entry.hint ?? null,
+      hint: 'hint' in entry ? (entry.hint ?? null) : null,
       extra: {
         ...blockExtra(entry),
         ...(entry.kind === 'time' && rules ? { gate: !!validatorOf(rules, 'time_logged') } : {}),

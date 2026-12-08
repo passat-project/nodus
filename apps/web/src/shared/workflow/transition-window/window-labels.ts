@@ -48,6 +48,10 @@ export function sectionTitle(section: EffectiveSection): string {
       return ui.letters.outgoing.sendMethodLabel;
     case 'confirm_actor':
       return ui.letters.outgoing.signMethodLabel;
+    case 'project_composition':
+      return ui.projectScheme.forms.compositionElement;
+    case 'page_break':
+      return section.label || ui.projectScheme.forms.pageBreak;
   }
 }
 

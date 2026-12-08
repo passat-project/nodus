@@ -13,9 +13,11 @@ import {
 import { refineAttributeElements } from '../forms/attribute-form.js';
 import {
   FORM_LAYOUT_LIMITS,
+  formDecorIdSchema,
   formDecorSchema,
   formHeightSchema,
   formWidthSchema,
+  formWindowWidthSchema,
   type FormDecor,
 } from '../forms/form-layout.js';
 
@@ -49,13 +51,37 @@ export const projectSystemElementSchema = z
   .strict();
 export type ProjectSystemElement = z.infer<typeof projectSystemElementSchema>;
 
-/** Элемент окна проекта: слот атрибута, оформление или системная строка. */
+/** Элемент формы проекта «Состав проекта» (#468, ADR-0065 п.3):
+ *  показывает дерево папок типа, предпросмотр с точечной правкой и исполнителей/сроки. */
+export const projectCompositionElementSchema = z
+  .object({
+    kind: z.literal('project_composition'),
+    id: formDecorIdSchema,
+    label: z.string().trim().min(1).max(80).nullable().optional(),
+  })
+  .strict();
+export type ProjectCompositionElement = z.infer<typeof projectCompositionElementSchema>;
+
+/** Проверка, что элемент формы проекта является элементом «Состав проекта». */
+export function isProjectCompositionElement(
+  element: unknown,
+): element is ProjectCompositionElement {
+  return (
+    element !== null &&
+    typeof element === 'object' &&
+    (element as { kind?: unknown }).kind === 'project_composition'
+  );
+}
+
+/** Элемент окна проекта: слот атрибута, оформление, системная строка или «Состав проекта». */
 export const projectTypeFormElementSchema = z.union([
   fieldFormSlotSchema,
   formDecorSchema,
   projectSystemElementSchema,
+  projectCompositionElementSchema,
 ]);
-export type ProjectTypeFormElement = FieldFormSlot | FormDecor | ProjectSystemElement;
+export type ProjectTypeFormElement =
+  FieldFormSlot | FormDecor | ProjectSystemElement | ProjectCompositionElement;
 
 /** Проверка, что элемент формы проекта является системным полем. */
 export function isProjectSystemElement(element: unknown): element is ProjectSystemElement {
@@ -66,12 +92,14 @@ export function isProjectSystemElement(element: unknown): element is ProjectSyst
   );
 }
 
-/** Схема формы создания/правки типа проекта (#631, #496). */
+/** Схема формы создания/правки типа проекта (#631, #496, #468). */
 export const projectTypeFormSchema = z
   .object({
     fields: z
       .array(projectTypeFormElementSchema)
-      .max(PROJECT_TYPE_LIMITS.fields + FORM_LAYOUT_LIMITS.decor + PROJECT_SYSTEM_KEYS.length),
+      .max(PROJECT_TYPE_LIMITS.fields + FORM_LAYOUT_LIMITS.decor + PROJECT_SYSTEM_KEYS.length + 1),
+    /** Ширина окна создания проекта (#468): обычное или широкое. */
+    windowWidth: formWindowWidthSchema.optional(),
   })
   .strict()
   .superRefine((form, ctx) => {
@@ -82,6 +110,14 @@ export const projectTypeFormSchema = z
     const systemKeys = form.fields.filter(isProjectSystemElement).map((element) => element.key);
     if (new Set(systemKeys).size !== systemKeys.length) {
       ctx.addIssue({ code: 'custom', path: ['fields'], message: 'duplicate system element' });
+    }
+    const compositions = form.fields.filter(isProjectCompositionElement);
+    if (compositions.length > 1) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['fields'],
+        message: 'duplicate project composition element',
+      });
     }
   });
 export type ProjectTypeForm = z.infer<typeof projectTypeFormSchema>;
@@ -95,16 +131,16 @@ export function projectTypeFormOf(type: { form?: unknown }): ProjectTypeForm {
   return parsed.success ? parsed.data : DEFAULT_PROJECT_TYPE_FORM;
 }
 
-/** Добавляет недостающие системные строки формы проекта в конец. */
+/** Добавляет недостающие системные строки формы проекта в конец, сохраняя ширину окна. */
 export function withProjectSystemElements(form: ProjectTypeForm): ProjectTypeForm {
   const present = new Set(form.fields.filter(isProjectSystemElement).map((element) => element.key));
   const missing = PROJECT_SYSTEM_KEYS.filter((key) => !present.has(key)).map(
     (key): ProjectSystemElement => ({ kind: 'system', key }),
   );
-  return missing.length === 0 ? form : { fields: [...form.fields, ...missing] };
+  return missing.length === 0 ? form : { ...form, fields: [...form.fields, ...missing] };
 }
 
-/** Эффективная форма типа: только живые определения атрибутов, декор и системные строки. */
+/** Эффективная форма типа: только живые определения атрибутов, декор, состав и системные строки. */
 export function effectiveProjectTypeForm(
   type: { form?: unknown },
   definitions: readonly { id: string }[],
@@ -112,6 +148,7 @@ export function effectiveProjectTypeForm(
   const form = projectTypeFormOf(type);
   const known = new Set(definitions.map((definition) => definition.id));
   return withProjectSystemElements({
+    ...form,
     fields: form.fields.filter(
       (element) => !isFieldFormSlot(element) || known.has(element.fieldId),
     ),

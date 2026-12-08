@@ -108,7 +108,7 @@ describe('NodeKindsService (#556 Р7, #631)', () => {
     const base: NodeKind = {
       ...KIND,
       form: { fields: [{ fieldId: MARK, state: 'required' }] },
-      capabilities: ['pulse_row', 'schema_row'],
+      capabilities: ['pulse_row'],
     };
     kinds.findById.mockResolvedValue(base);
     await service.create(
@@ -124,7 +124,7 @@ describe('NodeKindsService (#556 Р7, #631)', () => {
         color: 'green',
         config: {
           form: { fields: [{ fieldId: MARK, state: 'required' }] },
-          capabilities: ['pulse_row', 'schema_row'],
+          capabilities: ['pulse_row'],
           indicators: [],
           actions: [],
           titleFormula: null,
@@ -229,11 +229,11 @@ describe('NodeKindsService (#556 Р7, #631)', () => {
 
   it('возможности нормализуются к порядку enum перед записью', async () => {
     const { service, kinds } = makeService();
-    await service.update('kind-1', { capabilities: ['schema_row', 'pulse_row'] }, 'user-1');
+    await service.update('kind-1', { capabilities: ['pulse_row'] }, 'user-1');
     expect(kinds.update).toHaveBeenCalledWith({}, 'kind-1', {
       config: {
         form: KIND.form,
-        capabilities: ['pulse_row', 'schema_row'],
+        capabilities: ['pulse_row'],
         indicators: [],
         actions: [],
         titleFormula: null,

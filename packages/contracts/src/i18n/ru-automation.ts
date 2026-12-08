@@ -211,6 +211,8 @@ export const automationStrings = {
       delivery_mail: 'Отправка по электронной почте',
       delivery_other: 'Отправка иным способом',
       confirm_actor: 'Подтверждение подписавшего',
+      project_composition: 'Состав проекта',
+      page_break: 'Новая страница',
     },
     registrationHint:
       'Корреспондент, подписант, их № и дата, тема, способ поступления, проект, адресат, срок ответа и атрибуты типа',

@@ -273,17 +273,19 @@ export function TransitionWindow({
 
           {api ? (
             <div className="flex flex-col gap-4">
-              {sections.map((section) => (
-                <section key={section.kind} className="flex flex-col gap-1.5">
-                  {/* У «Полей» своих подписей хватает — общий заголовок
-                      «Поля задачи» дублировал их (вердикт владельца 07.12). */}
-                  {section.kind === 'fields' ? null : <NodeLabel label={sectionTitle(section)} />}
-                  {section.hint ? (
-                    <p className="text-xs break-words text-muted-foreground">{section.hint}</p>
-                  ) : null}
-                  <WindowSection section={section} api={api} />
-                </section>
-              ))}
+              {sections
+                .filter((section) => section.kind !== 'page_break')
+                .map((section) => (
+                  <section key={section.kind} className="flex flex-col gap-1.5">
+                    {/* У «Полей» своих подписей хватает — общий заголовок
+                        «Поля задачи» дублировал их (вердикт владельца 07.12). */}
+                    {section.kind === 'fields' ? null : <NodeLabel label={sectionTitle(section)} />}
+                    {'hint' in section && section.hint ? (
+                      <p className="text-xs break-words text-muted-foreground">{section.hint}</p>
+                    ) : null}
+                    <WindowSection section={section} api={api} />
+                  </section>
+                ))}
             </div>
           ) : null}
 

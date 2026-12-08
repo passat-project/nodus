@@ -3,10 +3,16 @@ import type {
   FieldFormSlot,
   FieldFormState,
   FormulaNode,
+  ProjectCompositionElement,
   ProjectSystemElement,
   ProjectSystemKey,
 } from '@nodus/contracts';
-import { isFieldFormSlot, isFormDecor, isProjectSystemElement } from '@nodus/contracts';
+import {
+  isFieldFormSlot,
+  isFormDecor,
+  isProjectCompositionElement,
+  isProjectSystemElement,
+} from '@nodus/contracts';
 
 import type { BuilderField, BuilderItem, BuilderValue } from './builder/builder-model.js';
 
@@ -26,7 +32,7 @@ export interface AttributeExtra {
   formula?: FormulaNode;
 }
 
-export type AttributeElement = FieldFormElement | ProjectSystemElement;
+export type AttributeElement = FieldFormElement | ProjectSystemElement | ProjectCompositionElement;
 
 export function attributeFieldKey(fieldId: string): string {
   return `${ATTRIBUTE_FIELD_PREFIX}${fieldId}`;
@@ -49,6 +55,15 @@ export function attributeToBuilder(
 ): BuilderValue<AttributeExtra> {
   const items: BuilderItem<AttributeExtra>[] = elements.map((element) => {
     if (isFormDecor(element)) return element;
+    if (isProjectCompositionElement(element)) {
+      return {
+        kind: 'block',
+        block: 'project_composition',
+        label: element.label ?? null,
+        hint: null,
+        extra: {},
+      };
+    }
     if (isProjectSystemElement(element)) {
       return {
         kind: 'field',
@@ -105,6 +120,15 @@ function systemOf(field: BuilderField<AttributeExtra>): ProjectSystemElement {
 export function attributeFromBuilder(value: BuilderValue<AttributeExtra>): AttributeElement[] {
   return value.items.flatMap((item): AttributeElement[] => {
     if (isFormDecor(item)) return [item];
+    if (item.kind === 'block' && item.block === 'project_composition') {
+      return [
+        {
+          kind: 'project_composition',
+          id: 'project_composition',
+          ...(item.label ? { label: item.label } : {}),
+        },
+      ];
+    }
     if (item.kind !== 'field') return [];
     if (systemKeyOfAttributeKey(item.key) !== null) return [systemOf(item)];
     if (fieldIdOfAttributeKey(item.key) !== null) return [slotOf(item)];

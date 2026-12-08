@@ -266,6 +266,15 @@ export class TaskStepTarget implements WorkflowStepTarget {
         const ids = await this.projects.usersWithRoles(task.projectId, [source.role], tx);
         return this.activeInOrder(ids, tx);
       }
+      case 'project_type_role': {
+        if (!task.projectId) return [];
+        const userId = await this.projects.resolveTypeRoleUserId?.(
+          task.projectId,
+          source.fieldId,
+          tx,
+        );
+        return userId ? this.activeInOrder([userId], tx) : [];
+      }
       case 'manager_of': {
         const personId = source.of === 'creator' ? task.creatorId : task.assigneeId;
         const managers = await this.org.managersOf([personId], tx);

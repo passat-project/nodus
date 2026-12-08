@@ -27,6 +27,22 @@ export function DecorEditor<X>({
           <div className="flex h-6 items-center justify-center rounded-md bg-muted/60 text-label-xs text-muted-foreground">
             {b.decor.gap}
           </div>
+        ) : decor.kind === 'page_break' ? (
+          <div className="flex items-center gap-2 py-1">
+            <span aria-hidden className="h-px flex-1 border-t border-dashed border-border" />
+            <input
+              value={decor.text}
+              maxLength={FORM_LAYOUT_LIMITS.heading}
+              readOnly={readOnly}
+              placeholder={ui.projectScheme.forms.pageBreakPlaceholder}
+              aria-label={b.decor.page_break}
+              className="min-w-0 bg-transparent text-center text-xs font-medium text-foreground outline-none placeholder:text-muted-foreground"
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              onChange={(event) => actions.patchDecor(decor.id, event.target.value)}
+            />
+            <span aria-hidden className="h-px flex-1 border-t border-dashed border-border" />
+          </div>
         ) : decor.kind === 'heading' ? (
           <input
             value={decor.text}

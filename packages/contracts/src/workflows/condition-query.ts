@@ -7,7 +7,7 @@ import {
   formulaRelationDirectionSchema,
   formulaRelationKindSchema,
 } from '../custom-fields/formula.js';
-import { projectRoleSchema } from '../projects/project.schemas.js';
+import { projectRoleSchema } from '../projects/project-primitives.schemas.js';
 import type { ProcessCategory } from './process-type.schemas.js';
 import { stageOutcomeSchema, taskSystemStateSchema } from './workflow-primitives.schemas.js';
 

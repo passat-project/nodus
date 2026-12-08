@@ -68,6 +68,8 @@ export function peoplePhrase(people: StepPeople, l: StepPhraseLookups): string {
       return s.recordRoles[people.role].toLowerCase();
     case 'project_role':
       return ui.automation.deciders.projectRole[people.role].toLowerCase();
+    case 'project_type_role':
+      return quoted(l.fieldName(`cf.${people.fieldId}`), p().deletedField);
     case 'manager_of':
       return s.managerOf[people.of].toLowerCase();
     case 'role':
@@ -155,6 +157,8 @@ function bodyPhrase(step: WorkflowStep, l: StepPhraseLookups): string {
       if (step.untilClosed) parts.push(t.phrase.guard);
       return parts.join(SEP);
     }
+    case 'create_folders_from_tree':
+      return s.kinds.create_folders_from_tree;
     case 'add_registry_row':
       return ui.registries.steps.addRow;
     case 'update_registry_row':

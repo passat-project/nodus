@@ -15,6 +15,7 @@ export const deciderStrings = {
       employees: 'Сотрудники',
       field: 'Поле «Сотрудник(и)»',
       project_role: 'Роль в проекте',
+      project_type_role: 'Роль типа проекта',
     },
     managerOf: {
       creator: 'Руководитель автора',

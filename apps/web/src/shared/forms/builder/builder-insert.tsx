@@ -3,14 +3,19 @@ import type { FormDecorKind } from '@nodus/contracts';
 import { FORM_DECOR_KINDS, ui } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
-import { AlignLeft, Heading, Plus, Space } from 'lucide-react';
+import { AlignLeft, Heading, Plus, SeparatorHorizontal, Space } from 'lucide-react';
 
 import type { BuilderBlockOption, BuilderOption } from './builder-host.js';
 import { fieldGroups } from './builder-host.js';
 
 const b = ui.forms.builder;
 
-const DECOR_ICONS = { heading: Heading, note: AlignLeft, gap: Space } as const;
+const DECOR_ICONS = {
+  heading: Heading,
+  note: AlignLeft,
+  gap: Space,
+  page_break: SeparatorHorizontal,
+} as const;
 
 /**
  * «+» между строками окна (#496, Р2): поле, которого ещё нет в окне, или

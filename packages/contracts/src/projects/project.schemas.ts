@@ -16,6 +16,7 @@ import {
   projectMembershipKindSchema,
   projectObserverKindSchema,
   projectParticipantSourceSchema,
+  projectRoleSchema,
   projectStatusSchema,
   projectVisibilitySchema,
 } from './project-primitives.schemas.js';
@@ -25,6 +26,7 @@ import {
   projectSortFieldSchema,
   projectStageSchema,
 } from './project-stage.schemas.js';
+import { projectCompositionInputSchema } from './folder-tree.schemas.js';
 
 export * from './project-primitives.schemas.js';
 export * from './project-type-form.schemas.js';
@@ -162,12 +164,6 @@ export const PROJECT_LIMITS = {
   descriptionLength: 2000,
 } as const;
 
-/** Бизнес-роль сотрудника в проекте (не источник `ProjectParticipant.source`):
- *  `participant` объединяет `task` и `member`. Один словарь на журнал проектов,
- *  фильтры и источники решающих (#433). */
-export const projectRoleSchema = z.enum(['manager', 'assistant', 'participant', 'observer']);
-export type ProjectRole = z.infer<typeof projectRoleSchema>;
-
 /**
  * Сентинел фильтра `portfolioId` журнала: папка «Без портфеля» (#559). Один
  * литерал на фронт и API — иначе папка и фильтр разъедутся.
@@ -232,6 +228,8 @@ export const createProjectBodySchema = z.object({
   customFields: customFieldValuesInputSchema.optional(),
   /** Номер «при создании» с пустым полем в виде номера — подтверждено (#630). */
   confirmEmptyNumberParts: z.literal(true).optional(),
+  /** Состав проекта из стартовой формы создания (#468 п.6, #38 п.16). */
+  composition: projectCompositionInputSchema.optional(),
 });
 
 export type CreateProjectBody = z.infer<typeof createProjectBodySchema>;

@@ -12,6 +12,7 @@ import {
   formFieldWidth,
   isCustomFieldValueFilled,
   isFormDecor,
+  isProjectCompositionElement,
   isProjectSystemElement,
   ui,
 } from '@nodus/contracts';
@@ -74,6 +75,9 @@ export function ProjectFormGrid({
           ),
         },
       ];
+    }
+    if (isProjectCompositionElement(element)) {
+      return [];
     }
     const definition = byId.get(element.fieldId);
     if (!definition || element.state === 'hidden') return [];

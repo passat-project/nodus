@@ -49,6 +49,8 @@ function defaultPeople(
       return { kind, role: recordRolesOf(category)[0]! };
     case 'project_role':
       return { kind, role: 'manager' };
+    case 'project_type_role':
+      return { kind, fieldId: userFieldKey ? userFieldKey.slice(3) : '' };
     case 'manager_of':
       return { kind, of: 'assignee' };
     case 'role':

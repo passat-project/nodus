@@ -21,5 +21,9 @@ export function defaultDeciderSource(
     }
     case 'project_role':
       return { kind: 'project_role', role: 'manager' };
+    case 'project_type_role': {
+      const fieldId = userFieldIds[0];
+      return fieldId ? { kind: 'project_type_role', fieldId } : null;
+    }
   }
 }

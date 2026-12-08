@@ -201,6 +201,13 @@ const CODE_TO_STATUS: Record<ErrorCode, number> = {
   [ErrorCode.PROJECT_NOT_COMPLETED]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.PROJECT_ALREADY_ARCHIVED]: HttpStatus.CONFLICT,
   [ErrorCode.PROJECT_NOT_ARCHIVED]: HttpStatus.CONFLICT,
+  // Дерево папок, стартовая форма и схема проекта (#468, #38, ADR-0065).
+  [ErrorCode.PROJECT_TREE_PLACEMENT_FORBIDDEN]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.PROJECT_FOLDER_TREE_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.PROJECT_SCHEME_INVALID]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.PROJECT_SCHEME_PASSED_LOCKED]: HttpStatus.CONFLICT,
+  [ErrorCode.PROJECT_SCHEME_REASON_REQUIRED]: HttpStatus.UNPROCESSABLE_ENTITY,
+  [ErrorCode.PROJECT_COMPOSITION_EMPTY]: HttpStatus.UNPROCESSABLE_ENTITY,
   [ErrorCode.DICTIONARY_SYSTEM_LOCKED]: HttpStatus.CONFLICT,
   [ErrorCode.DICTIONARY_ITEM_NAME_TAKEN]: HttpStatus.CONFLICT,
   // Права доступа модулей (#379, ADR-0034): неизменяемая роль администратора —

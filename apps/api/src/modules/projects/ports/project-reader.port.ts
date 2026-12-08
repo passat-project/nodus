@@ -149,6 +149,13 @@ export interface ProjectReader {
     tx?: TransactionClient,
   ): Promise<string[]>;
 
+  /** Вычисляет активного сотрудника по именованной роли типа проекта (#38 п.13). */
+  resolveTypeRoleUserId?(
+    projectId: string,
+    roleFieldId: string,
+    tx?: TransactionClient,
+  ): Promise<string | null>;
+
   /** Место счёта (#630): проекты и папки (включая всех предков проектов)
    *  со значениями — одним вызовом, без N+1 по задачам/папкам. */
   numberContext(

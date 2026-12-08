@@ -222,6 +222,9 @@ export class StepRunner {
           if (last && ctx.state) ctx.state.lastCreatedTask = { id: last.id, name: '' };
           return [created];
         }
+        case 'create_folders_from_tree':
+          // Исполняется модулем проектов из ввода окна `projectComposition` (подключается в #468).
+          return [{ step: path, kind: step.kind, skipped: true, records: [] }];
         case 'add_registry_row':
         case 'update_registry_row':
         case 'delete_registry_row':

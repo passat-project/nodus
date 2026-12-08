@@ -245,6 +245,8 @@ export const transitionBlockReasonSchema = z.object({
     'records',
     /** Формула-проверка вернула ложь/ошибку (#635). */
     'formula',
+    /** Веха схемы проекта ждёт завершения сведённых в неё работ (#38 п.12, п.17). */
+    'scheme_milestone',
   ]),
   /** Для fields_required — какие поля не заполнены (системные и `cf.<id>`). */
   fields: z.array(workflowFieldKeySchema).optional(),
@@ -304,6 +306,21 @@ export const workflowTransitionSchema = z.object({
   /** Гейты кнопки — для живого списка условий в окне; настройка обхода
    *  (extraUserIds) не уходит клиенту — обходит ли актор, решает сервер. */
   validators: z.array(workflowValidatorDtoSchema),
+  /** Является ли переход автоматической вехой схемы проекта (#38 п.12). */
+  milestoneAutoApply: z.boolean().optional(),
+  /** Список работ, которых ждёт веха (со ссылками для окна маршрута, #38 п.17). */
+  milestoneWaiting: z
+    .array(
+      z.object({
+        taskId: z.uuid().nullable(),
+        title: z.string(),
+        stageName: z.string(),
+        folderId: z.uuid().nullable(),
+        folderName: z.string().nullable(),
+        cardId: z.string(),
+      }),
+    )
+    .optional(),
 });
 export type WorkflowTransition = z.infer<typeof workflowTransitionSchema>;
 

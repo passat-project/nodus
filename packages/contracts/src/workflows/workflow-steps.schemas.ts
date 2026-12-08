@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { customFieldKeySchema } from '../custom-fields/custom-field-key.js';
 import { customFieldValueSchema } from '../custom-fields/custom-field-values.js';
 import { formulaNodeSchema, formulaRelationKindSchema } from '../custom-fields/formula.js';
-import { projectRoleSchema } from '../projects/project.schemas.js';
+import { projectRoleSchema } from '../projects/project-primitives.schemas.js';
 import {
   CONDITION_LIMITS,
   conditionPredicateSchema,
@@ -139,6 +139,8 @@ export const stepPeopleSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('record'), role: stepRecordRoleSchema }),
   /** Руководство и участники проекта записи. */
   z.object({ kind: z.literal('project_role'), role: projectRoleSchema }),
+  /** Именованная роль типа проекта — атрибут проекта типа «Сотрудник» (#38 п.13). */
+  z.object({ kind: z.literal('project_type_role'), fieldId: z.uuid() }),
   /** Ближайший руководитель постановщика или ответственного. */
   z.object({ kind: z.literal('manager_of'), of: z.enum(['creator', 'assignee']) }),
   /** Люди роли записи по словарю её категории (#463): у письма — адресат,
@@ -411,6 +413,12 @@ const deleteRegistryRowStep = z.object({
   match: z.enum(['latest', 'all']).default('latest'),
 });
 
+/** Создать папки по дереву проекта из ввода элемента «Состав проекта» (#468 п.7). */
+const createFoldersFromTreeStep = z.object({
+  kind: z.literal('create_folders_from_tree'),
+  ...stepBase,
+});
+
 /** Шаги, которые можно вложить в «для каждой записи»: хозяином вложенного
  *  шага становится запись выборки («эта запись» = текущая запись цикла). */
 export const workflowNestedStepSchema = z.discriminatedUnion('kind', [
@@ -421,6 +429,7 @@ export const workflowNestedStepSchema = z.discriminatedUnion('kind', [
   notifyStep,
   postMessageStep,
   createTasksStep,
+  createFoldersFromTreeStep,
   addRegistryRowStep,
   updateRegistryRowStep,
   deleteRegistryRowStep,
@@ -447,6 +456,7 @@ export const workflowStepSchema = z.discriminatedUnion('kind', [
   notifyStep,
   postMessageStep,
   createTasksStep,
+  createFoldersFromTreeStep,
   addRegistryRowStep,
   updateRegistryRowStep,
   deleteRegistryRowStep,
@@ -464,6 +474,7 @@ export const CATALOG_STEP_KINDS = [
   'notify',
   'post_message',
   'create_tasks',
+  'create_folders_from_tree',
   'add_registry_row',
   'update_registry_row',
   'delete_registry_row',
@@ -514,6 +525,7 @@ export const WORKFLOW_STEPS_BY_CATEGORY = {
     'notify',
     'post_message',
     'create_tasks',
+    'create_folders_from_tree',
     'add_registry_row',
     'update_registry_row',
     'delete_registry_row',

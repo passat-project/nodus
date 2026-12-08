@@ -48,4 +48,6 @@ export const BLOCK_PREVIEW: Readonly<Record<TransitionFormSectionKind, PreviewKi
   delivery_mail: 'select',
   delivery_other: 'select',
   confirm_actor: 'select',
+  project_composition: 'select',
+  page_break: 'input',
 };

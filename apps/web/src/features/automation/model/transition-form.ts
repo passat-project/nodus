@@ -73,7 +73,14 @@ export function defaultWindowSection(kind: TransitionFormSectionKind): Section {
     case 'delivery_mail':
     case 'delivery_other':
     case 'confirm_actor':
+    case 'project_composition':
       return { kind };
+    case 'page_break':
+      return {
+        kind,
+        id: globalThis.crypto.randomUUID(),
+        label: ui.projectScheme.forms.pageBreak,
+      };
   }
 }
 
