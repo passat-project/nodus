@@ -42,7 +42,8 @@ export function resolveInfraTags({ repoDir, tag, images, env, current = false })
   return out;
 }
 
-export function verifyImages({ tag, commit, services, infraTags }) {
+/** Проверяет метки образов выкатки (`contentHash` для infra, `revision` для портала). */
+export function verifyImages({ tag, commit, services, infraTags, readLabel = imageLabel }) {
   for (const service of services) {
     const { image } = service;
     const ref = service.ref;
@@ -51,7 +52,7 @@ export function verifyImages({ tag, commit, services, infraTags }) {
       const expected = infraTags[image];
       let actual;
       try {
-        actual = imageLabel(ref, 'org.nodus.infra.contentHash');
+        actual = readLabel(ref, 'org.nodus.infra.contentHash');
       } catch (error) {
         throw new Error(`не удалось прочитать образ ${ref}: ${error.message}`, { cause: error });
       }
@@ -64,7 +65,7 @@ export function verifyImages({ tag, commit, services, infraTags }) {
     }
     let revision;
     try {
-      revision = imageLabel(ref, 'org.opencontainers.image.revision');
+      revision = readLabel(ref, 'org.opencontainers.image.revision');
     } catch (error) {
       throw new Error(`не удалось прочитать образ ${ref}: ${error.message}`, { cause: error });
     }

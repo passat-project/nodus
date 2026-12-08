@@ -138,17 +138,20 @@ jobs:
           KIND: ${{ matrix.kind }}
         run: |
           IMAGE="ghcr.io/passat-project/nodus-${SVC}:${IMAGE_TAG}"
-          if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
+          if DIGEST="$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}' 2>inspect.err)"; then
             if [ "$KIND" = "infra" ]; then
               echo "exists=true" >> "$GITHUB_OUTPUT"
-              DIGEST="$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}' 2>/dev/null || echo unknown)"
               echo "nodus-${SVC}:${IMAGE_TAG} уже в registry — content-hash не изменился, сборка пропущена; digest=${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
             else
               echo "::error::версия ${IMAGE_TAG} уже опубликована — поднимите версию выпуска"
               exit 1
             fi
-          else
+          elif grep -Eiq 'not found|manifest unknown|no such manifest' inspect.err; then
             echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
+            cat inspect.err >&2
+            echo "::error::не удалось проверить ${IMAGE} в registry (сбой сети/авторизации — сборка остановлена во избежание перезаписи тега)"
+            exit 1
           fi
 
       - name: Сборка и публикация (портал)

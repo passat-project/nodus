@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { dirname, resolve } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -8,7 +10,12 @@ import {
   resolveDeployServices,
   resolveServiceRefs,
 } from './prod-deploy.mjs';
-import { resolveInfraTags } from './prod-deploy-runtime.mjs';
+import {
+  resolveInfraTags,
+  restoreEnv,
+  verifyImages,
+  writeDeployEnv,
+} from './prod-deploy-runtime.mjs';
 
 const repoDir = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -127,4 +134,101 @@ test('composeServiceUsesVar: переменная только в image свое
   ].join('\n');
   assert.equal(composeServiceUsesVar(current, 'postgres', 'NODUS_POSTGRES_TAG'), true);
   assert.equal(composeServiceUsesVar(current, 'ocr', 'NODUS_OCR_TAG'), false);
+});
+
+test('resolveServiceRefs: fail-fast при отсутствующем content-hash теге infra (#1324)', () => {
+  const services = [
+    {
+      container: 'nodus_postgres',
+      image: 'postgres',
+      composeService: 'postgres',
+      kind: 'infra',
+      tagVar: 'NODUS_POSTGRES_TAG',
+    },
+  ];
+  assert.throws(
+    () =>
+      resolveServiceRefs({
+        registry: 'ghcr.io/passat-project',
+        target: '0.25.0',
+        services,
+        infraTags: {},
+      }),
+    /NODUS_POSTGRES_TAG/,
+  );
+});
+
+test('verifyImages: сверяет contentHash для infra и revision для портала (#1324)', () => {
+  const services = [
+    {
+      image: 'api',
+      tagVar: null,
+      ref: 'ghcr.io/passat-project/nodus-api:0.25.0',
+    },
+    {
+      image: 'postgres',
+      tagVar: 'NODUS_POSTGRES_TAG',
+      ref: 'ghcr.io/passat-project/nodus-postgres:infra-aaaaaaaaaaaaaaaaaaaaaaaa',
+    },
+  ];
+  const labels = {
+    'ghcr.io/passat-project/nodus-api:0.25.0|org.opencontainers.image.revision': 'deadbeef',
+    'ghcr.io/passat-project/nodus-postgres:infra-aaaaaaaaaaaaaaaaaaaaaaaa|org.nodus.infra.contentHash':
+      'infra-aaaaaaaaaaaaaaaaaaaaaaaa',
+  };
+  const readLabel = (ref, key) => labels[`${ref}|${key}`] ?? '';
+
+  verifyImages({
+    tag: 'v0.25.0',
+    commit: 'deadbeef',
+    services,
+    infraTags: { postgres: 'infra-aaaaaaaaaaaaaaaaaaaaaaaa' },
+    readLabel,
+  });
+
+  assert.throws(
+    () =>
+      verifyImages({
+        tag: 'v0.25.0',
+        commit: 'deadbeef',
+        services,
+        infraTags: { postgres: 'infra-bbbbbbbbbbbbbbbbbbbbbbbb' },
+        readLabel,
+      }),
+    /content-hash каталога infra\/postgres/,
+  );
+
+  assert.throws(
+    () =>
+      verifyImages({
+        tag: 'v0.25.0',
+        commit: 'other-sha',
+        services,
+        infraTags: { postgres: 'infra-aaaaaaaaaaaaaaaaaaaaaaaa' },
+        readLabel,
+      }),
+    /образы и kit разошлись/,
+  );
+});
+
+test('writeDeployEnv и restoreEnv: атомарная запись и побайтовый откат .env (#1324)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nodus-env-test-'));
+  try {
+    const envPath = join(dir, '.env');
+    const original = 'NODUS_VERSION=0.25.0\nPOSTGRES_DB=nodus\n';
+    writeFileSync(envPath, original);
+
+    writeDeployEnv(envPath, original, {
+      NODUS_VERSION: '0.26.0',
+      NODUS_POSTGRES_TAG: 'infra-aaaaaaaaaaaaaaaaaaaaaaaa',
+    });
+    const updated = readFileSync(envPath, 'utf8');
+    assert.match(updated, /NODUS_VERSION=0.26.0/);
+    assert.match(updated, /NODUS_POSTGRES_TAG=infra-aaaaaaaaaaaaaaaaaaaaaaaa/);
+
+    restoreEnv(envPath, original);
+    assert.equal(readFileSync(envPath, 'utf8'), original);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

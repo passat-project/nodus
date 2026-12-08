@@ -56,12 +56,21 @@ export function resolveDeployServices(profiles = [], composeProdText) {
 /** Рефы образов выкатки: инфраструктурные — по content-hash тегу (#1324),
  *  портальные (и старые infra-теги до перехода) — по версии релиза. */
 export function resolveServiceRefs({ registry, target, services, infraTags = {} }) {
-  return services.map((service) => ({
-    ...service,
-    ref: `${registry}/nodus-${service.image}:${
-      service.tagVar && infraTags[service.image] ? infraTags[service.image] : target
-    }`,
-  }));
+  return services.map((service) => {
+    let refTag = target;
+    if (service.tagVar) {
+      if (!infraTags[service.image]) {
+        throw new Error(
+          `внутренняя ошибка: для инфраструктурного образа ${service.image} не вычислен ${service.tagVar}`,
+        );
+      }
+      refTag = infraTags[service.image];
+    }
+    return {
+      ...service,
+      ref: `${registry}/nodus-${service.image}:${refTag}`,
+    };
+  });
 }
 
 /** Разбор `.env` в объект: `KEY=value`, кавычки снимаются, комментарии пропускаются. */

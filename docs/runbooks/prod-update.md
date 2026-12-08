@@ -15,7 +15,7 @@
 **Предусловия:**
 
 - выпуск смержен в `main`, тег `vX.Y.Z` создан и запушен;
-- workflow `images` по этому тегу зелёный (три образа в GHCR):
+- workflow `images` по этому тегу зелёный (образы портала и инфраструктуры в GHCR):
   `gh run list --workflow=images.yml --limit 3`;
 - прод-каталог `/srv/nodus` на `nodus-server` существует: `.env` (`0600`), `desktop/`, `backup/`, `caddy/`, `kit/`, `deployments.log`; исходников и `.git` там нет;
 - в `/srv/nodus/.env` заданы `NODUS_DESKTOP_DIR=/srv/nodus/desktop` (абсолютный путь, #560) и `COMPOSE_PROFILES=office,caddy` (или временно `office,tunnel`).
