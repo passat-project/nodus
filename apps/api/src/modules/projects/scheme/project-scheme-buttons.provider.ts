@@ -32,18 +32,13 @@ import { ProjectNodesRepository } from '../project-nodes.repository.js';
 import { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import { ProjectsRepository, type ProjectRow } from '../projects.repository.js';
 import { ProjectRoleResolverService } from '../roles/project-role-resolver.service.js';
+import { buildDescriptorForSchemeCard } from './project-scheme-buttons-desc.helpers.js';
 import {
   executePerPickSchemeCard,
   executeSingleSchemeCard,
 } from './project-scheme-buttons-exec.helpers.js';
 import {
-  buildSchemeAreaPickOptions,
-  buildSchemeDepartmentPickOptions,
-  buildSchemeFieldPickOptions,
-} from './project-scheme-buttons-picks.helpers.js';
-import {
   assembleSchemeButtonContext,
-  buildSchemeEdgeStepDescriptor,
   resolveButtonTriggerLocation,
   SCHEME_EDGE_STEP_PREFIX,
   triggerSourceMeta,
@@ -76,6 +71,7 @@ export class ProjectSchemeButtonsProvider implements ProjectSchemeButtonsPort {
     @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
   ) {}
 
+  /** Собирает дескрипторы окна подтверждения (`StepInputDescriptor[]`) для всех связей «по кнопке». */
   async inputsForButton(
     tx: TransactionClient,
     trigger: SchemeButtonTrigger,
@@ -83,7 +79,16 @@ export class ProjectSchemeButtonsProvider implements ProjectSchemeButtonsPort {
   ): Promise<StepInputDescriptor[]> {
     const ctx = await this.loadTriggerContext(tx, trigger);
     if (!ctx || ctx.matchingEdges.length === 0) return [];
+    const { sourceRecord } = triggerSourceMeta(trigger);
 
+    const descDeps = {
+      participants: this.participants,
+      roleResolver: this.roleResolver,
+      profiles: this.profiles,
+      taskRefs: this.taskRefs,
+      org: this.org,
+      resolveDefaultAssigneeRef: this.resolveDefaultAssigneeRef.bind(this),
+    };
     const descriptors: StepInputDescriptor[] = [];
     for (const edge of ctx.matchingEdges) {
       if (edge.target.kind !== 'card') continue;
@@ -104,89 +109,22 @@ export class ProjectSchemeButtonsProvider implements ProjectSchemeButtonsPort {
       }
 
       const stepId = `${SCHEME_EDGE_STEP_PREFIX}${edge.id}`;
-      const descriptor = await this.descriptorForCard(tx, ctx, edge, card, stepId, actor);
+      const descriptor = await buildDescriptorForSchemeCard(
+        descDeps,
+        tx,
+        ctx,
+        edge,
+        card,
+        stepId,
+        sourceRecord.id,
+        actor,
+      );
       if (descriptor) descriptors.push(descriptor);
     }
     return descriptors;
   }
 
-  private async descriptorForCard(
-    tx: TransactionClient,
-    ctx: SchemeButtonContext,
-    edge: SchemeButtonContext['matchingEdges'][number],
-    card: ProjectSchemeCard,
-    stepId: string,
-    actor: { id: string; permissions: readonly string[] },
-  ): Promise<StepInputDescriptor | null> {
-    if (card.quantity.kind === 'single') {
-      const defaultAssignee = await this.resolveDefaultAssigneeRef(tx, ctx.project, card);
-      return buildSchemeEdgeStepDescriptor({
-        stepId,
-        card,
-        projectId: ctx.project.id,
-        picks: null,
-        defaultAssignee,
-      });
-    }
-    if (card.quantity.source === 'scheme_areas') {
-      const picks = await buildSchemeAreaPickOptions({
-        tx,
-        ctx,
-        edge,
-        card,
-        actor,
-        roleResolver: this.roleResolver,
-        participants: this.participants,
-        profiles: this.profiles,
-        taskRefs: this.taskRefs,
-      });
-      return buildSchemeEdgeStepDescriptor({
-        stepId,
-        card,
-        projectId: ctx.project.id,
-        picks,
-        defaultAssignee: null,
-      });
-    }
-    if (card.quantity.source === 'employees') {
-      return buildSchemeEdgeStepDescriptor({
-        stepId,
-        card,
-        projectId: ctx.project.id,
-        picks: null,
-        defaultAssignee: null,
-        pickPeople: true,
-      });
-    }
-    if (card.quantity.source === 'departments') {
-      const picks = await buildSchemeDepartmentPickOptions({
-        tx,
-        departmentIds: card.quantity.departmentIds ?? [],
-        org: this.org,
-        profiles: this.profiles,
-      });
-      return buildSchemeEdgeStepDescriptor({
-        stepId,
-        card,
-        projectId: ctx.project.id,
-        picks,
-        defaultAssignee: null,
-      });
-    }
-    if (card.quantity.source === 'field' && card.quantity.field) {
-      const picks = buildSchemeFieldPickOptions(ctx, card.quantity.field);
-      const defaultAssignee = await this.resolveDefaultAssigneeRef(tx, ctx.project, card);
-      return buildSchemeEdgeStepDescriptor({
-        stepId,
-        card,
-        projectId: ctx.project.id,
-        picks,
-        defaultAssignee,
-      });
-    }
-    return null;
-  }
-
+  /** Исполняет подтверждённые пользователем связи «по кнопке» в транзакции нажатия кнопки. */
   async executeForButton(
     tx: TransactionClient,
     trigger: SchemeButtonTrigger,
@@ -204,6 +142,7 @@ export class ProjectSchemeButtonsProvider implements ProjectSchemeButtonsPort {
       engine: this.engine,
       profiles: this.profiles,
       org: this.org,
+      taskRefs: this.taskRefs,
       resolveDefaultAssigneeId: this.resolveDefaultAssigneeId.bind(this),
     };
     for (const edge of ctx.matchingEdges) {
@@ -242,6 +181,7 @@ export class ProjectSchemeButtonsProvider implements ProjectSchemeButtonsPort {
     return createdIds;
   }
 
+  /** Загружает контекст проекта, папок, задач и подходящих `by_button`-связей для триггера кнопки. */
   private async loadTriggerContext(
     tx: TransactionClient,
     trigger: SchemeButtonTrigger,
@@ -276,6 +216,7 @@ export class ProjectSchemeButtonsProvider implements ProjectSchemeButtonsPort {
     });
   }
 
+  /** Вычисляет id исполнителя по умолчанию по настройке карточки (`project_type_role` / `project_role`). */
   private resolveDefaultAssigneeId(
     tx: TransactionClient,
     project: ProjectRow,
@@ -296,6 +237,7 @@ export class ProjectSchemeButtonsProvider implements ProjectSchemeButtonsPort {
     return Promise.resolve(null);
   }
 
+  /** Возвращает ссылку `{ id, name }` исполнителя по умолчанию для предзаполнения окна кнопки. */
   private async resolveDefaultAssigneeRef(
     tx: TransactionClient,
     project: ProjectRow,

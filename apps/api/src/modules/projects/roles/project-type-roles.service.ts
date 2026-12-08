@@ -215,6 +215,7 @@ export class ProjectTypeRolesService {
     };
   }
 
+  /** Проверяет существующее пользовательское поле `user` или создаёт новое поле-роль для типа проекта. */
   private async resolveOrCreateUserField(
     tx: TransactionClient,
     typeId: string,
@@ -248,6 +249,7 @@ export class ProjectTypeRolesService {
     return created.id;
   }
 
+  /** Валидирует источник роли по умолчанию (активность сотрудника или подразделения). */
   private async assertSourceValid(source: ProjectRoleSource): Promise<void> {
     if (source.kind === 'none') return;
     if (source.kind === 'user') {

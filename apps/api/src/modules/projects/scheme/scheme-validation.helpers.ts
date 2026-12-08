@@ -1,5 +1,4 @@
 import {
-  checkFolderTree,
   checkProjectScheme,
   ErrorCode,
   type FolderTreeNode,
@@ -20,19 +19,7 @@ import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog
 import type { NodeKindsRepository } from '../project-node-kinds.repository.js';
 import { extractOptionLabelsFromDefinitions } from './project-scheme-engine.helpers.js';
 
-/** Объединяет сработавшие `edgeId` из `workflow_rule_runs` (auto) и `record_origins` (`by_button`, #38). */
-export function mergeFiredEdgeIds(
-  fromRuleRuns: readonly string[],
-  projectTasks: readonly { originStepId?: string | null }[],
-): string[] {
-  const set = new Set<string>(fromRuleRuns);
-  for (const task of projectTasks) {
-    if (task.originStepId?.startsWith('edge:')) {
-      set.add(task.originStepId.slice('edge:'.length));
-    }
-  }
-  return [...set];
-}
+export { mergeFiredEdgeIds, validateInstanceFolderTreeOrThrow } from './scheme-instance.helpers.js';
 
 /** Зависимости для сборки `ProjectSchemeValidationFacts` (#38 п.18). */
 export interface SchemeValidationDeps {
@@ -144,34 +131,6 @@ export async function validateProjectSchemeOrThrow(
     );
   }
   return problems;
-}
-
-/** Проверяет дерево папок идущего проекта на валидность видов и полей-списков (#468, #38 п.15). */
-export async function validateInstanceFolderTreeOrThrow(
-  deps: Pick<SchemeValidationDeps, 'customFields' | 'nodeKinds'>,
-  projectId: string,
-  folderTree: readonly FolderTreeNode[],
-  tx?: TransactionClient,
-): Promise<void> {
-  const [kinds, defs] = await Promise.all([
-    deps.nodeKinds.list(),
-    deps.customFields.definitions({}, tx),
-  ]);
-  const listFieldIds = new Set(
-    defs.filter((d) => d.type === 'enum' || d.type === 'multienum').map((d) => d.id),
-  );
-  const treeProblems = checkFolderTree(folderTree, {
-    knownKindIds: new Set(kinds.map((k) => k.id)),
-    activeKindIds: new Set(kinds.filter((k) => !k.archivedAt).map((k) => k.id)),
-    listFieldIds,
-  });
-  if (treeProblems.length > 0) {
-    throw new DomainException(
-      ErrorCode.PROJECT_FOLDER_TREE_INVALID,
-      'Project folder tree is invalid',
-      { projectId, problems: treeProblems },
-    );
-  }
 }
 
 /**

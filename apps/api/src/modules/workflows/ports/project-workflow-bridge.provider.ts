@@ -1,12 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
-import {
-  Permission,
-  type ProjectStage,
-  type WorkflowDetail,
-  type WorkflowDocument,
-} from '@nodus/contracts';
+import { type ProjectStage, type WorkflowDetail, type WorkflowDocument } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
@@ -44,7 +39,7 @@ import {
 import {
   passedStageIdsOfProject,
   readProjectInstanceWorkflow,
-  saveProjectInstanceWorkflow,
+  saveProjectInstanceWorkflowWithAccess,
 } from './project-workflow-instance.helpers.js';
 import {
   buildProjectStagesCatalog,
@@ -283,7 +278,7 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
     return readProjectInstanceWorkflow(this.workflows, workflowId, maskOverride, tx);
   }
 
-  async saveProjectInstanceWorkflow(
+  saveProjectInstanceWorkflow(
     tx: TransactionClient,
     workflowId: string,
     doc: WorkflowDocument,
@@ -295,20 +290,20 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
       currentStageId: string;
     },
   ) {
-    const refs = collectWorkflowRegistryRefs({
-      transitions: doc.transitions as never,
-      actions: (doc.actions ?? []) as never,
-      rules: (doc.rules ?? []) as never,
-    });
-    await assertProjectEditorRegistryAccess(this.registries, refs, actor, tx, {
-      customFields: this.customFields,
-      nodeKinds: this.nodeKinds,
-      catalog: this.catalog,
-    });
-    return saveProjectInstanceWorkflow(tx, this.workflows, workflowId, doc, {
-      ...opts,
-      canManageWorkflows: actor.permissions.includes(Permission.WORKFLOW_MANAGE),
-    });
+    return saveProjectInstanceWorkflowWithAccess(
+      {
+        workflows: this.workflows,
+        registries: this.registries,
+        customFields: this.customFields,
+        nodeKinds: this.nodeKinds,
+        catalog: this.catalog,
+      },
+      tx,
+      workflowId,
+      doc,
+      actor,
+      opts,
+    );
   }
 
   passedStageIdsOfProject(tx: TransactionClient, projectId: string, currentStageId: string) {

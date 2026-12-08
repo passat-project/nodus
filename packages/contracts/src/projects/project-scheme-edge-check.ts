@@ -72,11 +72,11 @@ export function checkAutoCycles(
     }
   }
 
-  // Также проверяем прямые циклы авто-вех между статусами (например S1 → S2 → S1 при срабатывании обеих вех).
+  // Также проверяем прямые циклы авто-вех между статусами (включая глобальные переходы `fromStageId === null`).
   for (const milestone of scheme.milestones) {
     if (!milestone.autoApply) continue;
     const tr = transitionById.get(milestone.transitionId);
-    if (!tr || !tr.fromStageId) continue;
+    if (!tr) continue;
     const incoming = scheme.edges.find(
       (e) =>
         e.enabled &&
@@ -85,7 +85,15 @@ export function checkAutoCycles(
         e.target.transitionId === milestone.transitionId,
     );
     if (!incoming) continue;
-    addEdge(`stage:${tr.fromStageId}`, `stage:${tr.toStageId}`, incoming.id);
+    if (tr.fromStageId) {
+      addEdge(`stage:${tr.fromStageId}`, `stage:${tr.toStageId}`, incoming.id);
+    } else {
+      for (const stage of facts.projectStages) {
+        if (stage.id !== tr.toStageId) {
+          addEdge(`stage:${stage.id}`, `stage:${tr.toStageId}`, incoming.id);
+        }
+      }
+    }
   }
 
   // 0 = не посещена, 1 = в текущем стеке обхода, 2 = завершена.

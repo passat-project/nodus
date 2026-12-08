@@ -145,24 +145,25 @@ export async function createTaskInTx(
     });
   }
   // Узел проверен до транзакции; под advisory-локом структуры
-  // перепроверяем — параллельное удаление узла не оставит висячий node_id.
+  // перепроверяем внутри `tx` — параллельное удаление узла не оставит висячий node_id,
+  // а незакоммиченные папки текущей транзакции (создание проекта / состава) видны сразу.
   if (body.nodeId && body.projectId) {
     await deps.projects.lockNodeStructure(tx, body.projectId);
-    await deps.projects.assertNodeAllowed(body.projectId, body.nodeId);
+    await deps.projects.assertNodeAllowed(body.projectId, body.nodeId, tx);
   }
-  // Состав проекта перепроверяется под локом строки проекта (#541):
+  // Состав проекта перепроверяется под локом строки проекта внутри `tx` (#541):
   // флип в секретный и создание задачи сериализуются, исполнитель не
-  // родится вне состава секретного проекта.
+  // родится вне состава секретного проекта, а новый проект виден внутри транзакции.
   if (body.projectId) {
     await deps.projects.lockProject(tx, body.projectId);
     if (plan.assertProjectVisible) {
-      await deps.projects.assertTaskProjectVisible(plan.actor, body.projectId);
+      await deps.projects.assertTaskProjectVisible(plan.actor, body.projectId, tx);
     }
-    await deps.projects.assertMembersAllowed(body.projectId, [
-      plan.authorId,
-      plan.assigneeId,
-      ...plan.participants.map((p) => p.userId),
-    ]);
+    await deps.projects.assertMembersAllowed(
+      body.projectId,
+      [plan.authorId, plan.assigneeId, ...plan.participants.map((p) => p.userId)],
+      tx,
+    );
   }
   // Запрет добавления подзадач к закрытой задаче перепроверяем под FOR UPDATE родителя
   // (защита от TOCTOU-гонки с закрытием родительской задачи, порядок: project → lockTree → task).

@@ -47,12 +47,12 @@ function comparableScalar(value: unknown): string | number | boolean | null {
   return null;
 }
 
-/** Оценивает один предикат `ConditionPredicate` по значениям полей. */
+/** Оценивает один предикат `ConditionPredicate` по значениям полей (fail-closed для неподдерживаемых `kind`). */
 function evalPredicate(
   rule: ConditionPredicate,
   values: Readonly<Record<string, unknown>>,
 ): boolean {
-  if (rule.kind !== 'field') return true;
+  if (rule.kind !== 'field') return false;
   const raw = readFieldValue(values, rule.field);
   switch (rule.op) {
     case 'not_filled':
@@ -111,40 +111,74 @@ function evalPredicate(
   }
 }
 
-/** Оценивает логический узел AST формулы по локальным значениям записи (fail-closed для неизвестных узлов). */
+/** Оценивает узел AST формулы по локальным значениям записи (fail-closed для неподдерживаемых узлов). */
 function evalFormulaNode(
   node: FormulaNode,
   values: Readonly<Record<string, unknown>>,
   fieldIdByNumber?: ReadonlyMap<number, string>,
+  depth = 0,
 ): unknown {
+  if (depth > 24) return false;
   if (node.kind === 'literal') return node.value;
   if (node.kind === 'field') {
     const fieldId = fieldIdByNumber?.get(node.number);
     return fieldId ? values[fieldId] : undefined;
   }
+  if (node.kind === 'system') {
+    return values[node.key];
+  }
   if (node.kind === 'call') {
     const fn = node.fn.toLowerCase();
     if (fn === 'not' && node.args.length > 0) {
-      return !evalFormulaNode(node.args[0]!, values, fieldIdByNumber);
+      return !evalFormulaNode(node.args[0]!, values, fieldIdByNumber, depth + 1);
     }
     if (fn === 'and') {
-      return node.args.every((a) => Boolean(evalFormulaNode(a, values, fieldIdByNumber)));
+      return node.args.every((a) =>
+        Boolean(evalFormulaNode(a, values, fieldIdByNumber, depth + 1)),
+      );
     }
     if (fn === 'or') {
-      return node.args.some((a) => Boolean(evalFormulaNode(a, values, fieldIdByNumber)));
+      return node.args.some((a) => Boolean(evalFormulaNode(a, values, fieldIdByNumber, depth + 1)));
     }
     if (fn === 'if' && node.args.length >= 2) {
-      return evalFormulaNode(node.args[0]!, values, fieldIdByNumber)
-        ? evalFormulaNode(node.args[1]!, values, fieldIdByNumber)
+      return evalFormulaNode(node.args[0]!, values, fieldIdByNumber, depth + 1)
+        ? evalFormulaNode(node.args[1]!, values, fieldIdByNumber, depth + 1)
         : node.args[2]
-          ? evalFormulaNode(node.args[2], values, fieldIdByNumber)
+          ? evalFormulaNode(node.args[2], values, fieldIdByNumber, depth + 1)
           : false;
+    }
+    if (fn === 'is_empty' && node.args.length > 0) {
+      return !isCustomFieldValueFilled(
+        evalFormulaNode(node.args[0]!, values, fieldIdByNumber, depth + 1),
+      );
+    }
+    if (fn === 'coalesce') {
+      for (const arg of node.args) {
+        const val = evalFormulaNode(arg, values, fieldIdByNumber, depth + 1);
+        if (isCustomFieldValueFilled(val)) return val;
+      }
+      return null;
     }
     return false;
   }
   if (node.kind === 'op' && node.args.length >= 2) {
-    const l = evalFormulaNode(node.args[0]!, values, fieldIdByNumber);
-    const r = evalFormulaNode(node.args[1]!, values, fieldIdByNumber);
+    const evaluated = node.args.map((arg) =>
+      evalFormulaNode(arg, values, fieldIdByNumber, depth + 1),
+    );
+    const l = evaluated[0];
+    const r = evaluated[1];
+    if (node.op === 'concat') {
+      return evaluated.map((v) => (v == null ? '' : String(v))).join('');
+    }
+    if (node.op === 'add' || node.op === 'sub' || node.op === 'mul' || node.op === 'div') {
+      const nums = evaluated.map((v) => comparableScalar(v));
+      if (nums.some((v) => typeof v !== 'number' || Number.isNaN(v))) return null;
+      const list = nums as number[];
+      if (node.op === 'add') return list.reduce((acc, n) => acc + n, 0);
+      if (node.op === 'sub') return list[0]! - list[1]!;
+      if (node.op === 'mul') return list.reduce((acc, n) => acc * n, 1);
+      return list[1] === 0 ? null : list[0]! / list[1]!;
+    }
     if (node.op === 'eq') return matchesEqual(l, r);
     if (node.op === 'ne') return !matchesEqual(l, r);
     const a = comparableScalar(l);
@@ -176,6 +210,7 @@ function evalFormulaNode(
   return false;
 }
 
+/** Сравнивает значение поля с ожидаемым (включая массивы и скаляры/деньги). */
 function matchesEqual(raw: unknown, expected: unknown): boolean {
   if (raw === expected) return true;
   if (Array.isArray(raw)) return raw.includes(expected);

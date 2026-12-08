@@ -236,4 +236,38 @@ describe('ProjectSchemeButtonsProvider (#38)', () => {
       }),
     );
   });
+
+  it('дедуплицирует повторные picks и учитывает ручной выбор assignees при assignToPicked=false', async () => {
+    const { provider, engine } = setup({ visibility: 'secret', assignToPicked: false });
+    const ids = await provider.executeForButton(
+      {} as never,
+      { kind: 'task_transition', taskId: T_SRC, transitionId: TR1 },
+      { id: MGR, permissions: [] },
+      {
+        'scheme_edge:e-btn': {
+          picks: [OK_F, OK_F],
+          assignees: { [OK_F]: U_OK },
+        },
+      },
+    );
+    expect(ids).toEqual(['created-1']);
+    expect(engine.createWorkForCardInTx).toHaveBeenCalledTimes(1);
+    expect(engine.createWorkForCardInTx).toHaveBeenCalledWith(
+      expect.objectContaining({ overrideAssigneeId: U_OK }),
+    );
+  });
+
+  it('не утекает исполнитель конфиденциальной задачи в executeForButton при пустом assignees', async () => {
+    const { provider, engine } = setup({ visibility: 'open', assignToPicked: true });
+    await provider.executeForButton(
+      {} as never,
+      { kind: 'task_transition', taskId: T_SRC, transitionId: TR1 },
+      { id: U_OK, permissions: [] },
+      { 'scheme_edge:e-btn': { picks: [OK_F] } },
+    );
+    // Исполнитель невидимой задачи U_OUT проигнорирован — назначен фолбэк роли карточки (MGR).
+    expect(engine.createWorkForCardInTx).toHaveBeenCalledWith(
+      expect.objectContaining({ overrideAssigneeId: MGR }),
+    );
+  });
 });

@@ -1,14 +1,24 @@
 import { randomUUID } from 'node:crypto';
-import type { WorkflowDetail, WorkflowDocument } from '@nodus/contracts';
+import { Permission, type WorkflowDetail, type WorkflowDocument } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
+import type { FieldBindingTargetReader } from '../../projects/ports/field-binding-targets.port.js';
+import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
+import type { RegistryReader } from '../../registries/ports/registry-reader.port.js';
+import {
+  assertProjectEditorRegistryAccess,
+  collectWorkflowRegistryRefs,
+} from '../workflow/editor/publish-registry-checks.js';
 import { documentOf } from '../workflow/editor/document-of.js';
 import { WorkflowRepository } from '../workflow/workflow.repository.js';
+import type { ProcessCatalogReader } from './process-catalog-reader.port.js';
 import { remapBridgeJsonIds } from './project-workflow-bridge.helpers.js';
 import {
   assertProjectInstanceWorkflowSafe,
+  changedOrNewRulesForAccessCheck,
   mergePreservedOverrides,
   type InstanceWorkflowGuardOptions,
 } from './project-workflow-instance-guard.helpers.js';
@@ -246,4 +256,50 @@ export async function saveProjectInstanceWorkflow(
   });
 
   return { version: nextVersion, stageIdMap, transitionIdMap, actionIdMap };
+}
+
+/** Выполняет проверку доступа к реестрам/правилам, грузит определения полей и сохраняет экземплярный маршрут. */
+export async function saveProjectInstanceWorkflowWithAccess(
+  deps: {
+    workflows: WorkflowRepository;
+    registries?: RegistryReader;
+    customFields?: CustomFieldRegistry;
+    nodeKinds?: FieldBindingTargetReader;
+    catalog?: ProcessCatalogReader;
+  },
+  tx: TransactionClient,
+  workflowId: string,
+  doc: WorkflowDocument,
+  actor: ProjectActor,
+  opts: {
+    projectId: string;
+    baseVersion: number;
+    passedStageIds: readonly string[];
+    currentStageId: string;
+  },
+): Promise<SaveProjectInstanceWorkflowResult> {
+  const canManageWorkflows = actor.permissions.includes(Permission.WORKFLOW_MANAGE);
+  const prevMeta = !canManageWorkflows ? await deps.workflows.findMeta(workflowId, tx) : null;
+  const checkedRules = canManageWorkflows
+    ? (doc.rules ?? [])
+    : changedOrNewRulesForAccessCheck(prevMeta?.rules, doc.rules ?? [], actor.id);
+  const refs = collectWorkflowRegistryRefs({
+    transitions: doc.transitions as never,
+    actions: (doc.actions ?? []) as never,
+    rules: checkedRules as never,
+  });
+  await assertProjectEditorRegistryAccess(deps.registries, refs, actor, tx, {
+    customFields: deps.customFields,
+    nodeKinds: deps.nodeKinds,
+    catalog: deps.catalog,
+  });
+  const customFieldDefinitions = deps.customFields
+    ? await deps.customFields.definitions({}, tx)
+    : undefined;
+  return saveProjectInstanceWorkflow(tx, deps.workflows, workflowId, doc, {
+    ...opts,
+    canManageWorkflows,
+    actorId: actor.id,
+    customFieldDefinitions,
+  });
 }

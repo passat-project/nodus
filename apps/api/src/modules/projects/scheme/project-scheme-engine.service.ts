@@ -39,7 +39,7 @@ import {
   resolveSchemeWorkAssignee,
 } from './project-scheme-engine.helpers.js';
 import { evaluateSchemeCondition } from './scheme-condition.helpers.js';
-import { addWorkdays, groupNodesByTreeNodeId, isStartSchemeCard } from './scheme-graph.helpers.js';
+import { addWorkdays, groupNodesByTreeNodeId } from './scheme-graph.helpers.js';
 
 /** Параметры запуска конкретной карточки работы схемы (#38 п.2–6). */
 export interface RunSchemeCardParams {
@@ -207,12 +207,13 @@ export class ProjectSchemeEngineService {
 
     const projectValues = asSchemeRecord(project.customFields);
     const areaById = new Map(scheme.areas.map((a) => [a.id, a] as const));
-    const startCards = scheme.cards.filter(
-      (c) =>
-        c.areaId !== null &&
-        isStartSchemeCard(scheme, c) &&
-        evaluateSchemeCondition(c.condition, projectValues, fieldIdByNumber),
-    );
+    const nodesByTreeNodeId = groupNodesByTreeNodeId(allNodes);
+    const startCards = collectEffectiveStartCards(
+      scheme,
+      projectValues,
+      nodesByTreeNodeId,
+      fieldIdByNumber,
+    ).filter((c) => c.areaId !== null);
     if (startCards.length === 0) return [];
 
     const createdIds: string[] = [];

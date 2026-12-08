@@ -1,28 +1,28 @@
 import {
   isFinalState,
-  projectSchemeOf,
   type ProjectSchemeCard,
   type ProjectSchemeDocument,
   type ProjectSchemeEdge,
   type projectFolderTreeOf,
 } from '@nodus/contracts';
 
-import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
-import type {
-  ProjectSchemeTaskRow,
-  TaskOriginReader,
-} from '../../tasks/ports/task-origin-reader.port.js';
-import type { ProjectNodeRow, ProjectNodesRepository } from '../project-nodes.repository.js';
-import type { ProjectRow, ProjectsRepository } from '../projects.repository.js';
-import { asSchemeRecord } from './project-scheme-engine.helpers.js';
+import type { ProjectSchemeTaskRow } from '../../tasks/ports/task-origin-reader.port.js';
+import type { ProjectNodeRow } from '../project-nodes.repository.js';
+import { combinedTriggerRecordValues } from './project-scheme-trigger-ctx.helpers.js';
+import { evaluateSchemeCondition } from './scheme-condition.helpers.js';
 import {
-  groupNodesByTreeNodeId,
   isSchemeCardActive,
   resolveScopedTargetFolders,
   resolveTaskSchemeCardId,
   type SchemeProjectNodeLike,
 } from './scheme-graph.helpers.js';
+
+export {
+  combinedTriggerRecordValues,
+  loadLockedTriggerContext,
+  loadSchemeStageOrders,
+  type LockedTriggerContext,
+} from './project-scheme-trigger-ctx.helpers.js';
 
 /** Последняя не отменённая и не отклонённая задача карточки (#38 «Правила»). */
 export function latestNonCancelledSchemeTask(
@@ -70,8 +70,69 @@ export interface JoinAllEvaluation {
 }
 
 /**
- * Проверяет выполнение всех активных входящих связей карточки (режим `joinMode === 'all'`, #38 п.9)
- * и строит единый детерминированный ключ набора удовлетворивших источников для дедупликации.
+ * Разворачивает входящие авто-связи с обратной прозрачностью выключенных карточек (#38 п.11):
+ * в цепочке `D → B (выключена) → C / Веха` вместо неактивной карточки `B` подставляются её
+ * собственные входящие активные авто-связи (с защитой от циклов через `visited`).
+ */
+export function expandTransparentIncomingAutoEdges(params: {
+  scheme: ProjectSchemeDocument;
+  directEdges: readonly ProjectSchemeEdge[];
+  projectValues: Readonly<Record<string, unknown>>;
+  nodesByTreeNodeId: ReadonlyMap<string, readonly SchemeProjectNodeLike[]>;
+  fieldIdByNumber?: ReadonlyMap<number, string>;
+}): ProjectSchemeEdge[] {
+  const cardById = new Map(params.scheme.cards.map((c) => [c.id, c] as const));
+  const result: ProjectSchemeEdge[] = [];
+  const seenEdgeIds = new Set<string>();
+  const visitedCards = new Set<string>();
+
+  const visit = (edges: readonly ProjectSchemeEdge[]): void => {
+    for (const edge of edges) {
+      if (edge.enabled === false || edge.mode !== 'auto') continue;
+      if (edge.source.kind !== 'card') {
+        if (!seenEdgeIds.has(edge.id)) {
+          seenEdgeIds.add(edge.id);
+          result.push(edge);
+        }
+        continue;
+      }
+      const srcCard = cardById.get(edge.source.cardId);
+      if (!srcCard) continue;
+      const active = isSchemeCardActive(
+        params.scheme,
+        srcCard,
+        params.projectValues,
+        params.nodesByTreeNodeId,
+        params.fieldIdByNumber,
+      );
+      if (active) {
+        if (!seenEdgeIds.has(edge.id)) {
+          seenEdgeIds.add(edge.id);
+          result.push(edge);
+        }
+        continue;
+      }
+      if (visitedCards.has(srcCard.id)) continue;
+      visitedCards.add(srcCard.id);
+      const upstream = params.scheme.edges.filter(
+        (e) =>
+          e.enabled !== false &&
+          e.mode === 'auto' &&
+          e.target.kind === 'card' &&
+          e.target.cardId === srcCard.id,
+      );
+      visit(upstream);
+    }
+  };
+  visit(params.directEdges);
+  return result;
+}
+
+/**
+ * Проверяет выполнение всех активных входящих связей карточки (режим `joinMode === 'all'`, #38 п.9, п.11):
+ * - разворачивает прозрачные выключенные карточки (`D → B(off) → C`);
+ * - проверяет условие связи `edge.source.condition` и триггер `field_changed`;
+ * - строит единый детерминированный ключ набора удовлетворивших источников для дедупликации.
  */
 export function evaluateJoinAllIncoming(params: {
   scheme: ProjectSchemeDocument;
@@ -86,14 +147,27 @@ export function evaluateJoinAllIncoming(params: {
   nodesByTreeNodeId: ReadonlyMap<string, readonly SchemeProjectNodeLike[]>;
   projectStageId: string;
   fieldIdByNumber?: ReadonlyMap<number, string>;
+  /** Идентификатор текущей сработавшей связи (для `trigger === 'field_changed'`). */
+  triggerEdgeId?: string;
+  /** Идентификатор записи-источника текущего события (для `trigger === 'field_changed'`). */
+  triggerRecordId?: string;
+  /** Ранее сработавшие `edgeId` схемы из журнала `workflow_rule_runs`. */
+  firedEdgeIds?: ReadonlySet<string>;
 }): JoinAllEvaluation {
-  const incoming = params.scheme.edges.filter(
+  const directIncoming = params.scheme.edges.filter(
     (e) =>
       e.enabled !== false &&
       e.mode === 'auto' &&
       e.target.kind === 'card' &&
       e.target.cardId === params.card.id,
   );
+  const incoming = expandTransparentIncomingAutoEdges({
+    scheme: params.scheme,
+    directEdges: directIncoming,
+    projectValues: params.projectValues,
+    nodesByTreeNodeId: params.nodesByTreeNodeId,
+    fieldIdByNumber: params.fieldIdByNumber,
+  });
   if (incoming.length <= 1) {
     return { satisfied: true, incomingCount: incoming.length, sourcePairsKey: '' };
   }
@@ -110,19 +184,7 @@ export function evaluateJoinAllIncoming(params: {
     if (edge.source.kind !== 'card') continue;
     const srcCardId = edge.source.cardId;
     const srcCard = params.scheme.cards.find((c) => c.id === srcCardId);
-    if (
-      !srcCard ||
-      !isSchemeCardActive(
-        params.scheme,
-        srcCard,
-        params.projectValues,
-        params.nodesByTreeNodeId,
-        params.fieldIdByNumber,
-      )
-    ) {
-      // Выключенная входящая карточка не держит `joinMode: 'all'`.
-      continue;
-    }
+    if (!srcCard) continue;
     const srcArea = srcCard.areaId
       ? params.scheme.areas.find((a) => a.id === srcCard.areaId)
       : null;
@@ -145,9 +207,21 @@ export function evaluateJoinAllIncoming(params: {
           t.outcome !== 'cancelled' &&
           t.outcome !== 'rejected',
       );
-      const satisfiedTask = [...matchingTasks]
-        .reverse()
-        .find((t) => isEdgeSatisfiedByTask(edge, t, params.stageOrderMap));
+      const satisfiedTask = [...matchingTasks].reverse().find((t) => {
+        const triggerOk =
+          edge.source.kind === 'card' && edge.source.trigger === 'field_changed'
+            ? (edge.id === params.triggerEdgeId && t.id === params.triggerRecordId) ||
+              Boolean(params.firedEdgeIds?.has(edge.id))
+            : isEdgeSatisfiedByTask(edge, t, params.stageOrderMap);
+        if (!triggerOk) return false;
+        const cond = edge.source.kind === 'card' ? edge.source.condition : undefined;
+        if (!cond) return true;
+        return evaluateSchemeCondition(
+          cond,
+          combinedTriggerRecordValues(params.projectValues, params.nodesById, t),
+          params.fieldIdByNumber,
+        );
+      });
       if (!satisfiedTask) {
         return { satisfied: false, incomingCount: incoming.length, sourcePairsKey: '' };
       }
@@ -156,28 +230,6 @@ export function evaluateJoinAllIncoming(params: {
   }
   pairs.sort();
   return { satisfied: true, incomingCount: incoming.length, sourcePairsKey: pairs.join('|') };
-}
-
-/** Загружает карту `sortOrder` стадий задач, упомянутых в исходящих связях схемы. */
-export async function loadSchemeStageOrders(
-  scheme: ProjectSchemeDocument,
-  catalog?: {
-    stagesByIds: (ids: readonly string[]) => Promise<{ id: string; sortOrder: number }[]>;
-  },
-): Promise<Map<string, number>> {
-  const map = new Map<string, number>();
-  if (!catalog) return map;
-  const ids = [
-    ...new Set(
-      scheme.edges
-        .map((e) => (e.source.kind === 'card' ? e.source.stageId : undefined))
-        .filter((id): id is string => Boolean(id)),
-    ),
-  ];
-  if (ids.length === 0) return map;
-  const stages = await catalog.stagesByIds(ids);
-  for (const s of stages) map.set(s.id, s.sortOrder);
-  return map;
 }
 
 /** Группирует задачи по `nodeId` и возвращает последнюю не отменённую задачу для каждой папки. */
@@ -196,73 +248,4 @@ export function latestTasksByFolder(
     if (latest) latestList.push(latest);
   }
   return latestList;
-}
-
-/** Предзагруженный и заблокированный `FOR UPDATE` контекст обработки триггеров схемы. */
-export interface LockedTriggerContext {
-  project: ProjectRow;
-  scheme: ProjectSchemeDocument;
-  allNodes: ProjectNodeRow[];
-  allTasks: ProjectSchemeTaskRow[];
-  nodesById: Map<string, ProjectNodeRow>;
-  nodesByTreeNodeId: Map<string, SchemeProjectNodeLike[]>;
-  projectValues: Record<string, unknown>;
-  stageOrderMap: Map<string, number>;
-  fieldIdByNumber: Map<number, string>;
-}
-
-/** Блокирует проект `FOR UPDATE` и загружает рабочий контекст схемы для обработки события. */
-export async function loadLockedTriggerContext(
-  tx: TransactionClient,
-  projectId: string,
-  deps: {
-    projects: ProjectsRepository;
-    nodes: ProjectNodesRepository;
-    taskOrigins: TaskOriginReader;
-    catalog?: {
-      stagesByIds: (ids: readonly string[]) => Promise<{ id: string; sortOrder: number }[]>;
-    };
-    customFields?: CustomFieldRegistry;
-  },
-): Promise<LockedTriggerContext | null> {
-  if (typeof deps.projects.lockForUpdate === 'function') {
-    await deps.projects.lockForUpdate(tx, projectId);
-  }
-  const project = await deps.projects.findById(projectId, tx);
-  if (!project || project.archivedAt !== null) return null;
-  const scheme = projectSchemeOf(project.schemeJson);
-  if (scheme.edges.length === 0 && scheme.milestones.length === 0) return null;
-  const [allNodes, allTasks, defs] = await Promise.all([
-    deps.nodes.listByProject(project.id, tx),
-    deps.taskOrigins.projectSchemeTasks?.(project.id, tx) ?? Promise.resolve([]),
-    deps.customFields ? deps.customFields.definitions({}, tx) : Promise.resolve([]),
-  ]);
-  const stageOrderMap = await loadSchemeStageOrders(scheme, deps.catalog);
-  return {
-    project,
-    scheme,
-    allNodes,
-    allTasks,
-    nodesById: new Map(allNodes.map((n) => [n.id, n] as const)),
-    nodesByTreeNodeId: groupNodesByTreeNodeId(allNodes),
-    projectValues: asSchemeRecord(project.customFields),
-    stageOrderMap,
-    fieldIdByNumber: new Map(defs.map((d) => [d.number, d.id] as const)),
-  };
-}
-
-/** Объединяет значения полей проекта, папки и задачи для оценки условий связи. */
-export function combinedTriggerRecordValues(
-  projectValues: Record<string, unknown>,
-  nodesById: ReadonlyMap<string, ProjectNodeRow>,
-  task: ProjectSchemeTaskRow,
-): Record<string, unknown> {
-  const folderFields = task.nodeId ? nodesById.get(task.nodeId)?.customFields : null;
-  return {
-    ...projectValues,
-    ...(folderFields !== null && typeof folderFields === 'object' && !Array.isArray(folderFields)
-      ? (folderFields as Record<string, unknown>)
-      : {}),
-    ...task.customFields,
-  };
 }

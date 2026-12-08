@@ -89,11 +89,44 @@ describe('scheme-condition.helpers (#38)', () => {
     expect(evaluateSchemeCondition(cond, { [FIELD_BOOL]: true, [FIELD_SUM]: 100 })).toBe(false);
   });
 
-  it('возвращает false (fail-closed) на неподдерживаемые узлы и неизвестные функции AST', () => {
+  it('возвращает false (fail-closed) на неподдерживаемые узлы, неизвестные функции и предикаты kind !== field', () => {
     const unsupported: StepCondition = {
       kind: 'formula',
       formula: { kind: 'call', fn: 'abs', args: [{ kind: 'literal', value: -5 }] },
     };
     expect(evaluateSchemeCondition(unsupported, {})).toBe(false);
+
+    const nonFieldPredicate: StepCondition = {
+      kind: 'records',
+      query: {
+        subject: { kind: 'project' },
+        quantifier: 'any',
+        where: [{ kind: 'system_state', state: 'active' } as never],
+      },
+    };
+    expect(evaluateSchemeCondition(nonFieldPredicate, {})).toBe(false);
+  });
+
+  it('поддерживает арифметические операторы add/sub/mul/div, concat и system-узел в формульных условиях', () => {
+    const arith: StepCondition = {
+      kind: 'formula',
+      formula: {
+        kind: 'op',
+        op: 'gt',
+        args: [
+          {
+            kind: 'op',
+            op: 'add',
+            args: [
+              { kind: 'field', source: { kind: 'project' }, number: 2 },
+              { kind: 'literal', value: 20 },
+            ],
+          },
+          { kind: 'literal', value: 100 },
+        ],
+      },
+    };
+    expect(evaluateSchemeCondition(arith, { [FIELD_SUM]: 90 }, fieldIdByNumber)).toBe(true);
+    expect(evaluateSchemeCondition(arith, { [FIELD_SUM]: 50 }, fieldIdByNumber)).toBe(false);
   });
 });

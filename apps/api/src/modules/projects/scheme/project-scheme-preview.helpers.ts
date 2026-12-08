@@ -15,12 +15,17 @@ import type { ProjectParticipantsRepository } from '../project-participants.repo
 import type { ProjectRow } from '../projects.repository.js';
 import type { ProjectRoleResolverService } from '../roles/project-role-resolver.service.js';
 import {
+  collectEffectiveStartCards,
   extractOptionLabelsFromDefinitions,
   resolveBuiltInProjectRoleUserId,
 } from './project-scheme-engine.helpers.js';
 import { evaluateSchemeCondition } from './scheme-condition.helpers.js';
 import { evalSchemeTextFormula } from './scheme-formula.helpers.js';
-import { addWorkdays, isStartSchemeCard } from './scheme-graph.helpers.js';
+import {
+  addWorkdays,
+  groupNodesByTreeNodeId,
+  type SchemeProjectNodeLike,
+} from './scheme-graph.helpers.js';
 
 /** Зависимости расчёта превью стартовых работ (`POST /projects/scheme/preview-start`, #38 п.16). */
 export interface PreviewStartWorksDeps {
@@ -63,10 +68,20 @@ export async function buildStartWorksPreview(
   const optionLabels = extractOptionLabelsFromDefinitions(definitions);
   const areaById = new Map(scheme.areas.map((a) => [a.id, a] as const));
   const roleByFieldId = new Map((type.roles ?? []).map((r) => [r.fieldId, r] as const));
-  const startCards = scheme.cards.filter(
-    (card) =>
-      isStartSchemeCard(scheme, card) &&
-      evaluateSchemeCondition(card.condition, projectValues, fieldIdByNumber),
+  const previewNodes: SchemeProjectNodeLike[] = body.folders.map((f) => ({
+    id: f.tempId,
+    name: f.name ?? '',
+    treeNodeId: f.treeNodeId,
+    parentId: f.parentTempId ?? f.parentNodeId ?? null,
+    kindId: '',
+  }));
+  const nodesByTreeNodeId = groupNodesByTreeNodeId(previewNodes);
+  // Используем тот же `collectEffectiveStartCards`, что и при старте проекта (с прозрачностью выключенных карточек).
+  const startCards = collectEffectiveStartCards(
+    scheme,
+    projectValues,
+    nodesByTreeNodeId,
+    fieldIdByNumber,
   );
   if (startCards.length === 0) return { items: [] };
 

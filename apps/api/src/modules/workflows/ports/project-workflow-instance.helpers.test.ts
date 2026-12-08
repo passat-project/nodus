@@ -10,6 +10,25 @@ const S1 = '33333333-3333-4333-8333-333333333333';
 const S2 = '44444444-4444-4444-8444-444444444444';
 const TR1 = '55555555-5555-4555-8555-555555555555';
 
+function stageOf(
+  id: string,
+  name: string,
+  opts: { initial?: boolean; closed?: boolean; order: number },
+) {
+  return {
+    id,
+    code: null,
+    name,
+    color: (opts.closed ? 'success' : 'info') as 'success' | 'info',
+    systemState: (opts.closed ? 'closed' : 'active') as 'closed' | 'active',
+    outcome: (opts.closed ? 'success' : null) as 'success' | null,
+    resultIssued: false,
+    readOnlyFields: [] as string[],
+    isInitial: Boolean(opts.initial),
+    sortOrder: opts.order,
+  };
+}
+
 function makeLoaded(overrides?: {
   ownerId?: string | null;
   version?: number;
@@ -28,28 +47,8 @@ function makeLoaded(overrides?: {
   const loaded = {
     id: WF1,
     stages: [
-      {
-        id: S1,
-        name: 'В работе',
-        color: 'info',
-        systemState: 'active',
-        outcome: null,
-        resultIssued: false,
-        readOnlyFields: [],
-        isInitial: true,
-        sortOrder: 0,
-      },
-      {
-        id: S2,
-        name: 'Готов',
-        color: 'success',
-        systemState: 'closed',
-        outcome: 'success',
-        resultIssued: false,
-        readOnlyFields: [],
-        isInitial: false,
-        sortOrder: 1,
-      },
+      stageOf(S1, 'В работе', { initial: true, order: 0 }),
+      stageOf(S2, 'Готов', { closed: true, order: 1 }),
     ],
     transitions: [
       {
@@ -73,30 +72,8 @@ function makeLoaded(overrides?: {
 function makeDoc(overrides?: Partial<WorkflowDocument>): WorkflowDocument {
   return {
     stages: [
-      {
-        id: S1,
-        code: null,
-        name: 'В работе',
-        color: 'info',
-        systemState: 'active',
-        outcome: null,
-        resultIssued: false,
-        readOnlyFields: [],
-        isInitial: true,
-        sortOrder: 0,
-      },
-      {
-        id: S2,
-        code: null,
-        name: 'Готов',
-        color: 'success',
-        systemState: 'closed',
-        outcome: 'success',
-        resultIssued: false,
-        readOnlyFields: [],
-        isInitial: false,
-        sortOrder: 1,
-      },
+      stageOf(S1, 'В работе', { initial: true, order: 0 }),
+      stageOf(S2, 'Готов', { closed: true, order: 1 }),
     ],
     transitions: [
       {
@@ -204,5 +181,114 @@ describe('project-workflow-instance & runs helpers (#38)', () => {
     };
     expect(workflowRuleRunReasonSchema.safeParse(written.data[0].reason).success).toBe(true);
     expect(written.data[0].eventId).toBe(schemeEventKeyToUuid('e1:t1:f1'));
+  });
+
+  it('отклоняет 403 при добавлении нового обходного перехода в защищённую стадию без workflow.manage', async () => {
+    const S3 = '99999999-9999-4999-8999-999999999999';
+    const validator = {
+      kind: 'formula',
+      formula: { kind: 'literal', value: true },
+      title: 'Проверка',
+      override: { mode: 'forbidden', extraUserIds: [] },
+    };
+    const { meta, loaded } = makeLoaded({ validators: [validator] });
+    const workflows = {
+      lockForUpdate: vi.fn(),
+      findMeta: vi.fn(async () => meta),
+      load: vi.fn(async () => loaded),
+    };
+    const base = makeDoc();
+    const withBypass = makeDoc({
+      stages: [...base.stages, stageOf(`new:${S3}`, 'Промежуточная', { order: 2 })],
+      transitions: [
+        {
+          ...base.transitions[0]!,
+          rules: {
+            conditions: [{ kind: 'role_in', roles: ['manager'] }],
+            validators: [validator as never],
+            steps: [],
+          },
+        },
+        {
+          ...base.transitions[0]!,
+          id: 'new:to-s3',
+          name: 'В промежуточную',
+          fromStageId: S1,
+          toStageId: `new:${S3}`,
+          display: 'secondary',
+          sortOrder: 1,
+          rules: {
+            conditions: [{ kind: 'role_in', roles: ['manager'] }],
+            validators: [],
+            steps: [],
+          },
+        },
+        {
+          ...base.transitions[0]!,
+          id: 'new:bypass',
+          name: 'Обход',
+          fromStageId: `new:${S3}`,
+          toStageId: S2,
+          display: 'primary',
+          sortOrder: 0,
+          rules: {
+            conditions: [{ kind: 'role_in', roles: ['manager'] }],
+            validators: [],
+            steps: [],
+          },
+        },
+      ],
+    });
+    await expect(
+      saveProjectInstanceWorkflow(
+        { pressRound: { findMany: vi.fn(async () => []) } } as never,
+        workflows as never,
+        WF1,
+        withBypass,
+        {
+          projectId: P1,
+          baseVersion: 1,
+          passedStageIds: [],
+          currentStageId: S1,
+          canManageWorkflows: false,
+        },
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+  });
+
+  it('отклоняет 403 при попытке удалить чужое/системное правило из doc.rules без workflow.manage', async () => {
+    const { meta, loaded } = makeLoaded();
+    meta.rules = [
+      {
+        id: '66666666-6666-4666-8666-666666666666',
+        name: 'Системное правило',
+        enabled: true,
+        ownerId: null,
+        event: { kind: 'stage_reached', stageId: S2 },
+        conditions: [],
+        steps: [],
+      } as never,
+    ];
+    const workflows = {
+      lockForUpdate: vi.fn(),
+      findMeta: vi.fn(async () => meta),
+      load: vi.fn(async () => loaded),
+    };
+    await expect(
+      saveProjectInstanceWorkflow(
+        { pressRound: { findMany: vi.fn(async () => []) } } as never,
+        workflows as never,
+        WF1,
+        makeDoc({ rules: [] }),
+        {
+          projectId: P1,
+          baseVersion: 1,
+          passedStageIds: [],
+          currentStageId: S1,
+          canManageWorkflows: false,
+          actorId: '77777777-7777-4777-8777-777777777777',
+        },
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });
 });

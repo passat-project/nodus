@@ -1,6 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
-import { projectFolderTreeOf, type ProjectSchemeEdge } from '@nodus/contracts';
+import { type ProjectSchemeEdge } from '@nodus/contracts';
 
 import {
   TransactionRunner,
@@ -22,10 +22,14 @@ import {
   PROJECT_WORKFLOW_BRIDGE,
   type ProjectWorkflowBridge,
 } from '../../workflows/ports/project-workflow-bridge.port.js';
-import { ProjectNodesRepository, type ProjectNodeRow } from '../project-nodes.repository.js';
+import { ProjectNodesRepository } from '../project-nodes.repository.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import { ProjectSchemeEngineService } from './project-scheme-engine.service.js';
 import { ProjectSchemeMilestoneService } from './project-scheme-milestone.service.js';
+import {
+  recordSchemeTriggerRun,
+  resolveTriggerTargetFolders,
+} from './project-scheme-trigger-ctx.helpers.js';
 import {
   combinedTriggerRecordValues,
   evaluateJoinAllIncoming,
@@ -37,7 +41,6 @@ import {
 import { evaluateSchemeCondition } from './scheme-condition.helpers.js';
 import {
   isSchemeCardActive,
-  resolveScopedTargetFolders,
   resolveTaskSchemeCardId,
   resolveTransparentTargets,
 } from './scheme-graph.helpers.js';
@@ -232,19 +235,7 @@ export class ProjectSchemeTriggerService {
       return;
     }
 
-    const area = card.areaId ? scheme.areas.find((a) => a.id === card.areaId) : null;
-    const folderTree = projectFolderTreeOf(project.folderTreeJson);
-    const targetFolders: (ProjectNodeRow | null)[] =
-      card.areaId === null
-        ? [null]
-        : area
-          ? (resolveScopedTargetFolders({
-              folderTree,
-              allNodes,
-              sourceFolderId,
-              targetTreeNodeId: area.treeNodeId,
-            }) as ProjectNodeRow[])
-          : [];
+    const { folderTree, targetFolders } = resolveTriggerTargetFolders(ctx, card, sourceFolderId);
 
     for (const targetFolder of targetFolders) {
       const folderKey = targetFolder?.id ?? 'project';
@@ -256,6 +247,9 @@ export class ProjectSchemeTriggerService {
       // Для `joinMode === 'all'` с несколькими входящими используем единый детерминированный ключ
       // по карте всех удовлетворивших источников — исключаем дубли при повторных событиях (#38 п.9).
       if (card.joinMode === 'all') {
+        const firedIds = this.workflowBridge.firedSchemeEdgeIds
+          ? new Set(await this.workflowBridge.firedSchemeEdgeIds(project.workflowId, tx))
+          : undefined;
         const join = evaluateJoinAllIncoming({
           scheme,
           card,
@@ -269,18 +263,22 @@ export class ProjectSchemeTriggerService {
           nodesByTreeNodeId: ctx.nodesByTreeNodeId,
           projectStageId: project.stageId,
           fieldIdByNumber: ctx.fieldIdByNumber,
+          triggerEdgeId: edge.id,
+          triggerRecordId: sourceRecord.id,
+          firedEdgeIds: firedIds,
         });
         if (!join.satisfied) {
-          await this.workflowBridge.recordSchemeRuleRun?.(tx, {
-            workflowId: project.workflowId,
-            ruleId: `scheme:${edge.id}`,
-            ruleName: card.name,
-            recordKind: sourceRecord.kind,
-            recordId: sourceRecord.id,
-            eventId: `skip:${edge.id}:${sourceRecord.id}:${folderKey}`,
-            status: 'skipped',
-            reason: 'join_all_waiting',
-          });
+          await recordSchemeTriggerRun(
+            this.workflowBridge,
+            tx,
+            project.workflowId,
+            `scheme:${edge.id}`,
+            card.name,
+            sourceRecord,
+            `skip:${edge.id}:${sourceRecord.id}:${folderKey}`,
+            'skipped',
+            'join_all_waiting',
+          );
           continue;
         }
         if (join.incomingCount > 1) {
@@ -291,17 +289,16 @@ export class ProjectSchemeTriggerService {
         }
       }
 
-      const recorded = this.workflowBridge.recordSchemeRuleRun
-        ? await this.workflowBridge.recordSchemeRuleRun(tx, {
-            workflowId: project.workflowId,
-            ruleId,
-            ruleName: card.name,
-            recordKind: sourceRecord.kind,
-            recordId: sourceRecord.id,
-            eventId: eventKey,
-            status: 'succeeded',
-          })
-        : true;
+      const recorded = await recordSchemeTriggerRun(
+        this.workflowBridge,
+        tx,
+        project.workflowId,
+        ruleId,
+        card.name,
+        sourceRecord,
+        eventKey,
+        'succeeded',
+      );
       if (!recorded) continue;
 
       await this.engine.createWorkForCardInTx({

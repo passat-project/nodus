@@ -57,6 +57,10 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
+import {
+  DICTIONARY_READER,
+  type DictionaryReader,
+} from '../dictionaries/ports/dictionary-reader.port.js';
 import { REGISTRY_READER, type RegistryReader } from '../registries/ports/registry-reader.port.js';
 import {
   PROCESS_CATALOG_READER,
@@ -106,7 +110,24 @@ export class ProjectCatalogsController {
     @Optional()
     @Inject(PROCESS_CATALOG_READER)
     private readonly catalog?: ProcessCatalogReader,
+    @Optional()
+    @Inject(DICTIONARY_READER)
+    private readonly dictionaries?: DictionaryReader,
   ) {}
+
+  /** Собирает зависимости для сервисных функций создания и обновления типов проектов. */
+  private typeFormDeps() {
+    return {
+      types: this.types,
+      nodeKinds: this.nodeKinds,
+      registry: this.customFields,
+      eventBus: this.eventBus,
+      workflowBridge: this.workflowBridge,
+      registries: this.registries,
+      catalog: this.catalog,
+      dictionaries: this.dictionaries,
+    };
+  }
 
   // ===== Типы проектов («Автоматизация», Р6) =====
 
@@ -146,20 +167,7 @@ export class ProjectCatalogsController {
     dto: ProjectTypeCreateBody,
     @GetUser() actor: AuthUser,
   ): Promise<ProjectType> {
-    return this.txRunner.run((tx) =>
-      createProjectType(
-        {
-          types: this.types,
-          registry: this.customFields,
-          eventBus: this.eventBus,
-          workflowBridge: this.workflowBridge,
-          registries: this.registries,
-        },
-        tx,
-        dto,
-        actor,
-      ),
-    );
+    return this.txRunner.run((tx) => createProjectType(this.typeFormDeps(), tx, dto, actor));
   }
 
   @Patch('projects/types/:id')
@@ -181,15 +189,7 @@ export class ProjectCatalogsController {
     dto: ProjectTypeUpdateBody,
     @GetUser() actor: AuthUser,
   ): Promise<ProjectType> {
-    const deps = {
-      types: this.types,
-      nodeKinds: this.nodeKinds,
-      registry: this.customFields,
-      eventBus: this.eventBus,
-      workflowBridge: this.workflowBridge,
-      catalog: this.catalog,
-    };
-    return this.txRunner.run((tx) => updateProjectType(deps, tx, id, dto, actor.id));
+    return this.txRunner.run((tx) => updateProjectType(this.typeFormDeps(), tx, id, dto, actor.id));
   }
 
   @Delete('projects/types/:id')

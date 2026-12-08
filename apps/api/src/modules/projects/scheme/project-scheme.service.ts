@@ -53,9 +53,13 @@ import { buildStartWorksPreview } from './project-scheme-preview.helpers.js';
 import { computeSchemeCardProgress } from './scheme-graph.helpers.js';
 import { remapProjectSchemeIds } from './scheme-remap.js';
 import {
-  assertInstanceSchemePassedUnchanged,
+  assertProjectSchemeEditable,
+  canUserEditProjectScheme,
   mergeFiredEdgeIds,
   validateInstanceFolderTreeOrThrow,
+} from './scheme-instance.helpers.js';
+import {
+  assertInstanceSchemePassedUnchanged,
   validateProjectSchemeOrThrow,
 } from './scheme-validation.helpers.js';
 
@@ -97,7 +101,7 @@ export class ProjectSchemeService {
     const type = await this.types.findById(project.typeId);
     if (!type) throw DomainException.notFound('Project type not found');
 
-    const canEdit = this.canEditProjectScheme(user, project);
+    const canEdit = canUserEditProjectScheme(user, project);
     const maskOverride = !user.permissions.includes(Permission.WORKFLOW_MANAGE);
     const workflow = await this.workflowBridge.getProjectInstanceWorkflow?.(
       project.workflowId,
@@ -107,7 +111,8 @@ export class ProjectSchemeService {
 
     const scheme = projectSchemeOf(project.schemeJson);
     const folderTree = projectFolderTreeOf(project.folderTreeJson);
-    const progress = await this.loadSchemeProgress(project, scheme);
+    const { passedStageIds, completedCardIds, firedCardIds, firedEdgeIds } =
+      await this.loadSchemeProgress(project, scheme);
 
     return {
       projectId: project.id,
@@ -120,7 +125,10 @@ export class ProjectSchemeService {
       scheme,
       roles: type.roles ?? [],
       canEdit,
-      ...progress,
+      passedStageIds,
+      completedCardIds,
+      firedCardIds,
+      firedEdgeIds,
     };
   }
 
@@ -131,7 +139,7 @@ export class ProjectSchemeService {
     body: UpdateProjectInstanceSchemeBody,
   ): Promise<ProjectInstanceSchemeResponse> {
     const visible = await this.projectsService.assertVisible(user, projectId);
-    this.assertEditable(user, visible);
+    assertProjectSchemeEditable(user, visible);
 
     await this.txRunner.run(async (tx) => {
       const locked = await this.projects.lockForUpdate(tx, projectId);
@@ -145,12 +153,12 @@ export class ProjectSchemeService {
       ) {
         throw DomainException.notFound('Project not found');
       }
-      this.assertEditable(user, fresh);
+      assertProjectSchemeEditable(user, fresh);
       const type = await this.types.findById(fresh.typeId, tx);
       if (!type) throw DomainException.notFound('Project type not found');
 
       const previousScheme = projectSchemeOf(fresh.schemeJson);
-      const { passedStageIds, firedCardIds, completedCardIds, firedEdgeIds } =
+      const { projectNodes, passedStageIds, firedCardIds, completedCardIds, firedEdgeIds } =
         await this.loadSchemeProgress(fresh, previousScheme, tx);
       assertInstanceSchemePassedUnchanged({
         previous: previousScheme,
@@ -162,12 +170,20 @@ export class ProjectSchemeService {
 
       const nextFolderTree =
         body.folderTree !== undefined ? body.folderTree : projectFolderTreeOf(fresh.folderTreeJson);
-      if (body.folderTree?.length) {
+      if (body.folderTree !== undefined && body.folderTree !== null) {
         await validateInstanceFolderTreeOrThrow(
           { customFields: this.customFields, nodeKinds: this.nodeKinds },
           projectId,
           body.folderTree,
+          projectNodes,
           tx,
+        );
+      } else if (body.folderTree === null && projectNodes.some((n) => n.treeNodeId !== null)) {
+        throw new DomainException(
+          ErrorCode.PROJECT_SCHEME_PASSED_LOCKED,
+          'Cannot clear folder tree while project folders bound to tree nodes exist',
+          { projectId },
+          409,
         );
       }
 
@@ -291,40 +307,11 @@ export class ProjectSchemeService {
       projectNodes,
     );
     return {
+      projectNodes,
       passedStageIds,
       completedCardIds,
       firedCardIds,
-      firedEdgeIds: mergeFiredEdgeIds(rawFiredEdges, projectTasks),
+      firedEdgeIds: mergeFiredEdgeIds(rawFiredEdges, projectTasks, scheme),
     };
-  }
-
-  /** Проверяет, что проект не в архиве и пользователь имеет право править его схему. */
-  private assertEditable(
-    user: AuthUser,
-    project: { id: string; managerId: string; archivedAt: Date | null },
-  ): void {
-    if (project.archivedAt !== null) {
-      throw new DomainException(
-        ErrorCode.PROJECT_ARCHIVED,
-        'Archived project scheme cannot be edited',
-        { projectId: project.id },
-      );
-    }
-    if (!this.canEditProjectScheme(user, project)) {
-      throw DomainException.forbidden(
-        'Only project manager or project setup administrator can edit project scheme',
-      );
-    }
-  }
-
-  /** Право редактировать схему: только `project.setup.manage` или руководитель неархивного проекта. */
-  private canEditProjectScheme(
-    user: AuthUser,
-    project: { managerId: string; archivedAt: Date | null },
-  ): boolean {
-    return (
-      project.archivedAt === null &&
-      (user.permissions.includes(Permission.PROJECT_SETUP_MANAGE) || project.managerId === user.id)
-    );
   }
 }

@@ -15,6 +15,7 @@ import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
 import { assertDefaultTabsForHost } from '../../core/lists/card-default-tabs.helper.js';
 import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
+import type { DictionaryReader } from '../dictionaries/ports/dictionary-reader.port.js';
 import type { RegistryReader } from '../registries/ports/registry-reader.port.js';
 import type { ProjectWorkflowBridge } from '../workflows/ports/project-workflow-bridge.port.js';
 import { assertNodeKindRegistriesAllowed } from './folder-action-config.validator.js';
@@ -191,6 +192,7 @@ export async function updateProjectType(
     eventBus: EventBus;
     workflowBridge?: ProjectWorkflowBridge;
     catalog?: ProcessCatalogReader;
+    dictionaries?: DictionaryReader;
   },
   tx: TransactionClient,
   id: string,
@@ -257,7 +259,12 @@ export async function updateProjectType(
     const wf = await deps.workflowBridge.getProjectInstanceWorkflow(current.workflowId, false, tx);
     if (wf) {
       await validateProjectSchemeOrThrow(
-        { customFields: deps.registry, nodeKinds: deps.nodeKinds, catalog: deps.catalog },
+        {
+          customFields: deps.registry,
+          nodeKinds: deps.nodeKinds,
+          catalog: deps.catalog,
+          dictionaries: deps.dictionaries,
+        },
         {
           projectTypeId: id,
           folderTree: dto.folderTree !== undefined ? dto.folderTree : (current.folderTree ?? null),

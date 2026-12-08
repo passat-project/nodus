@@ -245,7 +245,7 @@ describe('TaskStepCreator.create (#436)', () => {
     await f.creator.create(TX, { ...INPUT, projectId: 'project-1', nodeId: 'node-1' });
 
     expect(f.projects.lockNodeStructure).toHaveBeenCalledWith(TX, 'project-1');
-    expect(f.projects.assertNodeAllowed).toHaveBeenCalledWith('project-1', 'node-1');
+    expect(f.projects.assertNodeAllowed).toHaveBeenCalledWith('project-1', 'node-1', TX);
   });
 
   it('папка без проекта — отказ «nodeId requires projectId», задача не пишется', async () => {

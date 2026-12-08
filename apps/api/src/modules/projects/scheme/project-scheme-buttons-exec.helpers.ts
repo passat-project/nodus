@@ -10,9 +10,11 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { OrgStructureReader } from '../../../core/ports/org-structure.port.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
+import type { TaskRefReader } from '../../tasks/ports/task-ref-reader.port.js';
 import type { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import type { ProjectRow } from '../projects.repository.js';
 import type { ProjectRoleResolverService } from '../roles/project-role-resolver.service.js';
+import { secretAllowedUserIds } from './project-scheme-buttons-desc.helpers.js';
 import {
   buildSchemeFieldPickOptions,
   collectSchemeAreaCandidates,
@@ -34,6 +36,7 @@ export interface SchemeButtonExecDeps {
   engine: ProjectSchemeEngineService;
   profiles: UserProfileReader;
   org?: OrgStructureReader;
+  taskRefs?: TaskRefReader;
   resolveDefaultAssigneeId: (
     tx: TransactionClient,
     project: ProjectRow,
@@ -108,13 +111,14 @@ export async function executePerPickSchemeCard(
   submission?: NonNullable<TransitionFormInput['steps']>[string],
 ): Promise<string[]> {
   if (card.quantity.kind !== 'per_pick') return [];
-  const pickedValues = submission?.picks ?? [];
+  // Дедуплицируем отмеченные значения для защиты от амплификации задач при `untilClosed === false`.
+  const pickedValues = [...new Set(submission?.picks ?? [])];
   if (pickedValues.length === 0) return [];
   const dedupeMode = card.quantity.untilClosed ? 'open_only' : 'none';
   const created: string[] = [];
 
   if (card.quantity.source === 'scheme_areas') {
-    const { candidates } = collectSchemeAreaCandidates(ctx, edge, card);
+    const { candidates } = collectSchemeAreaCandidates(ctx, edge, card, sourceRecord.id);
     const allowedFolderIds = new Set(candidates.map((c) => c.folder.id));
     const targetFolderFieldId = card.quantity.targetFolderField
       ? customFieldIdOfKey(card.quantity.targetFolderField)
@@ -122,6 +126,17 @@ export async function executePerPickSchemeCard(
     const recipientFieldId = card.quantity.recipientField
       ? customFieldIdOfKey(card.quantity.recipientField)
       : null;
+    // Fail-closed видимость задач в папках-кандидатах и состав секретного проекта (защита от утечки исполнителя).
+    const pickedFolderSet = new Set(pickedValues);
+    const candidateTaskIds = ctx.allTasks
+      .filter((t) => t.nodeId !== null && pickedFolderSet.has(t.nodeId))
+      .map((t) => t.id);
+    const [visibleTaskIds, allowedUserIds] = await Promise.all([
+      candidateTaskIds.length > 0 && deps.taskRefs
+        ? deps.taskRefs.visibleForMany(candidateTaskIds, actor)
+        : Promise.resolve(new Set<string>()),
+      secretAllowedUserIds(tx, ctx.project, deps.participants, deps.profiles),
+    ]);
 
     for (const pickedFolderId of pickedValues) {
       if (!allowedFolderIds.has(pickedFolderId)) {
@@ -149,6 +164,8 @@ export async function executePerPickSchemeCard(
           profiles: deps.profiles,
           resolveRole: (fieldId) =>
             deps.roleResolver.resolveRoleUserId(ctx.project.id, fieldId, tx),
+          visibleTaskIds,
+          allowedUserIds,
         }));
       if (pickedAssignee) {
         await assertButtonPickedUserAllowed({
@@ -161,13 +178,24 @@ export async function executePerPickSchemeCard(
       }
       const finalAssignee = card.quantity.assignToPicked
         ? pickedAssignee
-        : await deps.resolveDefaultAssigneeId(tx, ctx.project, card);
+        : (submission?.assignees?.[pickedFolderId] ??
+          submission?.assignees?.[''] ??
+          (await deps.resolveDefaultAssigneeId(tx, ctx.project, card)));
       if (!finalAssignee) {
         throw new DomainException(
           ErrorCode.VALIDATION_FAILED,
           'Assignee is required for picked scheme work',
           { cardId: card.id, folderId: pickedFolderId },
         );
+      }
+      if (finalAssignee !== pickedAssignee) {
+        await assertButtonPickedUserAllowed({
+          tx,
+          project: ctx.project,
+          userId: finalAssignee,
+          profiles: deps.profiles,
+          participants: deps.participants,
+        });
       }
       const extraCustomFields = buildPickedFolderExtraFields(
         targetFolderFieldId,
@@ -222,6 +250,12 @@ export async function executePerPickSchemeCard(
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Field value is not allowed', {
         value: pickedVal,
       });
+    }
+    if (
+      card.quantity.untilClosed &&
+      hasOpenSchemeEdgeTask(ctx.allTasks, card.id, edge.id, sourceRecord.id, pickedVal)
+    ) {
+      continue;
     }
     const assigneeId =
       card.quantity.source === 'employees'
