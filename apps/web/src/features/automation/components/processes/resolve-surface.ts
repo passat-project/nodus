@@ -76,12 +76,19 @@ export function resolveProcessesSurface(
   }
 
   // Уведомление «правило отключено» (#1110): sourceId записи — маршрут, а не
-  // тип процесса, поэтому тип ищется по его `workflowId`.
+  // тип процесса, поэтому тип ищется по его `workflowId`. Правила есть и у
+  // типов проектов — их рабочая область вкладки «Процессы».
   if (search.workflow) {
     const type = data.processTypes.find(
       (entry) => entry.workflowId === search.workflow && !entry.archivedAt,
     );
     if (type) return { surface: 'type', typeId: type.id };
+    if (data.canSetup) {
+      const project = data.projectTypes.find(
+        (entry) => entry.workflowId === search.workflow && entry.archivedAt === null,
+      );
+      if (project) return { surface: 'project', typeId: project.id };
+    }
   }
 
   const project = aliveProject(search.ptype);

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Permission, ui } from '@nodus/contracts';
 import type { NodeKind, ProjectType } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
@@ -55,6 +55,7 @@ export function ProjectTypeWorkspace({
   typeId,
   suspended = false,
   idPrefix,
+  deepLink = null,
   renderCreateField,
   renderRouteEditor,
 }: {
@@ -63,6 +64,8 @@ export function ProjectTypeWorkspace({
   suspended?: boolean;
   /** Префикс id вкладок; у карточки стека свой, чтобы не дублировать раму. */
   idPrefix?: string;
+  /** Deep-link уведомления «правило отключено» (#1110): «Правила» с правилом. */
+  deepLink?: { ruleId: string | null } | null;
   /** Окно «Создать атрибут» из лотка формы (слот app, I6). */
   renderCreateField?: RenderCreateField;
   /** Редактор маршрута и вкладка «Правила» (слот app из `features/automation`, I6). */
@@ -111,6 +114,7 @@ export function ProjectTypeWorkspace({
       canSetup={canSetup}
       suspended={suspended}
       idPrefix={idPrefix}
+      deepLink={deepLink}
       renderCreateField={renderCreateField}
       renderRouteEditor={renderRouteEditor}
     />
@@ -123,6 +127,7 @@ function ProjectTypeFrame({
   canSetup,
   suspended,
   idPrefix: customIdPrefix,
+  deepLink = null,
   renderCreateField,
   renderRouteEditor,
 }: {
@@ -131,17 +136,29 @@ function ProjectTypeFrame({
   canSetup: boolean;
   suspended: boolean;
   idPrefix?: string;
+  deepLink?: { ruleId: string | null } | null;
   renderCreateField?: RenderCreateField;
   renderRouteEditor?: (slot: ProjectRouteEditorSlot) => ReactNode;
 }) {
   const form = useProjectTypeForm(type);
   const canCreateField = useCanManageFields();
   const openSettings = useTypeSettingsStore((s) => s.openSettings);
-  const [tab, setTab] = useState<WorkspaceTab>('schema');
-  const [selectedRuleId, setSelectedRuleId] = useState<string | null>(null);
+  const [tab, setTab] = useState<WorkspaceTab>(deepLink ? 'rules' : 'schema');
+  const [selectedRuleId, setSelectedRuleId] = useState<string | null>(deepLink?.ruleId ?? null);
   const [toolsHost, setToolsHost] = useState<HTMLElement | null>(null);
   const [statusHost, setStatusHost] = useState<HTMLElement | null>(null);
   const [primaryHost, setPrimaryHost] = useState<HTMLElement | null>(null);
+
+  // Ссылка из уведомления (#1110) приходит и когда рама уже смонтирована: новый
+  // `rule` в адресе открывает «Правила» с этим правилом. Зависимости — примитивы
+  // адреса, чтобы эффект не переоткрывал окно на каждом рендере.
+  const deepLinkOpen = deepLink !== null;
+  const deepLinkRule = deepLink?.ruleId ?? null;
+  useEffect(() => {
+    if (!deepLinkOpen) return;
+    setSelectedRuleId(deepLinkRule);
+    setTab('rules');
+  }, [deepLinkOpen, deepLinkRule, type.id]);
 
   const activate = (id: string) => {
     // Уходя с вкладки формы, сохраняем недавнюю правку сразу.

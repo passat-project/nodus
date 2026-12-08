@@ -103,6 +103,14 @@ describe('колонка → URL: выбор заменяет поверхнос
     setup({ tab: 'processes', workflow: 'wf-1' });
     expect(cardProps.value!.deepLink).toEqual({ ruleId: null });
   });
+
+  it('deep-link уведомления правила типа проекта (#1110): проект и «Правила» с правилом', () => {
+    setup({ tab: 'processes', workflow: 'wf-p1', rule: 'r-7' });
+    expect(listProps.value!.selectedProjectTypeId).toBe('p1');
+    const workspace = screen.getByTestId('workspace-slot');
+    expect(workspace.dataset.typeId).toBe('p1');
+    expect(workspace.dataset.rule).toBe('r-7');
+  });
 });
 
 describe('«⋯ → Настройки типа…» строки колонки — общий стор, рама не переезжает (#857)', () => {

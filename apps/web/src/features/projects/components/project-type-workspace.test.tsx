@@ -82,7 +82,7 @@ vi.mock('./project-type-form-tab.js', () => ({
 }));
 
 import { useTypeSettingsStore } from '../../../shared/ui/type-settings-store.js';
-import { ProjectTypeWorkspace } from './project-type-workspace.js';
+import { ProjectTypeWorkspace, type ProjectRouteEditorSlot } from './project-type-workspace.js';
 
 const TYPE = (id: string, name: string) =>
   ({
@@ -95,13 +95,14 @@ const TYPE = (id: string, name: string) =>
     archivedAt: null,
   }) as unknown as ProjectType;
 
-function setup(typeId: string) {
-  render(<ProjectTypeWorkspace typeId={typeId} />);
+function setup(typeId: string, patch: Partial<Parameters<typeof ProjectTypeWorkspace>[0]> = {}) {
+  render(<ProjectTypeWorkspace typeId={typeId} {...patch} />);
 }
 
 const TAB = {
   schema: ui.projects.schemasTabSchema,
   form: ui.automation.entry.formTab,
+  rules: ui.projects.schemasTabRules,
   creation: ui.projects.schemasCreationPage,
   kinds: ui.projects.schemasKinds,
 };
@@ -156,6 +157,22 @@ describe('тип проекта в раме «Процессов» — одна 
     // Обратно к холсту — та же рама, без потери выбора.
     fireEvent.click(screen.getByRole('tab', { name: TAB.schema }));
     expect(screen.getByTestId('canvas').dataset.type).toBe('Договор');
+  });
+
+  it('deep-link уведомления «правило отключено» (#1110): сразу «Правила» с правилом', () => {
+    state.types = [TYPE('p1', 'Договор')];
+    const renderRouteEditor = (slot: ProjectRouteEditorSlot) => (
+      <div data-testid="route-editor" data-tab={slot.tab} data-rule={slot.selectedRuleId ?? ''} />
+    );
+    setup('p1', { deepLink: { ruleId: 'r-9' }, renderRouteEditor });
+    expect(screen.getByRole('tab', { name: TAB.rules }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('route-editor').dataset.rule).toBe('r-9');
+
+    // Старая запись без rule_id: вкладка открыта, правило не выбрано.
+    cleanup();
+    setup('p1', { deepLink: { ruleId: null }, renderRouteEditor });
+    expect(screen.getByRole('tab', { name: TAB.rules }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('route-editor').dataset.rule).toBe('');
   });
 
   it('узел холста «Создание проекта» включает вкладку «Форма создания» — без отдельного окна', () => {

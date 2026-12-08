@@ -101,6 +101,18 @@ describe('URL-модель единого входа «Процессы» (#857)
     ).toEqual({ surface: 'type', typeId: 'task-1' });
   });
 
+  it('deep-link уведомления (#1110): правило типа проекта открывает его рабочую область', () => {
+    const projects = data({ projectTypes: [PT('proj-1', { workflowId: 'wf-p' })] });
+    expect(resolveProcessesSurface({ workflow: 'wf-p' }, projects)).toEqual({
+      surface: 'project',
+      typeId: 'proj-1',
+    });
+    // Без права настройки проектная поверхность недоступна — умолчание.
+    expect(resolveProcessesSurface({ workflow: 'wf-p' }, { ...projects, canSetup: false })).toEqual(
+      { surface: 'type', typeId: 'task-1' },
+    );
+  });
+
   it('умолчание — первая живая строка «Проектов», без неё — первый живой тип задач', () => {
     expect(defaultProcessesSurface(data())).toEqual({ surface: 'project', typeId: 'proj-1' });
     expect(defaultProcessesSurface(data({ canSetup: false }))).toEqual({
