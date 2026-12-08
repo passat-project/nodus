@@ -1,0 +1,68 @@
+import type { ReactNode } from 'react';
+import type { Connection, Edge, EdgeTypes, Node, NodeTypes, XYPosition } from '@xyflow/react';
+
+/**
+ * Контракт подключаемого слоя схемы проекта поверх единого холста `RouteEditor`
+ * (ADR-0065 п. 4, #38 п. 1, I6 — композиция фич `automation` и `projects` строго в `app/`).
+ *
+ * Позволяет на одном `FlowCanvas` одновременно редактировать статусы/переходы проекта
+ * и области папок, карточки работ, связи между ними и вехи переходов.
+ */
+
+/** Проблема внешнего слоя (схемы проекта) для объединённого чипа проблем бара. */
+export interface RouteEditorOverlayProblem {
+  id: string;
+  severity: 'error' | 'warning';
+  message: string;
+  onSelect: () => void;
+}
+
+/** Граф и обработчики интерактивного слоя схемы на общем `FlowCanvas`. */
+export interface RouteCanvasOverlay {
+  extraNodeTypes: NodeTypes;
+  extraEdgeTypes: EdgeTypes;
+  nodes: readonly Node[];
+  edges: readonly Edge[];
+  /** Декорирует ребро маршрута (например, значком вехи `⚡`). */
+  decorateEdge?: (edge: Edge) => Edge;
+  /** Проверяет, принадлежит ли узел внешнему слою схемы (`area:*`, `card:*`). */
+  ownsNode: (nodeId: string) => boolean;
+  /** Проверяет, принадлежит ли ребро внешнему слою схемы (`edge:*`). */
+  ownsEdge: (edgeId: string) => boolean;
+  onNodeDrag?: (nodeId: string, pos: XYPosition) => void;
+  onNodeDragStop?: (nodeId: string, pos: XYPosition) => void;
+  /** Возвращает `true`, если клик по узлу обработан слоем схемы. */
+  onNodeClick?: (node: Node) => boolean;
+  onNodeDoubleClick?: (node: Node) => void;
+  /** Возвращает `true`, если клик по ребру обработан слоем схемы. */
+  onEdgeClick?: (edge: Edge) => boolean;
+  /** Возвращает `true`, если соединение обработано слоем схемы (`card↔card`, `stage→card`, `card→stage`). */
+  onConnect?: (connection: Connection) => boolean;
+  /** Возвращает boolean для соединений с участием слоя схемы либо `null` — делегировать базовому маршруту. */
+  isValidConnection?: (connection: Edge | Connection) => boolean | null;
+  onDelete?: (removedNodes: readonly Node[], removedEdges: readonly Edge[]) => void;
+  onClearSelection?: () => void;
+}
+
+/** Полный слой схемы проекта для `RouteEditor`: холст, бар, проблемы, инспектор, вехи и сохранение. */
+export interface RouteEditorSchemeLayer {
+  overlay: RouteCanvasOverlay;
+  /** Дополнительные инструменты добавления в единый бар рамы (`+ Карточка`, `+ Связь`, `Области`). */
+  extraTools?: ReactNode;
+  /** Проблемы валидации схемы проекта для общего чипа проблем. */
+  extraProblems?: readonly RouteEditorOverlayProblem[];
+  /** Есть ли несохранённые правки в схеме проекта. */
+  dirty: boolean;
+  /** Идёт ли сейчас сохранение схемы проекта. */
+  saving?: boolean;
+  /** Правая панель-инспектор (когда выбран элемент слоя схемы: область, карточка или связь). */
+  inspector?: ReactNode;
+  /** Блок вехи («Применять сам» + сведённые связи) внутри `TransitionPanel` выбранного перехода. */
+  renderTransitionExtra?: (transitionId: string) => ReactNode;
+  /** Сохранение только схемы проекта (когда сам маршрут статусов не менялся). */
+  onSaveSchemeOnly: () => void;
+  /** Сохранение схемы проекта сразу после публикации маршрута статусов. */
+  onSaveAfterPublish: () => void;
+  /** Сброс локальных правок схемы при нажатии «Сбросить» в баннере черновика. */
+  onDiscardScheme?: () => void;
+}

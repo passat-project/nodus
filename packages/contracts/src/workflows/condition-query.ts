@@ -146,6 +146,8 @@ export type ConditionFieldOp = z.infer<typeof conditionFieldOpSchema>;
 export const conditionPredicateSchema = z.discriminatedUnion('kind', [
   /** Запись этого типа. */
   z.object({ kind: z.literal('type_is'), typeId: z.uuid() }),
+  /** Запись одного из указанных типов (для списков и проверок по нескольким типам). */
+  z.object({ kind: z.literal('type_in'), typeIds: z.array(z.uuid()).min(1).max(20) }),
   /** Значение поля записи (атрибут `cf.<uuid>` или показатель папки `ind.<uuid>`). `value: null` — «пусто». */
   z.object({
     kind: z.literal('field'),

@@ -335,6 +335,12 @@ export function predicateSql(
       return ctx.systemPredicates.typeId
         ? Prisma.sql`${ctx.systemPredicates.typeId} = ${predicate.typeId}::uuid`
         : FALSE;
+    case 'type_in':
+      if (!ctx.systemPredicates.typeId || predicate.typeIds.length === 0) return FALSE;
+      return Prisma.sql`${ctx.systemPredicates.typeId} IN (${Prisma.join(
+        predicate.typeIds.map((id) => Prisma.sql`${id}::uuid`),
+        ', ',
+      )})`;
     case 'stage_is':
       if (!ctx.systemPredicates.stageId || !stages.liveStageIds.has(predicate.stageId)) {
         return FALSE;

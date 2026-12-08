@@ -74,3 +74,34 @@ export function catalogJsonFields<
       : { press: press === null ? Prisma.DbNull : (press as unknown as Prisma.InputJsonValue) }),
   };
 }
+
+/** Патч конфигурации типа процесса при системном посеве (ADR-0021, #638). */
+export interface CatalogTypeConfigPatch {
+  excludedProjectTypeIds?: readonly string[];
+  defaultTabs?: readonly unknown[];
+}
+
+/** Безопасно объединяет существующий JSONB `process_types.config` с патчем системного каталога. */
+export function mergeTypeConfigPatch(
+  rawConfig: unknown,
+  patch: CatalogTypeConfigPatch,
+): Prisma.InputJsonValue {
+  const current =
+    rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig)
+      ? { ...(rawConfig as Record<string, unknown>) }
+      : {};
+  if (patch.excludedProjectTypeIds !== undefined) {
+    const curCreation =
+      current.creation && typeof current.creation === 'object' && !Array.isArray(current.creation)
+        ? { ...(current.creation as Record<string, unknown>) }
+        : {};
+    current.creation = {
+      ...curCreation,
+      excludedProjectTypeIds: [...patch.excludedProjectTypeIds],
+    };
+  }
+  if (patch.defaultTabs !== undefined) {
+    current.defaultTabs = [...patch.defaultTabs];
+  }
+  return current as Prisma.InputJsonValue;
+}

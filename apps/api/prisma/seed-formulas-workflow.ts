@@ -151,9 +151,10 @@ async function ensureWindow(
     });
   }
   await ensureBack(prisma, route);
-  // Маршрут правился сидом: каталог «засев один раз» больше его не трогает.
-  await prisma.workflow.update({
-    where: { id: route.workflowId },
+  // Помечаем `customizedAt` только у самодельного маршрута песочницы (`catalogRevision === 0`):
+  // системному `task.kit` из каталога не мешаем накатывать новые ревизии (#638, ADR-0021).
+  await prisma.workflow.updateMany({
+    where: { id: route.workflowId, catalogRevision: 0 },
     data: { customizedAt: new Date() },
   });
 }

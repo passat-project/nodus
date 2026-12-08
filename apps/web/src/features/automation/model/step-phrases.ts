@@ -50,6 +50,9 @@ export function selectionPhrase(selection: RecordSelection, l: StepPhraseLookups
   for (const predicate of selection.where) {
     if (predicate.kind === 'type_is') {
       parts.push(`${p().typed} ${quoted(l.typeName(predicate.typeId), p().deletedType)}`);
+    } else if (predicate.kind === 'type_in') {
+      const names = predicate.typeIds.map((id) => quoted(l.typeName(id), p().deletedType));
+      parts.push(`${p().typed} ${names.join(', ')}`);
     } else {
       parts.push(ui.automation.condition.predicates[predicate.kind].toLowerCase());
     }

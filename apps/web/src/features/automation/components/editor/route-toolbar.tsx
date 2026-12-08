@@ -5,6 +5,7 @@ import { ArrowRightLeft, Plus } from 'lucide-react';
 import { createPortal } from 'react-dom';
 
 import { ProblemsChip } from './problems-chip.js';
+import type { RouteEditorOverlayProblem } from './route-editor-overlay.types.js';
 
 /** Три места единого бара рамы, куда редактор порталит свои группы (#857). */
 export interface RouteBarHosts {
@@ -92,7 +93,10 @@ export function RouteBarPortals({
   hosts,
   canManage,
   dirty,
+  saving = false,
   problems,
+  extraTools,
+  extraProblems = [],
   onAddStage,
   addTransition,
   onProblemClick,
@@ -101,27 +105,42 @@ export function RouteBarPortals({
   hosts: RouteBarHosts | null | undefined;
   canManage: boolean;
   dirty: boolean;
+  saving?: boolean;
   problems: readonly WorkflowProblem[];
+  /** Дополнительные инструменты единого холста схемы проекта (ADR-0065 п. 4). */
+  extraTools?: React.ReactNode;
+  /** Проблемы подключённого слоя схемы проекта. */
+  extraProblems?: readonly RouteEditorOverlayProblem[];
   onAddStage: () => void;
   addTransition: (trigger: React.ReactNode) => React.ReactNode;
   onProblemClick: (problem: WorkflowProblem) => void;
   onPublish: () => void;
 }) {
   if (!hosts) return null;
-  const errors = problems.filter((p) => p.severity === 'error').length;
+  const totalProblems = problems.length + extraProblems.length;
+  const errors =
+    problems.filter((p) => p.severity === 'error').length +
+    extraProblems.filter((p) => p.severity === 'error').length;
   return (
     <>
       {hosts.tools && canManage
         ? createPortal(
-            <RouteBarTools onAddStage={onAddStage} addTransition={addTransition} />,
+            <>
+              <RouteBarTools onAddStage={onAddStage} addTransition={addTransition} />
+              {extraTools}
+            </>,
             hosts.tools,
           )
         : null}
       {/* Чип проблем — и в просмотре: заблокированная публикация без
           объяснения хуже; только когда проблемы есть. */}
-      {hosts.status && problems.length > 0
+      {hosts.status && totalProblems > 0
         ? createPortal(
-            <ProblemsChip problems={problems} onProblemClick={onProblemClick} />,
+            <ProblemsChip
+              problems={problems}
+              extraProblems={extraProblems}
+              onProblemClick={onProblemClick}
+            />,
             hosts.status,
           )
         : null}
@@ -129,7 +148,7 @@ export function RouteBarPortals({
         ? createPortal(
             <Button
               size="default"
-              disabled={!dirty || errors > 0}
+              disabled={!dirty || errors > 0 || saving}
               title={errors > 0 ? `${ui.automation.problemsFixFirst} ${errors}` : undefined}
               onClick={onPublish}
             >

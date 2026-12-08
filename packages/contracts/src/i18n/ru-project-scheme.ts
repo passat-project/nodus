@@ -153,11 +153,12 @@ export const projectSchemeStrings = {
   /** Холст схемы проекта и редактор схемы идущего проекта (#38). */
   scheme: {
     tabTitle: 'Схема',
-    modeStatuses: 'Статусы',
-    modeWorks: 'Работы',
     addCard: 'Карточка',
     addEdge: 'Связь',
     syncAreas: 'Области',
+    milestoneNoIncomingTransition: 'Сначала проведите переход в этот статус проекта',
+    milestoneEdgesHeading: 'Сведённые связи работ',
+    milestoneNoEdges: 'Протяните связь от карточки работы к статусу, чтобы задать условие вехи',
     saveScheme: 'Сохранить',
     savingScheme: 'Сохранение',
     unsavedHint: 'Есть несохранённые изменения схемы',

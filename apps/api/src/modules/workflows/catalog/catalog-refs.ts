@@ -16,13 +16,18 @@
 
 /** Резолвер ссылок каталога: id по коду или исключение. */
 export interface CatalogRefs {
-  stage(code: string): string | Promise<string>;
+  /** Стадия своего маршрута (`@stage:<code>`) или чужого (`@stage:<workflowCode>/<code>`). */
+  stage(code: string, workflowCode?: string | null): string | Promise<string>;
   /** `workflowCode` — null: кнопка своего маршрута. */
   transition(workflowCode: string | null, code: string): string | Promise<string>;
+  /** Действие маршрута (`@action:<workflowCode>/<code>`, #638). */
+  action?: (workflowCode: string, code: string) => string | Promise<string>;
   template(typeCode: string, code: string): string | Promise<string>;
   type(code: string): string | Promise<string>;
   /** Внутренний номер портального атрибута по его UUID (`@field_number:<uuid>`, #557). */
   fieldNumber?: (fieldId: string) => number | Promise<number>;
+  /** UUID элемента справочника по коду справочника и коду элемента (`@dict_item:<dict>/<code>`, #638). */
+  dictItem?: (dictCode: string, itemCode: string) => string | Promise<string>;
 }
 
 /** Неизвестный/неразобранный код ссылки каталога — старт не поднимается. */
@@ -48,14 +53,34 @@ export interface CatalogRefsSource {
   types: ReadonlyMap<string, string>;
   /** Кнопка чужого маршрута: id или null — маршрут/кнопка не найдены. */
   foreignTransition: (workflowCode: string, code: string) => Promise<string | null>;
+  /** Стадия чужого маршрута: id или null — маршрут/стадия не найдены (#638). */
+  foreignStage?: (workflowCode: string, code: string) => Promise<string | null>;
+  /** Действие чужого маршрута: id или null — маршрут/действие не найдены (#638). */
+  foreignAction?: (workflowCode: string, code: string) => Promise<string | null>;
   /** Карта UUID атрибута → его внутренний `FieldDefinition.number` (#557). */
   fieldNumbers?: ReadonlyMap<string, number>;
+  /** Резолвер активного элемента справочника по кодам (`@dict_item:<dict>/<code>`, #638). */
+  dictItem?: (dictCode: string, itemCode: string) => Promise<string | null>;
 }
 
 export function createCatalogRefs(source: CatalogRefsSource): CatalogRefs {
   return {
-    stage: (code) =>
-      found(source.stages.get(code), `@stage:${code}`, 'стадия не найдена в маршруте'),
+    stage: (code, workflowCode) => {
+      if (!workflowCode || workflowCode === source.workflowCode) {
+        return found(source.stages.get(code), `@stage:${code}`, 'стадия не найдена в маршруте');
+      }
+      if (!source.foreignStage) {
+        throw new CatalogPlaceholderError(
+          `@stage:${workflowCode}/${code}`,
+          'резолвер стадий чужих маршрутов недоступен',
+        );
+      }
+      return source
+        .foreignStage(workflowCode, code)
+        .then((id) =>
+          found(id, `@stage:${workflowCode}/${code}`, 'стадия чужого маршрута не найдена'),
+        );
+    },
     transition: (workflowCode, code) => {
       if (workflowCode === null || workflowCode === source.workflowCode) {
         return found(
@@ -68,6 +93,19 @@ export function createCatalogRefs(source: CatalogRefsSource): CatalogRefs {
         .foreignTransition(workflowCode, code)
         .then((id) =>
           found(id, `@transition:${workflowCode}/${code}`, 'кнопка не найдена или в архиве'),
+        );
+    },
+    action: (workflowCode, code) => {
+      if (!source.foreignAction) {
+        throw new CatalogPlaceholderError(
+          `@action:${workflowCode}/${code}`,
+          'резолвер действий маршрутов недоступен',
+        );
+      }
+      return source
+        .foreignAction(workflowCode, code)
+        .then((id) =>
+          found(id, `@action:${workflowCode}/${code}`, 'действие не найдено или в архиве'),
         );
     },
     template: (typeCode, code) =>
@@ -87,6 +125,19 @@ export function createCatalogRefs(source: CatalogRefsSource): CatalogRefs {
       }
       return num;
     },
+    dictItem: (dictCode, itemCode) => {
+      if (!source.dictItem) {
+        throw new CatalogPlaceholderError(
+          `@dict_item:${dictCode}/${itemCode}`,
+          'резолвер элементов справочников недоступен',
+        );
+      }
+      return source
+        .dictItem(dictCode, itemCode)
+        .then((id) =>
+          found(id, `@dict_item:${dictCode}/${itemCode}`, 'элемент справочника не найден'),
+        );
+    },
   };
 }
 
@@ -95,8 +146,9 @@ function found(id: string | null | undefined, placeholder: string, reason: strin
   return id;
 }
 
-const PLACEHOLDER = /^@(stage|transition|template|type|field_number):([^/\s]+)(?:\/([^/\s]+))?$/;
-const PLACEHOLDER_HEAD = /^@(stage|transition|template|type|field_number):/;
+const PLACEHOLDER =
+  /^@(stage|transition|action|template|type|field_number|dict_item):([^/\s]+)(?:\/([^/\s]+))?$/;
+const PLACEHOLDER_HEAD = /^@(stage|transition|action|template|type|field_number|dict_item):/;
 
 /** Рекурсивная подмена ссылок в JSON каталога (шаги, условия, проверки, события, формулы). */
 export async function resolveCatalogRefs<T>(value: T, refs: CatalogRefs): Promise<T> {
@@ -140,10 +192,7 @@ async function resolveString(value: string, refs: CatalogRefs): Promise<string |
   const tail = match[3];
   switch (kind) {
     case 'stage':
-      if (tail !== undefined) {
-        throw new CatalogPlaceholderError(value, 'лишний код: у стадии его нет');
-      }
-      return refs.stage(head);
+      return tail === undefined ? refs.stage(head) : refs.stage(tail, head);
     case 'type':
       if (tail !== undefined) {
         throw new CatalogPlaceholderError(value, 'лишний код: у типа его нет');
@@ -156,6 +205,22 @@ async function resolveString(value: string, refs: CatalogRefs): Promise<string |
       return refs.fieldNumber(head);
     case 'transition':
       return tail === undefined ? refs.transition(null, head) : refs.transition(head, tail);
+    case 'action':
+      if (tail === undefined || !refs.action) {
+        throw new CatalogPlaceholderError(
+          value,
+          'нужен код маршрута: @action:<workflowCode>/<code>',
+        );
+      }
+      return refs.action(head, tail);
+    case 'dict_item':
+      if (tail === undefined || !refs.dictItem) {
+        throw new CatalogPlaceholderError(
+          value,
+          'нужен код справочника: @dict_item:<dictCode>/<itemCode>',
+        );
+      }
+      return refs.dictItem(head, tail);
     case 'template':
       if (tail === undefined) {
         throw new CatalogPlaceholderError(

@@ -29,14 +29,8 @@ export {
   syncAreasFromFolderTree,
 } from './scheme-graph-helpers.js';
 
-/**
- * Собирает единый граф React Flow (`Node[]` + `Edge[]`) для холста схемы проекта (#38 п.1, п.15):
- * 1. Верхний слой — статусы и переходы проекта (`buildRouteGraph`, подсветка текущего и пройденного).
- * 2. Области папок (`scheme_area`) — цветные группы по дереву папок с автоподбором высоты.
- * 3. Карточки работ (`scheme_card`) — внутри областей (`parentId`) или на уровне проекта.
- * 4. Связи схемы (`scheme_edge`) — сплошные («сама») и пунктирные («по кнопке»), включая вехи.
- */
-export function buildProjectSchemeFlowGraph(params: {
+/** Параметры построения слоя областей, карточек работ и связей схемы проекта. */
+export interface ProjectSchemeGraphParams {
   workflow: WorkflowDocument | null;
   folderTree: readonly FolderTreeNode[] | null | undefined;
   scheme: ProjectSchemeDocument;
@@ -53,57 +47,26 @@ export function buildProjectSchemeFlowGraph(params: {
   firedCardIds?: readonly string[];
   firedEdgeIds?: readonly string[];
   onToggleCollapseArea?: (areaId: string) => void;
-}): { nodes: Node[]; edges: Edge[] } {
+}
+
+/**
+ * Строит ТОЛЬКО слой схемы проекта (области папок, карточки работ и связи `scheme_edge`)
+ * для наложения на живой граф статусов `RouteCanvas` в едином холсте (ADR-0065 п. 4).
+ */
+export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams): {
+  nodes: Node[];
+  edges: Edge[];
+} {
   const nodes: Node[] = [];
   const edges: Edge[] = [];
-  const passedSet = new Set(params.passedStageIds ?? []);
   const completedSet = new Set(params.completedCardIds ?? []);
   const firedCards = new Set(params.firedCardIds ?? []);
   const firedEdges = new Set(params.firedEdgeIds ?? []);
   const problemElements = new Set(params.problems.map((p) => p.elementId).filter(Boolean));
-  const milestoneSet = new Set(
-    params.scheme.milestones.filter((m) => m.autoApply).map((m) => m.transitionId),
+  const stageNodeIds = new Set(params.workflow?.stages.map((s) => s.id) ?? []);
+  const transitionTargetStage = new Map(
+    (params.workflow?.transitions ?? []).map((tr) => [tr.id, tr.toStageId] as const),
   );
-
-  const stageNodeIds = new Set<string>();
-  const transitionTargetStage = new Map<string, string>();
-  if (params.workflow && params.workflow.stages.length > 0) {
-    const routeGraph = buildRouteGraph(params.workflow, {
-      readOnly: true,
-      currentStageId: params.currentStageId ?? undefined,
-      selection:
-        params.selectedId?.kind === 'transition'
-          ? { kind: 'transition', id: params.selectedId.id }
-          : null,
-    });
-    for (const tr of params.workflow.transitions) {
-      transitionTargetStage.set(tr.id, tr.toStageId);
-    }
-    for (const n of routeGraph.nodes) {
-      if (n.type === 'start') continue;
-      stageNodeIds.add(n.id);
-      nodes.push({
-        ...n,
-        draggable: false,
-        data: {
-          ...n.data,
-          ...(n.type === 'status' && passedSet.has(n.id) ? { passed: true } : {}),
-        },
-      });
-    }
-    for (const e of routeGraph.edges) {
-      const isMilestone = milestoneSet.has(e.id);
-      edges.push({
-        ...e,
-        data: {
-          ...e.data,
-          ...(isMilestone
-            ? { label: `⚡ ${String((e.data as { label?: string })?.label ?? '')}` }
-            : {}),
-        },
-      });
-    }
-  }
 
   const treeById = new Map((params.folderTree ?? []).map((n) => [n.id, n] as const));
   const kindById = new Map(params.nodeKinds.map((k) => [k.id, k] as const));
@@ -244,4 +207,57 @@ export function buildProjectSchemeFlowGraph(params: {
   }
 
   return { nodes, edges };
+}
+
+/**
+ * Собирает полный граф React Flow (`Node[]` + `Edge[]`) для автономного редактора схемы
+ * идущего проекта (`ProjectSchemeDialog`, #38 п.15): статусы + слой областей/карточек/связей.
+ */
+export function buildProjectSchemeFlowGraph(params: ProjectSchemeGraphParams): {
+  nodes: Node[];
+  edges: Edge[];
+} {
+  const nodes: Node[] = [];
+  const edges: Edge[] = [];
+  const passedSet = new Set(params.passedStageIds ?? []);
+  const milestoneSet = new Set(
+    params.scheme.milestones.filter((m) => m.autoApply).map((m) => m.transitionId),
+  );
+
+  if (params.workflow && params.workflow.stages.length > 0) {
+    const routeGraph = buildRouteGraph(params.workflow, {
+      readOnly: true,
+      currentStageId: params.currentStageId ?? undefined,
+      selection:
+        params.selectedId?.kind === 'transition'
+          ? { kind: 'transition', id: params.selectedId.id }
+          : null,
+    });
+    for (const n of routeGraph.nodes) {
+      if (n.type === 'start') continue;
+      nodes.push({
+        ...n,
+        draggable: false,
+        data: {
+          ...n.data,
+          ...(n.type === 'status' && passedSet.has(n.id) ? { passed: true } : {}),
+        },
+      });
+    }
+    for (const e of routeGraph.edges) {
+      const isMilestone = milestoneSet.has(e.id);
+      edges.push({
+        ...e,
+        data: {
+          ...e.data,
+          ...(isMilestone
+            ? { label: `⚡ ${String((e.data as { label?: string })?.label ?? '')}` }
+            : {}),
+        },
+      });
+    }
+  }
+
+  const overlay = buildProjectSchemeOverlayGraph(params);
+  return { nodes: [...nodes, ...overlay.nodes], edges: [...edges, ...overlay.edges] };
 }

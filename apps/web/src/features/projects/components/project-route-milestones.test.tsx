@@ -54,7 +54,7 @@ describe('ProjectRouteMilestones', () => {
           title: '—',
           stageName: '—',
           folderId: 'secret-folder',
-          folderName: 'Секретный комплект',
+          folderName: 'Секретная папка',
           cardId: 'card-secret',
         },
       ],
@@ -70,7 +70,7 @@ describe('ProjectRouteMilestones', () => {
     expect(
       screen.getByText(ui.projectScheme.scheme.milestoneHiddenMore.replace('{count}', '1')),
     ).toBeTruthy();
-    expect(screen.queryByText('Секретный комплект')).toBeNull();
+    expect(screen.queryByText('Секретная папка')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /Разработка АР/ }));
     expect(onCloseDialog).toHaveBeenCalledTimes(1);

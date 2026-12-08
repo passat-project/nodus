@@ -6,11 +6,13 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 import { letterSeriesTemplate } from '../numbering/number-template.js';
 import {
   catalogJsonFields as json,
+  mergeTypeConfigPatch,
   type CatalogActionData,
   type CatalogProcessTypeRow as ProcessTypeRow,
   type CatalogStageData,
   type CatalogTemplateData,
   type CatalogTransitionData,
+  type CatalogTypeConfigPatch,
 } from './catalog-repo.types.js';
 export type {
   CatalogActionData,
@@ -152,13 +154,24 @@ export class CatalogRepository {
       color: string;
       description: string;
       sortOrder: number;
+      configPatch?: CatalogTypeConfigPatch;
     },
     revision: number,
   ): Promise<void> {
+    const { configPatch, ...baseFields } = def;
+    let nextConfig: Prisma.InputJsonValue | undefined;
+    if (configPatch) {
+      const existing = await tx.processType.findUnique({
+        where: { id: typeId },
+        select: { config: true },
+      });
+      nextConfig = mergeTypeConfigPatch(existing?.config, configPatch);
+    }
     await tx.processType.update({
       where: { id: typeId },
       data: {
-        ...def,
+        ...baseFields,
+        ...(nextConfig !== undefined ? { config: nextConfig } : {}),
         catalogRevision: revision,
       },
     });
@@ -254,11 +267,34 @@ export class CatalogRepository {
     });
   }
 
+  /** Маршрут по коду каталога (состояние посева и id, #463/#638). */
+  async findWorkflowByCode(tx: TransactionClient, code: string) {
+    return tx.workflow.findUnique({
+      where: { code },
+      select: { id: true, customizedAt: true, catalogRevision: true },
+    });
+  }
+
   /** Маршрут по коду каталога: нужен ссылкам `@transition:<workflowCode>/…`
    *  на кнопку чужого маршрута (#463). */
   async findWorkflowIdByCode(tx: TransactionClient, code: string): Promise<string | null> {
-    const row = await tx.workflow.findUnique({ where: { code }, select: { id: true } });
+    const row = await this.findWorkflowByCode(tx, code);
     return row?.id ?? null;
+  }
+
+  /** Патчит форму и/или шаги системного перехода по `id` (для маршрута проекта, #638). */
+  async patchTransitionFormAndSteps(
+    tx: TransactionClient,
+    transitionId: string,
+    patch: { form?: unknown; rules?: unknown },
+  ): Promise<void> {
+    await tx.workflowTransition.update({
+      where: { id: transitionId },
+      data: {
+        ...(patch.form !== undefined ? { form: patch.form as Prisma.InputJsonValue } : {}),
+        ...(patch.rules !== undefined ? { rules: patch.rules as Prisma.InputJsonValue } : {}),
+      },
+    });
   }
 
   findAction(tx: TransactionClient, workflowId: string, code: string) {
@@ -278,8 +314,11 @@ export class CatalogRepository {
     workflowId: string,
     code: string,
     data: CatalogActionData,
+    id?: string,
   ): Promise<void> {
-    await tx.workflowAction.create({ data: { workflowId, code, ...json(data) } });
+    await tx.workflowAction.create({
+      data: { ...(id ? { id } : {}), workflowId, code, ...json(data) },
+    });
   }
 
   async updateAction(

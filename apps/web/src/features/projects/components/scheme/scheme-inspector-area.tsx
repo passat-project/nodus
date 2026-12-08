@@ -244,6 +244,7 @@ export function SchemeInspectorHost({
       transition.rules.steps.length === 0 &&
       transition.rules.validators.length === 0 &&
       transition.rules.conditions.length === 0 &&
+      Boolean(toStage) &&
       toStage?.systemState !== 'closed' &&
       !toStage?.resultIssued);
 

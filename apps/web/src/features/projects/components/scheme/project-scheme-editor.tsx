@@ -24,7 +24,7 @@ import {
 import {
   applyLocalCollapsedAreas,
   applySchemeNodePosition,
-  buildConnectedCardEdge,
+  buildConnectedSchemeEdge,
   buildDefaultSchemeEdge,
   collectProtectedAreaIds,
   resolveSchemeEdgeSelection,
@@ -32,6 +32,8 @@ import {
   validateSchemeDraft,
   type ProjectSchemeEditorProps,
 } from './scheme-graph-helpers.js';
+import { ui } from '@nodus/contracts';
+import { toast } from 'sonner';
 import { SchemeInspectorHost, type SchemeSelection } from './scheme-inspector-area.js';
 import { SchemeFolderAreaNode, SchemeWorkCardNode } from './scheme-nodes.js';
 
@@ -212,13 +214,17 @@ export function ProjectSchemeEditor({
     setSelected({ kind: 'edge', id: nextEdge.id });
   };
 
-  /** Соединяет две карточки перетягиванием ребра между портами на холсте. */
+  /** Соединяет карточки и статусы перетягиванием ребра между портами на едином холсте. */
   const handleConnect = (conn: Connection) => {
     if (readOnly || scheme.edges.length >= PROJECT_SCHEME_LIMITS.edges) return;
-    const nextEdge = buildConnectedCardEdge(conn.source, conn.target);
-    if (!nextEdge) return;
-    onChange({ ...scheme, edges: [...scheme.edges, nextEdge] });
-    setSelected({ kind: 'edge', id: nextEdge.id });
+    const res = buildConnectedSchemeEdge(conn.source, conn.target, workflow);
+    if (!res) return;
+    if ('reason' in res) {
+      toast.info(ui.projectScheme.scheme.milestoneNoIncomingTransition);
+      return;
+    }
+    onChange({ ...scheme, edges: [...scheme.edges, res.edge] });
+    setSelected({ kind: 'edge', id: res.edge.id });
   };
 
   /** Плавно отслеживает позицию перетаскиваемой области или карточки на холсте. */

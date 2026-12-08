@@ -29,6 +29,7 @@ export function EditorPanel({
   readOnly,
   stageNameSuggestions = [],
   stageNameLoading = false,
+  renderTransitionExtra,
 }: {
   workflow: WorkflowDetail;
   /** Тип процесса/проекта: категория полей, названия ролей (#432, #856). */
@@ -39,6 +40,8 @@ export function EditorPanel({
   /** Подсказки имён статусов из опубликованных маршрутов (#430). */
   stageNameSuggestions?: readonly WorkflowStageName[];
   stageNameLoading?: boolean;
+  /** Дополнительный блок панели перехода (веха схемы проекта, ADR-0065 п. 8). */
+  renderTransitionExtra?: (transitionId: string) => React.ReactNode;
 }) {
   const selection = useRouteDocStore((s) => s.selection);
   const doc = useRouteDocStore((s) => s.document);
@@ -197,6 +200,7 @@ export function EditorPanel({
             category={type.category}
             autoFocusName={freshId === transition.id}
             onOpenSection={setWindowSection}
+            extra={renderTransitionExtra?.(transition.id)}
           />
         ) : null}
       </SidePanel>

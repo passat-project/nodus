@@ -22,6 +22,7 @@ import {
 } from '../../../../shared/flow/route-graph.js';
 import { handleIdOf } from '../../model/route-doc-ops.js';
 import { useRouteDocStore } from '../../model/route-doc-store.js';
+import type { RouteCanvasOverlay } from './route-editor-overlay.types.js';
 
 /**
  * Холст редактора маршрута (#378 ред. 2): граф из документа стора (общая
@@ -39,12 +40,15 @@ export function RouteCanvas({
   workflow,
   editable,
   problemStageIds,
+  overlay,
   onTidy,
   onOpenCreation,
 }: {
   workflow: WorkflowDetail;
   editable: boolean;
   problemStageIds: ReadonlySet<string>;
+  /** Подключаемый слой схемы проекта (области, карточки работ, связи и вехи, ADR-0065 п. 4). */
+  overlay?: RouteCanvasOverlay | null;
   /** «Упорядочить»: авторасстановка — решает редактор; вписывает холст. */
   onTidy: () => void;
   /** Узел «Создание» ведёт на вкладку «Форма создания» (единая модель, #857). */
@@ -71,56 +75,91 @@ export function RouteCanvas({
         problemStageIds,
         selection,
         stageEntityCounts: workflow.stageEntityCounts,
-        onSelectTransition: (id) => useRouteDocStore.getState().select({ kind: 'transition', id }),
+        onSelectTransition: (id) => {
+          overlay?.onClearSelection?.();
+          useRouteDocStore.getState().select({ kind: 'transition', id });
+        },
         onLabelT: editable ? (id, t) => useRouteDocStore.getState().setLabelT(id, t) : undefined,
         onBend: editable
           ? (id, param, value) => useRouteDocStore.getState().setEdgeBend(id, param, value)
           : undefined,
       }),
-    [doc, selection, editable, problemStageIds, workflow.stageEntityCounts],
+    [doc, selection, editable, problemStageIds, workflow.stageEntityCounts, overlay],
   );
 
-  // Живой drag: узел (и старт за начальным статусом) едут локально.
+  // Живой drag: узел маршрута (и старт за начальным статусом) едут локально;
+  // узлы внешнего слоя схемы проекта склеиваются поверх в единый граф.
   const nodes = useMemo(() => {
-    if (!drag) return graph.nodes;
-    const dragged = graph.nodes.find((n) => n.id === drag.id);
-    const dx = dragged ? drag.position.x - dragged.position.x : 0;
-    const dy = dragged ? drag.position.y - dragged.position.y : 0;
-    const initialDragged = dragged?.type === 'status' && Boolean(dragged.data.isInitial);
-    return graph.nodes.map((n) => {
-      if (n.id === drag.id) return { ...n, position: drag.position };
-      if (initialDragged && n.id === START_NODE_ID) {
-        return { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } };
+    const baseNodes = !drag
+      ? graph.nodes
+      : (() => {
+          const dragged = graph.nodes.find((n) => n.id === drag.id);
+          const dx = dragged ? drag.position.x - dragged.position.x : 0;
+          const dy = dragged ? drag.position.y - dragged.position.y : 0;
+          const initialDragged = dragged?.type === 'status' && Boolean(dragged.data.isInitial);
+          return graph.nodes.map((n) => {
+            if (n.id === drag.id) return { ...n, position: drag.position };
+            if (initialDragged && n.id === START_NODE_ID) {
+              return { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } };
+            }
+            return n;
+          });
+        })();
+    return overlay ? [...baseNodes, ...overlay.nodes] : baseNodes;
+  }, [graph.nodes, drag, overlay]);
+
+  const edges = useMemo(() => {
+    if (!overlay) return graph.edges;
+    const decorated = overlay.decorateEdge ? graph.edges.map(overlay.decorateEdge) : graph.edges;
+    return [...decorated, ...overlay.edges];
+  }, [graph.edges, overlay]);
+
+  const onNodeDrag: OnNodeDrag<Node> = useCallback(
+    (_event, node) => {
+      if (overlay?.ownsNode(node.id)) {
+        overlay.onNodeDrag?.(node.id, node.position);
+        return;
       }
-      return n;
-    });
-  }, [graph.nodes, drag]);
+      setDrag({ id: node.id, position: node.position });
+    },
+    [overlay],
+  );
 
-  const onNodeDrag: OnNodeDrag<Node> = useCallback((_event, node) => {
-    setDrag({ id: node.id, position: node.position });
-  }, []);
+  const onNodeDragStop: OnNodeDrag<Node> = useCallback(
+    (_event, node) => {
+      if (overlay?.ownsNode(node.id)) {
+        overlay.onNodeDragStop?.(node.id, node.position);
+        return;
+      }
+      const store = useRouteDocStore.getState();
+      const anyTransition = transitionOfAnyNode(node.id);
+      if (anyTransition) store.setAnyAnchor(anyTransition, node.position);
+      else if (node.type === 'status') store.setStagePosition(node.id, node.position);
+      setDrag(null);
+    },
+    [overlay],
+  );
 
-  const onNodeDragStop: OnNodeDrag<Node> = useCallback((_event, node) => {
-    const store = useRouteDocStore.getState();
-    const anyTransition = transitionOfAnyNode(node.id);
-    if (anyTransition) store.setAnyAnchor(anyTransition, node.position);
-    else if (node.type === 'status') store.setStagePosition(node.id, node.position);
-    setDrag(null);
-  }, []);
-
-  const onConnect = useCallback((connection: Connection) => {
-    const store = useRouteDocStore.getState();
-    if (connection.source === START_NODE_ID) {
-      store.patchStage(connection.target, { isInitial: true });
-      return;
-    }
-    store.connect({
-      source: connection.source,
-      target: connection.target,
-      sourceHandle: handleIdOf(connection.sourceHandle),
-      targetHandle: handleIdOf(connection.targetHandle),
-    });
-  }, []);
+  const onConnect = useCallback(
+    (connection: Connection) => {
+      if (overlay?.onConnect?.(connection)) {
+        useRouteDocStore.getState().select(null);
+        return;
+      }
+      const store = useRouteDocStore.getState();
+      if (connection.source === START_NODE_ID) {
+        store.patchStage(connection.target, { isInitial: true });
+        return;
+      }
+      store.connect({
+        source: connection.source,
+        target: connection.target,
+        sourceHandle: handleIdOf(connection.sourceHandle),
+        targetHandle: handleIdOf(connection.targetHandle),
+      });
+    },
+    [overlay],
+  );
 
   const onReconnect = useCallback((edge: Edge, connection: Connection) => {
     const store = useRouteDocStore.getState();
@@ -137,24 +176,45 @@ export function RouteCanvas({
   }, []);
 
   const isValidConnection: IsValidConnection = useCallback(
-    (c) =>
-      c.source !== c.target &&
-      c.target !== START_NODE_ID &&
-      transitionOfAnyNode(c.target) === null &&
-      (c.source === START_NODE_ID ||
-        transitionOfAnyNode(c.source) !== null ||
-        useRouteDocStore.getState().document.stages.some((s) => s.id === c.source)),
-    [],
+    (c) => {
+      if (overlay?.isValidConnection) {
+        const res = overlay.isValidConnection(c);
+        if (res !== null) return res;
+      }
+      return (
+        c.source !== c.target &&
+        c.target !== START_NODE_ID &&
+        transitionOfAnyNode(c.target) === null &&
+        (c.source === START_NODE_ID ||
+          transitionOfAnyNode(c.source) !== null ||
+          useRouteDocStore.getState().document.stages.some((s) => s.id === c.source))
+      );
+    },
+    [overlay],
   );
 
-  const onDelete: OnDelete = useCallback(({ nodes: removedNodes, edges: removedEdges }) => {
-    const stageIds = removedNodes.filter((n) => n.type === 'status').map((n) => n.id);
-    const transitionIds = [
-      ...removedNodes.map((n) => transitionOfAnyNode(n.id)).filter((id) => id !== null),
-      ...removedEdges.filter((e) => e.id !== START_EDGE_ID).map((e) => e.id),
-    ];
-    useRouteDocStore.getState().removeElements(stageIds, transitionIds);
-  }, []);
+  const onDelete: OnDelete = useCallback(
+    ({ nodes: removedNodes, edges: removedEdges }) => {
+      if (overlay) {
+        const extraNodes = removedNodes.filter((n) => overlay.ownsNode(n.id));
+        const extraEdges = removedEdges.filter((e) => overlay.ownsEdge(e.id));
+        if (extraNodes.length > 0 || extraEdges.length > 0) {
+          overlay.onDelete?.(extraNodes, extraEdges);
+        }
+      }
+      const stageIds = removedNodes.filter((n) => n.type === 'status').map((n) => n.id);
+      const transitionIds = [
+        ...removedNodes.map((n) => transitionOfAnyNode(n.id)).filter((id) => id !== null),
+        ...removedEdges
+          .filter((e) => e.id !== START_EDGE_ID && !overlay?.ownsEdge(e.id))
+          .map((e) => e.id),
+      ];
+      if (stageIds.length > 0 || transitionIds.length > 0) {
+        useRouteDocStore.getState().removeElements(stageIds, transitionIds);
+      }
+    },
+    [overlay],
+  );
 
   // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y — вне полей ввода (свои поля и редакторы
   // текста отменяют сами).
@@ -200,7 +260,9 @@ export function RouteCanvas({
   return (
     <FlowCanvas
       nodes={nodes}
-      edges={graph.edges}
+      edges={edges}
+      extraNodeTypes={overlay?.extraNodeTypes}
+      extraEdgeTypes={overlay?.extraEdgeTypes}
       fitKey={tidy.n ? `${docWorkflowId}:${tidy.n}` : docWorkflowId}
       fitDuration={tidy.n ? TIDY_VIEW_MS : 0}
       interactive={editable}
@@ -211,22 +273,34 @@ export function RouteCanvas({
       onNodeDrag={onNodeDrag}
       onNodeDragStop={onNodeDragStop}
       onNodeClick={(_event, node) => {
-        // Любой узел холста открывает панель: статус — свою, метка «Любой
-        // статус» — панель своей кнопки; узел «Создание задачи» — вкладку
-        // «Форма создания» (единая модель «Процессов», #857; начальный статус
-        // настраивается в своей панели).
+        if (overlay?.onNodeClick?.(node)) {
+          useRouteDocStore.getState().select(null);
+          return;
+        }
+        overlay?.onClearSelection?.();
         const store = useRouteDocStore.getState();
         const anyTransition = transitionOfAnyNode(node.id);
         if (anyTransition) store.select({ kind: 'transition', id: anyTransition });
         else if (node.type === 'status') store.select({ kind: 'stage', id: node.id });
         else if (node.id === START_NODE_ID) onOpenCreation();
       }}
+      onNodeDoubleClick={
+        overlay?.onNodeDoubleClick ? (_event, node) => overlay.onNodeDoubleClick?.(node) : undefined
+      }
       onEdgeClick={(_event, edge) => {
+        if (overlay?.onEdgeClick?.(edge)) {
+          useRouteDocStore.getState().select(null);
+          return;
+        }
+        overlay?.onClearSelection?.();
         if (edge.id !== START_EDGE_ID) {
           useRouteDocStore.getState().select({ kind: 'transition', id: edge.id });
         }
       }}
-      onPaneClick={() => useRouteDocStore.getState().select(null)}
+      onPaneClick={() => {
+        overlay?.onClearSelection?.();
+        useRouteDocStore.getState().select(null);
+      }}
       controls={
         editable ? (
           <>

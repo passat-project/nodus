@@ -1,5 +1,5 @@
 import { Injectable, type OnApplicationBootstrap, Inject, Optional } from '@nestjs/common';
-import { OUTGOING_FIELD_IDS, WORKFLOW_EVENTS } from '@nodus/contracts';
+import { WORKFLOW_EVENTS } from '@nodus/contracts';
 import { PinoLogger } from 'nestjs-pino';
 
 import {
@@ -11,20 +11,34 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
+import {
+  DICTIONARY_READER,
+  type DictionaryReader,
+} from '../../dictionaries/ports/dictionary-reader.port.js';
 import { NODE_REF_READER, type NodeRefReader } from '../../projects/ports/node-ref-reader.port.js';
 import {
   NODE_KIND_CATALOG_SEEDER,
   type NodeKindCatalogSeeder,
 } from '../../projects/ports/node-kind-catalog-seeder.port.js';
 import {
+  PROJECT_TYPE_CATALOG_SEEDER,
+  type ProjectTypeCatalogSeeder,
+} from '../../projects/ports/project-type-catalog-seeder.port.js';
+import {
+  SAVED_VIEW_CATALOG_SEEDER,
+  type SavedViewCatalogSeeder,
+} from '../../views/ports/saved-view-catalog-seeder.port.js';
+import {
   CATALOG_NODE_KINDS,
   CATALOG_PROCESS_TYPES,
+  CATALOG_PROJECT_TYPES,
+  CATALOG_PROJECT_WORKFLOW_PATCHES,
+  CATALOG_SAVED_VIEWS,
   DEFAULT_SCHEME,
   type CatalogProcessType,
   type CatalogWorkflow,
 } from './system-catalog.js';
 import { catalogUuid } from './catalog-ids.js';
-import { createCatalogRefs } from './catalog-refs.js';
 import {
   resolveTypeCreationForm,
   seedActions,
@@ -33,6 +47,14 @@ import {
   seedTemplates,
   seedTypeFieldBindings,
 } from './catalog-seed.js';
+import {
+  buildRuntimeCatalogRefs,
+  buildTypeConfigPatch,
+  ensureCatalogProcessTypes,
+  seedCatalogProjectTypes,
+  seedCatalogProjectWorkflows,
+  seedCatalogSavedViews,
+} from './catalog-seed-project.js';
 import { seedCatalogStage, seedCatalogTransition } from './catalog-seed-stages.js';
 export { stageDrift } from './catalog-seed.js';
 import { CatalogRepository } from './catalog.repository.js';
@@ -85,6 +107,18 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     @Optional()
     @Inject(NODE_KIND_CATALOG_SEEDER)
     private readonly nodeKindSeeder?: NodeKindCatalogSeeder,
+    // Засев конфигурации системных типов проектов («засев один раз», #638).
+    @Optional()
+    @Inject(PROJECT_TYPE_CATALOG_SEEDER)
+    private readonly projectTypeSeeder?: ProjectTypeCatalogSeeder,
+    // Засев системных сохранённых списков («засев один раз», #638).
+    @Optional()
+    @Inject(SAVED_VIEW_CATALOG_SEEDER)
+    private readonly savedViewSeeder?: SavedViewCatalogSeeder,
+    // Чтение кодов элементов справочников для `@dict_item:` (#638).
+    @Optional()
+    @Inject(DICTIONARY_READER)
+    private readonly dictionaries?: DictionaryReader,
   ) {
     this.logger.setContext(CatalogBootstrap.name);
   }
@@ -101,63 +135,19 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
   async ensure(): Promise<void> {
     await this.txRunner.run(async (tx) => {
       const scheme = await this.repo.ensureDefaultScheme(tx, DEFAULT_SCHEME);
+      const liveProjectTypeIds = this.projectTypeSeeder
+        ? await this.projectTypeSeeder.liveProjectTypeIds(tx)
+        : [];
       // Типы — первыми: ссылки `@type:` маршрута резолвятся по id типа.
-      const typeIds = new Map<string, string>();
-      for (const { type: typeDef } of CATALOG_PROCESS_TYPES) {
-        // Серия нумерации (#55): создаётся до типа — её id ложится в
-        // config.numbering, из которого движок выдаёт номер.
-        const series = typeDef.numbering
-          ? await this.repo.ensureSeries(tx, typeDef.numbering)
-          : null;
-        // «Где создаётся» (#665): посев новых типов — везде и без проекта,
-        // кроме документных работ внутри проекта (комплект, изменение).
-        const folderKindId = typeDef.folderKindName
-          ? await this.nodeKinds.kindIdByName(typeDef.folderKindName)
-          : null;
-        const config: Record<string, unknown> = {
-          creation: {
-            excludedProjectTypeIds: [],
-            folderKindId,
-            withoutProject: typeDef.withoutProject ?? true,
-          },
-          ...(series ? { numbering: { seriesId: series.id } } : {}),
-        };
-        const { code, name, category, icon, color, description, templates } = typeDef;
-        const type = await this.repo.ensureType(tx, {
-          code,
-          name,
-          category,
-          direction: typeDef.direction ?? null,
-          icon,
-          color,
-          description,
-          config,
-          // Типы с шаблонами (например, task.assignment) используются в шагах
-          // других системных маршрутов — пропуск при коллизии имени уронил бы старт.
-          fallbackOnNameClash: Boolean(templates?.length),
-        });
-        if (!type) {
-          this.logger.warn({ type: code, name }, 'catalog.skip_name_clash: имя занято');
-          continue;
-        }
-        typeIds.set(typeDef.code, type.id);
-        // Привязка системных атрибутов исходящего письма (#464): на свежей БД
-        // миграция выполнялась до появления `process_types`, поэтому страхуем
-        // привязку идемпотентным `ensureBindings` в бутстрапе.
-        if (typeDef.code === 'letter-outgoing' && this.customFields?.ensureBindings) {
-          const allDefs = await this.customFields.definitions({}, tx);
-          const wanted = [OUTGOING_FIELD_IDS.approvers, OUTGOING_FIELD_IDS.signers].filter((id) =>
-            allDefs.some((d) => d.id === id),
-          );
-          if (wanted.length > 0) {
-            await this.customFields.ensureBindings(
-              { kind: 'process_type', id: type.id },
-              wanted,
-              tx,
-            );
-          }
-        }
-      }
+      const typeIds = await ensureCatalogProcessTypes({
+        tx,
+        repo: this.repo,
+        logger: this.logger,
+        nodeKinds: this.nodeKinds,
+        customFields: this.customFields,
+        entries: CATALOG_PROCESS_TYPES,
+        liveProjectTypeIds,
+      });
       // Шаблоны задач (#436): id детерминированы от кодов — ссылки
       // `@template:` резолвятся и у типа, чья строка сеется позже.
       const templateIds = new Map<string, string>();
@@ -172,14 +162,16 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
       }
       const allFieldDefs = this.customFields ? await this.customFields.definitions({}, tx) : [];
       const fieldNumbers = new Map(allFieldDefs.map((d) => [d.id, d.number] as const));
-      const baseRefs = createCatalogRefs({
+      const baseRefs = buildRuntimeCatalogRefs({
+        tx,
+        repo: this.repo,
+        dictionaries: this.dictionaries,
         workflowCode: '',
         stages: new Map(),
         transitions: new Map(),
         templates: templateIds,
         types: typeIds,
         fieldNumbers,
-        foreignTransition: (wfCode, code) => this.foreignTransitionId(tx, wfCode, code),
       });
       for (const { type: typeDef, workflow: workflowDef } of CATALOG_PROCESS_TYPES) {
         const typeId = typeIds.get(typeDef.code);
@@ -191,13 +183,37 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
           kind: workflowDef.kind,
         });
         await this.repo.ensureSchemeEntry(tx, scheme.id, typeId, workflow.id);
-        await this.seedOnce(tx, { id: typeId, def: typeDef }, workflow.id, workflowDef, {
-          types: typeIds,
-          templates: templateIds,
-          fieldNumbers,
-        });
+        await this.seedOnce(
+          tx,
+          { id: typeId, def: typeDef },
+          workflow.id,
+          workflowDef,
+          { types: typeIds, templates: templateIds, fieldNumbers },
+          liveProjectTypeIds,
+        );
       }
       await seedCatalogNodeKinds(tx, this.nodeKindSeeder, CATALOG_NODE_KINDS, baseRefs);
+      await seedCatalogSavedViews(
+        tx,
+        this.savedViewSeeder,
+        CATALOG_SAVED_VIEWS,
+        baseRefs,
+        this.logger,
+      );
+      await seedCatalogProjectWorkflows(
+        tx,
+        this.repo,
+        CATALOG_PROJECT_WORKFLOW_PATCHES,
+        baseRefs,
+        this.logger,
+      );
+      await seedCatalogProjectTypes(
+        tx,
+        this.projectTypeSeeder,
+        CATALOG_PROJECT_TYPES,
+        baseRefs,
+        this.logger,
+      );
     });
     this.logger.info('workflows: системный каталог маршрутов на месте');
   }
@@ -209,6 +225,7 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     workflowId: string,
     def: CatalogWorkflow,
     ids: CatalogIds,
+    liveProjectTypeIds: readonly string[],
   ): Promise<void> {
     await this.repo.lockWorkflow(tx, workflowId);
     const workflow = await this.repo.seedState(tx, workflowId);
@@ -220,14 +237,16 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     if (workflow.catalogRevision >= def.revision) return;
 
     const { name, icon, color, description, sortOrder } = type.def;
-    const typeRefs = createCatalogRefs({
+    const typeRefs = buildRuntimeCatalogRefs({
+      tx,
+      repo: this.repo,
+      dictionaries: this.dictionaries,
       workflowCode: def.code,
       stages: new Map(),
       transitions: new Map(),
       templates: ids.templates,
       types: ids.types,
       fieldNumbers: ids.fieldNumbers,
-      foreignTransition: (workflowCode, code) => this.foreignTransitionId(tx, workflowCode, code),
     });
     // Привязки атрибутов сеются только внутри `seedOnce` (ADR-0021 «засев один раз»):
     // если владелец настроил тип или ревизия уже применена — его отвязки и формулы не затираются.
@@ -244,10 +263,11 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
       typeRefs,
       ids.fieldNumbers,
     );
+    const configPatch = buildTypeConfigPatch(type.def, liveProjectTypeIds);
     await this.repo.applyTypeRevision(
       tx,
       type.id,
-      { name, icon, color, description, sortOrder },
+      { name, icon, color, description, sortOrder, ...(configPatch ? { configPatch } : {}) },
       def.revision,
     );
 
@@ -277,14 +297,16 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
         exists: found !== null,
       });
     }
-    const refs = createCatalogRefs({
+    const refs = buildRuntimeCatalogRefs({
+      tx,
+      repo: this.repo,
+      dictionaries: this.dictionaries,
       workflowCode: def.code,
       stages: stageIds,
       transitions: new Map([...transitions].map(([code, row]) => [code, row.id])),
       templates: ids.templates,
       types: ids.types,
       fieldNumbers: ids.fieldNumbers,
-      foreignTransition: (workflowCode, code) => this.foreignTransitionId(tx, workflowCode, code),
     });
 
     const now = new Date();
@@ -337,18 +359,5 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
       },
       { actorId: null, aggregateType: 'workflow', aggregateId: workflowId },
     );
-  }
-
-  /** Кнопка чужого маршрута для `@transition:<workflowCode>/<code>` (#463):
-   *  null — маршрут не засеян, кнопки нет или она в архиве. */
-  private async foreignTransitionId(
-    tx: TransactionClient,
-    workflowCode: string,
-    code: string,
-  ): Promise<string | null> {
-    const workflowId = await this.repo.findWorkflowIdByCode(tx, workflowCode);
-    if (!workflowId) return null;
-    const row = await this.repo.findTransition(tx, workflowId, code);
-    return row && row.archivedAt === null ? row.id : null;
   }
 }

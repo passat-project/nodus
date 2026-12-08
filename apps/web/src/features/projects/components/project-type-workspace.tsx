@@ -17,17 +17,14 @@ import {
 } from '../../../shared/ui/type-card-frame.js';
 import { useTypeSettingsStore } from '../../../shared/ui/type-settings-store.js';
 import { FormSaveState } from '../../../shared/forms/builder/form-autosave.js';
-import { SegmentedControl } from '../../../shared/ui/segmented-control.js';
 import type { RenderCreateField } from '../node-kinds/types.js';
 import { ProjectSchemaCanvas } from './project-schema-canvas.js';
 import { ProjectTypeCreationTab } from './project-type-creation.js';
 import { ProjectTypeFormTab, useProjectTypeForm } from './project-type-form-tab.js';
 import { ProjectTypeKindsTab } from './project-type-kinds.js';
 import { ProjectTypeRolesTab } from './roles/project-type-roles-tab.js';
-import { ProjectTypeSchemeTab } from './scheme/project-type-scheme-tab.js';
 
 type WorkspaceTab = 'schema' | 'form' | 'roles' | 'rules' | 'creation' | 'kinds';
-type SchemaMode = 'statuses' | 'works';
 
 /** Хосты единого бара рамы редактора маршрута (портал из `RouteEditor`, I6). */
 export interface ProjectRouteBarHosts {
@@ -36,9 +33,11 @@ export interface ProjectRouteBarHosts {
   primary: HTMLElement | null;
 }
 
-/** Слот редактора маршрута и правил типа проекта (#856, композиция в `app/automation-hosts.tsx`, I6). */
+/** Слот единого редактора схемы (статусы + работы + вехи) и правил типа проекта (#856, #38, I6). */
 export interface ProjectRouteEditorSlot {
   type: ProjectType;
+  kinds: readonly NodeKind[];
+  canSetup: boolean;
   tab: 'schema' | 'rules';
   barHosts: ProjectRouteBarHosts;
   selectedRuleId: string | null;
@@ -148,7 +147,6 @@ function ProjectTypeFrame({
   const canCreateField = useCanManageFields();
   const openSettings = useTypeSettingsStore((s) => s.openSettings);
   const [tab, setTab] = useState<WorkspaceTab>(deepLink ? 'rules' : 'schema');
-  const [schemaMode, setSchemaMode] = useState<SchemaMode>('statuses');
   const [selectedRuleId, setSelectedRuleId] = useState<string | null>(deepLink?.ruleId ?? null);
   const [toolsHost, setToolsHost] = useState<HTMLElement | null>(null);
   const [statusHost, setStatusHost] = useState<HTMLElement | null>(null);
@@ -215,20 +213,7 @@ function ProjectTypeFrame({
   ];
 
   const routeActive =
-    Boolean(renderRouteEditor) &&
-    !suspended &&
-    ((tab === 'schema' && schemaMode === 'statuses') || tab === 'rules');
-
-  const modeSwitch = renderRouteEditor ? (
-    <SegmentedControl<SchemaMode>
-      value={schemaMode}
-      options={[
-        { value: 'statuses', label: ui.projectScheme.scheme.modeStatuses },
-        { value: 'works', label: ui.projectScheme.scheme.modeWorks },
-      ]}
-      onChange={setSchemaMode}
-    />
-  ) : null;
+    Boolean(renderRouteEditor) && !suspended && (tab === 'schema' || tab === 'rules');
 
   return (
     <TypeCardFrame
@@ -256,24 +241,14 @@ function ProjectTypeFrame({
     >
       {tab === 'schema' || tab === 'rules' ? (
         <TypeCardPanel idPrefix={idPrefix} tab={tab}>
-          {tab === 'schema' && schemaMode === 'works' ? (
-            <ProjectTypeSchemeTab
-              type={type}
-              kinds={kinds}
-              canSetup={canSetup}
-              leading={modeSwitch}
-            />
-          ) : renderRouteEditor ? (
+          {renderRouteEditor ? (
             !suspended ? (
               <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-                {tab === 'schema' && modeSwitch ? (
-                  <div className="flex h-12 shrink-0 items-center border-b border-border bg-card px-4">
-                    {modeSwitch}
-                  </div>
-                ) : null}
                 <div className="min-h-0 flex-1">
                   {renderRouteEditor({
                     type,
+                    kinds,
+                    canSetup,
                     tab,
                     barHosts: {
                       tools: tab === 'schema' ? toolsHost : null,

@@ -93,6 +93,10 @@ function evalPredicate<T>(
       if (entity === 'folder') return false;
       return input.valueOf(row, 'type') === predicate.typeId;
     }
+    case 'type_in': {
+      if (entity === 'folder') return false;
+      return predicate.typeIds.includes(String(input.valueOf(row, 'type') ?? ''));
+    }
     case 'stage_is':
       return input.valueOf(row, 'stage') === predicate.stageId;
     case 'system_state': {

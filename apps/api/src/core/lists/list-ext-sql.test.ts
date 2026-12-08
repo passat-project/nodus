@@ -286,5 +286,7 @@ describe('list-ext-sql: итоги и проверка полей', () => {
       NO_STAGES,
     );
     expect(textOf(two)).toContain(' AND ');
+    const multi = filterSql([{ kind: 'type_in', typeIds: [UUID] }], ctx, NO_STAGES);
+    expect(textOf(multi)).toContain(' IN (');
   });
 });

@@ -273,6 +273,50 @@ export class ProjectTypesRepository {
     return this.prisma.project.count({ where: { typeId: id, status: { not: 'archived' } } });
   }
 
+  /** Состояние «засева один раз» системного типа проекта по `code` (ADR-0021, #638). */
+  findCatalogSeedStateByCode(tx: TransactionClient, code: string) {
+    return tx.projectType.findUnique({
+      where: { code },
+      select: { id: true, customizedAt: true, catalogRevision: true },
+    });
+  }
+
+  /** Применение системной ревизии каталога к типу проекта без установки `customizedAt`. */
+  async applyCatalogRevision(
+    tx: TransactionClient,
+    id: string,
+    patch: {
+      catalogRevision: number;
+      form?: ProjectTypeForm;
+      kindIds?: string[] | null;
+      folderTree?: ProjectFolderTree | null;
+      roles?: ProjectTypeRoles;
+      scheme?: ProjectSchemeDocument;
+      defaultTabs?: PinnedCardTab[];
+    },
+  ): Promise<void> {
+    const data: Prisma.ProjectTypeUpdateInput = { catalogRevision: patch.catalogRevision };
+    if (patch.form !== undefined) data.form = patch.form as unknown as Prisma.InputJsonValue;
+    if (patch.kindIds !== undefined) {
+      data.kindIds =
+        patch.kindIds === null ? Prisma.JsonNull : (patch.kindIds as Prisma.InputJsonValue);
+    }
+    if (patch.folderTree !== undefined) {
+      data.folderTreeJson =
+        patch.folderTree === null
+          ? Prisma.JsonNull
+          : (patch.folderTree as unknown as Prisma.InputJsonValue);
+    }
+    if (patch.roles !== undefined) data.rolesJson = patch.roles as unknown as Prisma.InputJsonValue;
+    if (patch.scheme !== undefined) {
+      data.schemeJson = patch.scheme as unknown as Prisma.InputJsonValue;
+    }
+    if (patch.defaultTabs !== undefined) {
+      data.defaultTabsJson = patch.defaultTabs as unknown as Prisma.InputJsonValue;
+    }
+    await tx.projectType.update({ where: { id }, data });
+  }
+
   /** Батч-чтение неархивных проектов с их деревьями и схемами (для `/usage` без N+1, #38 п.20). */
   async listActiveProjectSchemes(typeIds?: readonly string[], tx?: TransactionClient) {
     return (tx ?? this.prisma).project.findMany({

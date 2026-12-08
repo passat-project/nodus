@@ -34,6 +34,8 @@ import { NodeRefReaderProvider } from './ports/node-ref-reader.provider.js';
 import { NODE_REF_READER } from './ports/node-ref-reader.port.js';
 import { NodeKindCatalogSeederProvider } from './ports/node-kind-catalog-seeder.provider.js';
 import { NODE_KIND_CATALOG_SEEDER } from './ports/node-kind-catalog-seeder.port.js';
+import { ProjectTypeCatalogSeederProvider } from './ports/project-type-catalog-seeder.provider.js';
+import { PROJECT_TYPE_CATALOG_SEEDER } from './ports/project-type-catalog-seeder.port.js';
 import { ProjectFormulaValuesProvider } from './ports/project-formula-values.provider.js';
 import { PROJECT_FORMULA_VALUES } from './ports/project-formula-values.port.js';
 import { FieldBindingTargetsProvider } from './ports/field-binding-targets.provider.js';
@@ -100,6 +102,9 @@ import {
     // Засев конфигурации системных видов папок из каталога (ADR-0021, #557).
     NodeKindCatalogSeederProvider,
     { provide: NODE_KIND_CATALOG_SEEDER, useExisting: NodeKindCatalogSeederProvider },
+    // Засев конфигурации системных типов проектов из каталога (ADR-0021, #638).
+    ProjectTypeCatalogSeederProvider,
+    { provide: PROJECT_TYPE_CATALOG_SEEDER, useExisting: ProjectTypeCatalogSeederProvider },
     // Проекты и папки как источники формул (#632, Р6/Р7): значения,
     // системные поля, срез папок — только через порт (I3).
     ProjectFormulaValuesProvider,
@@ -125,6 +130,7 @@ import {
     PROJECT_FIELD_USAGE_READER,
     NODE_REF_READER,
     NODE_KIND_CATALOG_SEEDER,
+    PROJECT_TYPE_CATALOG_SEEDER,
     FIELD_BINDING_TARGET_READER,
     FIELD_BINDING_FORM_CLEANER,
     PROJECT_FORMULA_VALUES,

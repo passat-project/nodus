@@ -2,7 +2,15 @@ import {
   stepConditionSchema,
   workflowStepSchema,
   type CreationForm,
+  type ListEntity,
+  type ListGroup,
+  type ListSort,
+  type ListTotal,
+  type ListViewColumn,
+  type PinnedCardTab,
   type pressConfigSchema,
+  type ProjectTypeForm,
+  type ProjectTypeRoles,
   type StageOutcome,
   type TaskTemplateBody,
   type TransitionDisplay,
@@ -146,9 +154,56 @@ export interface CatalogProcessType {
   numbering?: { code: string; prefix: string; name: string };
   withoutProject?: boolean;
   folderKindName?: string;
+  /** Если задано, тип разрешён только в перечисленных типах проектов (остальные попадут в `excludedProjectTypeIds`, #665). */
+  allowedProjectTypeIds?: readonly string[];
+  /** Закреплённые вкладки карточки по умолчанию (`config.defaultTabs`, #637). */
+  defaultTabs?: readonly PinnedCardTab[];
   templates?: CatalogTemplate[];
   creationForm?: CreationForm;
   fieldBindings?: readonly CatalogFieldBinding[];
+}
+
+/** Системный сохранённый список (`saved_views`) для «засева один раз» (#638). */
+export interface CatalogSavedViewDef {
+  id: string;
+  name: string;
+  entity: ListEntity;
+  typeId: string;
+  /** Условия фильтра (могут содержать плейсхолдеры `@type:` / `@dict_item:`). */
+  filter: readonly unknown[];
+  sort?: readonly ListSort[];
+  group?: ListGroup | null;
+  totals?: readonly ListTotal[];
+  columns: readonly ListViewColumn[];
+}
+
+/** Патч кнопок и действий системного маршрута типа проекта («засев один раз», #638). */
+export interface CatalogProjectWorkflowPatch {
+  workflowCode: string;
+  revision: number;
+  /** Обновление формы и шагов существующих переходов по `code`. */
+  transitionPatches?: readonly {
+    code: string;
+    form?: TransitionForm;
+    steps?: CatalogStep[];
+  }[];
+  /** Добавление/обновление действий без смены статуса на маршруте проекта. */
+  actions?: readonly CatalogAction[];
+}
+
+/** Системный тип проекта для «засева один раз» в `CatalogBootstrap` (#638). */
+export interface CatalogProjectTypeDef {
+  code: string;
+  revision: number;
+  fieldIds?: readonly string[];
+  form?: ProjectTypeForm;
+  kindIds?: readonly string[] | null;
+  /** Дерево папок (может содержать `@dict_item:`). */
+  folderTree?: readonly unknown[] | null;
+  roles?: ProjectTypeRoles;
+  /** Схема работ (может содержать `@type:` / `@stage:` / `@action:` / `@field_number:`). */
+  scheme?: unknown;
+  defaultTabs?: readonly PinnedCardTab[];
 }
 
 /** Пост-функции каталога: явные (#55 `assign_number`) + route_if с целью по коду стадии. */

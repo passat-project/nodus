@@ -136,7 +136,11 @@ export function ConditionQueryRows({
   // Стадии для «Статус»: активные маршруты типов из «Тип записи» ЭТОЙ
   // выборки — статус выбирают по типу (публикация: stage_is требует type_is).
   const typeIsIds = query.where.flatMap((p) =>
-    p.kind === 'type_is' && p.typeId ? [p.typeId] : [],
+    p.kind === 'type_is' && p.typeId
+      ? [p.typeId]
+      : p.kind === 'type_in'
+        ? p.typeIds.filter(Boolean)
+        : [],
   );
   const typeById = useMemo(() => new Map(types.map((type) => [type.id, type])), [types]);
   const stageWorkflows = useQueries({
@@ -200,6 +204,8 @@ export function ConditionQueryRows({
     switch (kind) {
       case 'type_is':
         return { kind, typeId: types[0]?.id ?? '' };
+      case 'type_in':
+        return { kind, typeIds: types[0]?.id ? [types[0].id] : [] };
       case 'field': {
         const firstField = definitions[0]
           ? customFieldKey(definitions[0].id)

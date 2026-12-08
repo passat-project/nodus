@@ -120,6 +120,7 @@ function typeIsIdsOf(document: WorkflowDocument): string[] {
 function collectTypeIs(where: readonly ConditionPredicate[], ids: string[]): void {
   for (const predicate of where) {
     if (predicate.kind === 'type_is') ids.push(predicate.typeId);
+    else if (predicate.kind === 'type_in') ids.push(...predicate.typeIds);
   }
 }
 

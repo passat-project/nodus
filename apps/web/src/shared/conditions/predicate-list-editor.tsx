@@ -58,6 +58,9 @@ export function PredicateListEditor({
     const ids = new Set<string>(contextTypeIds);
     for (const p of predicates) {
       if (p.kind === 'type_is' && p.typeId) ids.add(p.typeId);
+      else if (p.kind === 'type_in') {
+        for (const tid of p.typeIds) if (tid) ids.add(tid);
+      }
     }
     return [...ids];
   }, [contextTypeIds, predicates]);
@@ -85,6 +88,8 @@ export function PredicateListEditor({
     switch (kind) {
       case 'type_is':
         return { kind: 'type_is', typeId: taskTypes[0]?.id ?? '' };
+      case 'type_in':
+        return { kind: 'type_in', typeIds: taskTypes[0]?.id ? [taskTypes[0].id] : [] };
       case 'field': {
         const first = definitions[0];
         const op = CONDITION_FIELD_OPS_BY_TYPE[first?.type ?? 'text'][0] ?? 'eq';

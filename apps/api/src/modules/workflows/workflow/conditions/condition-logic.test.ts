@@ -74,6 +74,15 @@ describe('evaluateSelection (#635): кванторы', () => {
     const result = evaluateSelection(rows, where, 'all', noStages, defs);
     expect(result.passed).toBe(false);
     expect(result.violators.map((v) => v.id)).toEqual(['2']);
+    expect(
+      evaluateSelection(
+        rows,
+        [{ kind: 'type_in', typeIds: [TYPE_A, TYPE_B] }],
+        'all',
+        noStages,
+        defs,
+      ).passed,
+    ).toBe(true);
   });
 
   it('all на пустой выборке — истина (vacuous)', () => {

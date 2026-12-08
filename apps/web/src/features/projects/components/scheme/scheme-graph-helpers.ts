@@ -16,6 +16,19 @@ import {
   type WorkflowDocument,
 } from '@nodus/contracts';
 
+import { createSchemeElementId } from './scheme-connect-helpers.js';
+
+export {
+  applyLocalCollapsedAreas,
+  applySchemeNodePosition,
+  buildConnectedCardEdge,
+  buildConnectedSchemeEdge,
+  buildDefaultSchemeEdge,
+  createSchemeElementId,
+  resolveSchemeEdgeSelection,
+  resolveSchemeNodeSelection,
+} from './scheme-connect-helpers.js';
+
 /** Входные свойства единого редактора схемы проекта (`ProjectSchemeEditor`). */
 export interface ProjectSchemeEditorProps {
   fitKey: string;
@@ -40,12 +53,6 @@ export interface ProjectSchemeEditorProps {
   onErrorCountChange?: (count: number) => void;
   showSaveButton?: boolean;
   leading?: ReactNode;
-}
-
-/** Генерирует короткий устойчивый идентификатор элемента схемы проекта (без спецсимволов). */
-export function createSchemeElementId(prefix: 'area' | 'card' | 'edge'): string {
-  const rand = crypto.randomUUID().replace(/-/g, '').slice(0, 10);
-  return `${prefix}_${rand}`;
 }
 
 /**
@@ -195,83 +202,6 @@ export function collectProtectedAreaIds(
   return out;
 }
 
-/** Создаёт новую авто-связь между карточками либо от карточки к первой вехе-переходу. */
-export function buildDefaultSchemeEdge(
-  scheme: ProjectSchemeDocument,
-  workflow: WorkflowDocument | null,
-): ProjectSchemeEdge | null {
-  const src = scheme.cards[0];
-  if (!src) return null;
-  const secondCard = scheme.cards[1];
-  const firstTransition = workflow?.transitions[0];
-  if (!secondCard && !firstTransition) return null;
-  return {
-    id: createSchemeElementId('edge'),
-    mode: 'auto',
-    source: { kind: 'card', cardId: src.id, trigger: 'completed' },
-    target: secondCard
-      ? { kind: 'card', cardId: secondCard.id }
-      : { kind: 'project_transition', transitionId: firstTransition!.id },
-    enabled: true,
-  };
-}
-
-/** Возвращает черновик схемы с локально переопределённой свёрнутостью областей (для `readOnly`). */
-export function applyLocalCollapsedAreas(
-  scheme: ProjectSchemeDocument,
-  readOnly: boolean,
-  localCollapsed: Readonly<Record<string, boolean>>,
-): ProjectSchemeDocument {
-  if (!readOnly || Object.keys(localCollapsed).length === 0) return scheme;
-  return {
-    ...scheme,
-    areas: scheme.areas.map((a) =>
-      localCollapsed[a.id] !== undefined ? { ...a, collapsed: localCollapsed[a.id]! } : a,
-    ),
-  };
-}
-
-/** Применяет новые координаты перетащенного узла холста (`area:` или `card:`) к схеме. */
-export function applySchemeNodePosition(
-  scheme: ProjectSchemeDocument,
-  nodeId: string,
-  pos: { x: number; y: number },
-): ProjectSchemeDocument | null {
-  if (nodeId.startsWith('area:')) {
-    const areaId = nodeId.slice(5);
-    return {
-      ...scheme,
-      areas: scheme.areas.map((a) => (a.id === areaId ? { ...a, position: pos } : a)),
-    };
-  }
-  if (nodeId.startsWith('card:')) {
-    const cardId = nodeId.slice(5);
-    return {
-      ...scheme,
-      cards: scheme.cards.map((c) => (c.id === cardId ? { ...c, position: pos } : c)),
-    };
-  }
-  return null;
-}
-
-/** Создаёт авто-связь между двумя карточками при перетягивании ребра на холсте. */
-export function buildConnectedCardEdge(
-  sourceNodeId: string | null,
-  targetNodeId: string | null,
-): ProjectSchemeEdge | null {
-  if (!sourceNodeId?.startsWith('card:') || !targetNodeId?.startsWith('card:')) return null;
-  const srcId = sourceNodeId.slice(5);
-  const dstId = targetNodeId.slice(5);
-  if (srcId === dstId) return null;
-  return {
-    id: createSchemeElementId('edge'),
-    mode: 'auto',
-    source: { kind: 'card', cardId: srcId, trigger: 'completed' },
-    target: { kind: 'card', cardId: dstId },
-    enabled: true,
-  };
-}
-
 /** Выполняет клиентскую проверку черновика схемы проекта через единый `checkProjectScheme`. */
 export function validateSchemeDraft(params: {
   scheme: ProjectSchemeDocument;
@@ -302,23 +232,4 @@ export function validateSchemeDraft(params: {
     activeFieldIds: new Set(params.fieldDefs.map((d) => d.id)),
     activeFieldNumbers: new Set(params.fieldDefs.map((d) => d.number)),
   });
-}
-
-/** Определяет выбор элемента инспектора по id узла или ребра React Flow. */
-export function resolveSchemeNodeSelection(
-  nodeId: string,
-): { kind: 'area' | 'card'; id: string } | null {
-  if (nodeId.startsWith('area:')) return { kind: 'area', id: nodeId.slice(5) };
-  if (nodeId.startsWith('card:')) return { kind: 'card', id: nodeId.slice(5) };
-  return null;
-}
-
-/** Определяет выбор связи или вехи инспектора по id ребра React Flow. */
-export function resolveSchemeEdgeSelection(
-  edgeId: string,
-  workflow: WorkflowDocument | null,
-): { kind: 'edge' | 'transition'; id: string } | null {
-  if (edgeId.startsWith('edge:')) return { kind: 'edge', id: edgeId.slice(5) };
-  if (workflow?.transitions.some((t) => t.id === edgeId)) return { kind: 'transition', id: edgeId };
-  return null;
 }

@@ -130,6 +130,7 @@ export function TransitionPanel({
   autoFocusName,
   onOpenSection,
   category = 'task',
+  extra,
 }: {
   transition: WorkflowDraftTransition;
   document: WorkflowDraftDocument;
@@ -140,6 +141,8 @@ export function TransitionPanel({
   /** Категория типа (Р6): у письма свои роли, нет гейтов и route_if,
    *  а пост-действие «Присвоить номер» только показывается. */
   category?: ProcessCategory;
+  /** Дополнительный блок панели перехода (веха схемы проекта, ADR-0065 п. 8). */
+  extra?: React.ReactNode;
 }) {
   const store = useRouteDocStore.getState;
   const patch = (value: Partial<WorkflowDraftTransition>) => store().patchTransition(t.id, value);
@@ -277,6 +280,8 @@ export function TransitionPanel({
           onClick={() => onOpenSection('window')}
         />
       </div>
+
+      {extra}
 
       {!readOnly ? (
         <PanelDanger onClick={() => store().removeTransition(t.id)}>

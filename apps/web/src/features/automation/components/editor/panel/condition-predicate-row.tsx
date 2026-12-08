@@ -108,6 +108,34 @@ export function ConditionPredicateRow({
           </Select>
         ) : null}
 
+        {predicate.kind === 'type_in' ? (
+          <div className="flex flex-wrap items-center gap-1" aria-label={t.predicates.type_in}>
+            {types.map((type) => {
+              const selected = predicate.typeIds.includes(type.id);
+              return (
+                <button
+                  key={type.id}
+                  type="button"
+                  disabled={readOnly || (selected && predicate.typeIds.length <= 1)}
+                  onClick={() => {
+                    const next = selected
+                      ? predicate.typeIds.filter((id) => id !== type.id)
+                      : [...predicate.typeIds, type.id];
+                    if (next.length > 0) onChange({ kind: 'type_in', typeIds: next });
+                  }}
+                  className={
+                    selected
+                      ? 'rounded-md border border-primary/50 bg-primary/10 px-2 py-1 text-xs font-medium text-primary whitespace-nowrap'
+                      : 'rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground hover:text-foreground whitespace-nowrap'
+                  }
+                >
+                  {type.name}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
         {predicate.kind === 'stage_is' ? (
           typeIsIds.length === 0 ? (
             <span className="flex h-8 items-center text-xs text-muted-foreground">

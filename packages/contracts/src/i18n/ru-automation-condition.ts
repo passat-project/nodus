@@ -37,6 +37,7 @@ export const conditionStrings = {
     addPredicate: 'Добавить условие по записи',
     predicates: {
       type_is: 'Тип записи',
+      type_in: 'Тип — один из',
       field: 'Значение поля',
       stage_is: 'Статус',
       system_state: 'Группа статуса',

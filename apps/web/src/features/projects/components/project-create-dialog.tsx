@@ -120,7 +120,11 @@ export function ProjectCreateDialog({
     [compositionSelection, selectedType?.folderTree],
   );
   const isDirty = Boolean(
-    name.trim() || description.trim() || Object.keys(values).length || composition?.folders.length,
+    name.trim() ||
+    description.trim() ||
+    Object.keys(values).length ||
+    composition?.folders.length ||
+    composition?.workOverrides?.length,
   );
   const canSubmit = Boolean(
     name.trim() &&
