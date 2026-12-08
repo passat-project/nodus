@@ -11,6 +11,7 @@ import type {
   WorkflowLayout,
 } from '@nodus/contracts';
 import { smartIntent, ui } from '@nodus/contracts';
+import { registerSessionReset } from '../../../shared/session-reset.js';
 import { clearDraft, persistDraft } from './route-draft-storage.js';
 import {
   newId,
@@ -136,6 +137,26 @@ interface RouteDocState extends RouteDocActionOps, RouteDocRuleOps {
 }
 
 /** Фабрика стора на маршрут (черновик персистится на каждый документ-шаг). */
+/** Начальное пустое состояние рабочей копии маршрута (старт и сброс сессии, #1331). */
+function emptyRouteDocState(workflowId: string) {
+  return {
+    workflowId,
+    baseVersion: 1,
+    document: { stages: [], transitions: [], layout: ops.EMPTY_LAYOUT },
+    baseline: { stages: [], transitions: [], layout: ops.EMPTY_LAYOUT },
+    selection: null,
+    freshId: null,
+    lastEdit: null,
+    dirty: false,
+    past: [],
+    future: [],
+    draftSavedAt: null,
+    staleDraftAt: null,
+    pendingReload: false,
+    creatingAction: null,
+  };
+}
+
 export function createRouteDocStore(workflowId: string) {
   return create<RouteDocState>()((set, get) => {
     /** Шаг документа: история + черновик (без шага — если операция отказала).
@@ -185,20 +206,7 @@ export function createRouteDocStore(workflowId: string) {
     };
 
     return {
-      workflowId,
-      baseVersion: 1,
-      document: { stages: [], transitions: [], layout: ops.EMPTY_LAYOUT },
-      baseline: { stages: [], transitions: [], layout: ops.EMPTY_LAYOUT },
-      selection: null,
-      freshId: null,
-      lastEdit: null,
-      dirty: false,
-      past: [],
-      future: [],
-      draftSavedAt: null,
-      staleDraftAt: null,
-      pendingReload: false,
-      creatingAction: null,
+      ...emptyRouteDocState(workflowId),
 
       load: (detail) => set({ ...loadedState(detail), creatingAction: null }),
 
@@ -509,3 +517,11 @@ export function createRouteDocStore(workflowId: string) {
 
 /** Единственный экземпляр стора: редактор один на экран, смена типа — load(). */
 export const useRouteDocStore = createRouteDocStore('pending');
+
+// Сброс рабочей копии при выходе / смене пользователя (AUD-005, #1331):
+// иначе следующий сотрудник в той же вкладке увидит чужой черновик из памяти,
+// если совпадут workflowId и baseVersion. Черновик прежнего пользователя
+// остаётся в localStorage под его ключом и вернётся при повторном входе.
+registerSessionReset(() => {
+  useRouteDocStore.setState(emptyRouteDocState('pending'));
+});
