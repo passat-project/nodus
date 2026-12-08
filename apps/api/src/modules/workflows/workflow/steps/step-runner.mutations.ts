@@ -254,3 +254,32 @@ export async function runForEachStep(
   }
   return report;
 }
+
+/** Исполнение шага `create_folders_from_tree` (#468): создаёт папки по дереву проекта. */
+export async function runCreateFoldersFromTreeStep(
+  targets: WorkflowStepTargetRegistry,
+  tx: TransactionClient,
+  stepKind: string,
+  path: string,
+  ctx: StepRunContext,
+): Promise<StepReportEntry> {
+  if (ctx.host.kind !== 'project' || !ctx.projectComposition?.folders.length) {
+    return { step: path, kind: stepKind, skipped: true, records: [] };
+  }
+  const target = targets.find('project');
+  if (!target?.createFoldersFromTree) {
+    return { step: path, kind: stepKind, skipped: true, records: [] };
+  }
+  const createdIds = await target.createFoldersFromTree(
+    tx,
+    ctx.host.id,
+    ctx.projectComposition,
+    ctx.actor,
+  );
+  return {
+    step: path,
+    kind: stepKind,
+    skipped: createdIds.length === 0,
+    records: createdIds.map((id) => ({ kind: 'node', id })),
+  };
+}

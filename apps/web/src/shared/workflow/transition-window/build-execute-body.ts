@@ -133,6 +133,14 @@ export function buildExecuteBody({
   if (sections.some((s) => s.kind === 'confirm_actor') && draft.confirmActor) {
     form.confirmActor = draft.confirmActor;
   }
+  // Раздел «Состав проекта» (#468): передаём выбранные папки в шаг create_folders_from_tree.
+  if (
+    sections.some((s) => s.kind === 'project_composition') &&
+    draft.projectComposition &&
+    draft.projectComposition.folders.length > 0
+  ) {
+    form.projectComposition = draft.projectComposition;
+  }
 
   const commentSection = sections.find((s) => s.kind === 'comment');
   if (commentSection?.kind === 'comment' && draft.comment.trim()) {

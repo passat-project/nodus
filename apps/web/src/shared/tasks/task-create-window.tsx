@@ -1,16 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import {
-  DEFAULT_COMPANY_TIMEZONE,
-  ErrorCode,
-  companyDate,
-  errorMessages,
-  isFormDecor,
-  isTitleHidden,
-  ui,
-} from '@nodus/contracts';
+import { DEFAULT_COMPANY_TIMEZONE, companyDate, isTitleHidden, ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
-import { Button } from '@nodus/ui/components/button';
 import { Dialog, DialogContent, DialogTitle } from '@nodus/ui/components/dialog';
 
 import { useAuthStore } from '../auth-store.js';
@@ -18,42 +9,32 @@ import { useCreatableProcessTypes } from '../api/process-types-api.js';
 import { useCreateTask } from '../api/task-create.js';
 import { useCanManageWorkflows } from '../api/use-can-manage-workflows.js';
 import { useCustomFieldDefinitions } from '../custom-fields/queries.js';
+import { FormStepperHeader, FormUnsavedCloseDialog } from '../forms/form-stepper.js';
 import { TaskChecklistSheet } from './task-checklist-sheet.js';
-import { TaskCreateChips } from './task-create-chips.js';
 import { TaskCreateActions } from './task-create-actions.js';
-import { TaskCreateHead } from './task-create-head.js';
+import { resolveTaskCreatePagination, TaskCreateDialogBody } from './task-create-dialog-body.js';
 import {
   emptyDraft,
+  missingFor,
   withChecklist,
-  withNode,
-  withTitle,
   type TaskCreateDraft,
   type TaskCreatePrefill,
 } from './task-create-draft.js';
 import { type CreateFailure } from './task-create-errors.js';
 import { useIsMobile } from '../lib/use-mobile.js';
-import { TaskCreateFormBody } from './task-create-form-body.js';
-import { FormSkeleton } from './task-create-skeleton.js';
-import { TaskCreateFailure } from './task-create-secret-members.js';
 import { useTaskCreateSecretFix } from './task-create-secret-fix.js';
-import { TaskCreateSourceLink } from './task-create-source-link.js';
-import { TaskCreateStructure, useTaskCreateStructure } from './task-create-structure.js';
-import { chooseTypeAtPlace } from './task-create-scope.js';
-import { TaskCreateTypeField } from './task-create-type-field.js';
+import { useTaskCreateStructure } from './task-create-structure.js';
 import { useProjectPlaces } from './use-project-places.js';
 import { taskCreateSubmit } from './task-create-submit.js';
 import { useCreationFormulaPrefill } from './use-creation-formula-prefill.js';
 import {
-  TITLE_KEY,
   applyAuthorDepartmentDefaults,
-  applyManualFieldChange,
   authorDepartmentPrefill,
   computeTaskCreateState,
   createTrackingRefs,
   handleCreateDialogEscape,
   mergeFormulaPrefillIntoDraft,
   resolveWindowTypeAndForm,
-  wideWindow,
   withTitleSlot,
   type TaskCreatePreview,
 } from './task-create-window-model.js';
@@ -103,6 +84,8 @@ export function TaskCreateWindow({
   const [failure, setFailure] = useState<CreateFailure | null>(null);
   const [checklistOpen, setChecklistOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [pageIndex, setPageIndex] = useState(0);
+  const [closeConfirm, setCloseConfirm] = useState(false);
   const projectId = (draft.values.project as string | undefined) ?? prefill?.projectId;
   const structure = useTaskCreateStructure(projectId, prefill?.parentId);
   // «Где создаётся» (#665): место решает, какие типы предлагать, и
@@ -129,6 +112,8 @@ export function TaskCreateWindow({
       setFailure(null);
       setChecklistOpen(false);
       setExpanded(false);
+      setPageIndex(0);
+      setCloseConfirm(false);
       trackingRef.current = createTrackingRefs();
     }
   }
@@ -222,156 +207,148 @@ export function TaskCreateWindow({
 
   const isMobile = useIsMobile();
   const compact = isMobile && !expanded;
-  const visibleForm = compact
-    ? {
-        ...form,
-        fields: form.fields.filter(
-          (s) =>
-            !isFormDecor(s) && (s.required || ['assignee', 'deadline', 'project'].includes(s.key)),
-        ),
+  const { pages, safePageIndex, pageForm, isLastPage, widthClass } = useMemo(
+    () => resolveTaskCreatePagination(form, compact, pageIndex),
+    [form, compact, pageIndex],
+  );
+
+  /** Закрытие окна создания: с несохранённым вводом просим подтверждение (#468). */
+  function requestClose() {
+    if (!preview && dirty && !create.isPending) {
+      setCloseConfirm(true);
+      return;
+    }
+    onClose();
+  }
+
+  /** Шаг «Далее» в многостраничной форме создания с проверкой обязательных полей шага. */
+  function goNextPage() {
+    if (!preview && shownType) {
+      const titleBad = safePageIndex === 0 && !isTitleHidden(form) && !draft.title.trim();
+      const pageMissing = missingFor(pageForm, draft);
+      if (titleBad || pageMissing.length > 0) {
+        setInvalidKeys(new Set(pageMissing));
+        return;
       }
-    : form;
+    }
+    setInvalidKeys(new Set());
+    setPageIndex(Math.min(pages.length - 1, safePageIndex + 1));
+  }
+
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent
-        data-mobile-form-actions=""
-        data-mobile-expanded={isMobile && !compact ? '' : undefined}
-        className={cn(
-          'gap-0 overflow-hidden p-0',
-          wideWindow(form) ? 'max-w-2xl' : 'max-w-lg',
-          isMobile &&
-            (compact
-              ? 'max-h-[88dvh]'
-              : 'h-dvh max-h-dvh rounded-none pt-[env(safe-area-inset-top,0px)]'),
-        )}
-        aria-describedby={undefined}
-        showCloseButton={false}
-        onInteractOutside={(event) => event.preventDefault()}
-        onEscapeKeyDown={(event) =>
-          handleCreateDialogEscape(event, checklistOpen, () => setChecklistOpen(false))
-        }
-      >
-        <DialogTitle className="sr-only">{ui.taskCreate.title}</DialogTitle>
-        <form
-          onSubmit={fixable ? fixAndCreate : submit}
+    <>
+      <Dialog open={open} onOpenChange={(next) => !next && requestClose()}>
+        <DialogContent
+          data-mobile-form-actions=""
+          data-mobile-expanded={isMobile && !compact ? '' : undefined}
           className={cn(
-            'relative flex min-w-0 flex-col',
-            isMobile ? 'min-h-0 flex-1' : 'max-h-[80vh]',
+            'gap-0 overflow-hidden p-0',
+            widthClass,
+            isMobile &&
+              (compact
+                ? 'max-h-[88dvh]'
+                : 'h-dvh max-h-dvh rounded-none pt-[env(safe-area-inset-top,0px)]'),
           )}
+          aria-describedby={undefined}
+          showCloseButton={false}
+          onInteractOutside={(event) => event.preventDefault()}
+          onEscapeKeyDown={(event) =>
+            handleCreateDialogEscape(event, checklistOpen, () => setChecklistOpen(false))
+          }
         >
-          <div
-            data-mobile-form-body=""
-            className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pb-3 [overflow-anchor:none]"
+          <DialogTitle className="sr-only">{ui.taskCreate.title}</DialogTitle>
+          <form
+            onSubmit={
+              isLastPage
+                ? fixable
+                  ? fixAndCreate
+                  : submit
+                : (event) => {
+                    event.preventDefault();
+                    goNextPage();
+                  }
+            }
+            className={cn(
+              'relative flex min-w-0 flex-col',
+              isMobile ? 'min-h-0 flex-1' : 'max-h-[80vh]',
+            )}
           >
-            <TaskCreateHead
-              title={draft.title}
-              hidden={isTitleHidden(form)}
-              typeLabel={shownType?.name}
-              onTitle={(title) => {
-                trackingRef.current.touched.add(TITLE_KEY);
-                editDraft(withTitle(draft, title));
-              }}
-              onClose={onClose}
-            />
-
-            <TaskCreateSourceLink
-              contextLabel={prefill?.contextLabel}
-              url={prefill?.sourceMessageUrl}
-            />
-
-            <TaskCreateTypeField
-              types={types}
-              value={shownType?.id ?? ''}
-              disabled={Boolean(preview) || typesLoading || types.length === 0}
-              showSettings={!isMobile && canManage && !preview}
-              dirty={dirty}
-              onChange={(typeId) => {
-                trackingRef.current.autoType = null;
-                editDraft(chooseTypeAtPlace(draft, typeId, types, projectId, projectPlaces));
+            <FormStepperHeader
+              pages={pages}
+              currentIndex={safePageIndex}
+              onSelectPage={(idx) => {
                 setInvalidKeys(new Set());
+                setPageIndex(idx);
               }}
+            />
+            <TaskCreateDialogBody
+              safePageIndex={safePageIndex}
+              isLastPage={isLastPage}
+              compact={compact}
+              isMobile={isMobile}
+              canManage={canManage}
+              preview={preview}
+              dirty={dirty}
+              typesLoading={typesLoading}
+              types={types}
+              shownType={shownType}
+              form={form}
+              pageForm={pageForm}
+              draft={draft}
+              prefill={prefill}
+              projectId={projectId}
+              projectPlaces={projectPlaces}
+              fieldDefs={fieldDefs}
+              shownInvalidKeys={shownInvalidKeys}
+              companyToday={companyToday}
+              structure={structure}
+              failure={failure}
+              notice={notice}
+              pastDateKeys={pastDateKeys}
+              missingCount={missingCount}
+              missingText={missingText}
+              trackingRef={trackingRef}
+              editDraft={editDraft}
+              setInvalidKeys={setInvalidKeys}
+              setPageIndex={setPageIndex}
+              setChecklistOpen={setChecklistOpen}
+              setExpanded={setExpanded}
+              requestClose={requestClose}
               onLeave={onClose}
             />
 
-            {typesLoading ? (
-              <FormSkeleton />
-            ) : shownType ? (
-              <TaskCreateFormBody
-                type={shownType}
-                form={visibleForm}
-                values={draft.values}
-                definitions={fieldDefs}
-                invalidKeys={shownInvalidKeys}
-                companyToday={companyToday}
-                onChange={(key, value) =>
-                  editDraft(applyManualFieldChange(draft, key, value, trackingRef.current))
-                }
-              />
-            ) : (
-              <p className="text-sm text-muted-foreground">{ui.taskCreate.noTypes}</p>
-            )}
-
-            <TaskCreateStructure
-              structure={structure}
-              value={draft.nodeId}
-              onChange={(nodeId) => editDraft(withNode(draft, nodeId))}
+            <TaskCreateActions
+              onClose={requestClose}
+              disabled={!canSubmit || create.isPending || fixing}
+              fixing={fixing}
+              fixable={fixable}
+              missingCount={missingCount}
+              pageIndex={safePageIndex}
+              pageCount={pages.length}
+              onPrevPage={() => setPageIndex((prev) => Math.max(0, prev - 1))}
+              onNextPage={goNextPage}
             />
+            {preview ? (
+              <p className="px-4 pb-3 text-xs text-muted-foreground">{ui.taskCreate.previewNote}</p>
+            ) : null}
 
-            <TaskCreateChips
-              chips={compact ? [] : form.chips}
-              draft={draft}
-              onChange={editDraft}
-              onOpenChecklist={() => setChecklistOpen(true)}
+            <TaskChecklistSheet
+              open={checklistOpen}
+              items={draft.checklist}
+              onChange={(items) => editDraft(withChecklist(draft, items))}
+              onClose={() => setChecklistOpen(false)}
             />
-            {compact && (
-              <Button
-                type="button"
-                variant="outline"
-                className="min-h-12 w-full"
-                onClick={() => setExpanded(true)}
-              >
-                {ui.mobile.card.allFields}
-              </Button>
-            )}
-
-            {failure ? <TaskCreateFailure failure={failure} {...notice} /> : null}
-            {pastDateKeys.length > 0 ? (
-              <p id="task-create-past-date" className="text-xs text-danger" aria-live="polite">
-                {errorMessages[ErrorCode.PROCESS_TYPE_DATE_IN_PAST]}
-              </p>
-            ) : null}
-            {missingCount > 0 ? (
-              <p
-                id="task-create-missing"
-                className="text-xs text-muted-foreground"
-                aria-live="polite"
-              >
-                {ui.taskCreate.missing} <span className="text-foreground">{missingText}</span>
-              </p>
-            ) : null}
-          </div>
-
-          {/* Кнопки окна — СПРАВА, как во всех окнах портала (вердикт
-              владельца 07.11.2026): отмена — тихая, «Создать» — primary. */}
-          <TaskCreateActions
-            onClose={onClose}
-            disabled={!canSubmit || create.isPending || fixing}
-            fixing={fixing}
-            fixable={fixable}
-            missingCount={missingCount}
-          />
-          {preview ? (
-            <p className="px-4 pb-3 text-xs text-muted-foreground">{ui.taskCreate.previewNote}</p>
-          ) : null}
-
-          <TaskChecklistSheet
-            open={checklistOpen}
-            items={draft.checklist}
-            onChange={(items) => editDraft(withChecklist(draft, items))}
-            onClose={() => setChecklistOpen(false)}
-          />
-        </form>
-      </DialogContent>
-    </Dialog>
+          </form>
+        </DialogContent>
+      </Dialog>
+      <FormUnsavedCloseDialog
+        open={closeConfirm}
+        onStay={() => setCloseConfirm(false)}
+        onDiscard={() => {
+          setCloseConfirm(false);
+          onClose();
+        }}
+      />
+    </>
   );
 }

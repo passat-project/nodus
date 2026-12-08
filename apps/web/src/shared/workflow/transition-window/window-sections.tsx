@@ -5,6 +5,7 @@ import type {
   LetterDeliveryMailInput,
   LetterDeliveryOtherInput,
   LetterRegistrationInput,
+  ProjectCompositionInput,
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
@@ -30,6 +31,8 @@ export interface WindowSectionControl {
   setDeliveryOther: (value: LetterDeliveryOtherInput | null) => void;
   /** Ввод раздела «Подтверждение подписавшего» (#464). */
   setConfirmActor: (value: LetterConfirmActorInput | null) => void;
+  /** Ввод раздела «Состав проекта» (#468). */
+  setProjectComposition: (value: ProjectCompositionInput | null) => void;
 }
 
 /** Раздел, специфичный для сущности (регистрация/отправка/подпись письма):
@@ -63,6 +66,7 @@ export interface WindowSectionApi {
   setDeliveryMail: (value: LetterDeliveryMailInput | null) => void;
   setDeliveryOther: (value: LetterDeliveryOtherInput | null) => void;
   setConfirmActor: (value: LetterConfirmActorInput | null) => void;
+  setProjectComposition: (value: ProjectCompositionInput | null) => void;
   renderSection?: RenderWindowSection;
   /** Ключи, которые кнопка закрепит после нажатия, и её название (#496). */
   lockKeys?: readonly string[];
@@ -85,6 +89,7 @@ export function WindowSection({
     setDeliveryMail: api.setDeliveryMail,
     setDeliveryOther: api.setDeliveryOther,
     setConfirmActor: api.setConfirmActor,
+    setProjectComposition: api.setProjectComposition,
   });
   if (custom !== undefined) return custom;
   switch (section.kind) {
@@ -167,5 +172,14 @@ export function WindowSection({
           autoFocus={api.focusComment}
         />
       );
+    case 'project_composition':
+      // В режиме предпросмотра хост не подключён — показываем информативную заглушку (#468).
+      return (
+        <p className="rounded-[10px] border border-dashed border-border px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+          {ui.projectScheme.forms.composition.noTreeHint}
+        </p>
+      );
+    case 'page_break':
+      return null;
   }
 }

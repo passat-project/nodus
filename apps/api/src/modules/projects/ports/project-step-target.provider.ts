@@ -4,6 +4,7 @@ import {
   PROJECT_EVENTS,
   customFieldIdOfKey,
   type CustomFieldValue,
+  type ProjectCompositionInput,
   type StepPeople,
 } from '@nodus/contracts';
 
@@ -23,7 +24,9 @@ import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/form
 import { projectAudience } from '../project-audience.js';
 import { ProjectNodesRepository } from '../project-nodes.repository.js';
 import { ProjectParticipantsRepository } from '../project-participants.repository.js';
+import { assertNoDeadlinePriority, assertStepCellsWritable } from '../project-structure.values.js';
 import { ProjectValuesWriter } from '../project-values.writer.js';
+import { ProjectCompositionService } from '../project-composition.service.js';
 import { ProjectsRepository } from '../projects.repository.js';
 
 /**
@@ -52,7 +55,22 @@ export class ProjectStepTarget implements WorkflowStepTarget {
     @Optional() private readonly participants?: ProjectParticipantsRepository,
     @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
     @Optional() private readonly eventBus?: EventBus,
+    @Optional() private readonly composition?: ProjectCompositionService,
   ) {}
+
+  /** Шаг каталога «Создать папки по дереву» (#468 п.7): атомарно создаёт папки состава. */
+  async createFoldersFromTree(
+    tx: TransactionClient,
+    projectId: string,
+    composition: ProjectCompositionInput,
+    actor: { id: string; permissions: readonly string[] },
+  ): Promise<string[]> {
+    if (!this.composition) return [];
+    const res = await this.composition.applyCompositionInTx(tx, actor, projectId, composition, {
+      includeRootAlways: true,
+    });
+    return res.createdNodes.map((n) => n.id);
+  }
 
   /** Люди источника в контексте проекта (#856): конкретные активные сотрудники,
    *  роль проекта (`project_role` и `role`), либо атрибут-сотрудник проекта (`cf.<uuid>`). */
@@ -170,7 +188,7 @@ export class ProjectStepTarget implements WorkflowStepTarget {
     if (!hasCustom) return;
     // Формульная ячейка руками не пишется (#632/#660): шаг пишет от имени
     // системы, но результат формулы ему не принадлежит — 422, как у PATCH.
-    await assertCellsWritable(
+    await assertStepCellsWritable(
       this.formulaCells,
       tx,
       'project',
@@ -205,7 +223,22 @@ export class NodeStepTarget implements WorkflowStepTarget {
     @Optional() private readonly participants?: ProjectParticipantsRepository,
     @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
     @Optional() private readonly eventBus?: EventBus,
+    @Optional() private readonly composition?: ProjectCompositionService,
   ) {}
+
+  /** Шаг каталога «Создать папки по дереву» (#468 п.7): атомарно создаёт папки состава. */
+  async createFoldersFromTree(
+    tx: TransactionClient,
+    projectId: string,
+    composition: ProjectCompositionInput,
+    actor: { id: string; permissions: readonly string[] },
+  ): Promise<string[]> {
+    if (!this.composition) return [];
+    const res = await this.composition.applyCompositionInTx(tx, actor, projectId, composition, {
+      includeRootAlways: true,
+    });
+    return res.createdNodes.map((n) => n.id);
+  }
 
   /** Люди источника в контексте папки (#865): конкретные активные сотрудники,
    *  роль в проекте папки или атрибут-сотрудник папки (`cf.<uuid>`). Ролей задачи
@@ -286,7 +319,13 @@ export class NodeStepTarget implements WorkflowStepTarget {
         );
       }
     }
-    await assertCellsWritable(this.formulaCells, tx, 'node', recordId, Object.keys(customFields));
+    await assertStepCellsWritable(
+      this.formulaCells,
+      tx,
+      'node',
+      recordId,
+      Object.keys(customFields),
+    );
     const trustedSet = new Set(values.trustedFieldIds ?? []);
     for (const [fieldId, value] of Object.entries(customFields)) {
       // `includeActor: false`: актор автоматизации/шага не добавляется в WS-аудиторию папки.
@@ -301,29 +340,4 @@ export class NodeStepTarget implements WorkflowStepTarget {
       );
     }
   }
-}
-
-/** Срока и приоритета у проектов/папок нет — шаг с таким полем отвергается. */
-function assertNoDeadlinePriority(values: StepFieldValues, label: string): void {
-  if (values.deadline === undefined && values.priority === undefined) return;
-  throw new DomainException(ErrorCode.VALIDATION_FAILED, `${label} has no deadline/priority`);
-}
-
-/** Формульная ячейка шагом не пишется (#632/#660): та же 422
- *  `FORMULA_CELL_LOCKED`, что у обычной правки проекта/папки. */
-async function assertCellsWritable(
-  formulaCells: Pick<FormulaCells, 'lockedFieldIds'>,
-  tx: TransactionClient,
-  hostKind: 'project' | 'node',
-  hostId: string,
-  fieldIds: readonly string[],
-): Promise<void> {
-  const locked = await formulaCells.lockedFieldIds(tx, hostKind, hostId, fieldIds);
-  if (locked.size === 0) return;
-  throw new DomainException(
-    ErrorCode.FORMULA_CELL_LOCKED,
-    'Formula cell value is computed by its formula',
-    { fields: [...locked] },
-    422,
-  );
 }

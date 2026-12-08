@@ -3,10 +3,16 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
 import {
   parsePinnedCardTabs,
+  projectFolderTreeOf,
+  projectSchemeOf,
   projectTypeFormOf,
+  projectTypeRolesOf,
   type PinnedCardTab,
+  type ProjectFolderTree,
+  type ProjectSchemeDocument,
   type ProjectType,
   type ProjectTypeForm,
+  type ProjectTypeRole,
   type ProjectTypeUpdateBody,
 } from '@nodus/contracts';
 
@@ -21,6 +27,9 @@ const typeSelect = {
   workflowId: true,
   form: true,
   kindIds: true,
+  folderTreeJson: true,
+  rolesJson: true,
+  schemeJson: true,
   defaultTabsJson: true,
   archivedAt: true,
 } as const;
@@ -43,6 +52,9 @@ export class ProjectTypesRepository {
       // толерантное: битая форма → умолчание, а не TypeError (#646).
       form: projectTypeFormOf(row),
       kindIds: Array.isArray(row.kindIds) ? (row.kindIds as string[]) : null,
+      folderTree: projectFolderTreeOf(row.folderTreeJson),
+      roles: projectTypeRolesOf(row.rolesJson),
+      scheme: projectSchemeOf(row.schemeJson),
       defaultTabs: parsePinnedCardTabs(row.defaultTabsJson),
       archivedAt: row.archivedAt?.toISOString() ?? null,
     };
@@ -108,12 +120,18 @@ export class ProjectTypesRepository {
       kindIds?: string[] | null;
       /** Закреплённые вкладки карточки проектов этого типа (#637). */
       defaultTabs?: PinnedCardTab[];
+      /** Дерево папок типа проекта (#468). */
+      folderTree?: ProjectFolderTree | null;
+      /** Именованные роли типа проекта (#38). */
+      roles?: ProjectTypeRole[];
+      /** Схема работ типа проекта (#38). */
+      scheme?: ProjectSchemeDocument;
     },
   ): Promise<ProjectType> {
     // Форма — JSONB; AST формул (#632) несёт optional-поля, которые Prisma
     // JSON-тип не выражает: на границе БД это обычный JSON (undefined не
     // сериализуется), поэтому явный каст к InputJsonValue.
-    const { form, kindIds, defaultTabs, ...rest } = data;
+    const { form, kindIds, defaultTabs, folderTree, roles, scheme, ...rest } = data;
     const row = await tx.projectType.create({
       select: typeSelect,
       data: {
@@ -125,6 +143,16 @@ export class ProjectTypesRepository {
               kindIds: kindIds === null ? Prisma.JsonNull : (kindIds as Prisma.InputJsonValue),
             }
           : {}),
+        ...(folderTree !== undefined
+          ? {
+              folderTreeJson:
+                folderTree === null
+                  ? Prisma.JsonNull
+                  : (folderTree as unknown as Prisma.InputJsonValue),
+            }
+          : {}),
+        ...(roles !== undefined ? { rolesJson: roles as unknown as Prisma.InputJsonValue } : {}),
+        ...(scheme !== undefined ? { schemeJson: scheme as unknown as Prisma.InputJsonValue } : {}),
         ...(defaultTabs !== undefined
           ? { defaultTabsJson: defaultTabs as unknown as Prisma.InputJsonValue }
           : {}),
@@ -148,6 +176,18 @@ export class ProjectTypesRepository {
     if (patch.kindIds !== undefined) {
       data.kindIds =
         patch.kindIds === null ? Prisma.JsonNull : (patch.kindIds as Prisma.InputJsonValue);
+    }
+    if (patch.folderTree !== undefined) {
+      data.folderTreeJson =
+        patch.folderTree === null
+          ? Prisma.JsonNull
+          : (patch.folderTree as unknown as Prisma.InputJsonValue);
+    }
+    if (patch.roles !== undefined) {
+      data.rolesJson = patch.roles as unknown as Prisma.InputJsonValue;
+    }
+    if (patch.scheme !== undefined) {
+      data.schemeJson = patch.scheme as unknown as Prisma.InputJsonValue;
     }
     if (patch.defaultTabs !== undefined) {
       data.defaultTabsJson = patch.defaultTabs as unknown as Prisma.InputJsonValue;

@@ -1,4 +1,4 @@
-import type { NodeKind, ProjectNode } from '@nodus/contracts';
+import type { NodeKind, ProjectFolderTree, ProjectNode } from '@nodus/contracts';
 
 import { NodeCreateDialog } from './node-create-dialog.js';
 import { NodeBulkMoveDialog, NodeDeleteDialog, NodeMoveDialog } from './node-edit-dialog.js';
@@ -19,6 +19,7 @@ export function StructureDialogHost({
   dialog,
   kinds,
   nodes,
+  folderTree,
   canSetup,
   onClose,
   onMoveTasks,
@@ -27,6 +28,7 @@ export function StructureDialogHost({
   dialog: StructureDialog;
   kinds: NodeKind[];
   nodes: ProjectNode[];
+  folderTree?: ProjectFolderTree | null;
   canSetup: boolean;
   onClose: () => void;
   onMoveTasks: (taskIds: string[], nodeId: string | null) => void;
@@ -38,6 +40,7 @@ export function StructureDialogHost({
           projectId={projectId}
           parent={dialog.parent}
           kinds={kinds}
+          folderTree={folderTree}
           canSetup={canSetup}
           onClose={onClose}
         />

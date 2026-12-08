@@ -68,11 +68,13 @@ export interface ProjectSchemeValidationFacts {
   taskTypes: ReadonlyMap<string, SchemeTaskTypeFacts>;
   /** Живые идентификаторы атрибутов (`field_definitions.id`). */
   activeFieldIds: ReadonlySet<string>;
+  /** Живые номера атрибутов (`field_definitions.number`) для проверки AST-формул. */
+  activeFieldNumbers?: ReadonlySet<number>;
   /** Живые идентификаторы значений справочников (`dictionary_items.id`). */
   activeOptionIds?: ReadonlySet<string>;
 }
 
-/** Извлекает id атрибутов (`cf.<uuid>`) из AST-формулы или условий шага (рекурсивно). */
+/** Извлекает id атрибутов (`cf.<uuid>`) из условий/записей, игнорируя строковые литералы формул. */
 export function collectFieldIdsFromUnknown(node: unknown, out: Set<string>): void {
   if (node === null || node === undefined) return;
   if (typeof node === 'string') {
@@ -85,11 +87,30 @@ export function collectFieldIdsFromUnknown(node: unknown, out: Set<string>): voi
   }
   if (typeof node === 'object') {
     const record = node as Record<string, unknown>;
+    if (record.kind === 'literal') return;
     if (typeof record.fieldId === 'string') out.add(record.fieldId);
     for (const value of Object.values(record)) {
       collectFieldIdsFromUnknown(value, out);
     }
   }
+}
+
+/** Извлекает номера атрибутов (`field_definitions.number`) из AST `FormulaNode`. */
+export function collectFormulaFieldNumbers(node: unknown, out: Set<number>): void {
+  if (node === null || node === undefined || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const item of node) collectFormulaFieldNumbers(item, out);
+    return;
+  }
+  const r = node as Record<string, unknown>;
+  if (r.kind === 'field' && typeof r.number === 'number') out.add(r.number);
+  if (r.kind === 'ref_field' && typeof r.field === 'number') out.add(r.field);
+  if (r.kind === 'aggregate' && typeof r.field === 'number') out.add(r.field);
+  if (r.kind === 'registry_lookup') {
+    if (typeof r.matchAttr === 'number') out.add(r.matchAttr);
+    if (typeof r.returnAttr === 'number') out.add(r.returnAttr);
+  }
+  for (const value of Object.values(r)) collectFormulaFieldNumbers(value, out);
 }
 
 /** Проверяет достижимость всех стадий маршрута проекта из начальной стадии. */
@@ -239,10 +260,13 @@ export function checkProjectScheme(
     }
 
     const usedFields = new Set<string>();
+    const usedNumbers = new Set<number>();
     collectFieldIdsFromUnknown(card.condition, usedFields);
-    collectFieldIdsFromUnknown(card.title, usedFields);
-    collectFieldIdsFromUnknown(card.description, usedFields);
     collectFieldIdsFromUnknown(card.fields, usedFields);
+    collectFormulaFieldNumbers(card.condition, usedNumbers);
+    collectFormulaFieldNumbers(card.title, usedNumbers);
+    collectFormulaFieldNumbers(card.description, usedNumbers);
+    collectFormulaFieldNumbers(card.fields, usedNumbers);
     if (card.quantity.kind === 'per_pick') {
       collectFieldIdsFromUnknown(card.quantity.field, usedFields);
       collectFieldIdsFromUnknown(card.quantity.targetFolderField, usedFields);
@@ -265,16 +289,17 @@ export function checkProjectScheme(
         }
       }
     }
-    for (const fieldId of usedFields) {
-      if (!facts.activeFieldIds.has(fieldId)) {
-        problems.push({
-          code: 'missing_field',
-          severity: 'error',
-          elementKind: 'card',
-          elementId: card.id,
-        });
-        break;
-      }
+    const hasMissingFieldId = [...usedFields].some((id) => !facts.activeFieldIds.has(id));
+    const hasMissingFieldNumber =
+      facts.activeFieldNumbers !== undefined &&
+      [...usedNumbers].some((num) => !facts.activeFieldNumbers!.has(num));
+    if (hasMissingFieldId || hasMissingFieldNumber) {
+      problems.push({
+        code: 'missing_field',
+        severity: 'error',
+        elementKind: 'card',
+        elementId: card.id,
+      });
     }
 
     if (card.createdBy === 'scheme' && card.assignee.kind === 'ask') {

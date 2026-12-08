@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import type {
   CustomFieldDefinition,
   CustomFieldModule,
+  FormWindowWidth,
   ProcessCategory,
   TransitionFormSectionKind,
   TransitionWindowField,
@@ -92,17 +93,24 @@ export function TransitionWindowBuilder({
     [transition.form, transition.rules],
   );
   const host = useTransitionHost(transition, scoped, typeId, category, readOnly, kind);
+  const nextWidthRef = useRef<FormWindowWidth | undefined>(transition.form.windowWidth);
   return (
     <FormBuilder
       open={open}
       host={host}
       value={value}
       readOnly={readOnly}
+      windowWidth={transition.form.windowWidth ?? 'normal'}
+      onWindowWidthChange={(w) => {
+        nextWidthRef.current = w;
+      }}
       onCancel={onClose}
       onDone={(next) => {
         const store = useRouteDocStore.getState();
+        const built = transitionFromBuilder(transition.form, next);
+        const finalWidth = nextWidthRef.current ?? transition.form.windowWidth;
         const patch = {
-          form: transitionFromBuilder(transition.form, next),
+          form: { ...built, ...(finalWidth ? { windowWidth: finalWidth } : {}) },
           rules: rulesFromBuilder(transition.rules, value, next),
         };
         if (kind === 'action') store.patchAction(transition.id, patch);

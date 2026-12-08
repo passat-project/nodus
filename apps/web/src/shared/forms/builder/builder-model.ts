@@ -37,6 +37,8 @@ export interface BuilderField<X = unknown> {
 export interface BuilderBlock<X = unknown> {
   kind: 'block';
   block: string;
+  /** Уникальный id для повторяемых блоков (например, `page_break`). */
+  id?: string;
   label: string | null;
   hint: string | null;
   extra: X;
@@ -57,10 +59,10 @@ export function isBuilderBlock<X>(item: BuilderItem<X>): item is BuilderBlock<X>
   return item.kind === 'block';
 }
 
-/** Устойчивый id элемента: ключ поля, вид блока или id оформления. */
+/** Устойчивый id элемента: ключ поля, вид блока (с id для повторяемых) или id оформления. */
 export function itemId(item: BuilderItem<unknown>): string {
   if (isFormDecor(item)) return item.id;
-  if (isBuilderBlock(item)) return `b:${item.block}`;
+  if (isBuilderBlock(item)) return item.id ? `b:${item.block}:${item.id}` : `b:${item.block}`;
   return `f:${item.key}`;
 }
 

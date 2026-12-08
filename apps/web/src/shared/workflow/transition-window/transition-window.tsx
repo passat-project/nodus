@@ -8,36 +8,28 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@nodus/ui/components/dialog';
-import { NodeLabel } from '@nodus/ui/components/node-label';
+import { cn } from '@nodus/ui/lib/utils';
 import { useMessagesLookup } from '../../chat/message-lookup-api.js';
+import {
+  dialogWidthClass,
+  FormStepperHeader,
+  FormUnsavedCloseDialog,
+} from '../../forms/form-stepper.js';
 import { buildExecuteBody } from './build-execute-body.js';
 import { selectedDraftAttachments } from './draft-files.js';
-import { PressReturnSection } from './press-return-section.js';
-import {
-  StepInputsBlock,
-  stepInputsBody,
-  stepInputsComplete,
-  type StepInputsValue,
-} from './step-inputs-block.js';
+import { stepInputsBody, stepInputsComplete, type StepInputsValue } from './step-inputs-block.js';
 import type { GateDetailsHost } from './gate-details.js';
-import { SubmissionBlock } from './submission-block.js';
-import {
-  TransitionWindowError as TransitionWindowErrorView,
-  TransitionWindowFooter,
-} from './transition-window-footer.js';
-import { useWindowDraft, draftMessageIds } from './use-window-draft.js';
-import { PREVIEW_CONTEXT, sectionTitle } from './window-labels.js';
+import { buildWindowSectionApi, TransitionWindowBody } from './transition-window-body.js';
+import { TransitionWindowFooter } from './transition-window-footer.js';
+import { emptyDraft, useWindowDraft, draftMessageIds } from './use-window-draft.js';
+import { PREVIEW_CONTEXT, splitWindowPages } from './window-labels.js';
 import {
   windowCanSubmit,
   windowConditionLines,
   type WindowConditionLine,
 } from './window-conditions.js';
 import type { TransitionWindowContext, TransitionWindowError } from './window-context.js';
-import {
-  WindowSection,
-  type RenderWindowSection,
-  type WindowSectionApi,
-} from './window-sections.js';
+import type { RenderWindowSection } from './window-sections.js';
 
 /** Ошибка отправки, которую окно показывает у себя (422/409 от сервера). */
 export type { TransitionWindowError } from './window-context.js';
@@ -91,23 +83,17 @@ export function TransitionWindow({
   submitLabel?: string;
 }) {
   const effectiveContext = mode === 'preview' ? (context ?? PREVIEW_CONTEXT) : context;
-  const {
-    draft,
-    setFields,
-    setTime,
-    setResultText,
-    setComment,
-    setRegistration,
-    setDeliveryMail,
-    setDeliveryOther,
-    setConfirmActor,
-    addFiles,
-    toggleFile,
-    detachCarried,
-    toggleMessage,
-  } = useWindowDraft(effectiveContext, transition.formPrefill);
+  const draftState = useWindowDraft(effectiveContext, transition.formPrefill);
+  const { draft } = draftState;
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
+  const [pageIndex, setPageIndex] = useState(0);
+  const [closeConfirm, setCloseConfirm] = useState(false);
+  const initialDraftJson = useMemo(
+    () =>
+      effectiveContext ? JSON.stringify(emptyDraft(effectiveContext, transition.formPrefill)) : '',
+    [effectiveContext, transition.formPrefill],
+  );
   const defaultReturn = effectiveContext?.pressReturn?.defaultUserIds;
   const stepDescriptors = transition.stepInputs ?? [];
   // Окно-форма создания задачи (#463): подтверждение — «Создать», не имя кнопки.
@@ -127,6 +113,19 @@ export function TransitionWindow({
         )
       : all;
   }, [transition.form, transition.validators, variant]);
+  const pages = useMemo(
+    () => splitWindowPages(sections, ui.projectScheme.forms.defaultFirstPage),
+    [sections],
+  );
+  const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
+  const currentPage = pages[safePageIndex] ?? {
+    label: ui.projectScheme.forms.defaultFirstPage,
+    items: sections.filter((section) => section.kind !== 'page_break'),
+  };
+  const isMultiPage = pages.length > 1;
+  const isLastPage = safePageIndex >= pages.length - 1;
+  const isDirty =
+    mode === 'live' && initialDraftJson !== '' && JSON.stringify(draft) !== initialDraftJson;
   const conversationId = effectiveContext?.conversationId ?? null;
   const resultIds = draftMessageIds(draft);
   const { data: resultMessages } = useMessagesLookup(
@@ -167,34 +166,35 @@ export function TransitionWindow({
     !allOk &&
     (!effectiveContext?.pressReturn || pressReturnUserIds.length > 0);
 
-  const api: WindowSectionApi | null = effectiveContext
-    ? {
-        context: effectiveContext,
-        draft,
-        disabled: mode === 'preview' || Boolean(submitting),
-        focusResult: sections.some((s) => s.kind === 'result') && !draft.resultText.trim(),
-        focusComment:
-          sections.some((s) => s.kind === 'comment' && s.required) && !draft.comment.trim(),
-        setFields,
-        setTime,
-        setResultText,
-        setComment,
-        addFiles,
-        toggleFile,
-        detachCarried,
-        toggleMessage,
-        setRegistration,
-        setDeliveryMail,
-        setDeliveryOther,
-        setConfirmActor,
-        renderSection: mode === 'live' ? renderSection : undefined,
-        // Замки окна (#496, Р4): метка «Закрепится после «…»» у полей.
-        lockKeys: transition.form?.enabled
-          ? (transition.form.locks ?? []).map((lock) => lock.key)
-          : [],
-        transitionName: transition.name,
-      }
-    : null;
+  const canNextPage =
+    mode === 'preview' ||
+    (effectiveContext
+      ? windowCanSubmit({
+          sections: currentPage.items,
+          lines: [],
+          draft,
+          spentMinutes: effectiveContext.spentMinutes,
+        })
+      : false);
+
+  /** Запрос закрытия окна: при несохранённом вводе спрашиваем подтверждение (#468). */
+  function requestCancel() {
+    if (isDirty && !submitting) {
+      setCloseConfirm(true);
+      return;
+    }
+    onCancel();
+  }
+
+  const api = buildWindowSectionApi({
+    context: effectiveContext,
+    draftState,
+    sections,
+    mode,
+    submitting,
+    renderSection,
+    transition,
+  });
 
   const bodyWithReturn = (body: ExecuteTransitionBody): ExecuteTransitionBody => {
     const form = {
@@ -219,99 +219,103 @@ export function TransitionWindow({
     });
   }
 
+  const widthClass =
+    transition.form?.windowWidth === 'wide' || isMultiPage
+      ? dialogWidthClass(transition.form?.windowWidth, isMultiPage)
+      : 'max-w-[calc(100vw-1rem)] sm:max-w-[640px]';
+
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next) onCancel();
-      }}
-    >
-      <DialogContent
-        showCloseButton={false}
-        onInteractOutside={(event) => event.preventDefault()}
-        // Ctrl/⌘+Enter — главная кнопка окна (как в конвейере «Новые», #55).
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-            event.preventDefault();
-            submit();
-          }
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) requestCancel();
         }}
-        className="flex max-h-[90dvh] max-w-[calc(100vw-1rem)] flex-col gap-4 overflow-hidden rounded-[14px] p-4 sm:max-w-[640px] sm:p-5"
       >
-        <DialogHeader className="shrink-0">
-          <DialogTitle>{title ?? (transition.form?.title || transition.name)}</DialogTitle>
-          {transition.toStageName ? (
-            <DialogDescription>
-              {effectiveContext?.currentStageName} {ui.tasks.window.stageArrow}{' '}
-              {transition.toStageName}
-            </DialogDescription>
-          ) : null}
-        </DialogHeader>
+        <DialogContent
+          showCloseButton={false}
+          onInteractOutside={(event) => event.preventDefault()}
+          // Ctrl/⌘+Enter — главная кнопка окна (на последней странице — отправка, иначе «Далее»).
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+              event.preventDefault();
+              if (isLastPage) submit();
+              else if (canNextPage) setPageIndex((prev) => Math.min(pages.length - 1, prev + 1));
+            }
+          }}
+          className={cn(
+            'flex max-h-[90dvh] flex-col gap-0 overflow-hidden rounded-[14px] p-0',
+            widthClass,
+          )}
+        >
+          <DialogHeader className="shrink-0 px-5 pt-4 pb-3">
+            <DialogTitle>{title ?? (transition.form?.title || transition.name)}</DialogTitle>
+            {transition.toStageName ? (
+              <DialogDescription>
+                {effectiveContext?.currentStageName} {ui.tasks.window.stageArrow}{' '}
+                {transition.toStageName}
+              </DialogDescription>
+            ) : null}
+          </DialogHeader>
+          <FormStepperHeader
+            pages={pages}
+            currentIndex={safePageIndex}
+            onSelectPage={setPageIndex}
+          />
 
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pr-1">
-          {variant === 'transition' && effectiveContext?.pressReturn ? (
-            <PressReturnSection
-              pressReturn={effectiveContext.pressReturn}
-              selected={pressReturnUserIds}
-              onChange={setPressReturnUserIds}
+          <TransitionWindowBody
+            safePageIndex={safePageIndex}
+            isLastPage={isLastPage}
+            variant={variant}
+            mode={mode}
+            submitting={submitting}
+            effectiveContext={effectiveContext}
+            stepDescriptors={stepDescriptors}
+            stepInputs={stepInputs}
+            setStepInputs={setStepInputs}
+            pressReturnUserIds={pressReturnUserIds}
+            setPressReturnUserIds={setPressReturnUserIds}
+            api={api}
+            items={currentPage.items}
+            error={error}
+          />
+
+          <div className="shrink-0 px-5 pb-4">
+            <TransitionWindowFooter
+              lines={lines}
+              reasons={transition.blockedBy}
+              gate={gate}
+              onOpenChecklist={onOpenChecklist}
+              onOpenSubtasks={onOpenSubtasks}
+              canOverride={canOverride}
+              overrideOpen={overrideOpen}
+              overrideReason={overrideReason}
+              onOverrideOpen={() => setOverrideOpen(true)}
+              onOverrideReasonChange={setOverrideReason}
+              onSubmitOverride={submitOverride}
+              onCancel={requestCancel}
+              onSubmit={submit}
+              canSubmit={canSubmit}
+              submitting={submitting}
+              isPreview={mode === 'preview'}
+              submitText={submitLabel ?? (createsTask ? ui.common.create : transition.name)}
+              pageIndex={safePageIndex}
+              pageCount={pages.length}
+              onPrevPage={() => setPageIndex((prev) => Math.max(0, prev - 1))}
+              onNextPage={() => setPageIndex((prev) => Math.min(pages.length - 1, prev + 1))}
+              canNextPage={canNextPage}
             />
-          ) : null}
-          {variant === 'transition' && stepDescriptors.length > 0 ? (
-            <StepInputsBlock
-              descriptors={stepDescriptors}
-              value={stepInputs}
-              disabled={mode === 'preview' || Boolean(submitting)}
-              onChange={setStepInputs}
-            />
-          ) : null}
-          {effectiveContext?.submission ? (
-            <SubmissionBlock
-              submission={effectiveContext.submission}
-              conversationId={effectiveContext.conversationId}
-            />
-          ) : null}
-
-          {api ? (
-            <div className="flex flex-col gap-4">
-              {sections
-                .filter((section) => section.kind !== 'page_break')
-                .map((section) => (
-                  <section key={section.kind} className="flex flex-col gap-1.5">
-                    {/* У «Полей» своих подписей хватает — общий заголовок
-                        «Поля задачи» дублировал их (вердикт владельца 07.12). */}
-                    {section.kind === 'fields' ? null : <NodeLabel label={sectionTitle(section)} />}
-                    {'hint' in section && section.hint ? (
-                      <p className="text-xs break-words text-muted-foreground">{section.hint}</p>
-                    ) : null}
-                    <WindowSection section={section} api={api} />
-                  </section>
-                ))}
-            </div>
-          ) : null}
-
-          <TransitionWindowErrorView error={error ?? null} />
-        </div>
-
-        <TransitionWindowFooter
-          lines={lines}
-          reasons={transition.blockedBy}
-          gate={gate}
-          onOpenChecklist={onOpenChecklist}
-          onOpenSubtasks={onOpenSubtasks}
-          canOverride={canOverride}
-          overrideOpen={overrideOpen}
-          overrideReason={overrideReason}
-          onOverrideOpen={() => setOverrideOpen(true)}
-          onOverrideReasonChange={setOverrideReason}
-          onSubmitOverride={submitOverride}
-          onCancel={onCancel}
-          onSubmit={submit}
-          canSubmit={canSubmit}
-          submitting={submitting}
-          isPreview={mode === 'preview'}
-          submitText={submitLabel ?? (createsTask ? ui.common.create : transition.name)}
-        />
-      </DialogContent>
-    </Dialog>
+          </div>
+        </DialogContent>
+      </Dialog>
+      <FormUnsavedCloseDialog
+        open={closeConfirm}
+        onStay={() => setCloseConfirm(false)}
+        onDiscard={() => {
+          setCloseConfirm(false);
+          onCancel();
+        }}
+      />
+    </>
   );
 }

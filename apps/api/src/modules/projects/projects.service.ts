@@ -1,5 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- создание проекта (#630): место счёта и запись — одна транзакция */
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   customFieldKey,
   ErrorCode,
@@ -18,7 +18,7 @@ import {
   type UpdateProjectBody,
 } from '@nodus/contracts';
 
-import type { Prisma } from '../../generated/prisma/client.js';
+import { Prisma } from '../../generated/prisma/client.js';
 import { TransactionRunner } from '../../core/database/transaction-runner.js';
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
@@ -41,6 +41,7 @@ import { ProjectParticipantsRepository } from './project-participants.repository
 import { ProjectTypesRepository } from './project-types.repository.js';
 import { ProjectsRepository, type ProjectRow } from './projects.repository.js';
 import { ProjectSecretPreviewService } from './project-secret-preview.service.js';
+import { ProjectCompositionService } from './project-composition.service.js';
 import {
   NUMBER_ISSUE,
   numberingFailureException,
@@ -78,6 +79,7 @@ export class ProjectsService {
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
     private readonly secretPreviewService: ProjectSecretPreviewService,
     @Inject(PROJECT_WORKFLOW_BRIDGE) private readonly workflowBridge: ProjectWorkflowBridge,
+    @Optional() private readonly composition?: ProjectCompositionService,
   ) {}
 
   async create(user: AuthUser, body: CreateProjectBody): Promise<ProjectDetail> {
@@ -187,6 +189,12 @@ export class ProjectsService {
           startedAt: body.startDate ? new Date(body.startDate) : null,
           endsAt: body.endDate ? new Date(body.endDate) : null,
           customFields: customFields as Prisma.InputJsonValue,
+          // Копия дерева папок и схемы работ типа в новый проект (#468, #38).
+          folderTreeJson:
+            type.folderTree !== null && type.folderTree !== undefined
+              ? (type.folderTree as unknown as Prisma.InputJsonValue)
+              : Prisma.JsonNull,
+          schemeJson: (type.scheme ?? {}) as unknown as Prisma.InputJsonValue,
         },
         tx,
       );
@@ -241,6 +249,23 @@ export class ProjectsService {
         },
         { actorId: user.id, aggregateType: 'project', aggregateId: row.id },
       );
+      // Создание стартового состава папок или корневых узлов «Всегда» (#468).
+      if (this.composition) {
+        if (body.composition && body.composition.folders.length > 0) {
+          await this.composition.applyCompositionInTx(tx, user, row.id, body.composition, {
+            includeRootAlways: true,
+          });
+        } else if (type.folderTree && type.folderTree.length > 0) {
+          await this.composition.createAlwaysChildrenInTx(
+            tx,
+            user,
+            row.id,
+            type.folderTree,
+            null,
+            null,
+          );
+        }
+      }
       return row.id;
     });
     return this.queries.detail(user, id);

@@ -411,6 +411,7 @@ export function StructureTab({
             dialog={dialog}
             kinds={allowedKinds}
             nodes={model.nodes}
+            folderTree={model.folderTree}
             canSetup={canSetup}
             onClose={() => setDialog(null)}
             onMoveTasks={moveTasks}

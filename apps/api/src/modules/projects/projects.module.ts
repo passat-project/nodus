@@ -84,6 +84,7 @@ import { ProjectFoldersRepository } from './project-folders.repository.js';
 import { ProjectFoldersService } from './project-folders.service.js';
 import { ProjectStructureService } from './project-structure.service.js';
 import { ProjectStructureMoveService } from './project-structure-move.service.js';
+import { ProjectCompositionService } from './project-composition.service.js';
 import { ProjectValuesWriter } from './project-values.writer.js';
 import { NodeStepTarget, ProjectStepTarget } from './ports/project-step-target.provider.js';
 import { ProjectTransitionsController } from './workflow/project-transitions.controller.js';
@@ -150,6 +151,7 @@ import {
     NodeKindsService,
     NodeFormPolicy,
     ProjectNodesRepository,
+    ProjectCompositionService,
     ProjectStructureService,
     ProjectStructureMoveService,
     // Список папок проекта с расширением (#435).

@@ -1,0 +1,128 @@
+import type { EffectiveSection, WorkflowTransition } from '@nodus/contracts';
+import { NodeLabel } from '@nodus/ui/components/node-label';
+
+import { PressReturnSection } from './press-return-section.js';
+import { StepInputsBlock, type StepInputsValue } from './step-inputs-block.js';
+import { SubmissionBlock } from './submission-block.js';
+import { TransitionWindowError as TransitionWindowErrorView } from './transition-window-footer.js';
+import { sectionTitle } from './window-labels.js';
+import type { TransitionWindowContext, TransitionWindowError } from './window-context.js';
+import type { useWindowDraft } from './use-window-draft.js';
+import {
+  WindowSection,
+  type RenderWindowSection,
+  type WindowSectionApi,
+} from './window-sections.js';
+
+/** Собирает API разделов окна перехода из черновика и метаданных перехода. */
+export function buildWindowSectionApi(params: {
+  context: TransitionWindowContext | null;
+  draftState: ReturnType<typeof useWindowDraft>;
+  sections: readonly EffectiveSection[];
+  mode: 'live' | 'preview';
+  submitting?: boolean;
+  renderSection?: RenderWindowSection;
+  transition: Pick<WorkflowTransition, 'form' | 'name'>;
+}): WindowSectionApi | null {
+  const { context, draftState, sections, mode, submitting, renderSection, transition } = params;
+  if (!context) return null;
+  const { draft } = draftState;
+  return {
+    context,
+    draft,
+    disabled: mode === 'preview' || Boolean(submitting),
+    focusResult: sections.some((s) => s.kind === 'result') && !draft.resultText.trim(),
+    focusComment: sections.some((s) => s.kind === 'comment' && s.required) && !draft.comment.trim(),
+    setFields: draftState.setFields,
+    setTime: draftState.setTime,
+    setResultText: draftState.setResultText,
+    setComment: draftState.setComment,
+    addFiles: draftState.addFiles,
+    toggleFile: draftState.toggleFile,
+    detachCarried: draftState.detachCarried,
+    toggleMessage: draftState.toggleMessage,
+    setRegistration: draftState.setRegistration,
+    setDeliveryMail: draftState.setDeliveryMail,
+    setDeliveryOther: draftState.setDeliveryOther,
+    setConfirmActor: draftState.setConfirmActor,
+    setProjectComposition: draftState.setProjectComposition,
+    renderSection: mode === 'live' ? renderSection : undefined,
+    lockKeys: transition.form?.enabled ? (transition.form.locks ?? []).map((lock) => lock.key) : [],
+    transitionName: transition.name,
+  };
+}
+
+/** Прокручиваемое тело текущей страницы окна перехода (`TransitionWindow`, #468). */
+export function TransitionWindowBody({
+  safePageIndex,
+  isLastPage,
+  variant,
+  mode,
+  submitting,
+  effectiveContext,
+  stepDescriptors,
+  stepInputs,
+  setStepInputs,
+  pressReturnUserIds,
+  setPressReturnUserIds,
+  api,
+  items,
+  error,
+}: {
+  safePageIndex: number;
+  isLastPage: boolean;
+  variant: 'transition' | 'press';
+  mode: 'live' | 'preview';
+  submitting?: boolean;
+  effectiveContext: TransitionWindowContext | null;
+  stepDescriptors: NonNullable<WorkflowTransition['stepInputs']>;
+  stepInputs: StepInputsValue;
+  setStepInputs: (next: StepInputsValue) => void;
+  pressReturnUserIds: string[];
+  setPressReturnUserIds: (next: string[]) => void;
+  api: WindowSectionApi | null;
+  items: readonly EffectiveSection[];
+  error?: TransitionWindowError | null;
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+      {safePageIndex === 0 && variant === 'transition' && effectiveContext?.pressReturn ? (
+        <PressReturnSection
+          pressReturn={effectiveContext.pressReturn}
+          selected={pressReturnUserIds}
+          onChange={setPressReturnUserIds}
+        />
+      ) : null}
+      {isLastPage && variant === 'transition' && stepDescriptors.length > 0 ? (
+        <StepInputsBlock
+          descriptors={stepDescriptors}
+          value={stepInputs}
+          disabled={mode === 'preview' || Boolean(submitting)}
+          onChange={setStepInputs}
+        />
+      ) : null}
+      {safePageIndex === 0 && effectiveContext?.submission ? (
+        <SubmissionBlock
+          submission={effectiveContext.submission}
+          conversationId={effectiveContext.conversationId}
+        />
+      ) : null}
+
+      {api ? (
+        <div className="flex flex-col gap-4">
+          {items.map((section, idx) => (
+            <section key={`${section.kind}:${idx}`} className="flex flex-col gap-1.5">
+              {section.kind === 'fields' ? null : <NodeLabel label={sectionTitle(section)} />}
+              {'hint' in section && section.hint ? (
+                <p className="text-xs break-words text-muted-foreground">{section.hint}</p>
+              ) : null}
+              <WindowSection section={section} api={api} />
+            </section>
+          ))}
+        </div>
+      ) : null}
+
+      <TransitionWindowErrorView error={error ?? null} />
+    </div>
+  );
+}

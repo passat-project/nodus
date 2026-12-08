@@ -1,5 +1,14 @@
 import { Injectable } from '@nestjs/common';
-import type { ProjectHistoryKind } from '@nodus/contracts';
+import {
+  automationViaSchema,
+  projectParticipantChangeSchema,
+  projectParticipantsReasonSchema,
+  type AutomationVia,
+  type ProjectHistoryEntry,
+  type ProjectHistoryKind,
+  type ProjectParticipantChange,
+  type ProjectVisibility,
+} from '@nodus/contracts';
 
 import { PrismaService } from '../../core/database/prisma.service.js';
 
@@ -10,6 +19,9 @@ const PROJECT_EVENT_KINDS: Record<string, ProjectHistoryKind> = {
   'project.node_action_executed': 'node_action',
   'project.stage_changed': 'stage_changed',
   'project.action_pressed': 'action_pressed',
+  'project.scheme_updated': 'scheme_updated',
+  'project.composition_created': 'composition_created',
+  'project.scheme_triggered': 'scheme_triggered',
 };
 
 /** Строка журнала событий агрегата проекта (outbox, I9). */
@@ -81,3 +93,41 @@ export class ProjectHistoryRepository {
 }
 
 export { PROJECT_EVENT_KINDS };
+
+/** Люди из payload события состава (`project.participants_changed`). */
+export function changedUsersOf(payload: unknown): string[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const value = (payload as { changedUserIds?: unknown }).changedUserIds;
+  return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
+}
+
+/** Семантика действий состава (#699); пусто — запись старого формата. */
+export function membershipChangesOf(payload: unknown): ProjectParticipantChange[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const parsed = projectParticipantChangeSchema
+    .array()
+    .safeParse((payload as { changes?: unknown }).changes);
+  return parsed.success ? parsed.data : [];
+}
+
+/** Видимая причина изменения состава; null — старая запись. */
+export function reasonOf(payload: unknown): ProjectHistoryEntry['reason'] {
+  if (!payload || typeof payload !== 'object') return null;
+  const parsed = projectParticipantsReasonSchema.safeParse(
+    (payload as { reason?: unknown }).reason,
+  );
+  return parsed.success ? parsed.data : null;
+}
+
+/** Направление смены видимости у системной строки очистки состава. */
+export function visibilityOf(payload: unknown): ProjectVisibility | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const value = (payload as { visibility?: unknown }).visibility;
+  return value === 'open' || value === 'secret' ? value : null;
+}
+
+/** Метка автоматического запуска (`payload.via`) для отображения в истории (#856). */
+export function viaOf(payload: Record<string, unknown>): AutomationVia | null {
+  const parsed = automationViaSchema.safeParse(payload.via);
+  return parsed.success ? parsed.data : null;
+}

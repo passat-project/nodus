@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type {
   CounterpartyRef,
   CustomFieldRef,
   CustomFieldValue,
   CustomFieldValues,
+  ProjectCompositionInput,
   ProjectType,
   ProjectVisibility,
 } from '@nodus/contracts';
@@ -13,32 +14,17 @@ import {
   effectiveProjectTypeForm,
   ErrorCode,
   errorMessages,
+  isProjectCompositionElement,
   missingProjectFields,
+  splitFormPages,
   SYSTEM_FIELD_IDS,
   ui,
   formSlots,
 } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@nodus/ui/components/dialog';
-import { Input } from '@nodus/ui/components/input';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@nodus/ui/components/select';
-import { NodeLabel } from '@nodus/ui/components/node-label';
-import { Skeleton } from '@nodus/ui/components/skeleton';
+import { cn } from '@nodus/ui/lib/utils';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 
 import { ApiError } from '../../../shared/api-client.js';
-import { RichTextEditor } from '../../../shared/rich-text/rich-text-editor.js';
 import { useProjectTypes } from '../../../shared/api/projects-list.js';
 import { definitionsForTarget } from '../../../shared/custom-fields/module-target.js';
 import {
@@ -50,15 +36,18 @@ import { useAuthStore } from '../../../shared/auth-store.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import type { ProjectCreatePrefill } from '../../../shared/projects/project-create-store.js';
 import { useCreateProject } from '../api/project-mutations.js';
+import { counterpartyRefOf, mergeFieldRefs } from './project-form-fields.js';
 import {
-  counterpartyRefOf,
-  mergeFieldRefs,
-  PeopleMultiField,
-  ManagerField,
-  PortfolioField,
-  ProjectDeadlineField,
-  VisibilityField,
-} from './project-form-fields.js';
+  ProjectCreateFirstPageFields,
+  ProjectCreateFooter,
+  renderProjectCreateSystemField,
+} from './project-create-system-fields.js';
+import {
+  dialogWidthClass,
+  FormStepperHeader,
+  FormUnsavedCloseDialog,
+} from '../../../shared/forms/form-stepper.js';
+import { ProjectCompositionField } from './composition/project-composition-field.js';
 import { PROJECT_SYSTEM_LABELS, ProjectFormGrid } from './project-form-grid.js';
 
 /**
@@ -94,12 +83,11 @@ export function ProjectCreateDialog({
   const [refs, setRefs] = useState<CustomFieldRef[]>([]);
   const [client, setClient] = useState<CounterpartyRef | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Попытка отправки: обязательные слоты показывают ошибку у поля (§4c),
-  // а не молчаливую блокировку кнопки (#646).
   const [attempted, setAttempted] = useState(false);
+  const [pageIndex, setPageIndex] = useState(0);
+  const [composition, setComposition] = useState<ProjectCompositionInput | null>(null);
+  const [closeConfirm, setCloseConfirm] = useState(false);
 
-  // Новый проект всегда открытый, если пользователь явно не выбрал секретный
-  // (#738: настройки «видимость новых проектов» больше нет).
   const effectiveVisibility = visibility ?? 'open';
   const liveTypes = types.data ?? [];
   const selectedType: ProjectType | null = liveTypes.find((type) => type.id === typeId) ?? null;
@@ -108,9 +96,55 @@ export function ProjectCreateDialog({
   const form = selectedType
     ? effectiveProjectTypeForm(selectedType, boundDefinitions)
     : DEFAULT_PROJECT_TYPE_FORM;
+  const pages = useMemo(
+    () => splitFormPages(form.fields, ui.projectScheme.forms.defaultFirstPage),
+    [form.fields],
+  );
+  const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
+  const currentPage = pages[safePageIndex] ?? {
+    id: 'page-0',
+    title: ui.projectScheme.forms.defaultFirstPage,
+    elements: form.fields,
+  };
+  const isMultiPage = pages.length > 1;
+  const isLastPage = safePageIndex >= pages.length - 1;
+  const hasComposition = form.fields.some(isProjectCompositionElement);
   const missing = missingProjectFields(form, { customFields: values });
+  const currentPageMissing = useMemo(() => {
+    const pageFieldIds = new Set(
+      formSlots({ fields: currentPage.elements }).map((slot) => slot.fieldId),
+    );
+    return missing.filter((id) => pageFieldIds.has(id));
+  }, [currentPage.elements, missing]);
+  const isDirty =
+    name.trim().length > 0 ||
+    description.trim().length > 0 ||
+    Object.keys(values).length > 0 ||
+    (composition?.folders.length ?? 0) > 0;
   const canSubmit =
     name.trim().length > 0 && typeId.length > 0 && !create.isPending && liveTypes.length > 0;
+
+  const handleCompositionChange = useCallback((next: ProjectCompositionInput) => {
+    setComposition(next);
+  }, []);
+
+  /** Закрытие окна: при несохранённом вводе спрашиваем подтверждение (#468). */
+  function requestClose() {
+    if (isDirty && !create.isPending) {
+      setCloseConfirm(true);
+      return;
+    }
+    onClose();
+  }
+
+  /** Переход к следующей странице формы с проверкой обязательных полей текущей. */
+  function goNextPage() {
+    setAttempted(true);
+    if (safePageIndex === 0 && (name.trim().length === 0 || typeId.length === 0)) return;
+    if (currentPageMissing.length > 0) return;
+    setAttempted(false);
+    setPageIndex(Math.min(pages.length - 1, safePageIndex + 1));
+  }
 
   function onField(fieldId: string, value: CustomFieldValue | null, picked?: CustomFieldRef[]) {
     setValues((prev) => {
@@ -125,12 +159,14 @@ export function ProjectCreateDialog({
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (!isLastPage) {
+      goNextPage();
+      return;
+    }
     if (!canSubmit) return;
     setAttempted(true);
     if (missing.length > 0) return;
     setError(null);
-    // В тело идут только значения слотов выбранного типа: пережитки смены
-    // типа сервер режет как «не привязан к типу» (422 not_in_type).
     const formIds = new Set(formSlots(form).map((slot) => slot.fieldId));
     const customFields = Object.fromEntries(
       Object.entries(values).filter(([fieldId]) => formIds.has(fieldId)),
@@ -146,6 +182,7 @@ export function ProjectCreateDialog({
       visibility: effectiveVisibility,
       endDate,
       ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
+      ...(hasComposition && composition && composition.folders.length > 0 ? { composition } : {}),
     });
     if (!parsed.success) {
       setError(errorMessages[ErrorCode.VALIDATION_FAILED]);
@@ -177,150 +214,109 @@ export function ProjectCreateDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent
-        className="max-w-2xl gap-0 p-0 sm:max-w-2xl"
-        aria-describedby={undefined}
-        showCloseButton={false}
-        onInteractOutside={(event) => event.preventDefault()}
-      >
-        <DialogHeader className="px-5 pt-4 pb-0">
-          <DialogTitle className="text-base font-semibold">{ui.projects.createTitle}</DialogTitle>
-        </DialogHeader>
-        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col md:max-h-[80vh]">
-          <div
-            data-mobile-form-body=""
-            className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4"
-          >
-            <Input
-              autoFocus={!isMobile}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder={ui.projects.fieldName}
-              aria-label={ui.projects.fieldName}
-              className="h-9 text-body-lg"
-            />
+    <>
+      <Dialog open onOpenChange={(open) => !open && requestClose()}>
+        <DialogContent
+          className={cn(dialogWidthClass(form.windowWidth, isMultiPage), 'gap-0 p-0')}
+          aria-describedby={undefined}
+          showCloseButton={false}
+          onInteractOutside={(event) => event.preventDefault()}
+        >
+          <DialogHeader className="px-5 pt-4 pb-3">
+            <DialogTitle className="text-base font-semibold">{ui.projects.createTitle}</DialogTitle>
+          </DialogHeader>
+          <FormStepperHeader
+            pages={pages}
+            currentIndex={safePageIndex}
+            onSelectPage={(idx) => {
+              setAttempted(false);
+              setPageIndex(idx);
+            }}
+          />
+          <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col md:max-h-[80vh]">
+            <div
+              data-mobile-form-body=""
+              className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4"
+            >
+              {safePageIndex === 0 ? (
+                <ProjectCreateFirstPageFields
+                  isMobile={isMobile}
+                  name={name}
+                  onNameChange={setName}
+                  typeId={typeId}
+                  onTypeChange={(nextId) => {
+                    setTypeId(nextId);
+                    setPageIndex(0);
+                    setComposition(null);
+                  }}
+                  typesLoading={types.isLoading}
+                  liveTypes={liveTypes}
+                />
+              ) : null}
 
-            {/* Тип — ПЕРВОЕ поле формы сразу после названия: от типа зависит
-                набор атрибутов и состав системных строк (Р10 #631). */}
-            <div className="flex flex-col gap-1">
-              <NodeLabel label={ui.projects.fieldType} />
-              {types.isLoading ? (
-                <Skeleton className="h-8 w-full" />
-              ) : liveTypes.length === 0 ? (
-                <span className="text-xs text-muted-foreground">{ui.projects.typesEmpty}</span>
-              ) : (
-                <Select value={typeId} onValueChange={setTypeId}>
-                  <SelectTrigger className="h-8 w-full" aria-label={ui.projects.fieldType}>
-                    <SelectValue placeholder={ui.projects.typePlaceholder} />
-                  </SelectTrigger>
-                  <SelectContent position="popper" className="nokey">
-                    {liveTypes.map((type) => (
-                      <SelectItem key={type.id} value={type.id}>
-                        {type.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </div>
-
-            {/* Окно проекта — на общей сетке (#496): атрибуты типа, системные
-                строки и оформление в порядке редактора. */}
-            <ProjectFormGrid
-              type={selectedType}
-              definitions={boundDefinitions}
-              values={values}
-              refs={refs}
-              errors={attempted ? new Set(missing) : undefined}
-              onChange={onField}
-              systemLabel={(key) => PROJECT_SYSTEM_LABELS[key]}
-              renderSystem={(key) => {
-                switch (key) {
-                  case 'manager':
-                    return (
-                      <ManagerField
-                        value={managerId}
-                        label={ui.projects.manager}
-                        onChange={(userId) => {
-                          setManagerId(userId);
-                          setAssistantIds((prev) => prev.filter((id) => id !== userId));
-                          setObserverIds((prev) => prev.filter((id) => id !== userId));
-                        }}
-                      />
-                    );
-                  case 'assistants':
-                    return (
-                      <PeopleMultiField
-                        value={assistantIds}
-                        label={ui.projects.assistants}
-                        excludeIds={[managerId, ...observerIds]}
-                        onChange={setAssistantIds}
-                      />
-                    );
-                  case 'observers':
-                    return (
-                      <PeopleMultiField
-                        value={observerIds}
-                        label={ui.projects.observers}
-                        excludeIds={[managerId, ...assistantIds]}
-                        onChange={setObserverIds}
-                      />
-                    );
-                  case 'portfolio':
-                    return (
-                      <PortfolioField
-                        value={portfolioId}
-                        label={ui.projects.filterPortfolio}
-                        onChange={setPortfolioId}
-                      />
-                    );
-                  case 'visibility':
-                    return (
-                      <VisibilityField
-                        value={effectiveVisibility}
-                        label={ui.projects.fieldVisibility}
-                        canMakeSecret
-                        onChange={setVisibility}
-                      />
-                    );
-                  case 'endDate':
-                    return <ProjectDeadlineField value={endDate} onChange={setEndDate} />;
-                  case 'description':
-                    return (
-                      <RichTextEditor
-                        value={description}
-                        onChange={setDescription}
-                        placeholder={ui.projects.fieldDescription}
-                        ariaLabel={ui.projects.fieldDescription}
-                        maxLength={2000}
-                        minHeightClass="min-h-24"
-                      />
-                    );
-                  default:
-                    return null;
+              <ProjectFormGrid
+                type={selectedType}
+                elements={currentPage.elements}
+                definitions={boundDefinitions}
+                values={values}
+                refs={refs}
+                errors={attempted ? new Set(missing) : undefined}
+                onChange={onField}
+                systemLabel={(key) => PROJECT_SYSTEM_LABELS[key]}
+                renderComposition={() => (
+                  <ProjectCompositionField
+                    folderTree={selectedType?.folderTree}
+                    disabled={create.isPending}
+                    onChange={handleCompositionChange}
+                  />
+                )}
+                renderSystem={(key) =>
+                  renderProjectCreateSystemField(key, {
+                    managerId,
+                    setManagerId,
+                    assistantIds,
+                    setAssistantIds,
+                    observerIds,
+                    setObserverIds,
+                    portfolioId,
+                    setPortfolioId,
+                    effectiveVisibility,
+                    setVisibility,
+                    endDate,
+                    setEndDate,
+                    description,
+                    setDescription,
+                  })
                 }
-              }}
-            />
+              />
 
-            {error ? (
-              <p role="alert" className="text-sm text-danger">
-                {error}
-              </p>
-            ) : null}
-          </div>
-          {/* Кнопки окна — СПРАВА, как во всех окнах портала (вердикт
-              владельца 07.11.2026): отмена — тихая, главное действие — primary. */}
-          <DialogFooter className="h-12 shrink-0 flex-row items-center justify-end gap-2 px-5">
-            <Button type="button" size="sm" variant="ghost" onClick={onClose}>
-              {ui.common.cancel}
-            </Button>
-            <Button type="submit" size="sm" disabled={!canSubmit}>
-              {ui.projects.createSubmit}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+              {error ? (
+                <p role="alert" className="text-sm text-danger">
+                  {error}
+                </p>
+              ) : null}
+            </div>
+            <ProjectCreateFooter
+              isMultiPage={isMultiPage}
+              safePageIndex={safePageIndex}
+              isLastPage={isLastPage}
+              canSubmit={canSubmit}
+              disableNext={safePageIndex === 0 && (name.trim().length === 0 || typeId.length === 0)}
+              onCancel={requestClose}
+              onPrev={() => setPageIndex((prev) => Math.max(0, prev - 1))}
+              onNext={goNextPage}
+            />
+          </form>
+        </DialogContent>
+      </Dialog>
+      <FormUnsavedCloseDialog
+        open={closeConfirm}
+        onStay={() => setCloseConfirm(false)}
+        onDiscard={() => {
+          setCloseConfirm(false);
+          onClose();
+        }}
+      />
+    </>
   );
 }

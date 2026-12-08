@@ -123,6 +123,7 @@ export class ProjectStructureController {
       .createMany(user, id, {
         parentId: dto.parentId ?? null,
         kindId: dto.kindId,
+        treeNodeId: dto.treeNodeId ?? null,
         names: dto.names,
         customFields: dto.customFields,
         confirmEmptyNumberParts: dto.confirmEmptyNumberParts,

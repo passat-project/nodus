@@ -1,0 +1,308 @@
+import type {
+  CustomFieldValues,
+  FolderTreeNode,
+  ProjectCompositionFolderItem,
+  ProjectCompositionInput,
+  ProjectFolderTree,
+  ProjectNode,
+} from '@nodus/contracts';
+
+/**
+ * Чистая модель элемента формы «Состав проекта» (#468 п.6, 8):
+ * хранит выбор пользователя по узлам дерева, разворачивает его в предпросмотр
+ * итогового дерева с учётом уже существующих папок («уже есть») и точечных
+ * правок веток (убрать/добавить папку), и собирает `ProjectCompositionInput`.
+ */
+
+/** Одна строка, добавленная пользователем для узла с режимом `rows`. */
+export interface CompositionRowEntry {
+  id: string;
+  name: string;
+  customFields: CustomFieldValues;
+}
+
+/** Точечно добавленная папка на шаге предпросмотра. */
+export interface CompositionExtraFolder {
+  tempId: string;
+  parentTempId: string | null;
+  parentNodeId: string | null;
+  treeNodeId: string;
+  kindId: string;
+  name: string;
+  optionId: string | null;
+  customFields: CustomFieldValues;
+}
+
+/** Состояние выбора пользователя в элементе «Состав проекта». */
+export interface CompositionSelection {
+  /** Включённые галочки для узлов режима `checkbox`. */
+  checked: Record<string, boolean>;
+  /** Добавленные строки для узлов режима `rows`. */
+  rows: Record<string, CompositionRowEntry[]>;
+  /** Отмеченные `optionId` для узлов режима `list_values` (единый набор на всех родителей). */
+  listValues: Record<string, string[]>;
+  /** Временные ключи папок, точечно убранных на шаге предпросмотра. */
+  removedTempIds: readonly string[];
+  /** Папки, точечно добавленные на шаге предпросмотра в конкретные ветки. */
+  extraFolders: readonly CompositionExtraFolder[];
+}
+
+/** Один элемент разросшегося дерева предпросмотра. */
+export interface PreviewFolderItem {
+  tempId: string;
+  parentTempId: string | null;
+  parentNodeId: string | null;
+  treeNodeId: string;
+  kindId: string;
+  name: string;
+  optionId: string | null;
+  customFields: CustomFieldValues;
+  depth: number;
+  alreadyExists: boolean;
+  existingNodeId: string | null;
+  isAlways: boolean;
+}
+
+/** Инициализирует выбор по умолчанию (подставляет `defaultOptionIds` для `list_values`). */
+export function initCompositionSelection(
+  folderTree: ProjectFolderTree | null | undefined,
+): CompositionSelection {
+  const listValues: Record<string, string[]> = {};
+  for (const node of folderTree ?? []) {
+    if (node.mode === 'list_values' && node.defaultOptionIds?.length) {
+      listValues[node.id] = [...node.defaultOptionIds];
+    }
+  }
+  return {
+    checked: {},
+    rows: {},
+    listValues,
+    removedTempIds: [],
+    extraFolders: [],
+  };
+}
+
+/** Проверяет, есть ли уже такая папка среди существующих папок проекта (#468 п.8). */
+function findExisting(
+  existingNodes: readonly ProjectNode[],
+  parentNodeId: string | null,
+  treeNode: FolderTreeNode,
+  name: string,
+  optionId: string | null,
+): ProjectNode | undefined {
+  const candidates = existingNodes.filter(
+    (n) => n.parentId === parentNodeId && n.treeNodeId === treeNode.id,
+  );
+  if (candidates.length === 0) return undefined;
+  if (treeNode.mode === 'list_values' && optionId && treeNode.listFieldId) {
+    const byOpt = candidates.find((n) => n.customFields[treeNode.listFieldId!] === optionId);
+    if (byOpt) return byOpt;
+  }
+  const target = name.trim().toLowerCase();
+  return candidates.find((n) => n.name.trim().toLowerCase() === target);
+}
+
+/**
+ * Разворачивает выбор пользователя по дереву папок в итоговое предпросмотр-дерево
+ * с пометками «уже есть» и точечными правками (убрать/добавить в конкретной ветке).
+ */
+export function buildCompositionPreview(params: {
+  folderTree: ProjectFolderTree;
+  selection: CompositionSelection;
+  existingNodes: readonly ProjectNode[];
+  /** Подписи значений справочников: `optionId -> label`. */
+  optionLabels: ReadonlyMap<string, string>;
+}): PreviewFolderItem[] {
+  const { folderTree, selection, existingNodes, optionLabels } = params;
+  const removed = new Set(selection.removedTempIds);
+  const byParent = new Map<string | null, FolderTreeNode[]>();
+  for (const node of folderTree) {
+    const list = byParent.get(node.parentId) ?? [];
+    list.push(node);
+    byParent.set(node.parentId, list);
+  }
+  for (const list of byParent.values()) {
+    list.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ru'));
+  }
+
+  const out: PreviewFolderItem[] = [];
+  const extrasByParent = new Map<string, CompositionExtraFolder[]>();
+  for (const extra of selection.extraFolders) {
+    const key = extra.parentTempId ?? `db:${extra.parentNodeId ?? 'root'}`;
+    const list = extrasByParent.get(key) ?? [];
+    list.push(extra);
+    extrasByParent.set(key, list);
+  }
+
+  const pushAndWalk = (item: PreviewFolderItem, treeNodeId: string): void => {
+    if (removed.has(item.tempId)) return;
+    out.push(item);
+    walkChildren(
+      treeNodeId,
+      item.existingNodeId,
+      item.existingNodeId ? null : item.tempId,
+      item.depth + 1,
+    );
+    for (const extra of extrasByParent.get(item.tempId) ?? []) {
+      if (removed.has(extra.tempId)) continue;
+      const treeNode = folderTree.find((n) => n.id === extra.treeNodeId);
+      const match =
+        item.existingNodeId !== null && treeNode
+          ? findExisting(existingNodes, item.existingNodeId, treeNode, extra.name, extra.optionId)
+          : undefined;
+      out.push({
+        tempId: extra.tempId,
+        parentTempId: item.existingNodeId ? null : item.tempId,
+        parentNodeId: item.existingNodeId,
+        treeNodeId: extra.treeNodeId,
+        kindId: extra.kindId,
+        name: extra.name,
+        optionId: extra.optionId,
+        customFields: extra.customFields,
+        depth: item.depth + 1,
+        alreadyExists: Boolean(match),
+        existingNodeId: match?.id ?? null,
+        isAlways: false,
+      });
+    }
+  };
+
+  const walkChildren = (
+    parentTreeNodeId: string | null,
+    parentNodeId: string | null,
+    parentTempId: string | null,
+    depth: number,
+  ): void => {
+    const prefix = parentTempId ?? (parentNodeId ? `n:${parentNodeId}` : 'root');
+    const children = byParent.get(parentTreeNodeId) ?? [];
+
+    for (const node of children) {
+      if (node.mode === 'always') {
+        const tempId = `${prefix}/${node.id}`;
+        const match =
+          parentTempId === null
+            ? findExisting(existingNodes, parentNodeId, node, node.name, null)
+            : undefined;
+        pushAndWalk(
+          {
+            tempId,
+            parentTempId,
+            parentNodeId,
+            treeNodeId: node.id,
+            kindId: node.kindId,
+            name: node.name,
+            optionId: null,
+            customFields: { ...(node.presetFields ?? {}) },
+            depth,
+            alreadyExists: Boolean(match),
+            existingNodeId: match?.id ?? null,
+            isAlways: true,
+          },
+          node.id,
+        );
+      } else if (node.mode === 'checkbox') {
+        if (!selection.checked[node.id]) continue;
+        const tempId = `${prefix}/${node.id}`;
+        const match =
+          parentTempId === null
+            ? findExisting(existingNodes, parentNodeId, node, node.name, null)
+            : undefined;
+        pushAndWalk(
+          {
+            tempId,
+            parentTempId,
+            parentNodeId,
+            treeNodeId: node.id,
+            kindId: node.kindId,
+            name: node.name,
+            optionId: null,
+            customFields: { ...(node.presetFields ?? {}) },
+            depth,
+            alreadyExists: Boolean(match),
+            existingNodeId: match?.id ?? null,
+            isAlways: false,
+          },
+          node.id,
+        );
+      } else if (node.mode === 'rows') {
+        const rows = selection.rows[node.id] ?? [];
+        for (const row of rows) {
+          const name = row.name.trim();
+          if (!name) continue;
+          const tempId = `${prefix}/${node.id}:${row.id}`;
+          const match =
+            parentTempId === null
+              ? findExisting(existingNodes, parentNodeId, node, name, null)
+              : undefined;
+          pushAndWalk(
+            {
+              tempId,
+              parentTempId,
+              parentNodeId,
+              treeNodeId: node.id,
+              kindId: node.kindId,
+              name,
+              optionId: null,
+              customFields: { ...(node.presetFields ?? {}), ...row.customFields },
+              depth,
+              alreadyExists: Boolean(match),
+              existingNodeId: match?.id ?? null,
+              isAlways: false,
+            },
+            node.id,
+          );
+        }
+      } else if (node.mode === 'list_values') {
+        const selectedIds = selection.listValues[node.id] ?? [];
+        for (const optionId of selectedIds) {
+          const label = optionLabels.get(optionId);
+          if (!label) continue;
+          const tempId = `${prefix}/${node.id}:${optionId}`;
+          const match =
+            parentTempId === null
+              ? findExisting(existingNodes, parentNodeId, node, label, optionId)
+              : undefined;
+          const cf: CustomFieldValues = { ...(node.presetFields ?? {}) };
+          if (node.listFieldId) cf[node.listFieldId] = optionId;
+          pushAndWalk(
+            {
+              tempId,
+              parentTempId,
+              parentNodeId,
+              treeNodeId: node.id,
+              kindId: node.kindId,
+              name: label,
+              optionId,
+              customFields: cf,
+              depth,
+              alreadyExists: Boolean(match),
+              existingNodeId: match?.id ?? null,
+              isAlways: false,
+            },
+            node.id,
+          );
+        }
+      }
+    }
+  };
+
+  walkChildren(null, null, null, 0);
+  return out;
+}
+
+/** Преобразует предпросмотр в контрактный `ProjectCompositionInput` для отправки на сервер. */
+export function previewToCompositionInput(
+  preview: readonly PreviewFolderItem[],
+): ProjectCompositionInput {
+  const folders: ProjectCompositionFolderItem[] = preview.map((item) => ({
+    tempId: item.tempId,
+    ...(item.parentNodeId ? { parentNodeId: item.parentNodeId } : {}),
+    ...(item.parentTempId ? { parentTempId: item.parentTempId } : {}),
+    treeNodeId: item.treeNodeId,
+    kindId: item.kindId,
+    name: item.name,
+    ...(Object.keys(item.customFields).length > 0 ? { customFields: item.customFields } : {}),
+    ...(item.optionId ? { optionId: item.optionId } : {}),
+  }));
+  return { folders };
+}

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import type { ProjectType, ProjectTypeForm } from '@nodus/contracts';
+import type { FormWindowWidth, ProjectType, ProjectTypeForm } from '@nodus/contracts';
 import {
   bindingsOf,
   checkFormDecor,
@@ -28,6 +28,7 @@ import {
 import { BuilderRail } from '../../../shared/forms/builder/builder-side.js';
 import { useFormAutosave } from '../../../shared/forms/builder/form-autosave.js';
 import { PreviewControl } from '../../../shared/forms/builder/preview-control.js';
+import { WindowWidthToggle } from '../../../shared/forms/form-stepper.js';
 import { useUpdateProjectType } from '../api/project-catalog-mutations.js';
 import type { RenderCreateField } from '../node-kinds/types.js';
 
@@ -60,20 +61,43 @@ export function useProjectTypeForm(type: ProjectType) {
   // от статуса мутации.
   const { mutateAsync } = useUpdateProjectType({ quiet: true });
   const { id } = type;
+  const rawForm = useMemo(() => projectTypeFormOf(type), [type]);
+  const windowWidth: FormWindowWidth = rawForm.windowWidth ?? 'normal';
   const saved = useMemo(
-    () => attributeToBuilder(withProjectSystemElements(projectTypeFormOf(type)).fields),
-    [type],
+    () => attributeToBuilder(withProjectSystemElements(rawForm).fields),
+    [rawForm],
   );
   const save = useCallback(
     async (next: BuilderValue<AttributeExtra>) => {
       await mutateAsync({
         id,
-        form: { fields: attributeFromBuilder(next) } as ProjectTypeForm,
+        form: {
+          fields: attributeFromBuilder(next),
+          ...(windowWidth === 'wide' ? { windowWidth: 'wide' as const } : {}),
+        } as ProjectTypeForm,
       });
     },
-    [mutateAsync, id],
+    [mutateAsync, id, windowWidth],
   );
-  return useFormAutosave<AttributeExtra>({ key: id, saved, save, isBlocked: hasEmptyDecor });
+  const autosave = useFormAutosave<AttributeExtra>({
+    key: id,
+    saved,
+    save,
+    isBlocked: hasEmptyDecor,
+  });
+  const setWindowWidth = useCallback(
+    (nextWidth: FormWindowWidth) => {
+      void mutateAsync({
+        id,
+        form: {
+          fields: attributeFromBuilder(autosave.value),
+          windowWidth: nextWidth,
+        } as ProjectTypeForm,
+      });
+    },
+    [mutateAsync, id, autosave.value],
+  );
+  return { ...autosave, windowWidth, setWindowWidth };
 }
 
 /**
@@ -120,13 +144,28 @@ export function ProjectTypeFormTab({
     !canSetup,
     null,
     canCreateField && renderCreateField ? openCreateField : undefined,
+    { allowProjectComposition: true },
   );
   const closeCreateField = () => setCreateField(false);
+  const wide = form.windowWidth === 'wide';
 
   return (
     <>
       <FormTabLayout
-        lead={<BuilderLead title={host.title} note={builderLeadNote({ readOnly: !canSetup })} />}
+        wide={wide}
+        lead={
+          <BuilderLead
+            title={host.title}
+            note={builderLeadNote({ readOnly: !canSetup })}
+            right={
+              <WindowWidthToggle
+                value={form.windowWidth}
+                disabled={!canSetup}
+                onChange={form.setWindowWidth}
+              />
+            }
+          />
+        }
         rail={
           canSetup ? (
             <BuilderRail value={form.value} host={host} readOnly={false} onChange={form.edit} />
@@ -138,6 +177,7 @@ export function ProjectTypeFormTab({
         ) : (
           <BuilderSheet
             fill
+            wide={wide}
             host={host}
             value={form.value}
             readOnly={!canSetup}

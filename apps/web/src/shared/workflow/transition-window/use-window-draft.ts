@@ -5,6 +5,7 @@ import type {
   LetterDeliveryMailInput,
   LetterDeliveryOtherInput,
   LetterRegistrationInput,
+  ProjectCompositionInput,
 } from '@nodus/contracts';
 import { customFieldIdOfKey } from '@nodus/contracts';
 
@@ -41,6 +42,8 @@ export interface WindowDraft {
   deliveryOther: LetterDeliveryOtherInput | null;
   /** Раздел «Подтверждение подписавшего» (#464). */
   confirmActor: LetterConfirmActorInput | null;
+  /** Раздел «Состав проекта» (#468): выбранные папки к созданию. */
+  projectComposition: ProjectCompositionInput | null;
 }
 
 export function emptyDraft(
@@ -94,6 +97,7 @@ export function emptyDraft(
     deliveryMail: null,
     deliveryOther: null,
     confirmActor: null,
+    projectComposition: null,
   };
 }
 
@@ -144,6 +148,7 @@ export function useWindowDraft(
           deliveryMail: null,
           deliveryOther: null,
           confirmActor: null,
+          projectComposition: null,
         },
   );
 
@@ -159,6 +164,8 @@ export function useWindowDraft(
     setDeliveryMail: (deliveryMail: LetterDeliveryMailInput | null) => patch({ deliveryMail }),
     setDeliveryOther: (deliveryOther: LetterDeliveryOtherInput | null) => patch({ deliveryOther }),
     setConfirmActor: (confirmActor: LetterConfirmActorInput | null) => patch({ confirmActor }),
+    setProjectComposition: (projectComposition: ProjectCompositionInput | null) =>
+      patch({ projectComposition }),
     toggleFile: (messageId: string, attachmentId: string, messageFiles: DraftFile[]) =>
       setDraft((prev) => {
         const carried = prev.carried.includes(messageId);

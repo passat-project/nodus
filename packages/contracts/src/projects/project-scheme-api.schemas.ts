@@ -7,8 +7,9 @@ import {
 } from '../workflows/workflow-document.schemas.js';
 import {
   FOLDER_TREE_LIMITS,
-  folderTreeNodeIdSchema,
+  projectCompositionFolderItemSchema,
   projectFolderTreeSchema,
+  validateCompositionFolders,
 } from './folder-tree.schemas.js';
 import { projectTypeRolesSchema } from './project-roles.schemas.js';
 import {
@@ -98,23 +99,15 @@ export const previewStartWorksBodySchema = z
     typeId: z.uuid(),
     projectId: z.uuid().optional(),
     customFields: customFieldValuesInputSchema.optional(),
-    folders: z
-      .array(
-        z
-          .object({
-            tempId: z.string().trim().min(1).max(64),
-            parentTempId: z.string().trim().min(1).max(64).nullable().optional(),
-            parentNodeId: z.uuid().nullable().optional(),
-            treeNodeId: folderTreeNodeIdSchema,
-            kindId: z.uuid(),
-            name: z.string().trim().max(160).optional(),
-            customFields: customFieldValuesInputSchema.optional(),
-          })
-          .strict(),
-      )
-      .max(FOLDER_TREE_LIMITS.compositionFolders),
+    folders: z.array(projectCompositionFolderItemSchema).max(FOLDER_TREE_LIMITS.compositionFolders),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    const issue = validateCompositionFolders(data.folders);
+    if (issue) {
+      ctx.addIssue({ code: 'custom', path: ['folders'], message: issue });
+    }
+  });
 export type PreviewStartWorksBody = z.infer<typeof previewStartWorksBodySchema>;
 
 /** Ответ превью стартовых работ. */

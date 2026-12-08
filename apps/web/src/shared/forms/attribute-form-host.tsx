@@ -17,7 +17,7 @@ import {
   type AttributeExtra,
 } from './attribute-form-model.js';
 import type { BuilderFieldInfo, FormBuilderHost, PreviewKind } from './builder/builder-host.js';
-import type { BuilderField } from './builder/builder-model.js';
+import { newDecorId, type BuilderField } from './builder/builder-model.js';
 import { previewOfFieldType } from './builder/preview-kind.js';
 
 const b = ui.forms.builder;
@@ -49,7 +49,9 @@ export function useAttributeHost(
   /** Ошибка сохранения — строка под листом; окно не закрывается. */
   error: string | null | undefined,
   onCreateField: (() => void) | undefined,
+  options?: { allowProjectComposition?: boolean },
 ): FormBuilderHost<AttributeExtra> {
+  const allowComposition = options?.allowProjectComposition === true;
   return useMemo(() => {
     const byId = new Map(definitions.map((definition) => [definition.id, definition]));
     const info = (key: string): BuilderFieldInfo => {
@@ -102,10 +104,44 @@ export function useAttributeHost(
           {error}
         </p>
       ) : null,
+      ...(allowComposition
+        ? {
+            blocks: [
+              {
+                block: 'project_composition',
+                label: ui.projectScheme.forms.compositionElement,
+                preview: 'select' as const,
+                layout: true,
+              },
+            ],
+            makeBlock: (block: string) => ({
+              kind: 'block' as const,
+              block,
+              label: null,
+              hint: null,
+              extra: { decorId: newDecorId() },
+            }),
+            renderBlock: () => (
+              <div className="rounded-lg border border-dashed border-border/80 bg-muted/20 px-3 py-2.5 text-xs text-muted-foreground">
+                {ui.projectScheme.forms.compositionHint}
+              </div>
+            ),
+          }
+        : {}),
       ...(onCreateField ? { onCreateField } : {}),
       limits: { fields: 30, decor: FORM_LAYOUT_LIMITS.decor },
     };
-  }, [definitions, systemInfo, formulaHostKind, fixedTop, readOnly, error, onCreateField, title]);
+  }, [
+    definitions,
+    systemInfo,
+    formulaHostKind,
+    fixedTop,
+    readOnly,
+    error,
+    onCreateField,
+    title,
+    allowComposition,
+  ]);
 }
 
 function attributeField(key: string): BuilderField<AttributeExtra> {

@@ -136,21 +136,23 @@ BEGIN
       v_rules_text := replace(v_rules_text, v_kv.key, v_kv.val);
     END LOOP;
 
-    -- Перегенерируем id каждого правила копии, чтобы не было коллизий с WorkflowRuleRun.
+    -- Перегенерируем id каждого правила копии с сохранением порядка (WITH ORDINALITY),
+    -- чтобы не было коллизий с WorkflowRuleRun.
     v_rules_json := v_rules_text::jsonb;
     IF jsonb_typeof(v_rules_json) = 'array' THEN
       SELECT COALESCE(
         jsonb_agg(
           CASE
-            WHEN jsonb_typeof(elem) = 'object' AND elem ? 'id'
-            THEN jsonb_set(elem, '{id}', to_jsonb(gen_random_uuid()::text))
-            ELSE elem
+            WHEN jsonb_typeof(t.elem) = 'object' AND t.elem ? 'id'
+            THEN jsonb_set(t.elem, '{id}', to_jsonb(gen_random_uuid()::text))
+            ELSE t.elem
           END
+          ORDER BY t.ord
         ),
         '[]'::jsonb
       )
       INTO v_rules_json
-      FROM jsonb_array_elements(v_rules_json) AS elem;
+      FROM jsonb_array_elements(v_rules_json) WITH ORDINALITY AS t(elem, ord);
     END IF;
 
     -- Нейтральное имя маршрута: не дублируем название (в т.ч. секретного) проекта в таблицу workflows.

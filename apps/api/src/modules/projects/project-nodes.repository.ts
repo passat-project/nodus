@@ -11,6 +11,7 @@ export const nodeSelect = {
   projectId: true,
   parentId: true,
   kindId: true,
+  treeNodeId: true,
   name: true,
   customFields: true,
   indicatorValues: true,
@@ -24,6 +25,7 @@ export interface NewProjectNode {
   projectId: string;
   parentId: string | null;
   kindId: string;
+  treeNodeId?: string | null;
   name: string;
   order: string;
   customFields: Prisma.InputJsonValue;
@@ -32,6 +34,7 @@ export interface NewProjectNode {
 export interface ProjectNodePatch {
   name?: string;
   kindId?: string;
+  treeNodeId?: string | null;
   customFields?: Prisma.InputJsonValue;
   indicatorValues?: Prisma.InputJsonValue;
   parentId?: string | null;
@@ -174,12 +177,19 @@ export class ProjectNodesRepository {
   async lockStructure(
     tx: TransactionClient,
     projectId: string,
-  ): Promise<{ status: string; visibility: string; typeId: string } | null> {
+  ): Promise<{
+    status: string;
+    visibility: string;
+    typeId: string;
+    folderTreeJson: unknown;
+  } | null> {
     // Строка проекта — ПЕРВОЙ: единый порядок «проект → структура → узел»
     // сериализует архивацию/секретность с любой мутацией структуры и не даёт
     // ABBA: обработчики формул в той же tx идут структура → строка проекта (#705).
-    const rows = await tx.$queryRaw<{ status: string; visibility: string; typeId: string }[]>(
-      Prisma.sql`SELECT "status", "visibility", "type_id" AS "typeId" FROM "projects" WHERE "id" = ${projectId}::uuid FOR UPDATE`,
+    const rows = await tx.$queryRaw<
+      { status: string; visibility: string; typeId: string; folderTreeJson: unknown }[]
+    >(
+      Prisma.sql`SELECT "status", "visibility", "type_id" AS "typeId", "folder_tree_json" AS "folderTreeJson" FROM "projects" WHERE "id" = ${projectId}::uuid FOR UPDATE`,
     );
     await tx.$executeRaw(
       Prisma.sql`SELECT pg_advisory_xact_lock(hashtext('nodus:project_nodes:' || ${projectId}::text))`,

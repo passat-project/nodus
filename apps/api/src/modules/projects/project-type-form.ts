@@ -1,4 +1,6 @@
 import {
+  allowedKindIdsFromTree,
+  checkFolderTree,
   ErrorCode,
   type ProjectType,
   type ProjectTypeCreateBody,
@@ -116,6 +118,9 @@ export async function createProjectType(
     ...(source
       ? {
           kindIds: source.kindIds === null ? null : [...source.kindIds],
+          folderTree: source.folderTree ? structuredClone(source.folderTree) : null,
+          roles: structuredClone(source.roles ?? []),
+          scheme: structuredClone(source.scheme),
           defaultTabs: structuredClone(source.defaultTabs ?? []),
         }
       : {}),
@@ -202,7 +207,33 @@ export async function updateProjectType(
   if (dto.defaultTabs !== undefined) {
     assertDefaultTabsForHost(dto.defaultTabs, 'project');
   }
-  const updated = await deps.types.update(tx, id, dto);
+  let effectivePatch: ProjectTypeUpdateBody = dto;
+  // Проверка дерева папок (#468 п.1–2): валидность узлов/видов/полей-списков и авто-синхронизация kindIds.
+  if (dto.folderTree !== undefined && dto.folderTree !== null && dto.folderTree.length > 0) {
+    const [activeKinds, definitions] = await Promise.all([
+      deps.nodeKinds.list(),
+      deps.registry.definitions({}, tx),
+    ]);
+    const listFieldIds = new Set(
+      definitions.filter((d) => d.type === 'enum' || d.type === 'multienum').map((d) => d.id),
+    );
+    const problems = checkFolderTree(dto.folderTree, {
+      knownKindIds: new Set(activeKinds.map((k) => k.id)),
+      activeKindIds: new Set(activeKinds.filter((k) => !k.archivedAt).map((k) => k.id)),
+      listFieldIds,
+    });
+    if (problems.length > 0) {
+      throw new DomainException(
+        ErrorCode.PROJECT_FOLDER_TREE_INVALID,
+        'Project folder tree is invalid',
+        { typeId: id, problems },
+      );
+    }
+    if (dto.kindIds === undefined) {
+      effectivePatch = { ...dto, kindIds: allowedKindIdsFromTree(dto.folderTree) };
+    }
+  }
+  const updated = await deps.types.update(tx, id, effectivePatch);
   if (!updated) throw DomainException.notFound('Project type not found');
   if (dto.form !== undefined) {
     await syncProjectTypeForm(deps.registry, tx, id, dto.form, previousFormIds);

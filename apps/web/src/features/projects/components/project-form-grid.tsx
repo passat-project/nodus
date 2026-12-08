@@ -5,6 +5,7 @@ import type {
   CustomFieldValue,
   CustomFieldValues,
   ProjectType,
+  ProjectTypeFormElement,
   ProjectSystemKey,
 } from '@nodus/contracts';
 import {
@@ -26,13 +27,14 @@ import {
 } from '../../../shared/forms/form-grid.js';
 
 /**
- * Окно проекта на общей сетке (#496, Р2): атрибуты формы типа, системные
- * строки и оформление — в порядке редактора окна. Подпись, подсказка, ширина
- * и высота — из формы типа; «скрытые» слоты не показываются. Контролы
- * системных строк даёт вызывающий (создание и правка знают свои права).
+ * Окно проекта на общей сетке (#496, Р2; #468): атрибуты формы типа, системные
+ * строки, элемент «Состав проекта» и оформление — в порядке редактора окна.
+ * Подпись, подсказка, ширина и высота — из формы типа; «скрытые» слоты не
+ * показываются. Поддерживает срез элементов одной страницы (`elements`).
  */
 export function ProjectFormGrid({
   type,
+  elements,
   definitions,
   values,
   refs,
@@ -40,8 +42,11 @@ export function ProjectFormGrid({
   onChange,
   systemLabel,
   renderSystem,
+  renderComposition,
 }: {
   type: ProjectType | null;
+  /** Явный список элементов (например, одна страница многостраничной формы). */
+  elements?: readonly ProjectTypeFormElement[];
   definitions: readonly CustomFieldDefinition[];
   values: CustomFieldValues;
   refs: readonly CustomFieldRef[];
@@ -50,12 +55,15 @@ export function ProjectFormGrid({
   systemLabel?: (key: ProjectSystemKey) => string;
   /** Контрол системной строки; null — не показывать. */
   renderSystem: (key: ProjectSystemKey) => ReactNode | null;
+  /** Контрол элемента «Состав проекта» (#468); если не передан — элемент пропускается. */
+  renderComposition?: () => ReactNode;
 }) {
   if (!type) return null;
-  const form = effectiveProjectTypeForm(type, definitions);
+  const sourceElements = elements ?? effectiveProjectTypeForm(type, definitions).fields;
   const byId = new Map(definitions.map((definition) => [definition.id, definition]));
-  const items = form.fields.flatMap((element): FormGridItem[] => {
+  const items = sourceElements.flatMap((element): FormGridItem[] => {
     if (isFormDecor(element)) {
+      if (element.kind === 'page_break') return [];
       return [{ id: element.id, width: 'full', node: <FormDecorView decor={element} /> }];
     }
     if (isProjectSystemElement(element)) {
@@ -77,7 +85,19 @@ export function ProjectFormGrid({
       ];
     }
     if (isProjectCompositionElement(element)) {
-      return [];
+      const control = renderComposition?.();
+      if (!control) return [];
+      return [
+        {
+          id: element.id,
+          width: 'full',
+          node: (
+            <FormFieldShell label={element.label ?? ui.projectScheme.forms.compositionElement}>
+              {control}
+            </FormFieldShell>
+          ),
+        },
+      ];
     }
     const definition = byId.get(element.fieldId);
     if (!definition || element.state === 'hidden') return [];

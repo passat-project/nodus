@@ -1,0 +1,181 @@
+import { describe, expect, it } from 'vitest';
+import type { ProjectFolderTree, ProjectNode } from '@nodus/contracts';
+
+import {
+  buildCompositionPreview,
+  initCompositionSelection,
+  previewToCompositionInput,
+} from './composition-model.js';
+
+const K_STAGE = '00000000-0000-4000-8000-000000000001';
+const K_GROUP = '00000000-0000-4000-8000-000000000002';
+const K_LEAF = '00000000-0000-4000-8000-000000000003';
+const F_LIST = '00000000-0000-4000-8000-000000000010';
+const OPT_A = '00000000-0000-4000-8000-000000000021';
+const OPT_B = '00000000-0000-4000-8000-000000000022';
+
+const TREE: ProjectFolderTree = [
+  {
+    id: 't_always',
+    parentId: null,
+    kindId: K_STAGE,
+    name: 'Общее',
+    mode: 'always',
+    presetFields: {},
+    sortOrder: 0,
+  },
+  {
+    id: 't_stage',
+    parentId: null,
+    kindId: K_STAGE,
+    name: 'Этап 1',
+    mode: 'checkbox',
+    presetFields: {},
+    sortOrder: 1,
+  },
+  {
+    id: 't_group',
+    parentId: 't_stage',
+    kindId: K_GROUP,
+    name: 'Разделы',
+    mode: 'rows',
+    presetFields: {},
+    sortOrder: 0,
+  },
+  {
+    id: 't_leaf',
+    parentId: 't_group',
+    kindId: K_LEAF,
+    name: 'Элементы',
+    mode: 'list_values',
+    listFieldId: F_LIST,
+    defaultOptionIds: [OPT_A],
+    presetFields: {},
+    sortOrder: 0,
+  },
+];
+
+const LABELS = new Map<string, string>([
+  [OPT_A, 'Элемент А'],
+  [OPT_B, 'Элемент Б'],
+]);
+
+function makeExisting(overrides: Partial<ProjectNode> & { id: string; name: string }): ProjectNode {
+  return {
+    parentId: null,
+    kindId: K_STAGE,
+    treeNodeId: null,
+    code: null,
+    customFields: {},
+    rollup: {
+      taskCount: 0,
+      doneCount: 0,
+      plannedMinutes: 0,
+      spentMinutes: 0,
+      nearestDeadline: null,
+      latestDeadline: null,
+    },
+    createdAt: '2026-12-08T10:00:00.000Z',
+    ...overrides,
+  };
+}
+
+describe('composition-model', () => {
+  it('инициализирует defaultOptionIds и разворачивает 4 режима в предпросмотр', () => {
+    const selection = initCompositionSelection(TREE);
+    expect(selection.listValues['t_leaf']).toEqual([OPT_A]);
+
+    const preview = buildCompositionPreview({
+      folderTree: TREE,
+      selection: {
+        ...selection,
+        checked: { t_stage: true },
+        rows: {
+          t_group: [
+            { id: 'r1', name: 'Блок 1', customFields: {} },
+            { id: 'r2', name: 'Блок 2', customFields: {} },
+          ],
+        },
+        listValues: { t_leaf: [OPT_A, OPT_B] },
+      },
+      existingNodes: [],
+      optionLabels: LABELS,
+    });
+
+    // Общее (always) + Этап 1 + 2 блока + по 2 листа в каждом блоке = 8 папок
+    expect(preview).toHaveLength(8);
+    expect(preview.map((p) => [p.name, p.depth, p.isAlways])).toEqual([
+      ['Общее', 0, true],
+      ['Этап 1', 0, false],
+      ['Блок 1', 1, false],
+      ['Элемент А', 2, false],
+      ['Элемент Б', 2, false],
+      ['Блок 2', 1, false],
+      ['Элемент А', 2, false],
+      ['Элемент Б', 2, false],
+    ]);
+
+    const input = previewToCompositionInput(preview);
+    expect(input.folders).toHaveLength(8);
+    expect(input.folders[3]?.customFields?.[F_LIST]).toBe(OPT_A);
+    expect(input.folders[3]?.optionId).toBe(OPT_A);
+  });
+
+  it('помечает существующие папки «уже есть» и поддерживает точечное удаление и добавление', () => {
+    const existing: ProjectNode[] = [
+      makeExisting({ id: 'n_always', name: 'Общее', treeNodeId: 't_always' }),
+      makeExisting({ id: 'n_stage', name: 'Этап 1', treeNodeId: 't_stage' }),
+      makeExisting({
+        id: 'n_b1',
+        parentId: 'n_stage',
+        kindId: K_GROUP,
+        name: 'Блок 1',
+        treeNodeId: 't_group',
+      }),
+      makeExisting({
+        id: 'n_opt_a',
+        parentId: 'n_b1',
+        kindId: K_LEAF,
+        name: 'Элемент А',
+        treeNodeId: 't_leaf',
+        customFields: { [F_LIST]: OPT_A },
+      }),
+    ];
+
+    const base = initCompositionSelection(TREE);
+    const preview = buildCompositionPreview({
+      folderTree: TREE,
+      selection: {
+        ...base,
+        checked: { t_stage: true },
+        rows: { t_group: [{ id: 'r1', name: 'Блок 1', customFields: {} }] },
+        listValues: { t_leaf: [OPT_A, OPT_B] },
+        // Точечно убираем Элемент Б и добавляем отдельную папку внутрь Блок 1
+        removedTempIds: ['n:n_b1/t_leaf:' + OPT_B],
+        extraFolders: [
+          {
+            tempId: 'extra_1',
+            parentTempId: 'n:n_stage/t_group:r1',
+            parentNodeId: null,
+            treeNodeId: 't_leaf',
+            kindId: K_LEAF,
+            name: 'Особая папка',
+            optionId: null,
+            customFields: {},
+          },
+        ],
+      },
+      existingNodes: existing,
+      optionLabels: LABELS,
+    });
+
+    const byName = new Map(preview.map((p) => [p.name, p]));
+    expect(byName.get('Общее')?.alreadyExists).toBe(true);
+    expect(byName.get('Этап 1')?.alreadyExists).toBe(true);
+    expect(byName.get('Блок 1')?.alreadyExists).toBe(true);
+    expect(byName.get('Элемент А')?.alreadyExists).toBe(true);
+    expect(byName.has('Элемент Б')).toBe(false);
+    expect(byName.get('Особая папка')?.alreadyExists).toBe(false);
+    expect(byName.get('Особая папка')?.parentNodeId).toBe('n_b1');
+  });
+});

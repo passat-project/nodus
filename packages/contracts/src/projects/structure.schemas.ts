@@ -9,6 +9,7 @@ import {
 } from '../custom-fields/custom-field-values.js';
 import { folderIndicatorValuesSchema } from './folder-indicator.schemas.js';
 import { nodeKindListSchema } from './node-kind.schemas.js';
+import { projectFolderTreeSchema } from './folder-tree.schemas.js';
 
 /**
  * Контракты структуры проекта (#467, ADR-0030 + «Дополнение (#467)»):
@@ -96,6 +97,8 @@ export const projectStructureResponseSchema = z.object({
   nodes: z.array(projectNodeSchema),
   kinds: nodeKindListSchema,
   customFieldRefs: z.array(customFieldRefSchema),
+  /** Копия дерева папок проекта (#468): если собрано — действует как закон создания/переноса. */
+  folderTree: projectFolderTreeSchema.nullable().optional(),
 });
 
 export type ProjectStructureResponse = z.infer<typeof projectStructureResponseSchema>;

@@ -28,6 +28,7 @@ import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
 import { useUpdateProjectType } from '../api/project-catalog-mutations.js';
 import { kindIdsAfterToggle, visibleTypeKinds } from '../lib/project-type-summary.js';
 import { kindRowSummary } from '../node-kinds/components/node-kind-summary.js';
+import { FolderTreeBuilder } from './folder-tree/folder-tree-builder.js';
 
 const VIEW_KEY = 'processes.type-kinds';
 
@@ -58,6 +59,11 @@ export function ProjectTypeKindsTab({
   const allowed = allowedNodeKinds(type.kindIds, visible);
   const allowedIds = allowed.map((kind) => kind.id);
   const [pickerOpen, setPickerOpen] = useState(false);
+  /** Вкладка: по умолчанию открывается конструктор дерева папок (#468); при пустом дереве
+   *  можно переключиться на свободный список разрешённых типов папок. */
+  const hasTree = (type.folderTree?.length ?? 0) > 0;
+  const [viewMode, setViewMode] = useState<'tree' | 'list'>(() => (hasTree ? 'tree' : 'list'));
+  const activeMode = hasTree ? 'tree' : viewMode;
 
   const boundWorks = [...(tasks.data ?? []), ...(letters.data ?? [])].filter((item) => {
     const scope = typeConfigOf(item).creation;
@@ -109,72 +115,99 @@ export function ProjectTypeKindsTab({
 
   return (
     <div className="@container relative flex h-full min-h-0 flex-col">
-      <CardTabToolbar>
-        <ListToolbar
-          className="min-w-0 flex-1 px-0"
-          toolbar={toolbar}
-          defs={[] as FilterFieldDef<NodeKind>[]}
-          left={
-            canSetup ? (
-              <Button onClick={() => setPickerOpen(true)}>
-                <Plus data-icon="inline-start" />
-                {ui.automation.entry.connectFolderKind}
-              </Button>
-            ) : null
-          }
-          right={
-            <ListToolbarSummary>
-              {ui.automation.entry.connectedSummary.replace('{count}', String(allowed.length))}
-            </ListToolbarSummary>
-          }
-        />
-      </CardTabToolbar>
+      {!hasTree ? (
+        <div className="flex shrink-0 items-center gap-1 border-b border-border/70 bg-muted/20 px-4 py-1.5">
+          <Button
+            type="button"
+            variant={activeMode === 'tree' ? 'secondary' : 'ghost'}
+            size="sm"
+            onClick={() => setViewMode('tree')}
+          >
+            {ui.projectScheme.tree.treeTitle}
+          </Button>
+          <Button
+            type="button"
+            variant={activeMode === 'list' ? 'secondary' : 'ghost'}
+            size="sm"
+            onClick={() => setViewMode('list')}
+          >
+            {ui.projects.schemasKinds}
+          </Button>
+        </div>
+      ) : null}
 
-      <EntityCardList
-        items={rows}
-        itemKey={(kind) => kind.id}
-        label={ui.projects.schemasKinds}
-        emptyTitle={q ? ui.automation.entry.searchEmpty : ui.automation.entry.connectedEmpty}
-        onOpen={(kind) => openSettings({ kind: 'node-kind', id: kind.id })}
-        icon={(kind) => (
-          <NodeKindTile icon={kind.icon} color={kind.color} className="size-7 rounded-md" />
-        )}
-        title={(kind) => kind.name}
-        badges={(kind) =>
-          kind.archivedAt !== null ? (
-            <NodeChip tone="muted" className="shrink-0">
-              {ui.projects.schemasKindArchived}
-            </NodeChip>
-          ) : null
-        }
-        subtitle={(kind) => kindRowSummary(kind)}
-        rowMenu={(kind) => [
-          {
-            id: 'settings',
-            label: ui.automation.menuSettingsType,
-            onSelect: () => openSettings({ kind: 'node-kind', id: kind.id }),
-          },
-          ...(canSetup
-            ? [
-                {
-                  id: 'disconnect',
-                  label: ui.automation.entry.disconnect,
-                  onSelect: () => toggle(kind.id, false),
-                },
-              ]
-            : []),
-        ]}
-      />
+      {activeMode === 'tree' ? (
+        <FolderTreeBuilder type={type} kinds={visible} canSetup={canSetup} />
+      ) : (
+        <>
+          <CardTabToolbar>
+            <ListToolbar
+              className="min-w-0 flex-1 px-0"
+              toolbar={toolbar}
+              defs={[] as FilterFieldDef<NodeKind>[]}
+              left={
+                canSetup ? (
+                  <Button onClick={() => setPickerOpen(true)}>
+                    <Plus data-icon="inline-start" />
+                    {ui.automation.entry.connectFolderKind}
+                  </Button>
+                ) : null
+              }
+              right={
+                <ListToolbarSummary>
+                  {ui.automation.entry.connectedSummary.replace('{count}', String(allowed.length))}
+                </ListToolbarSummary>
+              }
+            />
+          </CardTabToolbar>
 
-      <CatalogPicker
-        title={ui.automation.entry.connectFolderKind}
-        groups={[{ id: 'kind', label: ui.automation.entry.groups.folder, items: connectable }]}
-        open={pickerOpen}
-        onClose={() => setPickerOpen(false)}
-        onConnect={(ids) => {
-          for (const id of ids) toggle(id, true);
-        }}
-      />
+          <EntityCardList
+            items={rows}
+            itemKey={(kind) => kind.id}
+            label={ui.projects.schemasKinds}
+            emptyTitle={q ? ui.automation.entry.searchEmpty : ui.automation.entry.connectedEmpty}
+            onOpen={(kind) => openSettings({ kind: 'node-kind', id: kind.id })}
+            icon={(kind) => (
+              <NodeKindTile icon={kind.icon} color={kind.color} className="size-7 rounded-md" />
+            )}
+            title={(kind) => kind.name}
+            badges={(kind) =>
+              kind.archivedAt !== null ? (
+                <NodeChip tone="muted" className="shrink-0">
+                  {ui.projects.schemasKindArchived}
+                </NodeChip>
+              ) : null
+            }
+            subtitle={(kind) => kindRowSummary(kind)}
+            rowMenu={(kind) => [
+              {
+                id: 'settings',
+                label: ui.automation.menuSettingsType,
+                onSelect: () => openSettings({ kind: 'node-kind', id: kind.id }),
+              },
+              ...(canSetup
+                ? [
+                    {
+                      id: 'disconnect',
+                      label: ui.automation.entry.disconnect,
+                      onSelect: () => toggle(kind.id, false),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+
+          <CatalogPicker
+            title={ui.automation.entry.connectFolderKind}
+            groups={[{ id: 'kind', label: ui.automation.entry.groups.folder, items: connectable }]}
+            open={pickerOpen}
+            onClose={() => setPickerOpen(false)}
+            onConnect={(ids) => {
+              for (const id of ids) toggle(id, true);
+            }}
+          />
+        </>
+      )}
 
       {canSetup && canManageWorkflows && boundWorks.length > 0 ? (
         <div className="shrink-0 px-6 pb-3">

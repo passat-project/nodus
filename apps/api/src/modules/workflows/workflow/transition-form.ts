@@ -23,6 +23,7 @@ const DECOR_KEYS: Record<string, readonly string[]> = {
   heading: ['kind', 'id', 'text'],
   note: ['kind', 'id', 'text'],
   gap: ['kind', 'id'],
+  page_break: ['kind', 'id', 'text'],
 };
 
 function pick(source: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
@@ -139,6 +140,11 @@ export function checkFormInput(
         allowed.add('comment');
         if (section.required && !input.comment?.trim()) missing.push('comment');
         break;
+      case 'project_composition':
+        allowed.add('projectComposition');
+        break;
+      case 'page_break':
+        break;
     }
   }
 
@@ -167,6 +173,9 @@ export function checkFormInput(
   if (input.deliveryMail && !allowed.has('deliveryMail')) unexpected.push('deliveryMail');
   if (input.deliveryOther && !allowed.has('deliveryOther')) unexpected.push('deliveryOther');
   if (input.confirmActor && !allowed.has('confirmActor')) unexpected.push('confirmActor');
+  if (input.projectComposition && !allowed.has('projectComposition')) {
+    unexpected.push('projectComposition');
+  }
 
   return { missing, unexpected };
 }

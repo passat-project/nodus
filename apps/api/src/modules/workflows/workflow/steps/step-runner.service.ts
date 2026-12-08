@@ -3,6 +3,7 @@ import {
   STEP_LIMITS,
   isCatalogStep,
   type CatalogStep,
+  type ProjectCompositionInput,
   type RecordSelection,
   type StepFailureReason,
   type StepFieldWrite,
@@ -46,6 +47,7 @@ import {
   guardStepRecord,
 } from './step-runner.helpers.js';
 import {
+  runCreateFoldersFromTreeStep,
   runForEachStep,
   runLinkRecordsStep,
   runSetFieldsStep,
@@ -105,6 +107,8 @@ export interface StepRunContext {
   eventRecord?: { kind: 'task'; id: string };
   /** Окно дозаполнения шагов создания задач (#436) — только у нажатой кнопки. */
   inputs?: Readonly<Record<string, CreateTasksInput>>;
+  /** Ввод элемента формы «Состав проекта» (#468) — только у кнопок проекта. */
+  projectComposition?: ProjectCompositionInput;
   transition: StepTransitionFn;
 }
 
@@ -223,8 +227,7 @@ export class StepRunner {
           return [created];
         }
         case 'create_folders_from_tree':
-          // Исполняется модулем проектов из ввода окна `projectComposition` (подключается в #468).
-          return [{ step: path, kind: step.kind, skipped: true, records: [] }];
+          return [await runCreateFoldersFromTreeStep(this.targets, tx, step.kind, path, ctx)];
         case 'add_registry_row':
         case 'update_registry_row':
         case 'delete_registry_row':

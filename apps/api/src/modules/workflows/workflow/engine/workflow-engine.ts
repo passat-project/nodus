@@ -372,6 +372,7 @@ export class WorkflowEngine implements WorkflowEnginePort {
         opts.automation?.depth ?? 0,
         opts.automation ? undefined : opts.form?.steps,
         opts.automation?.chain,
+        opts.automation ? undefined : opts.form?.projectComposition,
       );
     }
     return {

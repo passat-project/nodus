@@ -43,6 +43,8 @@ export function row(overrides: Record<string, unknown> = {}): ProjectRow {
     stageId: STAGE,
     systemState: 'backlog',
     stateChangedAt: new Date('2026-10-01T10:00:00.000Z'),
+    folderTreeJson: null,
+    schemeJson: {},
     portfolioId: null,
     clientId: null,
     managerId: CREATOR,

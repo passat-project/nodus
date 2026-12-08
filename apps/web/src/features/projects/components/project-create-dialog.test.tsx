@@ -86,6 +86,7 @@ vi.mock('../../../shared/auth-store.js', () => ({
 }));
 
 vi.mock('../../../shared/api/projects-list.js', () => ({
+  projectsKeys: { all: ['projects'] as const },
   useProjectTypes: () => ({ data: typesData, isLoading: false }),
   useProjectGroups: () => ({ data: [] }),
 }));

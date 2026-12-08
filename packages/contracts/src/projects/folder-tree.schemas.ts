@@ -108,6 +108,13 @@ export function isFolderTreeActive(
   return Array.isArray(tree) && tree.length > 0;
 }
 
+/** Толерантное чтение дерева папок из JSONB (`null` — дерево не собрано). */
+export function projectFolderTreeOf(raw: unknown): ProjectFolderTree | null {
+  if (raw === null || raw === undefined) return null;
+  const parsed = projectFolderTreeSchema.safeParse(raw);
+  return parsed.success && parsed.data.length > 0 ? parsed.data : null;
+}
+
 /** Возвращает уникальные id типов папок, присутствующие в дереве. */
 export function allowedKindIdsFromTree(tree: readonly FolderTreeNode[]): string[] {
   return [...new Set(tree.map((node) => node.kindId))];
@@ -267,8 +274,38 @@ export const projectCompositionWorkOverrideSchema = z
     /** Выбранный в форме крайний срок задачи (UTC ISO 8601). */
     deadline: z.iso.datetime().nullable().optional(),
   })
-  .strict();
+  .strict()
+  .refine((v) => !(v.folderNodeId && v.folderTempId), {
+    message: 'cannot specify both folderNodeId and folderTempId',
+  });
 export type ProjectCompositionWorkOverride = z.infer<typeof projectCompositionWorkOverrideSchema>;
+
+/** Проверяет уникальность `tempId` и отсутствие циклов `parentTempId` во вводе состава папок. */
+export function validateCompositionFolders(
+  folders: readonly ProjectCompositionFolderItem[],
+): string | null {
+  const byTempId = new Map<string, ProjectCompositionFolderItem>();
+  for (const folder of folders) {
+    if (byTempId.has(folder.tempId)) return `duplicate tempId: ${folder.tempId}`;
+    byTempId.set(folder.tempId, folder);
+  }
+  // 0 = не посещён, 1 = в стеке, 2 = проверен.
+  const state = new Map<string, number>();
+  for (const folder of folders) {
+    let curr: string | null | undefined = folder.tempId;
+    const trail: string[] = [];
+    while (curr && byTempId.has(curr)) {
+      const s = state.get(curr) ?? 0;
+      if (s === 1) return `cycle in parentTempId: ${curr}`;
+      if (s === 2) break;
+      state.set(curr, 1);
+      trail.push(curr);
+      curr = byTempId.get(curr)?.parentTempId;
+    }
+    for (const id of trail) state.set(id, 2);
+  }
+  return null;
+}
 
 /** Ввод элемента «Состав проекта» в создании проекта или окне кнопки проекта. */
 export const projectCompositionInputSchema = z
@@ -281,17 +318,9 @@ export const projectCompositionInputSchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
-    const seen = new Set<string>();
-    for (const folder of data.folders) {
-      if (seen.has(folder.tempId)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['folders'],
-          message: `duplicate tempId: ${folder.tempId}`,
-        });
-        return;
-      }
-      seen.add(folder.tempId);
+    const issue = validateCompositionFolders(data.folders);
+    if (issue) {
+      ctx.addIssue({ code: 'custom', path: ['folders'], message: issue });
     }
   });
 export type ProjectCompositionInput = z.infer<typeof projectCompositionInputSchema>;

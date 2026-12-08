@@ -5,6 +5,7 @@ import {
   NODE_LIMITS,
   PROJECT_EVENTS,
   nodeFormKey,
+  projectFolderTreeOf,
   type AuthUser,
   type CreateProjectNodeBody,
   type CustomFieldValues,
@@ -30,17 +31,22 @@ import {
 } from '../tasks/ports/task-project-reader.port.js';
 import { NodeFormPolicy } from './node-form.policy.js';
 import { loadForStructureManage } from './project-structure.access.js';
-import { assertKindAlive, assertParent, kindOf } from './project-structure.guards.js';
+import {
+  assertKindAlive,
+  assertParent,
+  assertTreePlacement,
+  kindOf,
+} from './project-structure.guards.js';
+import { ProjectCompositionService } from './project-composition.service.js';
 import { nodeToDto } from './project-structure.mapper.js';
 import { assertNodeCellsWritable } from './project-structure-formulas.js';
-import { eventValue, valuesOf } from './project-structure.values.js';
+import { eventValue, nodeCodeOf, nodeNumberTarget, valuesOf } from './project-structure.values.js';
 import { ProjectFormulaEvents } from './project-formula-events.js';
 import {
   NUMBER_ISSUE,
   numberingFailureException,
   type NumberIssue,
 } from '../custom-fields/ports/number-issue.port.js';
-import type { NumberTarget } from '../custom-fields/ports/number-host.port.js';
 import { ProjectFormulaRecalcService } from './project-formula-recalc.service.js';
 import { FolderIndicatorHydratorService } from './indicators/folder-indicator-hydrator.service.js';
 import { FolderIndicatorRecalcService } from './indicators/folder-indicator-recalc.service.js';
@@ -88,12 +94,13 @@ export class ProjectStructureService {
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
     @Optional() private readonly indicatorHydrator?: FolderIndicatorHydratorService,
     @Optional() private readonly indicatorRecalc?: FolderIndicatorRecalcService,
+    @Optional() private readonly composition?: ProjectCompositionService,
   ) {}
 
   /** GET /projects/:id/structure: папки (плоско, по order) + rollups + виды +
    *  ссылки значений одной пачкой (О2). */
   async structure(user: AuthUser, projectId: string): Promise<ProjectStructureResponse> {
-    await this.projects.assertVisible(user, projectId);
+    const projectRow = await this.projects.assertVisible(user, projectId);
     const [rows, rollups, kinds] = await Promise.all([
       this.nodes.listByProject(projectId),
       this.taskReader.nodeRollups(projectId, user),
@@ -135,6 +142,7 @@ export class ProjectStructureService {
       ),
       kinds: safeKinds,
       customFieldRefs,
+      folderTree: projectFolderTreeOf(projectRow.folderTreeJson),
     };
   }
 
@@ -146,6 +154,7 @@ export class ProjectStructureService {
     const created = await this.createMany(user, projectId, {
       parentId: body.parentId ?? null,
       kindId: body.kindId,
+      treeNodeId: body.treeNodeId ?? null,
       names: [body.name],
       code: body.code,
       customFields: body.customFields,
@@ -163,6 +172,7 @@ export class ProjectStructureService {
     body: {
       parentId: string | null;
       kindId: string;
+      treeNodeId?: string | null;
       names: string[];
       code?: string;
       customFields?: CustomFieldValues;
@@ -180,6 +190,15 @@ export class ProjectStructureService {
       const tree = await this.nodes.listByProject(projectId, tx);
       const kind = await assertKindAlive(this.kinds, this.types, tx, locked.typeId, body.kindId);
       const parent = assertParent(tree, body.parentId);
+      const parentRow = parent ? (tree.find((entry) => entry.id === parent.id) ?? null) : null;
+      // Закон создания по дереву папок проекта (#468 п.3).
+      const folderTree = projectFolderTreeOf(lockedRow?.folderTreeJson);
+      const resolvedTreeNodeId = assertTreePlacement(
+        folderTree,
+        parentRow,
+        kind.id,
+        body.treeNodeId,
+      );
       if (body.names.length > NODE_LIMITS.nodesPerProject - tree.length) {
         throw limitError('nodes_per_project', NODE_LIMITS.nodesPerProject);
       }
@@ -199,7 +218,7 @@ export class ProjectStructureService {
       );
       // Счётчики «при создании» (#630): место пачки — общий родитель; нет
       // места — 409 до создания, номера не тратятся.
-      const target = this.nodeNumberTarget(
+      const target = nodeNumberTarget(
         { ...project, typeId: locked.typeId },
         tree,
         parent?.id ?? null,
@@ -221,6 +240,7 @@ export class ProjectStructureService {
           projectId,
           parentId: parent?.id ?? null,
           kindId: kind.id,
+          treeNodeId: resolvedTreeNodeId,
           name,
           order: orderKeyFor(orders, null, 'end'),
           customFields: values as Prisma.InputJsonValue,
@@ -261,6 +281,17 @@ export class ProjectStructureService {
           },
           { ...meta, aggregateId: node.id },
         );
+        // Автосоздание дочерних папок с режимом «Всегда» (#468 «Правила»).
+        if (resolvedTreeNodeId && this.composition) {
+          await this.composition.createAlwaysChildrenInTx(
+            tx,
+            user,
+            projectId,
+            folderTree,
+            node.id,
+            resolvedTreeNodeId,
+          );
+        }
       }
       // Формульное состояние новых папок — сразу в DTO: иначе карточка
       // показывает формулу типа, но остаётся редактируемой до перезагрузки.
@@ -305,9 +336,18 @@ export class ProjectStructureService {
       const kind = kindChanged
         ? await assertKindAlive(this.kinds, this.types, tx, locked.typeId, body.kindId!)
         : await kindOf(this.kinds, tx, node.kindId);
+      let nextTreeNodeId: string | null | undefined;
+      if (kindChanged && node.treeNodeId) {
+        const folderTree = projectFolderTreeOf(lockedRow?.folderTreeJson);
+        const parentRow = node.parentId
+          ? (tree.find((entry) => entry.id === node.parentId) ?? null)
+          : null;
+        nextTreeNodeId = assertTreePlacement(folderTree, parentRow, kind.id);
+      }
       const patch: {
         name?: string;
         kindId?: string;
+        treeNodeId?: string | null;
         customFields?: Prisma.InputJsonValue;
       } = {};
       let numberPlan: Awaited<ReturnType<NumberIssue['planOnCreate']>> | null = null;
@@ -324,7 +364,7 @@ export class ProjectStructureService {
         };
         numberPlan = await this.numberIssue.planOnCreate(
           tx,
-          this.nodeNumberTarget(
+          nodeNumberTarget(
             { ...project, typeId: locked.typeId },
             tree,
             node.parentId,
@@ -366,6 +406,7 @@ export class ProjectStructureService {
       }
       if (kindChanged) {
         patch.kindId = kind.id;
+        if (nextTreeNodeId !== undefined) patch.treeNodeId = nextTreeNodeId;
         fields.push('kindId');
       }
       if (numberPlan?.ok) {
@@ -484,52 +525,4 @@ export class ProjectStructureService {
       );
     });
   }
-
-  /** Место счётчика папки (#630): предки, проект, портфель, значения. */
-  private nodeNumberTarget(
-    project: { id: string; typeId: string; portfolioId: string | null; customFields: unknown },
-    tree: readonly ProjectNodeRow[],
-    parentId: string | null,
-    kindId: string,
-    values: Record<string, unknown>,
-  ): NumberTarget {
-    const byId = new Map(tree.map((node) => [node.id, node]));
-    const chain: ProjectNodeRow[] = [];
-    let current = parentId ? byId.get(parentId) : undefined;
-    while (current) {
-      chain.push(current);
-      current = current.parentId ? byId.get(current.parentId) : undefined;
-    }
-    const projectValues =
-      project.customFields !== null && typeof project.customFields === 'object'
-        ? (project.customFields as Record<string, unknown>)
-        : {};
-    return {
-      host: 'node',
-      typeId: kindId,
-      folders: chain.map((node) => ({ id: node.id, kindId: node.kindId })),
-      projectId: project.id,
-      portfolioId: project.portfolioId,
-      projectTypeId: project.typeId,
-      parentTaskId: null,
-      sources: {
-        self: values,
-        project: projectValues,
-        folders: chain.map((node) => ({
-          kindId: node.kindId,
-          values:
-            node.customFields !== null && typeof node.customFields === 'object'
-              ? (node.customFields as Record<string, unknown>)
-              : {},
-        })),
-      },
-    };
-  }
-}
-
-/** Код папки из значений атрибутов (системный «Код», Р9 #631). */
-function nodeCodeOf(customFields: Prisma.InputJsonValue | undefined): string | null {
-  if (customFields === null || typeof customFields !== 'object') return null;
-  const value = (customFields as Record<string, unknown>)[SYSTEM_FIELD_IDS.nodeCode];
-  return typeof value === 'string' && value !== '' ? value : null;
 }

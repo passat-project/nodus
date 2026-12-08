@@ -1,4 +1,11 @@
-import { ErrorCode, kindAllowedByType, type NodeKind } from '@nodus/contracts';
+import {
+  allowedChildTreeNodes,
+  ErrorCode,
+  isTreePlacementAllowed,
+  kindAllowedByType,
+  type NodeKind,
+  type ProjectFolderTree,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../core/database/transaction-runner.js';
 import { DomainException } from '../../core/errors/domain-exception.js';
@@ -65,4 +72,80 @@ export function assertParent(
   const parent = tree.find((entry) => entry.id === parentId);
   if (!parent) throw nodeInvalid(parentId);
   return parent;
+}
+
+/**
+ * Закон создания папок по дереву типа/проекта (#468 п.3):
+ * - Если дерево не собрано (`null` или пусто) — прежний свободный порядок, возвращает `null`.
+ * - Если родительская папка создана до появления дерева (`parent.treeNodeId === null`) —
+ *   под ней действует прежний свободный порядок, возвращает `null`.
+ * - Иначе папка обязана попасть в разрешённый узел дерева (либо явно переданный
+ *   `requestedTreeNodeId`, либо первый подходящий по `kindId`), иначе 422 `PROJECT_TREE_PLACEMENT_FORBIDDEN`.
+ */
+export function assertTreePlacement(
+  folderTree: ProjectFolderTree | null,
+  parent: { id: string; treeNodeId?: string | null } | null,
+  kindId: string,
+  requestedTreeNodeId?: string | null,
+): string | null {
+  if (!folderTree || folderTree.length === 0) return null;
+  if (parent !== null && !parent.treeNodeId) return null;
+  const parentTreeNodeId = parent?.treeNodeId ?? null;
+  const allowed = allowedChildTreeNodes(folderTree, parentTreeNodeId);
+  if (requestedTreeNodeId) {
+    const match = allowed.find((n) => n.id === requestedTreeNodeId && n.kindId === kindId);
+    if (!match) {
+      throw new DomainException(
+        ErrorCode.PROJECT_TREE_PLACEMENT_FORBIDDEN,
+        'Folder placement is forbidden by project folder tree',
+        { parentTreeNodeId, kindId, treeNodeId: requestedTreeNodeId },
+      );
+    }
+    return match.id;
+  }
+  const byKind = allowed.find((n) => n.kindId === kindId);
+  if (!byKind) {
+    throw new DomainException(
+      ErrorCode.PROJECT_TREE_PLACEMENT_FORBIDDEN,
+      'Folder placement is forbidden by project folder tree',
+      { parentTreeNodeId, kindId },
+    );
+  }
+  return byKind.id;
+}
+
+/**
+ * Закон переноса папки по дереву проекта (#468 п.3):
+ * - Папки без `treeNodeId` (созданные до появления дерева) не блокируются.
+ * - Если у проекта собрано дерево и целевой родитель — корень или папка с `treeNodeId`,
+ *   проверяем допустимость размещения и возвращаем актуальный `treeNodeId` в новой ветке.
+ */
+export function assertTreeMove(
+  folderTree: ProjectFolderTree | null,
+  node: { id: string; kindId: string; treeNodeId?: string | null },
+  targetParent: { id: string; treeNodeId?: string | null } | null,
+): string | null | undefined {
+  if (!folderTree || folderTree.length === 0) return undefined;
+  if (!node.treeNodeId) return undefined;
+  if (targetParent !== null && !targetParent.treeNodeId) return undefined;
+  const parentTreeNodeId = targetParent?.treeNodeId ?? null;
+  // Сначала проверяем точное совпадение узла (перенос внутри одного вида родителя).
+  const exact = isTreePlacementAllowed({
+    tree: folderTree,
+    parentTreeNodeId,
+    childTreeNodeId: node.treeNodeId,
+    childKindId: node.kindId,
+  });
+  if (exact.ok) return exact.matchedNodeId;
+  // Иначе ищем разрешённый узел того же типа папки в новом месте.
+  const allowed = allowedChildTreeNodes(folderTree, parentTreeNodeId);
+  const match = allowed.find((n) => n.kindId === node.kindId);
+  if (!match) {
+    throw new DomainException(
+      ErrorCode.PROJECT_TREE_PLACEMENT_FORBIDDEN,
+      'Folder move target is forbidden by project folder tree',
+      { nodeId: node.id, parentTreeNodeId, kindId: node.kindId },
+    );
+  }
+  return match.id;
 }

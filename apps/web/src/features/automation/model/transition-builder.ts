@@ -65,12 +65,17 @@ export function transitionField(key: string): BuilderField<TransitionExtra> {
 
 /** Блок окна по умолчанию: те же значения, что у прежнего раздела. */
 export function transitionBlock(kind: TransitionFormSectionKind): BuilderBlock<TransitionExtra> {
+  const base = defaultWindowSection(kind);
   return {
     kind: 'block',
     block: kind,
+    ...(base.kind === 'page_break' ? { id: base.id } : {}),
     label: null,
     hint: null,
-    extra: blockExtra(defaultWindowSection(kind)),
+    extra: {
+      ...blockExtra(base),
+      ...(base.kind === 'page_break' ? { decorId: base.id } : {}),
+    },
   };
 }
 
@@ -163,6 +168,7 @@ export function transitionToBuilder(form: Form, rules?: Rules): BuilderValue<Tra
     .map((entry): BuilderBlock<TransitionExtra> => ({
       kind: 'block',
       block: entry.kind,
+      ...(entry.kind === 'page_break' ? { id: entry.id } : {}),
       label: entry.label ?? null,
       hint: 'hint' in entry ? (entry.hint ?? null) : null,
       extra: {

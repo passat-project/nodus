@@ -183,6 +183,8 @@ export async function executeWorkflowAction(
       { kind: 'button', buttonKind: 'action', id: action.id, name: action.name },
       0,
       opts.form?.steps,
+      undefined,
+      opts.form?.projectComposition,
     );
   }
   const adminBypass =

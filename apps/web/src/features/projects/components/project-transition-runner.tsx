@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import type {
   CustomFieldDefinition,
+  ProjectCompositionInput,
   ProjectDetail,
   TransitionBlockReason,
   WorkflowAction,
@@ -9,6 +10,7 @@ import type {
 import { ErrorCode, ui } from '@nodus/contracts';
 
 import { ApiError } from '../../../shared/api-client.js';
+import { useProjectTypes } from '../../../shared/api/projects-list.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import {
   BlockedTransitionDialog,
@@ -23,10 +25,13 @@ import type {
   TransitionWindowContext,
   TransitionWindowError,
 } from '../../../shared/workflow/transition-window/window-context.js';
+import type { RenderWindowSection } from '../../../shared/workflow/transition-window/window-sections.js';
 import {
   useExecuteProjectTransition,
   usePressProjectAction,
 } from '../api/project-transitions-api.js';
+import { useProjectStructure } from '../structure/api/structure-api.js';
+import { ProjectCompositionField } from './composition/project-composition-field.js';
 
 /** Контекст окна перехода/действия для карточки проекта (#856):
  *  описание, крайний срок `endDate` и атрибуты проекта (`module = 'project'`). */
@@ -90,6 +95,56 @@ function actionWindowSourceOf(action: WorkflowAction): WindowSource {
   };
 }
 
+/** Хост раздела «Состав проекта» внутри окна кнопки проекта (#468):
+ *  лениво загружает структуру проекта (дерево и существующие папки для пометки «уже есть»). */
+function ProjectCompositionSectionHost({
+  projectId,
+  typeId,
+  disabled,
+  onChange,
+}: {
+  projectId: string;
+  typeId: string | undefined;
+  disabled: boolean;
+  onChange: (value: ProjectCompositionInput | null) => void;
+}) {
+  const structure = useProjectStructure(projectId);
+  const projectTypes = useProjectTypes(true);
+  const folderTree =
+    structure.data?.folderTree ??
+    projectTypes.data?.find((type) => type.id === typeId)?.folderTree ??
+    null;
+  const handleChange = useCallback(
+    (input: ProjectCompositionInput) => {
+      onChange(input.folders.length > 0 ? input : null);
+    },
+    [onChange],
+  );
+  return (
+    <ProjectCompositionField
+      folderTree={folderTree}
+      existingNodes={structure.data?.nodes ?? []}
+      disabled={disabled}
+      onChange={handleChange}
+    />
+  );
+}
+
+/** Создаёт обработчик `renderSection` для окон переходов/действий проекта (#468). */
+function projectSectionRenderer(project: ProjectDetail): RenderWindowSection {
+  return (section, ctl) => {
+    if (section.kind !== 'project_composition') return undefined;
+    return (
+      <ProjectCompositionSectionHost
+        projectId={project.id}
+        typeId={project.type?.id}
+        disabled={ctl.disabled}
+        onChange={ctl.setProjectComposition}
+      />
+    );
+  };
+}
+
 /** Контекст детализации проверок проекта (названия незаполненных полей и записи-нарушители). */
 function projectGateHostOf(definitions: readonly CustomFieldDefinition[]): GateDetailsHost {
   return {
@@ -110,6 +165,7 @@ export function useProjectTransitionRunner(project: ProjectDetail) {
   const [open, setOpen] = useState<WorkflowTransition | null>(null);
   const [blocked, setBlocked] = useState<WorkflowTransition | null>(null);
   const gate = useMemo(() => projectGateHostOf(definitions), [definitions]);
+  const renderSection = useMemo(() => projectSectionRenderer(project), [project]);
 
   const close = () => {
     setOpen(null);
@@ -154,6 +210,7 @@ export function useProjectTransitionRunner(project: ProjectDetail) {
           transition={open}
           context={projectWindowContextOf(project, definitions)}
           gate={gate}
+          renderSection={renderSection}
           submitting={execute.isPending}
           error={toProjectWindowError(execute.error)}
           onCancel={close}
@@ -194,6 +251,7 @@ export function useProjectActionRunner(project: ProjectDetail) {
   const [open, setOpen] = useState<WorkflowAction | null>(null);
   const [blocked, setBlocked] = useState<WorkflowAction | null>(null);
   const gate = useMemo(() => projectGateHostOf(definitions), [definitions]);
+  const renderSection = useMemo(() => projectSectionRenderer(project), [project]);
 
   const close = () => {
     setOpen(null);
@@ -226,6 +284,7 @@ export function useProjectActionRunner(project: ProjectDetail) {
           transition={actionWindowSourceOf(open)}
           context={projectWindowContextOf(project, definitions)}
           gate={gate}
+          renderSection={renderSection}
           submitting={press.isPending}
           {...(open.stepInputs?.some((d) => d.form !== null || d.rows)
             ? {}

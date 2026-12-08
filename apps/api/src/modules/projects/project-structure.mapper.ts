@@ -48,6 +48,7 @@ export function nodeToDto(
     id: row.id,
     parentId: row.parentId,
     kindId: row.kindId,
+    treeNodeId: row.treeNodeId ?? null,
     name: row.name,
     ...(displayTitle !== undefined ? { displayTitle } : {}),
     code,
