@@ -11,6 +11,7 @@ import {
 import {
   buildFolderKindAndAncestorFilterDefs,
   collectAncestorRowNames,
+  collectTaskFolderRowNames,
 } from './folder-ancestor-helpers.js';
 
 /** Фабрика вида папки для тестов фильтров предков. */
@@ -128,5 +129,16 @@ describe('folder-ancestor-helpers (#469)', () => {
     expect(names.size).toBe(3);
 
     expect(collectAncestorRowNames(undefined, []).size).toBe(0);
+  });
+
+  it('collectTaskFolderRowNames собирает имена папок для группировки задач по folder', () => {
+    const names = collectTaskFolderRowNames([
+      { id: 'n-1', name: 'АР1', displayTitle: 'АР1 · Изм. 1' },
+      { id: 'n-2', name: 'КЖ1', displayTitle: null },
+    ]);
+    expect(names.get('n-1')).toBe('АР1 · Изм. 1');
+    expect(names.get('n-2')).toBe('КЖ1');
+    expect(names.size).toBe(2);
+    expect(collectTaskFolderRowNames(undefined).size).toBe(0);
   });
 });

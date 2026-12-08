@@ -13,7 +13,10 @@ import { useCustomFieldFilterDefs } from '../custom-fields/filter-defs.js';
 import { customFieldValuesOf, useCustomFieldDefinitions } from '../custom-fields/queries.js';
 import { openCardViaBridge } from '../lib/card-bridge.js';
 import { DataTable } from '../views/data-table.js';
-import { collectAncestorRowNames } from '../views/folder-ancestor-helpers.js';
+import {
+  collectAncestorRowNames,
+  collectTaskFolderRowNames,
+} from '../views/folder-ancestor-helpers.js';
 import { useFolderTableFields } from '../views/folder-table-fields.js';
 import { useLetterFilterDefs } from '../views/letter-filter-fields.js';
 import { useLetterTableFields } from '../views/letter-table-fields.js';
@@ -66,7 +69,12 @@ export function ScopedTasksTable({
   });
   const fields = useTaskTableFields({ projectVisible: false });
   const { data: definitions } = useCustomFieldDefinitions('task');
-  const labeler = useGroupKeyLabeler('task', definitions);
+  const { data: structure } = useProjectStructure(projectId ?? undefined);
+  const folderRowNames = useMemo(
+    () => collectTaskFolderRowNames(structure?.nodes),
+    [structure?.nodes],
+  );
+  const labeler = useGroupKeyLabeler('task', definitions, { rowNames: folderRowNames });
 
   return (
     <DataTable

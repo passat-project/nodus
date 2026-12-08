@@ -64,3 +64,15 @@ export function collectAncestorRowNames(
   }
   return names;
 }
+
+/**
+ * Собирает карту `nodeId → displayTitle/name` папок проекта для подписей заголовков групп
+ * задач при серверной группировке по полю `folder` (вкладка «Сметы» и др., #638).
+ */
+export function collectTaskFolderRowNames(
+  structureNodes: readonly { id: string; name: string; displayTitle?: string | null }[] | undefined,
+): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const node of structureNodes ?? []) names.set(node.id, node.displayTitle || node.name);
+  return names;
+}

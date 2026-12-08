@@ -10,7 +10,10 @@ import {
 } from '../../../shared/custom-fields/queries.js';
 import { useCustomFieldFilterDefs } from '../../../shared/custom-fields/filter-defs.js';
 import { DataTable } from '../../../shared/views/data-table.js';
-import { collectAncestorRowNames } from '../../../shared/views/folder-ancestor-helpers.js';
+import {
+  collectAncestorRowNames,
+  collectTaskFolderRowNames,
+} from '../../../shared/views/folder-ancestor-helpers.js';
 import { useFolderTableFields } from '../../../shared/views/folder-table-fields.js';
 import { useFolderIndicatorFilterDefs } from '../../../shared/views/folder-indicator-filter-defs.js';
 import type { ActiveListFilter, FilterState } from '../../../shared/views/list-filters.js';
@@ -76,7 +79,12 @@ export function ProjectViewTasksTable({
   const openCard = useOpenCard();
   const fields = useTaskTableFields({ projectVisible: false });
   const { data: definitions } = useCustomFieldDefinitions('task');
-  const labeler = useGroupKeyLabeler('task', definitions);
+  const { data: structure } = useProjectStructure(projectId);
+  const folderRowNames = useMemo(
+    () => collectTaskFolderRowNames(structure?.nodes),
+    [structure?.nodes],
+  );
+  const labeler = useGroupKeyLabeler('task', definitions, { rowNames: folderRowNames });
   return (
     <DataTable
       viewKey={viewKey}
