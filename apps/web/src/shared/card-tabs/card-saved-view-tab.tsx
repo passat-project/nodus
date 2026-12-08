@@ -258,7 +258,7 @@ function CardSavedViewContent({
                 filledFields={filledFields}
               />
             ),
-            ...(projectId
+            ...(projectId && scope === 'project'
               ? {
                   onExportCsv: () =>
                     void exportCsv({

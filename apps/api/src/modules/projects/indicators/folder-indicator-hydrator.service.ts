@@ -23,7 +23,11 @@ import {
   USER_PROFILE_READER,
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
-import { extractActionRegistryRefs, maskFolderAction } from './folder-indicator-access.helper.js';
+import {
+  collectIndicatorTaskTypeIds,
+  extractActionRegistryRefs,
+  maskFolderAction,
+} from './folder-indicator-access.helper.js';
 import { parseStoredIndicatorValues } from './folder-indicator-recalc.service.js';
 
 /**
@@ -53,11 +57,14 @@ export class FolderIndicatorHydratorService {
     const hidden = new Set<string>();
     const registryIds = new Set<string>();
     const taskTypeIds = new Set<string>();
+    const indicatorTaskTypes = new Map<string, string[]>();
     for (const kind of kinds) {
       for (const ind of kind.indicators ?? []) {
         if (ind.source.kind === 'registry_rows') registryIds.add(ind.source.registryId);
-        if (ind.source.kind === 'folder_tasks' && ind.source.typeIds.length > 0) {
-          for (const typeId of ind.source.typeIds) taskTypeIds.add(typeId);
+        const typeIds = collectIndicatorTaskTypeIds(ind);
+        if (typeIds.length > 0) {
+          indicatorTaskTypes.set(ind.id, typeIds);
+          for (const typeId of typeIds) taskTypeIds.add(typeId);
         }
       }
     }
@@ -89,24 +96,18 @@ export class FolderIndicatorHydratorService {
       }
     }
 
-    // Если у показателя `folder_tasks` задан конкретный список `typeIds`, а ни один из них
-    // пользователю недоступен (`access.view` или `taskVisibility: 'restricted'` в окне пересчёта),
-    // скрываем показатель и в строках, и в SQL-итогах.
+    // Если показатель `folder_tasks` ссылается хотя бы на один недоступный пользователю тип
+    // (`access.view` или `taskVisibility: 'restricted'` в `source.typeIds`, `where` или
+    // `aggregate.match`), скрываем показатель симметрично write-проверке (fail-closed, #469).
     if (taskTypeIds.size > 0 && !user.permissions.includes(Permission.WORKFLOW_MANAGE)) {
-      if (typeof this.catalog.isTypeVisibleFor !== 'function') {
-        for (const kind of kinds) {
-          for (const ind of kind.indicators ?? []) {
-            if (ind.source.kind === 'folder_tasks' && ind.source.typeIds.length > 0) {
-              hidden.add(ind.id);
-            }
-          }
-        }
+      if (
+        typeof this.catalog.isTypeVisibleFor !== 'function' ||
+        typeof this.catalog.taskVisibilityScope !== 'function'
+      ) {
+        for (const indId of indicatorTaskTypes.keys()) hidden.add(indId);
       } else {
-        const visScope =
-          typeof this.catalog.taskVisibilityScope === 'function'
-            ? await this.catalog.taskVisibilityScope(user.id)
-            : null;
-        const restrictedSet = new Set(visScope?.restrictedTypeIds ?? []);
+        const visScope = await this.catalog.taskVisibilityScope(user.id);
+        const restrictedSet = new Set(visScope.restrictedTypeIds);
         const visibleType = new Map<string, boolean>();
         await Promise.all(
           [...taskTypeIds].map(async (typeId) => {
@@ -115,15 +116,9 @@ export class FolderIndicatorHydratorService {
             visibleType.set(typeId, ok);
           }),
         );
-        for (const kind of kinds) {
-          for (const ind of kind.indicators ?? []) {
-            if (
-              ind.source.kind === 'folder_tasks' &&
-              ind.source.typeIds.length > 0 &&
-              ind.source.typeIds.every((tid) => visibleType.get(tid) === false)
-            ) {
-              hidden.add(ind.id);
-            }
+        for (const [indId, typeIds] of indicatorTaskTypes.entries()) {
+          if (typeIds.some((tid) => visibleType.get(tid) === false)) {
+            hidden.add(indId);
           }
         }
       }

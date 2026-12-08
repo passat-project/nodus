@@ -1,4 +1,4 @@
-import type { NodeKind } from '@nodus/contracts';
+import type { ConditionPredicate, FolderIndicatorDef, NodeKind } from '@nodus/contracts';
 
 import {
   collectFormulaRefFieldNumbers,
@@ -8,9 +8,37 @@ import {
 } from '../../../core/lists/registry-ast.helper.js';
 
 /**
- * Вспомогательные функции проверки прав доступа к действиям видов папок (#865, #469):
- * маскирование защищённых правил и извлечение ссылок на реестры, шаблоны и показатели.
+ * Вспомогательные функции проверки прав доступа к показателям и действиям видов папок (#865, #469):
+ * маскирование защищённых правил и извлечение ссылок на реестры, шаблоны, показатели и типы задач.
  */
+
+/** Собирает все UUID типов задач из списка предикатов `type_is` / `type_in`. */
+function collectPredicateTaskTypeIds(
+  predicates: readonly ConditionPredicate[] | undefined,
+  out: Set<string>,
+): void {
+  if (!predicates) return;
+  for (const pred of predicates) {
+    if (pred.kind === 'type_is') out.add(pred.typeId);
+    else if (pred.kind === 'type_in') {
+      for (const typeId of pred.typeIds) out.add(typeId);
+    }
+  }
+}
+
+/**
+ * Извлекает все UUID типов задач, на которые ссылается показатель `folder_tasks`:
+ * из `source.typeIds`, предикатов `where` и `aggregate.match` (`ratio`/`all`).
+ */
+export function collectIndicatorTaskTypeIds(ind: FolderIndicatorDef): string[] {
+  if (ind.source.kind !== 'folder_tasks') return [];
+  const ids = new Set<string>(ind.source.typeIds);
+  collectPredicateTaskTypeIds(ind.where, ids);
+  if (ind.kind === 'summary' && 'match' in ind.aggregate) {
+    collectPredicateTaskTypeIds(ind.aggregate.match, ids);
+  }
+  return [...ids];
+}
 
 /** Возвращает безопасную проекцию действия вида папки без чувствительных правил и формы. */
 export function maskFolderAction(
