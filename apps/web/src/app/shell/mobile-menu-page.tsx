@@ -7,6 +7,7 @@ import {
   Download,
   LogOut,
   Moon,
+  RefreshCw,
   Users,
 } from 'lucide-react';
 import { useNavigate } from '@tanstack/react-router';
@@ -22,7 +23,8 @@ import { kbAvailable } from '../../shared/api/kb-available.js';
 import { useModuleEnabled } from '../../shared/api/module-available.js';
 import { useAuthStore } from '../../shared/auth-store.js';
 import { isDesktopShell } from '../../shared/desktop/desktop-bridge.js';
-import { isIosDevice, usePwaInstallStore } from '../../shared/lib/pwa-install.js';
+import { isIosDevice, isStandalonePwa, usePwaInstallStore } from '../../shared/lib/pwa-install.js';
+import { refreshPwa } from '../../shared/lib/pwa-service-worker.js';
 import { PersonAvatarById } from '../../shared/ui/person-avatar.js';
 import { WebPushToggle } from '../../shared/ui/web-push-toggle.js';
 import { useShellStore } from './shell-store.js';
@@ -33,7 +35,7 @@ import { useOpenCard } from './use-card-stack.js';
  * - карточка текущего сотрудника с быстрым переходом в профиль;
  * - вторичные рабочие модули для телефона (База знаний, Сотрудники, Отсутствия,
  *   Контрагенты) — без дублей «Проекты» (во вкладке Задачи) и «NodusAI» (кнопка по центру);
- * - секция «Приложение» (Тёмная тема, Push-уведомления, Что нового, Установить на телефон, Выйти).
+ * - секция «Приложение» (Тёмная тема, Push-уведомления, Что нового, Обновить приложение, Установить на телефон, Выйти).
  */
 export function MobileMenuPage() {
   const navigate = useNavigate();
@@ -58,6 +60,8 @@ export function MobileMenuPage() {
   const triggerInstall = usePwaInstallStore((s) => s.triggerInstall);
   const canInstallPwa =
     !isDesktopShell() && !installed && (Boolean(deferredPrompt) || isIosDevice());
+  // Ручное обновление — только в установленном PWA: в браузере есть адресная строка.
+  const canRefreshPwa = !isDesktopShell() && isStandalonePwa();
 
   const goTo = (to: string, search?: Record<string, unknown>) => {
     void navigate({ to, search });
@@ -208,6 +212,26 @@ export function MobileMenuPage() {
                     className="size-2 shrink-0 rounded-full bg-info"
                   />
                 ) : null}
+                <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" />
+              </button>
+            ) : null}
+
+            {/* Обновление установленного PWA (#1325) */}
+            {canRefreshPwa ? (
+              <button
+                type="button"
+                onClick={() => {
+                  void refreshPwa();
+                }}
+                className="flex min-h-12 w-full items-center gap-3 border-t border-border px-3.5 py-2.5 text-left text-sm font-medium text-foreground transition-colors active:bg-accent"
+              >
+                <RefreshCw className="size-5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                <span className="min-w-0 flex-1">
+                  <span className="block">{ui.mobile.menu.updateApp}</span>
+                  <span className="block text-xs font-normal text-muted-foreground">
+                    {ui.mobile.menu.updateAppHint}
+                  </span>
+                </span>
                 <ChevronRight className="size-4 shrink-0 text-muted-foreground/70" />
               </button>
             ) : null}

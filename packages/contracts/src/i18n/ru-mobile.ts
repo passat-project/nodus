@@ -31,6 +31,8 @@ export const mobileStrings = {
     whatsNew: 'Что нового',
     installApp: 'Установить на телефон',
     installAppHint: 'Иконка на экране без адресной строки',
+    updateApp: 'Обновить приложение',
+    updateAppHint: 'Подтянуть свежую версию портала',
     logout: 'Выйти',
   },
   /** Установка PWA (Android / iOS). */

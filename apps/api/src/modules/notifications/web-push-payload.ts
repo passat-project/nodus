@@ -145,6 +145,39 @@ function resolveNavigateUrl(path: string, publicOrigin?: string): string {
   }
 }
 
+/** Проверяет наличие управляющих ASCII-символов (0x00–0x1F, 0x7F), которые WHATWG URL вырезает. */
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** Иконка уведомления (#1325): только same-origin путь аватара, иначе логотип.
+ *  Внешние URL, управляющие символы, `javascript:` и `blob:` в `icon` не пускаем. */
+function resolveIconUrl(actorAvatarUrl: string | null | undefined, publicOrigin?: string): string {
+  const fallback = '/icons/icon-192.png';
+  const fallbackHref = resolveNavigateUrl(fallback, publicOrigin);
+  if (
+    !actorAvatarUrl ||
+    hasControlChar(actorAvatarUrl) ||
+    !actorAvatarUrl.startsWith('/') ||
+    actorAvatarUrl.startsWith('//') ||
+    actorAvatarUrl.startsWith('/\\')
+  ) {
+    return fallbackHref;
+  }
+  if (!publicOrigin) return actorAvatarUrl;
+  try {
+    const origin = new URL(publicOrigin).origin;
+    const resolved = new URL(actorAvatarUrl, origin);
+    return resolved.origin === origin ? resolved.href : fallbackHref;
+  } catch {
+    return fallbackHref;
+  }
+}
+
 /** Очищает и обрезает превью уведомления до безопасной длины экрана блокировки. */
 function cleanBodyText(raw: string | null): string {
   if (!raw) return '';
@@ -168,6 +201,8 @@ export interface DeclarativePushPayload {
   notification: {
     title: string;
     body: string;
+    /** Иконка-аватар отправителя или логотип Nodus (#1325). */
+    icon: string;
     lang: 'ru';
     dir: 'ltr';
     navigate: string;
@@ -207,14 +242,17 @@ export function buildDeclarativePushPayload(params: {
     | 'urgent_text'
   > & { rule_id?: string | null };
   actorName: string | null;
+  /** Подписанный same-origin avatar автора (#1325); null — системное событие. */
+  actorAvatarUrl?: string | null;
   badgeCount: number;
   publicOrigin?: string;
   /** Скрыть содержимое уведомления (конфиденциальное письмо / секретный проект). */
   masked?: boolean;
 }): DeclarativePushPayload {
-  const { row, actorName, badgeCount, publicOrigin, masked = false } = params;
+  const { row, actorName, actorAvatarUrl, badgeCount, publicOrigin, masked = false } = params;
   const path = buildNotificationPath(row);
   const safeBadge = Math.max(0, Math.round(badgeCount));
+  const icon = resolveIconUrl(masked ? null : actorAvatarUrl, publicOrigin);
 
   let title: string;
   let body: string;
@@ -254,6 +292,7 @@ export function buildDeclarativePushPayload(params: {
     notification: {
       title,
       body,
+      icon,
       lang: 'ru',
       dir: 'ltr',
       navigate: resolveNavigateUrl(path, publicOrigin),

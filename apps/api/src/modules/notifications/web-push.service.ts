@@ -18,6 +18,7 @@ import {
   isPublicRoutableIp,
   isSafePushEndpoint,
 } from './web-push-payload.js';
+import { WEB_PUSH_TTL_SECONDS } from './web-push.constants.js';
 import { WebPushPrivacyService } from './web-push-privacy.service.js';
 import { WebPushRepository, type PushSubscriptionRecord } from './web-push.repository.js';
 
@@ -31,8 +32,6 @@ export type WebPushSender = (
   options: { TTL: number; urgency: 'high' | 'normal'; timeout: number; agent?: HttpsAgent },
 ) => Promise<unknown>;
 
-/** Время жизни push-сообщения на сервере Apple/Google, пока телефон офлайн (24 часа). */
-const PUSH_TTL_SECONDS = 86_400;
 /** Таймаут HTTP-запроса до push-сервиса (мс), чтобы медленный хост не держал воркер. */
 const PUSH_TIMEOUT_MS = 10_000;
 /** HTTP-коды протухшей или отозванной подписки, которую нужно удалить из БД (RFC 8030). */
@@ -239,9 +238,9 @@ export class WebPushService {
     const subscriptions = await this.pushRepo.listByUserId(row.user_id);
     if (subscriptions.length === 0) return;
 
-    const [summary, actorName, masked] = await Promise.all([
+    const [summary, actor, masked] = await Promise.all([
       this.notificationsService.summary(row.user_id),
-      row.actor_id ? this.notificationsService.actorName(row.actor_id) : Promise.resolve(null),
+      row.actor_id ? this.notificationsService.actorRef(row.actor_id) : Promise.resolve(null),
       // Fail-closed (ADR-0064): если сервис приватности не внедрён, содержимое маскируется.
       this.privacy ? this.privacy.shouldMask(row) : Promise.resolve(true),
     ]);
@@ -249,7 +248,8 @@ export class WebPushService {
     const payloadJson = JSON.stringify(
       buildDeclarativePushPayload({
         row,
-        actorName,
+        actorName: actor?.displayName ?? null,
+        actorAvatarUrl: actor?.avatarUrl ?? null,
         badgeCount: summary.attention,
         publicOrigin: this.config.publicOrigin,
         masked,
@@ -289,7 +289,7 @@ export class WebPushService {
             { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
             payloadJson,
             {
-              TTL: PUSH_TTL_SECONDS,
+              TTL: WEB_PUSH_TTL_SECONDS,
               urgency,
               timeout: PUSH_TIMEOUT_MS,
               agent: this.httpsAgent,

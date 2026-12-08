@@ -6,6 +6,7 @@ import type {
   NotificationPage,
   NotificationSettings,
   NotificationSummary,
+  UserRef,
 } from '@nodus/contracts';
 import { NOTIFICATION_EVENTS } from '@nodus/contracts';
 
@@ -30,8 +31,14 @@ import {
 } from './notification-builders.js';
 import { NotificationsRepository, type NotificationInsert } from './notifications.repository.js';
 import { isDndActive } from './dnd.js';
+import { WEB_PUSH_TTL_SECONDS } from './web-push.constants.js';
 
 const CURSOR_PATTERN = /^[0-9]+$/;
+/** Подписанный аватар в Web Push живёт столько же, сколько push на провайдере
+ *  (24 ч): иначе телефон, пробывший офлайн дольше TTL, покажет уведомление с
+ *  истёкшей иконкой. Аватар неконфиденциален, подпись ограничена одним файлом,
+ *  ответ `/files/:id/content` — `private` (#1325). */
+const PUSH_AVATAR_URL_TTL_SECONDS = WEB_PUSH_TTL_SECONDS;
 
 /** Настройки по умолчанию (DND выключен; окно сохраняется на будущее). */
 const DEFAULT_SETTINGS: NotificationSettings = {
@@ -289,5 +296,14 @@ export class NotificationsService {
   async actorName(userId: string): Promise<string | null> {
     const [ref] = await this.userProfiles.findRefs([userId]);
     return ref?.displayName ?? null;
+  }
+
+  /** Актор с подписанным аватаром (#1325): Web Push показывает фото
+   *  отправителя; null — системное событие/сотрудник не найден. */
+  async actorRef(userId: string): Promise<UserRef | null> {
+    const [ref] = await this.userProfiles.findRefs([userId], undefined, {
+      avatarTtlSeconds: PUSH_AVATAR_URL_TTL_SECONDS,
+    });
+    return ref ?? null;
   }
 }

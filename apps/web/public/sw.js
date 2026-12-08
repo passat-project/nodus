@@ -19,6 +19,14 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+// Ручное обновление установленного PWA (#1325): кнопка «Обновить приложение»
+// шлёт SKIP_WAITING ожидающему воркеру, чтобы активировать новую версию сразу.
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    void self.skipWaiting();
+  }
+});
+
 /**
  * Разрешает только относительные same-origin пути (защита от open redirect,
  * `blob:` URL и произвольных внешних переходов).
@@ -42,12 +50,31 @@ function resolveSafeTargetUrl(rawUrl) {
   }
 }
 
+/**
+ * Иконка уведомления (#1325): только same-origin URL (аватар отправителя
+ * или логотип Nodus). Внешние домены, `javascript:` и `blob:` — логотип.
+ */
+function resolveSafeIconUrl(rawUrl) {
+  const fallback = new URL('/icons/icon-192.png', self.location.origin).href;
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0) return fallback;
+  try {
+    const target = new URL(rawUrl, self.location.origin);
+    if (target.origin !== self.location.origin || target.protocol !== self.location.protocol) {
+      return fallback;
+    }
+    return target.href;
+  } catch {
+    return fallback;
+  }
+}
+
 /** Разбирает входящий Declarative Web Push или плоский JSON с безопасным фолбэком. */
 function parsePushPayload(event) {
   const fallback = {
     title: 'Nodus',
     body: 'Новое уведомление',
     url: '/home',
+    icon: '/icons/icon-192.png',
     tag: undefined,
     renotify: false,
     silent: false,
@@ -69,6 +96,7 @@ function parsePushPayload(event) {
           ? notif.navigate
           : fallback.url;
     const tag = typeof notif.tag === 'string' && notif.tag ? notif.tag : undefined;
+    const icon = resolveSafeIconUrl(typeof notif.icon === 'string' ? notif.icon : fallback.icon);
     const badgeRaw =
       typeof data.badge === 'number'
         ? data.badge
@@ -79,6 +107,7 @@ function parsePushPayload(event) {
       title,
       body,
       url,
+      icon,
       tag,
       renotify: Boolean(data.renotify),
       silent: Boolean(notif.silent),
@@ -94,9 +123,11 @@ self.addEventListener('push', (event) => {
   // Жёсткое правило iOS Safari: каждый push обязан показывать видимое уведомление,
   // иначе WebKit автоматически отзывает подписку устройства.
   // Для Android статус-бара передаём монохромный прозрачный badge (альфа-маска),
-  // а `icon` опускаем — иначе WebAPK дублирует логотип Nodus и слева, и справа в шторке.
+  // а icon — аватар отправителя или логотип из payload (#1325): пустой icon
+  // заставлял Chrome рисовать серый кружок с буквой домена.
   const showPromise = self.registration.showNotification(parsed.title, {
     body: parsed.body,
+    icon: parsed.icon,
     badge: '/icons/badge-96.png',
     lang: 'ru',
     dir: 'ltr',

@@ -48,7 +48,7 @@ describe('WebPushService (#1283, ADR-0064)', () => {
   const notificationsService = {
     shouldDeliver: vi.fn(),
     summary: vi.fn(),
-    actorName: vi.fn(),
+    actorRef: vi.fn(),
   };
   const privacy = {
     shouldMask: vi.fn(),
@@ -68,7 +68,11 @@ describe('WebPushService (#1283, ADR-0064)', () => {
       medium: 1,
       low: 0,
     });
-    notificationsService.actorName.mockResolvedValue('Анна Соколова');
+    notificationsService.actorRef.mockResolvedValue({
+      id: 'actor-1',
+      displayName: 'Анна Соколова',
+      avatarUrl: '/api/v1/files/avatar-1/content?sig=test',
+    });
     privacy.shouldMask.mockResolvedValue(false);
   });
 
@@ -153,6 +157,37 @@ describe('WebPushService (#1283, ADR-0064)', () => {
     expect(await service.revokeAllForUser('u1')).toBe(4);
   });
 
+  it('иконка пуша — аватар актора, при отсутствии/маске — логотип (#1325)', async () => {
+    enablePushEnv();
+    const service = makeService();
+    pushRepo.listByUserId.mockResolvedValue([
+      {
+        id: 'sub-alive',
+        userId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        endpoint: 'https://web.push.apple.com/live-1',
+        p256dh: 'p256dh-key-1234567890',
+        auth: 'auth-secret-1234',
+        userAgent: 'iPhone',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ]);
+    sender.mockResolvedValue({ statusCode: 201 });
+
+    await service.sendForNotification(makeRow({ priority: 'high' }), 0);
+    const withAvatar = JSON.parse(String(sender.mock.calls[0]?.[1])) as {
+      notification: { icon: string };
+    };
+    expect(withAvatar.notification.icon).toContain('/api/v1/files/avatar-1/content');
+
+    notificationsService.actorRef.mockResolvedValueOnce(null);
+    await service.sendForNotification(makeRow({ priority: 'high' }), 0);
+    const fallback = JSON.parse(String(sender.mock.calls[1]?.[1])) as {
+      notification: { icon: string };
+    };
+    expect(fallback.notification.icon).toContain('/icons/icon-192.png');
+  });
+
   it('не шлёт фоновый low, уважает DND, маскирует конфиденциальные, чистит 410 и битые ключи', async () => {
     enablePushEnv();
     const service = makeService();
@@ -211,6 +246,9 @@ describe('WebPushService (#1283, ADR-0064)', () => {
     const sentPayload = String(sender.mock.calls[0]?.[1] ?? '');
     expect(sentPayload).toContain(ui.mobile.push.redactedLetter);
     expect(sentPayload).not.toContain('Тайный контракт');
+    expect(
+      (JSON.parse(sentPayload) as { notification: { icon: string } }).notification.icon,
+    ).toContain('/icons/icon-192.png');
     expect(sender.mock.calls[0]?.[2]).toMatchObject({ urgency: 'high' });
     expect(sender.mock.calls[0]?.[2]?.agent).toBeDefined();
     expect(pushRepo.deleteByIds).toHaveBeenCalledWith(['sub-gone', 'sub-bad-key']);

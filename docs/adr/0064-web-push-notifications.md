@@ -16,7 +16,7 @@
 ## Решение
 
 1. **Библиотека `web-push` (`apps/api`):** используем проверенную реализацию шифрования `aes128gcm` (RFC 8291) и подписи VAPID JWT (RFC 8292) без самописной криптографии.
-2. **Единый формат Declarative Web Push (`web_push: 8030`):** payload содержит `notification` (`title`, `body`, `navigate`, `tag`, `app_badge`, `data`) — нативно отображается Safari iOS 18.4+/26 и обратно совместимо обрабатывается `apps/web/public/sw.js` на Android Chrome и iOS 16.4–18.3.
+2. **Единый формат Declarative Web Push (`web_push: 8030`):** payload содержит `notification` (`title`, `body`, `icon`, `navigate`, `tag`, `app_badge`, `data`) — нативно отображается Safari iOS 18.4+/26 и обратно совместимо обрабатывается `apps/web/public/sw.js` на Android Chrome и iOS 16.4–18.3. `icon` — подписанный same-origin аватар актора с фолбэком на логотип Nodus (#1325), чтобы Android не рисовал серый кружок с буквой домена.
 3. **Асинхронная очередь BullMQ (`notification-web-push`):** `DispatchHandler` только ставит задачу в очередь (или no-op при `WEB_PUSH_ENABLED=false`), а `WebPushWorker` доставляет уведомления в фоне.
 4. **Многослойный SSRF-контроль:** allowlist доменов реальных push-провайдеров (`fcm.googleapis.com`, `android.googleapis.com`, `*.push.apple.com`, `*.push.services.mozilla.com`, `*.notify.windows.com`), запрет нестандартных портов и trailing dot, а также `https.Agent` с кастомным `lookup`, отклоняющим любые приватные/зарезервированные IPv4/IPv6 (включая NAT64/6to4) перед TCP-соединением.
 5. **Жизненный цикл и приватность:**

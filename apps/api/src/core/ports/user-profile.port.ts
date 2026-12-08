@@ -16,8 +16,14 @@ export interface UserProfileReader {
   /** Профили по id (без сортировочных гарантий); отсутствующие — пропущены.
    *  tx: чтение ВНУТРИ транзакции отправителя — по её соединению (иначе
    *  параллельные отправки берут второе соединение пула и голодают его,
-   *  раунд 3: payload message_sent собирается в транзакции). */
-  findRefs(userIds: string[], tx?: TransactionClient): Promise<UserRef[]>;
+   *  раунд 3: payload message_sent собирается в транзакции).
+   *  options.avatarTtlSeconds — явный потолок TTL подписи аватара (#1325, Web Push:
+   *  WEB_PUSH_TTL_SECONDS = 24 ч, независимо от большего STORAGE_URL_TTL_SECONDS). */
+  findRefs(
+    userIds: string[],
+    tx?: TransactionClient,
+    options?: { avatarTtlSeconds?: number },
+  ): Promise<UserRef[]>;
 
   /** Профили для выгрузки (#1121): ФИО + подразделение + должность.
    *  Отдельный метод, чтобы DTO ленты не тянул лишние поля; отсутствующие
