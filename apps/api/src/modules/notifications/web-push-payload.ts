@@ -145,18 +145,37 @@ function resolveNavigateUrl(path: string, publicOrigin?: string): string {
   }
 }
 
+/** Проверяет наличие управляющих ASCII-символов (0x00–0x1F, 0x7F), которые WHATWG URL вырезает. */
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 /** Иконка уведомления (#1325): только same-origin путь аватара, иначе логотип.
- *  Внешние URL/`javascript:`/`blob:` в `showNotification(icon)` не пускаем. */
+ *  Внешние URL, управляющие символы, `javascript:` и `blob:` в `icon` не пускаем. */
 function resolveIconUrl(actorAvatarUrl: string | null | undefined, publicOrigin?: string): string {
   const fallback = '/icons/icon-192.png';
-  if (!actorAvatarUrl) return resolveNavigateUrl(fallback, publicOrigin);
-  const safePath =
-    actorAvatarUrl.startsWith('/') &&
-    !actorAvatarUrl.startsWith('//') &&
-    !actorAvatarUrl.startsWith('/\\')
-      ? actorAvatarUrl
-      : fallback;
-  return resolveNavigateUrl(safePath, publicOrigin);
+  const fallbackHref = resolveNavigateUrl(fallback, publicOrigin);
+  if (
+    !actorAvatarUrl ||
+    hasControlChar(actorAvatarUrl) ||
+    !actorAvatarUrl.startsWith('/') ||
+    actorAvatarUrl.startsWith('//') ||
+    actorAvatarUrl.startsWith('/\\')
+  ) {
+    return fallbackHref;
+  }
+  if (!publicOrigin) return actorAvatarUrl;
+  try {
+    const origin = new URL(publicOrigin).origin;
+    const resolved = new URL(actorAvatarUrl, origin);
+    return resolved.origin === origin ? resolved.href : fallbackHref;
+  } catch {
+    return fallbackHref;
+  }
 }
 
 /** Очищает и обрезает превью уведомления до безопасной длины экрана блокировки. */

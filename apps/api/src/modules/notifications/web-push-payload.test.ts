@@ -196,6 +196,12 @@ describe('buildNotificationPath и buildDeclarativePushPayload', () => {
     expect(
       buildDeclarativePushPayload({
         ...base,
+        actorAvatarUrl: '/\t/evil.example/photo.png',
+      }).notification.icon,
+    ).toBe('https://nodus.by/icons/icon-192.png');
+    expect(
+      buildDeclarativePushPayload({
+        ...base,
         actorAvatarUrl: '/api/v1/files/avatar-1/content?sig=abc',
         masked: true,
       }).notification.icon,

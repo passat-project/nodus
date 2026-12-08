@@ -19,6 +19,14 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+// Ручное обновление установленного PWA (#1325): кнопка «Обновить приложение»
+// шлёт SKIP_WAITING ожидающему воркеру, чтобы активировать новую версию сразу.
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    void self.skipWaiting();
+  }
+});
+
 /**
  * Разрешает только относительные same-origin пути (защита от open redirect,
  * `blob:` URL и произвольных внешних переходов).

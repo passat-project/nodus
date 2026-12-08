@@ -17,8 +17,8 @@ export interface UserProfileReader {
    *  tx: чтение ВНУТРИ транзакции отправителя — по её соединению (иначе
    *  параллельные отправки берут второе соединение пула и голодают его,
    *  раунд 3: payload message_sent собирается в транзакции).
-   *  options.avatarTtlSeconds — короткий TTL подписи аватара (#1325, Web Push):
-   *  иконка нужна сразу, bearer-ссылка не должна жить сутки. */
+   *  options.avatarTtlSeconds — явный потолок TTL подписи аватара (#1325, Web Push:
+   *  WEB_PUSH_TTL_SECONDS = 24 ч, независимо от большего STORAGE_URL_TTL_SECONDS). */
   findRefs(
     userIds: string[],
     tx?: TransactionClient,

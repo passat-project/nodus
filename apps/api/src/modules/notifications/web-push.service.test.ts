@@ -246,6 +246,9 @@ describe('WebPushService (#1283, ADR-0064)', () => {
     const sentPayload = String(sender.mock.calls[0]?.[1] ?? '');
     expect(sentPayload).toContain(ui.mobile.push.redactedLetter);
     expect(sentPayload).not.toContain('Тайный контракт');
+    expect(
+      (JSON.parse(sentPayload) as { notification: { icon: string } }).notification.icon,
+    ).toContain('/icons/icon-192.png');
     expect(sender.mock.calls[0]?.[2]).toMatchObject({ urgency: 'high' });
     expect(sender.mock.calls[0]?.[2]?.agent).toBeDefined();
     expect(pushRepo.deleteByIds).toHaveBeenCalledWith(['sub-gone', 'sub-bad-key']);

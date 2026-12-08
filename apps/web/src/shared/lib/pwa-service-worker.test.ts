@@ -60,13 +60,35 @@ describe('pwa-service-worker (#1325)', () => {
     Reflect.deleteProperty(navigator, 'serviceWorker');
   });
 
-  it('регистрирует /sw.js с updateViaCache: none', async () => {
+  it('регистрирует /sw.js с updateViaCache: none и идемпотентна', async () => {
     const reg = { update: vi.fn(async () => undefined), waiting: null };
     const sw = installServiceWorker(reg);
     registerPwaServiceWorker();
-    window.dispatchEvent(new Event('load'));
+    registerPwaServiceWorker();
     await Promise.resolve();
+    expect(sw.register).toHaveBeenCalledTimes(1);
     expect(sw.register).toHaveBeenCalledWith('/sw.js', { scope: '/', updateViaCache: 'none' });
+  });
+
+  it('при document.readyState !== complete ждёт событие load и снимает слушатель при сбросе', async () => {
+    const reg = { update: vi.fn(async () => undefined), waiting: null };
+    const sw = installServiceWorker(reg);
+    Object.defineProperty(document, 'readyState', { configurable: true, value: 'loading' });
+    try {
+      registerPwaServiceWorker();
+      expect(sw.register).not.toHaveBeenCalled();
+      resetPwaServiceWorkerForTests();
+      window.dispatchEvent(new Event('load'));
+      await Promise.resolve();
+      expect(sw.register).not.toHaveBeenCalled();
+
+      registerPwaServiceWorker();
+      window.dispatchEvent(new Event('load'));
+      await Promise.resolve();
+      expect(sw.register).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(document, 'readyState', { configurable: true, value: 'complete' });
+    }
   });
 
   it('ошибка регистрации SW не роняет приложение', async () => {

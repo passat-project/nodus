@@ -35,7 +35,7 @@ import { useOpenCard } from './use-card-stack.js';
  * - карточка текущего сотрудника с быстрым переходом в профиль;
  * - вторичные рабочие модули для телефона (База знаний, Сотрудники, Отсутствия,
  *   Контрагенты) — без дублей «Проекты» (во вкладке Задачи) и «NodusAI» (кнопка по центру);
- * - секция «Приложение» (Тёмная тема, Push-уведомления, Что нового, Установить на телефон, Выйти).
+ * - секция «Приложение» (Тёмная тема, Push-уведомления, Что нового, Обновить приложение, Установить на телефон, Выйти).
  */
 export function MobileMenuPage() {
   const navigate = useNavigate();
@@ -61,7 +61,7 @@ export function MobileMenuPage() {
   const canInstallPwa =
     !isDesktopShell() && !installed && (Boolean(deferredPrompt) || isIosDevice());
   // Ручное обновление — только в установленном PWA: в браузере есть адресная строка.
-  const canRefreshPwa = isStandalonePwa();
+  const canRefreshPwa = !isDesktopShell() && isStandalonePwa();
 
   const goTo = (to: string, search?: Record<string, unknown>) => {
     void navigate({ to, search });

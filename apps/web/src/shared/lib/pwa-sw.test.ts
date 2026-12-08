@@ -13,13 +13,18 @@ interface Shown {
   options: { icon?: string; badge?: string; body?: string };
 }
 
-function loadSw(): { listeners: Map<string, (event: unknown) => void>; shown: Shown[] } {
+function loadSw(): {
+  listeners: Map<string, (event: unknown) => void>;
+  shown: Shown[];
+  skipWaiting: ReturnType<typeof vi.fn>;
+} {
   const listeners = new Map<string, (event: unknown) => void>();
   const shown: Shown[] = [];
+  const skipWaiting = vi.fn();
   const self = {
     location: { origin: 'https://nodus.by', protocol: 'https:' },
     addEventListener: (type: string, fn: (event: unknown) => void) => listeners.set(type, fn),
-    skipWaiting: vi.fn(),
+    skipWaiting,
     clients: { claim: vi.fn() },
     registration: {
       showNotification: vi.fn(async (title: string, options: Shown['options']) => {
@@ -28,7 +33,7 @@ function loadSw(): { listeners: Map<string, (event: unknown) => void>; shown: Sh
     },
   };
   vm.runInNewContext(source, { self, URL, console }, { filename: 'sw.js' });
-  return { listeners, shown };
+  return { listeners, shown, skipWaiting };
 }
 
 async function push(icon?: string): Promise<Shown> {
@@ -70,5 +75,18 @@ describe('sw.js: иконка Web Push (#1325)', () => {
     expect((await push('javascript:alert(1)')).options.icon).toBe(
       'https://nodus.by/icons/icon-192.png',
     );
+  });
+
+  it('сообщение SKIP_WAITING вызывает self.skipWaiting(), чужое — игнорируется', () => {
+    const { listeners, skipWaiting } = loadSw();
+    const onMessage = listeners.get('message');
+    expect(onMessage).toBeTypeOf('function');
+
+    onMessage!({ data: { type: 'OTHER' } });
+    onMessage!({ data: null });
+    expect(skipWaiting).not.toHaveBeenCalled();
+
+    onMessage!({ data: { type: 'SKIP_WAITING' } });
+    expect(skipWaiting).toHaveBeenCalledTimes(1);
   });
 });

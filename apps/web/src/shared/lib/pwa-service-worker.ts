@@ -8,9 +8,21 @@ const REFRESH_TIMEOUT_MS = 3_000;
 
 let registration: ServiceWorkerRegistration | null = null;
 let lastUpdateAt = 0;
+let listenersBound = false;
+let loadHandler: (() => void) | null = null;
+let visibilityHandler: (() => void) | null = null;
 
-/** Только для тестов: сбросить сохранённую регистрацию и троттлинг. */
+/** Только для тестов: сбросить сохранённую регистрацию, троттлинг и слушатели. */
 export function resetPwaServiceWorkerForTests(): void {
+  if (loadHandler) {
+    window.removeEventListener('load', loadHandler);
+    loadHandler = null;
+  }
+  if (visibilityHandler) {
+    document.removeEventListener('visibilitychange', visibilityHandler);
+    visibilityHandler = null;
+  }
+  listenersBound = false;
   registration = null;
   lastUpdateAt = 0;
 }
@@ -18,32 +30,38 @@ export function resetPwaServiceWorkerForTests(): void {
 /**
  * Регистрирует PWA Service Worker `/sw.js` (#1283) с обходом HTTP-кэша и
  * проверкой обновлений при возврате в приложение (#1325): кэширующий прокси
- * не должен задерживать новую версию SW.
+ * не должен задерживать новую версию SW. Идемпотентна.
  */
 export function registerPwaServiceWorker(): void {
   if (!import.meta.env.PROD || getApiMockConfig().enabled || isDesktopShell()) return;
-  if (!('serviceWorker' in navigator)) return;
+  if (!('serviceWorker' in navigator) || listenersBound) return;
+  listenersBound = true;
 
-  window.addEventListener(
-    'load',
-    () => {
-      void navigator.serviceWorker
-        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
-        .then((reg) => {
-          registration = reg;
-        })
-        .catch(() => undefined);
-    },
-    { once: true },
-  );
+  const registerNow = () => {
+    loadHandler = null;
+    void navigator.serviceWorker
+      .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+      .then((reg) => {
+        registration = reg;
+      })
+      .catch(() => undefined);
+  };
 
-  document.addEventListener('visibilitychange', () => {
+  if (document.readyState === 'complete') {
+    registerNow();
+  } else {
+    loadHandler = registerNow;
+    window.addEventListener('load', registerNow, { once: true });
+  }
+
+  visibilityHandler = () => {
     if (document.visibilityState !== 'visible') return;
     const now = Date.now();
     if (now - lastUpdateAt < UPDATE_THROTTLE_MS) return;
     lastUpdateAt = now;
     void currentRegistration().then((reg) => reg?.update().catch(() => undefined));
-  });
+  };
+  document.addEventListener('visibilitychange', visibilityHandler);
 }
 /** Текущая регистрация SW (сохранённая при регистрации или найденная по scope). */
 async function currentRegistration(): Promise<ServiceWorkerRegistration | null> {
