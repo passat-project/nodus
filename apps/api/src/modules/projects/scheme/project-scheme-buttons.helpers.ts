@@ -5,8 +5,6 @@ import {
   type ProjectSchemeCard,
   type ProjectSchemeDocument,
   type ProjectSchemeEdge,
-  type StepInputDescriptor,
-  type StepPickOption,
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -187,43 +185,6 @@ export function assembleSchemeButtonContext(params: {
       sourceTask,
       fieldIdByNumber: params.fieldIdByNumber,
     }),
-  };
-}
-
-/** Собирает `StepInputDescriptor` для связи «по кнопке» схемы проекта (#38 п.8). */
-export function buildSchemeEdgeStepDescriptor(params: {
-  stepId: string;
-  card: ProjectSchemeCard;
-  projectId: string;
-  picks: StepPickOption[] | null;
-  defaultAssignee: { id: string; name: string } | null;
-  pickPeople?: boolean;
-}): StepInputDescriptor {
-  const { stepId, card, projectId, picks, defaultAssignee, pickPeople = false } = params;
-  const assignee =
-    picks !== null
-      ? card.quantity.kind === 'per_pick' && card.quantity.assignToPicked
-        ? 'editable'
-        : card.assignee.kind === 'ask' || !defaultAssignee
-          ? 'required'
-          : 'editable'
-      : pickPeople
-        ? null
-        : card.assignee.kind === 'ask' || !defaultAssignee
-          ? 'required'
-          : 'editable';
-  return {
-    stepId,
-    templateName: card.name,
-    picks,
-    assignee,
-    defaultAssignee: picks !== null || pickPeople ? null : defaultAssignee,
-    folder: false,
-    projectId,
-    pickPeople,
-    rows: false,
-    rowDefaults: null,
-    form: null,
   };
 }
 

@@ -25,7 +25,6 @@ import {
   assertButtonPickedUserAllowed,
   buildPickedFolderExtraFields,
   hasOpenSchemeEdgeTask,
-  targetFoldersForSingleSchemeCard,
   type SchemeButtonContext,
 } from './project-scheme-buttons.helpers.js';
 import type { ProjectSchemeEngineService } from './project-scheme-engine.service.js';
@@ -43,60 +42,6 @@ export interface SchemeButtonExecDeps {
     project: ProjectRow,
     card: ProjectSchemeCard,
   ) => Promise<string | null>;
-}
-
-/** Создаёт одиночную работу (`quantity.kind === 'single'`) с проверкой обязательного исполнителя. */
-export async function executeSingleSchemeCard(
-  deps: SchemeButtonExecDeps,
-  tx: TransactionClient,
-  ctx: SchemeButtonContext,
-  edge: ProjectSchemeEdge,
-  card: ProjectSchemeCard,
-  actor: { id: string; permissions: readonly string[] },
-  sourceRecord: { kind: 'project' | 'node' | 'task'; id: string },
-  parentOrRelated: string | null,
-  submission?: NonNullable<TransitionFormInput['steps']>[string],
-): Promise<string[]> {
-  const explicitAssignee = submission?.assignees?.[''];
-  const defaultId = explicitAssignee
-    ? explicitAssignee
-    : await deps.resolveDefaultAssigneeId(tx, ctx.project, card);
-  if (!defaultId) {
-    throw new DomainException(
-      ErrorCode.VALIDATION_FAILED,
-      'Assignee is required for scheme card in button dialog',
-      { cardId: card.id, edgeId: edge.id },
-    );
-  }
-  await assertButtonPickedUserAllowed({
-    tx,
-    project: ctx.project,
-    userId: defaultId,
-    profiles: deps.profiles,
-    participants: deps.participants,
-  });
-  const deadline = card.deadline.kind === 'ask' ? submission?.deadlines?.[''] : undefined;
-  const ids: string[] = [];
-  for (const folder of targetFoldersForSingleSchemeCard(ctx, card)) {
-    const taskId = await deps.engine.createWorkForCardInTx({
-      tx,
-      project: ctx.project,
-      card,
-      folder,
-      allNodes: ctx.allNodes,
-      creatorId: actor.id,
-      source: sourceRecord,
-      stepId: `edge:${edge.id}`,
-      valueKey: `${sourceRecord.id}:${folder?.id ?? 'project'}`,
-      overrideAssigneeId: defaultId,
-      overrideDeadline: deadline,
-      parentTaskId: parentOrRelated,
-      relatedTaskId: parentOrRelated,
-      dedupeMode: 'none',
-    });
-    if (taskId) ids.push(taskId);
-  }
-  return ids;
 }
 
 /** Создаёт работы по отмеченным вариантам (`scheme_areas`, `employees`, `departments`, `field`). */
@@ -121,6 +66,15 @@ export async function executePerPickSchemeCard(
   if (card.quantity.source === 'scheme_areas') {
     const { candidates } = collectSchemeAreaCandidates(ctx, edge, card, sourceRecord.id);
     const allowedFolderIds = new Set(candidates.map((c) => c.folder.id));
+    for (const pickedFolderId of pickedValues) {
+      if (!allowedFolderIds.has(pickedFolderId)) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Picked folder is outside allowed scheme areas or scope',
+          { folderId: pickedFolderId, edgeId: edge.id },
+        );
+      }
+    }
     const targetFolderFieldId = card.quantity.targetFolderField
       ? customFieldIdOfKey(card.quantity.targetFolderField)
       : null;
@@ -140,13 +94,6 @@ export async function executePerPickSchemeCard(
     ]);
 
     for (const pickedFolderId of pickedValues) {
-      if (!allowedFolderIds.has(pickedFolderId)) {
-        throw new DomainException(
-          ErrorCode.VALIDATION_FAILED,
-          'Picked folder is outside allowed scheme areas or scope',
-          { folderId: pickedFolderId, edgeId: edge.id },
-        );
-      }
       const pickedFolder = ctx.nodesById.get(pickedFolderId)!;
       if (
         card.quantity.untilClosed &&
@@ -252,6 +199,9 @@ export async function executePerPickSchemeCard(
       ? new Set(buildSchemeFieldPickOptions(ctx, card.quantity.field).map((o) => o.value))
       : null;
 
+  const recipientFieldId = card.quantity.recipientField
+    ? customFieldIdOfKey(card.quantity.recipientField)
+    : null;
   for (const pickedVal of pickedValues) {
     if (allowedFieldValues && !allowedFieldValues.has(pickedVal)) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Field value is not allowed', {
@@ -263,6 +213,22 @@ export async function executePerPickSchemeCard(
       hasOpenSchemeEdgeTask(ctx.allTasks, card.id, edge.id, sourceRecord.id, pickedVal)
     ) {
       continue;
+    }
+    const pickedRecipientId =
+      card.quantity.source === 'employees'
+        ? pickedVal
+        : card.quantity.source === 'departments'
+          ? (deptHeads.get(pickedVal) ?? null)
+          : null;
+    // Для `employees` выбранный сотрудник обязан быть активным и участником секретного проекта независимо от `assignToPicked`.
+    if (card.quantity.source === 'employees') {
+      await assertButtonPickedUserAllowed({
+        tx,
+        project: ctx.project,
+        userId: pickedVal,
+        profiles: deps.profiles,
+        participants: deps.participants,
+      });
     }
     const assigneeId = !card.quantity.assignToPicked
       ? (submission?.assignees?.[pickedVal] ??
@@ -280,13 +246,17 @@ export async function executePerPickSchemeCard(
         { cardId: card.id, value: pickedVal },
       );
     }
-    await assertButtonPickedUserAllowed({
-      tx,
-      project: ctx.project,
-      userId: assigneeId,
-      profiles: deps.profiles,
-      participants: deps.participants,
-    });
+    if (assigneeId !== pickedVal || card.quantity.source !== 'employees') {
+      await assertButtonPickedUserAllowed({
+        tx,
+        project: ctx.project,
+        userId: assigneeId,
+        profiles: deps.profiles,
+        participants: deps.participants,
+      });
+    }
+    const extraCustomFields =
+      recipientFieldId && pickedRecipientId ? { [recipientFieldId]: pickedRecipientId } : undefined;
     const taskId = await deps.engine.createWorkForCardInTx({
       tx,
       project: ctx.project,
@@ -300,6 +270,7 @@ export async function executePerPickSchemeCard(
       overrideAssigneeId: assigneeId,
       overrideDeadline:
         card.deadline.kind === 'ask' ? submission?.deadlines?.[pickedVal] : undefined,
+      extraCustomFields,
       parentTaskId: parentOrRelated,
       relatedTaskId: parentOrRelated,
       dedupeMode,

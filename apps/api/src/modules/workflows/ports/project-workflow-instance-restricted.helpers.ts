@@ -78,10 +78,12 @@ function collectProtectedTargetStages(loaded: LoadedWorkflow): Set<string> {
   return protectedTargets;
 }
 
-/** Проверяет, что валидаторы и все условия доступа (`conditions`, вычисляемые по ИЛИ) не ослаблены. */
+/** Проверяет, что валидаторы, условия доступа (`conditions`), `steps` и `form` не ослаблены. */
 function assertStrictRulesPreserved(
   liveRules: WorkflowTransitionRules,
   nextRules: WorkflowTransitionRules,
+  liveForm?: unknown,
+  nextForm?: unknown,
 ): void {
   const nextValidatorKeys = new Set(nextRules.validators.map(validatorKey));
   for (const v of liveRules.validators) {
@@ -96,6 +98,16 @@ function assertStrictRulesPreserved(
       'Cannot modify transition access conditions without workflow.manage',
     );
   }
+  if (canonicalJson(liveRules.steps) !== canonicalJson(nextRules.steps)) {
+    throw DomainException.forbidden(
+      'Cannot modify steps of a protected transition or action without workflow.manage',
+    );
+  }
+  if (liveForm !== undefined && canonicalJson(liveForm) !== canonicalJson(nextForm)) {
+    throw DomainException.forbidden(
+      'Cannot modify form or field locks of a protected transition or action without workflow.manage',
+    );
+  }
 }
 
 /**
@@ -108,15 +120,44 @@ export function assertRestrictedEditorRulesPreserved(
   doc: WorkflowDocument,
   actorId?: string,
 ): void {
-  const liveStageIds = new Set(loaded.stages.map((s) => s.id));
+  const liveStageById = new Map(loaded.stages.map((s) => [s.id, s] as const));
   const liveTrById = new Map(loaded.transitions.map((t) => [t.id, t] as const));
   const nextTrById = new Map(doc.transitions.map((t) => [t.id, t] as const));
   const protectedTargets = collectProtectedTargetStages(loaded);
 
   for (const stage of doc.stages) {
-    if (!liveStageIds.has(stage.id) && (stage.systemState === 'closed' || stage.resultIssued)) {
+    const prev = liveStageById.get(stage.id);
+    if (!prev) {
+      if (stage.systemState === 'closed' || stage.resultIssued) {
+        throw DomainException.forbidden(
+          'Cannot create new closing or result-issuing stages without workflow.manage',
+        );
+      }
+      continue;
+    }
+    // Запрет обходного закрытия/выдачи результата или снятия `readOnlyFields` на существующих стадиях.
+    if (
+      (prev.systemState !== 'closed' && stage.systemState === 'closed') ||
+      (!prev.resultIssued && Boolean(stage.resultIssued))
+    ) {
       throw DomainException.forbidden(
-        'Cannot create new closing or result-issuing stages without workflow.manage',
+        'Cannot convert an existing stage into closed or result-issuing without workflow.manage',
+      );
+    }
+    if (
+      protectedTargets.has(stage.id) &&
+      (stage.systemState !== prev.systemState ||
+        (stage.outcome ?? null) !== (prev.outcome ?? null) ||
+        Boolean(stage.resultIssued) !== Boolean(prev.resultIssued))
+    ) {
+      throw DomainException.forbidden(
+        'Cannot modify state or outcome of a protected stage without workflow.manage',
+      );
+    }
+    const nextReadOnly = new Set(stage.readOnlyFields ?? []);
+    if ((prev.readOnlyFields ?? []).some((f) => !nextReadOnly.has(f))) {
+      throw DomainException.forbidden(
+        'Cannot remove read-only field locks on stages without workflow.manage',
       );
     }
   }
@@ -134,7 +175,7 @@ export function assertRestrictedEditorRulesPreserved(
         'Cannot redirect transitions with protected gates or approval rounds without workflow.manage',
       );
     }
-    assertStrictRulesPreserved(live.rules, next.rules);
+    assertStrictRulesPreserved(live.rules, next.rules, live.form, next.form);
     if (live.press !== null && canonicalJson(next.press ?? null) !== canonicalJson(live.press)) {
       throw DomainException.forbidden(
         'Cannot modify collective approval settings without workflow.manage',
@@ -145,7 +186,7 @@ export function assertRestrictedEditorRulesPreserved(
   for (const next of doc.transitions) {
     if (!protectedTargets.has(next.toStageId)) continue;
     const live = liveTrById.get(next.id);
-    if (!live || live.toStageId !== next.toStageId) {
+    if (!live || live.toStageId !== next.toStageId || live.fromStageId !== next.fromStageId) {
       throw DomainException.forbidden(
         'Cannot add or redirect transitions into a protected stage without workflow.manage',
       );
@@ -161,7 +202,7 @@ export function assertRestrictedEditorRulesPreserved(
         'Cannot remove or move actions with protected gates without workflow.manage',
       );
     }
-    assertStrictRulesPreserved(live.rules, next.rules);
+    assertStrictRulesPreserved(live.rules, next.rules, live.form, next.form);
   }
 
   const incomingRulesById = new Map((doc.rules ?? []).map((r) => [r.id, r] as const));

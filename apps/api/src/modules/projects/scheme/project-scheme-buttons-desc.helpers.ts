@@ -18,10 +18,44 @@ import {
   buildSchemeDepartmentPickOptions,
   buildSchemeFieldPickOptions,
 } from './project-scheme-buttons-picks.helpers.js';
-import {
-  buildSchemeEdgeStepDescriptor,
-  type SchemeButtonContext,
-} from './project-scheme-buttons.helpers.js';
+import type { SchemeButtonContext } from './project-scheme-buttons.helpers.js';
+
+/** Собирает `StepInputDescriptor` для связи «по кнопке» схемы проекта (#38 п.8). */
+export function buildSchemeEdgeStepDescriptor(params: {
+  stepId: string;
+  card: ProjectSchemeCard;
+  projectId: string;
+  picks: import('@nodus/contracts').StepPickOption[] | null;
+  defaultAssignee: { id: string; name: string } | null;
+  pickPeople?: boolean;
+}): StepInputDescriptor {
+  const { stepId, card, projectId, picks, defaultAssignee, pickPeople = false } = params;
+  const assignToPicked = card.quantity.kind === 'per_pick' && card.quantity.assignToPicked;
+  const askOrEmpty = card.assignee.kind === 'ask' || !defaultAssignee ? 'required' : 'editable';
+  const assignee =
+    picks !== null
+      ? assignToPicked
+        ? 'editable'
+        : askOrEmpty
+      : pickPeople
+        ? assignToPicked
+          ? null
+          : askOrEmpty
+        : askOrEmpty;
+  return {
+    stepId,
+    templateName: card.name,
+    picks,
+    assignee,
+    defaultAssignee: picks !== null || (pickPeople && assignToPicked) ? null : defaultAssignee,
+    folder: false,
+    projectId,
+    pickPeople,
+    rows: false,
+    rowDefaults: null,
+    form: null,
+  };
+}
 
 /** Активные не-наблюдатели секретного проекта (`null` для открытого проекта). */
 export async function secretAllowedUserIds(
@@ -133,16 +167,19 @@ export async function buildDescriptorForSchemeCard(
       card,
       projectId: ctx.project.id,
       picks,
-      defaultAssignee: null,
+      defaultAssignee,
     });
   }
   if (card.quantity.source === 'employees') {
+    const defaultAssignee = card.quantity.assignToPicked
+      ? null
+      : await deps.resolveDefaultAssigneeRef(tx, ctx.project, card);
     return buildSchemeEdgeStepDescriptor({
       stepId,
       card,
       projectId: ctx.project.id,
       picks: null,
-      defaultAssignee: null,
+      defaultAssignee,
       pickPeople: true,
     });
   }
@@ -176,7 +213,7 @@ export async function buildDescriptorForSchemeCard(
       card,
       projectId: ctx.project.id,
       picks,
-      defaultAssignee: null,
+      defaultAssignee,
     });
   }
   if (card.quantity.source === 'field' && card.quantity.field) {

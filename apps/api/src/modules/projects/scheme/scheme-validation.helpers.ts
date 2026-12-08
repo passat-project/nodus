@@ -19,6 +19,7 @@ import type { DictionaryReader } from '../../dictionaries/ports/dictionary-reade
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { NodeKindsRepository } from '../project-node-kinds.repository.js';
 import { extractOptionLabelsFromDefinitions } from './project-scheme-engine.helpers.js';
+import { schemeContentSnapshot } from './scheme-instance.helpers.js';
 
 export { mergeFiredEdgeIds, validateInstanceFolderTreeOrThrow } from './scheme-instance.helpers.js';
 
@@ -50,19 +51,34 @@ export async function validateProjectSchemeOrThrow(
   tx?: TransactionClient,
 ): Promise<ProjectSchemeProblem[]> {
   // Проверка матрицы доступа типов задач (`canView`/`canCreate`/`restricted`) ДО валидации стадий (без оракула).
-  if (
-    params.actor &&
-    !params.actor.permissions.includes(Permission.WORKFLOW_MANAGE) &&
-    deps.catalog?.canUseTaskTypeInScheme
-  ) {
+  if (params.actor && !params.actor.permissions.includes(Permission.WORKFLOW_MANAGE)) {
     const prevById = new Map((params.previousScheme?.cards ?? []).map((c) => [c.id, c] as const));
+    const outgoingRefSig = (edges: ProjectSchemeDocument['edges'], cardId: string): string =>
+      schemeContentSnapshot(
+        edges
+          .filter(
+            (e) =>
+              e.source.kind === 'card' &&
+              e.source.cardId === cardId &&
+              Boolean(e.source.stageId || e.source.transitionId || e.source.actionId),
+          )
+          .sort((a, b) => a.id.localeCompare(b.id)),
+      );
+    const cardCoreSnapshot = (c: ProjectSchemeDocument['cards'][number]): string =>
+      schemeContentSnapshot({ ...c, enabled: true });
+
     for (const card of params.scheme.cards) {
       const prev = prevById.get(card.id);
-      const changed =
-        !prev ||
-        prev.typeId !== card.typeId ||
-        (prev.createdBy !== 'scheme' && card.createdBy === 'scheme');
-      if (!changed) continue;
+      const onlyDisabledOrMoved =
+        Boolean(prev) &&
+        cardCoreSnapshot(prev!) === cardCoreSnapshot(card) &&
+        !(prev!.enabled === false && card.enabled !== false) &&
+        outgoingRefSig(params.previousScheme?.edges ?? [], card.id) ===
+          outgoingRefSig(params.scheme.edges, card.id);
+      if (onlyDisabledOrMoved) continue;
+      if (!deps.catalog?.canUseTaskTypeInScheme) {
+        throw DomainException.forbidden('Task type access checker unavailable for project scheme');
+      }
       const allowed = await deps.catalog.canUseTaskTypeInScheme(
         card.typeId,
         params.actor,

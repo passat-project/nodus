@@ -165,6 +165,7 @@ function assertStagesPreserved(
     (prevCurrent &&
       (nextCurrent.systemState !== prevCurrent.systemState ||
         (nextCurrent.outcome ?? null) !== (prevCurrent.outcome ?? null) ||
+        Boolean(nextCurrent.resultIssued) !== Boolean(prevCurrent.resultIssued) ||
         canonicalJson(nextCurrent.readOnlyFields ?? []) !==
           canonicalJson(prevCurrent.readOnlyFields ?? [])))
   ) {
@@ -184,7 +185,8 @@ function assertStagesPreserved(
       !next ||
       next.name !== prev.name ||
       next.systemState !== prev.systemState ||
-      (next.outcome ?? null) !== (prev.outcome ?? null)
+      (next.outcome ?? null) !== (prev.outcome ?? null) ||
+      Boolean(next.resultIssued) !== Boolean(prev.resultIssued)
     ) {
       throw new DomainException(
         ErrorCode.PROJECT_SCHEME_PASSED_LOCKED,

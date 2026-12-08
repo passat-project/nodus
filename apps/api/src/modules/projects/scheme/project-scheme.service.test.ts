@@ -150,6 +150,7 @@ function makeService(
     })),
     liveStages: vi.fn(async () => []),
     workflowButtonsOf: vi.fn(async () => ({ transitionIds: [], actionIds: [] })),
+    canUseTaskTypeInScheme: vi.fn(async () => true),
   };
 
   const service = new ProjectSchemeService(

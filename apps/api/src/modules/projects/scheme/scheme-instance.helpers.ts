@@ -145,12 +145,23 @@ export function assertProjectSchemeEditable(
   }
 }
 
+/** Каноническая сериализация без координат `position` для сравнения неизменяемости логики вех/карточек. */
+export function schemeContentSnapshot(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(schemeContentSnapshot).join(',')}]`;
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([k, v]) => k !== 'position' && v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${schemeContentSnapshot(v)}`).join(',')}}`;
+}
+
 /**
- * Без `workflow.manage` запрещает включать `autoApply: true` на переходе, у которого есть
- * ограничения доступа (`conditions`), валидаторы, `press` или шаги (`#38 security`).
+ * Без `workflow.manage` запрещает:
+ * 1. Включать `autoApply: true` на переходе с ограничениями доступа, валидаторами, `press` или шагами.
+ * 2. Менять входящие связи (или их исходные карточки) у уже существующей авто-вехи такого перехода (#38 security).
  */
 export function assertNoRestrictedAutoMilestonesAdded(params: {
-  user: AuthUser;
+  user: { id: string; permissions: readonly string[] };
   previousScheme: ProjectSchemeDocument;
   nextScheme: ProjectSchemeDocument;
   transitions: readonly {
@@ -167,18 +178,39 @@ export function assertNoRestrictedAutoMilestonesAdded(params: {
   const prevAuto = new Set(
     params.previousScheme.milestones.filter((m) => m.autoApply).map((m) => m.transitionId),
   );
+  const incomingSignature = (scheme: ProjectSchemeDocument, transitionId: string): string => {
+    const cardById = new Map(scheme.cards.map((c) => [c.id, c] as const));
+    const edges = scheme.edges
+      .filter(
+        (e) => e.target.kind === 'project_transition' && e.target.transitionId === transitionId,
+      )
+      .sort((a, b) => a.id.localeCompare(b.id));
+    const cards = edges
+      .map((e) => (e.source.kind === 'card' ? cardById.get(e.source.cardId) : null))
+      .filter(Boolean);
+    return schemeContentSnapshot({ edges, cards });
+  };
   for (const m of params.nextScheme.milestones) {
-    if (!m.autoApply || prevAuto.has(m.transitionId)) continue;
+    if (!m.autoApply) continue;
     const tr = params.transitions.find((t) => t.id === m.transitionId);
-    if (
+    const restricted =
       tr &&
       (Boolean(tr.press) ||
         tr.rules.conditions.length > 0 ||
         tr.rules.validators.length > 0 ||
-        tr.rules.steps.length > 0)
-    ) {
+        tr.rules.steps.length > 0);
+    if (!restricted) continue;
+    if (!prevAuto.has(m.transitionId)) {
       throw DomainException.forbidden(
         'Cannot enable automatic milestone on a restricted or step-bearing transition without workflow.manage',
+      );
+    }
+    if (
+      incomingSignature(params.previousScheme, m.transitionId) !==
+      incomingSignature(params.nextScheme, m.transitionId)
+    ) {
+      throw DomainException.forbidden(
+        'Cannot modify incoming edges or source cards of a restricted automatic milestone without workflow.manage',
       );
     }
   }

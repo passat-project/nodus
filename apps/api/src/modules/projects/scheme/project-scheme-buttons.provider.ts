@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
+  ErrorCode,
   projectSchemeOf,
   type ProjectSchemeCard,
   type StepInputDescriptor,
@@ -7,6 +8,7 @@ import {
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import {
   ORG_STRUCTURE_READER,
@@ -34,14 +36,13 @@ import { ProjectParticipantsRepository } from '../project-participants.repositor
 import { ProjectsRepository, type ProjectRow } from '../projects.repository.js';
 import { ProjectRoleResolverService } from '../roles/project-role-resolver.service.js';
 import { buildDescriptorForSchemeCard } from './project-scheme-buttons-desc.helpers.js';
-import {
-  executePerPickSchemeCard,
-  executeSingleSchemeCard,
-} from './project-scheme-buttons-exec.helpers.js';
+import { executePerPickSchemeCard } from './project-scheme-buttons-exec.helpers.js';
 import {
   assembleSchemeButtonContext,
+  assertButtonPickedUserAllowed,
   resolveButtonTriggerLocation,
   SCHEME_EDGE_STEP_PREFIX,
+  targetFoldersForSingleSchemeCard,
   triggerSourceMeta,
   type SchemeButtonContext,
 } from './project-scheme-buttons.helpers.js';
@@ -164,21 +165,30 @@ export class ProjectSchemeButtonsProvider implements ProjectSchemeButtonsPort {
         continue;
       }
       const submission = stepInputs?.[`${SCHEME_EDGE_STEP_PREFIX}${edge.id}`];
-      const runner =
-        card.quantity.kind === 'single' ? executeSingleSchemeCard : executePerPickSchemeCard;
-      createdIds.push(
-        ...(await runner(
-          execDeps,
-          tx,
-          ctx,
-          edge,
-          card,
-          actor,
-          sourceRecord,
-          parentOrRelated,
-          submission,
-        )),
-      );
+      const ids =
+        card.quantity.kind === 'single'
+          ? await this.executeSingleCard(
+              tx,
+              ctx,
+              edge,
+              card,
+              actor,
+              sourceRecord,
+              parentOrRelated,
+              submission,
+            )
+          : await executePerPickSchemeCard(
+              execDeps,
+              tx,
+              ctx,
+              edge,
+              card,
+              actor,
+              sourceRecord,
+              parentOrRelated,
+              submission,
+            );
+      createdIds.push(...ids);
     }
     return createdIds;
   }
@@ -217,6 +227,57 @@ export class ProjectSchemeButtonsProvider implements ProjectSchemeButtonsPort {
       fieldIdByNumber: new Map(defs.map((d) => [d.number, d.id] as const)),
       optionLabels: extractOptionLabelsFromDefinitions(defs),
     });
+  }
+
+  /** Создаёт одиночную работу (`quantity.kind === 'single'`) с проверкой обязательного исполнителя. */
+  private async executeSingleCard(
+    tx: TransactionClient,
+    ctx: SchemeButtonContext,
+    edge: SchemeButtonContext['matchingEdges'][number],
+    card: ProjectSchemeCard,
+    actor: { id: string; permissions: readonly string[] },
+    sourceRecord: { kind: 'project' | 'node' | 'task'; id: string },
+    parentOrRelated: string | null,
+    submission?: NonNullable<TransitionFormInput['steps']>[string],
+  ): Promise<string[]> {
+    const defaultId =
+      submission?.assignees?.[''] ?? (await this.resolveDefaultAssigneeId(tx, ctx.project, card));
+    if (!defaultId) {
+      throw new DomainException(
+        ErrorCode.VALIDATION_FAILED,
+        'Assignee is required for scheme card in button dialog',
+        { cardId: card.id, edgeId: edge.id },
+      );
+    }
+    await assertButtonPickedUserAllowed({
+      tx,
+      project: ctx.project,
+      userId: defaultId,
+      profiles: this.profiles,
+      participants: this.participants,
+    });
+    const deadline = card.deadline.kind === 'ask' ? submission?.deadlines?.[''] : undefined;
+    const ids: string[] = [];
+    for (const folder of targetFoldersForSingleSchemeCard(ctx, card)) {
+      const taskId = await this.engine.createWorkForCardInTx({
+        tx,
+        project: ctx.project,
+        card,
+        folder,
+        allNodes: ctx.allNodes,
+        creatorId: actor.id,
+        source: sourceRecord,
+        stepId: `edge:${edge.id}`,
+        valueKey: `${sourceRecord.id}:${folder?.id ?? 'project'}`,
+        overrideAssigneeId: defaultId,
+        overrideDeadline: deadline,
+        parentTaskId: parentOrRelated,
+        relatedTaskId: parentOrRelated,
+        dedupeMode: 'none',
+      });
+      if (taskId) ids.push(taskId);
+    }
+    return ids;
   }
 
   /** Вычисляет id исполнителя по умолчанию по настройке карточки (`project_type_role` / `project_role`). */
