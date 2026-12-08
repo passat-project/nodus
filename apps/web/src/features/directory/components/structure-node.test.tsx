@@ -134,6 +134,16 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(screen.getByText('Руководитель BIM')).toBeTruthy();
   });
 
+  it('карточка и слот — 288px, аватар руководителя — 38px (#1287)', () => {
+    mount({ subject: bim });
+    const slot = document.querySelector('[data-structure-slot]') as HTMLElement;
+    expect(slot.className).toContain('w-72');
+    expect(card().className).toContain('w-72');
+    const avatar = card().querySelector('[data-slot="avatar"]') as HTMLElement;
+    expect(avatar.className).toContain('size-[36px]');
+    expect(avatar.className).toContain('ring-1');
+  });
+
   it('название — ровно две строки с многоточием, полный текст в подсказке (#1118)', () => {
     const name = 'Планово-экономический отдел перспективного развития';
     mount({ subject: node('peo', [], { name }) });
@@ -159,9 +169,14 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(screen.getByText(ui.employees.noHead)).toBeTruthy();
   });
 
-  it('чип: лист — подчинённые + зам, ветка — со всеми уровнями', () => {
+  it('счётчик команды — в футере, а не в строке руководителя (#1287)', () => {
     mount({ subject: bim });
-    expect(screen.getByTitle(ui.employees.teamCount).textContent).toContain('4');
+    const count = screen.getByTitle(ui.employees.teamCount);
+    expect(count.textContent).toContain('4');
+    expect(count.getAttribute('data-team-count')).not.toBeNull();
+    // Счётчик больше не делит ширину с ФИО: он вне кликабельного тела карточки.
+    expect(count.closest('button')).toBeNull();
+    expect(card().contains(count)).toBe(true);
   });
 
   it('столбец «Подчинённые» — всегда число с формой слова', () => {
