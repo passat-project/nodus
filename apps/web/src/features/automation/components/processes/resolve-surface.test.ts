@@ -27,7 +27,7 @@ const K = (id: string, patch: Partial<NodeKind> = {}) =>
   }) as unknown as NodeKind;
 
 const data = (patch: Partial<Parameters<typeof resolveProcessesSurface>[1]> = {}) => ({
-  processTypes: [T('task-1')],
+  processTypes: [T('task-1', { workflowId: 'wf-1' })],
   projectTypes: [PT('proj-1')],
   kinds: [K('kind-1')],
   canSetup: true,
@@ -70,6 +70,35 @@ describe('URL-модель единого входа «Процессы» (#857)
     expect(resolveProcessesSurface({ noproject: '1' }, data()).surface).toBe('no-project');
     expect(resolveProcessesSurface({ noproject: 0 }, data()).surface).toBe('project');
     expect(resolveProcessesSurface({ noproject: '0' }, data()).surface).toBe('project');
+  });
+
+  it('deep-link уведомления (#1110): тип ищется по workflowId, type главнее', () => {
+    expect(resolveProcessesSurface({ workflow: 'wf-1' }, data())).toEqual({
+      surface: 'type',
+      typeId: 'task-1',
+    });
+    // Маршрут не принадлежит живому типу (удалён/архив) — умолчание.
+    expect(resolveProcessesSurface({ workflow: 'wf-x' }, data())).toEqual({
+      surface: 'project',
+      typeId: 'proj-1',
+    });
+    expect(
+      resolveProcessesSurface(
+        { workflow: 'wf-1' },
+        data({
+          processTypes: [T('task-1', { archivedAt: new Date().toISOString(), workflowId: 'wf-1' })],
+        }),
+      ),
+    ).toEqual({ surface: 'project', typeId: 'proj-1' });
+    // Явно выбранный тип приоритетнее deep-link (ручной адрес — истина).
+    expect(
+      resolveProcessesSurface(
+        { type: 'task-1', workflow: 'wf-x' },
+        data({
+          processTypes: [T('task-1', { workflowId: 'wf-1' }), T('task-2', { workflowId: 'wf-2' })],
+        }),
+      ),
+    ).toEqual({ surface: 'type', typeId: 'task-1' });
   });
 
   it('умолчание — первая живая строка «Проектов», без неё — первый живой тип задач', () => {

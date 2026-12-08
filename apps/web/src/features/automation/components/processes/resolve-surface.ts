@@ -3,8 +3,9 @@ import type { NodeKind, ProcessType, ProjectType } from '@nodus/contracts';
 /**
  * URL-модель единого входа «Процессы» (#857, единая модель §5) — чистый
  * разбор адреса в поверхность правой области. Приоритет: `ftype` (карточка
- * типа папки в раме) > `type` (редактор маршрута) > `ptype` (рабочая область
- * типа проекта) > `noproject` > умолчание. Дорожки «тип открыт из типа
+ * типа папки в раме) > `type` (редактор маршрута) > `workflow` (тип по
+ * маршруту из уведомления, #1110) > `ptype` (рабочая область типа проекта) >
+ * `noproject` > умолчание. Дорожки «тип открыт из типа
  * проекта» нет (ревизия UI v3): связанная сущность открывается карточкой
  * поверх стека, поэтому `ptype` при наличии `type` не влияет. Идентификатор
  * пропал (архив) — откат к умолчанию; без права `project.setup.manage`
@@ -18,6 +19,10 @@ export interface ProcessesSearch {
   ptype?: string;
   /** Тип папки — карточка в раме (колонка стоит на месте). */
   ftype?: string;
+  /** Маршрут из уведомления (#1110): тип ищется по workflowId после API. */
+  workflow?: string;
+  /** Правило для вкладки «Правила» (только вместе с workflow/type). */
+  rule?: string;
   /** Страница «Без проекта». Тановский разбор адреса читает `1` как ЧИСЛО
    *  (JSON-семантика search-параметров), а `navigate` пишет строку —
    *  принимаем оба написания. */
@@ -67,6 +72,15 @@ export function resolveProcessesSurface(
 
   if (search.type) {
     const type = data.processTypes.find((entry) => entry.id === search.type && !entry.archivedAt);
+    if (type) return { surface: 'type', typeId: type.id };
+  }
+
+  // Уведомление «правило отключено» (#1110): sourceId записи — маршрут, а не
+  // тип процесса, поэтому тип ищется по его `workflowId`.
+  if (search.workflow) {
+    const type = data.processTypes.find(
+      (entry) => entry.workflowId === search.workflow && !entry.archivedAt,
+    );
     if (type) return { surface: 'type', typeId: type.id };
   }
 

@@ -106,6 +106,8 @@ export const notificationSchema = z.object({
   kind: notificationKindSchema,
   sourceType: notificationSourceSchema,
   sourceId: z.uuid(),
+  /** Правило процесса для sourceType=workflow (#1110): переход к правилу. */
+  ruleId: z.string().max(64).nullable().optional(),
   /** Кто породил (автор сообщения); null — системное. */
   actor: userRefSchema.nullable(),
   /** Превью текста (выжимка «что»); null — без текста. */

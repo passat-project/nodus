@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ProcessType, WorkflowDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { NodeChip } from '@nodus/ui/components/node-chip';
@@ -50,6 +50,7 @@ export function ProcessTypeCard({
   workflow,
   suspended = false,
   idPrefix,
+  deepLink = null,
 }: {
   type: ProcessType;
   /** Нет — маршрут ещё грузится: панели пустые, как при `suspended`. Такую
@@ -61,6 +62,9 @@ export function ProcessTypeCard({
   suspended?: boolean;
   /** Префикс id вкладок; у карточки стека свой, чтобы не дублировать раму. */
   idPrefix?: string;
+  /** Deep-link уведомления «правило отключено» (#1110): открыть вкладку
+   *  «Правила» и, если id известен, правило. */
+  deepLink?: { ruleId: string | null } | null;
 }) {
   // Замок каталога писем снят в #463/#464 — оба направления редактируются.
   const locked = false;
@@ -71,19 +75,31 @@ export function ProcessTypeCard({
   const [toolsHost, setToolsHost] = useState<HTMLElement | null>(null);
   const [statusHost, setStatusHost] = useState<HTMLElement | null>(null);
   const [primaryHost, setPrimaryHost] = useState<HTMLElement | null>(null);
-  const [tab, setTab] = useState<ProcessTab>('route');
+  const [tab, setTab] = useState<ProcessTab>(deepLink ? 'rules' : 'route');
   /** Поле формы, чьи настройки открыть на вкладке (пришли из проблемы публикации). */
   const [focusField, setFocusField] = useState<string | null>(null);
   /** Выбранное правило на вкладке «Правила»: им же открывается проблема
    *  публикации правила (#448) — выбор живёт здесь, как фокус поля формы. */
-  const [selectedRule, setSelectedRule] = useState<string | null>(null);
+  const [selectedRule, setSelectedRule] = useState<string | null>(deepLink?.ruleId ?? null);
   const [shownId, setShownId] = useState(type.id);
   if (type.id !== shownId) {
     setShownId(type.id);
-    setTab('route');
+    setTab(deepLink ? 'rules' : 'route');
     setFocusField(null);
-    setSelectedRule(null);
+    setSelectedRule(deepLink?.ruleId ?? null);
   }
+
+  // Ссылка из уведомления (#1110) приходит и когда карточка уже смонтирована:
+  // новый `rule` в адресе открывает «Правила» с этим правилом. Зависимости —
+  // примитивы адреса, чтобы эффект не переоткрывал окно на каждом рендере.
+  const deepLinkOpen = deepLink !== null;
+  const deepLinkRule = deepLink?.ruleId ?? null;
+  useEffect(() => {
+    if (!deepLinkOpen) return;
+    useRouteDocStore.getState().select(null);
+    setSelectedRule(deepLinkRule);
+    setTab('rules');
+  }, [deepLinkOpen, deepLinkRule, type.id]);
 
   /** Вкладка формы пишет в тот же стор, что и холст. Уходя с холста и стоя на
    *  форме, снимаем выделение узла — иначе правая панель открылась бы сама при

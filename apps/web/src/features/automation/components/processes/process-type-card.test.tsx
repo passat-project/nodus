@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
-import type { ProcessType, ProjectType } from '@nodus/contracts';
+import type { ProcessType } from '@nodus/contracts';
 import { normalizeTypeConfig, ui } from '@nodus/contracts';
 
 vi.mock('../../../../shared/api/projects-list.js', () => ({
@@ -75,59 +75,8 @@ vi.mock('./process-type-creation-tab.js', () => ({
 import { useProjectTypes } from '../../../../shared/api/projects-list.js';
 import { useTypeSettingsStore } from '../../../../shared/ui/type-settings-store.js';
 import { useRouteDocStore } from '../../model/route-doc-store.js';
+import { PROJECT, TAB, TYPE, WORKFLOW } from './process-type-card.fixtures.js';
 import { ProcessTypeCard } from './process-type-card.js';
-
-const TAB = {
-  route: ui.automation.typeSettings.tabRoute,
-  form: ui.automation.entry.formTab,
-  rules: ui.automation.rulesUi.tab,
-  creation: ui.automation.typeSettings.sections.creation,
-};
-
-const PROJECT = (id: string, name: string, patch: Partial<ProjectType> = {}) =>
-  ({
-    id,
-    name,
-    icon: 'file-text',
-    color: 'blue',
-    form: { fields: [] },
-    kindIds: null,
-    archivedAt: null,
-    ...patch,
-  }) as unknown as ProjectType;
-
-const TYPE = (patch: Partial<ProcessType> = {}) =>
-  ({
-    id: 't1',
-    code: 't1',
-    name: 'Задание смежнику',
-    category: 'task',
-    direction: null,
-    icon: 'square-check',
-    color: 'neutral',
-    description: '',
-    creatable: true,
-    isSystem: false,
-    sortOrder: 0,
-    archivedAt: null,
-    workflowId: 'wf-1',
-    config: normalizeTypeConfig({
-      creation: { excludedProjectTypeIds: [], folderKindId: null, withoutProject: true },
-    }),
-    viewer: { canView: true, canCreate: true },
-    numbering: null,
-    ...patch,
-  }) as unknown as ProcessType;
-
-const WORKFLOW = {
-  id: 'wf-1',
-  typeIds: ['t1'],
-  version: 1,
-  publishedAt: null,
-  publishedBy: null,
-  document: { stages: [], transitions: [] },
-  stageEntityCounts: {},
-} as never;
 
 function setup(
   patch: {
@@ -136,6 +85,7 @@ function setup(
     idPrefix?: string;
     /** `null` — маршрута ещё нет (грузится). */
     workflow?: typeof WORKFLOW | null;
+    deepLink?: { ruleId: string | null } | null;
   } = {},
 ) {
   const state = { type: patch.type ?? TYPE() };
@@ -145,6 +95,7 @@ function setup(
       workflow={patch.workflow === null ? undefined : (patch.workflow ?? WORKFLOW)}
       suspended={patch.suspended}
       idPrefix={patch.idPrefix}
+      deepLink={patch.deepLink}
     />,
   );
   return { view, state };
@@ -245,6 +196,16 @@ describe('карточка типа процесса — рама с вклад�
     // Дальше выбор правила — обычный клик по списку вкладки.
     fireEvent.click(screen.getByText('select-rule'));
     expect(screen.getByTestId('rules-tab').getAttribute('data-selected')).toBe('r2');
+  });
+
+  it('deep-link уведомления (#1110): «Правила» с правилом; запись без rule_id — без выбора', () => {
+    setup({ deepLink: { ruleId: 'r-42' } });
+    expect(selected(TAB.rules)).toBe(true);
+    expect(screen.getByTestId('rules-tab').getAttribute('data-selected')).toBe('r-42');
+
+    cleanup();
+    setup({ deepLink: { ruleId: null } });
+    expect(screen.getByTestId('rules-tab').getAttribute('data-selected')).toBe('');
   });
 
   it('возврат с формы на «Маршрут» снимает выделение узла', () => {

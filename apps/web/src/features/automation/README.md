@@ -35,11 +35,12 @@ ADR-0024): типы процессов, их маршруты и публика�
   запись `creation.withoutProject` через `useUpdateTypeCreation`). URL:
   `?type=` (маршрут), `?ptype=` (тип проекта), `?ftype=` (экран типа папки
   на всю область — перехватывает `AutomationRoute`, колонка скрыта),
-  `?noproject=1`; приоритеты и умолчания — чистая функция
-  `resolve-surface.ts` (ftype > type > ptype > noproject; умолчание —
-  первая живая строка «Проектов», без права — первый тип задач; выбранный
-  id пропал — откат к умолчанию). Проектные группы скрыты без
-  `project.setup.manage`.
+  `?noproject=1`, `?workflow=` + `?rule=` (deep-link уведомления «правило
+  отключено» #1110: тип по `workflowId`, вкладка «Правила» с правилом);
+  приоритеты и умолчания — чистая функция `resolve-surface.ts`
+  (ftype > type > workflow > ptype > noproject; умолчание — первая живая
+  строка «Проектов», без права — первый тип задач; выбранный id пропал —
+  откат к умолчанию). Проектные группы скрыты без `project.setup.manage`.
 - `components/processes/unified-type-list.tsx` (+ `unified-type-row.tsx`,
   `unified-type-menus.tsx`, `unified-meta.ts`) — колонка: группы
   сворачиваются, поиск один на все (фильтрует по имени, раскрывает группу

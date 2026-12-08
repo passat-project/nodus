@@ -119,6 +119,13 @@ export function ProcessesScreen(slots: ProcessesScreenSlots) {
       ? (alive.find((t) => t.workflowId === workflow.id) ?? null)
       : selected;
 
+  // Deep-link из уведомления (#1110): `?workflow=<id>` — тип по маршруту
+  // (sourceId записи), `?rule=<id>` — вкладка «Правила» с выбранным правилом.
+  const deepLink =
+    search.workflow && selected && selected.workflowId === search.workflow
+      ? { ruleId: search.rule ?? null }
+      : null;
+
   // Списки колонки ещё грузятся — адрес не разрешить (умолчание пустых списков
   // «Создайте первый процесс»): рабочая область пуста, пока не пришли все три.
   // Иначе перед рамой на пару кадров вспыхивала заглушка, а карточка папки
@@ -254,6 +261,7 @@ export function ProcessesScreen(slots: ProcessesScreenSlots) {
             type={shown ?? selected}
             workflow={shown ? workflow : undefined}
             suspended={suspended}
+            deepLink={deepLink}
           />
         </main>
       );

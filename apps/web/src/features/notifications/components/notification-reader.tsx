@@ -23,6 +23,8 @@ import {
   sourceSectionOf,
 } from '../model/open-notification.js';
 
+import { NotificationKindIcon } from './notification-kind-icon.js';
+
 /**
  * Встроенная панель просмотра уведомления (#244, #1199): открывается
  * внутри глобального окна Центра уведомлений (для важных `urgent` и записей
@@ -140,7 +142,11 @@ function ReaderSkeleton() {
 function ReaderMeta({ item }: { item: Notification }) {
   return (
     <div className="flex items-center gap-3">
-      <PersonAvatar name={item.actor?.displayName ?? 'N'} className="size-10" />
+      {item.actor === null && item.kind === 'rule_disabled' ? (
+        <NotificationKindIcon kind={item.kind} className="size-10" />
+      ) : (
+        <PersonAvatar name={item.actor?.displayName ?? 'N'} className="size-10" />
+      )}
       <div className="min-w-0">
         <div className="truncate text-sm font-semibold">
           {item.actor?.displayName ?? ui.notifications.detailTitle}
