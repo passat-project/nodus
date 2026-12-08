@@ -26,8 +26,16 @@ let usageState: {
     | { projectTypes: { id: string; name: string }[]; projects: { id: string; name: string }[] }
     | undefined;
   isLoading: boolean;
+  isPending: boolean;
+  isFetching: boolean;
   isError: boolean;
-} = { data: { projectTypes: [], projects: [] }, isLoading: false, isError: false };
+} = {
+  data: { projectTypes: [], projects: [] },
+  isLoading: false,
+  isPending: false,
+  isFetching: false,
+  isError: false,
+};
 
 vi.mock('../../api/project-type-roles.js', () => ({
   useProjectTypeRoles: () => ({ data: mockRoles, isLoading: false }),
@@ -47,7 +55,13 @@ afterEach(() => {
   createMutate.mockReset();
   updateMutate.mockReset();
   deleteMutate.mockReset();
-  usageState = { data: { projectTypes: [], projects: [] }, isLoading: false, isError: false };
+  usageState = {
+    data: { projectTypes: [], projects: [] },
+    isLoading: false,
+    isPending: false,
+    isFetching: false,
+    isError: false,
+  };
 });
 
 function renderWithQuery(node: React.ReactElement) {
@@ -95,7 +109,13 @@ describe('ProjectTypeRolesTab и диалоги ролей (#38 п.13)', () => {
       source: { kind: 'none' },
       showInForm: true,
     };
-    usageState = { data: undefined, isLoading: false, isError: true };
+    usageState = {
+      data: undefined,
+      isLoading: false,
+      isPending: false,
+      isFetching: false,
+      isError: true,
+    };
     const { rerender } = renderWithQuery(
       <ProjectTypeRoleDeleteDialog typeId="pt-1" role={role} onClose={vi.fn()} />,
     );
@@ -106,9 +126,30 @@ describe('ProjectTypeRolesTab и диалоги ролей (#38 п.13)', () => {
         .disabled,
     ).toBe(true);
 
+    // Во время фонового refetch на повторном открытии кнопка тоже заблокирована (fail-closed).
+    usageState = {
+      data: { projectTypes: [], projects: [] },
+      isLoading: false,
+      isPending: false,
+      isFetching: true,
+      isError: false,
+    };
+    const qcFetch = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    rerender(
+      <QueryClientProvider client={qcFetch}>
+        <ProjectTypeRoleDeleteDialog typeId="pt-1" role={role} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: ui.projectScheme.roles.deleteRole })
+        .disabled,
+    ).toBe(true);
+
     usageState = {
       data: { projectTypes: [{ id: 'pt-1', name: 'Договор' }], projects: [] },
       isLoading: false,
+      isPending: false,
+      isFetching: false,
       isError: false,
     };
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

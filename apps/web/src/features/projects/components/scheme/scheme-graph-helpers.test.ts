@@ -17,7 +17,7 @@ import {
   syncAreasFromFolderTree,
 } from './scheme-graph-helpers.js';
 
-const taskType = { id: 'tt-1', name: 'Разработка комплекта' } as ProcessType;
+const taskType = { id: 'tt-1', name: 'Основная работа' } as ProcessType;
 
 describe('scheme-graph-helpers (#38)', () => {
   it('syncAreasFromFolderTree использует id узла <= 64 символов и сохраняет защищённые области', () => {
@@ -27,7 +27,7 @@ describe('scheme-graph-helpers (#38)', () => {
         id: longId,
         parentId: null,
         kindId: 'k-1',
-        name: 'Стадия',
+        name: 'Раздел 1',
         mode: 'always',
         presetFields: {},
         sortOrder: 0,

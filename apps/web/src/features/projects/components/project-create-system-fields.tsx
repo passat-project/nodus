@@ -80,7 +80,9 @@ export function parseProjectCreateBody(input: {
     visibility: input.visibility,
     endDate: input.endDate,
     ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
-    ...(input.hasComposition && input.composition && input.composition.folders.length > 0
+    ...(input.hasComposition &&
+    input.composition &&
+    (input.composition.folders.length > 0 || (input.composition.workOverrides?.length ?? 0) > 0)
       ? { composition: input.composition }
       : {}),
   });

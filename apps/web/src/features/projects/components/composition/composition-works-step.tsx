@@ -109,11 +109,25 @@ export function useCompositionWorksPreview(params: {
     };
   }, [typeId, projectId, customFields, foldersPayload, requestKey]);
 
+  // Мгновенно отфильтровываем `workOverrides` по актуальным папкам из `preview`, не дожидаясь дебаунса 180 мс.
+  const previewFolderKeys = useMemo(() => {
+    const tempIds = new Set(preview.map((p) => p.tempId));
+    const nodeIds = new Set(
+      preview.map((p) => p.existingNodeId).filter((id): id is string => Boolean(id)),
+    );
+    return { tempIds, nodeIds };
+  }, [preview]);
+
   const activeItemKeys = useMemo(() => new Set(items.map(workItemKey)), [items]);
   const validOverrides = useMemo(() => {
-    if (loadedKey !== requestKey && items.length === 0) return [...overrides];
-    return overrides.filter((ov) => activeItemKeys.has(workItemKey(ov)));
-  }, [overrides, activeItemKeys, loadedKey, requestKey, items.length]);
+    const inPreview = overrides.filter((ov) => {
+      if (ov.folderTempId && !previewFolderKeys.tempIds.has(ov.folderTempId)) return false;
+      if (ov.folderNodeId && !previewFolderKeys.nodeIds.has(ov.folderNodeId)) return false;
+      return true;
+    });
+    if (loadedKey !== requestKey && items.length === 0) return inPreview;
+    return inPreview.filter((ov) => activeItemKeys.has(workItemKey(ov)));
+  }, [overrides, previewFolderKeys, activeItemKeys, loadedKey, requestKey, items.length]);
 
   const overrideByKey = useMemo(() => {
     const map = new Map<string, ProjectCompositionWorkOverride>();
@@ -269,15 +283,23 @@ export function CompositionWorksStep({
                   }
                 />
               </div>
-              <div className="flex min-w-0 flex-col gap-1">
+              <div
+                className={
+                  disabled
+                    ? 'pointer-events-none flex min-w-0 flex-col gap-1 opacity-60'
+                    : 'flex min-w-0 flex-col gap-1'
+                }
+              >
                 <span className="text-xs text-muted-foreground">{c.worksDeadline}</span>
                 <DateTimePicker
                   value={deadlineIso ? new Date(deadlineIso) : null}
                   withTime={false}
                   ariaLabel={`${c.worksDeadline}: ${item.title}`}
-                  onChange={(nextDate) =>
-                    patchOverride(item, { deadline: nextDate ? nextDate.toISOString() : null })
-                  }
+                  onChange={(nextDate) => {
+                    if (!disabled) {
+                      patchOverride(item, { deadline: nextDate ? nextDate.toISOString() : null });
+                    }
+                  }}
                 />
               </div>
             </div>

@@ -24,7 +24,8 @@ export const projectTypeRolesKeys = {
 export function useProjectTypeRoles(typeId: string | null | undefined, enabled = true) {
   return useQuery({
     queryKey: projectTypeRolesKeys.list(typeId ?? ''),
-    queryFn: () => api<ProjectTypeRole[]>(`/projects/types/${typeId}/roles`),
+    queryFn: () =>
+      api<ProjectTypeRole[]>(`/projects/types/${encodeURIComponent(typeId ?? '')}/roles`),
     enabled: Boolean(typeId) && enabled,
     staleTime: 30_000,
   });
@@ -39,7 +40,9 @@ export function useProjectTypeRoleUsage(
   return useQuery({
     queryKey: projectTypeRolesKeys.usage(typeId ?? '', roleId ?? ''),
     queryFn: () =>
-      api<ProjectTypeRoleUsageResponse>(`/projects/types/${typeId}/roles/${roleId}/usage`),
+      api<ProjectTypeRoleUsageResponse>(
+        `/projects/types/${encodeURIComponent(typeId ?? '')}/roles/${encodeURIComponent(roleId ?? '')}/usage`,
+      ),
     enabled: Boolean(typeId) && Boolean(roleId) && enabled,
     staleTime: 0,
   });
@@ -50,7 +53,10 @@ export function useCreateProjectTypeRole(typeId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: CreateProjectTypeRoleBody) =>
-      api<ProjectTypeRole>(`/projects/types/${typeId}/roles`, { method: 'POST', body }),
+      api<ProjectTypeRole>(`/projects/types/${encodeURIComponent(typeId)}/roles`, {
+        method: 'POST',
+        body,
+      }),
     onSuccess: () => {
       toast.success(ui.projects.savedDone);
       void queryClient.invalidateQueries({ queryKey: projectTypeRolesKeys.list(typeId) });
@@ -66,10 +72,13 @@ export function useUpdateProjectTypeRole(typeId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ roleId, body }: { roleId: string; body: UpdateProjectTypeRoleBody }) =>
-      api<ProjectTypeRole>(`/projects/types/${typeId}/roles/${roleId}`, {
-        method: 'PATCH',
-        body,
-      }),
+      api<ProjectTypeRole>(
+        `/projects/types/${encodeURIComponent(typeId)}/roles/${encodeURIComponent(roleId)}`,
+        {
+          method: 'PATCH',
+          body,
+        },
+      ),
     onSuccess: () => {
       toast.success(ui.projects.savedDone);
       void queryClient.invalidateQueries({ queryKey: projectTypeRolesKeys.list(typeId) });
@@ -85,7 +94,10 @@ export function useDeleteProjectTypeRole(typeId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (roleId: string) =>
-      api<void>(`/projects/types/${typeId}/roles/${roleId}`, { method: 'DELETE' }),
+      api<void>(
+        `/projects/types/${encodeURIComponent(typeId)}/roles/${encodeURIComponent(roleId)}`,
+        { method: 'DELETE' },
+      ),
     onSuccess: () => {
       toast.success(ui.projects.savedDone);
       void queryClient.invalidateQueries({ queryKey: projectTypeRolesKeys.list(typeId) });

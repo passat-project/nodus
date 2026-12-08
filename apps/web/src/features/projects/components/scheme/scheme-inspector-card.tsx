@@ -28,6 +28,7 @@ export function SchemeCardInspector({
   taskTypes,
   roles,
   readOnly,
+  canManageWorkflow = true,
   locked,
   fired,
   hasFiredEdges = false,
@@ -42,6 +43,7 @@ export function SchemeCardInspector({
   taskTypes: readonly ProcessType[];
   roles: readonly ProjectTypeRole[];
   readOnly: boolean;
+  canManageWorkflow?: boolean;
   locked: boolean;
   fired: boolean;
   hasFiredEdges?: boolean;
@@ -73,16 +75,18 @@ export function SchemeCardInspector({
       <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
         <span className="text-sm font-semibold text-foreground">{s.cardLabel}</span>
         <div className="flex items-center gap-1">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            title={s.openTaskTypeHint}
-            aria-label={s.openTaskTypeHint}
-            onClick={() => onOpenTaskType(card.typeId)}
-          >
-            <ExternalLink className="size-4" strokeWidth={1.75} />
-          </Button>
+          {canManageWorkflow ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              title={s.openTaskTypeHint}
+              aria-label={s.openTaskTypeHint}
+              onClick={() => onOpenTaskType(card.typeId)}
+            >
+              <ExternalLink className="size-4" strokeWidth={1.75} />
+            </Button>
+          ) : null}
           <Button
             type="button"
             variant="ghost"

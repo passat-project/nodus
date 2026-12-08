@@ -187,6 +187,7 @@ export const projectSchemeStrings = {
     edgeFieldChangedLabel: 'Отслеживаемый атрибут',
     conditionLabel: 'Условие включения',
     conditionNone: 'Всегда',
+    conditionComplexBadge: 'Сложное условие',
     conditionValuePlaceholder: 'Значение',
     cardAssigneeLabel: 'Исполнитель',
     cardAssigneeRoleLabel: 'Роль',

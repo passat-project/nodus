@@ -1,10 +1,21 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { StartWorkPreviewItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
-import { CompositionWorksStep, workItemKey } from './composition-works-step.js';
+import { api } from '../../../../shared/api-client.js';
+import type { PreviewFolderItem } from './composition-model.js';
+import {
+  CompositionWorksStep,
+  useCompositionWorksPreview,
+  workItemKey,
+} from './composition-works-step.js';
+
+vi.mock('../../../../shared/api-client.js', () => ({
+  api: vi.fn(),
+}));
 
 vi.mock('../../../../shared/ui/people-field.js', () => ({
   PeopleField: ({
@@ -37,15 +48,15 @@ afterEach(() => cleanup());
 
 const sampleItem: StartWorkPreviewItem = {
   cardId: 'card-1',
-  cardName: 'Разработка комплекта',
+  cardName: 'Основная работа',
   taskTypeId: 'tt-1',
-  taskTypeName: 'Разработка комплекта',
-  title: 'АР-01',
+  taskTypeName: 'Основная работа',
+  title: 'Элемент-01',
   folderTempId: 'tmp-1',
   folderNodeId: null,
-  folderName: 'АР-01',
+  folderName: 'Элемент-01',
   defaultAssignee: null,
-  roleName: 'Ведущий АР',
+  roleName: 'Ведущий специалист',
   assigneeRequired: true,
   defaultDeadline: null,
   askDeadline: false,
@@ -99,16 +110,58 @@ describe('CompositionWorksStep (#38 п.16)', () => {
 
     expect(
       screen.getByText(
-        ui.projectScheme.forms.composition.worksRoleFallback.replace('{role}', 'Ведущий АР'),
+        ui.projectScheme.forms.composition.worksRoleFallback.replace(
+          '{role}',
+          'Ведущий специалист',
+        ),
       ),
     ).toBeTruthy();
 
     const peopleBtn = screen.getByRole('button', {
-      name: `${ui.projectScheme.forms.composition.worksAssignee}: АР-01`,
+      name: `${ui.projectScheme.forms.composition.worksAssignee}: Элемент-01`,
     });
     peopleBtn.click();
     expect(onOverridesChange).toHaveBeenCalledWith([
       { cardId: 'card-1', folderTempId: 'tmp-1', assigneeId: 'user-2' },
     ]);
+  });
+
+  it('useCompositionWorksPreview отфильтровывает осиротевшие workOverrides и отслеживает обязательного исполнителя', async () => {
+    vi.mocked(api).mockResolvedValueOnce({ items: [sampleItem] });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const preview: PreviewFolderItem[] = [
+      {
+        tempId: 'tmp-1',
+        parentTempId: null,
+        parentNodeId: null,
+        treeNodeId: 'tn-1',
+        kindId: 'nk-1',
+        name: 'Элемент-01',
+        optionId: null,
+        customFields: {},
+        depth: 0,
+        alreadyExists: false,
+        existingNodeId: null,
+        isAlways: false,
+      },
+    ];
+    const { result } = renderHook(
+      () =>
+        useCompositionWorksPreview({
+          worksContext: { typeId: 'pt-1' },
+          preview,
+          overrides: [{ cardId: 'card-1', folderTempId: 'tmp-removed', assigneeId: 'u-old' }],
+        }),
+      {
+        wrapper: ({ children }) => (
+          <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+
+    // Осиротевшая запись отсечена мгновенно, ещё до прихода ответа preview-start.
+    expect(result.current.validOverrides).toEqual([]);
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.hasMissingAssignees).toBe(true);
   });
 });

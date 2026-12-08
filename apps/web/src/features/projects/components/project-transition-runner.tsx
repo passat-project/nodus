@@ -133,8 +133,9 @@ function ProjectCompositionSectionHost({
   );
   const handleChange = useCallback(
     (input: ProjectCompositionInput, _preview: unknown, meta: CompositionFieldMeta) => {
-      onChange(input.folders.length > 0 ? input : null);
-      onMetaChange(folderTree && folderTree.length > 0 ? meta : null);
+      const hasPayload = input.folders.length > 0 || (input.workOverrides?.length ?? 0) > 0;
+      onChange(hasPayload ? input : null);
+      onMetaChange((folderTree && folderTree.length > 0) || meta.hasMissingRowFields ? meta : null);
     },
     [onChange, onMetaChange, folderTree],
   );

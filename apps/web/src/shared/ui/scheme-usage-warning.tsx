@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle, X } from 'lucide-react';
 import { ui, type ProjectSchemeUsageResponse } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -115,11 +115,14 @@ export function ArchiveWithUsageDialog({
   const [usage, setUsage] = useState<ProjectSchemeUsageResponse | undefined>(undefined);
   const [usageLoading, setUsageLoading] = useState(false);
   const [usageError, setUsageError] = useState(false);
+  const submittingRef = useRef(false);
 
   const targetKind = usageTarget?.kind ?? null;
   const targetId = usageTarget?.id ?? null;
+  const hasUsageTarget = Boolean(targetKind && targetId);
 
   useEffect(() => {
+    submittingRef.current = false;
     if (!open || !targetKind || !targetId) {
       setUsage(undefined);
       setUsageLoading(false);
@@ -127,6 +130,7 @@ export function ArchiveWithUsageDialog({
       return;
     }
     let cancelled = false;
+    setUsage(undefined);
     setUsageLoading(true);
     setUsageError(false);
     void api<ProjectSchemeUsageResponse>(buildSchemeUsagePath({ kind: targetKind, id: targetId }))
@@ -149,7 +153,13 @@ export function ArchiveWithUsageDialog({
 
   if (!open) return null;
   const s = ui.projectScheme.scheme;
-  const confirmDisabled = pending || usageLoading || usageError;
+  // Fail-closed: пока `/usage` не загружен (включая первый кадр до эффекта), подтверждение заблокировано.
+  const confirmDisabled = pending || usageLoading || usageError || (hasUsageTarget && !usage);
+  const handleConfirm = () => {
+    if (confirmDisabled || submittingRef.current) return;
+    submittingRef.current = true;
+    onConfirm();
+  };
   return (
     <Dialog open onOpenChange={(next) => !next && !pending && onCancel()}>
       <DialogContent
@@ -184,7 +194,7 @@ export function ArchiveWithUsageDialog({
             <Button
               type="button"
               variant="destructive"
-              onClick={onConfirm}
+              onClick={handleConfirm}
               disabled={confirmDisabled}
             >
               {s.archiveWithUsageConfirmAction}

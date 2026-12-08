@@ -51,11 +51,23 @@ export const SchemeFolderAreaNode = memo(function SchemeFolderAreaNode({
     <div
       style={{ width: data.width, height: data.collapsed ? 48 : data.height }}
       className={cn(
-        'flex flex-col rounded-xl border-2 border-dashed bg-muted/20 transition-colors',
+        'relative flex flex-col rounded-xl border-2 border-dashed bg-muted/20 transition-colors',
         selected ? 'border-primary ring-1 ring-primary/30' : 'border-border',
         data.hasProblem && 'border-danger/70',
       )}
     >
+      <Handle
+        type="target"
+        position={Position.Left}
+        isConnectable={false}
+        className="!size-2 !border-0 !bg-transparent !opacity-0"
+      />
+      <Handle
+        type="source"
+        position={Position.Right}
+        isConnectable={false}
+        className="!size-2 !border-0 !bg-transparent !opacity-0"
+      />
       <div className="flex h-12 shrink-0 items-center gap-2 rounded-t-[10px] border-b border-border/60 bg-card/85 px-3">
         <span
           className={cn('flex size-6 shrink-0 items-center justify-center rounded-md', tone.tile)}

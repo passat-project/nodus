@@ -20,8 +20,12 @@ import { SchemeEdgeInspector } from './scheme-inspector-edge.js';
 
 vi.mock('../../../../shared/custom-fields/queries.js', () => ({
   useCustomFieldDefinitions: () => ({
-    data: [{ id: 'cf-1', number: 1, name: 'Сметная документация' }],
+    data: [{ id: 'cf-1', number: 1, name: 'Дополнительная проверка', type: 'bool' }],
   }),
+}));
+
+vi.mock('../../../../shared/dictionaries/queries.js', () => ({
+  useDictionaryItems: () => ({ data: [] }),
 }));
 
 vi.mock('../../../../shared/api/departments-list.js', () => ({
@@ -64,7 +68,7 @@ const sampleTree: FolderTreeNode[] = [
     id: 'tn-1',
     parentId: null,
     kindId: 'nk-1',
-    name: 'Комплекты АР',
+    name: 'Папки группы А',
     mode: 'rows',
     presetFields: {},
     sortOrder: 0,
@@ -74,8 +78,8 @@ const sampleTree: FolderTreeNode[] = [
 const sampleKinds: NodeKind[] = [
   {
     id: 'nk-1',
-    name: 'Комплект',
-    actions: [{ id: 'fa-1', name: 'Передать смежникам' }],
+    name: 'Папка типа А',
+    actions: [{ id: 'fa-1', name: 'Передать дальше' }],
   } as unknown as NodeKind,
 ];
 
@@ -188,7 +192,7 @@ describe('Инспекторы схемы проекта (#38)', () => {
         onClose={vi.fn()}
       />,
     );
-    expect(screen.getByText('Сметная документация')).toBeTruthy();
+    expect(screen.getByText('Дополнительная проверка')).toBeTruthy();
 
     const folderActionEdge: ProjectSchemeEdge = {
       id: 'e-2',
@@ -216,8 +220,8 @@ describe('Инспекторы схемы проекта (#38)', () => {
         />
       </QueryClientProvider>,
     );
-    expect(screen.getByText('Комплекты АР')).toBeTruthy();
-    expect(screen.getByText('Передать смежникам')).toBeTruthy();
+    expect(screen.getByText('Папки группы А')).toBeTruthy();
+    expect(screen.getByText('Передать дальше')).toBeTruthy();
   });
 
   it('SchemeAreaOrMilestoneInspector блокирует автовеху при canToggleMilestoneAuto=false и SchemeEditorToolbar показывает предупреждения', () => {

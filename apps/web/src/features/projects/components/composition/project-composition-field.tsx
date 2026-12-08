@@ -152,7 +152,11 @@ export function ProjectCompositionField({
     () => hasMissingCompositionRowFields({ folderTree, selection, kindsById, nodeFieldDefs }),
     [folderTree, selection, kindsById, nodeFieldDefs],
   );
-  const hasMissingRowFields = hasMissingOwnRowFields || worksPreview.hasMissingAssignees;
+  // Fail-closed: пока стартовые работы считаются или упали с ошибкой, отправка формы заблокирована.
+  const worksIncomplete =
+    Boolean(worksContext?.typeId) &&
+    (worksPreview.loading || worksPreview.error || worksPreview.hasMissingAssignees);
+  const hasMissingRowFields = hasMissingOwnRowFields || worksIncomplete;
   const newCount = useMemo(() => preview.filter((p) => !p.alreadyExists).length, [preview]);
 
   const lastEmittedRef = useRef<string | null>(null);
@@ -169,7 +173,27 @@ export function ProjectCompositionField({
     onChange(input, preview, meta);
   }, [preview, worksPreview.validOverrides, newCount, hasMissingRowFields, onChange]);
 
+  // Если дерева папок нет, но есть стартовые работы уровня проекта — показываем вкладку исполнителей напрямую.
   if (!folderTree || folderTree.length === 0) {
+    if (worksContext?.typeId && (worksPreview.items.length > 0 || worksPreview.error)) {
+      return (
+        <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card p-3.5">
+          {worksPreview.hasMissingAssignees ? (
+            <span className="text-xs text-danger">{c.missingWorkAssigneesHint}</span>
+          ) : null}
+          <CompositionWorksStep
+            items={worksPreview.items}
+            loading={worksPreview.loading}
+            error={worksPreview.error}
+            disabled={disabled}
+            overrides={worksPreview.validOverrides}
+            onOverridesChange={(next: ProjectCompositionWorkOverride[]) =>
+              updateSelection((prev) => ({ ...prev, workOverrides: next }))
+            }
+          />
+        </div>
+      );
+    }
     return (
       <div className="rounded-lg border border-dashed border-border/80 bg-muted/15 px-3 py-2.5 text-xs text-muted-foreground">
         {c.noTreeHint}

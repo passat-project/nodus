@@ -170,6 +170,7 @@ export function SchemeInspectorHost({
         taskTypes={processTypes}
         roles={roles}
         readOnly={readOnly}
+        canManageWorkflow={canManageWorkflow}
         locked={completedCardIds.includes(card.id)}
         fired={firedCardIds.includes(card.id)}
         hasFiredEdges={hasFiredEdges}
@@ -232,14 +233,19 @@ export function SchemeInspectorHost({
       ? (workflow?.transitions.find((t) => t.id === selected.id) ?? null)
       : null;
   if (!area && !transition) return null;
-  // Без `WORKFLOW_MANAGE` автовеху нельзя включать на переходах с ролями/формами/условиями.
+  // Без `WORKFLOW_MANAGE` автовеху нельзя включать на защищённых/завершающих переходах (зеркало сервера).
+  const toStage = transition ? workflow?.stages.find((st) => st.id === transition.toStageId) : null;
   const canToggleMilestoneAuto =
     canManageWorkflow ||
     !transition ||
     Boolean(scheme.milestones.find((m) => m.transitionId === transition.id)?.autoApply) ||
     (!transition.form?.enabled &&
+      !transition.press &&
+      transition.rules.steps.length === 0 &&
       transition.rules.validators.length === 0 &&
-      transition.rules.conditions.length === 0);
+      transition.rules.conditions.length === 0 &&
+      toStage?.systemState !== 'closed' &&
+      toStage?.systemState !== 'done');
 
   return (
     <SchemeAreaOrMilestoneInspector

@@ -75,6 +75,7 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
   } = props;
   const openCard = useOpenCard();
   const [selected, setSelected] = useState<SchemeSelection>(null);
+  const [drag, setDrag] = useState<{ id: string; position: { x: number; y: number } } | null>(null);
   const [localCollapsed, setLocalCollapsed] = useState<Readonly<Record<string, boolean>>>({});
   const { data: fieldDefs = [] } = useCustomFieldDefinitions();
 
@@ -82,14 +83,18 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
     () => processTypes.filter((t) => t.category === 'task' && t.archivedAt === null),
     [processTypes],
   );
-  const taskTypeFacts = useSchemeTaskTypeFacts(processTypes, scheme, projectTypeId);
+  const { facts: taskTypeFacts, loading: taskTypesLoading } = useSchemeTaskTypeFacts(
+    processTypes,
+    scheme,
+    projectTypeId,
+  );
   const effectiveScheme = useMemo(
     () => applyLocalCollapsedAreas(scheme, readOnly, localCollapsed),
     [scheme, readOnly, localCollapsed],
   );
 
   const problems = useMemo<ProjectSchemeProblem[]>(() => {
-    if (!workflow) return [];
+    if (!workflow || taskTypesLoading) return [];
     const folderActions = new Map(
       nodeKinds.map((k) => [k.id, new Set((k.actions ?? []).map((a) => a.id))] as const),
     );
@@ -108,7 +113,7 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
       activeFieldIds: new Set(fieldDefs.map((d) => d.id)),
       activeFieldNumbers: new Set(fieldDefs.map((d) => d.number)),
     });
-  }, [scheme, workflow, folderTree, roles, nodeKinds, fieldDefs, taskTypeFacts]);
+  }, [scheme, workflow, folderTree, roles, nodeKinds, fieldDefs, taskTypeFacts, taskTypesLoading]);
 
   const errorProblems = useMemo(() => problems.filter((p) => p.severity === 'error'), [problems]);
   const warningProblems = useMemo(
@@ -174,9 +179,18 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
     ],
   );
 
-  /** Добавляет новую карточку работы в выбранную область (с проверкой лимита схемы). */
+  /** Узлы с наложенной позицией активного перетаскивания (контролируемый FlowCanvas). */
+  const displayedNodes = useMemo(
+    () =>
+      drag
+        ? graph.nodes.map((n) => (n.id === drag.id ? { ...n, position: drag.position } : n))
+        : graph.nodes,
+    [graph.nodes, drag],
+  );
+
+  /** Добавляет новую карточку работы в выбранную область (с проверкой прав и лимита). */
   const handleAddCard = () => {
-    if (scheme.cards.length >= PROJECT_SCHEME_LIMITS.cards) return;
+    if (readOnly || scheme.cards.length >= PROJECT_SCHEME_LIMITS.cards) return;
     const firstType = activeTaskTypes[0];
     if (!firstType) return;
     const areaId = selected?.kind === 'area' ? selected.id : (scheme.areas[0]?.id ?? null);
@@ -188,7 +202,7 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
 
   /** Добавляет новую связь между двумя карточками либо к переходу-вехе. */
   const handleAddEdge = () => {
-    if (scheme.edges.length >= PROJECT_SCHEME_LIMITS.edges) return;
+    if (readOnly || scheme.edges.length >= PROJECT_SCHEME_LIMITS.edges) return;
     const nextEdge = buildDefaultSchemeEdge(scheme, workflow);
     if (!nextEdge) return;
     onChange({ ...scheme, edges: [...scheme.edges, nextEdge] });
@@ -204,8 +218,15 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
     setSelected({ kind: 'edge', id: nextEdge.id });
   };
 
+  /** Плавно отслеживает позицию перетаскиваемой области или карточки на холсте. */
+  const handleNodeDrag: OnNodeDrag<Node> = (_event, node) => {
+    if (readOnly) return;
+    setDrag({ id: node.id, position: { x: node.position.x, y: node.position.y } });
+  };
+
   /** Сохраняет координаты перетащенной области или карточки в черновик схемы. */
   const handleNodeDragStop: OnNodeDrag<Node> = (_event, node) => {
+    setDrag(null);
     if (readOnly) return;
     const next = applySchemeNodePosition(scheme, node.id, {
       x: Math.round(node.position.x),
@@ -221,9 +242,9 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
     else setSelected(null);
   };
 
-  /** По двойному клику на карточке открывает маршрут её типа задачи в стеке. */
+  /** По двойному клику на карточке открывает маршрут её типа задачи (только при `WORKFLOW_MANAGE`). */
   const handleNodeDoubleClick = (_event: React.MouseEvent, node: Node) => {
-    if (!node.id.startsWith('card:')) return;
+    if (!canManageWorkflow || !node.id.startsWith('card:')) return;
     const card = scheme.cards.find((c) => c.id === node.id.slice(5));
     if (card) openCard({ kind: 'process-type', id: card.typeId });
   };
@@ -263,21 +284,22 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
           saving={saving}
           onAddCard={handleAddCard}
           onAddEdge={handleAddEdge}
-          onSyncAreas={() =>
-            onChange(syncAreasFromFolderTree(scheme, folderTree, protectedAreaIds))
-          }
+          onSyncAreas={() => {
+            if (!readOnly) onChange(syncAreasFromFolderTree(scheme, folderTree, protectedAreaIds));
+          }}
           onSave={onSave}
         />
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <div className="relative min-w-0 flex-1">
             <FlowCanvas
-              nodes={graph.nodes}
+              nodes={displayedNodes}
               edges={graph.edges}
               extraNodeTypes={EXTRA_NODE_TYPES}
               extraEdgeTypes={EXTRA_EDGE_TYPES}
               interactive={!readOnly}
               fitKey={fitKey}
               onConnect={handleConnect}
+              onNodeDrag={handleNodeDrag}
               onNodeDragStop={handleNodeDragStop}
               onNodeClick={handleNodeClick}
               onNodeDoubleClick={handleNodeDoubleClick}

@@ -1,5 +1,6 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  Permission,
   projectSchemeOf,
   type NodeKind,
   type ProjectSchemeDocument,
@@ -7,6 +8,7 @@ import {
 } from '@nodus/contracts';
 
 import { useAliveProcessTypes } from '../../../../shared/api/process-types-api.js';
+import { useAuthStore } from '../../../../shared/auth-store.js';
 import { useWorkflowDetail } from '../../../../shared/workflow/workflow-api.js';
 import { useUpdateProjectType } from '../../api/project-catalog-mutations.js';
 import { useProjectTypeRoles } from '../../api/project-type-roles.js';
@@ -26,13 +28,16 @@ export function ProjectTypeSchemeTab({
   type: ProjectType;
   kinds: readonly NodeKind[];
   canSetup: boolean;
-  /** Переключатель режимов схемы («Статусы и кнопки» | «Схема работ») слева в тулбаре. */
+  /** Переключатель режимов схемы («Статусы» | «Работы») слева в тулбаре. */
   leading?: ReactNode;
 }) {
+  const canManageWorkflow =
+    useAuthStore((st) => st.user?.permissions)?.includes(Permission.WORKFLOW_MANAGE) ?? false;
   const workflowQuery = useWorkflowDetail(type.workflowId);
   const processTypesQuery = useAliveProcessTypes();
   const rolesQuery = useProjectTypeRoles(type.id);
   const updateType = useUpdateProjectType();
+  const submittingRef = useRef(false);
 
   const serverScheme = useMemo(() => projectSchemeOf(type.scheme), [type.scheme]);
   const serverKey = useMemo(() => JSON.stringify(serverScheme), [serverScheme]);
@@ -47,6 +52,21 @@ export function ProjectTypeSchemeTab({
 
   const dirty = useMemo(() => JSON.stringify(draft) !== serverKey, [draft, serverKey]);
 
+  /** Отправляет сохранение схемы типа с синхронной защитой от двойного клика. */
+  const handleSave = () => {
+    if (submittingRef.current || updateType.isPending) return;
+    submittingRef.current = true;
+    updateType.mutate(
+      { id: type.id, scheme: draft },
+      {
+        onSuccess: (updated) => setDraft(projectSchemeOf(updated.scheme)),
+        onSettled: () => {
+          submittingRef.current = false;
+        },
+      },
+    );
+  };
+
   return (
     <ProjectSchemeEditor
       fitKey={`type-scheme:${type.id}`}
@@ -58,16 +78,12 @@ export function ProjectTypeSchemeTab({
       processTypes={processTypesQuery.data ?? []}
       roles={rolesQuery.data ?? type.roles ?? []}
       readOnly={!canSetup}
+      canManageWorkflow={canManageWorkflow}
       dirty={dirty}
       saving={updateType.isPending}
       leading={leading}
       onChange={setDraft}
-      onSave={() =>
-        updateType.mutate(
-          { id: type.id, scheme: draft },
-          { onSuccess: (updated) => setDraft(projectSchemeOf(updated.scheme)) },
-        )
-      }
+      onSave={handleSave}
     />
   );
 }

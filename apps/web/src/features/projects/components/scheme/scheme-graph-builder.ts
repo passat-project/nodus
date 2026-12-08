@@ -152,9 +152,11 @@ export function buildProjectSchemeFlowGraph(params: {
       .map((e) => (e.target as { kind: 'card'; cardId: string }).cardId),
   );
 
+  const existingAreaIds = new Set(params.scheme.areas.map((a) => a.id));
   for (const card of params.scheme.cards) {
     if (card.areaId && collapsedAreas.has(card.areaId)) continue;
     const taskType = typeById.get(card.typeId);
+    const hasParentArea = card.areaId !== null && existingAreaIds.has(card.areaId);
     const data: SchemeWorkCardData = {
       cardId: card.id,
       name: card.name,
@@ -175,7 +177,7 @@ export function buildProjectSchemeFlowGraph(params: {
       id: `card:${card.id}`,
       type: 'scheme_card',
       position: card.position,
-      ...(card.areaId ? { parentId: `area:${card.areaId}`, extent: 'parent' as const } : {}),
+      ...(hasParentArea ? { parentId: `area:${card.areaId}`, extent: 'parent' as const } : {}),
       draggable: !params.readOnly,
       selected: params.selectedId?.kind === 'card' && params.selectedId.id === card.id,
       data,

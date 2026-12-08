@@ -30,7 +30,8 @@ export const projectSchemeKeys = {
 export function useProjectInstanceScheme(projectId: string | null | undefined, enabled = true) {
   return useQuery({
     queryKey: projectSchemeKeys.instance(projectId ?? ''),
-    queryFn: () => api<ProjectInstanceSchemeResponse>(`/projects/${projectId}/scheme`),
+    queryFn: () =>
+      api<ProjectInstanceSchemeResponse>(`/projects/${encodeURIComponent(projectId ?? '')}/scheme`),
     enabled: Boolean(projectId) && enabled,
     staleTime: 10_000,
   });
@@ -41,7 +42,7 @@ export function useUpdateProjectInstanceScheme(projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: UpdateProjectInstanceSchemeBody) =>
-      api<ProjectInstanceSchemeResponse>(`/projects/${projectId}/scheme`, {
+      api<ProjectInstanceSchemeResponse>(`/projects/${encodeURIComponent(projectId)}/scheme`, {
         method: 'PUT',
         body,
       }),
@@ -72,7 +73,10 @@ export function usePreviewStartWorks() {
 export function useNodeKindUsage(kindId: string | null | undefined, enabled = false) {
   return useQuery({
     queryKey: projectSchemeKeys.nodeKindUsage(kindId ?? ''),
-    queryFn: () => api<ProjectSchemeUsageResponse>(`/projects/node-kinds/${kindId}/usage`),
+    queryFn: () =>
+      api<ProjectSchemeUsageResponse>(
+        `/projects/node-kinds/${encodeURIComponent(kindId ?? '')}/usage`,
+      ),
     enabled: Boolean(kindId) && enabled,
     staleTime: 0,
   });
@@ -82,7 +86,8 @@ export function useNodeKindUsage(kindId: string | null | undefined, enabled = fa
 export function useProcessTypeUsage(typeId: string | null | undefined, enabled = false) {
   return useQuery({
     queryKey: projectSchemeKeys.processTypeUsage(typeId ?? ''),
-    queryFn: () => api<ProjectSchemeUsageResponse>(`/workflows/types/${typeId}/usage`),
+    queryFn: () =>
+      api<ProjectSchemeUsageResponse>(`/workflows/types/${encodeURIComponent(typeId ?? '')}/usage`),
     enabled: Boolean(typeId) && enabled,
     staleTime: 0,
   });
@@ -91,13 +96,13 @@ export function useProcessTypeUsage(typeId: string | null | undefined, enabled =
 /**
  * Собирает карту фактов о типах задач (`SchemeTaskTypeFacts`) для живой проверки
  * схемы на клиенте (`checkProjectScheme`, #38 п.18): подгружает маршруты типов задач,
- * участвующих в карточках схемы, и вычисляет доступность типа в текущем типе проекта.
+ * участвующих в карточках схемы, и сообщает `loading`, пока маршруты не загрузились.
  */
 export function useSchemeTaskTypeFacts(
   processTypes: readonly ProcessType[],
   scheme: ProjectSchemeDocument,
   projectTypeId?: string | null,
-): Map<string, SchemeTaskTypeFacts> {
+): { facts: Map<string, SchemeTaskTypeFacts>; loading: boolean } {
   const activeTaskTypes = useMemo(
     () => processTypes.filter((t) => t.category === 'task' && t.archivedAt === null),
     [processTypes],
@@ -114,12 +119,13 @@ export function useSchemeTaskTypeFacts(
   const workflowQueries = useQueries({
     queries: usedWorkflowIds.map((wfId) => workflowDetailOptions(wfId)),
   });
+  const loading = workflowQueries.some((q) => q.isPending);
   // Стабилизируем пересчёт по меткам обновления данных, а не по ссылке массива `useQueries`.
   const wfStamp = workflowQueries
     .map((q) => `${q.dataUpdatedAt}:${q.data?.version ?? 0}`)
     .join('|');
 
-  return useMemo(() => {
+  const facts = useMemo(() => {
     const wfById = new Map<string, (typeof workflowQueries)[number]['data']>();
     usedWorkflowIds.forEach((wfId, idx) => {
       wfById.set(wfId, workflowQueries[idx]?.data);
@@ -141,4 +147,6 @@ export function useSchemeTaskTypeFacts(
     return map;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- пересчитываем только при реальной смене загруженных маршрутов
   }, [activeTaskTypes, projectTypeId, usedWorkflowIds, wfStamp]);
+
+  return { facts, loading };
 }

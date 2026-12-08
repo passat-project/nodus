@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import type { ProjectTypeRole } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -29,6 +30,23 @@ export function ProjectTypeRoleDeleteDialog({
   const s = ui.projectScheme.roles;
   const usageQuery = useProjectTypeRoleUsage(typeId, role.id, true);
   const deleteRole = useDeleteProjectTypeRole(typeId);
+  const submittingRef = useRef(false);
+  // Fail-closed: ждём свежий ответ `/usage` (в т.ч. при фоновом refetch на повторном открытии).
+  const usageBusy = usageQuery.isPending || usageQuery.isFetching;
+  const deleteDisabled =
+    deleteRole.isPending || usageBusy || usageQuery.isError || !usageQuery.data;
+
+  /** Удаляет роль с синхронной защитой от двойного клика. */
+  const handleDelete = () => {
+    if (deleteDisabled || submittingRef.current) return;
+    submittingRef.current = true;
+    deleteRole.mutate(role.id, {
+      onSuccess: onClose,
+      onSettled: () => {
+        submittingRef.current = false;
+      },
+    });
+  };
 
   return (
     <Dialog open onOpenChange={(next) => !next && !deleteRole.isPending && onClose()}>
@@ -58,7 +76,7 @@ export function ProjectTypeRoleDeleteDialog({
 
           <SchemeUsageWarning
             usage={usageQuery.data}
-            isLoading={usageQuery.isLoading}
+            isLoading={usageBusy}
             isError={usageQuery.isError}
             title={s.deleteRoleUsageWarning}
           />
@@ -70,8 +88,8 @@ export function ProjectTypeRoleDeleteDialog({
             <Button
               type="button"
               variant="destructive"
-              disabled={deleteRole.isPending || usageQuery.isLoading || usageQuery.isError}
-              onClick={() => deleteRole.mutate(role.id, { onSuccess: onClose })}
+              disabled={deleteDisabled}
+              onClick={handleDelete}
             >
               {s.deleteRole}
             </Button>
