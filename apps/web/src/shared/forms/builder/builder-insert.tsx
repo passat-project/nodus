@@ -28,6 +28,7 @@ export function InsertPoint({
   fieldsFull,
   decorFull,
   decorAllowed = true,
+  hiddenDecorKinds,
   readOnly,
   onField,
   onBlock,
@@ -38,6 +39,7 @@ export function InsertPoint({
   fieldsFull: boolean;
   decorFull: boolean;
   decorAllowed?: boolean;
+  hiddenDecorKinds?: readonly FormDecorKind[];
   readOnly: boolean;
   onField: (key: string) => void;
   onBlock?: (block: string) => void;
@@ -68,6 +70,7 @@ export function InsertPoint({
             fieldsFull={fieldsFull}
             decorFull={decorFull}
             decorAllowed={decorAllowed}
+            hiddenDecorKinds={hiddenDecorKinds}
             onField={(key) => {
               setOpen(false);
               onField(key);
@@ -93,6 +96,7 @@ function InsertMenu({
   fieldsFull,
   decorFull,
   decorAllowed,
+  hiddenDecorKinds,
   onField,
   onBlock,
   onDecor,
@@ -102,10 +106,14 @@ function InsertMenu({
   fieldsFull: boolean;
   decorFull: boolean;
   decorAllowed: boolean;
+  hiddenDecorKinds?: readonly FormDecorKind[];
   onField: (key: string) => void;
   onBlock: (block: string) => void;
   onDecor: (kind: FormDecorKind) => void;
 }) {
+  const decorKinds = hiddenDecorKinds?.length
+    ? FORM_DECOR_KINDS.filter((kind) => !hiddenDecorKinds.includes(kind))
+    : FORM_DECOR_KINDS;
   return (
     <div className="flex flex-col gap-1">
       {fieldsFull ? (
@@ -151,7 +159,7 @@ function InsertMenu({
           {decorFull ? (
             <p className="px-2 pb-1 text-xs text-muted-foreground">{b.decorLimit}</p>
           ) : (
-            FORM_DECOR_KINDS.map((kind) => {
+            decorKinds.map((kind) => {
               const Icon = DECOR_ICONS[kind];
               return (
                 <MenuButton key={kind} onClick={() => onDecor(kind)}>

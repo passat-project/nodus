@@ -192,4 +192,47 @@ describe('composition-model', () => {
     const input = previewToCompositionInput(preview);
     expect(projectCompositionInputSchema.safeParse(input).success).toBe(true);
   });
+
+  it('разворачивает вложенные точечные extraFolders под другой extra-папкой (CODE-2.2)', () => {
+    const base = initCompositionSelection(TREE);
+    const preview = buildCompositionPreview({
+      folderTree: TREE,
+      selection: {
+        ...base,
+        checked: { t_stage: true },
+        extraFolders: [
+          {
+            tempId: 'extra_grp',
+            parentTempId: 'root/t_stage',
+            parentNodeId: null,
+            treeNodeId: 't_group',
+            kindId: K_GROUP,
+            name: 'Точечный блок',
+            optionId: null,
+            customFields: {},
+          },
+          {
+            tempId: 'extra_leaf',
+            parentTempId: 'extra_grp',
+            parentNodeId: null,
+            treeNodeId: 't_leaf',
+            kindId: K_LEAF,
+            name: 'Элемент Б',
+            optionId: OPT_B,
+            customFields: { [F_LIST]: OPT_B },
+          },
+        ],
+      },
+      existingNodes: [],
+      optionLabels: LABELS,
+    });
+    const names = preview.map((p) => p.name);
+    expect(names).toContain('Точечный блок');
+    expect(names).toContain('Элемент Б');
+    const leaf = preview.find((p) => p.tempId === 'extra_leaf');
+    expect(leaf?.parentTempId).toBe('extra_grp');
+    expect(leaf?.depth).toBe(2);
+    const input = previewToCompositionInput(preview);
+    expect(projectCompositionInputSchema.safeParse(input).success).toBe(true);
+  });
 });

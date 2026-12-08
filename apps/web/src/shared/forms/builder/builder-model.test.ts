@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { FORM_DECOR_ID_PATTERN } from '@nodus/contracts';
 
 import {
+  clampInsert,
   itemId,
   lockOf,
   moveItem,
   newDecor,
+  patchBlock,
   patchDecorText,
   patchField,
   removeItem,
@@ -70,5 +72,31 @@ describe('редактор окна: список элементов', () => {
     expect(stricter).toEqual([{ key: 'deadline', editors: 'none' }]);
     expect(setLock(stricter, 'deadline', null)).toEqual([]);
     expect(lockOf([], 'deadline')).toBeNull();
+  });
+
+  it('повторяемые блоки page_break: независимая правка по itemId и свободное перемешивание', () => {
+    const pb1: BuilderItem<unknown> = {
+      kind: 'block',
+      block: 'page_break',
+      id: 'dpage000001',
+      label: 'Шаг 2',
+      hint: null,
+      extra: {},
+    };
+    const pb2: BuilderItem<unknown> = {
+      kind: 'block',
+      block: 'page_break',
+      id: 'dpage000002',
+      label: 'Шаг 3',
+      hint: null,
+      extra: {},
+    };
+    const list: BuilderItem<unknown>[] = [field('a'), pb1, pb2];
+    const updated = patchBlock(list, itemId(pb2), { label: 'Исполнители' });
+    expect(updated[1]).toMatchObject({ label: 'Шаг 2' });
+    expect(updated[2]).toMatchObject({ label: 'Исполнители' });
+    // Без allowInterleavedBlocks поле не проходит за границу блоков; с флагом — проходит
+    expect(clampInsert(list, 0, 3, false)).toBe(1);
+    expect(clampInsert(list, 0, 3, true)).toBe(3);
   });
 });

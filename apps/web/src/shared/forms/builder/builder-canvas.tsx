@@ -50,8 +50,9 @@ export function BuilderCanvas<X>({
   const containerRef = useRef<HTMLDivElement>(null);
   const items = value.items;
   const setItems = (next: typeof items) => onChange({ ...value, items: next });
+  const allowInterleaved = host.allowInterleavedBlocks === true;
   const { drag, begin } = usePointerDrag(containerRef, (from, before) =>
-    setItems(moveItem(items, from, clampInsert(items, from, before))),
+    setItems(moveItem(items, from, clampInsert(items, from, before, allowInterleaved))),
   );
 
   const actions: ElementActions<X> = {
@@ -77,23 +78,44 @@ export function BuilderCanvas<X>({
   const decorFull = decorCount(items) >= host.limits.decor;
   const available = availableOf(host.catalog, items);
   const availableBlocks = (host.blocks ?? []).filter(
-    (option) => !items.some((item) => isBuilderBlock(item) && item.block === option.block),
+    (option) =>
+      option.repeatable === true ||
+      !items.some((item) => isBuilderBlock(item) && item.block === option.block),
   );
   const boundary = blocksStart(items);
   const insertAt = (index: number) => (
     <InsertPoint
-      available={index <= boundary ? available : []}
-      blocks={index >= boundary ? availableBlocks : []}
+      available={allowInterleaved || index <= boundary ? available : []}
+      blocks={allowInterleaved || index >= boundary ? availableBlocks : []}
       fieldsFull={fieldsFull}
       decorFull={decorFull}
-      decorAllowed={index <= boundary}
+      decorAllowed={allowInterleaved || index <= boundary}
+      hiddenDecorKinds={host.hiddenDecorKinds}
       readOnly={readOnly}
-      onField={(key) => setItems(insertItem(items, Math.min(index, boundary), host.makeField(key)))}
+      onField={(key) =>
+        setItems(
+          insertItem(
+            items,
+            allowInterleaved ? index : Math.min(index, boundary),
+            host.makeField(key),
+          ),
+        )
+      }
       onBlock={(block) => {
         if (!host.makeBlock) return;
-        setItems(insertItem(items, Math.max(index, boundary), host.makeBlock(block)));
+        setItems(
+          insertItem(
+            items,
+            allowInterleaved ? index : Math.max(index, boundary),
+            host.makeBlock(block),
+          ),
+        );
       }}
-      onDecor={(kind) => setItems(insertItem(items, Math.min(index, boundary), newDecor(kind)))}
+      onDecor={(kind) =>
+        setItems(
+          insertItem(items, allowInterleaved ? index : Math.min(index, boundary), newDecor(kind)),
+        )
+      }
     />
   );
 

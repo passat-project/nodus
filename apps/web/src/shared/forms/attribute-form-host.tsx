@@ -106,6 +106,7 @@ export function useAttributeHost(
       ) : null,
       ...(allowComposition
         ? {
+            allowInterleavedBlocks: true,
             blocks: [
               {
                 block: 'project_composition',

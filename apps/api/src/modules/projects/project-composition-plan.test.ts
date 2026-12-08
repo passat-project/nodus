@@ -227,7 +227,7 @@ describe('assertTreePlacement & assertTreeMove (#468 п.3)', () => {
     expect(assertTreePlacement(null, null, KIND_KIT)).toBeNull();
     expect(assertTreePlacement(TREE, { id: 'old', treeNodeId: null }, KIND_STAGE)).toBeNull();
     expect(
-      assertTreeMove(TREE, { id: 'old', kindId: KIND_KIT, treeNodeId: null }, null),
+      assertTreeMove(TREE, { id: 'old', parentId: null, kindId: KIND_KIT, treeNodeId: null }, null),
     ).toBeUndefined();
   });
 
@@ -237,7 +237,7 @@ describe('assertTreePlacement & assertTreeMove (#468 п.3)', () => {
     expect(() =>
       assertTreeMove(
         TREE,
-        { id: 'f1', kindId: KIND_STAGE, treeNodeId: 'n-stage' },
+        { id: 'f1', parentId: null, kindId: KIND_STAGE, treeNodeId: 'n-stage' },
         { id: 'b1', treeNodeId: 'n-bldg' },
       ),
     ).toThrowError(/forbidden/);

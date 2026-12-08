@@ -245,7 +245,7 @@ export function BlockPreview<X>({
           info={info}
           host={host}
           readOnly={readOnly}
-          onPatch={(patch) => actions.patchBlock(block.block, patch)}
+          onPatch={(patch) => actions.patchBlock(itemId(block), patch)}
           onRemove={() => {
             setOpen(false);
             actions.remove(itemId(block));

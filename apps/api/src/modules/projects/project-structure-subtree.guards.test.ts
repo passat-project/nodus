@@ -3,7 +3,16 @@ import { ErrorCode, NODE_LIMITS, type ProjectFolderTree } from '@nodus/contracts
 
 import type { ProjectNodeRow } from './project-nodes.repository.js';
 import { buildCompositionPlan } from './project-composition-plan.js';
-import { planSubtreeTreeNodeUpdates } from './project-structure.guards.js';
+import {
+  assertAllowedOption,
+  assertPresetFieldsUnchanged,
+  mergeFolderFields,
+} from './project-composition-plan.helpers.js';
+import {
+  assertTreeMove,
+  assertTreePlacement,
+  planSubtreeTreeNodeUpdates,
+} from './project-structure.guards.js';
 
 const KIND_STAGE = '11111111-1111-4111-8111-111111111101';
 const KIND_BLDG = '11111111-1111-4111-8111-111111111102';
@@ -238,5 +247,41 @@ describe('project-structure security guards & composition edge cases', () => {
     ).toThrowError(expect.objectContaining({ code: ErrorCode.PROJECT_NODE_LIMIT_REACHED }));
     expect(Date.now() - t0).toBeLessThan(200);
     expect(NODE_LIMITS.nodesPerProject).toBe(1000);
+  });
+
+  it('SEC-2.1..2.4: запрещает перенос legacy-папки в защищённую ветку, пустой allowedOptionIds, смену presetFields и неоднозначный kindId', () => {
+    const emptyAllowedNode = { ...BRANCHED_TREE[4]!, allowedOptionIds: [] };
+    expect(() =>
+      assertAllowedOption(emptyAllowedNode, OPT_ALLOWED, undefined, 'Пустой'),
+    ).toThrowError(/not allowed/);
+
+    const nonListWithListField = { ...BRANCHED_TREE[2]!, listFieldId: LIST_FIELD };
+    expect(mergeFolderFields(nonListWithListField, {}, OPT_FORBIDDEN)[LIST_FIELD]).toBeUndefined();
+
+    expect(() =>
+      assertPresetFieldsUnchanged(BRANCHED_TREE[2]!, { [PRESET_FIELD]: 'changed' }, 'П'),
+    ).toThrowError(/Preset fields/);
+
+    // Два узла одного вида под корнем без `requestedTreeNodeId` → 422
+    expect(() => assertTreePlacement(BRANCHED_TREE, null, KIND_STAGE)).toThrowError(/forbidden/i);
+
+    // Legacy-папка запрещённого вида не может перенестись в корень или под tree-родителя
+    const legacyBad = { id: 'leg1', parentId: 'leg-p', kindId: KIND_SEC, treeNodeId: null };
+    expect(() => assertTreeMove(BRANCHED_TREE, legacyBad, null)).toThrowError(/forbidden/i);
+    // Пересортировка legacy-папки внутри своего родителя не блокируется
+    expect(
+      assertTreeMove(BRANCHED_TREE, legacyBad, { id: 'leg-p', treeNodeId: null }),
+    ).toBeUndefined();
+    // Перенос legacy-папки разрешённого вида под tree-родителя привязывает её к узлу дерева
+    const legacyGood = {
+      id: 'leg2',
+      parentId: 'leg-p',
+      kindId: KIND_KIT,
+      treeNodeId: null,
+      customFields: { [LIST_FIELD]: OPT_ALLOWED },
+    };
+    expect(assertTreeMove(BRANCHED_TREE, legacyGood, { id: 'nb', treeNodeId: 'bldg-a' })).toBe(
+      'kit-a',
+    );
   });
 });

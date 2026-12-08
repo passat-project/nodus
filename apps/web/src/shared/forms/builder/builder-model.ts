@@ -83,14 +83,17 @@ export function blocksStart(items: readonly BuilderItem<unknown>[]): number {
 }
 
 /** Куда встанет элемент при перетаскивании: поля — до блоков, блоки — после
- *  полей. Возвращает допустимый индекс вставки (0..n). */
+ *  полей (если хост не разрешил свободное перемешивание `allowInterleavedBlocks`).
+ *  Возвращает допустимый индекс вставки (0..n). */
 export function clampInsert<X>(
   items: readonly BuilderItem<X>[],
   from: number,
   before: number,
+  allowInterleavedBlocks = false,
 ): number {
   const item = items[from];
   if (!item) return before;
+  if (allowInterleavedBlocks) return Math.max(0, Math.min(before, items.length));
   const boundary = blocksStart(items);
   if (isBuilderBlock(item)) return Math.max(boundary, Math.min(before, items.length));
   return Math.max(0, Math.min(before, boundary));
@@ -156,14 +159,16 @@ export type BlockPatch<X> = Partial<Pick<BuilderBlock<X>, 'label' | 'hint'>> & {
   extra?: Partial<X>;
 };
 
-/** Правка блока: пустая подпись/подсказка → null (стандартная, без подсказки). */
+/** Правка блока по его `itemId(block)` (или `block.block` для неповторяемых):
+ *  пустая подпись/подсказка → null (стандартная, без подсказки). */
 export function patchBlock<X>(
   items: readonly BuilderItem<X>[],
-  block: string,
+  blockOrId: string,
   patch: BlockPatch<X>,
 ): BuilderItem<X>[] {
   return items.map((item) => {
-    if (!isBuilderBlock(item) || item.block !== block) return item;
+    if (!isBuilderBlock(item)) return item;
+    if (itemId(item) !== blockOrId && item.block !== blockOrId) return item;
     const { extra, ...layout } = patch;
     const next: BuilderBlock<X> = { ...item, ...layout };
     if ('label' in patch) next.label = patch.label?.trim() ? patch.label.trim() : null;

@@ -188,6 +188,7 @@ function useTransitionHost(
       block: kind,
       label: w.sections[kind],
       preview: BLOCK_PREVIEW[kind],
+      ...(kind === 'page_break' ? { repeatable: true } : {}),
     }));
     return {
       title: `${kind === 'action' ? b.titles.action : b.titles.transition} «${transition.name || w.preview}»`,
@@ -202,6 +203,7 @@ function useTransitionHost(
       ],
       makeField: transitionField,
       blocks,
+      hiddenDecorKinds: ['page_break'],
       makeBlock: (block) => transitionBlock(block as TransitionFormSectionKind),
       blockSettings: (block, patch) => (
         <BlockSettings block={block} readOnly={readOnly} patch={patch} />

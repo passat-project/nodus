@@ -12,7 +12,6 @@ import {
   type ProjectNode,
   type ProjectStructureResponse,
   type UpdateProjectNodeBody,
-  SYSTEM_FIELD_IDS,
 } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
@@ -32,6 +31,10 @@ import {
 import { NodeFormPolicy } from './node-form.policy.js';
 import { loadForStructureManage } from './project-structure.access.js';
 import {
+  assertTreeUpdateFields,
+  prepareTreeCreateFields,
+} from './project-composition-plan.helpers.js';
+import {
   assertKindAlive,
   assertParent,
   assertTreePlacement,
@@ -41,7 +44,7 @@ import {
 import { ProjectCompositionService } from './project-composition.service.js';
 import { nodeToDto } from './project-structure.mapper.js';
 import { assertNodeCellsWritable } from './project-structure-formulas.js';
-import { eventValue, nodeCodeOf, nodeNumberTarget, valuesOf } from './project-structure.values.js';
+import { buildNodeUpdatedPayload, nodeNumberTarget, valuesOf } from './project-structure.values.js';
 import { ProjectFormulaEvents } from './project-formula-events.js';
 import {
   NUMBER_ISSUE,
@@ -211,14 +214,14 @@ export class ProjectStructureService {
       }
       const depth = parent ? nodeDepth(parentOf(tree), parent.id) + 1 : 1;
       if (depth > NODE_LIMITS.depth) throw limitError('depth', NODE_LIMITS.depth);
-      // Пресеты узла дерева применяются на сервере (API-first, I2): явный ввод пользователя
-      // дополняет пресеты, а не теряет их при прямом вызове API.
-      const matchedTreeNode = resolvedTreeNodeId
-        ? folderTree?.find((entry) => entry.id === resolvedTreeNodeId)
-        : undefined;
-      const mergedInputFields = matchedTreeNode?.presetFields
-        ? { ...matchedTreeNode.presetFields, ...(body.customFields ?? {}) }
-        : body.customFields;
+      // Пресеты узла дерева накладываются поверх клиентского ввода, а `allowedOptionIds`
+      // проверяется на сервере (API-first, I2, SEC-2.1).
+      const mergedInputFields = prepareTreeCreateFields(
+        folderTree,
+        resolvedTreeNodeId,
+        body.customFields,
+        body.names[0] ?? '',
+      );
       // Умолчания формы и обязательные слоты (код — атрибут) — одна точка (Р6).
       const values = await this.policy.prepareCreate(
         kind,
@@ -412,6 +415,12 @@ export class ProjectStructureService {
         // этом же патче: место для формул привязок смотрится по НОВОМУ виду,
         // иначе kindId+значение обходили бы блокировку ячейки, TOCTOU).
         // Бросок откатывает транзакцию целиком — запись не остаётся.
+        assertTreeUpdateFields(
+          folderTree,
+          nextTreeNodeId !== undefined ? nextTreeNodeId : node.treeNodeId,
+          prepared.values as Record<string, unknown>,
+          body.name ?? node.name,
+        );
         pendingLockCheck = prepared.changes;
         patch.customFields = prepared.values as Prisma.InputJsonValue;
         changes = prepared.changes;
@@ -471,29 +480,16 @@ export class ProjectStructureService {
       await this.eventBus.emit(
         tx,
         PROJECT_EVENTS.NODE_UPDATED,
-        {
+        buildNodeUpdatedPayload({
           projectId,
           nodeId: node.id,
           fields,
-          // Без аудитории gateway выбрасывает событие (#632) — до F5.
           audience: [
             ...new Set([...(await this.formulaEvents.audienceOf(tx, projectId)), user.id]),
           ],
-          ...(patch.name !== undefined ? { name: patch.name } : {}),
-          ...(changes.some((change) => change.fieldId === SYSTEM_FIELD_IDS.nodeCode)
-            ? { code: nodeCodeOf(patch.customFields as Prisma.InputJsonValue | undefined) }
-            : {}),
-          ...(patch.kindId !== undefined ? { kindId: patch.kindId } : {}),
-          ...(changes.length > 0
-            ? {
-                customFieldChanges: changes.map((change) => ({
-                  fieldId: change.fieldId,
-                  from: eventValue(change.from),
-                  to: eventValue(change.to),
-                })),
-              }
-            : {}),
-        },
+          patch,
+          changes,
+        }),
         { actorId: user.id, aggregateType: 'project_node', aggregateId: node.id },
       );
       // Формульное состояние папки для DTO по актуальному виду (значок fx и бейдж ошибки, Р9).

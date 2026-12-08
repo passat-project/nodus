@@ -11,6 +11,7 @@ import type { TransactionClient } from '../../core/database/transaction-runner.j
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { NodeKindsRepository } from './project-node-kinds.repository.js';
 import type { ProjectTypesRepository } from './project-types.repository.js';
+import { isTreeNodeCompatibleWithFields } from './project-composition-plan.helpers.js';
 import { nodeInvalid, type TreeNodeLike } from './project-structure.tree.js';
 
 /**
@@ -108,51 +109,64 @@ export function assertTreePlacement(
     }
     return match.id;
   }
-  const byKind = allowed.find((n) => n.kindId === kindId);
-  if (!byKind) {
+  // Согласовано с `isTreePlacementAllowed`: без явного `requestedTreeNodeId` допускаем
+  // автоматический выбор только при единственном разрешённом узле этого вида (SEC-2.4).
+  const byKind = allowed.filter((n) => n.kindId === kindId);
+  if (byKind.length !== 1) {
     throw new DomainException(
       ErrorCode.PROJECT_TREE_PLACEMENT_FORBIDDEN,
       'Folder placement is forbidden by project folder tree',
       { parentTreeNodeId, kindId },
     );
   }
-  return byKind.id;
+  return byKind[0]!.id;
 }
 
 /**
- * Закон переноса папки по дереву проекта (#468 п.3):
- * - Папки без `treeNodeId` (созданные до появления дерева) не блокируются.
- * - Если у проекта собрано дерево и целевой родитель — корень или папка с `treeNodeId`,
- *   проверяем допустимость размещения и возвращаем актуальный `treeNodeId` в новой ветке.
+ * Закон переноса папки по дереву проекта (#468 п.3, security-аудит):
+ * - Пересортировка legacy-папки (`treeNodeId === null`) внутри того же родителя и перенос
+ *   под legacy-родителя не блокируются.
+ * - Любой перенос в корень или под tree-родителя проверяется по дереву папок (в том числе
+ *   для legacy-папок при смене родителя) и привязывает папку к однозначно совместимому узлу.
  */
 export function assertTreeMove(
   folderTree: ProjectFolderTree | null,
-  node: { id: string; kindId: string; treeNodeId?: string | null },
+  node: {
+    id: string;
+    parentId: string | null;
+    kindId: string;
+    treeNodeId?: string | null;
+    customFields?: unknown;
+  },
   targetParent: { id: string; treeNodeId?: string | null } | null,
 ): string | null | undefined {
   if (!folderTree || folderTree.length === 0) return undefined;
-  if (!node.treeNodeId) return undefined;
+  const targetParentId = targetParent?.id ?? null;
+  if (!node.treeNodeId && node.parentId === targetParentId) return undefined;
   if (targetParent !== null && !targetParent.treeNodeId) return undefined;
   const parentTreeNodeId = targetParent?.treeNodeId ?? null;
   // Сначала проверяем точное совпадение узла (перенос внутри одного вида родителя).
-  const exact = isTreePlacementAllowed({
-    tree: folderTree,
-    parentTreeNodeId,
-    childTreeNodeId: node.treeNodeId,
-    childKindId: node.kindId,
-  });
-  if (exact.ok) return exact.matchedNodeId;
-  // Иначе ищем разрешённый узел того же типа папки в новом месте.
+  if (node.treeNodeId) {
+    const exact = isTreePlacementAllowed({
+      tree: folderTree,
+      parentTreeNodeId,
+      childTreeNodeId: node.treeNodeId,
+      childKindId: node.kindId,
+    });
+    if (exact.ok) return exact.matchedNodeId;
+  }
+  // Иначе ищем разрешённый и совместимый с полями папки узел того же типа в новом месте.
   const allowed = allowedChildTreeNodes(folderTree, parentTreeNodeId);
-  const match = allowed.find((n) => n.kindId === node.kindId);
-  if (!match) {
+  const candidates = allowed.filter((n) => n.kindId === node.kindId);
+  const compatible = candidates.filter((n) => isTreeNodeCompatibleWithFields(n, node.customFields));
+  if (compatible.length !== 1) {
     throw new DomainException(
       ErrorCode.PROJECT_TREE_PLACEMENT_FORBIDDEN,
       'Folder move target is forbidden by project folder tree',
       { nodeId: node.id, parentTreeNodeId, kindId: node.kindId },
     );
   }
-  return match.id;
+  return compatible[0]!.id;
 }
 
 /**
@@ -168,6 +182,7 @@ export function planSubtreeTreeNodeUpdates(
     parentId: string | null;
     kindId: string;
     treeNodeId?: string | null;
+    customFields?: unknown;
   }[],
   rootNodeId: string,
   nextRootTreeNodeId: string | null,
@@ -175,7 +190,13 @@ export function planSubtreeTreeNodeUpdates(
   if (!folderTree || folderTree.length === 0 || !nextRootTreeNodeId) return [];
   const childrenMap = new Map<
     string | null,
-    { id: string; parentId: string | null; kindId: string; treeNodeId?: string | null }[]
+    {
+      id: string;
+      parentId: string | null;
+      kindId: string;
+      treeNodeId?: string | null;
+      customFields?: unknown;
+    }[]
   >();
   for (const n of allNodes) {
     const list = childrenMap.get(n.parentId) ?? [];
@@ -191,10 +212,16 @@ export function planSubtreeTreeNodeUpdates(
     for (const child of childrenMap.get(parentId) ?? []) {
       if (visited.has(child.id)) continue;
       visited.add(child.id);
-      // Папки без `treeNodeId` (созданные до появления дерева) свободны от закона дерева.
-      if (!child.treeNodeId) continue;
-      const exact = allowed.find((n) => n.id === child.treeNodeId && n.kindId === child.kindId);
-      const matched = exact ?? allowed.find((n) => n.kindId === child.kindId);
+      const exact = child.treeNodeId
+        ? allowed.find((n) => n.id === child.treeNodeId && n.kindId === child.kindId)
+        : undefined;
+      let matched = exact;
+      if (!matched) {
+        const compatible = allowed
+          .filter((n) => n.kindId === child.kindId)
+          .filter((n) => isTreeNodeCompatibleWithFields(n, child.customFields));
+        if (compatible.length === 1) matched = compatible[0];
+      }
       if (!matched) {
         throw new DomainException(
           ErrorCode.PROJECT_TREE_PLACEMENT_FORBIDDEN,

@@ -90,7 +90,9 @@ export function BuilderTray<X>({
   const full = fieldCount(value.items) >= host.limits.fields;
   const available = availableOf(host.catalog, value.items);
   const blocks = (host.blocks ?? []).filter(
-    (option) => !value.items.some((item) => isBuilderBlock(item) && item.block === option.block),
+    (option) =>
+      option.repeatable === true ||
+      !value.items.some((item) => isBuilderBlock(item) && item.block === option.block),
   );
   // Системные поля и свои атрибуты — разными группами: настройщик видит, что
   // пришло с сущностью, а что создано в справочнике (#496, 08.11.2026).

@@ -13,9 +13,6 @@ import {
   effectiveProjectTypeForm,
   ErrorCode,
   errorMessages,
-  isProjectCompositionElement,
-  missingProjectFields,
-  splitFormPages,
   SYSTEM_FIELD_IDS,
   ui,
   formSlots,
@@ -31,6 +28,7 @@ import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import type { ProjectCreatePrefill } from '../../../shared/projects/project-create-store.js';
 import { useCreateProject } from '../api/project-mutations.js';
 import { counterpartyRefOf, mergeFieldRefs } from './project-form-fields.js';
+import { useProjectCreatePages } from './project-create-pages.js';
 import {
   formatProjectCreateError,
   parseProjectCreateBody,
@@ -106,42 +104,31 @@ export function ProjectCreateDialog({
   const form = selectedType
     ? effectiveProjectTypeForm(selectedType, boundDefinitions)
     : DEFAULT_PROJECT_TYPE_FORM;
-  const pages = useMemo(
-    () => splitFormPages(form.fields, ui.projectScheme.forms.defaultFirstPage),
-    [form.fields],
-  );
-  const safePageIndex = Math.min(pageIndex, Math.max(0, pages.length - 1));
-  const currentPage = pages[safePageIndex] ?? {
-    id: 'page-0',
-    title: ui.projectScheme.forms.defaultFirstPage,
-    elements: form.fields,
-  };
-  const isMultiPage = pages.length > 1;
-  const isLastPage = safePageIndex >= pages.length - 1;
-  const hasComposition = form.fields.some(isProjectCompositionElement);
-  const missing = missingProjectFields(form, { customFields: values });
-  const currentPageMissing = useMemo(() => {
-    const pageFieldIds = new Set(
-      formSlots({ fields: currentPage.elements }).map((slot) => slot.fieldId),
-    );
-    return missing.filter((id) => pageFieldIds.has(id));
-  }, [currentPage.elements, missing]);
-  const pageHasComposition = currentPage.elements.some(isProjectCompositionElement);
+  const {
+    pages,
+    safePageIndex,
+    currentPage,
+    isMultiPage,
+    isLastPage,
+    hasComposition,
+    missing,
+    currentPageMissing,
+    pageHasComposition,
+  } = useProjectCreatePages(form, pageIndex, values);
   const effectiveSelection = useMemo(
     () => compositionSelection ?? initCompositionSelection(selectedType?.folderTree),
     [compositionSelection, selectedType?.folderTree],
   );
-  const isDirty =
-    name.trim().length > 0 ||
-    description.trim().length > 0 ||
-    Object.keys(values).length > 0 ||
-    (composition?.folders.length ?? 0) > 0;
-  const canSubmit =
-    name.trim().length > 0 &&
-    typeId.length > 0 &&
+  const isDirty = Boolean(
+    name.trim() || description.trim() || Object.keys(values).length || composition?.folders.length,
+  );
+  const canSubmit = Boolean(
+    name.trim() &&
+    typeId &&
     !create.isPending &&
-    liveTypes.length > 0 &&
-    (!hasComposition || !compositionMeta.hasMissingRowFields);
+    liveTypes.length &&
+    (!hasComposition || !compositionMeta.hasMissingRowFields),
+  );
 
   const handleCompositionChange = useCallback(
     (next: ProjectCompositionInput, _preview: unknown, meta: CompositionFieldMeta) => {
@@ -183,10 +170,7 @@ export function ProjectCreateDialog({
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!isLastPage) {
-      goNextPage();
-      return;
-    }
+    if (!isLastPage) return goNextPage();
     if (!canSubmit) return;
     setAttempted(true);
     if (missing.length > 0) return;
@@ -206,22 +190,13 @@ export function ProjectCreateDialog({
       hasComposition,
       composition,
     });
-    if (!body) {
-      setError(errorMessages[ErrorCode.VALIDATION_FAILED]);
-      return;
-    }
-    // Заказчик виден строке журнала: ссылку передаём, только если поле есть
-    // в форме типа (как диалог правки, #646) — иначе витрина получила бы
-    // значение атрибута, которого у типа нет.
+    if (!body) return setError(errorMessages[ErrorCode.VALIDATION_FAILED]);
     const clientShown = formSlots(form).some(
       (slot) => slot.fieldId === SYSTEM_FIELD_IDS.projectClient && slot.state !== 'hidden',
     );
     create.mutate(
       { body, client: clientShown ? client : undefined },
-      {
-        onSuccess: onClose,
-        onError: (failure) => setError(formatProjectCreateError(failure)),
-      },
+      { onSuccess: onClose, onError: (failure) => setError(formatProjectCreateError(failure)) },
     );
   }
 

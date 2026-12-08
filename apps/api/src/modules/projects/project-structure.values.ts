@@ -97,3 +97,34 @@ export async function assertStepCellsWritable(
     422,
   );
 }
+
+/** Собирает payload события `project.node_updated` (усечение длинных строк по ADR-0029). */
+export function buildNodeUpdatedPayload(input: {
+  projectId: string;
+  nodeId: string;
+  fields: readonly string[];
+  audience: readonly string[];
+  patch: { name?: string; kindId?: string; customFields?: Prisma.InputJsonValue };
+  changes: readonly RegistryFieldChange[];
+}) {
+  return {
+    projectId: input.projectId,
+    nodeId: input.nodeId,
+    fields: [...input.fields],
+    audience: [...input.audience],
+    ...(input.patch.name !== undefined ? { name: input.patch.name } : {}),
+    ...(input.changes.some((change) => change.fieldId === SYSTEM_FIELD_IDS.nodeCode)
+      ? { code: nodeCodeOf(input.patch.customFields) }
+      : {}),
+    ...(input.patch.kindId !== undefined ? { kindId: input.patch.kindId } : {}),
+    ...(input.changes.length > 0
+      ? {
+          customFieldChanges: input.changes.map((change) => ({
+            fieldId: change.fieldId,
+            from: eventValue(change.from),
+            to: eventValue(change.to),
+          })),
+        }
+      : {}),
+  };
+}

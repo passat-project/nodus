@@ -101,7 +101,7 @@ export function mergeFolderFields(
     ...(inputFields ?? {}),
     ...(treeNode.presetFields ?? {}),
   };
-  if (optionId && treeNode.listFieldId) {
+  if (treeNode.mode === 'list_values' && optionId && treeNode.listFieldId) {
     merged[treeNode.listFieldId] = optionId;
   }
   return merged;
@@ -111,10 +111,10 @@ export function mergeFolderFields(
 export function assertAllowedOption(
   treeNode: FolderTreeNode,
   optionId: string | null,
-  inputFields: CustomFieldValues | undefined,
+  inputFields: Record<string, unknown> | undefined,
   folderName: string,
 ): void {
-  if (treeNode.mode !== 'list_values' || !treeNode.allowedOptionIds?.length) return;
+  if (treeNode.mode !== 'list_values' || treeNode.allowedOptionIds == null) return;
   const allowed = new Set(treeNode.allowedOptionIds);
   const rawFieldOpt =
     treeNode.listFieldId && typeof inputFields?.[treeNode.listFieldId] === 'string'
@@ -128,4 +128,76 @@ export function assertAllowedOption(
       { treeNodeId: treeNode.id, optionId: effectiveOpt, folderName },
     );
   }
+}
+
+/** Проверяет, что предзаданные поля (`presetFields`) узла дерева не изменены и не очищены. */
+export function assertPresetFieldsUnchanged(
+  treeNode: FolderTreeNode,
+  values: Record<string, unknown> | undefined,
+  folderName: string,
+): void {
+  const presets = treeNode.presetFields;
+  if (!presets) return;
+  for (const [fieldId, expected] of Object.entries(presets)) {
+    const actual = values?.[fieldId];
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      throw new DomainException(
+        ErrorCode.PROJECT_TREE_PLACEMENT_FORBIDDEN,
+        'Preset fields of folder tree node cannot be changed',
+        { treeNodeId: treeNode.id, fieldId, folderName },
+      );
+    }
+  }
+}
+
+/** Проверяет совместимость фактических полей папки с пресетами и `allowedOptionIds` узла дерева. */
+export function isTreeNodeCompatibleWithFields(
+  treeNode: FolderTreeNode,
+  rawFields: unknown,
+): boolean {
+  const values =
+    rawFields !== null && typeof rawFields === 'object'
+      ? (rawFields as Record<string, unknown>)
+      : {};
+  const presets = treeNode.presetFields;
+  if (presets) {
+    for (const [fieldId, expected] of Object.entries(presets)) {
+      if (JSON.stringify(values[fieldId]) !== JSON.stringify(expected)) return false;
+    }
+  }
+  if (treeNode.mode === 'list_values' && treeNode.allowedOptionIds != null) {
+    const allowed = new Set(treeNode.allowedOptionIds);
+    const opt =
+      treeNode.listFieldId && typeof values[treeNode.listFieldId] === 'string'
+        ? (values[treeNode.listFieldId] as string)
+        : null;
+    if (!opt || !allowed.has(opt)) return false;
+  }
+  return true;
+}
+
+/** Применяет пресеты и проверяет `allowedOptionIds` при создании папки в узле дерева (SEC-2.1). */
+export function prepareTreeCreateFields(
+  folderTree: readonly FolderTreeNode[] | null | undefined,
+  treeNodeId: string | null,
+  customFields: CustomFieldValues | undefined,
+  folderName: string,
+): CustomFieldValues | undefined {
+  const matched = treeNodeId ? folderTree?.find((entry) => entry.id === treeNodeId) : undefined;
+  if (!matched) return customFields;
+  assertAllowedOption(matched, null, customFields, folderName || matched.name);
+  return mergeFolderFields(matched, customFields);
+}
+
+/** Проверяет сохранность `presetFields` и `allowedOptionIds` при обновлении папки (SEC-2.1). */
+export function assertTreeUpdateFields(
+  folderTree: readonly FolderTreeNode[] | null | undefined,
+  treeNodeId: string | null | undefined,
+  values: Record<string, unknown>,
+  folderName: string,
+): void {
+  const matched = treeNodeId ? folderTree?.find((entry) => entry.id === treeNodeId) : undefined;
+  if (!matched) return;
+  assertPresetFieldsUnchanged(matched, values, folderName);
+  assertAllowedOption(matched, null, values, folderName);
 }

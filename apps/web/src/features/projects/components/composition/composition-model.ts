@@ -114,6 +114,48 @@ export function buildCompositionPreview(params: {
     extrasByParent.set(key, list);
   }
 
+  /** Рекурсивно добавляет точечно вставленные папки (`extraFolders`) и их `always`/вложенные `extra`-ветки. */
+  const pushExtrasFor = (
+    parentTempId: string,
+    parentExistingNodeId: string | null,
+    depth: number,
+  ): void => {
+    const directExtras = [
+      ...(extrasByParent.get(parentTempId) ?? []),
+      ...(parentExistingNodeId ? (extrasByParent.get(`db:${parentExistingNodeId}`) ?? []) : []),
+    ];
+    for (const extra of directExtras) {
+      if (removed.has(extra.tempId)) continue;
+      const treeNode = folderTree.find((n) => n.id === extra.treeNodeId);
+      const match =
+        parentExistingNodeId !== null && treeNode
+          ? findExisting(existingNodes, parentExistingNodeId, treeNode, extra.name, extra.optionId)
+          : undefined;
+      const extraItem: PreviewFolderItem = {
+        tempId: extra.tempId,
+        parentTempId: parentExistingNodeId ? null : parentTempId,
+        parentNodeId: parentExistingNodeId,
+        treeNodeId: extra.treeNodeId,
+        kindId: extra.kindId,
+        name: extra.name,
+        optionId: extra.optionId,
+        customFields: extra.customFields,
+        depth,
+        alreadyExists: Boolean(match),
+        existingNodeId: match?.id ?? null,
+        isAlways: false,
+      };
+      out.push(extraItem);
+      walkAlwaysOnly(
+        extra.treeNodeId,
+        extraItem.existingNodeId,
+        extraItem.existingNodeId ? null : extraItem.tempId,
+        extraItem.depth + 1,
+      );
+      pushExtrasFor(extraItem.tempId, extraItem.existingNodeId, extraItem.depth + 1);
+    }
+  };
+
   const pushAndWalk = (item: PreviewFolderItem, treeNodeId: string): void => {
     if (removed.has(item.tempId)) return;
     out.push(item);
@@ -123,45 +165,10 @@ export function buildCompositionPreview(params: {
       item.existingNodeId ? null : item.tempId,
       item.depth + 1,
     );
-    // Читаем точечно добавленные папки как по временному ключу новой ветки,
-    // так и по `db:<existingNodeId>` для уже существующей папки при повторном запуске (#468 п.8).
-    const directExtras = [
-      ...(extrasByParent.get(item.tempId) ?? []),
-      ...(item.existingNodeId ? (extrasByParent.get(`db:${item.existingNodeId}`) ?? []) : []),
-    ];
-    for (const extra of directExtras) {
-      if (removed.has(extra.tempId)) continue;
-      const treeNode = folderTree.find((n) => n.id === extra.treeNodeId);
-      const match =
-        item.existingNodeId !== null && treeNode
-          ? findExisting(existingNodes, item.existingNodeId, treeNode, extra.name, extra.optionId)
-          : undefined;
-      const extraItem: PreviewFolderItem = {
-        tempId: extra.tempId,
-        parentTempId: item.existingNodeId ? null : item.tempId,
-        parentNodeId: item.existingNodeId,
-        treeNodeId: extra.treeNodeId,
-        kindId: extra.kindId,
-        name: extra.name,
-        optionId: extra.optionId,
-        customFields: extra.customFields,
-        depth: item.depth + 1,
-        alreadyExists: Boolean(match),
-        existingNodeId: match?.id ?? null,
-        isAlways: false,
-      };
-      out.push(extraItem);
-      // Разворачиваем дочерние `always`-узлы и для точечно добавленной папки.
-      walkAlwaysOnly(
-        extra.treeNodeId,
-        extraItem.existingNodeId,
-        extraItem.existingNodeId ? null : extraItem.tempId,
-        extraItem.depth + 1,
-      );
-    }
+    pushExtrasFor(item.tempId, item.existingNodeId, item.depth + 1);
   };
 
-  /** Разворачивает только дочерние узлы режима `always` для точечно добавленной папки. */
+  /** Разворачивает дочерние узлы режима `always` и вложенные `extra` для точечно добавленной папки. */
   const walkAlwaysOnly = (
     parentTreeNodeId: string,
     parentNodeId: string | null,
@@ -198,6 +205,7 @@ export function buildCompositionPreview(params: {
         child.existingNodeId ? null : child.tempId,
         depth + 1,
       );
+      pushExtrasFor(child.tempId, child.existingNodeId, depth + 1);
     }
   };
 

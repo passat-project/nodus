@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import type { FormDecorKind } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import type { BlockPatch, BuilderBlock, BuilderField, FieldPatch } from './builder-model.js';
@@ -62,12 +63,14 @@ export function fieldGroups(
 }
 
 /** Блок окна в палитре: трудозатраты, итог, файлы, причина, чек-лист.
- *  `layout` — у блока есть своя подпись и подсказка (у чипов — нет). */
+ *  `layout` — у блока есть своя подпись и подсказка (у чипов — нет).
+ *  `repeatable` — блок можно добавлять в окно многократно (например, `page_break`). */
 export interface BuilderBlockOption {
   block: string;
   label: string;
   preview: PreviewKind;
   layout?: boolean;
+  repeatable?: boolean;
 }
 
 export interface FormBuilderHost<X> {
@@ -80,6 +83,10 @@ export interface FormBuilderHost<X> {
   /** Блоки окна: доступные виды и создание элемента. */
   blocks?: readonly BuilderBlockOption[];
   makeBlock?: (block: string) => BuilderBlock<X>;
+  /** Разрешает свободно перемешивать блоки с полями и оформлением (#468). */
+  allowInterleavedBlocks?: boolean;
+  /** Виды оформления, скрытые из меню «Оформление» (например, `page_break` идёт блоком). */
+  hiddenDecorKinds?: readonly FormDecorKind[];
   /** Свои параметры блока (режим, обязательность, минимум файлов). */
   blockSettings?: (block: BuilderBlock<X>, patch: (patch: BlockPatch<X>) => void) => ReactNode;
   /** Настоящий вид блока в превью (то, что увидит сотрудник). */
