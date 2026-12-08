@@ -125,7 +125,7 @@ export async function assertProjectInstanceWorkflowSafe(params: {
       meta.rules,
       doc,
       opts.actorId,
-      opts.canManageProject ?? true,
+      opts.canManageProject ?? false,
     );
   }
 }

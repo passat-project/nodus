@@ -283,5 +283,31 @@ describe('assertRestrictedEditorRulesPreserved — закрытие обходо
     expect(() =>
       assertRestrictedEditorRulesPreserved(loaded as never, [], doc, 'u-setup', false),
     ).toThrowError(expect.objectContaining({ code: ErrorCode.FORBIDDEN }));
+    // Проверяем запрет не-управленческих `conditions` на новом действии и запрет добавления `doc.rules`.
+    const { loaded: l2, doc: d2 } = basePair();
+    d2.actions = [
+      {
+        id: 'new:a',
+        code: null,
+        name: 'Действие',
+        stageId: S1,
+        display: 'button',
+        sortOrder: 0,
+        rules: {
+          conditions: [{ kind: 'permission', permission: 'project.setup.manage' } as never],
+          validators: [],
+          steps: [],
+        },
+        form: { enabled: false, sections: [], locks: [], windowWidth: 'normal' },
+      },
+    ];
+    expect(() =>
+      assertRestrictedEditorRulesPreserved(l2 as never, [], d2, 'u-setup', false),
+    ).toThrowError(expect.objectContaining({ code: ErrorCode.FORBIDDEN }));
+    const { loaded: l3, doc: d3 } = basePair();
+    d3.rules = [{ id: 'r1', ownerId: 'u-setup', name: 'R', enabled: true } as never];
+    expect(() =>
+      assertRestrictedEditorRulesPreserved(l3 as never, [], d3, 'u-setup', false),
+    ).toThrowError(expect.objectContaining({ code: ErrorCode.FORBIDDEN }));
   });
 });

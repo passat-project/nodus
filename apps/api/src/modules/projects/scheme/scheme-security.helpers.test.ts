@@ -8,7 +8,10 @@ import {
   resolveFolderRecipientUserId,
 } from './project-scheme-buttons-picks.helpers.js';
 import { assertNoRestrictedAutoMilestonesAdded } from './scheme-instance.helpers.js';
-import { validateProjectSchemeOrThrow } from './scheme-validation.helpers.js';
+import {
+  assertCopySourceSchemeAllowed,
+  validateProjectSchemeOrThrow,
+} from './scheme-validation.helpers.js';
 
 const P1 = '00000000-0000-4000-8000-000000000001';
 const PT1 = '00000000-0000-4000-8000-000000000002';
@@ -123,14 +126,15 @@ describe('scheme security helpers (Round 6–7)', () => {
     ).toThrowError(expect.objectContaining({ code: ErrorCode.FORBIDDEN }));
   });
 
-  it('assertNoRestrictedAutoMilestonesAdded запрещает `project.setup.manage` (не РП) включать авто-веху на идущем проекте', () => {
+  it('assertNoRestrictedAutoMilestonesAdded запрещает `project.setup.manage` (не РП) включать авто-веху на идущем проекте', async () => {
     const next: ProjectSchemeDocument = {
       ...EMPTY_SCHEME,
       milestones: [{ transitionId: TR1, autoApply: true }],
     };
+    const actor = { id: U_OK, permissions: [Permission.PROJECT_SETUP_MANAGE] };
     expect(() =>
       assertNoRestrictedAutoMilestonesAdded({
-        user: { id: U_OK, permissions: [Permission.PROJECT_SETUP_MANAGE] },
+        user: actor,
         previousScheme: EMPTY_SCHEME,
         nextScheme: next,
         transitions: OPEN_TR,
@@ -141,6 +145,9 @@ describe('scheme security helpers (Round 6–7)', () => {
         canExecuteOpenTransitions: false,
       }),
     ).toThrowError(expect.objectContaining({ code: ErrorCode.FORBIDDEN }));
+    await expect(
+      assertCopySourceSchemeAllowed({ actor, sourceScheme: next, workflowDoc: null }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });
 
   it('validateProjectSchemeOrThrow перепроверяет `canUseTaskTypeInScheme` при выключении вышестоящей карточки перед закрытой', async () => {

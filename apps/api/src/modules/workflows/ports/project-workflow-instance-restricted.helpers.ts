@@ -123,7 +123,7 @@ export function assertRestrictedEditorRulesPreserved(
   storedRulesRaw: unknown,
   doc: WorkflowDocument,
   actorId?: string,
-  canManageProject = true,
+  canManageProject = false,
 ): void {
   const liveStageById = new Map(loaded.stages.map((s) => [s.id, s] as const));
   const stageIdByCode = new Map(
