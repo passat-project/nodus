@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { WorkflowRuleDisabledHandler } from './workflow-rule-disabled.handler.js';
 
 const WORKFLOW = '00000000-0000-4000-8000-000000000201';
-const RULE = 'rule-1';
+const RULE = '00000000-0000-4000-8000-000000000205';
 const OWNER = '00000000-0000-4000-8000-000000000202';
 const EVENT = '00000000-0000-4000-8000-000000000203';
 
