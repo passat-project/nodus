@@ -9,22 +9,13 @@ import { imageLabel, repoDigests } from './prod-deploy-io.mjs';
 // content-hash теги инфраструктуры, проверка labels образов, запись `.env`,
 // digest-пины kit. Чистые функции — в prod-deploy.mjs.
 
-export function resolveInfraTags({ repoDir, tag, images, env, current }) {
+export function resolveInfraTags({ repoDir, tag, images, env }) {
   const out = {};
   for (const image of images) {
     const tagVar = `NODUS_${image.toUpperCase()}_TAG`;
-    if (current) {
-      const value = String(env[tagVar] ?? '').trim();
-      if (!/^infra-[0-9a-f]{16}$/.test(value)) {
-        throw new Error(
-          `в .env ${tagVar} «${value || '—'}» не в форме infra-<16hex>: выкатка текущей версии с новым compose.prod.yaml невозможна`,
-        );
-      }
-      out[image] = value;
-      continue;
-    }
+    let computed;
     try {
-      out[image] = computeInfraImageTag({
+      computed = computeInfraImageTag({
         repoDir,
         treeish: tag,
         dir: `infra/${image}`,
@@ -35,6 +26,14 @@ export function resolveInfraTags({ repoDir, tag, images, env, current }) {
         { cause: error },
       );
     }
+    // `--current`: якорь — git-tree тега, а не значение из .env. Иначе проверка
+    // contentHash вырождается в «label = имя тега», и подмена .env проходит.
+    if (env[tagVar] !== undefined && String(env[tagVar]).trim() !== computed) {
+      throw new Error(
+        `в .env ${tagVar} «${env[tagVar]}» расходится с content-hash тега ${tag} «${computed}» — выкатка остановлена`,
+      );
+    }
+    out[image] = computed;
   }
   return out;
 }

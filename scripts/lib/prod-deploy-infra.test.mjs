@@ -3,7 +3,11 @@ import { dirname, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { resolveDeployServices, resolveServiceRefs } from './prod-deploy.mjs';
+import {
+  composeServiceUsesVar,
+  resolveDeployServices,
+  resolveServiceRefs,
+} from './prod-deploy.mjs';
 import { resolveInfraTags } from './prod-deploy-runtime.mjs';
 
 const repoDir = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -30,33 +34,44 @@ test('resolveDeployServices: новый compose тегирует infra content-h
 test('resolveServiceRefs: infra — content-hash, портал и старый kit — версия (#1324)', () => {
   const services = resolveDeployServices(
     ['office', 'ai-ocr'],
-    'nodus-postgres:${NODUS_POSTGRES_TAG}\nnodus-ocr:${NODUS_OCR_TAG}',
+    [
+      'services:',
+      '  postgres:',
+      '    image: ghcr.io/passat-project/nodus-postgres:${NODUS_POSTGRES_TAG:?tag}',
+      '  ocr:',
+      '    image: ghcr.io/passat-project/nodus-ocr:${NODUS_OCR_TAG:?tag}',
+    ].join('\n'),
   );
   const refs = Object.fromEntries(
     resolveServiceRefs({
       registry: 'ghcr.io/passat-project',
       target: '0.25.0',
       services,
-      infraTags: { postgres: 'infra-aaaaaaaaaaaaaaaa', ocr: 'infra-bbbbbbbbbbbbbbbb' },
+      infraTags: {
+        postgres: 'infra-aaaaaaaaaaaaaaaaaaaaaaaa',
+        ocr: 'infra-bbbbbbbbbbbbbbbbbbbbbbbb',
+      },
     }).map((service) => [service.image, service.ref]),
   );
-  assert.equal(refs.postgres, 'ghcr.io/passat-project/nodus-postgres:infra-aaaaaaaaaaaaaaaa');
-  assert.equal(refs.ocr, 'ghcr.io/passat-project/nodus-ocr:infra-bbbbbbbbbbbbbbbb');
+  assert.equal(
+    refs.postgres,
+    'ghcr.io/passat-project/nodus-postgres:infra-aaaaaaaaaaaaaaaaaaaaaaaa',
+  );
+  assert.equal(refs.ocr, 'ghcr.io/passat-project/nodus-ocr:infra-bbbbbbbbbbbbbbbbbbbbbbbb');
   assert.equal(refs.web, 'ghcr.io/passat-project/nodus-web:0.25.0');
   assert.equal(refs.api, 'ghcr.io/passat-project/nodus-api:0.25.0');
   assert.equal(refs.gateway, 'ghcr.io/passat-project/nodus-gateway:0.25.0');
 });
 
-test('resolveInfraTags: оба infra-образа считаются из тега, --current берёт .env (#1324)', () => {
+test('resolveInfraTags: оба infra-образа считаются из тега, .env только сверяется (#1324)', () => {
   const tags = resolveInfraTags({
     repoDir,
     tag: 'HEAD',
     images: ['postgres', 'ocr'],
     env: {},
-    current: false,
   });
-  assert.match(tags.postgres, /^infra-[0-9a-f]{16}$/);
-  assert.match(tags.ocr, /^infra-[0-9a-f]{16}$/);
+  assert.match(tags.postgres, /^infra-[0-9a-f]{24}$/);
+  assert.match(tags.ocr, /^infra-[0-9a-f]{24}$/);
   assert.notEqual(tags.postgres, tags.ocr);
 
   assert.deepEqual(
@@ -65,12 +80,11 @@ test('resolveInfraTags: оба infra-образа считаются из тег
       tag: 'HEAD',
       images: ['postgres', 'ocr'],
       env: {
-        NODUS_POSTGRES_TAG: 'infra-aaaaaaaaaaaaaaaa',
-        NODUS_OCR_TAG: 'infra-bbbbbbbbbbbbbbbb',
+        NODUS_POSTGRES_TAG: tags.postgres,
+        NODUS_OCR_TAG: tags.ocr,
       },
-      current: true,
     }),
-    { postgres: 'infra-aaaaaaaaaaaaaaaa', ocr: 'infra-bbbbbbbbbbbbbbbb' },
+    tags,
   );
   assert.throws(
     () =>
@@ -78,9 +92,28 @@ test('resolveInfraTags: оба infra-образа считаются из тег
         repoDir,
         tag: 'HEAD',
         images: ['postgres'],
-        env: {},
-        current: true,
+        env: { NODUS_POSTGRES_TAG: 'infra-000000000000000000000000' },
       }),
-    /NODUS_POSTGRES_TAG/,
+    /расходится с content-hash/,
   );
+});
+
+test('composeServiceUsesVar: переменная только в image своего сервиса (#1324)', () => {
+  const old = [
+    'services:',
+    '  postgres:',
+    '    image: ghcr.io/passat-project/nodus-postgres:${NODUS_VERSION}',
+    '    # NODUS_POSTGRES_TAG в комментарии не считается',
+  ].join('\n');
+  assert.equal(composeServiceUsesVar(old, 'postgres', 'NODUS_POSTGRES_TAG'), false);
+
+  const current = [
+    'services:',
+    '  postgres:',
+    '    image: ghcr.io/passat-project/nodus-postgres:${NODUS_POSTGRES_TAG:?tag}',
+    '  ocr:',
+    '    image: ghcr.io/passat-project/nodus-ocr:${NODUS_VERSION}',
+  ].join('\n');
+  assert.equal(composeServiceUsesVar(current, 'postgres', 'NODUS_POSTGRES_TAG'), true);
+  assert.equal(composeServiceUsesVar(current, 'ocr', 'NODUS_OCR_TAG'), false);
 });

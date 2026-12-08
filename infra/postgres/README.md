@@ -11,5 +11,5 @@
 ## Использование
 
 - Dev / локальная сборка: `docker compose build postgres && docker compose up -d postgres`
-- Прод (CI `images.yml`): `ghcr.io/passat-project/nodus-postgres:<NODUS_VERSION>`
+- Прод (CI `images.yml`): `ghcr.io/passat-project/nodus-postgres:infra-<hash>` — content-hash каталога `infra/postgres` (#1324); тег меняется только при изменении Dockerfile/файлов и не привязан к версии портала.
 - CI-тесты (чистая tmpfs-БД): используют официальный `pgvector/pgvector:0.8.7-pg18`.

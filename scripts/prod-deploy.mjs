@@ -21,6 +21,7 @@ import {
   buildComposeArgs,
   buildPullCommands,
   buildSmokeArgs,
+  composeServiceUsesVar,
   hasComposeService,
   parseEnv,
   resolveDeployServices,
@@ -100,14 +101,13 @@ function deploy({
   const composeProdText = readFileSync(join(kitDir, 'compose.prod.yaml'), 'utf8');
   const services = resolveDeployServices(profiles, composeProdText);
   const infraImages = ['postgres', 'ocr'].filter((image) =>
-    composeProdText.includes(`NODUS_${image.toUpperCase()}_TAG`),
+    composeServiceUsesVar(composeProdText, image, `NODUS_${image.toUpperCase()}_TAG`),
   );
   const infraTags = resolveInfraTags({
     repoDir,
     tag,
     images: infraImages,
     env,
-    current: current === true,
   });
   const deployServices = resolveServiceRefs({ registry, target, services, infraTags });
   const composeArgs = buildComposeArgs({ prodDir: prod, kitDir, profiles });

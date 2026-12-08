@@ -26,7 +26,7 @@ export function resolveDeployServices(profiles = [], composeProdText) {
   // content-hash'ем (`NODUS_POSTGRES_TAG`/`NODUS_OCR_TAG`), а не NODUS_VERSION.
   const hasInfraTag = (image) =>
     typeof composeProdText === 'string' &&
-    composeProdText.includes(`NODUS_${image.toUpperCase()}_TAG`);
+    composeServiceUsesVar(composeProdText, image, `NODUS_${image.toUpperCase()}_TAG`);
   const services = [
     { container: 'nodus_web', image: 'web', composeService: 'web', kind: 'portal' },
     { container: 'nodus_api', image: 'api', composeService: 'api', kind: 'portal' },
@@ -255,6 +255,16 @@ function extractServiceBlock(composeText, serviceName) {
 /** Проверяет наличие секции сервиса `serviceName` внутри `services:` в `docker-compose.yml` (#1269). */
 export function hasComposeService(composeText, serviceName) {
   return extractServiceBlock(composeText, serviceName) !== null;
+}
+
+/** Проверяет, что `image:` сервиса использует переменную `${varName…}` (#1324).
+ *  Поиск строго в блоке сервиса: комментарий/другой сервис не должен
+ *  включать content-hash-режим. */
+export function composeServiceUsesVar(composeText, serviceName, varName) {
+  const block = extractServiceBlock(composeText, serviceName);
+  if (block === null) return false;
+  const image = /^ {4}image:\s*(.+)$/m.exec(block);
+  return image !== null && image[1].includes(`\${${varName}`);
 }
 
 /**
