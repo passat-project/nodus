@@ -44,6 +44,9 @@ export interface SearchResultRow {
   body: string;
   payload: Record<string, unknown>;
   source_created_at: Date;
+  /** Точный ISO-момент с мкс из БД (to_char) — для keyset-курсора (#1194);
+   *  есть только в SQL-странице, у семантических строк в памяти нет. */
+  source_created_at_iso?: string;
   author_id: string | null;
   participant_ids: string[];
   score_int: number;

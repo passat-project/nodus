@@ -187,7 +187,7 @@ describe('SearchSemanticService (#1252)', () => {
         baseSqlParams({
           sort: 'newest',
           limit: 1,
-          cursor: { kind: 'newest', createdAt: NOW, type: 'kb_page', id: KB_ID },
+          cursor: { kind: 'newest', createdAtIso: NOW.toISOString(), type: 'kb_page', id: KB_ID },
         }),
       );
       expect(newestPage2.degraded).toBe(false);
