@@ -163,10 +163,17 @@ export class ProjectValuesWriter {
       tx,
     );
     if (prepared.changes.length === 0) return false;
+    // Защита `presetFields` и `allowedOptionIds` узла дерева в единой точке записи (SEC-4.1).
+    const project = await this.projects.findById(projectId, tx);
+    assertTreeUpdateFields(
+      projectFolderTreeOf(project?.folderTreeJson),
+      node.treeNodeId,
+      prepared.next as Record<string, unknown>,
+      node.name,
+    );
     await this.nodes.update(tx, nodeId, {
       customFields: prepared.next as Prisma.InputJsonValue,
     });
-    const project = await this.projects.findById(projectId, tx);
     await this.eventBus.emit(
       tx,
       PROJECT_EVENTS.NODE_UPDATED,
