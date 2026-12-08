@@ -286,4 +286,45 @@ describe('composer-focus — «вечный курсор» и оверлей-с�
     await frame();
     expect(document.activeElement).toBe(composer);
   });
+
+  it('регистрация композера не отбирает курсор у чужого текстового поля (#1305)', () => {
+    // Строка поиска списка бесед: человек печатает — ре-рендер мессенджера
+    // перерегистрировал композер, и безусловный focus() уводил ввод в поле
+    // сообщения. Чужой ввод владеет кареткой до следующего обычного клика.
+    const search = document.createElement('input');
+    document.body.append(search);
+    search.focus();
+    const late = document.createElement('textarea');
+    document.body.append(late);
+    try {
+      registerComposer('late-composer', late);
+      expect(document.activeElement).toBe(search);
+      // Снятие позднего владельца — тоже без перетягивания курсора.
+      unregisterComposer('late-composer', late);
+      expect(document.activeElement).toBe(search);
+    } finally {
+      search.remove();
+      late.remove();
+    }
+  });
+
+  it('регистрация композера не закрывает открытый оверлей-слой (#71/#1305)', () => {
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    const inner = document.createElement('button');
+    dialog.append(inner);
+    document.body.append(dialog);
+    inner.focus();
+    const late = document.createElement('textarea');
+    document.body.append(late);
+    try {
+      registerComposer('late-in-dialog', late);
+      expect(document.activeElement).toBe(inner);
+      unregisterComposer('late-in-dialog', late);
+      expect(document.activeElement).toBe(inner);
+    } finally {
+      dialog.remove();
+      late.remove();
+    }
+  });
 });

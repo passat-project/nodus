@@ -29,7 +29,11 @@ import { useAttachSendDialog } from './dialog-stores.js';
  *   (#132 р.5 «панель эмодзи закрывается сразу после открытия»);
  * - фокус возвращается с preventScroll — лента не прыгает при возврате;
  * - анрегистр активного композера (закрыли тред) передаёт курсор ранее
- *  зарегистрированному (ленте канала) — «закрыл тред → мигает канал».
+ *  зарегистрированному (ленте канала) — «закрыл тред → мигает канал»;
+ * - программная регистрация/снятие владельца (монтаж/размонтаж композера)
+ *  не отбирает фокус у чужого редактируемого поля (поиск/форма) и не закрывает
+ *  открытый оверлей-слой — пока человек печатает, его ввод важнее (#1305);
+ *  передача между зарегистрированными композерами остаётся штатной.
  */
 const registry = new Map<string, CaretOwner>();
 /** Владелец каретки — многострочный композер (textarea или contentEditable
@@ -116,6 +120,27 @@ function isOpenLayerTrigger(el: Element | null): boolean {
   const contentId = trigger.getAttribute('aria-controls');
   if (!contentId) return false;
   return document.getElementById(contentId) !== null;
+}
+
+/** Программная передача каретки (монтаж/размонтаж владельца) подчиняется тому
+ *  же канону, что и stealFocus: чужой текстовый ввод и открытый оверлей-слой
+ *  временно владеют фокусом — у них НЕ отбираем (#1305: поиск списка бесед
+ *  терял курсор, когда ре-рендер перерегистрировал композер; DismissableLayer
+ *  закрывался по focusOutside, #71/#132). Передача МЕЖДУ зарегистрированными
+ *  композерами — штатная (тред ↔ лента, #1072), `leaving` — уходящий владелец. */
+function canTakeFocusProgrammatically(target: HTMLElement, leaving?: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  if (!active || active === target || (leaving !== undefined && active === leaving)) return true;
+  if (isEditable(active)) {
+    return isRegisteredComposer(active) && !insideOverlayLayer(active, target);
+  }
+  if (active instanceof HTMLMediaElement) return false;
+  if (useAttachSendDialog.getState().scope) return false;
+  if (insideOverlayLayer(active, target)) return false;
+  if (isOpenLayerTrigger(active)) return false;
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed) return false;
+  return true;
 }
 
 function stealFocus(): void {
@@ -236,7 +261,7 @@ export function registerComposer(id: string, el: CaretOwner): void {
   activeId = id;
   if (!installed) install();
   // На телефоне вход в чат не должен принудительно открывать клавиатуру поверх переписки (#1283).
-  if (!isTouchOrMobile()) {
+  if (!isTouchOrMobile() && canTakeFocusProgrammatically(el)) {
     el.focus({ preventScroll: true });
   }
 }
@@ -248,7 +273,9 @@ export function unregisterComposer(id: string, el: CaretOwner): void {
   if (activeId !== id) return;
   activeId = registry.keys().next().value ?? null;
   const next = activeId ? registry.get(activeId) : undefined;
-  if (next && !isTouchOrMobile()) next.focus({ preventScroll: true });
+  if (next && !isTouchOrMobile() && canTakeFocusProgrammatically(next, el)) {
+    next.focus({ preventScroll: true });
+  }
 }
 
 /** Явная передача курсора конкретному композеру (действия «Ответить»/
