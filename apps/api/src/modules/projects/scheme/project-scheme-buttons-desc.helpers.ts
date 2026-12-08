@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   isFinalState,
   type ProjectSchemeCard,
@@ -51,10 +52,13 @@ export function resolveActiveButtonTargetCards(
     ) {
       continue;
     }
+    const directKey = `${stepPrefix}${edge.id}`;
+    const rawKey = targetCardId === edge.target.cardId ? directKey : `${directKey}:${targetCardId}`;
+    // Ограничение `stepInputDescriptorSchema.stepId` и `transitionFormInputSchema.steps`: ≤ 64 символа.
     const stepKey =
-      targetCardId === edge.target.cardId
-        ? `${stepPrefix}${edge.id}`
-        : `${stepPrefix}${edge.id}:${targetCardId}`;
+      rawKey.length <= 64
+        ? rawKey
+        : `${stepPrefix}h:${createHash('sha256').update(`${edge.id}:${targetCardId}`).digest('hex').slice(0, 24)}`;
     result.push({ card, stepKey });
   }
   return result;

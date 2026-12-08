@@ -147,14 +147,6 @@ export class ProjectSchemeTriggerService {
           e.source.trigger === 'field_changed' &&
           Boolean(e.source.fieldKey && params.changedFields.has(e.source.fieldKey)),
       );
-      if (fieldEdges.length === 0) {
-        // Правка поля проекта/папки может выключить условие ветки, которую ждала авто-веха.
-        if (ctx.scheme.milestones.some((m) => m.autoApply)) {
-          await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
-        }
-        return;
-      }
-
       let touchedMilestone = false;
       for (const edge of fieldEdges) {
         if (edge.source.kind !== 'card') continue;
@@ -175,7 +167,10 @@ export class ProjectSchemeTriggerService {
           if (hit) touchedMilestone = true;
         }
       }
-      if (touchedMilestone) await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+      // Правка поля проекта/папки может выключить условие ветки вехи даже без прямой `field_changed`-связи.
+      if (touchedMilestone || ctx.scheme.milestones.some((m) => m.autoApply)) {
+        await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+      }
     });
   }
 

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { DomainEvent } from '@nodus/contracts';
 
 import {
+  ProjectNodeDeletedProjectSchemeHandler,
   ProjectNodeUpdatedProjectSchemeHandler,
   ProjectStageChangedProjectSchemeHandler,
   ProjectUpdatedProjectSchemeHandler,
@@ -86,5 +87,16 @@ describe('project-scheme.handlers (#38)', () => {
 
     await handler.handle(ev({ projectId: P1, toStageId: S1 }));
     expect(triggers.onProjectStageChanged).toHaveBeenCalledWith({ projectId: P1, toStageId: S1 });
+  });
+
+  it('ProjectNodeDeletedProjectSchemeHandler вызывает onProjectNodeDeleted и пропускает пустой projectId', async () => {
+    const triggers = { onProjectNodeDeleted: vi.fn() };
+    const handler = new ProjectNodeDeletedProjectSchemeHandler(triggers as never);
+
+    await handler.handle(ev({ projectId: P1, nodeId: N1 }));
+    await handler.handle(ev({ nodeId: N1 }));
+
+    expect(triggers.onProjectNodeDeleted).toHaveBeenCalledTimes(1);
+    expect(triggers.onProjectNodeDeleted).toHaveBeenCalledWith({ projectId: P1 });
   });
 });
