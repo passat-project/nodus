@@ -1,6 +1,7 @@
-import { Building2, Plus, UserRound } from 'lucide-react';
+import { Building2, Plus, UserRound, Users } from 'lucide-react';
 import type { DepartmentNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { plural, withoutPatronymic } from '../../../shared/lib/format.js';
@@ -27,9 +28,10 @@ export const STRUCTURE_CARD_WIDTH_CLASS = 'w-72';
 /**
  * Карточка отдела на канвасе структуры (#768, пакет 16.11.2026):
  * шапка (название в две строки с многоточием и полным текстом в подсказке,
- * бейдж главной) → руководитель (аватар 38 px, имя, должность под именем) →
- * два столбца («Подчинённые» и «Заместители») → футер с числом отделов,
- * шевроном раскрытия и счётчиком команды справа (#1287).
+ * иконка главной без подписи) → руководитель (аватар 38 px, имя с чипом
+ * команды на линии имени, должность под именем на всю ширину) → два
+ * центрированных столбца («Подчинённые» и «Заместители») → футер с числом
+ * отделов по центру и шевроном раскрытия (#1287).
  *
  * Слот узла — ТОЛЬКО карточка фиксированной высоты `STRUCTURE_CARD_HEIGHT`;
  * ряд детей — абсолютный слой под родителем: раскрытие не меняет x карточек
@@ -149,15 +151,19 @@ export function StructureNode({
           onClick={() => onSelect(node.id)}
           className="relative flex min-h-0 flex-1 flex-col px-3 pt-2.5 pb-2 text-left"
         >
-          {/* Шапка выровнена по ПЕРВОЙ строке названия: иконка главной и
-              бейдж «Компания» стоят сверху, а не по центру двухстрочного
-              блока. Название занимает ровно две строки (48px = 2 × 24px
+          {/* Шапка выровнена по ПЕРВОЙ строке названия: иконка главной стоит
+              по её центру (высота 24px), а не по центру двухстрочного блока.
+              Название занимает ровно две строки (48px = 2 × 24px
               line-height text-base) даже однострочное — шапки, руководители
-              и статистика всех карточек стоят на одних линиях (#1118). */}
+              и статистика всех карточек стоят на одних линиях (#1118).
+              Подписи «Компания» справа больше нет (#1287): главную карточку
+              читают по иконке, тонировке и названию. */}
           <span className="flex items-start gap-1.5">
             {isMain ? (
-              <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md border border-border bg-card">
-                <Building2 className="size-3.5 text-muted-foreground" aria-hidden />
+              <span data-main-icon className="flex h-6 shrink-0 items-center">
+                <span className="flex size-5 items-center justify-center rounded-md border border-border bg-card">
+                  <Building2 className="size-3.5 text-muted-foreground" aria-hidden />
+                </span>
               </span>
             ) : null}
             <span
@@ -166,11 +172,6 @@ export function StructureNode({
             >
               {node.name}
             </span>
-            {isMain ? (
-              <span className="mt-0.5 shrink-0 rounded border border-border/70 px-1 py-px text-label-xs tracking-wide text-muted-foreground uppercase">
-                {ui.employees.mainCompanyShort}
-              </span>
-            ) : null}
           </span>
 
           <span className="mt-2.5 flex items-center gap-2">
@@ -189,14 +190,26 @@ export function StructureNode({
               </span>
             )}
             <span className="min-w-0 flex-1">
-              <span
-                className={cn(
-                  'block truncate text-sm',
-                  head ? 'text-foreground' : 'text-muted-foreground',
-                )}
-                title={head?.name ?? ui.employees.noHead}
-              >
-                {head?.name ?? ui.employees.noHead}
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span
+                  className={cn(
+                    'min-w-0 flex-1 truncate text-sm',
+                    head ? 'text-foreground' : 'text-muted-foreground',
+                  )}
+                  title={head?.name ?? ui.employees.noHead}
+                >
+                  {head?.name ?? ui.employees.noHead}
+                </span>
+                <CountBadge
+                  count={teamCount}
+                  max={null}
+                  size="xs"
+                  tone="muted"
+                  title={ui.employees.teamCount}
+                  icon={<Users className="size-[0.6rem]" strokeWidth={1.75} aria-hidden />}
+                  className="shrink-0 rounded-full border border-border px-1.5"
+                  data-team-count
+                />
               </span>
               {head?.positionName ? (
                 <span
@@ -209,21 +222,21 @@ export function StructureNode({
             </span>
           </span>
 
-          <span className="mt-2.5 grid grid-cols-2 gap-x-2">
+          <span className="mt-2.5 grid grid-cols-2 gap-x-2 text-center">
             <span className="min-w-0">
-              <span className="block truncate text-label-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+              <span className="block truncate text-center text-label-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">
                 {ui.employees.subordinates}
               </span>
-              <span className="mt-0.5 block truncate text-label-sm text-foreground tabular-nums">
+              <span className="mt-0.5 block truncate text-center text-label-sm text-foreground tabular-nums">
                 {subordinatesCount} {plural(subordinatesCount, ui.employees.employeeForms)}
               </span>
             </span>
             <span className="min-w-0">
-              <span className="block truncate text-label-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">
+              <span className="block truncate text-center text-label-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">
                 {ui.employees.deputies}
               </span>
               {deputies.length === 0 ? null : deputies.length === 1 && deputy ? (
-                <span className="mt-0.5 flex items-center gap-1 text-label-sm text-foreground">
+                <span className="mt-0.5 flex items-center justify-center gap-1 text-center text-label-sm text-foreground">
                   <PersonAvatar
                     name={deputy.displayName}
                     avatarUrl={deputy.avatarUrl}
@@ -234,7 +247,7 @@ export function StructureNode({
                   </span>
                 </span>
               ) : (
-                <span className="mt-0.5 block truncate text-label-sm text-foreground tabular-nums">
+                <span className="mt-0.5 block truncate text-center text-label-sm text-foreground tabular-nums">
                   {deputies.length} {plural(deputies.length, ui.employees.employeeForms)}
                 </span>
               )}
@@ -244,7 +257,6 @@ export function StructureNode({
 
         <StructureNodeFooter
           node={node}
-          teamCount={teamCount}
           expanded={expanded}
           active={footerActive}
           onToggle={onToggle}

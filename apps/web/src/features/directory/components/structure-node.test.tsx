@@ -169,14 +169,24 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(screen.getByText(ui.employees.noHead)).toBeTruthy();
   });
 
-  it('счётчик команды — в футере, а не в строке руководителя (#1287)', () => {
+  it('счётчик команды — в строке имени руководителя, в футере его нет (#1287)', () => {
     mount({ subject: bim });
     const count = screen.getByTitle(ui.employees.teamCount);
     expect(count.textContent).toContain('4');
     expect(count.getAttribute('data-team-count')).not.toBeNull();
-    // Счётчик больше не делит ширину с ФИО: он вне кликабельного тела карточки.
-    expect(count.closest('button')).toBeNull();
-    expect(card().contains(count)).toBe(true);
+    // Внутри кликабельного тела, на линии имени; в футере счётчика нет.
+    expect(count.closest('button')).not.toBeNull();
+    expect(document.querySelector('[data-structure-footer]')?.contains(count)).toBe(false);
+  });
+
+  it('столбцы «Подчинённые»/«Заместители» и значения — по центру (#1287)', () => {
+    mount({ subject: bim });
+    expect(screen.getByText(ui.employees.subordinates).className).toContain('text-center');
+    expect(screen.getByText(ui.employees.deputies).className).toContain('text-center');
+    expect(screen.getByText('1 сотрудник').className).toContain('text-center');
+    expect(screen.getByText('Заместитель Бим').parentElement?.className).toContain(
+      'justify-center',
+    );
   });
 
   it('столбец «Подчинённые» — всегда число с формой слова', () => {
@@ -207,9 +217,12 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(screen.getByText('2 сотрудника')).toBeTruthy();
   });
 
-  it('футер: формы «подразделение», у листа подписи и шеврона нет', () => {
+  it('футер: формы «подразделение», пара «шеврон + текст» по центру, у листа шеврона нет', () => {
     mount({ subject: node('one', [node('a')]) });
     expect(screen.getByText('1 подразделение')).toBeTruthy();
+    const footer = document.querySelector('[data-structure-footer="one"]') as HTMLElement;
+    expect(footer.className).toContain('justify-center');
+    expect(footer.querySelector('[data-team-count]')).toBeNull();
     cleanup();
     mount({ subject: node('two', [node('a'), node('b')]) });
     expect(screen.getByText('2 подразделения')).toBeTruthy();
@@ -277,6 +290,14 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(card().className).not.toContain('shadow-');
   });
 
+  it('главная карточка: иконка по центру первой строки, без подписи «Компания» (#1287)', () => {
+    mount({ subject: bim, mainId: 'bim' });
+    expect(screen.queryByText('Компания')).toBeNull();
+    const icon = document.querySelector('[data-main-icon]') as HTMLElement;
+    expect(icon.className).toContain('h-6');
+    expect(icon.className).toContain('items-center');
+  });
+
   it('бейдж «Ваше подразделение» — только на моей карточке, верхним краем, нейтральным тоном', () => {
     mount({ subject: bim, myDepartmentId: 'bim' });
     expect(screen.getByText(ui.employees.myDepartment)).toBeTruthy();
@@ -289,7 +310,6 @@ describe('StructureNode: композиция карточки (#768)', () => {
 
     mount({ subject: bim, mainId: 'bim', myDepartmentId: 'bim' });
     expect(screen.getByText(ui.employees.myDepartment)).toBeTruthy();
-    expect(screen.getByText(ui.employees.mainCompanyShort)).toBeTruthy();
     cleanup();
 
     mount({ subject: bim, myDepartmentId: null });

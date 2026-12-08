@@ -6,7 +6,6 @@ export const employeesStrings = {
   title: 'Сотрудники',
   structure: 'Структура',
   mainCompany: 'Главная карточка компании',
-  mainCompanyShort: 'Компания',
   structureSearch: 'Поиск подразделения или сотрудника',
   searchDepartments: 'Подразделения',
   searchEmployees: 'Сотрудники',

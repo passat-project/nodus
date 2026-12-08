@@ -1,28 +1,23 @@
-import { ChevronDown, ChevronRight, Users } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import type { DepartmentNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { plural } from '../../../shared/lib/format.js';
 
 /**
  * Футер карточки отдела (#768): число прямых отделов + шеврон, сворачивающий
- * ветку целиком; у листа — подпись «нет отделов» без шеврона. Справа —
- * счётчик команды (#1287): он больше не делит ширину с ФИО и должностью
- * руководителя. Футер/шеврон активны на маршруте к выбранному (и у выбранной,
- * если раскрыта).
+ * ветку целиком; у листа — подпись «нет отделов» без шеврона. Пара
+ * «шеврон + текст» центрируется по горизонтали (#1287); счётчика команды
+ * здесь больше нет — он живёт в строке имени руководителя.
  */
 export function StructureNodeFooter({
   node,
-  teamCount,
   expanded,
   active,
   onToggle,
 }: {
   node: DepartmentNode;
-  /** Сотрудников в команде — число в правом краю футера. */
-  teamCount: number;
   expanded: boolean;
   /** Тон маршрута: у выбранной и её предков футер ярче. */
   active: boolean;
@@ -30,7 +25,10 @@ export function StructureNodeFooter({
 }) {
   const count = node.children.length;
   return (
-    <div className="relative flex h-8 shrink-0 items-center border-t border-border/70 px-2">
+    <div
+      data-structure-footer={node.id}
+      className="relative flex h-8 shrink-0 items-center justify-center border-t border-border/70 px-2"
+    >
       {node.children.length > 0 ? (
         <button
           type="button"
@@ -61,16 +59,6 @@ export function StructureNodeFooter({
           {ui.employees.noSubdepartments}
         </span>
       )}
-      <CountBadge
-        count={teamCount}
-        max={null}
-        size="xs"
-        tone="muted"
-        title={ui.employees.teamCount}
-        icon={<Users className="size-[0.6rem]" strokeWidth={1.75} aria-hidden />}
-        className="ml-auto rounded-full border border-border px-1.5"
-        data-team-count
-      />
     </div>
   );
 }
