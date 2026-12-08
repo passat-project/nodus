@@ -1,4 +1,4 @@
-﻿import { lookup as dnsLookup } from 'node:dns';
+import { lookup as dnsLookup } from 'node:dns';
 import { Agent as HttpsAgent } from 'node:https';
 import type { LookupOneOptions } from 'node:dns';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
