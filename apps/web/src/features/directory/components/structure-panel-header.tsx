@@ -14,7 +14,7 @@ export function StructurePanelHeader({
   title: string;
   /** Иконка перед названием (главная карточка компании). */
   leading?: React.ReactNode;
-  /** Действия справа: «⋯» отдела или «×» панели должностей. */
+  /** Действия справа: шестерёнка настроек (на тесной ширине) и «⋯» отдела. */
   actions?: React.ReactNode;
 }) {
   return (
