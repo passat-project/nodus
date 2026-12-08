@@ -2,7 +2,8 @@
 import { awaitingOf } from './awaiting-roles.js';
 import { randomUUID } from 'node:crypto';
 
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import {
   ErrorCode,
   matchesDecider,
@@ -26,6 +27,10 @@ import type {
   WorkflowEnginePort,
 } from '../../ports/workflow-engine.port.js';
 import { NumberSeriesService } from '../../numbering/number-series.service.js';
+import {
+  PROJECT_SCHEME_BUTTONS,
+  type ProjectSchemeButtonsPort,
+} from '../../../../core/ports/project-scheme-buttons.port.js';
 import { NUMBER_ISSUE, type NumberIssue } from '../../../custom-fields/ports/number-issue.port.js';
 import {
   effectiveTargetId,
@@ -75,7 +80,20 @@ export class WorkflowEngine implements WorkflowEnginePort {
     private readonly conditions: ConditionEvaluator,
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
     private readonly steps: StepRunner,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
+
+  /** Ленивое чтение порта связей «по кнопке» схемы проекта без цикла модулей (#38 п.8). */
+  private get schemeButtons(): ProjectSchemeButtonsPort | null {
+    if (!this.moduleRef) return null;
+    try {
+      return this.moduleRef.get<ProjectSchemeButtonsPort>(PROJECT_SCHEME_BUTTONS, {
+        strict: false,
+      });
+    } catch {
+      return null;
+    }
+  }
 
   lock(tx: TransactionClient, entityId: string, category: ProcessCategory): Promise<void> {
     return this.adapters.get(category).lock(tx, entityId);
@@ -374,6 +392,21 @@ export class WorkflowEngine implements WorkflowEnginePort {
         opts.automation?.chain,
         opts.automation ? undefined : opts.form?.projectComposition,
       );
+      // Связи «по кнопке» схемы проекта (#38 п.8): после собственных шагов кнопки, в той же tx.
+      if (
+        !opts.automation &&
+        this.schemeButtons &&
+        (category === 'task' || category === 'project')
+      ) {
+        await this.schemeButtons.executeForButton(
+          tx,
+          category === 'task'
+            ? { kind: 'task_transition', taskId: entityId, transitionId: pick.t.id }
+            : { kind: 'project_transition', projectId: entityId, transitionId: pick.t.id },
+          actor,
+          opts.form?.steps,
+        );
+      }
     }
     return {
       stage: target,
@@ -416,7 +449,7 @@ export class WorkflowEngine implements WorkflowEnginePort {
     overrideReason?: string;
     adminBypass?: boolean;
   }> {
-    return executeWorkflowAction(
+    const res = await executeWorkflowAction(
       {
         engine: this,
         adapters: this.adapters,
@@ -435,6 +468,17 @@ export class WorkflowEngine implements WorkflowEnginePort {
       actionId,
       opts,
     );
+    if (this.schemeButtons && (category === 'task' || category === 'project')) {
+      await this.schemeButtons.executeForButton(
+        tx,
+        category === 'task'
+          ? { kind: 'task_action', taskId: entityId, actionId }
+          : { kind: 'project_action', projectId: entityId, actionId },
+        actor,
+        opts.form?.steps,
+      );
+    }
+    return res;
   }
 
   private matches(

@@ -1,9 +1,13 @@
 import { Module, forwardRef } from '@nestjs/common';
 
+import { ORG_STRUCTURE_READER } from '../../core/ports/org-structure.port.js';
+import { OrgStructureProvider } from '../../core/ports/org-structure.provider.js';
+import { PROJECT_SCHEME_BUTTONS } from '../../core/ports/project-scheme-buttons.port.js';
 import { ROLE_MEMBERSHIP_READER } from '../../core/ports/role-membership.port.js';
 import { RoleMembershipProvider } from '../../core/ports/role-membership.provider.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
+import { AbsencesPortsModule } from '../absences/absences-ports.module.js';
 import { CrmPortsModule } from '../crm/crm-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
@@ -90,6 +94,21 @@ import { NodeStepTarget, ProjectStepTarget } from './ports/project-step-target.p
 import { ProjectTransitionsController } from './workflow/project-transitions.controller.js';
 import { ProjectTransitionsService } from './workflow/project-transitions.service.js';
 import { ProjectWorkflowAdapter } from './workflow/project-workflow.adapter.js';
+import { ProjectRoleResolverService } from './roles/project-role-resolver.service.js';
+import { ProjectTypeRolesController } from './roles/project-type-roles.controller.js';
+import { ProjectTypeRolesService } from './roles/project-type-roles.service.js';
+import { ProjectSchemeButtonsProvider } from './scheme/project-scheme-buttons.provider.js';
+import { ProjectSchemeController } from './scheme/project-scheme.controller.js';
+import { ProjectSchemeEngineService } from './scheme/project-scheme-engine.service.js';
+import {
+  ProjectStageChangedProjectSchemeHandler,
+  TaskStageChangedProjectSchemeHandler,
+  TaskUpdatedProjectSchemeHandler,
+} from './scheme/project-scheme.handlers.js';
+import { ProjectSchemeMilestoneService } from './scheme/project-scheme-milestone.service.js';
+import { ProjectSchemeService } from './scheme/project-scheme.service.js';
+import { ProjectSchemeTriggerService } from './scheme/project-scheme-trigger.service.js';
+import { ProjectSchemeUsageService } from './scheme/project-scheme-usage.service.js';
 import {
   TaskAssignedProjectHandler,
   TaskCreatedProjectHandler,
@@ -109,6 +128,7 @@ import {
  */
 @Module({
   imports: [
+    AbsencesPortsModule,
     CrmPortsModule,
     CustomFieldsPortsModule,
     TasksPortsModule,
@@ -117,9 +137,12 @@ import {
     forwardRef(() => WorkflowsPortsModule),
   ],
   controllers: [
-    // Регистрируется до ProjectsController, чтобы статический `GET /projects/stages`
-    // не перехватывался параметрическим `GET /projects/:id` (#856).
+    // Регистрируется до ProjectsController, чтобы статические маршруты
+    // (`GET /projects/stages`, `POST /projects/scheme/preview-start`, `/projects/types/:typeId/roles`)
+    // не перехватывались параметрическим `GET /projects/:id` (#856, #38).
     ProjectTransitionsController,
+    ProjectTypeRolesController,
+    ProjectSchemeController,
     ProjectsController,
     ProjectMembersController,
     ProjectCatalogsController,
@@ -131,6 +154,8 @@ import {
   providers: [
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
+    OrgStructureProvider,
+    { provide: ORG_STRUCTURE_READER, useClass: OrgStructureProvider },
     RoleMembershipProvider,
     { provide: ROLE_MEMBERSHIP_READER, useClass: RoleMembershipProvider },
     ProjectsRepository,
@@ -218,6 +243,19 @@ import {
     // Маршруты проектов (#856): адаптер категории `project` и кнопки переходов/действий.
     ProjectWorkflowAdapter,
     ProjectTransitionsService,
+    // Схема проекта и роли типа проекта (#38, ADR-0065).
+    ProjectRoleResolverService,
+    ProjectTypeRolesService,
+    ProjectSchemeService,
+    ProjectSchemeUsageService,
+    ProjectSchemeEngineService,
+    ProjectSchemeMilestoneService,
+    ProjectSchemeTriggerService,
+    ProjectSchemeButtonsProvider,
+    { provide: PROJECT_SCHEME_BUTTONS, useExisting: ProjectSchemeButtonsProvider },
+    TaskStageChangedProjectSchemeHandler,
+    TaskUpdatedProjectSchemeHandler,
+    ProjectStageChangedProjectSchemeHandler,
   ],
 })
 export class ProjectsModule {}

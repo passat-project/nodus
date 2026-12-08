@@ -137,6 +137,7 @@ export const projectSchemeStrings = {
     newRole: 'Новая роль проекта',
     builtinGroup: 'Встроенные роли проекта',
     customGroup: 'Роли типа проекта',
+    fallbackAssigneeNote: 'Исполнитель по роли «{role}» не найден — назначено руководителю проекта',
   },
   /** Холст схемы проекта и редактор схемы идущего проекта (#38). */
   scheme: {

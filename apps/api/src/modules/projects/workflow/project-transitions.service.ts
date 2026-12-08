@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import {
   customFieldIdOfKey,
@@ -42,6 +42,7 @@ import { ProjectTypesRepository } from '../project-types.repository.js';
 import { ProjectsQueryService } from '../projects-query.service.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import { ProjectsService } from '../projects.service.js';
+import { ProjectSchemeMilestoneService } from '../scheme/project-scheme-milestone.service.js';
 
 /** Типы системных слотов окна перехода/действия проекта для формул-префиллов. */
 const PROJECT_SLOT_TYPES: Readonly<Record<string, CustomFieldType>> = {
@@ -70,6 +71,7 @@ export class ProjectTransitionsService {
     @Inject(PROJECT_WORKFLOW_BRIDGE) private readonly workflowBridge: ProjectWorkflowBridge,
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     private readonly logger: PinoLogger,
+    @Optional() private readonly milestones?: ProjectSchemeMilestoneService,
   ) {
     this.logger.setContext(ProjectTransitionsService.name);
   }
@@ -119,6 +121,14 @@ export class ProjectTransitionsService {
       );
     }
     const { transitions, actions, assignedNumbers } = await this.txRunner.run(async (tx) => {
+      // Проверка вехи схемы проекта (#38 п.12): если веха ждёт работ, переход требует
+      // явного обхода руководством проекта (или `project.manage`) с обязательной причиной.
+      if (this.milestones) {
+        const fresh = await this.repo.findById(projectId, tx);
+        if (fresh) {
+          await this.milestones.assertCanExecuteTransition(tx, fresh, transitionId, user, body);
+        }
+      }
       const execution = await this.engine.execute(
         tx,
         projectId,
@@ -220,26 +230,21 @@ export class ProjectTransitionsService {
     return { project, transitions, actions };
   }
 
-  /** Сборка переходов в транзакции: формульные префиллы + дозаполнение шагов. */
+  /** Сборка переходов в транзакции: формульные префиллы + дозаполнение шагов + вехи схемы. */
   private async transitionsInTx(
     tx: TransactionClient,
     projectId: string,
     user: AuthUser,
   ): Promise<WorkflowTransition[]> {
     const raw = await this.engine.available(tx, projectId, 'project', user);
-    const prefilled = await Promise.all(
-      raw.map(async (transition) => {
-        const prefill = await this.prefillFor(transition.form, projectId, user, tx);
-        return Object.keys(prefill).length > 0
-          ? { ...transition, formPrefill: prefill }
-          : transition;
-      }),
-    );
+    const prefilled = await this.applyPrefills(raw, projectId, user, tx);
     const decorated = await this.stepInputs.decorate(tx, { kind: 'project', id: projectId }, user, {
       transitions: prefilled,
       actions: [],
     });
-    return decorated.transitions;
+    return this.milestones
+      ? this.milestones.decorateTransitions(tx, projectId, user, decorated.transitions)
+      : decorated.transitions;
   }
 
   /** Сборка действий в транзакции: формульные префиллы + дозаполнение шагов. */
@@ -249,17 +254,26 @@ export class ProjectTransitionsService {
     user: AuthUser,
   ): Promise<WorkflowAction[]> {
     const raw = await this.engine.availableActions(tx, projectId, 'project', user);
-    const prefilled = await Promise.all(
-      raw.map(async (action) => {
-        const prefill = await this.prefillFor(action.form, projectId, user, tx);
-        return Object.keys(prefill).length > 0 ? { ...action, formPrefill: prefill } : action;
-      }),
-    );
+    const prefilled = await this.applyPrefills(raw, projectId, user, tx);
     const decorated = await this.stepInputs.decorate(tx, { kind: 'project', id: projectId }, user, {
       transitions: [],
       actions: prefilled,
     });
     return decorated.actions;
+  }
+
+  private applyPrefills<T extends { form: WorkflowTransition['form'] }>(
+    items: readonly T[],
+    projectId: string,
+    user: AuthUser,
+    tx: TransactionClient,
+  ): Promise<T[]> {
+    return Promise.all(
+      items.map(async (item) => {
+        const prefill = await this.prefillFor(item.form, projectId, user, tx);
+        return Object.keys(prefill).length > 0 ? { ...item, formPrefill: prefill } : item;
+      }),
+    );
   }
 
   /** Проверяет членство в секретном проекте (руководитель, помощник или строка участника). */

@@ -82,6 +82,7 @@ export interface ProjectListFilter {
 }
 
 export interface ProjectWriteData {
+  id?: string;
   name: string;
   description: string;
   color: string;

@@ -110,6 +110,15 @@ export class WorkflowRepository {
     await tx.$queryRaw`SELECT id FROM workflows WHERE id = ${workflowId} FOR UPDATE`;
   }
 
+  /** Ищет идентификатор экземплярного маршрута проекта по `ownerId` (#38 п.14). */
+  async findIdByOwner(ownerId: string, tx?: TransactionClient): Promise<string | null> {
+    const row = await (tx ?? this.prisma).workflow.findFirst({
+      where: { ownerId, kind: 'project' },
+      select: { id: true },
+    });
+    return row?.id ?? null;
+  }
+
   /** Мета публикации маршрута (read редактора). kind — гвард редактора:
    *  публикуемый/читаемый маршрут обязан быть маршрутом типа, а не личной
    *  доской «Моего плана» или шаблоном (security #378 — чужие личные доски

@@ -42,6 +42,7 @@ import {
   planSubtreeTreeNodeUpdates,
 } from './project-structure.guards.js';
 import { ProjectCompositionService } from './project-composition.service.js';
+import { ProjectSchemeEngineService } from './scheme/project-scheme-engine.service.js';
 import { nodeToDto } from './project-structure.mapper.js';
 import { assertNodeCellsWritable } from './project-structure-formulas.js';
 import { buildNodeUpdatedPayload, nodeNumberTarget, valuesOf } from './project-structure.values.js';
@@ -99,6 +100,7 @@ export class ProjectStructureService {
     @Optional() private readonly indicatorHydrator?: FolderIndicatorHydratorService,
     @Optional() private readonly indicatorRecalc?: FolderIndicatorRecalcService,
     @Optional() private readonly composition?: ProjectCompositionService,
+    @Optional() private readonly schemeEngine?: ProjectSchemeEngineService,
   ) {}
 
   /** GET /projects/:id/structure: папки (плоско, по order) + rollups + виды +
@@ -248,6 +250,7 @@ export class ProjectStructureService {
       if (!numberPlan.ok) throw numberingFailureException(numberPlan.failure);
       const meta = { actorId: user.id, aggregateType: 'project_node' };
       const created: ProjectNodeRow[] = [];
+      const createdWithAlwaysIds: string[] = [];
       for (const name of body.names) {
         const orders = [...siblings.map((s) => s.order), ...created.map((s) => s.order)];
         const node = await this.nodes.create(tx, {
@@ -283,6 +286,7 @@ export class ProjectStructureService {
           node.indicatorValues = res.values as unknown as Prisma.JsonValue;
         }
         created.push(node);
+        createdWithAlwaysIds.push(node.id);
         await this.eventBus.emit(
           tx,
           PROJECT_EVENTS.NODE_CREATED,
@@ -297,7 +301,7 @@ export class ProjectStructureService {
         );
         // Автосоздание дочерних папок с режимом «Всегда» (#468 «Правила»).
         if (resolvedTreeNodeId && this.composition) {
-          await this.composition.createAlwaysChildrenInTx(
+          const alwaysCreated = await this.composition.createAlwaysChildrenInTx(
             tx,
             user,
             projectId,
@@ -305,7 +309,12 @@ export class ProjectStructureService {
             node.id,
             resolvedTreeNodeId,
           );
+          for (const child of alwaysCreated) createdWithAlwaysIds.push(child.id);
         }
+      }
+      // Запуск стартовых работ схемы для созданных вручную папок и их `always`-детей (#38 п.6).
+      if (this.schemeEngine && createdWithAlwaysIds.length > 0) {
+        await this.schemeEngine.startForFoldersInTx(tx, projectId, createdWithAlwaysIds, user.id);
       }
       // Формульное состояние новых папок — сразу в DTO: иначе карточка
       // показывает формулу типа, но остаётся редактируемой до перезагрузки.

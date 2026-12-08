@@ -1,15 +1,22 @@
 import type { InjectionToken } from '@nestjs/common';
-import type { ProjectStage, StageColor, StageOutcome, TaskSystemState } from '@nodus/contracts';
+import type {
+  ProjectStage,
+  StageColor,
+  StageOutcome,
+  TaskSystemState,
+  WorkflowDetail,
+  WorkflowDocument,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { ProjectActor } from '../../projects/ports/project-reader.port.js';
 
 /**
- * Порт управления маршрутами проектов (`PROJECT_WORKFLOW_BRIDGE`, #856, ADR-0012):
+ * Порт управления маршрутами проектов (`PROJECT_WORKFLOW_BRIDGE`, #856, #38, ADR-0012):
  * связывает модуль `projects` с таблицами `workflows` без прямых межмодульных
- * запросов (I3). Создаёт и копирует маршруты при создании типа проекта, отдаёт
- * начальную стадию при создании проекта, гидрирует стадии для DTO и строит
- * общий каталог стадий всех типов проектов для фильтра и серверной сортировки.
+ * запросов (I3). Создаёт и копирует маршруты (как типа, так и экземпляра проекта),
+ * читает/сохраняет экземплярный маршрут проекта, ведёт журнал запусков схемы
+ * в `workflow_rule_runs` и строит каталог стадий с учётом `sourceStageId`.
  */
 export const PROJECT_WORKFLOW_BRIDGE: InjectionToken = 'PROJECT_WORKFLOW_BRIDGE';
 
@@ -32,6 +39,34 @@ export interface ProjectTypeWorkflowRef {
   workflowId: string;
 }
 
+/** Результат копирования маршрута проекта (с картами перенумерации id для `schemeJson`). */
+export interface CopiedProjectWorkflow {
+  workflowId: string;
+  initialStageId: string;
+  stageIdMap: Map<string, string>;
+  transitionIdMap: Map<string, string>;
+  actionIdMap: Map<string, string>;
+}
+
+/** Опции копирования маршрута (для экземпляра проекта — `ownerId` и `trackSourceStages`). */
+export interface CopyProjectWorkflowOptions {
+  ownerId?: string;
+  trackSourceStages?: boolean;
+}
+
+/** Запись журнала запуска связи схемы проекта в `workflow_rule_runs` (#38 п.19). */
+export interface SchemeRuleRunWrite {
+  workflowId: string;
+  ruleId: string;
+  ruleName: string;
+  recordKind: 'project' | 'node' | 'task';
+  recordId: string;
+  eventId: string;
+  status: 'succeeded' | 'skipped' | 'failed';
+  reason?: string | null;
+  error?: string | null;
+}
+
 export interface ProjectWorkflowBridge {
   /** Создаёт простой опубликованный маршрут `kind = 'project'` («Действует» → «Завершён»). */
   createSimpleProjectWorkflow(
@@ -45,7 +80,8 @@ export interface ProjectWorkflowBridge {
     sourceWorkflowId: string,
     name: string,
     actor?: ProjectActor,
-  ): Promise<{ workflowId: string; initialStageId: string }>;
+    opts?: CopyProjectWorkflowOptions,
+  ): Promise<CopiedProjectWorkflow>;
 
   /** Возвращает живую начальную стадию маршрута проекта. */
   initialStageOf(workflowId: string, tx?: TransactionClient): Promise<ProjectWorkflowStage>;
@@ -62,11 +98,61 @@ export interface ProjectWorkflowBridge {
   /**
    * Каталог всех живых стадий переданных типов проектов, отсортированный по
    * `(sortOrder, name)`. Используется в `GET /projects/stages` и для серверной
-   * сортировки `GET /projects?sortBy=stage` через `array_position` без SQL-JOIN
-   * чужих таблиц (I3).
+   * сортировки `GET /projects?sortBy=stage`.
    */
   stagesCatalog(
     projectTypes: readonly ProjectTypeWorkflowRef[],
     tx?: TransactionClient,
   ): Promise<ProjectStage[]>;
+
+  /** Расширяет список `stageIds` типов проектов id всех экземплярных стадий с таким `sourceStageId` (#38). */
+  expandStageIdsBySource?(stageIds: readonly string[], tx?: TransactionClient): Promise<string[]>;
+
+  /** Упорядоченный список id стадий (типов + их экземплярных копий) для `sortBy=stage` (#38). */
+  orderedStageIdsWithCopies?(
+    projectTypes: readonly ProjectTypeWorkflowRef[],
+    tx?: TransactionClient,
+  ): Promise<string[]>;
+
+  /** Читает полный `WorkflowDetail` экземплярного маршрута проекта (#38 п.15). */
+  getProjectInstanceWorkflow?(
+    workflowId: string,
+    maskOverride: boolean,
+    tx?: TransactionClient,
+  ): Promise<WorkflowDetail | null>;
+
+  /** Сохраняет обновлённый документ экземплярного `Workflow` проекта (#38 п.15). */
+  saveProjectInstanceWorkflow?(
+    tx: TransactionClient,
+    workflowId: string,
+    doc: WorkflowDocument,
+    actor: ProjectActor,
+    opts: { baseVersion?: number; passedStageIds: readonly string[]; currentStageId: string },
+  ): Promise<{
+    version: number;
+    stageIdMap: Map<string, string>;
+    transitionIdMap: Map<string, string>;
+    actionIdMap: Map<string, string>;
+  }>;
+
+  /** Пройденные статусы идущего проекта из `transition_records` (#38 п.15). */
+  passedStageIdsOfProject?(
+    tx: TransactionClient,
+    projectId: string,
+    currentStageId: string,
+  ): Promise<string[]>;
+
+  /** Сработавшие `edgeId` схемы проекта из журнала `workflow_rule_runs` (#38 п.15, п.19). */
+  firedSchemeEdgeIds?(workflowId: string, tx?: TransactionClient): Promise<string[]>;
+
+  /** Проверяет, срабатывала ли уже связь схемы для данной пары (дедуп в `workflow_rule_runs`). */
+  hasSchemeRuleRun?(
+    workflowId: string,
+    ruleId: string,
+    eventKey: string,
+    tx?: TransactionClient,
+  ): Promise<boolean>;
+
+  /** Записывает результат запуска связи схемы в общий журнал `workflow_rule_runs` (#38 п.19). */
+  recordSchemeRuleRun?(tx: TransactionClient, run: SchemeRuleRunWrite): Promise<boolean>;
 }

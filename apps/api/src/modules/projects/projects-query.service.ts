@@ -74,15 +74,26 @@ export class ProjectsQueryService {
     const useKeyset = sortBy === 'activity' && sortDir === 'desc';
 
     // При сортировке по статусу маршрута берём упорядоченный список id стадий
-    // через порт workflows (I3 — без SQL-JOIN к чужим таблицам).
+    // (включая экземплярные копии стадий по `sourceStageId`, #38) через порт workflows (I3).
     let orderedStageIds: string[] | undefined;
     if (sortBy === 'stage' && this.typesRepo && this.workflowBridge) {
       const liveTypes = await this.typesRepo.list(false);
-      const catalog = await this.workflowBridge.stagesCatalog(
-        liveTypes.map((type) => ({ id: type.id, name: type.name, workflowId: type.workflowId })),
-      );
-      orderedStageIds = catalog.map((stage) => stage.id);
+      const refs = liveTypes.map((type) => ({
+        id: type.id,
+        name: type.name,
+        workflowId: type.workflowId,
+      }));
+      orderedStageIds = this.workflowBridge.orderedStageIdsWithCopies
+        ? await this.workflowBridge.orderedStageIdsWithCopies(refs)
+        : (await this.workflowBridge.stagesCatalog(refs)).map((stage) => stage.id);
     }
+
+    // Фильтр по статусу сравнивает с `sourceStageId` экземплярных маршрутов (#38 п.14).
+    const requestedStages = query.stageId ? [query.stageId] : query.stageIds;
+    const expandedStageIds =
+      requestedStages && requestedStages.length > 0 && this.workflowBridge?.expandStageIdsBySource
+        ? await this.workflowBridge.expandStageIdsBySource(requestedStages)
+        : requestedStages;
 
     const filter = {
       participantOf: query.scope === 'mine' || query.role !== undefined ? user.id : null,
@@ -93,8 +104,8 @@ export class ProjectsQueryService {
       visibility: query.visibility,
       status: query.status,
       typeId: query.typeId,
-      stageId: query.stageId,
-      stageIds: query.stageIds,
+      stageId: expandedStageIds ? undefined : query.stageId,
+      stageIds: expandedStageIds,
       archived: query.status === 'archived' ? ('all' as const) : (query.archived ?? 'exclude'),
       sortBy,
       sortDir,

@@ -33,6 +33,7 @@ import { childrenByParent, orderKeyFor } from './project-structure.tree.js';
 import { nodeNumberTarget } from './project-structure.values.js';
 import { ProjectTypesRepository } from './project-types.repository.js';
 import { ProjectsRepository } from './projects.repository.js';
+import { ProjectSchemeEngineService } from './scheme/project-scheme-engine.service.js';
 
 /** Результат атомарного создания состава папок проекта. */
 export interface CompositionApplyResult {
@@ -65,6 +66,7 @@ export class ProjectCompositionService {
     private readonly formulaRecalc: ProjectFormulaRecalcService,
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
     @Optional() private readonly indicatorRecalc?: FolderIndicatorRecalcService,
+    @Optional() private readonly schemeEngine?: ProjectSchemeEngineService,
   ) {}
 
   /**
@@ -76,7 +78,7 @@ export class ProjectCompositionService {
     actor: ProjectActor,
     projectId: string,
     input: ProjectCompositionInput,
-    opts: { includeRootAlways?: boolean; emitSummaryEvent?: boolean } = {},
+    opts: { includeRootAlways?: boolean; emitSummaryEvent?: boolean; startWorks?: boolean } = {},
   ): Promise<CompositionApplyResult> {
     const locked = await this.nodes.lockStructure(tx, projectId);
     if (!locked) throw DomainException.notFound('Project not found');
@@ -103,6 +105,18 @@ export class ProjectCompositionService {
     });
 
     const result = await this.executePlan(tx, actor, project, existingNodes, plan.items);
+
+    // Запуск стартовых работ схемы для вновь созданных папок (#38 п.6, п.16 — например из кнопки «В проектирование» / «Дополнить состав»).
+    if (opts.startWorks !== false && result.createdNodes.length > 0 && this.schemeEngine) {
+      await this.schemeEngine.startForFoldersInTx(
+        tx,
+        projectId,
+        result.createdNodes.map((n) => n.id),
+        actor.id,
+        result.tempIdToNodeId,
+        input.workOverrides,
+      );
+    }
 
     if (result.createdNodes.length > 0 && opts.emitSummaryEvent !== false) {
       await this.eventBus.emit(
@@ -144,7 +158,7 @@ export class ProjectCompositionService {
       actor,
       projectId,
       { folders: inputFolders },
-      { includeRootAlways: false, emitSummaryEvent: false },
+      { includeRootAlways: false, emitSummaryEvent: false, startWorks: false },
     );
     return res.createdNodes;
   }

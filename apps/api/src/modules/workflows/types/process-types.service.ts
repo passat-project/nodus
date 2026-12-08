@@ -261,6 +261,12 @@ export class ProcessTypesService {
     return this.byId(user.id, id);
   }
 
+  /** Схемы типов проектов и видимых проектов, ссылающиеся на тип задачи (#38 п.20). */
+  async schemeUsage(user: AuthUser, id: string) {
+    if (!this.projects.taskTypeSchemeUsage) return { projectTypes: [], projects: [] };
+    return this.projects.taskTypeSchemeUsage(user, id);
+  }
+
   async setArchived(user: AuthUser, id: string, archived: boolean): Promise<ProcessType> {
     const type = await this.repo.findById(id);
     if (!type) throw DomainException.notFound('Process type not found');

@@ -18,6 +18,7 @@ import { CustomFieldValueValidator } from '../values/value-validator.js';
 import {
   assertNoInput,
   canonical,
+  createOrBindUserField,
   dashToNull,
   dropIssues,
   invalidValues,
@@ -286,6 +287,14 @@ export class CustomFieldRegistryProvider implements CustomFieldRegistry {
       throw new Error('process_type uses copyTypeBindings');
     }
     await this.repository.copyBindings(from.kind, from.id, to.id, tx);
+  }
+
+  /** Создаёт (или привязывает существующий типа `user`) атрибут для роли типа проекта (#38 п.13). */
+  createUserFieldForPlace(
+    args: { name: string; target: PlaceTarget; actorId: string },
+    tx: TransactionClient,
+  ): Promise<CustomFieldDefinition> {
+    return createOrBindUserField(this.repository, this.mapper, args, tx);
   }
 }
 

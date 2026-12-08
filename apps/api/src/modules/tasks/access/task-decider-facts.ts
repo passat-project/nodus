@@ -47,6 +47,7 @@ export interface DeciderSourceNeeds {
   needFields: boolean;
   needManagers: boolean;
   needProjectRoles: boolean;
+  projectTypeRoleFieldIds: readonly string[];
 }
 
 /** Определяет, какие внешние источники нужны для вычисления списка переходов `decider_in`. */
@@ -56,14 +57,16 @@ export function deciderSourceNeeds(
   let needFields = false;
   let needManagers = false;
   let needProjectRoles = false;
+  const typeRoles = new Set<string>();
   for (const transition of transitions) {
     for (const source of transition.sources) {
       if (source.kind === 'field') needFields = true;
       else if (source.kind === 'manager_of') needManagers = true;
       else if (source.kind === 'project_role') needProjectRoles = true;
+      else if (source.kind === 'project_type_role') typeRoles.add(source.fieldId);
     }
   }
-  return { needFields, needManagers, needProjectRoles };
+  return { needFields, needManagers, needProjectRoles, projectTypeRoleFieldIds: [...typeRoles] };
 }
 
 /** id user-полей из определений области (только `user`/`users`). */
@@ -84,10 +87,20 @@ export function buildDeciderFacts(args: {
   sources: readonly DeciderSource[];
   managers: ReadonlyMap<string, string>;
   roles: Readonly<Record<string, readonly import('@nodus/contracts').ProjectRole[]>>;
+  projectTypeRoleFieldIds?: ReadonlySet<string>;
   userFieldIds: ReadonlySet<string>;
   needFields: boolean;
 }): import('@nodus/contracts').WorkflowDeciderFacts {
-  const { actorId, task, sources, managers, roles, userFieldIds, needFields } = args;
+  const {
+    actorId,
+    task,
+    sources,
+    managers,
+    roles,
+    projectTypeRoleFieldIds,
+    userFieldIds,
+    needFields,
+  } = args;
   return {
     userId: actorId,
     creatorId: task.creatorId,
@@ -95,6 +108,7 @@ export function buildDeciderFacts(args: {
     creatorManagerId: managers.get(task.creatorId) ?? null,
     assigneeManagerId: managers.get(task.assigneeId) ?? null,
     projectRoles: new Set(task.projectId ? (roles[task.projectId] ?? []) : []),
+    ...(projectTypeRoleFieldIds ? { projectTypeRoleFieldIds } : {}),
     fieldUserIds: needFields ? fieldUserIdsOf(task, sources, userFieldIds) : {},
     userFieldIds,
   };

@@ -2,6 +2,7 @@ import {
   allowedKindIdsFromTree,
   checkFolderTree,
   ErrorCode,
+  projectSchemeOf,
   type ProjectType,
   type ProjectTypeCreateBody,
   type ProjectTypeForm,
@@ -21,6 +22,9 @@ import type { ProjectActor } from './ports/project-reader.port.js';
 import type { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { emitProjectTypeChanged, emitProjectTypeCopied } from './project-type-events.js';
 import type { ProjectTypesRepository } from './project-types.repository.js';
+import { remapProjectSchemeIds } from './scheme/scheme-remap.js';
+import { validateProjectSchemeOrThrow } from './scheme/scheme-validation.helpers.js';
+import type { ProcessCatalogReader } from '../workflows/ports/process-catalog-reader.port.js';
 
 /** Слоты формы типа — существующие атрибуты записей (Р10 #631): глобальные
  *  переменные привязок не имеют. Ошибка — 422 PROJECT_TYPE_FORM_INVALID. */
@@ -106,9 +110,22 @@ export async function createProjectType(
   }
   // Маршрут типа проекта (#856): при копировании наследуется целиком (стадии,
   // кнопки, действия, раскладка, правила); при простом создании — «Действует → Завершён».
-  const { workflowId } = source
+  const copied = source
     ? await deps.workflowBridge.copyProjectWorkflow(tx, source.workflowId, dto.name, actorObj)
-    : await deps.workflowBridge.createSimpleProjectWorkflow(tx, dto.name);
+    : null;
+  const { workflowId } =
+    copied ?? (await deps.workflowBridge.createSimpleProjectWorkflow(tx, dto.name));
+  const copiedScheme =
+    source && copied
+      ? remapProjectSchemeIds(
+          projectSchemeOf(source.scheme),
+          copied.stageIdMap,
+          copied.transitionIdMap,
+          copied.actionIdMap,
+        )
+      : source
+        ? structuredClone(projectSchemeOf(source.scheme))
+        : undefined;
   const input = {
     name: dto.name,
     workflowId,
@@ -120,7 +137,7 @@ export async function createProjectType(
           kindIds: source.kindIds === null ? null : [...source.kindIds],
           folderTree: source.folderTree ? structuredClone(source.folderTree) : null,
           roles: structuredClone(source.roles ?? []),
-          scheme: structuredClone(source.scheme),
+          scheme: copiedScheme,
           defaultTabs: structuredClone(source.defaultTabs ?? []),
         }
       : {}),
@@ -172,6 +189,8 @@ export async function updateProjectType(
     nodeKinds: NodeKindsRepository;
     registry: CustomFieldRegistry;
     eventBus: EventBus;
+    workflowBridge?: ProjectWorkflowBridge;
+    catalog?: ProcessCatalogReader;
   },
   tx: TransactionClient,
   id: string,
@@ -231,6 +250,23 @@ export async function updateProjectType(
     }
     if (dto.kindIds === undefined) {
       effectivePatch = { ...dto, kindIds: allowedKindIdsFromTree(dto.folderTree) };
+    }
+  }
+  // Проверка схемы типа проекта (#38 п.18): ошибки блокируют сохранение.
+  if (dto.scheme !== undefined && deps.workflowBridge?.getProjectInstanceWorkflow) {
+    const wf = await deps.workflowBridge.getProjectInstanceWorkflow(current.workflowId, false, tx);
+    if (wf) {
+      await validateProjectSchemeOrThrow(
+        { customFields: deps.registry, nodeKinds: deps.nodeKinds, catalog: deps.catalog },
+        {
+          projectTypeId: id,
+          folderTree: dto.folderTree !== undefined ? dto.folderTree : (current.folderTree ?? null),
+          roles: dto.roles !== undefined ? dto.roles : (current.roles ?? []),
+          workflowDoc: wf.document,
+          scheme: dto.scheme,
+        },
+        tx,
+      );
     }
   }
   const updated = await deps.types.update(tx, id, effectivePatch);

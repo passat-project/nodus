@@ -156,6 +156,15 @@ export interface ProjectReader {
     tx?: TransactionClient,
   ): Promise<string | null>;
 
+  /** Схемы типов проектов и видимых проектов, ссылающиеся на тип задачи (#38 п.20). */
+  taskTypeSchemeUsage?(
+    actor: ProjectActor,
+    taskTypeId: string,
+  ): Promise<{
+    projectTypes: { id: string; name: string }[];
+    projects: { id: string; name: string }[];
+  }>;
+
   /** Место счёта (#630): проекты и папки (включая всех предков проектов)
    *  со значениями — одним вызовом, без N+1 по задачам/папкам. */
   numberContext(

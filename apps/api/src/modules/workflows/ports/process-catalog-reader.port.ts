@@ -120,6 +120,12 @@ export interface ProcessCatalogReader {
     actor: { id: string; permissions: readonly string[] },
     tx?: TransactionClient,
   ): Promise<boolean>;
+
+  /** Идентификаторы живых переходов и действий маршрута (для проверки связей схемы проекта, #38). */
+  workflowButtonsOf?(
+    workflowId: string,
+    tx?: TransactionClient,
+  ): Promise<{ transitionIds: string[]; actionIds: string[] }>;
 }
 
 /** Срез видимости задач по типам для конкретного пользователя (#437). */

@@ -1,12 +1,17 @@
 import {
+  CUSTOM_FIELD_LIMITS,
   ErrorCode,
   isDashOnlyMarker,
   type CustomFieldDefinition,
   type CustomFieldValues,
 } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import type { DefinitionMapper } from '../definitions/definition.mapper.js';
+import type { DefinitionsRepository } from '../definitions/definitions.repository.js';
 import type { CustomFieldIssue } from '../values/value-validator.js';
+import type { PlaceTarget } from './custom-field-registry.port.js';
 
 /** Дефисы-заглушки («-», «—») приводим к `null`. */
 export function dashToNull<T>(value: T): T | null {
@@ -76,4 +81,58 @@ export function canonical(value: unknown): string {
     return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
   }
   return JSON.stringify(value);
+}
+
+/**
+ * Создаёт (или привязывает существующий типа `user`) атрибут для роли типа проекта (#38 п.13).
+ * Вызывается внутри транзакции под `lockRegistry(tx)`.
+ */
+export async function createOrBindUserField(
+  repository: DefinitionsRepository,
+  mapper: DefinitionMapper,
+  args: { name: string; target: PlaceTarget; actorId: string },
+  tx: TransactionClient,
+): Promise<CustomFieldDefinition> {
+  const existing = await repository.findByName(args.name, null, tx);
+  if (existing) {
+    const full = await repository.findById(existing.id, tx);
+    if (!full || full.type !== 'user' || full.isCompany) {
+      throw DomainException.conflict(
+        'Custom field with this name already exists with another type',
+        { fieldId: existing.id, name: existing.name },
+      );
+    }
+    await repository.ensureBindings(args.target.kind, args.target.id, [full.id], tx);
+    const reloaded = (await repository.findById(full.id, tx)) ?? full;
+    return mapper.toDto(reloaded, tx);
+  }
+  if ((await repository.countAll(tx)) >= CUSTOM_FIELD_LIMITS.portal) {
+    throw new DomainException(ErrorCode.CUSTOM_FIELD_LIMIT_REACHED, 'Custom field limit reached', {
+      limit: CUSTOM_FIELD_LIMITS.portal,
+    });
+  }
+  const [number, maxOrder] = await Promise.all([
+    repository.nextNumber(tx),
+    repository.maxSortOrder(tx),
+  ]);
+  const created = await repository.create(
+    {
+      number,
+      type: 'user',
+      name: args.name,
+      hint: null,
+      settings: {},
+      defaultValue: null,
+      reportIndexed: false,
+      isCompany: false,
+      employeeCard: false,
+      requiredOnInvite: false,
+      sortOrder: maxOrder + 1,
+      createdById: args.actorId,
+    },
+    tx,
+  );
+  await repository.ensureBindings(args.target.kind, args.target.id, [created.id], tx);
+  const reloaded = (await repository.findById(created.id, tx)) ?? created;
+  return mapper.toDto(reloaded, tx);
 }

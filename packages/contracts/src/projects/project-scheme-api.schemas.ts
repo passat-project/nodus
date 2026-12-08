@@ -115,3 +115,10 @@ export const previewStartWorksResponseSchema = z.object({
   items: z.array(startWorkPreviewItemSchema),
 });
 export type PreviewStartWorksResponse = z.infer<typeof previewStartWorksResponseSchema>;
+
+/** Сводка ссылок схем на тип папки или тип задачи (защита удаления, #38 п.20). */
+export const projectSchemeUsageResponseSchema = z.object({
+  projectTypes: z.array(z.object({ id: z.uuid(), name: z.string() })),
+  projects: z.array(z.object({ id: z.uuid(), name: z.string() })),
+});
+export type ProjectSchemeUsageResponse = z.infer<typeof projectSchemeUsageResponseSchema>;

@@ -299,4 +299,16 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     );
     return allowed.length === 1;
   }
+
+  /** Идентификаторы живых переходов и действий маршрута (для проверки связей схемы проекта, #38). */
+  async workflowButtonsOf(
+    workflowId: string,
+    tx?: TransactionClient,
+  ): Promise<{ transitionIds: string[]; actionIds: string[] }> {
+    const loaded = await this.workflows.load(workflowId, tx);
+    return {
+      transitionIds: loaded.transitions.map((t) => t.id),
+      actionIds: loaded.actions.map((a) => a.id),
+    };
+  }
 }

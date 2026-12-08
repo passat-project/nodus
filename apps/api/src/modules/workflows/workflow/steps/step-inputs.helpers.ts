@@ -7,8 +7,33 @@ import {
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
+import type {
+  ProjectSchemeButtonsPort,
+  SchemeButtonTrigger,
+} from '../../../../core/ports/project-scheme-buttons.port.js';
 import type { UserProfileReader } from '../../../../core/ports/user-profile.port.js';
 import type { RegistryReader } from '../../../registries/ports/registry-reader.port.js';
+
+/** Загружает дополнительные `StepInputDescriptor[]` связей «по кнопке» схемы проекта (#38 п.8). */
+export async function schemeButtonInputsFor(
+  port: ProjectSchemeButtonsPort | null,
+  tx: TransactionClient,
+  entity: { kind: 'task' | 'letter' | 'project'; id: string },
+  buttonKind: 'transition' | 'action',
+  buttonId: string,
+  actor: { id: string; permissions: readonly string[] },
+): Promise<StepInputDescriptor[]> {
+  if (!port || (entity.kind !== 'task' && entity.kind !== 'project')) return [];
+  const trigger: SchemeButtonTrigger =
+    entity.kind === 'task'
+      ? buttonKind === 'transition'
+        ? { kind: 'task_transition', taskId: entity.id, transitionId: buttonId }
+        : { kind: 'task_action', taskId: entity.id, actionId: buttonId }
+      : buttonKind === 'transition'
+        ? { kind: 'project_transition', projectId: entity.id, transitionId: buttonId }
+        : { kind: 'project_action', projectId: entity.id, actionId: buttonId };
+  return port.inputsForButton(tx, trigger, actor);
+}
 
 /** Исполнители по умолчанию с именами — `{id, name}` для окна шага. */
 export async function resolveAssigneeNames(
@@ -63,4 +88,54 @@ export function assigneeAskOf(rule: TaskTemplate['assignee']): StepInputDescript
   if (rule === null) return null;
   if (rule.kind === 'ask') return 'required';
   return rule.editable ? 'editable' : null;
+}
+
+/** Вычисляет карту «ключ → исполнитель по умолчанию» для шага создания задач (#436). */
+export async function resolveDefaultAssigneesMap(params: {
+  rule: TaskTemplate['assignee'];
+  keys: readonly string[];
+  tx: TransactionClient;
+  profiles: UserProfileReader;
+  resolvePeople: (
+    people: Extract<NonNullable<TaskTemplate['assignee']>, { kind: 'people' }>['people'],
+  ) => Promise<StepPickOption['assignee']>;
+  resolveDepartmentHeads: (ids: readonly string[]) => Promise<ReadonlyMap<string, string>>;
+}): Promise<ReadonlyMap<string, StepPickOption['assignee']>> {
+  const { rule, keys, tx, profiles, resolvePeople, resolveDepartmentHeads } = params;
+  if (rule === null || rule.kind === 'ask') return new Map();
+  if (rule.kind === 'people') {
+    const person = await resolvePeople(rule.people);
+    return new Map(keys.map((key) => [key, person] as const));
+  }
+  const values = keys.filter((key) => key !== '');
+  if (rule.kind === 'picked') {
+    const names = await resolveAssigneeNames(profiles, values, tx);
+    return new Map(values.map((key) => [key, names.get(key) ?? null] as const));
+  }
+  const heads = await resolveDepartmentHeads(values);
+  const names = await resolveAssigneeNames(profiles, [...heads.values()], tx);
+  return new Map(
+    values.map((key) => {
+      const head = heads.get(key);
+      return [key, head ? (names.get(head) ?? null) : null] as const;
+    }),
+  );
+}
+
+/** Собирает карту «ключ значения → открытая выдача» с маскировкой невидимых актору задач. */
+export function buildIssuedOriginsMap(
+  origins: readonly { valueKey: string | null; taskId: string; name: string }[],
+  visible: ReadonlySet<string>,
+): Map<string, StepPickOption['issued']> {
+  const result = new Map<string, StepPickOption['issued']>();
+  for (const origin of origins) {
+    if (origin.valueKey === null) continue;
+    result.set(
+      origin.valueKey,
+      visible.has(origin.taskId)
+        ? { taskId: origin.taskId, name: origin.name }
+        : { taskId: null, name: null },
+    );
+  }
+  return result;
 }

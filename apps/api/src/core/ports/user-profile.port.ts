@@ -46,9 +46,9 @@ export interface UserProfileReader {
    *  на Главной (#1201, ADR-0012): без прямого SELECT users из чужих модулей. */
   findWorkRates?(userIds: string[]): Promise<Map<string, number>>;
 
-  /** Идентификаторы активных сотрудников подразделения (`null` = без подразделения)
-   *  для кросс-фильтрации BI-виджетов Главной по отделу (#1201, ADR-0012). */
-  findIdsByDepartment?(departmentId: string | null): Promise<string[]>;
+  /** Идентификаторы активных сотрудников подразделения (`null` = без подразделения, #1201, #38)
+   *  в алфавитном порядке ФИО. */
+  findIdsByDepartment?(departmentId: string | null, tx?: TransactionClient): Promise<string[]>;
 }
 
 /** Профиль для Excel-выгрузки опроса (#1121). */

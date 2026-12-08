@@ -79,8 +79,9 @@ export class TaskDeciders {
     if (transitions.length === 0) return undefined;
 
     const sources = transitions.flatMap((transition) => transition.sources);
-    const { needFields, needManagers, needProjectRoles } = deciderSourceNeeds(transitions);
-    const [managers, definitions, roles] = await Promise.all([
+    const { needFields, needManagers, needProjectRoles, projectTypeRoleFieldIds } =
+      deciderSourceNeeds(transitions);
+    const [managers, definitions, roles, heldTypeRoles] = await Promise.all([
       needManagers
         ? this.org.managersOf([task.creatorId, task.assigneeId], tx)
         : Promise.resolve(new Map<string, string>()),
@@ -88,6 +89,9 @@ export class TaskDeciders {
       needProjectRoles && task.projectId
         ? this.projects.rolesIn(actorId, [task.projectId], tx)
         : Promise.resolve<Record<string, ProjectRole[]>>({}),
+      task.projectId && projectTypeRoleFieldIds.length > 0
+        ? this.heldProjectTypeRoles(actorId, task.projectId, projectTypeRoleFieldIds, tx)
+        : Promise.resolve(new Set<string>()),
     ]);
     const userFieldIds = userFieldIdsOf(definitions);
     const facts = buildDeciderFacts({
@@ -96,6 +100,7 @@ export class TaskDeciders {
       sources,
       managers,
       roles,
+      projectTypeRoleFieldIds: heldTypeRoles,
       userFieldIds,
       needFields,
     });
@@ -139,7 +144,8 @@ export class TaskDeciders {
       list.push(transition);
       byWorkflow.set(transition.workflowId, list);
     }
-    const { needFields, needManagers, needProjectRoles } = deciderSourceNeeds(transitions);
+    const { needFields, needManagers, needProjectRoles, projectTypeRoleFieldIds } =
+      deciderSourceNeeds(transitions);
     const catchAll = transitions.some((transition) => transition.fromStageId === null);
     const stageIds = [
       ...new Set(transitions.map((t) => t.fromStageId).filter((id): id is string => id !== null)),
@@ -148,9 +154,14 @@ export class TaskDeciders {
     const tasks = await this.loadCandidates([...byWorkflow.keys()], stageIds, catchAll, needFields);
     if (tasks.length === 0) return this.remember(actorId, []);
 
-    const projectIds = needProjectRoles
-      ? [...new Set(tasks.map((task) => task.projectId).filter((id): id is string => id !== null))]
-      : [];
+    const projectIds =
+      needProjectRoles || projectTypeRoleFieldIds.length > 0
+        ? [
+            ...new Set(
+              tasks.map((task) => task.projectId).filter((id): id is string => id !== null),
+            ),
+          ]
+        : [];
     const [managers, definitions, roles] = await Promise.all([
       needManagers
         ? this.org.managersOf([
@@ -158,10 +169,21 @@ export class TaskDeciders {
           ])
         : Promise.resolve(new Map<string, string>()),
       needFields ? this.customFields.definitions({}) : Promise.resolve([]),
-      projectIds.length > 0
+      needProjectRoles && projectIds.length > 0
         ? this.projects.rolesIn(actorId, projectIds)
         : Promise.resolve<Record<string, ProjectRole[]>>({}),
     ]);
+    const typeRolesByProject = new Map<string, Set<string>>();
+    if (projectTypeRoleFieldIds.length > 0 && projectIds.length > 0) {
+      await Promise.all(
+        projectIds.map(async (projectId) => {
+          typeRolesByProject.set(
+            projectId,
+            await this.heldProjectTypeRoles(actorId, projectId, projectTypeRoleFieldIds),
+          );
+        }),
+      );
+    }
     const userFieldIds = userFieldIdsOf(definitions);
 
     const result: string[] = [];
@@ -176,6 +198,9 @@ export class TaskDeciders {
         sources: transitionsOfTask.flatMap((t) => t.sources),
         managers,
         roles,
+        projectTypeRoleFieldIds: task.projectId
+          ? typeRolesByProject.get(task.projectId)
+          : undefined,
         userFieldIds,
         needFields,
       });
@@ -212,6 +237,24 @@ export class TaskDeciders {
       .finally(() => this.candidatesInFlight.delete(key));
     this.candidatesInFlight.set(key, promise);
     return promise;
+  }
+
+  /** Именованные роли типа проекта (`fieldId`), которые сейчас держит актор (#38 п.13). */
+  private async heldProjectTypeRoles(
+    actorId: string,
+    projectId: string,
+    fieldIds: readonly string[],
+    tx?: TransactionClient,
+  ): Promise<Set<string>> {
+    const held = new Set<string>();
+    if (!this.projects.resolveTypeRoleUserId) return held;
+    await Promise.all(
+      fieldIds.map(async (fieldId) => {
+        const userId = await this.projects.resolveTypeRoleUserId!(projectId, fieldId, tx);
+        if (userId === actorId) held.add(fieldId);
+      }),
+    );
+    return held;
   }
 
   /** Адресаты «Ждёт вашего решения» — делегирует общему сервису гейтов. */

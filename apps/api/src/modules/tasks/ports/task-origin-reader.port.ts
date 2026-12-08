@@ -66,6 +66,27 @@ export interface TaskOriginStats {
   spentMinutes: number;
 }
 
+/** Снимок живой задачи проекта для движка схемы, редактора и вех (#38). */
+export interface ProjectSchemeTaskRow {
+  id: string;
+  number: number;
+  title: string;
+  typeId: string;
+  nodeId: string | null;
+  stageId: string;
+  stageName: string;
+  stageSortOrder: number;
+  systemState: string;
+  outcome: 'success' | 'cancelled' | 'rejected' | null;
+  assigneeId: string | null;
+  customFields: Record<string, unknown>;
+  /** Идентификатор карточки схемы, если задача создана схемой (`ownerKind = 'scheme'`). */
+  originCardId: string | null;
+  originStepId: string | null;
+  originValueKey: string | null;
+  createdAt: Date;
+}
+
 export interface TaskOriginReader {
   /** Живые задачи, созданные из записи, ВИДИМЫЕ смотрящему (та же функция
    *  видимости, что карточка/списки задач). Порядок created_at, id; не
@@ -101,4 +122,7 @@ export interface TaskOriginReader {
   /** Ищет id исходного письма по задаче (включая подзадачи поручения до 16
    *  уровней вверх по parentId) для обновления часов письма (#465). */
   rootLetterOriginOf?(taskId: string, tx?: TransactionClient): Promise<string | null>;
+
+  /** Все живые задачи проекта вместе с их происхождением в схеме и метаданными стадии (#38). */
+  projectSchemeTasks?(projectId: string, tx?: TransactionClient): Promise<ProjectSchemeTaskRow[]>;
 }

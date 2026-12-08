@@ -33,6 +33,7 @@ function make() {
   const writer = {
     lockProject: vi.fn(async () => ({ id: PROJECT, visibility: 'open', status: 'active' })),
     lockNode: vi.fn(async () => void 0),
+    assertNodeFieldFormulaAllowed: vi.fn(async () => void 0),
     writeProject: vi.fn(async () => true),
     writeNode: vi.fn(async () => true),
   };

@@ -1,5 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- чтения места счёта (#630) держат видимость и дерево в одной точке порта */
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { ErrorCode, Permission, type ProjectRef, type ProjectRole } from '@nodus/contracts';
 
@@ -17,6 +17,8 @@ import {
 } from '../project-participants.repository.js';
 import { ProjectNodesRepository } from '../project-nodes.repository.js';
 import { ProjectTypesRepository } from '../project-types.repository.js';
+import { ProjectRoleResolverService } from '../roles/project-role-resolver.service.js';
+import { ProjectSchemeUsageService } from '../scheme/project-scheme-usage.service.js';
 import { codeOf } from '../project-legacy-fields.js';
 import { ProjectsRepository, type ProjectRefRow } from '../projects.repository.js';
 import type {
@@ -65,6 +67,8 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     private readonly featureFlags: FeatureFlagService,
     // Формулы типа проекта (#657) — лениво, см. геттер `formulas`.
     @Inject(ModuleRef) private readonly moduleRef: ModuleRef,
+    @Optional() private readonly roleResolver?: ProjectRoleResolverService,
+    @Optional() private readonly schemeUsage?: ProjectSchemeUsageService,
   ) {}
 
   /** Формульное состояние проектов — лениво (ModuleRef): прямой импорт
@@ -399,6 +403,28 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     if (!(await this.enabled()) || roles.length === 0) return [];
     const sources = [...new Set(roles.flatMap((role) => SOURCES_BY_ROLE[role]))];
     return this.participants.userIdsBySources(tx, projectId, sources);
+  }
+
+  /** Вычисляет активного сотрудника по именованной роли типа проекта (#38 п.13). */
+  async resolveTypeRoleUserId(
+    projectId: string,
+    roleFieldId: string,
+    tx?: TransactionClient,
+  ): Promise<string | null> {
+    if (!(await this.enabled()) || !this.roleResolver) return null;
+    return this.roleResolver.resolveRoleUserId(projectId, roleFieldId, tx);
+  }
+
+  /** Схемы типов проектов и видимых проектов, ссылающиеся на тип задачи (#38 п.20). */
+  async taskTypeSchemeUsage(
+    actor: ProjectActor,
+    taskTypeId: string,
+  ): Promise<{
+    projectTypes: { id: string; name: string }[];
+    projects: { id: string; name: string }[];
+  }> {
+    if (!(await this.enabled()) || !this.schemeUsage) return { projectTypes: [], projects: [] };
+    return this.schemeUsage.taskTypeUsage(actor, taskTypeId);
   }
 
   /**

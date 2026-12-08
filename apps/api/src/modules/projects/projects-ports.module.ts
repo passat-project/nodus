@@ -1,12 +1,17 @@
 import { Module, forwardRef } from '@nestjs/common';
 
+import { AbsencesPortsModule } from '../absences/absences-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
+import { ORG_STRUCTURE_READER } from '../../core/ports/org-structure.port.js';
+import { OrgStructureProvider } from '../../core/ports/org-structure.provider.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
 import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { FolderIndicatorHydratorService } from './indicators/folder-indicator-hydrator.service.js';
+import { ProjectRoleResolverService } from './roles/project-role-resolver.service.js';
+import { ProjectSchemeUsageService } from './scheme/project-scheme-usage.service.js';
 
 import { FOLDER_LIST_EXPORT_SOURCE } from '../views/list-export-source.port.js';
 import { FolderListExportSource } from './ports/folder-list-export-source.provider.js';
@@ -53,6 +58,7 @@ import {
   // Реестр атрибутов (источники выгрузки папок, #435): цикл с custom-fields
   // разорван forwardRef (там — ProjectsPortsModule).
   imports: [
+    AbsencesPortsModule,
     forwardRef(() => CustomFieldsPortsModule),
     forwardRef(() => RegistriesPortsModule),
     forwardRef(() => TasksPortsModule),
@@ -61,7 +67,11 @@ import {
   providers: [
     UserProfileProvider,
     { provide: USER_PROFILE_READER, useClass: UserProfileProvider },
+    OrgStructureProvider,
+    { provide: ORG_STRUCTURE_READER, useClass: OrgStructureProvider },
     FolderIndicatorHydratorService,
+    ProjectRoleResolverService,
+    ProjectSchemeUsageService,
     ProjectsRepository,
     ProjectGroupsRepository,
     ProjectParticipantsRepository,

@@ -1,4 +1,5 @@
 /* eslint-disable nodus-internal/max-lines-warn -- создание проекта (#630): место счёта и запись — одна транзакция */
+import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   customFieldKey,
@@ -10,6 +11,7 @@ import {
   SYSTEM_FIELD_IDS,
   effectiveProjectTypeForm,
   missingProjectFields,
+  projectSchemeOf,
   type AuthUser,
   type CreateProjectBody,
   type ProjectDetail,
@@ -42,6 +44,8 @@ import { ProjectTypesRepository } from './project-types.repository.js';
 import { ProjectsRepository, type ProjectRow } from './projects.repository.js';
 import { ProjectSecretPreviewService } from './project-secret-preview.service.js';
 import { ProjectCompositionService } from './project-composition.service.js';
+import { ProjectSchemeEngineService } from './scheme/project-scheme-engine.service.js';
+import { remapProjectSchemeIds } from './scheme/scheme-remap.js';
 import {
   NUMBER_ISSUE,
   numberingFailureException,
@@ -80,6 +84,7 @@ export class ProjectsService {
     private readonly secretPreviewService: ProjectSecretPreviewService,
     @Inject(PROJECT_WORKFLOW_BRIDGE) private readonly workflowBridge: ProjectWorkflowBridge,
     @Optional() private readonly composition?: ProjectCompositionService,
+    @Optional() private readonly schemeEngine?: ProjectSchemeEngineService,
   ) {}
 
   async create(user: AuthUser, body: CreateProjectBody): Promise<ProjectDetail> {
@@ -164,20 +169,48 @@ export class ProjectsService {
         },
       );
       if (!numberPlan.ok) throw numberingFailureException(numberPlan.failure);
-      // Начальный статус маршрута типа проекта (#856): при создании проект
-      // встаёт на стартовую стадию маршрута с синхронным производным `status`.
-      const initialStage = await this.workflowBridge.initialStageOf(type.workflowId, tx);
+      // Собственная копия маршрута и схемы для каждого проекта (#38 п.14, ADR-0065 п.9):
+      // правка схемы типа не затрагивает идущие проекты; статусы сохраняют `sourceStageId`.
+      const projectId = randomUUID();
+      let instanceWorkflowId = type.workflowId;
+      let instanceStageId: string;
+      let instanceSystemState: TaskSystemState;
+      let instanceScheme = type.scheme;
+      if (typeof this.workflowBridge.copyProjectWorkflow === 'function') {
+        const copied = await this.workflowBridge.copyProjectWorkflow(
+          tx,
+          type.workflowId,
+          'project-instance',
+          undefined,
+          { ownerId: projectId, trackSourceStages: true },
+        );
+        instanceWorkflowId = copied.workflowId;
+        const initialStage = await this.workflowBridge.findStage(copied.initialStageId, tx);
+        instanceStageId = copied.initialStageId;
+        instanceSystemState = initialStage?.systemState ?? 'active';
+        instanceScheme = remapProjectSchemeIds(
+          projectSchemeOf(type.scheme),
+          copied.stageIdMap,
+          copied.transitionIdMap,
+          copied.actionIdMap,
+        );
+      } else {
+        const initialStage = await this.workflowBridge.initialStageOf(type.workflowId, tx);
+        instanceStageId = initialStage.id;
+        instanceSystemState = initialStage.systemState;
+      }
       const now = new Date();
-      const initialFinal = isFinalState(initialStage.systemState);
+      const initialFinal = isFinalState(instanceSystemState);
       const row = await this.repo.create(
         {
+          id: projectId,
           name: body.name,
           description: body.description ?? '',
           color: body.color ?? 'blue',
           typeId: body.typeId,
-          workflowId: type.workflowId,
-          stageId: initialStage.id,
-          systemState: initialStage.systemState,
+          workflowId: instanceWorkflowId,
+          stageId: instanceStageId,
+          systemState: instanceSystemState,
           stateChangedAt: now,
           status: initialFinal ? 'completed' : 'active',
           completedAt: initialFinal ? now : null,
@@ -189,12 +222,12 @@ export class ProjectsService {
           startedAt: body.startDate ? new Date(body.startDate) : null,
           endsAt: body.endDate ? new Date(body.endDate) : null,
           customFields: customFields as Prisma.InputJsonValue,
-          // Копия дерева папок и схемы работ типа в новый проект (#468, #38).
+          // Копия дерева папок и перемапленной схемы работ типа в новый проект (#468, #38).
           folderTreeJson:
             type.folderTree !== null && type.folderTree !== undefined
               ? (type.folderTree as unknown as Prisma.InputJsonValue)
               : Prisma.JsonNull,
-          schemeJson: (type.scheme ?? {}) as unknown as Prisma.InputJsonValue,
+          schemeJson: (instanceScheme ?? {}) as unknown as Prisma.InputJsonValue,
         },
         tx,
       );
@@ -250,11 +283,20 @@ export class ProjectsService {
         { actorId: user.id, aggregateType: 'project', aggregateId: row.id },
       );
       // Создание стартового состава папок или корневых узлов «Всегда» (#468).
+      let tempIdToNodeId: Map<string, string> | undefined;
       if (this.composition) {
         if (body.composition && body.composition.folders.length > 0) {
-          await this.composition.applyCompositionInTx(tx, user, row.id, body.composition, {
-            includeRootAlways: true,
-          });
+          const compRes = await this.composition.applyCompositionInTx(
+            tx,
+            user,
+            row.id,
+            body.composition,
+            {
+              includeRootAlways: true,
+              startWorks: false,
+            },
+          );
+          tempIdToNodeId = compRes.tempIdToNodeId;
         } else if (type.folderTree && type.folderTree.length > 0) {
           await this.composition.createAlwaysChildrenInTx(
             tx,
@@ -265,6 +307,16 @@ export class ProjectsService {
             null,
           );
         }
+      }
+      // Стартовые работы схемы проекта (карточки без входящих связей уровня проекта и стартовых папок, #38 п.6, п.16).
+      if (this.schemeEngine) {
+        await this.schemeEngine.startForProjectInTx(
+          tx,
+          row.id,
+          user.id,
+          tempIdToNodeId,
+          body.composition?.workOverrides,
+        );
       }
       return row.id;
     });
