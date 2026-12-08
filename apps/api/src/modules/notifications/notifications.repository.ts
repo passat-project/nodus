@@ -23,6 +23,7 @@ export interface NotificationRow {
   source_type: string;
   source_id: string;
   source_seq: bigint;
+  rule_id: string | null;
   actor_id: string | null;
   preview: string | null;
   urgent_text: string | null;
@@ -39,8 +40,8 @@ export interface NotificationRow {
 /** Вход создания журнала (id/uuid генерирует сервис; seq/времена — БД). */
 export type NotificationInsert = Omit<
   NotificationRow,
-  'seq' | 'created_at' | 'read_at' | 'ack_at' | 'repeats_stopped_at'
-> & { event_id: string };
+  'seq' | 'created_at' | 'read_at' | 'ack_at' | 'repeats_stopped_at' | 'rule_id'
+> & { event_id: string; rule_id?: string | null };
 
 /** Превью строки ленты: обрезаем текст сообщения на границе слова. */
 export const PREVIEW_MAX = 160;
@@ -62,6 +63,7 @@ const ARCHIVE_BATCH = 1_000;
 const NOTIFICATION_COLS = Prisma.sql`
   id, seq, user_id AS "user_id", priority, kind,
   source_type AS "source_type", source_id AS "source_id", source_seq AS "source_seq",
+  rule_id AS "rule_id",
   actor_id AS "actor_id", preview, urgent_text AS "urgent_text",
   conversation_id AS "conversation_id", conversation_title AS "conversation_title",
   message_id AS "message_id", thread_root_id AS "thread_root_id",
@@ -166,7 +168,7 @@ export class NotificationsRepository {
       (r) => Prisma.sql`(
         ${r.id}::uuid, ${r.user_id}::uuid, ${r.priority}, ${r.kind},
         ${r.source_type}, ${r.source_id}::uuid, ${r.source_seq}::bigint,
-        ${r.actor_id}::uuid, ${r.preview}, ${r.urgent_text},
+        ${r.rule_id ?? null}, ${r.actor_id}::uuid, ${r.preview}, ${r.urgent_text},
         ${r.conversation_id}::uuid, ${r.conversation_title}, ${r.message_id}::uuid,
         ${r.thread_root_id}::uuid, ${r.event_id}::uuid
       )`,
@@ -174,7 +176,7 @@ export class NotificationsRepository {
     return client.$queryRaw<NotificationRow[]>(Prisma.sql`
       INSERT INTO notifications (
         id, user_id, priority, kind, source_type, source_id, source_seq,
-        actor_id, preview, urgent_text, conversation_id,
+        rule_id, actor_id, preview, urgent_text, conversation_id,
         conversation_title, message_id, thread_root_id, event_id
       ) VALUES ${Prisma.join(values)}
       ON CONFLICT (event_id, user_id) DO NOTHING
@@ -480,6 +482,7 @@ export class NotificationsRepository {
       kind: row.kind as Notification['kind'],
       sourceType: row.source_type as Notification['sourceType'],
       sourceId: row.source_id,
+      ruleId: row.rule_id,
       actor: row.actor_id ? (refs.get(row.actor_id) ?? null) : null,
       preview: row.preview,
       urgentText: row.urgent_text,

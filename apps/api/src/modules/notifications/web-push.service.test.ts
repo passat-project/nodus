@@ -17,6 +17,7 @@ function makeRow(patch: Partial<NotificationRow> = {}): NotificationRow {
     source_type: 'message',
     source_id: 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
     source_seq: BigInt(5),
+    rule_id: null,
     actor_id: 'cccccccc-cccc-cccc-cccc-cccccccccccc',
     preview: 'Проверь смету до обеда',
     urgent_text: null,

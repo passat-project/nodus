@@ -27,6 +27,8 @@ export interface ProjectWorkspaceSlot {
   typeId: string;
   /** Приостановить редактор маршрута рамы, когда в стеке открыта карточка типа. */
   suspended?: boolean;
+  /** Deep-link уведомления «правило отключено» (#1110): «Правила» с правилом. */
+  deepLink?: { ruleId: string | null } | null;
 }
 export interface FolderCardSlot {
   kindId: string;
@@ -119,6 +121,19 @@ export function ProcessesScreen(slots: ProcessesScreenSlots) {
       ? (alive.find((t) => t.workflowId === workflow.id) ?? null)
       : selected;
 
+  // Deep-link из уведомления (#1110): `?workflow=<id>` — тип по маршруту
+  // (sourceId записи), `?rule=<id>` — вкладка «Правила» с выбранным правилом.
+  // Маршрут есть и у типа процесса, и у типа проекта — ищем в обеих поверхностях.
+  const projectSelected =
+    surface.surface === 'project'
+      ? (projectTypes.find((entry) => entry.id === surface.typeId && entry.archivedAt === null) ??
+        null)
+      : null;
+  const deepLink =
+    search.workflow && search.workflow === (selected?.workflowId ?? projectSelected?.workflowId)
+      ? { ruleId: search.rule ?? null }
+      : null;
+
   // Списки колонки ещё грузятся — адрес не разрешить (умолчание пустых списков
   // «Создайте первый процесс»): рабочая область пуста, пока не пришли все три.
   // Иначе перед рамой на пару кадров вспыхивала заглушка, а карточка папки
@@ -148,8 +163,9 @@ export function ProcessesScreen(slots: ProcessesScreenSlots) {
     (card) => card.kind === 'process-type' || card.kind === 'project-type',
   );
 
-  // Выбор в колонке заменяет поверхность ЦЕЛИКОМ (все четыре ключа), иначе
-  // тип папки — он в адресе главнее остальных — «заклинивал» колонку.
+  // Выбор в колонке заменяет поверхность ЦЕЛИКОМ (все ключи поверхности, включая
+  // deep-link `workflow`/`rule`), иначе тип папки — он в адресе главнее
+  // остальных — «заклинивал» колонку.
   const go = useCallback(
     (patch: Record<string, string | undefined>) =>
       void navigate({
@@ -231,7 +247,7 @@ export function ProcessesScreen(slots: ProcessesScreenSlots) {
       }
       return (
         <main className="flex min-w-0 flex-1 flex-col">
-          {slots.renderProjectWorkspace({ typeId: surface.typeId, suspended })}
+          {slots.renderProjectWorkspace({ typeId: surface.typeId, suspended, deepLink })}
         </main>
       );
     }
@@ -254,6 +270,7 @@ export function ProcessesScreen(slots: ProcessesScreenSlots) {
             type={shown ?? selected}
             workflow={shown ? workflow : undefined}
             suspended={suspended}
+            deepLink={deepLink}
           />
         </main>
       );

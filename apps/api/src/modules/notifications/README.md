@@ -47,7 +47,8 @@ NotificationPriority>` не даст собрать код без строки.
 ## Таблицы
 
 - `notifications` — журнал: seq (bigserial, курсор дельты), priority, kind,
-  источник (source_type/source_id + conversation/message ids), preview,
+  источник (source_type/source_id + conversation/message ids), rule_id
+  (правило процесса для `rule_disabled`, #1110), preview,
   urgent_text (полный текст важного), read_at, repeats_stopped_at; дедуп
   `(event_id, user_id)`.
 - `notification_deliveries` — журнал доставок (канал ws/repeat/push + попытка).
@@ -128,6 +129,11 @@ NotificationPriority>` не даст собрать код без строки.
   нажавшего; журнал и `notification.dispatch_requested` в одной транзакции,
   дедуп `(event_id, user_id)`. Сообщение шага «Написать в чат» —
   `workflow.step_message`, его пишет модуль chat.
+- **Правило отключилось (#448, #1110)**: `workflow.rule_disabled` →
+  `events/workflow-rule-disabled.handler.ts` пишет владельцу правила строку
+  `kind: 'rule_disabled'` (источник — маршрут, `source_id = workflowId`) и
+  кладёт `rule_id` — по нему клиент открывает тип процесса → вкладку
+  «Правила» с выбранным правилом. Владельца нет — уведомления нет.
 - **Чистка удалённого сообщения (#267)**: `chat.message_deleted` → строки
   журнала об этом сообщении удаляются у всех получателей (любое удаление —
   надгробие/бесследно, read/unread; удалённое до прочтения физически не
