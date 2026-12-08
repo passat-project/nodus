@@ -1,6 +1,12 @@
 import { useMemo } from 'react';
 import type { CustomFieldDefinition, FolderListItem, NodeKind } from '@nodus/contracts';
-import { indicatorFieldKey, listSystemFieldLabel, ui } from '@nodus/contracts';
+import {
+  ancestorFieldKey,
+  indicatorFieldKey,
+  listSystemFieldLabel,
+  listsStrings,
+  ui,
+} from '@nodus/contracts';
 
 import { useNodeKinds } from '../api/node-kinds.js';
 import { formatDateTime } from '../lib/format.js';
@@ -104,6 +110,18 @@ export function makeFolderTableFields({
       sortValue: (folder) => folder.createdAt,
     },
     ...indicatorColumns,
+    ...(kinds ?? []).map<DataTableField<FolderListItem>>((kind) => ({
+      id: ancestorFieldKey(kind.id),
+      label: `${listsStrings.panel.ancestorFieldPrefix}${kind.name}`,
+      defaultVisible: false,
+      defaultWidth: 180,
+      minWidth: 120,
+      render: (folder) => {
+        const anc = folder.ancestors?.[kind.id];
+        return anc ? <span className="truncate text-body-xs">{anc.name}</span> : null;
+      },
+      sortValue: (folder) => folder.ancestors?.[kind.id]?.name ?? null,
+    })),
     ...attributeColumnFields<FolderListItem>({ definitions, module: 'node' }),
   ];
 }

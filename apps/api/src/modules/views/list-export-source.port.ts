@@ -54,4 +54,7 @@ export interface ListExportSource {
     query: ListExportQuery,
     chunk?: number,
   ): AsyncGenerator<ListExportRow, void, void>;
+
+  /** Необязательные заголовки динамических колонок (`ind.<uuid>`, `ancestor.<kindId>`, #469). */
+  columnLabels?(actor: AuthUser, query: ListExportQuery): Promise<ReadonlyMap<string, string>>;
 }

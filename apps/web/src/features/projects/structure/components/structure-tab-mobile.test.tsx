@@ -39,7 +39,6 @@ const BUILDING: NodeKind = {
   color: 'sky',
   archivedAt: null,
   form: { fields: [] },
-  capabilities: [],
 };
 const SECTION: NodeKind = {
   id: '44000000-0000-4000-8000-000000000005',
@@ -48,7 +47,6 @@ const SECTION: NodeKind = {
   color: 'pink',
   archivedAt: null,
   form: { fields: [] },
-  capabilities: [],
 };
 const KINDS = [BUILDING, SECTION];
 const USER = { id: ME_ID, displayName: 'Клевантович А.', avatarUrl: null };

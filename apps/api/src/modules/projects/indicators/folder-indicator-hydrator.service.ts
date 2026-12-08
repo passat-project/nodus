@@ -7,16 +7,6 @@ import {
 } from '@nodus/contracts';
 
 import {
-  USER_PROFILE_READER,
-  type UserProfileReader,
-} from '../../../core/ports/user-profile.port.js';
-import {
-  collectFormulaRefFieldNumbers,
-  collectFormulaRegistryLookupIds,
-  collectWhereIndicatorIds,
-  refFieldIdOfSubject,
-} from '../../../core/lists/registry-ast.helper.js';
-import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
@@ -29,6 +19,11 @@ import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
 } from '../../workflows/ports/process-catalog-reader.port.js';
+import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
+import { extractActionRegistryRefs, maskFolderAction } from './folder-indicator-access.helper.js';
 import { parseStoredIndicatorValues } from './folder-indicator-recalc.service.js';
 
 /**
@@ -53,40 +48,75 @@ export class FolderIndicatorHydratorService {
     @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
   ) {}
 
-  /** Множество id показателей, скрытых для пользователя из-за прав на реестр (fail-closed). */
+  /** Множество id показателей, скрытых для пользователя по правам на реестры или типы задач (fail-closed, #469). */
   async hiddenIndicatorIds(user: AuthUser, kinds: readonly NodeKind[]): Promise<Set<string>> {
+    const hidden = new Set<string>();
     const registryIds = new Set<string>();
+    const taskTypeIds = new Set<string>();
     for (const kind of kinds) {
       for (const ind of kind.indicators ?? []) {
         if (ind.source.kind === 'registry_rows') registryIds.add(ind.source.registryId);
-      }
-    }
-    if (registryIds.size === 0) return new Set();
-
-    // Fail-closed: без реестрового порта все показатели на реестрах скрываются.
-    if (!this.registries?.canViewRegistry) {
-      const allRegistryIndicators = new Set<string>();
-      for (const kind of kinds) {
-        for (const ind of kind.indicators ?? []) {
-          if (ind.source.kind === 'registry_rows') allRegistryIndicators.add(ind.id);
+        if (ind.source.kind === 'folder_tasks' && ind.source.typeIds.length > 0) {
+          for (const typeId of ind.source.typeIds) taskTypeIds.add(typeId);
         }
       }
-      return allRegistryIndicators;
     }
 
-    const allowed = new Map<string, boolean>();
-    await Promise.all(
-      [...registryIds].map(async (registryId) => {
-        const ok = await this.registries!.canViewRegistry(registryId, user);
-        allowed.set(registryId, ok);
-      }),
-    );
+    if (registryIds.size > 0) {
+      if (!this.registries?.canViewRegistry) {
+        for (const kind of kinds) {
+          for (const ind of kind.indicators ?? []) {
+            if (ind.source.kind === 'registry_rows') hidden.add(ind.id);
+          }
+        }
+      } else {
+        const allowed = new Map<string, boolean>();
+        await Promise.all(
+          [...registryIds].map(async (registryId) => {
+            allowed.set(registryId, await this.registries!.canViewRegistry(registryId, user));
+          }),
+        );
+        for (const kind of kinds) {
+          for (const ind of kind.indicators ?? []) {
+            if (
+              ind.source.kind === 'registry_rows' &&
+              allowed.get(ind.source.registryId) === false
+            ) {
+              hidden.add(ind.id);
+            }
+          }
+        }
+      }
+    }
 
-    const hidden = new Set<string>();
-    for (const kind of kinds) {
-      for (const ind of kind.indicators ?? []) {
-        if (ind.source.kind === 'registry_rows' && allowed.get(ind.source.registryId) === false) {
-          hidden.add(ind.id);
+    // Если у показателя `folder_tasks` задан конкретный список `typeIds`, а ни один из них
+    // пользователю недоступен (`access.view`), скрываем показатель и в строках, и в SQL-итогах.
+    if (taskTypeIds.size > 0 && !user.permissions.includes(Permission.WORKFLOW_MANAGE)) {
+      if (typeof this.catalog.isTypeVisibleFor !== 'function') {
+        for (const kind of kinds) {
+          for (const ind of kind.indicators ?? []) {
+            if (ind.source.kind === 'folder_tasks' && ind.source.typeIds.length > 0) {
+              hidden.add(ind.id);
+            }
+          }
+        }
+      } else {
+        const visibleType = new Map<string, boolean>();
+        await Promise.all(
+          [...taskTypeIds].map(async (typeId) => {
+            visibleType.set(typeId, await this.catalog.isTypeVisibleFor!(typeId, user.id));
+          }),
+        );
+        for (const kind of kinds) {
+          for (const ind of kind.indicators ?? []) {
+            if (
+              ind.source.kind === 'folder_tasks' &&
+              ind.source.typeIds.length > 0 &&
+              ind.source.typeIds.every((tid) => visibleType.get(tid) === false)
+            ) {
+              hidden.add(ind.id);
+            }
+          }
         }
       }
     }
@@ -289,57 +319,4 @@ export class FolderIndicatorHydratorService {
     }
     return forbiddenActions;
   }
-}
-
-/** Возвращает безопасную проекцию действия вида папки без чувствительных правил и формы. */
-function maskFolderAction(
-  action: NonNullable<NodeKind['actions']>[number],
-): NonNullable<NodeKind['actions']>[number] {
-  return {
-    id: action.id,
-    name: action.name,
-    display: action.display,
-    sortOrder: action.sortOrder,
-    rules: { deciders: [], conditions: [], validators: [], steps: [] },
-    form: { enabled: false, fields: [], comment: 'hidden' as const },
-  };
-}
-
-/** Извлекает из действия папки ссылки на реестры, шаблоны задач, показатели `ind.*` и `ref_field`. */
-function extractActionRegistryRefs(action: NonNullable<NodeKind['actions']>[number]) {
-  const registryIds = new Set<string>();
-  const templateIds = new Set<string>();
-  const indicatorIds = new Set<string>();
-  const refFieldIds = new Set<string>();
-  const refFieldNumbers = new Set<number>();
-  const inspectSubject = (subject: unknown, where: unknown): void => {
-    collectWhereIndicatorIds(where, indicatorIds);
-    const refFid = refFieldIdOfSubject(subject);
-    if (refFid) refFieldIds.add(refFid);
-    if (
-      subject &&
-      typeof subject === 'object' &&
-      (subject as { kind?: unknown }).kind === 'registry_rows' &&
-      typeof (subject as { registryId?: unknown }).registryId === 'string'
-    ) {
-      registryIds.add((subject as { registryId: string }).registryId);
-    }
-  };
-  for (const cond of action.rules.conditions ?? []) {
-    if (cond.kind === 'records') inspectSubject(cond.query.subject, cond.query.where);
-  }
-  for (const val of action.rules.validators ?? []) {
-    if (val.kind === 'records') inspectSubject(val.query.subject, val.query.where);
-  }
-  for (const step of action.rules.steps ?? []) {
-    if (step.kind === 'add_registry_row') registryIds.add(step.registryId);
-    if (step.kind === 'create_tasks' && step.templateId) templateIds.add(step.templateId);
-    if ('target' in step && step.target) inspectSubject(step.target.subject, step.target.where);
-    if ('condition' in step && step.condition && step.condition.kind === 'records') {
-      inspectSubject(step.condition.query.subject, step.condition.query.where);
-    }
-  }
-  collectFormulaRegistryLookupIds(action, registryIds);
-  collectFormulaRefFieldNumbers(action, refFieldNumbers);
-  return { registryIds, templateIds, indicatorIds, refFieldIds, refFieldNumbers };
 }

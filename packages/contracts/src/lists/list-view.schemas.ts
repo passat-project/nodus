@@ -2,7 +2,9 @@ import { z } from 'zod';
 
 import { letterJournalExportParamsSchema } from '../correspondence/outgoing-constants.js';
 import { customFieldKeySchema } from '../custom-fields/custom-field-key.js';
+import { customFieldRefSchema } from '../custom-fields/custom-field-refs.js';
 import { customFieldValuesSchema } from '../custom-fields/custom-field-values.js';
+import { ancestorFieldKeySchema } from '../projects/ancestor-field-key.js';
 import { folderIndicatorValuesSchema } from '../projects/folder-indicator.schemas.js';
 import { indicatorFieldKeySchema } from '../projects/indicator-field-key.js';
 import { cursorQuerySchema } from '../pagination/paginated.schema.js';
@@ -123,12 +125,13 @@ export const LIST_SYSTEM_FIELDS_BY_ENTITY = {
   registry_row: ['createdAt', 'author', 'project', 'folder', 'task'],
 } as const satisfies Record<ListEntity, readonly ListSystemField[]>;
 
-/** Поле списка — системный ключ, атрибут `cf.<uuid>` или показатель папки `ind.<uuid>`;
- *  сортировка, группировка, итоги и колонки адресуют поля ОДИНАКОВО. */
+/** Поле списка — системный ключ, атрибут `cf.<uuid>`, показатель папки `ind.<uuid>`
+ *  или ближайшая родительская папка вида `ancestor.<kindId>` (#469). */
 export const listFieldSchema = z.union([
   listSystemFieldSchema,
   customFieldKeySchema,
   indicatorFieldKeySchema,
+  ancestorFieldKeySchema,
 ]);
 export type ListField = z.infer<typeof listFieldSchema>;
 
@@ -154,10 +157,10 @@ export type ListSort = z.infer<typeof listSortSchema>;
 export const listGroupSchema = z.object({ field: listFieldSchema });
 export type ListGroup = z.infer<typeof listGroupSchema>;
 
-/** Итог по всей видимой выборке: количество строк или агрегат поля. */
+/** Итог по всей видимой выборке: количество строк, числовой агрегат или число заполненных значений поля. */
 export const listTotalSchema = z.discriminatedUnion('fn', [
   z.object({ fn: z.literal('count') }),
-  z.object({ fn: z.enum(['sum', 'min', 'max']), field: listFieldSchema }),
+  z.object({ fn: z.enum(['sum', 'min', 'max', 'filled']), field: listFieldSchema }),
 ]);
 export type ListTotal = z.infer<typeof listTotalSchema>;
 
@@ -331,8 +334,12 @@ export const folderListItemSchema = z.object({
   displayTitle: z.string().optional(),
   code: z.string().nullable(),
   customFields: customFieldValuesSchema,
+  /** Гидратированные ссылки значений атрибутов (справочники, сотрудники, подразделения, #469). */
+  customFieldRefs: z.array(customFieldRefSchema).optional(),
   /** Материализованные показатели папки (#865, ADR-0042): только чтение. */
   indicatorValues: folderIndicatorValuesSchema.optional(),
+  /** Ближайшие родительские папки по типам внутри проекта (`kindId → { id, name }`, #469). */
+  ancestors: z.record(z.uuid(), z.object({ id: z.uuid(), name: z.string() })).optional(),
   createdAt: z.iso.datetime(),
 });
 export type FolderListItem = z.infer<typeof folderListItemSchema>;

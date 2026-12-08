@@ -71,15 +71,6 @@ export const NODE_KIND_LIMITS = {
   actions: FOLDER_ACTION_LIMITS.perKind,
 } as const;
 
-/** Возможности вида — закрытый список (порядок = порядок показа). Поведение
- *  включают только они: кода под конкретный вид нет. Переключатель
- *  `document_changes` снят в #865 (ADR-0042), `schema_row` снят в #38 (ADR-0065). */
-export const nodeKindCapabilitySchema = z.enum(['pulse_row']);
-export type NodeKindCapability = z.infer<typeof nodeKindCapabilitySchema>;
-
-/** Порядок переключателей и чипов возможностей. */
-export const NODE_KIND_CAPABILITIES = nodeKindCapabilitySchema.options;
-
 /** Состояние поля формы: «скрыто» — не спрашивается при создании, но видно
  *  и правится в свойствах; «по желанию» и «обязательно» — в окне создания. */
 export const nodeKindFieldStateSchema = fieldFormStateSchema;
@@ -94,20 +85,12 @@ export type NodeKindFormField = z.infer<typeof nodeKindFormFieldSchema>;
 export const nodeKindFormSchema = attributeFormSchema;
 export type NodeKindForm = z.infer<typeof nodeKindFormSchema>;
 
-/** Возможности: без дублей, ≤ 3. Порядок нормализуется к порядку enum. */
-export const nodeKindCapabilitiesSchema = z
-  .array(nodeKindCapabilitySchema)
-  .max(NODE_KIND_CAPABILITIES.length)
-  .refine((values) => new Set(values).size === values.length, { message: 'duplicate capability' });
-export type NodeKindCapabilities = z.infer<typeof nodeKindCapabilitiesSchema>;
-
 /** Шаблон отображаемой подписи папки (например `{name}[ · Изм. {ind.<id>}]`, #557). */
 export const folderTitleFormulaSchema = z.string().trim().max(500);
 
 export const nodeKindConfigSchema = z
   .object({
     form: nodeKindFormSchema,
-    capabilities: nodeKindCapabilitiesSchema,
     indicators: folderIndicatorListSchema.default([]),
     actions: folderActionListSchema.default([]),
     /** Шаблон отображаемой подписи папки (из полей и показателей папки, #557). */
@@ -116,12 +99,11 @@ export const nodeKindConfigSchema = z
   .strict();
 export type NodeKindConfig = z.infer<typeof nodeKindConfigSchema>;
 
-/** Умолчание: атрибутов, возможностей, показателей и действий нет. */
+/** Умолчание: атрибутов, показателей и действий нет. */
 export const DEFAULT_NODE_KIND_FORM: NodeKindForm = { fields: [] };
 
 export const DEFAULT_NODE_KIND_CONFIG: NodeKindConfig = {
   form: DEFAULT_NODE_KIND_FORM,
-  capabilities: [],
   indicators: [],
   actions: [],
   titleFormula: null,
@@ -132,22 +114,13 @@ function parseOr<T>(schema: z.ZodType<T>, raw: unknown, fallback: T): T {
   return parsed.success ? parsed.data : fallback;
 }
 
-/** Возможности в порядке enum без дублей (нормализация записи и чтения). */
-export function normalizeNodeKindCapabilities(raw: unknown): NodeKindCapability[] {
-  if (!Array.isArray(raw)) return [];
-  const present = new Set(raw.filter((value): value is string => typeof value === 'string'));
-  return NODE_KIND_CAPABILITIES.filter((capability) => present.has(capability));
-}
-
 /** Толерантное чтение `node_kinds.config` (`{}` → умолчания, битый раздел →
- *  умолчание раздела, остальные разделы не страдают, лишние ключи
- *  отбрасываются). */
+ *  умолчание раздела, остальные разделы не страдают, лишние ключи отбрасываются). */
 export function normalizeNodeKindConfig(raw: unknown): NodeKindConfig {
   if (raw === null || typeof raw !== 'object') return DEFAULT_NODE_KIND_CONFIG;
   const source = raw as Record<string, unknown>;
   return {
     form: parseOr(nodeKindFormSchema, source.form, DEFAULT_NODE_KIND_CONFIG.form),
-    capabilities: normalizeNodeKindCapabilities(source.capabilities),
     indicators: parseOr(folderIndicatorListSchema, source.indicators, []),
     actions: parseOr(folderActionListSchema, source.actions, []),
     titleFormula:
@@ -157,8 +130,8 @@ export function normalizeNodeKindConfig(raw: unknown): NodeKindConfig {
   };
 }
 
-/** Вид папки — DTO плоский: конфигурация развёрнута в `form`, `capabilities`,
- *  `indicators` и `actions` (веб не знает про JSONB). Справочник «Автоматизации»;
+/** Вид папки — DTO плоский: конфигурация развёрнута в `form`, `indicators` и `actions`
+ *  (веб не знает про JSONB). Справочник «Автоматизации»;
  *  удаление = архивация (папки архивного вида создавать нельзя, существующие живут). */
 export const nodeKindSchema = z.object({
   id: z.uuid(),
@@ -167,7 +140,6 @@ export const nodeKindSchema = z.object({
   color: projectColorSchema,
   archivedAt: z.iso.datetime().nullable(),
   form: nodeKindFormSchema,
-  capabilities: nodeKindCapabilitiesSchema,
   indicators: folderIndicatorListSchema.optional(),
   actions: folderActionListSchema.optional(),
   titleFormula: folderTitleFormulaSchema.nullable().optional(),
@@ -195,7 +167,7 @@ export const nodeKindCreateBodySchema = z.object({
 });
 export type NodeKindCreateBody = z.infer<typeof nodeKindCreateBodySchema>;
 
-/** Правка: разделы `form`/`capabilities`/`indicators`/`actions` заменяются ЦЕЛИКОМ;
+/** Правка: разделы `form`/`indicators`/`actions` заменяются ЦЕЛИКОМ;
  *  отсутствующий раздел не трогается. Без `.default()` (gotcha Zod 4 `.partial()`:
  *  умолчания подставляются в чужой раздел). */
 export const nodeKindUpdateBodySchema = z
@@ -204,7 +176,6 @@ export const nodeKindUpdateBodySchema = z
     icon: nodeKindIconSchema.optional(),
     color: projectColorSchema.optional(),
     form: nodeKindFormSchema.optional(),
-    capabilities: nodeKindCapabilitiesSchema.optional(),
     indicators: folderIndicatorListSchema.optional(),
     actions: folderActionListSchema.optional(),
     titleFormula: folderTitleFormulaSchema.nullable().optional(),
@@ -214,13 +185,9 @@ export const nodeKindUpdateBodySchema = z
 export type NodeKindUpdateBody = z.infer<typeof nodeKindUpdateBodySchema>;
 
 /** Терпимое чтение DTO со старого API (:5173 без бэкенд-пакета #556):
- *  `form`/`capabilities`/`indicators`/`actions` приходят позже — веб живёт на умолчаниях. */
+ *  `form`/`indicators`/`actions` приходят позже — веб живёт на умолчаниях. */
 export function nodeKindFormOf(kind: { form?: unknown }): NodeKindForm {
   return parseOr(nodeKindFormSchema, kind.form, DEFAULT_NODE_KIND_FORM);
-}
-
-export function nodeKindCapabilitiesOf(kind: { capabilities?: unknown }): NodeKindCapability[] {
-  return normalizeNodeKindCapabilities(kind.capabilities);
 }
 
 export function nodeKindIndicatorsOf(kind: { indicators?: unknown }): FolderIndicatorDef[] {
@@ -234,15 +201,6 @@ export function nodeKindActionsOf(kind: { actions?: unknown }): FolderActionDef[
 /** Шаблон отображаемой подписи вида папки (null — используется обычное имя папки, #557). */
 export function nodeKindTitleFormulaOf(kind: { titleFormula?: unknown }): string | null {
   return parseOr(folderTitleFormulaSchema.nullable(), kind.titleFormula, null);
-}
-
-/** Есть ли у вида возможность (потребители #557/#469/#38 читают только это). */
-export function nodeKindHas(
-  kind: { capabilities?: readonly string[] | unknown },
-  capability: NodeKindCapability,
-): boolean {
-  const values = kind.capabilities;
-  return Array.isArray(values) && values.includes(capability);
 }
 
 /**

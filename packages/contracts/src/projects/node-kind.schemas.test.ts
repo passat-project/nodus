@@ -9,47 +9,37 @@ import {
   missingNodeFields,
   nodeFormKey,
   nodeFormValues,
-  nodeKindCapabilitiesOf,
   nodeKindFormSchema,
-  nodeKindHas,
   nodeKindUpdateBodySchema,
   normalizeNodeKindConfig,
   requiredNodeFields,
 } from './node-kind.schemas.js';
 
 /** Вид папки как настраиваемый тип (#556, ревизия #631): форма (слоты
- *  атрибутов), возможности, чтение значений формы, обязательность. */
+ *  атрибутов), чтение значений формы, обязательность. */
 
 const MARKA = '35560000-0000-4000-8000-000000000001';
 const GIP = '35560000-0000-4000-8000-000000000002';
 
-const kind = (form: unknown, capabilities?: unknown) => ({ form, capabilities });
+const kind = (form: unknown) => ({ form });
 
 describe('normalizeNodeKindConfig', () => {
-  it('пустой конфиг — умолчания (шифр по желанию, атрибутов и возможностей нет)', () => {
+  it('пустой конфиг — умолчания (атрибутов, показателей и действий нет)', () => {
     expect(normalizeNodeKindConfig({})).toEqual(DEFAULT_NODE_KIND_CONFIG);
     expect(normalizeNodeKindConfig(null)).toEqual(DEFAULT_NODE_KIND_CONFIG);
     expect(normalizeNodeKindConfig('broken')).toEqual(DEFAULT_NODE_KIND_CONFIG);
   });
 
-  it('битый раздел заменяется умолчанием, целый — сохраняется', () => {
+  it('битый раздел заменяется умолчанием, целый — сохраняется, legacy capabilities отбрасывается', () => {
     const config = normalizeNodeKindConfig({
       form: { fields: [{ fieldId: MARKA, state: 'required' }] },
-      capabilities: 'nope',
+      capabilities: ['pulse_row'],
     });
     expect(config.form.fields).toEqual([{ fieldId: MARKA, state: 'required' }]);
-    expect(config.capabilities).toEqual([]);
-    expect(
-      normalizeNodeKindConfig({ form: { fields: 'bogus' }, capabilities: ['pulse_row'] }).form,
-    ).toEqual(DEFAULT_NODE_KIND_CONFIG.form);
-  });
-
-  it('возможности нормализуются: без дублей, в порядке enum, legacy document_changes и schema_row отбрасываются', () => {
-    expect(
-      normalizeNodeKindConfig({
-        capabilities: ['schema_row', 'document_changes', 'pulse_row', 'schema_row', 'unknown'],
-      }).capabilities,
-    ).toEqual(['pulse_row']);
+    expect('capabilities' in config).toBe(false);
+    expect(normalizeNodeKindConfig({ form: { fields: 'bogus' } }).form).toEqual(
+      DEFAULT_NODE_KIND_CONFIG.form,
+    );
   });
 
   it('лишние ключи конфигурации отбрасываются', () => {
@@ -169,21 +159,13 @@ describe('missingNodeFields / clearedNodeFields', () => {
   });
 });
 
-describe('nodeKindHas / nodeKindCapabilitiesOf', () => {
-  it('возможности читаются терпимо', () => {
-    expect(nodeKindHas({ capabilities: ['pulse_row'] }, 'pulse_row')).toBe(true);
-    expect(nodeKindHas({ capabilities: [] }, 'pulse_row')).toBe(false);
-    expect(nodeKindHas({}, 'pulse_row')).toBe(false);
-    expect(
-      nodeKindCapabilitiesOf({ capabilities: ['pulse_row', 'pulse_row', 'schema_row'] }),
-    ).toEqual(['pulse_row']);
-  });
-
-  it('indicatorFieldKey / indicatorIdOfKey и nodeKindUpdateBodySchema с indicators/actions (#865)', () => {
+describe('indicatorFieldKey и nodeKindUpdateBodySchema', () => {
+  it('indicatorFieldKey / indicatorIdOfKey и nodeKindUpdateBodySchema с indicators/actions (#865, без capabilities)', () => {
     expect(indicatorFieldKey(MARKA)).toBe(`ind.${MARKA}`);
     expect(indicatorIdOfKey(`ind.${MARKA}`)).toBe(MARKA);
     expect(indicatorIdOfKey(`cf.${MARKA}`)).toBeNull();
     expect(indicatorIdOfKey('ind.not-a-uuid')).toBeNull();
     expect(nodeKindUpdateBodySchema.safeParse({ indicators: [], actions: [] }).success).toBe(true);
+    expect(nodeKindUpdateBodySchema.safeParse({ capabilities: ['pulse_row'] }).success).toBe(false);
   });
 });

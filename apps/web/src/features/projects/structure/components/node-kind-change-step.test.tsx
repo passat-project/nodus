@@ -63,7 +63,6 @@ const KOMPLEKT: NodeKind = {
       { fieldId: MARKA_ID, state: 'required' },
     ],
   },
-  capabilities: [],
 };
 
 const DEFINITIONS: CustomFieldDefinition[] = [

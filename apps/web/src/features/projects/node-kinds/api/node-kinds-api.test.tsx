@@ -49,7 +49,6 @@ const kind: NodeKind = {
   color: 'blue',
   archivedAt: null,
   form: DEFAULT_NODE_KIND_FORM,
-  capabilities: [],
 };
 
 afterEach(() => {

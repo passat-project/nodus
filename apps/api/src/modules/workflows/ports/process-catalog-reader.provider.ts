@@ -269,6 +269,17 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
       .map((row) => row.id);
   }
 
+  /** Типы задач, не открытые всем сотрудникам (`taskVisibility: 'restricted'` или непустой `access.view`, #469). */
+  async nonPublicTaskTypeIds(): Promise<string[]> {
+    const types = await this.types.list('include', 'task');
+    return types
+      .filter((row) => {
+        const access = normalizeTypeConfig(row.config).access;
+        return taskVisibilityOf(access).mode === 'restricted' || access.view !== null;
+      })
+      .map((row) => row.id);
+  }
+
   /** Виден ли тип процесса пользователю по `config.access.view` (#432/#437). */
   async isTypeVisibleFor(typeId: string, userId: string): Promise<boolean> {
     const row = await this.types.findById(typeId);

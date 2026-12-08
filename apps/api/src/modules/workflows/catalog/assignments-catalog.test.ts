@@ -249,7 +249,7 @@ describe('Посев #638 и типа проекта «Договор»', () => 
     const tx = {} as TransactionClient;
     const ensureTypeDefaultView = vi.fn(async () => true);
     await seedCatalogSavedViews(tx, { ensureTypeDefaultView }, CONTRACT_SAVED_VIEWS, refs);
-    expect(ensureTypeDefaultView).toHaveBeenCalledTimes(1);
+    expect(ensureTypeDefaultView).toHaveBeenCalledTimes(2);
 
     const patchTransitionFormAndSteps = vi.fn(async () => undefined);
     const createAction = vi.fn(async () => undefined);

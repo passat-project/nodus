@@ -24,6 +24,7 @@ import {
 } from '../../../shared/views/list-ext/list-ext-predicates.js';
 import { predicatesToFilterState } from '../../../shared/views/list-ext/predicates-to-filter-state.js';
 import {
+  filledFieldOptions,
   groupFieldOptions,
   numericFieldOptions,
 } from '../../../shared/views/list-ext/list-field-options.js';
@@ -87,14 +88,21 @@ export function ProjectViewTab({
       view.entity === 'folder' ? (nodeKinds ?? []).flatMap((k) => k.indicators ?? []) : undefined,
     [view.entity, nodeKinds],
   );
+  const ancestorKindIds = useMemo(
+    () =>
+      view.entity === 'folder'
+        ? new Set((nodeKinds ?? []).filter((k) => k.archivedAt === null).map((k) => k.id))
+        : undefined,
+    [view.entity, nodeKinds],
+  );
   const indicatorCfDefs = useMemo(
     () => [...(taskDefsForInd ?? []), ...(regDefsForInd ?? [])],
     [taskDefsForInd, regDefsForInd],
   );
   const definitionList = useMemo(() => definitions ?? [], [definitions]);
   const saved = useMemo(
-    () => sanitizeSavedViewExt(view, definitionList, folderIndicators),
-    [view, definitionList, folderIndicators],
+    () => sanitizeSavedViewExt(view, definitionList, folderIndicators, ancestorKindIds),
+    [view, definitionList, folderIndicators, ancestorKindIds],
   );
   const toolbar = useListToolbar(viewKey, view.entity === 'task' ? taskBuiltinPresets : []);
   const ext = useListExt();
@@ -103,13 +111,20 @@ export function ProjectViewTab({
   const savedRef = useRef(saved);
   savedRef.current = saved;
   const viewFilterRef = useRef(
-    splitViewFilter(saved.filter, definitionList, folderIndicators, indicatorCfDefs),
+    splitViewFilter(
+      saved.filter,
+      definitionList,
+      folderIndicators,
+      indicatorCfDefs,
+      ancestorKindIds,
+    ),
   );
   viewFilterRef.current = splitViewFilter(
     saved.filter,
     definitionList,
     folderIndicators,
     indicatorCfDefs,
+    ancestorKindIds,
   );
   const savedSettingsKey = JSON.stringify([
     saved.filter,
@@ -118,12 +133,17 @@ export function ProjectViewTab({
     saved.totals,
     saved.columns.map((column) => column.field),
   ]);
-  const applyKey = `${view.id}|${savedSettingsKey}|${definitionList.map((d) => d.id).join(',')}|${(folderIndicators ?? []).map((i) => i.id).join(',')}`;
+  const ancestorKey = ancestorKindIds ? [...ancestorKindIds].join(',') : '';
+  const applyKey = `${view.id}|${savedSettingsKey}|${definitionList.map((d) => d.id).join(',')}|${(folderIndicators ?? []).map((i) => i.id).join(',')}|${ancestorKey}`;
   const fields = useFieldsOf(view.entity === 'registry_row' ? 'task' : view.entity);
   const fieldsRef = useRef(fields);
   fieldsRef.current = fields;
   useEffect(() => {
-    toolbar.setFilters(predicatesToFilterState(viewFilterRef.current.panel));
+    toolbar.setFilters(
+      predicatesToFilterState(viewFilterRef.current.panel, {
+        includeKind: view.entity === 'folder',
+      }),
+    );
     ext.applyViewExt(savedRef.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- применение вида
   }, [applyKey]);
@@ -139,14 +159,28 @@ export function ProjectViewTab({
     else store.resetView(viewKey);
   }, [applyKey, viewKey]);
 
-  const defs = useFilterDefsOfEntity(view.entity);
+  const defs = useFilterDefsOfEntity(view.entity, projectId);
   const split = useMemo(
-    () => splitAttributeFilter(toolbar.filters, definitionList, folderIndicators, indicatorCfDefs),
-    [toolbar.filters, definitionList, folderIndicators, indicatorCfDefs],
+    () =>
+      splitAttributeFilter(
+        toolbar.filters,
+        definitionList,
+        folderIndicators,
+        indicatorCfDefs,
+        ancestorKindIds,
+      ),
+    [toolbar.filters, definitionList, folderIndicators, indicatorCfDefs, ancestorKindIds],
   );
   const viewFilter = useMemo(
-    () => splitViewFilter(saved.filter, definitionList, folderIndicators, indicatorCfDefs),
-    [saved.filter, definitionList, folderIndicators, indicatorCfDefs],
+    () =>
+      splitViewFilter(
+        saved.filter,
+        definitionList,
+        folderIndicators,
+        indicatorCfDefs,
+        ancestorKindIds,
+      ),
+    [saved.filter, definitionList, folderIndicators, indicatorCfDefs, ancestorKindIds],
   );
   const basePredicates = viewFilter.base;
   const persistedFilter = useMemo(
@@ -158,16 +192,26 @@ export function ProjectViewTab({
           definitionList,
           folderIndicators,
           indicatorCfDefs,
+          ancestorKindIds,
         ),
       ].slice(0, 10),
-    [basePredicates, toolbar.filters, definitionList, folderIndicators, indicatorCfDefs],
+    [
+      basePredicates,
+      toolbar.filters,
+      definitionList,
+      folderIndicators,
+      indicatorCfDefs,
+      ancestorKindIds,
+    ],
   );
   const filterPredicates = persistedFilter;
   const dirty =
     settingsKeyOf(persistedFilter, ext.sort, ext.group, ext.totals) !==
     settingsKeyOf(saved.filter, saved.sort, saved.group, saved.totals);
   const resetChanges = () => {
-    toolbar.setFilters(predicatesToFilterState(viewFilter.panel));
+    toolbar.setFilters(
+      predicatesToFilterState(viewFilter.panel, { includeKind: view.entity === 'folder' }),
+    );
     ext.applyViewExt(saved);
   };
   const clientDefs = useMemo(
@@ -181,12 +225,16 @@ export function ProjectViewTab({
   );
 
   const groupFields = useMemo(
-    () => groupFieldOptions(view.entity, definitionList, folderIndicators),
-    [view.entity, definitionList, folderIndicators],
+    () => groupFieldOptions(view.entity, definitionList, folderIndicators, nodeKinds),
+    [view.entity, definitionList, folderIndicators, nodeKinds],
   );
   const numericFields = useMemo(
     () => numericFieldOptions(view.entity, definitionList, folderIndicators),
     [view.entity, definitionList, folderIndicators],
+  );
+  const filledFields = useMemo(
+    () => filledFieldOptions(view.entity, definitionList, folderIndicators, nodeKinds),
+    [view.entity, definitionList, folderIndicators, nodeKinds],
   );
   const exportCsv = useListExportAction();
   // Удаление списка — в его же панели (в меню «+» только видимость вкладок):
@@ -273,6 +321,7 @@ export function ProjectViewTab({
                 state={ext}
                 groupFields={groupFields}
                 numericFields={numericFields}
+                filledFields={filledFields}
               />
             ),
             onExportCsv: () =>

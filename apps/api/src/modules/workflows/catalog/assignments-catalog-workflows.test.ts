@@ -117,7 +117,12 @@ describe('Маршруты #638 и устойчивость каталога (AD
     );
 
     expect(ptSeeder.seedCatalogProjectType).not.toHaveBeenCalled();
-    expect(svSeeder.ensureTypeDefaultView).not.toHaveBeenCalled();
+    // «Сметы» (зависит от `@type:estimate`) пропущены с предупреждением, а «Пульс» (ссылки на статические виды папок) засеян.
+    expect(svSeeder.ensureTypeDefaultView).toHaveBeenCalledTimes(1);
+    expect(svSeeder.ensureTypeDefaultView).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ entity: 'folder', name: 'Пульс' }),
+    );
     expect(logger.warn).toHaveBeenCalledTimes(2);
   });
 });

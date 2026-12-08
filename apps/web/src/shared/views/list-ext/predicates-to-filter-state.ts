@@ -1,5 +1,5 @@
 import type { ConditionFieldOp, ListFilter } from '@nodus/contracts';
-import { customFieldIdOfKey, indicatorIdOfKey } from '@nodus/contracts';
+import { ancestorKindIdOfKey, customFieldIdOfKey, indicatorIdOfKey } from '@nodus/contracts';
 
 import type { FilterState } from '../list-filters.js';
 
@@ -19,7 +19,12 @@ interface FieldParts {
   to?: unknown;
 }
 
-export function predicatesToFilterState(filter: ListFilter): FilterState {
+export function predicatesToFilterState(
+  filter: ListFilter,
+  options?: {
+    /** Переводить ли `type_is` в поле фильтра `kind` (только списки папок, #469). */ includeKind?: boolean;
+  },
+): FilterState {
   const parts = new Map<string, FieldParts>();
   const state: FilterState = {};
   for (const predicate of filter) {
@@ -29,6 +34,10 @@ export function predicatesToFilterState(filter: ListFilter): FilterState {
     }
     if (predicate.kind === 'system_state') {
       state.systemState = predicate.state;
+      continue;
+    }
+    if (predicate.kind === 'type_is' && options?.includeKind) {
+      state.kind = predicate.typeId;
       continue;
     }
     if (predicate.kind !== 'field') continue;
@@ -48,7 +57,13 @@ export function predicatesToFilterState(filter: ListFilter): FilterState {
     parts.set(predicate.field, current);
   }
   for (const [field, part] of parts) {
-    if (customFieldIdOfKey(field) === null && indicatorIdOfKey(field) === null) continue;
+    if (
+      customFieldIdOfKey(field) === null &&
+      indicatorIdOfKey(field) === null &&
+      ancestorKindIdOfKey(field) === null
+    ) {
+      continue;
+    }
     if (part.from !== undefined || part.to !== undefined) {
       const range: { from?: unknown; to?: unknown } = {};
       if (part.from !== undefined) range.from = part.from;

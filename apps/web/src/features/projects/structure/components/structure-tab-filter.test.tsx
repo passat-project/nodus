@@ -63,7 +63,7 @@ function kind(
   icon: NodeKind['icon'],
   color: NodeKind['color'],
 ): NodeKind {
-  return { id, name, icon, color, archivedAt: null, form: { fields: [] }, capabilities: [] };
+  return { id, name, icon, color, archivedAt: null, form: { fields: [] } };
 }
 
 const BUILDING = kind(

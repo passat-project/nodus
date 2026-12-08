@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { CustomFieldDefinition } from '@nodus/contracts';
-import { listSystemFieldLabel, listsStrings } from '@nodus/contracts';
+import { ancestorKindIdOfKey, listSystemFieldLabel, listsStrings } from '@nodus/contracts';
 
 import { useActiveUsersList } from '../../api/users-list.js';
 import { useProjectsList } from '../../api/projects-list.js';
@@ -44,7 +44,14 @@ export function useGroupKeyLabeler(
     for (const kind of kinds ?? []) names.set(kind.id, kind.name);
     if (rowNames) for (const [id, name] of rowNames) if (!names.has(id)) names.set(id, name);
     return (field: string, key: string | number | null): string => {
-      if (key === null) return '';
+      if (key === null) {
+        const ancKindId = ancestorKindIdOfKey(field);
+        if (ancKindId !== null) {
+          const kindName = kinds?.find((k) => k.id === ancKindId)?.name;
+          if (kindName) return listsStrings.panel.groupWithoutKind.replace('{kind}', kindName);
+        }
+        return '';
+      }
       const raw = String(key);
       if (names.has(raw)) return names.get(raw)!;
       const definition = definitions ? definitionOfField(definitions, field) : undefined;

@@ -2,7 +2,6 @@ import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   ErrorCode,
   PROJECT_EVENTS,
-  normalizeNodeKindCapabilities,
   type NodeKind,
   type NodeKindCreateBody,
   type NodeKindForm,
@@ -94,13 +93,11 @@ export class NodeKindsService {
         name: dto.name,
         icon: dto.icon,
         color: dto.color,
-        // Копия работает как оригинал: форма, возможности, показатели и действия
-        // едут вместе (#857, #865); возможности уже нормализованы чтением DTO.
+        // Копия работает как оригинал: форма, показатели и действия едут вместе (#857, #865).
         ...(source
           ? {
               config: {
                 form: structuredClone(source.form),
-                capabilities: [...source.capabilities],
                 indicators: structuredClone(source.indicators ?? []),
                 actions: structuredClone(source.actions ?? []),
                 titleFormula: source.titleFormula ?? null,
@@ -123,7 +120,7 @@ export class NodeKindsService {
         created.id,
         'created',
         source
-          ? ['name', 'icon', 'color', 'form', 'capabilities', 'indicators', 'actions']
+          ? ['name', 'icon', 'color', 'form', 'indicators', 'actions']
           : ['name', 'icon', 'color'],
         actorId,
       );
@@ -198,7 +195,6 @@ export class NodeKindsService {
 
       const configChanged =
         dto.form !== undefined ||
-        dto.capabilities !== undefined ||
         dto.indicators !== undefined ||
         dto.actions !== undefined ||
         dto.titleFormula !== undefined;
@@ -211,10 +207,6 @@ export class NodeKindsService {
           ? {
               config: {
                 form: dto.form ?? current.form,
-                capabilities:
-                  dto.capabilities !== undefined
-                    ? normalizeNodeKindCapabilities(dto.capabilities)
-                    : current.capabilities,
                 indicators: dto.indicators ?? current.indicators ?? [],
                 actions: dto.actions ?? current.actions ?? [],
                 titleFormula:

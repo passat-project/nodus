@@ -29,7 +29,7 @@ describe('Виды папок как настраиваемые типы (#556)'
     await f.cleanup();
   });
 
-  it('посев: «Комплект» — «Код» и «Марка» обязательны, три возможности', async () => {
+  it('посев: «Комплект» — «Код» и «Марка» обязательны, без устаревшего capabilities', async () => {
     const set = (await f.kinds()).find((kind) => kind.name === 'Комплект');
     expect(set, 'посевной «Комплект» в миграции Б').toBeTruthy();
     expect(set!.form.fields).toHaveLength(2);
@@ -42,15 +42,14 @@ describe('Виды папок как настраиваемые типы (#556)'
       formSlots(set!.form).find((slot) => slot.fieldId === SYSTEM_FIELD_IDS.nodeCode)?.state,
     ).toBe('required');
     expect(markSlot?.state).toBe('required');
-    expect(set!.capabilities).toEqual(['pulse_row']);
+    expect('capabilities' in (set as Record<string, unknown>)).toBe(false);
 
     const mark = (await f.definitions()).find((field) => field.id === markSlot!.fieldId);
     expect(mark?.name).toBe('Марка');
     expect(mark?.type).toBe('enum');
   });
 
-  it('конфигурация вида: возможности в порядке enum, чужой атрибут — 422', async () => {
-    expect(f.kindB.capabilities).toEqual(['pulse_row']);
+  it('конфигурация вида: форма и чужой атрибут — 422', async () => {
     expect(
       formSlots(f.kindA.form).find((slot) => slot.fieldId === SYSTEM_FIELD_IDS.nodeCode)?.state,
     ).toBe('optional');

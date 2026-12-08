@@ -1,4 +1,11 @@
-import { SYSTEM_FIELD_IDS, type ProjectTypeForm, type TransitionForm } from '@nodus/contracts';
+import {
+  ancestorFieldKey,
+  customFieldKey,
+  indicatorFieldKey,
+  SYSTEM_FIELD_IDS,
+  type ProjectTypeForm,
+  type TransitionForm,
+} from '@nodus/contracts';
 
 import type {
   CatalogProjectTypeDef,
@@ -13,21 +20,21 @@ import {
   CONTRACT_SEED_EXISTING_IDS as E,
 } from './system-catalog-assignments-ids.js';
 import { CONTRACT_SCHEME_TEMPLATE } from './system-catalog-contract-scheme.js';
-import { KIT_SEED_FIELD_IDS } from './system-catalog-kit-ids.js';
+import { KIT_SEED_FIELD_IDS, KIT_SEED_INDICATOR_IDS as KI } from './system-catalog-kit-ids.js';
 
 /**
- * Системный посев типа проекта «Договор», его маршрута и вкладки «Сметы»
- * (#468, #38, #638, ADR-0021 «засев один раз», ADR-0065):
+ * Системный посев типа проекта «Договор», его маршрута и вкладок «Пульс» / «Выдачи» / «Сметы»
+ * (#468, #38, #638, #469, ADR-0021 «засев один раз», ADR-0065):
  * - дерево папок: Стадия → Здание → Комплекты АР / КР / ИОС (по маркам СТБ 2255);
  * - широкая двухстраничная стартовая форма с элементом «Состав проекта»;
  * - 4 именованные роли (Ведущий АР/КР/ИОС, Сметный отдел);
  * - схема работ (`CONTRACT_SCHEME_TEMPLATE`);
- * - закреплённые вкладки «Выдачи» (реестр) и «Сметы» (сохранённый список);
+ * - закреплённые вкладки «Пульс» (папки «Комплект» по зданиям), «Выдачи» (реестр) и «Сметы» (список);
  * - патч маршрута «Договор»: форма с «Составом проекта» и шаг `create_folders_from_tree`
  *   на кнопке «В проектирование» и действии «Дополнить состав».
  */
 
-export const CONTRACT_PROJECT_TYPE_REVISION = 2;
+export const CONTRACT_PROJECT_TYPE_REVISION = 3;
 export const CONTRACT_WORKFLOW_REVISION = 2;
 
 const mark = (code: string) => `@dict_item:set-mark/${code}`;
@@ -119,7 +126,7 @@ const COMPOSITION_TRANSITION_FORM: TransitionForm = {
   sections: [{ kind: 'project_composition' }],
 };
 
-/** Системные сохранённые списки посева #638 (вкладка «Сметы»). */
+/** Системные сохранённые списки посева #638 / #469 (вкладки «Сметы» и «Пульс»). */
 export const CONTRACT_SAVED_VIEWS: readonly CatalogSavedViewDef[] = [
   {
     id: V.estimates,
@@ -143,6 +150,29 @@ export const CONTRACT_SAVED_VIEWS: readonly CatalogSavedViewDef[] = [
       { field: 'folder' },
       { field: 'project' },
       { field: 'deadline' },
+    ],
+  },
+  {
+    id: V.pulse,
+    name: 'Пульс',
+    entity: 'folder',
+    typeId: E.contractProjectType,
+    filter: [{ kind: 'type_is', typeId: E.kitNodeKind }],
+    sort: [],
+    group: { field: ancestorFieldKey(E.buildingNodeKind) },
+    totals: [
+      { fn: 'count' },
+      { fn: 'filled', field: indicatorFieldKey(KI.issued) },
+      { fn: 'sum', field: indicatorFieldKey(KI.totalHours) },
+    ],
+    columns: [
+      { field: 'name' },
+      { field: customFieldKey(E.markaField) },
+      { field: indicatorFieldKey(KI.mainWork) },
+      { field: indicatorFieldKey(KI.issued) },
+      { field: indicatorFieldKey(KI.lastWaybill) },
+      { field: indicatorFieldKey(KI.currentFile) },
+      { field: indicatorFieldKey(KI.totalHours) },
     ],
   },
 ];
@@ -223,6 +253,11 @@ export const CONTRACT_PROJECT_TYPES: readonly CatalogProjectTypeDef[] = [
     ],
     scheme: CONTRACT_SCHEME_TEMPLATE,
     defaultTabs: [
+      {
+        id: 'contract-pulse',
+        title: 'Пульс',
+        source: { kind: 'saved_view', viewId: V.pulse, scope: 'project' },
+      },
       {
         id: 'contract-assignment-issues',
         title: 'Выдачи',

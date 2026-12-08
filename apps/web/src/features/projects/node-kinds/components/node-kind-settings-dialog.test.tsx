@@ -17,7 +17,6 @@ vi.mock('../api/node-kinds-api.js', () => ({
 import { useArchiveNodeKind, useUpdateNodeKind } from '../api/node-kinds-api.js';
 import { NodeKindSettingsDialog } from './node-kind-settings-dialog.js';
 
-const CAPABILITIES = ui.nodeKinds.panel.settingsSections.capabilities;
 /** Идёт ли `a` в документе раньше `b` (jsdom не раскладывает — порядок = DOM). */
 const precedes = (a: Element, b: Element): boolean =>
   Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -29,7 +28,6 @@ const KIND = (patch: Partial<NodeKind> = {}) =>
     color: 'blue',
     archivedAt: null,
     form: { fields: [] },
-    capabilities: [],
     ...patch,
   }) as unknown as NodeKind;
 
@@ -57,14 +55,8 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-/** Тумблер строки «Возможности»: name у переключателя нет — ищем по строке. */
-function capabilitySwitch(title: string): HTMLElement {
-  const row = screen.getByText(title).closest('label')!;
-  return row.querySelector('[role="switch"]')!;
-}
-
-describe('окно настроек типа папки — компактное, без разделов (#857, ревизия UI v3)', () => {
-  it('одна колонка: название, значок, цвет, затем «Возможности»; навигации по разделам нет', () => {
+describe('окно настроек типа папки — компактное, без разделов (#857, ревизия UI v3, #469)', () => {
+  it('одна колонка: название, значок, цвет; навигации по разделам и пустой секции «Возможности» нет', () => {
     setup();
     const dialog = screen.getByRole('dialog');
     expect(dialog.textContent).toContain(`${ui.common.typeSettings.title.folder} · Комплект`);
@@ -73,13 +65,9 @@ describe('окно настроек типа папки — компактное
     expect(within(dialog).queryByRole('tab')).toBeNull();
     const name = screen.getByLabelText(ui.nodeKinds.panel.name);
     const color = screen.getByRole('radiogroup', { name: ui.nodeKinds.panel.color });
-    const capabilities = screen.getByText(CAPABILITIES);
-    const pulse = screen.getByText(ui.nodeKinds.capabilities.pulse_row.title);
-    expect([
-      precedes(name, color),
-      precedes(color, capabilities),
-      precedes(capabilities, pulse),
-    ]).toEqual([true, true, true]);
+    expect(precedes(name, color)).toBe(true);
+    // Секция «Возможности» удалена вместе с последним флажком pulse_row (#469).
+    expect(within(dialog).queryByRole('switch')).toBeNull();
   });
 
   it('имя, значок и цвет сохраняются сразу', async () => {
@@ -106,20 +94,6 @@ describe('окно настроек типа папки — компактное
       ),
     );
     expect(api.update).toHaveBeenCalledWith({ id: 'k1', color: 'green' });
-  });
-
-  it('возможности вида папки — тумблер пишет нормализованный список', () => {
-    setup();
-    const pulse = capabilitySwitch(ui.nodeKinds.capabilities.pulse_row.title);
-    expect(pulse.getAttribute('aria-checked')).toBe('false');
-    fireEvent.click(pulse);
-    expect(api.update).toHaveBeenCalledWith({ id: 'k1', capabilities: ['pulse_row'] });
-
-    // Включённая возможность снимается из списка.
-    cleanup();
-    setup({ patch: { capabilities: ['pulse_row'] } });
-    fireEvent.click(capabilitySwitch(ui.nodeKinds.capabilities.pulse_row.title));
-    expect(api.update).toHaveBeenCalledWith({ id: 'k1', capabilities: [] });
   });
 
   it('архивация закрывает окно через onSuccess и просит хост снять карточку типа', async () => {
@@ -163,10 +137,6 @@ describe('окно настроек типа папки — компактное
         .getAllByRole('radio')
         .every((radio) => radio.hasAttribute('disabled')),
     ).toBe(true);
-    const pulse = capabilitySwitch(ui.nodeKinds.capabilities.pulse_row.title);
-    expect(pulse.hasAttribute('disabled') || pulse.getAttribute('data-disabled') !== null).toBe(
-      true,
-    );
     expect(screen.queryByRole('button', { name: ui.common.typeSettings.archive })).toBeNull();
     expect(screen.queryByRole('button', { name: ui.common.typeSettings.restore })).toBeNull();
   });

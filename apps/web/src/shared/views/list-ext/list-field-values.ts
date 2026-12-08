@@ -7,7 +7,7 @@ import type {
   RegistryRow,
   TaskListItem,
 } from '@nodus/contracts';
-import { customFieldIdOfKey } from '@nodus/contracts';
+import { ancestorKindIdOfKey, customFieldIdOfKey } from '@nodus/contracts';
 
 import type { ListRowValueExtractor } from './list-ext-query.js';
 
@@ -119,6 +119,8 @@ export const folderRowValue: ListRowValueExtractor<FolderListItem> = (folder, fi
     case 'createdAt':
       return folder.createdAt;
     default: {
+      const ancKindId = ancestorKindIdOfKey(field);
+      if (ancKindId !== null) return folder.ancestors?.[ancKindId]?.id ?? null;
       if (field.startsWith('ind.')) {
         const indId = field.slice(4);
         const v = folder.indicatorValues?.[indId]?.v;

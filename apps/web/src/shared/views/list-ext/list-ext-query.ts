@@ -46,7 +46,9 @@ export function applyExtParams(params: URLSearchParams, ext: ListExtParams): URL
  *  (численные агрегаты UI, «Постановщик», «Обновлено» — клиентские оси). */
 export function listFieldOfColumn(entityId: string, entity: ListEntity): string | null {
   if (entityId.startsWith('cf.')) return entityId;
-  if (entity === 'folder' && entityId.startsWith('ind.')) return entityId;
+  if (entity === 'folder' && (entityId.startsWith('ind.') || entityId.startsWith('ancestor.'))) {
+    return entityId;
+  }
   const allowed = LIST_SYSTEM_FIELDS_BY_ENTITY[entity] as readonly string[];
   return allowed.includes(entityId) ? entityId : null;
 }

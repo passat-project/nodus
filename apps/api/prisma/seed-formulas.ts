@@ -290,15 +290,17 @@ export async function seedFormulaWorld(
         [marka.id]: markId,
       }),
     };
+    // Валидный ключ fractional-index (без завершающего '0', иначе keyBetween(null, 'a0') падает с 500).
+    const validStageOrder = `a${index + 1}`;
     await prisma.task.upsert({
       where: { id: task.id },
-      update: demo,
+      update: { ...demo, stageOrder: validStageOrder },
       create: {
         id: task.id,
         ...demo,
         stageId: route.stageIds.initial,
         systemState: 'backlog',
-        stageOrder: `a${index}`,
+        stageOrder: validStageOrder,
         priority: 'normal',
         creatorId: admin.id,
         assigneeId: admin.id,

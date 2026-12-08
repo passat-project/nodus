@@ -29,6 +29,7 @@ import { useLetterFilterDefs } from '../../../shared/views/letter-filter-fields.
 import { useTaskFilterDefs } from '../../../shared/views/task-filter-fields.js';
 import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
+import { useProjectStructure } from '../../../shared/api/project-structure.js';
 import { useProjectTaskPages } from '../api/projects-api.js';
 import { useProjectFolderPages } from '../api/project-folders-api.js';
 
@@ -202,7 +203,19 @@ export function ProjectViewFoldersTable({
   const rows = useFilteredList(items, filter);
   const fields = useFolderTableFields();
   const { data: definitions } = useCustomFieldDefinitions('node');
-  const labeler = useGroupKeyLabeler('folder', definitions);
+  const { data: structure } = useProjectStructure(projectId);
+  /** Имена родительских папок проекта для заголовков групп `ancestor.<kindId>` (#469). */
+  const ancestorRowNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const node of structure?.nodes ?? []) names.set(node.id, node.name);
+    for (const item of items) {
+      for (const anc of Object.values(item.ancestors ?? {})) {
+        if (!names.has(anc.id)) names.set(anc.id, anc.name);
+      }
+    }
+    return names;
+  }, [structure, items]);
+  const labeler = useGroupKeyLabeler('folder', definitions, { rowNames: ancestorRowNames });
   // Папка без карточки-слайдера: свойства живут в дереве структуры — клик по
   // строке вкладки-списка ничего не открывает (список читает папки).
   const noopOpen = () => undefined;
@@ -218,6 +231,8 @@ export function ProjectViewFoldersTable({
       isFetchingNextPage={query.isFetchingNextPage}
       onLoadMore={() => void query.fetchNextPage()}
       onOpenRow={noopOpen}
+      emptyTitle={listsStrings.panel.folderListEmptyTitle}
+      emptyDescription={listsStrings.panel.folderListEmptyHint}
       label={listsStrings.listEntityLabels.folder}
       ext={{
         serverSort,

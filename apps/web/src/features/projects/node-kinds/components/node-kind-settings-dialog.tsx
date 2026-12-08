@@ -11,7 +11,6 @@ import { ArchiveWithUsageDialog } from '../../../../shared/ui/scheme-usage-warni
 import { SettingsCompactDialog } from '../../../../shared/ui/settings-compact-dialog.js';
 import { TypeIdentityFields } from '../../../../shared/ui/type-identity-fields.js';
 import { useArchiveNodeKind, useUpdateNodeKind } from '../api/node-kinds-api.js';
-import { NodeKindCapabilitiesSection } from './node-kind-capabilities-section.js';
 
 /** Варианты значка типа папки: ключи реестра с русскими именами. */
 const ICON_OPTIONS = NODE_KIND_ICON_KEYS.map((icon) => ({
@@ -106,13 +105,6 @@ export function NodeKindSettingsDialog({
             className="h-8 font-mono text-xs"
           />
           <p className="text-[11px] text-muted-foreground">{ui.nodeKinds.panel.titleFormulaHint}</p>
-        </PanelField>
-        <PanelField label={ui.nodeKinds.panel.settingsSections.capabilities}>
-          <NodeKindCapabilitiesSection
-            kind={kind}
-            canSetup={canSetup}
-            onToggle={(capabilities) => update.mutate({ id: kind.id, capabilities })}
-          />
         </PanelField>
       </SettingsCompactDialog>
       <ArchiveWithUsageDialog

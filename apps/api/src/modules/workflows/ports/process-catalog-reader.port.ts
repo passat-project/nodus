@@ -111,6 +111,9 @@ export interface ProcessCatalogReader {
    *  не утекали в общие хранимые ячейки открытых проектов. */
   restrictedTaskTypeIds?(): Promise<string[]>;
 
+  /** Все типы задач (включая архивные) с ограниченной видимостью ИЛИ ограниченным `access.view` (#469). */
+  nonPublicTaskTypeIds?(): Promise<string[]>;
+
   /** Виден ли тип процесса пользователю по настройке `config.access.view` (#432/#437). */
   isTypeVisibleFor?(typeId: string, userId: string): Promise<boolean>;
 

@@ -2,7 +2,7 @@
 import { memo, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { Checkbox } from '@nodus/ui/components/checkbox';
-import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
+import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
 import {
   ui,
   type ListGroupBucket,
@@ -208,6 +208,7 @@ export function DataTable<T>({
   actions,
   rowMenu,
   emptyTitle = ui.common.empty,
+  emptyDescription,
   label,
   selectable = true,
   selection: externalSelection,
@@ -233,6 +234,8 @@ export function DataTable<T>({
   /** Пункты контекстного меню строки («шашка» в ведущей ячейке). */
   rowMenu?: (row: T) => RowMenuItem[];
   emptyTitle?: string;
+  /** Пояснение под заголовком пустого состояния (опционально, #469). */
+  emptyDescription?: string;
   /** Доступное имя таблицы — название списка. Без него имя — `emptyTitle`
    *  (у отфильтрованного списка «Ничего не найдено» звучало бы названием). */
   label?: string;
@@ -343,6 +346,7 @@ export function DataTable<T>({
       <div className="flex h-full items-center justify-center">
         <Empty>
           <EmptyTitle>{emptyTitle}</EmptyTitle>
+          {emptyDescription ? <EmptyDescription>{emptyDescription}</EmptyDescription> : null}
         </Empty>
       </div>
     );
@@ -423,7 +427,7 @@ export function DataTable<T>({
                   <GroupHeaderRow
                     label={
                       group.key === null
-                        ? ui.lists.panel.groupWithoutValue
+                        ? ext!.groups!.labelOf(null) || ui.lists.panel.groupWithoutValue
                         : ext!.groups!.labelOf(group.key)
                     }
                     group={group.bucket}

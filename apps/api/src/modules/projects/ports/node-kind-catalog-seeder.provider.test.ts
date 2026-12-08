@@ -17,7 +17,6 @@ describe('NodeKindCatalogSeederProvider (ADR-0021 «засев один раз»
           id: KIND_ID,
           config: {
             form: { fields: [{ fieldId: FIELD_ID, state: 'required' }] },
-            capabilities: ['pulse_row'],
           },
           customizedAt: null,
           catalogRevision: 0,
@@ -55,7 +54,6 @@ describe('NodeKindCatalogSeederProvider (ADR-0021 «засев один раз»
         catalogRevision: 2,
         config: expect.objectContaining({
           titleFormula: '{name}',
-          capabilities: ['pulse_row'],
         }),
       }),
     );

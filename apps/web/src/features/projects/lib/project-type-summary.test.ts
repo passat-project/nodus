@@ -22,7 +22,6 @@ function kind(overrides: Partial<NodeKind> = {}): NodeKind {
     color: 'blue',
     archivedAt: null,
     form: { fields: [] },
-    capabilities: [],
     ...overrides,
   };
 }

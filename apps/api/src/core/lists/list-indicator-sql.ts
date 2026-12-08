@@ -72,7 +72,7 @@ export function indicatorFieldSql(indColumn: Prisma.Sql, def: ListIndicatorDef):
 }
 
 /** Заполнено ли значение показателя (`v` не null, не пустая строка). */
-function indicatorFilledSql(indColumn: Prisma.Sql, indicatorId: string): Prisma.Sql {
+export function indicatorFilledSql(indColumn: Prisma.Sql, indicatorId: string): Prisma.Sql {
   const v = Prisma.sql`(${indColumn} -> ${indicatorId} -> 'v')`;
   return Prisma.sql`(CASE jsonb_typeof(${v})
     WHEN 'string' THEN (btrim(${v} #>> '{}') <> '' AND (${v} #>> '{}') !~ ${DASH_MARKER})

@@ -182,7 +182,6 @@ export async function setupNodeKindsFixture(): Promise<NodeKindsFixture> {
         { fieldId: fixture.textField, state: 'required' },
       ],
     },
-    capabilities: ['pulse_row'],
   });
   fixture.kindB = await fixture.createKind(`Проба 556 вид Б ${fx.fx.runId}`, {
     form: {
@@ -192,7 +191,6 @@ export async function setupNodeKindsFixture(): Promise<NodeKindsFixture> {
         { fieldId: fixture.userField, state: 'optional' },
       ],
     },
-    capabilities: ['pulse_row'],
   });
   return fixture;
 }

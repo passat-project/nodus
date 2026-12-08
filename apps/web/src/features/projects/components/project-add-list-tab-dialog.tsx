@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ListTodo, Mail, FolderTree } from 'lucide-react';
 import type { ListEntity, SavedView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -15,20 +14,10 @@ import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { useNodeKinds } from '../../../shared/api/node-kinds.js';
-import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { ModeChoices } from '../../../shared/ui/panel/panel-kit.js';
 import { FilterFieldControl } from '../../../shared/views/filter-field-control.js';
 import { FilterPanelExtSections } from '../../../shared/views/filter-panel-ext.js';
-import type {
-  FilterFieldDef,
-  FilterState,
-  FilterValue,
-} from '../../../shared/views/list-filters.js';
-import {
-  groupFieldOptions,
-  numericFieldOptions,
-} from '../../../shared/views/list-ext/list-field-options.js';
+import type { FilterFieldDef } from '../../../shared/views/list-filters.js';
 import {
   isPersistableFilterField,
   persistablePredicates,
@@ -40,44 +29,12 @@ import {
   useCreateSavedView,
   useUpdateSavedView,
 } from '../../../shared/views/list-ext/saved-views-api.js';
-import type { FilterPreset } from '../../../shared/views/use-list-toolbar.js';
+import {
+  LIST_TAB_ENTITY_CHOICES,
+  useEphemeralFilters,
+  useListTabDialogOptions,
+} from '../lib/use-list-tab-dialog-options.js';
 import { useFilterDefsOfEntity } from '../lib/view-tab-filter-defs.js';
-
-const ENTITY_CHOICES: { entity: ListEntity; label: string; icon: typeof ListTodo }[] = [
-  { entity: 'task', label: ui.lists.tabs.entityTask, icon: ListTodo },
-  { entity: 'letter', label: ui.lists.tabs.entityLetter, icon: Mail },
-  { entity: 'folder', label: ui.lists.tabs.entityFolder, icon: FolderTree },
-];
-
-/** Сеансовый (не persisted) набор фильтров диалога: та же форма, что у
- *  ListToolbarState — панель фильтра работает без изменений. */
-function useEphemeralFilters() {
-  const [filters, setFilters] = useState<FilterState>({});
-  const setFilter = (id: string, value: FilterValue) => {
-    setFilters((prev) => {
-      const next = { ...prev };
-      if (value === undefined || value === '') delete next[id];
-      else next[id] = value;
-      return next;
-    });
-  };
-  return {
-    toolbar: {
-      query: '',
-      setQuery: () => undefined,
-      filters,
-      setFilter,
-      setFilters: (state: FilterState) => setFilters({ ...state }),
-      resetAll: () => setFilters({}),
-      presets: [] as FilterPreset[],
-      pinnedId: undefined,
-      savePreset: () => undefined,
-      deletePreset: () => undefined,
-      togglePin: () => undefined,
-    },
-    filters,
-  };
-}
 
 /**
  * Окно вкладки-списка проекта (#435): создание («+» полосы вкладок →
@@ -114,45 +71,48 @@ export function ProjectAddListTabDialog({
   );
   const { toolbar } = useEphemeralFilters();
   const ext = useListExt();
-  const defs = useFilterDefsOfEntity(entity);
-  const { data: definitions } = useCustomFieldDefinitions(
-    entity === 'folder' ? 'node' : entity === 'registry_row' ? 'registry' : entity,
-  );
-  const definitionList = useMemo(() => definitions ?? [], [definitions]);
-  const { data: nodeKinds } = useNodeKinds();
-  const folderIndicators = useMemo(
-    () => (entity === 'folder' ? (nodeKinds ?? []).flatMap((k) => k.indicators ?? []) : undefined),
-    [entity, nodeKinds],
-  );
-  const groupFields = useMemo(
-    () => groupFieldOptions(entity, definitionList, folderIndicators),
-    [entity, definitionList, folderIndicators],
-  );
-  const numericFields = useMemo(
-    () => numericFieldOptions(entity, definitionList, folderIndicators),
-    [entity, definitionList, folderIndicators],
-  );
+  const defs = useFilterDefsOfEntity(entity, projectId);
+  const {
+    ready: definitionsReady,
+    definitionList,
+    folderIndicators,
+    ancestorKindIds,
+    indicatorCfDefs,
+    groupFields,
+    numericFields,
+    filledFields,
+  } = useListTabDialogOptions(entity);
   const createView = useCreateSavedView();
   const updateView = useUpdateSavedView();
-  // Сохраняется только то, что вид умеет хранить (атрибуты, стадия,
-  // состояние): прочие поля журнала окно не показывает — иначе условие
-  // «Ответственный» молча терялось бы при сохранении.
+  // Сохраняется только то, что вид умеет хранить (атрибуты, показатели, предки,
+  // вид папки, стадия, состояние): прочие поля журнала окно не показывает.
   const predicates = useMemo(
-    () => persistablePredicates(toolbar.filters, definitionList),
-    [toolbar.filters, definitionList],
+    () =>
+      persistablePredicates(
+        toolbar.filters,
+        definitionList,
+        folderIndicators,
+        indicatorCfDefs,
+        ancestorKindIds,
+      ),
+    [toolbar.filters, definitionList, folderIndicators, indicatorCfDefs, ancestorKindIds],
   );
 
   // Правка: подставить настройки существующего списка (условия в форму
   // панели, сортировку/группировку/итоги — в состояние расширения).
-  // Панель — только из условий, которые она выражает без потерь; остальное
-  // (тип записи, деньги, ne/filled…) остаётся базой и сохраняется как есть
-  // (`splitViewFilter`, #1076). Ждём реестр атрибутов: без него условия по
-  // атрибутам не перевести, и они ушли бы в базу недоступными для правки.
-  const definitionsReady = definitions !== undefined;
   useEffect(() => {
     if (!open || !editView || !definitionsReady) return;
     toolbar.setFilters(
-      predicatesToFilterState(splitViewFilter(editView.filter, definitionList).panel),
+      predicatesToFilterState(
+        splitViewFilter(
+          editView.filter,
+          definitionList,
+          folderIndicators,
+          indicatorCfDefs,
+          ancestorKindIds,
+        ).panel,
+        { includeKind: entity === 'folder' },
+      ),
     );
     ext.applyViewExt(editView);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- подстановка при открытии
@@ -181,10 +141,16 @@ export function ProjectAddListTabDialog({
           id: editView.id,
           body: {
             name: trimmed,
-            filter: [...splitViewFilter(editView.filter, definitionList).base, ...predicates].slice(
-              0,
-              10,
-            ),
+            filter: [
+              ...splitViewFilter(
+                editView.filter,
+                definitionList,
+                folderIndicators,
+                indicatorCfDefs,
+                ancestorKindIds,
+              ).base,
+              ...predicates,
+            ].slice(0, 10),
             sort: ext.sort,
             group: ext.group ?? null,
             totals: ext.totals,
@@ -261,7 +227,7 @@ export function ProjectAddListTabDialog({
             <div className="flex min-w-0 flex-col gap-1.5">
               <span className="text-[13px] text-muted-foreground">{t.whatToShow}</span>
               <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={t.whatToShow}>
-                {ENTITY_CHOICES.map((choice) => (
+                {LIST_TAB_ENTITY_CHOICES.map((choice) => (
                   <button
                     key={choice.entity}
                     type="button"
@@ -304,6 +270,7 @@ export function ProjectAddListTabDialog({
               state={ext}
               groupFields={groupFields}
               numericFields={numericFields}
+              filledFields={filledFields}
             />
           </section>
 

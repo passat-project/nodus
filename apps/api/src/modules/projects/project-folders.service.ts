@@ -1,7 +1,10 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
+  ErrorCode,
   SYSTEM_FIELD_IDS,
   type AuthUser,
+  type CustomFieldRef,
+  type CustomFieldValue,
   type FolderListItem,
   type ListFoldersQuery,
   type ListGroupBucket,
@@ -11,6 +14,7 @@ import {
   toListQueryExt,
 } from '@nodus/contracts';
 
+import { DomainException } from '../../core/errors/domain-exception.js';
 import { decodeCursor, encodeCursor } from '../../core/pagination/cursor.util.js';
 import { extCursorSchema, validateExtCursor } from '../../core/lists/list-ext-cursor.js';
 import {
@@ -68,23 +72,40 @@ export class ProjectFoldersService {
       ? await this.indicatorHydrator.hiddenIndicatorIds(user, kinds)
       : new Set<string>();
     const indicatorDefs = buildFolderIndicatorSqlDefs(kinds, cfMap, hiddenIndicators);
-    const ctx = folderListSqlContext(cfMap, indicatorDefs);
+    const ancestorKindIds = new Set(kinds.map((k) => k.id));
+    const ctx = folderListSqlContext(cfMap, indicatorDefs, ancestorKindIds);
     this.assertFields(ext, ctx);
-    // Предикаты этапа/типа/состояния у папок ложны (нет маршрута) —
-    // индекс стадий пуст и не нужен.
+    // Предикаты этапа/состояния у папок ложны (нет маршрута), но `type_is`/`type_in`
+    // фильтруют по `n.kind_id` (задано в `ctx.systemPredicates.typeId`).
     const stages = buildStageFlagIndex([]);
     const filter = filterSql(ext.filter, ctx, stages);
 
     const sorts: ListSort[] = ext.group
       ? [{ field: ext.group.field, dir: 'asc' }, ...ext.sort]
       : ext.sort;
+    // Когда пользователь не задал свою сортировку, строки (внутри группы и без неё)
+    // идут в порядке дерева проекта (#469 п.1).
+    const appendTreeOrder = ext.sort.length === 0;
     const cursor = q.cursor
       ? (decodeCursor(q.cursor, extCursorSchema) as ListExtCursor)
       : undefined;
-    if (cursor) validateExtCursor(cursor, sorts, ctx, []);
+    if (cursor) {
+      if (appendTreeOrder) {
+        if (cursor.o.length !== sorts.length + 1) {
+          throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor');
+        }
+        const treeVal = cursor.o[sorts.length];
+        if (treeVal !== null && typeof treeVal !== 'string') {
+          throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Invalid cursor');
+        }
+        validateExtCursor({ o: cursor.o.slice(0, sorts.length), id: cursor.id }, sorts, ctx, []);
+      } else {
+        validateExtCursor(cursor, sorts, ctx, []);
+      }
+    }
 
     const [page, groupsRow, totalsRow] = await Promise.all([
-      this.repo.page(projectId, sorts, cursor, q.limit, ctx, filter),
+      this.repo.page(projectId, sorts, cursor, q.limit, ctx, filter, appendTreeOrder),
       ext.group
         ? this.repo.groups(projectId, ext.group.field, ext.totals, ctx, filter)
         : Promise.resolve(null),
@@ -101,17 +122,26 @@ export class ProjectFoldersService {
       hasMore && last >= 0 ? encodeCursor({ o: values[last], id: ids[last]! }) : null;
 
     const rawRows = await this.repo.rowsByIds(ids);
-    const indicatorsByNode = this.indicatorHydrator
-      ? await this.indicatorHydrator.hydrateMany(
-          user,
-          rawRows.map((row) => ({
-            id: row.id,
-            kindId: row.kindId,
-            indicatorValues: row.indicatorValues ?? {},
-          })),
-          kinds,
-        )
-      : undefined;
+    const [indicatorsByNode, allCustomFieldRefs] = await Promise.all([
+      this.indicatorHydrator
+        ? this.indicatorHydrator.hydrateMany(
+            user,
+            rawRows.map((row) => ({
+              id: row.id,
+              kindId: row.kindId,
+              indicatorValues: row.indicatorValues ?? {},
+            })),
+            kinds,
+          )
+        : Promise.resolve(undefined),
+      typeof this.customFields.refsMany === 'function' && rawRows.length > 0
+        ? this.customFields.refsMany(
+            rawRows.map((row) => (row.customFields ?? {}) as Record<string, CustomFieldValue>),
+            user,
+          )
+        : Promise.resolve<CustomFieldRef[]>([]),
+    ]);
+    const refsById = new Map(allCustomFieldRefs.map((ref) => [ref.id, ref]));
     const byId = new Map(rawRows.map((row) => [row.id, row]));
     const kindFormulaById = new Map(kinds.map((k) => [k.id, k.titleFormula ?? null]));
     const items: FolderListItem[] = ids
@@ -120,6 +150,7 @@ export class ProjectFoldersService {
       .map((row) => {
         const indVals = indicatorsByNode?.get(row.id);
         const cf = (row.customFields ?? {}) as FolderListItem['customFields'];
+        const rowRefs = pickRowCustomFieldRefs(cf, refsById);
         const titleFormula = kindFormulaById.get(row.kindId);
         const nodeCodeRaw = cf[SYSTEM_FIELD_IDS.nodeCode];
         const code =
@@ -131,6 +162,7 @@ export class ProjectFoldersService {
               indVals,
             )
           : undefined;
+        const ancestors = page.ancestorsById?.get(row.id);
         return {
           id: row.id,
           projectId: row.projectId,
@@ -140,7 +172,9 @@ export class ProjectFoldersService {
           ...(displayTitle !== undefined ? { displayTitle } : {}),
           code: row.code,
           customFields: cf,
+          ...(rowRefs.length > 0 ? { customFieldRefs: rowRefs } : {}),
           ...(indVals && Object.keys(indVals).length > 0 ? { indicatorValues: indVals } : {}),
+          ...(ancestors ? { ancestors } : {}),
           createdAt: row.createdAt.toISOString(),
         };
       });
@@ -174,6 +208,29 @@ export class ProjectFoldersService {
       if (total.fn !== 'count') assertListField(total.field, ctx);
     }
   }
+}
+
+/** Отбирает из общего батча только ссылки `customFieldRefs`, присутствующие в значениях конкретной папки (#469). */
+function pickRowCustomFieldRefs(
+  cf: Record<string, CustomFieldValue>,
+  refsById: ReadonlyMap<string, CustomFieldRef>,
+): CustomFieldRef[] {
+  if (refsById.size === 0) return [];
+  const picked = new Map<string, CustomFieldRef>();
+  for (const val of Object.values(cf)) {
+    if (typeof val === 'string') {
+      const ref = refsById.get(val);
+      if (ref) picked.set(ref.id, ref);
+    } else if (Array.isArray(val)) {
+      for (const item of val) {
+        if (typeof item === 'string') {
+          const ref = refsById.get(item);
+          if (ref) picked.set(ref.id, ref);
+        }
+      }
+    }
+  }
+  return [...picked.values()];
 }
 
 /** Значение итога в DTO: float8/int — числа, текст/момент — строкой. */

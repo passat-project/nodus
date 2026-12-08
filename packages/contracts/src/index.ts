@@ -104,6 +104,7 @@ export * from './projects/project-roles.schemas.js';
 export * from './projects/project-scheme.schemas.js';
 export * from './projects/project-scheme-api.schemas.js';
 export * from './projects/project-scheme-check.js';
+export * from './projects/ancestor-field-key.js';
 export * from './projects/indicator-field-key.js';
 export * from './projects/folder-indicator.schemas.js';
 export * from './projects/folder-action.schemas.js';

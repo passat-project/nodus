@@ -8,6 +8,7 @@ import {
 } from '@nodus/contracts';
 
 import { letterRows, useLettersInfinite } from '../api/letters-list.js';
+import { useProjectStructure } from '../api/project-structure.js';
 import { useCustomFieldFilterDefs } from '../custom-fields/filter-defs.js';
 import { customFieldValuesOf, useCustomFieldDefinitions } from '../custom-fields/queries.js';
 import { openCardViaBridge } from '../lib/card-bridge.js';
@@ -183,7 +184,19 @@ export function ScopedFoldersTable({
   });
   const fields = useFolderTableFields();
   const { data: definitions } = useCustomFieldDefinitions('node');
-  const labeler = useGroupKeyLabeler('folder', definitions);
+  const { data: structure } = useProjectStructure(projectId ?? undefined);
+  /** Имена родительских папок проекта для заголовков групп `ancestor.<kindId>` (#469). */
+  const ancestorRowNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const node of structure?.nodes ?? []) names.set(node.id, node.name);
+    for (const item of items) {
+      for (const anc of Object.values(item.ancestors ?? {})) {
+        if (!names.has(anc.id)) names.set(anc.id, anc.name);
+      }
+    }
+    return names;
+  }, [structure, items]);
+  const labeler = useGroupKeyLabeler('folder', definitions, { rowNames: ancestorRowNames });
 
   return (
     <DataTable
@@ -197,6 +210,8 @@ export function ScopedFoldersTable({
       isFetchingNextPage={query.isFetchingNextPage}
       onLoadMore={() => void query.fetchNextPage()}
       onOpenRow={() => undefined}
+      emptyTitle={listsStrings.panel.folderListEmptyTitle}
+      emptyDescription={listsStrings.panel.folderListEmptyHint}
       label={listsStrings.listEntityLabels.folder}
       ext={{
         serverSort,

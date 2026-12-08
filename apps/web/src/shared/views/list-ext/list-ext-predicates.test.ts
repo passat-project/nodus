@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import type { CustomFieldDefinition } from '@nodus/contracts';
+import {
+  ancestorFieldKey,
+  type ConditionPredicate,
+  type CustomFieldDefinition,
+} from '@nodus/contracts';
 
 import type { FilterFieldDef, FilterState } from '../list-filters.js';
-import { sanitizeSavedViewExt, splitAttributeFilter } from './list-ext-predicates.js';
+import {
+  persistablePredicates,
+  sanitizeSavedViewExt,
+  splitAttributeFilter,
+  splitViewFilter,
+} from './list-ext-predicates.js';
 
 /** Минимальное определение атрибута для перевода (тип + валюта). */
 function def(id: string, type: CustomFieldDefinition['type'], currencyId?: string | null) {
@@ -133,6 +142,53 @@ describe('splitAttributeFilter — панель → предикаты серв�
     expect(clean.sort).toEqual([{ field: 'title', dir: 'desc' }]);
     expect(clean.group).toBeUndefined();
     expect(clean.totals).toEqual([{ fn: 'count' }, { fn: 'sum', field: `cf.${NUMBER.id}` }]);
+  });
+
+  it('ancestor.<kindId> и type_is ↔ kind для списка папок (#469)', () => {
+    const buildingKind = '11111111-1111-4111-8111-111111111111';
+    const removedKind = '99999999-9999-4999-8999-999999999999';
+    const buildingNode = '22222222-2222-4222-8222-222222222222';
+    const ancestorIds = new Set([buildingKind]);
+
+    const split = splitAttributeFilter(
+      {
+        [ancestorFieldKey(buildingKind)]: buildingNode,
+        [ancestorFieldKey(removedKind)]: buildingNode,
+      } as FilterState,
+      DEFS,
+      [],
+      [],
+      ancestorIds,
+    );
+    expect(split.predicates).toEqual([
+      { kind: 'field', field: ancestorFieldKey(buildingKind), op: 'eq', value: buildingNode },
+    ]);
+    expect([...split.removedFieldIds]).toEqual([ancestorFieldKey(removedKind)]);
+
+    // У папок `type_is` round-trip'ится в панель как `kind`, а у задач (ancestorIds === undefined) остаётся в base.
+    const filter: ConditionPredicate[] = [
+      { kind: 'type_is', typeId: buildingKind },
+      { kind: 'field', field: ancestorFieldKey(buildingKind), op: 'eq', value: buildingNode },
+    ];
+    const folderSplit = splitViewFilter(filter, DEFS, [], [], ancestorIds);
+    expect(folderSplit.panel).toHaveLength(2);
+    expect(folderSplit.base).toHaveLength(0);
+
+    const taskSplit = splitViewFilter([{ kind: 'type_is', typeId: buildingKind }], DEFS);
+    expect(taskSplit.panel).toHaveLength(0);
+    expect(taskSplit.base).toHaveLength(1);
+
+    const savedFolder = persistablePredicates(
+      { kind: buildingKind, [ancestorFieldKey(buildingKind)]: buildingNode } as FilterState,
+      DEFS,
+      [],
+      [],
+      ancestorIds,
+    );
+    expect(savedFolder).toEqual([
+      { kind: 'field', field: ancestorFieldKey(buildingKind), op: 'eq', value: buildingNode },
+      { kind: 'type_is', typeId: buildingKind },
+    ]);
   });
 });
 

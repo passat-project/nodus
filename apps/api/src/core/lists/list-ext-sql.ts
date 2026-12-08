@@ -12,6 +12,7 @@ import type {
   MoneyValue,
 } from '@nodus/contracts';
 import {
+  ancestorKindIdOfKey,
   customFieldIdOfKey,
   indicatorIdOfKey,
   LIST_SYSTEM_FIELDS_BY_ENTITY,
@@ -20,8 +21,10 @@ import {
 import { Prisma } from '../../generated/prisma/client.js';
 import { escapeLikePattern } from '../database/like-pattern.js';
 import { DomainException } from '../errors/domain-exception.js';
+import { ancestorFieldSql, ancestorFilledSql, ancestorPredicateSql } from './list-ancestor-sql.js';
 import {
   indicatorFieldSql,
+  indicatorFilledSql,
   indicatorPredicateSql,
   type ListIndicatorDef,
 } from './list-indicator-sql.js';
@@ -79,6 +82,10 @@ export interface ListSqlContext {
   indicatorColumn?: Prisma.Sql;
   /** Описания показателей папки, доступных смотрящему (`ind.<uuid>` → тип SQL-каста). */
   indicatorDefs?: ReadonlyMap<string, ListIndicatorDef>;
+  /** JSONB-карта ближайших родительских папок по типам (`t.ancestor_map`, #469). */
+  ancestorColumn?: Prisma.Sql;
+  /** Множество допустимых id видов папок для `ancestor.<kindId>` (#469). */
+  ancestorKindIds?: ReadonlySet<string>;
   /** id строки — детерминированный tie-break и хвост курсора. */
   idExpr: Prisma.Sql;
   systemPredicates: SystemPredicateColumns;
@@ -102,6 +109,13 @@ function invalid(field: ListField, reason: string): never {
  * с удалённым атрибутом — фильтр такого поля клиент помечает «удалён» и не
  * шлёт, колонки терпимы к пустым значениям). */
 export function assertListField(field: ListField, ctx: ListSqlContext): void {
+  const ancKindId = ancestorKindIdOfKey(field);
+  if (ancKindId !== null) {
+    if (ctx.entity !== 'folder' || !ctx.ancestorColumn || !ctx.ancestorKindIds?.has(ancKindId)) {
+      invalid(field, 'unknown_ancestor_kind');
+    }
+    return;
+  }
   const indId = indicatorIdOfKey(field);
   if (indId !== null) {
     if (!ctx.indicatorColumn || !ctx.indicatorDefs?.has(indId)) invalid(field, 'unknown_indicator');
@@ -154,6 +168,13 @@ function cfFieldSql(def: ListCfDef, ctx: ListSqlContext): FieldSql {
 
 /** Выражение поля (системное или атрибут) — после assertListField. */
 export function fieldSql(field: ListField, ctx: ListSqlContext): FieldSql {
+  const ancKindId = ancestorKindIdOfKey(field);
+  if (ancKindId !== null) {
+    if (!ctx.ancestorColumn || !ctx.ancestorKindIds?.has(ancKindId)) {
+      invalid(field, 'unknown_ancestor_kind');
+    }
+    return ancestorFieldSql(ctx.ancestorColumn, ancKindId);
+  }
   const indId = indicatorIdOfKey(field);
   if (indId !== null) {
     const def = ctx.indicatorDefs?.get(indId);
@@ -213,6 +234,11 @@ function fieldPredicateSql(
   predicate: Extract<ConditionPredicate, { kind: 'field' }>,
   ctx: ListSqlContext,
 ): Prisma.Sql {
+  const ancKindId = ancestorKindIdOfKey(predicate.field);
+  if (ancKindId !== null) {
+    if (!ctx.ancestorColumn || !ctx.ancestorKindIds?.has(ancKindId)) return FALSE;
+    return ancestorPredicateSql(ctx.ancestorColumn, ancKindId, predicate);
+  }
   const indId = indicatorIdOfKey(predicate.field);
   if (indId !== null) {
     const indDef = ctx.indicatorDefs?.get(indId);
@@ -445,10 +471,13 @@ function afterOf(
   return Prisma.sql`(${field.expr} IS NULL OR ${field.expr} ${op} ${param} OR (${field.expr} = ${param} AND ${rest}))`;
 }
 
-/** SELECT-фрагменты агрегатов итогов: count — строки, sum/min/max — по полю
- * (sum только числовые типы атрибутов; системные числовые — number). */
+/** SELECT-фрагменты агрегатов итогов: count — строки, filled — заполненные значения поля,
+ *  sum/min/max — по полю (sum только числовые типы атрибутов/показателей). */
 export function totalSelectSql(total: ListTotal, ctx: ListSqlContext): Prisma.Sql {
   if (total.fn === 'count') return Prisma.sql`count(*)::int`;
+  if (total.fn === 'filled') {
+    return Prisma.sql`count(*) FILTER (WHERE ${fieldFilledExprSql(total.field, ctx)})::int`;
+  }
   const field = fieldSql(total.field, ctx);
   const numeric = isNumericTotal(total.field, ctx);
   if (total.fn === 'sum') {
@@ -458,6 +487,31 @@ export function totalSelectSql(total: ListTotal, ctx: ListSqlContext): Prisma.Sq
   return numeric
     ? Prisma.sql`${Prisma.raw(total.fn)}(${field.expr})::float8`
     : Prisma.sql`${Prisma.raw(total.fn)}(${field.expr})::text`;
+}
+
+/** Предикат «значение поля заполнено» для итога `fn: 'filled'` (#469). */
+function fieldFilledExprSql(field: ListField, ctx: ListSqlContext): Prisma.Sql {
+  const ancKindId = ancestorKindIdOfKey(field);
+  if (ancKindId !== null) {
+    if (!ctx.ancestorColumn || !ctx.ancestorKindIds?.has(ancKindId)) {
+      invalid(field, 'unknown_ancestor_kind');
+    }
+    return ancestorFilledSql(ctx.ancestorColumn, ancKindId);
+  }
+  const indId = indicatorIdOfKey(field);
+  if (indId !== null) {
+    if (!ctx.indicatorColumn || !ctx.indicatorDefs?.has(indId)) invalid(field, 'unknown_indicator');
+    return indicatorFilledSql(ctx.indicatorColumn, indId);
+  }
+  const cfId = customFieldIdOfKey(field);
+  if (cfId !== null) {
+    if (!ctx.defs.has(cfId)) invalid(field, 'unknown_field');
+    return filledSql(cfId, ctx);
+  }
+  const sys = fieldSql(field, ctx);
+  return sys.cast === 'text'
+    ? Prisma.sql`(${sys.expr} IS NOT NULL AND btrim(${sys.expr}) <> '')`
+    : Prisma.sql`(${sys.expr} IS NOT NULL)`;
 }
 
 /** Поле суммируемо: системное числовое (`number`, `assignmentsCount`, `spentMinutes`) или числовой атрибут. */

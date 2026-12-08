@@ -60,7 +60,6 @@ const kind = (id: string, name: string): NodeKind => ({
   color: 'amber',
   archivedAt: null,
   form: { fields: [] },
-  capabilities: [],
 });
 
 const KIND_BUILDING = '44000000-0000-4000-8000-0000000000b1';
