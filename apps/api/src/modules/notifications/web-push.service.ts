@@ -1,4 +1,4 @@
-import { lookup as dnsLookup } from 'node:dns';
+﻿import { lookup as dnsLookup } from 'node:dns';
 import { Agent as HttpsAgent } from 'node:https';
 import type { LookupOneOptions } from 'node:dns';
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
@@ -18,6 +18,7 @@ import {
   isPublicRoutableIp,
   isSafePushEndpoint,
 } from './web-push-payload.js';
+import { WEB_PUSH_TTL_SECONDS } from './web-push.constants.js';
 import { WebPushPrivacyService } from './web-push-privacy.service.js';
 import { WebPushRepository, type PushSubscriptionRecord } from './web-push.repository.js';
 
@@ -31,8 +32,6 @@ export type WebPushSender = (
   options: { TTL: number; urgency: 'high' | 'normal'; timeout: number; agent?: HttpsAgent },
 ) => Promise<unknown>;
 
-/** Время жизни push-сообщения на сервере Apple/Google, пока телефон офлайн (24 часа). */
-const PUSH_TTL_SECONDS = 86_400;
 /** Таймаут HTTP-запроса до push-сервиса (мс), чтобы медленный хост не держал воркер. */
 const PUSH_TIMEOUT_MS = 10_000;
 /** HTTP-коды протухшей или отозванной подписки, которую нужно удалить из БД (RFC 8030). */
@@ -290,7 +289,7 @@ export class WebPushService {
             { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
             payloadJson,
             {
-              TTL: PUSH_TTL_SECONDS,
+              TTL: WEB_PUSH_TTL_SECONDS,
               urgency,
               timeout: PUSH_TIMEOUT_MS,
               agent: this.httpsAgent,

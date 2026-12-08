@@ -11,6 +11,7 @@ const mockSetAssistantOpen = vi.fn();
 const mockTriggerInstall = vi.fn().mockResolvedValue('accepted');
 const mockShowWhatsNew = vi.fn();
 const mockRefreshPwa = vi.fn();
+const standalone = vi.hoisted(() => ({ value: true }));
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mockNavigate,
@@ -18,7 +19,7 @@ vi.mock('@tanstack/react-router', () => ({
 
 vi.mock('../../shared/lib/pwa-install.js', () => ({
   isIosDevice: () => false,
-  isStandalonePwa: () => true,
+  isStandalonePwa: () => standalone.value,
   usePwaInstallStore: (
     sel: (s: {
       deferredPrompt: object;
@@ -117,6 +118,7 @@ describe('MobileMenuPage', () => {
     mockToggleTheme.mockReset();
     mockSetAssistantOpen.mockReset();
     mockRefreshPwa.mockReset();
+    standalone.value = true;
   });
 
   it('открывает профиль и вторичные модули (без дублей Проектов и ИИ), переключает тему и вызывает logout', () => {
@@ -157,5 +159,11 @@ describe('MobileMenuPage', () => {
 
     fireEvent.click(screen.getByText(ui.mobile.menu.logout));
     expect(mockLogout).toHaveBeenCalledTimes(1);
+  });
+
+  it('в браузере (не standalone) кнопки обновления приложения нет', () => {
+    standalone.value = false;
+    render(<MobileMenuPage />);
+    expect(screen.queryByText(ui.mobile.menu.updateApp)).toBeNull();
   });
 });

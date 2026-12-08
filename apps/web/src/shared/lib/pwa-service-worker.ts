@@ -45,7 +45,6 @@ export function registerPwaServiceWorker(): void {
     void currentRegistration().then((reg) => reg?.update().catch(() => undefined));
   });
 }
-
 /** Текущая регистрация SW (сохранённая при регистрации или найденная по scope). */
 async function currentRegistration(): Promise<ServiceWorkerRegistration | null> {
   if (!('serviceWorker' in navigator)) return null;

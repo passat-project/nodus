@@ -7,9 +7,11 @@ import users from './e2e-users.json' with { type: 'json' };
 /**
  * Кадры #1325: строка «Обновить приложение» в мобильном «Меню» установленного
  * PWA (обе темы). Не тест — предпросмотр для владельца на песочнице.
- *   NODUS_BASE_URL=http://127.0.0.1:4203 node 1325-pwa-menu-shots.mjs
+ *   NODUS_BASE_URL=http://127.0.0.1:4173 node 1325-pwa-menu-shots.mjs
  */
-const base = (process.env.NODUS_BASE_URL ?? 'http://127.0.0.1:4203').replace(/\/$/, '');
+const base = (process.env.NODUS_BASE_URL ?? '').replace(/\/$/, '');
+if (!base)
+  throw new Error('задайте NODUS_BASE_URL — адрес песочницы, например http://127.0.0.1:4173');
 const out = 'docs/pr-assets/1325';
 const USER = users.nightA;
 mkdirSync(out, { recursive: true });
