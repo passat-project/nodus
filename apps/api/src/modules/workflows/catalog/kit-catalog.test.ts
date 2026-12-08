@@ -23,6 +23,7 @@ import {
   KIT_PROCESS_TYPE,
 } from './system-catalog-kit.js';
 
+const TYPE_KIT_ID = '99990000-0000-4000-8000-000000000000';
 const TYPE_CHG_ID = '99990000-0000-4000-8000-000000000001';
 const FIELD_NUMBERS = new Map<string, number>([
   [KIT_SEED_FIELD_IDS.file, 201],
@@ -47,7 +48,10 @@ describe('Посев Б10 «Комплект» (#557)', () => {
     stages: new Map(),
     transitions: new Map(),
     templates: new Map([['chg/create', catalogUuid('chg', 'template', 'create')]]),
-    types: new Map([['chg', TYPE_CHG_ID]]),
+    types: new Map([
+      ['kit', TYPE_KIT_ID],
+      ['chg', TYPE_CHG_ID],
+    ]),
     fieldNumbers: FIELD_NUMBERS,
     foreignTransition: async () => null,
   });
@@ -163,6 +167,12 @@ describe('Посев Б10 «Комплект» (#557)', () => {
       folderActionDefSchema.parse(a),
     );
     expect(indicators).toHaveLength(7);
+    // Показатели статуса комплекта учитывают только выпуски («Разработка комплекта» и «Изменение»).
+    const mainWork = indicators.find((i) => i.id === KIT_SEED_INDICATOR_IDS.mainWork);
+    expect(mainWork?.source.kind === 'folder_tasks' && mainWork.source.typeIds).toEqual([
+      TYPE_KIT_ID,
+      TYPE_CHG_ID,
+    ]);
     expect(actions.map((a) => a.name)).toEqual(['Внести изменения', 'Передать по накладной']);
     expect(KIT_NODE_KIND_CATALOG.titleFormula).toContain(KIT_SEED_INDICATOR_IDS.issuedRevision);
   });

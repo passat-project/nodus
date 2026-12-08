@@ -19,7 +19,7 @@ import {
  */
 export const KIT_NODE_KIND_CATALOG: CatalogNodeKindDef = {
   code: 'kit',
-  revision: 2,
+  revision: 3,
   titleFormula: `{name}[ · Изм. {ind.${KIT_SEED_INDICATOR_IDS.issuedRevision}}]`,
   indicators: [
     {
@@ -29,7 +29,9 @@ export const KIT_NODE_KIND_CATALOG: CatalogNodeKindDef = {
       showInTree: true,
       source: {
         kind: 'folder_tasks',
-        typeIds: [],
+        // Только выпуски комплекта («Разработка комплекта» и «Изменение»), чтобы
+        // задания смежникам и сметчикам не подменяли статус комплекта в «Пульсе» (#469, §11).
+        typeIds: ['@type:kit', '@type:chg'],
         mode: 'active_or_issued',
         order: 'newest',
         issuedOrder: 'latest_issued',
@@ -44,7 +46,7 @@ export const KIT_NODE_KIND_CATALOG: CatalogNodeKindDef = {
       showInTree: false,
       source: {
         kind: 'folder_tasks',
-        typeIds: [],
+        typeIds: ['@type:kit', '@type:chg'],
         mode: 'active_only',
         order: 'newest',
         extract: { kind: 'stage' },
@@ -58,7 +60,7 @@ export const KIT_NODE_KIND_CATALOG: CatalogNodeKindDef = {
       showInTree: false,
       source: {
         kind: 'folder_tasks',
-        typeIds: [],
+        typeIds: ['@type:kit', '@type:chg'],
         mode: 'issued_only',
         order: 'latest_issued',
         extract: { kind: 'stage' },
@@ -86,7 +88,7 @@ export const KIT_NODE_KIND_CATALOG: CatalogNodeKindDef = {
       showInTree: false,
       source: {
         kind: 'folder_tasks',
-        typeIds: [],
+        typeIds: ['@type:kit', '@type:chg'],
         mode: 'issued_only',
         order: 'latest_issued',
         extract: { kind: 'field', fieldId: KIT_SEED_FIELD_IDS.file },
