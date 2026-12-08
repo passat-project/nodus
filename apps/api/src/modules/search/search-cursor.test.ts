@@ -29,7 +29,7 @@ const row = (overrides: Partial<SearchResultRow> = {}): SearchResultRow => ({
   ...overrides,
 });
 
-describe('курсор поиска (#1194)', () => {
+describe('курсор поиска (#1328)', () => {
   it('newest: микросекунды переживают кодирование и декодирование', () => {
     const raw = encodeSearchCursor(
       row({ source_created_at_iso: '2026-12-08T10:00:00.123456Z' }),
@@ -51,7 +51,7 @@ describe('курсор поиска (#1194)', () => {
     });
   });
 
-  it('старый курсор в мс (до #1194) продолжает декодироваться', () => {
+  it('старый курсор в мс (до #1328) продолжает декодироваться', () => {
     const legacy = Buffer.from(
       JSON.stringify({ c: '2026-12-08T10:00:00.123Z', t: 'message', i: ID }),
       'utf8',
@@ -77,6 +77,40 @@ describe('курсор поиска (#1194)', () => {
       'newest',
     );
     expect(() => decodeSearchCursor(newest, 'relevance')).toThrowError(DomainException);
+  });
+
+  it('принимает целые секунды без дробной части и високосную дату', () => {
+    for (const c of ['2026-12-08T10:00:00Z', '2024-02-29T23:59:59.999999Z']) {
+      const raw = Buffer.from(JSON.stringify({ c, t: 'message', i: ID }), 'utf8').toString(
+        'base64url',
+      );
+      expect(decodeSearchCursor(raw, 'newest')).toMatchObject({
+        kind: 'newest',
+        createdAtIso: c,
+      });
+    }
+  });
+
+  it('отвергает календарно невалидные даты, год 0000, >6 знаков долей и не-UTC смещение (#1328)', () => {
+    const invalid = [
+      '2026-02-31T00:00:00Z',
+      '2026-02-29T00:00:00Z',
+      '9999-99-99T99:99:99.123456Z',
+      '0000-01-01T00:00:00Z',
+      '2026-12-08T10:00:00.1234567Z',
+      '2026-12-08T10:00:00+03:00',
+    ];
+    for (const c of invalid) {
+      const raw = Buffer.from(JSON.stringify({ c, t: 'message', i: ID }), 'utf8').toString(
+        'base64url',
+      );
+      expect(() => decodeSearchCursor(raw, 'newest')).toThrowError(DomainException);
+      try {
+        decodeSearchCursor(raw, 'newest');
+      } catch (error) {
+        expect((error as DomainException).code).toBe(ErrorCode.VALIDATION_FAILED);
+      }
+    }
   });
 
   it('relevance: курсор по scoreInt без изменений', () => {

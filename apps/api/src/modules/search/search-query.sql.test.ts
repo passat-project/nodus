@@ -93,7 +93,7 @@ describe('фильтр беседы (#956)', () => {
   });
 });
 
-describe('курсор newest с микросекундами (#1194)', () => {
+describe('курсор newest с микросекундами (#1328)', () => {
   it('страница отдаёт точный ISO-момент из БД для курсора', () => {
     const sql = buildPageSql(params()).sql;
     expect(sql).toContain("to_char(s.source_created_at AT TIME ZONE 'UTC'");

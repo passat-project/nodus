@@ -279,7 +279,7 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
       WHERE ${types}
     )
     SELECT s.source_type, s.source_id, s.title, s.body, s.payload, s.source_created_at,
-           -- Микросекунды для курсора (#1194): JS Date отсекает до мс, а в БД
+           -- Микросекунды для курсора (#1328): JS Date отсекает до мс, а в БД
            -- timestamptz хранит мкс — курсор в мс терял строки той же милли-
            -- секунды на границе страницы.
            to_char(s.source_created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS source_created_at_iso,
