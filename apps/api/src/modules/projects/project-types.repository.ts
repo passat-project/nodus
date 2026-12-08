@@ -48,9 +48,7 @@ export class ProjectTypesRepository {
       icon: row.icon as ProjectType['icon'],
       color: row.color as ProjectType['color'],
       workflowId: row.workflowId,
-      // Слоты атрибутов типа (Р10 #631): слот «Шифр» занял место политики
-      // codeField; колонка code_field заморожена (не читается). Чтение
-      // толерантное: битая форма → умолчание, а не TypeError (#646).
+      // Слоты атрибутов формы типа проекта (вкл. системный «Шифр»); чтение толерантное (#646).
       form: projectTypeFormOf(row),
       kindIds: Array.isArray(row.kindIds) ? (row.kindIds as string[]) : null,
       folderTree: projectFolderTreeOf(row.folderTreeJson),

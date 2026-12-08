@@ -40,7 +40,7 @@ export async function findForbiddenFolderTaskIndicatorIds(
     for (const tid of entry.typeIds) allTypeIds.add(tid);
     for (const sid of entry.stageIds) allStageIds.add(sid);
   }
-  const stageToType = new Map<string, string>();
+  const stageToTypes = new Map<string, string[]>();
   if (allStageIds.size > 0) {
     if (typeof catalog?.taskTypeIdsByStageIds !== 'function') {
       for (const entry of entries) {
@@ -48,12 +48,15 @@ export async function findForbiddenFolderTaskIndicatorIds(
       }
     } else {
       const resolved = await catalog.taskTypeIdsByStageIds([...allStageIds]);
-      for (const [sid, tid] of resolved) {
-        stageToType.set(sid, tid);
-        allTypeIds.add(tid);
+      for (const [sid, tids] of resolved) {
+        if (tids.length === 0) continue;
+        stageToTypes.set(sid, tids);
+        for (const tid of tids) allTypeIds.add(tid);
       }
       for (const entry of entries) {
-        if (entry.stageIds.some((sid) => !stageToType.has(sid))) forbidden.add(entry.indId);
+        if (entry.stageIds.some((sid) => !(stageToTypes.get(sid)?.length ?? 0))) {
+          forbidden.add(entry.indId);
+        }
       }
     }
   }
@@ -75,9 +78,7 @@ export async function findForbiddenFolderTaskIndicatorIds(
     }),
   );
   for (const entry of entries) {
-    const resolvedStageTypes = entry.stageIds
-      .map((sid) => stageToType.get(sid))
-      .filter((tid): tid is string => Boolean(tid));
+    const resolvedStageTypes = entry.stageIds.flatMap((sid) => stageToTypes.get(sid) ?? []);
     const typesToCheck = [...entry.typeIds, ...resolvedStageTypes];
     if (typesToCheck.some((tid) => visibleType.get(tid) !== true)) {
       forbidden.add(entry.indId);

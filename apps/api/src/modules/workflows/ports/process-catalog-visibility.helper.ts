@@ -78,24 +78,28 @@ export async function checkTypeVisibleFor(
   );
 }
 
-/** Сопоставление id стадий задач с id их типов процессов (включая архивные, #469). */
+/** Сопоставление id стадий задач со всеми id типов процессов их маршрута (1:N, включая архивные, #469). */
 export async function mapTaskTypeIdsByStageIds(
   types: ProcessTypesRepository,
   workflows: WorkflowRepository,
   stageIds: readonly string[],
-): Promise<Map<string, string>> {
+): Promise<Map<string, string[]>> {
   const unique = [...new Set(stageIds)];
   if (unique.length === 0) return new Map();
   const [stages, wfByType] = await Promise.all([
     workflows.stagesByIds(unique),
     types.workflowMap(),
   ]);
-  const typeByWf = new Map<string, string>();
-  for (const [typeId, workflowId] of wfByType) typeByWf.set(workflowId, typeId);
-  const result = new Map<string, string>();
+  const typesByWf = new Map<string, string[]>();
+  for (const [typeId, workflowId] of wfByType) {
+    const bucket = typesByWf.get(workflowId);
+    if (bucket) bucket.push(typeId);
+    else typesByWf.set(workflowId, [typeId]);
+  }
+  const result = new Map<string, string[]>();
   for (const stage of stages) {
-    const typeId = typeByWf.get(stage.workflowId);
-    if (typeId) result.set(stage.id, typeId);
+    const ids = typesByWf.get(stage.workflowId);
+    if (ids && ids.length > 0) result.set(stage.id, [...ids]);
   }
   return result;
 }

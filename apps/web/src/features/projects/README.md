@@ -203,8 +203,7 @@ localStorage-кэш на пользователя + серверный GET/PUT).
   (`shared/ui/project-picker.tsx` → `shared/projects/project-create-store.ts`).
   Порядок полей: название → ТИП (сразу после названия — от типа зависит набор
   полей, как в задачах; схема типа — #38/#468) → атрибуты слотами формы типа
-  (посевной «Шифр» — обычный слот: `required` у «Договора», `hidden` у «Темы»;
-  колонка `code_field` удалена в #38/#468) →
+  (посевной «Шифр» — обычный слот: `required` у «Договора», `hidden` у «Темы») →
   руководитель (дефолт создатель), помощники, портфель (+создание на месте),
   заказчик (`CounterpartyCombobox`), видимость (дефолт — открытая, #738:
   настройки «видимость новых проектов» нет), даты (свой `DateTimePicker` без
@@ -287,9 +286,8 @@ true })` — без всплывающих уведомлений, кэш пра
   - `components/project-type-create-dialog.tsx` и
     `node-kinds/components/node-kind-create-dialog.tsx` — окна создания с
     основой «копия типа / с нуля» (#857): при копии форма/kindIds (или
-    form/indicators/actions) едут с основы, имя/значок/цвет — из тела. Секция
-    «Возможности» (`pulse_row` / `capabilities`) полностью удалена в #469;
-    списки папок в `ProjectViewTab` и `CardSavedViewTab` поддерживают поле
+    form/indicators/actions) едут с основы, имя/значок/цвет — из тела. Списки
+    папок в `ProjectViewTab` и `CardSavedViewTab` поддерживают поле
     `ancestor.<kindId>` («Папка выше: …»), итог «Заполнено» (`filled`),
     пустое состояние, общие хелперы `shared/views/folder-ancestor-helpers.ts`
     и выгрузку CSV видимых колонок (`useViewFields`). Плитка типа

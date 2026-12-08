@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { projectSchemeOf, remapProjectSchemeIds } from '@nodus/contracts';
 
 import { Prisma, type PrismaClient } from '../src/generated/prisma/client.js';
 import { ensureProjectWorkflowCopy } from './seed-project-workflow.js';
@@ -180,6 +181,11 @@ export async function seedNewsChannelAndDemoProject(
       adminId,
     );
     if (copied) {
+      const remappedScheme = remapProjectSchemeIds(projectSchemeOf(contractType.schemeJson), {
+        stageIdMap: copied.stageIdMap,
+        transitionIdMap: copied.transitionIdMap,
+        actionIdMap: copied.actionIdMap,
+      });
       await prisma.project.create({
         data: {
           id: projectId,
@@ -189,7 +195,7 @@ export async function seedNewsChannelAndDemoProject(
           stageId: copied.initialStageId,
           systemState: copied.systemState,
           folderTreeJson: (contractType.folderTreeJson ?? []) as Prisma.InputJsonValue,
-          schemeJson: (contractType.schemeJson ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+          schemeJson: remappedScheme as unknown as Prisma.InputJsonValue,
           managerId: adminId,
           creatorId: adminId,
           visibility: 'open',

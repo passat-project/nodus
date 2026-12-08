@@ -99,6 +99,7 @@ describe('ProjectWorkflowBridgeProvider и helpers (#856)', () => {
             sortOrder: 0,
             rules: { steps: [{ kind: 'transition', to: { kind: 'button', transitionId: 't1' } }] },
             form: {},
+            press: { quorum: 'all', sources: [] },
           },
         ],
         actions: [
@@ -131,6 +132,7 @@ describe('ProjectWorkflowBridgeProvider и helpers (#856)', () => {
     expect(copiedStages[0].readOnlyFields).toEqual(['title']);
     const copiedTr = tx.workflowTransition.createMany.mock.calls[0]![0].data[0];
     expect(copiedTr.rules.steps[0].to.transitionId).toBe(copiedTr.id);
+    expect(copiedTr.press).toEqual({ quorum: 'all', sources: [] });
     const copiedAct = tx.workflowAction.createMany.mock.calls[0]![0].data[0];
     expect(copiedAct.rules.conditions[0].stageId).toBe(copiedStages[1].id);
   });

@@ -258,8 +258,8 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     return checkTypeVisibleFor(this.types, this.membership, typeId, userId);
   }
 
-  /** Сопоставление id стадий задач с id их типов процессов (включая архивные, #469). */
-  taskTypeIdsByStageIds(stageIds: readonly string[]): Promise<Map<string, string>> {
+  /** Сопоставление id стадий задач со всеми id типов процессов их маршрута (1:N, включая архивные, #469). */
+  taskTypeIdsByStageIds(stageIds: readonly string[]): Promise<Map<string, string[]>> {
     return mapTaskTypeIdsByStageIds(this.types, this.workflows, stageIds);
   }
 

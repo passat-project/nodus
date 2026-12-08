@@ -190,8 +190,8 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
           intent: t.intent,
           sortOrder: t.sortOrder,
           rules: remapBridgeJsonIds(t.rules, stageIdMap, transitionIdMap) as Prisma.InputJsonValue,
-          form: t.form as unknown as Prisma.InputJsonValue,
-          press: Prisma.DbNull,
+          form: (t.form ?? {}) as unknown as Prisma.InputJsonValue,
+          press: t.press == null ? Prisma.DbNull : (t.press as unknown as Prisma.InputJsonValue),
         })),
       });
     }

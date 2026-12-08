@@ -216,7 +216,7 @@ BEGIN
         CASE WHEN v_trans."from_stage_id" IS NULL THEN NULL ELSE (v_stage_map ->> v_trans."from_stage_id"::text)::uuid END,
         (v_stage_map ->> v_trans."to_stage_id"::text)::uuid,
         v_trans."display", v_trans."intent", NULL, v_trans."sort_order",
-        v_rules_text::jsonb, v_trans."form", NULL,
+        v_rules_text::jsonb, v_trans."form", v_trans."press",
         NOW(), NOW()
       );
     END LOOP;

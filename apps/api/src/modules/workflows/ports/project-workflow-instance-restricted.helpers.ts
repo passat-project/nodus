@@ -184,8 +184,25 @@ export function assertRestrictedEditorRulesPreserved(
     }
   }
 
+  // Нельзя удалять существующие защищённые стадии (`closed`, `resultIssued` или с `readOnlyFields`).
+  const nextStageIds = new Set(doc.stages.map((s) => s.id));
+  for (const live of loaded.stages) {
+    if (
+      !nextStageIds.has(live.id) &&
+      (protectedTargets.has(live.id) || protectedExitStages.has(live.id))
+    ) {
+      throw DomainException.forbidden('Cannot remove protected stages without workflow.manage');
+    }
+  }
+
   for (const live of loaded.transitions) {
-    if (!hasStrictRules(live.rules, live.press !== null, live.form)) continue;
+    const liveProtected =
+      hasStrictRules(live.rules, live.press !== null, live.form) ||
+      protectedTargets.has(live.toStageId) ||
+      live.fromStageId === null ||
+      protectedExitStages.has(live.fromStageId) ||
+      live.rules.steps.length > 0;
+    if (!liveProtected) continue;
     const next = nextTrById.get(live.id);
     if (!next) {
       throw DomainException.forbidden(

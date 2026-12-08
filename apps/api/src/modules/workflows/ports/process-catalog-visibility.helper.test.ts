@@ -146,8 +146,16 @@ describe('process-catalog-visibility.helper (#437, #469)', () => {
     );
   });
 
-  it('mapTaskTypeIdsByStageIds не ходит в БД на пустом входе и маппит стадии к типам', async () => {
-    const types = { workflowMap: vi.fn(async () => new Map([['type-1', 'wf-1']])) };
+  it('mapTaskTypeIdsByStageIds не ходит в БД на пустом входе и маппит стадии к 1:N типам маршрута', async () => {
+    const types = {
+      workflowMap: vi.fn(
+        async () =>
+          new Map([
+            ['type-1', 'wf-1'],
+            ['type-2', 'wf-1'],
+          ]),
+      ),
+    };
     const workflows = {
       stagesByIds: vi.fn(async () => [
         { id: 's-1', workflowId: 'wf-1' },
@@ -165,6 +173,6 @@ describe('process-catalog-visibility.helper (#437, #469)', () => {
       's-orphan',
     ]);
     expect(workflows.stagesByIds).toHaveBeenCalledWith(['s-1', 's-orphan']);
-    expect([...mapped.entries()]).toEqual([['s-1', 'type-1']]);
+    expect([...mapped.entries()]).toEqual([['s-1', ['type-1', 'type-2']]]);
   });
 });

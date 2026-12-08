@@ -117,7 +117,9 @@ describe('FolderIndicatorHydratorService — права на типы задач
           restrictedTypeIds: [RESTRICTED_TYPE],
           fullAccessTypeIds: [],
         })),
-        taskTypeIdsByStageIds: vi.fn(async () => new Map([[CLOSED_STAGE, CLOSED_TYPE]])),
+        taskTypeIdsByStageIds: vi.fn(
+          async () => new Map([[CLOSED_STAGE, [PUBLIC_TYPE, CLOSED_TYPE]]]),
+        ),
       } as never,
       { findRefs: vi.fn(async () => []) } as never,
     );

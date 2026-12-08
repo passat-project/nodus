@@ -234,7 +234,9 @@ describe('assertNodeKindRegistriesAllowed (#865)', () => {
     const UNKNOWN_STAGE = '00000000-0000-4000-8000-000000000792';
     const stageCatalog = {
       ...catalog,
-      taskTypeIdsByStageIds: vi.fn(async () => new Map([[CLOSED_STAGE, CLOSED_TYPE]])),
+      taskTypeIdsByStageIds: vi.fn(
+        async () => new Map([[CLOSED_STAGE, ['pub-type', CLOSED_TYPE]]]),
+      ),
     };
     const stageInd = [
       {
