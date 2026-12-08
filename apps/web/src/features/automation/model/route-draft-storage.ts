@@ -2,6 +2,8 @@ import { z } from 'zod';
 import type { WorkflowDraftDocument } from '@nodus/contracts';
 import { workflowDraftDocumentSchema } from '@nodus/contracts';
 
+import { getCurrentUserId } from '../../../shared/lib/current-user-id.js';
+
 /**
  * Черновик маршрута в localStorage (#378, ADR-0021): автосохранение на каждый
  * шаг документа, zod на границе rehydrate (битый/чужой — тихий null), гейт
@@ -29,7 +31,10 @@ export interface DraftEnvelope {
 }
 
 export function draftKey(workflowId: string): string {
-  return `nodus-workflow-draft-v2:${workflowId}`;
+  // Черновик — личная работа: ключ на пользователя (AUD-005), иначе
+  // незавершённый черновик одного сотрудника открывается и затирается
+  // другим на общем компьютере.
+  return `nodus-workflow-draft-v2:${getCurrentUserId() ?? 'anonymous'}:${workflowId}`;
 }
 
 function legacyKey(workflowId: string): string {

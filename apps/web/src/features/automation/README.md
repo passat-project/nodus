@@ -112,8 +112,9 @@ ADR-0024): типы процессов, их маршруты и публика�
     ошибки.
 - `model/route-doc-store.ts` — zustand-стор рабочей копии (ADR-0021):
   документ со статусами, кнопками и ОБЩЕЙ раскладкой холста, история
-  (снимки ≤100), черновик в localStorage `nodus-workflow-draft-v2:<workflowId>`
-  (zod на границе, версия-гейт). `dirty` — только правки структуры
+  (снимки ≤100), черновик в localStorage `nodus-workflow-draft-v2:<userId>:<workflowId>`
+  (zod на границе, версия-гейт, `anonymous` без сессии; при смене сессии память
+  `useRouteDocStore` сбрасывается через `registerSessionReset`, AUD-005 / #1331). `dirty` — только правки структуры
   (`structureChanged`): расстановка — оформление. При загрузке baseline и
   документ проходят ОДНУ канонизацию (`canonicalDocument`: sortOrder
   статусов — индекс в группе, кнопок — индекс в группе fromStageId), потому

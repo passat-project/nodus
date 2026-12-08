@@ -3,9 +3,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { WorkflowDetail } from '@nodus/contracts';
 
-import { createRouteDocStore } from './route-doc-store.js';
+import { createRouteDocStore, useRouteDocStore } from './route-doc-store.js';
 import { draftKey } from './route-draft-storage.js';
 import { isLayoutComplete, resolveRoute } from '../../../shared/flow/route-resolve.js';
+import { setCurrentUserId } from '../../../shared/lib/current-user-id.js';
+import { resetSessionState } from '../../../shared/session-reset.js';
 
 const S1 = '00000000-0000-4000-8000-000000000001';
 const S2 = '00000000-0000-4000-8000-000000000002';
@@ -452,5 +454,39 @@ describe('route-doc-store: рабочая копия маршрута (#378)', (
     store.getState().load(detailWithGlobalOrder());
     store.getState().addStage('paused');
     expect(store.getState().dirty).toBe(true);
+  });
+
+  it('смена пользователя в одной вкладке сбрасывает useRouteDocStore и изолирует черновик (#1331)', () => {
+    const base = detail();
+    try {
+      setCurrentUserId('user-a');
+      useRouteDocStore.getState().sync(base);
+      useRouteDocStore.getState().patchStage(S2, { name: 'Личный черновик A' });
+      expect(useRouteDocStore.getState().dirty).toBe(true);
+
+      // Выход A и вход B без перезагрузки страницы.
+      resetSessionState('user-a');
+      expect(useRouteDocStore.getState().workflowId).toBe('pending');
+      expect(useRouteDocStore.getState().dirty).toBe(false);
+
+      setCurrentUserId('user-b');
+      useRouteDocStore.getState().sync(base);
+      expect(useRouteDocStore.getState().dirty).toBe(false);
+      expect(useRouteDocStore.getState().document.stages.find((s) => s.id === S2)?.name).toBe(
+        'В работе',
+      );
+
+      // Возврат A — его черновик восстанавливается из localStorage.
+      resetSessionState('user-b');
+      setCurrentUserId('user-a');
+      useRouteDocStore.getState().sync(base);
+      expect(useRouteDocStore.getState().dirty).toBe(true);
+      expect(useRouteDocStore.getState().document.stages.find((s) => s.id === S2)?.name).toBe(
+        'Личный черновик A',
+      );
+    } finally {
+      resetSessionState(null);
+      setCurrentUserId(null);
+    }
   });
 });
