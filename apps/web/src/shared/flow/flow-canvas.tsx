@@ -78,8 +78,13 @@ export interface FlowCanvasProps {
   onNodeDrag?: OnNodeDrag<Node>;
   onNodeDragStop?: OnNodeDrag<Node>;
   onNodeClick?: NodeMouseHandler<Node>;
+  onNodeDoubleClick?: NodeMouseHandler<Node>;
   onEdgeClick?: (event: React.MouseEvent, edge: Edge) => void;
   onPaneClick?: () => void;
+  /** Дополнительные типы узлов поверх базовых (`status`/`start`/`any`), напр. для схемы проекта (#38). */
+  extraNodeTypes?: NodeTypes;
+  /** Дополнительные типы рёбер поверх базового `transition` (#38). */
+  extraEdgeTypes?: EdgeTypes;
   /** Редактор или чтение. */
   interactive: boolean;
   /** Доп. кнопки панели масштаба (отмена/повтор редактора). */
@@ -261,8 +266,11 @@ export function FlowCanvas({
   onNodeDrag,
   onNodeDragStop,
   onNodeClick,
+  onNodeDoubleClick,
   onEdgeClick,
   onPaneClick,
+  extraNodeTypes,
+  extraEdgeTypes,
   interactive,
   controls,
   fitKey = '',
@@ -274,6 +282,14 @@ export function FlowCanvas({
   const surfaceVisible = useSurfaceVisible();
   const measured = useMeasuredNodes(nodes, fitKey);
   const snap = useSnapDrag(measured.nodes, onNodeDrag, onNodeDragStop);
+  const mergedNodeTypes = useMemo(
+    () => (extraNodeTypes ? { ...nodeTypes, ...extraNodeTypes } : nodeTypes),
+    [extraNodeTypes],
+  );
+  const mergedEdgeTypes = useMemo(
+    () => (extraEdgeTypes ? { ...edgeTypes, ...extraEdgeTypes } : edgeTypes),
+    [extraEdgeTypes],
+  );
   // В карточке стека холст монтируется ПОСЛЕ раскрытия панели: во время
   // scale-анимации React Flow меряет ручки rect'ами, умноженными на масштаб
   // анимации, — стрелки первого кадра шли по верху нод и «выравнивались»
@@ -287,8 +303,8 @@ export function FlowCanvas({
           nodes={measured.nodes}
           onNodesChange={measured.onNodesChange}
           edges={edges}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
+          nodeTypes={mergedNodeTypes}
+          edgeTypes={mergedEdgeTypes}
           onConnect={onConnect}
           onReconnect={interactive ? onReconnect : undefined}
           isValidConnection={isValidConnection}
@@ -305,6 +321,7 @@ export function FlowCanvas({
           onNodeDrag={snap.onNodeDrag}
           onNodeDragStop={snap.onNodeDragStop}
           onNodeClick={onNodeClick}
+          onNodeDoubleClick={onNodeDoubleClick}
           onEdgeClick={onEdgeClick}
           onPaneClick={onPaneClick}
           nodesDraggable={interactive}

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import type {
+  CustomFieldValues,
   NodeKind,
   ProjectCompositionInput,
+  ProjectCompositionWorkOverride,
   ProjectFolderTree,
   ProjectNode,
 } from '@nodus/contracts';
@@ -30,6 +32,7 @@ export interface CompositionFieldMeta {
 }
 import { CompositionPreviewStep } from './composition-preview-step.js';
 import { CompositionSelectStep } from './composition-select-step.js';
+import { CompositionWorksStep } from './composition-works-step.js';
 
 const c = ui.projectScheme.forms.composition;
 
@@ -46,6 +49,7 @@ export function ProjectCompositionField({
   selection: controlledSelection,
   onSelectionChange,
   onChange,
+  worksContext,
   renderWorksStep,
 }: {
   folderTree: ProjectFolderTree | null | undefined;
@@ -60,7 +64,13 @@ export function ProjectCompositionField({
     preview: readonly PreviewFolderItem[],
     meta: CompositionFieldMeta,
   ) => void;
-  /** Опциональная вкладка «Исполнители и сроки» (Ф4/#38). */
+  /** Контекст превью стартовых работ (включает встроенную вкладку «Исполнители и сроки», #38 п.16). */
+  worksContext?: {
+    typeId: string;
+    projectId?: string;
+    customFields?: CustomFieldValues;
+  };
+  /** Пользовательский слот вкладки «Исполнители и сроки» (опционально). */
   renderWorksStep?: (preview: readonly PreviewFolderItem[]) => ReactNode;
 }) {
   const kindsQuery = useNodeKinds();
@@ -125,6 +135,8 @@ export function ProjectCompositionField({
   };
 
   const [tab, setTab] = useState<'select' | 'preview' | 'works'>('select');
+  const [workOverrides, setWorkOverrides] = useState<ProjectCompositionWorkOverride[]>([]);
+  const [hasMissingWorkAssignees, setHasMissingWorkAssignees] = useState(false);
 
   const preview = useMemo(() => {
     if (!folderTree || folderTree.length === 0) return [];
@@ -132,20 +144,24 @@ export function ProjectCompositionField({
   }, [folderTree, selection, existingNodes, optionLabels]);
 
   const hasMissingRowFields = useMemo(
-    () => hasMissingCompositionRowFields({ folderTree, selection, kindsById, nodeFieldDefs }),
-    [folderTree, selection, kindsById, nodeFieldDefs],
+    () =>
+      hasMissingCompositionRowFields({ folderTree, selection, kindsById, nodeFieldDefs }) ||
+      hasMissingWorkAssignees,
+    [folderTree, selection, kindsById, nodeFieldDefs, hasMissingWorkAssignees],
   );
   const newCount = useMemo(() => preview.filter((p) => !p.alreadyExists).length, [preview]);
 
   const lastEmittedRef = useRef<string | null>(null);
   useEffect(() => {
-    const input = previewToCompositionInput(preview);
+    const baseInput = previewToCompositionInput(preview);
+    const input: ProjectCompositionInput =
+      workOverrides.length > 0 ? { ...baseInput, workOverrides } : baseInput;
     const meta: CompositionFieldMeta = { newCount, hasMissingRowFields };
     const serialized = JSON.stringify({ input, meta });
     if (lastEmittedRef.current === serialized) return;
     lastEmittedRef.current = serialized;
     onChange(input, preview, meta);
-  }, [preview, newCount, hasMissingRowFields, onChange]);
+  }, [preview, workOverrides, newCount, hasMissingRowFields, onChange]);
 
   if (!folderTree || folderTree.length === 0) {
     return (
@@ -155,10 +171,11 @@ export function ProjectCompositionField({
     );
   }
 
+  const hasWorksTab = Boolean(worksContext?.typeId || renderWorksStep);
   const tabOptions: { value: 'select' | 'preview' | 'works'; label: string }[] = [
     { value: 'select', label: c.tabSelect },
     { value: 'preview', label: `${c.tabPreview} (${newCount})` },
-    ...(renderWorksStep ? [{ value: 'works' as const, label: c.tabWorks }] : []),
+    ...(hasWorksTab ? [{ value: 'works' as const, label: c.tabWorks }] : []),
   ];
 
   return (
@@ -204,9 +221,20 @@ export function ProjectCompositionField({
             }))
           }
         />
-      ) : (
-        (renderWorksStep?.(preview) ?? null)
-      )}
+      ) : renderWorksStep ? (
+        renderWorksStep(preview)
+      ) : worksContext?.typeId ? (
+        <CompositionWorksStep
+          typeId={worksContext.typeId}
+          projectId={worksContext.projectId}
+          customFields={worksContext.customFields}
+          preview={preview}
+          disabled={disabled}
+          overrides={workOverrides}
+          onOverridesChange={setWorkOverrides}
+          onMissingChange={setHasMissingWorkAssignees}
+        />
+      ) : null}
     </div>
   );
 }

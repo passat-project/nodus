@@ -64,6 +64,9 @@ export function projectPassportDefs(
     onOpen: () => void;
     interactive: boolean;
   },
+  schemeControl?: {
+    onOpen: () => void;
+  },
 ): EntityFieldDef[] {
   const tone = stageTone[project.stage.color];
 
@@ -103,7 +106,19 @@ export function projectPassportDefs(
       key: 'type',
       icon: <Tag className="size-3.5" />,
       label: ui.projects.fieldType,
-      render: () => <span className="truncate">{project.type?.name ?? ui.common.notSet}</span>,
+      render: () =>
+        project.type && schemeControl ? (
+          <button
+            type="button"
+            onClick={schemeControl.onOpen}
+            title={ui.projectScheme.scheme.instanceEditor.openFromTypeHint}
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          >
+            <span className="optical-center whitespace-nowrap">{project.type.name}</span>
+          </button>
+        ) : (
+          <span className="truncate">{project.type?.name ?? ui.common.notSet}</span>
+        ),
     },
     {
       key: 'portfolio',

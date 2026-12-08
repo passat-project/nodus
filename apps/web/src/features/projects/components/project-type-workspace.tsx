@@ -3,7 +3,7 @@ import { Permission, ui } from '@nodus/contracts';
 import type { NodeKind, ProjectType } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { Skeleton } from '@nodus/ui/components/skeleton';
-import { ClipboardList, FilePenLine, FolderTree, Workflow, Zap } from 'lucide-react';
+import { ClipboardList, FilePenLine, FolderTree, Users, Workflow, Zap } from 'lucide-react';
 
 import { useNodeKinds } from '../../../shared/api/node-kinds.js';
 import { useProjectTypes } from '../../../shared/api/projects-list.js';
@@ -17,13 +17,17 @@ import {
 } from '../../../shared/ui/type-card-frame.js';
 import { useTypeSettingsStore } from '../../../shared/ui/type-settings-store.js';
 import { FormSaveState } from '../../../shared/forms/builder/form-autosave.js';
+import { SegmentedControl } from '../../../shared/ui/segmented-control.js';
 import type { RenderCreateField } from '../node-kinds/types.js';
 import { ProjectSchemaCanvas } from './project-schema-canvas.js';
 import { ProjectTypeCreationTab } from './project-type-creation.js';
 import { ProjectTypeFormTab, useProjectTypeForm } from './project-type-form-tab.js';
 import { ProjectTypeKindsTab } from './project-type-kinds.js';
+import { ProjectTypeRolesTab } from './roles/project-type-roles-tab.js';
+import { ProjectTypeSchemeTab } from './scheme/project-type-scheme-tab.js';
 
-type WorkspaceTab = 'schema' | 'form' | 'rules' | 'creation' | 'kinds';
+type WorkspaceTab = 'schema' | 'form' | 'roles' | 'rules' | 'creation' | 'kinds';
+type SchemaMode = 'statuses' | 'works';
 
 /** Хосты единого бара рамы редактора маршрута (портал из `RouteEditor`, I6). */
 export interface ProjectRouteBarHosts {
@@ -144,6 +148,7 @@ function ProjectTypeFrame({
   const canCreateField = useCanManageFields();
   const openSettings = useTypeSettingsStore((s) => s.openSettings);
   const [tab, setTab] = useState<WorkspaceTab>(deepLink ? 'rules' : 'schema');
+  const [schemaMode, setSchemaMode] = useState<SchemaMode>('statuses');
   const [selectedRuleId, setSelectedRuleId] = useState<string | null>(deepLink?.ruleId ?? null);
   const [toolsHost, setToolsHost] = useState<HTMLElement | null>(null);
   const [statusHost, setStatusHost] = useState<HTMLElement | null>(null);
@@ -181,7 +186,12 @@ function ProjectTypeFrame({
     {
       id: 'form',
       label: ui.automation.entry.formTab,
-      icon: <FilePenLine className="size-3.5" strokeWidth={1.75} />,
+      icon: <FilePenLine className="size-4" strokeWidth={1.75} />,
+    },
+    {
+      id: 'roles',
+      label: ui.projectScheme.roles.tabTitle,
+      icon: <Users className="size-4" strokeWidth={1.75} />,
     },
     ...(renderRouteEditor
       ? [
@@ -205,12 +215,25 @@ function ProjectTypeFrame({
   ];
 
   const routeActive =
-    Boolean(renderRouteEditor) && !suspended && (tab === 'schema' || tab === 'rules');
+    Boolean(renderRouteEditor) &&
+    !suspended &&
+    ((tab === 'schema' && schemaMode === 'statuses') || tab === 'rules');
+
+  const modeSwitch = renderRouteEditor ? (
+    <SegmentedControl<SchemaMode>
+      value={schemaMode}
+      options={[
+        { value: 'statuses', label: ui.projectScheme.scheme.modeStatuses },
+        { value: 'works', label: ui.projectScheme.scheme.modeWorks },
+      ]}
+      onChange={setSchemaMode}
+    />
+  ) : null;
 
   return (
     <TypeCardFrame
       tools={
-        routeActive && tab === 'schema' ? (
+        tab === 'schema' && routeActive ? (
           <div ref={setToolsHost} className="flex items-center gap-0.5" />
         ) : undefined
       }
@@ -233,21 +256,37 @@ function ProjectTypeFrame({
     >
       {tab === 'schema' || tab === 'rules' ? (
         <TypeCardPanel idPrefix={idPrefix} tab={tab}>
-          {renderRouteEditor ? (
+          {tab === 'schema' && schemaMode === 'works' ? (
+            <ProjectTypeSchemeTab
+              type={type}
+              kinds={kinds}
+              canSetup={canSetup}
+              leading={modeSwitch}
+            />
+          ) : renderRouteEditor ? (
             !suspended ? (
-              renderRouteEditor({
-                type,
-                tab,
-                barHosts: {
-                  tools: tab === 'schema' ? toolsHost : null,
-                  status: statusHost,
-                  primary: primaryHost,
-                },
-                selectedRuleId,
-                onSelectRule: setSelectedRuleId,
-                onOpenForm: () => activate('form'),
-                onOpenRule: openRule,
-              })
+              <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+                {tab === 'schema' && modeSwitch ? (
+                  <div className="flex h-12 shrink-0 items-center border-b border-border bg-card px-4">
+                    {modeSwitch}
+                  </div>
+                ) : null}
+                <div className="min-h-0 flex-1">
+                  {renderRouteEditor({
+                    type,
+                    tab,
+                    barHosts: {
+                      tools: tab === 'schema' ? toolsHost : null,
+                      status: statusHost,
+                      primary: primaryHost,
+                    },
+                    selectedRuleId,
+                    onSelectRule: setSelectedRuleId,
+                    onOpenForm: () => activate('form'),
+                    onOpenRule: openRule,
+                  })}
+                </div>
+              </div>
             ) : null
           ) : (
             <ProjectSchemaCanvas
@@ -256,6 +295,11 @@ function ProjectTypeFrame({
               onOpenForm={() => activate('form')}
             />
           )}
+        </TypeCardPanel>
+      ) : null}
+      {tab === 'roles' ? (
+        <TypeCardPanel idPrefix={idPrefix} tab="roles">
+          <ProjectTypeRolesTab type={type} canSetup={canSetup} />
         </TypeCardPanel>
       ) : null}
       {tab === 'form' ? (

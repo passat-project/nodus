@@ -276,9 +276,11 @@ describe('окно настроек типа процесса — жизненн
   it('архивация закрывает окно и просит хост снять карточку типа', () => {
     const { onClose, onArchived } = setup();
     fireEvent.click(screen.getByRole('button', { name: ui.common.typeSettings.archive }));
+    fireEvent.click(
+      screen.getByRole('button', { name: ui.projectScheme.scheme.archiveWithUsageConfirmAction }),
+    );
     const [id, options] = api.archive.mock.calls[0] as [string, { onSuccess: () => void }];
     expect(id).toBe('t1');
-    // Мутация дошла до сервера и вызвала onSuccess.
     act(() => options.onSuccess());
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onArchived).toHaveBeenCalledTimes(1);

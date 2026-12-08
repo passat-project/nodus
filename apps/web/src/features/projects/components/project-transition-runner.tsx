@@ -146,6 +146,7 @@ function ProjectCompositionSectionHost({
       selection={effectiveSelection}
       onSelectionChange={onSelectionChange}
       onChange={handleChange}
+      worksContext={typeId ? { typeId, projectId } : undefined}
     />
   );
 }

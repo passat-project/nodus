@@ -1,0 +1,243 @@
+import type { Edge, Node } from '@xyflow/react';
+import type {
+  FolderTreeNode,
+  NodeKind,
+  ProcessType,
+  ProjectSchemeCard,
+  ProjectSchemeDocument,
+  ProjectSchemeProblem,
+  ProjectTypeRole,
+  WorkflowDocument,
+} from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
+
+import { buildRouteGraph } from '../../../../shared/flow/route-graph.js';
+import type { SchemeEdgeData } from './scheme-edge.js';
+import {
+  schemeAssigneeLabel,
+  schemeDeadlineLabel,
+  schemeEdgeLabel,
+} from './scheme-graph-helpers.js';
+import type { SchemeFolderAreaData, SchemeWorkCardData } from './scheme-nodes.js';
+
+export {
+  createSchemeElementId,
+  defaultCardForType,
+  schemeAssigneeLabel,
+  schemeDeadlineLabel,
+  schemeEdgeLabel,
+  syncAreasFromFolderTree,
+} from './scheme-graph-helpers.js';
+
+/**
+ * Собирает единый граф React Flow (`Node[]` + `Edge[]`) для холста схемы проекта (#38 п.1, п.15):
+ * 1. Верхний слой — статусы и переходы проекта (`buildRouteGraph`, подсветка текущего и пройденного).
+ * 2. Области папок (`scheme_area`) — цветные группы по дереву папок с автоподбором высоты.
+ * 3. Карточки работ (`scheme_card`) — внутри областей (`parentId`) или на уровне проекта.
+ * 4. Связи схемы (`scheme_edge`) — сплошные («сама») и пунктирные («по кнопке»), включая вехи.
+ */
+export function buildProjectSchemeFlowGraph(params: {
+  workflow: WorkflowDocument | null;
+  folderTree: readonly FolderTreeNode[] | null | undefined;
+  scheme: ProjectSchemeDocument;
+  nodeKinds: readonly NodeKind[];
+  processTypes: readonly ProcessType[];
+  roles: readonly ProjectTypeRole[];
+  problems: readonly ProjectSchemeProblem[];
+  selectedId: { kind: 'area' | 'card' | 'edge' | 'transition'; id: string } | null;
+  readOnly: boolean;
+  currentStageId?: string | null;
+  passedStageIds?: readonly string[];
+  completedCardIds?: readonly string[];
+  firedCardIds?: readonly string[];
+  firedEdgeIds?: readonly string[];
+  onToggleCollapseArea?: (areaId: string) => void;
+}): { nodes: Node[]; edges: Edge[] } {
+  const nodes: Node[] = [];
+  const edges: Edge[] = [];
+  const passedSet = new Set(params.passedStageIds ?? []);
+  const completedSet = new Set(params.completedCardIds ?? []);
+  const firedCards = new Set(params.firedCardIds ?? []);
+  const firedEdges = new Set(params.firedEdgeIds ?? []);
+  const problemElements = new Set(params.problems.map((p) => p.elementId).filter(Boolean));
+  const milestoneSet = new Set(
+    params.scheme.milestones.filter((m) => m.autoApply).map((m) => m.transitionId),
+  );
+
+  const stageNodeIds = new Set<string>();
+  const transitionTargetStage = new Map<string, string>();
+  if (params.workflow && params.workflow.stages.length > 0) {
+    const routeGraph = buildRouteGraph(params.workflow, {
+      readOnly: true,
+      currentStageId: params.currentStageId ?? undefined,
+      selection:
+        params.selectedId?.kind === 'transition'
+          ? { kind: 'transition', id: params.selectedId.id }
+          : null,
+    });
+    for (const tr of params.workflow.transitions) {
+      transitionTargetStage.set(tr.id, tr.toStageId);
+    }
+    for (const n of routeGraph.nodes) {
+      if (n.type === 'start') continue;
+      stageNodeIds.add(n.id);
+      nodes.push({
+        ...n,
+        draggable: false,
+        data: {
+          ...n.data,
+          ...(n.type === 'status' && passedSet.has(n.id) ? { passed: true } : {}),
+        },
+      });
+    }
+    for (const e of routeGraph.edges) {
+      const isMilestone = milestoneSet.has(e.id);
+      edges.push({
+        ...e,
+        data: {
+          ...e.data,
+          ...(isMilestone
+            ? { label: `⚡ ${String((e.data as { label?: string })?.label ?? '')}` }
+            : {}),
+        },
+      });
+    }
+  }
+
+  const treeById = new Map((params.folderTree ?? []).map((n) => [n.id, n] as const));
+  const kindById = new Map(params.nodeKinds.map((k) => [k.id, k] as const));
+  const typeById = new Map(params.processTypes.map((t) => [t.id, t] as const));
+  const cardsByArea = new Map<string, ProjectSchemeCard[]>();
+  for (const card of params.scheme.cards) {
+    if (!card.areaId) continue;
+    const list = cardsByArea.get(card.areaId) ?? [];
+    list.push(card);
+    cardsByArea.set(card.areaId, list);
+  }
+  const collapsedAreas = new Set<string>();
+
+  for (const area of params.scheme.areas) {
+    const treeNode = treeById.get(area.treeNodeId);
+    const kind = treeNode ? kindById.get(treeNode.kindId) : undefined;
+    const areaCards = cardsByArea.get(area.id) ?? [];
+    if (area.collapsed) collapsedAreas.add(area.id);
+    const minHeight = Math.max(156, 68 + areaCards.length * 108);
+    const data: SchemeFolderAreaData = {
+      areaId: area.id,
+      name: treeNode?.name ?? area.treeNodeId,
+      kindName: kind?.name ?? ui.projectScheme.scheme.areaLabel,
+      icon: kind?.icon ?? 'folder',
+      color: kind?.color ?? 'blue',
+      collapsed: area.collapsed,
+      cardCount: areaCards.length,
+      hasCondition: area.condition !== null,
+      hasProblem: problemElements.has(area.id),
+      width: area.width ?? 276,
+      height: Math.max(area.height ?? 180, minHeight),
+      onToggleCollapse: params.onToggleCollapseArea,
+    };
+    nodes.push({
+      id: `area:${area.id}`,
+      type: 'scheme_area',
+      position: area.position,
+      draggable: !params.readOnly,
+      selected: params.selectedId?.kind === 'area' && params.selectedId.id === area.id,
+      data,
+    });
+  }
+
+  const incomingCardIds = new Set(
+    params.scheme.edges
+      .filter((e) => e.enabled !== false && e.target.kind === 'card')
+      .map((e) => (e.target as { kind: 'card'; cardId: string }).cardId),
+  );
+
+  for (const card of params.scheme.cards) {
+    if (card.areaId && collapsedAreas.has(card.areaId)) continue;
+    const taskType = typeById.get(card.typeId);
+    const data: SchemeWorkCardData = {
+      cardId: card.id,
+      name: card.name,
+      taskTypeName: taskType?.name ?? ui.projectScheme.scheme.cardTypeLabel,
+      assigneeLabel: schemeAssigneeLabel(card, params.roles),
+      deadlineLabel: schemeDeadlineLabel(card),
+      createdBy: card.createdBy,
+      isPerPick: card.quantity.kind === 'per_pick',
+      isStartCard: card.createdBy === 'scheme' && !incomingCardIds.has(card.id),
+      enabled: card.enabled !== false,
+      completed: completedSet.has(card.id),
+      fired: firedCards.has(card.id),
+      hasCondition: card.condition !== null,
+      hasProblem: problemElements.has(card.id),
+      readOnly: params.readOnly,
+    };
+    nodes.push({
+      id: `card:${card.id}`,
+      type: 'scheme_card',
+      position: card.position,
+      ...(card.areaId ? { parentId: `area:${card.areaId}`, extent: 'parent' as const } : {}),
+      draggable: !params.readOnly,
+      selected: params.selectedId?.kind === 'card' && params.selectedId.id === card.id,
+      data,
+    });
+  }
+
+  for (const edge of params.scheme.edges) {
+    const src = edge.source;
+    const tgt = edge.target;
+    let sourceNodeId: string | null = null;
+    if (src.kind === 'card') {
+      const card = params.scheme.cards.find((c) => c.id === src.cardId);
+      if (card) {
+        sourceNodeId =
+          card.areaId && collapsedAreas.has(card.areaId)
+            ? `area:${card.areaId}`
+            : `card:${card.id}`;
+      }
+    } else if (src.kind === 'project_stage' && stageNodeIds.has(src.stageId)) {
+      sourceNodeId = src.stageId;
+    } else if (src.kind === 'folder_action') {
+      sourceNodeId = `area:${src.areaId}`;
+    } else if (src.kind === 'project_transition') {
+      const st = params.workflow?.transitions.find((t) => t.id === src.transitionId)?.fromStageId;
+      sourceNodeId = st && stageNodeIds.has(st) ? st : (params.workflow?.stages[0]?.id ?? null);
+    } else if (src.kind === 'project_action') {
+      const st = params.workflow?.actions?.find((a) => a.id === src.actionId)?.stageId;
+      sourceNodeId = st && stageNodeIds.has(st) ? st : (params.workflow?.stages[0]?.id ?? null);
+    }
+
+    let targetNodeId: string | null = null;
+    if (tgt.kind === 'card') {
+      const card = params.scheme.cards.find((c) => c.id === tgt.cardId);
+      if (card) {
+        targetNodeId =
+          card.areaId && collapsedAreas.has(card.areaId)
+            ? `area:${card.areaId}`
+            : `card:${card.id}`;
+      }
+    } else if (tgt.kind === 'project_transition') {
+      const toStage = transitionTargetStage.get(tgt.transitionId);
+      if (toStage && stageNodeIds.has(toStage)) targetNodeId = toStage;
+    }
+
+    if (!sourceNodeId || !targetNodeId) continue;
+    const data: SchemeEdgeData = {
+      edgeId: edge.id,
+      mode: edge.mode,
+      label: schemeEdgeLabel(edge, params.workflow),
+      enabled: edge.enabled !== false,
+      fired: firedEdges.has(edge.id),
+      hasProblem: problemElements.has(edge.id),
+    };
+    edges.push({
+      id: `edge:${edge.id}`,
+      type: 'scheme_edge',
+      source: sourceNodeId,
+      target: targetNodeId,
+      selected: params.selectedId?.kind === 'edge' && params.selectedId.id === edge.id,
+      data,
+    });
+  }
+
+  return { nodes, edges };
+}

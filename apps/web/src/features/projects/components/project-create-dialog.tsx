@@ -259,6 +259,9 @@ export function ProjectCreateDialog({
                     selection={effectiveSelection}
                     onSelectionChange={setCompositionSelection}
                     onChange={handleCompositionChange}
+                    worksContext={
+                      selectedType ? { typeId: selectedType.id, customFields: values } : undefined
+                    }
                   />
                 )}
                 renderSystem={(key) =>

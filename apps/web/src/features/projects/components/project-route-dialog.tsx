@@ -30,6 +30,7 @@ import {
 } from '../lib/project-route-geometry.js';
 import { MobileProjectRouteSheet } from './mobile-project-route-sheet.js';
 import { ProjectRouteGraph } from './project-route-graph.js';
+import { ProjectRouteMilestones } from './project-route-milestones.js';
 import { buildProjectActionSlot, buildProjectTransitionSlot } from './project-route-slots.js';
 
 /** Короткая пауза для завершения визуального импульса при мгновенном переходе (мс). */
@@ -195,9 +196,7 @@ export function ProjectRouteDialog({
         actionRunningId={actionRunningId}
         onSelectTransition={handleSelect}
         onSelectAction={
-          onSelectAction
-            ? (action) => onSelectAction(action, { onDialogOpened: onClose })
-            : undefined
+          onSelectAction ? (a) => onSelectAction(a, { onDialogOpened: onClose }) : undefined
         }
       />
     );
@@ -260,6 +259,8 @@ export function ProjectRouteDialog({
           activeTransition={activeTransition}
           firing={firingId !== null}
         />
+
+        <ProjectRouteMilestones transitions={visibleTransitions} onCloseDialog={onClose} />
 
         {/* Родная нижняя полоса кнопок переходов Nodus + компактная молния действий. */}
         <div

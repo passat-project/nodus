@@ -17,7 +17,7 @@ import {
 } from '../../forms/form-stepper.js';
 import { buildExecuteBody } from './build-execute-body.js';
 import { selectedDraftAttachments } from './draft-files.js';
-import { stepInputsBody, stepInputsComplete, type StepInputsValue } from './step-inputs-block.js';
+import { stepInputsBody, stepInputsComplete, useStepInputsState } from './step-inputs-block.js';
 import type { GateDetailsHost } from './gate-details.js';
 import { buildWindowSectionApi, TransitionWindowBody } from './transition-window-body.js';
 import { TransitionWindowFooter } from './transition-window-footer.js';
@@ -98,7 +98,7 @@ export function TransitionWindow({
   const stepDescriptors = transition.stepInputs ?? [];
   // Окно-форма создания задачи (#463): подтверждение — «Создать», не имя кнопки.
   const createsTask = stepDescriptors.some((d) => d.form !== null || d.rows);
-  const [stepInputs, setStepInputs] = useState<StepInputsValue>({});
+  const [stepInputs, setStepInputs] = useStepInputsState(transition.id, stepDescriptors);
   const [pressReturnUserIds, setPressReturnUserIds] = useState<string[]>([
     ...(defaultReturn ?? []),
   ]);

@@ -109,10 +109,7 @@ describe('scheme security helpers (Round 6–7)', () => {
     const tampered: ProjectSchemeDocument = {
       ...baseScheme,
       areas: [
-        {
-          ...baseScheme.areas[0]!,
-          condition: { kind: 'formula', formula: { kind: 'literal', value: false } },
-        },
+        { ...AREA_A1, condition: { kind: 'formula', formula: { kind: 'literal', value: false } } },
       ],
     };
     expect(() =>

@@ -121,6 +121,9 @@ describe('окно настроек типа папки — компактное
   it('архивация закрывает окно через onSuccess и просит хост снять карточку типа', () => {
     const { onClose, onArchived } = setup();
     fireEvent.click(screen.getByRole('button', { name: ui.common.typeSettings.archive }));
+    fireEvent.click(
+      screen.getByRole('button', { name: ui.projectScheme.scheme.archiveWithUsageConfirmAction }),
+    );
     expect(api.archive).toHaveBeenCalledTimes(1);
     const [vars, options] = api.archive.mock.calls[0] as [
       { id: string; archived: boolean },
