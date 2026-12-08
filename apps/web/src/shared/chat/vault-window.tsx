@@ -7,6 +7,7 @@ import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { consumeEscape, isEscapePassthrough } from '../lib/overlay-layers.js';
+import { localIsoDay } from '../lib/local-day.js';
 import { useInfiniteSentinel } from '../views/use-infinite-sentinel.js';
 import { DRAWER_WIDTH_TRANSITION } from '../ui/panel/drawer-motion.js';
 import { useFrameReady } from '../ui/use-frame-ready.js';
@@ -267,11 +268,12 @@ function VaultWindowBody({
   );
 }
 
-/** Группировка по дню отправки (UTC-день, ось витрины — новые сверху). */
-function groupByDay(items: VaultItem[]): { key: string; items: VaultItem[] }[] {
+/** Группировка по локальному дню отправки (#782): ось витрины — новые
+ *  сверху; UTC-срез относил 00:00–03:00 по Минску к предыдущему дню. */
+export function groupByDay(items: VaultItem[]): { key: string; items: VaultItem[] }[] {
   const groups: { key: string; items: VaultItem[] }[] = [];
   for (const item of items) {
-    const key = item.createdAt.slice(0, 10);
+    const key = localIsoDay(item.createdAt) ?? item.createdAt.slice(0, 10);
     const last = groups[groups.length - 1];
     if (last && last.key === key) last.items.push(item);
     else groups.push({ key, items: [item] });

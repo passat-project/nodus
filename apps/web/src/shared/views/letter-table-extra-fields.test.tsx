@@ -154,6 +154,14 @@ describe('letter-table-cells и letter-table-extra-fields (#465)', () => {
     }
   });
 
+  it('sentAt показывает локальный день, а не UTC-срез (#1330)', () => {
+    const sentAt = makeLetterExtraFields({ box: 'outgoing' }).find((f) => f.id === 'sentAt')!;
+    // 00:30 местного 25.09 — в UTC ещё 24.09: slice(0, 10) показывал 24.09.
+    const letter = { ...baseLetter, sentAt: new Date(2026, 8, 25, 0, 30).toISOString() };
+    render(<span>{sentAt.render(letter)}</span>);
+    expect(screen.getByText('25.09.2026')).toBeTruthy();
+  });
+
   it('колонка subject в журнале показывает точку «Требует моего действия» и индикатор «Новое в чате»', () => {
     const subjectField = makeLetterTableFields({ box: 'incoming' }).find(
       (f) => f.id === 'subject',

@@ -3,6 +3,7 @@ import { useMemo } from 'react';
 import { customFieldKey, ui, type CustomFieldDefinition, type RegistryRow } from '@nodus/contracts';
 
 import { openCardViaBridge } from '../../lib/card-bridge.js';
+import { localIsoDay } from '../../lib/local-day.js';
 import { CustomFieldValueView, refsById } from '../../custom-fields/value-view.js';
 import { PersonAvatar } from '../../ui/person-avatar.js';
 import type { DataTableField } from '../../views/data-table.js';
@@ -168,7 +169,7 @@ export function useRegistryTableFields({
         defaultWidth: 130,
         render: (row) => (
           <span className="font-mono text-xs text-muted-foreground tabular-nums">
-            {row.createdAt.slice(0, 10)}
+            {localIsoDay(row.createdAt) ?? row.createdAt.slice(0, 10)}
           </span>
         ),
       },

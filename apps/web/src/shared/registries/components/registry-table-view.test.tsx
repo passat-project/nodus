@@ -208,6 +208,8 @@ describe('RegistryTableView и useRegistryTableFields (#636)', () => {
     expect(screen.getByText('Запись 1')).toBeTruthy();
     expect(screen.getByText('fx!')).toBeTruthy();
     expect(screen.getByText('Сидоров')).toBeTruthy();
+    // «Создано» — локальный день метки времени (#1330).
+    expect(screen.getByText('2026-02-10')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: ui.registries.addRow }));
     expect(screen.getByTestId('row-dialog').textContent).toBe('create');

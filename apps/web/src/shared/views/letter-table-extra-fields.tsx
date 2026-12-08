@@ -2,6 +2,7 @@ import type { LetterBox, LetterListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 import { formatIsoDate } from '../custom-fields/value-format.js';
+import { localIsoDay } from '../lib/local-day.js';
 import { monoCell, PersonCell } from '../ui/person-cell.js';
 import type { DataTableField } from './data-table.js';
 import {
@@ -75,7 +76,9 @@ export function makeLetterExtraFields({
       minWidth: 104,
       render: (letter) =>
         letter.sentAt ? (
-          <span className={monoCell}>{formatIsoDate(letter.sentAt.slice(0, 10))}</span>
+          <span className={monoCell}>
+            {formatIsoDate(localIsoDay(letter.sentAt) ?? letter.sentAt.slice(0, 10))}
+          </span>
         ) : (
           dash
         ),
