@@ -27,7 +27,7 @@ import {
   subtreeHeight,
 } from './project-structure.tree.js';
 import { loadForStructureManage } from './project-structure.access.js';
-import { assertTreeMove } from './project-structure.guards.js';
+import { assertTreeMove, planSubtreeTreeNodeUpdates } from './project-structure.guards.js';
 
 /**
  * Перенос узла (#467): самый тонкий механизм структуры — циклы, глубина
@@ -62,12 +62,13 @@ export class ProjectStructureMoveService {
       const targetParent =
         body.parentId === null ? null : (tree.find((entry) => entry.id === body.parentId) ?? null);
       if (body.parentId !== null && !targetParent) throw nodeInvalid(body.parentId);
-      // Закон переноса по дереву папок проекта (#468 п.3).
-      const nextTreeNodeId = assertTreeMove(
-        projectFolderTreeOf(locked?.folderTreeJson),
-        node,
-        targetParent,
-      );
+      // Закон переноса по дереву папок проекта (#468 п.3) с проверкой всего поддерева потомков.
+      const folderTree = projectFolderTreeOf(locked?.folderTreeJson);
+      const nextTreeNodeId = assertTreeMove(folderTree, node, targetParent);
+      const subtreeUpdates =
+        nextTreeNodeId !== undefined && nextTreeNodeId !== node.treeNodeId
+          ? planSubtreeTreeNodeUpdates(folderTree, tree, node.id, nextTreeNodeId)
+          : [];
       if (
         targetParent &&
         (targetParent.id === node.id || isDescendantOf(parents, targetParent.id, node.id))
@@ -101,6 +102,9 @@ export class ProjectStructureMoveService {
         order,
         ...(nextTreeNodeId !== undefined ? { treeNodeId: nextTreeNodeId } : {}),
       });
+      for (const childUpdate of subtreeUpdates) {
+        await this.nodes.update(tx, childUpdate.id, { treeNodeId: childUpdate.treeNodeId });
+      }
       await this.eventBus.emit(
         tx,
         PROJECT_EVENTS.NODE_MOVED,

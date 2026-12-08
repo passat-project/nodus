@@ -47,6 +47,17 @@ export const projectSchemeStrings = {
     saveTree: 'Сохранить дерево',
     noAllowedChildren: 'По дереву типа проекта на этом уровне нельзя добавлять вложенные папки',
     treeNodeLabel: 'Раздел дерева папок',
+    problems: {
+      duplicate_node_id: 'Повторяющийся идентификатор узла',
+      missing_parent: 'Не найден родительский узел',
+      cycle: 'Обнаружен цикл в дереве папок',
+      depth_exceeded: 'Превышена максимальная глубина вложенности',
+      unknown_kind: 'Выбран неизвестный тип папки',
+      archived_kind: 'Выбран архивный тип папки',
+      missing_list_field: 'Для режима «По значениям списка» не выбран атрибут-список',
+      invalid_list_field: 'Выбранный атрибут не является списком',
+      default_option_not_allowed: 'Значение по умолчанию отсутствует среди доступных значений',
+    },
   },
   /** Многостраничные формы, широкое окно и элемент «Состав проекта» (#468). */
   forms: {
@@ -86,6 +97,13 @@ export const projectSchemeStrings = {
       worksAssigneeRequired: 'Выберите исполнителя',
       worksDeadline: 'Крайний срок',
       worksRoleFallback: 'Исполнитель по роли «{role}» не найден — укажите вручную',
+      selectOptionPlaceholder: 'Выберите значение списка',
+      missingRowFieldsHint: 'Заполните обязательные поля добавленных строк',
+      errorFolderPrefix: 'Папка «{name}»: {message}',
+      errorLimitTotal:
+        'Превышен лимит папок в проекте: сейчас {current}, добавляется {requested}, максимум {limit}',
+      errorLimitChildren: 'Слишком много папок на одном уровне ({current} из {limit})',
+      errorLimitDepth: 'Превышена максимальная глубина дерева ({current} из {limit})',
     },
   },
   /** Роли типа проекта (#38 п.13). */

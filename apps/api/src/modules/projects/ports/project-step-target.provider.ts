@@ -223,22 +223,7 @@ export class NodeStepTarget implements WorkflowStepTarget {
     @Optional() private readonly participants?: ProjectParticipantsRepository,
     @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
     @Optional() private readonly eventBus?: EventBus,
-    @Optional() private readonly composition?: ProjectCompositionService,
   ) {}
-
-  /** Шаг каталога «Создать папки по дереву» (#468 п.7): атомарно создаёт папки состава. */
-  async createFoldersFromTree(
-    tx: TransactionClient,
-    projectId: string,
-    composition: ProjectCompositionInput,
-    actor: { id: string; permissions: readonly string[] },
-  ): Promise<string[]> {
-    if (!this.composition) return [];
-    const res = await this.composition.applyCompositionInTx(tx, actor, projectId, composition, {
-      includeRootAlways: true,
-    });
-    return res.createdNodes.map((n) => n.id);
-  }
 
   /** Люди источника в контексте папки (#865): конкретные активные сотрудники,
    *  роль в проекте папки или атрибут-сотрудник папки (`cf.<uuid>`). Ролей задачи

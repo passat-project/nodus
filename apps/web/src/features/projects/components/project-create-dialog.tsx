@@ -9,7 +9,6 @@ import type {
   ProjectVisibility,
 } from '@nodus/contracts';
 import {
-  createProjectBodySchema,
   DEFAULT_PROJECT_TYPE_FORM,
   effectiveProjectTypeForm,
   ErrorCode,
@@ -24,13 +23,8 @@ import {
 import { cn } from '@nodus/ui/lib/utils';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
 
-import { ApiError } from '../../../shared/api-client.js';
 import { useProjectTypes } from '../../../shared/api/projects-list.js';
 import { definitionsForTarget } from '../../../shared/custom-fields/module-target.js';
-import {
-  isNumberConfirmCancelled,
-  numberingErrorText,
-} from '../../../shared/custom-fields/number-confirm.js';
 import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
@@ -38,6 +32,8 @@ import type { ProjectCreatePrefill } from '../../../shared/projects/project-crea
 import { useCreateProject } from '../api/project-mutations.js';
 import { counterpartyRefOf, mergeFieldRefs } from './project-form-fields.js';
 import {
+  formatProjectCreateError,
+  parseProjectCreateBody,
   ProjectCreateFirstPageFields,
   ProjectCreateFooter,
   renderProjectCreateSystemField,
@@ -47,7 +43,14 @@ import {
   FormStepperHeader,
   FormUnsavedCloseDialog,
 } from '../../../shared/forms/form-stepper.js';
-import { ProjectCompositionField } from './composition/project-composition-field.js';
+import {
+  initCompositionSelection,
+  type CompositionSelection,
+} from './composition/composition-model.js';
+import {
+  ProjectCompositionField,
+  type CompositionFieldMeta,
+} from './composition/project-composition-field.js';
 import { PROJECT_SYSTEM_LABELS, ProjectFormGrid } from './project-form-grid.js';
 
 /**
@@ -86,6 +89,13 @@ export function ProjectCreateDialog({
   const [attempted, setAttempted] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
   const [composition, setComposition] = useState<ProjectCompositionInput | null>(null);
+  const [compositionSelection, setCompositionSelection] = useState<CompositionSelection | null>(
+    null,
+  );
+  const [compositionMeta, setCompositionMeta] = useState<CompositionFieldMeta>({
+    newCount: 0,
+    hasMissingRowFields: false,
+  });
   const [closeConfirm, setCloseConfirm] = useState(false);
 
   const effectiveVisibility = visibility ?? 'open';
@@ -116,17 +126,30 @@ export function ProjectCreateDialog({
     );
     return missing.filter((id) => pageFieldIds.has(id));
   }, [currentPage.elements, missing]);
+  const pageHasComposition = currentPage.elements.some(isProjectCompositionElement);
+  const effectiveSelection = useMemo(
+    () => compositionSelection ?? initCompositionSelection(selectedType?.folderTree),
+    [compositionSelection, selectedType?.folderTree],
+  );
   const isDirty =
     name.trim().length > 0 ||
     description.trim().length > 0 ||
     Object.keys(values).length > 0 ||
     (composition?.folders.length ?? 0) > 0;
   const canSubmit =
-    name.trim().length > 0 && typeId.length > 0 && !create.isPending && liveTypes.length > 0;
+    name.trim().length > 0 &&
+    typeId.length > 0 &&
+    !create.isPending &&
+    liveTypes.length > 0 &&
+    (!hasComposition || !compositionMeta.hasMissingRowFields);
 
-  const handleCompositionChange = useCallback((next: ProjectCompositionInput) => {
-    setComposition(next);
-  }, []);
+  const handleCompositionChange = useCallback(
+    (next: ProjectCompositionInput, _preview: unknown, meta: CompositionFieldMeta) => {
+      setComposition(next);
+      setCompositionMeta(meta);
+    },
+    [],
+  );
 
   /** Закрытие окна: при несохранённом вводе спрашиваем подтверждение (#468). */
   function requestClose() {
@@ -142,6 +165,7 @@ export function ProjectCreateDialog({
     setAttempted(true);
     if (safePageIndex === 0 && (name.trim().length === 0 || typeId.length === 0)) return;
     if (currentPageMissing.length > 0) return;
+    if (pageHasComposition && compositionMeta.hasMissingRowFields) return;
     setAttempted(false);
     setPageIndex(Math.min(pages.length - 1, safePageIndex + 1));
   }
@@ -167,24 +191,22 @@ export function ProjectCreateDialog({
     setAttempted(true);
     if (missing.length > 0) return;
     setError(null);
-    const formIds = new Set(formSlots(form).map((slot) => slot.fieldId));
-    const customFields = Object.fromEntries(
-      Object.entries(values).filter(([fieldId]) => formIds.has(fieldId)),
-    );
-    const parsed = createProjectBodySchema.safeParse({
-      name: name.trim(),
-      description: description.trim() || undefined,
+    const body = parseProjectCreateBody({
+      form,
+      name,
+      description,
       typeId,
       portfolioId,
-      managerId: managerId || undefined,
+      managerId,
       assistantIds,
-      observers: observerIds,
+      observerIds,
       visibility: effectiveVisibility,
       endDate,
-      ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
-      ...(hasComposition && composition && composition.folders.length > 0 ? { composition } : {}),
+      values,
+      hasComposition,
+      composition,
     });
-    if (!parsed.success) {
+    if (!body) {
       setError(errorMessages[ErrorCode.VALIDATION_FAILED]);
       return;
     }
@@ -195,20 +217,10 @@ export function ProjectCreateDialog({
       (slot) => slot.fieldId === SYSTEM_FIELD_IDS.projectClient && slot.state !== 'hidden',
     );
     create.mutate(
-      { body: parsed.data, client: clientShown ? client : undefined },
+      { body, client: clientShown ? client : undefined },
       {
         onSuccess: onClose,
-        // Номер (#630): «Вернуться и заполнить» — окно с введённым, без
-        // ошибки; отказ выдачи — с причиной (нет портфеля и т.п.).
-        onError: (failure) =>
-          setError(
-            isNumberConfirmCancelled(failure)
-              ? null
-              : (numberingErrorText(failure) ??
-                  (failure instanceof ApiError
-                    ? (errorMessages[failure.code as ErrorCode] ?? ui.common.saveError)
-                    : ui.common.saveError)),
-          ),
+        onError: (failure) => setError(formatProjectCreateError(failure)),
       },
     );
   }
@@ -248,6 +260,8 @@ export function ProjectCreateDialog({
                     setTypeId(nextId);
                     setPageIndex(0);
                     setComposition(null);
+                    setCompositionSelection(null);
+                    setCompositionMeta({ newCount: 0, hasMissingRowFields: false });
                   }}
                   typesLoading={types.isLoading}
                   liveTypes={liveTypes}
@@ -267,6 +281,8 @@ export function ProjectCreateDialog({
                   <ProjectCompositionField
                     folderTree={selectedType?.folderTree}
                     disabled={create.isPending}
+                    selection={effectiveSelection}
+                    onSelectionChange={setCompositionSelection}
                     onChange={handleCompositionChange}
                   />
                 )}
@@ -301,7 +317,10 @@ export function ProjectCreateDialog({
               safePageIndex={safePageIndex}
               isLastPage={isLastPage}
               canSubmit={canSubmit}
-              disableNext={safePageIndex === 0 && (name.trim().length === 0 || typeId.length === 0)}
+              disableNext={
+                (safePageIndex === 0 && (name.trim().length === 0 || typeId.length === 0)) ||
+                (pageHasComposition && compositionMeta.hasMissingRowFields)
+              }
               onCancel={requestClose}
               onPrev={() => setPageIndex((prev) => Math.max(0, prev - 1))}
               onNext={goNextPage}

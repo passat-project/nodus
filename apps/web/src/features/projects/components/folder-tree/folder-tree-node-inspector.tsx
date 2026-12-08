@@ -1,16 +1,7 @@
 import { useMemo } from 'react';
 import { Trash2, X } from 'lucide-react';
-import type {
-  CustomFieldDefinition,
-  CustomFieldValue,
-  FolderTreeNode,
-  FolderTreeNodeMode,
-  NodeKind,
-} from '@nodus/contracts';
+import type { FolderTreeNode, FolderTreeNodeMode, NodeKind } from '@nodus/contracts';
 import { bindingsOf, ui } from '@nodus/contracts';
-
-/** Доступные режимы узла дерева папок в стартовой форме (#468). */
-const NODE_MODES: readonly FolderTreeNodeMode[] = ['always', 'checkbox', 'rows', 'list_values'];
 import { Button } from '@nodus/ui/components/button';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Input } from '@nodus/ui/components/input';
@@ -24,9 +15,12 @@ import {
 } from '@nodus/ui/components/select';
 
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
-import { CustomFieldEditor } from '../../../../shared/custom-fields/value-editor.js';
 import { useDictionaryItems } from '../../../../shared/dictionaries/queries.js';
 import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
+import { FolderTreePresetFieldsEditor } from './folder-tree-preset-editor.js';
+
+/** Доступные режимы узла дерева папок в стартовой форме (#468). */
+const NODE_MODES: readonly FolderTreeNodeMode[] = ['always', 'checkbox', 'rows', 'list_values'];
 
 const t = ui.projectScheme.tree;
 
@@ -67,13 +61,6 @@ export function FolderTreeNodeInspector({
   const { data: dictItems = [] } = useDictionaryItems(selectedListField?.dictionary?.code ?? null);
   const activeDictItems = useMemo(() => dictItems.filter((item) => item.isActive), [dictItems]);
 
-  const presetEntries = Object.entries(node.presetFields ?? {});
-  const availablePresetFields = kindFields.filter(
-    (def) =>
-      !Object.prototype.hasOwnProperty.call(node.presetFields ?? {}, def.id) &&
-      def.type !== 'counter',
-  );
-
   const toggleAllowedOption = (optionId: string, checked: boolean) => {
     const current = node.allowedOptionIds ?? activeDictItems.map((i) => i.id);
     const next = checked
@@ -92,13 +79,6 @@ export function FolderTreeNodeInspector({
       ? [...new Set([...current, optionId])]
       : current.filter((id) => id !== optionId);
     onPatch({ defaultOptionIds: next.length > 0 ? next : undefined });
-  };
-
-  const setPresetField = (fieldId: string, value: CustomFieldValue | null) => {
-    const next = { ...(node.presetFields ?? {}) };
-    if (value === null) delete next[fieldId];
-    else next[fieldId] = value;
-    onPatch({ presetFields: next });
   };
 
   return (
@@ -235,64 +215,12 @@ export function FolderTreeNodeInspector({
           </div>
         ) : null}
 
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <NodeLabel label={t.presetFields} />
-            {!readOnly && availablePresetFields.length > 0 ? (
-              <Select value="" onValueChange={(fieldId) => setPresetField(fieldId, '')}>
-                <SelectTrigger className="h-7 w-auto gap-1 px-2 text-xs">
-                  <SelectValue placeholder={t.addPresetField} />
-                </SelectTrigger>
-                <SelectContent position="popper" className="nokey">
-                  {availablePresetFields.map((def: CustomFieldDefinition) => (
-                    <SelectItem key={def.id} value={def.id}>
-                      {def.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : null}
-          </div>
-          {presetEntries.length === 0 ? (
-            <p className="text-xs text-muted-foreground">{t.presetFieldsEmpty}</p>
-          ) : (
-            <div className="flex flex-col gap-2">
-              {presetEntries.map(([fieldId, value]) => {
-                const def = kindFields.find((d) => d.id === fieldId);
-                if (!def) return null;
-                return (
-                  <div
-                    key={fieldId}
-                    className="flex flex-col gap-1 rounded-md border border-border/60 p-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-foreground">{def.name}</span>
-                      {!readOnly ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          onClick={() => setPresetField(fieldId, null)}
-                          aria-label={t.removeNode}
-                        >
-                          <X className="size-3" strokeWidth={1.75} />
-                        </Button>
-                      ) : null}
-                    </div>
-                    <CustomFieldEditor
-                      definition={def}
-                      value={value}
-                      refs={[]}
-                      variant="form"
-                      disabled={readOnly}
-                      onCommit={(nextVal) => setPresetField(fieldId, nextVal)}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <FolderTreePresetFieldsEditor
+          node={node}
+          kindFields={kindFields}
+          readOnly={readOnly}
+          onPatch={onPatch}
+        />
       </div>
 
       {!readOnly ? (
@@ -304,7 +232,7 @@ export function FolderTreeNodeInspector({
             className="text-danger"
             onClick={onRemove}
           >
-            <Trash2 data-icon="inline-start" className="size-3.5" strokeWidth={1.75} />
+            <Trash2 data-icon="inline-start" className="size-4" strokeWidth={1.75} />
             {t.removeNode}
           </Button>
         </div>

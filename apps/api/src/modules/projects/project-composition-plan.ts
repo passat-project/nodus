@@ -9,6 +9,13 @@ import {
 
 import { DomainException } from '../../core/errors/domain-exception.js';
 import type { ProjectNodeRow } from './project-nodes.repository.js';
+import {
+  assertAllowedOption,
+  existingDepth,
+  findExistingMatch,
+  mergeFolderFields,
+  topoSortFolders,
+} from './project-composition-plan.helpers.js';
 import { assertTreePlacement } from './project-structure.guards.js';
 
 /**
@@ -58,97 +65,6 @@ export interface CompositionPlan {
   skippedExistingCount: number;
 }
 
-/** Нормализует имя папки для сравнения при дедупликации повторного запуска. */
-function normName(value: string): string {
-  return value.trim().toLowerCase();
-}
-
-/** Ищет уже существующую папку проекта в том же месте для дедупликации (#468 п.8). */
-function findExistingMatch(
-  existing: readonly ProjectNodeRow[],
-  parentId: string | null,
-  treeNode: FolderTreeNode,
-  name: string,
-  optionId: string | null,
-): ProjectNodeRow | undefined {
-  const candidates = existing.filter(
-    (node) => node.parentId === parentId && node.treeNodeId === treeNode.id,
-  );
-  if (candidates.length === 0) return undefined;
-  if (treeNode.mode === 'list_values' && optionId && treeNode.listFieldId) {
-    const byOption = candidates.find((node) => {
-      const cf = node.customFields as Record<string, unknown> | null;
-      return cf?.[treeNode.listFieldId!] === optionId;
-    });
-    if (byOption) return byOption;
-  }
-  const targetName = normName(name);
-  return candidates.find((node) => normName(node.name) === targetName);
-}
-
-/** Вычисляет глубину существующей папки проекта (корень = 1). */
-function existingDepth(byId: ReadonlyMap<string, ProjectNodeRow>, nodeId: string | null): number {
-  let depth = 0;
-  let curr = nodeId ? byId.get(nodeId) : undefined;
-  while (curr && depth <= NODE_LIMITS.depth + 2) {
-    depth += 1;
-    curr = curr.parentId ? byId.get(curr.parentId) : undefined;
-  }
-  return depth;
-}
-
-/** Топологически сортирует пользовательские папки: сначала без `parentTempId`, затем дети. */
-function topoSortFolders(
-  folders: readonly ProjectCompositionFolderItem[],
-): ProjectCompositionFolderItem[] {
-  const byTempId = new Map(folders.map((f) => [f.tempId, f] as const));
-  const result: ProjectCompositionFolderItem[] = [];
-  const state = new Map<string, number>();
-
-  const visit = (item: ProjectCompositionFolderItem): void => {
-    const s = state.get(item.tempId) ?? 0;
-    if (s === 2) return;
-    if (s === 1) {
-      throw new DomainException(ErrorCode.PROJECT_NODE_CYCLE, 'Cycle in composition folders', {
-        tempId: item.tempId,
-      });
-    }
-    state.set(item.tempId, 1);
-    if (item.parentTempId) {
-      const parent = byTempId.get(item.parentTempId);
-      if (!parent) {
-        throw new DomainException(
-          ErrorCode.PROJECT_NODE_INVALID,
-          'Parent temporary folder not found',
-          { tempId: item.tempId, parentTempId: item.parentTempId },
-        );
-      }
-      visit(parent);
-    }
-    state.set(item.tempId, 2);
-    result.push(item);
-  };
-
-  for (const folder of folders) visit(folder);
-  return result;
-}
-
-/** Собирает эффективные значения атрибутов папки из пресетов узла, строки ввода и `optionId`. */
-function mergeFolderFields(
-  treeNode: FolderTreeNode,
-  inputFields?: CustomFieldValues,
-  optionId?: string | null,
-): CustomFieldValues {
-  const merged: CustomFieldValues = {
-    ...(treeNode.presetFields ?? {}),
-    ...(inputFields ?? {}),
-  };
-  if (optionId && treeNode.listFieldId) {
-    merged[treeNode.listFieldId] = optionId;
-  }
-  return merged;
-}
-
 /**
  * Строит полный план создания состава папок с дедупликацией, авто-разворотом узлов `always`
  * и предварительной проверкой всех лимитов `NODE_LIMITS` до записи в БД.
@@ -164,11 +80,45 @@ export function buildCompositionPlan(params: {
   const treeById = new Map(folderTree.map((n) => [n.id, n] as const));
   const existingById = new Map(existingNodes.map((n) => [n.id, n] as const));
   const plannedByTempId = new Map<string, PlannedCompositionFolder>();
+  const plannedKeys = new Set<string>();
   const items: PlannedCompositionFolder[] = [];
   const sorted = topoSortFolders(inputFolders);
+  let toCreateCount = 0;
+
+  /** Проверяет лимиты узлов на проект и глубины в режиме fail-fast (защита от DoS). */
+  const checkLimitsIncremental = (entry: PlannedCompositionFolder): void => {
+    if (entry.existingNodeId !== null) return;
+    toCreateCount += 1;
+    if (existingNodes.length + toCreateCount > NODE_LIMITS.nodesPerProject) {
+      throw new DomainException(
+        ErrorCode.PROJECT_NODE_LIMIT_REACHED,
+        'Project node limit exceeded',
+        {
+          kind: 'nodes_per_project',
+          limit: NODE_LIMITS.nodesPerProject,
+          current: existingNodes.length,
+          requested: toCreateCount,
+        },
+      );
+    }
+    if (entry.depth > NODE_LIMITS.depth) {
+      throw new DomainException(
+        ErrorCode.PROJECT_NODE_LIMIT_REACHED,
+        'Project depth limit exceeded',
+        {
+          kind: 'depth',
+          limit: NODE_LIMITS.depth,
+          current: entry.depth,
+          folderName: entry.name,
+        },
+      );
+    }
+  };
 
   const registerPlanned = (entry: PlannedCompositionFolder): void => {
+    checkLimitsIncremental(entry);
     plannedByTempId.set(entry.tempId, entry);
+    plannedKeys.add(`${entry.parentNodeId ?? ''}|${entry.parentTempId ?? ''}|${entry.treeNode.id}`);
     items.push(entry);
   };
 
@@ -184,7 +134,7 @@ export function buildCompositionPlan(params: {
 
     let parentNodeId: string | null = null;
     let parentTempId: string | null = null;
-    let parentTreeNodeId: string | null = null;
+    let parentForGuard: { id: string; treeNodeId?: string | null } | null = null;
     let depth = 1;
 
     if (raw.parentTempId) {
@@ -195,7 +145,10 @@ export function buildCompositionPlan(params: {
       } else {
         parentTempId = parentPlan.tempId;
       }
-      parentTreeNodeId = parentPlan.treeNode.id;
+      parentForGuard = {
+        id: parentNodeId ?? parentTempId ?? '',
+        treeNodeId: parentPlan.treeNode.id,
+      };
       depth = parentPlan.depth + 1;
     } else if (raw.parentNodeId) {
       const existingParent = existingById.get(raw.parentNodeId);
@@ -206,22 +159,35 @@ export function buildCompositionPlan(params: {
           { parentNodeId: raw.parentNodeId, folderName: raw.name ?? treeNode.name },
         );
       }
+      if (!existingParent.treeNodeId) {
+        throw new DomainException(
+          ErrorCode.PROJECT_TREE_PLACEMENT_FORBIDDEN,
+          'Cannot place tree composition folder under a legacy folder without treeNodeId',
+          { parentNodeId: existingParent.id, folderName: raw.name?.trim() || treeNode.name },
+        );
+      }
       parentNodeId = existingParent.id;
-      parentTreeNodeId = existingParent.treeNodeId ?? null;
+      parentForGuard = existingParent;
       depth = existingDepth(existingById, existingParent.id) + 1;
     }
 
-    assertTreePlacement(
-      folderTree,
-      parentTreeNodeId !== null
-        ? { id: parentNodeId ?? parentTempId ?? '', treeNodeId: parentTreeNodeId }
-        : null,
-      raw.kindId,
-      treeNode.id,
-    );
-
     const effectiveName = raw.name?.trim() || treeNode.name;
+    try {
+      assertTreePlacement(folderTree, parentForGuard, raw.kindId, treeNode.id);
+    } catch (err) {
+      if (err instanceof DomainException) {
+        throw new DomainException(
+          err.code,
+          err.message,
+          { ...(err.details ?? {}), folderName: effectiveName },
+          err.httpStatus,
+        );
+      }
+      throw err;
+    }
+
     const optionId = raw.optionId ?? null;
+    assertAllowedOption(treeNode, optionId, raw.customFields, effectiveName);
     const match =
       parentTempId === null
         ? findExistingMatch(existingNodes, parentNodeId, treeNode, effectiveName, optionId)
@@ -241,32 +207,45 @@ export function buildCompositionPlan(params: {
     });
   }
 
+  // Индекс дочерних `always`-узлов по `parentId` (O(1) выборка вместо повторного filter).
+  const alwaysByParent = new Map<string | null, FolderTreeNode[]>();
+  for (const node of folderTree) {
+    if (node.mode !== 'always') continue;
+    const list = alwaysByParent.get(node.parentId) ?? [];
+    list.push(node);
+    alwaysByParent.set(node.parentId, list);
+  }
+
   // Автоматически добавляем недостающие узлы с режимом `always` (корневые и дочерние).
   let alwaysSeq = 0;
+  const nextAlwaysTempId = (): string => {
+    let candidate: string;
+    do {
+      alwaysSeq += 1;
+      candidate = `__always_${alwaysSeq}`;
+    } while (plannedByTempId.has(candidate));
+    return candidate;
+  };
+
   const ensureAlwaysChildren = (
     parentNodeId: string | null,
     parentTempId: string | null,
     parentTreeNodeId: string | null,
     parentDepth: number,
+    visitedTreeNodeIds: ReadonlySet<string>,
   ): void => {
-    const alwaysNodes = folderTree.filter(
-      (n) => n.parentId === parentTreeNodeId && n.mode === 'always',
-    );
+    if (parentDepth >= NODE_LIMITS.depth) return;
+    const alwaysNodes = alwaysByParent.get(parentTreeNodeId) ?? [];
     for (const childTreeNode of alwaysNodes) {
-      const alreadyPlanned = items.some(
-        (it) =>
-          it.treeNode.id === childTreeNode.id &&
-          it.parentNodeId === parentNodeId &&
-          it.parentTempId === parentTempId,
-      );
-      if (alreadyPlanned) continue;
+      if (visitedTreeNodeIds.has(childTreeNode.id)) continue;
+      const key = `${parentNodeId ?? ''}|${parentTempId ?? ''}|${childTreeNode.id}`;
+      if (plannedKeys.has(key)) continue;
 
       const match =
         parentTempId === null
           ? findExistingMatch(existingNodes, parentNodeId, childTreeNode, childTreeNode.name, null)
           : undefined;
-      alwaysSeq += 1;
-      const tempId = `__always_${alwaysSeq}`;
+      const tempId = nextAlwaysTempId();
       const entry: PlannedCompositionFolder = {
         tempId,
         parentNodeId,
@@ -280,12 +259,20 @@ export function buildCompositionPlan(params: {
         depth: parentDepth + 1,
       };
       registerPlanned(entry);
-      ensureAlwaysChildren(match?.id ?? null, match ? null : tempId, childTreeNode.id, entry.depth);
+      const nextVisited = new Set(visitedTreeNodeIds);
+      nextVisited.add(childTreeNode.id);
+      ensureAlwaysChildren(
+        match?.id ?? null,
+        match ? null : tempId,
+        childTreeNode.id,
+        entry.depth,
+        nextVisited,
+      );
     }
   };
 
   if (includeRootAlways) {
-    ensureAlwaysChildren(null, null, null, 0);
+    ensureAlwaysChildren(null, null, null, 0, new Set());
   }
   // Для каждой запланированной папки гарантируем её дочерние `always`-узлы.
   for (const item of [...items]) {
@@ -294,38 +281,18 @@ export function buildCompositionPlan(params: {
       item.existingNodeId ? null : item.tempId,
       item.treeNode.id,
       item.depth,
+      new Set([item.treeNode.id]),
     );
   }
 
-  // Предварительная проверка лимитов NODE_LIMITS ДО создания первой папки (#468 «Правила»).
+  // Предварительная проверка лимита детей у одного родителя ДО создания первой папки.
   const toCreate = items.filter((it) => it.existingNodeId === null);
-  if (existingNodes.length + toCreate.length > NODE_LIMITS.nodesPerProject) {
-    throw new DomainException(ErrorCode.PROJECT_NODE_LIMIT_REACHED, 'Project node limit exceeded', {
-      kind: 'nodes_per_project',
-      limit: NODE_LIMITS.nodesPerProject,
-      current: existingNodes.length,
-      requested: toCreate.length,
-    });
-  }
-
   const childrenCount = new Map<string, number>();
   for (const node of existingNodes) {
     const key = `db:${node.parentId ?? 'root'}`;
     childrenCount.set(key, (childrenCount.get(key) ?? 0) + 1);
   }
   for (const item of toCreate) {
-    if (item.depth > NODE_LIMITS.depth) {
-      throw new DomainException(
-        ErrorCode.PROJECT_NODE_LIMIT_REACHED,
-        'Project depth limit exceeded',
-        {
-          kind: 'depth',
-          limit: NODE_LIMITS.depth,
-          current: item.depth,
-          folderName: item.name,
-        },
-      );
-    }
     const parentKey = item.parentTempId
       ? `tmp:${item.parentTempId}`
       : `db:${item.parentNodeId ?? 'root'}`;

@@ -19,13 +19,16 @@ import { nodeInvalid, type TreeNodeLike } from './project-structure.tree.js';
  * родитель и уникальность шифра. Вынесены из сервиса — I5.
  */
 
-/** Живой и допустимый типу проекта вид: архивный — 409, чужой типу — 422. */
+/** Живой и допустимый типу проекта вид: архивный — 409, чужой типу — 422.
+ *  При `skipTypeKindCheck: true` (проект использует собственную копию `folderTree`)
+ *  проверяется только активность вида без сверки с текущим `project_types.kindIds` (ADR-0065 п.9). */
 export async function assertKindAlive(
   kinds: NodeKindsRepository,
   types: ProjectTypesRepository,
   tx: TransactionClient,
   typeId: string,
   kindId: string,
+  opts?: { skipTypeKindCheck?: boolean },
 ): Promise<NodeKind> {
   // FOR SHARE: архивация вида ждёт коммита создания папки (и наоборот) —
   // папка не создастся с видом, заархивированным в ту же миллисекунду.
@@ -40,13 +43,15 @@ export async function assertKindAlive(
       kindId,
     });
   }
-  const type = await types.findById(typeId);
-  if (type && !kindAllowedByType(type.kindIds, kindId)) {
-    throw new DomainException(
-      ErrorCode.PROJECT_NODE_KIND_NOT_ALLOWED,
-      'Node kind is not allowed for this project type',
-      { kindId, typeId },
-    );
+  if (!opts?.skipTypeKindCheck) {
+    const type = await types.findById(typeId);
+    if (type && !kindAllowedByType(type.kindIds, kindId)) {
+      throw new DomainException(
+        ErrorCode.PROJECT_NODE_KIND_NOT_ALLOWED,
+        'Node kind is not allowed for this project type',
+        { kindId, typeId },
+      );
+    }
   }
   return kind;
 }
@@ -148,4 +153,62 @@ export function assertTreeMove(
     );
   }
   return match.id;
+}
+
+/**
+ * Проверяет всё поддерево потомков папки при смене её `treeNodeId` (перенос в другую ветку
+ * или смена вида папки, #468 п.3 / security-аудит).
+ * Возвращает список обновлений `treeNodeId` потомков, если все потомки допустимы;
+ * иначе выбрасывает `PROJECT_TREE_PLACEMENT_FORBIDDEN`.
+ */
+export function planSubtreeTreeNodeUpdates(
+  folderTree: ProjectFolderTree | null,
+  allNodes: readonly {
+    id: string;
+    parentId: string | null;
+    kindId: string;
+    treeNodeId?: string | null;
+  }[],
+  rootNodeId: string,
+  nextRootTreeNodeId: string | null,
+): { id: string; treeNodeId: string }[] {
+  if (!folderTree || folderTree.length === 0 || !nextRootTreeNodeId) return [];
+  const childrenMap = new Map<
+    string | null,
+    { id: string; parentId: string | null; kindId: string; treeNodeId?: string | null }[]
+  >();
+  for (const n of allNodes) {
+    const list = childrenMap.get(n.parentId) ?? [];
+    list.push(n);
+    childrenMap.set(n.parentId, list);
+  }
+
+  const updates: { id: string; treeNodeId: string }[] = [];
+  const visited = new Set<string>([rootNodeId]);
+
+  const walk = (parentId: string, parentTreeNodeId: string): void => {
+    const allowed = allowedChildTreeNodes(folderTree, parentTreeNodeId);
+    for (const child of childrenMap.get(parentId) ?? []) {
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      // Папки без `treeNodeId` (созданные до появления дерева) свободны от закона дерева.
+      if (!child.treeNodeId) continue;
+      const exact = allowed.find((n) => n.id === child.treeNodeId && n.kindId === child.kindId);
+      const matched = exact ?? allowed.find((n) => n.kindId === child.kindId);
+      if (!matched) {
+        throw new DomainException(
+          ErrorCode.PROJECT_TREE_PLACEMENT_FORBIDDEN,
+          'Child folder is forbidden in the new branch of project folder tree',
+          { nodeId: child.id, parentTreeNodeId, kindId: child.kindId },
+        );
+      }
+      if (matched.id !== child.treeNodeId) {
+        updates.push({ id: child.id, treeNodeId: matched.id });
+      }
+      walk(child.id, matched.id);
+    }
+  };
+
+  walk(rootNodeId, nextRootTreeNodeId);
+  return updates;
 }

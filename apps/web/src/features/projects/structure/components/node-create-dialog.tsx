@@ -37,7 +37,12 @@ import { useBatchCreateNodes, useCreateNode } from '../api/structure-api.js';
 import { useRefreshNodeKinds } from '../../node-kinds/api/node-kinds-api.js';
 import { NodeBatchFields } from './node-batch-fields.js';
 import { NodeCreateFields } from './node-form-fields.js';
-import { NodeKindSelect, NodeTreeNodeSelect } from './node-create-kind-select.js';
+import {
+  buildNodeBatchNames,
+  filterValuesForNodeKind,
+  NodeKindSelect,
+  NodeTreeNodeSelect,
+} from './node-create-kind-select.js';
 
 /**
  * Окно «Создать папку» (#556, §4c; ревизия #631): вид первым → название →
@@ -105,17 +110,10 @@ export function NodeCreateDialog({
     (slot) => slot.fieldId === SYSTEM_FIELD_IDS.nodeCode && slot.state === 'required',
   );
   const missing = form ? missingNodeFields(form, { customFields: values }) : [];
-  const names = useMemo(() => {
-    if (!batchOpen) return [];
-    const start = Number.parseInt(from, 10);
-    const end = Number.parseInt(to, 10);
-    if (!prefix.trim() || !Number.isFinite(start) || !Number.isFinite(end) || end < start)
-      return [];
-    return Array.from({ length: end - start + 1 }, (_, i) => `${prefix.trim()} ${start + i}`).slice(
-      0,
-      NODE_LIMITS.batch,
-    );
-  }, [batchOpen, prefix, from, to]);
+  const names = useMemo(
+    () => (batchOpen ? buildNodeBatchNames(prefix, from, to) : []),
+    [batchOpen, prefix, from, to],
+  );
 
   const canSubmit = kind
     ? batchOpen
@@ -228,19 +226,13 @@ export function NodeCreateDialog({
                   value={kind?.id ?? ''}
                   canSetup={canSetup}
                   onChange={(id) => {
-                    const nextKind = active.find((entry) => entry.id === id);
-                    if (nextKind && definitions.data) {
-                      const allowed = new Set(
-                        formSlots(effectiveNodeForm(nextKind, definitions.data)).map(
-                          (slot) => slot.fieldId,
-                        ),
-                      );
-                      setValues((prev) =>
-                        Object.fromEntries(
-                          Object.entries(prev).filter(([fieldId]) => allowed.has(fieldId)),
-                        ),
-                      );
-                    }
+                    setValues((prev) =>
+                      filterValuesForNodeKind(
+                        prev,
+                        active.find((entry) => entry.id === id),
+                        definitions.data,
+                      ),
+                    );
                     setKindId(id);
                     setErrors(new Set());
                   }}

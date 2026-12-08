@@ -196,7 +196,13 @@ export function FolderTreeBuilder({
         >
           {problems.length > 0 ? (
             <div className="mb-3 rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">
-              {problems.map((p) => `${p.code} (${p.nodeId})`).join(' · ')}
+              {problems
+                .map((p) => {
+                  const label = draft.find((n) => n.id === p.nodeId)?.name;
+                  const msg = t.problems[p.code];
+                  return label ? `${label}: ${msg}` : msg;
+                })
+                .join(' · ')}
             </div>
           ) : null}
 

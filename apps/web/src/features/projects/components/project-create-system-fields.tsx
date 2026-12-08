@@ -1,6 +1,14 @@
 import type { ReactNode } from 'react';
-import type { ProjectSystemKey, ProjectType, ProjectVisibility } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import type {
+  CreateProjectBody,
+  CustomFieldValues,
+  ProjectCompositionInput,
+  ProjectSystemKey,
+  ProjectType,
+  ProjectTypeForm,
+  ProjectVisibility,
+} from '@nodus/contracts';
+import { createProjectBodySchema, ErrorCode, errorMessages, formSlots, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { DialogFooter } from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
@@ -14,6 +22,12 @@ import {
 } from '@nodus/ui/components/select';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
+import { ApiError } from '../../../shared/api-client.js';
+import { compositionErrorText } from '../../../shared/api/error-toast.js';
+import {
+  isNumberConfirmCancelled,
+  numberingErrorText,
+} from '../../../shared/custom-fields/number-confirm.js';
 import { RichTextEditor } from '../../../shared/rich-text/rich-text-editor.js';
 import {
   ManagerField,
@@ -22,6 +36,56 @@ import {
   ProjectDeadlineField,
   VisibilityField,
 } from './project-form-fields.js';
+
+/** Форматирует ошибку создания проекта (номера, лимиты/папки состава, стандартный код). */
+export function formatProjectCreateError(failure: unknown): string | null {
+  if (isNumberConfirmCancelled(failure)) return null;
+  return (
+    numberingErrorText(failure) ??
+    compositionErrorText(failure) ??
+    (failure instanceof ApiError
+      ? (errorMessages[failure.code as ErrorCode] ?? ui.common.saveError)
+      : ui.common.saveError)
+  );
+}
+
+/** Собирает и валидирует тело запроса создания проекта из состояния формы (#468). */
+export function parseProjectCreateBody(input: {
+  form: ProjectTypeForm;
+  name: string;
+  description: string;
+  typeId: string;
+  portfolioId: string | null;
+  managerId: string;
+  assistantIds: string[];
+  observerIds: string[];
+  visibility: ProjectVisibility;
+  endDate: string | null;
+  values: CustomFieldValues;
+  hasComposition: boolean;
+  composition: ProjectCompositionInput | null;
+}): CreateProjectBody | null {
+  const formIds = new Set(formSlots(input.form).map((slot) => slot.fieldId));
+  const customFields = Object.fromEntries(
+    Object.entries(input.values).filter(([fieldId]) => formIds.has(fieldId)),
+  );
+  const parsed = createProjectBodySchema.safeParse({
+    name: input.name.trim(),
+    description: input.description.trim() || undefined,
+    typeId: input.typeId,
+    portfolioId: input.portfolioId,
+    managerId: input.managerId || undefined,
+    assistantIds: input.assistantIds,
+    observers: input.observerIds,
+    visibility: input.visibility,
+    endDate: input.endDate,
+    ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
+    ...(input.hasComposition && input.composition && input.composition.folders.length > 0
+      ? { composition: input.composition }
+      : {}),
+  });
+  return parsed.success ? parsed.data : null;
+}
 
 /** Состояние системных полей окна создания проекта (#468). */
 export interface ProjectCreateSystemState {

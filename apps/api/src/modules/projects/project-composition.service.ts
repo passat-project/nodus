@@ -1,6 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
+  NODE_LIMITS,
   PROJECT_EVENTS,
   projectFolderTreeOf,
   type FolderTreeNode,
@@ -18,7 +19,6 @@ import {
   numberingFailureException,
   type NumberIssue,
 } from '../custom-fields/ports/number-issue.port.js';
-import type { NumberTarget } from '../custom-fields/ports/number-host.port.js';
 import { FolderIndicatorRecalcService } from './indicators/folder-indicator-recalc.service.js';
 import { NodeFormPolicy } from './node-form.policy.js';
 import type { ProjectActor } from './ports/project-reader.port.js';
@@ -30,6 +30,7 @@ import { ProjectNodesRepository, type ProjectNodeRow } from './project-nodes.rep
 import { ProjectParticipantsRepository } from './project-participants.repository.js';
 import { assertKindAlive } from './project-structure.guards.js';
 import { childrenByParent, orderKeyFor } from './project-structure.tree.js';
+import { nodeNumberTarget } from './project-structure.values.js';
 import { ProjectTypesRepository } from './project-types.repository.js';
 import { ProjectsRepository } from './projects.repository.js';
 
@@ -148,16 +149,20 @@ export class ProjectCompositionService {
     return res.createdNodes;
   }
 
-  /** Рекурсивно собирает `always`-ветки в плоский список для `buildCompositionPlan`. */
+  /** Рекурсивно собирает `always`-ветки в плоский список с защитой от циклов и глубины. */
   private collectAlwaysItems(
     folderTree: ProjectFolderTree,
     nodes: readonly FolderTreeNode[],
     parentNodeId: string | null,
     parentTempId: string | null,
     counter = { seq: 0 },
+    visited: ReadonlySet<string> = new Set(),
+    depth = 1,
   ): ProjectCompositionInput['folders'] {
+    if (depth > NODE_LIMITS.depth) return [];
     const out: ProjectCompositionInput['folders'] = [];
     for (const node of nodes) {
+      if (visited.has(node.id)) continue;
       counter.seq += 1;
       const tempId = `always_${counter.seq}`;
       out.push({
@@ -169,8 +174,20 @@ export class ProjectCompositionService {
         name: node.name,
       });
       const children = folderTree.filter((c) => c.parentId === node.id && c.mode === 'always');
-      if (children.length > 0) {
-        out.push(...this.collectAlwaysItems(folderTree, children, null, tempId, counter));
+      if (children.length > 0 && depth < NODE_LIMITS.depth) {
+        const nextVisited = new Set(visited);
+        nextVisited.add(node.id);
+        out.push(
+          ...this.collectAlwaysItems(
+            folderTree,
+            children,
+            null,
+            tempId,
+            counter,
+            nextVisited,
+            depth + 1,
+          ),
+        );
       }
     }
     return out;
@@ -200,7 +217,10 @@ export class ProjectCompositionService {
       try {
         let kind = kindCache.get(item.kindId);
         if (!kind) {
-          kind = await assertKindAlive(this.kinds, this.types, tx, project.typeId, item.kindId);
+          // У проекта своя копия дерева (ADR-0065 п.9): проверяем только активность вида.
+          kind = await assertKindAlive(this.kinds, this.types, tx, project.typeId, item.kindId, {
+            skipTypeKindCheck: true,
+          });
           kindCache.set(item.kindId, kind);
         }
         const values = await this.policy.prepareCreate(
@@ -212,7 +232,7 @@ export class ProjectCompositionService {
         );
         const numberPlan = await this.numberIssue.planOnCreate(
           tx,
-          this.numberTarget(project, liveTree, parentId, kind.id, values),
+          nodeNumberTarget(project, liveTree, parentId, kind.id, values),
           {
             source: 'create',
             values,
@@ -276,55 +296,19 @@ export class ProjectCompositionService {
         );
       } catch (err) {
         if (err instanceof DomainException) {
-          throw new DomainException(err.code, err.message, {
-            ...(err.details ?? {}),
-            folderName: item.name,
-          });
+          throw new DomainException(
+            err.code,
+            err.message,
+            {
+              ...(err.details ?? {}),
+              folderName: item.name,
+            },
+            err.httpStatus,
+          );
         }
         throw err;
       }
     }
     return { createdNodes, tempIdToNodeId };
-  }
-
-  /** Место счётчика для создаваемой папки (цепочка предков + проект). */
-  private numberTarget(
-    project: { id: string; typeId: string; portfolioId: string | null; customFields: unknown },
-    tree: readonly ProjectNodeRow[],
-    parentId: string | null,
-    kindId: string,
-    values: Record<string, unknown>,
-  ): NumberTarget {
-    const byId = new Map(tree.map((n) => [n.id, n] as const));
-    const chain: ProjectNodeRow[] = [];
-    let current = parentId ? byId.get(parentId) : undefined;
-    while (current) {
-      chain.push(current);
-      current = current.parentId ? byId.get(current.parentId) : undefined;
-    }
-    const projectValues =
-      project.customFields !== null && typeof project.customFields === 'object'
-        ? (project.customFields as Record<string, unknown>)
-        : {};
-    return {
-      host: 'node',
-      typeId: kindId,
-      folders: chain.map((n) => ({ id: n.id, kindId: n.kindId })),
-      projectId: project.id,
-      portfolioId: project.portfolioId,
-      projectTypeId: project.typeId,
-      parentTaskId: null,
-      sources: {
-        self: values,
-        project: projectValues,
-        folders: chain.map((n) => ({
-          kindId: n.kindId,
-          values:
-            n.customFields !== null && typeof n.customFields === 'object'
-              ? (n.customFields as Record<string, unknown>)
-              : {},
-        })),
-      },
-    };
   }
 }

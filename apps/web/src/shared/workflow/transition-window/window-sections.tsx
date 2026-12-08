@@ -33,6 +33,12 @@ export interface WindowSectionControl {
   setConfirmActor: (value: LetterConfirmActorInput | null) => void;
   /** Ввод раздела «Состав проекта» (#468). */
   setProjectComposition: (value: ProjectCompositionInput | null) => void;
+  /** Управляемый выбор «Состава проекта» (переживает переходы между страницами). */
+  projectCompositionSelection: unknown | null;
+  setProjectCompositionSelection: (value: unknown | null) => void;
+  setProjectCompositionMeta: (
+    meta: { newCount: number; hasMissingRowFields: boolean } | null,
+  ) => void;
 }
 
 /** Раздел, специфичный для сущности (регистрация/отправка/подпись письма):
@@ -67,6 +73,10 @@ export interface WindowSectionApi {
   setDeliveryOther: (value: LetterDeliveryOtherInput | null) => void;
   setConfirmActor: (value: LetterConfirmActorInput | null) => void;
   setProjectComposition: (value: ProjectCompositionInput | null) => void;
+  setProjectCompositionSelection: (value: unknown | null) => void;
+  setProjectCompositionMeta: (
+    meta: { newCount: number; hasMissingRowFields: boolean } | null,
+  ) => void;
   renderSection?: RenderWindowSection;
   /** Ключи, которые кнопка закрепит после нажатия, и её название (#496). */
   lockKeys?: readonly string[];
@@ -90,6 +100,9 @@ export function WindowSection({
     setDeliveryOther: api.setDeliveryOther,
     setConfirmActor: api.setConfirmActor,
     setProjectComposition: api.setProjectComposition,
+    projectCompositionSelection: api.draft.projectCompositionSelection,
+    setProjectCompositionSelection: api.setProjectCompositionSelection,
+    setProjectCompositionMeta: api.setProjectCompositionMeta,
   });
   if (custom !== undefined) return custom;
   switch (section.kind) {

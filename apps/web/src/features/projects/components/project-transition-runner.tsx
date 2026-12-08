@@ -31,7 +31,14 @@ import {
   usePressProjectAction,
 } from '../api/project-transitions-api.js';
 import { useProjectStructure } from '../structure/api/structure-api.js';
-import { ProjectCompositionField } from './composition/project-composition-field.js';
+import {
+  initCompositionSelection,
+  type CompositionSelection,
+} from './composition/composition-model.js';
+import {
+  ProjectCompositionField,
+  type CompositionFieldMeta,
+} from './composition/project-composition-field.js';
 
 /** Контекст окна перехода/действия для карточки проекта (#856):
  *  описание, крайний срок `endDate` и атрибуты проекта (`module = 'project'`). */
@@ -101,12 +108,18 @@ function ProjectCompositionSectionHost({
   projectId,
   typeId,
   disabled,
+  selection,
+  onSelectionChange,
   onChange,
+  onMetaChange,
 }: {
   projectId: string;
   typeId: string | undefined;
   disabled: boolean;
+  selection: CompositionSelection | null;
+  onSelectionChange: (next: CompositionSelection) => void;
   onChange: (value: ProjectCompositionInput | null) => void;
+  onMetaChange: (meta: CompositionFieldMeta | null) => void;
 }) {
   const structure = useProjectStructure(projectId);
   const projectTypes = useProjectTypes(true);
@@ -114,17 +127,24 @@ function ProjectCompositionSectionHost({
     structure.data?.folderTree ??
     projectTypes.data?.find((type) => type.id === typeId)?.folderTree ??
     null;
+  const effectiveSelection = useMemo(
+    () => selection ?? initCompositionSelection(folderTree),
+    [selection, folderTree],
+  );
   const handleChange = useCallback(
-    (input: ProjectCompositionInput) => {
+    (input: ProjectCompositionInput, _preview: unknown, meta: CompositionFieldMeta) => {
       onChange(input.folders.length > 0 ? input : null);
+      onMetaChange(folderTree && folderTree.length > 0 ? meta : null);
     },
-    [onChange],
+    [onChange, onMetaChange, folderTree],
   );
   return (
     <ProjectCompositionField
       folderTree={folderTree}
       existingNodes={structure.data?.nodes ?? []}
       disabled={disabled}
+      selection={effectiveSelection}
+      onSelectionChange={onSelectionChange}
       onChange={handleChange}
     />
   );
@@ -139,7 +159,10 @@ function projectSectionRenderer(project: ProjectDetail): RenderWindowSection {
         projectId={project.id}
         typeId={project.type?.id}
         disabled={ctl.disabled}
+        selection={(ctl.projectCompositionSelection as CompositionSelection | null) ?? null}
+        onSelectionChange={ctl.setProjectCompositionSelection}
         onChange={ctl.setProjectComposition}
+        onMetaChange={ctl.setProjectCompositionMeta}
       />
     );
   };

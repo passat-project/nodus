@@ -255,7 +255,9 @@ export async function runForEachStep(
   return report;
 }
 
-/** Исполнение шага `create_folders_from_tree` (#468): создаёт папки по дереву проекта. */
+/** Исполнение шага `create_folders_from_tree` (#468): создаёт папки по дереву проекта.
+ *  В режиме автоматики без окна (`projectComposition` отсутствует) передаётся `{ folders: [] }`,
+ *  чтобы автоматически создались корневые и вложенные папки узлов `always`. */
 export async function runCreateFoldersFromTreeStep(
   targets: WorkflowStepTargetRegistry,
   tx: TransactionClient,
@@ -263,7 +265,7 @@ export async function runCreateFoldersFromTreeStep(
   path: string,
   ctx: StepRunContext,
 ): Promise<StepReportEntry> {
-  if (ctx.host.kind !== 'project' || !ctx.projectComposition?.folders.length) {
+  if (ctx.host.kind !== 'project') {
     return { step: path, kind: stepKind, skipped: true, records: [] };
   }
   const target = targets.find('project');
@@ -273,7 +275,7 @@ export async function runCreateFoldersFromTreeStep(
   const createdIds = await target.createFoldersFromTree(
     tx,
     ctx.host.id,
-    ctx.projectComposition,
+    ctx.projectComposition ?? { folders: [] },
     ctx.actor,
   );
   return {

@@ -93,7 +93,14 @@ export function TransitionWindowBuilder({
     [transition.form, transition.rules],
   );
   const host = useTransitionHost(transition, scoped, typeId, category, readOnly, kind);
-  const nextWidthRef = useRef<FormWindowWidth | undefined>(transition.form.windowWidth);
+  // Синхронизируем ширину при смене перехода/действия без перемонтирования (CODE-R13).
+  const widthStateRef = useRef<{ id: string; width: FormWindowWidth | undefined }>({
+    id: transition.id,
+    width: transition.form.windowWidth,
+  });
+  if (widthStateRef.current.id !== transition.id) {
+    widthStateRef.current = { id: transition.id, width: transition.form.windowWidth };
+  }
   return (
     <FormBuilder
       open={open}
@@ -101,14 +108,14 @@ export function TransitionWindowBuilder({
       value={value}
       readOnly={readOnly}
       windowWidth={transition.form.windowWidth ?? 'normal'}
-      onWindowWidthChange={(w) => {
-        nextWidthRef.current = w;
+      onWindowWidthChange={(nextW) => {
+        widthStateRef.current = { id: transition.id, width: nextW };
       }}
       onCancel={onClose}
       onDone={(next) => {
         const store = useRouteDocStore.getState();
         const built = transitionFromBuilder(transition.form, next);
-        const finalWidth = nextWidthRef.current ?? transition.form.windowWidth;
+        const finalWidth = widthStateRef.current.width ?? transition.form.windowWidth;
         const patch = {
           form: { ...built, ...(finalWidth ? { windowWidth: finalWidth } : {}) },
           rules: rulesFromBuilder(transition.rules, value, next),

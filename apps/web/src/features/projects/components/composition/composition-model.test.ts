@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { ProjectFolderTree, ProjectNode } from '@nodus/contracts';
+import {
+  projectCompositionInputSchema,
+  type ProjectFolderTree,
+  type ProjectNode,
+} from '@nodus/contracts';
 
 import {
   buildCompositionPreview,
@@ -119,22 +123,29 @@ describe('composition-model', () => {
     expect(input.folders).toHaveLength(8);
     expect(input.folders[3]?.customFields?.[F_LIST]).toBe(OPT_A);
     expect(input.folders[3]?.optionId).toBe(OPT_A);
+    // Все tempId и parentTempId укладываются в контрактный лимит max(64) даже на 3 уровнях с UUID.
+    expect(projectCompositionInputSchema.safeParse(input).success).toBe(true);
+    expect(input.folders.every((f) => f.tempId.length <= 16)).toBe(true);
   });
 
-  it('помечает существующие папки «уже есть» и поддерживает точечное удаление и добавление', () => {
+  it('помечает существующие папки «уже есть», сохраняет extra под db-родителем и проходит контрактную схему', () => {
+    const EXISTING_ALWAYS_ID = '00000000-0000-4000-8000-000000000101';
+    const EXISTING_STAGE_ID = '00000000-0000-4000-8000-000000000102';
+    const EXISTING_B1_ID = '00000000-0000-4000-8000-000000000103';
+    const EXISTING_OPT_A_ID = '00000000-0000-4000-8000-000000000104';
     const existing: ProjectNode[] = [
-      makeExisting({ id: 'n_always', name: 'Общее', treeNodeId: 't_always' }),
-      makeExisting({ id: 'n_stage', name: 'Этап 1', treeNodeId: 't_stage' }),
+      makeExisting({ id: EXISTING_ALWAYS_ID, name: 'Общее', treeNodeId: 't_always' }),
+      makeExisting({ id: EXISTING_STAGE_ID, name: 'Этап 1', treeNodeId: 't_stage' }),
       makeExisting({
-        id: 'n_b1',
-        parentId: 'n_stage',
+        id: EXISTING_B1_ID,
+        parentId: EXISTING_STAGE_ID,
         kindId: K_GROUP,
         name: 'Блок 1',
         treeNodeId: 't_group',
       }),
       makeExisting({
-        id: 'n_opt_a',
-        parentId: 'n_b1',
+        id: EXISTING_OPT_A_ID,
+        parentId: EXISTING_B1_ID,
         kindId: K_LEAF,
         name: 'Элемент А',
         treeNodeId: 't_leaf',
@@ -150,18 +161,18 @@ describe('composition-model', () => {
         checked: { t_stage: true },
         rows: { t_group: [{ id: 'r1', name: 'Блок 1', customFields: {} }] },
         listValues: { t_leaf: [OPT_A, OPT_B] },
-        // Точечно убираем Элемент Б и добавляем отдельную папку внутрь Блок 1
-        removedTempIds: ['n:n_b1/t_leaf:' + OPT_B],
+        // Точечно убираем Элемент Б и добавляем папку прямо в существующий Блок 1 (через parentNodeId)
+        removedTempIds: [`n:${EXISTING_B1_ID}/t_leaf:${OPT_B}`],
         extraFolders: [
           {
             tempId: 'extra_1',
-            parentTempId: 'n:n_stage/t_group:r1',
-            parentNodeId: null,
+            parentTempId: null,
+            parentNodeId: EXISTING_B1_ID,
             treeNodeId: 't_leaf',
             kindId: K_LEAF,
             name: 'Особая папка',
-            optionId: null,
-            customFields: {},
+            optionId: OPT_B,
+            customFields: { [F_LIST]: OPT_B },
           },
         ],
       },
@@ -176,6 +187,9 @@ describe('composition-model', () => {
     expect(byName.get('Элемент А')?.alreadyExists).toBe(true);
     expect(byName.has('Элемент Б')).toBe(false);
     expect(byName.get('Особая папка')?.alreadyExists).toBe(false);
-    expect(byName.get('Особая папка')?.parentNodeId).toBe('n_b1');
+    expect(byName.get('Особая папка')?.parentNodeId).toBe(EXISTING_B1_ID);
+
+    const input = previewToCompositionInput(preview);
+    expect(projectCompositionInputSchema.safeParse(input).success).toBe(true);
   });
 });

@@ -14,11 +14,20 @@ import { SegmentedControl } from '../../../../shared/ui/segmented-control.js';
 import { useNodeKinds } from '../../../../shared/api/node-kinds.js';
 import {
   buildCompositionPreview,
+  hasMissingCompositionRowFields,
   initCompositionSelection,
   previewToCompositionInput,
   type CompositionSelection,
   type PreviewFolderItem,
 } from './composition-model.js';
+
+/** Сводка валидности выбора элемента «Состав проекта» для родительского окна (#468). */
+export interface CompositionFieldMeta {
+  /** Сколько новых (ещё не существующих) папок будет создано. */
+  newCount: number;
+  /** Есть ли незаполненные обязательные поля у добавленных строк режима `rows`. */
+  hasMissingRowFields: boolean;
+}
 import { CompositionPreviewStep } from './composition-preview-step.js';
 import { CompositionSelectStep } from './composition-select-step.js';
 
@@ -34,6 +43,8 @@ export function ProjectCompositionField({
   folderTree,
   existingNodes = [],
   disabled = false,
+  selection: controlledSelection,
+  onSelectionChange,
   onChange,
   renderWorksStep,
 }: {
@@ -41,7 +52,14 @@ export function ProjectCompositionField({
   /** Существующие папки проекта (для пометки «уже есть» при повторном запуске). */
   existingNodes?: readonly ProjectNode[];
   disabled?: boolean;
-  onChange: (input: ProjectCompositionInput, preview: readonly PreviewFolderItem[]) => void;
+  /** Управляемое состояние выбора (сохраняет ввод при переключении страниц формы, #468 п.4). */
+  selection?: CompositionSelection | null;
+  onSelectionChange?: (next: CompositionSelection) => void;
+  onChange: (
+    input: ProjectCompositionInput,
+    preview: readonly PreviewFolderItem[],
+    meta: CompositionFieldMeta,
+  ) => void;
   /** Опциональная вкладка «Исполнители и сроки» (Ф4/#38). */
   renderWorksStep?: (preview: readonly PreviewFolderItem[]) => ReactNode;
 }) {
@@ -85,14 +103,26 @@ export function ProjectCompositionField({
   }, [dictStamp]);
 
   const treeKey = useMemo(() => JSON.stringify(folderTree ?? []), [folderTree]);
-  const [selection, setSelection] = useState<CompositionSelection>(() =>
+  const [localSelection, setLocalSelection] = useState<CompositionSelection>(() =>
     initCompositionSelection(folderTree),
   );
   const [prevKey, setPrevKey] = useState(treeKey);
   if (treeKey !== prevKey) {
     setPrevKey(treeKey);
-    setSelection(initCompositionSelection(folderTree));
+    const fresh = initCompositionSelection(folderTree);
+    setLocalSelection(fresh);
+    if (controlledSelection === undefined) {
+      // локальный режим уже обновлён
+    }
   }
+  const selection = controlledSelection ?? localSelection;
+  const updateSelection = (
+    updater: CompositionSelection | ((prev: CompositionSelection) => CompositionSelection),
+  ) => {
+    const next = typeof updater === 'function' ? updater(selection) : updater;
+    if (onSelectionChange) onSelectionChange(next);
+    else setLocalSelection(next);
+  };
 
   const [tab, setTab] = useState<'select' | 'preview' | 'works'>('select');
 
@@ -101,14 +131,21 @@ export function ProjectCompositionField({
     return buildCompositionPreview({ folderTree, selection, existingNodes, optionLabels });
   }, [folderTree, selection, existingNodes, optionLabels]);
 
+  const hasMissingRowFields = useMemo(
+    () => hasMissingCompositionRowFields({ folderTree, selection, kindsById, nodeFieldDefs }),
+    [folderTree, selection, kindsById, nodeFieldDefs],
+  );
+  const newCount = useMemo(() => preview.filter((p) => !p.alreadyExists).length, [preview]);
+
   const lastEmittedRef = useRef<string | null>(null);
   useEffect(() => {
     const input = previewToCompositionInput(preview);
-    const serialized = JSON.stringify(input);
+    const meta: CompositionFieldMeta = { newCount, hasMissingRowFields };
+    const serialized = JSON.stringify({ input, meta });
     if (lastEmittedRef.current === serialized) return;
     lastEmittedRef.current = serialized;
-    onChange(input, preview);
-  }, [preview, onChange]);
+    onChange(input, preview, meta);
+  }, [preview, newCount, hasMissingRowFields, onChange]);
 
   if (!folderTree || folderTree.length === 0) {
     return (
@@ -118,7 +155,6 @@ export function ProjectCompositionField({
     );
   }
 
-  const newCount = preview.filter((p) => !p.alreadyExists).length;
   const tabOptions: { value: 'select' | 'preview' | 'works'; label: string }[] = [
     { value: 'select', label: c.tabSelect },
     { value: 'preview', label: `${c.tabPreview} (${newCount})` },
@@ -134,6 +170,9 @@ export function ProjectCompositionField({
           layout="grid"
           onChange={setTab}
         />
+        {hasMissingRowFields ? (
+          <span className="text-xs text-danger">{c.missingRowFieldsHint}</span>
+        ) : null}
       </div>
 
       {tab === 'select' ? (
@@ -143,22 +182,23 @@ export function ProjectCompositionField({
           nodeFieldDefs={nodeFieldDefs}
           selection={selection}
           disabled={disabled}
-          onChange={setSelection}
+          onChange={updateSelection}
         />
       ) : tab === 'preview' ? (
         <CompositionPreviewStep
           folderTree={folderTree}
           kindsById={kindsById}
+          nodeFieldDefs={nodeFieldDefs}
           preview={preview}
           disabled={disabled}
           onRemove={(tempId) =>
-            setSelection((prev) => ({
+            updateSelection((prev) => ({
               ...prev,
               removedTempIds: [...prev.removedTempIds, tempId],
             }))
           }
           onAddExtra={(extra) =>
-            setSelection((prev) => ({
+            updateSelection((prev) => ({
               ...prev,
               extraFolders: [...prev.extraFolders, extra],
             }))

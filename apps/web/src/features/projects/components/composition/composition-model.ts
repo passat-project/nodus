@@ -1,11 +1,11 @@
 import type {
   CustomFieldValues,
   FolderTreeNode,
-  ProjectCompositionFolderItem,
-  ProjectCompositionInput,
   ProjectFolderTree,
   ProjectNode,
 } from '@nodus/contracts';
+
+import { findExistingCompositionNode as findExisting } from './composition-submit.js';
 
 /**
  * Чистая модель элемента формы «Состав проекта» (#468 п.6, 8):
@@ -82,26 +82,6 @@ export function initCompositionSelection(
   };
 }
 
-/** Проверяет, есть ли уже такая папка среди существующих папок проекта (#468 п.8). */
-function findExisting(
-  existingNodes: readonly ProjectNode[],
-  parentNodeId: string | null,
-  treeNode: FolderTreeNode,
-  name: string,
-  optionId: string | null,
-): ProjectNode | undefined {
-  const candidates = existingNodes.filter(
-    (n) => n.parentId === parentNodeId && n.treeNodeId === treeNode.id,
-  );
-  if (candidates.length === 0) return undefined;
-  if (treeNode.mode === 'list_values' && optionId && treeNode.listFieldId) {
-    const byOpt = candidates.find((n) => n.customFields[treeNode.listFieldId!] === optionId);
-    if (byOpt) return byOpt;
-  }
-  const target = name.trim().toLowerCase();
-  return candidates.find((n) => n.name.trim().toLowerCase() === target);
-}
-
 /**
  * Разворачивает выбор пользователя по дереву папок в итоговое предпросмотр-дерево
  * с пометками «уже есть» и точечными правками (убрать/добавить в конкретной ветке).
@@ -143,14 +123,20 @@ export function buildCompositionPreview(params: {
       item.existingNodeId ? null : item.tempId,
       item.depth + 1,
     );
-    for (const extra of extrasByParent.get(item.tempId) ?? []) {
+    // Читаем точечно добавленные папки как по временному ключу новой ветки,
+    // так и по `db:<existingNodeId>` для уже существующей папки при повторном запуске (#468 п.8).
+    const directExtras = [
+      ...(extrasByParent.get(item.tempId) ?? []),
+      ...(item.existingNodeId ? (extrasByParent.get(`db:${item.existingNodeId}`) ?? []) : []),
+    ];
+    for (const extra of directExtras) {
       if (removed.has(extra.tempId)) continue;
       const treeNode = folderTree.find((n) => n.id === extra.treeNodeId);
       const match =
         item.existingNodeId !== null && treeNode
           ? findExisting(existingNodes, item.existingNodeId, treeNode, extra.name, extra.optionId)
           : undefined;
-      out.push({
+      const extraItem: PreviewFolderItem = {
         tempId: extra.tempId,
         parentTempId: item.existingNodeId ? null : item.tempId,
         parentNodeId: item.existingNodeId,
@@ -163,7 +149,55 @@ export function buildCompositionPreview(params: {
         alreadyExists: Boolean(match),
         existingNodeId: match?.id ?? null,
         isAlways: false,
-      });
+      };
+      out.push(extraItem);
+      // Разворачиваем дочерние `always`-узлы и для точечно добавленной папки.
+      walkAlwaysOnly(
+        extra.treeNodeId,
+        extraItem.existingNodeId,
+        extraItem.existingNodeId ? null : extraItem.tempId,
+        extraItem.depth + 1,
+      );
+    }
+  };
+
+  /** Разворачивает только дочерние узлы режима `always` для точечно добавленной папки. */
+  const walkAlwaysOnly = (
+    parentTreeNodeId: string,
+    parentNodeId: string | null,
+    parentTempId: string | null,
+    depth: number,
+  ): void => {
+    const prefix = parentTempId ?? (parentNodeId ? `n:${parentNodeId}` : 'root');
+    for (const node of byParent.get(parentTreeNodeId) ?? []) {
+      if (node.mode !== 'always') continue;
+      const tempId = `${prefix}/${node.id}`;
+      if (removed.has(tempId)) continue;
+      const match =
+        parentTempId === null
+          ? findExisting(existingNodes, parentNodeId, node, node.name, null)
+          : undefined;
+      const child: PreviewFolderItem = {
+        tempId,
+        parentTempId,
+        parentNodeId,
+        treeNodeId: node.id,
+        kindId: node.kindId,
+        name: node.name,
+        optionId: null,
+        customFields: { ...(node.presetFields ?? {}) },
+        depth,
+        alreadyExists: Boolean(match),
+        existingNodeId: match?.id ?? null,
+        isAlways: true,
+      };
+      out.push(child);
+      walkAlwaysOnly(
+        node.id,
+        child.existingNodeId,
+        child.existingNodeId ? null : child.tempId,
+        depth + 1,
+      );
     }
   };
 
@@ -290,19 +324,4 @@ export function buildCompositionPreview(params: {
   return out;
 }
 
-/** Преобразует предпросмотр в контрактный `ProjectCompositionInput` для отправки на сервер. */
-export function previewToCompositionInput(
-  preview: readonly PreviewFolderItem[],
-): ProjectCompositionInput {
-  const folders: ProjectCompositionFolderItem[] = preview.map((item) => ({
-    tempId: item.tempId,
-    ...(item.parentNodeId ? { parentNodeId: item.parentNodeId } : {}),
-    ...(item.parentTempId ? { parentTempId: item.parentTempId } : {}),
-    treeNodeId: item.treeNodeId,
-    kindId: item.kindId,
-    name: item.name,
-    ...(Object.keys(item.customFields).length > 0 ? { customFields: item.customFields } : {}),
-    ...(item.optionId ? { optionId: item.optionId } : {}),
-  }));
-  return { folders };
-}
+export { hasMissingCompositionRowFields, previewToCompositionInput } from './composition-submit.js';

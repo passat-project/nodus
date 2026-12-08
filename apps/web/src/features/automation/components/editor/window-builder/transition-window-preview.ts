@@ -35,6 +35,8 @@ export const PREVIEW_DRAFT: WindowDraft = {
   deliveryOther: null,
   confirmActor: null,
   projectComposition: null,
+  projectCompositionSelection: null,
+  projectCompositionMeta: null,
 };
 
 /** Вид превью блоков окна перехода/действия в каталоге конструктора. */

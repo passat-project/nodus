@@ -46,6 +46,8 @@ export function buildWindowSectionApi(params: {
     setDeliveryOther: draftState.setDeliveryOther,
     setConfirmActor: draftState.setConfirmActor,
     setProjectComposition: draftState.setProjectComposition,
+    setProjectCompositionSelection: draftState.setProjectCompositionSelection,
+    setProjectCompositionMeta: draftState.setProjectCompositionMeta,
     renderSection: mode === 'live' ? renderSection : undefined,
     lockKeys: transition.form?.enabled ? (transition.form.locks ?? []).map((lock) => lock.key) : [],
     transitionName: transition.name,

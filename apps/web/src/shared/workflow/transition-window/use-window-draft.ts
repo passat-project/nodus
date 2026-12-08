@@ -44,6 +44,10 @@ export interface WindowDraft {
   confirmActor: LetterConfirmActorInput | null;
   /** Раздел «Состав проекта» (#468): выбранные папки к созданию. */
   projectComposition: ProjectCompositionInput | null;
+  /** Управляемое состояние выбора «Состава проекта» (переживает переходы Назад/Далее). */
+  projectCompositionSelection: unknown | null;
+  /** Сводка валидности «Состава проекта» (число новых папок и незаполненные обязательные поля). */
+  projectCompositionMeta: { newCount: number; hasMissingRowFields: boolean } | null;
 }
 
 export function emptyDraft(
@@ -98,6 +102,8 @@ export function emptyDraft(
     deliveryOther: null,
     confirmActor: null,
     projectComposition: null,
+    projectCompositionSelection: null,
+    projectCompositionMeta: null,
   };
 }
 
@@ -149,6 +155,8 @@ export function useWindowDraft(
           deliveryOther: null,
           confirmActor: null,
           projectComposition: null,
+          projectCompositionSelection: null,
+          projectCompositionMeta: null,
         },
   );
 
@@ -166,6 +174,11 @@ export function useWindowDraft(
     setConfirmActor: (confirmActor: LetterConfirmActorInput | null) => patch({ confirmActor }),
     setProjectComposition: (projectComposition: ProjectCompositionInput | null) =>
       patch({ projectComposition }),
+    setProjectCompositionSelection: (projectCompositionSelection: unknown | null) =>
+      patch({ projectCompositionSelection }),
+    setProjectCompositionMeta: (
+      projectCompositionMeta: { newCount: number; hasMissingRowFields: boolean } | null,
+    ) => patch({ projectCompositionMeta }),
     toggleFile: (messageId: string, attachmentId: string, messageFiles: DraftFile[]) =>
       setDraft((prev) => {
         const carried = prev.carried.includes(messageId);

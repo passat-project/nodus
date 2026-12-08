@@ -36,6 +36,7 @@ import {
   assertParent,
   assertTreePlacement,
   kindOf,
+  planSubtreeTreeNodeUpdates,
 } from './project-structure.guards.js';
 import { ProjectCompositionService } from './project-composition.service.js';
 import { nodeToDto } from './project-structure.mapper.js';
@@ -188,17 +189,19 @@ export class ProjectStructureService {
         archived: 'forbid',
       });
       const tree = await this.nodes.listByProject(projectId, tx);
-      const kind = await assertKindAlive(this.kinds, this.types, tx, locked.typeId, body.kindId);
       const parent = assertParent(tree, body.parentId);
       const parentRow = parent ? (tree.find((entry) => entry.id === parent.id) ?? null) : null;
-      // Закон создания по дереву папок проекта (#468 п.3).
+      // Закон создания по дереву папок проекта (#468 п.3, ADR-0065 п.9).
       const folderTree = projectFolderTreeOf(lockedRow?.folderTreeJson);
       const resolvedTreeNodeId = assertTreePlacement(
         folderTree,
         parentRow,
-        kind.id,
+        body.kindId,
         body.treeNodeId,
       );
+      const kind = await assertKindAlive(this.kinds, this.types, tx, locked.typeId, body.kindId, {
+        skipTypeKindCheck: resolvedTreeNodeId !== null,
+      });
       if (body.names.length > NODE_LIMITS.nodesPerProject - tree.length) {
         throw limitError('nodes_per_project', NODE_LIMITS.nodesPerProject);
       }
@@ -208,10 +211,18 @@ export class ProjectStructureService {
       }
       const depth = parent ? nodeDepth(parentOf(tree), parent.id) + 1 : 1;
       if (depth > NODE_LIMITS.depth) throw limitError('depth', NODE_LIMITS.depth);
+      // Пресеты узла дерева применяются на сервере (API-first, I2): явный ввод пользователя
+      // дополняет пресеты, а не теряет их при прямом вызове API.
+      const matchedTreeNode = resolvedTreeNodeId
+        ? folderTree?.find((entry) => entry.id === resolvedTreeNodeId)
+        : undefined;
+      const mergedInputFields = matchedTreeNode?.presetFields
+        ? { ...matchedTreeNode.presetFields, ...(body.customFields ?? {}) }
+        : body.customFields;
       // Умолчания формы и обязательные слоты (код — атрибут) — одна точка (Р6).
       const values = await this.policy.prepareCreate(
         kind,
-        { code: body.code ?? null, customFields: body.customFields },
+        { code: body.code ?? null, customFields: mergedInputFields },
         user.id,
         user,
         tx,
@@ -333,17 +344,23 @@ export class ProjectStructureService {
       const node = await this.nodes.findInProject(projectId, nodeId, tx);
       if (!node) throw nodeInvalid(nodeId);
       const kindChanged = body.kindId !== undefined && body.kindId !== node.kindId;
-      const kind = kindChanged
-        ? await assertKindAlive(this.kinds, this.types, tx, locked.typeId, body.kindId!)
-        : await kindOf(this.kinds, tx, node.kindId);
+      const folderTree = projectFolderTreeOf(lockedRow?.folderTreeJson);
       let nextTreeNodeId: string | null | undefined;
+      let subtreeUpdates: { id: string; treeNodeId: string }[] = [];
       if (kindChanged && node.treeNodeId) {
-        const folderTree = projectFolderTreeOf(lockedRow?.folderTreeJson);
         const parentRow = node.parentId
           ? (tree.find((entry) => entry.id === node.parentId) ?? null)
           : null;
-        nextTreeNodeId = assertTreePlacement(folderTree, parentRow, kind.id);
+        nextTreeNodeId = assertTreePlacement(folderTree, parentRow, body.kindId!);
+        if (nextTreeNodeId && nextTreeNodeId !== node.treeNodeId) {
+          subtreeUpdates = planSubtreeTreeNodeUpdates(folderTree, tree, node.id, nextTreeNodeId);
+        }
       }
+      const kind = kindChanged
+        ? await assertKindAlive(this.kinds, this.types, tx, locked.typeId, body.kindId!, {
+            skipTypeKindCheck: nextTreeNodeId !== undefined && nextTreeNodeId !== null,
+          })
+        : await kindOf(this.kinds, tx, node.kindId);
       const patch: {
         name?: string;
         kindId?: string;
@@ -420,6 +437,9 @@ export class ProjectStructureService {
         }
       }
       await this.nodes.update(tx, node.id, patch);
+      for (const childUpdate of subtreeUpdates) {
+        await this.nodes.update(tx, childUpdate.id, { treeNodeId: childUpdate.treeNodeId });
+      }
       // Формульная блокировка по фактическому (возможно новому) виду папки.
       await assertNodeCellsWritable(this.formulas, tx, nodeId, pendingLockCheck);
       if (changes.length > 0) {
