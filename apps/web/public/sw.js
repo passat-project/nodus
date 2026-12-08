@@ -93,10 +93,11 @@ self.addEventListener('push', (event) => {
   const parsed = parsePushPayload(event);
   // Жёсткое правило iOS Safari: каждый push обязан показывать видимое уведомление,
   // иначе WebKit автоматически отзывает подписку устройства.
+  // Для Android статус-бара передаём монохромный прозрачный badge (альфа-маска),
+  // а `icon` опускаем — иначе WebAPK дублирует логотип Nodus и слева, и справа в шторке.
   const showPromise = self.registration.showNotification(parsed.title, {
     body: parsed.body,
-    icon: '/icons/icon-192.png',
-    badge: '/icons/icon-192.png',
+    badge: '/icons/badge-96.png',
     lang: 'ru',
     dir: 'ltr',
     tag: parsed.tag,
