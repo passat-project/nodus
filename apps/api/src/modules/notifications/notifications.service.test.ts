@@ -265,7 +265,7 @@ describe('NotificationsService.actorRef (#1325)', () => {
     );
     await expect(service.actorRef('actor-1')).resolves.toEqual(ref);
     expect(userProfiles.findRefs).toHaveBeenCalledWith(['actor-1'], undefined, {
-      avatarTtlSeconds: 1_800,
+      avatarTtlSeconds: 86_400,
     });
   });
 

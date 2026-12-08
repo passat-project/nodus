@@ -33,9 +33,11 @@ import { NotificationsRepository, type NotificationInsert } from './notification
 import { isDndActive } from './dnd.js';
 
 const CURSOR_PATTERN = /^[0-9]+$/;
-/** Подписанный аватар в Web Push живёт 30 минут (#1325): иконка нужна сразу,
- *  а bearer-ссылка не должна гулять сутками по ОС/шторке. */
-const PUSH_AVATAR_URL_TTL_SECONDS = 1_800;
+/** Подписанный аватар в Web Push живёт столько же, сколько push на провайдере
+ *  (24 ч, `PUSH_TTL_SECONDS`): иначе телефон, пробывший офлайн дольше TTL,
+ *  покажет уведомление с истёкшей иконкой. Аватар неконфиденциален, подпись
+ *  ограничена одним файлом, ответ `/files/:id/content` — `private` (#1325). */
+const PUSH_AVATAR_URL_TTL_SECONDS = 86_400;
 
 /** Настройки по умолчанию (DND выключен; окно сохраняется на будущее). */
 const DEFAULT_SETTINGS: NotificationSettings = {
