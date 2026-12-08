@@ -15,7 +15,7 @@ import {
  * - 7 показателей: Главная работа (в дереве), В работе, Действует, Действующее изм.,
  *   Актуальный файл, Последняя накладная, Часы по работам;
  * - 2 действия: «Внести изменения» и «Передать по накладной».
- * Плейсхолдеры `@type:chg` и `@template:chg/create` резолвятся при посеве в CatalogBootstrap.
+ * Плейсхолдеры `@type:kit`, `@type:chg` и `@template:chg/create` резолвятся при посеве в CatalogBootstrap.
  */
 export const KIT_NODE_KIND_CATALOG: CatalogNodeKindDef = {
   code: 'kit',

@@ -128,10 +128,11 @@ describe('ProjectSchemeTriggerService & ProjectSchemeMilestoneService (#38)', ()
     expect(doneKit.engine.createWorkForCardInTx).toHaveBeenCalledTimes(1);
     expect(doneKit.milestones.tryAutoApplyInTx).toHaveBeenCalledTimes(1);
 
-    // Отменённая задача не запускает исходящую связь.
+    // Отменённая задача не запускает исходящую связь, но пересчитывает авто-вехи.
     const cancelKit = makeTriggerKit(scheme, [makeTask('t2', 'c1', { outcome: 'cancelled' })]);
     await cancelKit.service.onTaskEvent({ projectId: PROJ, taskId: 't2', kind: 'stage_changed' });
     expect(cancelKit.engine.createWorkForCardInTx).not.toHaveBeenCalled();
+    expect(cancelKit.milestones.tryAutoApplyInTx).toHaveBeenCalledTimes(1);
   });
 
   it('joinMode: all ждёт завершения обеих входящих карточек и дедуплицирует повтор события', async () => {
@@ -219,5 +220,30 @@ describe('ProjectSchemeTriggerService & ProjectSchemeMilestoneService (#38)', ()
     const readyKit = makeTriggerKit(scheme, [makeTask('t-a', 'c-a'), makeTask('t-d', 'c-d')]);
     await readyKit.service.onTaskEvent({ projectId: PROJ, taskId: 't-d', kind: 'stage_changed' });
     expect(readyKit.engine.createWorkForCardInTx).toHaveBeenCalledTimes(1);
+  });
+
+  it('onFolderOrProjectFieldChanged и onProjectNodeDeleted пересчитывают авто-вехи', async () => {
+    const schemeWithAuto: ProjectSchemeDocument = {
+      areas: [],
+      cards: [makeCard('c1')],
+      edges: [],
+      milestones: [{ transitionId: TR_MILE, autoApply: true }],
+    };
+    const fieldKit = makeTriggerKit(schemeWithAuto, []);
+    await fieldKit.service.onFolderOrProjectFieldChanged({
+      projectId: PROJ,
+      nodeId: null,
+      changedFields: new Set(['cf.f1']),
+    });
+    expect(fieldKit.milestones.tryAutoApplyInTx).toHaveBeenCalledTimes(1);
+
+    const deleteKit = makeTriggerKit(schemeWithAuto, []);
+    await deleteKit.service.onProjectNodeDeleted({ projectId: PROJ });
+    expect(deleteKit.milestones.tryAutoApplyInTx).toHaveBeenCalledTimes(1);
+
+    // Без autoApply-вех пересчёт не вызывается.
+    const noAutoKit = makeTriggerKit({ areas: [], cards: [], edges: [], milestones: [] }, []);
+    await noAutoKit.service.onProjectNodeDeleted({ projectId: PROJ });
+    expect(noAutoKit.milestones.tryAutoApplyInTx).not.toHaveBeenCalled();
   });
 });
