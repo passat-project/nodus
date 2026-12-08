@@ -215,6 +215,13 @@ describe('RegistryTableView и useRegistryTableFields (#636)', () => {
     expect(screen.getByTestId('row-dialog').textContent).toBe('create');
   });
 
+  it('колонка «Создано» показывает локальный день, а не UTC-срез (#1330)', () => {
+    // 00:30 местного 25.10 — в UTC+3 это ещё 24.10T21:30Z: slice(0, 10) показывал 2026-10-24.
+    mocks.rows = [{ ...ROW_FIXTURE, createdAt: new Date(2026, 9, 25, 0, 30).toISOString() }];
+    render(<RegistryTableView registry={REGISTRY_FIXTURE} definitions={DEFS} />);
+    expect(screen.getByText('2026-10-25')).toBeTruthy();
+  });
+
   it('открывает RowMenu строки с пунктами Изменить и Удалить', () => {
     render(<RegistryTableView registry={REGISTRY_FIXTURE} definitions={DEFS} />);
 
