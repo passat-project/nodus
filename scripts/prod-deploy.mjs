@@ -13,7 +13,7 @@
 // откатывает: решение за оператором.
 
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,25 +21,30 @@ import {
   buildComposeArgs,
   buildPullCommands,
   buildSmokeArgs,
+  composeServiceUsesVar,
   hasComposeService,
-  mergeDigestMap,
   parseEnv,
-  replaceEnvValue,
   resolveDeployServices,
   resolveHealthContainers,
+  resolveServiceRefs,
   validateProdEnv,
-  verifyDigestMap,
 } from './lib/prod-deploy.mjs';
 import {
   digests,
-  imageLabel,
   parseCliArgs,
-  repoDigests,
   resolveTagCommit,
   sanitizeEnv,
   verifyAiSearchModelsVolume,
   waitHealthy,
 } from './lib/prod-deploy-io.mjs';
+import {
+  pinDigests,
+  resolveInfraTags,
+  restoreEnv,
+  verifyImages,
+  verifyPinnedDigests,
+  writeDeployEnv,
+} from './lib/prod-deploy-runtime.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = parseCliArgs(process.argv.slice(2));
@@ -95,7 +100,27 @@ function deploy({
   const composeBaseText = readFileSync(join(kitDir, 'docker-compose.yml'), 'utf8');
   const composeProdText = readFileSync(join(kitDir, 'compose.prod.yaml'), 'utf8');
   const services = resolveDeployServices(profiles, composeProdText);
+  const infraImages = ['postgres', 'ocr'].filter((image) =>
+    composeServiceUsesVar(composeProdText, image, `NODUS_${image.toUpperCase()}_TAG`),
+  );
+  const infraTags = resolveInfraTags({
+    repoDir,
+    tag,
+    images: infraImages,
+    env,
+    current: current === true,
+  });
+  const deployServices = resolveServiceRefs({ registry, target, services, infraTags });
   const composeArgs = buildComposeArgs({ prodDir: prod, kitDir, profiles });
+  const deployEnv = {
+    NODUS_VERSION: target,
+    ...Object.fromEntries(
+      Object.entries(infraTags).map(([image, value]) => [
+        `NODUS_${image.toUpperCase()}_TAG`,
+        value,
+      ]),
+    ),
+  };
   // Окружение оператора не протекает в compose: shell-env приоритетнее
   // --env-file, и экспортированный NODUS_VERSION/NODUS_REGISTRY/COMPOSE_PROFILES
   // молча увёл бы на прод не ту версию или чужой registry (security-review #565).
@@ -103,7 +128,7 @@ function deploy({
     execFileSync('docker', ['compose', ...composeArgs, ...rest], {
       stdio: 'inherit',
       cwd: prod,
-      env: { ...sanitizeEnv(), NODUS_VERSION: target, ...extraEnv },
+      env: { ...sanitizeEnv(), ...deployEnv, ...extraEnv },
     });
 
   if (dryRun) {
@@ -115,7 +140,7 @@ function deploy({
     return;
   }
 
-  if (current !== true) writeVersion(envPath, envText, target);
+  if (current !== true) writeDeployEnv(envPath, envText, deployEnv);
 
   try {
     compose(['config', '--quiet']);
@@ -135,11 +160,11 @@ function deploy({
       // не сломает выкатку ошибкой pull access denied.
       for (const cmd of pullCommands) compose(cmd);
     }
-    verifyImages({ registry, target, tag, commit, services });
-    verifyPinnedDigests({ kitDir, registry, target, services });
+    verifyImages({ tag, commit, services: deployServices, infraTags });
+    verifyPinnedDigests({ kitDir, registry, target, services: deployServices });
     // Пин digest — до up: если образ без RepoDigest, выкатка падает, не
     // переключив прод, и журнал не теряет факт выкатки.
-    pinDigests(kitDir, registry, target, services);
+    pinDigests(kitDir, registry, target, deployServices);
     if (
       profiles.includes('ai-search') &&
       (hasComposeService(composeBaseText, 'embed') || hasComposeService(composeBaseText, 'rerank'))
@@ -149,7 +174,7 @@ function deploy({
       });
     }
   } catch (error) {
-    if (current !== true && previous) restoreVersion(envPath, previous);
+    if (current !== true) restoreEnv(envPath, envText);
     logDeploy(prod, { version: target, previous, status: 'fail', note: 'config/pull' });
     fail(
       `выкатка ${target} не удалась до запуска контейнеров: ${error.message}. Откат: --version ${previous || '<прежняя>'}`,
@@ -209,7 +234,7 @@ function deploy({
     version: target,
     previous,
     status: 'ok',
-    note: digests(registry, target, services),
+    note: digests(registry, target, deployServices),
   });
   console.log(`prod-deploy: версия ${target} на проде`);
 }
@@ -278,70 +303,6 @@ function materializeSmoke(kitDir, smoke) {
 // успешная выкатка версии запоминает RepoDigest, а повторная (откат) обязана
 // увидеть те же байты. Подмену registry на первой выкатке это не ловит —
 // граница доверия остаётся `.env` + origin (см. ADR-0036).
-function verifyPinnedDigests({ kitDir, registry, target, services }) {
-  const pinned = readPinnedDigests(kitDir);
-  if (!pinned) return;
-  verifyDigestMap({ pinned, actual: repoDigests(registry, target, services), services, target });
-}
-
-function pinDigests(kitDir, registry, target, services) {
-  const existing = readPinnedDigests(kitDir);
-  const merged = mergeDigestMap({
-    existing,
-    actual: repoDigests(registry, target, services),
-    services,
-  });
-  if (!merged.changed) return;
-  writeFileSync(join(kitDir, 'digests.json'), `${JSON.stringify(merged.next, null, 2)}\n`);
-}
-
-function readPinnedDigests(kitDir) {
-  const path = join(kitDir, 'digests.json');
-  if (!existsSync(path)) return null;
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'));
-  } catch {
-    fail(`файл ${path} не разбирается — удалите его и выкатите версию заново`);
-  }
-}
-
-function verifyImages({ registry, target, tag, commit, services }) {
-  for (const { image } of services) {
-    const ref = `${registry}/nodus-${image}:${target}`;
-    let revision;
-    try {
-      revision = imageLabel(ref, 'org.opencontainers.image.revision');
-    } catch (error) {
-      fail(`не удалось прочитать образ ${ref}: ${error.message}`);
-    }
-    if (revision !== commit) {
-      fail(
-        `образ ${ref} собран из «${revision || '—'}», а тег ${tag} указывает на ${commit}: образы и kit разошлись, выкатка остановлена`,
-      );
-    }
-  }
-}
-
-function writeVersion(envPath, envText, version) {
-  const next = replaceEnvValue(envText, 'NODUS_VERSION', version);
-  const tmp = `${envPath}.tmp`;
-  // mode при создании: на Linux tmp не должен быть доступен шире владельца.
-  // Windows ACL наследуется от каталога прод-данных — D:\NodusProd держим
-  // доступным только администратору (runbook prod-update.md).
-  writeFileSync(tmp, next, { mode: 0o600 });
-  try {
-    chmodSync(tmp, 0o600);
-  } catch {
-    // Windows: chmod не задаёт ACL.
-  }
-  renameSync(tmp, envPath);
-}
-
-function restoreVersion(envPath, previous) {
-  writeVersion(envPath, readFileSync(envPath, 'utf8'), previous);
-  console.warn(`prod-deploy: .env возвращён на ${previous} (выкатка не дошла до up)`);
-}
-
 function logDeploy(prod, { version, previous, status, note }) {
   const line = [new Date().toISOString(), version, previous || '-', status, note].join('\t');
   try {

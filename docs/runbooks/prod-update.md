@@ -15,7 +15,7 @@
 **Предусловия:**
 
 - выпуск смержен в `main`, тег `vX.Y.Z` создан и запушен;
-- workflow `images` по этому тегу зелёный (три образа в GHCR):
+- workflow `images` по этому тегу зелёный (образы портала и инфраструктуры в GHCR):
   `gh run list --workflow=images.yml --limit 3`;
 - прод-каталог `/srv/nodus` на `nodus-server` существует: `.env` (`0600`), `desktop/`, `backup/`, `caddy/`, `kit/`, `deployments.log`; исходников и `.git` там нет;
 - в `/srv/nodus/.env` заданы `NODUS_DESKTOP_DIR=/srv/nodus/desktop` (абсолютный путь, #560) и `COMPOSE_PROFILES=office,caddy` (или временно `office,tunnel`).
@@ -47,15 +47,29 @@
    cd /opt/nodus-repo && node scripts/prod-deploy.mjs --version X.Y.Z --prod-dir /srv/nodus
    ```
    Что происходит: kit `D:\NodusProd\kit\vX.Y.Z` собирается из тега
-   (`git show`, рабочее дерево не трогается) → `NODUS_VERSION` пишется в
-   `.env` → `config --quiet` → `pull web api gateway` → проверка привязки
-   образов к коммиту тега → `up -d` → ожидание `healthy` (до 180 с) →
-   обязательный смок → строка в `deployments.log` с digest. Сборки на хосте
-   нет. Тег на `origin` не должен быть перемещён, а label
-   `org.opencontainers.image.revision` вытянутых образов — совпадать с
-   коммитом тега: kit и образы обязаны быть одной поставкой. Повторная
-   выкатка версии сверяется ещё и с digest первой выкатки
-   (`kit/vX.Y.Z/digests.json`).
+   (`git show`, рабочее дерево не трогается) → `NODUS_VERSION` и
+   content-hash-теги инфраструктуры `NODUS_POSTGRES_TAG`/`NODUS_OCR_TAG`
+   пишутся в `.env` → `config --quiet` → `pull web api gateway postgres
+   [ocr]` (инфраструктура — по content-hash-тегу) → проверка привязки
+   образов портала к коммиту тега и `org.nodus.infra.contentHash` у
+   postgres/ocr → `up -d` → ожидание `healthy` (до 180 с) → обязательный
+   смок → строка в `deployments.log` с digest. Сборки на хосте нет. Тег на
+   `origin` не должен быть перемещён, а label
+   `org.opencontainers.image.revision` вытянутых образов портала — совпадать
+   с коммитом тега: kit и образы обязаны быть одной поставкой. У
+   инфраструктурных образов проверяется `org.nodus.infra.contentHash`,
+   потому что их тег не равен версии портала. Повторная выкатка версии
+   сверяется ещё и с digest первой выкатки (`kit/vX.Y.Z/digests.json`).
+   Если `infra/postgres` и `infra/ocr` не менялись, content-hash-теги
+   совпадают с прошлым релизом, и `docker compose up -d` НЕ пересоздаёт
+   `nodus_postgres`/`nodus_ocr` — простой сокращается до переключения
+   web/api/gateway. Ручная правка `NODUS_POSTGRES_TAG`/`NODUS_OCR_TAG` в
+   `.env` запрещена: их пишет `prod-deploy.mjs` из тега.
+   **Первый релиз после перехода на content-hash-теги:** в summary прогона
+   `images` для каждого `infra-…` записан digest (если тег уже существовал,
+   сборка пропущена — digest всё равно выводится). После выкатки сверьте
+   digest `postgres`/`ocr` в `deployments.log` с этим summary; расхождение —
+   стоп и разбор registry, это признак подмены ранее опубликованного образа.
 4. Дождаться итога смока в выводе. Красный смок = выкатка не принята, скрипт
    печатает команду отката.
 5. Бэкфилл поисковой проекции (#952) — один раз после выкатки выпуска с

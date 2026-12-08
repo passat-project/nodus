@@ -82,6 +82,8 @@ export function buildSyntheticComposeEnv(repoRoot) {
     NODUS_TUNNEL_TOKEN: 'ci-compose-check-unused-tunnel-token',
     OFFICE_JWT_SECRET: 'ci-compose-check-office-jwt-secret-32c',
     NODUS_VERSION: '0.0.0-ci',
+    NODUS_POSTGRES_TAG: 'infra-000000000000000000000000',
+    NODUS_OCR_TAG: 'infra-111111111111111111111111',
     NODUS_REGISTRY: 'ghcr.io/passat-project',
     NODUS_DESKTOP_DIR: desktopDirPath,
     NODUS_CADDYFILE: caddyfilePath,

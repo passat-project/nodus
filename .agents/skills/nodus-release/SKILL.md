@@ -145,7 +145,7 @@ node .agents/skills/nodus-release/scripts/release-changes.mjs --to v0.2.0 --chan
 
 ### 6. Выкатить — `docs/runbooks/prod-update.md`
 
-Коротко: по тегу CI собрал образы (workflow `images`, три образа в GHCR) → запуск кнопки `deploy-portal.yml` в приватном `passat-project/nodus-ops` (`gh workflow run deploy-portal.yml -R passat-project/nodus-ops -f version=X.Y.Z`) либо по `ssh nodus-server` команда `node /opt/nodus-repo/scripts/prod-deploy.mjs --version X.Y.Z --prod-dir /srv/nodus` → миграции БД применяет сам api при старте. На сервере ничего не собирается (ADR-0036), выкатка — `pull` + `up`, откат — та же кнопка/команда с предыдущей версией.
+Коротко: по тегу CI собрал образы (workflow `images`, три образа портала в GHCR + `postgres`/`ocr` по content-hash-тегу `infra-…`) → запуск кнопки `deploy-portal.yml` в приватном `passat-project/nodus-ops` (`gh workflow run deploy-portal.yml -R passat-project/nodus-ops -f version=X.Y.Z`) либо по `ssh nodus-server` команда `node /opt/nodus-repo/scripts/prod-deploy.mjs --version X.Y.Z --prod-dir /srv/nodus` → миграции БД применяет сам api при старте. На сервере ничего не собирается (ADR-0036), выкатка — `pull` + `up`, откат — та же кнопка/команда с предыдущей версией. Если `infra/postgres`/`infra/ocr` не менялись, их контейнеры не пересоздаются (#1324).
 
 ### 7. Смок (только чтение — пробы и создание данных на проде запрещены)
 
