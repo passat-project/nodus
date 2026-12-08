@@ -14,7 +14,12 @@ import {
   isProjectSystemElement,
 } from '@nodus/contracts';
 
-import type { BuilderField, BuilderItem, BuilderValue } from './builder/builder-model.js';
+import {
+  newDecorId,
+  type BuilderField,
+  type BuilderItem,
+  type BuilderValue,
+} from './builder/builder-model.js';
 
 /**
  * Форма атрибутов места (вид папки, тип проекта, строка реестра) ↔ редактор
@@ -30,6 +35,8 @@ export const ATTRIBUTE_SYSTEM_PREFIX = 'system:';
 export interface AttributeExtra {
   state?: FieldFormState;
   formula?: FormulaNode;
+  /** Исходный валидный id блока «Состав проекта» (`formDecorIdSchema`). */
+  decorId?: string;
 }
 
 export type AttributeElement = FieldFormElement | ProjectSystemElement | ProjectCompositionElement;
@@ -61,7 +68,7 @@ export function attributeToBuilder(
         block: 'project_composition',
         label: element.label ?? null,
         hint: null,
-        extra: {},
+        extra: { decorId: element.id },
       };
     }
     if (isProjectSystemElement(element)) {
@@ -124,7 +131,7 @@ export function attributeFromBuilder(value: BuilderValue<AttributeExtra>): Attri
       return [
         {
           kind: 'project_composition',
-          id: 'project_composition',
+          id: item.extra.decorId ?? newDecorId(),
           ...(item.label ? { label: item.label } : {}),
         },
       ];

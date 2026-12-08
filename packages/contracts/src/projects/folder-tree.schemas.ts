@@ -241,13 +241,16 @@ export const projectCompositionFolderItemSchema = z
     /** Тип папки (`node_kinds.id`). */
     kindId: z.uuid(),
     /** Имя папки (если пусто — сервер соберёт из формулы или имени узла). */
-    name: z.string().trim().min(1).max(160),
+    name: z.string().trim().max(160).optional(),
     /** Значения пользовательских атрибутов папки из строки или пресетов узла. */
     customFields: customFieldValuesInputSchema.optional(),
     /** Выбранное значение справочника (для режима `list_values` и дедупа при повторном запуске). */
     optionId: z.uuid().nullable().optional(),
   })
-  .strict();
+  .strict()
+  .refine((v) => !(v.parentNodeId && v.parentTempId), {
+    message: 'cannot specify both parentNodeId and parentTempId',
+  });
 export type ProjectCompositionFolderItem = z.infer<typeof projectCompositionFolderItemSchema>;
 
 /** Переопределение исполнителя и срока стартовой работы на странице «Исполнители и сроки» (#38 п.16). */
@@ -276,5 +279,19 @@ export const projectCompositionInputSchema = z
       .max(FOLDER_TREE_LIMITS.workOverrides)
       .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    const seen = new Set<string>();
+    for (const folder of data.folders) {
+      if (seen.has(folder.tempId)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['folders'],
+          message: `duplicate tempId: ${folder.tempId}`,
+        });
+        return;
+      }
+      seen.add(folder.tempId);
+    }
+  });
 export type ProjectCompositionInput = z.infer<typeof projectCompositionInputSchema>;

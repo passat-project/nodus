@@ -2,20 +2,14 @@ import { z } from 'zod';
 
 import { customFieldKeySchema } from '../custom-fields/custom-field-key.js';
 import { formulaNodeSchema, formulaRelationKindSchema } from '../custom-fields/formula.js';
-import {
-  flowHandleIdSchema,
-  flowPointSchema,
-  workflowDetailSchema,
-  workflowDocumentSchema,
-} from '../workflows/workflow-document.schemas.js';
+import { flowHandleIdSchema, flowPointSchema } from '../workflows/workflow-document.schemas.js';
 import {
   STEP_LIMITS,
   stepConditionSchema,
   stepFieldWriteSchema,
 } from '../workflows/workflow-steps.schemas.js';
-import { folderTreeNodeIdSchema, projectFolderTreeSchema } from './folder-tree.schemas.js';
+import { folderTreeNodeIdSchema } from './folder-tree.schemas.js';
 import { projectRoleSchema } from './project-primitives.schemas.js';
-import { projectTypeRolesSchema } from './project-roles.schemas.js';
 
 /**
  * Схема проекта: области папок, карточки работ, связи «сама» и «по кнопке»,
@@ -274,7 +268,35 @@ export const projectSchemeDocumentSchema = z
       .max(PROJECT_SCHEME_LIMITS.milestones)
       .default([]),
   })
-  .strict();
+  .strict()
+  .superRefine((doc, ctx) => {
+    const checkUnique = (ids: readonly string[], path: string) => {
+      const seen = new Set<string>();
+      for (const id of ids) {
+        if (seen.has(id)) {
+          ctx.addIssue({ code: 'custom', path: [path], message: `duplicate id: ${id}` });
+          return;
+        }
+        seen.add(id);
+      }
+    };
+    checkUnique(
+      doc.areas.map((a) => a.id),
+      'areas',
+    );
+    checkUnique(
+      doc.cards.map((c) => c.id),
+      'cards',
+    );
+    checkUnique(
+      doc.edges.map((e) => e.id),
+      'edges',
+    );
+    checkUnique(
+      doc.milestones.map((m) => m.transitionId),
+      'milestones',
+    );
+  });
 export type ProjectSchemeDocument = z.infer<typeof projectSchemeDocumentSchema>;
 
 /** Пустая схема по умолчанию. */
@@ -290,99 +312,3 @@ export function projectSchemeOf(raw: unknown): ProjectSchemeDocument {
   const parsed = projectSchemeDocumentSchema.safeParse(raw);
   return parsed.success ? parsed.data : EMPTY_PROJECT_SCHEME;
 }
-
-/** Элемент списка ожидаемых работ для вехи в окне маршрута проекта (#38 п.17). */
-export const milestoneWaitingItemSchema = z.object({
-  taskId: z.uuid().nullable(),
-  title: z.string(),
-  stageName: z.string(),
-  folderId: z.uuid().nullable(),
-  folderName: z.string().nullable(),
-  cardId: schemeElementIdSchema,
-});
-export type MilestoneWaitingItem = z.infer<typeof milestoneWaitingItemSchema>;
-
-/** Ответ `GET /projects/:id/scheme` — своя схема идущего проекта (#38 п.15). */
-export const projectInstanceSchemeResponseSchema = z.object({
-  projectId: z.uuid(),
-  projectName: z.string(),
-  typeId: z.uuid(),
-  typeName: z.string(),
-  currentStageId: z.uuid(),
-  workflow: workflowDetailSchema,
-  folderTree: projectFolderTreeSchema.nullable(),
-  scheme: projectSchemeDocumentSchema,
-  roles: projectTypeRolesSchema,
-  /** Может ли текущий пользователь редактировать схему этого проекта (настройщик или РП). */
-  canEdit: z.boolean(),
-  /** Статусы проекта, которые уже пройдены (серые и недоступные для правки). */
-  passedStageIds: z.array(z.uuid()),
-  /** Карточки, сработавшие для всех существующих папок своей области (серые). */
-  completedCardIds: z.array(schemeElementIdSchema),
-  /** Карточки, которые хотя бы раз сработали (их нельзя удалить, только выключить). */
-  firedCardIds: z.array(schemeElementIdSchema),
-  /** Связи, которые хотя бы раз сработали (их нельзя удалить, только выключить). */
-  firedEdgeIds: z.array(schemeElementIdSchema),
-});
-export type ProjectInstanceSchemeResponse = z.infer<typeof projectInstanceSchemeResponseSchema>;
-
-/** Тело `PUT /projects/:id/scheme` — сохранение схемы идущего проекта с обязательной причиной. */
-export const updateProjectInstanceSchemeBodySchema = z
-  .object({
-    reason: z
-      .string()
-      .trim()
-      .min(PROJECT_SCHEME_LIMITS.reasonMin)
-      .max(PROJECT_SCHEME_LIMITS.reasonMax),
-    baseVersion: z.number().int().min(1).optional(),
-    workflow: workflowDocumentSchema.optional(),
-    folderTree: projectFolderTreeSchema.nullable().optional(),
-    scheme: projectSchemeDocumentSchema,
-  })
-  .strict();
-export type UpdateProjectInstanceSchemeBody = z.infer<typeof updateProjectInstanceSchemeBodySchema>;
-
-/** Элемент превью стартовой работы на странице «Исполнители и сроки» (#38 п.16). */
-export const startWorkPreviewItemSchema = z.object({
-  cardId: schemeElementIdSchema,
-  cardName: z.string(),
-  taskTypeId: z.uuid(),
-  taskTypeName: z.string(),
-  title: z.string(),
-  folderTempId: z.string().nullable(),
-  folderNodeId: z.uuid().nullable(),
-  folderName: z.string().nullable(),
-  defaultAssignee: z.object({ id: z.uuid(), name: z.string() }).nullable(),
-  assigneeRequired: z.boolean(),
-  roleName: z.string().nullable(),
-  defaultDeadline: z.iso.datetime().nullable(),
-  askDeadline: z.boolean(),
-});
-export type StartWorkPreviewItem = z.infer<typeof startWorkPreviewItemSchema>;
-
-/** Запрос превью стартовых работ по выбранным папкам состава. */
-export const previewStartWorksBodySchema = z
-  .object({
-    typeId: z.uuid(),
-    projectId: z.uuid().optional(),
-    customFields: z.record(z.string(), z.unknown()).optional(),
-    folders: z.array(
-      z.object({
-        tempId: z.string().min(1).max(64),
-        parentTempId: z.string().nullable().optional(),
-        parentNodeId: z.uuid().nullable().optional(),
-        treeNodeId: folderTreeNodeIdSchema,
-        kindId: z.uuid(),
-        name: z.string(),
-        customFields: z.record(z.string(), z.unknown()).optional(),
-      }),
-    ),
-  })
-  .strict();
-export type PreviewStartWorksBody = z.infer<typeof previewStartWorksBodySchema>;
-
-/** Ответ превью стартовых работ. */
-export const previewStartWorksResponseSchema = z.object({
-  items: z.array(startWorkPreviewItemSchema),
-});
-export type PreviewStartWorksResponse = z.infer<typeof previewStartWorksResponseSchema>;

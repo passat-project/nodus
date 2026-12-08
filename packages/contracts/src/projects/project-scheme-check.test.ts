@@ -5,6 +5,8 @@ import {
   projectSchemeDocumentSchema,
   type ProjectSchemeDocument,
 } from './project-scheme.schemas.js';
+import { previewStartWorksBodySchema } from './project-scheme-api.schemas.js';
+import { projectCompositionInputSchema } from './folder-tree.schemas.js';
 
 const KIND_1 = '11111111-1111-4111-8111-111111111101';
 const TYPE_1 = '22222222-2222-4222-8222-222222222201';
@@ -185,5 +187,109 @@ describe('checkProjectScheme', () => {
     expect(codes.has('missing_source_stage')).toBe(true);
     expect(codes.has('auto_edge_cycle')).toBe(true);
     expect(codes.has('ask_assignee_only_auto')).toBe(true);
+  });
+
+  it('ловит неверный режим вехи/completed, пустой fieldKey, удалённое поле в title/condition и defaultAreaIds', () => {
+    const DELETED_FIELD = '99999999-9999-4999-8999-999999999998';
+    const doc = projectSchemeDocumentSchema.parse({
+      areas: [{ id: 'area-1', treeNodeId: 'area-1', position: { x: 0, y: 0 } }],
+      cards: [
+        {
+          id: 'c1',
+          areaId: 'area-1',
+          typeId: TYPE_1,
+          name: 'Карточка с битыми ссылками',
+          title: { kind: 'literal', value: 'Работа' },
+          fields: [{ field: `cf.${DELETED_FIELD}`, value: { kind: 'value', value: 'x' } }],
+          quantity: {
+            kind: 'per_pick',
+            source: 'scheme_areas',
+            areaIds: ['area-1'],
+            defaultAreaIds: ['missing-area'],
+          },
+          assignee: { kind: 'project_type_role', fieldId: ROLE_FIELD },
+          position: { x: 0, y: 0 },
+        },
+      ],
+      edges: [
+        {
+          id: 'e-completed-btn',
+          mode: 'by_button',
+          source: { kind: 'card', cardId: 'c1', trigger: 'completed' },
+          target: { kind: 'project_transition', transitionId: TRANS_P1 },
+        },
+        {
+          id: 'e-field-empty',
+          mode: 'auto',
+          source: {
+            kind: 'card',
+            cardId: 'c1',
+            trigger: 'field_changed',
+            condition: {
+              kind: 'records',
+              query: {
+                subject: { kind: 'self' },
+                quantifier: 'all',
+                where: [{ kind: 'field', field: `cf.${DELETED_FIELD}`, op: 'filled' }],
+              },
+            },
+          },
+          target: { kind: 'card', cardId: 'c1' },
+        },
+      ],
+      milestones: [],
+    });
+
+    const problems = checkProjectScheme(doc, makeFacts());
+    expect(problems.some((p) => p.elementId === 'c1' && p.code === 'missing_field')).toBe(true);
+    expect(problems.some((p) => p.elementId === 'c1' && p.code === 'missing_area')).toBe(true);
+    expect(
+      problems.some((p) => p.elementId === 'e-completed-btn' && p.code === 'invalid_edge_mode'),
+    ).toBe(true);
+    expect(
+      problems.some((p) => p.elementId === 'e-field-empty' && p.code === 'missing_field'),
+    ).toBe(true);
+  });
+
+  it('отвергает дубликаты id в схеме, дубли tempId и невалидные customFields в превью', () => {
+    expect(
+      projectSchemeDocumentSchema.safeParse({
+        areas: [
+          { id: 'dup', treeNodeId: 'area-1', position: { x: 0, y: 0 } },
+          { id: 'dup', treeNodeId: 'area-1', position: { x: 10, y: 0 } },
+        ],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      projectCompositionInputSchema.safeParse({
+        folders: [
+          { tempId: 'f1', treeNodeId: 'n1', kindId: KIND_1, name: 'А' },
+          { tempId: 'f1', treeNodeId: 'n1', kindId: KIND_1, name: 'Б' },
+        ],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      projectCompositionInputSchema.safeParse({
+        folders: [
+          {
+            tempId: 'f1',
+            parentNodeId: KIND_1,
+            parentTempId: 'f0',
+            treeNodeId: 'n1',
+            kindId: KIND_1,
+          },
+        ],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      previewStartWorksBodySchema.safeParse({
+        typeId: TYPE_1,
+        customFields: { __proto__: 'bad', notAUuid: 'x' },
+        folders: [],
+      }).success,
+    ).toBe(false);
   });
 });

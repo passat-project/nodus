@@ -44,6 +44,7 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
       LEFT JOIN workflow_scheme_entries se ON se.workflow_id = w.id
       LEFT JOIN process_types pt ON pt.id = se.process_type_id
       WHERE w.published_at IS NOT NULL
+        AND w.owner_id IS NULL
         AND w.kind IN ('task', 'letter', 'project')
         ${opts.typeId ? Prisma.sql`AND se.process_type_id = ${opts.typeId}::uuid` : Prisma.empty}
         AND (
@@ -157,6 +158,7 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
       LEFT JOIN process_types pt ON pt.id = se.process_type_id
       CROSS JOIN LATERAL jsonb_array_elements(COALESCE(w.creation->'fields', '[]'::jsonb)) f
       WHERE w.kind IN ('task', 'letter', 'project')
+        AND w.owner_id IS NULL
         AND f->>'key' = ${key}
       ORDER BY name
     `);
@@ -169,6 +171,7 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
         (SELECT COUNT(*) FROM workflow_transitions t
           JOIN workflows w ON w.id = t.workflow_id
           WHERE t.archived_at IS NULL
+            AND w.owner_id IS NULL
             AND EXISTS (
               SELECT 1 FROM jsonb_array_elements(COALESCE(t.form->'sections', '[]'::jsonb)) s
               WHERE s->>'kind' = 'fields'
@@ -177,6 +180,7 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
         +
         (SELECT COUNT(*) FROM workflows w
           WHERE w.kind IN ('task', 'letter', 'project')
+            AND w.owner_id IS NULL
             AND EXISTS (
               SELECT 1 FROM jsonb_array_elements(COALESCE(w.creation->'fields', '[]'::jsonb)) f
               WHERE f->>'key' = ${key} AND f->'formula' IS NOT NULL
@@ -196,6 +200,7 @@ export class WorkflowFieldUsageProvider implements WorkflowFieldUsageReader {
         ON t.workflow_id = w.id AND t.archived_at IS NULL
       JOIN workflow_scheme_entries se ON se.workflow_id = w.id
       WHERE w.published_at IS NOT NULL
+        AND w.owner_id IS NULL
         AND w.kind IN ('task', 'letter', 'project')
         AND EXISTS (
           SELECT 1

@@ -9,11 +9,12 @@ import type {
 } from '@nodus/contracts';
 import { isFormDecor, ui, windowItems } from '@nodus/contracts';
 
-import type {
-  BuilderBlock,
-  BuilderField,
-  BuilderItem,
-  BuilderValue,
+import {
+  newDecorId,
+  type BuilderBlock,
+  type BuilderField,
+  type BuilderItem,
+  type BuilderValue,
 } from '../../../shared/forms/builder/builder-model.js';
 import { defaultWindowSection, sectionOf } from './transition-form.js';
 import { setMinFiles, toggleValidator, validatorOf } from './transition-rules.js';
@@ -47,6 +48,8 @@ export interface TransitionExtra {
   minFiles?: number;
   /** Обязательность раздела с собственным флагом (сообщения, причина). */
   required?: boolean;
+  /** Исходный идентификатор разрыва страницы (`formDecorIdSchema`). */
+  decorId?: string;
 }
 
 export function transitionField(key: string): BuilderField<TransitionExtra> {
@@ -129,7 +132,7 @@ function sectionOfBlock(block: BuilderBlock<TransitionExtra>): TransitionFormSec
     case 'page_break':
       return {
         kind: 'page_break',
-        id: globalThis.crypto.randomUUID(),
+        id: block.extra.decorId ?? newDecorId(),
         label: label ?? ui.projectScheme.forms.pageBreak,
       };
     case 'fields':
@@ -164,6 +167,7 @@ export function transitionToBuilder(form: Form, rules?: Rules): BuilderValue<Tra
       hint: 'hint' in entry ? (entry.hint ?? null) : null,
       extra: {
         ...blockExtra(entry),
+        ...(entry.kind === 'page_break' ? { decorId: entry.id } : {}),
         ...(entry.kind === 'time' && rules ? { gate: !!validatorOf(rules, 'time_logged') } : {}),
         ...(entry.kind === 'result' && rules
           ? { gate: !!validatorOf(rules, 'result_present') }

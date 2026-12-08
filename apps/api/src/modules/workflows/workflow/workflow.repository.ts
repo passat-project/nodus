@@ -119,6 +119,7 @@ export class WorkflowRepository {
     tx?: TransactionClient,
   ): Promise<{
     kind: string;
+    ownerId: string | null;
     version: number;
     publishedAt: Date | null;
     publishedById: string | null;
@@ -130,6 +131,7 @@ export class WorkflowRepository {
       where: { id: workflowId },
       select: {
         kind: true,
+        ownerId: true,
         version: true,
         publishedAt: true,
         publishedById: true,
@@ -216,6 +218,9 @@ export class WorkflowRepository {
         archivedAt: null,
         workflow: {
           kind: category,
+          /** Только маршруты типов — экземплярные копии проектов (ownerId != null) исключаем,
+           *  чтобы кастомные статусы секретных проектов не утекали в подсказки (security #38). */
+          ownerId: null,
           // Опубликованные пользовательские маршруты + системный каталог
           // (у него published_at = NULL, но code задан): иначе в свежей
           // установке подсказок нет вообще.

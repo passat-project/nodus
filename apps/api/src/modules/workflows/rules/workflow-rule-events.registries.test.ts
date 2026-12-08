@@ -158,7 +158,7 @@ describe('обработчики и репозиторий правил реес
     const result = await repository.rulesForRegistry(REGISTRY_A, 'registry_row_updated');
 
     expect(prisma.workflow.findMany).toHaveBeenCalledWith({
-      where: { publishedAt: { not: null } },
+      where: { publishedAt: { not: null }, ownerId: null },
       select: { id: true, rules: true },
       orderBy: { id: 'asc' },
     });

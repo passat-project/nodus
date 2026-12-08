@@ -181,10 +181,16 @@ export function patchDecorText<X>(
   );
 }
 
-/** Новый элемент оформления; id по контракту `^d[a-z0-9]{6,20}$`. */
-export function newDecor(kind: FormDecorKind, random: () => number = Math.random): FormDecor {
+/** Генерирует валидный id элемента оформления по контракту `^d[a-z0-9]{6,20}$`. */
+export function newDecorId(random: () => number = Math.random): string {
   let id = 'd';
   for (let i = 0; i < 10; i += 1) id += Math.floor(random() * 36).toString(36);
+  return id;
+}
+
+/** Новый элемент оформления; id по контракту `^d[a-z0-9]{6,20}$`. */
+export function newDecor(kind: FormDecorKind, random: () => number = Math.random): FormDecor {
+  const id = newDecorId(random);
   return kind === 'gap' ? { kind, id } : { kind, id, text: '' };
 }
 

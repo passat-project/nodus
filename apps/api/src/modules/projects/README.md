@@ -122,8 +122,9 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
 - **Вид папки** (`node_kinds`, #556) — настраиваемый тип: ярлык (значок +
   цвет) и `config` — форма создания (слоты атрибутов в состояниях
   hidden/optional/required; системного ключа `code` больше нет — «Код»
-  посевной атрибут, Р9 #631), закрытый список `capabilities` (`pulse_row`,
-  `schema_row`; переключатель `document_changes` снят в #865, ADR-0042 — его
+  посевной атрибут, Р9 #631), закрытый список `capabilities` (`pulse_row`;
+  `schema_row` и `project_types.code_field` удалены в #38/#468; переключатель
+  `document_changes` снят в #865, ADR-0042 — его
   заменяют показатели и действия), `titleFormula` (формульная подпись папки из
   полей и показателей, #557), `indicators` (≤ 15 показателей-указателей и
   сводок, включая `spentMinutes`/`plannedMinutes` и `result_issued_at` для

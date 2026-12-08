@@ -73,7 +73,7 @@ export interface ProjectSchemeValidationFacts {
 }
 
 /** Извлекает id атрибутов (`cf.<uuid>`) из AST-формулы или условий шага (рекурсивно). */
-function collectFieldIdsFromUnknown(node: unknown, out: Set<string>): void {
+export function collectFieldIdsFromUnknown(node: unknown, out: Set<string>): void {
   if (node === null || node === undefined) return;
   if (typeof node === 'string') {
     if (node.startsWith('cf.')) out.add(node.slice(3));
@@ -240,13 +240,19 @@ export function checkProjectScheme(
 
     const usedFields = new Set<string>();
     collectFieldIdsFromUnknown(card.condition, usedFields);
+    collectFieldIdsFromUnknown(card.title, usedFields);
+    collectFieldIdsFromUnknown(card.description, usedFields);
     collectFieldIdsFromUnknown(card.fields, usedFields);
     if (card.quantity.kind === 'per_pick') {
       collectFieldIdsFromUnknown(card.quantity.field, usedFields);
       collectFieldIdsFromUnknown(card.quantity.targetFolderField, usedFields);
       collectFieldIdsFromUnknown(card.quantity.recipientField, usedFields);
       if (card.quantity.source === 'scheme_areas') {
-        for (const areaId of card.quantity.areaIds ?? []) {
+        const areaRefs = [
+          ...(card.quantity.areaIds ?? []),
+          ...(card.quantity.defaultAreaIds ?? []),
+        ];
+        for (const areaId of areaRefs) {
           if (!areaById.has(areaId)) {
             problems.push({
               code: 'missing_area',

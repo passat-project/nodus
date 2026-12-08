@@ -112,7 +112,7 @@ describe('WorkflowRulesRepository — опубликованные правил�
 
     expect(found.map((entry) => entry.workflowId)).toEqual([WF, OTHER_WF]);
     expect(prisma.workflow.findMany).toHaveBeenCalledWith({
-      where: { publishedAt: { not: null } },
+      where: { publishedAt: { not: null }, ownerId: null },
       select: { id: true, rules: true },
       orderBy: { id: 'asc' },
     });

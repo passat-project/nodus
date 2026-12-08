@@ -49,7 +49,7 @@ function makeService(rows: RuleRunRow[], visible: readonly string[] = [RECORD]) 
   };
   const service = new WorkflowRulesService(
     repo as never,
-    { findMeta: vi.fn(async () => ({ kind: 'task' })) } as never,
+    { findMeta: vi.fn(async () => ({ kind: 'task', ownerId: null })) } as never,
     { run: async (fn: (tx: unknown) => Promise<unknown>) => fn({}) } as never,
     tasks as never,
     letters as never,
@@ -146,7 +146,7 @@ describe('WorkflowRulesService — журнал запусков (#448)', () => 
     };
     const service = new WorkflowRulesService(
       repo as never,
-      { findMeta: vi.fn(async () => ({ kind: 'project' })) } as never,
+      { findMeta: vi.fn(async () => ({ kind: 'project', ownerId: null })) } as never,
       { run: async (fn: (tx: unknown) => Promise<unknown>) => fn({}) } as never,
       { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
       { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
@@ -171,7 +171,7 @@ describe('WorkflowRulesService — журнал запусков (#448)', () => 
     const statesOf = vi.fn(async () => [{ ruleId: 'r1', failures: 3, disabledAt: null }]);
     const service = new WorkflowRulesService(
       { statesOf } as never,
-      { findMeta: vi.fn(async () => ({ kind: 'project' })) } as never,
+      { findMeta: vi.fn(async () => ({ kind: 'project', ownerId: null })) } as never,
       { run: async (fn: (tx: unknown) => Promise<unknown>) => fn({}) } as never,
       { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
       { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
@@ -212,7 +212,7 @@ describe('WorkflowRulesService — журнал запусков (#448)', () => 
     };
     const service = new WorkflowRulesService(
       repo as never,
-      { findMeta: vi.fn(async () => ({ kind: 'project' })) } as never,
+      { findMeta: vi.fn(async () => ({ kind: 'project', ownerId: null })) } as never,
       { run: async (fn: (tx: unknown) => Promise<unknown>) => fn({}) } as never,
       { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
       { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
@@ -221,5 +221,18 @@ describe('WorkflowRulesService — журнал запусков (#448)', () => 
       service.enable({ id: 'u1', permissions: [Permission.PROJECT_SETUP_MANAGE] }, WF, 'r-sys'),
     ).rejects.toThrow();
     expect(resetState).not.toHaveBeenCalled();
+  });
+
+  it('экземплярный маршрут проекта (ownerId != null) недоступен журналу правил (404)', async () => {
+    const service = new WorkflowRulesService(
+      { statesOf: vi.fn(async () => []) } as never,
+      { findMeta: vi.fn(async () => ({ kind: 'project', ownerId: 'proj-secret' })) } as never,
+      { run: async (fn: (tx: unknown) => Promise<unknown>) => fn({}) } as never,
+      { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
+      { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
+    );
+    await expect(
+      service.states({ id: 'u1', permissions: [Permission.PROJECT_SETUP_MANAGE] }, WF),
+    ).rejects.toThrow('Workflow not found');
   });
 });

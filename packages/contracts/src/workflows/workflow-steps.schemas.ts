@@ -429,7 +429,6 @@ export const workflowNestedStepSchema = z.discriminatedUnion('kind', [
   notifyStep,
   postMessageStep,
   createTasksStep,
-  createFoldersFromTreeStep,
   addRegistryRowStep,
   updateRegistryRowStep,
   deleteRegistryRowStep,

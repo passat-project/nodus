@@ -75,10 +75,11 @@ DECLARE
   v_mapped_stage UUID;
   v_layout_text TEXT;
   v_rules_text TEXT;
+  v_rules_json JSONB;
   v_kv RECORD;
 BEGIN
   FOR v_proj IN
-    SELECT p."id", p."name", p."workflow_id", p."stage_id",
+    SELECT p."id", p."workflow_id", p."stage_id",
            pt."workflow_id" AS type_workflow_id,
            pt."folder_tree_json" AS type_folder_tree,
            pt."scheme_json" AS type_scheme
@@ -103,8 +104,13 @@ BEGIN
       v_stage_map := jsonb_set(v_stage_map, ARRAY[v_stage."id"::text], to_jsonb(gen_random_uuid()::text));
     END LOOP;
 
-    -- Если текущая стадия проекта вдруг архивирована, тоже включим её в копию.
-    IF NOT (v_stage_map ? v_proj."stage_id"::text) THEN
+    -- Если текущая стадия проекта архивирована, но реально принадлежит исходному маршруту — включим её в копию.
+    IF NOT (v_stage_map ? v_proj."stage_id"::text)
+       AND EXISTS (
+         SELECT 1 FROM "workflow_stages"
+         WHERE "id" = v_proj."stage_id" AND "workflow_id" = v_src_wf."id"
+       )
+    THEN
       v_stage_map := jsonb_set(v_stage_map, ARRAY[v_proj."stage_id"::text], to_jsonb(gen_random_uuid()::text));
     END IF;
 
@@ -130,14 +136,32 @@ BEGIN
       v_rules_text := replace(v_rules_text, v_kv.key, v_kv.val);
     END LOOP;
 
+    -- Перегенерируем id каждого правила копии, чтобы не было коллизий с WorkflowRuleRun.
+    v_rules_json := v_rules_text::jsonb;
+    IF jsonb_typeof(v_rules_json) = 'array' THEN
+      SELECT COALESCE(
+        jsonb_agg(
+          CASE
+            WHEN jsonb_typeof(elem) = 'object' AND elem ? 'id'
+            THEN jsonb_set(elem, '{id}', to_jsonb(gen_random_uuid()::text))
+            ELSE elem
+          END
+        ),
+        '[]'::jsonb
+      )
+      INTO v_rules_json
+      FROM jsonb_array_elements(v_rules_json) AS elem;
+    END IF;
+
+    -- Нейтральное имя маршрута: не дублируем название (в т.ч. секретного) проекта в таблицу workflows.
     INSERT INTO "workflows" (
       "id", "code", "name", "kind", "owner_id", "is_system", "is_template",
       "version", "published_at", "published_by_id", "customized_at", "catalog_revision",
       "layout", "creation", "rules", "created_at", "updated_at"
     ) VALUES (
-      v_new_wf_id, NULL, left(v_proj."name", 120), 'project', v_proj."id", false, false,
+      v_new_wf_id, NULL, 'project-instance', 'project', v_proj."id", false, false,
       1, NOW(), NULL, NULL, 0,
-      v_layout_text::jsonb, NULL, v_rules_text::jsonb, NOW(), NOW()
+      v_layout_text::jsonb, NULL, v_rules_json, NOW(), NOW()
     );
 
     -- Копируем стадии с сохранением связи source_stage_id.
@@ -226,6 +250,17 @@ BEGIN
     END LOOP;
 
     v_mapped_stage := (v_stage_map ->> v_proj."stage_id"::text)::uuid;
+    -- Фолбэк на начальную (или первую) стадию новой копии, если исторический stage_id не принадлежал маршруту типа.
+    IF v_mapped_stage IS NULL THEN
+      SELECT "id" INTO v_mapped_stage
+      FROM "workflow_stages"
+      WHERE "workflow_id" = v_new_wf_id
+      ORDER BY "is_initial" DESC, "sort_order" ASC, "id" ASC
+      LIMIT 1;
+    END IF;
+    IF v_mapped_stage IS NULL THEN
+      RAISE EXCEPTION 'Backfill failed: no workflow stages copied for project %', v_proj."id";
+    END IF;
 
     UPDATE "projects"
     SET "workflow_id" = v_new_wf_id,

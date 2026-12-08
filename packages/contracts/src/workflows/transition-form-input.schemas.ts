@@ -107,9 +107,15 @@ export const transitionFormInputSchema = z
           .object({
             picks: z.array(z.string().min(1).max(200)).max(50).optional(),
             /** Исполнитель каждой задачи: ключ — отмеченное значение, у одиночной — `''`. */
-            assignees: z.record(z.string().max(200), z.uuid()).optional(),
+            assignees: z
+              .record(z.string().max(200), z.uuid())
+              .refine((v) => Object.keys(v).length <= 50, { message: 'too many assignees' })
+              .optional(),
             /** Срок каждой задачи (если карточка схемы запрашивает срок в окне). */
-            deadlines: z.record(z.string().max(200), z.iso.datetime()).optional(),
+            deadlines: z
+              .record(z.string().max(200), z.iso.datetime())
+              .refine((v) => Object.keys(v).length <= 50, { message: 'too many deadlines' })
+              .optional(),
             nodeId: z.uuid().optional(),
             task: stepTaskInputSchema.optional(),
             rows: z
@@ -129,6 +135,7 @@ export const transitionFormInputSchema = z
           })
           .strict(),
       )
+      .refine((v) => Object.keys(v).length <= 50, { message: 'too many step inputs' })
       .optional(),
     /** Ввод элемента «Состав проекта» в окне кнопки проекта (#468, #38). */
     projectComposition: projectCompositionInputSchema.optional(),

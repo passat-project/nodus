@@ -484,11 +484,15 @@ export class WorkflowEditorService {
     return this.workflows.typeIdsOf(workflowId, tx);
   }
 
-  /** Редактору доступны только маршруты типов — allow-list `task | letter | project`:
-   *  личные доски «Моего плана» и шаблон — 404 (security #378, #856). */
+  /** Редактору доступны только маршруты типов (`ownerId IS NULL`) — allow-list `task | letter | project`:
+   *  личные доски «Моего плана», шаблон и экземплярные копии маршрутов проектов — 404 (security #378, #856, #38). */
   private async findTypeWorkflow(workflowId: string, tx?: TransactionClient) {
     const workflow = await this.workflows.findMeta(workflowId, tx);
-    if (!workflow || !['task', 'letter', 'project'].includes(workflow.kind)) {
+    if (
+      !workflow ||
+      workflow.ownerId !== null ||
+      !['task', 'letter', 'project'].includes(workflow.kind)
+    ) {
       throw DomainException.notFound('Workflow not found');
     }
     return workflow;

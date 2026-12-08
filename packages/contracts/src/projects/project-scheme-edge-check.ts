@@ -5,12 +5,26 @@ import type {
   ProjectSchemeDocument,
   ProjectSchemeEdge,
 } from './project-scheme.schemas.js';
-import type { ProjectSchemeProblem, ProjectSchemeValidationFacts } from './project-scheme-check.js';
+import {
+  collectFieldIdsFromUnknown,
+  type ProjectSchemeProblem,
+  type ProjectSchemeProblemCode,
+  type ProjectSchemeValidationFacts,
+} from './project-scheme-check.js';
 
 /**
  * Проверка связей и поиск циклов авто-связей схемы проекта (#38 п.18).
  * Вынесено из `project-scheme-check.ts` для соблюдения I5 (≤ 300 строк).
  */
+
+/** Добавляет ошибку уровня `edge` в список проблем. */
+function edgeError(
+  problems: ProjectSchemeProblem[],
+  edgeId: string,
+  code: ProjectSchemeProblemCode,
+): void {
+  problems.push({ code, severity: 'error', elementKind: 'edge', elementId: edgeId });
+}
 
 /** Ищет циклы из активных связей режима `auto` среди карточек (DFS с 3 цветами). */
 export function checkAutoCycles(
@@ -37,12 +51,7 @@ export function checkAutoCycles(
       if (nextState === 1) {
         if (!reportedEdges.has(next.edgeId)) {
           reportedEdges.add(next.edgeId);
-          problems.push({
-            code: 'auto_edge_cycle',
-            severity: 'error',
-            elementKind: 'edge',
-            elementId: next.edgeId,
-          });
+          edgeError(problems, next.edgeId, 'auto_edge_cycle');
         }
       } else if (nextState === 0) {
         dfs(next.toCardId);
@@ -52,9 +61,7 @@ export function checkAutoCycles(
   };
 
   for (const card of scheme.cards) {
-    if ((state.get(card.id) ?? 0) === 0) {
-      dfs(card.id);
-    }
+    if ((state.get(card.id) ?? 0) === 0) dfs(card.id);
   }
 }
 
@@ -81,198 +88,95 @@ export function checkSchemeEdge(params: {
   } = params;
 
   if (edge.target.kind === 'card' && !cardById.has(edge.target.cardId)) {
-    problems.push({
-      code: 'missing_card',
-      severity: 'error',
-      elementKind: 'edge',
-      elementId: edge.id,
-    });
+    edgeError(problems, edge.id, 'missing_card');
   }
-  if (
-    edge.target.kind === 'project_transition' &&
-    !projectTransitionIds.has(edge.target.transitionId)
-  ) {
-    problems.push({
-      code: 'missing_transition',
-      severity: 'error',
-      elementKind: 'edge',
-      elementId: edge.id,
-    });
+  if (edge.target.kind === 'project_transition') {
+    if (!projectTransitionIds.has(edge.target.transitionId)) {
+      edgeError(problems, edge.id, 'missing_transition');
+    }
+    // Веха собирает только автоматические связи (ADR-0065 п.8).
+    if (edge.mode !== 'auto') edgeError(problems, edge.id, 'invalid_edge_mode');
   }
 
   switch (edge.source.kind) {
     case 'project_stage':
       if (!projectStageIds.has(edge.source.stageId)) {
-        problems.push({
-          code: 'missing_source_stage',
-          severity: 'error',
-          elementKind: 'edge',
-          elementId: edge.id,
-        });
+        edgeError(problems, edge.id, 'missing_source_stage');
       }
-      if (edge.mode !== 'auto') {
-        problems.push({
-          code: 'invalid_edge_mode',
-          severity: 'error',
-          elementKind: 'edge',
-          elementId: edge.id,
-        });
-      }
+      if (edge.mode !== 'auto') edgeError(problems, edge.id, 'invalid_edge_mode');
       break;
     case 'project_transition':
       if (!projectTransitionIds.has(edge.source.transitionId)) {
-        problems.push({
-          code: 'missing_source_button',
-          severity: 'error',
-          elementKind: 'edge',
-          elementId: edge.id,
-        });
+        edgeError(problems, edge.id, 'missing_source_button');
       }
-      if (edge.mode !== 'by_button') {
-        problems.push({
-          code: 'invalid_edge_mode',
-          severity: 'error',
-          elementKind: 'edge',
-          elementId: edge.id,
-        });
-      }
+      if (edge.mode !== 'by_button') edgeError(problems, edge.id, 'invalid_edge_mode');
       break;
     case 'project_action':
       if (facts.projectActionIds && !facts.projectActionIds.has(edge.source.actionId)) {
-        problems.push({
-          code: 'missing_source_button',
-          severity: 'error',
-          elementKind: 'edge',
-          elementId: edge.id,
-        });
+        edgeError(problems, edge.id, 'missing_source_button');
       }
-      if (edge.mode !== 'by_button') {
-        problems.push({
-          code: 'invalid_edge_mode',
-          severity: 'error',
-          elementKind: 'edge',
-          elementId: edge.id,
-        });
-      }
+      if (edge.mode !== 'by_button') edgeError(problems, edge.id, 'invalid_edge_mode');
       break;
     case 'folder_action': {
       const area = areaById.get(edge.source.areaId);
       const treeNode = area ? treeById.get(area.treeNodeId) : null;
       if (!area || !treeNode) {
-        problems.push({
-          code: 'missing_area',
-          severity: 'error',
-          elementKind: 'edge',
-          elementId: edge.id,
-        });
+        edgeError(problems, edge.id, 'missing_area');
       } else if (
         facts.folderActionIdsByKind &&
         !facts.folderActionIdsByKind.get(treeNode.kindId)?.has(edge.source.actionId)
       ) {
-        problems.push({
-          code: 'missing_source_button',
-          severity: 'error',
-          elementKind: 'edge',
-          elementId: edge.id,
-        });
+        edgeError(problems, edge.id, 'missing_source_button');
       }
-      if (edge.mode !== 'by_button') {
-        problems.push({
-          code: 'invalid_edge_mode',
-          severity: 'error',
-          elementKind: 'edge',
-          elementId: edge.id,
-        });
-      }
+      if (edge.mode !== 'by_button') edgeError(problems, edge.id, 'invalid_edge_mode');
       break;
     }
     case 'card': {
       const sourceCard = cardById.get(edge.source.cardId);
       if (!sourceCard) {
-        problems.push({
-          code: 'missing_card',
-          severity: 'error',
-          elementKind: 'edge',
-          elementId: edge.id,
-        });
+        edgeError(problems, edge.id, 'missing_card');
         break;
       }
       const typeFacts = facts.taskTypes.get(sourceCard.typeId);
       const { trigger } = edge.source;
       if (trigger === 'stage_reached' || trigger === 'stage_at_least') {
         if (!edge.source.stageId || (typeFacts && !typeFacts.stageIds.has(edge.source.stageId))) {
-          problems.push({
-            code: 'missing_source_stage',
-            severity: 'error',
-            elementKind: 'edge',
-            elementId: edge.id,
-          });
+          edgeError(problems, edge.id, 'missing_source_stage');
         }
-        if (edge.mode !== 'auto') {
-          problems.push({
-            code: 'invalid_edge_mode',
-            severity: 'error',
-            elementKind: 'edge',
-            elementId: edge.id,
-          });
-        }
+        if (edge.mode !== 'auto') edgeError(problems, edge.id, 'invalid_edge_mode');
       } else if (trigger === 'button') {
         if (
           !edge.source.transitionId ||
           (typeFacts && !typeFacts.transitionIds.has(edge.source.transitionId))
         ) {
-          problems.push({
-            code: 'missing_source_button',
-            severity: 'error',
-            elementKind: 'edge',
-            elementId: edge.id,
-          });
+          edgeError(problems, edge.id, 'missing_source_button');
         }
-        if (edge.mode !== 'by_button') {
-          problems.push({
-            code: 'invalid_edge_mode',
-            severity: 'error',
-            elementKind: 'edge',
-            elementId: edge.id,
-          });
-        }
+        if (edge.mode !== 'by_button') edgeError(problems, edge.id, 'invalid_edge_mode');
       } else if (trigger === 'action') {
         if (
           !edge.source.actionId ||
           (typeFacts && !typeFacts.actionIds.has(edge.source.actionId))
         ) {
-          problems.push({
-            code: 'missing_source_button',
-            severity: 'error',
-            elementKind: 'edge',
-            elementId: edge.id,
-          });
+          edgeError(problems, edge.id, 'missing_source_button');
         }
-        if (edge.mode !== 'by_button') {
-          problems.push({
-            code: 'invalid_edge_mode',
-            severity: 'error',
-            elementKind: 'edge',
-            elementId: edge.id,
-          });
-        }
+        if (edge.mode !== 'by_button') edgeError(problems, edge.id, 'invalid_edge_mode');
+      } else if (trigger === 'completed') {
+        if (edge.mode !== 'auto') edgeError(problems, edge.id, 'invalid_edge_mode');
       } else if (trigger === 'field_changed') {
         const fk = edge.source.fieldKey;
-        if (fk?.startsWith('cf.') && !facts.activeFieldIds.has(fk.slice(3))) {
-          problems.push({
-            code: 'missing_field',
-            severity: 'error',
-            elementKind: 'edge',
-            elementId: edge.id,
-          });
+        if (!fk || (fk.startsWith('cf.') && !facts.activeFieldIds.has(fk.slice(3)))) {
+          edgeError(problems, edge.id, 'missing_field');
         }
-        if (edge.mode !== 'auto') {
-          problems.push({
-            code: 'invalid_edge_mode',
-            severity: 'error',
-            elementKind: 'edge',
-            elementId: edge.id,
-          });
+        if (edge.mode !== 'auto') edgeError(problems, edge.id, 'invalid_edge_mode');
+      }
+      if (edge.source.condition) {
+        const condFields = new Set<string>();
+        collectFieldIdsFromUnknown(edge.source.condition, condFields);
+        for (const fieldId of condFields) {
+          if (!facts.activeFieldIds.has(fieldId)) {
+            edgeError(problems, edge.id, 'missing_field');
+            break;
+          }
         }
       }
       break;
