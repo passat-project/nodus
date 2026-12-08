@@ -38,6 +38,8 @@ export interface InstanceWorkflowGuardOptions {
   canManageWorkflows: boolean;
   /** Идентификатор актёра, сохраняющего схему (для защиты чужих/системных `doc.rules`). */
   actorId?: string;
+  /** Имеет ли актёр права управления этим проектом (РП или `project.manage`). */
+  canManageProject?: boolean;
   /** Активные определения атрибутов портала для проверки ссылок и формул слотов. */
   customFieldDefinitions?: readonly CustomFieldDefinition[];
 }
@@ -118,7 +120,13 @@ export async function assertProjectInstanceWorkflowSafe(params: {
   assertStagesPreserved(loaded, doc, opts);
   await assertNoOpenPressModified(tx, opts.projectId, loaded, doc, opts.canManageWorkflows);
   if (!opts.canManageWorkflows) {
-    assertRestrictedEditorRulesPreserved(loaded, meta.rules, doc, opts.actorId);
+    assertRestrictedEditorRulesPreserved(
+      loaded,
+      meta.rules,
+      doc,
+      opts.actorId,
+      opts.canManageProject ?? true,
+    );
   }
 }
 

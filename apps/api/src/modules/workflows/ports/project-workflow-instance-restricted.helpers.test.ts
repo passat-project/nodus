@@ -235,4 +235,53 @@ describe('assertRestrictedEditorRulesPreserved — закрытие обходо
       expect.objectContaining({ code: ErrorCode.FORBIDDEN }),
     );
   });
+
+  it('отклоняет 403 при добавлении выхода из закрытой стадии или нового глобального перехода (fromStageId: null)', () => {
+    const { loaded, doc } = basePair();
+    doc.transitions.push({
+      id: 'new:reopen',
+      code: null,
+      name: 'Вернуть в работу',
+      fromStageId: S2,
+      toStageId: S1,
+      display: 'button',
+      intent: 'action',
+      sortOrder: 1,
+      rules: { conditions: [], validators: [], steps: [] },
+      form: { enabled: false, sections: [], locks: [], windowWidth: 'normal' },
+      press: null,
+    });
+    expect(() => assertRestrictedEditorRulesPreserved(loaded as never, [], doc)).toThrowError(
+      expect.objectContaining({ code: ErrorCode.FORBIDDEN }),
+    );
+    doc.transitions[1]!.fromStageId = null;
+    expect(() => assertRestrictedEditorRulesPreserved(loaded as never, [], doc)).toThrowError(
+      expect.objectContaining({ code: ErrorCode.FORBIDDEN }),
+    );
+  });
+
+  it('отклоняет 403 когда редактор чужого проекта (`canManageProject: false`) выдаёт себе права в `conditions` или добавляет `doc.rules`', () => {
+    const { loaded, doc } = basePair();
+    doc.stages.push(makeStage(S3, { order: 2 }));
+    doc.transitions.push({
+      id: 'new:self-grant',
+      code: null,
+      name: 'Перевести',
+      fromStageId: S1,
+      toStageId: S3,
+      display: 'button',
+      intent: 'action',
+      sortOrder: 1,
+      rules: {
+        conditions: [{ kind: 'permission', permission: 'project.setup.manage' } as never],
+        validators: [],
+        steps: [],
+      },
+      form: { enabled: false, sections: [], locks: [], windowWidth: 'normal' },
+      press: null,
+    });
+    expect(() =>
+      assertRestrictedEditorRulesPreserved(loaded as never, [], doc, 'u-setup', false),
+    ).toThrowError(expect.objectContaining({ code: ErrorCode.FORBIDDEN }));
+  });
 });

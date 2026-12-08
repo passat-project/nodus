@@ -276,6 +276,7 @@ export async function saveProjectInstanceWorkflowWithAccess(
     baseVersion: number;
     passedStageIds: readonly string[];
     currentStageId: string;
+    canManageProject?: boolean;
   },
 ): Promise<SaveProjectInstanceWorkflowResult> {
   const canManageWorkflows = actor.permissions.includes(Permission.WORKFLOW_MANAGE);

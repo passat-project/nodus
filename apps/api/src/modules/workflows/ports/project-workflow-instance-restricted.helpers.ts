@@ -1,39 +1,22 @@
-import {
-  workflowRuleSchema,
-  type WorkflowDocument,
-  type WorkflowRule,
-  type WorkflowTransitionRules,
-} from '@nodus/contracts';
-import { z } from 'zod';
+import type { WorkflowDocument, WorkflowTransitionRules } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { LoadedWorkflow } from '../workflow/workflow.repository.js';
+import {
+  assertManagementOnlyConditions,
+  assertNoNewOrModifiedTransitionSteps,
+  canonicalJson,
+  collectStepRouteTargets,
+  extractTransitionSteps,
+  parseStoredWorkflowRules,
+  validatorKey,
+} from './project-workflow-instance-restricted-utils.js';
 
-/**
- * Каноническая JSON-сериализация с рекурсивной сортировкой ключей объектов:
- * устраняет расхождение порядка ключей между PostgreSQL `jsonb` и Zod-объектами.
- */
-export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, v]) => v !== undefined)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
-}
-
-/** Разбирает массив правил `workflow.rules` из JSONB, отбрасывая невалидные строки. */
-export function parseStoredWorkflowRules(raw: unknown): WorkflowRule[] {
-  const parsed = z.array(workflowRuleSchema).safeParse(raw ?? []);
-  return parsed.success ? parsed.data : [];
-}
-
-/** Ключ сопоставления валидаторов без поля `override` (которое маскируется при чтении). */
-export function validatorKey(v: WorkflowTransitionRules['validators'][number]): string {
-  const copy = { ...(v as Record<string, unknown>) };
-  delete copy.override;
-  return canonicalJson(copy);
-}
+export {
+  canonicalJson,
+  parseStoredWorkflowRules,
+  validatorKey,
+} from './project-workflow-instance-restricted-utils.js';
 
 /** Признак перехода или действия со строгой политикой (`press`, валидаторы, условия, `transition`-шаг или `form.locks`). */
 function hasStrictRules(
@@ -48,72 +31,6 @@ function hasStrictRules(
     extractTransitionSteps(rules.steps).length > 0 ||
     Boolean(form?.enabled && (form.locks?.length ?? 0) > 0)
   );
-}
-
-/** Рекурсивно собирает целевые стадии шагов `route_if` и коды `route_if_accept_required` (включая `for_each`). */
-function collectStepRouteTargets(
-  steps: readonly unknown[] | undefined,
-  stageIdByCode?: ReadonlyMap<string, string>,
-): string[] {
-  const targets: string[] = [];
-  if (!Array.isArray(steps)) return targets;
-  for (const raw of steps) {
-    if (!raw || typeof raw !== 'object') continue;
-    const step = raw as Record<string, unknown>;
-    if (step.kind === 'route_if' && typeof step.toStageId === 'string') {
-      targets.push(step.toStageId);
-    } else if (step.kind === 'route_if_accept_required' && typeof step.stageCode === 'string') {
-      const mapped = stageIdByCode?.get(step.stageCode);
-      if (mapped) targets.push(mapped);
-    }
-    if (Array.isArray(step.steps)) {
-      targets.push(...collectStepRouteTargets(step.steps, stageIdByCode));
-    }
-  }
-  return targets;
-}
-
-/**
- * Рекурсивно извлекает все шаги `kind === 'transition'` с сохранением контекста обёрток (`for_each`:
- * `condition`, `target`), чтобы нельзя было вынести `transition` наружу или ослабить фильтр цикла.
- */
-function extractTransitionSteps(steps: readonly unknown[] | undefined): unknown[] {
-  const out: unknown[] = [];
-  if (!Array.isArray(steps)) return out;
-  for (const raw of steps) {
-    if (!raw || typeof raw !== 'object') continue;
-    const step = raw as Record<string, unknown>;
-    if (step.kind === 'transition') {
-      out.push(step);
-      continue;
-    }
-    if (Array.isArray(step.steps)) {
-      const nested = extractTransitionSteps(step.steps);
-      if (nested.length > 0) {
-        out.push({
-          kind: step.kind,
-          condition: step.condition ?? null,
-          target: step.target ?? null,
-          steps: nested,
-        });
-      }
-    }
-  }
-  return out;
-}
-
-/** Запрещает без `workflow.manage` добавлять или изменять шаги `kind === 'transition'` (обход `conditions`/вех). */
-function assertNoNewOrModifiedTransitionSteps(
-  liveSteps: readonly unknown[] | undefined,
-  nextSteps: readonly unknown[] | undefined,
-): void {
-  const liveSig = canonicalJson(extractTransitionSteps(liveSteps));
-  const nextSig = canonicalJson(extractTransitionSteps(nextSteps));
-  if (liveSig !== nextSig) {
-    throw DomainException.forbidden(
-      'Cannot add or modify automatic transition steps without workflow.manage',
-    );
-  }
 }
 
 /** Собирает защищённые целевые стадии: закрытые/выдающие результат, цели строгих переходов и недостижимые без них. */
@@ -198,13 +115,15 @@ function assertStrictRulesPreserved(
 
 /**
  * Проверяет, что редактор экземплярного маршрута без `WORKFLOW_MANAGE` не обошёл защищённые
- * переходы, целевые/финальные стадии, действия и чужие/системные правила `doc.rules`.
+ * переходы, целевые/финальные стадии, выходы с закрытых/блокирующих стадий, глобальные переходы,
+ * действия и правила `doc.rules` (#38 п.15 security).
  */
 export function assertRestrictedEditorRulesPreserved(
   loaded: LoadedWorkflow,
   storedRulesRaw: unknown,
   doc: WorkflowDocument,
   actorId?: string,
+  canManageProject = true,
 ): void {
   const liveStageById = new Map(loaded.stages.map((s) => [s.id, s] as const));
   const stageIdByCode = new Map(
@@ -213,6 +132,18 @@ export function assertRestrictedEditorRulesPreserved(
   const liveTrById = new Map(loaded.transitions.map((t) => [t.id, t] as const));
   const nextTrById = new Map(doc.transitions.map((t) => [t.id, t] as const));
   const protectedTargets = collectProtectedTargetStages(loaded, stageIdByCode);
+  // Защищённые исходные стадии (закрытые, выдающие результат, с readOnlyFields и защищённые цели):
+  // нельзя добавлять/перенаправлять выходы с них без `workflow.manage`.
+  const protectedExitStages = new Set<string>(protectedTargets);
+  for (const s of loaded.stages) {
+    if (
+      s.systemState === 'closed' ||
+      Boolean(s.resultIssued) ||
+      (s.readOnlyFields?.length ?? 0) > 0
+    ) {
+      protectedExitStages.add(s.id);
+    }
+  }
 
   for (const stage of doc.stages) {
     const prev = liveStageById.get(stage.id);
@@ -227,7 +158,6 @@ export function assertRestrictedEditorRulesPreserved(
     if (Boolean(stage.isInitial) !== Boolean(prev.isInitial)) {
       throw DomainException.forbidden('Cannot change initial stage without workflow.manage');
     }
-    // Запрет обходного закрытия/выдачи результата или снятия `readOnlyFields` на существующих стадиях.
     if (
       (prev.systemState !== 'closed' && stage.systemState === 'closed') ||
       (!prev.resultIssued && Boolean(stage.resultIssued))
@@ -278,23 +208,31 @@ export function assertRestrictedEditorRulesPreserved(
   for (const next of doc.transitions) {
     const live = liveTrById.get(next.id);
     assertNoNewOrModifiedTransitionSteps(live?.rules.steps, next.rules.steps);
+    if (!canManageProject) {
+      assertManagementOnlyConditions(live?.rules.conditions, next.rules.conditions);
+    }
     const routeTargets = collectStepRouteTargets(next.rules.steps, stageIdByCode);
-    const touchesProtected =
+    const touchesProtectedTarget =
       protectedTargets.has(next.toStageId) || routeTargets.some((id) => protectedTargets.has(id));
-    if (!touchesProtected) continue;
+    const touchesProtectedExit =
+      next.fromStageId === null || protectedExitStages.has(next.fromStageId);
+    if (!touchesProtectedTarget && !touchesProtectedExit) continue;
     if (!live || live.toStageId !== next.toStageId || live.fromStageId !== next.fromStageId) {
       throw DomainException.forbidden(
-        'Cannot add or redirect transitions into a protected stage without workflow.manage',
+        'Cannot add or redirect transitions touching protected or global stages without workflow.manage',
       );
     }
-    // Любой переход в защищённую стадию (напрямую или через `route_if`) обязан сохранять правила, шаги и форму.
     assertStrictRulesPreserved(live.rules, next.rules, live.form, next.form);
   }
 
   const liveActById = new Map(loaded.actions.map((a) => [a.id, a] as const));
   const nextActById = new Map((doc.actions ?? []).map((a) => [a.id, a] as const));
   for (const next of doc.actions ?? []) {
-    assertNoNewOrModifiedTransitionSteps(liveActById.get(next.id)?.rules.steps, next.rules.steps);
+    const live = liveActById.get(next.id);
+    assertNoNewOrModifiedTransitionSteps(live?.rules.steps, next.rules.steps);
+    if (!canManageProject) {
+      assertManagementOnlyConditions(live?.rules.conditions, next.rules.conditions);
+    }
   }
   for (const live of loaded.actions) {
     if (!hasStrictRules(live.rules, false, live.form)) continue;
@@ -310,6 +248,11 @@ export function assertRestrictedEditorRulesPreserved(
   const storedRules = parseStoredWorkflowRules(storedRulesRaw);
   const storedRulesById = new Map(storedRules.map((r) => [r.id, r] as const));
   const incomingRulesById = new Map((doc.rules ?? []).map((r) => [r.id, r] as const));
+  if (!canManageProject && canonicalJson(doc.rules ?? []) !== canonicalJson(storedRules)) {
+    throw DomainException.forbidden(
+      'Cannot add or modify automation rules on a project you do not manage without workflow.manage',
+    );
+  }
   for (const nextRule of doc.rules ?? []) {
     assertNoNewOrModifiedTransitionSteps(storedRulesById.get(nextRule.id)?.steps, nextRule.steps);
   }

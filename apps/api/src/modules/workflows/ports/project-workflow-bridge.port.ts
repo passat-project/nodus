@@ -132,6 +132,7 @@ export interface ProjectWorkflowBridge {
       baseVersion: number;
       passedStageIds: readonly string[];
       currentStageId: string;
+      canManageProject?: boolean;
     },
   ): Promise<{
     version: number;

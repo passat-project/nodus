@@ -289,6 +289,7 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
       baseVersion: number;
       passedStageIds: readonly string[];
       currentStageId: string;
+      canManageProject?: boolean;
     },
   ) {
     return saveProjectInstanceWorkflowWithAccess(

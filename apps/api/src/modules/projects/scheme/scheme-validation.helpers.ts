@@ -45,7 +45,10 @@ export async function assertCopySourceSchemeAllowed(params: {
     );
     if (!ok) throw DomainException.forbidden('Task type is not accessible for project scheme');
   }
-  if (params.sourceScheme.milestones.some((m) => m.autoApply) && params.workflowDoc) {
+  if (params.sourceScheme.milestones.some((m) => m.autoApply)) {
+    if (!params.workflowDoc) {
+      throw DomainException.forbidden('Workflow checker unavailable for project scheme copy');
+    }
     assertNoRestrictedAutoMilestonesAdded({
       user: params.actor,
       previousScheme: { areas: [], cards: [], edges: [], milestones: [] },

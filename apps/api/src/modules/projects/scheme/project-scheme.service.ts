@@ -182,6 +182,8 @@ export class ProjectSchemeService {
         );
       }
 
+      const canManageProject =
+        fresh.managerId === user.id || user.permissions.includes(Permission.PROJECT_MANAGE);
       let effectiveScheme: ProjectSchemeDocument = body.scheme;
       if (body.workflow && this.workflowBridge.saveProjectInstanceWorkflow) {
         const saved = await this.workflowBridge.saveProjectInstanceWorkflow(
@@ -194,6 +196,7 @@ export class ProjectSchemeService {
             baseVersion: body.baseVersion!,
             passedStageIds,
             currentStageId: fresh.stageId,
+            canManageProject,
           },
         );
         effectiveScheme = remapProjectSchemeIds(
@@ -215,8 +218,7 @@ export class ProjectSchemeService {
         nextScheme: effectiveScheme,
         transitions: currentWorkflow.document.transitions,
         stages: currentWorkflow.document.stages,
-        canExecuteOpenTransitions:
-          fresh.managerId === user.id || user.permissions.includes(Permission.PROJECT_MANAGE),
+        canExecuteOpenTransitions: canManageProject,
       });
       await validateProjectSchemeOrThrow(
         {
@@ -283,14 +285,19 @@ export class ProjectSchemeService {
       : null;
     const type = await this.types.findById(project?.typeId ?? body.typeId);
     if (!type) throw DomainException.notFound('Project type not found');
-    const deps = {
-      participants: this.participants,
-      roleResolver: this.roleResolver,
-      profiles: this.profiles,
-      customFields: this.customFields,
-      catalog: this.catalog,
-    };
-    return buildStartWorksPreview(deps, user, type, project, body);
+    return buildStartWorksPreview(
+      {
+        participants: this.participants,
+        roleResolver: this.roleResolver,
+        profiles: this.profiles,
+        customFields: this.customFields,
+        catalog: this.catalog,
+      },
+      user,
+      type,
+      project,
+      body,
+    );
   }
 
   /** Загружает пройденные стадии, сработавшие и завершённые карточки и связи схемы. */
@@ -299,29 +306,20 @@ export class ProjectSchemeService {
     scheme: ProjectSchemeDocument,
     tx?: Prisma.TransactionClient,
   ) {
+    const passed = (t: Prisma.TransactionClient) =>
+      this.workflowBridge.passedStageIdsOfProject?.(t, project.id, project.stageId) ??
+      Promise.resolve([]);
     const [projectNodes, projectTasks, rawFiredEdges, passedStageIds] = await Promise.all([
       this.nodes.listByProject(project.id, tx),
       this.taskOrigins.projectSchemeTasks?.(project.id, tx) ?? Promise.resolve([]),
       this.workflowBridge.firedSchemeEdgeIds?.(project.workflowId, tx) ?? Promise.resolve([]),
-      tx
-        ? (this.workflowBridge.passedStageIdsOfProject?.(tx, project.id, project.stageId) ??
-          Promise.resolve([]))
-        : this.txRunner.run(
-            (innerTx) =>
-              this.workflowBridge.passedStageIdsOfProject?.(innerTx, project.id, project.stageId) ??
-              Promise.resolve([]),
-          ),
+      tx ? passed(tx) : this.txRunner.run(passed),
     ]);
-    const { firedCardIds, completedCardIds } = computeSchemeCardProgress(
-      scheme,
-      projectTasks,
-      projectNodes,
-    );
+    const progress = computeSchemeCardProgress(scheme, projectTasks, projectNodes);
     return {
       projectNodes,
       passedStageIds,
-      completedCardIds,
-      firedCardIds,
+      ...progress,
       firedEdgeIds: mergeFiredEdgeIds(rawFiredEdges, projectTasks, scheme),
     };
   }

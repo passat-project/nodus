@@ -276,41 +276,43 @@ export async function updateProjectType(
       effectivePatch = { ...dto, kindIds: allowedKindIdsFromTree(dto.folderTree) };
     }
   }
-  // Проверка схемы типа проекта (#38 п.18): ошибки и неавторизованные авто-вехи блокируют сохранение.
-  if (dto.scheme !== undefined && deps.workflowBridge?.getProjectInstanceWorkflow) {
-    const wf = await deps.workflowBridge.getProjectInstanceWorkflow(current.workflowId, false, tx);
-    if (wf) {
-      const prevScheme = projectSchemeOf(current.scheme);
-      if (actorObj) {
-        const { transitions, stages } = wf.document;
-        assertNoRestrictedAutoMilestonesAdded({
-          user: actorObj,
-          previousScheme: prevScheme,
-          nextScheme: dto.scheme,
-          transitions,
-          stages,
-        });
-      }
-      const valDeps = {
-        customFields: deps.registry,
-        nodeKinds: deps.nodeKinds,
-        catalog: deps.catalog,
-        dictionaries: deps.dictionaries,
-      };
-      await validateProjectSchemeOrThrow(
-        valDeps,
-        {
-          projectTypeId: id,
-          folderTree: dto.folderTree !== undefined ? dto.folderTree : (current.folderTree ?? null),
-          roles: current.roles ?? [],
-          workflowDoc: wf.document,
-          scheme: dto.scheme,
-          actor: actorObj,
-          previousScheme: prevScheme,
-        },
-        tx,
-      );
+  // Проверка схемы типа проекта (#38 п.18): fail-closed — без маршрута сохранение схемы запрещено.
+  if (dto.scheme !== undefined) {
+    if (!deps.workflowBridge?.getProjectInstanceWorkflow) {
+      throw DomainException.forbidden('Workflow checker unavailable for project scheme update');
     }
+    const wf = await deps.workflowBridge.getProjectInstanceWorkflow(current.workflowId, false, tx);
+    if (!wf) throw DomainException.notFound('Project workflow not found');
+    const prevScheme = projectSchemeOf(current.scheme);
+    if (actorObj) {
+      const { transitions, stages } = wf.document;
+      assertNoRestrictedAutoMilestonesAdded({
+        user: actorObj,
+        previousScheme: prevScheme,
+        nextScheme: dto.scheme,
+        transitions,
+        stages,
+      });
+    }
+    const valDeps = {
+      customFields: deps.registry,
+      nodeKinds: deps.nodeKinds,
+      catalog: deps.catalog,
+      dictionaries: deps.dictionaries,
+    };
+    await validateProjectSchemeOrThrow(
+      valDeps,
+      {
+        projectTypeId: id,
+        folderTree: dto.folderTree !== undefined ? dto.folderTree : (current.folderTree ?? null),
+        roles: current.roles ?? [],
+        workflowDoc: wf.document,
+        scheme: dto.scheme,
+        actor: actorObj,
+        previousScheme: prevScheme,
+      },
+      tx,
+    );
   }
   const updated = await deps.types.update(tx, id, effectivePatch);
   if (!updated) throw DomainException.notFound('Project type not found');
