@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { projectSchemeOf, remapProjectSchemeIds } from '@nodus/contracts';
+import { projectSchemeOf } from '@nodus/contracts';
 
 import { Prisma, type PrismaClient } from '../src/generated/prisma/client.js';
+import { remapProjectSchemeIds } from '../src/modules/projects/scheme/scheme-remap.js';
 import { ensureProjectWorkflowCopy } from './seed-project-workflow.js';
 
 /**
@@ -181,11 +182,12 @@ export async function seedNewsChannelAndDemoProject(
       adminId,
     );
     if (copied) {
-      const remappedScheme = remapProjectSchemeIds(projectSchemeOf(contractType.schemeJson), {
-        stageIdMap: copied.stageIdMap,
-        transitionIdMap: copied.transitionIdMap,
-        actionIdMap: copied.actionIdMap,
-      });
+      const remappedScheme = remapProjectSchemeIds(
+        projectSchemeOf(contractType.schemeJson),
+        copied.stageIdMap,
+        copied.transitionIdMap,
+        copied.actionIdMap,
+      );
       await prisma.project.create({
         data: {
           id: projectId,

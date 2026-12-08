@@ -215,7 +215,7 @@ export function assertRestrictedEditorRulesPreserved(
       );
     }
     assertStrictRulesPreserved(live.rules, next.rules, live.form, next.form);
-    if (live.press !== null && canonicalJson(next.press ?? null) !== canonicalJson(live.press)) {
+    if (canonicalJson(next.press ?? null) !== canonicalJson(live.press ?? null)) {
       throw DomainException.forbidden(
         'Cannot modify collective approval settings without workflow.manage',
       );
