@@ -91,6 +91,26 @@ describe('колонка → URL: выбор заменяет поверхнос
     choose('onSelectProcessType', 't1');
     expect(searchOf()).toEqual({ tab: 'processes', type: 't1' });
   });
+
+  it('deep-link уведомления (#1110): ?workflow=wf-1&rule=r-9 открывает тип и правило', () => {
+    setup({ tab: 'processes', workflow: 'wf-1', rule: 'r-9' });
+    expect(listProps.value!.selectedProcessTypeId).toBe('t1');
+    expect(cardProps.value!.deepLink).toEqual({ ruleId: 'r-9' });
+
+    // Запись до появления `rule_id` (или другой раздел): вкладка «Правила» без выбора.
+    cleanup();
+    cardProps.value = null;
+    setup({ tab: 'processes', workflow: 'wf-1' });
+    expect(cardProps.value!.deepLink).toEqual({ ruleId: null });
+  });
+
+  it('deep-link уведомления правила типа проекта (#1110): проект и «Правила» с правилом', () => {
+    setup({ tab: 'processes', workflow: 'wf-p1', rule: 'r-7' });
+    expect(listProps.value!.selectedProjectTypeId).toBe('p1');
+    const workspace = screen.getByTestId('workspace-slot');
+    expect(workspace.dataset.typeId).toBe('p1');
+    expect(workspace.dataset.rule).toBe('r-7');
+  });
 });
 
 describe('«⋯ → Настройки типа…» строки колонки — общий стор, рама не переезжает (#857)', () => {

@@ -49,14 +49,36 @@ describe('openSourceCard (#719)', () => {
   });
 });
 
-describe('источник-маршрут: правило отключилось (#448)', () => {
-  it('карточки у маршрута нет — ссылка ведёт в «Автоматизацию»', () => {
+describe('источник-маршрут: правило отключилось (#448/#1110)', () => {
+  it('карточки у маршрута нет — ссылка ведёт в «Автоматизацию» к типу по workflowId', () => {
     const item = { sourceId: WF, sourceType: 'workflow' as const, conversationId: null };
     expect(sourceCardOf(item)).toBeNull();
-    expect(sourceSectionOf(item)).toBe('/automation');
+    expect(sourceSectionOf(item)).toEqual({ to: '/automation', search: { workflow: WF } });
 
     openSourceSection(item);
-    expect(vi.mocked(router.navigate)).toHaveBeenCalledWith({ to: '/automation' });
+    expect(vi.mocked(router.navigate)).toHaveBeenCalledWith({
+      to: '/automation',
+      search: { workflow: WF },
+    });
+  });
+
+  it('у «правило отключено» — тип + вкладка «Правила» с выбранным правилом', () => {
+    const item = {
+      sourceId: WF,
+      sourceType: 'workflow' as const,
+      conversationId: null,
+      kind: 'rule_disabled' as const,
+      ruleId: 'r-1',
+    };
+    expect(sourceSectionOf(item)).toEqual({
+      to: '/automation',
+      search: { workflow: WF, rule: 'r-1' },
+    });
+    openSourceSection(item);
+    expect(vi.mocked(router.navigate)).toHaveBeenCalledWith({
+      to: '/automation',
+      search: { workflow: WF, rule: 'r-1' },
+    });
   });
 
   it('у записей с карточкой раздела нет — они открываются карточкой', () => {

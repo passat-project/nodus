@@ -114,7 +114,9 @@ export function isSafePushEndpoint(rawUrl: string): boolean {
 
 /** Строит относительный маршрут портала для перехода по клику на push-уведомление. */
 export function buildNotificationPath(
-  row: Pick<NotificationRow, 'source_type' | 'source_id' | 'conversation_id' | 'thread_root_id'>,
+  row: Pick<NotificationRow, 'source_type' | 'source_id' | 'conversation_id' | 'thread_root_id'> & {
+    rule_id?: string | null;
+  },
 ): string {
   if (row.conversation_id) {
     return row.thread_root_id
@@ -124,6 +126,12 @@ export function buildNotificationPath(
   if (row.source_type === 'task') return `/tasks?cards=task:${row.source_id}`;
   if (row.source_type === 'letter') return `/letters?cards=letter:${row.source_id}`;
   if (row.source_type === 'project') return `/projects?cards=project:${row.source_id}`;
+  // Правило отключилось (#1110): клик по push открывает тип → «Правила».
+  if (row.source_type === 'workflow') {
+    const workflow = encodeURIComponent(row.source_id);
+    const rule = row.rule_id ? `&rule=${encodeURIComponent(row.rule_id)}` : '';
+    return `/automation?workflow=${workflow}${rule}`;
+  }
   return '/home';
 }
 
@@ -213,7 +221,7 @@ export function buildDeclarativePushPayload(params: {
     | 'thread_root_id'
     | 'preview'
     | 'urgent_text'
-  >;
+  > & { rule_id?: string | null };
   actorName: string | null;
   /** Подписанный same-origin avatar автора (#1325); null — системное событие. */
   actorAvatarUrl?: string | null;

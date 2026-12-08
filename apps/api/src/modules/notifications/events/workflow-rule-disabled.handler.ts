@@ -48,7 +48,7 @@ export class WorkflowRuleDisabledHandler {
       );
       return;
     }
-    const { workflowId, ruleName, ownerId } = parsed.data;
+    const { workflowId, ruleId, ruleName, ownerId } = parsed.data;
     if (!ownerId) return;
     const preview = `Правило «${ruleName}» отключено после ${RULE_LIMITS.failuresToDisable} сбоев подряд`;
 
@@ -63,6 +63,7 @@ export class WorkflowRuleDisabledHandler {
             source_type: 'workflow',
             source_id: workflowId,
             source_seq: 0n,
+            rule_id: ruleId,
             actor_id: null,
             preview,
             urgent_text: null,

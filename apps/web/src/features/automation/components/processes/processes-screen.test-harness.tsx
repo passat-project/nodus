@@ -139,8 +139,8 @@ const FIXTURES = vi.hoisted(() => ({
     },
   ],
   projectTypes: [
-    { id: 'p1', name: 'Договор', icon: 'file-text', archivedAt: null },
-    { id: 'p2', name: 'Тема', icon: 'flag', archivedAt: null },
+    { id: 'p1', name: 'Договор', icon: 'file-text', archivedAt: null, workflowId: 'wf-p1' },
+    { id: 'p2', name: 'Тема', icon: 'flag', archivedAt: null, workflowId: 'wf-p2' },
   ],
   kinds: [
     { id: 'k1', name: 'Комплект', icon: 'folder', color: 'blue', archivedAt: null },
@@ -185,7 +185,11 @@ export const screenElement = () => (
     onArchiveProject={vi.fn()}
     onArchiveNodeKind={vi.fn()}
     renderProjectWorkspace={(slot) => (
-      <div data-testid="workspace-slot" data-type-id={slot.typeId} />
+      <div
+        data-testid="workspace-slot"
+        data-type-id={slot.typeId}
+        data-rule={slot.deepLink ? (slot.deepLink.ruleId ?? '') : undefined}
+      />
     )}
     renderFolderCard={(slot) => <div data-testid="folder-slot" data-kind-id={slot.kindId} />}
     renderProjectTypeCreate={vi.fn(() => null)}

@@ -120,10 +120,12 @@ export function ProjectTypeWorkspaceHost({
   id,
   suspended = false,
   idPrefix,
+  deepLink = null,
 }: {
   id: string;
   suspended?: boolean;
   idPrefix?: string;
+  deepLink?: { ruleId: string | null } | null;
 }) {
   const fields = useFieldDialogSlots();
   const renderRouteEditor = useCallback(
@@ -135,6 +137,7 @@ export function ProjectTypeWorkspaceHost({
       typeId={id}
       suspended={suspended}
       idPrefix={idPrefix}
+      deepLink={deepLink}
       renderCreateField={fields.renderCreateField}
       renderRouteEditor={renderRouteEditor}
     />

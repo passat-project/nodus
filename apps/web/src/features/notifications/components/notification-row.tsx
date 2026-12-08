@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { MentionSnippet } from '../../../shared/chat/mention-chip.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { NotificationKindIcon } from './notification-kind-icon.js';
 import { formatListTimestamp } from '../../../shared/lib/format.js';
 import { formatCount, type NotificationGroup } from '../model/group-notifications.js';
 import { rowSourceRect } from '../model/open-notification.js';
@@ -77,7 +78,11 @@ export function NotificationRow({
     >
       <button type="button" onClick={handleClick} className="block w-full px-3.5 py-3 text-left">
         <div className="flex items-start gap-3">
-          <PersonAvatar name={item.actor?.displayName ?? 'N'} className="size-9 shrink-0" />
+          {item.actor === null && item.kind === 'rule_disabled' ? (
+            <NotificationKindIcon kind={item.kind} className="size-9" />
+          ) : (
+            <PersonAvatar name={item.actor?.displayName ?? 'N'} className="size-9 shrink-0" />
+          )}
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
               <PriorityMark priority={item.priority} muted={read} />
