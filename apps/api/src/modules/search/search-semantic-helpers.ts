@@ -63,7 +63,10 @@ export function applySemanticCursor(
   const after = cursor
     ? rows.filter((row) => {
         if (sort === 'newest' && cursor.kind === 'newest') {
-          const delta = row.source_created_at.getTime() - cursor.createdAt.getTime();
+          // Курсор — точный ISO из БД (мкс, #1328); строки в памяти — Date
+          // (мс): обе стороны грубее, но сравнение самосогласованное, при
+          // равенстве срабатывает tiebreak (type, id) — потерь нет.
+          const delta = row.source_created_at.getTime() - Date.parse(cursor.createdAtIso);
           if (delta !== 0) return delta < 0;
           return (
             row.source_type > cursor.type ||

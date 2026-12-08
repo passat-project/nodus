@@ -92,3 +92,22 @@ describe('фильтр беседы (#956)', () => {
     expect(sql).not.toContain('word_similarity(');
   });
 });
+
+describe('курсор newest с микросекундами (#1328)', () => {
+  it('страница отдаёт точный ISO-момент из БД для курсора', () => {
+    const sql = buildPageSql(params()).sql;
+    expect(sql).toContain("to_char(s.source_created_at AT TIME ZONE 'UTC'");
+    expect(sql).toContain('source_created_at_iso');
+  });
+
+  it('курсор newest сравнивается кастом ::timestamptz с точным значением', () => {
+    const id = '3f1c1c1e-5a0f-4f2a-9d2e-3b7a6c1d0e12';
+    const built = buildPageSql({
+      ...params(),
+      sort: 'newest',
+      cursor: { kind: 'newest', createdAtIso: '2026-12-08T10:00:00.123456Z', type: 'message', id },
+    });
+    expect(built.sql).toContain('::timestamptz');
+    expect(built.values).toContain('2026-12-08T10:00:00.123456Z');
+  });
+});

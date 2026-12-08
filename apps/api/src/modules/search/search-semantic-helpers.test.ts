@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { SEMANTIC_CONFIDENCE_GATE } from './search-rrf.js';
-import { combineRerankAndVectorScore } from './search-semantic-helpers.js';
+import { applySemanticCursor, combineRerankAndVectorScore } from './search-semantic-helpers.js';
+import type { SearchResultRow } from './search.repository.js';
 
 /**
  * Тесты гибридной калибровки `combineRerankAndVectorScore` (#1275):
@@ -47,5 +48,49 @@ describe('search-semantic-helpers (#1275): гибридная калибровк
     );
     // Точный хит (>= 0.80) не искажается даже при высоком косинусе.
     expect(combineRerankAndVectorScore(0.91, 0.75)).toBe(0.91);
+  });
+});
+
+/** Создаёт минимальную строку выдачи для проверки keyset-курсора семантики (#1328). */
+function makeSemanticRow(sourceId: string, createdAtIso: string): SearchResultRow {
+  return {
+    source_type: 'message',
+    source_id: sourceId,
+    title: 'т',
+    body: 'б',
+    payload: {},
+    source_created_at: new Date(createdAtIso),
+    author_id: null,
+    participant_ids: [],
+    score_int: 1000,
+    exact_leg: false,
+    fts_leg: false,
+    trgm_leg: false,
+    cp_leg: false,
+    title_hit: false,
+    body_hit: false,
+    number_hit: false,
+    recent_hit: false,
+    body_headline: '',
+  };
+}
+
+describe('applySemanticCursor (#1328): newest с микросекундным createdAtIso', () => {
+  it('не теряет строки той же миллисекунды и соблюдает tiebreak по source_id', () => {
+    const idA = '11111111-1111-4111-8111-111111111111';
+    const idB = '22222222-2222-4222-8222-222222222222';
+    const idOld = '33333333-3333-4333-8333-333333333333';
+    const rows = [
+      makeSemanticRow(idA, '2026-12-08T10:00:00.123Z'),
+      makeSemanticRow(idB, '2026-12-08T10:00:00.123Z'),
+      makeSemanticRow(idOld, '2026-12-08T09:59:59.000Z'),
+    ];
+    const page2 = applySemanticCursor(
+      rows,
+      { kind: 'newest', createdAtIso: '2026-12-08T10:00:00.123999Z', type: 'message', id: idA },
+      'newest',
+      10,
+    );
+    expect(page2.map((r) => r.source_id)).toEqual([idB, idOld]);
   });
 });

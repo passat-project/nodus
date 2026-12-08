@@ -32,7 +32,7 @@ import {
 
 export type SearchCursor =
   | { kind: 'relevance'; scoreInt: number; type: string; id: string }
-  | { kind: 'newest'; createdAt: Date; type: string; id: string };
+  | { kind: 'newest'; createdAtIso: string; type: string; id: string };
 
 export interface SearchSqlParams {
   q: string;
@@ -279,6 +279,10 @@ export function buildPageSql(p: SearchSqlParams): Prisma.Sql {
       WHERE ${types}
     )
     SELECT s.source_type, s.source_id, s.title, s.body, s.payload, s.source_created_at,
+           -- Микросекунды для курсора (#1328): JS Date отсекает до мс, а в БД
+           -- timestamptz хранит мкс — курсор в мс терял строки той же милли-
+           -- секунды на границе страницы.
+           to_char(s.source_created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS source_created_at_iso,
            s.author_id, s.participant_ids, s.score_int,
            s.exact_leg, s.fts_leg, s.trgm_leg, s.cp_leg,
            (
@@ -337,9 +341,9 @@ function cursorPredicate(p: SearchSqlParams): Prisma.Sql {
   }
   const c = p.cursor;
   return Prisma.sql`WHERE (
-    s.source_created_at < ${c.createdAt}
+    s.source_created_at < ${c.createdAtIso}::timestamptz
     OR (
-      s.source_created_at = ${c.createdAt}
+      s.source_created_at = ${c.createdAtIso}::timestamptz
       AND (s.source_type > ${c.type} OR (s.source_type = ${c.type} AND s.source_id > ${c.id}::uuid))
     )
   )`;
