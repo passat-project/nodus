@@ -30,14 +30,11 @@ export async function decorateTransitionWithMilestone(params: {
   const taskIds = evalRes.waitingAll.map((w) => w.taskId).filter((id): id is string => id !== null);
   const visibleSet =
     taskIds.length > 0 ? await taskRefs.visibleForMany(taskIds, user) : new Set<string>();
-  const visibleWaiting: MilestoneWaitingItem[] = evalRes.waitingAll.map((item) =>
-    item.taskId && !visibleSet.has(item.taskId)
-      ? { ...item, taskId: null, title: '—', stageName: '—' }
-      : item,
+  // Скрытые от актора задачи полностью исключаются из списка (не раскрываем folderId/folderName/cardId, I8).
+  const visibleWaiting: MilestoneWaitingItem[] = evalRes.waitingAll.filter(
+    (item) => item.taskId === null || visibleSet.has(item.taskId),
   );
-  const hiddenCount = evalRes.waitingAll.filter(
-    (item) => item.taskId !== null && !visibleSet.has(item.taskId),
-  ).length;
+  const hiddenCount = evalRes.waitingAll.length - visibleWaiting.length;
   const nextBlocked =
     evalRes.waitingAll.length > 0
       ? [

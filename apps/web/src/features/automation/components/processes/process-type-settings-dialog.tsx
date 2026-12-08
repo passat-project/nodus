@@ -120,7 +120,7 @@ export function ProcessTypeSettingsDialog({
       <ArchiveWithUsageDialog
         open={confirmArchive}
         entityName={type.name}
-        usagePath={task ? `/workflows/types/${type.id}/usage` : null}
+        usageTarget={task ? { kind: 'process_type', id: type.id } : null}
         pending={archive.isPending}
         onCancel={() => setConfirmArchive(false)}
         onConfirm={() =>

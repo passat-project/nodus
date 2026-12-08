@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ReactFlowProvider,
   type Connection,
@@ -10,13 +10,8 @@ import {
 } from '@xyflow/react';
 import {
   checkProjectScheme,
-  type FolderTreeNode,
-  type NodeKind,
-  type ProcessType,
-  type ProjectSchemeDocument,
+  PROJECT_SCHEME_LIMITS,
   type ProjectSchemeProblem,
-  type ProjectTypeRole,
-  type WorkflowDocument,
 } from '@nodus/contracts';
 
 import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
@@ -27,70 +22,60 @@ import { SchemeEdge } from './scheme-edge.js';
 import { SchemeEditorToolbar } from './scheme-editor-toolbar.js';
 import {
   buildProjectSchemeFlowGraph,
-  createSchemeElementId,
   defaultCardForType,
   syncAreasFromFolderTree,
 } from './scheme-graph-builder.js';
+import {
+  applyLocalCollapsedAreas,
+  applySchemeNodePosition,
+  buildConnectedCardEdge,
+  buildDefaultSchemeEdge,
+  collectProtectedAreaIds,
+  type ProjectSchemeEditorProps,
+} from './scheme-graph-helpers.js';
 import { SchemeInspectorHost, type SchemeSelection } from './scheme-inspector-area.js';
 import { SchemeFolderAreaNode, SchemeWorkCardNode } from './scheme-nodes.js';
 
+/** Дополнительные типы узлов React Flow для областей папок и карточек работ. */
 const EXTRA_NODE_TYPES: NodeTypes = {
   scheme_area: SchemeFolderAreaNode,
   scheme_card: SchemeWorkCardNode,
 };
+/** Дополнительный тип ребра React Flow для связей «сама» и «по кнопке». */
 const EXTRA_EDGE_TYPES: EdgeTypes = { scheme_edge: SchemeEdge };
 
 /**
  * Единый интерактивный холст схемы проекта на движке `shared/flow` (#38 п.1, п.15):
- * отображает статусы/переходы проекта, области папок по дереву, карточки работ, связи и вехи.
+ * отображает статусы/переходы проекта, области папок, карточки работ, связи и вехи.
  */
-export function ProjectSchemeEditor({
-  fitKey,
-  projectTypeId,
-  workflow,
-  folderTree,
-  scheme,
-  nodeKinds,
-  processTypes,
-  roles,
-  readOnly,
-  dirty,
-  saving,
-  currentStageId,
-  passedStageIds = [],
-  completedCardIds = [],
-  firedCardIds = [],
-  firedEdgeIds = [],
-  onChange,
-  onSave,
-  showSaveButton = true,
-  leading,
-}: {
-  fitKey: string;
-  /** Идентификатор типа проекта для проверки разрешённых типов задач. */
-  projectTypeId?: string | null;
-  workflow: WorkflowDocument | null;
-  folderTree: readonly FolderTreeNode[] | null | undefined;
-  scheme: ProjectSchemeDocument;
-  nodeKinds: readonly NodeKind[];
-  processTypes: readonly ProcessType[];
-  roles: readonly ProjectTypeRole[];
-  readOnly: boolean;
-  dirty: boolean;
-  saving?: boolean;
-  currentStageId?: string | null;
-  passedStageIds?: readonly string[];
-  completedCardIds?: readonly string[];
-  firedCardIds?: readonly string[];
-  firedEdgeIds?: readonly string[];
-  onChange: (next: ProjectSchemeDocument) => void;
-  onSave?: () => void;
-  showSaveButton?: boolean;
-  /** Левый слот тулбара (например, переключатель режимов схемы типа). */
-  leading?: ReactNode;
-}) {
+export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
+  const {
+    fitKey,
+    projectTypeId,
+    workflow,
+    folderTree,
+    scheme,
+    nodeKinds,
+    processTypes,
+    roles,
+    readOnly,
+    canManageWorkflow = true,
+    dirty,
+    saving,
+    currentStageId,
+    passedStageIds = [],
+    completedCardIds = [],
+    firedCardIds = [],
+    firedEdgeIds = [],
+    onChange,
+    onSave,
+    onErrorCountChange,
+    showSaveButton = true,
+    leading,
+  } = props;
   const openCard = useOpenCard();
   const [selected, setSelected] = useState<SchemeSelection>(null);
+  const [localCollapsed, setLocalCollapsed] = useState<Readonly<Record<string, boolean>>>({});
   const { data: fieldDefs = [] } = useCustomFieldDefinitions();
 
   const activeTaskTypes = useMemo(
@@ -98,23 +83,27 @@ export function ProjectSchemeEditor({
     [processTypes],
   );
   const taskTypeFacts = useSchemeTaskTypeFacts(processTypes, scheme, projectTypeId);
+  const effectiveScheme = useMemo(
+    () => applyLocalCollapsedAreas(scheme, readOnly, localCollapsed),
+    [scheme, readOnly, localCollapsed],
+  );
 
-  // Живая проверка схемы `checkProjectScheme` (#38 п.18).
   const problems = useMemo<ProjectSchemeProblem[]>(() => {
     if (!workflow) return [];
+    const folderActions = new Map(
+      nodeKinds.map((k) => [k.id, new Set((k.actions ?? []).map((a) => a.id))] as const),
+    );
     return checkProjectScheme(scheme, {
       folderTree: folderTree ?? null,
       roles,
       projectStages: workflow.stages.map((st) => ({ id: st.id, isInitial: st.isInitial })),
-      projectTransitions: workflow.transitions.map((tr) => ({
-        id: tr.id,
-        fromStageId: tr.fromStageId,
-        toStageId: tr.toStageId,
+      projectTransitions: workflow.transitions.map(({ id, fromStageId, toStageId }) => ({
+        id,
+        fromStageId,
+        toStageId,
       })),
       projectActionIds: new Set((workflow.actions ?? []).map((a) => a.id)),
-      folderActionIdsByKind: new Map(
-        nodeKinds.map((k) => [k.id, new Set((k.actions ?? []).map((a) => a.id))] as const),
-      ),
+      folderActionIdsByKind: folderActions,
       taskTypes: taskTypeFacts,
       activeFieldIds: new Set(fieldDefs.map((d) => d.id)),
       activeFieldNumbers: new Set(fieldDefs.map((d) => d.number)),
@@ -122,15 +111,29 @@ export function ProjectSchemeEditor({
   }, [scheme, workflow, folderTree, roles, nodeKinds, fieldDefs, taskTypeFacts]);
 
   const errorProblems = useMemo(() => problems.filter((p) => p.severity === 'error'), [problems]);
+  const warningProblems = useMemo(
+    () => problems.filter((p) => p.severity === 'warning'),
+    [problems],
+  );
+  useEffect(() => {
+    onErrorCountChange?.(errorProblems.length);
+  }, [errorProblems.length, onErrorCountChange]);
 
+  /** Сворачивает или разворачивает область папок на холсте (в `readOnly` — только локально). */
   const handleToggleCollapseArea = useCallback(
     (areaId: string) => {
+      if (readOnly) {
+        const current =
+          localCollapsed[areaId] ?? scheme.areas.find((a) => a.id === areaId)?.collapsed ?? false;
+        setLocalCollapsed((prev) => ({ ...prev, [areaId]: !current }));
+        return;
+      }
       onChange({
         ...scheme,
         areas: scheme.areas.map((a) => (a.id === areaId ? { ...a, collapsed: !a.collapsed } : a)),
       });
     },
-    [scheme, onChange],
+    [readOnly, localCollapsed, scheme, onChange],
   );
 
   const graph = useMemo(
@@ -138,7 +141,7 @@ export function ProjectSchemeEditor({
       buildProjectSchemeFlowGraph({
         workflow,
         folderTree,
-        scheme,
+        scheme: effectiveScheme,
         nodeKinds,
         processTypes,
         roles,
@@ -155,7 +158,7 @@ export function ProjectSchemeEditor({
     [
       workflow,
       folderTree,
-      scheme,
+      effectiveScheme,
       nodeKinds,
       processTypes,
       roles,
@@ -171,7 +174,9 @@ export function ProjectSchemeEditor({
     ],
   );
 
+  /** Добавляет новую карточку работы в выбранную область (с проверкой лимита схемы). */
   const handleAddCard = () => {
+    if (scheme.cards.length >= PROJECT_SCHEME_LIMITS.cards) return;
     const firstType = activeTaskTypes[0];
     if (!firstType) return;
     const areaId = selected?.kind === 'area' ? selected.id : (scheme.areas[0]?.id ?? null);
@@ -181,68 +186,49 @@ export function ProjectSchemeEditor({
     setSelected({ kind: 'card', id: nextCard.id });
   };
 
+  /** Добавляет новую связь между двумя карточками либо к переходу-вехе. */
   const handleAddEdge = () => {
-    const src = scheme.cards[0];
-    const dst = scheme.cards[1] ?? scheme.cards[0];
-    if (!src || !dst) return;
-    const nextEdge = {
-      id: createSchemeElementId('edge'),
-      mode: 'auto' as const,
-      source: { kind: 'card' as const, cardId: src.id, trigger: 'completed' as const },
-      target: { kind: 'card' as const, cardId: dst.id },
-      enabled: true,
-    };
+    if (scheme.edges.length >= PROJECT_SCHEME_LIMITS.edges) return;
+    const nextEdge = buildDefaultSchemeEdge(scheme, workflow);
+    if (!nextEdge) return;
     onChange({ ...scheme, edges: [...scheme.edges, nextEdge] });
     setSelected({ kind: 'edge', id: nextEdge.id });
   };
 
+  /** Соединяет две карточки перетягиванием ребра между портами на холсте. */
   const handleConnect = (conn: Connection) => {
-    if (readOnly || !conn.source || !conn.target) return;
-    if (!conn.source.startsWith('card:') || !conn.target.startsWith('card:')) return;
-    const srcId = conn.source.slice('card:'.length);
-    const dstId = conn.target.slice('card:'.length);
-    if (srcId === dstId) return;
-    const nextEdge = {
-      id: createSchemeElementId('edge'),
-      mode: 'auto' as const,
-      source: { kind: 'card' as const, cardId: srcId, trigger: 'completed' as const },
-      target: { kind: 'card' as const, cardId: dstId },
-      enabled: true,
-    };
+    if (readOnly || scheme.edges.length >= PROJECT_SCHEME_LIMITS.edges) return;
+    const nextEdge = buildConnectedCardEdge(conn.source, conn.target);
+    if (!nextEdge) return;
     onChange({ ...scheme, edges: [...scheme.edges, nextEdge] });
     setSelected({ kind: 'edge', id: nextEdge.id });
   };
 
+  /** Сохраняет координаты перетащенной области или карточки в черновик схемы. */
   const handleNodeDragStop: OnNodeDrag<Node> = (_event, node) => {
     if (readOnly) return;
-    const pos = { x: Math.round(node.position.x), y: Math.round(node.position.y) };
-    if (node.id.startsWith('area:')) {
-      const areaId = node.id.slice('area:'.length);
-      onChange({
-        ...scheme,
-        areas: scheme.areas.map((a) => (a.id === areaId ? { ...a, position: pos } : a)),
-      });
-    } else if (node.id.startsWith('card:')) {
-      const cardId = node.id.slice('card:'.length);
-      onChange({
-        ...scheme,
-        cards: scheme.cards.map((c) => (c.id === cardId ? { ...c, position: pos } : c)),
-      });
-    }
+    const next = applySchemeNodePosition(scheme, node.id, {
+      x: Math.round(node.position.x),
+      y: Math.round(node.position.y),
+    });
+    if (next) onChange(next);
   };
 
+  /** Открывает инспектор выбранной области или карточки работы. */
   const handleNodeClick = (_event: React.MouseEvent, node: Node) => {
     if (node.id.startsWith('area:')) setSelected({ kind: 'area', id: node.id.slice(5) });
     else if (node.id.startsWith('card:')) setSelected({ kind: 'card', id: node.id.slice(5) });
     else setSelected(null);
   };
 
+  /** По двойному клику на карточке открывает маршрут её типа задачи в стеке. */
   const handleNodeDoubleClick = (_event: React.MouseEvent, node: Node) => {
     if (!node.id.startsWith('card:')) return;
     const card = scheme.cards.find((c) => c.id === node.id.slice(5));
     if (card) openCard({ kind: 'process-type', id: card.typeId });
   };
 
+  /** Открывает инспектор выбранной связи или вехи перехода проекта. */
   const handleEdgeClick = (_event: React.MouseEvent, edge: Edge) => {
     if (edge.id.startsWith('edge:')) setSelected({ kind: 'edge', id: edge.id.slice(5) });
     else if (workflow?.transitions.some((t) => t.id === edge.id)) {
@@ -250,22 +236,36 @@ export function ProjectSchemeEditor({
     }
   };
 
+  const protectedAreaIds = useMemo(
+    () => collectProtectedAreaIds(scheme, firedCardIds),
+    [scheme, firedCardIds],
+  );
+  const canAddCard =
+    activeTaskTypes.length > 0 && scheme.cards.length < PROJECT_SCHEME_LIMITS.cards;
+  const canAddEdge =
+    scheme.edges.length < PROJECT_SCHEME_LIMITS.edges &&
+    (scheme.cards.length >= 2 ||
+      (scheme.cards.length === 1 && (workflow?.transitions.length ?? 0) > 0));
+
   return (
     <ReactFlowProvider>
       <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
         <SchemeEditorToolbar
           leading={leading}
           readOnly={readOnly}
-          canAddCard={activeTaskTypes.length > 0}
-          canAddEdge={scheme.cards.length > 0}
+          canAddCard={canAddCard}
+          canAddEdge={canAddEdge}
           canSyncAreas={Boolean(folderTree && folderTree.length > 0)}
           errorProblems={errorProblems}
+          warningProblems={warningProblems}
           showSaveButton={showSaveButton}
           dirty={dirty}
           saving={saving}
           onAddCard={handleAddCard}
           onAddEdge={handleAddEdge}
-          onSyncAreas={() => onChange(syncAreasFromFolderTree(scheme, folderTree))}
+          onSyncAreas={() =>
+            onChange(syncAreasFromFolderTree(scheme, folderTree, protectedAreaIds))
+          }
           onSave={onSave}
         />
         <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -287,12 +287,14 @@ export function ProjectSchemeEditor({
           </div>
           <SchemeInspectorHost
             selected={selected}
-            scheme={scheme}
+            scheme={effectiveScheme}
             workflow={workflow}
             folderTree={folderTree}
+            nodeKinds={nodeKinds}
             processTypes={processTypes}
             roles={roles}
             readOnly={readOnly}
+            canManageWorkflow={canManageWorkflow}
             completedCardIds={completedCardIds}
             firedCardIds={firedCardIds}
             firedEdgeIds={firedEdgeIds}

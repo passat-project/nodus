@@ -1,6 +1,9 @@
 import { Trash2, X } from 'lucide-react';
 import type {
+  FolderTreeNode,
+  NodeKind,
   ProcessType,
+  ProjectSchemeArea,
   ProjectSchemeCard,
   ProjectSchemeEdge,
   WorkflowDocument,
@@ -10,13 +13,20 @@ import { Button } from '@nodus/ui/components/button';
 import { Switch } from '@nodus/ui/components/switch';
 
 import { PanelDanger, PanelField, PanelNote } from '../../../../shared/ui/panel/panel-kit.js';
-import { SchemeEdgeCardSourceFields } from './scheme-inspector-edge-source.js';
+import {
+  normalizeEdgeModeChange,
+  SchemeEdgeCardSourceFields,
+  SchemeEdgeTargetFields,
+} from './scheme-inspector-edge-source.js';
 import { SchemeSelectField, type SchemeSelectOption } from './scheme-select-field.js';
 
 /** Правая инспектор-панель настроек связи схемы проекта (#38 п.7–8, п.15). */
 export function SchemeEdgeInspector({
   edge,
   cards,
+  areas,
+  folderTree,
+  nodeKinds,
   workflow,
   taskTypes,
   readOnly,
@@ -27,6 +37,9 @@ export function SchemeEdgeInspector({
 }: {
   edge: ProjectSchemeEdge;
   cards: readonly ProjectSchemeCard[];
+  areas: readonly ProjectSchemeArea[];
+  folderTree: readonly FolderTreeNode[] | null | undefined;
+  nodeKinds: readonly NodeKind[];
   workflow: WorkflowDocument | null;
   taskTypes: readonly ProcessType[];
   readOnly: boolean;
@@ -38,7 +51,6 @@ export function SchemeEdgeInspector({
   const s = ui.projectScheme.scheme;
   const lockedCore = readOnly || fired;
   const src = edge.source;
-  const tgt = edge.target;
 
   const cardOptions: SchemeSelectOption[] = cards.map((c) => ({ value: c.id, label: c.name }));
   const projectStageOptions: SchemeSelectOption[] = (workflow?.stages ?? []).map((st) => ({
@@ -53,6 +65,20 @@ export function SchemeEdgeInspector({
     value: a.id,
     label: a.name,
   }));
+
+  const treeById = new Map((folderTree ?? []).map((n) => [n.id, n] as const));
+  const kindById = new Map(nodeKinds.map((k) => [k.id, k] as const));
+  const folderActionAreas = areas
+    .map((area) => {
+      const node = treeById.get(area.treeNodeId);
+      const kind = node ? kindById.get(node.kindId) : undefined;
+      return { area, label: node?.name ?? area.treeNodeId, actions: kind?.actions ?? [] };
+    })
+    .filter((entry) => entry.actions.length > 0);
+  const selectedFolderEntry =
+    src.kind === 'folder_action'
+      ? folderActionAreas.find((e) => e.area.id === src.areaId)
+      : undefined;
 
   return (
     <aside className="flex h-full w-[340px] shrink-0 flex-col overflow-x-hidden border-l border-border bg-muted/20">
@@ -80,22 +106,17 @@ export function SchemeEdgeInspector({
             placeholder={s.modeAuto}
             ariaLabel={s.edgeModeLabel}
             disabled={lockedCore}
-            onChange={(mode) => {
-              const nextMode = mode as 'auto' | 'by_button';
-              if (src.kind === 'card') {
-                onChange({
-                  ...edge,
-                  mode: nextMode,
-                  source: {
-                    kind: 'card',
-                    cardId: src.cardId,
-                    trigger: nextMode === 'auto' ? 'completed' : 'button',
-                  },
-                });
-              } else {
-                onChange({ ...edge, mode: nextMode });
-              }
-            }}
+            onChange={(mode) =>
+              onChange(
+                normalizeEdgeModeChange({
+                  edge,
+                  nextMode: mode as 'auto' | 'by_button',
+                  cards,
+                  projectStageOptions,
+                  projectTrOptions,
+                }),
+              )
+            }
           />
         </PanelField>
 
@@ -113,6 +134,9 @@ export function SchemeEdgeInspector({
                   : []),
                 ...(edge.mode === 'by_button' && projectActOptions.length > 0
                   ? [{ value: 'project_action', label: s.edgeSourceProjectAction }]
+                  : []),
+                ...(edge.mode === 'by_button' && folderActionAreas.length > 0
+                  ? [{ value: 'folder_action', label: s.edgeSourceFolderAction }]
                   : []),
               ]}
               placeholder={s.edgeSourceKindLabel}
@@ -145,6 +169,17 @@ export function SchemeEdgeInspector({
                     ...edge,
                     mode: 'by_button',
                     source: { kind: 'project_action', actionId: projectActOptions[0].value },
+                  });
+                } else if (kind === 'folder_action' && folderActionAreas[0]) {
+                  const first = folderActionAreas[0];
+                  onChange({
+                    ...edge,
+                    mode: 'by_button',
+                    source: {
+                      kind: 'folder_action',
+                      areaId: first.area.id,
+                      actionId: first.actions[0]!.id,
+                    },
                   });
                 }
               }}
@@ -192,59 +227,59 @@ export function SchemeEdgeInspector({
                   onChange({ ...edge, source: { kind: 'project_action', actionId } })
                 }
               />
+            ) : src.kind === 'folder_action' ? (
+              <>
+                <SchemeSelectField
+                  value={src.areaId}
+                  options={folderActionAreas.map((e) => ({ value: e.area.id, label: e.label }))}
+                  placeholder={s.areaLabel}
+                  ariaLabel={s.areaLabel}
+                  disabled={lockedCore}
+                  onChange={(areaId) => {
+                    const entry = folderActionAreas.find((e) => e.area.id === areaId);
+                    onChange({
+                      ...edge,
+                      source: {
+                        kind: 'folder_action',
+                        areaId,
+                        actionId: entry?.actions[0]?.id ?? src.actionId,
+                      },
+                    });
+                  }}
+                />
+                <SchemeSelectField
+                  value={src.actionId}
+                  options={(selectedFolderEntry?.actions ?? []).map((a) => ({
+                    value: a.id,
+                    label: a.name,
+                  }))}
+                  placeholder={s.edgeSourceActionLabel}
+                  ariaLabel={s.edgeSourceActionLabel}
+                  disabled={lockedCore}
+                  onChange={(actionId) =>
+                    onChange({
+                      ...edge,
+                      source: { kind: 'folder_action', areaId: src.areaId, actionId },
+                    })
+                  }
+                />
+              </>
             ) : null}
           </div>
         </PanelField>
 
         <PanelField label={s.edgeTargetKindLabel}>
-          <div className="flex flex-col gap-2">
-            <SchemeSelectField
-              value={tgt.kind}
-              options={[
-                ...(cards.length > 0 ? [{ value: 'card', label: s.edgeTargetCard }] : []),
-                ...(edge.mode === 'auto' && projectTrOptions.length > 0
-                  ? [{ value: 'project_transition', label: s.edgeTargetMilestone }]
-                  : []),
-              ]}
-              placeholder={s.edgeTargetKindLabel}
-              ariaLabel={s.edgeTargetKindLabel}
-              disabled={lockedCore}
-              onChange={(kind) => {
-                if (kind === 'project_transition' && projectTrOptions[0]) {
-                  onChange({
-                    ...edge,
-                    target: { kind: 'project_transition', transitionId: projectTrOptions[0].value },
-                  });
-                } else if (cards[0]) {
-                  onChange({ ...edge, target: { kind: 'card', cardId: cards[0].id } });
-                }
-              }}
-            />
-            {tgt.kind === 'card' ? (
-              <SchemeSelectField
-                value={tgt.cardId}
-                options={cardOptions}
-                placeholder={s.edgeTargetCard}
-                ariaLabel={s.edgeTargetCard}
-                disabled={lockedCore}
-                onChange={(cardId) => onChange({ ...edge, target: { kind: 'card', cardId } })}
-              />
-            ) : (
-              <SchemeSelectField
-                value={tgt.transitionId}
-                options={projectTrOptions}
-                placeholder={s.edgeTargetMilestone}
-                ariaLabel={s.edgeTargetMilestone}
-                disabled={lockedCore}
-                onChange={(transitionId) =>
-                  onChange({ ...edge, target: { kind: 'project_transition', transitionId } })
-                }
-              />
-            )}
-          </div>
+          <SchemeEdgeTargetFields
+            edge={edge}
+            cards={cards}
+            cardOptions={cardOptions}
+            projectTrOptions={projectTrOptions}
+            disabled={lockedCore}
+            onChange={onChange}
+          />
         </PanelField>
 
-        <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 px-3 py-2">
+        <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
           <span className="text-sm text-foreground">{s.edgeEnabledLabel}</span>
           <Switch
             checked={edge.enabled !== false}

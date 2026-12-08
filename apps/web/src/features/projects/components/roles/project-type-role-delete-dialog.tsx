@@ -59,6 +59,7 @@ export function ProjectTypeRoleDeleteDialog({
           <SchemeUsageWarning
             usage={usageQuery.data}
             isLoading={usageQuery.isLoading}
+            isError={usageQuery.isError}
             title={s.deleteRoleUsageWarning}
           />
 
@@ -69,7 +70,7 @@ export function ProjectTypeRoleDeleteDialog({
             <Button
               type="button"
               variant="destructive"
-              disabled={deleteRole.isPending}
+              disabled={deleteRole.isPending || usageQuery.isLoading || usageQuery.isError}
               onClick={() => deleteRole.mutate(role.id, { onSuccess: onClose })}
             >
               {s.deleteRole}

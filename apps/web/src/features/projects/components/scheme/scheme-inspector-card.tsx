@@ -1,21 +1,26 @@
 import { ExternalLink, Trash2, X } from 'lucide-react';
-import type {
-  FolderTreeNode,
-  ProcessType,
-  ProjectSchemeArea,
-  ProjectSchemeCard,
-  ProjectTypeRole,
+import {
+  ui,
+  type FolderTreeNode,
+  type ProcessType,
+  type ProjectSchemeArea,
+  type ProjectSchemeCard,
+  type ProjectTypeRole,
 } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { Input } from '@nodus/ui/components/input';
 import { Switch } from '@nodus/ui/components/switch';
 
 import { PanelDanger, PanelField, PanelNote } from '../../../../shared/ui/panel/panel-kit.js';
+import { SchemeSimpleConditionField } from './scheme-condition-field.js';
 import { SchemeCardQuantityFields } from './scheme-inspector-card-quantity.js';
+import {
+  SchemeCardAssigneeDeadlineFields,
+  SchemeCardTitleField,
+} from './scheme-inspector-card-title.js';
 import { SchemeSelectField, type SchemeSelectOption } from './scheme-select-field.js';
 
-/** Правая инспектор-панель настроек карточки работы схемы проекта (#38 п.2–5, п.9, п.15). */
+/** Правая инспектор-панель настроек карточки работы схемы проекта (#38 п.2–5, п.9, п.11, п.15). */
 export function SchemeCardInspector({
   card,
   areas,
@@ -25,6 +30,7 @@ export function SchemeCardInspector({
   readOnly,
   locked,
   fired,
+  hasFiredEdges = false,
   onChange,
   onDelete,
   onOpenTaskType,
@@ -36,17 +42,15 @@ export function SchemeCardInspector({
   taskTypes: readonly ProcessType[];
   roles: readonly ProjectTypeRole[];
   readOnly: boolean;
-  /** Пройдена для всех папок области — настройки заблокированы. */
   locked: boolean;
-  /** Хотя бы раз сработала — нельзя удалять и менять тип/область/режим создания. */
   fired: boolean;
+  hasFiredEdges?: boolean;
   onChange: (next: ProjectSchemeCard) => void;
   onDelete: () => void;
   onOpenTaskType: (typeId: string) => void;
   onClose: () => void;
 }) {
   const s = ui.projectScheme.scheme;
-  const rs = ui.projectScheme.roles;
   const disabled = readOnly || locked;
 
   const treeNameById = new Map((folderTree ?? []).map((n) => [n.id, n.name] as const));
@@ -58,23 +62,11 @@ export function SchemeCardInspector({
     .filter((t) => t.category === 'task' && t.archivedAt === null)
     .map((t) => ({ value: t.id, label: t.name }));
 
-  const assigneeKindOptions: SchemeSelectOption[] = [
-    { value: 'project_role', label: s.assigneeBuiltinRole },
-    ...(roles.length > 0 ? [{ value: 'project_type_role', label: s.assigneeTypeRole }] : []),
-    { value: 'ask', label: s.assigneeAsk },
-  ];
-  const builtinRoleOptions: SchemeSelectOption[] = [
-    { value: 'manager', label: rs.builtinManager },
-    { value: 'assistant', label: rs.builtinAssistant },
-    { value: 'participant', label: rs.builtinParticipant },
-    { value: 'observer', label: rs.builtinObserver },
-  ];
-  const typeRoleOptions: SchemeSelectOption[] = roles.map((r) => ({
-    value: r.fieldId,
-    label: r.name,
-  }));
-
-  const titleValue = card.title.kind === 'literal' ? String(card.title.value ?? '') : card.name;
+  const canEditDescription = card.description === null || card.description.kind === 'literal';
+  const descValue =
+    card.description && card.description.kind === 'literal'
+      ? String(card.description.value ?? '')
+      : '';
 
   return (
     <aside className="flex h-full w-[340px] shrink-0 flex-col overflow-x-hidden border-l border-border bg-muted/20">
@@ -109,6 +101,7 @@ export function SchemeCardInspector({
         <PanelField label={s.cardNameLabel}>
           <Input
             value={card.name}
+            maxLength={120}
             disabled={disabled}
             placeholder={s.cardNamePlaceholder}
             onChange={(e) => onChange({ ...card, name: e.target.value })}
@@ -143,107 +136,50 @@ export function SchemeCardInspector({
           />
         </PanelField>
 
-        <PanelField label={s.cardTitleFormulaLabel}>
-          <Input
-            value={titleValue}
-            disabled={disabled}
-            placeholder={s.cardTitleFormulaPlaceholder}
-            onChange={(e) =>
-              onChange({ ...card, title: { kind: 'literal', value: e.target.value } })
-            }
+        <SchemeCardTitleField
+          title={card.title}
+          fallbackName={card.name}
+          disabled={disabled}
+          onChange={(title) => onChange({ ...card, title })}
+        />
+
+        {canEditDescription ? (
+          <PanelField label={s.cardDescriptionLabel}>
+            <Input
+              value={descValue}
+              disabled={disabled}
+              placeholder={s.cardDescriptionPlaceholder}
+              onChange={(e) =>
+                onChange({
+                  ...card,
+                  description: e.target.value ? { kind: 'literal', value: e.target.value } : null,
+                })
+              }
+            />
+          </PanelField>
+        ) : null}
+
+        <PanelField label={s.cardPlaceLabel}>
+          <SchemeSelectField
+            value={card.place}
+            options={[
+              { value: 'area_folder', label: s.placeAreaFolder },
+              { value: 'source_subtask', label: s.placeSourceSubtask },
+              { value: 'source_related', label: s.placeSourceRelated },
+            ]}
+            placeholder={s.placeAreaFolder}
+            ariaLabel={s.cardPlaceLabel}
+            disabled={disabled || fired}
+            onChange={(place) => onChange({ ...card, place: place as ProjectSchemeCard['place'] })}
           />
         </PanelField>
 
-        <PanelField label={s.cardAssigneeLabel}>
-          <div className="flex flex-col gap-2">
-            <SchemeSelectField
-              value={card.assignee.kind}
-              options={assigneeKindOptions}
-              placeholder={s.cardAssigneeLabel}
-              ariaLabel={s.cardAssigneeLabel}
-              disabled={disabled}
-              onChange={(kind) => {
-                if (kind === 'ask') onChange({ ...card, assignee: { kind: 'ask' } });
-                else if (kind === 'project_type_role' && roles[0]) {
-                  onChange({
-                    ...card,
-                    assignee: { kind: 'project_type_role', fieldId: roles[0].fieldId },
-                  });
-                } else {
-                  onChange({ ...card, assignee: { kind: 'project_role', role: 'manager' } });
-                }
-              }}
-            />
-            {card.assignee.kind === 'project_role' ? (
-              <SchemeSelectField
-                value={card.assignee.role}
-                options={builtinRoleOptions}
-                placeholder={s.cardAssigneeRoleLabel}
-                ariaLabel={s.cardAssigneeRoleLabel}
-                disabled={disabled}
-                onChange={(role) =>
-                  onChange({
-                    ...card,
-                    assignee: {
-                      kind: 'project_role',
-                      role: role as 'manager' | 'assistant' | 'participant' | 'observer',
-                    },
-                  })
-                }
-              />
-            ) : card.assignee.kind === 'project_type_role' ? (
-              <SchemeSelectField
-                value={card.assignee.fieldId}
-                options={typeRoleOptions}
-                placeholder={s.cardAssigneeRoleLabel}
-                ariaLabel={s.cardAssigneeRoleLabel}
-                disabled={disabled}
-                onChange={(fieldId) =>
-                  onChange({ ...card, assignee: { kind: 'project_type_role', fieldId } })
-                }
-              />
-            ) : null}
-          </div>
-        </PanelField>
-
-        <PanelField label={s.cardDeadlineLabel}>
-          <div className="flex flex-col gap-2">
-            <SchemeSelectField
-              value={card.deadline.kind}
-              options={[
-                { value: 'none', label: s.deadlineNone },
-                { value: 'workdays', label: s.deadlineWorkdays },
-                { value: 'ask', label: s.deadlineAsk },
-              ]}
-              placeholder={s.deadlineNone}
-              ariaLabel={s.cardDeadlineLabel}
-              disabled={disabled}
-              onChange={(kind) => {
-                if (kind === 'workdays') {
-                  onChange({ ...card, deadline: { kind: 'workdays', days: 5 } });
-                } else if (kind === 'ask') {
-                  onChange({ ...card, deadline: { kind: 'ask' } });
-                } else {
-                  onChange({ ...card, deadline: { kind: 'none' } });
-                }
-              }}
-            />
-            {card.deadline.kind === 'workdays' ? (
-              <Input
-                type="number"
-                min={1}
-                max={3650}
-                value={card.deadline.days}
-                disabled={disabled}
-                aria-label={s.cardDeadlineDaysLabel}
-                onChange={(e) => {
-                  const days = Math.max(1, Number.parseInt(e.target.value || '1', 10) || 1);
-                  onChange({ ...card, deadline: { kind: 'workdays', days } });
-                }}
-              />
-            ) : null}
-          </div>
-        </PanelField>
+        <SchemeCardAssigneeDeadlineFields
+          card={card}
+          roles={roles}
+          disabled={disabled}
+          onChange={onChange}
+        />
 
         <PanelField label={s.cardCreatedByLabel}>
           <SchemeSelectField
@@ -281,7 +217,13 @@ export function SchemeCardInspector({
           />
         </PanelField>
 
-        <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 px-3 py-2">
+        <SchemeSimpleConditionField
+          condition={card.condition}
+          disabled={disabled}
+          onChange={(condition) => onChange({ ...card, condition })}
+        />
+
+        <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
           <span className="text-sm text-foreground">{s.cardEnabledLabel}</span>
           <Switch
             checked={card.enabled !== false}
@@ -292,7 +234,7 @@ export function SchemeCardInspector({
         </label>
 
         {!readOnly ? (
-          fired ? (
+          fired || hasFiredEdges ? (
             <PanelNote>{s.disableInsteadOfDelete}</PanelNote>
           ) : (
             <PanelDanger icon={Trash2} onClick={onDelete}>

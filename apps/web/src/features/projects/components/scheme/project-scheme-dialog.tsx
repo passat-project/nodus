@@ -1,6 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { PROJECT_SCHEME_LIMITS, type ProjectSchemeDocument, ui } from '@nodus/contracts';
+import {
+  Permission,
+  PROJECT_SCHEME_LIMITS,
+  type ProjectSchemeDocument,
+  ui,
+} from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Dialog,
@@ -14,6 +19,7 @@ import { Skeleton } from '@nodus/ui/components/skeleton';
 
 import { useNodeKinds } from '../../../../shared/api/node-kinds.js';
 import { useAliveProcessTypes } from '../../../../shared/api/process-types-api.js';
+import { useAuthStore } from '../../../../shared/auth-store.js';
 import {
   useProjectInstanceScheme,
   useUpdateProjectInstanceScheme,
@@ -41,11 +47,15 @@ export function ProjectSchemeDialog({
   const processTypesQuery = useAliveProcessTypes();
   const saveScheme = useUpdateProjectInstanceScheme(projectId);
 
+  const canManageWorkflow =
+    useAuthStore((st) => st.user?.permissions)?.includes(Permission.WORKFLOW_MANAGE) ?? false;
   const data = schemeQuery.data;
   const serverKey = useMemo(() => (data ? JSON.stringify(data.scheme) : ''), [data]);
   const [draft, setDraft] = useState<ProjectSchemeDocument | null>(null);
   const [syncedKey, setSyncedKey] = useState('');
   const [reason, setReason] = useState('');
+  const [errorCount, setErrorCount] = useState(0);
+  const submittingRef = useRef(false);
 
   if (data && serverKey !== syncedKey) {
     setSyncedKey(serverKey);
@@ -56,12 +66,18 @@ export function ProjectSchemeDialog({
   const dirty = Boolean(activeScheme && JSON.stringify(activeScheme) !== serverKey);
   const reasonValid = reason.trim().length >= PROJECT_SCHEME_LIMITS.reasonMin;
   const canSave = Boolean(
-    data?.canEdit && activeScheme && dirty && reasonValid && !saveScheme.isPending,
+    data?.canEdit &&
+    activeScheme &&
+    dirty &&
+    errorCount === 0 &&
+    reasonValid &&
+    !saveScheme.isPending,
   );
 
-  /** Сохраняет изменения схемы этого проекта с указанной причиной. */
+  /** Сохраняет изменения схемы этого проекта с указанной причиной (защита от двойного клика). */
   function handleSave() {
-    if (!canSave || !activeScheme) return;
+    if (!canSave || !activeScheme || submittingRef.current) return;
+    submittingRef.current = true;
     saveScheme.mutate(
       {
         reason: reason.trim(),
@@ -70,6 +86,9 @@ export function ProjectSchemeDialog({
       {
         onSuccess: () => {
           setReason('');
+        },
+        onSettled: () => {
+          submittingRef.current = false;
         },
       },
     );
@@ -138,6 +157,7 @@ export function ProjectSchemeDialog({
               processTypes={processTypesQuery.data ?? []}
               roles={data.roles}
               readOnly={!data.canEdit}
+              canManageWorkflow={canManageWorkflow}
               dirty={dirty}
               saving={saveScheme.isPending}
               currentStageId={data.currentStageId}
@@ -146,6 +166,7 @@ export function ProjectSchemeDialog({
               firedCardIds={data.firedCardIds}
               firedEdgeIds={data.firedEdgeIds}
               onChange={setDraft}
+              onErrorCountChange={setErrorCount}
               showSaveButton={false}
             />
           )}

@@ -15,56 +15,68 @@ import { usePreviewStartWorks } from '../../api/project-scheme.js';
 import { previewToCompositionInput, type PreviewFolderItem } from './composition-model.js';
 
 /** Уникальный ключ строки стартовой работы (карточка + папка). */
-function workItemKey(item: StartWorkPreviewItem): string {
+export function workItemKey(item: {
+  cardId: string;
+  folderTempId?: string | null;
+  folderNodeId?: string | null;
+}): string {
   return `${item.cardId}:${item.folderTempId ?? item.folderNodeId ?? 'project'}`;
 }
 
 /**
- * Вкладка «Исполнители и сроки» элемента «Состав проекта» (#38 п.16):
- * вызывает `POST /projects/scheme/preview-start`, показывает работы, которые
- * появятся сразу после создания папок, позволяет заменить исполнителя и срок
- * и подсвечивает обязательных исполнителей при пустом источнике роли.
+ * Хук живого расчёта стартовых работ (`POST /projects/scheme/preview-start`, #38 п.16).
+ * Работает на уровне `ProjectCompositionField` независимо от активной вкладки,
+ * чтобы обязательность исполнителей и фильтрация устаревших `workOverrides`
+ * всегда были актуальны при любом изменении состава папок.
  */
-export function CompositionWorksStep({
-  typeId,
-  projectId,
-  customFields,
-  preview,
-  disabled,
-  overrides,
-  onOverridesChange,
-  onMissingChange,
-}: {
-  typeId: string;
-  projectId?: string;
-  customFields?: CustomFieldValues;
+export function useCompositionWorksPreview(params: {
+  worksContext?: {
+    typeId: string;
+    projectId?: string;
+    customFields?: CustomFieldValues;
+  };
   preview: readonly PreviewFolderItem[];
-  disabled: boolean;
   overrides: readonly ProjectCompositionWorkOverride[];
-  onOverridesChange: (next: ProjectCompositionWorkOverride[]) => void;
-  onMissingChange?: (hasMissing: boolean) => void;
-}) {
-  const c = ui.projectScheme.forms.composition;
+}): {
+  items: readonly StartWorkPreviewItem[];
+  loading: boolean;
+  error: boolean;
+  validOverrides: ProjectCompositionWorkOverride[];
+  hasMissingAssignees: boolean;
+} {
+  const { worksContext, preview, overrides } = params;
+  const typeId = worksContext?.typeId ?? '';
+  const projectId = worksContext?.projectId;
+  const customFields = worksContext?.customFields;
+
   const previewMutation = usePreviewStartWorks();
   const [items, setItems] = useState<StartWorkPreviewItem[]>([]);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [error, setError] = useState(false);
 
   const foldersPayload = useMemo(() => previewToCompositionInput(preview).folders, [preview]);
   const requestKey = useMemo(
     () =>
-      JSON.stringify({
-        typeId,
-        projectId: projectId ?? null,
-        customFields: customFields ?? {},
-        folders: foldersPayload,
-      }),
+      typeId
+        ? JSON.stringify({
+            typeId,
+            projectId: projectId ?? null,
+            customFields: customFields ?? {},
+            folders: foldersPayload,
+          })
+        : '',
     [typeId, projectId, customFields, foldersPayload],
   );
   const mutateRef = useRef(previewMutation.mutate);
   mutateRef.current = previewMutation.mutate;
 
   useEffect(() => {
-    if (!typeId) return;
+    if (!typeId) {
+      setItems([]);
+      setError(false);
+      setLoadedKey(null);
+      return;
+    }
     let cancelled = false;
     const timer = window.setTimeout(() => {
       mutateRef.current(
@@ -78,10 +90,14 @@ export function CompositionWorksStep({
           onSuccess: (res) => {
             if (cancelled) return;
             setItems(res.items);
+            setError(false);
             setLoadedKey(requestKey);
           },
           onError: () => {
             if (cancelled) return;
+            // При ошибке сбрасываем устаревшие строки, чтобы не подставлять чужие данные.
+            setItems([]);
+            setError(true);
             setLoadedKey(requestKey);
           },
         },
@@ -93,15 +109,19 @@ export function CompositionWorksStep({
     };
   }, [typeId, projectId, customFields, foldersPayload, requestKey]);
 
+  const activeItemKeys = useMemo(() => new Set(items.map(workItemKey)), [items]);
+  const validOverrides = useMemo(() => {
+    if (loadedKey !== requestKey && items.length === 0) return [...overrides];
+    return overrides.filter((ov) => activeItemKeys.has(workItemKey(ov)));
+  }, [overrides, activeItemKeys, loadedKey, requestKey, items.length]);
+
   const overrideByKey = useMemo(() => {
     const map = new Map<string, ProjectCompositionWorkOverride>();
-    for (const ov of overrides) {
-      map.set(`${ov.cardId}:${ov.folderTempId ?? ov.folderNodeId ?? 'project'}`, ov);
-    }
+    for (const ov of validOverrides) map.set(workItemKey(ov), ov);
     return map;
-  }, [overrides]);
+  }, [validOverrides]);
 
-  const hasMissing = useMemo(
+  const hasMissingAssignees = useMemo(
     () =>
       items.some((item) => {
         if (!item.assigneeRequired) return false;
@@ -113,9 +133,37 @@ export function CompositionWorksStep({
     [items, overrideByKey],
   );
 
-  useEffect(() => {
-    onMissingChange?.(hasMissing);
-  }, [hasMissing, onMissingChange]);
+  const loading = Boolean(typeId) && loadedKey !== requestKey;
+  return { items, loading, error, validOverrides, hasMissingAssignees };
+}
+
+/**
+ * Вкладка «Исполнители и сроки» элемента «Состав проекта» (#38 п.16):
+ * показывает стартовые работы, позволяет заменить исполнителя и срок и
+ * подсвечивает обязательных исполнителей при пустом источнике роли.
+ */
+export function CompositionWorksStep({
+  items,
+  loading,
+  error,
+  disabled,
+  overrides,
+  onOverridesChange,
+}: {
+  items: readonly StartWorkPreviewItem[];
+  loading: boolean;
+  error: boolean;
+  disabled: boolean;
+  overrides: readonly ProjectCompositionWorkOverride[];
+  onOverridesChange: (next: ProjectCompositionWorkOverride[]) => void;
+}) {
+  const c = ui.projectScheme.forms.composition;
+
+  const overrideByKey = useMemo(() => {
+    const map = new Map<string, ProjectCompositionWorkOverride>();
+    for (const ov of overrides) map.set(workItemKey(ov), ov);
+    return map;
+  }, [overrides]);
 
   /** Обновляет переопределение исполнителя или срока для одной стартовой работы. */
   function patchOverride(
@@ -132,17 +180,24 @@ export function CompositionWorksStep({
       ...(existing?.deadline !== undefined ? { deadline: existing.deadline } : {}),
       ...patch,
     };
-    const rest = overrides.filter(
-      (ov) => `${ov.cardId}:${ov.folderTempId ?? ov.folderNodeId ?? 'project'}` !== key,
-    );
+    const rest = overrides.filter((ov) => workItemKey(ov) !== key);
     onOverridesChange([...rest, nextEntry]);
   }
 
-  if (previewMutation.isPending && loadedKey !== requestKey && items.length === 0) {
+  if (loading && items.length === 0) {
     return (
       <div className="flex flex-col gap-2 py-2">
         <Skeleton className="h-14 w-full rounded-lg" />
         <Skeleton className="h-14 w-full rounded-lg" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="flex items-center gap-2 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2.5 text-xs text-danger">
+        <AlertCircle className="size-4 shrink-0" strokeWidth={2} aria-hidden />
+        <span>{c.previewError}</span>
       </div>
     );
   }
@@ -191,7 +246,7 @@ export function CompositionWorksStep({
               </div>
               {missingAssignee ? (
                 <span className="inline-flex items-center gap-1 text-xs font-medium text-danger">
-                  <AlertCircle className="size-3.5 shrink-0" strokeWidth={2} aria-hidden />
+                  <AlertCircle className="size-4 shrink-0" strokeWidth={2} aria-hidden />
                   <span>
                     {item.roleName
                       ? c.worksRoleFallback.replace('{role}', item.roleName)

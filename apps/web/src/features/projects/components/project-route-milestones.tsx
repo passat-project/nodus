@@ -33,9 +33,13 @@ export function ProjectRouteMilestones({
   return (
     <div className="flex max-h-48 flex-col gap-2 overflow-y-auto border-t border-border bg-muted/20 px-5 py-3">
       {milestones.map((tr) => {
-        const waiting = tr.milestoneWaiting ?? [];
+        // Отфильтровываем защитно замаскированные записи скрытых задач, если пришли со старого кэша.
+        const waiting = (tr.milestoneWaiting ?? []).filter(
+          (item) => !(item.taskId === null && item.title === '—' && item.stageName === '—'),
+        );
         const milestoneBlock = tr.blockedBy.find((b) => b.kind === 'scheme_milestone');
         const hiddenCount = milestoneBlock?.hiddenCount ?? 0;
+        const totalWaiting = milestoneBlock?.count ?? waiting.length + hiddenCount;
 
         return (
           <div
@@ -52,15 +56,10 @@ export function ProjectRouteMilestones({
                   </Badge>
                 ) : null}
               </div>
-              {waiting.length + hiddenCount > 0 ? (
+              {totalWaiting > 0 ? (
                 <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                   <Clock className="size-3 shrink-0 text-warning" strokeWidth={2} aria-hidden />
-                  <span>
-                    {s.milestoneWaitingCount.replace(
-                      '{count}',
-                      String(waiting.length + hiddenCount),
-                    )}
-                  </span>
+                  <span>{s.milestoneWaitingCount.replace('{count}', String(totalWaiting))}</span>
                 </span>
               ) : null}
             </div>
@@ -82,7 +81,9 @@ export function ProjectRouteMilestones({
                           }}
                           className="inline-flex min-w-0 cursor-pointer items-center gap-1 font-medium text-primary hover:underline"
                         >
-                          <span className="truncate">{item.title}</span>
+                          <span className="truncate" title={item.title}>
+                            {item.title}
+                          </span>
                           <ExternalLink
                             className="size-3 shrink-0"
                             strokeWidth={1.75}
@@ -90,7 +91,9 @@ export function ProjectRouteMilestones({
                           />
                         </button>
                       ) : (
-                        <span className="truncate font-medium text-foreground">{item.title}</span>
+                        <span className="truncate font-medium text-foreground" title={item.title}>
+                          {item.title}
+                        </span>
                       )}
                       {item.folderName ? (
                         <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">

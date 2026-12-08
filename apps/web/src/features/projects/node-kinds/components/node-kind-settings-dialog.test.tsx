@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NodeKind } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
 const api = vi.hoisted(() => ({ update: vi.fn(), archive: vi.fn() }));
+vi.mock('../../../../shared/api-client.js', () => ({
+  api: vi.fn(async () => ({ projectTypes: [], projects: [] })),
+}));
+
 vi.mock('../api/node-kinds-api.js', () => ({
   useUpdateNodeKind: vi.fn(),
   useArchiveNodeKind: vi.fn(),
@@ -118,12 +122,14 @@ describe('окно настроек типа папки — компактное
     expect(api.update).toHaveBeenCalledWith({ id: 'k1', capabilities: [] });
   });
 
-  it('архивация закрывает окно через onSuccess и просит хост снять карточку типа', () => {
+  it('архивация закрывает окно через onSuccess и просит хост снять карточку типа', async () => {
     const { onClose, onArchived } = setup();
     fireEvent.click(screen.getByRole('button', { name: ui.common.typeSettings.archive }));
-    fireEvent.click(
-      screen.getByRole('button', { name: ui.projectScheme.scheme.archiveWithUsageConfirmAction }),
-    );
+    const confirmBtn = screen.getByRole<HTMLButtonElement>('button', {
+      name: ui.projectScheme.scheme.archiveWithUsageConfirmAction,
+    });
+    await waitFor(() => expect(confirmBtn.disabled).toBe(false));
+    fireEvent.click(confirmBtn);
     expect(api.archive).toHaveBeenCalledTimes(1);
     const [vars, options] = api.archive.mock.calls[0] as [
       { id: string; archived: boolean },

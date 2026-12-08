@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ProjectRoleSource, ProjectTypeRole } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -17,6 +17,7 @@ import {
 
 type SourceKind = ProjectRoleSource['kind'];
 
+/** Порядок вариантов источника значения по умолчанию роли проекта. */
 const SOURCE_KINDS: readonly SourceKind[] = [
   'none',
   'department_head',
@@ -53,6 +54,7 @@ export function ProjectTypeRoleDialog({
     role && role.source.kind === 'user' ? role.source.userId : '',
   );
   const [showInForm, setShowInForm] = useState(role?.showInForm ?? true);
+  const submittingRef = useRef(false);
 
   const pending = createRole.isPending || updateRole.isPending;
 
@@ -73,20 +75,27 @@ export function ProjectTypeRoleDialog({
     return { kind: 'none' };
   }
 
-  /** Отправляет создание или обновление роли. */
+  /** Отправляет создание или обновление роли (с синхронной защитой от двойного клика). */
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
-    if (!canSubmit) return;
+    if (!canSubmit || submittingRef.current) return;
+    submittingRef.current = true;
     const trimmed = name.trim();
     const source = buildSource();
+    const callbacks = {
+      onSuccess: onClose,
+      onSettled: () => {
+        submittingRef.current = false;
+      },
+    };
     if (role) {
       updateRole.mutate(
         { roleId: role.id, body: { name: trimmed, source, showInForm } },
-        { onSuccess: onClose },
+        callbacks,
       );
       return;
     }
-    createRole.mutate({ name: trimmed, source, showInForm }, { onSuccess: onClose });
+    createRole.mutate({ name: trimmed, source, showInForm }, callbacks);
   }
 
   return (

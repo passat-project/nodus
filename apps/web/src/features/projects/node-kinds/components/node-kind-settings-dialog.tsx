@@ -118,7 +118,7 @@ export function NodeKindSettingsDialog({
       <ArchiveWithUsageDialog
         open={confirmArchive}
         entityName={kind.name}
-        usagePath={`/projects/node-kinds/${kind.id}/usage`}
+        usageTarget={{ kind: 'node_kind', id: kind.id }}
         pending={archive.isPending}
         onCancel={() => setConfirmArchive(false)}
         onConfirm={() =>

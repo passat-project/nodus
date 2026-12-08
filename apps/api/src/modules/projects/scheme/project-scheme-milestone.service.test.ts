@@ -116,11 +116,7 @@ describe('ProjectSchemeMilestoneService (#38 п.12, п.17)', () => {
       count: 1,
       hiddenCount: 1,
     });
-    expect(decorated[0]!.milestoneWaiting?.[0]).toMatchObject({
-      taskId: null,
-      title: '—',
-      stageName: '—',
-    });
+    expect(decorated[0]!.milestoneWaiting).toEqual([]);
 
     const managerUser: AuthUser = {
       id: MANAGER,

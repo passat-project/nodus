@@ -254,6 +254,7 @@ export function ProjectCreateDialog({
                 systemLabel={(key) => PROJECT_SYSTEM_LABELS[key]}
                 renderComposition={() => (
                   <ProjectCompositionField
+                    key={selectedType?.id ?? 'none'}
                     folderTree={selectedType?.folderTree}
                     disabled={create.isPending}
                     selection={effectiveSelection}

@@ -76,7 +76,7 @@ export const SchemeFolderAreaNode = memo(function SchemeFolderAreaNode({
         {data.hasCondition ? (
           <span
             title={s.areaLabel}
-            className="inline-flex size-5 shrink-0 items-center justify-center rounded bg-primary/10 text-primary"
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded bg-primary/10 text-primary"
           >
             <Filter className="size-3" strokeWidth={2} aria-hidden />
           </span>
@@ -153,12 +153,12 @@ export const SchemeWorkCardNode = memo(function SchemeWorkCardNode({
       <Handle
         type="target"
         position={Position.Left}
-        className="!size-2.5 !border-2 !border-card !bg-primary"
+        className="!size-3 !border-2 !border-card !bg-primary"
       />
       <Handle
         type="source"
         position={Position.Right}
-        className="!size-2.5 !border-2 !border-card !bg-primary"
+        className="!size-3 !border-2 !border-card !bg-primary"
       />
 
       <span

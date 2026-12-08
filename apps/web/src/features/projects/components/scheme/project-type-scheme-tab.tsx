@@ -37,11 +37,11 @@ export function ProjectTypeSchemeTab({
   const serverScheme = useMemo(() => projectSchemeOf(type.scheme), [type.scheme]);
   const serverKey = useMemo(() => JSON.stringify(serverScheme), [serverScheme]);
   const [draft, setDraft] = useState<ProjectSchemeDocument>(serverScheme);
-  const [syncedKey, setSyncedKey] = useState(serverKey);
+  const [syncedTypeId, setSyncedTypeId] = useState(type.id);
 
-  // При обновлении схемы на сервере синхронизируем локальный черновик.
-  if (serverKey !== syncedKey) {
-    setSyncedKey(serverKey);
+  // Сбрасываем черновик только при переключении типа проекта; при ошибке сохранения правка остаётся.
+  if (type.id !== syncedTypeId) {
+    setSyncedTypeId(type.id);
     setDraft(serverScheme);
   }
 
@@ -62,7 +62,12 @@ export function ProjectTypeSchemeTab({
       saving={updateType.isPending}
       leading={leading}
       onChange={setDraft}
-      onSave={() => updateType.mutate({ id: type.id, scheme: draft })}
+      onSave={() =>
+        updateType.mutate(
+          { id: type.id, scheme: draft },
+          { onSuccess: (updated) => setDraft(projectSchemeOf(updated.scheme)) },
+        )
+      }
     />
   );
 }

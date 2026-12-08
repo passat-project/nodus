@@ -20,6 +20,7 @@ export interface StepInputValue {
 }
 export type StepInputsValue = Readonly<Record<string, StepInputValue>>;
 
+/** Ключ исполнителя для шага создания одной задачи (без списка отметок `picks`). */
 export const SINGLE_STEP_KEY = '';
 
 /** Исполнитель задачи: выбранный в окне, иначе — умолчание правила. */

@@ -114,6 +114,10 @@ export function useSchemeTaskTypeFacts(
   const workflowQueries = useQueries({
     queries: usedWorkflowIds.map((wfId) => workflowDetailOptions(wfId)),
   });
+  // Стабилизируем пересчёт по меткам обновления данных, а не по ссылке массива `useQueries`.
+  const wfStamp = workflowQueries
+    .map((q) => `${q.dataUpdatedAt}:${q.data?.version ?? 0}`)
+    .join('|');
 
   return useMemo(() => {
     const wfById = new Map<string, (typeof workflowQueries)[number]['data']>();
@@ -135,5 +139,6 @@ export function useSchemeTaskTypeFacts(
       });
     }
     return map;
-  }, [activeTaskTypes, projectTypeId, usedWorkflowIds, workflowQueries]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- пересчитываем только при реальной смене загруженных маршрутов
+  }, [activeTaskTypes, projectTypeId, usedWorkflowIds, wfStamp]);
 }

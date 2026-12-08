@@ -1,6 +1,7 @@
 import type {
   CustomFieldValues,
   FolderTreeNode,
+  ProjectCompositionWorkOverride,
   ProjectFolderTree,
   ProjectNode,
 } from '@nodus/contracts';
@@ -45,6 +46,8 @@ export interface CompositionSelection {
   removedTempIds: readonly string[];
   /** Папки, точечно добавленные на шаге предпросмотра в конкретные ветки. */
   extraFolders: readonly CompositionExtraFolder[];
+  /** Переопределения исполнителей и сроков стартовых работ (#38 п.16). */
+  workOverrides?: readonly ProjectCompositionWorkOverride[];
 }
 
 /** Один элемент разросшегося дерева предпросмотра. */

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, X } from 'lucide-react';
 import { ui, type ProjectSchemeUsageResponse } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
@@ -12,6 +12,18 @@ import {
 
 import { api } from '../api-client.js';
 
+/** Типизированная цель запроса `/usage` (без произвольных строковых URL). */
+export type SchemeUsageTarget =
+  { kind: 'node_kind'; id: string } | { kind: 'process_type'; id: string };
+
+/** Строит безопасный закрытый путь `/usage` по типизированной цели. */
+function buildSchemeUsagePath(target: SchemeUsageTarget): string {
+  const safeId = encodeURIComponent(target.id);
+  return target.kind === 'node_kind'
+    ? `/projects/node-kinds/${safeId}/usage`
+    : `/workflows/types/${safeId}/usage`;
+}
+
 /**
  * Компактный блок предупреждения о ссылках в схемах типов проектов и идущих проектов (#38 п.20).
  * Используется в диалогах удаления/архивации роли проекта, типа папки и типа задачи.
@@ -19,16 +31,26 @@ import { api } from '../api-client.js';
 export function SchemeUsageWarning({
   usage,
   isLoading,
+  isError = false,
   title = ui.projectScheme.scheme.usageWarningTitle,
 }: {
   usage: ProjectSchemeUsageResponse | undefined;
   isLoading: boolean;
+  isError?: boolean;
   title?: string;
 }) {
   if (isLoading) {
     return (
       <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
         {ui.common.loading}
+      </div>
+    );
+  }
+  if (isError) {
+    return (
+      <div className="flex items-center gap-1.5 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger">
+        <AlertCircle className="size-4 shrink-0" strokeWidth={1.75} aria-hidden />
+        <span>{ui.projectScheme.scheme.usageLoadError}</span>
       </div>
     );
   }
@@ -72,40 +94,50 @@ export function SchemeUsageWarning({
 
 /**
  * Диалог подтверждения архивации сущности (типа папки или типа задачи)
- * с ленивой загрузкой `/usage` и перечислением ссылающихся на неё схем проектов (#38 п.20).
+ * с ленивой загрузкой `/usage` и fail-closed блокировкой подтверждения на время
+ * загрузки или при ошибке проверки ссылок (#38 п.20).
  */
 export function ArchiveWithUsageDialog({
   open,
   entityName,
-  usagePath,
+  usageTarget,
   pending,
   onCancel,
   onConfirm,
 }: {
   open: boolean;
   entityName: string;
-  usagePath?: string | null;
+  usageTarget?: SchemeUsageTarget | null;
   pending: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
   const [usage, setUsage] = useState<ProjectSchemeUsageResponse | undefined>(undefined);
   const [usageLoading, setUsageLoading] = useState(false);
+  const [usageError, setUsageError] = useState(false);
+
+  const targetKind = usageTarget?.kind ?? null;
+  const targetId = usageTarget?.id ?? null;
 
   useEffect(() => {
-    if (!open || !usagePath) {
+    if (!open || !targetKind || !targetId) {
       setUsage(undefined);
       setUsageLoading(false);
+      setUsageError(false);
       return;
     }
     let cancelled = false;
     setUsageLoading(true);
-    void api<ProjectSchemeUsageResponse>(usagePath)
+    setUsageError(false);
+    void api<ProjectSchemeUsageResponse>(buildSchemeUsagePath({ kind: targetKind, id: targetId }))
       .then((res) => {
         if (!cancelled) setUsage(res);
       })
       .catch(() => {
-        if (!cancelled) setUsage(undefined);
+        if (!cancelled) {
+          setUsage(undefined);
+          setUsageError(true);
+        }
       })
       .finally(() => {
         if (!cancelled) setUsageLoading(false);
@@ -113,10 +145,11 @@ export function ArchiveWithUsageDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, usagePath]);
+  }, [open, targetKind, targetId]);
 
   if (!open) return null;
   const s = ui.projectScheme.scheme;
+  const confirmDisabled = pending || usageLoading || usageError;
   return (
     <Dialog open onOpenChange={(next) => !next && !pending && onCancel()}>
       <DialogContent
@@ -143,12 +176,17 @@ export function ArchiveWithUsageDialog({
           <DialogDescription className="text-sm text-muted-foreground">
             {entityName}
           </DialogDescription>
-          <SchemeUsageWarning usage={usage} isLoading={usageLoading} />
+          <SchemeUsageWarning usage={usage} isLoading={usageLoading} isError={usageError} />
           <div className="flex items-center justify-end gap-2">
             <Button type="button" variant="ghost" onClick={onCancel} disabled={pending}>
               {ui.common.cancel}
             </Button>
-            <Button type="button" variant="destructive" onClick={onConfirm} disabled={pending}>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={onConfirm}
+              disabled={confirmDisabled}
+            >
               {s.archiveWithUsageConfirmAction}
             </Button>
           </div>

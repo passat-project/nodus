@@ -341,6 +341,15 @@ true })` — без всплывающих уведомлений, кэш пра
   справочника проектов). Фильтр журнала проектов —
   `shared/views/project-filter-fields.ts`.
 
+- **Схема проекта, роли, состав и вехи (#468, #38, ADR-0065):**
+  - **Вкладка «Роли»** (`components/roles/project-type-roles-tab.tsx`, `project-type-role-dialog.tsx`, `project-type-role-delete-dialog.tsx`, `api/project-type-roles.ts`) — управление именованными ролями типа проекта (атрибут `user` с живым источником по умолчанию `none | department_head | user | present_in_department`) и встроенными ролями.
+  - **Дерево папок и «Состав проекта»** (`components/folder-tree/*`, `components/composition/*`) — конструктор дерева папок типа с DnD, многостраничные/широкие формы, элемент формы «Состав проекта» с вкладками выбора, предпросмотра и шага **«Исполнители и сроки»** (`composition-works-step.tsx` с живым `POST /projects/scheme/preview-start`, `workOverrides` в `CompositionSelection` и проверкой обязательных исполнителей).
+  - **Единый холст схемы проекта** (`components/scheme/project-type-scheme-tab.tsx`, `project-scheme-editor.tsx`, `scheme-nodes.tsx`, `scheme-edge.tsx`, `scheme-graph-builder.ts`, `scheme-inspector-*.tsx`) — статусы/переходы проекта, области папок, карточки работ, связи «сама»/«по кнопке» (включая `field_changed` и `folder_action`), вехи и живая валидация `checkProjectScheme`.
+  - **Редактор схемы идущего проекта** (`components/scheme/project-scheme-dialog.tsx`, `api/project-scheme.ts`) — открывается кликом по полю «Тип проекта» во вкладке «О проекте», приглушает пройденные стадии и карточки, требует обязательную причину сохранения и блокирует сохранение при ошибках валидации.
+  - **Вехи в окне маршрута** (`components/project-route-milestones.tsx`, подключено в `project-route-dialog.tsx`) — показывает переходы-вехи, список ожидаемых работ с открытием задач в стеке и счётчик скрытых работ без раскрытия конфиденциальных папок.
+  - **Защита удаления** (`shared/ui/scheme-usage-warning.tsx`) — в диалогах архивации типа папки, типа задачи и удаления роли проекта запрашивает `/usage` (fail-closed при загрузке/ошибке) и перечисляет ссылающиеся схемы.
+- **API схемы и ролей**: `api/project-scheme.ts` (`useProjectInstanceScheme`, `useUpdateProjectInstanceScheme`, `usePreviewStartWorks`, `useNodeKindUsage`, `useProcessTypeUsage`, `useSchemeTaskTypeFacts`) и `api/project-type-roles.ts`.
+
 ## Моки (`api/mocks/`)
 
 `projects-handlers.ts` — агрегат: справочники ПЕРЕД `/projects/:id`

@@ -1,11 +1,13 @@
 import { X } from 'lucide-react';
 import type {
   FolderTreeNode,
+  NodeKind,
   ProcessType,
   ProjectSchemeArea,
   ProjectSchemeDocument,
   ProjectSchemeMilestone,
   ProjectTypeRole,
+  StepCondition,
   WorkflowDocument,
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -13,26 +15,34 @@ import { Button } from '@nodus/ui/components/button';
 import { Switch } from '@nodus/ui/components/switch';
 
 import { PanelField } from '../../../../shared/ui/panel/panel-kit.js';
+import { SchemeSimpleConditionField } from './scheme-condition-field.js';
 import { SchemeCardInspector } from './scheme-inspector-card.js';
 import { SchemeEdgeInspector } from './scheme-inspector-edge.js';
 
-/** Правая панель настройки области папок или вехи перехода проекта (#38 п.1, п.12). */
+type WorkflowDocTransition = WorkflowDocument['transitions'][number];
+
+/** Правая панель настройки области папок или вехи перехода проекта (#38 п.1, п.11, п.12). */
 export function SchemeAreaOrMilestoneInspector({
   area,
   folderTree,
   transition,
   milestone,
   readOnly,
+  canToggleMilestoneAuto = true,
   onToggleAreaCollapse,
+  onChangeAreaCondition,
   onToggleMilestoneAuto,
   onClose,
 }: {
   area?: ProjectSchemeArea | null;
   folderTree?: readonly FolderTreeNode[] | null;
-  transition?: { id: string; name: string } | null;
+  transition?: WorkflowDocTransition | null;
   milestone?: ProjectSchemeMilestone | null;
   readOnly: boolean;
+  /** Разрешено ли редактировать `autoApply` вехи на этом переходе. */
+  canToggleMilestoneAuto?: boolean;
   onToggleAreaCollapse?: () => void;
+  onChangeAreaCondition?: (condition: StepCondition | null) => void;
   onToggleMilestoneAuto?: (autoApply: boolean) => void;
   onClose: () => void;
 }) {
@@ -57,13 +67,18 @@ export function SchemeAreaOrMilestoneInspector({
           <X className="size-4" strokeWidth={1.75} />
         </Button>
       </div>
-      <div className="flex flex-col gap-4 p-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
         {area ? (
           <>
             <PanelField label={s.areaLabel}>
               <p className="text-sm font-medium text-foreground">{treeName}</p>
             </PanelField>
-            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 px-3 py-2">
+            <SchemeSimpleConditionField
+              condition={area.condition}
+              disabled={readOnly}
+              onChange={(cond) => onChangeAreaCondition?.(cond)}
+            />
+            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
               <span className="text-sm text-foreground">{s.collapseArea}</span>
               <Switch
                 checked={area.collapsed}
@@ -78,11 +93,11 @@ export function SchemeAreaOrMilestoneInspector({
             <PanelField label={s.milestoneLabel}>
               <p className="text-sm font-medium text-foreground">{transition.name}</p>
             </PanelField>
-            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 px-3 py-2">
+            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
               <span className="text-sm text-foreground">{s.milestoneAutoApply}</span>
               <Switch
                 checked={Boolean(milestone?.autoApply)}
-                disabled={readOnly}
+                disabled={readOnly || !canToggleMilestoneAuto}
                 aria-label={s.milestoneAutoApply}
                 onCheckedChange={(next) => onToggleMilestoneAuto?.(next)}
               />
@@ -106,9 +121,11 @@ export function SchemeInspectorHost({
   scheme,
   workflow,
   folderTree,
+  nodeKinds,
   processTypes,
   roles,
   readOnly,
+  canManageWorkflow = true,
   completedCardIds,
   firedCardIds,
   firedEdgeIds,
@@ -121,9 +138,12 @@ export function SchemeInspectorHost({
   scheme: ProjectSchemeDocument;
   workflow: WorkflowDocument | null;
   folderTree: readonly FolderTreeNode[] | null | undefined;
+  nodeKinds: readonly NodeKind[];
   processTypes: readonly ProcessType[];
   roles: readonly ProjectTypeRole[];
   readOnly: boolean;
+  /** Есть ли у пользователя право `WORKFLOW_MANAGE` (для автовех на защищённых переходах). */
+  canManageWorkflow?: boolean;
   completedCardIds: readonly string[];
   firedCardIds: readonly string[];
   firedEdgeIds: readonly string[];
@@ -136,6 +156,12 @@ export function SchemeInspectorHost({
   if (selected.kind === 'card') {
     const card = scheme.cards.find((c) => c.id === selected.id);
     if (!card) return null;
+    const hasFiredEdges = scheme.edges.some(
+      (e) =>
+        firedEdgeIds.includes(e.id) &&
+        ((e.source.kind === 'card' && e.source.cardId === card.id) ||
+          (e.target.kind === 'card' && e.target.cardId === card.id)),
+    );
     return (
       <SchemeCardInspector
         card={card}
@@ -146,6 +172,7 @@ export function SchemeInspectorHost({
         readOnly={readOnly}
         locked={completedCardIds.includes(card.id)}
         fired={firedCardIds.includes(card.id)}
+        hasFiredEdges={hasFiredEdges}
         onChange={(nextCard) =>
           onChange({
             ...scheme,
@@ -153,6 +180,7 @@ export function SchemeInspectorHost({
           })
         }
         onDelete={() => {
+          if (hasFiredEdges) return;
           onChange({
             ...scheme,
             cards: scheme.cards.filter((c) => c.id !== card.id),
@@ -176,6 +204,9 @@ export function SchemeInspectorHost({
       <SchemeEdgeInspector
         edge={edge}
         cards={scheme.cards}
+        areas={scheme.areas}
+        folderTree={folderTree}
+        nodeKinds={nodeKinds}
         workflow={workflow}
         taskTypes={processTypes}
         readOnly={readOnly}
@@ -201,6 +232,15 @@ export function SchemeInspectorHost({
       ? (workflow?.transitions.find((t) => t.id === selected.id) ?? null)
       : null;
   if (!area && !transition) return null;
+  // Без `WORKFLOW_MANAGE` автовеху нельзя включать на переходах с ролями/формами/условиями.
+  const canToggleMilestoneAuto =
+    canManageWorkflow ||
+    !transition ||
+    Boolean(scheme.milestones.find((m) => m.transitionId === transition.id)?.autoApply) ||
+    (!transition.form?.enabled &&
+      transition.rules.validators.length === 0 &&
+      transition.rules.conditions.length === 0);
+
   return (
     <SchemeAreaOrMilestoneInspector
       area={area}
@@ -212,7 +252,17 @@ export function SchemeInspectorHost({
           : null
       }
       readOnly={readOnly}
+      canToggleMilestoneAuto={canToggleMilestoneAuto}
       onToggleAreaCollapse={area ? () => onToggleCollapseArea(area.id) : undefined}
+      onChangeAreaCondition={
+        area
+          ? (condition) =>
+              onChange({
+                ...scheme,
+                areas: scheme.areas.map((a) => (a.id === area.id ? { ...a, condition } : a)),
+              })
+          : undefined
+      }
       onToggleMilestoneAuto={
         transition
           ? (autoApply) => {

@@ -1,5 +1,7 @@
+import type { ReactNode } from 'react';
 import type {
   FolderTreeNode,
+  NodeKind,
   ProcessType,
   ProjectSchemeArea,
   ProjectSchemeCard,
@@ -9,6 +11,32 @@ import type {
   WorkflowDocument,
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+
+/** Входные свойства единого редактора схемы проекта (`ProjectSchemeEditor`). */
+export interface ProjectSchemeEditorProps {
+  fitKey: string;
+  projectTypeId?: string | null;
+  workflow: WorkflowDocument | null;
+  folderTree: readonly FolderTreeNode[] | null | undefined;
+  scheme: ProjectSchemeDocument;
+  nodeKinds: readonly NodeKind[];
+  processTypes: readonly ProcessType[];
+  roles: readonly ProjectTypeRole[];
+  readOnly: boolean;
+  canManageWorkflow?: boolean;
+  dirty: boolean;
+  saving?: boolean;
+  currentStageId?: string | null;
+  passedStageIds?: readonly string[];
+  completedCardIds?: readonly string[];
+  firedCardIds?: readonly string[];
+  firedEdgeIds?: readonly string[];
+  onChange: (next: ProjectSchemeDocument) => void;
+  onSave?: () => void;
+  onErrorCountChange?: (count: number) => void;
+  showSaveButton?: boolean;
+  leading?: ReactNode;
+}
 
 /** Генерирует короткий устойчивый идентификатор элемента схемы проекта (без спецсимволов). */
 export function createSchemeElementId(prefix: 'area' | 'card' | 'edge'): string {
@@ -24,22 +52,27 @@ export function createSchemeElementId(prefix: 'area' | 'card' | 'edge'): string 
 export function syncAreasFromFolderTree(
   scheme: ProjectSchemeDocument,
   folderTree: readonly FolderTreeNode[] | null | undefined,
+  protectedAreaIds?: ReadonlySet<string>,
 ): ProjectSchemeDocument {
   if (!folderTree || folderTree.length === 0) return scheme;
   const existingByTreeId = new Map(scheme.areas.map((a) => [a.treeNodeId, a] as const));
   const nextAreas: ProjectSchemeArea[] = [];
+  const includedIds = new Set<string>();
   let addedIndex = 0;
 
   for (const node of folderTree) {
     const existing = existingByTreeId.get(node.id);
     if (existing) {
       nextAreas.push(existing);
+      includedIds.add(existing.id);
       continue;
     }
     const col = (scheme.areas.length + addedIndex) % 3;
     const row = Math.floor((scheme.areas.length + addedIndex) / 3);
+    // Используем сам `node.id` (≤ 64 символов, совместимо со схемой и посевом).
+    const areaId = node.id.slice(0, 64);
     nextAreas.push({
-      id: `area_${node.id}`,
+      id: areaId,
       treeNodeId: node.id,
       condition: null,
       collapsed: false,
@@ -47,7 +80,17 @@ export function syncAreasFromFolderTree(
       width: 280,
       height: 200,
     });
+    includedIds.add(areaId);
     addedIndex += 1;
+  }
+
+  // Сохраняем защищённые области (например, содержащие уже сработавшие карточки идущего проекта).
+  if (protectedAreaIds && protectedAreaIds.size > 0) {
+    for (const area of scheme.areas) {
+      if (protectedAreaIds.has(area.id) && !includedIds.has(area.id)) {
+        nextAreas.push(area);
+      }
+    }
   }
 
   return { ...scheme, areas: nextAreas };
@@ -109,7 +152,7 @@ export function schemeDeadlineLabel(card: ProjectSchemeCard): string | null {
   const ss = ui.projectScheme.scheme;
   if (card.deadline.kind === 'none') return null;
   if (card.deadline.kind === 'ask') return ss.deadlineAsk;
-  return `+${card.deadline.days} дн.`;
+  return ss.deadlineWorkdaysShort.replace('{days}', String(card.deadline.days));
 }
 
 /** Короткая подпись связи на холсте схемы проекта. */
@@ -133,4 +176,94 @@ export function schemeEdgeLabel(
     return act ? act.name : ss.edgeSourceProjectAction;
   }
   return ss.edgeSourceFolderAction;
+}
+
+/** Собирает id областей, содержащих уже сработавшие карточки идущего проекта. */
+export function collectProtectedAreaIds(
+  scheme: ProjectSchemeDocument,
+  firedCardIds: readonly string[],
+): Set<string> {
+  const firedSet = new Set(firedCardIds);
+  const out = new Set<string>();
+  for (const c of scheme.cards) {
+    if (c.areaId && firedSet.has(c.id)) out.add(c.areaId);
+  }
+  return out;
+}
+
+/** Создаёт новую авто-связь между карточками либо от карточки к первой вехе-переходу. */
+export function buildDefaultSchemeEdge(
+  scheme: ProjectSchemeDocument,
+  workflow: WorkflowDocument | null,
+): ProjectSchemeEdge | null {
+  const src = scheme.cards[0];
+  if (!src) return null;
+  const secondCard = scheme.cards[1];
+  const firstTransition = workflow?.transitions[0];
+  if (!secondCard && !firstTransition) return null;
+  return {
+    id: createSchemeElementId('edge'),
+    mode: 'auto',
+    source: { kind: 'card', cardId: src.id, trigger: 'completed' },
+    target: secondCard
+      ? { kind: 'card', cardId: secondCard.id }
+      : { kind: 'project_transition', transitionId: firstTransition!.id },
+    enabled: true,
+  };
+}
+
+/** Возвращает черновик схемы с локально переопределённой свёрнутостью областей (для `readOnly`). */
+export function applyLocalCollapsedAreas(
+  scheme: ProjectSchemeDocument,
+  readOnly: boolean,
+  localCollapsed: Readonly<Record<string, boolean>>,
+): ProjectSchemeDocument {
+  if (!readOnly || Object.keys(localCollapsed).length === 0) return scheme;
+  return {
+    ...scheme,
+    areas: scheme.areas.map((a) =>
+      localCollapsed[a.id] !== undefined ? { ...a, collapsed: localCollapsed[a.id]! } : a,
+    ),
+  };
+}
+
+/** Применяет новые координаты перетащенного узла холста (`area:` или `card:`) к схеме. */
+export function applySchemeNodePosition(
+  scheme: ProjectSchemeDocument,
+  nodeId: string,
+  pos: { x: number; y: number },
+): ProjectSchemeDocument | null {
+  if (nodeId.startsWith('area:')) {
+    const areaId = nodeId.slice(5);
+    return {
+      ...scheme,
+      areas: scheme.areas.map((a) => (a.id === areaId ? { ...a, position: pos } : a)),
+    };
+  }
+  if (nodeId.startsWith('card:')) {
+    const cardId = nodeId.slice(5);
+    return {
+      ...scheme,
+      cards: scheme.cards.map((c) => (c.id === cardId ? { ...c, position: pos } : c)),
+    };
+  }
+  return null;
+}
+
+/** Создаёт авто-связь между двумя карточками при перетягивании ребра на холсте. */
+export function buildConnectedCardEdge(
+  sourceNodeId: string | null,
+  targetNodeId: string | null,
+): ProjectSchemeEdge | null {
+  if (!sourceNodeId?.startsWith('card:') || !targetNodeId?.startsWith('card:')) return null;
+  const srcId = sourceNodeId.slice(5);
+  const dstId = targetNodeId.slice(5);
+  if (srcId === dstId) return null;
+  return {
+    id: createSchemeElementId('edge'),
+    mode: 'auto',
+    source: { kind: 'card', cardId: srcId, trigger: 'completed' },
+    target: { kind: 'card', cardId: dstId },
+    enabled: true,
+  };
 }

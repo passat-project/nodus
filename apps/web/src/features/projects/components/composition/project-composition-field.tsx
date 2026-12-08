@@ -32,7 +32,7 @@ export interface CompositionFieldMeta {
 }
 import { CompositionPreviewStep } from './composition-preview-step.js';
 import { CompositionSelectStep } from './composition-select-step.js';
-import { CompositionWorksStep } from './composition-works-step.js';
+import { CompositionWorksStep, useCompositionWorksPreview } from './composition-works-step.js';
 
 const c = ui.projectScheme.forms.composition;
 
@@ -135,33 +135,39 @@ export function ProjectCompositionField({
   };
 
   const [tab, setTab] = useState<'select' | 'preview' | 'works'>('select');
-  const [workOverrides, setWorkOverrides] = useState<ProjectCompositionWorkOverride[]>([]);
-  const [hasMissingWorkAssignees, setHasMissingWorkAssignees] = useState(false);
+  const workOverrides = useMemo(() => selection.workOverrides ?? [], [selection.workOverrides]);
 
   const preview = useMemo(() => {
     if (!folderTree || folderTree.length === 0) return [];
     return buildCompositionPreview({ folderTree, selection, existingNodes, optionLabels });
   }, [folderTree, selection, existingNodes, optionLabels]);
 
-  const hasMissingRowFields = useMemo(
-    () =>
-      hasMissingCompositionRowFields({ folderTree, selection, kindsById, nodeFieldDefs }) ||
-      hasMissingWorkAssignees,
-    [folderTree, selection, kindsById, nodeFieldDefs, hasMissingWorkAssignees],
+  const worksPreview = useCompositionWorksPreview({
+    worksContext,
+    preview,
+    overrides: workOverrides,
+  });
+
+  const hasMissingOwnRowFields = useMemo(
+    () => hasMissingCompositionRowFields({ folderTree, selection, kindsById, nodeFieldDefs }),
+    [folderTree, selection, kindsById, nodeFieldDefs],
   );
+  const hasMissingRowFields = hasMissingOwnRowFields || worksPreview.hasMissingAssignees;
   const newCount = useMemo(() => preview.filter((p) => !p.alreadyExists).length, [preview]);
 
   const lastEmittedRef = useRef<string | null>(null);
   useEffect(() => {
     const baseInput = previewToCompositionInput(preview);
     const input: ProjectCompositionInput =
-      workOverrides.length > 0 ? { ...baseInput, workOverrides } : baseInput;
+      worksPreview.validOverrides.length > 0
+        ? { ...baseInput, workOverrides: worksPreview.validOverrides }
+        : baseInput;
     const meta: CompositionFieldMeta = { newCount, hasMissingRowFields };
     const serialized = JSON.stringify({ input, meta });
     if (lastEmittedRef.current === serialized) return;
     lastEmittedRef.current = serialized;
     onChange(input, preview, meta);
-  }, [preview, workOverrides, newCount, hasMissingRowFields, onChange]);
+  }, [preview, worksPreview.validOverrides, newCount, hasMissingRowFields, onChange]);
 
   if (!folderTree || folderTree.length === 0) {
     return (
@@ -187,8 +193,10 @@ export function ProjectCompositionField({
           layout="grid"
           onChange={setTab}
         />
-        {hasMissingRowFields ? (
+        {hasMissingOwnRowFields ? (
           <span className="text-xs text-danger">{c.missingRowFieldsHint}</span>
+        ) : worksPreview.hasMissingAssignees ? (
+          <span className="text-xs text-danger">{c.missingWorkAssigneesHint}</span>
         ) : null}
       </div>
 
@@ -225,14 +233,14 @@ export function ProjectCompositionField({
         renderWorksStep(preview)
       ) : worksContext?.typeId ? (
         <CompositionWorksStep
-          typeId={worksContext.typeId}
-          projectId={worksContext.projectId}
-          customFields={worksContext.customFields}
-          preview={preview}
+          items={worksPreview.items}
+          loading={worksPreview.loading}
+          error={worksPreview.error}
           disabled={disabled}
-          overrides={workOverrides}
-          onOverridesChange={setWorkOverrides}
-          onMissingChange={setHasMissingWorkAssignees}
+          overrides={worksPreview.validOverrides}
+          onOverridesChange={(next: ProjectCompositionWorkOverride[]) =>
+            updateSelection((prev) => ({ ...prev, workOverrides: next }))
+          }
         />
       ) : null}
     </div>

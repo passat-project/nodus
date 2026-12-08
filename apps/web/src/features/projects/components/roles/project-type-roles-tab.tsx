@@ -66,7 +66,7 @@ export function ProjectTypeRolesTab({ type, canSetup }: { type: ProjectType; can
       <div className="flex flex-wrap items-center justify-between gap-3 px-6 pt-5 pb-3">
         <div className="flex min-w-0 flex-col gap-0.5">
           <NodeLabel label={s.customGroup} />
-          <p className="text-xs text-muted-foreground">{s.emptyHint}</p>
+          {roles.length > 0 ? <p className="text-xs text-muted-foreground">{s.emptyHint}</p> : null}
         </div>
         {canSetup ? (
           <Button type="button" size="sm" onClick={() => setEditing('new')}>
