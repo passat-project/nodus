@@ -110,7 +110,7 @@ export type WorkflowStepMessagePayload = z.infer<typeof workflowStepMessagePaylo
  *  владельца нет, уведомлять некого. */
 export const workflowRuleDisabledPayloadSchema = z.object({
   workflowId: z.uuid(),
-  ruleId: z.string().min(1).max(64),
+  ruleId: z.uuid(),
   ruleName: z.string().max(80),
   ownerId: z.uuid().nullable(),
 });

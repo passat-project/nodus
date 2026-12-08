@@ -73,17 +73,37 @@ export function openNotificationReader(
 
 /** Раздел-источник уведомления, у которого нет карточки: маршрут процесса
  *  (#448, правило отключилось после сбоев) — «Автоматизация»: её вкладка
- *  «Процессы» и есть вход к настройке типа. Типа в уведомлении нет (источник
- *  — маршрут), поэтому раздел открывается без выбора типа. */
-export function sourceSectionOf(item: Pick<Notification, 'sourceType'>): '/automation' | null {
-  return item.sourceType === 'workflow' ? '/automation' : null;
+ *  «Процессы» открывает тип по `workflowId`, а `rule` — вкладку «Правила» с
+ *  выбранным правилом (#1110). */
+export interface SourceSection {
+  to: '/automation';
+  search: { workflow: string; rule?: string };
+}
+
+export function sourceSectionOf(
+  item: Pick<Notification, 'sourceType'> & {
+    sourceId?: string;
+    kind?: Notification['kind'];
+    ruleId?: string | null;
+  },
+): SourceSection | null {
+  if (item.sourceType !== 'workflow' || !item.sourceId) return null;
+  const search: SourceSection['search'] = { workflow: item.sourceId };
+  if (item.kind === 'rule_disabled' && item.ruleId) search.rule = item.ruleId;
+  return { to: '/automation', search };
 }
 
 /** Переход к разделу-источнику (ссылка ридера: карточки у него нет). */
-export function openSourceSection(item: Pick<Notification, 'sourceType'>): void {
+export function openSourceSection(
+  item: Pick<Notification, 'sourceType'> & {
+    sourceId?: string;
+    kind?: Notification['kind'];
+    ruleId?: string | null;
+  },
+): void {
   const section = sourceSectionOf(item);
-  if (!section || router.state.location.pathname === section) return;
-  void router.navigate({ to: section });
+  if (!section) return;
+  void router.navigate({ to: section.to, search: section.search });
 }
 
 /** Карточка-источник уведомления; null — источника нет (встроенный ридер).

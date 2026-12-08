@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { createElement } from 'react';
+import { createElement, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
@@ -11,6 +11,7 @@ import { ui } from '@nodus/contracts';
 import { ChatComposer } from './chat-composer.js';
 import { useChatDrafts } from './chat-drafts.js';
 import { focusComposerWhenFree } from './composer-focus.js';
+import { useAttachSendDialog } from './dialog-stores.js';
 import type { ComposerSubmit } from './composer-submit.js';
 
 const CONV = '55555555-5555-4555-8555-555555555555';
@@ -66,6 +67,10 @@ beforeEach(() => {
     return Promise.resolve(undefined);
   });
   useChatDrafts.setState({ drafts: {} });
+  // Окно вложений — глобальный стор: вставка файла в прошлом тесте оставляет
+  // его открытым, а guard программной регистрации (#1305) уважает открытый
+  // диалог и не отдаёт фокус новому композеру.
+  useAttachSendDialog.getState().close();
   window.localStorage.removeItem('nodus-chat-toolbar-v1');
 });
 
@@ -268,5 +273,46 @@ describe('ChatComposer — визуальный Tiptap v3 режим (#720)', ()
     expect(feedFocusSpy).not.toHaveBeenCalled();
     expect(threadFocusSpy).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(threadBox);
+  });
+
+  it('ввод в поиск при открытом чате остаётся в поиске, а не в поле сообщения (#1305)', async () => {
+    // Репро владельца 07.12.2026: чат открыт, человек печатает в строке поиска
+    // списка бесед — ре-рендер мессенджера перерегистрировал композер, и
+    // вторая буква улетала в поле сообщения.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function Host() {
+      const [query, setQuery] = useState('');
+      return createElement(
+        QueryClientProvider,
+        { client },
+        createElement('input', {
+          'aria-label': 'поиск',
+          value: query,
+          onChange: (event) => setQuery(event.currentTarget.value),
+        }),
+        createElement(ChatComposer, {
+          placeholder: 'Написать сообщение…',
+          focusId: KEY,
+          conversationId: CONV,
+          onSubmit: () => {},
+        }),
+      );
+    }
+
+    render(createElement(Host));
+    const search = screen.getByLabelText('поиск') as HTMLInputElement;
+    const editor = await screen.findByRole('textbox', { name: 'Написать сообщение…' });
+
+    search.focus();
+    expect(document.activeElement).toBe(search);
+
+    fireEvent.change(search, { target: { value: 'a' } });
+    expect(search.value).toBe('a');
+    expect(document.activeElement).toBe(search);
+
+    fireEvent.change(search, { target: { value: 'ар' } });
+    expect(search.value).toBe('ар');
+    expect(document.activeElement).toBe(search);
+    expect(editor.textContent ?? '').toBe('');
   });
 });

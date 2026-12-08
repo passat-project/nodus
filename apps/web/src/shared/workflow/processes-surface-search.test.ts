@@ -9,11 +9,13 @@ const STALE = {
   ptype: 'p1',
   ftype: 'k1',
   noproject: '1',
+  workflow: 'wf-1',
+  rule: 'r1',
   cards: 'task:x',
 };
 
 describe('адрес «Процессов»: выбор в колонке заменяет поверхность целиком', () => {
-  it('любой патч поверхности снимает все четыре прежних ключа, прочие сохраняет', () => {
+  it('любой патч поверхности снимает все прежние ключи (включая deep-link), прочие сохраняет', () => {
     expect(replaceProcessesSurface(STALE, { type: 't2' })).toEqual({
       tab: 'processes',
       cards: 'task:x',

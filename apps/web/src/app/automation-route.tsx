@@ -24,8 +24,9 @@ import { preloadTypeCardEntries } from './shell/card-type-entry.js';
  * создания, окно атрибута) заполняются компонентами фич projects и
  * automation в общих хостах `automation-hosts` — тех же, что рендерят
  * карточки типов в стеке. Левая колонка видна всегда: `?ptype=`, `?type=`,
- * `?ftype=`, `?noproject=1` выбирают, что показать справа, — как выбор
- * беседы в чатах, без полноэкранных режимов. Резидентное окно настроек
+ * `?ftype=`, `?noproject=1`, `?workflow=&rule=` (уведомление о правиле, #1110)
+ * выбирают, что показать справа, — как выбор беседы в чатах, без полноэкранных
+ * режимов. Резидентное окно настроек
  * типа (`TypeSettingsHost`) монтирует шелл: карточки типов переживают
  * смену раздела, и шестерёнка бара обязана работать и вне «Автоматизации».
  */
@@ -48,7 +49,11 @@ export function AutomationRoute() {
     <>
       <AutomationPage
         renderProjectWorkspace={(slot) => (
-          <ProjectTypeWorkspaceHost id={slot.typeId} suspended={slot.suspended} />
+          <ProjectTypeWorkspaceHost
+            id={slot.typeId}
+            suspended={slot.suspended}
+            deepLink={slot.deepLink}
+          />
         )}
         renderFolderCard={(slot) => (
           <NodeKindScreenHost

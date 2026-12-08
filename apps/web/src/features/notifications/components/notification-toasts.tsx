@@ -6,6 +6,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { useConversations } from '../../../shared/chat/chat-queries.js';
 import { MentionSnippet } from '../../../shared/chat/mention-chip.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
+import { NotificationKindIcon } from './notification-kind-icon.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import { useNotificationDetailStore } from '../model/detail-store.js';
@@ -145,10 +146,14 @@ function PersonalToastCard({
           dismiss(toastKey);
         }}
       >
-        <PersonAvatar
-          name={snapshot.actorName ?? snapshot.preview ?? 'N'}
-          className="size-14 shrink-0"
-        />
+        {!snapshot.actorName && snapshot.kind === 'rule_disabled' ? (
+          <NotificationKindIcon kind={snapshot.kind} className="size-14" />
+        ) : (
+          <PersonAvatar
+            name={snapshot.actorName ?? snapshot.preview ?? 'N'}
+            className="size-14 shrink-0"
+          />
+        )}
         <span className="min-w-0 flex-1">
           {/* Отступ под крестик — только у строки заголовка: тело ниже
               крестика и использует всю ширину (канон попапа). */}

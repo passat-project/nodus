@@ -67,7 +67,7 @@ describe('isSafePushEndpoint и isPublicRoutableIp (SSRF-защита Web Push, 
 });
 
 describe('buildNotificationPath и buildDeclarativePushPayload', () => {
-  it('строит корректные маршруты для чата, треда, задачи, письма и проекта', () => {
+  it('строит корректные маршруты для чата, треда, задачи, письма, проекта и правила', () => {
     expect(
       buildNotificationPath({
         source_type: 'chat',
@@ -108,6 +108,26 @@ describe('buildNotificationPath и buildDeclarativePushPayload', () => {
         thread_root_id: null,
       }),
     ).toBe('/projects?cards=project:p1');
+    // Правило отключилось (#1110): тип процесса и вкладка «Правила».
+    expect(
+      buildNotificationPath({
+        source_type: 'workflow',
+        source_id: 'wf-1',
+        conversation_id: null,
+        thread_root_id: null,
+        rule_id: 'rule-1',
+      }),
+    ).toBe('/automation?workflow=wf-1&rule=rule-1');
+    // Старая запись без rule_id — только тип.
+    expect(
+      buildNotificationPath({
+        source_type: 'workflow',
+        source_id: 'wf-1',
+        conversation_id: null,
+        thread_root_id: null,
+        rule_id: null,
+      }),
+    ).toBe('/automation?workflow=wf-1');
   });
 
   it('собирает Declarative Web Push (8030) с очисткой markdown/упоминаний и группировкой по tag', () => {

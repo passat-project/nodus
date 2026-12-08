@@ -18,6 +18,7 @@ import { RegistriesTab } from '../components/registries/registries-tab.js';
  * перехватывает `beforeLoad` маршрута (#857). Слоты «Процессов» (рабочая
  * область типа проекта, окна создания) заполняет `AutomationRoute`.
  * Глубокие ссылки: `/automation?type=&ptype=&ftype=&noproject=1`,
+ * `/automation?workflow=&rule=` (правило отключилось, #1110),
  * `/automation?tab=fields&field=<id>`, `/automation?tab=access`.
  */
 export function AutomationPage(slots: ProcessesScreenSlots) {

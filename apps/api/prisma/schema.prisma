@@ -1104,6 +1104,8 @@ model Notification {
   sourceId          String    @map("source_id") @db.Uuid
   /// seq события-источника в беседе (гашение по watermark прочтения).
   sourceSeq         BigInt    @map("source_seq")
+  /// Правило процесса (для source_type=workflow, #1110): переход к правилу.
+  ruleId            String?   @map("rule_id")
   actorId           String?   @map("actor_id") @db.Uuid
   /// Превью текста (поиск, строка ленты).
   preview           String?
