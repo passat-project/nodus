@@ -228,6 +228,12 @@ function pickRowCustomFieldRefs(
           if (ref) picked.set(ref.id, ref);
         }
       }
+    } else if (val !== null && typeof val === 'object') {
+      const currencyId = (val as { currencyId?: unknown }).currencyId;
+      if (typeof currencyId === 'string') {
+        const ref = refsById.get(currencyId);
+        if (ref) picked.set(ref.id, ref);
+      }
     }
   }
   return [...picked.values()];

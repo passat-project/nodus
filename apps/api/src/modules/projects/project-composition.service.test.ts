@@ -50,7 +50,6 @@ function makeKind(id: string, name: string, withIndicators = false): NodeKind {
     icon: 'folder',
     color: 'blue',
     form: { fields: [] },
-    capabilities: [],
     indicators: withIndicators ? ([{ id: 'ind1' }] as unknown as NodeKind['indicators']) : [],
     titleFormula: null,
     archivedAt: null,

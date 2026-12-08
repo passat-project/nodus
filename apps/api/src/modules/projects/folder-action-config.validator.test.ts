@@ -140,4 +140,53 @@ describe('assertNodeKindRegistriesAllowed (#865)', () => {
       ),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });
+
+  it('без workflow.manage запрещает правку/копирование показателей folder_tasks с закрытыми/restricted типами задач (403, #469)', async () => {
+    const CLOSED_TYPE = '00000000-0000-4000-8000-000000000501';
+    const RESTRICTED_TYPE = '00000000-0000-4000-8000-000000000502';
+    const registries = {
+      existsActive: vi.fn(async () => true),
+      canAccessRegistryAction: vi.fn(async () => true),
+      canViewRegistry: vi.fn(async () => true),
+    } as unknown as RegistryReader;
+    const editor = { id: 'u1', permissions: [Permission.PROJECT_SETUP_MANAGE] };
+    const catalog = {
+      isTypeVisibleFor: vi.fn(async (tid: string) => tid !== CLOSED_TYPE),
+      taskVisibilityScope: vi.fn(async () => ({
+        restrictedTypeIds: [RESTRICTED_TYPE],
+        fullAccessTypeIds: [],
+      })),
+    };
+    const closedInd = [{ id: 'ind-t1', source: { kind: 'folder_tasks', typeIds: [CLOSED_TYPE] } }];
+    await expect(
+      assertNodeKindRegistriesAllowed(
+        registries,
+        TX,
+        { indicators: closedInd as never, catalog: catalog as never },
+        editor,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    const restrictedInd = [
+      { id: 'ind-t2', source: { kind: 'folder_tasks', typeIds: [RESTRICTED_TYPE] } },
+    ];
+    await expect(
+      assertNodeKindRegistriesAllowed(
+        registries,
+        TX,
+        { indicators: restrictedInd as never, catalog: catalog as never },
+        editor,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    const admin = { id: 'u2', permissions: [Permission.WORKFLOW_MANAGE] };
+    await expect(
+      assertNodeKindRegistriesAllowed(
+        registries,
+        TX,
+        { indicators: closedInd as never, catalog: catalog as never },
+        admin,
+      ),
+    ).resolves.toBeUndefined();
+  });
 });

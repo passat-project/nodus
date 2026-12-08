@@ -75,7 +75,6 @@ const KIND: NodeKind = {
   icon: 'folder',
   color: 'blue',
   archivedAt: null,
-  capabilities: [],
   form: { fields: [{ fieldId: fieldIds.projectCode, state: 'required' }] },
 } as unknown as NodeKind;
 type FormVars = { id: string; form: { fields: { fieldId: string; state?: string }[] } };

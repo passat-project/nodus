@@ -20,7 +20,7 @@ export function projectTreeCteSql(projectId: string): Prisma.Sql {
         p.name,
         0 AS depth,
         ARRAY[p.id] AS visited_ids,
-        (p."order" || ':' || p.id::text) AS tree_sort_key,
+        ((p."order" || '-' || p.id::text) COLLATE "C") AS tree_sort_key,
         '{}'::jsonb AS ancestor_map
       FROM project_nodes p
       WHERE p.project_id = ${projectId}::uuid AND p.parent_id IS NULL
@@ -31,7 +31,7 @@ export function projectTreeCteSql(projectId: string): Prisma.Sql {
         c.name,
         t.depth + 1,
         t.visited_ids || c.id,
-        t.tree_sort_key || '/' || c."order" || ':' || c.id::text,
+        ((t.tree_sort_key || '/' || c."order" || '-' || c.id::text) COLLATE "C"),
         t.ancestor_map || jsonb_build_object(
           t.kind_id::text,
           jsonb_build_object('id', t.id::text, 'name', t.name, 'sortKey', t.tree_sort_key)
@@ -49,13 +49,15 @@ export function projectTreeCteSql(projectId: string): Prisma.Sql {
 export interface ResolvedSortSpec {
   field: FieldSql;
   dir: 'asc' | 'desc';
+  /** Байтовая коллация `COLLATE "C"` (для `tree_sort_key` и `ancestor.<kindId>` поверх base62 `fractional-index`). */
+  cCollate?: boolean;
 }
 
 /**
  * Строит список выражений сортировки для страницы папок (#469):
- * - `ancestor.<kindId>` сортируется по `sortKey` предка в дереве проекта (не по случайному UUID);
+ * - `ancestor.<kindId>` сортируется по `sortKey` предка в дереве проекта (`COLLATE "C"`);
  * - при `appendTreeOrder = true` (когда пользователь не задал свою сортировку) добавляется
- *   `t.tree_sort_key ASC`, чтобы строки внутри группы шли в порядке дерева проекта.
+ *   `t.tree_sort_key COLLATE "C" ASC`, чтобы строки внутри группы шли в порядке дерева проекта.
  */
 export function resolveFolderSortSpecs(
   sorts: readonly ListSort[],
@@ -68,12 +70,17 @@ export function resolveFolderSortSpecs(
       return {
         field: { expr: ancestorSortExprSql(ctx.ancestorColumn, ancKindId), cast: 'text' },
         dir: sort.dir,
+        cCollate: true,
       };
     }
     return { field: fieldSql(sort.field, ctx), dir: sort.dir };
   });
   if (appendTreeOrder) {
-    specs.push({ field: { expr: Prisma.sql`t.tree_sort_key`, cast: 'text' }, dir: 'asc' });
+    specs.push({
+      field: { expr: Prisma.sql`(t.tree_sort_key COLLATE "C")`, cast: 'text' },
+      dir: 'asc',
+      cCollate: true,
+    });
   }
   return specs;
 }
@@ -106,7 +113,7 @@ export function resolvedKeysetAfterSql(
 ): Prisma.Sql {
   const step = (index: number): Prisma.Sql => {
     if (index >= specs.length) return Prisma.sql`${idExpr} > ${id}::uuid`;
-    const { field, dir } = specs[index]!;
+    const { field, dir, cCollate } = specs[index]!;
     const val = values[index] ?? null;
     const rest = step(index + 1);
     if (val === null) return Prisma.sql`(${field.expr} IS NULL AND ${rest})`;
@@ -115,7 +122,9 @@ export function resolvedKeysetAfterSql(
         ? Prisma.sql`${val}::numeric`
         : field.cast === 'timestamptz'
           ? Prisma.sql`${val}::timestamptz`
-          : Prisma.sql`${val}::text`;
+          : cCollate
+            ? Prisma.sql`(${val}::text COLLATE "C")`
+            : Prisma.sql`${val}::text`;
     const op = Prisma.raw(dir === 'desc' ? '<' : '>');
     return Prisma.sql`(${field.expr} IS NULL OR ${field.expr} ${op} ${param} OR (${field.expr} = ${param} AND ${rest}))`;
   };

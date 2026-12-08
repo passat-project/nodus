@@ -40,6 +40,7 @@ import { ListToolbar } from '../../../shared/views/list-toolbar.js';
 import { taskBuiltinPresets } from '../../../shared/views/task-filter-fields.js';
 import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { useListToolbar } from '../../../shared/views/use-list-toolbar.js';
+import { useViewFields } from '../../../shared/views/use-view-fields.js';
 import { ViewSettings } from '../../../shared/views/view-settings.js';
 import { useViewStore } from '../../../shared/views/view-store.js';
 import { ProjectViewTabMenu } from './project-view-tab-menu.js';
@@ -85,13 +86,15 @@ export function ProjectViewTab({
   const { data: regDefsForInd } = useCustomFieldDefinitions('registry');
   const folderIndicators = useMemo(
     () =>
-      view.entity === 'folder' ? (nodeKinds ?? []).flatMap((k) => k.indicators ?? []) : undefined,
+      view.entity === 'folder' && nodeKinds
+        ? nodeKinds.flatMap((k) => k.indicators ?? [])
+        : undefined,
     [view.entity, nodeKinds],
   );
   const ancestorKindIds = useMemo(
     () =>
-      view.entity === 'folder'
-        ? new Set((nodeKinds ?? []).filter((k) => k.archivedAt === null).map((k) => k.id))
+      view.entity === 'folder' && nodeKinds
+        ? new Set(nodeKinds.filter((k) => k.archivedAt === null).map((k) => k.id))
         : undefined,
     [view.entity, nodeKinds],
   );
@@ -294,14 +297,14 @@ export function ProjectViewTab({
       },
     );
 
-  const visibleColumns = useMemo(
-    () =>
-      fields.flatMap((field) => {
-        const listField = listFieldOfColumn(field.id, view.entity);
-        return listField === null ? [] : [{ field: listField as ListViewColumn['field'] }];
-      }),
-    [fields, view.entity],
-  );
+  const { visibleFields } = useViewFields(viewKey, fields as never);
+  const visibleColumns = useMemo(() => {
+    const active = visibleFields.length > 0 ? visibleFields : fields;
+    return active.flatMap((field) => {
+      const listField = listFieldOfColumn(field.id, view.entity);
+      return listField === null ? [] : [{ field: listField as ListViewColumn['field'] }];
+    });
+  }, [visibleFields, fields, view.entity]);
 
   const serverSort: ViewSort | null = ext.sort[0]
     ? { field: ext.sort[0].field, dir: ext.sort[0].dir }

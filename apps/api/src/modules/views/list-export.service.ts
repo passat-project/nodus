@@ -6,7 +6,9 @@ import {
   CSV_EXPORT,
   ErrorCode,
   LIST_VIEW_LIMITS,
+  ancestorKindIdOfKey,
   customFieldIdOfKey,
+  indicatorIdOfKey,
   listSystemFieldLabel,
   listsStrings,
   type AuthUser,
@@ -284,6 +286,9 @@ export class ListExportService {
       if (cfId !== null) return defNames.get(cfId) ?? listsStrings.removedFieldLabel;
       const extra = extraLabels?.get(column.field);
       if (extra) return extra;
+      if (indicatorIdOfKey(column.field) !== null || ancestorKindIdOfKey(column.field) !== null) {
+        return listsStrings.removedFieldLabel;
+      }
       return listSystemFieldLabel(query.entity, column.field as ListSystemField) ?? column.field;
     });
     const chunks: Buffer[] = [Buffer.from(`${CSV_EXPORT.bom}${formatCsvLine(header)}`, 'utf8')];

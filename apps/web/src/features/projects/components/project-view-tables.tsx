@@ -10,6 +10,7 @@ import {
 } from '../../../shared/custom-fields/queries.js';
 import { useCustomFieldFilterDefs } from '../../../shared/custom-fields/filter-defs.js';
 import { DataTable } from '../../../shared/views/data-table.js';
+import { collectAncestorRowNames } from '../../../shared/views/folder-ancestor-helpers.js';
 import { useFolderTableFields } from '../../../shared/views/folder-table-fields.js';
 import { useFolderIndicatorFilterDefs } from '../../../shared/views/folder-indicator-filter-defs.js';
 import type { ActiveListFilter, FilterState } from '../../../shared/views/list-filters.js';
@@ -205,16 +206,10 @@ export function ProjectViewFoldersTable({
   const { data: definitions } = useCustomFieldDefinitions('node');
   const { data: structure } = useProjectStructure(projectId);
   /** Имена родительских папок проекта для заголовков групп `ancestor.<kindId>` (#469). */
-  const ancestorRowNames = useMemo(() => {
-    const names = new Map<string, string>();
-    for (const node of structure?.nodes ?? []) names.set(node.id, node.name);
-    for (const item of items) {
-      for (const anc of Object.values(item.ancestors ?? {})) {
-        if (!names.has(anc.id)) names.set(anc.id, anc.name);
-      }
-    }
-    return names;
-  }, [structure, items]);
+  const ancestorRowNames = useMemo(
+    () => collectAncestorRowNames(structure?.nodes, items),
+    [structure?.nodes, items],
+  );
   const labeler = useGroupKeyLabeler('folder', definitions, { rowNames: ancestorRowNames });
   // Папка без карточки-слайдера: свойства живут в дереве структуры — клик по
   // строке вкладки-списка ничего не открывает (список читает папки).

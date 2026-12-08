@@ -2289,9 +2289,9 @@ model NodeKind {
   icon            String
   /// Тон ярлыка (projectColorSchema).
   color           String
-  /// Конфигурация вида (#556, Р2; ревизия #631):
-  /// {form:{fields:[{fieldId,state}]}, capabilities:[…]}. Закрытая zod-схема,
-  /// толерантное чтение (normalizeNodeKindConfig); `{}` — умолчания.
+  /// Конфигурация вида (#556, Р2; ревизия #631, #865, #469):
+  /// {form:{fields:[{fieldId,state}]}, indicators:[…], actions:[…], titleFormula}.
+  /// Закрытая zod-схема, толерантное чтение (normalizeNodeKindConfig); `{}` — умолчания.
   /// Слот задаёт видимость; привязка «атрибут × вид» — `field_bindings`.
   config          Json      @default("{}")
   /// Правился руками в редакторе: повторный посев не перезаписывает (ADR-0021).

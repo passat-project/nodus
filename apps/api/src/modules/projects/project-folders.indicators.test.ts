@@ -64,4 +64,39 @@ describe('ProjectFoldersService — показатели в списке пап�
       [IND_ID]: { kind: 'summary_number', v: 3, total: 3 },
     });
   });
+
+  it('гидрирует customFieldRefs включая currencyId для денежных атрибутов папки (#469)', async () => {
+    const CUR_ID = '60000000-0000-4000-8000-000000000001';
+    const FIELD_MONEY = '60000000-0000-4000-8000-000000000002';
+    const curRef = { id: CUR_ID, kind: 'dictionary_item' as const, label: 'BYN' };
+    const service = new ProjectFoldersService(
+      {
+        page: vi.fn(async () => ({ ids: [NODE_ID], sortValues: [null] })),
+        rowsByIds: vi.fn(async () => [
+          {
+            id: NODE_ID,
+            projectId: PROJ_ID,
+            parentId: null,
+            kindId: KIND_ID,
+            name: 'Комплект',
+            code: null,
+            customFields: { [FIELD_MONEY]: { amount: 1500, currencyId: CUR_ID } },
+            indicatorValues: {},
+            createdAt: new Date('2026-12-01T10:00:00Z'),
+          },
+        ]),
+        groups: vi.fn(async () => []),
+        totals: vi.fn(async () => []),
+      } as never,
+      { assertVisible: vi.fn(async () => undefined) } as never,
+      {
+        definitions: vi.fn(async () => []),
+        refsMany: vi.fn(async () => [curRef]),
+      } as never,
+      { list: vi.fn(async () => [KIND]) } as never,
+    );
+
+    const res = await service.list(USER, PROJ_ID, { limit: 20 });
+    expect(res.items[0]?.customFieldRefs).toEqual([curRef]);
+  });
 });

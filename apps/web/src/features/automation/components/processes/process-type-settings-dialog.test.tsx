@@ -68,7 +68,6 @@ const KIND = (id: string, name: string, archived = false) =>
     color: 'blue',
     archivedAt: archived ? '2026-11-01T00:00:00.000Z' : null,
     form: { fields: [] },
-    capabilities: [],
   }) as unknown as NodeKind;
 
 const TYPE = (patch: Partial<ProcessType> = {}) =>

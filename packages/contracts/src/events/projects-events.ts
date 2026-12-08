@@ -303,9 +303,9 @@ export type ProjectNodeActionExecutedPayload = z.infer<
   typeof projectNodeActionExecutedPayloadSchema
 >;
 
-/** Вид папки изменился (#556, Р10): форма или возможности. `fields` —
- *  изменённые ключи (`form`, `capabilities`, `name`, `icon`, `color`,
- *  `archivedAt`); `form` — для переписи обработчиком удаления атрибута. */
+/** Вид папки изменился (#556, Р10, #469): форма, показатели, действия или метаданные.
+ *  `fields` — изменённые ключи (`form`, `indicators`, `actions`, `titleFormula`, `name`,
+ *  `icon`, `color`, `archivedAt`); `form` — для переписи обработчиком удаления атрибута. */
 export const projectNodeKindChangedPayloadSchema = z.object({
   kindId: z.uuid(),
   change: z.enum(['created', 'updated', 'archived', 'restored']),

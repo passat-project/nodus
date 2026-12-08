@@ -99,7 +99,10 @@ export async function assertNodeKindRegistriesAllowed(
     existingIndicators?: readonly FolderIndicatorDef[];
     customFields?: CustomFieldRegistry;
     sourceBindingPlaceId?: string;
-    catalog?: Pick<ProcessCatalogReader, 'canUseTaskTemplate'>;
+    catalog?: Pick<
+      ProcessCatalogReader,
+      'canUseTaskTemplate' | 'isTypeVisibleFor' | 'taskVisibilityScope'
+    >;
   },
   actor?: ProjectActor,
 ): Promise<void> {
@@ -163,14 +166,49 @@ export async function assertNodeKindRegistriesAllowed(
     }
   }
   const allIndicators = [...(cfg.existingIndicators ?? []), ...(cfg.indicators ?? [])];
+  const folderTaskTypeIdsToCheck = new Set<string>();
+  const referencedFolderTaskIndicators: FolderIndicatorDef[] = [];
   for (const ind of cfg.indicators ?? []) {
     if (ind.source.kind === 'registry_rows') {
       checks.push({ registryId: ind.source.registryId, action: 'view' });
+    } else if (ind.source.kind === 'folder_tasks' && ind.source.typeIds.length > 0) {
+      for (const tid of ind.source.typeIds) folderTaskTypeIdsToCheck.add(tid);
+      referencedFolderTaskIndicators.push(ind);
     }
   }
   for (const ind of allIndicators) {
-    if (indIds.has(ind.id) && ind.source.kind === 'registry_rows') {
+    if (!indIds.has(ind.id)) continue;
+    if (ind.source.kind === 'registry_rows') {
       checks.push({ registryId: ind.source.registryId, action: 'view' });
+    } else if (ind.source.kind === 'folder_tasks' && ind.source.typeIds.length > 0) {
+      for (const tid of ind.source.typeIds) folderTaskTypeIdsToCheck.add(tid);
+      referencedFolderTaskIndicators.push(ind);
+    }
+  }
+  // Защита целостности скрытых показателей `folder_tasks` (#469): редактор без `workflow.manage`
+  // не может затирать/копировать показатели закрытых типов задач и ссылаться на них.
+  if (restricted && folderTaskTypeIdsToCheck.size > 0) {
+    if (typeof cfg.catalog?.isTypeVisibleFor !== 'function') {
+      throw DomainException.forbidden('Process catalog reader unavailable');
+    }
+    const visScope =
+      typeof cfg.catalog.taskVisibilityScope === 'function'
+        ? await cfg.catalog.taskVisibilityScope(actor.id)
+        : null;
+    const restrictedSet = new Set(visScope?.restrictedTypeIds ?? []);
+    const visibleType = new Map<string, boolean>();
+    for (const typeId of folderTaskTypeIdsToCheck) {
+      const ok =
+        !restrictedSet.has(typeId) && (await cfg.catalog.isTypeVisibleFor(typeId, actor.id));
+      visibleType.set(typeId, ok);
+    }
+    for (const ind of referencedFolderTaskIndicators) {
+      if (
+        ind.source.kind === 'folder_tasks' &&
+        ind.source.typeIds.some((tid) => visibleType.get(tid) === false)
+      ) {
+        throw DomainException.forbidden('No access to task type referenced by folder indicator');
+      }
     }
   }
   collectFormulaRegistryLookupIds(cfg.actions, formulaRegIds);

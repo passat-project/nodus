@@ -13,6 +13,7 @@ import { useCustomFieldFilterDefs } from '../custom-fields/filter-defs.js';
 import { customFieldValuesOf, useCustomFieldDefinitions } from '../custom-fields/queries.js';
 import { openCardViaBridge } from '../lib/card-bridge.js';
 import { DataTable } from '../views/data-table.js';
+import { collectAncestorRowNames } from '../views/folder-ancestor-helpers.js';
 import { useFolderTableFields } from '../views/folder-table-fields.js';
 import { useLetterFilterDefs } from '../views/letter-filter-fields.js';
 import { useLetterTableFields } from '../views/letter-table-fields.js';
@@ -186,16 +187,10 @@ export function ScopedFoldersTable({
   const { data: definitions } = useCustomFieldDefinitions('node');
   const { data: structure } = useProjectStructure(projectId ?? undefined);
   /** Имена родительских папок проекта для заголовков групп `ancestor.<kindId>` (#469). */
-  const ancestorRowNames = useMemo(() => {
-    const names = new Map<string, string>();
-    for (const node of structure?.nodes ?? []) names.set(node.id, node.name);
-    for (const item of items) {
-      for (const anc of Object.values(item.ancestors ?? {})) {
-        if (!names.has(anc.id)) names.set(anc.id, anc.name);
-      }
-    }
-    return names;
-  }, [structure, items]);
+  const ancestorRowNames = useMemo(
+    () => collectAncestorRowNames(structure?.nodes, items),
+    [structure?.nodes, items],
+  );
   const labeler = useGroupKeyLabeler('folder', definitions, { rowNames: ancestorRowNames });
 
   return (

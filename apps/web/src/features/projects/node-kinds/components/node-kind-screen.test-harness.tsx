@@ -103,7 +103,6 @@ export const KIND = {
   color: 'blue',
   archivedAt: null,
   form: { fields: [] },
-  capabilities: [],
 } as unknown as NodeKind;
 
 export const TASK = (id: string, folderKindId: string | null): ProcessType =>

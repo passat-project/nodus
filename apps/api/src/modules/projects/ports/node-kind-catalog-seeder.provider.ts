@@ -11,7 +11,7 @@ import type {
 /**
  * Провайдер «засева один раз» конфигурации вида папки (ADR-0021, #557):
  * обновляет вид по `code` только при `customizedAt === null && catalogRevision < revision`,
- * сохраняя существующую форму и возможности (`form`, `capabilities`).
+ * сохраняя существующую форму (`form`).
  */
 @Injectable()
 export class NodeKindCatalogSeederProvider implements NodeKindCatalogSeeder {

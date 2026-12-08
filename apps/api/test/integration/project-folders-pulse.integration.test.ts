@@ -193,6 +193,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
           { fn: 'count' },
           { fn: 'filled', field: `ind.${KI.issued}` },
           { fn: 'sum', field: `ind.${KI.totalHours}` },
+          { fn: 'filled', field: 'kind' },
         ],
       });
       expect(byBuilding.items.map((i) => i.id)).toEqual([k2a, k2b, k1a, kLoose]);
@@ -201,10 +202,10 @@ describe.skipIf(!process.env.DATABASE_URL)(
         name: 'Здание 2 (первое в дереве)',
       });
       expect(byBuilding.groups?.map((g) => g.key)).toEqual([b2, b1, null]);
-      expect(byBuilding.groups?.[0]?.totals.map((t) => t.value)).toEqual([2, 1, 12]);
-      expect(byBuilding.groups?.[1]?.totals.map((t) => t.value)).toEqual([1, 0, 8]);
-      expect(byBuilding.groups?.[2]?.totals.map((t) => t.value)).toEqual([1, 0, 0]);
-      expect(byBuilding.totals?.map((t) => t.value)).toEqual([4, 1, 20]);
+      expect(byBuilding.groups?.[0]?.totals.map((t) => t.value)).toEqual([2, 1, 12, 2]);
+      expect(byBuilding.groups?.[1]?.totals.map((t) => t.value)).toEqual([1, 0, 8, 1]);
+      expect(byBuilding.groups?.[2]?.totals.map((t) => t.value)).toEqual([1, 0, 0, 1]);
+      expect(byBuilding.totals?.map((t) => t.value)).toEqual([4, 1, 20, 4]);
 
       const byStage = await queryFolders(projectId, {
         filter: [
@@ -308,7 +309,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
         totals: [{ fn: 'sum', field: `ind.${KI.totalHours}` }],
       });
       expect(body.items).toHaveLength(1);
-      expect(body.items[0]?.indicatorValues?.[KI.mainWork]).toBeUndefined();
+      expect(body.items[0]?.indicatorValues?.[KI.mainWork]).toBeNull();
       expect(body.totals?.map((t) => t.value)).toEqual([0]);
     });
   },

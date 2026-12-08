@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ancestorFieldKey } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
+import { ancestorSortExprSql } from './list-ancestor-sql.js';
 import {
   assertListField,
   buildStageFlagIndex,
@@ -109,5 +110,13 @@ describe('list-ancestor-sql + total.fn=filled (#469)', () => {
     const sqlAnc = totalSelectSql({ fn: 'filled', field: ancestorFieldKey(BUILDING_KIND) }, ctx);
     expect(textOf(sqlAnc)).toContain('count(*) FILTER');
     expect(sqlAnc.values).toContain(BUILDING_KIND);
+
+    // Системное UUID-поле (`kind`): явный `::text` перед `btrim`, чтобы избежать 500 `btrim(uuid)`.
+    const sqlKind = totalSelectSql({ fn: 'filled', field: 'kind' }, ctx);
+    expect(textOf(sqlKind)).toContain('::text');
+    expect(textOf(sqlKind)).toContain('btrim');
+    expect(textOf(ancestorSortExprSql(ctx.ancestorColumn!, BUILDING_KIND))).toContain(
+      'COLLATE "C"',
+    );
   });
 });

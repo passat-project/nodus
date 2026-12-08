@@ -67,13 +67,14 @@ export function useListTabDialogOptions(entity: ListEntity) {
   const { data: regDefsForInd } = useCustomFieldDefinitions('registry');
 
   const folderIndicators = useMemo(
-    () => (entity === 'folder' ? (nodeKinds ?? []).flatMap((k) => k.indicators ?? []) : undefined),
+    () =>
+      entity === 'folder' && nodeKinds ? nodeKinds.flatMap((k) => k.indicators ?? []) : undefined,
     [entity, nodeKinds],
   );
   const ancestorKindIds = useMemo(
     () =>
-      entity === 'folder'
-        ? new Set((nodeKinds ?? []).filter((k) => k.archivedAt === null).map((k) => k.id))
+      entity === 'folder' && nodeKinds
+        ? new Set(nodeKinds.filter((k) => k.archivedAt === null).map((k) => k.id))
         : undefined,
     [entity, nodeKinds],
   );

@@ -187,4 +187,36 @@ describe('FolderIndicatorHydratorService.sanitizeKindsForUser (#865)', () => {
       noCfSanitized!.actions?.find((a) => a.id === 'act-closed-ast')?.rules.conditions,
     ).toEqual([]);
   });
+
+  it('hiddenIndicatorIds скрывает показатели folder_tasks для restricted типов в окне фонового пересчёта (#469)', async () => {
+    const RESTRICTED_TYPE = '00000000-0000-4000-8000-000000000601';
+    const IND_TASK = '00000000-0000-4000-8000-000000000602';
+    const kindWithRestrictedTask = {
+      ...makeKind(),
+      indicators: [
+        {
+          id: IND_TASK,
+          name: 'Скрытая сводка',
+          source: { kind: 'folder_tasks', typeIds: [RESTRICTED_TYPE] },
+        },
+      ],
+    } as never;
+    const svc = new FolderIndicatorHydratorService(
+      {
+        stagesByIds: vi.fn(async () => []),
+        isTypeVisibleFor: vi.fn(async () => true),
+        taskVisibilityScope: vi.fn(async () => ({
+          restrictedTypeIds: [RESTRICTED_TYPE],
+          fullAccessTypeIds: [],
+        })),
+      } as never,
+      { findRefs: vi.fn(async () => []) } as never,
+    );
+    const hidden = await svc.hiddenIndicatorIds(makeUser([]), [kindWithRestrictedTask]);
+    expect(hidden.has(IND_TASK)).toBe(true);
+    const hiddenAdmin = await svc.hiddenIndicatorIds(makeUser([Permission.WORKFLOW_MANAGE]), [
+      kindWithRestrictedTask,
+    ]);
+    expect(hiddenAdmin.has(IND_TASK)).toBe(false);
+  });
 });

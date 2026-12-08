@@ -287,7 +287,12 @@ true })` — без всплывающих уведомлений, кэш пра
   - `components/project-type-create-dialog.tsx` и
     `node-kinds/components/node-kind-create-dialog.tsx` — окна создания с
     основой «копия типа / с нуля» (#857): при копии форма/kindIds (или
-    form/capabilities) едут с основы, имя/значок/цвет — из тела. Плитка типа
+    form/indicators/actions) едут с основы, имя/значок/цвет — из тела. Секция
+    «Возможности» (`pulse_row` / `capabilities`) полностью удалена в #469;
+    списки папок в `ProjectViewTab` и `CardSavedViewTab` поддерживают поле
+    `ancestor.<kindId>` («Папка выше: …»), итог «Заполнено» (`filled`),
+    пустое состояние, общие хелперы `shared/views/folder-ancestor-helpers.ts`
+    и выгрузку CSV видимых колонок (`useViewFields`). Плитка типа
     папки — общая `shared/ui/node-kind-icon.tsx` (перенесена из фичи для
     колонки automation, I6).
   - Удалены: `pages/project-schemas-page.tsx`, `project-type-column.tsx`

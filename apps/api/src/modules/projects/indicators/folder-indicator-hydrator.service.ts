@@ -90,7 +90,8 @@ export class FolderIndicatorHydratorService {
     }
 
     // Если у показателя `folder_tasks` задан конкретный список `typeIds`, а ни один из них
-    // пользователю недоступен (`access.view`), скрываем показатель и в строках, и в SQL-итогах.
+    // пользователю недоступен (`access.view` или `taskVisibility: 'restricted'` в окне пересчёта),
+    // скрываем показатель и в строках, и в SQL-итогах.
     if (taskTypeIds.size > 0 && !user.permissions.includes(Permission.WORKFLOW_MANAGE)) {
       if (typeof this.catalog.isTypeVisibleFor !== 'function') {
         for (const kind of kinds) {
@@ -101,10 +102,17 @@ export class FolderIndicatorHydratorService {
           }
         }
       } else {
+        const visScope =
+          typeof this.catalog.taskVisibilityScope === 'function'
+            ? await this.catalog.taskVisibilityScope(user.id)
+            : null;
+        const restrictedSet = new Set(visScope?.restrictedTypeIds ?? []);
         const visibleType = new Map<string, boolean>();
         await Promise.all(
           [...taskTypeIds].map(async (typeId) => {
-            visibleType.set(typeId, await this.catalog.isTypeVisibleFor!(typeId, user.id));
+            const ok =
+              !restrictedSet.has(typeId) && (await this.catalog.isTypeVisibleFor!(typeId, user.id));
+            visibleType.set(typeId, ok);
           }),
         );
         for (const kind of kinds) {

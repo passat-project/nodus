@@ -140,7 +140,6 @@ export async function addKindSlot(
   });
   const config = (kind?.config ?? {}) as {
     form?: { fields?: { fieldId: string; state: string }[] };
-    capabilities?: string[];
   };
   const fields = config.form?.fields ?? [];
   if (fields.some((slot) => slot.fieldId === fieldId)) return;

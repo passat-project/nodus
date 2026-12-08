@@ -30,9 +30,9 @@ export function ancestorFieldSql(ancestorColumn: Prisma.Sql, kindId: string): Fi
   };
 }
 
-/** Выражение ключа сортировки ближайшего предка по дереву проекта (для ORDER BY групп и строк). */
+/** Выражение ключа сортировки ближайшего предка по дереву проекта (`COLLATE "C"` для байтового порядка base62). */
 export function ancestorSortExprSql(ancestorColumn: Prisma.Sql, kindId: string): Prisma.Sql {
-  return Prisma.sql`(${ancestorColumn} -> ${kindId} ->> 'sortKey')`;
+  return Prisma.sql`((${ancestorColumn} -> ${kindId} ->> 'sortKey') COLLATE "C")`;
 }
 
 /** Заполнен ли ближайший предок указанного типа папки. */

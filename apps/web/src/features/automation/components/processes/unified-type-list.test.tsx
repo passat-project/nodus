@@ -69,7 +69,6 @@ const kind = (id: string, name: string, patch: Partial<NodeKind> = {}) =>
     color: 'blue',
     archivedAt: null,
     form: { fields: [] },
-    capabilities: [],
     ...patch,
   }) as unknown as NodeKind;
 

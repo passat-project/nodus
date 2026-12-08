@@ -509,8 +509,9 @@ function fieldFilledExprSql(field: ListField, ctx: ListSqlContext): Prisma.Sql {
     return filledSql(cfId, ctx);
   }
   const sys = fieldSql(field, ctx);
+  // Явный `::text` защищает от `btrim(uuid)` на системных UUID-колонках (`kind`, `stage`, `assignee`, #469).
   return sys.cast === 'text'
-    ? Prisma.sql`(${sys.expr} IS NOT NULL AND btrim(${sys.expr}) <> '')`
+    ? Prisma.sql`(${sys.expr} IS NOT NULL AND btrim((${sys.expr})::text) <> '')`
     : Prisma.sql`(${sys.expr} IS NOT NULL)`;
 }
 
