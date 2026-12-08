@@ -18,15 +18,21 @@ function Harness({
   active: initial = 'main',
   onClose = vi.fn(),
   danger = true,
+  size,
+  contentMode,
 }: {
   active?: string;
   onClose?: () => void;
   danger?: boolean;
+  size?: 'default' | 'wide' | 'fixed';
+  contentMode?: 'scroll' | 'fill';
 }) {
   const [active, setActive] = useState(initial);
   return (
     <SettingsSplitDialog
       title="Настройки типа · Договор"
+      size={size}
+      contentMode={contentMode}
       sectionsLabel={ui.common.sections}
       sections={SECTIONS}
       active={active}
@@ -143,5 +149,16 @@ describe('каркас окна настроек — слева разделы, 
     render(<Harness onClose={onClose} />);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('size=fixed — 48rem и фиксированная высота 46rem; contentMode=fill отдаёт скролл содержимому', () => {
+    render(<Harness size="fixed" contentMode="fill" />);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.className).toContain('h-[min(46rem,92vh)]');
+    expect(dialog.className).toContain('max-w-[min(48rem,calc(100%_-_2rem))]');
+    const panel = screen.getByRole('tabpanel');
+    expect(panel.className).toContain('overflow-hidden');
+    expect(panel.className).not.toContain('overflow-y-auto');
+    expect(panel.firstElementChild?.className).toContain('flex-1');
   });
 });

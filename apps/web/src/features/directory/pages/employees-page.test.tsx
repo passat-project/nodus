@@ -61,7 +61,9 @@ vi.mock('../../../shared/auth-store.js', () => ({
 vi.mock('../components/department-dialog.js', () => ({ DepartmentDialog: () => null }));
 vi.mock('../components/department-panel.js', () => ({ DepartmentPanel: () => null }));
 vi.mock('../components/invite-dialog.js', () => ({ InviteDialog: () => null }));
-vi.mock('../components/positions-panel.js', () => ({ PositionsPanel: () => null }));
+vi.mock('../components/employee-settings-dialog.js', () => ({
+  EmployeeSettingsDialog: () => null,
+}));
 
 afterEach(() => {
   cleanup();

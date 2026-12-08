@@ -117,7 +117,7 @@ vi.mock('../components/structure-header.js', () => ({
   StructureHeader: (props: Record<string, unknown>) => (
     <div data-testid="structure-header">
       <button onClick={() => (props.onInvite as () => void)()}>invite</button>
-      <button onClick={() => (props.onTogglePositions as () => void)()}>positions</button>
+      <button onClick={() => (props.onOpenSettings as () => void)()}>settings</button>
       <button onClick={() => (props.onPickDepartment as (id: string) => void)('bim')}>
         pick-dept
       </button>
@@ -139,8 +139,8 @@ vi.mock('../components/department-action-dialogs.js', () => ({
     return <div data-testid="action-dialogs" />;
   },
 }));
-vi.mock('../components/positions-panel.js', () => ({
-  PositionsPanel: () => <div data-testid="positions-panel" />,
+vi.mock('../components/employee-settings-dialog.js', () => ({
+  EmployeeSettingsDialog: () => <div data-testid="employee-settings" />,
 }));
 vi.mock('../components/department-dialog.js', () => ({
   DepartmentDialog: (props: { open: boolean }) =>
@@ -270,21 +270,24 @@ describe('EmployeesPage: вкладки и структура (#768)', () => {
     expect(screen.getByTestId('dept-panel').textContent).toBe('Компания');
   });
 
-  it('«Должности» подменяют содержимое панели, повторное нажатие возвращает сотрудников', async () => {
+  it('шестерёнка открывает «Настройки сотрудников» поверх панели, панель остаётся', async () => {
     state.view = 'structure';
     render(<EmployeesPage />);
     await waitFor(() => expect(screen.getByTestId('dept-panel')).toBeTruthy());
-
-    fireEvent.click(screen.getByText('positions'));
-    expect(screen.getByTestId('positions-panel')).toBeTruthy();
-    expect(screen.queryByTestId('dept-panel')).toBeNull();
-
-    fireEvent.click(screen.getByText('positions'));
+    fireEvent.click(screen.getByText('settings'));
+    expect(screen.getByTestId('employee-settings')).toBeTruthy();
+    // Окно не подменяет панель отдела — она остаётся за ним.
     expect(screen.getByTestId('dept-panel')).toBeTruthy();
-    expect(screen.queryByTestId('positions-panel')).toBeNull();
+  });
 
-    fireEvent.click(screen.getByText('invite'));
-    expect(screen.getByTestId('invite-dialog')).toBeTruthy();
+  it('переход на «Список» закрывает окно настроек', async () => {
+    state.view = 'structure';
+    const { rerender } = render(<EmployeesPage />);
+    fireEvent.click(screen.getByText('settings'));
+    expect(screen.getByTestId('employee-settings')).toBeTruthy();
+    state.view = undefined;
+    rerender(<EmployeesPage />);
+    await waitFor(() => expect(screen.queryByTestId('employee-settings')).toBeNull());
   });
 
   it('список — дефолт: таблица и «Пригласить» админу', () => {

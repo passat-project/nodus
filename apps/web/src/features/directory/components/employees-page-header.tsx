@@ -22,14 +22,14 @@ export function EmployeesPageHeader({
   staffCount,
   rowWidth,
   canManage,
-  positionsOpen,
+  settingsInPanel,
   roots,
   users,
   toolbar,
   filterDefs,
   defs,
   onInvite,
-  onTogglePositions,
+  onOpenSettings,
   onPickDepartment,
   onPickEmployee,
 }: {
@@ -37,14 +37,15 @@ export function EmployeesPageHeader({
   staffCount: number;
   rowWidth: number;
   canManage: boolean;
-  positionsOpen: boolean;
+  /** Шестерёнка настроек уже в шапке открытой панели отдела. */
+  settingsInPanel: boolean;
   roots: DepartmentNode[];
   users: readonly UserListItem[];
   toolbar: ReturnType<typeof useListToolbar>;
   filterDefs: FilterFieldDef<UserListItem>[];
   defs: DataTableField<UserListItem>[];
   onInvite: () => void;
-  onTogglePositions: () => void;
+  onOpenSettings: () => void;
   onPickDepartment: (id: string) => void;
   onPickEmployee: (user: UserListItem) => void;
 }) {
@@ -56,11 +57,11 @@ export function EmployeesPageHeader({
         staffCount={staffCount}
         rowWidth={rowWidth}
         canManage={canManage}
-        positionsOpen={positionsOpen}
+        settingsInPanel={settingsInPanel}
         roots={roots}
         users={users}
         onInvite={onInvite}
-        onTogglePositions={onTogglePositions}
+        onOpenSettings={onOpenSettings}
         onPickDepartment={onPickDepartment}
         onPickEmployee={onPickEmployee}
       />
