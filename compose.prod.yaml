@@ -54,7 +54,7 @@ services:
 
   postgres:
     build: !reset null
-    image: ${NODUS_REGISTRY:-ghcr.io/passat-project}/nodus-postgres:${NODUS_VERSION:?задайте NODUS_VERSION в .env прода}
+    image: ${NODUS_REGISTRY:-ghcr.io/passat-project}/nodus-postgres:${NODUS_POSTGRES_TAG:?задайте NODUS_POSTGRES_TAG (content-hash образа infra/postgres) в .env прода}
     pull_policy: missing
     # Дефолт Docker /dev/shm = 64 МБ режет параллельные запросы и индексы PG.
     shm_size: ${NODUS_POSTGRES_SHM_SIZE:-1g}
@@ -120,7 +120,7 @@ services:
 
   ocr:
     build: !reset null
-    image: ${NODUS_REGISTRY:-ghcr.io/passat-project}/nodus-ocr:${NODUS_VERSION:?задайте NODUS_VERSION в .env прода}
+    image: ${NODUS_REGISTRY:-ghcr.io/passat-project}/nodus-ocr:${NODUS_OCR_TAG:?задайте NODUS_OCR_TAG (content-hash образа infra/ocr) в .env прода}
     pull_policy: missing
     oom_score_adj: 500
     deploy:

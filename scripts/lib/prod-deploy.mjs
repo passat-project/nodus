@@ -22,18 +22,46 @@ const CORE_HEALTH_CONTAINERS = [
 export function resolveDeployServices(profiles = [], composeProdText) {
   const hasServiceImage = (imageName) =>
     typeof composeProdText !== 'string' || composeProdText.includes(`nodus-${imageName}:`);
+  // Новый compose.prod.yaml (#1324) тегирует инфраструктурные образы
+  // content-hash'ем (`NODUS_POSTGRES_TAG`/`NODUS_OCR_TAG`), а не NODUS_VERSION.
+  const hasInfraTag = (image) =>
+    typeof composeProdText === 'string' &&
+    composeProdText.includes(`NODUS_${image.toUpperCase()}_TAG`);
   const services = [
-    { container: 'nodus_web', image: 'web', composeService: 'web' },
-    { container: 'nodus_api', image: 'api', composeService: 'api' },
-    { container: 'nodus_gateway', image: 'gateway', composeService: 'gateway' },
+    { container: 'nodus_web', image: 'web', composeService: 'web', kind: 'portal' },
+    { container: 'nodus_api', image: 'api', composeService: 'api', kind: 'portal' },
+    { container: 'nodus_gateway', image: 'gateway', composeService: 'gateway', kind: 'portal' },
   ];
   if (hasServiceImage('postgres')) {
-    services.push({ container: 'nodus_postgres', image: 'postgres', composeService: 'postgres' });
+    services.push({
+      container: 'nodus_postgres',
+      image: 'postgres',
+      composeService: 'postgres',
+      kind: 'infra',
+      tagVar: hasInfraTag('postgres') ? 'NODUS_POSTGRES_TAG' : null,
+    });
   }
   if (profiles.includes('ai-ocr') && hasServiceImage('ocr')) {
-    services.push({ container: 'nodus_ocr', image: 'ocr', composeService: 'ocr' });
+    services.push({
+      container: 'nodus_ocr',
+      image: 'ocr',
+      composeService: 'ocr',
+      kind: 'infra',
+      tagVar: hasInfraTag('ocr') ? 'NODUS_OCR_TAG' : null,
+    });
   }
   return services;
+}
+
+/** Рефы образов выкатки: инфраструктурные — по content-hash тегу (#1324),
+ *  портальные (и старые infra-теги до перехода) — по версии релиза. */
+export function resolveServiceRefs({ registry, target, services, infraTags = {} }) {
+  return services.map((service) => ({
+    ...service,
+    ref: `${registry}/nodus-${service.image}:${
+      service.tagVar && infraTags[service.image] ? infraTags[service.image] : target
+    }`,
+  }));
 }
 
 /** Разбор `.env` в объект: `KEY=value`, кавычки снимаются, комментарии пропускаются. */

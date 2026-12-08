@@ -47,15 +47,24 @@
    cd /opt/nodus-repo && node scripts/prod-deploy.mjs --version X.Y.Z --prod-dir /srv/nodus
    ```
    Что происходит: kit `D:\NodusProd\kit\vX.Y.Z` собирается из тега
-   (`git show`, рабочее дерево не трогается) → `NODUS_VERSION` пишется в
-   `.env` → `config --quiet` → `pull web api gateway` → проверка привязки
-   образов к коммиту тега → `up -d` → ожидание `healthy` (до 180 с) →
-   обязательный смок → строка в `deployments.log` с digest. Сборки на хосте
-   нет. Тег на `origin` не должен быть перемещён, а label
-   `org.opencontainers.image.revision` вытянутых образов — совпадать с
-   коммитом тега: kit и образы обязаны быть одной поставкой. Повторная
-   выкатка версии сверяется ещё и с digest первой выкатки
-   (`kit/vX.Y.Z/digests.json`).
+   (`git show`, рабочее дерево не трогается) → `NODUS_VERSION` и
+   content-hash-теги инфраструктуры `NODUS_POSTGRES_TAG`/`NODUS_OCR_TAG`
+   пишутся в `.env` → `config --quiet` → `pull web api gateway postgres
+   [ocr]` (инфраструктура — по content-hash-тегу) → проверка привязки
+   образов портала к коммиту тега и `org.nodus.infra.contentHash` у
+   postgres/ocr → `up -d` → ожидание `healthy` (до 180 с) → обязательный
+   смок → строка в `deployments.log` с digest. Сборки на хосте нет. Тег на
+   `origin` не должен быть перемещён, а label
+   `org.opencontainers.image.revision` вытянутых образов портала — совпадать
+   с коммитом тега: kit и образы обязаны быть одной поставкой. У
+   инфраструктурных образов проверяется `org.nodus.infra.contentHash`,
+   потому что их тег не равен версии портала. Повторная выкатка версии
+   сверяется ещё и с digest первой выкатки (`kit/vX.Y.Z/digests.json`).
+   Если `infra/postgres` и `infra/ocr` не менялись, content-hash-теги
+   совпадают с прошлым релизом, и `docker compose up -d` НЕ пересоздаёт
+   `nodus_postgres`/`nodus_ocr` — простой сокращается до переключения
+   web/api/gateway. Ручная правка `NODUS_POSTGRES_TAG`/`NODUS_OCR_TAG` в
+   `.env` запрещена: их пишет `prod-deploy.mjs` из тега.
 4. Дождаться итога смока в выводе. Красный смок = выкатка не принята, скрипт
    печатает команду отката.
 5. Бэкфилл поисковой проекции (#952) — один раз после выкатки выпуска с

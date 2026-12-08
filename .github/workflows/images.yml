@@ -5,6 +5,10 @@ name: images
 # на хосте — так конфиг прода перестаёт зависеть от того, из какого каталога
 # его запустили (#560, #561). Перезапись опубликованной версии запрещена:
 # тег версии — неизменяемая ссылка на конкретную сборку.
+#
+# Инфраструктурные образы (postgres, ocr, #1324) тегируются content-hash'ем
+# каталога infra/<svc>, а не версией портала: два релиза без изменения
+# Dockerfile дают один тег, и compose не пересоздаёт postgres/ocr.
 
 on:
   push:
@@ -33,18 +37,25 @@ jobs:
       matrix:
         include:
           - svc: web
+            kind: portal
             context: .
             dockerfile: apps/web/Dockerfile
           - svc: api
+            kind: portal
             context: .
             dockerfile: apps/api/Dockerfile
           - svc: gateway
+            kind: portal
             context: .
             dockerfile: apps/gateway/Dockerfile
           - svc: ocr
+            kind: infra
+            infra_dir: infra/ocr
             context: ./infra/ocr
             dockerfile: ./infra/ocr/Dockerfile
           - svc: postgres
+            kind: infra
+            infra_dir: infra/postgres
             context: ./infra/postgres
             dockerfile: ./infra/postgres/Dockerfile
     steps:
@@ -60,6 +71,9 @@ jobs:
         id: meta
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
+          SVC: ${{ matrix.svc }}
+          KIND: ${{ matrix.kind }}
+          INFRA_DIR: ${{ matrix.infra_dir }}
         run: |
           # Ручной запуск принимает свободную строку: без проверки в registry
           # уехал бы «:main» и инвариант «тег образа = выпущенный git-тег» размылся.
@@ -72,15 +86,26 @@ jobs:
             echo "::error::коммит тега $TAG не на main — выпускные образы только с main"
             exit 1
           fi
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
-          echo "short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          VERSION="${TAG#v}"
+          SHORT="$(git rev-parse --short HEAD)"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "short=${SHORT}" >> "$GITHUB_OUTPUT"
           echo "rev=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [ "$KIND" = "infra" ]; then
+            IMAGE_TAG="$(node scripts/infra-image-tag.mjs --tree HEAD --dir "$INFRA_DIR")"
+          else
+            IMAGE_TAG="$VERSION"
+            echo "sha_tag=ghcr.io/passat-project/nodus-${SVC}:sha-${SHORT}" >> "$GITHUB_OUTPUT"
+          fi
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
 
       # Оверлей проверяется до сборки: сломанный compose.prod.yaml должен
       # падать здесь, а не на проде в момент выкатки.
       - name: Проверка прод-оверлея
         env:
           NODUS_VERSION: ${{ steps.meta.outputs.version }}
+          NODUS_POSTGRES_TAG: infra-ci-postgres
+          NODUS_OCR_TAG: infra-ci-ocr
           NODUS_DESKTOP_DIR: /tmp/desktop
           POSTGRES_USER: check
           POSTGRES_PASSWORD: check
@@ -103,35 +128,70 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Неизменяемость: версия уже опубликована — стоп. Иначе «та же версия»
-      # в проде может оказаться другой сборкой.
-      - name: Запрет перезаписи версии
+      # Неизменяемость: версия портала уже опубликована — стоп. Для infra
+      # content-hash уже опубликован — сборка не нужна, тег и образ не меняются.
+      - name: Проверка тега в registry
+        id: registry
         env:
           SVC: ${{ matrix.svc }}
-          VERSION: ${{ steps.meta.outputs.version }}
+          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
+          KIND: ${{ matrix.kind }}
         run: |
-          if docker manifest inspect "ghcr.io/passat-project/nodus-${SVC}:${VERSION}" >/dev/null 2>&1; then
-            echo "::error::версия ${VERSION} уже опубликована — поднимите версию выпуска"
-            exit 1
+          IMAGE="ghcr.io/passat-project/nodus-${SVC}:${IMAGE_TAG}"
+          if docker manifest inspect "$IMAGE" >/dev/null 2>&1; then
+            if [ "$KIND" = "infra" ]; then
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              echo "nodus-${SVC}:${IMAGE_TAG} уже в registry — content-hash не изменился, сборка пропущена" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::версия ${IMAGE_TAG} уже опубликована — поднимите версию выпуска"
+              exit 1
+            fi
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Сборка и публикация
+      - name: Сборка и публикация (портал)
         id: build
+        if: matrix.kind == 'portal' && steps.registry.outputs.exists != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
           push: true
           tags: |
-            ghcr.io/passat-project/nodus-${{ matrix.svc }}:${{ steps.meta.outputs.version }}
-            ghcr.io/passat-project/nodus-${{ matrix.svc }}:sha-${{ steps.meta.outputs.short }}
+            ghcr.io/passat-project/nodus-${{ matrix.svc }}:${{ steps.meta.outputs.image_tag }}
+            ${{ steps.meta.outputs.sha_tag }}
           labels: |
             org.opencontainers.image.source=https://github.com/passat-project/nodus
-            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
+            org.opencontainers.image.version=${{ steps.meta.outputs.image_tag }}
             org.opencontainers.image.revision=${{ steps.meta.outputs.rev }}
           cache-from: type=gha,scope=${{ matrix.svc }}
           cache-to: type=gha,mode=max,scope=${{ matrix.svc }}
 
-      - name: Digest в summary
+      - name: Сборка и публикация (инфраструктура)
+        id: build_infra
+        if: matrix.kind == 'infra' && steps.registry.outputs.exists != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: |
+            ghcr.io/passat-project/nodus-${{ matrix.svc }}:${{ steps.meta.outputs.image_tag }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/passat-project/nodus
+            org.opencontainers.image.version=${{ steps.meta.outputs.image_tag }}
+            org.opencontainers.image.revision=${{ steps.meta.outputs.rev }}
+            org.nodus.infra.contentHash=${{ steps.meta.outputs.image_tag }}
+          cache-from: type=gha,scope=${{ matrix.svc }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.svc }}
+
+      - name: Digest в summary (портал)
+        if: matrix.kind == 'portal'
         run: |
-          echo "nodus-${{ matrix.svc }}:${{ steps.meta.outputs.version }} ${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "nodus-${{ matrix.svc }}:${{ steps.meta.outputs.image_tag }} ${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Digest в summary (инфраструктура)
+        if: matrix.kind == 'infra' && steps.registry.outputs.exists != 'true'
+        run: |
+          echo "nodus-${{ matrix.svc }}:${{ steps.meta.outputs.image_tag }} ${{ steps.build_infra.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"

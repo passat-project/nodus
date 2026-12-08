@@ -121,20 +121,16 @@ export function imageLabel(ref, name) {
   }).trim();
 }
 
-/** RepoDigest трёх образов версии: `{ web, api, gateway }` (для журнала и сверки). */
+/** RepoDigest образов версии: `{ web, api, gateway, ... }` (для журнала и сверки). */
 export function repoDigests(registry, target, services) {
   const out = {};
-  for (const { image } of services) {
+  for (const service of services) {
+    const { image } = service;
+    const ref = service.ref ?? `${registry}/nodus-${image}:${target}`;
     try {
       out[image] = execFileSync(
         'docker',
-        [
-          'image',
-          'inspect',
-          `${registry}/nodus-${image}:${target}`,
-          '--format',
-          '{{index .RepoDigests 0}}',
-        ],
+        ['image', 'inspect', ref, '--format', '{{index .RepoDigests 0}}'],
         { encoding: 'utf8', env: sanitizeEnv() },
       ).trim();
     } catch {
