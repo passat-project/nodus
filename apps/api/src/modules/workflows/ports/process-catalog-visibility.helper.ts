@@ -1,0 +1,101 @@
+import {
+  hasUnrestrictedTaskTypeAccess,
+  isTypeVisible,
+  normalizeTypeConfig,
+  taskVisibilityOf,
+} from '@nodus/contracts';
+
+import type { RoleMembershipReader } from '../../../core/ports/role-membership.port.js';
+import type { ProcessTypesRepository } from '../types/process-types.repository.js';
+import { typeSubjectOf } from '../types/type-subject.js';
+import type { WorkflowRepository } from '../workflow/workflow.repository.js';
+import type { TaskTypeVisibilityScope } from './process-catalog-reader.port.js';
+
+/**
+ * Хелперы видимости типов задач и разрешения стадий в типы для `ProcessCatalogReaderProvider`
+ * (#437, #469): вынесено для соблюдения I5 и единой точки расчёта `restricted` / `access.view`.
+ */
+
+/** Срез видимости задач по типам (включая архивные — архивация не раскрывает приватные задачи). */
+export async function computeTaskVisibilityScope(
+  types: ProcessTypesRepository,
+  membership: RoleMembershipReader,
+  userId: string,
+): Promise<TaskTypeVisibilityScope> {
+  const rows = await types.list('include', 'task');
+  const restricted = rows.filter(
+    (row) => taskVisibilityOf(normalizeTypeConfig(row.config).access).mode === 'restricted',
+  );
+  if (restricted.length === 0) {
+    return { restrictedTypeIds: [], allowedRestrictedTypeIds: [] };
+  }
+  const subject = await typeSubjectOf(membership, userId);
+  const restrictedTypeIds: string[] = [];
+  const allowedRestrictedTypeIds: string[] = [];
+  for (const row of restricted) {
+    const config = normalizeTypeConfig(row.config);
+    if (hasUnrestrictedTaskTypeAccess({ config }, subject)) {
+      allowedRestrictedTypeIds.push(row.id);
+    } else {
+      restrictedTypeIds.push(row.id);
+    }
+  }
+  return { restrictedTypeIds, allowedRestrictedTypeIds };
+}
+
+/** Все типы задач (включая архивные) с `taskVisibility: 'restricted'` (#437). */
+export async function listRestrictedTaskTypeIds(types: ProcessTypesRepository): Promise<string[]> {
+  const rows = await types.list('include', 'task');
+  return rows
+    .filter((row) => taskVisibilityOf(normalizeTypeConfig(row.config).access).mode === 'restricted')
+    .map((row) => row.id);
+}
+
+/** Все типы задач (включая архивные) с ограниченной видимостью или непустым `access.view` (#469). */
+export async function listNonPublicTaskTypeIds(types: ProcessTypesRepository): Promise<string[]> {
+  const rows = await types.list('include', 'task');
+  return rows
+    .filter((row) => {
+      const access = normalizeTypeConfig(row.config).access;
+      return taskVisibilityOf(access).mode === 'restricted' || access.view !== null;
+    })
+    .map((row) => row.id);
+}
+
+/** Виден ли живой тип процесса пользователю по `config.access.view` (#432/#437). */
+export async function checkTypeVisibleFor(
+  types: ProcessTypesRepository,
+  membership: RoleMembershipReader,
+  typeId: string,
+  userId: string,
+): Promise<boolean> {
+  const row = await types.findById(typeId);
+  if (!row || row.archivedAt) return false;
+  const subject = await typeSubjectOf(membership, userId);
+  return isTypeVisible(
+    { config: normalizeTypeConfig(row.config), creatable: row.creatable },
+    subject,
+  );
+}
+
+/** Сопоставление id стадий задач с id их типов процессов (включая архивные, #469). */
+export async function mapTaskTypeIdsByStageIds(
+  types: ProcessTypesRepository,
+  workflows: WorkflowRepository,
+  stageIds: readonly string[],
+): Promise<Map<string, string>> {
+  const unique = [...new Set(stageIds)];
+  if (unique.length === 0) return new Map();
+  const [stages, wfByType] = await Promise.all([
+    workflows.stagesByIds(unique),
+    types.workflowMap(),
+  ]);
+  const typeByWf = new Map<string, string>();
+  for (const [typeId, workflowId] of wfByType) typeByWf.set(workflowId, typeId);
+  const result = new Map<string, string>();
+  for (const stage of stages) {
+    const typeId = typeByWf.get(stage.workflowId);
+    if (typeId) result.set(stage.id, typeId);
+  }
+  return result;
+}

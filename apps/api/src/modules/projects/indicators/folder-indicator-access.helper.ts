@@ -6,38 +6,124 @@ import {
   collectWhereIndicatorIds,
   refFieldIdOfSubject,
 } from '../../../core/lists/registry-ast.helper.js';
+import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
+
+/** Ссылки показателя `folder_tasks` на типы и стадии задач. */
+export interface FolderTaskIndicatorEntry {
+  indId: string;
+  typeIds: string[];
+  stageIds: string[];
+}
+
+/** Минимальный набор методов каталога для fail-closed проверки показателей `folder_tasks`. */
+export type FolderTaskCatalogPort = Pick<
+  ProcessCatalogReader,
+  'isTypeVisibleFor' | 'taskVisibilityScope' | 'taskTypeIdsByStageIds'
+>;
+
+/**
+ * Единая fail-closed проверка доступа пользователя к набору показателей `folder_tasks` (#469).
+ * Используется и на чтении (`FolderIndicatorHydratorService.hiddenIndicatorIds`), и на записи
+ * (`assertNodeKindRegistriesAllowed`): возвращает id показателей, ссылающихся хотя бы на один
+ * закрытый/restricted тип задачи, неизвестную стадию, либо все показатели при недоступном порте.
+ */
+export async function findForbiddenFolderTaskIndicatorIds(
+  entries: readonly FolderTaskIndicatorEntry[],
+  catalog: FolderTaskCatalogPort | undefined,
+  userId: string,
+): Promise<Set<string>> {
+  const forbidden = new Set<string>();
+  if (entries.length === 0) return forbidden;
+  const allTypeIds = new Set<string>();
+  const allStageIds = new Set<string>();
+  for (const entry of entries) {
+    for (const tid of entry.typeIds) allTypeIds.add(tid);
+    for (const sid of entry.stageIds) allStageIds.add(sid);
+  }
+  const stageToType = new Map<string, string>();
+  if (allStageIds.size > 0) {
+    if (typeof catalog?.taskTypeIdsByStageIds !== 'function') {
+      for (const entry of entries) {
+        if (entry.stageIds.length > 0) forbidden.add(entry.indId);
+      }
+    } else {
+      const resolved = await catalog.taskTypeIdsByStageIds([...allStageIds]);
+      for (const [sid, tid] of resolved) {
+        stageToType.set(sid, tid);
+        allTypeIds.add(tid);
+      }
+      for (const entry of entries) {
+        if (entry.stageIds.some((sid) => !stageToType.has(sid))) forbidden.add(entry.indId);
+      }
+    }
+  }
+  if (allTypeIds.size === 0) return forbidden;
+  if (
+    typeof catalog?.isTypeVisibleFor !== 'function' ||
+    typeof catalog?.taskVisibilityScope !== 'function'
+  ) {
+    for (const entry of entries) forbidden.add(entry.indId);
+    return forbidden;
+  }
+  const visScope = await catalog.taskVisibilityScope(userId);
+  const restrictedSet = new Set(visScope.restrictedTypeIds);
+  const visibleType = new Map<string, boolean>();
+  await Promise.all(
+    [...allTypeIds].map(async (typeId) => {
+      const ok = !restrictedSet.has(typeId) && (await catalog.isTypeVisibleFor!(typeId, userId));
+      visibleType.set(typeId, ok);
+    }),
+  );
+  for (const entry of entries) {
+    const resolvedStageTypes = entry.stageIds
+      .map((sid) => stageToType.get(sid))
+      .filter((tid): tid is string => Boolean(tid));
+    const typesToCheck = [...entry.typeIds, ...resolvedStageTypes];
+    if (typesToCheck.some((tid) => visibleType.get(tid) !== true)) {
+      forbidden.add(entry.indId);
+    }
+  }
+  return forbidden;
+}
 
 /**
  * Вспомогательные функции проверки прав доступа к показателям и действиям видов папок (#865, #469):
  * маскирование защищённых правил и извлечение ссылок на реестры, шаблоны, показатели и типы задач.
  */
 
-/** Собирает все UUID типов задач из списка предикатов `type_is` / `type_in`. */
-function collectPredicateTaskTypeIds(
+/** Собирает все UUID типов и стадий задач из списка предикатов `type_is` / `type_in` / `stage_is`. */
+function collectPredicateTaskRefs(
   predicates: readonly ConditionPredicate[] | undefined,
-  out: Set<string>,
+  typeIds: Set<string>,
+  stageIds: Set<string>,
 ): void {
   if (!predicates) return;
   for (const pred of predicates) {
-    if (pred.kind === 'type_is') out.add(pred.typeId);
+    if (pred.kind === 'type_is') typeIds.add(pred.typeId);
     else if (pred.kind === 'type_in') {
-      for (const typeId of pred.typeIds) out.add(typeId);
+      for (const typeId of pred.typeIds) typeIds.add(typeId);
+    } else if (pred.kind === 'stage_is') {
+      stageIds.add(pred.stageId);
     }
   }
 }
 
 /**
- * Извлекает все UUID типов задач, на которые ссылается показатель `folder_tasks`:
+ * Извлекает все UUID типов и стадий задач, на которые ссылается показатель `folder_tasks`:
  * из `source.typeIds`, предикатов `where` и `aggregate.match` (`ratio`/`all`).
  */
-export function collectIndicatorTaskTypeIds(ind: FolderIndicatorDef): string[] {
-  if (ind.source.kind !== 'folder_tasks') return [];
-  const ids = new Set<string>(ind.source.typeIds);
-  collectPredicateTaskTypeIds(ind.where, ids);
+export function collectIndicatorTaskRefs(ind: FolderIndicatorDef): {
+  typeIds: string[];
+  stageIds: string[];
+} {
+  if (ind.source.kind !== 'folder_tasks') return { typeIds: [], stageIds: [] };
+  const typeIds = new Set<string>(ind.source.typeIds);
+  const stageIds = new Set<string>();
+  collectPredicateTaskRefs(ind.where, typeIds, stageIds);
   if (ind.kind === 'summary' && 'match' in ind.aggregate) {
-    collectPredicateTaskTypeIds(ind.aggregate.match, ids);
+    collectPredicateTaskRefs(ind.aggregate.match, typeIds, stageIds);
   }
-  return [...ids];
+  return { typeIds: [...typeIds], stageIds: [...stageIds] };
 }
 
 /** Возвращает безопасную проекцию действия вида папки без чувствительных правил и формы. */

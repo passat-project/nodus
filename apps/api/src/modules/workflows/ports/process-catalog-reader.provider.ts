@@ -1,10 +1,7 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import {
   ErrorCode,
-  hasUnrestrictedTaskTypeAccess,
-  isTypeVisible,
   normalizeTypeConfig,
-  taskVisibilityOf,
   typeAccessFor,
   type ProcessCategory,
   type ProcessType,
@@ -36,6 +33,13 @@ import { processTypeDto } from '../types/process-type.mapper.js';
 import { ProcessTypesRepository } from '../types/process-types.repository.js';
 import { typeSubjectOf } from '../types/type-subject.js';
 import { parseReadOnlyFields, WorkflowRepository } from '../workflow/workflow.repository.js';
+import {
+  checkTypeVisibleFor,
+  computeTaskVisibilityScope,
+  listNonPublicTaskTypeIds,
+  listRestrictedTaskTypeIds,
+  mapTaskTypeIdsByStageIds,
+} from './process-catalog-visibility.helper.js';
 import type {
   CatalogStage,
   CatalogStageFlag,
@@ -234,61 +238,29 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
     }));
   }
 
-  /** Срез видимости задач по типам (#437, ADR-0042 п.11): читаем все типы
-   *  категории `task` (включая архивные — архивация типа не должна раскрывать
-   *  старые приватные задачи посторонним). */
-  async taskVisibilityScope(userId: string): Promise<TaskTypeVisibilityScope> {
-    const types = await this.types.list('include', 'task');
-    const restricted = types.filter(
-      (row) => taskVisibilityOf(normalizeTypeConfig(row.config).access).mode === 'restricted',
-    );
-    if (restricted.length === 0) {
-      return { restrictedTypeIds: [], allowedRestrictedTypeIds: [] };
-    }
-    const subject = await typeSubjectOf(this.membership, userId);
-    const restrictedTypeIds: string[] = [];
-    const allowedRestrictedTypeIds: string[] = [];
-    for (const row of restricted) {
-      const config = normalizeTypeConfig(row.config);
-      if (hasUnrestrictedTaskTypeAccess({ config }, subject)) {
-        allowedRestrictedTypeIds.push(row.id);
-      } else {
-        restrictedTypeIds.push(row.id);
-      }
-    }
-    return { restrictedTypeIds, allowedRestrictedTypeIds };
+  /** Срез видимости задач по типам (#437, ADR-0042 п.11). */
+  taskVisibilityScope(userId: string): Promise<TaskTypeVisibilityScope> {
+    return computeTaskVisibilityScope(this.types, this.membership, userId);
   }
 
   /** Все типы задач (включая архивные) с ограниченной видимостью (#437). */
-  async restrictedTaskTypeIds(): Promise<string[]> {
-    const types = await this.types.list('include', 'task');
-    return types
-      .filter(
-        (row) => taskVisibilityOf(normalizeTypeConfig(row.config).access).mode === 'restricted',
-      )
-      .map((row) => row.id);
+  restrictedTaskTypeIds(): Promise<string[]> {
+    return listRestrictedTaskTypeIds(this.types);
   }
 
-  /** Типы задач, не открытые всем сотрудникам (`taskVisibility: 'restricted'` или непустой `access.view`, #469). */
-  async nonPublicTaskTypeIds(): Promise<string[]> {
-    const types = await this.types.list('include', 'task');
-    return types
-      .filter((row) => {
-        const access = normalizeTypeConfig(row.config).access;
-        return taskVisibilityOf(access).mode === 'restricted' || access.view !== null;
-      })
-      .map((row) => row.id);
+  /** Типы задач, не открытые всем сотрудникам (`restricted` или `access.view`, #469). */
+  nonPublicTaskTypeIds(): Promise<string[]> {
+    return listNonPublicTaskTypeIds(this.types);
   }
 
   /** Виден ли тип процесса пользователю по `config.access.view` (#432/#437). */
-  async isTypeVisibleFor(typeId: string, userId: string): Promise<boolean> {
-    const row = await this.types.findById(typeId);
-    if (!row || row.archivedAt) return false;
-    const subject = await typeSubjectOf(this.membership, userId);
-    return isTypeVisible(
-      { config: normalizeTypeConfig(row.config), creatable: row.creatable },
-      subject,
-    );
+  isTypeVisibleFor(typeId: string, userId: string): Promise<boolean> {
+    return checkTypeVisibleFor(this.types, this.membership, typeId, userId);
+  }
+
+  /** Сопоставление id стадий задач с id их типов процессов (включая архивные, #469). */
+  taskTypeIdsByStageIds(stageIds: readonly string[]): Promise<Map<string, string>> {
+    return mapTaskTypeIdsByStageIds(this.types, this.workflows, stageIds);
   }
 
   /** Проверяет доступ редактора (без `workflow.manage`) к шаблону задачи в `create_tasks`. */

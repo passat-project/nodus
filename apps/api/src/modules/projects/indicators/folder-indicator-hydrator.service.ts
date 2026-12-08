@@ -24,9 +24,11 @@ import {
   type UserProfileReader,
 } from '../../../core/ports/user-profile.port.js';
 import {
-  collectIndicatorTaskTypeIds,
+  collectIndicatorTaskRefs,
   extractActionRegistryRefs,
+  findForbiddenFolderTaskIndicatorIds,
   maskFolderAction,
+  type FolderTaskIndicatorEntry,
 } from './folder-indicator-access.helper.js';
 import { parseStoredIndicatorValues } from './folder-indicator-recalc.service.js';
 
@@ -56,15 +58,14 @@ export class FolderIndicatorHydratorService {
   async hiddenIndicatorIds(user: AuthUser, kinds: readonly NodeKind[]): Promise<Set<string>> {
     const hidden = new Set<string>();
     const registryIds = new Set<string>();
-    const taskTypeIds = new Set<string>();
-    const indicatorTaskTypes = new Map<string, string[]>();
+    // Храним ссылки по парам `(indId, refs)` без перезаписи Map по `ind.id` между разными `NodeKind`.
+    const taskIndicatorEntries: FolderTaskIndicatorEntry[] = [];
     for (const kind of kinds) {
       for (const ind of kind.indicators ?? []) {
         if (ind.source.kind === 'registry_rows') registryIds.add(ind.source.registryId);
-        const typeIds = collectIndicatorTaskTypeIds(ind);
-        if (typeIds.length > 0) {
-          indicatorTaskTypes.set(ind.id, typeIds);
-          for (const typeId of typeIds) taskTypeIds.add(typeId);
+        const refs = collectIndicatorTaskRefs(ind);
+        if (refs.typeIds.length > 0 || refs.stageIds.length > 0) {
+          taskIndicatorEntries.push({ indId: ind.id, ...refs });
         }
       }
     }
@@ -96,32 +97,14 @@ export class FolderIndicatorHydratorService {
       }
     }
 
-    // Если показатель `folder_tasks` ссылается хотя бы на один недоступный пользователю тип
-    // (`access.view` или `taskVisibility: 'restricted'` в `source.typeIds`, `where` или
-    // `aggregate.match`), скрываем показатель симметрично write-проверке (fail-closed, #469).
-    if (taskTypeIds.size > 0 && !user.permissions.includes(Permission.WORKFLOW_MANAGE)) {
-      if (
-        typeof this.catalog.isTypeVisibleFor !== 'function' ||
-        typeof this.catalog.taskVisibilityScope !== 'function'
-      ) {
-        for (const indId of indicatorTaskTypes.keys()) hidden.add(indId);
-      } else {
-        const visScope = await this.catalog.taskVisibilityScope(user.id);
-        const restrictedSet = new Set(visScope.restrictedTypeIds);
-        const visibleType = new Map<string, boolean>();
-        await Promise.all(
-          [...taskTypeIds].map(async (typeId) => {
-            const ok =
-              !restrictedSet.has(typeId) && (await this.catalog.isTypeVisibleFor!(typeId, user.id));
-            visibleType.set(typeId, ok);
-          }),
-        );
-        for (const [indId, typeIds] of indicatorTaskTypes.entries()) {
-          if (typeIds.some((tid) => visibleType.get(tid) === false)) {
-            hidden.add(indId);
-          }
-        }
-      }
+    // Симметричная write-проверке fail-closed маскировка показателей `folder_tasks` (#469).
+    if (taskIndicatorEntries.length > 0 && !user.permissions.includes(Permission.WORKFLOW_MANAGE)) {
+      const forbidden = await findForbiddenFolderTaskIndicatorIds(
+        taskIndicatorEntries,
+        this.catalog,
+        user.id,
+      );
+      for (const indId of forbidden) hidden.add(indId);
     }
     return hidden;
   }

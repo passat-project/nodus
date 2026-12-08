@@ -114,8 +114,11 @@ export interface ProcessCatalogReader {
   /** Все типы задач (включая архивные) с ограниченной видимостью ИЛИ ограниченным `access.view` (#469). */
   nonPublicTaskTypeIds?(): Promise<string[]>;
 
-  /** Виден ли тип процесса пользователю по настройке `config.access.view` (#432/#437). */
+  /** Виден ли тип процесса пользователю по `config.access.view` (#432/#437). */
   isTypeVisibleFor?(typeId: string, userId: string): Promise<boolean>;
+
+  /** Сопоставление id стадий задач с id их типов процессов (включая архивные, #469). */
+  taskTypeIdsByStageIds?(stageIds: readonly string[]): Promise<Map<string, string>>;
 
   /** Доступен ли шаблон задачи редактору (без `workflow.manage`: `view`+`create` на тип + реестры в формулах). */
   canUseTaskTemplate?(

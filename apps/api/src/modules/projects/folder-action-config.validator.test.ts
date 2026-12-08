@@ -229,6 +229,56 @@ describe('assertNodeKindRegistriesAllowed (#865)', () => {
       ),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
 
+    // Закрытый/неизвестный `stage_is` и отсутствие `taskTypeIdsByStageIds` блокируются fail-closed.
+    const CLOSED_STAGE = '00000000-0000-4000-8000-000000000791';
+    const UNKNOWN_STAGE = '00000000-0000-4000-8000-000000000792';
+    const stageCatalog = {
+      ...catalog,
+      taskTypeIdsByStageIds: vi.fn(async () => new Map([[CLOSED_STAGE, CLOSED_TYPE]])),
+    };
+    const stageInd = [
+      {
+        id: 'ind-t5',
+        kind: 'summary',
+        source: { kind: 'folder_tasks', typeIds: [] },
+        where: [{ kind: 'stage_is', stageId: CLOSED_STAGE }],
+        aggregate: { fn: 'count' },
+      },
+    ];
+    await expect(
+      assertNodeKindRegistriesAllowed(
+        registries,
+        TX,
+        { indicators: stageInd as never, catalog: stageCatalog as never },
+        editor,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    const unknownStageInd = [
+      {
+        id: 'ind-t6',
+        kind: 'summary',
+        source: { kind: 'folder_tasks', typeIds: [] },
+        where: [{ kind: 'stage_is', stageId: UNKNOWN_STAGE }],
+        aggregate: { fn: 'count' },
+      },
+    ];
+    await expect(
+      assertNodeKindRegistriesAllowed(
+        registries,
+        TX,
+        { indicators: unknownStageInd as never, catalog: stageCatalog as never },
+        editor,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    await expect(
+      assertNodeKindRegistriesAllowed(
+        registries,
+        TX,
+        { indicators: stageInd as never, catalog: catalog as never },
+        editor,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
     const admin = { id: 'u2', permissions: [Permission.WORKFLOW_MANAGE] };
     await expect(
       assertNodeKindRegistriesAllowed(
