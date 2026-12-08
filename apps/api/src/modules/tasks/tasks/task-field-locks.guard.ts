@@ -142,7 +142,11 @@ export function assertInitialStageReadOnlyFields(
   check('plannedMinutes', input.plannedMinutes !== undefined && input.plannedMinutes !== null);
   check('assignee', input.assigneeId !== undefined);
   check('project', input.projectId !== undefined && input.projectId !== null);
-  check('node', input.nodeId !== undefined && input.nodeId !== null);
+  // Ключ `node` отдельно не входит в `LOCKABLE_SYSTEM_KEYS` — привязка к папке защищается под `'project'`
+  // (и не ослабляется пресетом проекта, т.к. пресета папки в форме создания нет).
+  if (input.nodeId !== undefined && input.nodeId !== null && blockedSet.has('project')) {
+    if (!blocked.includes('project')) blocked.push('project');
+  }
   check('coexecutors', Boolean(input.coexecutorIds?.length));
   check('observers', Boolean(input.observerIds?.length));
   for (const [fieldId, val] of Object.entries(input.customFields ?? {})) {

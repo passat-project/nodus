@@ -298,7 +298,7 @@ export function useProjectTypeSchemeLayer({
     extraProblems,
     dirty,
     saving: updateType.isPending,
-    inspector: (
+    inspector: selected ? (
       <SchemeLayerInspector
         selected={selected}
         scheme={effectiveScheme}
@@ -314,7 +314,7 @@ export function useProjectTypeSchemeLayer({
         onOpenTaskType={openTaskType}
         onClose={() => setSelected(null)}
       />
-    ),
+    ) : null,
     renderTransitionExtra,
     onSaveSchemeOnly: () => saveScheme(),
     onSaveAfterPublish: (result?: PublishWorkflowResult) => saveScheme(result),

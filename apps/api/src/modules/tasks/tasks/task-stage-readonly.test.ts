@@ -140,5 +140,28 @@ describe('assertStageReadOnlyFields (#557) и taskStagesWhere (#438)', () => {
         }),
       ),
     ).not.toThrow();
+    // При блокировке `'project'` передача `nodeId` отклоняется даже при пресете `'project'`.
+    expect(() =>
+      assertInitialStageReadOnlyFields(
+        ['project'],
+        { title: 'Подзадача', nodeId: '55700000-0000-4000-8000-000000000099' },
+        creationFormSchema.parse({
+          fields: [
+            {
+              key: 'project',
+              label: 'Проект',
+              required: false,
+              preset: '55700000-0000-4000-8000-000000000010',
+            },
+          ],
+          chips: [],
+        }),
+      ),
+    ).toThrowError(
+      expect.objectContaining({
+        code: ErrorCode.STAGE_FIELD_READ_ONLY,
+        details: { fields: ['project'] },
+      }),
+    );
   });
 });
