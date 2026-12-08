@@ -162,20 +162,13 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
       }
       const allFieldDefs = this.customFields ? await this.customFields.definitions({}, tx) : [];
       const fieldNumbers = new Map(allFieldDefs.map((d) => [d.id, d.number] as const));
-      const baseRefs = buildRuntimeCatalogRefs({
-        tx,
-        repo: this.repo,
-        dictionaries: this.dictionaries,
-        workflowCode: '',
-        stages: new Map(),
-        transitions: new Map(),
-        templates: templateIds,
+      const baseRefs = this.refsOf(tx, '', new Map(), new Map(), {
         types: typeIds,
+        templates: templateIds,
         fieldNumbers,
       });
       for (const { type: typeDef, workflow: workflowDef } of CATALOG_PROCESS_TYPES) {
         const typeId = typeIds.get(typeDef.code);
-        // Тип пропущен (имя занято, #467) — маршрут ему тоже не нужен.
         if (!typeId) continue;
         const workflow = await this.repo.ensureWorkflow(tx, {
           code: workflowDef.code,
@@ -206,6 +199,7 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
         CATALOG_PROJECT_WORKFLOW_PATCHES,
         baseRefs,
         this.logger,
+        this.eventBus,
       );
       await seedCatalogProjectTypes(
         tx,
@@ -216,6 +210,25 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
       );
     });
     this.logger.info('workflows: системный каталог маршрутов на месте');
+  }
+
+  /** Сборка `CatalogRefs` для текущего или общего контекста бутстрапа. */
+  private refsOf(
+    tx: TransactionClient,
+    workflowCode: string,
+    stages: ReadonlyMap<string, string>,
+    transitions: ReadonlyMap<string, string>,
+    ids: CatalogIds,
+  ) {
+    return buildRuntimeCatalogRefs({
+      tx,
+      repo: this.repo,
+      dictionaries: this.dictionaries,
+      workflowCode,
+      stages,
+      transitions,
+      ...ids,
+    });
   }
 
   /** Применение ревизии каталога к типу и маршруту (если не настроено). */
@@ -237,17 +250,7 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     if (workflow.catalogRevision >= def.revision) return;
 
     const { name, icon, color, description, sortOrder } = type.def;
-    const typeRefs = buildRuntimeCatalogRefs({
-      tx,
-      repo: this.repo,
-      dictionaries: this.dictionaries,
-      workflowCode: def.code,
-      stages: new Map(),
-      transitions: new Map(),
-      templates: ids.templates,
-      types: ids.types,
-      fieldNumbers: ids.fieldNumbers,
-    });
+    const typeRefs = this.refsOf(tx, def.code, new Map(), new Map(), ids);
     // Привязки атрибутов сеются только внутри `seedOnce` (ADR-0021 «засев один раз»):
     // если владелец настроил тип или ревизия уже применена — его отвязки и формулы не затираются.
     await seedTypeFieldBindings(
@@ -297,27 +300,14 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
         exists: found !== null,
       });
     }
-    const refs = buildRuntimeCatalogRefs({
-      tx,
-      repo: this.repo,
-      dictionaries: this.dictionaries,
-      workflowCode: def.code,
-      stages: stageIds,
-      transitions: new Map([...transitions].map(([code, row]) => [code, row.id])),
-      templates: ids.templates,
-      types: ids.types,
-      fieldNumbers: ids.fieldNumbers,
-    });
+    const transitionIdMap = new Map([...transitions].map(([code, row]) => [code, row.id]));
+    const refs = this.refsOf(tx, def.code, stageIds, transitionIdMap, ids);
 
     const now = new Date();
     const catalogCodes = new Set(def.transitions.map((t) => t.code));
     for (const live of await this.repo.liveTransitions(tx, workflowId)) {
       if (live.code && !catalogCodes.has(live.code)) {
         await this.repo.archiveTransition(tx, live.id, now);
-        this.logger.info(
-          { workflow: def.code, code: live.code },
-          'workflows: переход вне каталога ревизии заархивирован',
-        );
       }
     }
     for (const [index, t] of def.transitions.entries()) {
@@ -334,13 +324,7 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     }
 
     const ctx = { tx, repo: this.repo, workflowId, workflowCode: def.code, stages: stageIds, refs };
-    const archivedActions = await seedActions(ctx, def.actions ?? []);
-    if (archivedActions.length > 0) {
-      this.logger.info(
-        { workflow: def.code, codes: archivedActions },
-        'workflows: действия вне каталога ревизии заархивированы',
-      );
-    }
+    await seedActions(ctx, def.actions ?? []);
     await seedRules(ctx, def.rules ?? [], ids.fieldNumbers);
 
     const version = creationForm
@@ -349,14 +333,7 @@ export class CatalogBootstrap implements OnApplicationBootstrap {
     await this.eventBus.emit(
       tx,
       WORKFLOW_EVENTS.PUBLISHED,
-      {
-        workflowId,
-        typeIds: [type.id],
-        version,
-        category: def.kind,
-        moves: [],
-        restates,
-      },
+      { workflowId, typeIds: [type.id], version, category: def.kind, moves: [], restates },
       { actorId: null, aggregateType: 'workflow', aggregateId: workflowId },
     );
   }

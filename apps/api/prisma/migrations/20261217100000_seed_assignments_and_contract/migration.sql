@@ -121,8 +121,8 @@ BEGIN
       'blue',
       jsonb_build_object(
         'view',   jsonb_build_object('mode', 'all', 'roleIds', '[]'::jsonb, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb),
-        'create', jsonb_build_object('mode', 'all', 'roleIds', '[]'::jsonb, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb),
-        'edit',   jsonb_build_object('mode', 'all', 'roleIds', '[]'::jsonb, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb),
+        'create', jsonb_build_object('mode', 'restricted', 'roleIds', '[]'::jsonb, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb),
+        'edit',   jsonb_build_object('mode', 'restricted', 'roleIds', '[]'::jsonb, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb),
         'delete', jsonb_build_object('mode', 'restricted', 'roleIds', '[]'::jsonb, 'departmentIds', '[]'::jsonb, 'userIds', '[]'::jsonb)
       ),
       jsonb_build_object(
@@ -136,7 +136,7 @@ BEGIN
         )
       ),
       '63800000-0000-4000-8000-000000000021'::uuid,
-      false,
+      true,
       1,
       sys_actor,
       CURRENT_TIMESTAMP,

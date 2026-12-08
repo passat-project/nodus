@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { WorkflowDocument } from '@nodus/contracts';
+import type { ProjectSchemeDocument, WorkflowDocument } from '@nodus/contracts';
 
-import { buildConnectedSchemeEdge } from './scheme-connect-helpers.js';
+import {
+  buildConnectedSchemeEdge,
+  canToggleMilestoneAutoForTransition,
+  remapSchemeTempWorkflowIds,
+} from './scheme-connect-helpers.js';
 
 const STAGE_PREP = '51000000-0000-4000-8100-000000000001';
 const STAGE_DESIGN = '51000000-0000-4000-8100-000000000002';
@@ -69,5 +73,77 @@ describe('buildConnectedSchemeEdge', () => {
     expect(buildConnectedSchemeEdge('card:c1', STAGE_PREP, WORKFLOW)).toEqual({
       reason: 'no_incoming_transition',
     });
+  });
+
+  it('remapSchemeTempWorkflowIds подставляет реальные UUID вместо временных new:* в связях и вехах', () => {
+    const scheme = {
+      areas: [],
+      cards: [],
+      edges: [
+        {
+          id: 'e1',
+          mode: 'auto' as const,
+          source: { kind: 'project_stage' as const, stageId: 'new:st-1' },
+          target: { kind: 'card' as const, cardId: 'c1' },
+          enabled: true,
+        },
+        {
+          id: 'e2',
+          mode: 'auto' as const,
+          source: { kind: 'card' as const, cardId: 'c1', trigger: 'completed' as const },
+          target: { kind: 'project_transition' as const, transitionId: 'new:tr-1' },
+          enabled: true,
+        },
+      ],
+      milestones: [{ transitionId: 'new:tr-1', autoApply: true }],
+    } as unknown as ProjectSchemeDocument;
+
+    const remapped = remapSchemeTempWorkflowIds(scheme, {
+      stages: { 'new:st-1': STAGE_DESIGN },
+      transitions: { 'new:tr-1': TR_TO_EXP },
+      actions: {},
+    });
+    expect(remapped.edges[0]!.source).toEqual({ kind: 'project_stage', stageId: STAGE_DESIGN });
+    expect(remapped.edges[1]!.target).toEqual({
+      kind: 'project_transition',
+      transitionId: TR_TO_EXP,
+    });
+    expect(remapped.milestones).toEqual([{ transitionId: TR_TO_EXP, autoApply: true }]);
+  });
+
+  it('canToggleMilestoneAutoForTransition блокирует автовеху на защищённом переходе без WORKFLOW_MANAGE', () => {
+    const guardedWf = {
+      stages: [{ id: STAGE_EXP, name: 'Экспертиза', systemState: 'closed', resultIssued: true }],
+      transitions: [
+        {
+          id: TR_TO_EXP,
+          toStageId: STAGE_EXP,
+          form: { enabled: false, sections: [] },
+          rules: { conditions: [], validators: [], steps: [] },
+        },
+      ],
+    } as unknown as WorkflowDocument;
+    const emptyScheme = {
+      areas: [],
+      cards: [],
+      edges: [],
+      milestones: [],
+    } as unknown as ProjectSchemeDocument;
+    expect(
+      canToggleMilestoneAutoForTransition({
+        transitionId: TR_TO_EXP,
+        workflow: guardedWf,
+        scheme: emptyScheme,
+        canManageWorkflow: false,
+      }),
+    ).toBe(false);
+    expect(
+      canToggleMilestoneAutoForTransition({
+        transitionId: TR_TO_EXP,
+        workflow: guardedWf,
+        scheme: emptyScheme,
+        canManageWorkflow: true,
+      }),
+    ).toBe(true);
   });
 });

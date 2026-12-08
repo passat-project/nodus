@@ -188,6 +188,9 @@ export interface ProjectReader {
   knowledgeStates(
     projectIds: readonly string[],
   ): Promise<Map<string, { status: string; visibility: 'open' | 'secret'; name: string }>>;
+
+  /** Активен ли тип проекта с указанным id (для проверки доступа к `type_default` спискам типа проекта, #638/#469). */
+  isProjectTypeActive?(typeId: string): Promise<boolean>;
 }
 
 /**

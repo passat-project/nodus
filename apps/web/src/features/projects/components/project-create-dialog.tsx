@@ -142,26 +142,21 @@ export function ProjectCreateDialog({
     [],
   );
 
-  /** Закрытие окна: при несохранённом вводе спрашиваем подтверждение (#468). */
-  function requestClose() {
-    if (isDirty && !create.isPending) {
-      setCloseConfirm(true);
+  /** Закрытие, листание страниц и обновление кастомных полей формы создания проекта. */
+  const requestClose = () => (isDirty && !create.isPending ? setCloseConfirm(true) : onClose());
+  const goNextPage = () => {
+    setAttempted(true);
+    if (
+      (safePageIndex === 0 && (!name.trim() || !typeId)) ||
+      currentPageMissing.length > 0 ||
+      (pageHasComposition && compositionMeta.hasMissingRowFields)
+    ) {
       return;
     }
-    onClose();
-  }
-
-  /** Переход к следующей странице формы с проверкой обязательных полей текущей. */
-  function goNextPage() {
-    setAttempted(true);
-    if (safePageIndex === 0 && (name.trim().length === 0 || typeId.length === 0)) return;
-    if (currentPageMissing.length > 0) return;
-    if (pageHasComposition && compositionMeta.hasMissingRowFields) return;
     setAttempted(false);
     setPageIndex(Math.min(pages.length - 1, safePageIndex + 1));
-  }
-
-  function onField(fieldId: string, value: CustomFieldValue | null, picked?: CustomFieldRef[]) {
+  };
+  const onField = (fieldId: string, value: CustomFieldValue | null, picked?: CustomFieldRef[]) => {
     setValues((prev) => {
       const next = { ...prev };
       if (value === null) delete next[fieldId];
@@ -170,7 +165,7 @@ export function ProjectCreateDialog({
     });
     if (picked?.length) setRefs((prev) => mergeFieldRefs(prev, picked));
     if (fieldId === SYSTEM_FIELD_IDS.projectClient) setClient(counterpartyRefOf(picked?.[0]));
-  }
+  };
 
   function submit(event: React.FormEvent) {
     event.preventDefault();

@@ -360,6 +360,11 @@ export class WorkflowEditorService {
           (sum, move) => sum + (movedCounts[move.fromStageId] ?? 0),
           0,
         ),
+        createdIds: {
+          stages: Object.fromEntries(created.stages),
+          transitions: Object.fromEntries(created.transitions),
+          actions: Object.fromEntries(created.actions),
+        },
       };
     });
   }
@@ -466,8 +471,16 @@ export class WorkflowEditorService {
     for (const { stageId } of plan.stageArchives) await this.writes.archiveStage(tx, stageId, now);
 
     // Действия (#633) — вынесено в publish-actions.ts (лимит размера файла).
-    await applyActionPlan({ writes: this.writes, tx, workflowId, document, plan, stages, now });
-    return { stages, transitions, resolve };
+    const actions = await applyActionPlan({
+      writes: this.writes,
+      tx,
+      workflowId,
+      document,
+      plan,
+      stages,
+      now,
+    });
+    return { stages, transitions, actions, resolve };
   }
 
   /** Типы-владельцы маршрута: для проектов читаем `projectTypes()` через порт (I3),

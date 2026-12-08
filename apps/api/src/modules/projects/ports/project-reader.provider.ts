@@ -504,6 +504,13 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     const visible = new Set(scope.visibleProjectIds);
     return ids.filter((id) => visible.has(id));
   }
+
+  /** Проверяет, существует ли активный (неархивный) тип проекта (#638/#469). */
+  async isProjectTypeActive(typeId: string): Promise<boolean> {
+    if (!(await this.enabled())) return false;
+    const type = await this.projectTypes.findActive(typeId);
+    return type !== null;
+  }
 }
 
 /** Значения строки ссылки с наложением формульного состояния (#657). */

@@ -188,10 +188,15 @@ export class SavedViewsService {
     if (row.level === 'type_default') {
       if (!row.typeId) return false;
       const type = await this.catalog.typeById(row.typeId);
-      if (!type || type.archivedAt) return false;
-      if (actor.permissions.includes(Permission.WORKFLOW_MANAGE)) return true;
-      if (!this.catalog.isTypeVisibleFor) return false;
-      return this.catalog.isTypeVisibleFor(type.id, actor.id);
+      if (type) {
+        if (type.archivedAt) return false;
+        if (actor.permissions.includes(Permission.WORKFLOW_MANAGE)) return true;
+        if (!this.catalog.isTypeVisibleFor) return false;
+        return this.catalog.isTypeVisibleFor(type.id, actor.id);
+      }
+      // Список по умолчанию типа проекта (например «Сметы» #638, «Пульс» #469):
+      // доступен, если тип проекта активен; сами строки фильтруются по правам на проект/задачи/папки.
+      return Boolean(await this.projects.isProjectTypeActive?.(row.typeId));
     }
     return false;
   }

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import type { PublishWorkflowResult } from '@nodus/contracts';
 import type { Connection, Edge, EdgeTypes, Node, NodeTypes, XYPosition } from '@xyflow/react';
 
 /**
@@ -61,8 +62,8 @@ export interface RouteEditorSchemeLayer {
   renderTransitionExtra?: (transitionId: string) => ReactNode;
   /** Сохранение только схемы проекта (когда сам маршрут статусов не менялся). */
   onSaveSchemeOnly: () => void;
-  /** Сохранение схемы проекта сразу после публикации маршрута статусов. */
-  onSaveAfterPublish: () => void;
+  /** Сохранение схемы проекта сразу после публикации маршрута статусов (с маппингом `new:*` → UUID). */
+  onSaveAfterPublish: (result?: PublishWorkflowResult) => void;
   /** Сброс локальных правок схемы при нажатии «Сбросить» в баннере черновика. */
   onDiscardScheme?: () => void;
 }

@@ -53,7 +53,7 @@ describe('TaskStepTarget: точечный trustedFieldIds (#636, SEC-3)', () =>
       task,
       { customFields: { [FIELD_ID]: 'row-1' } },
       [],
-      { trustedFieldIds: new Set([FIELD_ID]) },
+      { stepWrite: true, trustedFieldIds: new Set([FIELD_ID]) },
     );
   });
 });

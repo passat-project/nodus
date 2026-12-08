@@ -97,6 +97,9 @@ export class TaskFieldsWriter {
     opts: {
       formulaWrite?: boolean;
       foreignWrite?: boolean;
+      /** Системная запись шагом маршрута (`set_fields`, `add_registry_row.saveToField`):
+       *  обходит ограничение ручной правки `readOnlyFields` стадии, сохраняя замки и валидацию. */
+      stepWrite?: boolean;
       /** Точечный список атрибутов с системной проверкой существования ссылки
        *  (например `saveToField` шага реестра), при сохранении замков/формул (#636). */
       trustedFieldIds?: ReadonlySet<string>;
@@ -123,7 +126,8 @@ export class TaskFieldsWriter {
     const beforeLockValues = lockValuesOf(before);
     // Поля «только чтение» текущего статуса (#557, ADR-0037 п.4): ручная
     // правка заблокированных статусом полей запрещена (422 STAGE_FIELD_READ_ONLY).
-    if (!opts.formulaWrite && typeof this.catalog.stagesByIds === 'function') {
+    // Системная запись шагом маршрута (`stepWrite`) и формулами (`formulaWrite`) допустима.
+    if (!opts.formulaWrite && !opts.stepWrite && typeof this.catalog.stagesByIds === 'function') {
       const [currentStage] = await this.catalog.stagesByIds([before.stageId]);
       assertStageReadOnlyFields(currentStage?.readOnlyFields, beforeLockValues, patch);
     }

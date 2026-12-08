@@ -11,7 +11,7 @@ const REG_ID = '63800000-0000-4000-8200-000000000001';
 describe('ProjectTypeCatalogSeederProvider', () => {
   it('пропускает настроенный вручную тип (customizedAt !== null) и уже засеянную ревизию', async () => {
     const tx = {} as TransactionClient;
-    const applyCatalogRevision = vi.fn(async () => undefined);
+    const applyCatalogRevision = vi.fn(async () => true);
     const ensureBindings = vi.fn(async () => undefined);
     const findCatalogSeedStateByCode = vi.fn();
     const provider = new ProjectTypeCatalogSeederProvider(

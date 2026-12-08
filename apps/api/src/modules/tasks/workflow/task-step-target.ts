@@ -106,14 +106,10 @@ export class TaskStepTarget implements WorkflowStepTarget {
       values.trustedFieldIds && values.trustedFieldIds.length > 0
         ? new Set(values.trustedFieldIds)
         : undefined;
-    const written = await this.writer.apply(
-      tx,
-      systemActor(by),
-      task,
-      patch,
-      fields,
-      trustedFieldIds ? { trustedFieldIds } : {},
-    );
+    const written = await this.writer.apply(tx, systemActor(by), task, patch, fields, {
+      stepWrite: true,
+      ...(trustedFieldIds ? { trustedFieldIds } : {}),
+    });
     if (this.formulas && written.customFieldChanges.length > 0) {
       await this.formulas.recalcOwnAfterValuesChange(
         tx,

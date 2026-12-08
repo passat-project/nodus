@@ -10,20 +10,26 @@ import { catalogUuid } from './catalog-ids.js';
 import {
   ADJACENT_ASSIGNMENT_TYPE,
   ADJACENT_ASSIGNMENT_WORKFLOW,
-  ASSIGNMENT_CATALOG_REVISION,
-  ASSIGNMENT_ISSUE_WINDOW,
-  ASSIGNMENT_REJECT_WINDOW,
-  ASSIGNMENT_TASK_ISSUES_TAB,
-  dictItemRef,
-  fieldNumRef,
-  NEXT_VERSION_FORMULA,
-  VERSION_LABEL_FORMULA,
 } from './system-catalog-assignments.js';
 import {
   ASSIGNMENT_SEED_FIELD_IDS as F,
   ASSIGNMENT_SEED_REGISTRY_IDS as R,
   CONTRACT_SEED_EXISTING_IDS as E,
 } from './system-catalog-assignments-ids.js';
+import {
+  ASSIGNMENT_CATALOG_REVISION,
+  ASSIGNMENT_ISSUE_WINDOW,
+  ASSIGNMENT_READONLY_FIELDS,
+  ASSIGNMENT_REJECT_WINDOW,
+  ASSIGNMENT_TASK_ISSUES_TAB,
+  dictItemRef,
+  ESTIMATE_STAGES,
+  ESTIMATE_TEMPLATES,
+  fieldNumRef,
+  menuTr,
+  NEXT_VERSION_FORMULA,
+  VERSION_LABEL_FORMULA,
+} from './system-catalog-assignments-shared.js';
 
 /**
  * Системные типы сметного контура посева #638 (ADR-0021 «засев один раз», ADR-0065):
@@ -35,23 +41,6 @@ const creator: WorkflowCondition = { kind: 'role_in', roles: ['creator'] };
 const assignee: WorkflowCondition = { kind: 'role_in', roles: ['assignee'] };
 const owners: WorkflowCondition = { kind: 'role_in', roles: ['assignee', 'creator'] };
 
-/** Компактный конструктор сервисного перехода в меню (Отменить / Возобновить). */
-const menuTr = (
-  code: string,
-  name: string,
-  from: string | null,
-  to: string,
-  cond: WorkflowCondition,
-): CatalogTransition => ({
-  code,
-  name,
-  from,
-  to,
-  display: 'menu',
-  intent: 'service',
-  rules: { conditions: [cond] },
-});
-
 const ESTIMATOR_STAGES: CatalogStage[] = [
   {
     code: 'in_review',
@@ -59,8 +48,15 @@ const ESTIMATOR_STAGES: CatalogStage[] = [
     color: 'info',
     systemState: 'active',
     isInitial: true,
+    readOnlyFields: ASSIGNMENT_READONLY_FIELDS,
   },
-  { code: 'preparation', name: 'На доработке', color: 'warning', systemState: 'active' },
+  {
+    code: 'preparation',
+    name: 'На доработке',
+    color: 'warning',
+    systemState: 'active',
+    readOnlyFields: ASSIGNMENT_READONLY_FIELDS,
+  },
   {
     code: 'accepted',
     name: 'Принято',
@@ -68,6 +64,7 @@ const ESTIMATOR_STAGES: CatalogStage[] = [
     systemState: 'closed',
     outcome: 'success',
     resultIssued: true,
+    readOnlyFields: ASSIGNMENT_READONLY_FIELDS,
   },
   {
     code: 'cancelled',
@@ -75,6 +72,7 @@ const ESTIMATOR_STAGES: CatalogStage[] = [
     color: 'danger',
     systemState: 'closed',
     outcome: 'cancelled',
+    readOnlyFields: ASSIGNMENT_READONLY_FIELDS,
   },
 ];
 
@@ -222,28 +220,7 @@ export const ESTIMATE_PROCESS_TYPE: CatalogProcessType = {
       source: { kind: 'related_chat', relationKind: 'relates' },
     },
   ],
-  templates: [
-    {
-      code: 'create',
-      name: 'Смета по заданию',
-      title: {
-        kind: 'op',
-        op: 'concat',
-        args: [
-          { kind: 'literal', value: 'Смета — ' },
-          {
-            kind: 'system',
-            source: { kind: 'folder_nearest', kindId: E.kitNodeKind },
-            entity: 'node',
-            key: 'name',
-            name: 'Комплект',
-          },
-        ],
-      },
-      assignee: { kind: 'ask' },
-      fields: [],
-    },
-  ],
+  templates: ESTIMATE_TEMPLATES,
 };
 
 const ESTIMATE_WORKFLOW: CatalogWorkflow = {
@@ -251,25 +228,7 @@ const ESTIMATE_WORKFLOW: CatalogWorkflow = {
   name: 'Смета',
   kind: 'task',
   revision: ASSIGNMENT_CATALOG_REVISION,
-  stages: [
-    { code: 'in_work', name: 'В работе', color: 'info', systemState: 'active', isInitial: true },
-    { code: 'on_review', name: 'На проверке', color: 'warning', systemState: 'active' },
-    {
-      code: 'done',
-      name: 'Выполнена',
-      color: 'success',
-      systemState: 'closed',
-      outcome: 'success',
-      resultIssued: true,
-    },
-    {
-      code: 'cancelled',
-      name: 'Отменена',
-      color: 'danger',
-      systemState: 'closed',
-      outcome: 'cancelled',
-    },
-  ],
+  stages: ESTIMATE_STAGES,
   transitions: [
     {
       code: 'to_review',

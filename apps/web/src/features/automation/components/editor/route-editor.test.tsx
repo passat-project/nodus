@@ -78,6 +78,7 @@ vi.mock('./editor-parts.js', () => ({
   CatalogLockBanner: () => null,
   DraftBanner: () => null,
   NavigationGuard: () => null,
+  RouteEditorBanners: () => null,
   StaleDraftBanner: () => null,
 }));
 vi.mock('./publish-dialog.js', () => ({

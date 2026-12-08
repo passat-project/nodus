@@ -354,7 +354,7 @@ Record<значение | '', userId>`); правило дало пусто (у�
   `hiddenCount` «и ещё N без доступа»), фильтр — та же функция видимости,
   что у списков (порты владельцев `visibleTaskIds`/`visibleLetterIds`/
   `refsFor`).
-- **Предикаты**: `type_is` (живой тип), `field` (операторы eq/ne/gt/gte/lt/
+- **Предикаты**: `type_is` (живой тип), `type_in` (любой из нескольких живых типов, до 20 UUID — используется в сохранённых списках и условиях, например «Сметы» #638), `field` (операторы eq/ne/gt/gte/lt/
   lte/contains/not_contains/in_any/filled/not_filled; совместимость с типом
   атрибута — матрица `CONDITION_FIELD_OPS_BY_TYPE` в contracts), `stage_is`
   (стадия маршрута типа записи), `system_state`, `outcome`, `result_issued`
@@ -383,7 +383,7 @@ Record<значение | '', userId>`); правило дало пусто (у�
   (`workflow-document-condition-check.ts`, факты — `editor/condition-facts.ts`).
 - **Публикация**: чистые проверки `workflow-document-condition-check.ts`
   (субъект вне категории, удалённые тип/стадия/вид папки/атрибут, stage_is
-  без type_is, несовместимый оператор — ошибки; `project_tasks`/
+  без type_is/type_in, несовместимый оператор — ошибки; `project_tasks`/
   `folder_type_tasks` без фильтра — предупреждение `condition_query_unfiltered`);
   АСТ формул-условий проверяет движок формул (`workflow-formula-checks.ts`,
   результат обязан быть bool).
@@ -406,6 +406,10 @@ Record<значение | '', userId>`); правило дало пусто (у�
   запросом с общим потолком (`take LIMIT+1`, `folder_type_tasks` — одна
   пачка `nodeId IN (…)`), единичные выборки (self/project/ref_field)
   потолка не превышают.
+
+## Системный посев «засев один раз» (ADR-0021, #557, #638)
+
+`CatalogBootstrap` при старте идемпотентно сеет типы задач/писем, их маршруты, шаблоны, действия, правила, виды папок (`NODE_KIND_CATALOG_SEEDER`), сохранённые списки (`SAVED_VIEW_CATALOG_SEEDER`), патчи проектных маршрутов и типы проектов с деревом папок, ролями и схемой работ (`PROJECT_TYPE_CATALOG_SEEDER`). Все сидеры работают по ревизии и пропускают сущности с `customized_at IS NOT NULL` (ADR-0021); отсутствующие после ручной настройки плейсхолдеры пропускаются с предупреждением (`skipUnresolved`), не ломая старт приложения.
 
 ## Мост для действий и показателей папок (#865, ADR-0042)
 

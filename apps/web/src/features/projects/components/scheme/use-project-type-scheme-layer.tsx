@@ -4,10 +4,10 @@ import {
   Permission,
   PROJECT_SCHEME_LIMITS,
   projectSchemeOf,
-  ui,
   type NodeKind,
   type ProjectSchemeDocument,
   type ProjectType,
+  type PublishWorkflowResult,
   type WorkflowDocument,
 } from '@nodus/contracts';
 
@@ -18,27 +18,33 @@ import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/quer
 import { useUpdateProjectType } from '../../api/project-catalog-mutations.js';
 import { useProjectTypeRoles } from '../../api/project-type-roles.js';
 import { useSchemeTaskTypeFacts } from '../../api/project-scheme.js';
-import {
-  buildProjectSchemeOverlayGraph,
-  defaultCardForType,
-  syncAreasFromFolderTree,
-} from './scheme-graph-builder.js';
+import { remapSchemeTempWorkflowIds } from './scheme-connect-helpers.js';
+import { buildProjectSchemeOverlayGraph, syncAreasFromFolderTree } from './scheme-graph-builder.js';
 import {
   applyLocalCollapsedAreas,
   buildDefaultSchemeEdge,
   validateSchemeDraft,
 } from './scheme-graph-helpers.js';
-import { SchemeInspectorHost, type SchemeSelection } from './scheme-inspector-area.js';
-import { buildSchemeCanvasOverlay, SchemeLayerBarTools } from './scheme-layer-tools.js';
-import { SchemeMilestoneSection } from './scheme-milestone-section.js';
+import type { SchemeSelection } from './scheme-inspector-area.js';
+import {
+  applySchemeDragNodes,
+  buildSchemeCanvasOverlay,
+  canAddSchemeEdge,
+  createNextSchemeCard,
+  mapSchemeProblemsToBarItems,
+} from './scheme-layer-helpers.js';
+import {
+  renderSchemeTransitionMilestone,
+  SchemeLayerBarTools,
+  SchemeLayerInspector,
+} from './scheme-layer-tools.js';
 
 /**
  * Контроллер слоя схемы проекта поверх единого холста `RouteEditor` (ADR-0065 п. 4, #38 п. 1).
  *
- * Возвращает ровно ту структуру, которую принимает `RouteEditor.schemeLayer` (структурная
- * типизация без кросс-импорта `features/automation` ↔ `features/projects`, инвариант I6):
- * области папок, карточки работ, связи между статусами и карточками, вехи внутри
- * `TransitionPanel`, инструменты единого бара рамы и сохранение схемы вместе с публикацией.
+ * Возвращает структуру `RouteEditorSchemeLayer` (без кросс-импорта `automation` ↔ `projects`, I6):
+ * области папок, карточки работ, связи между статусами и карточками, вехи внутри `TransitionPanel`,
+ * инструменты единого бара рамы и сохранение схемы (включая ремаппинг `new:*` после публикации).
  */
 export function useProjectTypeSchemeLayer({
   type,
@@ -50,12 +56,9 @@ export function useProjectTypeSchemeLayer({
   type: ProjectType;
   kinds: readonly NodeKind[];
   canSetup: boolean;
-  /** Живой черновик маршрута статусов из редактора — связи и вехи сразу видят новые статусы. */
   workflow: WorkflowDocument | null;
-  /** Снять выделение статуса/перехода в редакторе маршрута при выборе элемента схемы. */
   clearRouteSelection: () => void;
 }) {
-  const s = ui.projectScheme.scheme;
   const openCard = useOpenCard();
   const canManageWorkflow =
     useAuthStore((st) => st.user?.permissions)?.includes(Permission.WORKFLOW_MANAGE) ?? false;
@@ -69,16 +72,22 @@ export function useProjectTypeSchemeLayer({
   const serverScheme = useMemo(() => projectSchemeOf(type.scheme), [type.scheme]);
   const serverKey = useMemo(() => JSON.stringify(serverScheme), [serverScheme]);
   const [draft, setDraft] = useState<ProjectSchemeDocument>(serverScheme);
-  const [syncedTypeId, setSyncedTypeId] = useState(type.id);
+  const [synced, setSynced] = useState({ typeId: type.id, serverKey });
   const [selected, setSelected] = useState<SchemeSelection>(null);
   const [drag, setDrag] = useState<{ id: string; position: XYPosition } | null>(null);
   const [localCollapsed, setLocalCollapsed] = useState<Readonly<Record<string, boolean>>>({});
 
-  if (type.id !== syncedTypeId) {
-    setSyncedTypeId(type.id);
+  // Сбрасываем состояние при смене типа или подтягиваем свежий серверный снимок, если черновик не трогали.
+  if (type.id !== synced.typeId) {
+    setSynced({ typeId: type.id, serverKey });
     setDraft(serverScheme);
     setSelected(null);
     setDrag(null);
+    setLocalCollapsed({});
+  } else if (serverKey !== synced.serverKey) {
+    const untouched = JSON.stringify(draft) === synced.serverKey;
+    setSynced({ typeId: type.id, serverKey });
+    if (untouched) setDraft(serverScheme);
   }
 
   const processTypes = useMemo(() => processTypesQuery.data ?? [], [processTypesQuery.data]);
@@ -127,9 +136,8 @@ export function useProjectTypeSchemeLayer({
   const handleToggleCollapseArea = useCallback(
     (areaId: string) => {
       if (readOnly) {
-        const current =
-          localCollapsed[areaId] ?? draft.areas.find((a) => a.id === areaId)?.collapsed ?? false;
-        setLocalCollapsed((prev) => ({ ...prev, [areaId]: !current }));
+        const cur = localCollapsed[areaId] ?? draft.areas.find((a) => a.id === areaId)?.collapsed;
+        setLocalCollapsed((prev) => ({ ...prev, [areaId]: !cur }));
         return;
       }
       setDraft((prev) => ({
@@ -169,46 +177,46 @@ export function useProjectTypeSchemeLayer({
       handleToggleCollapseArea,
     ],
   );
-
   const displayedNodes = useMemo(
-    () =>
-      drag
-        ? overlayGraph.nodes.map((n) => (n.id === drag.id ? { ...n, position: drag.position } : n))
-        : overlayGraph.nodes,
+    () => applySchemeDragNodes(overlayGraph.nodes, drag),
     [overlayGraph.nodes, drag],
   );
-
   const milestoneSet = useMemo(
     () => new Set(draft.milestones.filter((m) => m.autoApply).map((m) => m.transitionId)),
     [draft.milestones],
   );
   const stageIds = useMemo(() => new Set(workflow?.stages.map((st) => st.id) ?? []), [workflow]);
 
-  const saveScheme = useCallback(() => {
-    if (submittingRef.current || updateType.isPending) return;
-    submittingRef.current = true;
-    updateType.mutate(
-      { id: type.id, scheme: draft },
-      {
-        onSuccess: (updated) => setDraft(projectSchemeOf(updated.scheme)),
-        onSettled: () => {
-          submittingRef.current = false;
+  /** Сохраняет черновик схемы (подставляя реальные UUID из результата публикации маршрута). */
+  const saveScheme = useCallback(
+    (publishResult?: PublishWorkflowResult) => {
+      if (readOnly || submittingRef.current || updateType.isPending) return;
+      submittingRef.current = true;
+      const payload = remapSchemeTempWorkflowIds(draft, publishResult?.createdIds);
+      if (publishResult?.createdIds) setDraft(payload);
+      updateType.mutate(
+        { id: type.id, scheme: payload },
+        {
+          onSuccess: (updated) => {
+            const next = projectSchemeOf(updated.scheme);
+            setDraft(next);
+            setSynced({ typeId: type.id, serverKey: JSON.stringify(next) });
+          },
+          onSettled: () => void (submittingRef.current = false),
         },
-      },
-    );
-  }, [draft, type.id, updateType]);
+      );
+    },
+    [readOnly, draft, type.id, updateType],
+  );
 
   const handleAddCard = useCallback(() => {
-    if (readOnly || draft.cards.length >= PROJECT_SCHEME_LIMITS.cards) return;
-    const firstType = activeTaskTypes[0];
-    if (!firstType) return;
-    const areaId = selected?.kind === 'area' ? selected.id : (draft.areas[0]?.id ?? null);
-    const areaCards = draft.cards.filter((c) => c.areaId === areaId).length;
-    const nextCard = defaultCardForType({ areaId, taskType: firstType, existingCount: areaCards });
+    if (readOnly) return;
+    const nextCard = createNextSchemeCard(draft, activeTaskTypes, selected);
+    if (!nextCard) return;
     setDraft((prev) => ({ ...prev, cards: [...prev.cards, nextCard] }));
     clearRouteSelection();
     setSelected({ kind: 'card', id: nextCard.id });
-  }, [readOnly, draft.cards, draft.areas, activeTaskTypes, selected, clearRouteSelection]);
+  }, [readOnly, draft, activeTaskTypes, selected, clearRouteSelection]);
 
   const handleAddEdge = useCallback(() => {
     if (readOnly || draft.edges.length >= PROJECT_SCHEME_LIMITS.edges) return;
@@ -219,14 +227,8 @@ export function useProjectTypeSchemeLayer({
     setSelected({ kind: 'edge', id: nextEdge.id });
   }, [readOnly, draft, workflow, clearRouteSelection]);
 
-  const handleSyncAreas = useCallback(() => {
-    if (!readOnly) setDraft((prev) => syncAreasFromFolderTree(prev, type.folderTree));
-  }, [readOnly, type.folderTree]);
-
   const openTaskType = useCallback(
-    (typeId: string) => {
-      if (canManageWorkflow) openCard({ kind: 'process-type', id: typeId });
-    },
+    (typeId: string) => void (canManageWorkflow && openCard({ kind: 'process-type', id: typeId })),
     [canManageWorkflow, openCard],
   );
 
@@ -260,49 +262,23 @@ export function useProjectTypeSchemeLayer({
   );
 
   const extraProblems = useMemo(
-    () =>
-      problems.map((p, idx) => ({
-        id: `scheme:${p.code}:${p.elementId ?? idx}`,
-        severity: p.severity,
-        message: s.problems[p.code] ?? p.code,
-        onSelect: () => {
-          if (!p.elementId) return;
-          clearRouteSelection();
-          if (draft.cards.some((c) => c.id === p.elementId))
-            setSelected({ kind: 'card', id: p.elementId });
-          else if (draft.edges.some((e) => e.id === p.elementId))
-            setSelected({ kind: 'edge', id: p.elementId });
-          else if (draft.areas.some((a) => a.id === p.elementId))
-            setSelected({ kind: 'area', id: p.elementId });
-        },
-      })),
-    [problems, s.problems, clearRouteSelection, draft.cards, draft.edges, draft.areas],
+    () => mapSchemeProblemsToBarItems(problems, draft, clearRouteSelection, setSelected),
+    [problems, draft, clearRouteSelection],
   );
 
   const renderTransitionExtra = useCallback(
-    (transitionId: string) => (
-      <SchemeMilestoneSection
-        transitionId={transitionId}
-        scheme={draft}
-        workflow={workflow}
-        readOnly={readOnly}
-        canToggleAuto={canSetup}
-        onToggleAuto={(autoApply) => {
-          setDraft((prev) => {
-            const rest = prev.milestones.filter((m) => m.transitionId !== transitionId);
-            return {
-              ...prev,
-              milestones: autoApply ? [...rest, { transitionId, autoApply: true }] : rest,
-            };
-          });
-        }}
-        onSelectEdge={(edgeId) => {
-          clearRouteSelection();
-          setSelected({ kind: 'edge', id: edgeId });
-        }}
-      />
-    ),
-    [draft, workflow, readOnly, canSetup, clearRouteSelection],
+    (transitionId: string) =>
+      renderSchemeTransitionMilestone({
+        transitionId,
+        draft,
+        workflow,
+        readOnly,
+        canManageWorkflow,
+        setDraft,
+        clearRouteSelection,
+        setSelected,
+      }),
+    [draft, workflow, readOnly, canManageWorkflow, clearRouteSelection],
   );
 
   return {
@@ -310,22 +286,20 @@ export function useProjectTypeSchemeLayer({
     extraTools: !readOnly ? (
       <SchemeLayerBarTools
         canAddCard={activeTaskTypes.length > 0 && draft.cards.length < PROJECT_SCHEME_LIMITS.cards}
-        canAddEdge={
-          draft.edges.length < PROJECT_SCHEME_LIMITS.edges &&
-          (draft.cards.length >= 2 ||
-            (draft.cards.length === 1 && (workflow?.transitions.length ?? 0) > 0))
-        }
-        canSyncAreas={Boolean(type.folderTree && type.folderTree.length > 0)}
+        canAddEdge={canAddSchemeEdge(draft, workflow)}
+        canSyncAreas={Boolean(type.folderTree?.length)}
         onAddCard={handleAddCard}
         onAddEdge={handleAddEdge}
-        onSyncAreas={handleSyncAreas}
+        onSyncAreas={() =>
+          !readOnly && setDraft((prev) => syncAreasFromFolderTree(prev, type.folderTree))
+        }
       />
     ) : null,
     extraProblems,
     dirty,
     saving: updateType.isPending,
-    inspector: selected ? (
-      <SchemeInspectorHost
+    inspector: (
+      <SchemeLayerInspector
         selected={selected}
         scheme={effectiveScheme}
         workflow={workflow}
@@ -335,18 +309,15 @@ export function useProjectTypeSchemeLayer({
         roles={roles}
         readOnly={readOnly}
         canManageWorkflow={canManageWorkflow}
-        completedCardIds={[]}
-        firedCardIds={[]}
-        firedEdgeIds={[]}
         onChange={setDraft}
         onToggleCollapseArea={handleToggleCollapseArea}
         onOpenTaskType={openTaskType}
         onClose={() => setSelected(null)}
       />
-    ) : null,
+    ),
     renderTransitionExtra,
-    onSaveSchemeOnly: saveScheme,
-    onSaveAfterPublish: saveScheme,
+    onSaveSchemeOnly: () => saveScheme(),
+    onSaveAfterPublish: (result?: PublishWorkflowResult) => saveScheme(result),
     onDiscardScheme: () => setDraft(serverScheme),
   };
 }

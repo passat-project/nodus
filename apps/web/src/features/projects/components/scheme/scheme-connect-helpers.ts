@@ -1,4 +1,9 @@
-import type { ProjectSchemeDocument, ProjectSchemeEdge, WorkflowDocument } from '@nodus/contracts';
+import type {
+  ProjectSchemeDocument,
+  ProjectSchemeEdge,
+  PublishWorkflowResult,
+  WorkflowDocument,
+} from '@nodus/contracts';
 
 /**
  * Чистые хелперы взаимодействия с холстом схемы проекта (ADR-0065 п. 4, 6, 8):
@@ -153,4 +158,65 @@ export function resolveSchemeEdgeSelection(
   if (edgeId.startsWith('edge:')) return { kind: 'edge', id: edgeId.slice(5) };
   if (workflow?.transitions.some((t) => t.id === edgeId)) return { kind: 'transition', id: edgeId };
   return null;
+}
+
+/**
+ * Переписывает временные `new:*` ссылки маршрута (`stageId`, `transitionId`, `actionId`)
+ * в связях и вехах схемы на реальные UUID, созданные при публикации маршрута (ADR-0065 п. 4).
+ */
+export function remapSchemeTempWorkflowIds(
+  scheme: ProjectSchemeDocument,
+  createdIds: PublishWorkflowResult['createdIds'],
+): ProjectSchemeDocument {
+  if (!createdIds) return scheme;
+  const st = (id: string) => createdIds.stages[id] ?? id;
+  const tr = (id: string) => createdIds.transitions[id] ?? id;
+  const act = (id: string) => createdIds.actions[id] ?? id;
+  return {
+    ...scheme,
+    edges: scheme.edges.map((edge) => {
+      const source =
+        edge.source.kind === 'project_stage'
+          ? { ...edge.source, stageId: st(edge.source.stageId) }
+          : edge.source.kind === 'project_transition'
+            ? { ...edge.source, transitionId: tr(edge.source.transitionId) }
+            : edge.source.kind === 'project_action'
+              ? { ...edge.source, actionId: act(edge.source.actionId) }
+              : edge.source;
+      const target =
+        edge.target.kind === 'project_transition'
+          ? { ...edge.target, transitionId: tr(edge.target.transitionId) }
+          : edge.target;
+      return { ...edge, source, target };
+    }),
+    milestones: scheme.milestones.map((m) => ({ ...m, transitionId: tr(m.transitionId) })),
+  };
+}
+
+/**
+ * Единая проверка права включать автовеху (`autoApply`) на переходе проекта (SEC-4):
+ * без `WORKFLOW_MANAGE` запрещено включать автовеху на защищённых переходах (зеркало сервера).
+ */
+export function canToggleMilestoneAutoForTransition(params: {
+  transitionId: string;
+  workflow: WorkflowDocument | null;
+  scheme: ProjectSchemeDocument;
+  canManageWorkflow: boolean;
+}): boolean {
+  const { transitionId, workflow, scheme, canManageWorkflow } = params;
+  if (canManageWorkflow) return true;
+  const transition = workflow?.transitions.find((t) => t.id === transitionId);
+  if (!transition) return false;
+  if (scheme.milestones.some((m) => m.transitionId === transitionId && m.autoApply)) return true;
+  const toStage = workflow?.stages.find((st) => st.id === transition.toStageId);
+  return (
+    !transition.form?.enabled &&
+    !transition.press &&
+    transition.rules.steps.length === 0 &&
+    transition.rules.validators.length === 0 &&
+    transition.rules.conditions.length === 0 &&
+    Boolean(toStage) &&
+    toStage?.systemState !== 'closed' &&
+    !toStage?.resultIssued
+  );
 }

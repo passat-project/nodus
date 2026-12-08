@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ReactFlowProvider,
   type Connection,
-  type Edge,
   type EdgeTypes,
   type Node,
   type NodeTypes,
@@ -131,9 +130,8 @@ export function ProjectSchemeEditor({
   const handleToggleCollapseArea = useCallback(
     (areaId: string) => {
       if (readOnly) {
-        const current =
-          localCollapsed[areaId] ?? scheme.areas.find((a) => a.id === areaId)?.collapsed ?? false;
-        setLocalCollapsed((prev) => ({ ...prev, [areaId]: !current }));
+        const cur = localCollapsed[areaId] ?? scheme.areas.find((a) => a.id === areaId)?.collapsed;
+        setLocalCollapsed((prev) => ({ ...prev, [areaId]: !cur }));
         return;
       }
       onChange({
@@ -193,19 +191,19 @@ export function ProjectSchemeEditor({
     [graph.nodes, drag],
   );
 
-  /** Добавляет новую карточку работы в выбранную область (с проверкой прав и лимита). */
+  /** Обработчики добавления/перетягивания элементов автономного холста схемы проекта. */
   const handleAddCard = () => {
-    if (readOnly || scheme.cards.length >= PROJECT_SCHEME_LIMITS.cards) return;
-    const firstType = activeTaskTypes[0];
-    if (!firstType) return;
+    if (readOnly || scheme.cards.length >= PROJECT_SCHEME_LIMITS.cards || !activeTaskTypes[0])
+      return;
     const areaId = selected?.kind === 'area' ? selected.id : (scheme.areas[0]?.id ?? null);
-    const areaCards = scheme.cards.filter((c) => c.areaId === areaId).length;
-    const nextCard = defaultCardForType({ areaId, taskType: firstType, existingCount: areaCards });
+    const nextCard = defaultCardForType({
+      areaId,
+      taskType: activeTaskTypes[0],
+      existingCount: scheme.cards.filter((c) => c.areaId === areaId).length,
+    });
     onChange({ ...scheme, cards: [...scheme.cards, nextCard] });
     setSelected({ kind: 'card', id: nextCard.id });
   };
-
-  /** Добавляет новую связь между двумя карточками либо к переходу-вехе. */
   const handleAddEdge = () => {
     if (readOnly || scheme.edges.length >= PROJECT_SCHEME_LIMITS.edges) return;
     const nextEdge = buildDefaultSchemeEdge(scheme, workflow);
@@ -213,54 +211,31 @@ export function ProjectSchemeEditor({
     onChange({ ...scheme, edges: [...scheme.edges, nextEdge] });
     setSelected({ kind: 'edge', id: nextEdge.id });
   };
-
-  /** Соединяет карточки и статусы перетягиванием ребра между портами на едином холсте. */
   const handleConnect = (conn: Connection) => {
     if (readOnly || scheme.edges.length >= PROJECT_SCHEME_LIMITS.edges) return;
     const res = buildConnectedSchemeEdge(conn.source, conn.target, workflow);
     if (!res) return;
-    if ('reason' in res) {
-      toast.info(ui.projectScheme.scheme.milestoneNoIncomingTransition);
-      return;
-    }
+    if ('reason' in res)
+      return void toast.info(ui.projectScheme.scheme.milestoneNoIncomingTransition);
     onChange({ ...scheme, edges: [...scheme.edges, res.edge] });
     setSelected({ kind: 'edge', id: res.edge.id });
   };
-
-  /** Плавно отслеживает позицию перетаскиваемой области или карточки на холсте. */
-  const handleNodeDrag: OnNodeDrag<Node> = (_event, node) => {
-    if (readOnly) return;
-    setDrag({ id: node.id, position: { x: node.position.x, y: node.position.y } });
+  const handleNodeDrag: OnNodeDrag<Node> = (_e, n) => {
+    if (!readOnly) setDrag({ id: n.id, position: { x: n.position.x, y: n.position.y } });
   };
-
-  /** Сохраняет координаты перетащенной области или карточки в черновик схемы. */
-  const handleNodeDragStop: OnNodeDrag<Node> = (_event, node) => {
+  const handleNodeDragStop: OnNodeDrag<Node> = (_e, n) => {
     setDrag(null);
     if (readOnly) return;
-    const next = applySchemeNodePosition(scheme, node.id, {
-      x: Math.round(node.position.x),
-      y: Math.round(node.position.y),
-    });
+    const pos = { x: Math.round(n.position.x), y: Math.round(n.position.y) };
+    const next = applySchemeNodePosition(scheme, n.id, pos);
     if (next) onChange(next);
   };
-
-  /** Открывает инспектор выбранной области или карточки работы. */
-  const handleNodeClick = (_event: React.MouseEvent, node: Node) =>
-    setSelected(resolveSchemeNodeSelection(node.id));
-
   /** По двойному клику на карточке открывает маршрут её типа задачи (только при `WORKFLOW_MANAGE`). */
-  const handleNodeDoubleClick = (_event: React.MouseEvent, node: Node) => {
+  const handleNodeDoubleClick = (_e: React.MouseEvent, node: Node) => {
     if (!canManageWorkflow || !node.id.startsWith('card:')) return;
     const card = scheme.cards.find((c) => c.id === node.id.slice(5));
     if (card) openCard({ kind: 'process-type', id: card.typeId });
   };
-
-  /** Открывает инспектор выбранной связи или вехи перехода проекта. */
-  const handleEdgeClick = (_event: React.MouseEvent, edge: Edge) => {
-    const next = resolveSchemeEdgeSelection(edge.id, workflow);
-    if (next) setSelected(next);
-  };
-
   const protectedAreaIds = useMemo(
     () => collectProtectedAreaIds(scheme, firedCardIds),
     [scheme, firedCardIds],
@@ -305,9 +280,12 @@ export function ProjectSchemeEditor({
               onConnect={handleConnect}
               onNodeDrag={handleNodeDrag}
               onNodeDragStop={handleNodeDragStop}
-              onNodeClick={handleNodeClick}
+              onNodeClick={(_e, n) => setSelected(resolveSchemeNodeSelection(n.id))}
               onNodeDoubleClick={handleNodeDoubleClick}
-              onEdgeClick={handleEdgeClick}
+              onEdgeClick={(_e, edge) => {
+                const next = resolveSchemeEdgeSelection(edge.id, workflow);
+                if (next) setSelected(next);
+              }}
               onPaneClick={() => setSelected(null)}
             />
           </div>

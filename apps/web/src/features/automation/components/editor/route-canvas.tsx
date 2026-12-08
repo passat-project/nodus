@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ControlButton,
   type Connection,
   type Edge,
   type IsValidConnection,
@@ -9,9 +8,7 @@ import {
   type OnNodeDrag,
   type XYPosition,
 } from '@xyflow/react';
-import { LayoutGrid, Redo2, Undo2 } from 'lucide-react';
 import type { WorkflowDetail } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
 
 import { FlowCanvas } from '../../../../shared/flow/flow-canvas.js';
 import {
@@ -22,6 +19,7 @@ import {
 } from '../../../../shared/flow/route-graph.js';
 import { handleIdOf } from '../../model/route-doc-ops.js';
 import { useRouteDocStore } from '../../model/route-doc-store.js';
+import { RouteCanvasControls } from './editor-parts.js';
 import type { RouteCanvasOverlay } from './route-editor-overlay.types.js';
 
 /**
@@ -67,6 +65,11 @@ export function RouteCanvas({
   // такт ключа (плавно); смена типа его сбрасывает.
   const [tidy, setTidy] = useState({ key: docWorkflowId, n: 0 });
   if (tidy.key !== docWorkflowId) setTidy({ key: docWorkflowId, n: 0 });
+  // Держим ссылку на актуальный overlay в ref, чтобы `buildRouteGraph` не пересчитывался на каждый кадр drag.
+  const overlayRef = useRef(overlay);
+  useEffect(() => {
+    overlayRef.current = overlay;
+  }, [overlay]);
 
   const graph = useMemo(
     () =>
@@ -76,7 +79,7 @@ export function RouteCanvas({
         selection,
         stageEntityCounts: workflow.stageEntityCounts,
         onSelectTransition: (id) => {
-          overlay?.onClearSelection?.();
+          overlayRef.current?.onClearSelection?.();
           useRouteDocStore.getState().select({ kind: 'transition', id });
         },
         onLabelT: editable ? (id, t) => useRouteDocStore.getState().setLabelT(id, t) : undefined,
@@ -84,7 +87,7 @@ export function RouteCanvas({
           ? (id, param, value) => useRouteDocStore.getState().setEdgeBend(id, param, value)
           : undefined,
       }),
-    [doc, selection, editable, problemStageIds, workflow.stageEntityCounts, overlay],
+    [doc, selection, editable, problemStageIds, workflow.stageEntityCounts],
   );
 
   // Живой drag: узел маршрута (и старт за начальным статусом) едут локально;
@@ -146,6 +149,13 @@ export function RouteCanvas({
         useRouteDocStore.getState().select(null);
         return;
       }
+      // Защита от порчи черновика маршрута: узлы внешнего слоя (`area:*`/`card:*`) не попадают в `store.connect`.
+      if (
+        (connection.source && overlay?.ownsNode(connection.source)) ||
+        (connection.target && overlay?.ownsNode(connection.target))
+      ) {
+        return;
+      }
       const store = useRouteDocStore.getState();
       if (connection.source === START_NODE_ID) {
         store.patchStage(connection.target, { isInitial: true });
@@ -161,19 +171,29 @@ export function RouteCanvas({
     [overlay],
   );
 
-  const onReconnect = useCallback((edge: Edge, connection: Connection) => {
-    const store = useRouteDocStore.getState();
-    if (edge.id === START_EDGE_ID) {
-      store.patchStage(connection.target, { isInitial: true });
-      return;
-    }
-    store.reconnect(edge.id, {
-      source: connection.source,
-      target: connection.target,
-      sourceHandle: handleIdOf(connection.sourceHandle),
-      targetHandle: handleIdOf(connection.targetHandle),
-    });
-  }, []);
+  const onReconnect = useCallback(
+    (edge: Edge, connection: Connection) => {
+      if (
+        overlay?.ownsEdge(edge.id) ||
+        (connection.source && overlay?.ownsNode(connection.source)) ||
+        (connection.target && overlay?.ownsNode(connection.target))
+      ) {
+        return;
+      }
+      const store = useRouteDocStore.getState();
+      if (edge.id === START_EDGE_ID) {
+        store.patchStage(connection.target, { isInitial: true });
+        return;
+      }
+      store.reconnect(edge.id, {
+        source: connection.source,
+        target: connection.target,
+        sourceHandle: handleIdOf(connection.sourceHandle),
+        targetHandle: handleIdOf(connection.targetHandle),
+      });
+    },
+    [overlay],
+  );
 
   const isValidConnection: IsValidConnection = useCallback(
     (c) => {
@@ -216,46 +236,47 @@ export function RouteCanvas({
     [overlay],
   );
 
-  // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y — вне полей ввода (свои поля и редакторы
-  // текста отменяют сами).
+  // Клавиатурные сочетания редактора маршрута (вне полей ввода и диалогов):
+  // Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y — отмена/повтор; Delete/Backspace — снятие выделенного действия (#633).
   useEffect(() => {
     if (!editable) return;
     const handler = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
-      // Открытый диалог (публикация, уход со страницы) — документ за ним не трогаем.
       if (document.querySelector('[role="dialog"]')) return;
-      const key = event.key.toLowerCase();
-      if (key === 'z' && !event.shiftKey) {
-        event.preventDefault();
-        useRouteDocStore.getState().undo();
-      } else if ((key === 'z' && event.shiftKey) || key === 'y') {
-        event.preventDefault();
-        useRouteDocStore.getState().redo();
+      if (event.ctrlKey || event.metaKey) {
+        const key = event.key.toLowerCase();
+        if (key === 'z' && !event.shiftKey) {
+          event.preventDefault();
+          useRouteDocStore.getState().undo();
+        } else if ((key === 'z' && event.shiftKey) || key === 'y') {
+          event.preventDefault();
+          useRouteDocStore.getState().redo();
+        }
+        return;
       }
+      if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+      const sel = useRouteDocStore.getState().selection;
+      if (sel?.kind !== 'action') return;
+      event.preventDefault();
+      useRouteDocStore.getState().removeAction(sel.id);
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [editable]);
 
-  // Действие (#633) не узел холста: Delete снимает его, пока оно выделено
-  // в панели. Статусы и стрелки удаляет сам React Flow (onDelete).
-  useEffect(() => {
-    if (!editable) return;
-    const handler = (event: KeyboardEvent) => {
-      if (event.key !== 'Delete' && event.key !== 'Backspace') return;
-      const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (document.querySelector('[role="dialog"]')) return;
-      const selection = useRouteDocStore.getState().selection;
-      if (selection?.kind !== 'action') return;
-      event.preventDefault();
-      useRouteDocStore.getState().removeAction(selection.id);
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [editable]);
+  const controls = editable ? (
+    <RouteCanvasControls
+      canUndo={canUndo}
+      canRedo={canRedo}
+      onUndo={() => useRouteDocStore.getState().undo()}
+      onRedo={() => useRouteDocStore.getState().redo()}
+      onTidy={() => {
+        onTidy();
+        setTidy((prev) => ({ key: prev.key, n: prev.n + 1 }));
+      }}
+    />
+  ) : null;
 
   return (
     <FlowCanvas
@@ -273,10 +294,7 @@ export function RouteCanvas({
       onNodeDrag={onNodeDrag}
       onNodeDragStop={onNodeDragStop}
       onNodeClick={(_event, node) => {
-        if (overlay?.onNodeClick?.(node)) {
-          useRouteDocStore.getState().select(null);
-          return;
-        }
+        if (overlay?.onNodeClick?.(node)) return void useRouteDocStore.getState().select(null);
         overlay?.onClearSelection?.();
         const store = useRouteDocStore.getState();
         const anyTransition = transitionOfAnyNode(node.id);
@@ -288,51 +306,16 @@ export function RouteCanvas({
         overlay?.onNodeDoubleClick ? (_event, node) => overlay.onNodeDoubleClick?.(node) : undefined
       }
       onEdgeClick={(_event, edge) => {
-        if (overlay?.onEdgeClick?.(edge)) {
-          useRouteDocStore.getState().select(null);
-          return;
-        }
+        if (overlay?.onEdgeClick?.(edge)) return void useRouteDocStore.getState().select(null);
         overlay?.onClearSelection?.();
-        if (edge.id !== START_EDGE_ID) {
+        if (edge.id !== START_EDGE_ID)
           useRouteDocStore.getState().select({ kind: 'transition', id: edge.id });
-        }
       }}
       onPaneClick={() => {
         overlay?.onClearSelection?.();
         useRouteDocStore.getState().select(null);
       }}
-      controls={
-        editable ? (
-          <>
-            <ControlButton
-              onClick={() => useRouteDocStore.getState().undo()}
-              disabled={!canUndo}
-              title={ui.automation.undo}
-              aria-label={ui.automation.undo}
-            >
-              <Undo2 strokeWidth={1.75} />
-            </ControlButton>
-            <ControlButton
-              onClick={() => useRouteDocStore.getState().redo()}
-              disabled={!canRedo}
-              title={ui.automation.redo}
-              aria-label={ui.automation.redo}
-            >
-              <Redo2 strokeWidth={1.75} />
-            </ControlButton>
-            <ControlButton
-              onClick={() => {
-                onTidy();
-                setTidy((prev) => ({ key: prev.key, n: prev.n + 1 }));
-              }}
-              title={ui.automation.tidyUp}
-              aria-label={ui.automation.tidyUp}
-            >
-              <LayoutGrid strokeWidth={1.75} />
-            </ControlButton>
-          </>
-        ) : null
-      }
+      controls={controls}
     />
   );
 }

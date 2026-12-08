@@ -67,11 +67,6 @@ vi.mock('./roles/project-type-roles-tab.js', () => ({
     />
   ),
 }));
-vi.mock('./scheme/project-type-scheme-tab.js', () => ({
-  ProjectTypeSchemeTab: (props: { type: ProjectType }) => (
-    <div data-testid="scheme-works-tab" data-type={props.type.name} />
-  ),
-}));
 /** Автосохранение формы — здесь только рама: состояние линии бара и вызовы. */
 const autosave = vi.hoisted(() => ({
   state: 'idle' as string,

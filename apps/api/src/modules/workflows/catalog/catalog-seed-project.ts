@@ -1,35 +1,32 @@
 import {
   listFilterSchema,
-  OUTGOING_FIELD_IDS,
   projectFolderTreeSchema,
   projectSchemeDocumentSchema,
+  WORKFLOW_EVENTS,
 } from '@nodus/contracts';
 import type { PinoLogger } from 'nestjs-pino';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
-import type { DictionaryReader } from '../../dictionaries/ports/dictionary-reader.port.js';
-import type { NodeRefReader } from '../../projects/ports/node-ref-reader.port.js';
+import type { EventBus } from '../../../core/events/event-bus.js';
 import type { ProjectTypeCatalogSeeder } from '../../projects/ports/project-type-catalog-seeder.port.js';
 import type { SavedViewCatalogSeeder } from '../../views/ports/saved-view-catalog-seeder.port.js';
 import { parseForm } from '../workflow/transition-form.js';
 import { parseRules } from '../workflow/transition-rules.js';
 import type {
-  CatalogProcessType,
   CatalogProjectTypeDef,
   CatalogProjectWorkflowPatch,
   CatalogSavedViewDef,
 } from './catalog-content.js';
-import {
-  CatalogPlaceholderError,
-  createCatalogRefs,
-  resolveCatalogRefs,
-  type CatalogRefs,
-  type CatalogRefsSource,
-} from './catalog-refs.js';
-import type { CatalogTypeConfigPatch } from './catalog-repo.types.js';
+import { CatalogPlaceholderError, resolveCatalogRefs, type CatalogRefs } from './catalog-refs.js';
 import { seedActions } from './catalog-seed.js';
 import type { CatalogRepository } from './catalog.repository.js';
+
+export {
+  buildRuntimeCatalogRefs,
+  buildTypeConfigPatch,
+  computeExcludedProjectTypeIds,
+  ensureCatalogProcessTypes,
+} from './catalog-seed-refs.js';
 
 /**
  * Хелперы «засева один раз» (ADR-0021, #638) системных сохранённых списков,
@@ -89,8 +86,8 @@ export async function seedCatalogSavedViews(
 
 /**
  * Идемпотентный патч кнопок и действий системных маршрутов проектов (`kind = 'project'`):
- * применяется ТОЛЬКО если маршрут не правили руками (`customizedAt === null`) и его
- * `catalogRevision < patch.revision`.
+ * сначала полностью резолвит все плейсхолдеры до любых записей в БД, затем применяет патч,
+ * поднимает ревизию и публикует `WORKFLOW_EVENTS.PUBLISHED`.
  */
 export async function seedCatalogProjectWorkflows(
   tx: TransactionClient,
@@ -98,6 +95,7 @@ export async function seedCatalogProjectWorkflows(
   patches: readonly CatalogProjectWorkflowPatch[],
   refs: CatalogRefs,
   logger?: PinoLogger,
+  events?: EventBus,
 ): Promise<void> {
   if (patches.length === 0 || typeof repo.findWorkflowByCode !== 'function') return;
   for (const patch of patches) {
@@ -111,6 +109,11 @@ export async function seedCatalogProjectWorkflows(
       { workflow: patch.workflowCode },
       'catalog.skip_unresolved: патч маршрута проекта пропущен',
       async () => {
+        const resolvedTransitions: {
+          id: string;
+          form?: ReturnType<typeof parseForm>;
+          rules?: ReturnType<typeof parseRules>;
+        }[] = [];
         for (const trPatch of patch.transitionPatches ?? []) {
           const tr = await repo.findTransition(tx, wf.id, trPatch.code);
           if (!tr || tr.archivedAt !== null) continue;
@@ -118,27 +121,50 @@ export async function seedCatalogProjectWorkflows(
           const nextSteps = trPatch.steps
             ? await resolveCatalogRefs(trPatch.steps, refs)
             : curRules.steps;
-          const nextRules = parseRules({ ...curRules, steps: nextSteps });
-          const nextForm = trPatch.form !== undefined ? parseForm(trPatch.form) : undefined;
-          await repo.patchTransitionFormAndSteps(tx, tr.id, {
-            ...(nextForm !== undefined ? { form: nextForm } : {}),
-            ...(trPatch.steps !== undefined ? { rules: nextRules } : {}),
+          resolvedTransitions.push({
+            id: tr.id,
+            ...(trPatch.form !== undefined ? { form: parseForm(trPatch.form) } : {}),
+            ...(trPatch.steps !== undefined
+              ? { rules: parseRules({ ...curRules, steps: nextSteps }) }
+              : {}),
+          });
+        }
+        const stages = new Map<string, string>();
+        for (const action of patch.actions ?? []) {
+          if (action.stage && !stages.has(action.stage)) {
+            const st = await repo.findStage(tx, wf.id, action.stage);
+            if (st) stages.set(action.stage, st.id);
+          }
+          if (action.steps) await resolveCatalogRefs(action.steps, refs);
+        }
+        for (const item of resolvedTransitions) {
+          await repo.patchTransitionFormAndSteps(tx, item.id, {
+            ...(item.form !== undefined ? { form: item.form } : {}),
+            ...(item.rules !== undefined ? { rules: item.rules } : {}),
           });
         }
         if (patch.actions && patch.actions.length > 0) {
-          const stages = new Map<string, string>();
-          for (const action of patch.actions) {
-            if (action.stage && !stages.has(action.stage)) {
-              const st = await repo.findStage(tx, wf.id, action.stage);
-              if (st) stages.set(action.stage, st.id);
-            }
-          }
           await seedActions(
             { tx, repo, workflowId: wf.id, workflowCode: patch.workflowCode, stages, refs },
             patch.actions,
           );
         }
-        await repo.applyWorkflowRevision(tx, wf.id, patch.revision);
+        const version = await repo.applyWorkflowRevision(tx, wf.id, patch.revision);
+        if (events) {
+          await events.emit(
+            tx,
+            WORKFLOW_EVENTS.PUBLISHED,
+            {
+              workflowId: wf.id,
+              typeIds: [],
+              version,
+              category: 'project',
+              moves: [],
+              restates: [],
+            },
+            { actorId: null, aggregateType: 'workflow', aggregateId: wf.id },
+          );
+        }
       },
     );
   }
@@ -187,137 +213,4 @@ export async function seedCatalogProjectTypes(
       },
     );
   }
-}
-
-/** Вычисляет `excludedProjectTypeIds` для типа с ограничением `allowedProjectTypeIds` (#665). */
-export function computeExcludedProjectTypeIds(
-  allowedProjectTypeIds: readonly string[] | undefined,
-  liveProjectTypeIds: readonly string[],
-): string[] {
-  if (!allowedProjectTypeIds) return [];
-  const allowed = new Set(allowedProjectTypeIds);
-  return liveProjectTypeIds.filter((id) => !allowed.has(id));
-}
-
-/** Собирает патч `config` типа процесса для `applyTypeRevision`, если каталог задаёт область или вкладки. */
-export function buildTypeConfigPatch(
-  typeDef: CatalogProcessType,
-  liveProjectTypeIds: readonly string[],
-): CatalogTypeConfigPatch | undefined {
-  if (typeDef.allowedProjectTypeIds === undefined && typeDef.defaultTabs === undefined) {
-    return undefined;
-  }
-  return {
-    ...(typeDef.allowedProjectTypeIds !== undefined
-      ? {
-          excludedProjectTypeIds: computeExcludedProjectTypeIds(
-            typeDef.allowedProjectTypeIds,
-            liveProjectTypeIds,
-          ),
-        }
-      : {}),
-    ...(typeDef.defaultTabs !== undefined ? { defaultTabs: typeDef.defaultTabs } : {}),
-  };
-}
-
-/** Идемпотентно создаёт или находит все типы процессов системного каталога и возвращает карту `code -> id`. */
-export async function ensureCatalogProcessTypes(params: {
-  tx: TransactionClient;
-  repo: CatalogRepository;
-  logger: PinoLogger;
-  nodeKinds: NodeRefReader;
-  customFields?: CustomFieldRegistry;
-  entries: readonly { type: CatalogProcessType }[];
-  liveProjectTypeIds: readonly string[];
-}): Promise<Map<string, string>> {
-  const { tx, repo, logger, nodeKinds, customFields, entries, liveProjectTypeIds } = params;
-  const typeIds = new Map<string, string>();
-  for (const { type: typeDef } of entries) {
-    const series = typeDef.numbering ? await repo.ensureSeries(tx, typeDef.numbering) : null;
-    const folderKindId = typeDef.folderKindName
-      ? await nodeKinds.kindIdByName(typeDef.folderKindName)
-      : null;
-    const excludedProjectTypeIds = computeExcludedProjectTypeIds(
-      typeDef.allowedProjectTypeIds,
-      liveProjectTypeIds,
-    );
-    const config: Record<string, unknown> = {
-      creation: {
-        excludedProjectTypeIds,
-        folderKindId,
-        withoutProject: typeDef.withoutProject ?? true,
-      },
-      ...(typeDef.defaultTabs ? { defaultTabs: [...typeDef.defaultTabs] } : {}),
-      ...(series ? { numbering: { seriesId: series.id } } : {}),
-    };
-    const { code, name, category, icon, color, description, templates } = typeDef;
-    const type = await repo.ensureType(tx, {
-      code,
-      name,
-      category,
-      direction: typeDef.direction ?? null,
-      icon,
-      color,
-      description,
-      config,
-      fallbackOnNameClash: Boolean(templates?.length),
-    });
-    if (!type) {
-      logger.warn({ type: code, name }, 'catalog.skip_name_clash: имя занято');
-      continue;
-    }
-    typeIds.set(typeDef.code, type.id);
-    if (typeDef.code === 'letter-outgoing' && customFields?.ensureBindings) {
-      const allDefs = await customFields.definitions({}, tx);
-      const wanted = [OUTGOING_FIELD_IDS.approvers, OUTGOING_FIELD_IDS.signers].filter((id) =>
-        allDefs.some((d) => d.id === id),
-      );
-      if (wanted.length > 0) {
-        await customFields.ensureBindings({ kind: 'process_type', id: type.id }, wanted, tx);
-      }
-    }
-  }
-  return typeIds;
-}
-
-/** Собирает `CatalogRefs` с резолверами чужих переходов/стадий/действий и элементов справочников. */
-export function buildRuntimeCatalogRefs(params: {
-  tx: TransactionClient;
-  repo: CatalogRepository;
-  dictionaries?: DictionaryReader;
-  workflowCode: string;
-  stages: ReadonlyMap<string, string>;
-  transitions: ReadonlyMap<string, string>;
-  templates: ReadonlyMap<string, string>;
-  types: ReadonlyMap<string, string>;
-  fieldNumbers: ReadonlyMap<string, number>;
-}): CatalogRefs {
-  const { tx, repo, dictionaries, ...base } = params;
-  const source: CatalogRefsSource = {
-    ...base,
-    foreignTransition: async (wfCode, code) => {
-      const wfId = await repo.findWorkflowIdByCode(tx, wfCode);
-      if (!wfId) return null;
-      const row = await repo.findTransition(tx, wfId, code);
-      return row && row.archivedAt === null ? row.id : null;
-    },
-    foreignStage: async (wfCode, code) => {
-      const wfId = await repo.findWorkflowIdByCode(tx, wfCode);
-      if (!wfId) return null;
-      const row = await repo.findStage(tx, wfId, code);
-      return row && row.archivedAt === null ? row.id : null;
-    },
-    foreignAction: async (wfCode, code) => {
-      const wfId = await repo.findWorkflowIdByCode(tx, wfCode);
-      if (!wfId) return null;
-      const row = await repo.findAction(tx, wfId, code);
-      return row && row.archivedAt === null ? row.id : null;
-    },
-    dictItem: async (dictCode, itemCode) => {
-      if (!dictionaries) return null;
-      const item = await dictionaries.activeItemByCode(dictCode, itemCode, tx);
-      return item?.id ?? null;
-    },
-  };
-  return createCatalogRefs(source);
 }

@@ -273,15 +273,16 @@ export class ProjectTypesRepository {
     return this.prisma.project.count({ where: { typeId: id, status: { not: 'archived' } } });
   }
 
-  /** Состояние «засева один раз» системного типа проекта по `code` (ADR-0021, #638). */
-  findCatalogSeedStateByCode(tx: TransactionClient, code: string) {
+  /** Состояние «засева один раз» системного типа проекта по `code` с блокировкой `FOR UPDATE` (ADR-0021, #638). */
+  async findCatalogSeedStateByCode(tx: TransactionClient, code: string) {
+    await tx.$queryRaw`SELECT "id" FROM "project_types" WHERE "code" = ${code} FOR UPDATE`;
     return tx.projectType.findUnique({
       where: { code },
       select: { id: true, customizedAt: true, catalogRevision: true },
     });
   }
 
-  /** Применение системной ревизии каталога к типу проекта без установки `customizedAt`. */
+  /** Применение системной ревизии каталога к типу проекта только при `customizedAt: null` (без TOCTOU). */
   async applyCatalogRevision(
     tx: TransactionClient,
     id: string,
@@ -294,8 +295,10 @@ export class ProjectTypesRepository {
       scheme?: ProjectSchemeDocument;
       defaultTabs?: PinnedCardTab[];
     },
-  ): Promise<void> {
-    const data: Prisma.ProjectTypeUpdateInput = { catalogRevision: patch.catalogRevision };
+  ): Promise<boolean> {
+    const data: Prisma.ProjectTypeUpdateManyMutationInput = {
+      catalogRevision: patch.catalogRevision,
+    };
     if (patch.form !== undefined) data.form = patch.form as unknown as Prisma.InputJsonValue;
     if (patch.kindIds !== undefined) {
       data.kindIds =
@@ -314,7 +317,8 @@ export class ProjectTypesRepository {
     if (patch.defaultTabs !== undefined) {
       data.defaultTabsJson = patch.defaultTabs as unknown as Prisma.InputJsonValue;
     }
-    await tx.projectType.update({ where: { id }, data });
+    const res = await tx.projectType.updateMany({ where: { id, customizedAt: null }, data });
+    return res.count > 0;
   }
 
   /** Батч-чтение неархивных проектов с их деревьями и схемами (для `/usage` без N+1, #38 п.20). */

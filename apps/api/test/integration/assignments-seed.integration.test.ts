@@ -1,11 +1,5 @@
-import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import {
-  Permission,
-  projectFolderTreeOf,
-  projectSchemeOf,
-  SYSTEM_FIELD_IDS,
-} from '@nodus/contracts';
+import { Permission, projectFolderTreeOf, projectSchemeOf } from '@nodus/contracts';
 
 import { TokenService } from '../../src/modules/auth/token.service.js';
 import { CatalogBootstrap } from '../../src/modules/workflows/catalog/catalog.bootstrap.js';
@@ -16,15 +10,21 @@ import {
   CONTRACT_SCHEME_KEYS as K,
   CONTRACT_SEED_EXISTING_IDS as E,
 } from '../../src/modules/workflows/catalog/system-catalog-assignments-ids.js';
+import {
+  authHeaders,
+  createContractProject,
+  execTransitionByName,
+  pressActionWithAllPicks,
+  waitForTaskOfType,
+} from './assignments-seed.integration.helpers.js';
 import { setupChatFixture, type ChatTestFixture, type ChatUser } from './chat-fixtures.js';
 
 /**
- * Сквозной интеграционный тест системного посева #638 и «Договора» на живой БД (`nodus_night`):
- * 1) проверка наличия всех засеянных сущностей и идемпотентности «засева один раз» (ADR-0021);
- * 2) создание договора с составом → стартовые работы → «Передать задания смежникам» → отклонение без версии
- *    → повторная выдача → принятие с версией 1 → блокировка «Выдано в печать» и обход ГИПом с причиной;
- * 3) автосоздание «Задания сметчикам» при `Сметная документация = true` и его отсутствие при `false`
- *    + принятие и создание связанной работы «Смета».
+ * Сквозной интеграционный тест системного посева #638 и «Договора» на живой БД:
+ * 1) наличие, идемпотентность (ADR-0021), права реестра «Выдачи заданий» и доступность списка «Сметы»;
+ * 2) договор со сметами → стартовые работы → «Передать задания смежникам» → отклонение/принятие с версией 1
+ *    → защита `version` (readOnly) → блок «Выдать в печать» и обход ГИПом → «Задание сметчикам» → «Смета»;
+ * 3) договор без смет — «Задание сметчикам» не создаётся.
  */
 describe.skipIf(!process.env.DATABASE_URL)(
   'Посев #638 и сквозной поток заданий (integration)',
@@ -38,12 +38,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
     let estWorker: ChatUser;
     const createdProjectIds: string[] = [];
 
-    /** Удобный POST/GET с Bearer-токеном и Idempotency-Key. */
-    const auth = (u: ChatUser) => ({
-      authorization: `Bearer ${u.token}`,
-      'idempotency-key': randomUUID(),
-    });
-
     beforeAll(async () => {
       fx = await setupChatFixture(['gip', 'ar', 'kr', 'ov', 'est', 'estworker']);
       for (const flag of ['projects', 'tasks', 'chat', 'registries']) {
@@ -53,7 +47,6 @@ describe.skipIf(!process.env.DATABASE_URL)(
           create: { key: flag, enabled: true },
         });
       }
-      // Гарантируем, что `default_value` флага `Сметная документация` не стоит в `true` (bool хранит только true / отсутствие ключа) и каталог посеян.
       await fx.prisma.$executeRaw`
       UPDATE "field_definitions" SET "default_value" = NULL WHERE "id" = ${F.hasEstimates}::uuid
     `;
@@ -88,7 +81,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
       await fx?.cleanup();
     });
 
-    it('посев #638 и «Договора» на месте, идемпотентен и не затирает правки (ADR-0021)', async () => {
+    it('посев #638 и «Договора» на месте, идемпотентен, список «Сметы» доступен, ручная запись в реестр закрыта', async () => {
       const types = await fx.prisma.processType.findMany({
         where: {
           code: { in: ['kit', 'chg', 'adjacent_assignment', 'estimator_assignment', 'estimate'] },
@@ -110,9 +103,24 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(projectSchemeOf(contract.schemeJson).areas).toHaveLength(3);
       expect(projectSchemeOf(contract.schemeJson).cards).toHaveLength(12);
       expect(await fx.prisma.registry.findUnique({ where: { id: R.issues } })).toBeTruthy();
-      expect(await fx.prisma.savedView.findUnique({ where: { id: V.estimates } })).toBeTruthy();
 
-      // Повторный вызов бутстрапа идемпотентен и не плодит дублей.
+      // SEC-3: системный список «Сметы» (type_default типа проекта «Договор») доступен обычному сотруднику.
+      const viewRes = await fx.app.inject({
+        method: 'GET',
+        url: `/api/v1/views/${V.estimates}`,
+        headers: authHeaders(ar),
+      });
+      expect(viewRes.statusCode).toBe(200);
+
+      // SEC-1: прямой POST в аудит-реестр «Выдачи заданий» запрещён обычному пользователю (403).
+      const forgedRow = await fx.app.inject({
+        method: 'POST',
+        url: `/api/v1/registries/${R.issues}/rows`,
+        headers: authHeaders(ar),
+        payload: { customFields: {} },
+      });
+      expect(forgedRow.statusCode).toBe(403);
+
       await fx.app.get(CatalogBootstrap).ensure();
       const afterTypes = await fx.prisma.processType.count({
         where: { code: { in: ['adjacent_assignment', 'estimator_assignment', 'estimate'] } },
@@ -128,151 +136,71 @@ describe.skipIf(!process.env.DATABASE_URL)(
       const kindItem = await fx.prisma.dictionaryItem.findFirstOrThrow({
         where: { dictionary: { code: 'assignment-issue-kind' }, code: 'new_revision' },
       });
-      const stateItems = await fx.prisma.dictionaryItem.findMany({
-        where: { dictionary: { code: 'assignment-issue-state' } },
-      });
-      const stateByCode = new Map(stateItems.map((s) => [s.code!, s.id]));
+      const stateByCode = new Map(
+        (
+          await fx.prisma.dictionaryItem.findMany({
+            where: { dictionary: { code: 'assignment-issue-state' } },
+          })
+        ).map((s) => [s.code!, s.id]),
+      );
 
-      /** Строит состав договора (Стадия → Здание → перечисленные комплекты) для POST /projects. */
-      const buildFolders = (
-        kits: { tempId: string; treeNodeId: string; code: string; mark: string }[],
-      ) => [
-        {
-          tempId: 'st1',
-          parentTempId: null,
-          treeNodeId: K.treeStage,
-          kindId: E.stageNodeKind,
-          name: 'Стадия А',
+      // 1. Создаём договор «Сметная документация = да» с составом АР/КЖ/ОВ → 3 стартовые работы.
+      const createRes = await createContractProject(fx, gip, markByCode, {
+        namePrefix: 'Договор-тест',
+        codePrefix: 'T',
+        customFields: {
+          [F.hasEstimates]: true,
+          [F.roleLeadAr]: ar.id,
+          [F.roleLeadKr]: kr.id,
+          [F.roleLeadIos]: ov.id,
+          [F.roleEstimator]: est.id,
         },
-        {
-          tempId: 'b1',
-          parentTempId: 'st1',
-          treeNodeId: K.treeBuilding,
-          kindId: E.buildingNodeKind,
-          name: 'Корпус 1',
-        },
-        ...kits.map((k) => ({
-          tempId: k.tempId,
-          parentTempId: 'b1',
-          treeNodeId: k.treeNodeId,
-          kindId: E.kitNodeKind,
-          name: k.code,
-          customFields: {
-            [SYSTEM_FIELD_IDS.nodeCode]: k.code,
-            [E.markaField]: markByCode.get(k.mark),
-          },
-        })),
-      ];
-
-      // 1. Создаём договор «Сметная документация = да» с составом Стадия → Здание → АР/КЖ/ОВ.
-      const createRes = await fx.app.inject({
-        method: 'POST',
-        url: '/api/v1/projects',
-        headers: auth(gip),
-        payload: {
-          name: `Договор-тест-${randomUUID().slice(0, 6)}`,
-          typeId: E.contractProjectType,
-          visibility: 'open',
-          customFields: {
-            [SYSTEM_FIELD_IDS.projectCode]: `T-${randomUUID().slice(0, 6)}`,
-            [F.hasEstimates]: true,
-            [F.roleLeadAr]: ar.id,
-            [F.roleLeadKr]: kr.id,
-            [F.roleLeadIos]: ov.id,
-            [F.roleEstimator]: est.id,
-          },
-          composition: {
-            folders: buildFolders([
-              { tempId: 'k_ar', treeNodeId: K.treeKitsAr, code: 'АР1', mark: 'АР' },
-              { tempId: 'k_kr', treeNodeId: K.treeKitsKr, code: 'КЖ1', mark: 'КЖ' },
-              { tempId: 'k_ov', treeNodeId: K.treeKitsIos, code: 'ОВ1.1', mark: 'ОВ' },
-            ]),
-          },
-        },
+        kits: [
+          { tempId: 'k_ar', treeNodeId: K.treeKitsAr, code: 'АР1', mark: 'АР' },
+          { tempId: 'k_kr', treeNodeId: K.treeKitsKr, code: 'КЖ1', mark: 'КЖ' },
+          { tempId: 'k_ov', treeNodeId: K.treeKitsIos, code: 'ОВ1.1', mark: 'ОВ' },
+        ],
       });
       expect(createRes.statusCode).toBe(201);
       const projectId = (createRes.json() as { id: string }).id;
       createdProjectIds.push(projectId);
 
-      // 2. Стартовые работы «Разработка комплекта» создались у АР, КЖ и ОВ.
       const startTasks = await fx.prisma.task.findMany({ where: { projectId } });
       expect(startTasks).toHaveLength(3);
       const ovTask = startTasks.find((t) => t.assigneeId === ov.id)!;
-      expect(ovTask).toBeTruthy();
 
-      // 3. ОВ переводит на «Костяк готов» и открывает доступные действия.
-      const execByName = async (
-        taskId: string,
-        actor: ChatUser,
-        name: string,
-        body: Record<string, unknown> = {},
-      ) => {
-        const trs = (
-          await fx.app.inject({
-            method: 'GET',
-            url: `/api/v1/tasks/${taskId}/transitions`,
-            headers: auth(actor),
-          })
-        ).json() as { id: string; name: string }[];
-        const tr = trs.find((t) => t.name === name)!;
-        return fx.app.inject({
-          method: 'POST',
-          url: `/api/v1/tasks/${taskId}/transitions/${tr.id}`,
-          headers: auth(actor),
-          payload: body,
-        });
-      };
-      expect((await execByName(ovTask.id, ov, 'Костяк готов')).statusCode).toBe(200);
-
-      const actionsRes = await fx.app.inject({
-        method: 'GET',
-        url: `/api/v1/tasks/${ovTask.id}/actions`,
-        headers: auth(ov),
-      });
-      const actionsList = actionsRes.json() as {
-        id: string;
-        name: string;
-        stepInputs: {
-          stepId: string;
-          picks: { value: string; defaultChecked?: boolean; assignee: { id: string } | null }[];
-        }[];
-      }[];
-      const sendAction = actionsList.find((a) => a.name === 'Передать задания смежникам')!;
-      expect(sendAction).toBeTruthy();
-      const stepInput = sendAction.stepInputs[0]!;
-      expect(stepInput.picks).toHaveLength(2);
-      expect(stepInput.picks.every((p) => p.defaultChecked)).toBe(true);
-
-      // 4. Подтверждаем обоих получателей (АР1 и КЖ1) → создано 2 подзадачи «Задание смежнику».
-      const sendRes = await fx.app.inject({
-        method: 'POST',
-        url: `/api/v1/tasks/${ovTask.id}/actions/${sendAction.id}/press`,
-        headers: auth(ov),
-        payload: {
-          form: {
-            steps: {
-              [stepInput.stepId]: {
-                picks: stepInput.picks.map((p) => p.value),
-                assignees: Object.fromEntries(
-                  stepInput.picks.map((p) => [p.value, p.assignee!.id]),
-                ),
-              },
-            },
-          },
-        },
-      });
+      // 2. ОВ → «Костяк готов» → «Передать задания смежникам» → 2 подзадачи АР1 и КЖ1.
+      expect((await execTransitionByName(fx, ovTask.id, ov, 'Костяк готов')).statusCode).toBe(200);
+      const { picks, res: sendRes } = await pressActionWithAllPicks(
+        fx,
+        ovTask.id,
+        ov,
+        'Передать задания смежникам',
+      );
+      expect(picks).toHaveLength(2);
+      expect(picks.every((p) => p.defaultChecked)).toBe(true);
       expect(sendRes.statusCode).toBe(200);
       const adjTasks = await fx.prisma.task.findMany({ where: { parentId: ovTask.id } });
       expect(adjTasks).toHaveLength(2);
       const arAdj = adjTasks.find((t) => t.assigneeId === ar.id)!;
-      expect(arAdj).toBeTruthy();
 
-      // 5. ОВ выдаёт задание АР → Архитектор отклоняет с причиной (версии нет) → повторная выдача → Принять (версия 1).
+      // 3. SEC-2: ручная подделка поля «Версия» через PATCH отклоняется (readOnlyFields → 422).
+      const forgeVer = await fx.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/tasks/${arAdj.id}`,
+        headers: authHeaders(ov),
+        payload: { customFields: { [F.version]: 99 } },
+      });
+      expect(forgeVer.statusCode).toBe(422);
+
+      // 4. Выдать → Отклонить (без версии) → Выдать → Принять (Версия 1).
       const issueForm = { form: { fields: { customFields: { [F.issueKind]: kindItem.id } } } };
-      expect((await execByName(arAdj.id, ov, 'Выдать', issueForm)).statusCode).toBe(200);
+      expect((await execTransitionByName(fx, arAdj.id, ov, 'Выдать', issueForm)).statusCode).toBe(
+        200,
+      );
       expect(
         (
-          await execByName(arAdj.id, ar, 'Отклонить', {
+          await execTransitionByName(fx, arAdj.id, ar, 'Отклонить', {
             form: { fields: { customFields: { [F.rejectReason]: 'Уточнить отметки' } } },
           })
         ).statusCode,
@@ -288,8 +216,10 @@ describe.skipIf(!process.env.DATABASE_URL)(
         (rowsAfterReject[0]!.customFields as Record<string, unknown>)[F.rowVersion],
       ).toBeUndefined();
 
-      expect((await execByName(arAdj.id, ov, 'Выдать', issueForm)).statusCode).toBe(200);
-      expect((await execByName(arAdj.id, ar, 'Принять')).statusCode).toBe(200);
+      expect((await execTransitionByName(fx, arAdj.id, ov, 'Выдать', issueForm)).statusCode).toBe(
+        200,
+      );
+      expect((await execTransitionByName(fx, arAdj.id, ar, 'Принять')).statusCode).toBe(200);
       const rowsAfterAccept = await fx.prisma.registryRow.findMany({
         where: { registryId: R.issues, taskId: arAdj.id },
         orderBy: { createdAt: 'asc' },
@@ -302,91 +232,67 @@ describe.skipIf(!process.env.DATABASE_URL)(
         'Версия 1',
       );
 
-      // 6. Доходим ОВ до «Согласовано» и пробуем «Выдать в печать» — блок (КЖ не принял!), ГИП обходит с причиной.
-      for (const stepName of [
-        'Передать заказчику на просмотр',
-        'Получить замечания',
-        'Согласовать',
-      ]) {
-        expect((await execByName(ovTask.id, ov, stepName)).statusCode).toBe(200);
+      // 5. Гейт «Выдать в печать» блокирует ОВ (1 непринятое КЖ), ГИП обходит с причиной → «Задание сметчикам» → «Смета».
+      for (const s of ['Передать заказчику на просмотр', 'Получить замечания', 'Согласовать']) {
+        expect((await execTransitionByName(fx, ovTask.id, ov, s)).statusCode).toBe(200);
       }
-      const blockedPrint = await execByName(ovTask.id, ov, 'Выдать в печать');
-      expect(blockedPrint.statusCode).toBe(409);
-      const blockedBody = blockedPrint.json() as {
-        details?: { reasons?: { totalCount?: number }[] };
-      };
-      expect(blockedBody.details?.reasons?.[0]?.totalCount).toBe(1);
+      const blocked = await execTransitionByName(fx, ovTask.id, ov, 'Выдать в печать');
+      expect(blocked.statusCode).toBe(409);
+      expect(
+        (blocked.json() as { details?: { reasons?: { totalCount?: number }[] } }).details
+          ?.reasons?.[0]?.totalCount,
+      ).toBe(1);
       expect(
         (
-          await execByName(ovTask.id, gip, 'Выдать в печать', {
+          await execTransitionByName(fx, ovTask.id, gip, 'Выдать в печать', {
             override: true,
-            reason: 'Согласовано устно с КЖ',
+            reason: 'Согласовано устно',
           })
         ).statusCode,
       ).toBe(200);
 
-      // 7. Дожидаемся асинхронного outbox-триггера «Задание сметчикам».
       const estType = await fx.prisma.processType.findUniqueOrThrow({
         where: { code: 'estimator_assignment' },
       });
-      let estTask = null as Awaited<ReturnType<typeof fx.prisma.task.findFirst>>;
-      for (let i = 0; i < 20; i += 1) {
-        estTask = await fx.prisma.task.findFirst({ where: { projectId, typeId: estType.id } });
-        if (estTask) break;
-        await new Promise((r) => setTimeout(r, 150));
-      }
-      expect(estTask).toBeTruthy();
-      expect(estTask!.assigneeId).toBe(est.id);
+      const estTask = await waitForTaskOfType(fx, projectId, estType.id);
+      expect(estTask?.assigneeId).toBe(est.id);
 
-      // 8. Сметчик принимает задание и назначает исполнителя сметы → создаётся связанная работа «Смета».
       const estTrs = (
         await fx.app.inject({
           method: 'GET',
           url: `/api/v1/tasks/${estTask!.id}/transitions`,
-          headers: auth(est),
+          headers: authHeaders(est),
         })
       ).json() as { id: string; name: string; stepInputs: { stepId: string }[] }[];
       const acceptEst = estTrs.find((t) => t.name === 'Принять и назначить исполнителя')!;
-      const acceptEstRes = await fx.app.inject({
-        method: 'POST',
-        url: `/api/v1/tasks/${estTask!.id}/transitions/${acceptEst.id}`,
-        headers: auth(est),
-        payload: {
-          form: {
-            steps: { [acceptEst.stepInputs[0]!.stepId]: { assignees: { '': estWorker.id } } },
-          },
-        },
-      });
-      expect(acceptEstRes.statusCode).toBe(200);
+      expect(
+        (
+          await fx.app.inject({
+            method: 'POST',
+            url: `/api/v1/tasks/${estTask!.id}/transitions/${acceptEst.id}`,
+            headers: authHeaders(est),
+            payload: {
+              form: {
+                steps: { [acceptEst.stepInputs[0]!.stepId]: { assignees: { '': estWorker.id } } },
+              },
+            },
+          })
+        ).statusCode,
+      ).toBe(200);
       const estimateType = await fx.prisma.processType.findUniqueOrThrow({
         where: { code: 'estimate' },
       });
-      const estimateTask = await fx.prisma.task.findFirst({
-        where: { projectId, typeId: estimateType.id },
-      });
-      expect(estimateTask).toBeTruthy();
-      expect(estimateTask!.assigneeId).toBe(estWorker.id);
+      expect(
+        (await fx.prisma.task.findFirst({ where: { projectId, typeId: estimateType.id } }))
+          ?.assigneeId,
+      ).toBe(estWorker.id);
 
-      // 9. В договоре БЕЗ смет (`Сметная документация: false`) «Задание сметчикам» НЕ создаётся.
-      const noEstRes = await fx.app.inject({
-        method: 'POST',
-        url: '/api/v1/projects',
-        headers: auth(gip),
-        payload: {
-          name: `БезСмет-${randomUUID().slice(0, 6)}`,
-          typeId: E.contractProjectType,
-          visibility: 'open',
-          customFields: {
-            [SYSTEM_FIELD_IDS.projectCode]: `NS-${randomUUID().slice(0, 6)}`,
-            [F.roleLeadAr]: ar.id,
-            [F.roleEstimator]: est.id,
-          },
-          composition: {
-            folders: buildFolders([
-              { tempId: 'k_ar', treeNodeId: K.treeKitsAr, code: 'АР2', mark: 'АР' },
-            ]),
-          },
-        },
+      // 6. Договор БЕЗ смет → «Задание сметчикам» не появляется.
+      const noEstRes = await createContractProject(fx, gip, markByCode, {
+        namePrefix: 'БезСмет',
+        codePrefix: 'NS',
+        customFields: { [F.roleLeadAr]: ar.id, [F.roleEstimator]: est.id },
+        kits: [{ tempId: 'k_ar', treeNodeId: K.treeKitsAr, code: 'АР2', mark: 'АР' }],
       });
       expect(noEstRes.statusCode).toBe(201);
       const noEstProjectId = (noEstRes.json() as { id: string }).id;
@@ -401,13 +307,12 @@ describe.skipIf(!process.env.DATABASE_URL)(
         'Согласовать',
         'Выдать в печать',
       ]) {
-        expect((await execByName(noEstKit.id, ar, s)).statusCode).toBe(200);
+        expect((await execTransitionByName(fx, noEstKit.id, ar, s)).statusCode).toBe(200);
       }
       await new Promise((r) => setTimeout(r, 400));
-      const noEstAssignments = await fx.prisma.task.count({
-        where: { projectId: noEstProjectId, typeId: estType.id },
-      });
-      expect(noEstAssignments).toBe(0);
+      expect(
+        await fx.prisma.task.count({ where: { projectId: noEstProjectId, typeId: estType.id } }),
+      ).toBe(0);
     });
   },
 );

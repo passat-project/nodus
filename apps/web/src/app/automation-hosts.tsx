@@ -111,7 +111,7 @@ function ProjectRouteEditorHost({ slot }: { slot: ProjectRouteEditorSlot }) {
       barHosts={slot.barHosts}
       onOpenForm={slot.onOpenForm}
       onOpenRule={slot.onOpenRule}
-      schemeLayer={slot.tab === 'schema' ? schemeLayer : null}
+      schemeLayer={schemeLayer}
       form={
         slot.tab === 'rules' ? (
           <RulesTab

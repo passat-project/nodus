@@ -87,7 +87,7 @@ export class ProjectTypeCatalogSeederProvider implements ProjectTypeCatalogSeede
       }
     }
 
-    await this.projectTypes.applyCatalogRevision(tx, existing.id, {
+    return this.projectTypes.applyCatalogRevision(tx, existing.id, {
       catalogRevision: seed.revision,
       ...(form !== undefined ? { form } : {}),
       ...(seed.kindIds !== undefined
@@ -98,6 +98,5 @@ export class ProjectTypeCatalogSeederProvider implements ProjectTypeCatalogSeede
       ...(scheme !== undefined ? { scheme } : {}),
       ...(seed.defaultTabs !== undefined ? { defaultTabs: [...seed.defaultTabs] } : {}),
     });
-    return true;
   }
 }

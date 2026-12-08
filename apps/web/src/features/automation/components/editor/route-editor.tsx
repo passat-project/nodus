@@ -3,7 +3,6 @@ import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { bindingsOf, checkWorkflowDocument } from '@nodus/contracts';
 import type { ProcessCategory, WorkflowDetail, WorkflowProblem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
 import { workflowKeys } from '../../../../shared/workflow/workflow-api.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { projectsAvailable } from '../../../../shared/api/projects-available.js';
@@ -14,12 +13,7 @@ import { useCanManageWorkflows } from '../../lib/use-can-manage-workflows.js';
 import { useRouteDocStore } from '../../model/route-doc-store.js';
 import { useLayoutAutosave } from '../../model/use-layout-autosave.js';
 import { AddTransitionPopover } from './add-transition-popover.js';
-import {
-  CatalogLockBanner,
-  DraftBanner,
-  NavigationGuard,
-  StaleDraftBanner,
-} from './editor-parts.js';
+import { NavigationGuard, RouteEditorBanners } from './editor-parts.js';
 import { EditorPanel } from './panel/editor-panel.js';
 import { SIDE_PANEL_WIDTH } from '../../../../shared/ui/panel/side-panel.js';
 import { PublishDialog } from './publish-dialog.js';
@@ -201,9 +195,6 @@ function RouteEditorInner({
 
   const panelOpen = selection !== null || settingsOpen || Boolean(schemeLayer?.inspector);
 
-  /** «Добавить статус»: «Новый статус» группы «В работе» в центре видимой
-   *  части холста — с учётом панели, которая сейчас выедет и сузит холст, —
-   *  без наложения на соседей. */
   const addStage = () => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -220,18 +211,17 @@ function RouteEditorInner({
     while (taken.some((p) => Math.abs(p.x - position.x) < w && Math.abs(p.y - position.y) < h)) {
       position.y += h + rowGap / 2;
     }
+    schemeLayer?.overlay.onClearSelection?.();
     useRouteDocStore.getState().addStage('active', position);
   };
 
   const onProblemClick = (problem: WorkflowProblem) => {
     const store = useRouteDocStore.getState();
-    // Проблема формы создания (#432) — вкладка «Форма создания», поле подсвечено.
+    schemeLayer?.overlay.onClearSelection?.();
     if (problem.creationField) {
       onOpenForm?.(problem.creationField);
       return;
     }
-    // Проблема правила (#448) — вкладка «Правила», правило выбрано в списке:
-    // на холсте правила не живут, подсвечивать там нечего.
     if (problem.ruleId) {
       onOpenRule?.(problem.ruleId);
       return;
@@ -241,33 +231,20 @@ function RouteEditorInner({
     else if (problem.stageId) store.select({ kind: 'stage', id: problem.stageId });
   };
 
-  // Баннеры черновика и замка каталога — общие у «Маршрута» и «Формы
-  // создания»: обе вкладки правят один черновик. На «Форме создания» парят
-  // снизу поверх окна (не сдвигают раскладку, не рвут вертикальный border
-  // правой панели и не перекрывают заголовок «Окно создания»).
-  const bannerPlacement = form !== undefined ? 'bottom' : 'top';
   const banners = (
-    <>
-      {locked ? (
-        <CatalogLockBanner text={ui.automation.letterCatalogLocked} placement={bannerPlacement} />
-      ) : null}
-      {dirty && draftSavedAt ? (
-        <DraftBanner
-          savedAt={draftSavedAt}
-          placement={bannerPlacement}
-          onReset={() => {
-            useRouteDocStore.getState().discard();
-            schemeLayer?.onDiscardScheme?.();
-          }}
-        />
-      ) : null}
-      {staleDraftAt && !dirty ? (
-        <StaleDraftBanner
-          placement={bannerPlacement}
-          onReset={() => useRouteDocStore.getState().discard()}
-        />
-      ) : null}
-    </>
+    <RouteEditorBanners
+      locked={locked}
+      showDraft={Boolean((dirty && draftSavedAt) || (!dirty && schemeLayer?.dirty))}
+      draftSavedAt={draftSavedAt}
+      staleDraftAt={staleDraftAt}
+      dirty={dirty}
+      placement={form !== undefined ? 'bottom' : 'top'}
+      onResetDraft={() => {
+        if (dirty) useRouteDocStore.getState().discard();
+        schemeLayer?.onDiscardScheme?.();
+      }}
+      onResetStale={() => useRouteDocStore.getState().discard()}
+    />
   );
 
   return (
@@ -287,7 +264,10 @@ function RouteEditorInner({
         addTransition={(trigger) => (
           <AddTransitionPopover
             document={doc}
-            onPick={(from, to) => useRouteDocStore.getState().addTransition(from, to)}
+            onPick={(from, to) => {
+              schemeLayer?.overlay.onClearSelection?.();
+              useRouteDocStore.getState().addTransition(from, to);
+            }}
             trigger={trigger}
           />
         )}
@@ -353,9 +333,9 @@ function RouteEditorInner({
           baseVersion={useRouteDocStore.getState().baseVersion}
           problems={problems}
           publish={publish}
-          onPublished={() => {
+          onPublished={(result) => {
             useRouteDocStore.getState().markPublished();
-            if (schemeLayer?.dirty) schemeLayer.onSaveAfterPublish();
+            if (schemeLayer?.dirty) schemeLayer.onSaveAfterPublish(result);
           }}
           onConflictLoad={() => {
             setPublishOpen(false);
