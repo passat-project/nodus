@@ -102,8 +102,11 @@ export function useStructureCardLayout(
     }
 
     if (layout.cardHeight === 0) {
+      // offsetHeight — layout-px карточки, не зависит от transform: scale
+      // полотна (getBoundingClientRect вернул бы экранные px и при зуме
+      // высота уехала бы вместе с деревом, #1287).
       const heights = Array.from(root.querySelectorAll<HTMLElement>('[data-tree-node]')).map(
-        (card) => card.getBoundingClientRect().height,
+        (card) => card.offsetHeight,
       );
       const maxHeight = Math.max(0, ...heights);
       setLayout({
