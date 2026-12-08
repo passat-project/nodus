@@ -112,34 +112,43 @@ export function ArchiveWithUsageDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const [usage, setUsage] = useState<ProjectSchemeUsageResponse | undefined>(undefined);
+  const [usageEntry, setUsageEntry] = useState<{
+    key: string;
+    data: ProjectSchemeUsageResponse;
+  } | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
   const [usageError, setUsageError] = useState(false);
   const submittingRef = useRef(false);
 
   const targetKind = usageTarget?.kind ?? null;
   const targetId = usageTarget?.id ?? null;
-  const hasUsageTarget = Boolean(targetKind && targetId);
+  const currentTargetKey = targetKind && targetId ? `${targetKind}:${targetId}` : null;
+  const hasUsageTarget = currentTargetKey !== null;
+
+  // Сбрасываем синхронный флаг двойного клика при завершении мутации (в т.ч. при ошибке, когда диалог остаётся открыт).
+  useEffect(() => {
+    if (!pending) submittingRef.current = false;
+  }, [pending]);
 
   useEffect(() => {
     submittingRef.current = false;
-    if (!open || !targetKind || !targetId) {
-      setUsage(undefined);
+    if (!open || !targetKind || !targetId || !currentTargetKey) {
+      setUsageEntry(null);
       setUsageLoading(false);
       setUsageError(false);
       return;
     }
     let cancelled = false;
-    setUsage(undefined);
+    setUsageEntry(null);
     setUsageLoading(true);
     setUsageError(false);
     void api<ProjectSchemeUsageResponse>(buildSchemeUsagePath({ kind: targetKind, id: targetId }))
       .then((res) => {
-        if (!cancelled) setUsage(res);
+        if (!cancelled) setUsageEntry({ key: currentTargetKey, data: res });
       })
       .catch(() => {
         if (!cancelled) {
-          setUsage(undefined);
+          setUsageEntry(null);
           setUsageError(true);
         }
       })
@@ -149,12 +158,15 @@ export function ArchiveWithUsageDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, targetKind, targetId]);
+  }, [open, targetKind, targetId, currentTargetKey]);
 
   if (!open) return null;
   const s = ui.projectScheme.scheme;
-  // Fail-closed: пока `/usage` не загружен (включая первый кадр до эффекта), подтверждение заблокировано.
-  const confirmDisabled = pending || usageLoading || usageError || (hasUsageTarget && !usage);
+  const currentUsage =
+    currentTargetKey && usageEntry?.key === currentTargetKey ? usageEntry.data : undefined;
+  // Fail-closed: пока `/usage` для текущей цели не загружен (включая первый кадр смены цели), подтверждение заблокировано.
+  const confirmDisabled =
+    pending || usageLoading || usageError || (hasUsageTarget && !currentUsage);
   const handleConfirm = () => {
     if (confirmDisabled || submittingRef.current) return;
     submittingRef.current = true;
@@ -186,7 +198,11 @@ export function ArchiveWithUsageDialog({
           <DialogDescription className="text-sm text-muted-foreground">
             {entityName}
           </DialogDescription>
-          <SchemeUsageWarning usage={usage} isLoading={usageLoading} isError={usageError} />
+          <SchemeUsageWarning
+            usage={currentUsage}
+            isLoading={usageLoading || (hasUsageTarget && !currentUsage && !usageError)}
+            isError={usageError}
+          />
           <div className="flex items-center justify-end gap-2">
             <Button type="button" variant="ghost" onClick={onCancel} disabled={pending}>
               {ui.common.cancel}

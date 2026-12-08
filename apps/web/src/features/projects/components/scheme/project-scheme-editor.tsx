@@ -8,11 +8,7 @@ import {
   type NodeTypes,
   type OnNodeDrag,
 } from '@xyflow/react';
-import {
-  checkProjectScheme,
-  PROJECT_SCHEME_LIMITS,
-  type ProjectSchemeProblem,
-} from '@nodus/contracts';
+import { PROJECT_SCHEME_LIMITS } from '@nodus/contracts';
 
 import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
@@ -31,6 +27,9 @@ import {
   buildConnectedCardEdge,
   buildDefaultSchemeEdge,
   collectProtectedAreaIds,
+  resolveSchemeEdgeSelection,
+  resolveSchemeNodeSelection,
+  validateSchemeDraft,
   type ProjectSchemeEditorProps,
 } from './scheme-graph-helpers.js';
 import { SchemeInspectorHost, type SchemeSelection } from './scheme-inspector-area.js';
@@ -48,37 +47,36 @@ const EXTRA_EDGE_TYPES: EdgeTypes = { scheme_edge: SchemeEdge };
  * Единый интерактивный холст схемы проекта на движке `shared/flow` (#38 п.1, п.15):
  * отображает статусы/переходы проекта, области папок, карточки работ, связи и вехи.
  */
-export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
-  const {
-    fitKey,
-    projectTypeId,
-    workflow,
-    folderTree,
-    scheme,
-    nodeKinds,
-    processTypes,
-    roles,
-    readOnly,
-    canManageWorkflow = true,
-    dirty,
-    saving,
-    currentStageId,
-    passedStageIds = [],
-    completedCardIds = [],
-    firedCardIds = [],
-    firedEdgeIds = [],
-    onChange,
-    onSave,
-    onErrorCountChange,
-    showSaveButton = true,
-    leading,
-  } = props;
+export function ProjectSchemeEditor({
+  fitKey,
+  projectTypeId,
+  workflow,
+  folderTree,
+  scheme,
+  nodeKinds,
+  processTypes,
+  roles,
+  readOnly,
+  canManageWorkflow = false,
+  dirty,
+  saving,
+  currentStageId,
+  passedStageIds = [],
+  completedCardIds = [],
+  firedCardIds = [],
+  firedEdgeIds = [],
+  onChange,
+  onSave,
+  onErrorCountChange,
+  showSaveButton = true,
+  leading,
+}: ProjectSchemeEditorProps) {
   const openCard = useOpenCard();
   const [selected, setSelected] = useState<SchemeSelection>(null);
   const [drag, setDrag] = useState<{ id: string; position: { x: number; y: number } } | null>(null);
   const [localCollapsed, setLocalCollapsed] = useState<Readonly<Record<string, boolean>>>({});
-  const { data: fieldDefs = [] } = useCustomFieldDefinitions();
-
+  const fieldDefsQuery = useCustomFieldDefinitions();
+  const fieldDefs = useMemo(() => fieldDefsQuery.data ?? [], [fieldDefsQuery.data]);
   const activeTaskTypes = useMemo(
     () => processTypes.filter((t) => t.category === 'task' && t.archivedAt === null),
     [processTypes],
@@ -93,27 +91,30 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
     [scheme, readOnly, localCollapsed],
   );
 
-  const problems = useMemo<ProjectSchemeProblem[]>(() => {
-    if (!workflow || taskTypesLoading) return [];
-    const folderActions = new Map(
-      nodeKinds.map((k) => [k.id, new Set((k.actions ?? []).map((a) => a.id))] as const),
-    );
-    return checkProjectScheme(scheme, {
-      folderTree: folderTree ?? null,
+  const problems = useMemo(
+    () =>
+      validateSchemeDraft({
+        scheme,
+        workflow,
+        folderTree,
+        roles,
+        nodeKinds,
+        taskTypeFacts,
+        fieldDefs,
+        loading: taskTypesLoading || fieldDefsQuery.isPending,
+      }),
+    [
+      scheme,
+      workflow,
+      folderTree,
       roles,
-      projectStages: workflow.stages.map((st) => ({ id: st.id, isInitial: st.isInitial })),
-      projectTransitions: workflow.transitions.map(({ id, fromStageId, toStageId }) => ({
-        id,
-        fromStageId,
-        toStageId,
-      })),
-      projectActionIds: new Set((workflow.actions ?? []).map((a) => a.id)),
-      folderActionIdsByKind: folderActions,
-      taskTypes: taskTypeFacts,
-      activeFieldIds: new Set(fieldDefs.map((d) => d.id)),
-      activeFieldNumbers: new Set(fieldDefs.map((d) => d.number)),
-    });
-  }, [scheme, workflow, folderTree, roles, nodeKinds, fieldDefs, taskTypeFacts, taskTypesLoading]);
+      nodeKinds,
+      taskTypeFacts,
+      fieldDefs,
+      taskTypesLoading,
+      fieldDefsQuery.isPending,
+    ],
+  );
 
   const errorProblems = useMemo(() => problems.filter((p) => p.severity === 'error'), [problems]);
   const warningProblems = useMemo(
@@ -153,6 +154,7 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
         problems,
         selectedId: selected,
         readOnly,
+        canManageWorkflow,
         currentStageId,
         passedStageIds,
         completedCardIds,
@@ -170,6 +172,7 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
       problems,
       selected,
       readOnly,
+      canManageWorkflow,
       currentStageId,
       passedStageIds,
       completedCardIds,
@@ -236,11 +239,8 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
   };
 
   /** Открывает инспектор выбранной области или карточки работы. */
-  const handleNodeClick = (_event: React.MouseEvent, node: Node) => {
-    if (node.id.startsWith('area:')) setSelected({ kind: 'area', id: node.id.slice(5) });
-    else if (node.id.startsWith('card:')) setSelected({ kind: 'card', id: node.id.slice(5) });
-    else setSelected(null);
-  };
+  const handleNodeClick = (_event: React.MouseEvent, node: Node) =>
+    setSelected(resolveSchemeNodeSelection(node.id));
 
   /** По двойному клику на карточке открывает маршрут её типа задачи (только при `WORKFLOW_MANAGE`). */
   const handleNodeDoubleClick = (_event: React.MouseEvent, node: Node) => {
@@ -251,10 +251,8 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
 
   /** Открывает инспектор выбранной связи или вехи перехода проекта. */
   const handleEdgeClick = (_event: React.MouseEvent, edge: Edge) => {
-    if (edge.id.startsWith('edge:')) setSelected({ kind: 'edge', id: edge.id.slice(5) });
-    else if (workflow?.transitions.some((t) => t.id === edge.id)) {
-      setSelected({ kind: 'transition', id: edge.id });
-    }
+    const next = resolveSchemeEdgeSelection(edge.id, workflow);
+    if (next) setSelected(next);
   };
 
   const protectedAreaIds = useMemo(
@@ -322,7 +320,9 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
             firedEdgeIds={firedEdgeIds}
             onChange={onChange}
             onToggleCollapseArea={handleToggleCollapseArea}
-            onOpenTaskType={(typeId) => openCard({ kind: 'process-type', id: typeId })}
+            onOpenTaskType={(typeId) => {
+              if (canManageWorkflow) openCard({ kind: 'process-type', id: typeId });
+            }}
             onClose={() => setSelected(null)}
           />
         </div>

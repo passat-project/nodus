@@ -13,6 +13,7 @@ import type {
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 
+import { SchemeSimpleConditionField } from './scheme-condition-field.js';
 import { SchemeEditorToolbar } from './scheme-editor-toolbar.js';
 import { SchemeAreaOrMilestoneInspector } from './scheme-inspector-area.js';
 import { SchemeCardInspector } from './scheme-inspector-card.js';
@@ -261,5 +262,38 @@ describe('Инспекторы схемы проекта (#38)', () => {
     expect(
       screen.getByText(ui.projectScheme.scheme.warningsCount.replace('{count}', '1')),
     ).toBeTruthy();
+  });
+
+  it('SchemeSimpleConditionField сохраняет типизированное boolean-условие и защищает сложное AST бейджем', () => {
+    const onChange = vi.fn();
+    const { rerender } = renderWithQuery(
+      <SchemeSimpleConditionField
+        condition={{
+          kind: 'records',
+          query: {
+            subject: { kind: 'self' },
+            where: [{ kind: 'field', field: 'cf.cf-1', op: 'eq', value: true }],
+            quantifier: 'any',
+          },
+        }}
+        disabled={false}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByText('Дополнительная проверка')).toBeTruthy();
+    expect(screen.getByText(ui.customFields.value.yes)).toBeTruthy();
+
+    // Сложное условие (формула) показывается бейджем `conditionComplexBadge` без перезаписи.
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    rerender(
+      <QueryClientProvider client={qc}>
+        <SchemeSimpleConditionField
+          condition={{ kind: 'formula', formula: { kind: 'literal', value: true } }}
+          disabled={false}
+          onChange={onChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText(ui.projectScheme.scheme.conditionComplexBadge)).toBeTruthy();
   });
 });

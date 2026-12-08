@@ -229,4 +229,26 @@ describe('поля процесса в теле перехода (#431, Р7)', (
       }),
     ).toEqual({ form: { comment: 'Спам' } });
   });
+
+  it('раздел «Состав проекта» (#38): передаёт workOverrides даже при пустом folders', () => {
+    const compSection = sections({ kind: 'project_composition', origin: 'form' });
+    const compWithOverrides = {
+      folders: [],
+      workOverrides: [{ cardId: 'card-1', assigneeId: '00000000-0000-4000-8000-000000000009' }],
+    };
+    expect(
+      buildExecuteBody({
+        sections: compSection,
+        context,
+        draft: draft({ projectComposition: compWithOverrides }),
+      }),
+    ).toEqual({ form: { projectComposition: compWithOverrides } });
+    expect(
+      buildExecuteBody({
+        sections: compSection,
+        context,
+        draft: draft({ projectComposition: { folders: [] } }),
+      }),
+    ).toEqual({});
+  });
 });

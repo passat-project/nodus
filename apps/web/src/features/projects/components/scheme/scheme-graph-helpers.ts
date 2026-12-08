@@ -1,16 +1,20 @@
 import type { ReactNode } from 'react';
-import type {
-  FolderTreeNode,
-  NodeKind,
-  ProcessType,
-  ProjectSchemeArea,
-  ProjectSchemeCard,
-  ProjectSchemeDocument,
-  ProjectSchemeEdge,
-  ProjectTypeRole,
-  WorkflowDocument,
+import {
+  checkProjectScheme,
+  ui,
+  type CustomFieldDefinition,
+  type FolderTreeNode,
+  type NodeKind,
+  type ProcessType,
+  type ProjectSchemeArea,
+  type ProjectSchemeCard,
+  type ProjectSchemeDocument,
+  type ProjectSchemeEdge,
+  type ProjectSchemeProblem,
+  type ProjectTypeRole,
+  type SchemeTaskTypeFacts,
+  type WorkflowDocument,
 } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
 
 /** Входные свойства единого редактора схемы проекта (`ProjectSchemeEditor`). */
 export interface ProjectSchemeEditorProps {
@@ -266,4 +270,55 @@ export function buildConnectedCardEdge(
     target: { kind: 'card', cardId: dstId },
     enabled: true,
   };
+}
+
+/** Выполняет клиентскую проверку черновика схемы проекта через единый `checkProjectScheme`. */
+export function validateSchemeDraft(params: {
+  scheme: ProjectSchemeDocument;
+  workflow: WorkflowDocument | null;
+  folderTree: readonly FolderTreeNode[] | null | undefined;
+  roles: readonly ProjectTypeRole[];
+  nodeKinds: readonly NodeKind[];
+  taskTypeFacts: ReadonlyMap<string, SchemeTaskTypeFacts>;
+  fieldDefs: readonly CustomFieldDefinition[];
+  loading: boolean;
+}): ProjectSchemeProblem[] {
+  if (!params.workflow || params.loading) return [];
+  const folderActions = new Map(
+    params.nodeKinds.map((k) => [k.id, new Set((k.actions ?? []).map((a) => a.id))] as const),
+  );
+  return checkProjectScheme(params.scheme, {
+    folderTree: params.folderTree ?? null,
+    roles: params.roles,
+    projectStages: params.workflow.stages.map((st) => ({ id: st.id, isInitial: st.isInitial })),
+    projectTransitions: params.workflow.transitions.map(({ id, fromStageId, toStageId }) => ({
+      id,
+      fromStageId,
+      toStageId,
+    })),
+    projectActionIds: new Set((params.workflow.actions ?? []).map((a) => a.id)),
+    folderActionIdsByKind: folderActions,
+    taskTypes: params.taskTypeFacts,
+    activeFieldIds: new Set(params.fieldDefs.map((d) => d.id)),
+    activeFieldNumbers: new Set(params.fieldDefs.map((d) => d.number)),
+  });
+}
+
+/** Определяет выбор элемента инспектора по id узла или ребра React Flow. */
+export function resolveSchemeNodeSelection(
+  nodeId: string,
+): { kind: 'area' | 'card'; id: string } | null {
+  if (nodeId.startsWith('area:')) return { kind: 'area', id: nodeId.slice(5) };
+  if (nodeId.startsWith('card:')) return { kind: 'card', id: nodeId.slice(5) };
+  return null;
+}
+
+/** Определяет выбор связи или вехи инспектора по id ребра React Flow. */
+export function resolveSchemeEdgeSelection(
+  edgeId: string,
+  workflow: WorkflowDocument | null,
+): { kind: 'edge' | 'transition'; id: string } | null {
+  if (edgeId.startsWith('edge:')) return { kind: 'edge', id: edgeId.slice(5) };
+  if (workflow?.transitions.some((t) => t.id === edgeId)) return { kind: 'transition', id: edgeId };
+  return null;
 }

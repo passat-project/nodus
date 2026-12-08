@@ -50,7 +50,10 @@ export function ProjectSchemeDialog({
   const canManageWorkflow =
     useAuthStore((st) => st.user?.permissions)?.includes(Permission.WORKFLOW_MANAGE) ?? false;
   const data = schemeQuery.data;
-  const serverKey = useMemo(() => (data ? JSON.stringify(data.scheme) : ''), [data]);
+  const serverKey = useMemo(
+    () => (data ? `${data.projectId}:${JSON.stringify(data.scheme)}` : ''),
+    [data],
+  );
   const [draft, setDraft] = useState<ProjectSchemeDocument | null>(null);
   const [syncedKey, setSyncedKey] = useState('');
   const [reason, setReason] = useState('');
@@ -60,10 +63,13 @@ export function ProjectSchemeDialog({
   if (data && serverKey !== syncedKey) {
     setSyncedKey(serverKey);
     setDraft(data.scheme);
+    setReason('');
   }
 
   const activeScheme = draft ?? data?.scheme ?? null;
-  const dirty = Boolean(activeScheme && JSON.stringify(activeScheme) !== serverKey);
+  const dirty = Boolean(
+    data && activeScheme && `${data.projectId}:${JSON.stringify(activeScheme)}` !== serverKey,
+  );
   const reasonValid = reason.trim().length >= PROJECT_SCHEME_LIMITS.reasonMin;
   const canSave = Boolean(
     data?.canEdit &&
@@ -141,7 +147,11 @@ export function ProjectSchemeDialog({
         </DialogHeader>
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {schemeQuery.isLoading || !data || !activeScheme ? (
+          {schemeQuery.isError ? (
+            <div className="flex flex-1 items-center justify-center p-6 text-sm text-danger">
+              {ui.common.loadError}
+            </div>
+          ) : schemeQuery.isLoading || !data || !activeScheme ? (
             <div className="flex flex-1 flex-col gap-3 p-6">
               <Skeleton className="h-10 w-72" />
               <Skeleton className="flex-1 rounded-xl" />

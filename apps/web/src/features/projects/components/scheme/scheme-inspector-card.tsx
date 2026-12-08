@@ -28,7 +28,7 @@ export function SchemeCardInspector({
   taskTypes,
   roles,
   readOnly,
-  canManageWorkflow = true,
+  canManageWorkflow = false,
   locked,
   fired,
   hasFiredEdges = false,

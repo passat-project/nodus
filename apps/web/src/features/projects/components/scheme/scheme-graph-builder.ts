@@ -46,6 +46,7 @@ export function buildProjectSchemeFlowGraph(params: {
   problems: readonly ProjectSchemeProblem[];
   selectedId: { kind: 'area' | 'card' | 'edge' | 'transition'; id: string } | null;
   readOnly: boolean;
+  canManageWorkflow?: boolean;
   currentStageId?: string | null;
   passedStageIds?: readonly string[];
   completedCardIds?: readonly string[];
@@ -172,6 +173,7 @@ export function buildProjectSchemeFlowGraph(params: {
       hasCondition: card.condition !== null,
       hasProblem: problemElements.has(card.id),
       readOnly: params.readOnly,
+      canManageWorkflow: params.canManageWorkflow,
     };
     nodes.push({
       id: `card:${card.id}`,

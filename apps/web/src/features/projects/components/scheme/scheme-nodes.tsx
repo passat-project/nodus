@@ -135,6 +135,7 @@ export interface SchemeWorkCardData extends Record<string, unknown> {
   hasCondition: boolean;
   hasProblem: boolean;
   readOnly: boolean;
+  canManageWorkflow?: boolean;
 }
 
 export type SchemeWorkCardFlowNode = Node<SchemeWorkCardData, 'scheme_card'>;
@@ -154,7 +155,7 @@ export const SchemeWorkCardNode = memo(function SchemeWorkCardNode({
 
   return (
     <div
-      title={s.openTaskTypeHint}
+      title={data.canManageWorkflow ? s.openTaskTypeHint : undefined}
       className={cn(
         'flow-node-card relative flex w-[236px] items-stretch overflow-hidden rounded-[10px] border bg-card transition-colors',
         selected ? 'border-ring ring-1 ring-ring/30' : 'border-border',
