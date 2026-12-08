@@ -227,6 +227,18 @@ describe('scheme-graph.helpers (#38)', () => {
       originValueKey: null,
     };
     expect(resolveTaskSchemeCardId(scheme, manualTask, nodesById)).toBe('c_area');
+    // Конфиденциальная задача, не созданная самой схемой, не участвует в фолбэке по typeId.
+    expect(
+      resolveTaskSchemeCardId(scheme, { ...manualTask, confidential: true }, nodesById),
+    ).toBeNull();
+    // Конфиденциальная задача с явным originCardId от схемы сохраняет привязку к своей карточке.
+    expect(
+      resolveTaskSchemeCardId(
+        scheme,
+        { ...manualTask, confidential: true, originCardId: 'c_area' },
+        nodesById,
+      ),
+    ).toBe('c_area');
 
     const progress = computeSchemeCardProgress(scheme, [manualTask], NODES);
     expect(progress.firedCardIds).toEqual(['c_area']);

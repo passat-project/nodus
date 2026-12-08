@@ -214,6 +214,9 @@ export class ProjectSchemeService {
         previousScheme,
         nextScheme: effectiveScheme,
         transitions: currentWorkflow.document.transitions,
+        stages: currentWorkflow.document.stages,
+        canExecuteOpenTransitions:
+          fresh.managerId === user.id || user.permissions.includes(Permission.PROJECT_MANAGE),
       });
       await validateProjectSchemeOrThrow(
         {

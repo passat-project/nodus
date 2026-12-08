@@ -26,7 +26,10 @@ import { emitProjectTypeChanged, emitProjectTypeCopied } from './project-type-ev
 import type { ProjectTypesRepository } from './project-types.repository.js';
 import { assertNoRestrictedAutoMilestonesAdded } from './scheme/scheme-instance.helpers.js';
 import { remapProjectSchemeIds } from './scheme/scheme-remap.js';
-import { validateProjectSchemeOrThrow } from './scheme/scheme-validation.helpers.js';
+import {
+  assertCopySourceSchemeAllowed,
+  validateProjectSchemeOrThrow,
+} from './scheme/scheme-validation.helpers.js';
 import type { ProcessCatalogReader } from '../workflows/ports/process-catalog-reader.port.js';
 
 /** Слоты формы типа — существующие атрибуты записей (Р10 #631): глобальные
@@ -113,39 +116,18 @@ export async function createProjectType(
     );
     // Защита от обхода матрицы доступа типов задач и ограниченных авто-вех через копирование типа (#38 security).
     const srcScheme = projectSchemeOf(source.scheme);
-    if (!actorObj.permissions.includes(Permission.WORKFLOW_MANAGE)) {
-      for (const card of srcScheme.cards) {
-        if (!deps.catalog?.canUseTaskTypeInScheme) {
-          throw DomainException.forbidden(
-            'Task type access checker unavailable for project scheme',
-          );
-        }
-        const ok = await deps.catalog.canUseTaskTypeInScheme(
-          card.typeId,
-          actorObj,
-          card.createdBy === 'scheme',
-        );
-        if (!ok) throw DomainException.forbidden('Task type is not accessible for project scheme');
-      }
-      if (
-        srcScheme.milestones.some((m) => m.autoApply) &&
-        deps.workflowBridge.getProjectInstanceWorkflow
-      ) {
-        const srcWf = await deps.workflowBridge.getProjectInstanceWorkflow(
-          source.workflowId,
-          false,
-          tx,
-        );
-        if (srcWf) {
-          assertNoRestrictedAutoMilestonesAdded({
-            user: actorObj,
-            previousScheme: { areas: [], cards: [], edges: [], milestones: [] },
-            nextScheme: srcScheme,
-            transitions: srcWf.document.transitions,
-          });
-        }
-      }
-    }
+    const srcWf =
+      !actorObj.permissions.includes(Permission.WORKFLOW_MANAGE) &&
+      srcScheme.milestones.some((m) => m.autoApply) &&
+      deps.workflowBridge.getProjectInstanceWorkflow
+        ? await deps.workflowBridge.getProjectInstanceWorkflow(source.workflowId, false, tx)
+        : null;
+    await assertCopySourceSchemeAllowed({
+      actor: actorObj,
+      sourceScheme: srcScheme,
+      workflowDoc: srcWf?.document ?? null,
+      catalog: deps.catalog,
+    });
   }
   // Маршрут типа проекта (#856): при копировании наследуется целиком (стадии,
   // кнопки, действия, раскладка, правила); при простом создании — «Действует → Завершён».
@@ -300,20 +282,23 @@ export async function updateProjectType(
     if (wf) {
       const prevScheme = projectSchemeOf(current.scheme);
       if (actorObj) {
+        const { transitions, stages } = wf.document;
         assertNoRestrictedAutoMilestonesAdded({
           user: actorObj,
           previousScheme: prevScheme,
           nextScheme: dto.scheme,
-          transitions: wf.document.transitions,
+          transitions,
+          stages,
         });
       }
+      const valDeps = {
+        customFields: deps.registry,
+        nodeKinds: deps.nodeKinds,
+        catalog: deps.catalog,
+        dictionaries: deps.dictionaries,
+      };
       await validateProjectSchemeOrThrow(
-        {
-          customFields: deps.registry,
-          nodeKinds: deps.nodeKinds,
-          catalog: deps.catalog,
-          dictionaries: deps.dictionaries,
-        },
+        valDeps,
         {
           projectTypeId: id,
           folderTree: dto.folderTree !== undefined ? dto.folderTree : (current.folderTree ?? null),

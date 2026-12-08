@@ -35,40 +35,69 @@ export function validatorKey(v: WorkflowTransitionRules['validators'][number]): 
   return canonicalJson(copy);
 }
 
-/** Признак перехода или действия со строгой политикой (`press`, валидаторы или любые условия доступа). */
-function hasStrictRules(rules: WorkflowTransitionRules, hasPress: boolean): boolean {
-  return hasPress || rules.validators.length > 0 || rules.conditions.length > 0;
+/** Признак перехода или действия со строгой политикой (`press`, валидаторы, условия, `transition`-шаг или `form.locks`). */
+function hasStrictRules(
+  rules: WorkflowTransitionRules,
+  hasPress: boolean,
+  form?: { enabled?: boolean; locks?: readonly unknown[] },
+): boolean {
+  return (
+    hasPress ||
+    rules.validators.length > 0 ||
+    rules.conditions.length > 0 ||
+    extractTransitionSteps(rules.steps).length > 0 ||
+    Boolean(form?.enabled && (form.locks?.length ?? 0) > 0)
+  );
 }
 
-/** Рекурсивно собирает целевые стадии шагов `route_if` и `route_if_accept_required` (включая `for_each`). */
-function collectStepRouteTargets(steps: readonly unknown[] | undefined): string[] {
+/** Рекурсивно собирает целевые стадии шагов `route_if` и коды `route_if_accept_required` (включая `for_each`). */
+function collectStepRouteTargets(
+  steps: readonly unknown[] | undefined,
+  stageIdByCode?: ReadonlyMap<string, string>,
+): string[] {
   const targets: string[] = [];
   if (!Array.isArray(steps)) return targets;
   for (const raw of steps) {
     if (!raw || typeof raw !== 'object') continue;
     const step = raw as Record<string, unknown>;
-    if (
-      (step.kind === 'route_if' || step.kind === 'route_if_accept_required') &&
-      typeof step.toStageId === 'string'
-    ) {
+    if (step.kind === 'route_if' && typeof step.toStageId === 'string') {
       targets.push(step.toStageId);
+    } else if (step.kind === 'route_if_accept_required' && typeof step.stageCode === 'string') {
+      const mapped = stageIdByCode?.get(step.stageCode);
+      if (mapped) targets.push(mapped);
     }
     if (Array.isArray(step.steps)) {
-      targets.push(...collectStepRouteTargets(step.steps));
+      targets.push(...collectStepRouteTargets(step.steps, stageIdByCode));
     }
   }
   return targets;
 }
 
-/** Рекурсивно извлекает все шаги `kind === 'transition'` (включая вложенные `for_each.steps`). */
+/**
+ * Рекурсивно извлекает все шаги `kind === 'transition'` с сохранением контекста обёрток (`for_each`:
+ * `condition`, `target`), чтобы нельзя было вынести `transition` наружу или ослабить фильтр цикла.
+ */
 function extractTransitionSteps(steps: readonly unknown[] | undefined): unknown[] {
   const out: unknown[] = [];
   if (!Array.isArray(steps)) return out;
   for (const raw of steps) {
     if (!raw || typeof raw !== 'object') continue;
     const step = raw as Record<string, unknown>;
-    if (step.kind === 'transition') out.push(step);
-    if (Array.isArray(step.steps)) out.push(...extractTransitionSteps(step.steps));
+    if (step.kind === 'transition') {
+      out.push(step);
+      continue;
+    }
+    if (Array.isArray(step.steps)) {
+      const nested = extractTransitionSteps(step.steps);
+      if (nested.length > 0) {
+        out.push({
+          kind: step.kind,
+          condition: step.condition ?? null,
+          target: step.target ?? null,
+          steps: nested,
+        });
+      }
+    }
   }
   return out;
 }
@@ -88,7 +117,10 @@ function assertNoNewOrModifiedTransitionSteps(
 }
 
 /** Собирает защищённые целевые стадии: закрытые/выдающие результат, цели строгих переходов и недостижимые без них. */
-function collectProtectedTargetStages(loaded: LoadedWorkflow): Set<string> {
+function collectProtectedTargetStages(
+  loaded: LoadedWorkflow,
+  stageIdByCode: ReadonlyMap<string, string>,
+): Set<string> {
   const protectedTargets = new Set<string>();
   for (const s of loaded.stages) {
     if (s.systemState === 'closed' || Boolean(s.resultIssued)) {
@@ -98,9 +130,9 @@ function collectProtectedTargetStages(loaded: LoadedWorkflow): Set<string> {
   const openAdj = new Map<string, string[]>();
   const globalOpenTargets: string[] = [];
   for (const live of loaded.transitions) {
-    if (hasStrictRules(live.rules, live.press !== null)) {
+    if (hasStrictRules(live.rules, live.press !== null, live.form)) {
       protectedTargets.add(live.toStageId);
-      for (const routeTarget of collectStepRouteTargets(live.rules.steps)) {
+      for (const routeTarget of collectStepRouteTargets(live.rules.steps, stageIdByCode)) {
         protectedTargets.add(routeTarget);
       }
       continue;
@@ -175,9 +207,12 @@ export function assertRestrictedEditorRulesPreserved(
   actorId?: string,
 ): void {
   const liveStageById = new Map(loaded.stages.map((s) => [s.id, s] as const));
+  const stageIdByCode = new Map(
+    loaded.stages.filter((s) => s.code).map((s) => [s.code as string, s.id] as const),
+  );
   const liveTrById = new Map(loaded.transitions.map((t) => [t.id, t] as const));
   const nextTrById = new Map(doc.transitions.map((t) => [t.id, t] as const));
-  const protectedTargets = collectProtectedTargetStages(loaded);
+  const protectedTargets = collectProtectedTargetStages(loaded, stageIdByCode);
 
   for (const stage of doc.stages) {
     const prev = liveStageById.get(stage.id);
@@ -220,7 +255,7 @@ export function assertRestrictedEditorRulesPreserved(
   }
 
   for (const live of loaded.transitions) {
-    if (!hasStrictRules(live.rules, live.press !== null)) continue;
+    if (!hasStrictRules(live.rules, live.press !== null, live.form)) continue;
     const next = nextTrById.get(live.id);
     if (!next) {
       throw DomainException.forbidden(
@@ -243,7 +278,7 @@ export function assertRestrictedEditorRulesPreserved(
   for (const next of doc.transitions) {
     const live = liveTrById.get(next.id);
     assertNoNewOrModifiedTransitionSteps(live?.rules.steps, next.rules.steps);
-    const routeTargets = collectStepRouteTargets(next.rules.steps);
+    const routeTargets = collectStepRouteTargets(next.rules.steps, stageIdByCode);
     const touchesProtected =
       protectedTargets.has(next.toStageId) || routeTargets.some((id) => protectedTargets.has(id));
     if (!touchesProtected) continue;
@@ -252,10 +287,8 @@ export function assertRestrictedEditorRulesPreserved(
         'Cannot add or redirect transitions into a protected stage without workflow.manage',
       );
     }
-    // Перенаправление `route_if` в защищённую стадию также обязано совпадать с сохранённым переходом.
-    if (routeTargets.some((id) => protectedTargets.has(id))) {
-      assertStrictRulesPreserved(live.rules, next.rules, live.form, next.form);
-    }
+    // Любой переход в защищённую стадию (напрямую или через `route_if`) обязан сохранять правила, шаги и форму.
+    assertStrictRulesPreserved(live.rules, next.rules, live.form, next.form);
   }
 
   const liveActById = new Map(loaded.actions.map((a) => [a.id, a] as const));
@@ -264,7 +297,7 @@ export function assertRestrictedEditorRulesPreserved(
     assertNoNewOrModifiedTransitionSteps(liveActById.get(next.id)?.rules.steps, next.rules.steps);
   }
   for (const live of loaded.actions) {
-    if (!hasStrictRules(live.rules, false)) continue;
+    if (!hasStrictRules(live.rules, false, live.form)) continue;
     const next = nextActById.get(live.id);
     if (!next || next.stageId !== live.stageId) {
       throw DomainException.forbidden(

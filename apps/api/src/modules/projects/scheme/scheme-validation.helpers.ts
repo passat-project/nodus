@@ -19,9 +19,42 @@ import type { DictionaryReader } from '../../dictionaries/ports/dictionary-reade
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { NodeKindsRepository } from '../project-node-kinds.repository.js';
 import { extractOptionLabelsFromDefinitions } from './project-scheme-engine.helpers.js';
-import { schemeContentSnapshot } from './scheme-instance.helpers.js';
+import {
+  assertNoRestrictedAutoMilestonesAdded,
+  schemeCardContextSnapshot,
+} from './scheme-instance.helpers.js';
 
 export { mergeFiredEdgeIds, validateInstanceFolderTreeOrThrow } from './scheme-instance.helpers.js';
+
+/** Проверяет доступность карточек и авто-вех схемы копируемого типа проекта без `workflow.manage`. */
+export async function assertCopySourceSchemeAllowed(params: {
+  actor: { id: string; permissions: readonly string[] };
+  sourceScheme: ProjectSchemeDocument;
+  workflowDoc?: WorkflowDocument | WorkflowDetail['document'] | null;
+  catalog?: ProcessCatalogReader;
+}): Promise<void> {
+  if (params.actor.permissions.includes(Permission.WORKFLOW_MANAGE)) return;
+  for (const card of params.sourceScheme.cards) {
+    if (!params.catalog?.canUseTaskTypeInScheme) {
+      throw DomainException.forbidden('Task type access checker unavailable for project scheme');
+    }
+    const ok = await params.catalog.canUseTaskTypeInScheme(
+      card.typeId,
+      params.actor,
+      card.createdBy === 'scheme',
+    );
+    if (!ok) throw DomainException.forbidden('Task type is not accessible for project scheme');
+  }
+  if (params.sourceScheme.milestones.some((m) => m.autoApply) && params.workflowDoc) {
+    assertNoRestrictedAutoMilestonesAdded({
+      user: params.actor,
+      previousScheme: { areas: [], cards: [], edges: [], milestones: [] },
+      nextScheme: params.sourceScheme,
+      transitions: params.workflowDoc.transitions,
+      stages: params.workflowDoc.stages,
+    });
+  }
+}
 
 /** Зависимости для сборки `ProjectSchemeValidationFacts` (#38 п.18). */
 export interface SchemeValidationDeps {
@@ -52,37 +85,15 @@ export async function validateProjectSchemeOrThrow(
 ): Promise<ProjectSchemeProblem[]> {
   // Проверка матрицы доступа типов задач (`canView`/`canCreate`/`restricted`) ДО валидации стадий (без оракула).
   if (params.actor && !params.actor.permissions.includes(Permission.WORKFLOW_MANAGE)) {
-    const prevById = new Map((params.previousScheme?.cards ?? []).map((c) => [c.id, c] as const));
-    const prevAreas = new Map((params.previousScheme?.areas ?? []).map((a) => [a.id, a] as const));
-    const nextAreas = new Map(params.scheme.areas.map((a) => [a.id, a] as const));
-    // Сравниваем все инцидентные связи (входящие и исходящие — включая completed/field_changed/condition) и область.
-    const cardContextSig = (
-      edges: ProjectSchemeDocument['edges'],
-      areas: ReadonlyMap<string, ProjectSchemeDocument['areas'][number]>,
-      card: ProjectSchemeDocument['cards'][number],
-    ): string => {
-      const incident = edges
-        .filter(
-          (e) =>
-            (e.source.kind === 'card' && e.source.cardId === card.id) ||
-            (e.target.kind === 'card' && e.target.cardId === card.id),
-        )
-        .sort((a, b) => a.id.localeCompare(b.id));
-      const area = card.areaId ? (areas.get(card.areaId) ?? null) : null;
-      return schemeContentSnapshot({
-        card: { ...card, enabled: true },
-        incident,
-        area: area ? { treeNodeId: area.treeNodeId, condition: area.condition ?? null } : null,
-      });
-    };
-
+    const prevScheme = params.previousScheme;
+    const prevById = new Map((prevScheme?.cards ?? []).map((c) => [c.id, c] as const));
     for (const card of params.scheme.cards) {
       const prev = prevById.get(card.id);
       const onlyDisabledOrMoved =
         Boolean(prev) &&
         !(prev!.enabled === false && card.enabled !== false) &&
-        cardContextSig(params.previousScheme?.edges ?? [], prevAreas, prev!) ===
-          cardContextSig(params.scheme.edges, nextAreas, card);
+        schemeCardContextSnapshot(prevScheme, prev!) ===
+          schemeCardContextSnapshot(params.scheme, card);
       if (onlyDisabledOrMoved) continue;
       if (!deps.catalog?.canUseTaskTypeInScheme) {
         throw DomainException.forbidden('Task type access checker unavailable for project scheme');

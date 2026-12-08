@@ -155,6 +155,50 @@ export function schemeContentSnapshot(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${schemeContentSnapshot(v)}`).join(',')}}`;
 }
 
+/** Вычисляет обратное транзитивное замыкание карточки (предки, инцидентные рёбра и области) для проверки доступа. */
+export function schemeCardContextSnapshot(
+  scheme: ProjectSchemeDocument | undefined,
+  card: ProjectSchemeDocument['cards'][number],
+): string {
+  if (!scheme) return '';
+  const cardsById = new Map(scheme.cards.map((c) => [c.id, c] as const));
+  const areasById = new Map(scheme.areas.map((a) => [a.id, a] as const));
+  const edgeIds = new Set<string>();
+  const ancestorIds = new Set<string>();
+  const visited = new Set<string>([card.id]);
+  const queue = [card.id];
+  for (const e of scheme.edges) {
+    if (e.source.kind === 'card' && e.source.cardId === card.id) edgeIds.add(e.id);
+  }
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const e of scheme.edges) {
+      if (e.target.kind !== 'card' || e.target.cardId !== cur) continue;
+      edgeIds.add(e.id);
+      if (e.source.kind === 'card' && !visited.has(e.source.cardId)) {
+        visited.add(e.source.cardId);
+        ancestorIds.add(e.source.cardId);
+        queue.push(e.source.cardId);
+      }
+    }
+  }
+  const edges = scheme.edges
+    .filter((e) => edgeIds.has(e.id))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const ancestors = [...ancestorIds]
+    .sort()
+    .map((id) => cardsById.get(id))
+    .filter(Boolean);
+  const areas = [
+    ...new Set([card, ...(ancestors as typeof scheme.cards)].map((c) => c.areaId).filter(Boolean)),
+  ]
+    .sort()
+    .map((id) => areasById.get(id!))
+    .filter(Boolean)
+    .map((a) => ({ id: a!.id, treeNodeId: a!.treeNodeId, condition: a!.condition ?? null }));
+  return schemeContentSnapshot({ card: { ...card, enabled: true }, ancestors, edges, areas });
+}
+
 /**
  * Без `workflow.manage` запрещает:
  * 1. Включать `autoApply: true` на переходе с ограничениями доступа, валидаторами, `press` или шагами.
@@ -166,6 +210,7 @@ export function assertNoRestrictedAutoMilestonesAdded(params: {
   nextScheme: ProjectSchemeDocument;
   transitions: readonly {
     id: string;
+    toStageId?: string;
     press?: unknown;
     rules: {
       conditions: readonly unknown[];
@@ -173,8 +218,17 @@ export function assertNoRestrictedAutoMilestonesAdded(params: {
       steps: readonly unknown[];
     };
   }[];
+  /** Стадии маршрута (переходы в `closed` или `resultIssued` всегда защищены без `workflow.manage`). */
+  stages?: readonly { id: string; systemState?: string; resultIssued?: boolean }[];
+  /** Может ли актёр сам выполнять открытые переходы без условий (для идущего проекта — РП или `project.manage`). */
+  canExecuteOpenTransitions?: boolean;
 }): void {
   if (params.user.permissions.includes(Permission.WORKFLOW_MANAGE)) return;
+  const protectedStageIds = new Set(
+    (params.stages ?? [])
+      .filter((s) => s.systemState === 'closed' || Boolean(s.resultIssued))
+      .map((s) => s.id),
+  );
   const prevAuto = new Set(
     params.previousScheme.milestones.filter((m) => m.autoApply).map((m) => m.transitionId),
   );
@@ -225,12 +279,17 @@ export function assertNoRestrictedAutoMilestonesAdded(params: {
   for (const m of params.nextScheme.milestones) {
     if (!m.autoApply) continue;
     const tr = params.transitions.find((t) => t.id === m.transitionId);
+    const leadsToProtectedStage = Boolean(tr?.toStageId && protectedStageIds.has(tr.toStageId));
     const restricted =
-      tr &&
-      (Boolean(tr.press) ||
-        tr.rules.conditions.length > 0 ||
-        tr.rules.validators.length > 0 ||
-        tr.rules.steps.length > 0);
+      params.canExecuteOpenTransitions === false ||
+      leadsToProtectedStage ||
+      Boolean(
+        tr &&
+        (Boolean(tr.press) ||
+          tr.rules.conditions.length > 0 ||
+          tr.rules.validators.length > 0 ||
+          tr.rules.steps.length > 0),
+      );
     if (!restricted) continue;
     if (!prevAuto.has(m.transitionId)) {
       throw DomainException.forbidden(

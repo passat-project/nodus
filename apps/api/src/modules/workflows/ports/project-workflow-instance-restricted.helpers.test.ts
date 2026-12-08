@@ -50,7 +50,7 @@ function basePair() {
         press: null,
       },
     ],
-    actions: [],
+    actions: [] as unknown[],
   };
   const doc: WorkflowDocument = {
     stages: [makeStage(S1, { initial: true, order: 0 }), makeStage(S2, { closed: true, order: 1 })],
@@ -139,6 +139,98 @@ describe('assertRestrictedEditorRulesPreserved — закрытие обходо
     const { loaded, doc } = basePair();
     doc.stages[0]!.isInitial = false;
     doc.stages[1]!.isInitial = true;
+    expect(() => assertRestrictedEditorRulesPreserved(loaded as never, [], doc)).toThrowError(
+      expect.objectContaining({ code: ErrorCode.FORBIDDEN }),
+    );
+  });
+
+  it('отклоняет 403 при выносе `transition` из `for_each` или снятии `for_each.condition`', () => {
+    const { loaded, doc } = basePair();
+    const innerTr = {
+      kind: 'transition',
+      target: { subject: { kind: 'self' }, where: [] },
+      to: { kind: 'close', outcome: 'success' },
+    };
+    const wrapped = {
+      kind: 'for_each',
+      condition: { kind: 'formula', formula: { kind: 'literal', value: false } },
+      target: { subject: { kind: 'project_tasks' }, where: [] },
+      steps: [innerTr],
+    };
+    loaded.actions = [
+      {
+        id: 'act-1',
+        name: 'Пакетный переход',
+        stageId: S1,
+        display: 'button' as const,
+        sortOrder: 0,
+        rules: { conditions: [], validators: [], steps: [wrapped as never] },
+        form: { enabled: false, sections: [], locks: [], windowWidth: 'normal' as const },
+      },
+    ];
+    doc.actions = [
+      {
+        id: 'act-1',
+        code: null,
+        name: 'Пакетный переход',
+        stageId: S1,
+        display: 'button',
+        sortOrder: 0,
+        rules: { conditions: [], validators: [], steps: [innerTr as never] },
+        form: { enabled: false, sections: [], locks: [], windowWidth: 'normal' },
+      },
+    ];
+    expect(() => assertRestrictedEditorRulesPreserved(loaded as never, [], doc)).toThrowError(
+      expect.objectContaining({ code: ErrorCode.FORBIDDEN }),
+    );
+  });
+
+  it('отклоняет 403 при переносе действия с шагом `transition` на другую стадию', () => {
+    const { loaded, doc } = basePair();
+    const step = {
+      kind: 'transition',
+      target: { subject: { kind: 'self' }, where: [] },
+      to: { kind: 'close', outcome: 'success' },
+    };
+    loaded.actions = [
+      {
+        id: 'act-late',
+        name: 'Поздний шаг',
+        stageId: S2,
+        display: 'button' as const,
+        sortOrder: 0,
+        rules: { conditions: [], validators: [], steps: [step as never] },
+        form: { enabled: false, sections: [], locks: [], windowWidth: 'normal' as const },
+      },
+    ];
+    doc.actions = [
+      {
+        id: 'act-late',
+        code: null,
+        name: 'Поздний шаг',
+        stageId: S1,
+        display: 'button',
+        sortOrder: 0,
+        rules: { conditions: [], validators: [], steps: [step as never] },
+        form: { enabled: false, sections: [], locks: [], windowWidth: 'normal' },
+      },
+    ];
+    expect(() => assertRestrictedEditorRulesPreserved(loaded as never, [], doc)).toThrowError(
+      expect.objectContaining({ code: ErrorCode.FORBIDDEN }),
+    );
+  });
+
+  it('отклоняет 403 при отключении `form` на переходе в закрытую стадию без workflow.manage', () => {
+    const { loaded, doc } = basePair();
+    loaded.transitions[0]!.rules = { conditions: [], validators: [], steps: [] };
+    loaded.transitions[0]!.form = {
+      enabled: true,
+      sections: [],
+      locks: [{ field: 'title', mode: 'required' } as never],
+      windowWidth: 'normal',
+    };
+    doc.transitions[0]!.rules = { conditions: [], validators: [], steps: [] };
+    doc.transitions[0]!.form = { enabled: false, sections: [], locks: [], windowWidth: 'normal' };
     expect(() => assertRestrictedEditorRulesPreserved(loaded as never, [], doc)).toThrowError(
       expect.objectContaining({ code: ErrorCode.FORBIDDEN }),
     );
