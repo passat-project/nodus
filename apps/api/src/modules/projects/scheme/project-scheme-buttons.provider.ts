@@ -35,7 +35,10 @@ import { ProjectNodesRepository } from '../project-nodes.repository.js';
 import { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import { ProjectsRepository, type ProjectRow } from '../projects.repository.js';
 import { ProjectRoleResolverService } from '../roles/project-role-resolver.service.js';
-import { buildDescriptorForSchemeCard } from './project-scheme-buttons-desc.helpers.js';
+import {
+  buildDescriptorForSchemeCard,
+  resolveActiveButtonTargetCards,
+} from './project-scheme-buttons-desc.helpers.js';
 import { executePerPickSchemeCard } from './project-scheme-buttons-exec.helpers.js';
 import {
   assembleSchemeButtonContext,
@@ -51,7 +54,6 @@ import {
   resolveBuiltInProjectRoleUserId,
 } from './project-scheme-engine.helpers.js';
 import { ProjectSchemeEngineService } from './project-scheme-engine.service.js';
-import { isSchemeCardActive } from './scheme-graph.helpers.js';
 
 /**
  * Реализация порта `PROJECT_SCHEME_BUTTONS` (#38 п.4, п.8):
@@ -94,35 +96,23 @@ export class ProjectSchemeButtonsProvider implements ProjectSchemeButtonsPort {
     };
     const descriptors: StepInputDescriptor[] = [];
     for (const edge of ctx.matchingEdges) {
-      if (edge.target.kind !== 'card') continue;
-      const targetCardId = edge.target.cardId;
-      const card = ctx.scheme.cards.find((c) => c.id === targetCardId);
-      if (
-        !card ||
-        card.createdBy !== 'scheme' ||
-        !isSchemeCardActive(
-          ctx.scheme,
-          card,
-          ctx.projectValues,
-          ctx.nodesByTreeNodeId,
-          ctx.fieldIdByNumber,
-        )
-      ) {
-        continue;
-      }
-
-      const stepId = `${SCHEME_EDGE_STEP_PREFIX}${edge.id}`;
-      const descriptor = await buildDescriptorForSchemeCard(
-        descDeps,
-        tx,
+      for (const { card, stepKey } of resolveActiveButtonTargetCards(
         ctx,
         edge,
-        card,
-        stepId,
-        sourceRecord.id,
-        actor,
-      );
-      if (descriptor) descriptors.push(descriptor);
+        SCHEME_EDGE_STEP_PREFIX,
+      )) {
+        const descriptor = await buildDescriptorForSchemeCard(
+          descDeps,
+          tx,
+          ctx,
+          edge,
+          card,
+          stepKey,
+          sourceRecord.id,
+          actor,
+        );
+        if (descriptor) descriptors.push(descriptor);
+      }
     }
     return descriptors;
   }
@@ -149,46 +139,37 @@ export class ProjectSchemeButtonsProvider implements ProjectSchemeButtonsPort {
       resolveDefaultAssigneeId: this.resolveDefaultAssigneeId.bind(this),
     };
     for (const edge of ctx.matchingEdges) {
-      if (edge.target.kind !== 'card') continue;
-      const targetCardId = edge.target.cardId;
-      const card = ctx.scheme.cards.find((c) => c.id === targetCardId);
-      if (!card || card.createdBy !== 'scheme') continue;
-      if (
-        !isSchemeCardActive(
-          ctx.scheme,
-          card,
-          ctx.projectValues,
-          ctx.nodesByTreeNodeId,
-          ctx.fieldIdByNumber,
-        )
-      ) {
-        continue;
+      for (const { card, stepKey } of resolveActiveButtonTargetCards(
+        ctx,
+        edge,
+        SCHEME_EDGE_STEP_PREFIX,
+      )) {
+        const submission = stepInputs?.[stepKey];
+        const ids =
+          card.quantity.kind === 'single'
+            ? await this.executeSingleCard(
+                tx,
+                ctx,
+                edge,
+                card,
+                actor,
+                sourceRecord,
+                parentOrRelated,
+                submission,
+              )
+            : await executePerPickSchemeCard(
+                execDeps,
+                tx,
+                ctx,
+                edge,
+                card,
+                actor,
+                sourceRecord,
+                parentOrRelated,
+                submission,
+              );
+        createdIds.push(...ids);
       }
-      const submission = stepInputs?.[`${SCHEME_EDGE_STEP_PREFIX}${edge.id}`];
-      const ids =
-        card.quantity.kind === 'single'
-          ? await this.executeSingleCard(
-              tx,
-              ctx,
-              edge,
-              card,
-              actor,
-              sourceRecord,
-              parentOrRelated,
-              submission,
-            )
-          : await executePerPickSchemeCard(
-              execDeps,
-              tx,
-              ctx,
-              edge,
-              card,
-              actor,
-              sourceRecord,
-              parentOrRelated,
-              submission,
-            );
-      createdIds.push(...ids);
     }
     return createdIds;
   }

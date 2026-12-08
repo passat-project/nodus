@@ -162,7 +162,9 @@ export const CONTRACT_SCHEME_TEMPLATE = {
       quantity: {
         kind: 'per_pick',
         source: 'scheme_areas',
-        areaIds: [...d.otherAreaIds],
+        // Разрешаем выдачу как в другие дисциплинарные области, так и соседям своей группы
+        // в том же корпусе (например, ОВ1 → ВК1/ЭО1 внутри ИОС); по умолчанию отмечены другие области.
+        areaIds: [...d.otherAreaIds, d.areaId],
         defaultAreaIds: [...d.otherAreaIds],
         reusePreviousOnRepeat: true,
         untilClosed: true,

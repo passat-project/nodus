@@ -50,6 +50,8 @@ export interface MilestoneEvaluation {
   ready: boolean;
   /** Все ожидаемые работы (без фильтрации по видимости). */
   waitingAll: MilestoneWaitingItem[];
+  /** Детерминированная подпись выполненных работ вехи (позволяет повторный проход после возврата и новых задач). */
+  satisfiedSignature: string;
 }
 
 /**
@@ -133,7 +135,14 @@ export class ProjectSchemeMilestoneService {
 
     const autoApply = milestone?.autoApply ?? false;
     if (incomingEdges.length === 0) {
-      return { transitionId, autoApply, allInactive: true, ready: false, waitingAll: [] };
+      return {
+        transitionId,
+        autoApply,
+        allInactive: true,
+        ready: false,
+        waitingAll: [],
+        satisfiedSignature: '',
+      };
     }
 
     const [allNodes, allTasks, defs, firedRecordKeys] = await Promise.all([
@@ -167,7 +176,7 @@ export class ProjectSchemeMilestoneService {
       for (const s of stages) targetStageOrder.set(s.id, s.sortOrder);
     }
 
-    const { activeUnits, waitingAll } = collectMilestoneWaitingItems({
+    const { activeUnits, waitingAll, satisfiedSignature } = collectMilestoneWaitingItems({
       scheme,
       incomingEdges,
       allNodes,
@@ -187,6 +196,7 @@ export class ProjectSchemeMilestoneService {
       allInactive,
       ready: !allInactive && waitingAll.length === 0,
       waitingAll,
+      satisfiedSignature,
     };
   }
 
@@ -272,7 +282,9 @@ export class ProjectSchemeMilestoneService {
       if (!evalRes?.ready) continue;
 
       const ruleId = `scheme:milestone:${milestone.transitionId}`;
-      const eventKey = `milestone:${milestone.transitionId}:${project.stageId}`;
+      // Подпись выполненных задач в ключе защищает от зацикливания на том же наборе работ,
+      // но разрешает повторное авто-срабатывание вехи после возврата проекта и новых выпусков/папок.
+      const eventKey = `milestone:${milestone.transitionId}:${project.stageId}:${evalRes.satisfiedSignature}`;
       if (
         this.workflowBridge?.hasSchemeRuleRun &&
         (await this.workflowBridge.hasSchemeRuleRun(project.workflowId, ruleId, eventKey, tx))

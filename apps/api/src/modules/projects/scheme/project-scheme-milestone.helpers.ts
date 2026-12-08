@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type {
   AuthUser,
   MilestoneWaitingItem,
@@ -81,7 +82,7 @@ export function collectMilestoneWaitingItems(params: {
   fieldIdByNumber: ReadonlyMap<number, string>;
   /** Сработавшие пары `${edgeId}:${recordId}` для триггеров `field_changed`. */
   firedEdgeRecordKeys?: ReadonlySet<string>;
-}): { activeUnits: number; waitingAll: MilestoneWaitingItem[] } {
+}): { activeUnits: number; waitingAll: MilestoneWaitingItem[]; satisfiedSignature: string } {
   const {
     scheme,
     incomingEdges,
@@ -104,6 +105,7 @@ export function collectMilestoneWaitingItems(params: {
   const areaById = new Map(scheme.areas.map((a) => [a.id, a] as const));
   let activeUnits = 0;
   const waitingAll: MilestoneWaitingItem[] = [];
+  const satisfiedPairs: string[] = [];
 
   const isTaskEdgeReady = (edge: ProjectSchemeEdge, latest: ProjectSchemeTaskRow): boolean => {
     const triggerOk =
@@ -141,6 +143,8 @@ export function collectMilestoneWaitingItems(params: {
           folderName: null,
           cardId: card.id,
         });
+      } else {
+        satisfiedPairs.push(`${edge.id}:project=${latest.id}`);
       }
       continue;
     }
@@ -164,8 +168,15 @@ export function collectMilestoneWaitingItems(params: {
           folderName: folder.name,
           cardId: card.id,
         });
+      } else {
+        satisfiedPairs.push(`${edge.id}:${folder.id}=${latest.id}`);
       }
     }
   }
-  return { activeUnits, waitingAll };
+  satisfiedPairs.sort();
+  const satisfiedSignature = createHash('sha256')
+    .update(satisfiedPairs.join('|'))
+    .digest('hex')
+    .slice(0, 16);
+  return { activeUnits, waitingAll, satisfiedSignature };
 }

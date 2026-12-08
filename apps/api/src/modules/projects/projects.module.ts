@@ -102,6 +102,7 @@ import { ProjectSchemeButtonsProvider } from './scheme/project-scheme-buttons.pr
 import { ProjectSchemeController } from './scheme/project-scheme.controller.js';
 import { ProjectSchemeEngineService } from './scheme/project-scheme-engine.service.js';
 import {
+  ProjectNodeDeletedProjectSchemeHandler,
   ProjectNodeUpdatedProjectSchemeHandler,
   ProjectStageChangedProjectSchemeHandler,
   ProjectUpdatedProjectSchemeHandler,
@@ -259,6 +260,7 @@ import {
     { provide: PROJECT_SCHEME_BUTTONS, useExisting: ProjectSchemeButtonsProvider },
     TaskStageChangedProjectSchemeHandler,
     TaskUpdatedProjectSchemeHandler,
+    ProjectNodeDeletedProjectSchemeHandler,
     ProjectNodeUpdatedProjectSchemeHandler,
     ProjectUpdatedProjectSchemeHandler,
     ProjectStageChangedProjectSchemeHandler,

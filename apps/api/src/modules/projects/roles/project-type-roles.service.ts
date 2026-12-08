@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   ErrorCode,
@@ -92,8 +91,10 @@ export class ProjectTypeRolesService {
         throw DomainException.conflict('Role for this custom field already exists in project type');
       }
 
+      // В качестве `id` роли используем `fieldId` (UUID): совпадает с системным посевом
+      // и совместим с UUID-колонкой `audit_logs.entity_id` в `AuditInterceptor`.
       const role: ProjectTypeRole = {
-        id: `role_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
+        id: fieldId,
         fieldId,
         name: dto.name,
         source: dto.source,

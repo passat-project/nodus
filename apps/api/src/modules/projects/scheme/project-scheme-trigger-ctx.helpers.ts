@@ -15,6 +15,7 @@ import type {
 import type { ProjectWorkflowBridge } from '../../workflows/ports/project-workflow-bridge.port.js';
 import type { ProjectNodeRow, ProjectNodesRepository } from '../project-nodes.repository.js';
 import type { ProjectRow, ProjectsRepository } from '../projects.repository.js';
+import { evaluateJoinAllIncoming } from './project-scheme-trigger.helpers.js';
 import { asSchemeRecord } from './project-scheme-engine.helpers.js';
 import {
   groupNodesByTreeNodeId,
@@ -189,4 +190,68 @@ export function activeAutoEdges(
   predicate: (edge: ProjectSchemeEdge) => boolean,
 ): ProjectSchemeEdge[] {
   return scheme.edges.filter((e) => e.enabled !== false && e.mode === 'auto' && predicate(e));
+}
+
+/** Вычисляет ключи дедупликации (`ruleId/eventKey/stepId/valueKey`) и проверяет `joinMode === 'all'`. */
+export async function resolveSchemeDispatchKeys(params: {
+  tx: TransactionClient;
+  workflowBridge: ProjectWorkflowBridge;
+  ctx: LockedTriggerContext;
+  edge: ProjectSchemeEdge;
+  card: ProjectSchemeCard;
+  targetFolder: ProjectNodeRow | null;
+  folderTree: ReturnType<typeof projectFolderTreeOf>;
+  sourceRecord: { kind: 'task' | 'project'; id: string };
+}): Promise<{ ruleId: string; eventKey: string; stepId: string; valueKey: string } | null> {
+  const { tx, workflowBridge, ctx, edge, card, targetFolder, folderTree, sourceRecord } = params;
+  const folderKey = targetFolder?.id ?? 'project';
+  const base = {
+    ruleId: `scheme:${edge.id}`,
+    eventKey: `${edge.id}:${sourceRecord.id}:${folderKey}`,
+    stepId: `edge:${edge.id}`,
+    valueKey: `${folderKey}:${sourceRecord.id}`,
+  };
+  if (card.joinMode !== 'all') return base;
+  const firedRecordKeys = workflowBridge.firedSchemeEdgeRecordKeys
+    ? new Set(await workflowBridge.firedSchemeEdgeRecordKeys(ctx.project.workflowId, tx))
+    : undefined;
+  const join = evaluateJoinAllIncoming({
+    scheme: ctx.scheme,
+    card,
+    targetFolder,
+    folderTree,
+    allNodes: ctx.allNodes,
+    nodesById: ctx.nodesById,
+    allTasks: ctx.allTasks,
+    stageOrderMap: ctx.stageOrderMap,
+    projectValues: ctx.projectValues,
+    nodesByTreeNodeId: ctx.nodesByTreeNodeId,
+    projectStageId: ctx.project.stageId,
+    fieldIdByNumber: ctx.fieldIdByNumber,
+    triggerEdgeId: edge.id,
+    triggerRecordId: sourceRecord.id,
+    firedEdgeRecordKeys: firedRecordKeys,
+  });
+  if (!join.satisfied) {
+    await recordSchemeTriggerRun(
+      workflowBridge,
+      tx,
+      ctx.project.workflowId,
+      base.ruleId,
+      card.name,
+      sourceRecord,
+      `skip:${edge.id}:${sourceRecord.id}:${folderKey}`,
+      'skipped',
+      'join_all_waiting',
+    );
+    return null;
+  }
+  return join.incomingCount > 1 || join.sourceUnits > 1
+    ? {
+        ruleId: `scheme:card:${card.id}`,
+        eventKey: `join:${card.id}:${folderKey}:${join.sourcePairsKey}`,
+        stepId: 'join:all',
+        valueKey: `${folderKey}:${join.sourcePairsKey}`,
+      }
+    : base;
 }

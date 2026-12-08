@@ -119,3 +119,16 @@ export class ProjectStageChangedProjectSchemeHandler {
     await this.triggers.onProjectStageChanged({ projectId, toStageId });
   }
 }
+
+/** Обработчик удаления папки проекта → пересчёт готовых авто-вех после сокращения состава (#38). */
+@Injectable()
+export class ProjectNodeDeletedProjectSchemeHandler {
+  static readonly eventType = PROJECT_EVENTS.NODE_DELETED;
+  constructor(private readonly triggers: ProjectSchemeTriggerService) {}
+
+  async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
+    const projectId = str(event.payload.projectId);
+    if (!projectId) return;
+    await this.triggers.onProjectNodeDeleted({ projectId });
+  }
+}

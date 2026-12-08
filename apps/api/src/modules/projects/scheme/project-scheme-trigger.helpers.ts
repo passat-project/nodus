@@ -65,6 +65,8 @@ export interface JoinAllEvaluation {
   satisfied: boolean;
   /** Сколько активных входящих авто-связей у карточки. */
   incomingCount: number;
+  /** Сколько всего единиц-источников `(связь × папка)` проверялось (для N>1 папок на 1 стрелке). */
+  sourceUnits: number;
   /** Детерминированная строка `edgeId=sourceId` (отсортирована), гарантирующая отсутствие дублей. */
   sourcePairsKey: string;
 }
@@ -168,15 +170,22 @@ export function evaluateJoinAllIncoming(params: {
     nodesByTreeNodeId: params.nodesByTreeNodeId,
     fieldIdByNumber: params.fieldIdByNumber,
   });
-  if (incoming.length <= 1) {
-    return { satisfied: true, incomingCount: incoming.length, sourcePairsKey: '' };
+  if (incoming.length === 0) {
+    return { satisfied: true, incomingCount: 0, sourceUnits: 0, sourcePairsKey: '' };
   }
 
   const pairs: string[] = [];
+  let sourceUnits = 0;
   for (const edge of incoming) {
     if (edge.source.kind === 'project_stage') {
+      sourceUnits += 1;
       if (params.projectStageId !== edge.source.stageId) {
-        return { satisfied: false, incomingCount: incoming.length, sourcePairsKey: '' };
+        return {
+          satisfied: false,
+          incomingCount: incoming.length,
+          sourceUnits,
+          sourcePairsKey: '',
+        };
       }
       pairs.push(`${edge.id}=stage:${edge.source.stageId}`);
       continue;
@@ -200,6 +209,7 @@ export function evaluateJoinAllIncoming(params: {
             })
           : [];
     for (const srcFolder of scopedSrcFolders) {
+      sourceUnits += 1;
       const matchingTasks = params.allTasks.filter(
         (t) =>
           resolveTaskSchemeCardId(params.scheme, t, params.nodesById) === srcCard.id &&
@@ -223,13 +233,23 @@ export function evaluateJoinAllIncoming(params: {
         );
       });
       if (!satisfiedTask) {
-        return { satisfied: false, incomingCount: incoming.length, sourcePairsKey: '' };
+        return {
+          satisfied: false,
+          incomingCount: incoming.length,
+          sourceUnits,
+          sourcePairsKey: '',
+        };
       }
       pairs.push(`${edge.id}:${srcFolder?.id ?? 'project'}=${satisfiedTask.id}`);
     }
   }
   pairs.sort();
-  return { satisfied: true, incomingCount: incoming.length, sourcePairsKey: pairs.join('|') };
+  return {
+    satisfied: true,
+    incomingCount: incoming.length,
+    sourceUnits,
+    sourcePairsKey: pairs.join('|'),
+  };
 }
 
 /** Группирует задачи по `nodeId` и возвращает последнюю не отменённую задачу для каждой папки. */

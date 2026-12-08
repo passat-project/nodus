@@ -18,7 +18,47 @@ import {
   buildSchemeDepartmentPickOptions,
   buildSchemeFieldPickOptions,
 } from './project-scheme-buttons-picks.helpers.js';
+import { isSchemeCardActive, resolveTransparentTargets } from './scheme-graph.helpers.js';
 import type { SchemeButtonContext } from './project-scheme-buttons.helpers.js';
+
+/** Разворачивает активные целевые карточки связи `by_button` с учётом прозрачности выключенных карточек. */
+export function resolveActiveButtonTargetCards(
+  ctx: SchemeButtonContext,
+  edge: ProjectSchemeEdge,
+  stepPrefix: string,
+): { card: ProjectSchemeCard; stepKey: string }[] {
+  if (edge.target.kind !== 'card') return [];
+  const { targetCardIds } = resolveTransparentTargets({
+    scheme: ctx.scheme,
+    edge,
+    projectValues: ctx.projectValues,
+    nodesByTreeNodeId: ctx.nodesByTreeNodeId,
+    fieldIdByNumber: ctx.fieldIdByNumber,
+  });
+  const result: { card: ProjectSchemeCard; stepKey: string }[] = [];
+  for (const targetCardId of targetCardIds) {
+    const card = ctx.scheme.cards.find((c) => c.id === targetCardId);
+    if (
+      !card ||
+      card.createdBy !== 'scheme' ||
+      !isSchemeCardActive(
+        ctx.scheme,
+        card,
+        ctx.projectValues,
+        ctx.nodesByTreeNodeId,
+        ctx.fieldIdByNumber,
+      )
+    ) {
+      continue;
+    }
+    const stepKey =
+      targetCardId === edge.target.cardId
+        ? `${stepPrefix}${edge.id}`
+        : `${stepPrefix}${edge.id}:${targetCardId}`;
+    result.push({ card, stepKey });
+  }
+  return result;
+}
 
 /** Собирает `StepInputDescriptor` для связи «по кнопке» схемы проекта (#38 п.8). */
 export function buildSchemeEdgeStepDescriptor(params: {

@@ -31,11 +31,11 @@ import {
   activeAutoEdges,
   recordFieldChangedEdgeHit,
   recordSchemeTriggerRun,
+  resolveSchemeDispatchKeys,
   resolveTriggerTargetFolders,
 } from './project-scheme-trigger-ctx.helpers.js';
 import {
   combinedTriggerRecordValues,
-  evaluateJoinAllIncoming,
   isEdgeSatisfiedByTask,
   latestTasksByFolder,
   loadLockedTriggerContext,
@@ -87,7 +87,13 @@ export class ProjectSchemeTriggerService {
 
       const sourceTask = ctx.allTasks.find((t) => t.id === params.taskId);
       if (!sourceTask) return;
-      if (sourceTask.outcome === 'cancelled' || sourceTask.outcome === 'rejected') return;
+      if (sourceTask.outcome === 'cancelled' || sourceTask.outcome === 'rejected') {
+        // Отмена/отклонение задачи (например, Изм. 1 или лишнего выпуска) может разблокировать авто-веху.
+        if (ctx.scheme.milestones.some((m) => m.autoApply)) {
+          await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+        }
+        return;
+      }
 
       const sourceCardId = resolveTaskSchemeCardId(ctx.scheme, sourceTask, ctx.nodesById);
       if (!sourceCardId) return;
@@ -141,7 +147,13 @@ export class ProjectSchemeTriggerService {
           e.source.trigger === 'field_changed' &&
           Boolean(e.source.fieldKey && params.changedFields.has(e.source.fieldKey)),
       );
-      if (fieldEdges.length === 0) return;
+      if (fieldEdges.length === 0) {
+        // Правка поля проекта/папки может выключить условие ветки, которую ждала авто-веха.
+        if (ctx.scheme.milestones.some((m) => m.autoApply)) {
+          await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+        }
+        return;
+      }
 
       let touchedMilestone = false;
       for (const edge of fieldEdges) {
@@ -183,6 +195,15 @@ export class ProjectSchemeTriggerService {
           id: ctx.project.id,
         });
       }
+      await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
+    });
+  }
+
+  /** Обработка удаления папки проекта: сокращение состава может сделать авто-веху готовой. */
+  async onProjectNodeDeleted(params: { projectId: string }): Promise<void> {
+    await this.txRunner.run(async (tx) => {
+      const ctx = await loadLockedTriggerContext(tx, params.projectId, this.ctxDeps());
+      if (!ctx || !ctx.scheme.milestones.some((m) => m.autoApply)) return;
       await this.milestones.tryAutoApplyInTx(tx, ctx.project.id);
     });
   }
@@ -242,65 +263,25 @@ export class ProjectSchemeTriggerService {
     const { folderTree, targetFolders } = resolveTriggerTargetFolders(ctx, card, sourceFolderId);
 
     for (const targetFolder of targetFolders) {
-      const folderKey = targetFolder?.id ?? 'project';
-      let ruleId = `scheme:${edge.id}`;
-      let eventKey = `${edge.id}:${sourceRecord.id}:${folderKey}`;
-      let stepId = `edge:${edge.id}`;
-      let valueKey = `${folderKey}:${sourceRecord.id}`;
-
-      // Для `joinMode === 'all'` с несколькими входящими используем единый детерминированный ключ
-      // по карте всех удовлетворивших источников — исключаем дубли при повторных событиях (#38 п.9).
-      if (card.joinMode === 'all') {
-        const firedRecordKeys = this.workflowBridge.firedSchemeEdgeRecordKeys
-          ? new Set(await this.workflowBridge.firedSchemeEdgeRecordKeys(project.workflowId, tx))
-          : undefined;
-        const join = evaluateJoinAllIncoming({
-          scheme,
-          card,
-          targetFolder,
-          folderTree,
-          allNodes,
-          nodesById: ctx.nodesById,
-          allTasks: ctx.allTasks,
-          stageOrderMap: ctx.stageOrderMap,
-          projectValues: ctx.projectValues,
-          nodesByTreeNodeId: ctx.nodesByTreeNodeId,
-          projectStageId: project.stageId,
-          fieldIdByNumber: ctx.fieldIdByNumber,
-          triggerEdgeId: edge.id,
-          triggerRecordId: sourceRecord.id,
-          firedEdgeRecordKeys: firedRecordKeys,
-        });
-        if (!join.satisfied) {
-          await recordSchemeTriggerRun(
-            this.workflowBridge,
-            tx,
-            project.workflowId,
-            `scheme:${edge.id}`,
-            card.name,
-            sourceRecord,
-            `skip:${edge.id}:${sourceRecord.id}:${folderKey}`,
-            'skipped',
-            'join_all_waiting',
-          );
-          continue;
-        }
-        if (join.incomingCount > 1) {
-          ruleId = `scheme:card:${card.id}`;
-          eventKey = `join:${card.id}:${folderKey}:${join.sourcePairsKey}`;
-          stepId = 'join:all';
-          valueKey = `${folderKey}:${join.sourcePairsKey}`;
-        }
-      }
-
+      const keys = await resolveSchemeDispatchKeys({
+        tx,
+        workflowBridge: this.workflowBridge,
+        ctx,
+        edge,
+        card,
+        targetFolder,
+        folderTree,
+        sourceRecord,
+      });
+      if (!keys) continue;
       const recorded = await recordSchemeTriggerRun(
         this.workflowBridge,
         tx,
         project.workflowId,
-        ruleId,
+        keys.ruleId,
         card.name,
         sourceRecord,
-        eventKey,
+        keys.eventKey,
         'succeeded',
       );
       if (!recorded) continue;
@@ -313,8 +294,8 @@ export class ProjectSchemeTriggerService {
         allNodes,
         creatorId: project.managerId,
         source: sourceRecord,
-        stepId,
-        valueKey,
+        stepId: keys.stepId,
+        valueKey: keys.valueKey,
       });
     }
   }

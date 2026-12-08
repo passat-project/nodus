@@ -16,6 +16,7 @@
  * (ADR-0021) после этого не перетирает окно и не архивирует наши кнопки
  * (переход вне каталога ревизии архивируется при пересборке каталога).
  */
+import { workflowTransitionRulesSchema } from '@nodus/contracts';
 import { Prisma, type PrismaClient } from '../src/generated/prisma/client.js';
 import { createRoute } from './seed-formulas-route.js';
 import {
@@ -103,9 +104,20 @@ async function ensureWindow(
       OR: [{ name: args.transitionName }, { code: PRINT_CODE }],
     },
     orderBy: [{ sortOrder: 'asc' }],
-    select: { id: true },
+    select: { id: true, rules: true },
   });
   if (transition) {
+    // Сохраняем системные валидаторы (например, «Все задания смежникам приняты», #638),
+    // очищая только ограничения ролей (`conditions`) для воспроизводимости формульного демо (#632).
+    const existingRules =
+      transition.rules !== null &&
+      typeof transition.rules === 'object' &&
+      !Array.isArray(transition.rules)
+        ? (transition.rules as Record<string, unknown>)
+        : {};
+    const preservedRules = workflowTransitionRulesSchema.parse({
+      validators: Array.isArray(existingRules.validators) ? existingRules.validators : [],
+    }) as unknown as Prisma.InputJsonValue;
     await prisma.workflowTransition.update({
       where: { id: transition.id },
       data: {
@@ -116,10 +128,7 @@ async function ensureWindow(
         // Вторая залитая кнопка не рисуется (главная одна — groupByDisplay),
         // поэтому у чужого маршрута выдача становится видимой вторичной.
         display: 'button',
-        // Демо-маршрут принадлежит сиду: правила и окно приводятся к общему
-        // источнику (`formula-demo.json`) на каждом прогоне — иначе правка
-        // владельца сделала бы приёмку невоспроизводимой.
-        rules: routeRules(),
+        rules: preservedRules,
         form: buildIssueForm(args) as unknown as Prisma.InputJsonValue,
       },
     });

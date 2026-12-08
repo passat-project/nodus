@@ -34,7 +34,7 @@ import { KIT_SEED_FIELD_IDS, KIT_SEED_INDICATOR_IDS as KI } from './system-catal
  *   на кнопке «В проектирование» и действии «Дополнить состав».
  */
 
-export const CONTRACT_PROJECT_TYPE_REVISION = 3;
+export const CONTRACT_PROJECT_TYPE_REVISION = 4;
 export const CONTRACT_WORKFLOW_REVISION = 2;
 
 const mark = (code: string) => `@dict_item:set-mark/${code}`;

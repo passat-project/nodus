@@ -238,12 +238,22 @@ export function collectSchemeAreaCandidates(
   const seen = new Set<string>();
   for (const area of allowedAreas) {
     if (!evaluateSchemeCondition(area.condition, ctx.projectValues, ctx.fieldIdByNumber)) continue;
-    const scoped = resolveScopedTargetFolders({
-      folderTree,
-      allNodes: ctx.allNodes,
-      sourceFolderId: ctx.sourceFolder?.id ?? null,
-      targetTreeNodeId: area.treeNodeId,
-    }) as ProjectNodeRow[];
+    // Для своей же области берём всех соседей внутри той же родительской папки (например, ОВ1 → ВК1/ЭО1
+    // внутри корпуса или раздел BIM → другие разделы здания), иначе — стандартный LCA-поиск.
+    const scoped =
+      ctx.sourceFolder && area.treeNodeId === ctx.sourceFolder.treeNodeId
+        ? ctx.allNodes.filter(
+            (n) =>
+              n.treeNodeId === area.treeNodeId &&
+              n.parentId === ctx.sourceFolder!.parentId &&
+              n.id !== ctx.sourceFolder!.id,
+          )
+        : (resolveScopedTargetFolders({
+            folderTree,
+            allNodes: ctx.allNodes,
+            sourceFolderId: ctx.sourceFolder?.id ?? null,
+            targetTreeNodeId: area.treeNodeId,
+          }) as ProjectNodeRow[]);
     for (const folder of scoped) {
       if (ctx.sourceFolder && folder.id === ctx.sourceFolder.id) continue;
       if (seen.has(folder.id)) continue;
