@@ -125,13 +125,15 @@ afterEach(() => {
 describe('StructureNode: композиция карточки (#768)', () => {
   const bim = node('bim', [node('lab')], { headId: 'h-bim', deputyIds: ['d-bim'] });
 
-  it('фиксированная высота H с запасом под вторую строку названия, руководитель с должностью под именем', () => {
+  it('фиксированная высота H с запасом под две строки каждого поля, руководитель с должностью под именем', () => {
     mount({ subject: bim });
-    expect(STRUCTURE_CARD_HEIGHT).toBe('calc(10.25rem + 24px)');
+    expect(STRUCTURE_CARD_HEIGHT).toBe('calc(10.25rem + 64px)');
     expect(card().style.height).toContain('10.25rem');
-    expect(card().style.height).toContain('24px');
+    expect(card().style.height).toContain('64px');
     expect(screen.getByText('Начальник Бим')).toBeTruthy();
     expect(screen.getByText('Руководитель BIM')).toBeTruthy();
+    expect(screen.getByText('Начальник Бим').className).toContain('line-clamp-2');
+    expect(screen.getByText('Руководитель BIM').className).toContain('line-clamp-2');
   });
 
   it('карточка и слот — 288px, аватар руководителя — 38px (#1287)', () => {
@@ -144,14 +146,14 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(avatar.className).toContain('ring-1');
   });
 
-  it('название — ровно две строки с многоточием, полный текст в подсказке (#1118)', () => {
+  it('название — одна строка по умолчанию, две при переносе, полный текст в подсказке (#1287)', () => {
     const name = 'Планово-экономический отдел перспективного развития';
     mount({ subject: node('peo', [], { name }) });
     const title = screen.getByText(name);
     expect(title.className).toContain('line-clamp-2');
+    expect(title.className).toContain('min-h-6');
     expect(title.className).toContain('break-words');
-    // Ровно две строки типографики: 2 × 24px — шапки карточек на одной линии.
-    expect(title.className).toContain('h-[48px]');
+    expect(title.className).not.toContain('h-[48px]');
     expect(title.getAttribute('title')).toBe(name);
   });
 
@@ -169,24 +171,29 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(screen.getByText(ui.employees.noHead)).toBeTruthy();
   });
 
-  it('счётчик команды — в строке имени руководителя, в футере его нет (#1287)', () => {
+  it('счётчик команды — сразу после имени, по центру его строки; в футере его нет (#1287)', () => {
     mount({ subject: bim });
     const count = screen.getByTitle(ui.employees.teamCount);
+    const name = screen.getByText('Начальник Бим');
     expect(count.textContent).toContain('4');
     expect(count.getAttribute('data-team-count')).not.toBeNull();
-    // Внутри кликабельного тела, на линии имени; в футере счётчика нет.
+    // Чип идёт сразу за именем, а не прижат к правому краю карточки.
+    expect(count.previousElementSibling).toBe(name);
+    expect(name.className).not.toContain('flex-1');
+    expect(count.parentElement?.className).toContain('items-center');
     expect(count.closest('button')).not.toBeNull();
     expect(document.querySelector('[data-structure-footer]')?.contains(count)).toBe(false);
   });
 
-  it('столбцы «Подчинённые»/«Заместители» и значения — по центру (#1287)', () => {
+  it('столбцы «Подчинённые»/«Заместители» и значения — слева, как было (#1287)', () => {
     mount({ subject: bim });
-    expect(screen.getByText(ui.employees.subordinates).className).toContain('text-center');
-    expect(screen.getByText(ui.employees.deputies).className).toContain('text-center');
-    expect(screen.getByText('1 сотрудник').className).toContain('text-center');
-    expect(screen.getByText('Заместитель Бим').parentElement?.className).toContain(
-      'justify-center',
-    );
+    expect(screen.getByText(ui.employees.subordinates).className).not.toContain('text-center');
+    expect(screen.getByText(ui.employees.deputies).className).not.toContain('text-center');
+    expect(screen.getByText('1 сотрудник').className).not.toContain('text-center');
+    const deputyRow = screen.getByText('Заместитель Бим').parentElement;
+    expect(deputyRow?.className).toContain('items-center');
+    expect(deputyRow?.className).not.toContain('justify-center');
+    expect(screen.getByText('Заместитель Бим').className).toContain('line-clamp-2');
   });
 
   it('столбец «Подчинённые» — всегда число с формой слова', () => {
