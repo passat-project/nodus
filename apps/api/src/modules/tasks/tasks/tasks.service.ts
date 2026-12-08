@@ -45,6 +45,7 @@ import { ChecklistRepository } from '../checklist/checklist.repository.js';
 import { TaskDtoMapper } from './task-dto.mapper.js';
 import { participantRows } from './task-create.mapper.js';
 import { resolveCreateStage } from './task-create.stage.js';
+import { assertInitialStageReadOnlyFields } from './task-field-locks.guard.js';
 import {
   createTaskInTx,
   taskNumberTarget,
@@ -189,14 +190,14 @@ export class TasksService {
       null,
       body.stageId,
     );
+    const creationForm = effectiveCreationForm(type.creationForm, type.category);
+    // Запрещаем передачу служебных полей `readOnlyFields` начальной стадии в `POST /tasks`
+    // (значения, перекрытые скрытыми пресетами формы создания, не блокируются).
+    assertInitialStageReadOnlyFields(initial.readOnlyFields, input, creationForm);
     // Замки окна создания (#496, Р4): «Закрепить после создания» ставится в
     // строку той же транзакцией, что и сама задача. Ключи проверены
     // публикацией формы; снять замок может только правка с причиной.
-    const fieldLocks = buildCreationLocks(
-      effectiveCreationForm(type.creationForm, type.category),
-      user.id,
-      new Date().toISOString(),
-    );
+    const fieldLocks = buildCreationLocks(creationForm, user.id, new Date().toISOString());
 
     // Ядро создания — одно на все двери (#436): обычное создание и шаг
     // «Создать задачи по шаблону» пишут задачу одним порядком.

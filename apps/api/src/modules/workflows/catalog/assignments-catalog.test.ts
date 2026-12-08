@@ -61,7 +61,7 @@ describe('Посев #638 и типа проекта «Договор»', () => 
   const refs = createCatalogRefs({
     workflowCode: 'project.contract',
     stages: new Map(),
-    transitions: new Map(),
+    transitions: new Map([['to_expertise', E.contractToExpertiseTransition]]),
     templates: new Map([['estimate/create', catalogUuid('estimate', 'template', 'create')]]),
     types: TYPE_IDS,
     fieldNumbers: FIELD_NUMBERS,

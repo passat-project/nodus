@@ -104,8 +104,8 @@ describe('TaskStepTarget: поля шага (#634)', () => {
         customFields: { [fieldId]: 'значение' },
       },
       ['deadline', 'priority'],
-      // Без trustedFieldIds системный обход ссылок не включается; stepWrite пропускает только ручной readOnlyFields.
-      { stepWrite: true },
+      // Без allowStageReadOnly / trustedFieldIds обходы не включаются (SEC-2/SEC-3).
+      {},
     );
   });
 

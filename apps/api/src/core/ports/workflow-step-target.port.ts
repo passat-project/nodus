@@ -44,6 +44,9 @@ export type StepFieldValues = Readonly<{
    *  только что созданная строка реестра для `saveToField`): для них проверяется
    *  существование без фильтрации по правам актора, остальные поля проверяются с актором (#636). */
   trustedFieldIds?: readonly string[];
+  /** Разрешить запись в `readOnlyFields` текущей стадии (только для шагов собственного маршрута,
+   *  пишущих в саму запись-триггер `triggerHost` либо `saveToField` в только что созданную задачу). */
+  allowStageReadOnly?: boolean;
 }>;
 
 export interface StepParticipantsChange {

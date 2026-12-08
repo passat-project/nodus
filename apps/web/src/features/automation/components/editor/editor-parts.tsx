@@ -147,11 +147,12 @@ export function RouteCanvasControls({
   );
 }
 
-/** Единый стек баннеров поверх холста/формы редактора маршрута (замок каталога, черновик, устаревший черновик). */
+/** Единый стек баннеров поверх холста/формы редактора маршрута (замок каталога, черновик, правки схемы, устаревший черновик). */
 export function RouteEditorBanners({
   locked,
   showDraft,
   draftSavedAt,
+  showSchemeUnsaved,
   staleDraftAt,
   dirty,
   placement,
@@ -161,6 +162,7 @@ export function RouteEditorBanners({
   locked: boolean;
   showDraft: boolean;
   draftSavedAt: string | null;
+  showSchemeUnsaved?: boolean;
   staleDraftAt: string | null;
   dirty: boolean;
   placement: BannerPlacement;
@@ -172,10 +174,13 @@ export function RouteEditorBanners({
       {locked ? (
         <CatalogLockBanner text={ui.automation.letterCatalogLocked} placement={placement} />
       ) : null}
-      {showDraft ? (
-        <DraftBanner
-          savedAt={draftSavedAt ?? new Date().toISOString()}
+      {showDraft && draftSavedAt ? (
+        <DraftBanner savedAt={draftSavedAt} placement={placement} onReset={onResetDraft} />
+      ) : showSchemeUnsaved ? (
+        <Banner
+          tone="warning"
           placement={placement}
+          text={ui.projectScheme.scheme.unsavedHint}
           onReset={onResetDraft}
         />
       ) : null}

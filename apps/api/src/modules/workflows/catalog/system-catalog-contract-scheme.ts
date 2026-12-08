@@ -262,7 +262,7 @@ export const CONTRACT_SCHEME_TEMPLATE = {
         },
         target: {
           kind: 'project_transition',
-          transitionId: E.contractToExpertiseTransition,
+          transitionId: '@transition:project.contract/to_expertise',
         },
         enabled: true,
       },
@@ -270,7 +270,7 @@ export const CONTRACT_SCHEME_TEMPLATE = {
   ],
   milestones: [
     {
-      transitionId: E.contractToExpertiseTransition,
+      transitionId: '@transition:project.contract/to_expertise',
       autoApply: true,
     },
   ],

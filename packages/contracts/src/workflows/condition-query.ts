@@ -142,12 +142,18 @@ export const conditionFieldOpSchema = z.enum([
 ]);
 export type ConditionFieldOp = z.infer<typeof conditionFieldOpSchema>;
 
+/** Максимальное число типов в предикате `type_in` (единый лимит для схемы и UI). */
+export const CONDITION_TYPE_IN_MAX = 20;
+
 /** Условие по одной записи выборки. */
 export const conditionPredicateSchema = z.discriminatedUnion('kind', [
   /** Запись этого типа. */
   z.object({ kind: z.literal('type_is'), typeId: z.uuid() }),
   /** Запись одного из указанных типов (для списков и проверок по нескольким типам). */
-  z.object({ kind: z.literal('type_in'), typeIds: z.array(z.uuid()).min(1).max(20) }),
+  z.object({
+    kind: z.literal('type_in'),
+    typeIds: z.array(z.uuid()).min(1).max(CONDITION_TYPE_IN_MAX),
+  }),
   /** Значение поля записи (атрибут `cf.<uuid>` или показатель папки `ind.<uuid>`). `value: null` — «пусто». */
   z.object({
     kind: z.literal('field'),

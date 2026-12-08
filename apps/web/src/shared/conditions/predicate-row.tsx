@@ -1,4 +1,5 @@
 import {
+  CONDITION_TYPE_IN_MAX,
   ui,
   type ConditionPredicate,
   type CustomFieldDefinition,
@@ -109,12 +110,18 @@ export function PredicateRow({
                 <button
                   key={type.id}
                   type="button"
-                  disabled={readOnly || (selected && predicate.typeIds.length <= 1)}
+                  disabled={
+                    readOnly ||
+                    (selected && predicate.typeIds.length <= 1) ||
+                    (!selected && predicate.typeIds.length >= CONDITION_TYPE_IN_MAX)
+                  }
                   onClick={() => {
                     const next = selected
                       ? predicate.typeIds.filter((id) => id !== type.id)
                       : [...predicate.typeIds, type.id];
-                    if (next.length > 0) onChange({ kind: 'type_in', typeIds: next });
+                    if (next.length > 0 && next.length <= CONDITION_TYPE_IN_MAX) {
+                      onChange({ kind: 'type_in', typeIds: next });
+                    }
                   }}
                   className={
                     selected

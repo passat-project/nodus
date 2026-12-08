@@ -85,11 +85,17 @@ export async function runSetFieldsStep(
 ): Promise<StepReportEntry> {
   const records = sortByIdAsc(await host.select(tx, step.target, path, step.kind, ctx, runtime));
   const values = await host.values(tx, step.writes, path, step.kind, ctx);
+  const triggerHost = ctx.triggerHost ?? ctx.host;
   for (const record of records) {
     const target = targets.find(record.kind);
     if (!target) throw await host.failure(tx, ctx, path, step.kind, 'record_unsupported', record);
+    // Обход `readOnlyFields` разрешён только при записи шага в саму исходную задачу-триггер
+    // (для чужих задач, в том числе через `for_each`, замороженные поля защищены).
+    const isSelfTrigger =
+      record.kind === 'task' && triggerHost.kind === 'task' && record.id === triggerHost.id;
+    const writeValues = isSelfTrigger ? { ...values, allowStageReadOnly: true } : values;
     await host.guard(tx, ctx, path, step.kind, record, 'field_invalid', () =>
-      target.writeFields(tx, record.id, values, { actorId: ctx.actor.id }),
+      target.writeFields(tx, record.id, writeValues, { actorId: ctx.actor.id }),
     );
   }
   return entry(path, step.kind, records);

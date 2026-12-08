@@ -234,8 +234,9 @@ function RouteEditorInner({
   const banners = (
     <RouteEditorBanners
       locked={locked}
-      showDraft={Boolean((dirty && draftSavedAt) || (!dirty && schemeLayer?.dirty))}
+      showDraft={Boolean(dirty && draftSavedAt)}
       draftSavedAt={draftSavedAt}
+      showSchemeUnsaved={Boolean(!dirty && schemeLayer?.dirty)}
       staleDraftAt={staleDraftAt}
       dirty={dirty}
       placement={form !== undefined ? 'bottom' : 'top'}

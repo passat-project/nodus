@@ -33,6 +33,7 @@ describe('вид записей выборки (#1076)', () => {
     expect(predicateKindsOf('letter')).toEqual(PREDICATE_KINDS);
     expect(predicateKindsOf('project')).toEqual([
       'type_is',
+      'type_in',
       'field',
       'stage_is',
       'system_state',

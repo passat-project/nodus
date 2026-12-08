@@ -235,4 +235,34 @@ describe('SavedViewsService: чтение и каталог для вкладо�
     ]);
     expect(await noVisService.list(OTHER, { kind: 'catalog' })).toEqual([]);
   });
+
+  it('listCatalog: включает type_default активного типа проекта и скрывает неактивный (CR-3)', async () => {
+    const { service, repo, projects } = setup();
+    const activeProjectType = '00000000-0000-4000-8000-000000000040';
+    const archivedProjectType = '00000000-0000-4000-8000-000000000041';
+    (projects as Record<string, unknown>).isProjectTypeActive = vi.fn(
+      async (id: string) => id === activeProjectType,
+    );
+    repo.allTypeDefaults.mockResolvedValue([
+      makeRow({
+        id: 'pt-active',
+        level: 'type_default',
+        scopeKind: 'type_default',
+        typeId: activeProjectType,
+        ownerId: null,
+        name: 'Сметы',
+      }),
+      makeRow({
+        id: 'pt-archived',
+        level: 'type_default',
+        scopeKind: 'type_default',
+        typeId: archivedProjectType,
+        ownerId: null,
+        name: 'Архивный',
+      }),
+    ]);
+
+    const items = await service.list(OTHER, { kind: 'catalog' });
+    expect(items.map((v) => v.id)).toEqual(['pt-active']);
+  });
 });

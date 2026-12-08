@@ -86,11 +86,19 @@ export async function runAddRegistryRowStep(
       step.saveTarget === 'last_created_task' ? ctx.state?.lastCreatedTask?.id : ctx.host.id;
     const saveTarget = targets.find(saveKind);
     if (saveFieldId && saveRecordId && saveTarget) {
+      const triggerHost = ctx.triggerHost ?? ctx.host;
+      const allowStageReadOnly =
+        step.saveTarget === 'last_created_task' ||
+        (saveKind === triggerHost.kind && saveRecordId === triggerHost.id);
       await guardRegistryWrite(runner, tx, ctx, path, step.kind, () =>
         saveTarget.writeFields(
           tx,
           saveRecordId,
-          { customFields: { [saveFieldId]: created.id }, trustedFieldIds: [saveFieldId] },
+          {
+            customFields: { [saveFieldId]: created.id },
+            trustedFieldIds: [saveFieldId],
+            ...(allowStageReadOnly ? { allowStageReadOnly: true } : {}),
+          },
           { actorId: ctx.actor.id },
         ),
       );

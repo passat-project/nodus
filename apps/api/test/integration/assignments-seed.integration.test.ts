@@ -184,7 +184,19 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(adjTasks).toHaveLength(2);
       const arAdj = adjTasks.find((t) => t.assigneeId === ar.id)!;
 
-      // 3. SEC-2: ручная подделка поля «Версия» через PATCH отклоняется (readOnlyFields → 422).
+      // 3. SEC-1/SEC-2: ручная подделка поля «Версия» через POST /tasks и PATCH отклоняется (422).
+      const forgeCreate = await fx.app.inject({
+        method: 'POST',
+        url: '/api/v1/tasks',
+        headers: authHeaders(ov),
+        payload: {
+          title: 'Подделка версии при создании',
+          typeId: arAdj.typeId,
+          projectId,
+          customFields: { [F.version]: 99 },
+        },
+      });
+      expect(forgeCreate.statusCode).toBe(422);
       const forgeVer = await fx.app.inject({
         method: 'PATCH',
         url: `/api/v1/tasks/${arAdj.id}`,

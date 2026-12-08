@@ -19,6 +19,7 @@ vi.mock('../features/automation/api/automation-api.js', () => ({
   useProcessTypes: vi.fn(() => processState),
 }));
 vi.mock('../shared/api/projects-list.js', () => ({
+  projectsKeys: { all: ['projects'] },
   useProjectTypes: vi.fn(() => projectState),
 }));
 vi.mock('../shared/api/node-kinds.js', () => ({

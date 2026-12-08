@@ -144,7 +144,11 @@ describe('шаги каталога для реестров (#636)', () => {
     expect(env.writeFields).toHaveBeenCalledWith(
       TX,
       HOST_ID,
-      { customFields: { [SAVE_FIELD_ID]: ROW_ID }, trustedFieldIds: [SAVE_FIELD_ID] },
+      {
+        customFields: { [SAVE_FIELD_ID]: ROW_ID },
+        trustedFieldIds: [SAVE_FIELD_ID],
+        allowStageReadOnly: true,
+      },
       { actorId: ACTOR_ID },
     );
     expect(result).toEqual({

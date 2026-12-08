@@ -148,10 +148,18 @@ export class SavedViewsService {
       if (entity && row.entity !== entity) continue;
       if (row.entity === 'registry_row' || row.typeId === null) continue;
       const type = await this.catalog.typeById(row.typeId);
-      if (!type || type.archivedAt) continue;
-      if (
-        !isAdmin &&
-        (!this.catalog.isTypeVisibleFor || !(await this.catalog.isTypeVisibleFor(type.id, user.id)))
+      if (type) {
+        if (type.archivedAt) continue;
+        if (
+          !isAdmin &&
+          (!this.catalog.isTypeVisibleFor ||
+            !(await this.catalog.isTypeVisibleFor(type.id, user.id)))
+        ) {
+          continue;
+        }
+      } else if (
+        !this.projects?.isProjectTypeActive ||
+        !(await this.projects.isProjectTypeActive(row.typeId))
       ) {
         continue;
       }
