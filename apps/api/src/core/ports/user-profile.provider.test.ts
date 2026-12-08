@@ -40,3 +40,20 @@ describe('UserProfileProvider.listActiveIds (#434)', () => {
     });
   });
 });
+
+describe('UserProfileProvider.findRefs: TTL аватара (#1325)', () => {
+  it('передаёт короткий TTL подписи для Web Push и дефолт — без options', async () => {
+    const findMany = vi.fn(async () => [{ id: 'u1', displayName: 'Анна', avatarFileId: 'file-1' }]);
+    const fileContentUrl = vi.fn(() => '/api/v1/files/file-1/content?sig=abc');
+    const provider = new UserProfileProvider(
+      { user: { findMany } } as never,
+      { fileContentUrl } as never,
+    );
+
+    await provider.findRefs(['u1'], undefined, { avatarTtlSeconds: 1_800 });
+    expect(fileContentUrl).toHaveBeenCalledWith('file-1', { ttlSeconds: 1_800 });
+
+    await provider.findRefs(['u1']);
+    expect(fileContentUrl).toHaveBeenLastCalledWith('file-1', undefined);
+  });
+});

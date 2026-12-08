@@ -33,6 +33,9 @@ import { NotificationsRepository, type NotificationInsert } from './notification
 import { isDndActive } from './dnd.js';
 
 const CURSOR_PATTERN = /^[0-9]+$/;
+/** Подписанный аватар в Web Push живёт 30 минут (#1325): иконка нужна сразу,
+ *  а bearer-ссылка не должна гулять сутками по ОС/шторке. */
+const PUSH_AVATAR_URL_TTL_SECONDS = 1_800;
 
 /** Настройки по умолчанию (DND выключен; окно сохраняется на будущее). */
 const DEFAULT_SETTINGS: NotificationSettings = {
@@ -295,7 +298,9 @@ export class NotificationsService {
   /** Актор с подписанным аватаром (#1325): Web Push показывает фото
    *  отправителя; null — системное событие/сотрудник не найден. */
   async actorRef(userId: string): Promise<UserRef | null> {
-    const [ref] = await this.userProfiles.findRefs([userId]);
+    const [ref] = await this.userProfiles.findRefs([userId], undefined, {
+      avatarTtlSeconds: PUSH_AVATAR_URL_TTL_SECONDS,
+    });
     return ref ?? null;
   }
 }

@@ -30,7 +30,11 @@ export class UserProfileProvider implements UserProfileReader {
     private readonly signedUrls: SignedUrlService,
   ) {}
 
-  async findRefs(userIds: string[], tx?: TransactionClient): Promise<UserRef[]> {
+  async findRefs(
+    userIds: string[],
+    tx?: TransactionClient,
+    options?: { avatarTtlSeconds?: number },
+  ): Promise<UserRef[]> {
     if (userIds.length === 0) return [];
     // Без фильтра статуса: деактивированные (уволенные) остаются в истории
     // сообщений/задач — их имена должны гидратироваться корректно.
@@ -39,7 +43,7 @@ export class UserProfileProvider implements UserProfileReader {
       where: { id: { in: userIds } },
       select: userRefSelect,
     });
-    return rows.map((row) => this.toRef(row));
+    return rows.map((row) => this.toRef(row, options?.avatarTtlSeconds));
   }
 
   async findExportProfiles(
@@ -124,11 +128,16 @@ export class UserProfileProvider implements UserProfileReader {
     return rows.map((row) => row.id);
   }
 
-  private toRef(row: UserRefRow): UserRef {
+  private toRef(row: UserRefRow, avatarTtlSeconds?: number): UserRef {
     return {
       id: row.id,
       displayName: row.displayName,
-      avatarUrl: row.avatarFileId ? this.signedUrls.fileContentUrl(row.avatarFileId) : null,
+      avatarUrl: row.avatarFileId
+        ? this.signedUrls.fileContentUrl(
+            row.avatarFileId,
+            avatarTtlSeconds === undefined ? undefined : { ttlSeconds: avatarTtlSeconds },
+          )
+        : null,
     };
   }
 }

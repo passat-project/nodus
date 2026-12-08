@@ -264,7 +264,9 @@ describe('NotificationsService.actorRef (#1325)', () => {
       {} as never,
     );
     await expect(service.actorRef('actor-1')).resolves.toEqual(ref);
-    expect(userProfiles.findRefs).toHaveBeenCalledWith(['actor-1']);
+    expect(userProfiles.findRefs).toHaveBeenCalledWith(['actor-1'], undefined, {
+      avatarTtlSeconds: 1_800,
+    });
   });
 
   it('системное событие без сотрудника — null', async () => {
