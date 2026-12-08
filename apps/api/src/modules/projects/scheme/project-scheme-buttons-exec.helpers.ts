@@ -81,17 +81,30 @@ export async function executePerPickSchemeCard(
     const recipientFieldId = card.quantity.recipientField
       ? customFieldIdOfKey(card.quantity.recipientField)
       : null;
-    // Fail-closed видимость задач в папках-кандидатах и состав секретного проекта (защита от утечки исполнителя).
+    // Fail-closed видимость задач в папках-кандидатах, активность исполнителей и состав секретного проекта.
     const pickedFolderSet = new Set(pickedValues);
-    const candidateTaskIds = ctx.allTasks
-      .filter((t) => t.nodeId !== null && pickedFolderSet.has(t.nodeId))
-      .map((t) => t.id);
+    const candidateTasks = ctx.allTasks.filter(
+      (t) => t.nodeId !== null && pickedFolderSet.has(t.nodeId),
+    );
+    const candidateTaskIds = candidateTasks.map((t) => t.id);
     const [visibleTaskIds, allowedUserIds] = await Promise.all([
       candidateTaskIds.length > 0 && deps.taskRefs
         ? deps.taskRefs.visibleForMany(candidateTaskIds, actor)
         : Promise.resolve(new Set<string>()),
       secretAllowedUserIds(tx, ctx.project, deps.participants, deps.profiles),
     ]);
+    const candidateAssigneeIds = [
+      ...new Set(
+        candidateTasks
+          .filter((t) => visibleTaskIds.has(t.id) && t.assigneeId)
+          .map((t) => t.assigneeId as string),
+      ),
+    ];
+    const activeUserIds = new Set<string>(
+      candidateAssigneeIds.length > 0
+        ? await deps.profiles.filterActiveUserIds(candidateAssigneeIds, tx)
+        : [],
+    );
 
     for (const pickedFolderId of pickedValues) {
       const pickedFolder = ctx.nodesById.get(pickedFolderId)!;
@@ -113,6 +126,7 @@ export async function executePerPickSchemeCard(
           resolveRole: (fieldId) =>
             deps.roleResolver.resolveRoleUserId(ctx.project.id, fieldId, tx),
           visibleTaskIds,
+          activeUserIds,
           allowedUserIds,
         }));
       if (pickedAssignee) {
@@ -190,10 +204,27 @@ export async function executePerPickSchemeCard(
       });
     }
   }
-  const deptHeads =
+  const rawDeptHeads =
     card.quantity.source === 'departments' && deps.org && pickedValues.length > 0
       ? await deps.org.headsOf(pickedValues, tx)
       : new Map<string, string>();
+  // Фильтруем руководителей подразделений по активности и составу секретного проекта (ADR-0030, #38).
+  const deptHeads = new Map<string, string>();
+  if (rawDeptHeads.size > 0) {
+    const rawHeadIds = [...new Set([...rawDeptHeads.values()].filter(Boolean))];
+    const [activeHeads, allowedUserIds] = await Promise.all([
+      rawHeadIds.length > 0
+        ? deps.profiles.filterActiveUserIds(rawHeadIds, tx)
+        : Promise.resolve([]),
+      secretAllowedUserIds(tx, ctx.project, deps.participants, deps.profiles),
+    ]);
+    const activeHeadSet = new Set(activeHeads);
+    for (const [deptId, headId] of rawDeptHeads.entries()) {
+      if (activeHeadSet.has(headId) && (!allowedUserIds || allowedUserIds.has(headId))) {
+        deptHeads.set(deptId, headId);
+      }
+    }
+  }
   const allowedFieldValues =
     card.quantity.source === 'field' && card.quantity.field
       ? new Set(buildSchemeFieldPickOptions(ctx, card.quantity.field).map((o) => o.value))

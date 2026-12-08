@@ -214,12 +214,14 @@ export function resolveTransparentTargets(params: {
  */
 export function resolveTaskSchemeCardId(
   scheme: ProjectSchemeDocument,
-  task: Pick<ProjectSchemeTaskRow, 'typeId' | 'nodeId' | 'originCardId'>,
+  task: Pick<ProjectSchemeTaskRow, 'typeId' | 'nodeId' | 'originCardId' | 'confidential'>,
   nodesById: ReadonlyMap<string, SchemeProjectNodeLike>,
 ): string | null {
   if (task.originCardId) {
     return scheme.cards.some((c) => c.id === task.originCardId) ? task.originCardId : null;
   }
+  // Конфиденциальные задачи, не созданные самой схемой, не сопоставляются по `typeId` (защита от утечки).
+  if (task.confidential) return null;
   const treeNodeId = task.nodeId ? (nodesById.get(task.nodeId)?.treeNodeId ?? null) : null;
   const matchingAreaIds = treeNodeId
     ? new Set(scheme.areas.filter((a) => a.treeNodeId === treeNodeId).map((a) => a.id))

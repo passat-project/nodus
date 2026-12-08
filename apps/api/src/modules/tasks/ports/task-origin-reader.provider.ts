@@ -172,6 +172,7 @@ export class TaskOriginReaderProvider implements TaskOriginReader {
         stageId: true,
         systemState: true,
         assigneeId: true,
+        confidential: true,
         customFields: true,
         createdAt: true,
       },
@@ -203,6 +204,7 @@ export class TaskOriginReaderProvider implements TaskOriginReader {
         systemState: t.systemState,
         outcome: (stage?.outcome ?? null) as ProjectSchemeTaskRow['outcome'],
         assigneeId: t.assigneeId,
+        confidential: Boolean(t.confidential),
         customFields:
           t.customFields !== null && typeof t.customFields === 'object'
             ? (t.customFields as Record<string, unknown>)

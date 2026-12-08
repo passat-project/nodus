@@ -53,28 +53,36 @@ export async function validateProjectSchemeOrThrow(
   // Проверка матрицы доступа типов задач (`canView`/`canCreate`/`restricted`) ДО валидации стадий (без оракула).
   if (params.actor && !params.actor.permissions.includes(Permission.WORKFLOW_MANAGE)) {
     const prevById = new Map((params.previousScheme?.cards ?? []).map((c) => [c.id, c] as const));
-    const outgoingRefSig = (edges: ProjectSchemeDocument['edges'], cardId: string): string =>
-      schemeContentSnapshot(
-        edges
-          .filter(
-            (e) =>
-              e.source.kind === 'card' &&
-              e.source.cardId === cardId &&
-              Boolean(e.source.stageId || e.source.transitionId || e.source.actionId),
-          )
-          .sort((a, b) => a.id.localeCompare(b.id)),
-      );
-    const cardCoreSnapshot = (c: ProjectSchemeDocument['cards'][number]): string =>
-      schemeContentSnapshot({ ...c, enabled: true });
+    const prevAreas = new Map((params.previousScheme?.areas ?? []).map((a) => [a.id, a] as const));
+    const nextAreas = new Map(params.scheme.areas.map((a) => [a.id, a] as const));
+    // Сравниваем все инцидентные связи (входящие и исходящие — включая completed/field_changed/condition) и область.
+    const cardContextSig = (
+      edges: ProjectSchemeDocument['edges'],
+      areas: ReadonlyMap<string, ProjectSchemeDocument['areas'][number]>,
+      card: ProjectSchemeDocument['cards'][number],
+    ): string => {
+      const incident = edges
+        .filter(
+          (e) =>
+            (e.source.kind === 'card' && e.source.cardId === card.id) ||
+            (e.target.kind === 'card' && e.target.cardId === card.id),
+        )
+        .sort((a, b) => a.id.localeCompare(b.id));
+      const area = card.areaId ? (areas.get(card.areaId) ?? null) : null;
+      return schemeContentSnapshot({
+        card: { ...card, enabled: true },
+        incident,
+        area: area ? { treeNodeId: area.treeNodeId, condition: area.condition ?? null } : null,
+      });
+    };
 
     for (const card of params.scheme.cards) {
       const prev = prevById.get(card.id);
       const onlyDisabledOrMoved =
         Boolean(prev) &&
-        cardCoreSnapshot(prev!) === cardCoreSnapshot(card) &&
         !(prev!.enabled === false && card.enabled !== false) &&
-        outgoingRefSig(params.previousScheme?.edges ?? [], card.id) ===
-          outgoingRefSig(params.scheme.edges, card.id);
+        cardContextSig(params.previousScheme?.edges ?? [], prevAreas, prev!) ===
+          cardContextSig(params.scheme.edges, nextAreas, card);
       if (onlyDisabledOrMoved) continue;
       if (!deps.catalog?.canUseTaskTypeInScheme) {
         throw DomainException.forbidden('Task type access checker unavailable for project scheme');

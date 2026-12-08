@@ -1,5 +1,4 @@
 import {
-  customFieldIdOfKey,
   isFinalState,
   projectFolderTreeOf,
   type ProjectSchemeCard,
@@ -8,7 +7,6 @@ import {
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
-import type { OrgStructureReader } from '../../../core/ports/org-structure.port.js';
 import type { UserProfileReader } from '../../../core/ports/user-profile.port.js';
 import type { ProjectSchemeTaskRow } from '../../tasks/ports/task-origin-reader.port.js';
 import type { TaskRefReader } from '../../tasks/ports/task-ref-reader.port.js';
@@ -37,6 +35,8 @@ export async function resolveFolderRecipientUserId(params: {
   profiles?: UserProfileReader;
   /** Множество видимых актору задач (если передано — конфиденциальные невидимые задачи не читаются). */
   visibleTaskIds?: ReadonlySet<string>;
+  /** Множество активных пользователей (деактивированные исполнители задач не подставляются, #38). */
+  activeUserIds?: ReadonlySet<string>;
   /** Для секретного проекта — множество допустимых активных не-наблюдателей. */
   allowedUserIds?: ReadonlySet<string> | null;
 }): Promise<string | null> {
@@ -49,6 +49,7 @@ export async function resolveFolderRecipientUserId(params: {
     participants,
     profiles,
     visibleTaskIds,
+    activeUserIds,
     allowedUserIds,
   } = params;
   for (let i = ctx.allTasks.length - 1; i >= 0; i -= 1) {
@@ -56,7 +57,11 @@ export async function resolveFolderRecipientUserId(params: {
     if (t.nodeId !== folder.id) continue;
     if (t.outcome === 'cancelled' || t.outcome === 'rejected') continue;
     if (visibleTaskIds && !visibleTaskIds.has(t.id)) continue;
-    if (t.assigneeId && (!allowedUserIds || allowedUserIds.has(t.assigneeId))) {
+    if (
+      t.assigneeId &&
+      (!activeUserIds || activeUserIds.has(t.assigneeId)) &&
+      (!allowedUserIds || allowedUserIds.has(t.assigneeId))
+    ) {
       return t.assigneeId;
     }
   }
@@ -108,21 +113,44 @@ export async function buildSchemeAreaPickOptions(params: {
     taskRefs,
     defaultAssignee,
   } = params;
-  const { candidates, previousPickedFolderIds, defaultAreaSet, openByFolder, openTaskIds } =
+  const { candidates, previousPickedTasks, defaultAreaSet, openByFolder, openTaskIds } =
     collectSchemeAreaCandidates(ctx, edge, card, sourceRecordId);
 
-  // Фильтруем все задачи в папках-кандидатах по видимости актору (fail-closed: без taskRefs — пусто).
+  // Фильтруем все задачи в папках-кандидатах и прошлые выдачи по видимости актору (fail-closed).
   const candidateFolderIds = new Set(candidates.map((c) => c.folder.id));
-  const candidateTaskIds = ctx.allTasks
-    .filter((t) => t.nodeId !== null && candidateFolderIds.has(t.nodeId))
-    .map((t) => t.id);
-  const allToCheck = [...new Set([...openTaskIds, ...candidateTaskIds])];
+  const candidateTasks = ctx.allTasks.filter(
+    (t) => t.nodeId !== null && candidateFolderIds.has(t.nodeId),
+  );
+  const allToCheck = [
+    ...new Set([
+      ...openTaskIds,
+      ...candidateTasks.map((t) => t.id),
+      ...previousPickedTasks.map((t) => t.taskId),
+    ]),
+  ];
   const visibleTasks =
     allToCheck.length > 0 && taskRefs
       ? await taskRefs.visibleForMany(allToCheck, actor)
       : new Set<string>();
+  const previousPickedFolderIds = new Set<string>(
+    previousPickedTasks.filter((t) => visibleTasks.has(t.taskId)).map((t) => t.folderId),
+  );
 
-  const allowedUserIds = await secretAllowedUserIds(tx, ctx.project, participants, profiles);
+  // Батчем отсеиваем уволенных исполнителей главных задач в папках-кандидатах (#38).
+  const candidateAssigneeIds = [
+    ...new Set(
+      candidateTasks
+        .filter((t) => visibleTasks.has(t.id) && t.assigneeId)
+        .map((t) => t.assigneeId as string),
+    ),
+  ];
+  const [allowedUserIds, activeAssigneeList] = await Promise.all([
+    secretAllowedUserIds(tx, ctx.project, participants, profiles),
+    candidateAssigneeIds.length > 0
+      ? profiles.filterActiveUserIds(candidateAssigneeIds, tx)
+      : Promise.resolve([]),
+  ]);
+  const activeUserIds = new Set<string>(activeAssigneeList);
 
   const userIds = new Set<string>();
   const recipientByFolder = new Map<string, string | null>();
@@ -138,6 +166,7 @@ export async function buildSchemeAreaPickOptions(params: {
       participants,
       profiles,
       visibleTaskIds: visibleTasks,
+      activeUserIds,
       allowedUserIds,
     });
     recipientByFolder.set(folder.id, uid);
@@ -175,82 +204,10 @@ export async function buildSchemeAreaPickOptions(params: {
   });
 }
 
-/** Собирает варианты для источника `departments` (`card.quantity.source === 'departments'`, #38 п.4). */
-export async function buildSchemeDepartmentPickOptions(params: {
-  tx: TransactionClient;
-  departmentIds: readonly string[];
-  org?: OrgStructureReader;
-  profiles: UserProfileReader;
-  allowedUserIds?: ReadonlySet<string> | null;
-  issuedByValue?: ReadonlyMap<string, { taskId: string | null; name: string | null }>;
-  assignToPicked?: boolean;
-  defaultAssignee?: { id: string; name: string } | null;
-}): Promise<StepPickOption[]> {
-  if (!params.org || params.departmentIds.length === 0) return [];
-  const [depts, heads] = await Promise.all([
-    params.org.departmentRefs(params.departmentIds, params.tx),
-    params.org.headsOf(params.departmentIds, params.tx),
-  ]);
-  const headIds = [...new Set([...heads.values()].filter(Boolean))];
-  const activeHeadIds = new Set<string>(
-    headIds.length > 0 ? await params.profiles.filterActiveUserIds(headIds, params.tx) : [],
-  );
-  const refs =
-    activeHeadIds.size > 0 ? await params.profiles.findRefs([...activeHeadIds], params.tx) : [];
-  const nameById = new Map(refs.map((r) => [r.id, r.displayName] as const));
-
-  return depts.map((dept) => {
-    const headId = heads.get(dept.id);
-    const activeHead =
-      headId &&
-      activeHeadIds.has(headId) &&
-      (!params.allowedUserIds || params.allowedUserIds.has(headId))
-        ? headId
-        : null;
-    return {
-      value: dept.id,
-      label: dept.name,
-      assignee:
-        params.assignToPicked === false
-          ? (params.defaultAssignee ?? null)
-          : activeHead
-            ? { id: activeHead, name: nameById.get(activeHead) ?? '' }
-            : null,
-      issued: params.issuedByValue?.get(dept.id) ?? null,
-      defaultChecked: false,
-    };
-  });
-}
-
-/** Собирает варианты для источника `field` (`card.quantity.source === 'field'`, #38 п.4). */
-export function buildSchemeFieldPickOptions(
-  ctx: SchemeButtonContext,
-  fieldKey: string,
-  issuedByValue?: ReadonlyMap<string, { taskId: string | null; name: string | null }>,
-  defaultAssignee?: { id: string; name: string } | null,
-): StepPickOption[] {
-  const cfId = customFieldIdOfKey(fieldKey) ?? fieldKey;
-  const sourceValues = {
-    ...ctx.projectValues,
-    ...(ctx.sourceFolder?.customFields && typeof ctx.sourceFolder.customFields === 'object'
-      ? (ctx.sourceFolder.customFields as Record<string, unknown>)
-      : {}),
-    ...(ctx.sourceTask?.customFields ?? {}),
-  };
-  const raw = sourceValues[cfId];
-  const values = Array.isArray(raw)
-    ? raw.filter((v): v is string => typeof v === 'string' && v.length > 0)
-    : typeof raw === 'string' && raw.length > 0
-      ? [raw]
-      : [];
-  return [...new Set(values)].map((val) => ({
-    value: val,
-    label: ctx.optionLabels.get(val) ?? val,
-    assignee: defaultAssignee ?? null,
-    issued: issuedByValue?.get(val) ?? null,
-    defaultChecked: true,
-  }));
-}
+export {
+  buildSchemeDepartmentPickOptions,
+  buildSchemeFieldPickOptions,
+} from './project-scheme-buttons-dept.helpers.js';
 
 /** Собирает разрешённых кандидатов-папок, прежних получателей (в рамках текущего поддерева) и открытые выдачи. */
 export function collectSchemeAreaCandidates(
@@ -262,7 +219,7 @@ export function collectSchemeAreaCandidates(
   if (card.quantity.kind !== 'per_pick') {
     return {
       candidates: [] as { folder: ProjectNodeRow; areaId: string }[],
-      previousPickedFolderIds: new Set<string>(),
+      previousPickedTasks: [] as { taskId: string; folderId: string }[],
       defaultAreaSet: new Set<string>(),
       openByFolder: new Map<string, ProjectSchemeTaskRow>(),
       openTaskIds: new Set<string>(),
@@ -295,16 +252,17 @@ export function collectSchemeAreaCandidates(
     }
   }
 
-  // Прежних получателей учитываем строго в пределах текущих кандидатов (и исходной папки, если задана),
-  // чтобы выдача в одном здании не сбрасывала отметки по умолчанию в другом здании.
-  const previousPickedFolderIds = new Set<string>();
+  // Прежних получателей собираем с taskId для последующей фильтрации по видимости актору.
+  const previousPickedTasks: { taskId: string; folderId: string }[] = [];
   if (card.quantity.reusePreviousOnRepeat && ctx.sourceFolder) {
     for (const t of ctx.allTasks) {
       if (t.originCardId !== card.id || t.originStepId !== `edge:${edge.id}` || !t.originValueKey) {
         continue;
       }
       const folderPart = t.originValueKey.split(':')[1];
-      if (folderPart && seen.has(folderPart)) previousPickedFolderIds.add(folderPart);
+      if (folderPart && seen.has(folderPart)) {
+        previousPickedTasks.push({ taskId: t.id, folderId: folderPart });
+      }
     }
   }
 
@@ -326,5 +284,5 @@ export function collectSchemeAreaCandidates(
     }
   }
 
-  return { candidates, previousPickedFolderIds, defaultAreaSet, openByFolder, openTaskIds };
+  return { candidates, previousPickedTasks, defaultAreaSet, openByFolder, openTaskIds };
 }

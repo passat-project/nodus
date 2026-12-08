@@ -145,12 +145,12 @@ export function assertProjectSchemeEditable(
   }
 }
 
-/** Каноническая сериализация без координат `position` для сравнения неизменяемости логики вех/карточек. */
+/** Каноническая сериализация без визуальной геометрии (`position`/`collapsed`) для сравнения логики вех/карточек. */
 export function schemeContentSnapshot(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(schemeContentSnapshot).join(',')}]`;
   const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([k, v]) => k !== 'position' && v !== undefined)
+    .filter(([k, v]) => k !== 'position' && k !== 'collapsed' && v !== undefined)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${schemeContentSnapshot(v)}`).join(',')}}`;
 }
@@ -158,7 +158,7 @@ export function schemeContentSnapshot(value: unknown): string {
 /**
  * Без `workflow.manage` запрещает:
  * 1. Включать `autoApply: true` на переходе с ограничениями доступа, валидаторами, `press` или шагами.
- * 2. Менять входящие связи (или их исходные карточки) у уже существующей авто-вехи такого перехода (#38 security).
+ * 2. Менять обратное замыкание входящих связей, исходных карточек и их областей у существующей авто-вехи (#38 security).
  */
 export function assertNoRestrictedAutoMilestonesAdded(params: {
   user: { id: string; permissions: readonly string[] };
@@ -178,17 +178,49 @@ export function assertNoRestrictedAutoMilestonesAdded(params: {
   const prevAuto = new Set(
     params.previousScheme.milestones.filter((m) => m.autoApply).map((m) => m.transitionId),
   );
+  // Собираем всё обратное замыкание графа вехи (рёбра, транзитивные карточки и их области с condition/treeNodeId).
   const incomingSignature = (scheme: ProjectSchemeDocument, transitionId: string): string => {
     const cardById = new Map(scheme.cards.map((c) => [c.id, c] as const));
+    const areaById = new Map(scheme.areas.map((a) => [a.id, a] as const));
+    const visitedEdgeIds = new Set<string>();
+    const visitedCardIds = new Set<string>();
+    const cardQueue: string[] = [];
+
+    for (const edge of scheme.edges) {
+      if (edge.target.kind === 'project_transition' && edge.target.transitionId === transitionId) {
+        visitedEdgeIds.add(edge.id);
+        if (edge.source.kind === 'card' && !visitedCardIds.has(edge.source.cardId)) {
+          visitedCardIds.add(edge.source.cardId);
+          cardQueue.push(edge.source.cardId);
+        }
+      }
+    }
+    while (cardQueue.length > 0) {
+      const cardId = cardQueue.shift()!;
+      for (const edge of scheme.edges) {
+        if (edge.target.kind !== 'card' || edge.target.cardId !== cardId) continue;
+        visitedEdgeIds.add(edge.id);
+        if (edge.source.kind === 'card' && !visitedCardIds.has(edge.source.cardId)) {
+          visitedCardIds.add(edge.source.cardId);
+          cardQueue.push(edge.source.cardId);
+        }
+      }
+    }
+
     const edges = scheme.edges
-      .filter(
-        (e) => e.target.kind === 'project_transition' && e.target.transitionId === transitionId,
-      )
+      .filter((e) => visitedEdgeIds.has(e.id))
       .sort((a, b) => a.id.localeCompare(b.id));
-    const cards = edges
-      .map((e) => (e.source.kind === 'card' ? cardById.get(e.source.cardId) : null))
-      .filter(Boolean);
-    return schemeContentSnapshot({ edges, cards });
+    const cards = [...visitedCardIds]
+      .sort()
+      .map((id) => cardById.get(id))
+      .filter((c): c is NonNullable<typeof c> => Boolean(c));
+    const areaIds = [
+      ...new Set(cards.map((c) => c.areaId).filter((id): id is string => Boolean(id))),
+    ].sort();
+    const areas = areaIds
+      .map((id) => areaById.get(id))
+      .filter((a): a is NonNullable<typeof a> => Boolean(a));
+    return schemeContentSnapshot({ edges, cards, areas });
   };
   for (const m of params.nextScheme.milestones) {
     if (!m.autoApply) continue;

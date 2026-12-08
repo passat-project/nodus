@@ -79,6 +79,8 @@ export interface ProjectSchemeTaskRow {
   systemState: string;
   outcome: 'success' | 'cancelled' | 'rejected' | null;
   assigneeId: string | null;
+  /** Признак конфиденциальной задачи (исключается из не-схемного фолбэк-сопоставления по `typeId`). */
+  confidential?: boolean;
   customFields: Record<string, unknown>;
   /** Идентификатор карточки схемы, если задача создана схемой (`ownerKind = 'scheme'`). */
   originCardId: string | null;
