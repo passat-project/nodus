@@ -87,22 +87,20 @@ export class ProjectTransitionsService {
 
   /** Доступные переходы видимого проекта (в архивном или секретном без участия — пусто). */
   async listTransitions(user: AuthUser, projectId: string): Promise<WorkflowTransition[]> {
-    const row = await this.projects.assertVisible(user, projectId);
-    if (row.archivedAt !== null) return [];
-    if (row.visibility === 'secret' && !(await this.isSecretProjectMember(row, user.id))) {
-      return [];
-    }
+    if (!(await this.canAccessLiveProject(user, projectId))) return [];
     return this.txRunner.run((tx) => this.transitionsInTx(tx, projectId, user));
   }
 
   /** Доступные действия без смены статуса видимого проекта (в архивном или секретном без участия — пусто). */
   async listActions(user: AuthUser, projectId: string): Promise<WorkflowAction[]> {
-    const row = await this.projects.assertVisible(user, projectId);
-    if (row.archivedAt !== null) return [];
-    if (row.visibility === 'secret' && !(await this.isSecretProjectMember(row, user.id))) {
-      return [];
-    }
+    if (!(await this.canAccessLiveProject(user, projectId))) return [];
     return this.txRunner.run((tx) => this.actionsInTx(tx, projectId, user));
+  }
+
+  private async canAccessLiveProject(user: AuthUser, projectId: string): Promise<boolean> {
+    const row = await this.projects.assertVisible(user, projectId);
+    if (row.archivedAt !== null) return false;
+    return row.visibility !== 'secret' || this.isSecretProjectMember(row, user.id);
   }
 
   /** Выполнить переход по маршруту проекта и вернуть обновлённую карточку и кнопки. */
@@ -121,14 +119,22 @@ export class ProjectTransitionsService {
       );
     }
     const { transitions, actions, assignedNumbers } = await this.txRunner.run(async (tx) => {
-      // Проверка вехи схемы проекта (#38 п.12): если веха ждёт работ, переход требует
-      // явного обхода руководством проекта (или `project.manage`) с обязательной причиной.
-      if (this.milestones) {
-        const fresh = await this.repo.findById(projectId, tx);
-        if (fresh) {
-          await this.milestones.assertCanExecuteTransition(tx, fresh, transitionId, user, body);
-        }
+      const fresh = await this.lockActiveProject(
+        tx,
+        projectId,
+        'Archived project cannot be transitioned',
+      );
+      if (
+        fresh.visibility === 'secret' &&
+        !(await this.isSecretProjectMember(fresh, user.id, tx))
+      ) {
+        throw DomainException.forbidden(
+          'Transition is not allowed for non-member of secret project',
+        );
       }
+      const overriddenMilestone = this.milestones
+        ? await this.milestones.assertCanExecuteTransition(tx, fresh, transitionId, user, body)
+        : false;
       const execution = await this.engine.execute(
         tx,
         projectId,
@@ -140,6 +146,7 @@ export class ProjectTransitionsService {
           override: body.override,
           reason: body.reason,
           confirmEmptyNumberParts: body.confirmEmptyNumberParts,
+          ...(overriddenMilestone ? { extraOverriddenGates: ['scheme_milestone'] } : {}),
         },
       );
       const [nextTransitions, nextActions] = await Promise.all([
@@ -153,12 +160,7 @@ export class ProjectTransitionsService {
       };
     });
     const project = await this.queries.detail(user, projectId);
-    return {
-      project,
-      transitions,
-      actions,
-      ...(assignedNumbers ? { assignedNumbers } : {}),
-    };
+    return { project, transitions, actions, ...(assignedNumbers ? { assignedNumbers } : {}) };
   }
 
   /** Нажать действие маршрута проекта без смены статуса. */
@@ -175,18 +177,7 @@ export class ProjectTransitionsService {
       });
     }
     const { transitions, actions } = await this.txRunner.run(async (tx) => {
-      // Перепроверяем архивный статус под `FOR UPDATE` (защита от TOCTOU-гонки с архивацией).
-      if (typeof this.repo.lockForUpdate === 'function') {
-        const locked = await this.repo.lockForUpdate(tx, projectId);
-        if (!locked) throw DomainException.notFound('Project not found');
-        if (locked.archivedAt !== null) {
-          throw new DomainException(
-            ErrorCode.PROJECT_ARCHIVED,
-            'Archived project cannot run actions',
-            { projectId },
-          );
-        }
-      }
+      await this.lockActiveProject(tx, projectId, 'Archived project cannot run actions');
       const pressed = await this.engine.pressAction(tx, projectId, 'project', user, actionId, {
         form: body.form,
         ...(body.override !== undefined ? { override: body.override } : {}),
@@ -276,14 +267,34 @@ export class ProjectTransitionsService {
     );
   }
 
+  /** Блокирует проект `FOR UPDATE`, проверяет неархивность и возвращает свежую строку. */
+  private async lockActiveProject(tx: TransactionClient, projectId: string, archivedMsg: string) {
+    if (typeof this.repo.lockForUpdate === 'function') {
+      const locked = await this.repo.lockForUpdate(tx, projectId);
+      if (!locked) throw DomainException.notFound('Project not found');
+      if (locked.archivedAt !== null) {
+        throw new DomainException(ErrorCode.PROJECT_ARCHIVED, archivedMsg, { projectId });
+      }
+    }
+    const fresh = await this.repo.findById(projectId, tx);
+    if (!fresh) throw DomainException.notFound('Project not found');
+    return fresh;
+  }
+
   /** Проверяет членство в секретном проекте (руководитель, помощник или строка участника). */
   private async isSecretProjectMember(
     row: { id: string; managerId: string; assistantIds: unknown },
     userId: string,
+    tx?: TransactionClient,
   ): Promise<boolean> {
     if (row.managerId === userId) return true;
     const assistants = Array.isArray(row.assistantIds) ? (row.assistantIds as string[]) : [];
     if (assistants.includes(userId)) return true;
+    if (tx) {
+      return (await this.participants.rowsOfProject(row.id, tx)).some(
+        (entry) => entry.userId === userId,
+      );
+    }
     return typeof this.participants.hasRow === 'function'
       ? this.participants.hasRow(row.id, userId)
       : (await this.participants.rowsOfProject(row.id)).some((entry) => entry.userId === userId);

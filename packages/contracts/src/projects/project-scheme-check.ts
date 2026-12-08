@@ -341,6 +341,6 @@ export function checkProjectScheme(
     }
   }
 
-  checkAutoCycles(scheme, problems);
+  checkAutoCycles(scheme, facts, problems);
   return problems;
 }

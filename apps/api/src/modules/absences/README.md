@@ -101,3 +101,8 @@ status_not_allowed | time_pair | time_range | time_multi_day`),
 - Индивидуальные рабочие графики (#1099), заявления и согласование, остатки
   отпусков, производственный календарь РБ — вне модуля. Переадресация задач и
   писем заместителю — #442 (поле `substituteId` — её основа).
+
+## Read-порт отсутствий (`ABSENCES_READER`, #38)
+
+- Модуль экспортирует `AbsencesPortsModule` (`absences-ports.module.ts`, `ports/absences-reader.{port,provider}.ts`) с токеном `ABSENCES_READER` и методом `absentUserIdsNow(userIds, tx?)`.
+- Потребитель — `ProjectRoleResolverService` модуля `projects` (источник роли «присутствующий сотрудник подразделения», ADR-0065 п.10): проверяет пересечение текущей даты с незакрытыми отсутствиями `absences` без прямого импорта таблиц (I3).

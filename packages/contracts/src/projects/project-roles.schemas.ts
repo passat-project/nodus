@@ -107,6 +107,15 @@ export const updateProjectTypeRoleBodySchema = z
   .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });
 export type UpdateProjectTypeRoleBody = z.infer<typeof updateProjectTypeRoleBodySchema>;
 
+/** Сводка использования роли типа проекта в схемах (защита удаления, #38 п.20). */
+export const projectTypeRoleUsageResponseSchema = z.object({
+  roleId: projectTypeRoleIdSchema,
+  fieldId: z.uuid(),
+  projectTypes: z.array(z.object({ id: z.uuid(), name: z.string() })),
+  projects: z.array(z.object({ id: z.uuid(), name: z.string() })),
+});
+export type ProjectTypeRoleUsageResponse = z.infer<typeof projectTypeRoleUsageResponseSchema>;
+
 /** Толерантное чтение ролей типа проекта из JSONB. */
 export function projectTypeRolesOf(raw: unknown): ProjectTypeRole[] {
   const parsed = projectTypeRolesSchema.safeParse(raw);

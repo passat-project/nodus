@@ -1,11 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import { ErrorCode, type WorkflowDetail, type WorkflowDocument } from '@nodus/contracts';
+import type { WorkflowDetail, WorkflowDocument } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { documentOf } from '../workflow/editor/document-of.js';
 import { WorkflowRepository } from '../workflow/workflow.repository.js';
+import { remapBridgeJsonIds } from './project-workflow-bridge.helpers.js';
+import {
+  assertProjectInstanceWorkflowSafe,
+  mergePreservedOverrides,
+  type InstanceWorkflowGuardOptions,
+} from './project-workflow-instance-guard.helpers.js';
 
 /** Итог сохранения экземплярного маршрута проекта (`PUT /projects/:id/scheme`). */
 export interface SaveProjectInstanceWorkflowResult {
@@ -63,86 +69,45 @@ export async function passedStageIdsOfProject(
 
 /**
  * Сохраняет обновлённый документ экземплярного `Workflow` проекта (#38 п.15):
- * - проверяет оптимистичную блокировку `baseVersion`;
- * - запрещает удалять или менять имя/состояние/итог пройденных стадий и удалять текущую (409 `PROJECT_SCHEME_PASSED_LOCKED`);
- * - сохраняет изменения стадий, переходов, действий, раскладки и правил в той же транзакции.
+ * - берёт `FOR UPDATE` на строку `workflows`, проверяет владение `ownerId === projectId` и `baseVersion`;
+ * - прогоняет `serverChecksOf`, `checkWorkflowDocument`, защиту `currentStageId`/`passedStageIds`,
+ *   открытых раундов `press` и серверных политик `override`;
+ * - перемаппивает временные id внутри `rules` переходов, действий и документа маршрута.
  */
 export async function saveProjectInstanceWorkflow(
   tx: TransactionClient,
   workflows: WorkflowRepository,
   workflowId: string,
   doc: WorkflowDocument,
-  opts: {
-    baseVersion?: number;
-    passedStageIds: readonly string[];
-    currentStageId: string;
-  },
+  opts: InstanceWorkflowGuardOptions,
 ): Promise<SaveProjectInstanceWorkflowResult> {
+  await workflows.lockForUpdate(tx, workflowId);
   const [meta, loaded] = await Promise.all([
     workflows.findMeta(workflowId, tx),
     workflows.load(workflowId, tx),
   ]);
   if (!meta) throw DomainException.notFound('Project workflow not found');
-  if (opts.baseVersion !== undefined && meta.version !== opts.baseVersion) {
-    throw new DomainException(
-      ErrorCode.WORKFLOW_VERSION_CONFLICT,
-      'Project workflow version conflict',
-      { expected: opts.baseVersion, actual: meta.version },
-      409,
-    );
-  }
+
+  await assertProjectInstanceWorkflowSafe({ tx, meta, loaded, doc, opts });
 
   const existingStages = new Map(loaded.stages.map((s) => [s.id, s] as const));
   const passedSet = new Set(opts.passedStageIds);
   const incomingStageById = new Map(doc.stages.map((s) => [s.id, s] as const));
-
-  // Текущую стадию нельзя удалить.
-  if (!incomingStageById.has(opts.currentStageId)) {
-    throw new DomainException(
-      ErrorCode.PROJECT_SCHEME_PASSED_LOCKED,
-      'Current project stage cannot be removed',
-      { stageId: opts.currentStageId },
-      409,
-    );
-  }
-  // Пройденные стадии нельзя удалять или изменять их ключевые свойства.
-  for (const passedId of passedSet) {
-    const prev = existingStages.get(passedId);
-    if (!prev) continue;
-    const next = incomingStageById.get(passedId);
-    if (
-      !next ||
-      next.name !== prev.name ||
-      next.systemState !== prev.systemState ||
-      (next.outcome ?? null) !== (prev.outcome ?? null)
-    ) {
-      throw new DomainException(
-        ErrorCode.PROJECT_SCHEME_PASSED_LOCKED,
-        'Passed project stage cannot be edited or removed',
-        { stageId: passedId },
-        409,
-      );
-    }
-  }
-
   const now = new Date();
   const stageIdMap = new Map<string, string>();
   const transitionIdMap = new Map<string, string>();
   const actionIdMap = new Map<string, string>();
 
   for (const stage of doc.stages) {
-    const realId = existingStages.has(stage.id) ? stage.id : randomUUID();
-    stageIdMap.set(stage.id, realId);
+    stageIdMap.set(stage.id, existingStages.has(stage.id) ? stage.id : randomUUID());
   }
   const existingTransitions = new Map(loaded.transitions.map((t) => [t.id, t] as const));
   for (const tr of doc.transitions) {
-    const realId = existingTransitions.has(tr.id) ? tr.id : randomUUID();
-    transitionIdMap.set(tr.id, realId);
+    transitionIdMap.set(tr.id, existingTransitions.has(tr.id) ? tr.id : randomUUID());
   }
   const existingActions = new Map(loaded.actions.map((a) => [a.id, a] as const));
   for (const act of doc.actions ?? []) {
-    const realId = existingActions.has(act.id) ? act.id : randomUUID();
-    actionIdMap.set(act.id, realId);
+    actionIdMap.set(act.id, existingActions.has(act.id) ? act.id : randomUUID());
   }
 
   // 1. Создаём/обновляем/архивируем стадии.
@@ -191,12 +156,15 @@ export async function saveProjectInstanceWorkflow(
     }
   }
 
-  // 2. Создаём/обновляем/архивируем переходы.
+  // 2. Создаём/обновляем/архивируем переходы с ремапом id внутри `rules` и защитой `override`.
   const incomingTransitionIds = new Set(doc.transitions.map((t) => t.id));
   for (const tr of doc.transitions) {
     const realId = transitionIdMap.get(tr.id)!;
-    const fromStageId = tr.fromStageId === null ? null : (stageIdMap.get(tr.fromStageId) ?? null);
+    const fromStageId = tr.fromStageId === null ? null : stageIdMap.get(tr.fromStageId)!;
     const toStageId = stageIdMap.get(tr.toStageId)!;
+    const prevTr = existingTransitions.get(tr.id);
+    const mergedRules = mergePreservedOverrides(prevTr?.rules, tr.rules, opts.canManageWorkflows);
+    const remappedRules = remapBridgeJsonIds(mergedRules, stageIdMap, transitionIdMap);
     const data = {
       name: tr.name,
       fromStageId,
@@ -204,12 +172,12 @@ export async function saveProjectInstanceWorkflow(
       display: tr.display,
       intent: tr.intent,
       sortOrder: tr.sortOrder,
-      rules: tr.rules as unknown as Prisma.InputJsonValue,
+      rules: remappedRules as Prisma.InputJsonValue,
       form: tr.form as unknown as Prisma.InputJsonValue,
       press: tr.press ? (tr.press as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
       archivedAt: null,
     };
-    if (existingTransitions.has(tr.id)) {
+    if (prevTr) {
       await tx.workflowTransition.update({ where: { id: realId }, data });
     } else {
       await tx.workflowTransition.create({ data: { id: realId, workflowId, code: null, ...data } });
@@ -221,22 +189,25 @@ export async function saveProjectInstanceWorkflow(
     }
   }
 
-  // 3. Создаём/обновляем/архивируем действия.
+  // 3. Создаём/обновляем/архивируем действия с ремапом id внутри `rules`.
   const incomingActionIds = new Set((doc.actions ?? []).map((a) => a.id));
   for (const act of doc.actions ?? []) {
     const realId = actionIdMap.get(act.id)!;
-    const stageId = act.stageId === null ? null : (stageIdMap.get(act.stageId) ?? null);
+    const stageId = act.stageId === null ? null : stageIdMap.get(act.stageId)!;
+    const prevAct = existingActions.get(act.id);
+    const mergedRules = mergePreservedOverrides(prevAct?.rules, act.rules, opts.canManageWorkflows);
+    const remappedRules = remapBridgeJsonIds(mergedRules, stageIdMap, transitionIdMap);
     const data = {
       name: act.name,
       stageId,
       display: act.display,
       intent: act.intent,
       sortOrder: act.sortOrder,
-      rules: act.rules as unknown as Prisma.InputJsonValue,
+      rules: remappedRules as Prisma.InputJsonValue,
       form: act.form as unknown as Prisma.InputJsonValue,
       archivedAt: null,
     };
-    if (existingActions.has(act.id)) {
+    if (prevAct) {
       await tx.workflowAction.update({ where: { id: realId }, data });
     } else {
       await tx.workflowAction.create({ data: { id: realId, workflowId, code: null, ...data } });
@@ -248,7 +219,7 @@ export async function saveProjectInstanceWorkflow(
     }
   }
 
-  // 4. Обновляем раскладку, правила и версию.
+  // 4. Обновляем раскладку, правила (с ремапом id) и версию.
   const nextVersion = meta.version + 1;
   const remappedLayoutStages: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(doc.layout?.stages ?? {})) {
@@ -260,6 +231,7 @@ export async function saveProjectInstanceWorkflow(
     const mapped = transitionIdMap.get(k);
     if (mapped) remappedLayoutTransitions[mapped] = v;
   }
+  const remappedDocRules = remapBridgeJsonIds(doc.rules ?? [], stageIdMap, transitionIdMap);
   await tx.workflow.update({
     where: { id: workflowId },
     data: {
@@ -269,7 +241,7 @@ export async function saveProjectInstanceWorkflow(
         stages: remappedLayoutStages,
         transitions: remappedLayoutTransitions,
       } as Prisma.InputJsonValue,
-      rules: (doc.rules ?? []) as unknown as Prisma.InputJsonValue,
+      rules: remappedDocRules as Prisma.InputJsonValue,
     },
   });
 

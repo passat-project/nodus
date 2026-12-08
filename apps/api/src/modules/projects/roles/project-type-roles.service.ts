@@ -193,23 +193,20 @@ export class ProjectTypeRolesService {
       .map((t) => ({ id: t.id, name: t.name }));
 
     const seeSecret = actor.permissions.includes(Permission.PROJECT_VIEW_SECRET);
-    const projectRows = await this.projects.listByTypes([typeId]);
+    const [projectRows, memberProjectIds] = await Promise.all([
+      this.types.listActiveProjectSchemes([typeId]),
+      seeSecret ? Promise.resolve([]) : this.projects.participantProjectIds(actor.id),
+    ]);
+    const memberSet = new Set(memberProjectIds);
     const usedInProjects: { id: string; name: string }[] = [];
     for (const proj of projectRows) {
-      const full = await this.projects.findById(proj.id);
-      if (!full || full.archivedAt !== null) continue;
       // Не раскрываем названия чужих секретных проектов без `project.view_secret` (I8).
-      if (
-        full.visibility === 'secret' &&
-        !seeSecret &&
-        !(await this.participants.hasRow(full.id, actor.id))
-      ) {
-        continue;
-      }
-      if (schemeReferencesRoleField(projectSchemeOf(full.schemeJson), role.fieldId)) {
-        usedInProjects.push({ id: full.id, name: full.name });
+      if (proj.visibility === 'secret' && !seeSecret && !memberSet.has(proj.id)) continue;
+      if (schemeReferencesRoleField(projectSchemeOf(proj.schemeJson), role.fieldId)) {
+        usedInProjects.push({ id: proj.id, name: proj.name });
       }
     }
+    usedInProjects.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
     return {
       roleId: role.id,
       fieldId: role.fieldId,

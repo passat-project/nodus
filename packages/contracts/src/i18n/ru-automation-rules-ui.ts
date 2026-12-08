@@ -53,6 +53,7 @@ export const rulesUiStrings = {
     chain: 'цепочка правил слишком длинная',
     disabled: 'правило выключено',
     step: 'упал шаг',
+    scheme: 'схема проекта',
     error: 'ошибка',
   },
   hiddenRecord: 'запись недоступна',

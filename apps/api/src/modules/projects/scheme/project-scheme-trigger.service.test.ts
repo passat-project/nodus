@@ -256,6 +256,71 @@ describe('ProjectSchemeTriggerService & ProjectSchemeMilestoneService (#38)', ()
         override: true,
         reason: 'Согласовано директором',
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(true);
+  });
+
+  it('tryAutoApplyInTx вызывает engine.execute в режиме automation без PROJECT_MANAGE', async () => {
+    const scheme: ProjectSchemeDocument = {
+      areas: [],
+      cards: [makeCard('c1')],
+      edges: [
+        {
+          id: 'em',
+          mode: 'auto',
+          source: { kind: 'card', cardId: 'c1', trigger: 'completed' },
+          target: { kind: 'project_transition', transitionId: TR_MILE },
+          enabled: true,
+        },
+      ],
+      milestones: [{ transitionId: TR_MILE, autoApply: true }],
+    };
+    const project = {
+      id: PROJ,
+      workflowId: WF,
+      stageId: ST1,
+      managerId: MANAGER,
+      assistantIds: [],
+      archivedAt: null,
+      customFields: {},
+      schemeJson: scheme,
+    };
+    const execute = vi.fn();
+    const svc = new ProjectSchemeMilestoneService(
+      { findById: vi.fn(async () => project) } as never,
+      { listByProject: vi.fn(async () => []) } as never,
+      {
+        projectSchemeTasks: vi.fn(async () => [
+          {
+            id: 't-done',
+            typeId: TASK_TYPE,
+            nodeId: null,
+            originCardId: 'c1',
+            stageId: 's-done',
+            stageName: 'Готово',
+            stageSortOrder: 2,
+            systemState: 'closed',
+            outcome: 'done',
+            title: 'Готовая',
+            customFields: {},
+          },
+        ]),
+      } as never,
+      { visibleForMany: vi.fn(async () => new Set<string>()) } as never,
+      {
+        available: vi.fn(async () => [{ id: TR_MILE, name: 'В экспертизу', blockedBy: [] }]),
+        execute,
+      } as never,
+    );
+
+    const res = await svc.tryAutoApplyInTx({} as never, PROJ);
+    expect(res).toEqual({ applied: true, transitionId: TR_MILE });
+    expect(execute).toHaveBeenCalledWith(
+      expect.anything(),
+      PROJ,
+      'project',
+      expect.objectContaining({ permissions: [] }),
+      { transitionId: TR_MILE },
+      { automation: { depth: 1, runSteps: true } },
+    );
   });
 });

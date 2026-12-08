@@ -261,7 +261,7 @@ export async function updateProjectType(
         {
           projectTypeId: id,
           folderTree: dto.folderTree !== undefined ? dto.folderTree : (current.folderTree ?? null),
-          roles: dto.roles !== undefined ? dto.roles : (current.roles ?? []),
+          roles: current.roles ?? [],
           workflowDoc: wf.document,
           scheme: dto.scheme,
         },

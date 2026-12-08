@@ -26,6 +26,10 @@ import {
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
 import {
+  DICTIONARY_READER,
+  type DictionaryReader,
+} from '../../dictionaries/ports/dictionary-reader.port.js';
+import {
   TASK_ORIGIN_READER,
   type TaskOriginReader,
 } from '../../tasks/ports/task-origin-reader.port.js';
@@ -50,6 +54,7 @@ import { computeSchemeCardProgress } from './scheme-graph.helpers.js';
 import { remapProjectSchemeIds } from './scheme-remap.js';
 import {
   assertInstanceSchemePassedUnchanged,
+  mergeFiredEdgeIds,
   validateInstanceFolderTreeOrThrow,
   validateProjectSchemeOrThrow,
 } from './scheme-validation.helpers.js';
@@ -80,6 +85,7 @@ export class ProjectSchemeService {
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
     @Inject(TASK_ORIGIN_READER) private readonly taskOrigins: TaskOriginReader,
     @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
+    @Optional() @Inject(DICTIONARY_READER) private readonly dictionaries?: DictionaryReader,
   ) {}
 
   /** Чтение схемы идущего проекта (#38 п.15). Видит любой, кому виден проект. */
@@ -101,26 +107,7 @@ export class ProjectSchemeService {
 
     const scheme = projectSchemeOf(project.schemeJson);
     const folderTree = projectFolderTreeOf(project.folderTreeJson);
-    const [projectNodes, projectTasks, firedEdgeIds, passedStageIds] = await Promise.all([
-      this.nodes.listByProject(projectId),
-      this.taskOrigins.projectSchemeTasks
-        ? this.taskOrigins.projectSchemeTasks(projectId)
-        : Promise.resolve([]),
-      this.workflowBridge.firedSchemeEdgeIds
-        ? this.workflowBridge.firedSchemeEdgeIds(project.workflowId)
-        : Promise.resolve([]),
-      this.txRunner.run((tx) =>
-        this.workflowBridge.passedStageIdsOfProject
-          ? this.workflowBridge.passedStageIdsOfProject(tx, projectId, project.stageId)
-          : Promise.resolve([]),
-      ),
-    ]);
-
-    const { firedCardIds, completedCardIds } = computeSchemeCardProgress(
-      scheme,
-      projectTasks,
-      projectNodes,
-    );
+    const progress = await this.loadSchemeProgress(project, scheme);
 
     return {
       projectId: project.id,
@@ -133,10 +120,7 @@ export class ProjectSchemeService {
       scheme,
       roles: type.roles ?? [],
       canEdit,
-      passedStageIds,
-      completedCardIds,
-      firedCardIds,
-      firedEdgeIds,
+      ...progress,
     };
   }
 
@@ -147,61 +131,27 @@ export class ProjectSchemeService {
     body: UpdateProjectInstanceSchemeBody,
   ): Promise<ProjectInstanceSchemeResponse> {
     const visible = await this.projectsService.assertVisible(user, projectId);
-    if (visible.archivedAt !== null) {
-      throw new DomainException(
-        ErrorCode.PROJECT_ARCHIVED,
-        'Archived project scheme cannot be edited',
-        { projectId },
-      );
-    }
-    if (!this.canEditProjectScheme(user, visible)) {
-      throw DomainException.forbidden(
-        'Only project manager or project setup administrator can edit project scheme',
-      );
-    }
+    this.assertEditable(user, visible);
 
     await this.txRunner.run(async (tx) => {
-      // Перепроверяем права, секретность и архив под `FOR UPDATE` (защита от TOCTOU).
       const locked = await this.projects.lockForUpdate(tx, projectId);
-      if (!locked) throw DomainException.notFound('Project not found');
-      const fresh = await this.projects.findById(projectId, tx);
+      const fresh = locked ? await this.projects.findById(projectId, tx) : null;
       if (!fresh) throw DomainException.notFound('Project not found');
-      if (fresh.archivedAt !== null) {
-        throw new DomainException(
-          ErrorCode.PROJECT_ARCHIVED,
-          'Archived project scheme cannot be edited',
-          { projectId },
-        );
+      if (
+        fresh.visibility === 'secret' &&
+        !user.permissions.includes(Permission.PROJECT_VIEW_SECRET) &&
+        fresh.managerId !== user.id &&
+        !(await this.participants.rowsOfProject(projectId, tx)).some((r) => r.userId === user.id)
+      ) {
+        throw DomainException.notFound('Project not found');
       }
-      if (!this.canEditProjectScheme(user, fresh)) {
-        throw DomainException.forbidden(
-          'Only project manager or project setup administrator can edit project scheme',
-        );
-      }
+      this.assertEditable(user, fresh);
       const type = await this.types.findById(fresh.typeId, tx);
       if (!type) throw DomainException.notFound('Project type not found');
 
-      const [projectNodes, projectTasks, firedEdgeIds, passedStageIds] = await Promise.all([
-        this.nodes.listByProject(projectId, tx),
-        this.taskOrigins.projectSchemeTasks
-          ? this.taskOrigins.projectSchemeTasks(projectId, tx)
-          : Promise.resolve([]),
-        this.workflowBridge.firedSchemeEdgeIds
-          ? this.workflowBridge.firedSchemeEdgeIds(fresh.workflowId, tx)
-          : Promise.resolve([]),
-        this.workflowBridge.passedStageIdsOfProject
-          ? this.workflowBridge.passedStageIdsOfProject(tx, projectId, fresh.stageId)
-          : Promise.resolve([]),
-      ]);
-
       const previousScheme = projectSchemeOf(fresh.schemeJson);
-      const { firedCardIds, completedCardIds } = computeSchemeCardProgress(
-        previousScheme,
-        projectTasks,
-        projectNodes,
-      );
-
-      // 1. Проверяем неизменяемость сработавших и полностью пройденных элементов схемы.
+      const { passedStageIds, firedCardIds, completedCardIds, firedEdgeIds } =
+        await this.loadSchemeProgress(fresh, previousScheme, tx);
       assertInstanceSchemePassedUnchanged({
         previous: previousScheme,
         next: body.scheme,
@@ -210,10 +160,9 @@ export class ProjectSchemeService {
         firedEdgeIds,
       });
 
-      // 2. Проверяем дерево папок, если оно передано.
       const nextFolderTree =
         body.folderTree !== undefined ? body.folderTree : projectFolderTreeOf(fresh.folderTreeJson);
-      if (body.folderTree && body.folderTree.length > 0) {
+      if (body.folderTree?.length) {
         await validateInstanceFolderTreeOrThrow(
           { customFields: this.customFields, nodeKinds: this.nodeKinds },
           projectId,
@@ -222,7 +171,6 @@ export class ProjectSchemeService {
         );
       }
 
-      // 3. Сохраняем экземплярный маршрут проекта (если передан) и перемапливаем новые id в `scheme`.
       let effectiveScheme: ProjectSchemeDocument = body.scheme;
       if (body.workflow && this.workflowBridge.saveProjectInstanceWorkflow) {
         const saved = await this.workflowBridge.saveProjectInstanceWorkflow(
@@ -231,7 +179,8 @@ export class ProjectSchemeService {
           body.workflow,
           user,
           {
-            baseVersion: body.baseVersion,
+            projectId,
+            baseVersion: body.baseVersion!,
             passedStageIds,
             currentStageId: fresh.stageId,
           },
@@ -243,17 +192,19 @@ export class ProjectSchemeService {
           saved.actionIdMap,
         );
       }
-
       const currentWorkflow = await this.workflowBridge.getProjectInstanceWorkflow?.(
         fresh.workflowId,
         false,
         tx,
       );
       if (!currentWorkflow) throw DomainException.notFound('Project workflow not found');
-
-      // 4. Прогоняем полную валидацию схемы (#38 п.18).
       await validateProjectSchemeOrThrow(
-        { customFields: this.customFields, nodeKinds: this.nodeKinds, catalog: this.catalog },
+        {
+          customFields: this.customFields,
+          nodeKinds: this.nodeKinds,
+          catalog: this.catalog,
+          dictionaries: this.dictionaries,
+        },
         {
           projectTypeId: type.id,
           folderTree: nextFolderTree,
@@ -292,15 +243,10 @@ export class ProjectSchemeService {
         { actorId: user.id, aggregateType: 'project', aggregateId: projectId },
       );
     });
-
     return this.getInstanceScheme(user, projectId);
   }
 
-  /**
-   * Превью стартовых работ для страницы «Исполнители и сроки» (#38 п.16):
-   * вычисляет список задач, которые появятся сразу для выбранных папок состава,
-   * их формульные названия, исполнителей по ролям и сроки.
-   */
+  /** Превью стартовых работ для страницы «Исполнители и сроки» (#38 п.16). */
   async previewStartWorks(
     user: AuthUser,
     body: PreviewStartWorksBody,
@@ -310,29 +256,75 @@ export class ProjectSchemeService {
       : null;
     const type = await this.types.findById(project?.typeId ?? body.typeId);
     if (!type) throw DomainException.notFound('Project type not found');
-    return buildStartWorksPreview(
-      {
-        participants: this.participants,
-        roleResolver: this.roleResolver,
-        profiles: this.profiles,
-        customFields: this.customFields,
-        catalog: this.catalog,
-      },
-      user,
-      type,
-      project,
-      body,
-    );
+    const deps = {
+      participants: this.participants,
+      roleResolver: this.roleResolver,
+      profiles: this.profiles,
+      customFields: this.customFields,
+      catalog: this.catalog,
+    };
+    return buildStartWorksPreview(deps, user, type, project, body);
   }
 
-  /** Правят только обладатель `project.setup.manage` и руководитель проекта (помощники — нет, ADR-0065 п.9). */
+  /** Загружает пройденные стадии, сработавшие и завершённые карточки и связи схемы. */
+  private async loadSchemeProgress(
+    project: { id: string; workflowId: string; stageId: string },
+    scheme: ProjectSchemeDocument,
+    tx?: Prisma.TransactionClient,
+  ) {
+    const [projectNodes, projectTasks, rawFiredEdges, passedStageIds] = await Promise.all([
+      this.nodes.listByProject(project.id, tx),
+      this.taskOrigins.projectSchemeTasks?.(project.id, tx) ?? Promise.resolve([]),
+      this.workflowBridge.firedSchemeEdgeIds?.(project.workflowId, tx) ?? Promise.resolve([]),
+      tx
+        ? (this.workflowBridge.passedStageIdsOfProject?.(tx, project.id, project.stageId) ??
+          Promise.resolve([]))
+        : this.txRunner.run(
+            (innerTx) =>
+              this.workflowBridge.passedStageIdsOfProject?.(innerTx, project.id, project.stageId) ??
+              Promise.resolve([]),
+          ),
+    ]);
+    const { firedCardIds, completedCardIds } = computeSchemeCardProgress(
+      scheme,
+      projectTasks,
+      projectNodes,
+    );
+    return {
+      passedStageIds,
+      completedCardIds,
+      firedCardIds,
+      firedEdgeIds: mergeFiredEdgeIds(rawFiredEdges, projectTasks),
+    };
+  }
+
+  /** Проверяет, что проект не в архиве и пользователь имеет право править его схему. */
+  private assertEditable(
+    user: AuthUser,
+    project: { id: string; managerId: string; archivedAt: Date | null },
+  ): void {
+    if (project.archivedAt !== null) {
+      throw new DomainException(
+        ErrorCode.PROJECT_ARCHIVED,
+        'Archived project scheme cannot be edited',
+        { projectId: project.id },
+      );
+    }
+    if (!this.canEditProjectScheme(user, project)) {
+      throw DomainException.forbidden(
+        'Only project manager or project setup administrator can edit project scheme',
+      );
+    }
+  }
+
+  /** Право редактировать схему: только `project.setup.manage` или руководитель неархивного проекта. */
   private canEditProjectScheme(
     user: AuthUser,
     project: { managerId: string; archivedAt: Date | null },
   ): boolean {
-    if (project.archivedAt !== null) return false;
     return (
-      user.permissions.includes(Permission.PROJECT_SETUP_MANAGE) || project.managerId === user.id
+      project.archivedAt === null &&
+      (user.permissions.includes(Permission.PROJECT_SETUP_MANAGE) || project.managerId === user.id)
     );
   }
 }

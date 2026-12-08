@@ -198,6 +198,8 @@ function runDetail(run: WorkflowRuleRun): string {
       const d = details.data;
       return ` · ${r.runReasons.step} ${d.step}: ${ui.automation.steps.failure.reasons[d.reason]}`;
     }
+    case 'scheme':
+      return ` · ${r.runReasons.scheme}: ${run.reason.detail}`;
     default:
       return ` · ${r.runReasons[run.reason.kind]}`;
   }

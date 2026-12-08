@@ -1,5 +1,6 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
+  isFinalState,
   PROJECT_EVENTS,
   projectSchemeOf,
   type ProjectCompositionWorkOverride,
@@ -8,6 +9,10 @@ import {
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { EventBus } from '../../../core/events/event-bus.js';
+import {
+  USER_PROFILE_READER,
+  type UserProfileReader,
+} from '../../../core/ports/user-profile.port.js';
 import {
   WORKFLOW_TASK_CREATOR,
   type WorkflowTaskCreator,
@@ -27,12 +32,14 @@ import { ProjectsRepository, type ProjectRow } from '../projects.repository.js';
 import { ProjectRoleResolverService } from '../roles/project-role-resolver.service.js';
 import {
   asSchemeRecord,
+  collectEffectiveStartCards,
+  extractOptionLabelsFromDefinitions,
   findSchemeWorkOverride,
   prepareSchemeWorkPayload,
   resolveSchemeWorkAssignee,
 } from './project-scheme-engine.helpers.js';
 import { evaluateSchemeCondition } from './scheme-condition.helpers.js';
-import { addWorkdays, isStartSchemeCard } from './scheme-graph.helpers.js';
+import { addWorkdays, groupNodesByTreeNodeId, isStartSchemeCard } from './scheme-graph.helpers.js';
 
 /** Параметры запуска конкретной карточки работы схемы (#38 п.2–6). */
 export interface RunSchemeCardParams {
@@ -63,6 +70,8 @@ export interface RunSchemeCardParams {
   relatedTaskId?: string | null;
   /** Узел, куда положить задачу (по умолчанию `folder?.id ?? null`). */
   targetNodeId?: string | null;
+  /** Режим дедупликации: `'always'` (по умолчанию), `'open_only'` (`untilClosed`), `'none'`. */
+  dedupeMode?: 'always' | 'open_only' | 'none';
 }
 
 /**
@@ -84,11 +93,12 @@ export class ProjectSchemeEngineService {
     @Inject(WORKFLOW_TASK_CREATOR) private readonly taskCreator: WorkflowTaskCreator,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Optional() @Inject(TASK_ORIGIN_READER) private readonly taskOrigins?: TaskOriginReader,
+    @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
   ) {}
 
   /**
-   * Запускает стартовые работы при создании проекта (#38 п.6, п.16):
-   * карточки без входящих связей уровня проекта и всех созданных при старте папок.
+   * Запускает стартовые работы при создании проекта (#38 п.6, п.11, п.16):
+   * карточки без входящих связей (включая прозрачный проброс от выключенных стартовых карточек).
    */
   async startForProjectInTx(
     tx: TransactionClient,
@@ -102,16 +112,24 @@ export class ProjectSchemeEngineService {
     const scheme = projectSchemeOf(project.schemeJson);
     if (scheme.cards.length === 0) return [];
 
-    const allNodes = await this.nodes.listByProject(projectId, tx);
+    const [allNodes, defs] = await Promise.all([
+      this.nodes.listByProject(projectId, tx),
+      this.customFields.definitions({}, tx),
+    ]);
+    const fieldIdByNumber = new Map(defs.map((d) => [d.number, d.id] as const));
     const projectValues = asSchemeRecord(project.customFields);
+    const nodesByTreeNodeId = groupNodesByTreeNodeId(allNodes);
     const areaById = new Map(scheme.areas.map((a) => [a.id, a] as const));
-    const startCards = scheme.cards.filter(
-      (c) => isStartSchemeCard(scheme, c) && evaluateSchemeCondition(c.condition, projectValues),
+    const effectiveCards = collectEffectiveStartCards(
+      scheme,
+      projectValues,
+      nodesByTreeNodeId,
+      fieldIdByNumber,
     );
-    if (startCards.length === 0) return [];
+    if (effectiveCards.length === 0) return [];
 
     const createdIds: string[] = [];
-    for (const card of startCards) {
+    for (const card of effectiveCards) {
       if (card.areaId === null) {
         const override = findSchemeWorkOverride(workOverrides, card.id, null, createdFolderTempMap);
         const id = await this.createWorkForCardInTx({
@@ -131,7 +149,8 @@ export class ProjectSchemeEngineService {
         continue;
       }
       const area = areaById.get(card.areaId);
-      if (!area || !evaluateSchemeCondition(area.condition, projectValues)) continue;
+      if (!area || !evaluateSchemeCondition(area.condition, projectValues, fieldIdByNumber))
+        continue;
       for (const folder of allNodes) {
         if (folder.treeNodeId !== area.treeNodeId) continue;
         const override = findSchemeWorkOverride(
@@ -177,7 +196,11 @@ export class ProjectSchemeEngineService {
     const scheme = projectSchemeOf(project.schemeJson);
     if (scheme.cards.length === 0) return [];
 
-    const allNodes = await this.nodes.listByProject(projectId, tx);
+    const [allNodes, defs] = await Promise.all([
+      this.nodes.listByProject(projectId, tx),
+      this.customFields.definitions({}, tx),
+    ]);
+    const fieldIdByNumber = new Map(defs.map((d) => [d.number, d.id] as const));
     const newSet = new Set(newFolderIds);
     const newFolders = allNodes.filter((n) => newSet.has(n.id) && n.treeNodeId !== null);
     if (newFolders.length === 0) return [];
@@ -188,7 +211,7 @@ export class ProjectSchemeEngineService {
       (c) =>
         c.areaId !== null &&
         isStartSchemeCard(scheme, c) &&
-        evaluateSchemeCondition(c.condition, projectValues),
+        evaluateSchemeCondition(c.condition, projectValues, fieldIdByNumber),
     );
     if (startCards.length === 0) return [];
 
@@ -197,7 +220,7 @@ export class ProjectSchemeEngineService {
       for (const card of startCards) {
         const area = card.areaId ? areaById.get(card.areaId) : undefined;
         if (!area || area.treeNodeId !== folder.treeNodeId) continue;
-        if (!evaluateSchemeCondition(area.condition, projectValues)) continue;
+        if (!evaluateSchemeCondition(area.condition, projectValues, fieldIdByNumber)) continue;
         const override = findSchemeWorkOverride(
           workOverrides,
           card.id,
@@ -224,31 +247,34 @@ export class ProjectSchemeEngineService {
   }
 
   /**
-   * Создаёт одну задачу по карточке работы схемы (с дедупликацией по `record_origins`).
+   * Создаёт одну задачу по карточке работы схемы (с настраиваемой дедупликацией по `record_origins`).
    * Возвращает `taskId` или `null`, если задача уже была создана для этой пары.
    */
   async createWorkForCardInTx(params: RunSchemeCardParams): Promise<string | null> {
     const { tx, project, card, folder, allNodes } = params;
-    // Защита от дублей на уровне `(cardId, stepId, valueKey)` (#38 «Правила»).
-    if (this.taskOrigins?.projectSchemeTasks) {
+    const dedupeMode = params.dedupeMode ?? 'always';
+    // Защита от дублей на уровне `(cardId, stepId, valueKey)` (#38 «Правила», п.4).
+    if (dedupeMode !== 'none' && this.taskOrigins?.projectSchemeTasks) {
       const existing = await this.taskOrigins.projectSchemeTasks(project.id, tx);
       const dup = existing.some(
         (t) =>
           t.originCardId === card.id &&
           t.originStepId === params.stepId &&
-          (t.originValueKey ?? null) === (params.valueKey ?? null),
+          (t.originValueKey ?? null) === (params.valueKey ?? null) &&
+          (dedupeMode === 'always' ||
+            !isFinalState(t.systemState as Parameters<typeof isFinalState>[0])),
       );
       if (dup) return null;
     }
 
     const definitions = await this.customFields.definitions({}, tx);
-    const fieldIdByNumber = new Map(definitions.map((d) => [d.number, d.id] as const));
     const prepared = prepareSchemeWorkPayload({
       project,
       card,
       folder,
       allNodes,
-      fieldIdByNumber,
+      fieldIdByNumber: new Map(definitions.map((d) => [d.number, d.id] as const)),
+      optionLabels: extractOptionLabelsFromDefinitions(definitions),
       extraCustomFields: params.extraCustomFields,
     });
     const { assigneeId, fallbackNote } = await resolveSchemeWorkAssignee({
@@ -258,11 +284,10 @@ export class ProjectSchemeEngineService {
       overrideAssigneeId: params.overrideAssigneeId,
       participants: this.participants,
       roleResolver: this.roleResolver,
+      profiles: this.profiles,
     });
     const description = fallbackNote
-      ? prepared.description
-        ? `${prepared.description}\n\n${fallbackNote}`
-        : fallbackNote
+      ? [prepared.description, fallbackNote].filter(Boolean).join('\n\n')
       : prepared.description;
     const deadline =
       params.overrideDeadline !== undefined
@@ -317,7 +342,6 @@ export class ProjectSchemeEngineService {
       },
       { actorId: params.creatorId, aggregateType: 'project', aggregateId: project.id },
     );
-
     return created.id;
   }
 }

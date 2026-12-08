@@ -131,11 +131,8 @@ export async function recordSchemeRuleRunInDb(
   tx: TransactionClient,
   run: SchemeRuleRunWrite,
 ): Promise<boolean> {
-  const reasonObj = run.error
-    ? { code: 'scheme_error', detail: run.error }
-    : run.reason
-      ? { code: 'scheme_reason', detail: run.reason }
-      : null;
+  const detail = run.error ?? run.reason ?? null;
+  const reasonObj = detail ? { kind: 'scheme' as const, detail: detail.slice(0, 500) } : null;
   const res = await tx.workflowRuleRun.createMany({
     data: [
       {

@@ -14,6 +14,7 @@ import {
   Permission,
   projectTypeRoleIdSchema,
   projectTypeRoleSchema,
+  projectTypeRoleUsageResponseSchema,
   updateProjectTypeRoleBodySchema,
   type AuthUser,
   type CreateProjectTypeRoleBody,
@@ -34,12 +35,6 @@ import {
 } from './project-type-roles.service.js';
 
 const uuidParam = z.uuid();
-const usageSchema = z.object({
-  roleId: z.string(),
-  fieldId: z.uuid(),
-  projectTypes: z.array(z.object({ id: z.uuid(), name: z.string() })),
-  projects: z.array(z.object({ id: z.uuid(), name: z.string() })),
-});
 
 /**
  * Контроллер именованных ролей типа проекта (#38 п.13, п.20):
@@ -129,7 +124,7 @@ export class ProjectTypeRolesController {
   })
   @ApiParam({ name: 'roleId', description: 'ID роли', schema: { type: 'string' } })
   @ApiOperation({ summary: 'Где используется роль (схемы типов проектов и активных проектов)' })
-  @ApiOkResponse({ standardSchema: usageSchema })
+  @ApiOkResponse({ standardSchema: projectTypeRoleUsageResponseSchema })
   @ApiErrors(400, 401, 403, 404)
   usage(
     @Param('typeId', new ZodValidationPipe(uuidParam)) typeId: string,
@@ -152,6 +147,7 @@ export class ProjectTypeRolesController {
   @ApiOperation({ summary: 'Удалить роль из типа проекта' })
   @ApiNoContentResponse({ description: 'Роль удалена из типа проекта' })
   @ApiErrors(400, 401, 403, 404)
+  @ApiIdempotencyKey()
   remove(
     @Param('typeId', new ZodValidationPipe(uuidParam)) typeId: string,
     @Param('roleId', new ZodValidationPipe(projectTypeRoleIdSchema)) roleId: string,

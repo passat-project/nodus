@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import {
@@ -38,6 +38,7 @@ export class ProjectSchemeController {
   constructor(private readonly schemeService: ProjectSchemeService) {}
 
   @Post('scheme/preview-start')
+  @HttpCode(200)
   @ApiOperation({
     summary: 'Превью стартовых работ схемы для страницы «Исполнители и сроки» (#38 п.16)',
   })

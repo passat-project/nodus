@@ -154,6 +154,8 @@ export class WorkflowEngine implements WorkflowEnginePort {
        *  действуют; шаги кнопки цели — только с отметкой «запускать».
        *  `chain` — наследованная глубина цепочки правил (защита от цикла). */
       automation?: { depth: number; runSteps: boolean; chain?: number };
+      /** Внешние гейты, обойдённые до вызова движка (например `scheme_milestone`, #38 п.12). */
+      extraOverriddenGates?: readonly string[];
     } = {},
   ): Promise<TransitionExecution> {
     const adapter = this.adapters.get(category);
@@ -327,11 +329,15 @@ export class WorkflowEngine implements WorkflowEnginePort {
       !conditionsWithoutBypass(pick.t.rules, subject0, conditionGates.conditionsPass);
     const stageIndex = buildStageFlagIndex(workflow.stages);
     const targetStage = { ...target, isResultIssued: stageIndex.issuedStageIds.has(target.id) };
+    const allOverriddenGates = [
+      ...pick.reasons.map((r) => r.kind),
+      ...(opts.extraOverriddenGates ?? []),
+    ];
     await adapter.applyStage(tx, entityId, targetStage, actor.id, {
       transitionId: pick.t.id,
       cause: 'transition',
-      overriddenGates: pick.reasons.map((r) => r.kind),
-      overrideReason: pick.reasons.length > 0 ? opts.reason?.trim() : undefined,
+      overriddenGates: allOverriddenGates,
+      overrideReason: allOverriddenGates.length > 0 ? opts.reason?.trim() : undefined,
       ...(adminBypass ? { adminBypass: true } : {}),
       ...(opts.form?.pressReturnUserIds
         ? { pressReturnUserIds: opts.form.pressReturnUserIds }

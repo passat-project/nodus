@@ -142,7 +142,6 @@ export const projectTypeUpdateBodySchema = z
     form: projectTypeFormSchema.optional(),
     kindIds: z.array(z.uuid()).max(50).nullable().optional(),
     folderTree: projectFolderTreeSchema.nullable().optional(),
-    roles: projectTypeRolesSchema.optional(),
     scheme: projectSchemeDocumentSchema.optional(),
     defaultTabs: pinnedCardTabsSchema.optional(),
   })

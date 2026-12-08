@@ -26,42 +26,90 @@ function edgeError(
   problems.push({ code, severity: 'error', elementKind: 'edge', elementId: edgeId });
 }
 
-/** Ищет циклы из активных связей режима `auto` среди карточек (DFS с 3 цветами). */
+/**
+ * Ищет циклы из активных авто-связей среди карточек, статусов проекта
+ * и автоматических вех (DFS с 3 цветами, #38 п.18, защита от DoS-зацикливания).
+ */
 export function checkAutoCycles(
   scheme: ProjectSchemeDocument,
+  facts: ProjectSchemeValidationFacts,
   problems: ProjectSchemeProblem[],
 ): void {
-  const adj = new Map<string, { edgeId: string; toCardId: string }[]>();
+  const adj = new Map<string, { edgeId: string; toNode: string }[]>();
+  const addEdge = (fromNode: string, toNode: string, edgeId: string): void => {
+    const list = adj.get(fromNode) ?? [];
+    list.push({ edgeId, toNode });
+    adj.set(fromNode, list);
+  };
+
+  // Авто-связи между карточками, статусами проекта и переходами-вехами.
+  const autoMilestoneIds = new Set(
+    scheme.milestones.filter((m) => m.autoApply).map((m) => m.transitionId),
+  );
+  const transitionById = new Map(facts.projectTransitions.map((t) => [t.id, t] as const));
+
   for (const edge of scheme.edges) {
     if (!edge.enabled || edge.mode !== 'auto') continue;
-    if (edge.source.kind !== 'card' || edge.target.kind !== 'card') continue;
-    const list = adj.get(edge.source.cardId) ?? [];
-    list.push({ edgeId: edge.id, toCardId: edge.target.cardId });
-    adj.set(edge.source.cardId, list);
+    const fromNode =
+      edge.source.kind === 'card'
+        ? `card:${edge.source.cardId}`
+        : edge.source.kind === 'project_stage'
+          ? `stage:${edge.source.stageId}`
+          : null;
+    if (!fromNode) continue;
+
+    if (edge.target.kind === 'card') {
+      addEdge(fromNode, `card:${edge.target.cardId}`, edge.id);
+    } else if (edge.target.kind === 'project_transition') {
+      const tr = transitionById.get(edge.target.transitionId);
+      if (tr && autoMilestoneIds.has(tr.id)) {
+        addEdge(fromNode, `stage:${tr.toStageId}`, edge.id);
+        if (tr.fromStageId) {
+          // Если у перехода-вехи задан исходный статус, сам переход также связывает fromStage → toStage.
+          addEdge(`stage:${tr.fromStageId}`, `stage:${tr.toStageId}`, edge.id);
+        }
+      }
+    }
+  }
+
+  // Также проверяем прямые циклы авто-вех между статусами (например S1 → S2 → S1 при срабатывании обеих вех).
+  for (const milestone of scheme.milestones) {
+    if (!milestone.autoApply) continue;
+    const tr = transitionById.get(milestone.transitionId);
+    if (!tr || !tr.fromStageId) continue;
+    const incoming = scheme.edges.find(
+      (e) =>
+        e.enabled &&
+        e.mode === 'auto' &&
+        e.target.kind === 'project_transition' &&
+        e.target.transitionId === milestone.transitionId,
+    );
+    if (!incoming) continue;
+    addEdge(`stage:${tr.fromStageId}`, `stage:${tr.toStageId}`, incoming.id);
   }
 
   // 0 = не посещена, 1 = в текущем стеке обхода, 2 = завершена.
   const state = new Map<string, number>();
   const reportedEdges = new Set<string>();
 
-  const dfs = (cardId: string): void => {
-    state.set(cardId, 1);
-    for (const next of adj.get(cardId) ?? []) {
-      const nextState = state.get(next.toCardId) ?? 0;
+  const dfs = (nodeId: string): void => {
+    state.set(nodeId, 1);
+    for (const next of adj.get(nodeId) ?? []) {
+      const nextState = state.get(next.toNode) ?? 0;
       if (nextState === 1) {
         if (!reportedEdges.has(next.edgeId)) {
           reportedEdges.add(next.edgeId);
           edgeError(problems, next.edgeId, 'auto_edge_cycle');
         }
       } else if (nextState === 0) {
-        dfs(next.toCardId);
+        dfs(next.toNode);
       }
     }
-    state.set(cardId, 2);
+    state.set(nodeId, 2);
   };
 
-  for (const card of scheme.cards) {
-    if ((state.get(card.id) ?? 0) === 0) dfs(card.id);
+  for (const nodeId of adj.keys()) {
+    if ((state.get(nodeId) ?? 0) === 0) dfs(nodeId);
   }
 }
 

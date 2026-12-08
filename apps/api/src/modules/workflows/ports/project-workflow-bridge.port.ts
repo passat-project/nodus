@@ -127,7 +127,12 @@ export interface ProjectWorkflowBridge {
     workflowId: string,
     doc: WorkflowDocument,
     actor: ProjectActor,
-    opts: { baseVersion?: number; passedStageIds: readonly string[]; currentStageId: string },
+    opts: {
+      projectId: string;
+      baseVersion: number;
+      passedStageIds: readonly string[];
+      currentStageId: string;
+    },
   ): Promise<{
     version: number;
     stageIdMap: Map<string, string>;

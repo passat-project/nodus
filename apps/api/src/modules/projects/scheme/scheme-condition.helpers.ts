@@ -15,10 +15,11 @@ import {
 export function evaluateSchemeCondition(
   condition: StepCondition | null | undefined,
   values: Readonly<Record<string, unknown>>,
+  fieldIdByNumber?: ReadonlyMap<number, string>,
 ): boolean {
   if (!condition) return true;
   if (condition.kind === 'formula') {
-    return Boolean(evalFormulaNode(condition.formula, values));
+    return Boolean(evalFormulaNode(condition.formula, values, fieldIdByNumber));
   }
   const where = condition.query.where;
   if (where.length === 0) return condition.query.quantifier !== 'none';
@@ -110,20 +111,40 @@ function evalPredicate(
   }
 }
 
-/** Оценивает простой логический узел AST формулы по локальным значениям записи. */
-function evalFormulaNode(node: FormulaNode, values: Readonly<Record<string, unknown>>): unknown {
+/** Оценивает логический узел AST формулы по локальным значениям записи (fail-closed для неизвестных узлов). */
+function evalFormulaNode(
+  node: FormulaNode,
+  values: Readonly<Record<string, unknown>>,
+  fieldIdByNumber?: ReadonlyMap<number, string>,
+): unknown {
   if (node.kind === 'literal') return node.value;
-  if (node.kind === 'field') return readFieldValue(values, `cf.${node.number}`);
+  if (node.kind === 'field') {
+    const fieldId = fieldIdByNumber?.get(node.number);
+    return fieldId ? values[fieldId] : undefined;
+  }
   if (node.kind === 'call') {
-    const fn = node.fn.toUpperCase();
-    if (fn === 'NOT' && node.args.length > 0) return !evalFormulaNode(node.args[0]!, values);
-    if (fn === 'AND') return node.args.every((a) => Boolean(evalFormulaNode(a, values)));
-    if (fn === 'OR') return node.args.some((a) => Boolean(evalFormulaNode(a, values)));
-    return true;
+    const fn = node.fn.toLowerCase();
+    if (fn === 'not' && node.args.length > 0) {
+      return !evalFormulaNode(node.args[0]!, values, fieldIdByNumber);
+    }
+    if (fn === 'and') {
+      return node.args.every((a) => Boolean(evalFormulaNode(a, values, fieldIdByNumber)));
+    }
+    if (fn === 'or') {
+      return node.args.some((a) => Boolean(evalFormulaNode(a, values, fieldIdByNumber)));
+    }
+    if (fn === 'if' && node.args.length >= 2) {
+      return evalFormulaNode(node.args[0]!, values, fieldIdByNumber)
+        ? evalFormulaNode(node.args[1]!, values, fieldIdByNumber)
+        : node.args[2]
+          ? evalFormulaNode(node.args[2], values, fieldIdByNumber)
+          : false;
+    }
+    return false;
   }
   if (node.kind === 'op' && node.args.length >= 2) {
-    const l = evalFormulaNode(node.args[0]!, values);
-    const r = evalFormulaNode(node.args[1]!, values);
+    const l = evalFormulaNode(node.args[0]!, values, fieldIdByNumber);
+    const r = evalFormulaNode(node.args[1]!, values, fieldIdByNumber);
     if (node.op === 'eq') return matchesEqual(l, r);
     if (node.op === 'ne') return !matchesEqual(l, r);
     const a = comparableScalar(l);
@@ -136,7 +157,9 @@ function evalFormulaNode(node: FormulaNode, values: Readonly<Record<string, unkn
           ? a >= b
           : node.op === 'lt'
             ? a < b
-            : a <= b;
+            : node.op === 'le'
+              ? a <= b
+              : false;
     }
     const sa = String(a);
     const sb = String(b);
@@ -146,9 +169,11 @@ function evalFormulaNode(node: FormulaNode, values: Readonly<Record<string, unkn
         ? sa >= sb
         : node.op === 'lt'
           ? sa < sb
-          : sa <= sb;
+          : node.op === 'le'
+            ? sa <= sb
+            : false;
   }
-  return true;
+  return false;
 }
 
 function matchesEqual(raw: unknown, expected: unknown): boolean {

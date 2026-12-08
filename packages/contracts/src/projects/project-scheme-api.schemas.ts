@@ -72,7 +72,16 @@ export const updateProjectInstanceSchemeBodySchema = z
     folderTree: projectFolderTreeSchema.nullable().optional(),
     scheme: projectSchemeDocumentSchema,
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.workflow !== undefined && data.baseVersion === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['baseVersion'],
+        message: 'baseVersion is required when updating workflow',
+      });
+    }
+  });
 export type UpdateProjectInstanceSchemeBody = z.infer<typeof updateProjectInstanceSchemeBodySchema>;
 
 /** Элемент превью стартовой работы на странице «Исполнители и сроки» (#38 п.16). */

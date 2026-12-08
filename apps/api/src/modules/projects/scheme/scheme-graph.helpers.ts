@@ -53,10 +53,11 @@ export function isSchemeAreaActive(
   areaId: string,
   projectValues: Readonly<Record<string, unknown>>,
   nodesByTreeNodeId: ReadonlyMap<string, readonly SchemeProjectNodeLike[]>,
+  fieldIdByNumber?: ReadonlyMap<number, string>,
 ): boolean {
   const area = scheme.areas.find((a) => a.id === areaId);
   if (!area) return false;
-  if (!evaluateSchemeCondition(area.condition, projectValues)) return false;
+  if (!evaluateSchemeCondition(area.condition, projectValues, fieldIdByNumber)) return false;
   return (nodesByTreeNodeId.get(area.treeNodeId)?.length ?? 0) > 0;
 }
 
@@ -66,11 +67,12 @@ export function isSchemeCardActive(
   card: ProjectSchemeCard,
   projectValues: Readonly<Record<string, unknown>>,
   nodesByTreeNodeId: ReadonlyMap<string, readonly SchemeProjectNodeLike[]>,
+  fieldIdByNumber?: ReadonlyMap<number, string>,
 ): boolean {
   if (card.enabled === false) return false;
-  if (!evaluateSchemeCondition(card.condition, projectValues)) return false;
+  if (!evaluateSchemeCondition(card.condition, projectValues, fieldIdByNumber)) return false;
   if (card.areaId === null) return true;
-  return isSchemeAreaActive(scheme, card.areaId, projectValues, nodesByTreeNodeId);
+  return isSchemeAreaActive(scheme, card.areaId, projectValues, nodesByTreeNodeId, fieldIdByNumber);
 }
 
 /**
@@ -160,8 +162,9 @@ export function resolveTransparentTargets(params: {
   edge: ProjectSchemeEdge;
   projectValues: Readonly<Record<string, unknown>>;
   nodesByTreeNodeId: ReadonlyMap<string, readonly SchemeProjectNodeLike[]>;
+  fieldIdByNumber?: ReadonlyMap<number, string>;
 }): { targetCardIds: string[]; targetMilestoneTransitionIds: string[] } {
-  const { scheme, edge, projectValues, nodesByTreeNodeId } = params;
+  const { scheme, edge, projectValues, nodesByTreeNodeId, fieldIdByNumber } = params;
   const cardById = new Map(scheme.cards.map((c) => [c.id, c] as const));
   const targetCardIds = new Set<string>();
   const targetMilestoneTransitionIds = new Set<string>();
@@ -178,7 +181,7 @@ export function resolveTransparentTargets(params: {
     visitedCards.add(cardId);
     const card = cardById.get(cardId);
     if (!card) return;
-    if (isSchemeCardActive(scheme, card, projectValues, nodesByTreeNodeId)) {
+    if (isSchemeCardActive(scheme, card, projectValues, nodesByTreeNodeId, fieldIdByNumber)) {
       targetCardIds.add(card.id);
       return;
     }

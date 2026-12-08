@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
-import type { ProjectStage, WorkflowDetail, WorkflowDocument } from '@nodus/contracts';
+import {
+  Permission,
+  type ProjectStage,
+  type WorkflowDetail,
+  type WorkflowDocument,
+} from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../core/database/prisma.service.js';
@@ -283,7 +288,12 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
     workflowId: string,
     doc: WorkflowDocument,
     actor: ProjectActor,
-    opts: { baseVersion?: number; passedStageIds: readonly string[]; currentStageId: string },
+    opts: {
+      projectId: string;
+      baseVersion: number;
+      passedStageIds: readonly string[];
+      currentStageId: string;
+    },
   ) {
     const refs = collectWorkflowRegistryRefs({
       transitions: doc.transitions as never,
@@ -295,35 +305,27 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
       nodeKinds: this.nodeKinds,
       catalog: this.catalog,
     });
-    return saveProjectInstanceWorkflow(tx, this.workflows, workflowId, doc, opts);
+    return saveProjectInstanceWorkflow(tx, this.workflows, workflowId, doc, {
+      ...opts,
+      canManageWorkflows: actor.permissions.includes(Permission.WORKFLOW_MANAGE),
+    });
   }
 
-  passedStageIdsOfProject(
-    tx: TransactionClient,
-    projectId: string,
-    currentStageId: string,
-  ): Promise<string[]> {
+  passedStageIdsOfProject(tx: TransactionClient, projectId: string, currentStageId: string) {
     return passedStageIdsOfProject(tx, projectId, currentStageId);
   }
 
-  firedSchemeEdgeIds(workflowId: string, tx?: TransactionClient): Promise<string[]> {
+  firedSchemeEdgeIds(workflowId: string, tx?: TransactionClient) {
     const db = tx ?? this.prisma;
-    if (!db) return Promise.resolve([]);
-    return firedSchemeEdgeIdsInDb(db, workflowId);
+    return db ? firedSchemeEdgeIdsInDb(db, workflowId) : Promise.resolve([]);
   }
 
-  hasSchemeRuleRun(
-    workflowId: string,
-    ruleId: string,
-    eventKey: string,
-    tx?: TransactionClient,
-  ): Promise<boolean> {
+  hasSchemeRuleRun(workflowId: string, ruleId: string, eventKey: string, tx?: TransactionClient) {
     const db = tx ?? this.prisma;
-    if (!db) return Promise.resolve(false);
-    return hasSchemeRuleRunInDb(db, workflowId, ruleId, eventKey);
+    return db ? hasSchemeRuleRunInDb(db, workflowId, ruleId, eventKey) : Promise.resolve(false);
   }
 
-  recordSchemeRuleRun(tx: TransactionClient, run: SchemeRuleRunWrite): Promise<boolean> {
+  recordSchemeRuleRun(tx: TransactionClient, run: SchemeRuleRunWrite) {
     return recordSchemeRuleRunInDb(tx, run);
   }
 }

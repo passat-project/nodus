@@ -14,6 +14,10 @@ import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog
 import type { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import type { ProjectRow } from '../projects.repository.js';
 import type { ProjectRoleResolverService } from '../roles/project-role-resolver.service.js';
+import {
+  extractOptionLabelsFromDefinitions,
+  resolveBuiltInProjectRoleUserId,
+} from './project-scheme-engine.helpers.js';
 import { evaluateSchemeCondition } from './scheme-condition.helpers.js';
 import { evalSchemeTextFormula } from './scheme-formula.helpers.js';
 import { addWorkdays, isStartSchemeCard } from './scheme-graph.helpers.js';
@@ -56,11 +60,13 @@ export async function buildStartWorksPreview(
 
   const definitions = await deps.customFields.definitions({});
   const fieldIdByNumber = new Map(definitions.map((d) => [d.number, d.id] as const));
+  const optionLabels = extractOptionLabelsFromDefinitions(definitions);
   const areaById = new Map(scheme.areas.map((a) => [a.id, a] as const));
   const roleByFieldId = new Map((type.roles ?? []).map((r) => [r.fieldId, r] as const));
   const startCards = scheme.cards.filter(
     (card) =>
-      isStartSchemeCard(scheme, card) && evaluateSchemeCondition(card.condition, projectValues),
+      isStartSchemeCard(scheme, card) &&
+      evaluateSchemeCondition(card.condition, projectValues, fieldIdByNumber),
   );
   if (startCards.length === 0) return { items: [] };
 
@@ -81,9 +87,17 @@ export async function buildStartWorksPreview(
   ): Promise<{ userId: string | null; roleName: string | null }> => {
     if (card.assignee.kind === 'ask') return { userId: null, roleName: null };
     if (card.assignee.kind === 'project_role') {
-      return card.assignee.role === 'manager'
-        ? { userId: project?.managerId ?? user.id, roleName: null }
-        : { userId: null, roleName: null };
+      if (card.assignee.role === 'manager') {
+        return { userId: project?.managerId ?? user.id, roleName: null };
+      }
+      if (!project) return { userId: null, roleName: null };
+      const uid = await resolveBuiltInProjectRoleUserId({
+        project,
+        role: card.assignee.role,
+        participants: deps.participants,
+        profiles: deps.profiles,
+      });
+      return { userId: uid, roleName: null };
     }
     const role = roleByFieldId.get(card.assignee.fieldId);
     if (!role) return { userId: null, roleName: null };
@@ -117,6 +131,7 @@ export async function buildStartWorksPreview(
       ancestors,
       project: { name: project?.name ?? '', values: projectValues },
       fieldIdByNumber,
+      optionLabels,
     });
     const defaultDeadline =
       card.deadline.kind === 'workdays' ? addWorkdays(now, card.deadline.days).toISOString() : null;
@@ -143,7 +158,7 @@ export async function buildStartWorksPreview(
       continue;
     }
     const area = areaById.get(card.areaId);
-    if (!area || !evaluateSchemeCondition(area.condition, projectValues)) continue;
+    if (!area || !evaluateSchemeCondition(area.condition, projectValues, fieldIdByNumber)) continue;
     for (const folder of body.folders) {
       if (folder.treeNodeId === area.treeNodeId) await pushItem(card, folder);
     }

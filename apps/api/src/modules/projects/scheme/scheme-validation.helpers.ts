@@ -15,14 +15,31 @@ import {
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
+import type { DictionaryReader } from '../../dictionaries/ports/dictionary-reader.port.js';
 import type { ProcessCatalogReader } from '../../workflows/ports/process-catalog-reader.port.js';
 import type { NodeKindsRepository } from '../project-node-kinds.repository.js';
+import { extractOptionLabelsFromDefinitions } from './project-scheme-engine.helpers.js';
+
+/** Объединяет сработавшие `edgeId` из `workflow_rule_runs` (auto) и `record_origins` (`by_button`, #38). */
+export function mergeFiredEdgeIds(
+  fromRuleRuns: readonly string[],
+  projectTasks: readonly { originStepId?: string | null }[],
+): string[] {
+  const set = new Set<string>(fromRuleRuns);
+  for (const task of projectTasks) {
+    if (task.originStepId?.startsWith('edge:')) {
+      set.add(task.originStepId.slice('edge:'.length));
+    }
+  }
+  return [...set];
+}
 
 /** Зависимости для сборки `ProjectSchemeValidationFacts` (#38 п.18). */
 export interface SchemeValidationDeps {
   customFields: CustomFieldRegistry;
   nodeKinds: NodeKindsRepository;
   catalog?: ProcessCatalogReader;
+  dictionaries?: DictionaryReader;
 }
 
 /**
@@ -81,6 +98,22 @@ export async function validateProjectSchemeOrThrow(
     }
   }
 
+  // Собираем живые значения справочников для проверки `missing_option` (#38 п.18).
+  const referencedOptionIds = [
+    ...new Set((params.folderTree ?? []).flatMap((node) => node.allowedOptionIds ?? [])),
+  ];
+  let activeOptionIds: Set<string> | undefined;
+  if (referencedOptionIds.length > 0 && deps.dictionaries) {
+    const [dictItems, defLabels] = await Promise.all([
+      deps.dictionaries.itemRefs(referencedOptionIds, tx),
+      Promise.resolve(extractOptionLabelsFromDefinitions(definitions)),
+    ]);
+    activeOptionIds = new Set<string>([
+      ...defLabels.keys(),
+      ...dictItems.filter((item) => item.isActive).map((item) => item.id),
+    ]);
+  }
+
   const facts: ProjectSchemeValidationFacts = {
     folderTree: params.folderTree,
     roles: params.roles,
@@ -98,6 +131,7 @@ export async function validateProjectSchemeOrThrow(
     taskTypes,
     activeFieldIds: new Set(definitions.map((d) => d.id)),
     activeFieldNumbers: new Set(definitions.map((d) => d.number)),
+    ...(activeOptionIds ? { activeOptionIds } : {}),
   };
 
   const problems = checkProjectScheme(params.scheme, facts);
@@ -142,8 +176,11 @@ export async function validateInstanceFolderTreeOrThrow(
 
 /**
  * Проверяет неизменяемость пройденных/сработавших элементов схемы идущего проекта (#38 п.15):
- * - сработавшие карточки (`firedCardIds`) и связи (`firedEdgeIds`) нельзя удалить (только выключить `enabled: false`);
- * - полностью пройденные карточки (`completedCardIds`) нельзя изменять по сути (кроме `position`/`portsCollapsed`/`enabled`).
+ * - сработавшие карточки (`firedCardIds`) нельзя удалять и нельзя менять `typeId`/`areaId`/`createdBy`,
+ *   а у их области — удалять область или менять её `treeNodeId`;
+ * - сработавшие связи (`firedEdgeIds`, включая `by_button`) нельзя удалять и нельзя менять
+ *   `source`/`target`/`mode` (разрешается только выключение `enabled: false` и геометрия);
+ * - полностью пройденные карточки (`completedCardIds`) нельзя изменять по сути.
  */
 export function assertInstanceSchemePassedUnchanged(params: {
   previous: ProjectSchemeDocument;
@@ -155,9 +192,14 @@ export function assertInstanceSchemePassedUnchanged(params: {
   const nextCards = new Map(params.next.cards.map((c) => [c.id, c] as const));
   const prevCards = new Map(params.previous.cards.map((c) => [c.id, c] as const));
   const nextEdges = new Map(params.next.edges.map((e) => [e.id, e] as const));
+  const prevEdges = new Map(params.previous.edges.map((e) => [e.id, e] as const));
+  const nextAreas = new Map(params.next.areas.map((a) => [a.id, a] as const));
+  const prevAreas = new Map(params.previous.areas.map((a) => [a.id, a] as const));
 
   for (const cardId of params.firedCardIds) {
-    if (!nextCards.has(cardId)) {
+    const prev = prevCards.get(cardId);
+    const next = nextCards.get(cardId);
+    if (!next) {
       throw new DomainException(
         ErrorCode.PROJECT_SCHEME_PASSED_LOCKED,
         'Fired scheme card cannot be deleted; disable it instead',
@@ -165,12 +207,52 @@ export function assertInstanceSchemePassedUnchanged(params: {
         409,
       );
     }
+    if (
+      prev &&
+      (prev.typeId !== next.typeId ||
+        prev.areaId !== next.areaId ||
+        prev.createdBy !== next.createdBy)
+    ) {
+      throw new DomainException(
+        ErrorCode.PROJECT_SCHEME_PASSED_LOCKED,
+        'Fired scheme card type, area or creator mode cannot be changed',
+        { cardId },
+        409,
+      );
+    }
+    if (prev?.areaId) {
+      const prevArea = prevAreas.get(prev.areaId);
+      const nextArea = nextAreas.get(prev.areaId);
+      if (prevArea && (!nextArea || nextArea.treeNodeId !== prevArea.treeNodeId)) {
+        throw new DomainException(
+          ErrorCode.PROJECT_SCHEME_PASSED_LOCKED,
+          'Area of a fired scheme card cannot be removed or rebound to another folder tree node',
+          { cardId, areaId: prev.areaId },
+          409,
+        );
+      }
+    }
   }
   for (const edgeId of params.firedEdgeIds) {
-    if (!nextEdges.has(edgeId)) {
+    const prev = prevEdges.get(edgeId);
+    const next = nextEdges.get(edgeId);
+    if (!next) {
       throw new DomainException(
         ErrorCode.PROJECT_SCHEME_PASSED_LOCKED,
         'Fired scheme edge cannot be deleted; disable it instead',
+        { edgeId },
+        409,
+      );
+    }
+    if (
+      prev &&
+      (prev.mode !== next.mode ||
+        JSON.stringify(prev.source) !== JSON.stringify(next.source) ||
+        JSON.stringify(prev.target) !== JSON.stringify(next.target))
+    ) {
+      throw new DomainException(
+        ErrorCode.PROJECT_SCHEME_PASSED_LOCKED,
+        'Fired scheme edge source, target or mode cannot be changed; disable it instead',
         { edgeId },
         409,
       );

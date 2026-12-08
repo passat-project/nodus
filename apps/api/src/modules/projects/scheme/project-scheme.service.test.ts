@@ -194,12 +194,32 @@ describe('ProjectSchemeService (#38 п.15–16)', () => {
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });
 
-  it('удаление сработавшей связи отклоняется с 409 PROJECT_SCHEME_PASSED_LOCKED', async () => {
+  it('удаление или подмена source/target/mode сработавшей связи отклоняется с 409 PROJECT_SCHEME_PASSED_LOCKED', async () => {
     const { service } = makeService({ firedEdgeIds: ['e1'] });
     await expect(
       service.updateInstanceScheme(user(MANAGER), PROJ, {
         reason: 'Попытка удалить сработавшую связь',
         scheme: { areas: [], cards: [makeCard('c1'), makeCard('c2')], edges: [], milestones: [] },
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.PROJECT_SCHEME_PASSED_LOCKED, httpStatus: 409 });
+
+    await expect(
+      service.updateInstanceScheme(user(MANAGER), PROJ, {
+        reason: 'Попытка подменить цель сработавшей связи',
+        scheme: {
+          areas: [],
+          cards: [makeCard('c1'), makeCard('c2')],
+          edges: [
+            {
+              id: 'e1',
+              mode: 'auto',
+              source: { kind: 'card', cardId: 'c2', trigger: 'completed' },
+              target: { kind: 'card', cardId: 'c1' },
+              enabled: true,
+            },
+          ],
+          milestones: [],
+        },
       }),
     ).rejects.toMatchObject({ code: ErrorCode.PROJECT_SCHEME_PASSED_LOCKED, httpStatus: 409 });
   });

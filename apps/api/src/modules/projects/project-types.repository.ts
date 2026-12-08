@@ -13,6 +13,7 @@ import {
   type ProjectType,
   type ProjectTypeForm,
   type ProjectTypeRole,
+  type ProjectTypeRoles,
   type ProjectTypeUpdateBody,
 } from '@nodus/contracts';
 
@@ -166,7 +167,7 @@ export class ProjectTypesRepository {
   async update(
     tx: TransactionClient,
     id: string,
-    patch: ProjectTypeUpdateBody,
+    patch: Partial<ProjectTypeUpdateBody> & { roles?: ProjectTypeRoles },
   ): Promise<ProjectType | null> {
     const data: Prisma.ProjectTypeUpdateInput = {};
     if (patch.name !== undefined) data.name = patch.name;
@@ -270,5 +271,13 @@ export class ProjectTypesRepository {
    *  счётчик для вкладки «Типы проектов»). */
   async activeProjectCount(id: string): Promise<number> {
     return this.prisma.project.count({ where: { typeId: id, status: { not: 'archived' } } });
+  }
+
+  /** Батч-чтение неархивных проектов с их деревьями и схемами (для `/usage` без N+1, #38 п.20). */
+  async listActiveProjectSchemes(typeIds?: readonly string[], tx?: TransactionClient) {
+    return (tx ?? this.prisma).project.findMany({
+      where: { archivedAt: null, ...(typeIds?.length ? { typeId: { in: [...typeIds] } } : {}) },
+      select: { id: true, name: true, visibility: true, folderTreeJson: true, schemeJson: true },
+    });
   }
 }

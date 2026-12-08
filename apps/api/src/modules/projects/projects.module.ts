@@ -10,6 +10,7 @@ import { UserProfileProvider } from '../../core/ports/user-profile.provider.js';
 import { AbsencesPortsModule } from '../absences/absences-ports.module.js';
 import { CrmPortsModule } from '../crm/crm-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
+import { DictionariesPortsModule } from '../dictionaries/dictionaries-ports.module.js';
 import { TasksPortsModule } from '../tasks/tasks-ports.module.js';
 import { RegistriesPortsModule } from '../registries/registries-ports.module.js';
 import { ViewsPortsModule } from '../views/views-ports.module.js';
@@ -101,7 +102,9 @@ import { ProjectSchemeButtonsProvider } from './scheme/project-scheme-buttons.pr
 import { ProjectSchemeController } from './scheme/project-scheme.controller.js';
 import { ProjectSchemeEngineService } from './scheme/project-scheme-engine.service.js';
 import {
+  ProjectNodeUpdatedProjectSchemeHandler,
   ProjectStageChangedProjectSchemeHandler,
+  ProjectUpdatedProjectSchemeHandler,
   TaskStageChangedProjectSchemeHandler,
   TaskUpdatedProjectSchemeHandler,
 } from './scheme/project-scheme.handlers.js';
@@ -131,6 +134,7 @@ import {
     AbsencesPortsModule,
     CrmPortsModule,
     CustomFieldsPortsModule,
+    DictionariesPortsModule,
     TasksPortsModule,
     forwardRef(() => RegistriesPortsModule),
     forwardRef(() => ViewsPortsModule),
@@ -255,6 +259,8 @@ import {
     { provide: PROJECT_SCHEME_BUTTONS, useExisting: ProjectSchemeButtonsProvider },
     TaskStageChangedProjectSchemeHandler,
     TaskUpdatedProjectSchemeHandler,
+    ProjectNodeUpdatedProjectSchemeHandler,
+    ProjectUpdatedProjectSchemeHandler,
     ProjectStageChangedProjectSchemeHandler,
   ],
 })
