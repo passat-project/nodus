@@ -31,7 +31,6 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../../custom-fields/ports/custom-field-registry.port.js';
-import { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import { emitProjectTypeChanged } from '../project-type-events.js';
 import { ProjectTypesRepository } from '../project-types.repository.js';
 import { ProjectsRepository } from '../projects.repository.js';
@@ -55,7 +54,6 @@ export class ProjectTypeRolesService {
     private readonly txRunner: TransactionRunner,
     private readonly types: ProjectTypesRepository,
     private readonly projects: ProjectsRepository,
-    private readonly participants: ProjectParticipantsRepository,
     private readonly eventBus: EventBus,
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,

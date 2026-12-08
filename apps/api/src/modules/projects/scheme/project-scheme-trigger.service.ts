@@ -6,6 +6,7 @@ import {
   TransactionRunner,
   type TransactionClient,
 } from '../../../core/database/transaction-runner.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
@@ -27,6 +28,8 @@ import { ProjectsRepository } from '../projects.repository.js';
 import { ProjectSchemeEngineService } from './project-scheme-engine.service.js';
 import { ProjectSchemeMilestoneService } from './project-scheme-milestone.service.js';
 import {
+  activeAutoEdges,
+  recordFieldChangedEdgeHit,
   recordSchemeTriggerRun,
   resolveTriggerTargetFolders,
 } from './project-scheme-trigger-ctx.helpers.js';
@@ -66,6 +69,7 @@ export class ProjectSchemeTriggerService {
     @Optional() @Inject(PROCESS_CATALOG_READER) private readonly catalog?: ProcessCatalogReader,
     @Optional() private readonly logger?: PinoLogger,
     @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
+    @Optional() private readonly featureFlags?: FeatureFlagService,
   ) {
     this.logger?.setContext(ProjectSchemeTriggerService.name);
   }
@@ -78,7 +82,7 @@ export class ProjectSchemeTriggerService {
     changedFields?: ReadonlySet<string>;
   }): Promise<void> {
     await this.txRunner.run(async (tx) => {
-      const ctx = await this.loadLockedContext(tx, params.projectId);
+      const ctx = await loadLockedTriggerContext(tx, params.projectId, this.ctxDeps());
       if (!ctx) return;
 
       const sourceTask = ctx.allTasks.find((t) => t.id === params.taskId);
@@ -88,12 +92,9 @@ export class ProjectSchemeTriggerService {
       const sourceCardId = resolveTaskSchemeCardId(ctx.scheme, sourceTask, ctx.nodesById);
       if (!sourceCardId) return;
 
-      const matchingEdges = ctx.scheme.edges.filter(
-        (e) =>
-          e.enabled !== false &&
-          e.mode === 'auto' &&
-          e.source.kind === 'card' &&
-          e.source.cardId === sourceCardId,
+      const matchingEdges = activeAutoEdges(
+        ctx.scheme,
+        (e) => e.source.kind === 'card' && e.source.cardId === sourceCardId,
       );
       if (matchingEdges.length === 0) return;
 
@@ -130,13 +131,12 @@ export class ProjectSchemeTriggerService {
   }): Promise<void> {
     if (params.changedFields.size === 0) return;
     await this.txRunner.run(async (tx) => {
-      const ctx = await this.loadLockedContext(tx, params.projectId);
+      const ctx = await loadLockedTriggerContext(tx, params.projectId, this.ctxDeps());
       if (!ctx) return;
 
-      const fieldEdges = ctx.scheme.edges.filter(
+      const fieldEdges = activeAutoEdges(
+        ctx.scheme,
         (e) =>
-          e.enabled !== false &&
-          e.mode === 'auto' &&
           e.source.kind === 'card' &&
           e.source.trigger === 'field_changed' &&
           Boolean(e.source.fieldKey && params.changedFields.has(e.source.fieldKey)),
@@ -170,15 +170,12 @@ export class ProjectSchemeTriggerService {
   /** Обработка перехода проекта в новый статус: исходящие связи статуса + готовые вехи. */
   async onProjectStageChanged(params: { projectId: string; toStageId: string }): Promise<void> {
     await this.txRunner.run(async (tx) => {
-      const ctx = await this.loadLockedContext(tx, params.projectId);
+      const ctx = await loadLockedTriggerContext(tx, params.projectId, this.ctxDeps());
       if (!ctx) return;
 
-      const stageEdges = ctx.scheme.edges.filter(
-        (e) =>
-          e.enabled !== false &&
-          e.mode === 'auto' &&
-          e.source.kind === 'project_stage' &&
-          e.source.stageId === params.toStageId,
+      const stageEdges = activeAutoEdges(
+        ctx.scheme,
+        (e) => e.source.kind === 'project_stage' && e.source.stageId === params.toStageId,
       );
       for (const edge of stageEdges) {
         await this.dispatchEdgeTargetsInTx(tx, ctx, edge, null, {
@@ -198,6 +195,13 @@ export class ProjectSchemeTriggerService {
     sourceFolderId: string | null,
     sourceRecord: { kind: 'task' | 'project'; id: string },
   ): Promise<boolean> {
+    await recordFieldChangedEdgeHit(
+      this.workflowBridge,
+      tx,
+      ctx.project.workflowId,
+      edge,
+      sourceRecord,
+    );
     const { targetCardIds, targetMilestoneTransitionIds } = resolveTransparentTargets({
       scheme: ctx.scheme,
       edge,
@@ -247,8 +251,8 @@ export class ProjectSchemeTriggerService {
       // Для `joinMode === 'all'` с несколькими входящими используем единый детерминированный ключ
       // по карте всех удовлетворивших источников — исключаем дубли при повторных событиях (#38 п.9).
       if (card.joinMode === 'all') {
-        const firedIds = this.workflowBridge.firedSchemeEdgeIds
-          ? new Set(await this.workflowBridge.firedSchemeEdgeIds(project.workflowId, tx))
+        const firedRecordKeys = this.workflowBridge.firedSchemeEdgeRecordKeys
+          ? new Set(await this.workflowBridge.firedSchemeEdgeRecordKeys(project.workflowId, tx))
           : undefined;
         const join = evaluateJoinAllIncoming({
           scheme,
@@ -265,7 +269,7 @@ export class ProjectSchemeTriggerService {
           fieldIdByNumber: ctx.fieldIdByNumber,
           triggerEdgeId: edge.id,
           triggerRecordId: sourceRecord.id,
-          firedEdgeIds: firedIds,
+          firedEdgeRecordKeys: firedRecordKeys,
         });
         if (!join.satisfied) {
           await recordSchemeTriggerRun(
@@ -315,17 +319,15 @@ export class ProjectSchemeTriggerService {
     }
   }
 
-  /** Блокирует проект `FOR UPDATE` и загружает рабочий контекст схемы для обработки события. */
-  private loadLockedContext(
-    tx: TransactionClient,
-    projectId: string,
-  ): Promise<LockedTriggerContext | null> {
-    return loadLockedTriggerContext(tx, projectId, {
+  /** Зависимости загрузки заблокированного контекста схемы. */
+  private ctxDeps() {
+    return {
       projects: this.projects,
       nodes: this.nodes,
       taskOrigins: this.taskOrigins,
       catalog: this.catalog,
       customFields: this.customFields,
-    });
+      featureFlags: this.featureFlags,
+    };
   }
 }

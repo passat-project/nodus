@@ -97,16 +97,20 @@ function makeDoc(overrides?: Partial<WorkflowDocument>): WorkflowDocument {
   };
 }
 
+/** Собирает мок репозитория маршрутов для unit-тестов. */
+function mockWf(meta: unknown, loaded: unknown) {
+  return {
+    lockForUpdate: vi.fn(),
+    findMeta: vi.fn(async () => meta),
+    load: vi.fn(async () => loaded),
+  };
+}
+
 describe('project-workflow-instance & runs helpers (#38)', () => {
   it('отклоняет 403 при попытке переписать общий маршрут типа (`ownerId === null`)', async () => {
     const { meta, loaded } = makeLoaded({ ownerId: null });
-    const workflows = {
-      lockForUpdate: vi.fn(),
-      findMeta: vi.fn(async () => meta),
-      load: vi.fn(async () => loaded),
-    };
     await expect(
-      saveProjectInstanceWorkflow({} as never, workflows as never, WF1, makeDoc(), {
+      saveProjectInstanceWorkflow({} as never, mockWf(meta, loaded) as never, WF1, makeDoc(), {
         projectId: P1,
         baseVersion: 1,
         passedStageIds: [],
@@ -118,16 +122,11 @@ describe('project-workflow-instance & runs helpers (#38)', () => {
 
   it('отклоняет 409 при попытке изменить systemState или readOnlyFields текущей стадии', async () => {
     const { meta, loaded } = makeLoaded();
-    const workflows = {
-      lockForUpdate: vi.fn(),
-      findMeta: vi.fn(async () => meta),
-      load: vi.fn(async () => loaded),
-    };
     const tampered = makeDoc({
       stages: [{ ...makeDoc().stages[0]!, systemState: 'paused' }, makeDoc().stages[1]!],
     });
     await expect(
-      saveProjectInstanceWorkflow({} as never, workflows as never, WF1, tampered, {
+      saveProjectInstanceWorkflow({} as never, mockWf(meta, loaded) as never, WF1, tampered, {
         projectId: P1,
         baseVersion: 1,
         passedStageIds: [],
@@ -141,15 +140,10 @@ describe('project-workflow-instance & runs helpers (#38)', () => {
     const { meta, loaded } = makeLoaded({
       validators: [{ kind: 'result_present', override: { mode: 'forbidden', extraUserIds: [] } }],
     });
-    const workflows = {
-      lockForUpdate: vi.fn(),
-      findMeta: vi.fn(async () => meta),
-      load: vi.fn(async () => loaded),
-    };
     await expect(
       saveProjectInstanceWorkflow(
         { pressRound: { findMany: vi.fn(async () => []) } } as never,
-        workflows as never,
+        mockWf(meta, loaded) as never,
         WF1,
         makeDoc(),
         {
@@ -192,11 +186,6 @@ describe('project-workflow-instance & runs helpers (#38)', () => {
       override: { mode: 'forbidden', extraUserIds: [] },
     };
     const { meta, loaded } = makeLoaded({ validators: [validator] });
-    const workflows = {
-      lockForUpdate: vi.fn(),
-      findMeta: vi.fn(async () => meta),
-      load: vi.fn(async () => loaded),
-    };
     const base = makeDoc();
     const withBypass = makeDoc({
       stages: [...base.stages, stageOf(`new:${S3}`, 'Промежуточная', { order: 2 })],
@@ -215,7 +204,7 @@ describe('project-workflow-instance & runs helpers (#38)', () => {
           name: 'В промежуточную',
           fromStageId: S1,
           toStageId: `new:${S3}`,
-          display: 'secondary',
+          display: 'button',
           sortOrder: 1,
           rules: {
             conditions: [{ kind: 'role_in', roles: ['manager'] }],
@@ -242,7 +231,7 @@ describe('project-workflow-instance & runs helpers (#38)', () => {
     await expect(
       saveProjectInstanceWorkflow(
         { pressRound: { findMany: vi.fn(async () => []) } } as never,
-        workflows as never,
+        mockWf(meta, loaded) as never,
         WF1,
         withBypass,
         {
@@ -269,15 +258,10 @@ describe('project-workflow-instance & runs helpers (#38)', () => {
         steps: [],
       } as never,
     ];
-    const workflows = {
-      lockForUpdate: vi.fn(),
-      findMeta: vi.fn(async () => meta),
-      load: vi.fn(async () => loaded),
-    };
     await expect(
       saveProjectInstanceWorkflow(
         { pressRound: { findMany: vi.fn(async () => []) } } as never,
-        workflows as never,
+        mockWf(meta, loaded) as never,
         WF1,
         makeDoc({ rules: [] }),
         {
@@ -287,6 +271,35 @@ describe('project-workflow-instance & runs helpers (#38)', () => {
           currentStageId: S1,
           canManageWorkflows: false,
           actorId: '77777777-7777-4777-8777-777777777777',
+        },
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+  });
+
+  it('отклоняет 403 при добавлении второго условия (ИЛИ) или новой закрывающей стадии без workflow.manage', async () => {
+    const { meta, loaded } = makeLoaded();
+    loaded.transitions[0]!.rules = {
+      conditions: [{ kind: 'permission', permission: 'project.manage' }] as never,
+      validators: [],
+      steps: [],
+    };
+    const weakened = makeDoc();
+    weakened.transitions[0]!.rules.conditions = [
+      { kind: 'permission', permission: 'project.manage' } as never,
+      { kind: 'role_in', roles: ['manager'] },
+    ];
+    await expect(
+      saveProjectInstanceWorkflow(
+        { pressRound: { findMany: vi.fn(async () => []) } } as never,
+        mockWf(meta, loaded) as never,
+        WF1,
+        weakened,
+        {
+          projectId: P1,
+          baseVersion: 1,
+          passedStageIds: [],
+          currentStageId: S1,
+          canManageWorkflows: false,
         },
       ),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });

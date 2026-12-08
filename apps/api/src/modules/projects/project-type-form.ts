@@ -197,8 +197,10 @@ export async function updateProjectType(
   tx: TransactionClient,
   id: string,
   dto: ProjectTypeUpdateBody,
-  actorId: string,
+  actor: ProjectActor | string,
 ): Promise<ProjectType> {
+  const actorId = typeof actor === 'string' ? actor : actor.id;
+  const actorObj = typeof actor === 'string' ? undefined : actor;
   // Лок реестра атрибутов и справочника — на любой PATCH: имя, форма и
   // привязки сериализуются между собой и с удалением определения (#646) —
   // иначе гонка даёт FK-ошибку (P2003 → 400) вместо 404/422.
@@ -271,6 +273,8 @@ export async function updateProjectType(
           roles: current.roles ?? [],
           workflowDoc: wf.document,
           scheme: dto.scheme,
+          actor: actorObj,
+          previousScheme: projectSchemeOf(current.scheme),
         },
         tx,
       );

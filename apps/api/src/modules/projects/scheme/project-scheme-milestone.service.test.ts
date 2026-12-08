@@ -223,4 +223,59 @@ describe('ProjectSchemeMilestoneService (#38 п.12, п.17)', () => {
       expect.objectContaining({ status: 'skipped', reason: ErrorCode.WORKFLOW_TRANSITION_BLOCKED }),
     );
   });
+
+  it('веха с триггером field_changed проверяет срабатывание именно по паре (edgeId, taskId)', async () => {
+    const scheme: ProjectSchemeDocument = {
+      areas: [],
+      cards: [makeCard('c1')],
+      edges: [
+        {
+          id: 'e-fc',
+          mode: 'auto',
+          source: {
+            kind: 'card',
+            cardId: 'c1',
+            trigger: 'field_changed',
+            fieldKey: 'cf.11111111-1111-4111-8111-111111111111',
+          },
+          target: { kind: 'project_transition', transitionId: TR_MILE },
+          enabled: true,
+        },
+      ],
+      milestones: [{ transitionId: TR_MILE, autoApply: true }],
+    };
+    const project = {
+      id: PROJ,
+      workflowId: WF,
+      stageId: ST1,
+      managerId: MANAGER,
+      assistantIds: [],
+      archivedAt: null,
+      folderTreeJson: null,
+      schemeJson: scheme,
+      customFields: {},
+    };
+    const task = makeTask('t-cur', 'c1', { systemState: 'active', outcome: null });
+    const mkSvc = (keys: string[]) =>
+      new ProjectSchemeMilestoneService(
+        { findById: vi.fn(async () => project) } as never,
+        { listByProject: vi.fn(async () => []) } as never,
+        { projectSchemeTasks: vi.fn(async () => [task]) } as never,
+        { visibleForMany: vi.fn(async () => new Set<string>()) } as never,
+        {} as never,
+        undefined,
+        undefined,
+        { firedSchemeEdgeRecordKeys: vi.fn(async () => keys) } as never,
+      );
+
+    // Чужой taskId не засчитывается для t-cur; свой `e-fc:t-cur` делает веху ready.
+    expect(
+      (await mkSvc(['e-fc:t-other']).evaluateMilestone({} as never, project as never, TR_MILE))
+        ?.ready,
+    ).toBe(false);
+    expect(
+      (await mkSvc(['e-fc:t-cur']).evaluateMilestone({} as never, project as never, TR_MILE))
+        ?.ready,
+    ).toBe(true);
+  });
 });

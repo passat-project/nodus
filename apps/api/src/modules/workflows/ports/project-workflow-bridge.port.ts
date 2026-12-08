@@ -150,6 +150,9 @@ export interface ProjectWorkflowBridge {
   /** Сработавшие `edgeId` схемы проекта из журнала `workflow_rule_runs` (#38 п.15, п.19). */
   firedSchemeEdgeIds?(workflowId: string, tx?: TransactionClient): Promise<string[]>;
 
+  /** Сработавшие пары `${edgeId}:${recordId}` триггеров `field_changed` из `workflow_rule_runs` (#38). */
+  firedSchemeEdgeRecordKeys?(workflowId: string, tx?: TransactionClient): Promise<string[]>;
+
   /** Проверяет, срабатывала ли уже связь схемы для данной пары (дедуп в `workflow_rule_runs`). */
   hasSchemeRuleRun?(
     workflowId: string,

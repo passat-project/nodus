@@ -119,12 +119,15 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     );
     const participants = participantRows(withPresets, input.creatorId, assigneeId);
     // «Где создаётся» (#665): тип проекта, вид папки и «без проекта» — та же
-    // проверка, что у двери создания; видимость и состав проекта проверит
-    // ядро создания под локом строки проекта.
-    await this.scope.assertCreate(type, {
-      projectId: withPresets.projectId ?? null,
-      nodeId: withPresets.nodeId ?? null,
-    });
+    // проверка, что у двери создания; передаём `tx`, чтобы видеть незакоммиченные проект/папки (#38).
+    await this.scope.assertCreate(
+      type,
+      {
+        projectId: withPresets.projectId ?? null,
+        nodeId: withPresets.nodeId ?? null,
+      },
+      tx,
+    );
     const { initial, requested, targetIsInitial } = resolveCreateStage(
       await this.catalog.liveStages(type.workflowId),
       null,

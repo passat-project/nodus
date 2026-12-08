@@ -7,6 +7,7 @@ import {
   type ProcessType,
 } from '@nodus/contracts';
 
+import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
 import {
@@ -43,9 +44,9 @@ export class TaskCreationScope {
     @Inject(PROCESS_CATALOG_READER) private readonly catalog: ProcessCatalogReader,
   ) {}
 
-  /** Создание: тип уже разрешён каталогом (категория/доступ — выше). */
-  async assertCreate(type: ProcessType, place: TaskPlace): Promise<void> {
-    await this.assertPlace(type, place);
+  /** Создание: тип уже разрешён каталогом (категория/доступ — выше); `tx` видит незакоммиченный проект и папки. */
+  async assertCreate(type: ProcessType, place: TaskPlace, tx?: TransactionClient): Promise<void> {
+    await this.assertPlace(type, place, tx);
   }
 
   /** Перенос/смена типа: проверяется ИТОГОВОЕ место (смена проекта
@@ -72,7 +73,12 @@ export class TaskCreationScope {
     });
   }
 
-  private async assertPlace(type: ProcessType, place: TaskPlace): Promise<void> {
+  /** Проверяет допустимость типа задачи в выбранном проекте и папке (внутри `tx`, если передана). */
+  private async assertPlace(
+    type: ProcessType,
+    place: TaskPlace,
+    tx?: TransactionClient,
+  ): Promise<void> {
     const scope = normalizeTypeConfig(type.config).creation;
     // Пустая настройка (умолчание) — разрешено везде: лишних запросов нет.
     if (
@@ -84,14 +90,19 @@ export class TaskCreationScope {
     }
     const projectTypeId =
       place.projectId !== null
-        ? ((await this.projects.projectTypeOf(place.projectId))?.id ?? null)
+        ? ((tx !== undefined
+            ? await this.projects.projectTypeOf(place.projectId, tx)
+            : await this.projects.projectTypeOf(place.projectId)
+          )?.id ?? null)
         : null;
     // Модуль проектов выключен или проект не найден: привязку проверяют
     // другие средства (порт видимости), здесь блокировать нечем и не за что.
     if (place.projectId !== null && projectTypeId === null) return;
     const nodeKindId =
       place.projectId !== null && place.nodeId !== null
-        ? await this.projects.nodeKindOf(place.projectId, place.nodeId)
+        ? tx !== undefined
+          ? await this.projects.nodeKindOf(place.projectId, place.nodeId, tx)
+          : await this.projects.nodeKindOf(place.projectId, place.nodeId)
         : null;
     const violation = creationScopeViolation(scope, {
       category: type.category === 'letter' ? 'letter' : 'task',

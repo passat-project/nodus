@@ -189,7 +189,7 @@ export class ProjectCatalogsController {
     dto: ProjectTypeUpdateBody,
     @GetUser() actor: AuthUser,
   ): Promise<ProjectType> {
-    return this.txRunner.run((tx) => updateProjectType(this.typeFormDeps(), tx, id, dto, actor.id));
+    return this.txRunner.run((tx) => updateProjectType(this.typeFormDeps(), tx, id, dto, actor));
   }
 
   @Delete('projects/types/:id')

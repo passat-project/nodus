@@ -2,13 +2,12 @@ import {
   checkWorkflowDocument,
   DEFAULT_GATE_OVERRIDE,
   ErrorCode,
-  workflowRuleSchema,
+  hasConditionFormulas,
   type CustomFieldDefinition,
   type WorkflowDocument,
   type WorkflowRule,
   type WorkflowTransitionRules,
 } from '@nodus/contracts';
-import { z } from 'zod';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
@@ -18,6 +17,17 @@ import {
   checkWorkflowFormulas,
   hasSlotFormulas,
 } from '../workflow/editor/workflow-formula-checks.js';
+import {
+  assertRestrictedEditorRulesPreserved,
+  canonicalJson,
+  parseStoredWorkflowRules,
+  validatorKey,
+} from './project-workflow-instance-restricted.helpers.js';
+
+export {
+  canonicalJson,
+  parseStoredWorkflowRules,
+} from './project-workflow-instance-restricted.helpers.js';
 
 /** Опции защитной проверки сохранения экземплярного маршрута проекта (#38 п.15). */
 export interface InstanceWorkflowGuardOptions {
@@ -30,25 +40,6 @@ export interface InstanceWorkflowGuardOptions {
   actorId?: string;
   /** Активные определения атрибутов портала для проверки ссылок и формул слотов. */
   customFieldDefinitions?: readonly CustomFieldDefinition[];
-}
-
-/**
- * Каноническая JSON-сериализация с рекурсивной сортировкой ключей объектов:
- * устраняет расхождение порядка ключей между PostgreSQL `jsonb` и Zod-объектами.
- */
-export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  const entries = Object.entries(value as Record<string, unknown>)
-    .filter(([, v]) => v !== undefined)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
-}
-
-/** Разбирает массив правил `workflow.rules` из JSONB, отбрасывая невалидные строки. */
-export function parseStoredWorkflowRules(raw: unknown): WorkflowRule[] {
-  const parsed = z.array(workflowRuleSchema).safeParse(raw ?? []);
-  return parsed.success ? parsed.data : [];
 }
 
 /**
@@ -74,11 +65,11 @@ export function changedOrNewRulesForAccessCheck(
  * `Workflow` идущего проекта (`PUT /projects/:id/scheme`, #38 п.15):
  * 1. Строгое владение `meta.kind === 'project' && meta.ownerId === projectId`.
  * 2. Оптимистичная блокировка `baseVersion === meta.version`.
- * 3. `serverChecksOf`, `checkWorkflowDocument` и `checkWorkflowFormulas`.
+ * 3. `serverChecksOf`, `checkWorkflowDocument` и `checkWorkflowFormulas` (слоты и условия).
  * 4. Неизменяемость `currentStageId` и `passedStageIds`.
  * 5. Защита открытых раундов `press` от правки правил, `press`, цели и архивации.
  * 6. Без `WORKFLOW_MANAGE`: защита переходов/действий со строгими политиками,
- *    целевых стадий с защищёнными входами и чужих/системных `doc.rules`.
+ *    целевых/финальных стадий и чужих/системных `doc.rules`.
  */
 export async function assertProjectInstanceWorkflowSafe(params: {
   tx: TransactionClient;
@@ -113,7 +104,7 @@ export async function assertProjectInstanceWorkflowSafe(params: {
       : {}),
   }).filter((p) => p.severity === 'error');
   const formulaProblems =
-    defs && hasSlotFormulas(doc)
+    defs && (hasSlotFormulas(doc) || hasConditionFormulas(doc))
       ? checkWorkflowFormulas(doc, { category: 'project', definitions: defs }).filter(
           (p) => p.severity === 'error',
         )
@@ -203,112 +194,6 @@ function assertStagesPreserved(
       );
     }
   }
-}
-
-/** Признак перехода или действия со строгой политикой (валидаторы, `decider_in` или `press`). */
-function hasStrictRules(rules: WorkflowTransitionRules, hasPress: boolean): boolean {
-  return (
-    hasPress || rules.validators.length > 0 || rules.conditions.some((c) => c.kind === 'decider_in')
-  );
-}
-
-/** Проверяет, что редактор без `WORKFLOW_MANAGE` не обошёл защищённые переходы, действия и чужие правила. */
-function assertRestrictedEditorRulesPreserved(
-  loaded: LoadedWorkflow,
-  storedRulesRaw: unknown,
-  doc: WorkflowDocument,
-  actorId?: string,
-): void {
-  const liveTrById = new Map(loaded.transitions.map((t) => [t.id, t] as const));
-  const nextTrById = new Map(doc.transitions.map((t) => [t.id, t] as const));
-  const protectedTargets = new Set<string>();
-
-  for (const live of loaded.transitions) {
-    if (!hasStrictRules(live.rules, live.press !== null)) continue;
-    protectedTargets.add(live.toStageId);
-    const next = nextTrById.get(live.id);
-    if (!next) {
-      throw DomainException.forbidden(
-        'Cannot remove transitions with protected gates or approval rounds without workflow.manage',
-      );
-    }
-    if (next.fromStageId !== live.fromStageId || next.toStageId !== live.toStageId) {
-      throw DomainException.forbidden(
-        'Cannot redirect transitions with protected gates or approval rounds without workflow.manage',
-      );
-    }
-    assertValidatorsAndDecidersPreserved(live.rules, next.rules);
-    if (live.press !== null && canonicalJson(next.press ?? null) !== canonicalJson(live.press)) {
-      throw DomainException.forbidden(
-        'Cannot modify collective approval settings without workflow.manage',
-      );
-    }
-  }
-
-  // Запрет обхода через добавление нового перехода или перенаправление обычного в защищённую целевую стадию.
-  for (const next of doc.transitions) {
-    if (!protectedTargets.has(next.toStageId)) continue;
-    const live = liveTrById.get(next.id);
-    if (!live || live.toStageId !== next.toStageId) {
-      throw DomainException.forbidden(
-        'Cannot add or redirect transitions into a protected stage without workflow.manage',
-      );
-    }
-  }
-
-  // Защита действий со строгими политиками (`validators` / `decider_in`).
-  const nextActById = new Map((doc.actions ?? []).map((a) => [a.id, a] as const));
-  for (const live of loaded.actions) {
-    if (!hasStrictRules(live.rules, false)) continue;
-    const next = nextActById.get(live.id);
-    if (!next || next.stageId !== live.stageId) {
-      throw DomainException.forbidden(
-        'Cannot remove or move actions with protected gates without workflow.manage',
-      );
-    }
-    assertValidatorsAndDecidersPreserved(live.rules, next.rules);
-  }
-
-  // Защита существующих корпоративных/чужих правил `doc.rules` от удаления или изменения.
-  const incomingRulesById = new Map((doc.rules ?? []).map((r) => [r.id, r] as const));
-  for (const prevRule of parseStoredWorkflowRules(storedRulesRaw)) {
-    if (actorId && prevRule.ownerId === actorId) continue;
-    const nextRule = incomingRulesById.get(prevRule.id);
-    if (!nextRule || canonicalJson(nextRule) !== canonicalJson(prevRule)) {
-      throw DomainException.forbidden(
-        'Cannot remove or modify system or foreign automation rules without workflow.manage',
-      );
-    }
-  }
-}
-
-/** Проверяет, что все существующие валидаторы и ограничения `decider_in` сохранены. */
-function assertValidatorsAndDecidersPreserved(
-  liveRules: WorkflowTransitionRules,
-  nextRules: WorkflowTransitionRules,
-): void {
-  const nextValidatorKeys = new Set(nextRules.validators.map(validatorKey));
-  for (const v of liveRules.validators) {
-    if (!nextValidatorKeys.has(validatorKey(v))) {
-      throw DomainException.forbidden(
-        'Cannot remove existing transition validators without workflow.manage',
-      );
-    }
-  }
-  const prevDeciders = liveRules.conditions.filter((c) => c.kind === 'decider_in');
-  const nextDeciders = nextRules.conditions.filter((c) => c.kind === 'decider_in');
-  if (canonicalJson(prevDeciders) !== canonicalJson(nextDeciders)) {
-    throw DomainException.forbidden(
-      'Cannot modify transition decider restrictions without workflow.manage',
-    );
-  }
-}
-
-/** Ключ сопоставления валидаторов без поля `override` (которое маскируется при чтении). */
-function validatorKey(v: WorkflowTransitionRules['validators'][number]): string {
-  const copy = { ...(v as Record<string, unknown>) };
-  delete copy.override;
-  return canonicalJson(copy);
 }
 
 /** Проверяет отсутствие открытых раундов коллективного согласования на затронутых переходах. */

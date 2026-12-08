@@ -370,10 +370,14 @@ export class ProjectReaderProvider implements ProjectReader, ProjectChatReader {
     return this.projectTypes.liveProjectTypeIds(tx);
   }
 
-  /** Вид папки задачи (#665): привязка работ к типу папки. */
-  async nodeKindOf(projectId: string, nodeId: string): Promise<string | null> {
+  /** Вид папки задачи (#665): привязка работ к типу папки (поддерживает `tx` для незакоммиченных папок). */
+  async nodeKindOf(
+    projectId: string,
+    nodeId: string,
+    tx?: TransactionClient,
+  ): Promise<string | null> {
     if (!(await this.enabled())) return null;
-    const node = await this.nodes.findById(nodeId);
+    const node = await this.nodes.findById(nodeId, tx);
     return node && node.projectId === projectId ? node.kindId : null;
   }
 

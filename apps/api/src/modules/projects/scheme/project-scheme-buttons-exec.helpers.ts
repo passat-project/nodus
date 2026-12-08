@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import {
   customFieldIdOfKey,
   ErrorCode,
@@ -228,9 +229,20 @@ export async function executePerPickSchemeCard(
     return created;
   }
 
-  // Источники `employees`, `departments`, `field` (#38 п.4).
   const allowedDepts =
     card.quantity.source === 'departments' ? new Set(card.quantity.departmentIds ?? []) : null;
+  for (const pickedVal of pickedValues) {
+    if (allowedDepts && !allowedDepts.has(pickedVal)) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Department is not allowed', {
+        departmentId: pickedVal,
+      });
+    }
+    if (card.quantity.source === 'employees' && !z.uuid().safeParse(pickedVal).success) {
+      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Employee id must be a valid UUID', {
+        userId: pickedVal,
+      });
+    }
+  }
   const deptHeads =
     card.quantity.source === 'departments' && deps.org && pickedValues.length > 0
       ? await deps.org.headsOf(pickedValues, tx)
@@ -241,11 +253,6 @@ export async function executePerPickSchemeCard(
       : null;
 
   for (const pickedVal of pickedValues) {
-    if (allowedDepts && !allowedDepts.has(pickedVal)) {
-      throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Department is not allowed', {
-        departmentId: pickedVal,
-      });
-    }
     if (allowedFieldValues && !allowedFieldValues.has(pickedVal)) {
       throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Field value is not allowed', {
         value: pickedVal,
@@ -257,8 +264,11 @@ export async function executePerPickSchemeCard(
     ) {
       continue;
     }
-    const assigneeId =
-      card.quantity.source === 'employees'
+    const assigneeId = !card.quantity.assignToPicked
+      ? (submission?.assignees?.[pickedVal] ??
+        submission?.assignees?.[''] ??
+        (await deps.resolveDefaultAssigneeId(tx, ctx.project, card)))
+      : card.quantity.source === 'employees'
         ? pickedVal
         : (submission?.assignees?.[pickedVal] ??
           (card.quantity.source === 'departments' ? deptHeads.get(pickedVal) : null) ??

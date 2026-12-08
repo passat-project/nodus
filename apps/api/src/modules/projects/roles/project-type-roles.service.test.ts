@@ -79,7 +79,6 @@ describe('ProjectTypeRolesService (#38)', () => {
       { run: (fn: (tx: unknown) => Promise<unknown>) => fn({}) } as never,
       types as never,
       projects as never,
-      {} as never,
       { emit: vi.fn() } as never,
       customFields as never,
       { filterActiveUserIds: vi.fn(async (ids: string[]) => ids) } as never,

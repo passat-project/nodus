@@ -107,6 +107,25 @@ export function canUserEditProjectScheme(
   );
 }
 
+/** Проверяет видимость секретного проекта под транзакцией `FOR UPDATE` (без оракула — 404). */
+export async function assertLockedProjectVisible(
+  user: AuthUser,
+  project: { id: string; visibility: string; managerId: string },
+  participants: {
+    rowsOfProject: (projectId: string, tx?: TransactionClient) => Promise<{ userId: string }[]>;
+  },
+  tx: TransactionClient,
+): Promise<void> {
+  if (
+    project.visibility === 'secret' &&
+    !user.permissions.includes(Permission.PROJECT_VIEW_SECRET) &&
+    project.managerId !== user.id &&
+    !(await participants.rowsOfProject(project.id, tx)).some((r) => r.userId === user.id)
+  ) {
+    throw DomainException.notFound('Project not found');
+  }
+}
+
 /** Проверяет, что проект не в архиве и пользователь имеет право править его схему. */
 export function assertProjectSchemeEditable(
   user: AuthUser,
@@ -123,5 +142,44 @@ export function assertProjectSchemeEditable(
     throw DomainException.forbidden(
       'Only project manager or project setup administrator can edit project scheme',
     );
+  }
+}
+
+/**
+ * Без `workflow.manage` запрещает включать `autoApply: true` на переходе, у которого есть
+ * ограничения доступа (`conditions`), валидаторы, `press` или шаги (`#38 security`).
+ */
+export function assertNoRestrictedAutoMilestonesAdded(params: {
+  user: AuthUser;
+  previousScheme: ProjectSchemeDocument;
+  nextScheme: ProjectSchemeDocument;
+  transitions: readonly {
+    id: string;
+    press?: unknown;
+    rules: {
+      conditions: readonly unknown[];
+      validators: readonly unknown[];
+      steps: readonly unknown[];
+    };
+  }[];
+}): void {
+  if (params.user.permissions.includes(Permission.WORKFLOW_MANAGE)) return;
+  const prevAuto = new Set(
+    params.previousScheme.milestones.filter((m) => m.autoApply).map((m) => m.transitionId),
+  );
+  for (const m of params.nextScheme.milestones) {
+    if (!m.autoApply || prevAuto.has(m.transitionId)) continue;
+    const tr = params.transitions.find((t) => t.id === m.transitionId);
+    if (
+      tr &&
+      (Boolean(tr.press) ||
+        tr.rules.conditions.length > 0 ||
+        tr.rules.validators.length > 0 ||
+        tr.rules.steps.length > 0)
+    ) {
+      throw DomainException.forbidden(
+        'Cannot enable automatic milestone on a restricted or step-bearing transition without workflow.manage',
+      );
+    }
   }
 }

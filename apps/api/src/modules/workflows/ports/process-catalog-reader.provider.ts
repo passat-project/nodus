@@ -28,7 +28,10 @@ import {
 } from '../../registries/ports/registry-reader.port.js';
 import { STANDARD_PROCESS_TYPE } from '../catalog/system-catalog.js';
 import { TaskTemplatesRepository } from '../templates/task-templates.repository.js';
-import { filterAllowedTaskTemplatesForEditor } from '../templates/template-access.helper.js';
+import {
+  canUseTaskTypeForSchemeEditor,
+  filterAllowedTaskTemplatesForEditor,
+} from '../templates/template-access.helper.js';
 import { processTypeDto } from '../types/process-type.mapper.js';
 import { ProcessTypesRepository } from '../types/process-types.repository.js';
 import { typeSubjectOf } from '../types/type-subject.js';
@@ -298,6 +301,20 @@ export class ProcessCatalogReaderProvider implements ProcessCatalogReader {
       tx,
     );
     return allowed.length === 1;
+  }
+
+  /** Проверяет право редактора без `workflow.manage` использовать тип задачи в карточке схемы проекта (#38). */
+  canUseTaskTypeInScheme(
+    typeId: string,
+    actor: { id: string; permissions: readonly string[] },
+    requireCreate: boolean,
+  ): Promise<boolean> {
+    return canUseTaskTypeForSchemeEditor(
+      { types: this.types, membership: this.membership },
+      typeId,
+      actor,
+      requireCreate,
+    );
   }
 
   /** Идентификаторы живых переходов и действий маршрута (для проверки связей схемы проекта, #38). */

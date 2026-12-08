@@ -253,6 +253,7 @@ export class ProjectTransitionsService {
     return decorated.actions;
   }
 
+  /** Подставляет предвычисленные формульные значения полей формы (`formPrefill`) в переходы/действия. */
   private applyPrefills<T extends { form: WorkflowTransition['form'] }>(
     items: readonly T[],
     projectId: string,

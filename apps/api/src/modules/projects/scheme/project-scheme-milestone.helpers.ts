@@ -82,7 +82,8 @@ export function collectMilestoneWaitingItems(params: {
   nodesById: ReadonlyMap<string, ProjectNodeRow>;
   targetStageOrder: ReadonlyMap<string, number>;
   fieldIdByNumber: ReadonlyMap<number, string>;
-  firedEdgeIds?: ReadonlySet<string>;
+  /** Сработавшие пары `${edgeId}:${recordId}` для триггеров `field_changed`. */
+  firedEdgeRecordKeys?: ReadonlySet<string>;
 }): { activeUnits: number; waitingAll: MilestoneWaitingItem[] } {
   const {
     scheme,
@@ -93,7 +94,7 @@ export function collectMilestoneWaitingItems(params: {
     nodesById,
     targetStageOrder,
     fieldIdByNumber,
-    firedEdgeIds,
+    firedEdgeRecordKeys,
   } = params;
   const effectiveEdges = expandTransparentIncomingAutoEdges({
     scheme,
@@ -110,7 +111,7 @@ export function collectMilestoneWaitingItems(params: {
   const isTaskEdgeReady = (edge: ProjectSchemeEdge, latest: ProjectSchemeTaskRow): boolean => {
     const triggerOk =
       edge.source.kind === 'card' && edge.source.trigger === 'field_changed'
-        ? Boolean(firedEdgeIds?.has(edge.id))
+        ? Boolean(firedEdgeRecordKeys?.has(`${edge.id}:${latest.id}`))
         : isEdgeSatisfiedByTask(edge, latest, targetStageOrder);
     if (!triggerOk) return false;
     const cond = edge.source.kind === 'card' ? edge.source.condition : undefined;

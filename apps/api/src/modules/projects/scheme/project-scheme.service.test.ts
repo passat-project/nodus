@@ -241,9 +241,13 @@ describe('ProjectSchemeService (#38 п.15–16)', () => {
     );
   });
 
-  it('previewStartWorks возвращает только стартовые карточки без входящих связей', async () => {
+  it('previewStartWorks требует PROJECT_CREATE без projectId и возвращает стартовые карточки', async () => {
     const { service } = makeService();
-    const preview = await service.previewStartWorks(user(MANAGER), {
+    await expect(
+      service.previewStartWorks(user(MANAGER), { typeId: TYPE, folders: [] }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    const preview = await service.previewStartWorks(user(MANAGER, [Permission.PROJECT_CREATE]), {
       typeId: TYPE,
       folders: [],
     });

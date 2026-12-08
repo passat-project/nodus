@@ -26,7 +26,8 @@ export const PROJECTS_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /projects/groups': PROJECTS_CATALOG,
   'GET /projects/groups/counts': PROJECTS_CATALOG,
   'GET /projects/node-kinds': PROJECTS_CATALOG,
-  'POST /projects/scheme/preview-start': PROJECT_VISIBILITY,
+  'POST /projects/scheme/preview-start':
+    'превью стартовых работ (#38 п.16): при указанном projectId — видимость проекта в сервисе; при создании нового проекта (без projectId) — Permission.PROJECT_CREATE в сервисе',
   'GET /projects/:id/scheme': PROJECT_VISIBILITY,
   'PUT /projects/:id/scheme':
     'правка схемы идущего проекта (#38 п.15): проверяется в сервисе — project.setup.manage или руководитель проекта (помощники не допускаются)',

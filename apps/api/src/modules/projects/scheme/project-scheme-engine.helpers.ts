@@ -14,6 +14,7 @@ import type { ProjectNodeRow } from '../project-nodes.repository.js';
 import type { ProjectParticipantsRepository } from '../project-participants.repository.js';
 import type { ProjectRow } from '../projects.repository.js';
 import type { ProjectRoleResolverService } from '../roles/project-role-resolver.service.js';
+import { expandTransparentIncomingAutoEdges } from './project-scheme-trigger.helpers.js';
 import {
   evalSchemeDescriptionFormula,
   evalSchemeFieldFormula,
@@ -195,7 +196,27 @@ export function collectEffectiveStartCards(
       });
       for (const targetId of targetCardIds) {
         const target = cardById.get(targetId);
-        if (target && target.createdBy === 'scheme') result.set(target.id, target);
+        if (!target || target.createdBy !== 'scheme') continue;
+        // Для `joinMode === 'all'` прозрачный проброс делает карточку стартовой, только если
+        // у неё не осталось других активных входящих авто-связей (иначе она обязана их дождаться).
+        if (target.joinMode === 'all') {
+          const directIncoming = scheme.edges.filter(
+            (e) =>
+              e.enabled !== false &&
+              e.mode === 'auto' &&
+              e.target.kind === 'card' &&
+              e.target.cardId === target.id,
+          );
+          const remaining = expandTransparentIncomingAutoEdges({
+            scheme,
+            directEdges: directIncoming,
+            projectValues,
+            nodesByTreeNodeId,
+            fieldIdByNumber,
+          });
+          if (remaining.length > 0) continue;
+        }
+        result.set(target.id, target);
       }
     }
   }

@@ -53,6 +53,8 @@ import { buildStartWorksPreview } from './project-scheme-preview.helpers.js';
 import { computeSchemeCardProgress } from './scheme-graph.helpers.js';
 import { remapProjectSchemeIds } from './scheme-remap.js';
 import {
+  assertLockedProjectVisible,
+  assertNoRestrictedAutoMilestonesAdded,
   assertProjectSchemeEditable,
   canUserEditProjectScheme,
   mergeFiredEdgeIds,
@@ -145,14 +147,7 @@ export class ProjectSchemeService {
       const locked = await this.projects.lockForUpdate(tx, projectId);
       const fresh = locked ? await this.projects.findById(projectId, tx) : null;
       if (!fresh) throw DomainException.notFound('Project not found');
-      if (
-        fresh.visibility === 'secret' &&
-        !user.permissions.includes(Permission.PROJECT_VIEW_SECRET) &&
-        fresh.managerId !== user.id &&
-        !(await this.participants.rowsOfProject(projectId, tx)).some((r) => r.userId === user.id)
-      ) {
-        throw DomainException.notFound('Project not found');
-      }
+      await assertLockedProjectVisible(user, fresh, this.participants, tx);
       assertProjectSchemeEditable(user, fresh);
       const type = await this.types.findById(fresh.typeId, tx);
       if (!type) throw DomainException.notFound('Project type not found');
@@ -214,6 +209,12 @@ export class ProjectSchemeService {
         tx,
       );
       if (!currentWorkflow) throw DomainException.notFound('Project workflow not found');
+      assertNoRestrictedAutoMilestonesAdded({
+        user,
+        previousScheme,
+        nextScheme: effectiveScheme,
+        transitions: currentWorkflow.document.transitions,
+      });
       await validateProjectSchemeOrThrow(
         {
           customFields: this.customFields,
@@ -227,6 +228,8 @@ export class ProjectSchemeService {
           roles: type.roles ?? [],
           workflowDoc: currentWorkflow.document,
           scheme: effectiveScheme,
+          actor: user,
+          previousScheme,
         },
         tx,
       );
@@ -267,6 +270,11 @@ export class ProjectSchemeService {
     user: AuthUser,
     body: PreviewStartWorksBody,
   ): Promise<PreviewStartWorksResponse> {
+    if (!body.projectId && !user.permissions.includes(Permission.PROJECT_CREATE)) {
+      throw DomainException.forbidden(
+        'Permission project.create is required to preview start works for a new project',
+      );
+    }
     const project = body.projectId
       ? await this.projectsService.assertVisible(user, body.projectId)
       : null;

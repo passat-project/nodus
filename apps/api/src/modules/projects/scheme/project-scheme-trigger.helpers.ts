@@ -151,8 +151,8 @@ export function evaluateJoinAllIncoming(params: {
   triggerEdgeId?: string;
   /** Идентификатор записи-источника текущего события (для `trigger === 'field_changed'`). */
   triggerRecordId?: string;
-  /** Ранее сработавшие `edgeId` схемы из журнала `workflow_rule_runs`. */
-  firedEdgeIds?: ReadonlySet<string>;
+  /** Ранее сработавшие пары `${edgeId}:${recordId}` триггеров `field_changed`. */
+  firedEdgeRecordKeys?: ReadonlySet<string>;
 }): JoinAllEvaluation {
   const directIncoming = params.scheme.edges.filter(
     (e) =>
@@ -211,7 +211,7 @@ export function evaluateJoinAllIncoming(params: {
         const triggerOk =
           edge.source.kind === 'card' && edge.source.trigger === 'field_changed'
             ? (edge.id === params.triggerEdgeId && t.id === params.triggerRecordId) ||
-              Boolean(params.firedEdgeIds?.has(edge.id))
+              Boolean(params.firedEdgeRecordKeys?.has(`${edge.id}:${t.id}`))
             : isEdgeSatisfiedByTask(edge, t, params.stageOrderMap);
         if (!triggerOk) return false;
         const cond = edge.source.kind === 'card' ? edge.source.condition : undefined;

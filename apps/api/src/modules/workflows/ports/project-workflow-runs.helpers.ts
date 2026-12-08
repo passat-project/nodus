@@ -99,7 +99,7 @@ export function schemeEventKeyToUuid(eventKey: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
 }
 
-/** Сработавшие `edgeId` (`ruleId` с префиксом `scheme:`) из журнала `workflow_rule_runs`. */
+/** Сработавшие `edgeId` (`ruleId` с префиксом `scheme:` или `scheme:hit:`) из `workflow_rule_runs`. */
 export async function firedSchemeEdgeIdsInDb(
   db: { workflowRuleRun: TransactionClient['workflowRuleRun'] },
   workflowId: string,
@@ -109,7 +109,27 @@ export async function firedSchemeEdgeIdsInDb(
     select: { ruleId: true },
     distinct: ['ruleId'],
   });
-  return rows.map((r) => r.ruleId.slice('scheme:'.length));
+  return [
+    ...new Set(
+      rows.map((r) =>
+        r.ruleId.startsWith('scheme:hit:')
+          ? r.ruleId.slice('scheme:hit:'.length)
+          : r.ruleId.slice('scheme:'.length),
+      ),
+    ),
+  ];
+}
+
+/** Сработавшие пары `${edgeId}:${recordId}` (`ruleId` с префиксом `scheme:hit:`) из `workflow_rule_runs`. */
+export async function firedSchemeEdgeRecordKeysInDb(
+  db: { workflowRuleRun: TransactionClient['workflowRuleRun'] },
+  workflowId: string,
+): Promise<string[]> {
+  const rows = await db.workflowRuleRun.findMany({
+    where: { workflowId, status: 'done', ruleId: { startsWith: 'scheme:hit:' } },
+    select: { ruleId: true, recordId: true },
+  });
+  return [...new Set(rows.map((r) => `${r.ruleId.slice('scheme:hit:'.length)}:${r.recordId}`))];
 }
 
 /** Проверяет наличие записи запуска связи схемы в `workflow_rule_runs` (дедуп). */

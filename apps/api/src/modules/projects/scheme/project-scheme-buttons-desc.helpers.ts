@@ -112,6 +112,9 @@ export async function buildDescriptorForSchemeCard(
     });
   }
   if (card.quantity.source === 'scheme_areas') {
+    const defaultAssignee = card.quantity.assignToPicked
+      ? null
+      : await deps.resolveDefaultAssigneeRef(tx, ctx.project, card);
     const picks = await buildSchemeAreaPickOptions({
       tx,
       ctx,
@@ -123,6 +126,7 @@ export async function buildDescriptorForSchemeCard(
       participants: deps.participants,
       profiles: deps.profiles,
       taskRefs: deps.taskRefs,
+      defaultAssignee,
     });
     return buildSchemeEdgeStepDescriptor({
       stepId,
@@ -143,7 +147,7 @@ export async function buildDescriptorForSchemeCard(
     });
   }
   if (card.quantity.source === 'departments') {
-    const [allowedUserIds, issuedByValue] = await Promise.all([
+    const [allowedUserIds, issuedByValue, defaultAssignee] = await Promise.all([
       secretAllowedUserIds(tx, ctx.project, deps.participants, deps.profiles),
       collectOpenIssuedByValue({
         ctx,
@@ -153,6 +157,9 @@ export async function buildDescriptorForSchemeCard(
         actor,
         taskRefs: deps.taskRefs,
       }),
+      card.quantity.assignToPicked
+        ? Promise.resolve(null)
+        : deps.resolveDefaultAssigneeRef(tx, ctx.project, card),
     ]);
     const picks = await buildSchemeDepartmentPickOptions({
       tx,
@@ -161,6 +168,8 @@ export async function buildDescriptorForSchemeCard(
       profiles: deps.profiles,
       allowedUserIds,
       issuedByValue,
+      assignToPicked: card.quantity.assignToPicked,
+      defaultAssignee,
     });
     return buildSchemeEdgeStepDescriptor({
       stepId,
@@ -182,7 +191,12 @@ export async function buildDescriptorForSchemeCard(
       }),
       deps.resolveDefaultAssigneeRef(tx, ctx.project, card),
     ]);
-    const picks = buildSchemeFieldPickOptions(ctx, card.quantity.field, issuedByValue);
+    const picks = buildSchemeFieldPickOptions(
+      ctx,
+      card.quantity.field,
+      issuedByValue,
+      defaultAssignee,
+    );
     return buildSchemeEdgeStepDescriptor({
       stepId,
       card,

@@ -121,6 +121,13 @@ export interface ProcessCatalogReader {
     tx?: TransactionClient,
   ): Promise<boolean>;
 
+  /** Доступен ли тип задачи редактору схемы проекта (без `workflow.manage`: `view`/`create`/`restricted`, #38). */
+  canUseTaskTypeInScheme?(
+    typeId: string,
+    actor: { id: string; permissions: readonly string[] },
+    requireCreate: boolean,
+  ): Promise<boolean>;
+
   /** Идентификаторы живых переходов и действий маршрута (для проверки связей схемы проекта, #38). */
   workflowButtonsOf?(
     workflowId: string,

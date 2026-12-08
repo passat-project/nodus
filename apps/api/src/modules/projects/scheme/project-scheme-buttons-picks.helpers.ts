@@ -92,6 +92,8 @@ export async function buildSchemeAreaPickOptions(params: {
   participants: ProjectParticipantsRepository;
   profiles: UserProfileReader;
   taskRefs?: TaskRefReader;
+  /** Исполнитель карточки по умолчанию (подставляется в окно при `assignToPicked === false`). */
+  defaultAssignee?: { id: string; name: string } | null;
 }): Promise<StepPickOption[]> {
   const {
     tx,
@@ -104,6 +106,7 @@ export async function buildSchemeAreaPickOptions(params: {
     participants,
     profiles,
     taskRefs,
+    defaultAssignee,
   } = params;
   const { candidates, previousPickedFolderIds, defaultAreaSet, openByFolder, openTaskIds } =
     collectSchemeAreaCandidates(ctx, edge, card, sourceRecordId);
@@ -144,6 +147,7 @@ export async function buildSchemeAreaPickOptions(params: {
   const refs = userIds.size > 0 ? await profiles.findRefs([...userIds], tx) : [];
   const nameById = new Map(refs.map((r) => [r.id, r.displayName] as const));
 
+  const assignToPicked = card.quantity.kind === 'per_pick' && card.quantity.assignToPicked;
   return candidates.map(({ folder, areaId }) => {
     const uid = recipientByFolder.get(folder.id) ?? null;
     const open = openByFolder.get(folder.id);
@@ -160,7 +164,11 @@ export async function buildSchemeAreaPickOptions(params: {
     return {
       value: folder.id,
       label: parentName ? `${parentName} · ${folder.name}` : folder.name,
-      assignee: uid ? { id: uid, name: nameById.get(uid) ?? '' } : null,
+      assignee: assignToPicked
+        ? uid
+          ? { id: uid, name: nameById.get(uid) ?? '' }
+          : null
+        : (defaultAssignee ?? null),
       issued,
       defaultChecked,
     };
@@ -175,6 +183,8 @@ export async function buildSchemeDepartmentPickOptions(params: {
   profiles: UserProfileReader;
   allowedUserIds?: ReadonlySet<string> | null;
   issuedByValue?: ReadonlyMap<string, { taskId: string | null; name: string | null }>;
+  assignToPicked?: boolean;
+  defaultAssignee?: { id: string; name: string } | null;
 }): Promise<StepPickOption[]> {
   if (!params.org || params.departmentIds.length === 0) return [];
   const [depts, heads] = await Promise.all([
@@ -200,7 +210,12 @@ export async function buildSchemeDepartmentPickOptions(params: {
     return {
       value: dept.id,
       label: dept.name,
-      assignee: activeHead ? { id: activeHead, name: nameById.get(activeHead) ?? '' } : null,
+      assignee:
+        params.assignToPicked === false
+          ? (params.defaultAssignee ?? null)
+          : activeHead
+            ? { id: activeHead, name: nameById.get(activeHead) ?? '' }
+            : null,
       issued: params.issuedByValue?.get(dept.id) ?? null,
       defaultChecked: false,
     };
@@ -212,6 +227,7 @@ export function buildSchemeFieldPickOptions(
   ctx: SchemeButtonContext,
   fieldKey: string,
   issuedByValue?: ReadonlyMap<string, { taskId: string | null; name: string | null }>,
+  defaultAssignee?: { id: string; name: string } | null,
 ): StepPickOption[] {
   const cfId = customFieldIdOfKey(fieldKey) ?? fieldKey;
   const sourceValues = {
@@ -230,7 +246,7 @@ export function buildSchemeFieldPickOptions(
   return [...new Set(values)].map((val) => ({
     value: val,
     label: ctx.optionLabels.get(val) ?? val,
-    assignee: null,
+    assignee: defaultAssignee ?? null,
     issued: issuedByValue?.get(val) ?? null,
     defaultChecked: true,
   }));

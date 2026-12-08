@@ -45,6 +45,7 @@ import {
   buildProjectStagesCatalog,
   expandStageIdsBySourceInDb,
   firedSchemeEdgeIdsInDb,
+  firedSchemeEdgeRecordKeysInDb,
   hasSchemeRuleRunInDb,
   orderStageIdsWithCopiesInDb,
   recordSchemeRuleRunInDb,
@@ -313,6 +314,11 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
   firedSchemeEdgeIds(workflowId: string, tx?: TransactionClient) {
     const db = tx ?? this.prisma;
     return db ? firedSchemeEdgeIdsInDb(db, workflowId) : Promise.resolve([]);
+  }
+
+  firedSchemeEdgeRecordKeys(workflowId: string, tx?: TransactionClient) {
+    const db = tx ?? this.prisma;
+    return db ? firedSchemeEdgeRecordKeysInDb(db, workflowId) : Promise.resolve([]);
   }
 
   hasSchemeRuleRun(workflowId: string, ruleId: string, eventKey: string, tx?: TransactionClient) {

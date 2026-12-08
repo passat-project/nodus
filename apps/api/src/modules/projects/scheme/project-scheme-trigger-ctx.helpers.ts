@@ -3,6 +3,7 @@ import {
   projectSchemeOf,
   type ProjectSchemeCard,
   type ProjectSchemeDocument,
+  type ProjectSchemeEdge,
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -68,8 +69,10 @@ export async function loadLockedTriggerContext(
       stagesByIds: (ids: readonly string[]) => Promise<{ id: string; sortOrder: number }[]>;
     };
     customFields?: CustomFieldRegistry;
+    featureFlags?: { isEnabled: (flag: string) => Promise<boolean> };
   },
 ): Promise<LockedTriggerContext | null> {
+  if (deps.featureFlags && !(await deps.featureFlags.isEnabled('projects'))) return null;
   if (typeof deps.projects.lockForUpdate === 'function') {
     await deps.projects.lockForUpdate(tx, projectId);
   }
@@ -157,4 +160,33 @@ export function resolveTriggerTargetFolders(
     targetTreeNodeId: area.treeNodeId,
   }) as ProjectNodeRow[];
   return { folderTree, targetFolders };
+}
+
+/** Фиксирует срабатывание триггера `field_changed` на паре `(edgeId, recordId)` до проверки `joinMode`/вех. */
+export async function recordFieldChangedEdgeHit(
+  workflowBridge: ProjectWorkflowBridge,
+  tx: TransactionClient,
+  workflowId: string,
+  edge: ProjectSchemeEdge,
+  sourceRecord: { kind: 'task' | 'project'; id: string },
+): Promise<void> {
+  if (edge.source.kind !== 'card' || edge.source.trigger !== 'field_changed') return;
+  await recordSchemeTriggerRun(
+    workflowBridge,
+    tx,
+    workflowId,
+    `scheme:hit:${edge.id}`,
+    edge.id,
+    sourceRecord,
+    `hit:${edge.id}:${sourceRecord.id}`,
+    'succeeded',
+  );
+}
+
+/** Отбирает активные `auto`-связи схемы по фильтру. */
+export function activeAutoEdges(
+  scheme: ProjectSchemeDocument,
+  predicate: (edge: ProjectSchemeEdge) => boolean,
+): ProjectSchemeEdge[] {
+  return scheme.edges.filter((e) => e.enabled !== false && e.mode === 'auto' && predicate(e));
 }

@@ -1,6 +1,7 @@
 import {
   checkProjectScheme,
   ErrorCode,
+  Permission,
   type FolderTreeNode,
   type ProjectSchemeDocument,
   type ProjectSchemeProblem,
@@ -41,9 +42,37 @@ export async function validateProjectSchemeOrThrow(
     roles: readonly ProjectTypeRole[];
     workflowDoc: WorkflowDocument | WorkflowDetail['document'];
     scheme: ProjectSchemeDocument;
+    /** Актёр сохранения (для проверки доступа к типам задач без `workflow.manage`, #38 security). */
+    actor?: { id: string; permissions: readonly string[] };
+    /** Предыдущая версия схемы (уже существующие карточки с тем же `typeId` и `createdBy` не перепроверяются). */
+    previousScheme?: ProjectSchemeDocument;
   },
   tx?: TransactionClient,
 ): Promise<ProjectSchemeProblem[]> {
+  // Проверка матрицы доступа типов задач (`canView`/`canCreate`/`restricted`) ДО валидации стадий (без оракула).
+  if (
+    params.actor &&
+    !params.actor.permissions.includes(Permission.WORKFLOW_MANAGE) &&
+    deps.catalog?.canUseTaskTypeInScheme
+  ) {
+    const prevById = new Map((params.previousScheme?.cards ?? []).map((c) => [c.id, c] as const));
+    for (const card of params.scheme.cards) {
+      const prev = prevById.get(card.id);
+      const changed =
+        !prev ||
+        prev.typeId !== card.typeId ||
+        (prev.createdBy !== 'scheme' && card.createdBy === 'scheme');
+      if (!changed) continue;
+      const allowed = await deps.catalog.canUseTaskTypeInScheme(
+        card.typeId,
+        params.actor,
+        card.createdBy === 'scheme',
+      );
+      if (!allowed) {
+        throw DomainException.forbidden('Task type is not accessible for project scheme');
+      }
+    }
+  }
   const [definitions, kinds] = await Promise.all([
     deps.customFields.definitions({}, tx),
     deps.nodeKinds.list(),

@@ -114,7 +114,7 @@ export interface ProjectReader {
 
   /** Вид папки, в которой стоит задача (#665): null — узла нет, он чужой
    *  проекту или модуль выключен. Принадлежность проверяет assertNodeAllowed. */
-  nodeKindOf(projectId: string, nodeId: string): Promise<string | null>;
+  nodeKindOf(projectId: string, nodeId: string, tx?: TransactionClient): Promise<string | null>;
 
   /** Сериализует привязку задачи к узлу с мутациями структуры: тот же
    *  advisory-лок проекта, что create/move/delete узла (#467). Без него

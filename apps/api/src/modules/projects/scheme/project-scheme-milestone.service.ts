@@ -8,6 +8,7 @@ import {
   type WorkflowTransition,
 } from '@nodus/contracts';
 
+import { withSavepoint } from '../../../core/database/savepoint.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
@@ -135,14 +136,14 @@ export class ProjectSchemeMilestoneService {
       return { transitionId, autoApply, allInactive: true, ready: false, waitingAll: [] };
     }
 
-    const [allNodes, allTasks, defs, rawFiredEdges] = await Promise.all([
+    const [allNodes, allTasks, defs, firedRecordKeys] = await Promise.all([
       this.nodes.listByProject(project.id, tx),
       this.taskOrigins.projectSchemeTasks
         ? this.taskOrigins.projectSchemeTasks(project.id, tx)
         : Promise.resolve([]),
       this.customFields ? this.customFields.definitions({}, tx) : Promise.resolve([]),
-      this.workflowBridge?.firedSchemeEdgeIds
-        ? this.workflowBridge.firedSchemeEdgeIds(project.workflowId, tx)
+      this.workflowBridge?.firedSchemeEdgeRecordKeys
+        ? this.workflowBridge.firedSchemeEdgeRecordKeys(project.workflowId, tx)
         : Promise.resolve([]),
     ]);
     const fieldIdByNumber = new Map(defs.map((d) => [d.number, d.id] as const));
@@ -176,7 +177,7 @@ export class ProjectSchemeMilestoneService {
       nodesById,
       targetStageOrder,
       fieldIdByNumber,
-      firedEdgeIds: new Set(rawFiredEdges),
+      firedEdgeRecordKeys: new Set(firedRecordKeys),
     });
 
     const allInactive = activeUnits === 0;
@@ -280,13 +281,17 @@ export class ProjectSchemeMilestoneService {
       }
 
       try {
-        await this.engine.execute(
-          tx,
-          projectId,
-          'project',
-          systemUser,
-          { transitionId: milestone.transitionId },
-          { automation: { depth: depth + 1, runSteps: true } },
+        // Изолируем выполнение автоперехода вехи в `SAVEPOINT`: при бизнес-откате стороннего гейта
+        // или пост-шага откатываются все записи `execute`, а внешняя транзакция и авто-задачи остаются целы.
+        await withSavepoint(tx, 'scheme_milestone', () =>
+          this.engine.execute(
+            tx,
+            projectId,
+            'project',
+            systemUser,
+            { transitionId: milestone.transitionId },
+            { automation: { depth: depth + 1, runSteps: true } },
+          ),
         );
       } catch (err) {
         if (err instanceof DomainException) {

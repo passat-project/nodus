@@ -7,6 +7,7 @@ import {
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
+import { FeatureFlagService } from '../../../core/feature-flags/feature-flag.service.js';
 import {
   ORG_STRUCTURE_READER,
   type OrgStructureReader,
@@ -69,6 +70,7 @@ export class ProjectSchemeButtonsProvider implements ProjectSchemeButtonsPort {
     @Optional() @Inject(TASK_REF_READER) private readonly taskRefs?: TaskRefReader,
     @Optional() @Inject(ORG_STRUCTURE_READER) private readonly org?: OrgStructureReader,
     @Optional() @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields?: CustomFieldRegistry,
+    @Optional() private readonly featureFlags?: FeatureFlagService,
   ) {}
 
   /** Собирает дескрипторы окна подтверждения (`StepInputDescriptor[]`) для всех связей «по кнопке». */
@@ -181,11 +183,12 @@ export class ProjectSchemeButtonsProvider implements ProjectSchemeButtonsPort {
     return createdIds;
   }
 
-  /** Загружает контекст проекта, папок, задач и подходящих `by_button`-связей для триггера кнопки. */
+  /** Загружает контекст проекта, папок, задач и подходящих `by_button`-связей (нейтрален при флаге off, I10). */
   private async loadTriggerContext(
     tx: TransactionClient,
     trigger: SchemeButtonTrigger,
   ): Promise<SchemeButtonContext | null> {
+    if (this.featureFlags && !(await this.featureFlags.isEnabled('projects'))) return null;
     const { projectId, initialFolderId } = await resolveButtonTriggerLocation(
       tx,
       trigger,
