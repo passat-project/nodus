@@ -28,6 +28,7 @@ interface FakeSw {
 function installServiceWorker(reg: {
   update: ReturnType<typeof vi.fn>;
   waiting: { postMessage: ReturnType<typeof vi.fn> } | null;
+  installing?: unknown;
 }): FakeSw {
   const listeners = new Map<string, () => void>();
   const sw: FakeSw = {
@@ -68,6 +69,16 @@ describe('pwa-service-worker (#1325)', () => {
     expect(sw.register).toHaveBeenCalledWith('/sw.js', { scope: '/', updateViaCache: 'none' });
   });
 
+  it('ошибка регистрации SW не роняет приложение', async () => {
+    const sw = installServiceWorker({ update: vi.fn(), waiting: null });
+    sw.register.mockRejectedValueOnce(new Error('network'));
+    registerPwaServiceWorker();
+    window.dispatchEvent(new Event('load'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
   it('при возврате в приложение обновляет SW не чаще раза в 5 минут', async () => {
     const reg = { update: vi.fn(async () => undefined), waiting: null };
     installServiceWorker(reg);
@@ -100,6 +111,29 @@ describe('pwa-service-worker (#1325)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('нет нового воркера — перезагрузка сразу, без ожидания активации', async () => {
+    const reg = { update: vi.fn(async () => undefined), waiting: null, installing: null };
+    installServiceWorker(reg);
+    await refreshPwa();
+    expect(reg.update).toHaveBeenCalledTimes(1);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('ошибка getRegistration — обычная перезагрузка', async () => {
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: {
+        getRegistration: vi.fn(async () => {
+          throw new Error('denied');
+        }),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+    });
+    await refreshPwa();
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it('без SW ручное обновление просто перезагружает страницу', async () => {
