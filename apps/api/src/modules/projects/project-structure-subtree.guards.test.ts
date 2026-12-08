@@ -6,6 +6,7 @@ import { buildCompositionPlan } from './project-composition-plan.js';
 import {
   assertAllowedOption,
   assertPresetFieldsUnchanged,
+  assertTreeNodeFieldFormulaAllowed,
   mergeFolderFields,
 } from './project-composition-plan.helpers.js';
 import {
@@ -261,6 +262,16 @@ describe('project-structure security guards & composition edge cases', () => {
     expect(() =>
       assertPresetFieldsUnchanged(BRANCHED_TREE[2]!, { [PRESET_FIELD]: 'changed' }, 'П'),
     ).toThrowError(/Preset fields/);
+    // SEC-3.1: формула запрещена на полях `presetFields` и ограниченном `listFieldId`
+    expect(() =>
+      assertTreeNodeFieldFormulaAllowed(BRANCHED_TREE, 'bldg-a', PRESET_FIELD, 'П'),
+    ).toThrowError(/Formula is forbidden/);
+    expect(() =>
+      assertTreeNodeFieldFormulaAllowed(BRANCHED_TREE, 'kit-a', LIST_FIELD, 'К'),
+    ).toThrowError(/Formula is forbidden/);
+    expect(() =>
+      assertTreeNodeFieldFormulaAllowed(BRANCHED_TREE, 'bldg-a', LIST_FIELD, 'П'),
+    ).not.toThrow();
 
     // Два узла одного вида под корнем без `requestedTreeNodeId` → 422
     expect(() => assertTreePlacement(BRANCHED_TREE, null, KIND_STAGE)).toThrowError(/forbidden/i);

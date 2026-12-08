@@ -86,7 +86,7 @@ export function assertParent(
  * - Если родительская папка создана до появления дерева (`parent.treeNodeId === null`) —
  *   под ней действует прежний свободный порядок, возвращает `null`.
  * - Иначе папка обязана попасть в разрешённый узел дерева (либо явно переданный
- *   `requestedTreeNodeId`, либо первый подходящий по `kindId`), иначе 422 `PROJECT_TREE_PLACEMENT_FORBIDDEN`.
+ *   `requestedTreeNodeId`, либо единственный подходящий по `kindId`), иначе 422 `PROJECT_TREE_PLACEMENT_FORBIDDEN`.
  */
 export function assertTreePlacement(
   folderTree: ProjectFolderTree | null,

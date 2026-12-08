@@ -158,6 +158,7 @@ export class ProjectFormulaService {
         archived: 'forbid',
       });
       await this.writer.lockNode(tx, projectId, nodeId);
+      await this.writer.assertNodeFieldFormulaAllowed?.(tx, projectId, nodeId, fieldId);
       const outcome = await this.cells.save(tx, {
         hostKind: 'node',
         hostId: nodeId,
@@ -196,6 +197,7 @@ export class ProjectFormulaService {
         archived: 'forbid',
       });
       await this.writer.lockNode(tx, projectId, nodeId);
+      await this.writer.assertNodeFieldFormulaAllowed?.(tx, projectId, nodeId, fieldId);
       // #658: идемпотентность — см. remove проекта.
       if ((await this.cells.depthOf('node', nodeId, fieldId, tx)) === null) return;
       await this.cells.remove(tx, { hostKind: 'node', hostId: nodeId, fieldId });

@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
   PROJECT_EVENTS,
+  projectFolderTreeOf,
   type AuthUser,
   type CustomFieldValue,
   type CustomFieldValues,
@@ -19,6 +20,10 @@ import { ProjectNodesRepository } from './project-nodes.repository.js';
 import { ProjectParticipantsRepository } from './project-participants.repository.js';
 import { ProjectsRepository } from './projects.repository.js';
 import { assertNodeCellsWritable } from './project-structure-formulas.js';
+import {
+  assertTreeNodeFieldFormulaAllowed,
+  assertTreeUpdateFields,
+} from './project-composition-plan.helpers.js';
 import { eventValue, valuesOf } from './project-structure.values.js';
 
 /**
@@ -60,6 +65,26 @@ export class ProjectValuesWriter {
   async lockNode(tx: TransactionClient, projectId: string, nodeId: string): Promise<void> {
     await this.nodes.lockStructure(tx, projectId);
     await this.nodes.lockNode(tx, projectId, nodeId);
+  }
+
+  /** Проверяет, что на поле папки разрешено вешать/снимать формулу (не `presetFields` и не ограниченный `listFieldId`, SEC-3.1). */
+  async assertNodeFieldFormulaAllowed(
+    tx: TransactionClient,
+    projectId: string,
+    nodeId: string,
+    fieldId: string,
+  ): Promise<void> {
+    const [project, node] = await Promise.all([
+      this.projects.findById(projectId, tx),
+      this.nodes.findInProject(projectId, nodeId, tx),
+    ]);
+    if (!project || !node) return;
+    assertTreeNodeFieldFormulaAllowed(
+      projectFolderTreeOf(project.folderTreeJson),
+      node.treeNodeId,
+      fieldId,
+      node.name,
+    );
   }
 
   /** Значение формулы/шага в атрибутах проекта (Р4): `false` — без изменений.
@@ -200,10 +225,17 @@ export class ProjectValuesWriter {
     );
     if (prepared.changes.length === 0) return false;
     await assertNodeCellsWritable(this.formulaCells, tx, nodeId, prepared.changes);
+    // Проверяем ограничения узла дерева (`presetFields`, `allowedOptionIds`) до записи (SEC-3.2).
+    const project = await this.projects.findById(projectId, tx);
+    assertTreeUpdateFields(
+      projectFolderTreeOf(project?.folderTreeJson),
+      node.treeNodeId,
+      prepared.next as Record<string, unknown>,
+      node.name,
+    );
     await this.nodes.update(tx, nodeId, {
       customFields: prepared.next as Prisma.InputJsonValue,
     });
-    const project = await this.projects.findById(projectId, tx);
     await this.eventBus.emit(
       tx,
       PROJECT_EVENTS.NODE_UPDATED,

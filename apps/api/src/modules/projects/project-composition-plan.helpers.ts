@@ -1,6 +1,8 @@
 import {
   ErrorCode,
   NODE_LIMITS,
+  sameCustomFieldValue,
+  type CustomFieldValue,
   type CustomFieldValues,
   type FolderTreeNode,
   type ProjectCompositionFolderItem,
@@ -140,7 +142,10 @@ export function assertPresetFieldsUnchanged(
   if (!presets) return;
   for (const [fieldId, expected] of Object.entries(presets)) {
     const actual = values?.[fieldId];
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    if (
+      actual === undefined ||
+      !sameCustomFieldValue(actual as CustomFieldValue | null, expected)
+    ) {
       throw new DomainException(
         ErrorCode.PROJECT_TREE_PLACEMENT_FORBIDDEN,
         'Preset fields of folder tree node cannot be changed',
@@ -162,7 +167,13 @@ export function isTreeNodeCompatibleWithFields(
   const presets = treeNode.presetFields;
   if (presets) {
     for (const [fieldId, expected] of Object.entries(presets)) {
-      if (JSON.stringify(values[fieldId]) !== JSON.stringify(expected)) return false;
+      const actual = values[fieldId];
+      if (
+        actual === undefined ||
+        !sameCustomFieldValue(actual as CustomFieldValue | null, expected)
+      ) {
+        return false;
+      }
     }
   }
   if (treeNode.mode === 'list_values' && treeNode.allowedOptionIds != null) {
@@ -174,6 +185,34 @@ export function isTreeNodeCompatibleWithFields(
     if (!opt || !allowed.has(opt)) return false;
   }
   return true;
+}
+
+/**
+ * Запрещает установку/снятие пользовательской формулы папки на защищённых полях узла дерева:
+ * `presetFields` и `listFieldId` с ограничением `allowedOptionIds` (SEC-3.1).
+ */
+export function assertTreeNodeFieldFormulaAllowed(
+  folderTree: readonly FolderTreeNode[] | null | undefined,
+  treeNodeId: string | null | undefined,
+  fieldId: string,
+  folderName: string,
+): void {
+  const matched = treeNodeId ? folderTree?.find((entry) => entry.id === treeNodeId) : undefined;
+  if (!matched) return;
+  const isPreset =
+    matched.presetFields !== undefined &&
+    Object.prototype.hasOwnProperty.call(matched.presetFields, fieldId);
+  const isRestrictedList =
+    matched.mode === 'list_values' &&
+    matched.allowedOptionIds != null &&
+    matched.listFieldId === fieldId;
+  if (isPreset || isRestrictedList) {
+    throw new DomainException(
+      ErrorCode.PROJECT_TREE_PLACEMENT_FORBIDDEN,
+      'Formula is forbidden on preset or restricted list field of folder tree node',
+      { treeNodeId: matched.id, fieldId, folderName },
+    );
+  }
 }
 
 /** Применяет пресеты и проверяет `allowedOptionIds` при создании папки в узле дерева (SEC-2.1). */
