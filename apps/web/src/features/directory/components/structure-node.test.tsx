@@ -151,7 +151,8 @@ describe('StructureNode: композиция карточки (#768)', () => {
     mount({ subject: node('peo', [], { name }) });
     const title = screen.getByText(name);
     expect(title.className).toContain('line-clamp-2');
-    expect(title.className).toContain('min-h-6');
+    expect(title.getAttribute('data-structure-field')).toBe('name');
+    expect(title.style.minHeight).toContain('--structure-name-min-h');
     expect(title.className).toContain('break-words');
     expect(title.className).not.toContain('h-[48px]');
     expect(title.getAttribute('title')).toBe(name);
@@ -301,7 +302,7 @@ describe('StructureNode: композиция карточки (#768)', () => {
     mount({ subject: bim, mainId: 'bim' });
     expect(screen.queryByText('Компания')).toBeNull();
     const icon = document.querySelector('[data-main-icon]') as HTMLElement;
-    expect(icon.className).toContain('h-6');
+    expect(icon.className).toContain('h-[24px]');
     expect(icon.className).toContain('items-center');
   });
 
