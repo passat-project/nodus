@@ -66,7 +66,8 @@ NotificationPriority>` не даст собрать код без строки.
   кастомный `https.Agent`, маскирует текст конфиденциальных писем и секретных проектов
   (`WebPushPrivacyService`, fail-closed), удаляет протухшие подписки (`404`/`410`/битые
   ключи) и отзывает все подписки сотрудника по событиям деактивации, `logout-all`,
-  сброса и смены пароля (`PushRevoke*Handler`).
+  сброса и смены пароля (`PushRevoke*Handler`). Иконка уведомления — подписанный
+  same-origin аватар актора; без фото/при маске — логотип Nodus (#1325).
   Эндпоинты: `/api/v1/notifications/push/{vapid-key,subscriptions,subscriptions/:id}`.
 
 ## Механика

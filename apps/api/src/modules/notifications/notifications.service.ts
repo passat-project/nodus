@@ -6,6 +6,7 @@ import type {
   NotificationPage,
   NotificationSettings,
   NotificationSummary,
+  UserRef,
 } from '@nodus/contracts';
 import { NOTIFICATION_EVENTS } from '@nodus/contracts';
 
@@ -289,5 +290,12 @@ export class NotificationsService {
   async actorName(userId: string): Promise<string | null> {
     const [ref] = await this.userProfiles.findRefs([userId]);
     return ref?.displayName ?? null;
+  }
+
+  /** Актор с подписанным аватаром (#1325): Web Push показывает фото
+   *  отправителя; null — системное событие/сотрудник не найден. */
+  async actorRef(userId: string): Promise<UserRef | null> {
+    const [ref] = await this.userProfiles.findRefs([userId]);
+    return ref ?? null;
   }
 }

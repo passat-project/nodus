@@ -247,3 +247,35 @@ describe('NotificationsService.shouldDeliver: DND (#1142)', () => {
     expect(flags).toEqual([false, true]);
   });
 });
+
+describe('NotificationsService.actorRef (#1325)', () => {
+  it('возвращает подписанный аватар актора для Web Push', async () => {
+    const ref = {
+      id: 'actor-1',
+      displayName: 'Анна Соколова',
+      avatarUrl: '/api/v1/files/avatar-1/content?sig=abc',
+    };
+    const userProfiles = { findRefs: vi.fn(async () => [ref]) };
+    const service = new NotificationsService(
+      {} as never,
+      {} as never,
+      {} as never,
+      userProfiles as never,
+      {} as never,
+    );
+    await expect(service.actorRef('actor-1')).resolves.toEqual(ref);
+    expect(userProfiles.findRefs).toHaveBeenCalledWith(['actor-1']);
+  });
+
+  it('системное событие без сотрудника — null', async () => {
+    const userProfiles = { findRefs: vi.fn(async () => []) };
+    const service = new NotificationsService(
+      {} as never,
+      {} as never,
+      {} as never,
+      userProfiles as never,
+      {} as never,
+    );
+    await expect(service.actorRef('missing')).resolves.toBeNull();
+  });
+});

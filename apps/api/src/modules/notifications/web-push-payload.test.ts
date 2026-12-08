@@ -138,6 +138,50 @@ describe('buildNotificationPath и buildDeclarativePushPayload', () => {
     expect(payload.notification.app_badge).toBe('5');
   });
 
+  it('иконка — аватар отправителя с фолбэком на логотип и без внешних URL (#1325)', () => {
+    const base = {
+      row: {
+        id: 'n-icon',
+        priority: 'high',
+        kind: 'chat.mention',
+        source_type: 'chat',
+        source_id: 'c-1',
+        conversation_id: 'c-1',
+        conversation_title: 'Проект',
+        thread_root_id: null,
+        preview: 'текст',
+        urgent_text: null,
+      },
+      actorName: 'Анна',
+      badgeCount: 1,
+      publicOrigin: 'https://nodus.by',
+    } as const;
+
+    expect(
+      buildDeclarativePushPayload({
+        ...base,
+        actorAvatarUrl: '/api/v1/files/avatar-1/content?sig=abc',
+      }).notification.icon,
+    ).toBe('https://nodus.by/api/v1/files/avatar-1/content?sig=abc');
+
+    expect(buildDeclarativePushPayload({ ...base, actorAvatarUrl: null }).notification.icon).toBe(
+      'https://nodus.by/icons/icon-192.png',
+    );
+    expect(
+      buildDeclarativePushPayload({
+        ...base,
+        actorAvatarUrl: 'https://evil.example/photo.png',
+      }).notification.icon,
+    ).toBe('https://nodus.by/icons/icon-192.png');
+    expect(
+      buildDeclarativePushPayload({
+        ...base,
+        actorAvatarUrl: '/api/v1/files/avatar-1/content?sig=abc',
+        masked: true,
+      }).notification.icon,
+    ).toBe('https://nodus.by/icons/icon-192.png');
+  });
+
   it('при masked=true скрывает тему, название беседы, автора и текст на экране блокировки', () => {
     const letterPush = buildDeclarativePushPayload({
       row: {

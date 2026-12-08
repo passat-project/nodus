@@ -8,6 +8,7 @@ import { initPreloadErrorReload } from './app/chunk-reload.js';
 import { getApiMockConfig } from './shared/api/api-mock-config.js';
 import { isDesktopShell } from './shared/desktop/desktop-bridge.js';
 import { initPwaInstallListeners } from './shared/lib/pwa-install.js';
+import { registerPwaServiceWorker } from './shared/lib/pwa-service-worker.js';
 
 // Старая вкладка сломалась после пересборки (#1038 — расширение guard'а
 // роутера #88 на ВСЕ dynamic import'ы): Vite эмитит `vite:preloadError`
@@ -44,22 +45,6 @@ async function unregisterMockWorkerOnly(): Promise<void> {
   } catch {
     /* игнорируем среды без прав на ServiceWorker */
   }
-}
-
-/**
- * Регистрирует минимальный PWA Service Worker (`/sw.js`) только в production
- * non-mock сборке вне десктопной оболочки Tauri (#1283).
- */
-function registerPwaServiceWorker(): void {
-  if (!import.meta.env.PROD || getApiMockConfig().enabled || isDesktopShell()) return;
-  if (!('serviceWorker' in navigator)) return;
-  window.addEventListener(
-    'load',
-    () => {
-      void navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => undefined);
-    },
-    { once: true },
-  );
 }
 
 /** MSW (ADR-0001, #48): воркер стартует ДО рендера, только если есть

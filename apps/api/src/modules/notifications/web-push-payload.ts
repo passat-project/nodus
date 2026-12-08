@@ -137,6 +137,20 @@ function resolveNavigateUrl(path: string, publicOrigin?: string): string {
   }
 }
 
+/** Иконка уведомления (#1325): только same-origin путь аватара, иначе логотип.
+ *  Внешние URL/`javascript:`/`blob:` в `showNotification(icon)` не пускаем. */
+function resolveIconUrl(actorAvatarUrl: string | null | undefined, publicOrigin?: string): string {
+  const fallback = '/icons/icon-192.png';
+  if (!actorAvatarUrl) return resolveNavigateUrl(fallback, publicOrigin);
+  const safePath =
+    actorAvatarUrl.startsWith('/') &&
+    !actorAvatarUrl.startsWith('//') &&
+    !actorAvatarUrl.startsWith('/\\')
+      ? actorAvatarUrl
+      : fallback;
+  return resolveNavigateUrl(safePath, publicOrigin);
+}
+
 /** Очищает и обрезает превью уведомления до безопасной длины экрана блокировки. */
 function cleanBodyText(raw: string | null): string {
   if (!raw) return '';
@@ -160,6 +174,8 @@ export interface DeclarativePushPayload {
   notification: {
     title: string;
     body: string;
+    /** Иконка-аватар отправителя или логотип Nodus (#1325). */
+    icon: string;
     lang: 'ru';
     dir: 'ltr';
     navigate: string;
@@ -199,14 +215,17 @@ export function buildDeclarativePushPayload(params: {
     | 'urgent_text'
   >;
   actorName: string | null;
+  /** Подписанный same-origin avatar автора (#1325); null — системное событие. */
+  actorAvatarUrl?: string | null;
   badgeCount: number;
   publicOrigin?: string;
   /** Скрыть содержимое уведомления (конфиденциальное письмо / секретный проект). */
   masked?: boolean;
 }): DeclarativePushPayload {
-  const { row, actorName, badgeCount, publicOrigin, masked = false } = params;
+  const { row, actorName, actorAvatarUrl, badgeCount, publicOrigin, masked = false } = params;
   const path = buildNotificationPath(row);
   const safeBadge = Math.max(0, Math.round(badgeCount));
+  const icon = resolveIconUrl(masked ? null : actorAvatarUrl, publicOrigin);
 
   let title: string;
   let body: string;
@@ -246,6 +265,7 @@ export function buildDeclarativePushPayload(params: {
     notification: {
       title,
       body,
+      icon,
       lang: 'ru',
       dir: 'ltr',
       navigate: resolveNavigateUrl(path, publicOrigin),

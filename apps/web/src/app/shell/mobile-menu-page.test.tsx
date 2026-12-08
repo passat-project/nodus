@@ -10,6 +10,7 @@ const mockToggleTheme = vi.fn();
 const mockSetAssistantOpen = vi.fn();
 const mockTriggerInstall = vi.fn().mockResolvedValue('accepted');
 const mockShowWhatsNew = vi.fn();
+const mockRefreshPwa = vi.fn();
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => mockNavigate,
@@ -17,6 +18,7 @@ vi.mock('@tanstack/react-router', () => ({
 
 vi.mock('../../shared/lib/pwa-install.js', () => ({
   isIosDevice: () => false,
+  isStandalonePwa: () => true,
   usePwaInstallStore: (
     sel: (s: {
       deferredPrompt: object;
@@ -29,6 +31,10 @@ vi.mock('../../shared/lib/pwa-install.js', () => ({
       isInstalled: false,
       triggerInstall: mockTriggerInstall,
     }),
+}));
+
+vi.mock('../../shared/lib/pwa-service-worker.js', () => ({
+  refreshPwa: () => mockRefreshPwa(),
 }));
 
 vi.mock('../../features/whats-new/model/releases.js', () => ({
@@ -110,6 +116,7 @@ describe('MobileMenuPage', () => {
     mockLogout.mockReset();
     mockToggleTheme.mockReset();
     mockSetAssistantOpen.mockReset();
+    mockRefreshPwa.mockReset();
   });
 
   it('открывает профиль и вторичные модули (без дублей Проектов и ИИ), переключает тему и вызывает logout', () => {
@@ -144,6 +151,9 @@ describe('MobileMenuPage', () => {
 
     fireEvent.click(screen.getByText(ui.mobile.menu.installApp));
     expect(mockTriggerInstall).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByText(ui.mobile.menu.updateApp));
+    expect(mockRefreshPwa).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByText(ui.mobile.menu.logout));
     expect(mockLogout).toHaveBeenCalledTimes(1);

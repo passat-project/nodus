@@ -42,12 +42,31 @@ function resolveSafeTargetUrl(rawUrl) {
   }
 }
 
+/**
+ * Иконка уведомления (#1325): только same-origin URL (аватар отправителя
+ * или логотип Nodus). Внешние домены, `javascript:` и `blob:` — логотип.
+ */
+function resolveSafeIconUrl(rawUrl) {
+  const fallback = new URL('/icons/icon-192.png', self.location.origin).href;
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0) return fallback;
+  try {
+    const target = new URL(rawUrl, self.location.origin);
+    if (target.origin !== self.location.origin || target.protocol !== self.location.protocol) {
+      return fallback;
+    }
+    return target.href;
+  } catch {
+    return fallback;
+  }
+}
+
 /** Разбирает входящий Declarative Web Push или плоский JSON с безопасным фолбэком. */
 function parsePushPayload(event) {
   const fallback = {
     title: 'Nodus',
     body: 'Новое уведомление',
     url: '/home',
+    icon: '/icons/icon-192.png',
     tag: undefined,
     renotify: false,
     silent: false,
@@ -69,6 +88,7 @@ function parsePushPayload(event) {
           ? notif.navigate
           : fallback.url;
     const tag = typeof notif.tag === 'string' && notif.tag ? notif.tag : undefined;
+    const icon = resolveSafeIconUrl(typeof notif.icon === 'string' ? notif.icon : fallback.icon);
     const badgeRaw =
       typeof data.badge === 'number'
         ? data.badge
@@ -79,6 +99,7 @@ function parsePushPayload(event) {
       title,
       body,
       url,
+      icon,
       tag,
       renotify: Boolean(data.renotify),
       silent: Boolean(notif.silent),
@@ -97,6 +118,7 @@ self.addEventListener('push', (event) => {
   // а `icon` опускаем — иначе WebAPK дублирует логотип Nodus и слева, и справа в шторке.
   const showPromise = self.registration.showNotification(parsed.title, {
     body: parsed.body,
+    icon: parsed.icon,
     badge: '/icons/badge-96.png',
     lang: 'ru',
     dir: 'ltr',

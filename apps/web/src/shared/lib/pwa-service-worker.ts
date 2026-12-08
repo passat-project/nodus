@@ -1,0 +1,98 @@
+import { getApiMockConfig } from '../api/api-mock-config.js';
+import { isDesktopShell } from '../desktop/desktop-bridge.js';
+
+/** Обновление SW не чаще раза в 5 минут при возврате в приложение (#1325). */
+const UPDATE_THROTTLE_MS = 5 * 60 * 1000;
+/** Сколько ждать активации нового SW перед перезагрузкой. */
+const REFRESH_TIMEOUT_MS = 3_000;
+
+let registration: ServiceWorkerRegistration | null = null;
+let lastUpdateAt = 0;
+
+/** Только для тестов: сбросить сохранённую регистрацию и троттлинг. */
+export function resetPwaServiceWorkerForTests(): void {
+  registration = null;
+  lastUpdateAt = 0;
+}
+
+/**
+ * Регистрирует PWA Service Worker `/sw.js` (#1283) с обходом HTTP-кэша и
+ * проверкой обновлений при возврате в приложение (#1325): кэширующий прокси
+ * не должен задерживать новую версию SW.
+ */
+export function registerPwaServiceWorker(): void {
+  if (!import.meta.env.PROD || getApiMockConfig().enabled || isDesktopShell()) return;
+  if (!('serviceWorker' in navigator)) return;
+
+  window.addEventListener(
+    'load',
+    () => {
+      void navigator.serviceWorker
+        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+        .then((reg) => {
+          registration = reg;
+        })
+        .catch(() => undefined);
+    },
+    { once: true },
+  );
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    const now = Date.now();
+    if (now - lastUpdateAt < UPDATE_THROTTLE_MS) return;
+    lastUpdateAt = now;
+    void currentRegistration().then((reg) => reg?.update().catch(() => undefined));
+  });
+}
+
+/** Текущая регистрация SW (сохранённая при регистрации или найденная по scope). */
+async function currentRegistration(): Promise<ServiceWorkerRegistration | null> {
+  if (!('serviceWorker' in navigator)) return null;
+  if (registration) return registration;
+  try {
+    registration = (await navigator.serviceWorker.getRegistration('/')) ?? null;
+  } catch {
+    registration = null;
+  }
+  return registration;
+}
+
+/**
+ * Ручное обновление установленного PWA (#1325): проверить SW, дождаться
+ * активации новой версии (с таймаутом) и перезагрузить страницу. Без SW —
+ * обычная перезагрузка.
+ */
+export async function refreshPwa(): Promise<void> {
+  const reg = await currentRegistration();
+  if (reg) {
+    try {
+      await reg.update();
+      // Нет нового воркера — сразу перезагружаем; иначе ждём активации.
+      if (!reg.waiting && !reg.installing) {
+        window.location.reload();
+        return;
+      }
+      reg.waiting?.postMessage({ type: 'SKIP_WAITING' });
+      await waitForController();
+    } catch {
+      // Сеть/браузер не дали обновить SW — перезагрузка всё равно подтянет HTML.
+    }
+  }
+  window.location.reload();
+}
+
+function waitForController(): Promise<void> {
+  if (!('serviceWorker' in navigator)) return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      navigator.serviceWorker.removeEventListener('controllerchange', finish);
+      resolve();
+    };
+    navigator.serviceWorker.addEventListener('controllerchange', finish, { once: true });
+    setTimeout(finish, REFRESH_TIMEOUT_MS);
+  });
+}

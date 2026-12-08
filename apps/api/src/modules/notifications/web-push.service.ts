@@ -239,9 +239,9 @@ export class WebPushService {
     const subscriptions = await this.pushRepo.listByUserId(row.user_id);
     if (subscriptions.length === 0) return;
 
-    const [summary, actorName, masked] = await Promise.all([
+    const [summary, actor, masked] = await Promise.all([
       this.notificationsService.summary(row.user_id),
-      row.actor_id ? this.notificationsService.actorName(row.actor_id) : Promise.resolve(null),
+      row.actor_id ? this.notificationsService.actorRef(row.actor_id) : Promise.resolve(null),
       // Fail-closed (ADR-0064): если сервис приватности не внедрён, содержимое маскируется.
       this.privacy ? this.privacy.shouldMask(row) : Promise.resolve(true),
     ]);
@@ -249,7 +249,8 @@ export class WebPushService {
     const payloadJson = JSON.stringify(
       buildDeclarativePushPayload({
         row,
-        actorName,
+        actorName: actor?.displayName ?? null,
+        actorAvatarUrl: actor?.avatarUrl ?? null,
         badgeCount: summary.attention,
         publicOrigin: this.config.publicOrigin,
         masked,
