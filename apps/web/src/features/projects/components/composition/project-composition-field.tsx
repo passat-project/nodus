@@ -36,6 +36,9 @@ import { CompositionWorksStep, useCompositionWorksPreview } from './composition-
 
 const c = ui.projectScheme.forms.composition;
 
+/** Стабильная пустая ссылка для `existingNodes`, чтобы не дёргать `useMemo` и debounce предпросмотра на каждый рендер. */
+const EMPTY_NODES: readonly ProjectNode[] = [];
+
 /**
  * Элемент формы «Состав проекта» (#468 п.6, #38 п.16):
  * объединяет шаг выбора по дереву типа, предпросмотр разросшегося дерева
@@ -44,7 +47,7 @@ const c = ui.projectScheme.forms.composition;
  */
 export function ProjectCompositionField({
   folderTree,
-  existingNodes = [],
+  existingNodes = EMPTY_NODES,
   disabled = false,
   selection: controlledSelection,
   onSelectionChange,
