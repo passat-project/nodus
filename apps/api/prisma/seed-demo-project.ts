@@ -1,4 +1,7 @@
+import { randomUUID } from 'node:crypto';
+
 import { Prisma, type PrismaClient } from '../src/generated/prisma/client.js';
+import { ensureProjectWorkflowCopy } from './seed-project-workflow.js';
 
 /**
  * Посев канала новостей компании, палитры «Марки», глобальной переменной,
@@ -162,33 +165,39 @@ export async function seedNewsChannelAndDemoProject(
     });
   }
 
-  // Стартовый демо-проект «Пассат» при пустой таблице проектов.
+  // Стартовый демо-проект «Пассат» при пустой таблице проектов (со своей копией маршрута, ADR-0065).
   const projectCount = await prisma.project.count();
   const contractType = await prisma.projectType.findUnique({
     where: { id: '11111111-1111-4111-8111-111111111111' },
-    select: { id: true, workflowId: true },
+    select: { id: true, workflowId: true, folderTreeJson: true, schemeJson: true },
   });
-  const contractInitialStage = contractType
-    ? await prisma.workflowStage.findFirst({
-        where: { workflowId: contractType.workflowId, isInitial: true },
-        select: { id: true, systemState: true },
-      })
-    : null;
-  if (projectCount === 0 && contractType && contractInitialStage) {
-    await prisma.project.create({
-      data: {
-        name: 'Демо-договор «Пассат»',
-        typeId: contractType.id,
-        workflowId: contractType.workflowId,
-        stageId: contractInitialStage.id,
-        systemState: contractInitialStage.systemState,
-        managerId: adminId,
-        creatorId: adminId,
-        visibility: 'open',
-        customFields: {
-          '4b91bbe0-2d81-5ba2-8c51-93beb41da2cf': 'ПР-2026-01',
-        } as unknown as Prisma.InputJsonValue,
-      },
-    });
+  if (projectCount === 0 && contractType) {
+    const projectId = randomUUID();
+    const copied = await ensureProjectWorkflowCopy(
+      prisma,
+      projectId,
+      contractType.workflowId,
+      adminId,
+    );
+    if (copied) {
+      await prisma.project.create({
+        data: {
+          id: projectId,
+          name: 'Демо-договор «Пассат»',
+          typeId: contractType.id,
+          workflowId: copied.workflowId,
+          stageId: copied.initialStageId,
+          systemState: copied.systemState,
+          folderTreeJson: (contractType.folderTreeJson ?? []) as Prisma.InputJsonValue,
+          schemeJson: (contractType.schemeJson ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+          managerId: adminId,
+          creatorId: adminId,
+          visibility: 'open',
+          customFields: {
+            '4b91bbe0-2d81-5ba2-8c51-93beb41da2cf': 'ПР-2026-01',
+          } as unknown as Prisma.InputJsonValue,
+        },
+      });
+    }
   }
 }
