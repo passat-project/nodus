@@ -63,7 +63,7 @@ test('resolveServiceRefs: infra — content-hash, портал и старый k
   assert.equal(refs.gateway, 'ghcr.io/passat-project/nodus-gateway:0.25.0');
 });
 
-test('resolveInfraTags: оба infra-образа считаются из тега, .env только сверяется (#1324)', () => {
+test('resolveInfraTags: обычная выкатка перезаписывает .env, --current сверяет (#1324)', () => {
   const tags = resolveInfraTags({
     repoDir,
     tag: 'HEAD',
@@ -74,15 +74,25 @@ test('resolveInfraTags: оба infra-образа считаются из тег
   assert.match(tags.ocr, /^infra-[0-9a-f]{24}$/);
   assert.notEqual(tags.postgres, tags.ocr);
 
+  // Новая версия с изменившимся infra: старый тег в .env не блокирует выкатку.
   assert.deepEqual(
     resolveInfraTags({
       repoDir,
       tag: 'HEAD',
       images: ['postgres', 'ocr'],
-      env: {
-        NODUS_POSTGRES_TAG: tags.postgres,
-        NODUS_OCR_TAG: tags.ocr,
-      },
+      env: { NODUS_POSTGRES_TAG: 'infra-000000000000000000000000' },
+    }),
+    tags,
+  );
+
+  // --current: пустое значение = ещё не записано; расхождение — стоп.
+  assert.deepEqual(
+    resolveInfraTags({
+      repoDir,
+      tag: 'HEAD',
+      images: ['postgres', 'ocr'],
+      env: { NODUS_POSTGRES_TAG: '', NODUS_OCR_TAG: tags.ocr },
+      current: true,
     }),
     tags,
   );
@@ -93,6 +103,7 @@ test('resolveInfraTags: оба infra-образа считаются из тег
         tag: 'HEAD',
         images: ['postgres'],
         env: { NODUS_POSTGRES_TAG: 'infra-000000000000000000000000' },
+        current: true,
       }),
     /расходится с content-hash/,
   );

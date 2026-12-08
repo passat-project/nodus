@@ -108,6 +108,7 @@ function deploy({
     tag,
     images: infraImages,
     env,
+    current: current === true,
   });
   const deployServices = resolveServiceRefs({ registry, target, services, infraTags });
   const composeArgs = buildComposeArgs({ prodDir: prod, kitDir, profiles });

@@ -9,7 +9,7 @@ import { imageLabel, repoDigests } from './prod-deploy-io.mjs';
 // content-hash теги инфраструктуры, проверка labels образов, запись `.env`,
 // digest-пины kit. Чистые функции — в prod-deploy.mjs.
 
-export function resolveInfraTags({ repoDir, tag, images, env }) {
+export function resolveInfraTags({ repoDir, tag, images, env, current = false }) {
   const out = {};
   for (const image of images) {
     const tagVar = `NODUS_${image.toUpperCase()}_TAG`;
@@ -26,12 +26,16 @@ export function resolveInfraTags({ repoDir, tag, images, env }) {
         { cause: error },
       );
     }
-    // `--current`: якорь — git-tree тега, а не значение из .env. Иначе проверка
-    // contentHash вырождается в «label = имя тега», и подмена .env проходит.
-    if (env[tagVar] !== undefined && String(env[tagVar]).trim() !== computed) {
-      throw new Error(
-        `в .env ${tagVar} «${env[tagVar]}» расходится с content-hash тега ${tag} «${computed}» — выкатка остановлена`,
-      );
+    // В обычной выкатке `.env` — «что было», его перезаписываем из тега.
+    // В `--current` сверяем: якорь — git-tree, а не значение из `.env`;
+    // пустое значение = тег ещё не записан (первый запуск на сервере).
+    if (current) {
+      const envValue = String(env[tagVar] ?? '').trim();
+      if (envValue !== '' && envValue !== computed) {
+        throw new Error(
+          `в .env ${tagVar} «${envValue}» расходится с content-hash тега ${tag} «${computed}» — выкатка остановлена`,
+        );
+      }
     }
     out[image] = computed;
   }
