@@ -9,14 +9,13 @@ import type { DepartmentCardHead } from '../lib/department-card-stats.js';
 
 /**
  * Строка руководителя карточки (#1287): аватар по центру объединённого блока
- * «ФИО + должность». Имя и должность — до двух строк естественно; если оба
- * влезли в одну, пустой строки между ними нет. Блок центрируется в общей зоне
+ * «ФИО + должность». Имя и должность — без лимита строк; если оба влезли в
+ * одну, пустой строки между ними нет. Блок центрируется в общей зоне
  * (`--structure-head-min-h`), поэтому у соседних карточек аватарки, статистика
  * и футер стоят на одних линиях.
  *
- * Чип команды — ровно справа от имени: одна строка — на её линии, две строки —
- * по центру между ними. Для этого ширина имени измеряется по самой широкой
- * строке, а не растягивается до края колонки.
+ * Чип команды — ровно справа от имени, по центру его строк. Для этого ширина
+ * имени измеряется по самой широкой строке, а не растягивается до края.
  */
 export function StructureNodeHead({
   head,
@@ -93,7 +92,7 @@ export function StructureNodeHead({
                 maxWidth: 'calc(100% - 47px)',
               }}
               className={cn(
-                'line-clamp-2 min-w-0 text-balance text-sm',
+                'min-w-0 text-balance text-sm',
                 head ? 'text-foreground' : 'text-muted-foreground',
               )}
             >
@@ -113,7 +112,7 @@ export function StructureNodeHead({
           {head?.positionName ? (
             <span
               data-head-position
-              className="line-clamp-2 min-w-0 break-words text-label-sm text-muted-foreground"
+              className="min-w-0 break-words text-label-sm text-muted-foreground"
               title={head.positionName}
             >
               {head.positionName}

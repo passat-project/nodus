@@ -6,9 +6,9 @@ import { ui } from '@nodus/contracts';
 import { StructureNodeHead } from './structure-node-head.js';
 
 /**
- * Строка руководителя (#1287): имя и должность — до двух строк естественно,
- * блок центрируется в глобальной зоне; чип справа от имени (одна строка) или
- * между строк (две). Fallback — одной строкой, если влезает.
+ * Строка руководителя (#1287): имя и должность — без лимита строк, блок
+ * центрируется в глобальной зоне; чип справа от имени, по центру его строк.
+ * Fallback — одной строкой, если влезает.
  */
 
 const head = {
@@ -31,14 +31,14 @@ function fakeRange(widths: number[]) {
 }
 
 describe('StructureNodeHead (#1287)', () => {
-  it('имя и должность — до двух строк, чип справа от имени; блок в зоне', () => {
+  it('имя и должность — без лимита строк, чип справа от имени; блок в зоне', () => {
     const { container } = render(<StructureNodeHead head={head} teamCount={4} />);
     const name = screen.getByText(head.name);
     const count = screen.getByTitle(ui.employees.teamCount);
     const position = screen.getByText(head.positionName);
     const block = container.querySelector('[data-structure-field="head"]') as HTMLElement;
-    expect(name.className).toContain('line-clamp-2');
-    expect(position.className).toContain('line-clamp-2');
+    expect(name.className).not.toContain('line-clamp-2');
+    expect(position.className).not.toContain('line-clamp-2');
     expect(count.previousElementSibling).toBe(name);
     expect(count.parentElement?.className).toContain('items-center');
     expect(block.style.minHeight).toContain('--structure-head-min-h');
@@ -56,7 +56,7 @@ describe('StructureNodeHead (#1287)', () => {
   it('fallback — одной строкой, с чипом', () => {
     render(<StructureNodeHead head={null} teamCount={7} />);
     const fallback = screen.getByText(ui.employees.noHead);
-    expect(fallback.className).toContain('line-clamp-2');
+    expect(fallback.className).not.toContain('line-clamp-2');
     expect(fallback.className).toContain('text-muted-foreground');
     expect(screen.getByTitle(ui.employees.teamCount).previousElementSibling).toBe(fallback);
   });

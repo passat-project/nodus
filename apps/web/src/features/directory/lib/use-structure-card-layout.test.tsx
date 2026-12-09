@@ -97,6 +97,16 @@ describe('useStructureCardLayout (#1287)', () => {
     });
   });
 
+  it('многострочные значения: общая зона и высота по самой высокой', async () => {
+    render(<Harness roots={{ id: 1 }} titleHeight={110} headHeight={190} cardHeight={400} />);
+    await waitFor(() => {
+      const out = screen.getByTestId('out');
+      expect(out.dataset.name).toBe('110px');
+      expect(out.dataset.head).toBe('190px');
+      expect(out.dataset.height).toBe('400');
+    });
+  });
+
   it('при смене данных пересчитывает строки и высоту заново', async () => {
     const { rerender } = render(
       <Harness roots={{ id: 1 }} titleHeight={48} headHeight={84} cardHeight={242} />,
