@@ -2,9 +2,11 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@nodus/contracts';
 
+import { usersListKey } from '../api/users-list.js';
+import { useAuthStore } from '../auth-store.js';
 import { chatKeys } from './chat-keys.js';
 
 import { useSendChatMessage } from './send-message.js';
@@ -13,8 +15,9 @@ import { useSendChatMessage } from './send-message.js';
  * Идемпотентность отправки (#48): ключ = temp id оптимистичной записи.
  * Повтор ТОГО ЖЕ логического сообщения (двойной клик/ретрай после потери
  * ответа) шлёт ОДИНАКОВЫЙ Idempotency-Key — сервер сведёт повторы в одну
- * строку (client_message_id), а не задвоит. Гербетика: env-флаг выключен —
- * тесты живут в «живой» ветке (без мок-таймера read-receipt).
+ * строку (client_message_id), а не задвоит. Герметика: в режиме test
+ * `VITE_API_MOCK` статически вшит как `'false'` (`vite.config.ts`) — тесты
+ * живут в «живой» ветке (без мок-таймера read-receipt).
  *
  * #1048: мутации доводятся до settlement ДО конца теста. Иначе отложенный
  * notifyManager TanStack срабатывает после сноса jsdom и падает с
@@ -23,20 +26,24 @@ import { useSendChatMessage } from './send-message.js';
 
 const CONV = '11111111-1111-4111-8111-111111111111';
 
+/** Реестр клиентов Query текущего теста для гарантированной очистки в afterEach. */
 const clients: QueryClient[] = [];
 
+/** Создаёт изолированный QueryClient без автоповторов и регистрирует его для очистки. */
 function makeClient(): QueryClient {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   clients.push(client);
   return client;
 }
 
+/** Возвращает React-обёртку с QueryClientProvider для renderHook. */
 function makeWrapper(client: QueryClient) {
   return function Wrapper({ children }: { children: ReactNode }) {
     return createElement(QueryClientProvider, { client }, children);
   };
 }
 
+/** Стаб глобального fetch: фиксирует Idempotency-Key всех POST-запросов. */
 function stubPostFetch(keys: string[]) {
   vi.stubGlobal(
     'fetch',
@@ -51,18 +58,30 @@ function stubPostFetch(keys: string[]) {
   );
 }
 
-beforeEach(() => {
-  vi.stubEnv('VITE_API_MOCK', 'false');
-});
+/** Дожидается завершения всех активных мутаций в клиенте и сброса флага isPending хука. */
+async function waitForMutationsSettled(
+  client: QueryClient,
+  result: { current: { isPending: boolean } },
+): Promise<void> {
+  await waitFor(
+    () => {
+      expect(client.isMutating()).toBe(0);
+      expect(result.current.isPending).toBe(false);
+    },
+    { timeout: 5_000 },
+  );
+}
 
+/** Очистка окружения после теста: размонтируем хуки, чистим кэш Query, стор
+ *  авторизации и глобальные стабы, затем сливаем ровно один макротакт —
+ *  `notifyManager` (`systemSetTimeoutZero`) ставит батчи в `setTimeout(0)`,
+ *  который не отменяется `cleanup()` и `client.clear()`. */
 afterEach(async () => {
   cleanup();
   for (const client of clients.splice(0)) client.clear();
+  useAuthStore.setState({ status: 'unknown', accessToken: null, user: null });
   vi.unstubAllGlobals();
-  // #1047: notifyManager TanStack шлёт батч отдельным таймером; даём ему
-  // сработать, пока jsdom ещё жив, иначе React после сноса окружения падает
-  // `window is not defined` (uncaught, роняет весь прогон).
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
 });
 
 describe('useSendChatMessage — идемпотентность отправки (#48)', () => {
@@ -89,7 +108,7 @@ describe('useSendChatMessage — идемпотентность отправки
     expect(keys[1]).toBe('temp-one');
 
     // Обе мутации завершились до сноса окружения (#1048).
-    await waitFor(() => expect(result.current.isPending).toBe(false));
+    await waitForMutationsSettled(client, result);
   });
 
   it('mutate без явного temp id генерирует ключ сам: разные сообщения — разные ключи', async () => {
@@ -114,7 +133,7 @@ describe('useSendChatMessage — идемпотентность отправки
     expect(keys[1]).toBeTruthy();
     expect(keys[0]).not.toBe(keys[1]);
 
-    await waitFor(() => expect(result.current.isPending).toBe(false));
+    await waitForMutationsSettled(client, result);
   });
 });
 
@@ -125,34 +144,38 @@ describe('useSendChatMessage — идемпотентность отправки
 describe('useSendChatMessage — аватар темпа из справочника (#1021)', () => {
   const ME = '11111111-1111-4111-8111-111111111111';
 
-  /** POST-заглушка с управляемым ответом: темп живёт в кэше до settlement —
-   *  успеваем прочитать его waitFor'ом, затем отпускаем запрос и ждём
-   *  завершения мутации до сноса jsdom (#1048). */
+  /** POST-заглушка с управляемым ответом без гонки с `tempInCache()`:
+   *  если `settle()` вызван раньше прихода `fetch` (после `onMutate`, до
+   *  `mutationFn`), флаг `released` мгновенно резолвит будущий запрос, не
+   *  оставляя висящий промис до сноса jsdom (#1048). */
   function stubDelayedPost(): () => Promise<void> {
+    let released = false;
     const releases: (() => void)[] = [];
+    const makeResponse = () =>
+      new Response(JSON.stringify({ items: [], nextCursor: null }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+
     vi.stubGlobal(
       'fetch',
-      vi.fn(
-        () =>
-          new Promise<Response>((resolve) => {
-            releases.push(() =>
-              resolve(
-                new Response(JSON.stringify({ items: [], nextCursor: null }), {
-                  status: 200,
-                  headers: { 'content-type': 'application/json' },
-                }),
-              ),
-            );
-          }),
-      ),
+      vi.fn(() => {
+        if (released) return Promise.resolve(makeResponse());
+        return new Promise<Response>((resolve) => {
+          releases.push(() => resolve(makeResponse()));
+        });
+      }),
     );
+
     return async () => {
+      released = true;
       await act(async () => {
         for (const release of releases.splice(0)) release();
       });
     };
   }
 
+  /** Ждёт появления оптимистичного temp-сообщения в кэше ленты по предикату. */
   async function tempInCache(
     client: QueryClient,
     match: (m: ChatMessage) => boolean,
@@ -168,8 +191,6 @@ describe('useSendChatMessage — аватар темпа из справочни
 
   it('аватар текущего пользователя попадает в автор темпа', async () => {
     const settle = stubDelayedPost();
-    const { useAuthStore } = await import('../auth-store.js');
-    const { usersListKey } = await import('../api/users-list.js');
     useAuthStore.setState({
       status: 'authenticated',
       accessToken: 'test',
@@ -193,11 +214,11 @@ describe('useSendChatMessage — аватар темпа из справочни
     expect(temp?.author.id).toBe(ME);
 
     await settle();
+    await waitForMutationsSettled(client, result);
   });
 
   it('холодный вход без справочника: берёт avatarUrl текущего пользователя из auth-store (#1299)', async () => {
     const settle = stubDelayedPost();
-    const { useAuthStore } = await import('../auth-store.js');
     useAuthStore.setState({
       status: 'authenticated',
       accessToken: 'test',
@@ -222,11 +243,11 @@ describe('useSendChatMessage — аватар темпа из справочни
     expect(temp?.author.id).toBe(ME);
 
     await settle();
+    await waitForMutationsSettled(client, result);
   });
 
   it('кэш справочника пуст (холодный вход) — avatarUrl null, как раньше', async () => {
     const settle = stubDelayedPost();
-    const { useAuthStore } = await import('../auth-store.js');
     useAuthStore.setState({
       status: 'authenticated',
       accessToken: 'test',
@@ -245,5 +266,6 @@ describe('useSendChatMessage — аватар темпа из справочни
     expect(temp?.author.id).toBe(ME);
 
     await settle();
+    await waitForMutationsSettled(client, result);
   });
 });
