@@ -41,6 +41,7 @@ function valueKindOf(
 ): ListIndicatorValueKind {
   if (ind.kind === 'pointer') {
     const extract = ind.source.extract;
+    if (extract.kind === 'deadline') return 'datetime';
     if (extract.kind === 'field') {
       const cf = cfDefs.get(extract.fieldId);
       return cfTypeToValueKind(cf?.type);
@@ -78,6 +79,8 @@ function cfTypeToValueKind(
       return 'money';
     case 'bool':
       return 'boolean';
+    case 'datetime':
+      return 'datetime';
     default:
       return 'text';
   }

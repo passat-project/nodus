@@ -7,10 +7,14 @@ import type {
   RegistryRow,
   TaskListItem,
 } from '@nodus/contracts';
-import { companyDate, customFieldIdOfKey, DEFAULT_COMPANY_TIMEZONE } from '@nodus/contracts';
+import {
+  customFieldIdOfKey,
+  DEFAULT_COMPANY_TIMEZONE,
+  isoValueToCompanyDay,
+} from '@nodus/contracts';
 
 import { useAuthStore } from '../../auth-store.js';
-import type { ListRowValueExtractor } from './list-ext-query.js';
+import type { ListFieldDefLookup, ListRowValueExtractor } from './list-ext-query.js';
 
 /**
  * Сырые значения полей строк (#435) — клиентское зеркало серверных выражений
@@ -21,18 +25,37 @@ import type { ListRowValueExtractor } from './list-ext-query.js';
  * uuid — как есть).
  */
 
-/** День компании для момента — тот же `to_char(AT TIME ZONE …)`, что в
- *  `groupKeySql` на сервере (#1337): пояс — из карточки пользователя,
- *  по умолчанию пояс компании. */
+/** Регулярка ISO-момента с датой, временем и смещением (зеркало серверного гарда). */
+const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:?\d{2})$/;
+
+/** День компании для момента — клиентское зеркало `to_char(AT TIME ZONE …)` из
+ *  `groupKeySql` (#1337): пояс берётся из auth-стора (устойчиво к мокам без `getState`),
+ *  фолбэк — пояс компании; пустые и невалидные строки возвращают `null`. */
 const companyDayOf = (iso: string | null | undefined): string | null => {
   if (!iso) return null;
-  const tz = useAuthStore.getState().user?.companyTimezone ?? DEFAULT_COMPANY_TIMEZONE;
-  return companyDate(new Date(iso), tz);
+  const tz = useAuthStore.getState?.()?.user?.companyTimezone?.trim() || DEFAULT_COMPANY_TIMEZONE;
+  return isoValueToCompanyDay(iso, tz);
 };
 
+/** Ищет определение атрибута по id в массиве или Map. */
+function findCustomFieldDef(
+  definitions: ListFieldDefLookup | undefined,
+  id: string,
+): Pick<CustomFieldDefinition, 'id' | 'type'> | undefined {
+  if (!definitions) return undefined;
+  if ('get' in definitions && typeof definitions.get === 'function') {
+    return definitions.get(id);
+  }
+  return (definitions as readonly Pick<CustomFieldDefinition, 'id' | 'type'>[]).find(
+    (d) => d.id === id,
+  );
+}
+
+/** Сырое значение атрибута `cf.<uuid>`: для `datetime` возвращает день компании (#1337). */
 function attributeRaw(
   customFields: Record<string, unknown> | undefined,
   field: string,
+  definitions?: ListFieldDefLookup,
 ): string | number | null {
   const id = customFieldIdOfKey(field);
   if (id === null) return null;
@@ -45,11 +68,20 @@ function attributeRaw(
     const money = value as MoneyValue;
     return typeof money.amount === 'number' ? money.amount : JSON.stringify(value);
   }
-  return String(value);
+  const str = String(value);
+  const def = findCustomFieldDef(definitions, id);
+  if (def?.type === 'datetime') {
+    return ISO_DATETIME_RE.test(str) ? companyDayOf(str) : null;
+  }
+  return str;
 }
 
 /** Задачи: системные поля — из DTO (createdAt в DTO нет — не группируется). */
-export const taskRowValue: ListRowValueExtractor<TaskListItem> = (task, field: string) => {
+export const taskRowValue: ListRowValueExtractor<TaskListItem> = (
+  task,
+  field: string,
+  definitions,
+) => {
   switch (field) {
     case 'number':
       return task.number;
@@ -72,12 +104,16 @@ export const taskRowValue: ListRowValueExtractor<TaskListItem> = (task, field: s
     case 'decidedAt':
       return companyDayOf(task.decidedAt ?? null);
     default:
-      return attributeRaw(task.customFields, field);
+      return attributeRaw(task.customFields, field, definitions);
   }
 };
 
 /** Письма: соответствие всех 19 системных колонок контракта полям DTO писем (#435, #465). */
-export const letterRowValue: ListRowValueExtractor<LetterListItem> = (letter, field: string) => {
+export const letterRowValue: ListRowValueExtractor<LetterListItem> = (
+  letter,
+  field: string,
+  definitions,
+) => {
   switch (field) {
     case 'regNumber':
       return letter.regNumber;
@@ -88,7 +124,7 @@ export const letterRowValue: ListRowValueExtractor<LetterListItem> = (letter, fi
     case 'subject':
       return letter.subject;
     case 'sentAt':
-      return companyDayOf(letter.sentAt) ?? letter.theirDate;
+      return companyDayOf(letter.sentAt) ?? letter.theirDate ?? null;
     case 'deadline':
       return letter.responseDeadline;
     case 'assignee':
@@ -116,12 +152,17 @@ export const letterRowValue: ListRowValueExtractor<LetterListItem> = (letter, fi
     case 'stage':
       return letter.stage.id;
     default:
-      return attributeRaw(letter.customFields, field);
+      return attributeRaw(letter.customFields, field, definitions);
   }
 };
 
-/** Папки проекта (FolderListItem). */
-export const folderRowValue: ListRowValueExtractor<FolderListItem> = (folder, field: string) => {
+/** Папки проекта (FolderListItem), включая показатели `ind.<uuid>`. */
+export function folderRowValue(
+  folder: FolderListItem,
+  field: string,
+  definitions?: ListFieldDefLookup,
+  indicatorDefs?: ReadonlyMap<string, { valueKind: string }>,
+): string | number | null {
   switch (field) {
     case 'name':
       return folder.name;
@@ -134,7 +175,18 @@ export const folderRowValue: ListRowValueExtractor<FolderListItem> = (folder, fi
         const indId = field.slice(4);
         const v = folder.indicatorValues?.[indId]?.v;
         if (v === null || v === undefined) return null;
-        if (typeof v === 'number' || typeof v === 'string') return v;
+        if (typeof v === 'number') return v;
+        if (typeof v === 'string') {
+          const indDef = indicatorDefs?.get(indId);
+          if (indDef) {
+            return indDef.valueKind === 'datetime'
+              ? ISO_DATETIME_RE.test(v)
+                ? companyDayOf(v)
+                : null
+              : v;
+          }
+          return ISO_DATETIME_RE.test(v) ? companyDayOf(v) : v;
+        }
         if (typeof v === 'boolean') return v ? 'true' : 'false';
         if (
           typeof v === 'object' &&
@@ -145,13 +197,17 @@ export const folderRowValue: ListRowValueExtractor<FolderListItem> = (folder, fi
         }
         return null;
       }
-      return attributeRaw(folder.customFields, field);
+      return attributeRaw(folder.customFields, field, definitions);
     }
   }
-};
+}
 
 /** Строки реестра (RegistryRow, #636). */
-export const registryRowValue: ListRowValueExtractor<RegistryRow> = (row, field: string) => {
+export const registryRowValue: ListRowValueExtractor<RegistryRow> = (
+  row,
+  field: string,
+  definitions,
+) => {
   switch (field) {
     case 'createdAt':
       return companyDayOf(row.createdAt);
@@ -164,7 +220,7 @@ export const registryRowValue: ListRowValueExtractor<RegistryRow> = (row, field:
     case 'task':
       return row.taskId;
     default:
-      return attributeRaw(row.customFields, field);
+      return attributeRaw(row.customFields, field, definitions);
   }
 };
 

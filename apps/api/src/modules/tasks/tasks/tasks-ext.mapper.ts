@@ -46,7 +46,7 @@ export function normalizeSortValue(value: unknown): string | number | null {
   return String(value);
 }
 
-/** Нормализует ключ группировки (в т.ч. `timestamptz` в ISO-8601, CTR-06). */
+/** Нормализует ключ группировки (день компании для моментных полей #1337, ISO-8601 фолбэк для Date). */
 export function normalizeGroupKey(value: unknown): string | number | null {
   if (value === null || value === undefined) return null;
   if (typeof value === 'number' || typeof value === 'string') return value;
