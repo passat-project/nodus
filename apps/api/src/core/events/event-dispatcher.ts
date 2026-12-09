@@ -12,6 +12,8 @@ import {
   DISPATCHER_MAX_DRAIN_BATCHES,
   DISPATCHER_POISON_ATTEMPTS,
   DISPATCHER_POLL_INTERVAL_MS,
+  isPrismaFkError,
+  isRetryForeverError,
   type DispatcherHandlerInstance,
   type DispatcherRetryState,
 } from './event-dispatcher.config.js';
@@ -22,9 +24,10 @@ import {
  *
  * Доставка at-least-once с прогрессом ПО ОБРАБОТЧИКУ (`event_deliveries`, AUD-012):
  * успешный обработчик не перевызывается при падении соседа; после `POISON_ATTEMPTS`
- * падающий обработчик снимается с повторов (кроме `ACCESS_REVOCATION_EVENTS`, #866).
- * Обработчики исполняются вне транзакции диспетчера и обязаны быть идемпотентными.
- * В drain-цикле (#1278) выгребаются пачки до 100 событий с пакетным дедупом и `updateMany`.
+ * падающий обработчик снимается с повторов (кроме `ACCESS_REVOCATION_EVENTS`, #866,
+ * и ошибок с `retryForever: true`, #1108). Обработчики исполняются вне транзакции
+ * диспетчера и обязаны быть идемпотентными. В drain-цикле (#1278) выгребаются пачки
+ * до 100 событий с пакетным дедупом и `updateMany`.
  */
 @Injectable()
 export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
@@ -44,24 +47,24 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     this.registerHandlers();
-    // В CLI (`NODUS_WORKERS_DISABLED=1`) фоновый поллер outbox не стартуем, чтобы
-    // не вступать в гонку с основным API-процессом (#1264).
+    // В CLI (`NODUS_WORKERS_DISABLED=1`) фоновый поллер outbox не стартуем (#1264).
     if (isWorkersDisabled()) return;
     this.timer = setInterval(() => {
       // Фоновый тик при живом проходе — пропуск, не очередь.
-      if (!this.pass) void this.dispatchPending();
+      if (!this.pass) {
+        void this.dispatchPending().catch((err) => {
+          this.logger.error({ err }, 'Outbox poll pass failed');
+        });
+      }
     }, DISPATCHER_POLL_INTERVAL_MS);
     this.timer.unref();
   }
 
   onModuleDestroy(): void {
-    if (this.timer) {
-      clearInterval(this.timer);
-    }
+    if (this.timer) clearInterval(this.timer);
   }
 
-  /** Регистрация обработчиков: провайдеры со `static readonly eventType`
-   *  и/или `static readonly eventTypes` (несколько типов, #952). */
+  /** Регистрация обработчиков по `static readonly eventType` / `eventTypes` (#952). */
   private registerHandlers(): void {
     for (const wrapper of this.discovery.getProviders()) {
       const instance = wrapper.instance as DispatcherHandlerInstance | undefined;
@@ -82,13 +85,10 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Один проход диспетчеризации (также используется интеграционными
-   *  тестами). Проходы не накладываются, но конкурентный вызов ДОЖИДАЕТСЯ
-   *  чужого прохода и стартует свой — вызов никогда не «пустой». */
+  /** Один проход диспетчеризации (используется также в тестах): конкурентный вызов
+   *  дожидается in-flight прохода и запускает свой, никогда не возвращаясь «пустым». */
   async dispatchPending(): Promise<void> {
-    while (this.pass) {
-      await this.pass.catch(() => {}); // чужой проход упал — свой всё равно стартует
-    }
+    while (this.pass) await this.pass.catch(() => {});
     this.pass = this.runPass();
     try {
       await this.pass;
@@ -97,21 +97,15 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /**
-   * Проход диспетчеризации с drain-циклом (#1278): пока приходят полные страницы
-   * (и есть прогресс), выгребает до `MAX_DRAIN_BATCHES_PER_PASS` батчей подряд с
-   * `setImmediate`-уступкой event loop между страницами, пакетным чтением дедупа
-   * `event_deliveries` и пакетной пометкой `publishedAt`.
-   */
+  /** Drain-цикл (#1278): выгребает до `DISPATCHER_MAX_DRAIN_BATCHES` батчей подряд
+   *  с уступкой event loop, пакетным чтением `event_deliveries` и `updateMany`. */
   private async runPass(): Promise<void> {
-    // События, упавшие в текущем проходе, не повторяем мгновенно внутри drain-цикла —
-    // их FREE_RETRIES отработают на следующих тиках поллера (250 мс), не сгорая за 1 мс (#1278).
+    // Упавшие в текущем проходе события повторяем со следующих тиков (250 мс, #1278).
     const failedInPass = new Set<string>();
     for (let batchIndex = 0; batchIndex < DISPATCHER_MAX_DRAIN_BATCHES; batchIndex += 1) {
       const excluded = [...new Set([...this.deferredIds(Date.now()), ...failedInPass])];
       const pending = await this.prisma.event.findMany({
         where: { publishedAt: null, ...(excluded.length > 0 ? { id: { notIn: excluded } } : {}) },
-        // Детерминированный порядок (I7): глобальная последовательность БД.
         orderBy: { seq: 'asc' },
         take: DISPATCHER_BATCH_SIZE,
       });
@@ -138,8 +132,6 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
       }
 
       await this.markPublished(completedIds);
-
-      // Стоп drain-цикла при неполной странице или нулевом прогрессе (все события ушли в ретрай).
       if (pending.length < DISPATCHER_BATCH_SIZE || completedIds.length === 0) break;
       if (batchIndex + 1 < DISPATCHER_MAX_DRAIN_BATCHES) {
         await new Promise<void>((resolve) => setImmediate(resolve));
@@ -166,7 +158,7 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
     return byEvent;
   }
 
-  /** Помечает завершённые события батча опубликованными одним `updateMany` (идемпотентно при удалении). */
+  /** Помечает завершённые события батча опубликованными одним `updateMany`. */
   private async markPublished(ids: readonly string[]): Promise<void> {
     if (ids.length === 0) return;
     await this.prisma.event.updateMany({
@@ -200,8 +192,7 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
         await this.deliver(event, handler, deliveredSet);
         handlerAttempts.delete(handlerId);
       } catch (error) {
-        if ((error as { code?: string }).code === 'P2003') {
-          // Строка события удалена конкурентно — FK доставки не на что ссылаться: пропускаем тихо.
+        if (isPrismaFkError(error)) {
           this.logger.debug(
             { eventId: event.id, type: event.type, handler: handlerId },
             'Event row deleted concurrently, skip dispatch',
@@ -211,14 +202,12 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
         }
         const attempts = (handlerAttempts.get(handlerId) ?? 0) + 1;
         handlerAttempts.set(handlerId, attempts);
-        // Ошибка с `retryForever` — недоступность внешней очереди (Redis):
-        // событие нельзя снимать с повторов, иначе задание правил теряется
-        // без следа (#1108). Прочие сбои обработчика по-прежнему poison.
-        const retryForever = (error as { retryForever?: boolean }).retryForever === true;
+        // Ошибка с `retryForever` — временная недоступность внешней очереди (Redis):
+        // событие нельзя снимать с повторов, иначе задание теряется (#1108).
         if (
           attempts < DISPATCHER_POISON_ATTEMPTS ||
           ACCESS_REVOCATION_EVENTS.has(event.type) ||
-          retryForever
+          isRetryForeverError(error)
         ) {
           retryNeeded = true;
           if (attempts > maxFailedAttempts) maxFailedAttempts = attempts;
@@ -228,7 +217,6 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
           );
           continue;
         }
-        // Потолок попыток для конкретного обработчика (AUD-012, DATA-10).
         if (!(await this.settlePoisoned(event, handlerId, attempts, error))) {
           retryNeeded = true;
           if (attempts > maxFailedAttempts) maxFailedAttempts = attempts;
@@ -254,7 +242,7 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
   ): Promise<void> {
     const handlerId = handler.constructor.name;
     if (deliveredSet !== null) {
-      if (deliveredSet.has(handlerId)) return; // пакетный дедуп по event id
+      if (deliveredSet.has(handlerId)) return;
     } else {
       const delivered = await this.prisma.eventDelivery.findUnique({
         where: { eventId_handler: { eventId: event.id, handler: handlerId } },
@@ -269,11 +257,8 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
     deliveredSet?.add(handlerId);
   }
 
-  /** Потолок попыток обработчика (AUD-012): error-запись для разбора и
-   *  фиксация доставки в `event_deliveries` — дедуп больше не позовёт этот
-   *  обработчик, а событие сможет стать published (отдельной dead-letter-
-   *  таблицы нет — разбор по логу и паре event_id–handler в доставках).
-   *  false — фиксацию не удалось записать, событие повторим. */
+  /** Потолок попыток обработчика (AUD-012): error-лог и фиксация в `event_deliveries`,
+   *  чтобы дедуп больше не звал этот обработчик; `false` — фиксация не удалась, повторим. */
   private async settlePoisoned(
     event: DomainEvent,
     handlerId: string,
@@ -291,8 +276,7 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
       });
       return true;
     } catch (settleError) {
-      // Строку события удалили конкурентно — фиксировать нечего.
-      if ((settleError as { code?: string }).code === 'P2003') return true;
+      if (isPrismaFkError(settleError)) return true;
       this.logger.error(
         { eventId: event.id, type: event.type, handler: handlerId, err: settleError },
         'Failed to settle poisoned handler, will retry',

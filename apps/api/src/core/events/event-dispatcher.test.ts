@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { DIRECTORY_EVENTS, type DomainEvent } from '@nodus/contracts';
 
 import type { PrismaService } from '../database/prisma.service.js';
+import { DISPATCHER_POISON_ATTEMPTS } from './event-dispatcher.config.js';
 import { EventDispatcher } from './event-dispatcher.js';
 
 const EVENT = {
@@ -12,76 +13,56 @@ const EVENT = {
   createdAt: new Date().toISOString(),
 } as unknown as DomainEvent;
 
-class TestHandler {
-  static readonly eventType = 'task.created';
+/** Базовая заглушка обработчика событий для unit-тестов диспетчера. */
+class BaseHandler {
   handle = vi.fn().mockResolvedValue(undefined);
 }
 
-class NeverPoisonHandler {
+class TestHandler extends BaseHandler {
   static readonly eventType = 'task.created';
-  handle = vi.fn().mockResolvedValue(undefined);
 }
-
-class SecondHandler {
+class RetryForeverHandler extends BaseHandler {
   static readonly eventType = 'task.created';
-  handle = vi.fn().mockResolvedValue(undefined);
 }
-
-class ThirdHandler {
+class SecondHandler extends BaseHandler {
   static readonly eventType = 'task.created';
-  handle = vi.fn().mockResolvedValue(undefined);
 }
-
-class DeactivatedHandler {
+class ThirdHandler extends BaseHandler {
+  static readonly eventType = 'task.created';
+}
+class DeactivatedHandler extends BaseHandler {
   static readonly eventType = DIRECTORY_EVENTS.USER_DEACTIVATED;
-  handle = vi.fn().mockResolvedValue(undefined);
 }
-
-class RoleAccessHandler {
+class RoleAccessHandler extends BaseHandler {
   static readonly eventType = DIRECTORY_EVENTS.ROLE_ACCESS_CHANGED;
-  handle = vi.fn().mockResolvedValue(undefined);
 }
-
-class UserUpdatedHandler {
+class UserUpdatedHandler extends BaseHandler {
   static readonly eventType = DIRECTORY_EVENTS.USER_UPDATED;
-  handle = vi.fn().mockResolvedValue(undefined);
 }
-
-/** Группа типов одним классом (#952, O1): диспетчер сливает `eventType` и
- *  `eventTypes` с дедупом. */
-class GroupHandler {
+/** Группа типов одним классом (#952, O1): дедуп слияния `eventType` и `eventTypes`. */
+class GroupHandler extends BaseHandler {
   static readonly eventType = 'task.updated';
   static readonly eventTypes = ['task.updated', 'task.deleted'] as const;
-  handle = vi.fn().mockResolvedValue(undefined);
 }
 
+/** Создаёт мок Prisma для `events` и `event_deliveries`. */
 function createPrisma(options: { delivered?: Set<string>; events?: () => DomainEvent[] } = {}) {
   const delivered = options.delivered ?? new Set<string>();
   return {
     event: {
-      findMany: vi
-        .fn()
-        .mockImplementation(async () => (options.events ? options.events() : [EVENT])),
+      findMany: vi.fn(async () => (options.events ? options.events() : [EVENT])),
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     eventDelivery: {
-      findMany: vi
-        .fn()
-        .mockImplementation(async ({ where }: { where: { eventId: { in: string[] } } }) => {
-          const rows: Array<{ eventId: string; handler: string }> = [];
-          for (const eventId of where.eventId.in) {
-            for (const handler of delivered) {
-              rows.push({ eventId, handler });
-            }
-          }
-          return rows;
-        }),
-      findUnique: vi
-        .fn()
-        .mockImplementation(async ({ where }) =>
-          delivered.has(where.eventId_handler.handler) ? { id: 1 } : null,
+      findMany: vi.fn(async ({ where }: { where: { eventId: { in: string[] } } }) =>
+        where.eventId.in.flatMap((eventId) =>
+          [...delivered].map((handler) => ({ eventId, handler })),
         ),
-      createMany: vi.fn().mockImplementation(async ({ data }) => {
+      ),
+      findUnique: vi.fn(async ({ where }) =>
+        delivered.has(where.eventId_handler.handler) ? { id: 1 } : null,
+      ),
+      createMany: vi.fn(async ({ data }) => {
         for (const row of data) delivered.add(row.handler);
         return { count: 1 };
       }),
@@ -89,18 +70,8 @@ function createPrisma(options: { delivered?: Set<string>; events?: () => DomainE
   };
 }
 
-function createDispatcher(
-  handlers: object[],
-  prisma = createPrisma(),
-): {
-  dispatcher: EventDispatcher;
-  prisma: ReturnType<typeof createPrisma>;
-  logger: {
-    setContext: ReturnType<typeof vi.fn>;
-    error: ReturnType<typeof vi.fn>;
-    debug: ReturnType<typeof vi.fn>;
-  };
-} {
+/** Инициализирует `EventDispatcher` с заданными обработчиками (без фонового таймера). */
+function createDispatcher(handlers: object[], prisma = createPrisma()) {
   const discovery = { getProviders: () => handlers.map((instance) => ({ instance })) };
   const logger = { setContext: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
   const dispatcher = new EventDispatcher(
@@ -111,6 +82,11 @@ function createDispatcher(
   dispatcher.onModuleInit();
   dispatcher.onModuleDestroy();
   return { dispatcher, prisma, logger };
+}
+
+/** Выполняет `count` последовательных проходов диспетчера. */
+async function dispatchTimes(dispatcher: EventDispatcher, count: number): Promise<void> {
+  for (let i = 0; i < count; i += 1) await dispatcher.dispatchPending();
 }
 
 describe('EventDispatcher', () => {
@@ -176,9 +152,7 @@ describe('EventDispatcher', () => {
     failing.handle.mockRejectedValueOnce(new Error('boom'));
     const { dispatcher, prisma } = createDispatcher([ok, failing]);
 
-    await dispatcher.dispatchPending(); // ok доставлен, failing упал
-    await dispatcher.dispatchPending(); // повтор: только failing
-
+    await dispatchTimes(dispatcher, 2);
     expect(ok.handle).toHaveBeenCalledTimes(1);
     expect(failing.handle).toHaveBeenCalledTimes(2);
     expect(prisma.event.updateMany).toHaveBeenCalledTimes(1);
@@ -189,58 +163,42 @@ describe('EventDispatcher', () => {
     handler.handle.mockRejectedValue(new Error('poison'));
     const { dispatcher, prisma } = createDispatcher([handler]);
 
-    await dispatcher.dispatchPending(); // попытка 1 — без задержки
-    await dispatcher.dispatchPending(); // попытка 2 — без задержки
-    await dispatcher.dispatchPending(); // попытка 3 → бэкофф
+    await dispatchTimes(dispatcher, 3);
     expect(handler.handle).toHaveBeenCalledTimes(3);
-
-    await dispatcher.dispatchPending(); // событие в бэкоффе — исключено из выборки
+    await dispatcher.dispatchPending();
     expect(prisma.event.findMany).toHaveBeenLastCalledWith(
       expect.objectContaining({ where: { publishedAt: null, id: { notIn: ['e1'] } } }),
     );
   });
 
   it('FK-ошибка доставки (строку события удалили конкурентно) — тихий скип', async () => {
-    const handler = new TestHandler();
     const prisma = createPrisma();
     prisma.eventDelivery.createMany.mockRejectedValue(
       Object.assign(new Error('Foreign key constraint violated'), { code: 'P2003' }),
     );
-    const { dispatcher, logger } = createDispatcher([handler], prisma);
+    const { dispatcher, logger } = createDispatcher([new TestHandler()], prisma);
     await dispatcher.dispatchPending();
     expect(logger.error).not.toHaveBeenCalled();
     expect(logger.debug).toHaveBeenCalled();
   });
 
   it('конкурентный вызов ДОЖИДАЕТСЯ in-flight прохода и делает свой (не no-op)', async () => {
-    // Фоновый тик диспетчера держит проход (медленный хендлер #212),
-    // тестовый dispatchPending приходит поверх — обязан дождаться и
-    // увидеть результат, а не вернуться «пустым» до записи хендлера.
     const handler = new TestHandler();
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => {
       release = r;
     });
-    handler.handle.mockImplementation(async () => {
-      await gate;
-    });
+    handler.handle.mockImplementation(() => gate);
     let findManyCalls = 0;
-    const prisma = createPrisma({
-      events: () => {
-        findManyCalls += 1;
-        return findManyCalls === 1 ? [EVENT] : [];
-      },
-    });
+    const prisma = createPrisma({ events: () => (++findManyCalls === 1 ? [EVENT] : []) });
     const { dispatcher } = createDispatcher([handler], prisma);
 
-    const background = dispatcher.dispatchPending(); // «тикер» начал проход
-    await vi.waitFor(() => expect(handler.handle).toHaveBeenCalled()); // проход внутри хендла
-    const foreground = dispatcher.dispatchPending(); // тестовый вызов поверх
-    release(); // хендлер фонового прохода отпущен
+    const background = dispatcher.dispatchPending();
+    await vi.waitFor(() => expect(handler.handle).toHaveBeenCalled());
+    const foreground = dispatcher.dispatchPending();
+    release();
     await Promise.all([background, foreground]);
 
-    // Свой проход после чужого — на старом булевом гварде foreground был
-    // no-op (findManyCalls остался бы 1) — именно та гонка CI.
     expect(findManyCalls).toBe(2);
     expect(prisma.event.updateMany).toHaveBeenCalledWith({
       where: { id: 'e1', publishedAt: null },
@@ -254,37 +212,44 @@ describe('EventDispatcher', () => {
     ['последним', 2],
   ])('AUD-012: падающий обработчик %s не блокирует остальных', async (_position, failIndex) => {
     const handlers = [new TestHandler(), new SecondHandler(), new ThirdHandler()];
-    const failing = handlers[failIndex]!;
-    failing.handle.mockRejectedValueOnce(new Error('boom'));
+    handlers[failIndex]!.handle.mockRejectedValueOnce(new Error('boom'));
     const { dispatcher, prisma } = createDispatcher(handlers);
 
-    await dispatcher.dispatchPending(); // сбой упавшего + доставка всем остальным
+    await dispatcher.dispatchPending();
     expect(handlers.map((h) => h.handle.mock.calls.length)).toEqual([1, 1, 1]);
     expect(prisma.event.updateMany).not.toHaveBeenCalled();
 
-    await dispatcher.dispatchPending(); // повтор только упавшего — событие published
-    expect(failing.handle).toHaveBeenCalledTimes(2);
+    await dispatcher.dispatchPending();
     expect(handlers.map((h) => h.handle.mock.calls.length)).toEqual(
-      handlers.map((_, index) => (index === failIndex ? 2 : 1)),
+      handlers.map((_, i) => (i === failIndex ? 2 : 1)),
     );
     expect(prisma.event.updateMany).toHaveBeenCalledTimes(1);
   });
 
-  it('neverPoison: после потолка попыток обработчик остаётся в повторах, событие не публикуется (#1108)', async () => {
-    const handler = new NeverPoisonHandler();
+  it('retryForever: после > POISON_ATTEMPTS сбоев остаётся в повторах и доставляется после восстановления (#1108)', async () => {
+    const handler = new RetryForeverHandler();
     handler.handle.mockRejectedValue(
       Object.assign(new Error('redis down'), { retryForever: true }),
     );
     const { dispatcher, prisma } = createDispatcher([handler]);
 
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      await dispatcher.dispatchPending();
-    }
-
-    expect(handler.handle).toHaveBeenCalledTimes(8);
-    // Outbox не снимает обработчик с повторов и не помечает событие опубликованным.
+    await dispatchTimes(dispatcher, DISPATCHER_POISON_ATTEMPTS + 1);
+    expect(handler.handle).toHaveBeenCalledTimes(DISPATCHER_POISON_ATTEMPTS + 1);
     expect(prisma.eventDelivery.createMany).not.toHaveBeenCalled();
     expect(prisma.event.updateMany).not.toHaveBeenCalled();
+
+    // Восстановление зависимости: обработчик успешно отрабатывает, событие публикуется.
+    handler.handle.mockResolvedValue(undefined);
+    await dispatcher.dispatchPending();
+    expect(handler.handle).toHaveBeenCalledTimes(DISPATCHER_POISON_ATTEMPTS + 2);
+    expect(prisma.eventDelivery.createMany).toHaveBeenCalledWith({
+      data: [{ eventId: 'e1', handler: 'RetryForeverHandler' }],
+      skipDuplicates: true,
+    });
+    expect(prisma.event.updateMany).toHaveBeenCalledWith({
+      where: { id: 'e1', publishedAt: null },
+      data: { publishedAt: expect.any(Date) },
+    });
   });
 
   it('AUD-012: после потолка попыток обработчик снимается с повторов, событие публикуется', async () => {
@@ -292,11 +257,8 @@ describe('EventDispatcher', () => {
     handler.handle.mockRejectedValue(new Error('poison'));
     const { dispatcher, prisma, logger } = createDispatcher([handler]);
 
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      await dispatcher.dispatchPending();
-    }
-
-    expect(handler.handle).toHaveBeenCalledTimes(8);
+    await dispatchTimes(dispatcher, DISPATCHER_POISON_ATTEMPTS);
+    expect(handler.handle).toHaveBeenCalledTimes(DISPATCHER_POISON_ATTEMPTS);
     expect(prisma.eventDelivery.createMany).toHaveBeenCalledWith({
       data: [{ eventId: 'e1', handler: 'TestHandler' }],
       skipDuplicates: true,
@@ -307,8 +269,8 @@ describe('EventDispatcher', () => {
       expect.stringContaining('poison'),
     );
 
-    await dispatcher.dispatchPending(); // дедуп: снятый обработчик не зовётся
-    expect(handler.handle).toHaveBeenCalledTimes(8);
+    await dispatcher.dispatchPending();
+    expect(handler.handle).toHaveBeenCalledTimes(DISPATCHER_POISON_ATTEMPTS);
   });
 
   it.each<[string, () => { handle: ReturnType<typeof vi.fn> }]>([
@@ -324,17 +286,12 @@ describe('EventDispatcher', () => {
       createPrisma({ events: () => events }),
     );
 
-    for (let attempt = 0; attempt < 8; attempt += 1) {
-      await dispatcher.dispatchPending();
-    }
-
-    // Отзыв прав не теряется молча: доставка НЕ фиксируется, событие остаётся
-    // в повторах (бэкофф до 5 минут изолирует его от головы батча).
-    expect(handler.handle).toHaveBeenCalledTimes(8);
+    await dispatchTimes(dispatcher, DISPATCHER_POISON_ATTEMPTS);
+    expect(handler.handle).toHaveBeenCalledTimes(DISPATCHER_POISON_ATTEMPTS);
     expect(prisma.eventDelivery.createMany).not.toHaveBeenCalled();
     expect(prisma.event.updateMany).not.toHaveBeenCalled();
 
     await dispatcher.dispatchPending();
-    expect(handler.handle).toHaveBeenCalledTimes(9);
+    expect(handler.handle).toHaveBeenCalledTimes(DISPATCHER_POISON_ATTEMPTS + 1);
   });
 });

@@ -241,8 +241,9 @@ Record<значение | '', userId>`); правило дало пусто (у�
   `registry_row_created` / `registry_row_updated` / `registry_row_deleted {registryId}`
   (запускаются обработчиками `RegistryRow*RuleHandler` с хостом `registry_row`).
   `field_changed` читается из правки записи (`task.updated.fields` /
-  `letter_updated.changes`): окно перехода и действие меняют поля общими
-  писателями, которые эмитят эти update-события, поэтому правило видит и их.
+  `letter_updated.changes` / `project.updated.fields`): окно перехода и
+  действие меняют поля общими писателями, которые эмитят эти update-события,
+  поэтому правило видит и их.
   В `stage_changed`/`action_pressed` списка изменённых полей нет намеренно:
   дублировать изменение в двух событиях — двойной запуск правила. Схема
   `field_changed` адресует только `cf.<uuid>`; системные поля окна (описание,
@@ -263,11 +264,15 @@ Record<значение | '', userId>`); правило дало пусто (у�
   (порядок правил на одно событие задан документом). `jobId =
 <workflowId>__<recordId>__<eventId>` (двоеточия запрещены BullMQ, урок #150):
   повтор события не даёт второго запуска. Пачки — `addBulk` по
-  `RULE_LIMITS.batch` (100). Ошибка постановки в очередь (недоступный Redis
-  или иной сбой `addBulk`) помечается `retryForever`: `EventDispatcher` не
-  снимает такой обработчик после `DISPATCHER_POISON_ATTEMPTS`, а ждёт
-  восстановления Redis (задание при этом ставится с 3 попытками BullMQ);
-  прочие сбои обработчика по-прежнему снимаются по общему правилу poison.
+  `RULE_LIMITS.batch` (100). Продюсер `WorkflowRulesQueue` работает с
+  `enableOfflineQueue: false` (и `maxRetriesPerRequest: 1`), чтобы при падении
+  Redis `addBulk` быстро отклонялся и не подвешивал `EventDispatcher`.
+  Транзиентные ошибки доступности Redis помечаются `retryForever: true`:
+  `EventDispatcher` не снимает такой обработчик после
+  `DISPATCHER_POISON_ATTEMPTS`, а ждёт восстановления Redis (задание при этом
+  ставится с 3 попытками BullMQ); программные/валидационные сбои при живом
+  соединении и прочие ошибки обработчика по-прежнему снимаются по общему
+  правилу poison.
   Нагрузка: событие задачи/письма — до трёх
   чтений (выборка `self`, `workflowIdOf`, `publishedRules`) даже без правил;
   кэш/JSONB-фильтр не вводим до роста — при росте маршрутов оптимизировать
@@ -311,10 +316,12 @@ Record<значение | '', userId>`); правило дало пусто (у�
   отчётом шагов, `skipped` с причиной (`condition {index}`, `automation`,
   `chain`, `disabled`), `failed` (`step {details}` отказа `WORKFLOW_STEP_FAILED`
   или `error {message}`). Имена записей гидрируются при чтении портами ссылок
-  задач/писем/проектов/папок/строк реестра и отдаются только видимым смотрящему
-  (иначе `null`); папка видна только при видимом её проекте (#856). Запись
-  отказа шага (`details.record`) пере-резолвится тем же механизмом — невидима
-  смотрящему: `record: null`, `hiddenRecord: true`, текст `detail` убран.
+  задач/писем/проектов/папок/строк реестра; строки журнала с невидимым
+  смотрящему хостом отфильтровываются в `WorkflowRulesService.runs` (папка видна
+  только при видимом её проекте, #856). Целевая запись отказа шага
+  (`reason.details.record`) пере-резолвится тем же механизмом — если она
+  невидима смотрящему, отдаётся `record: null`, `hiddenRecord: true`, текст
+  `detail` убран.
 - **Автоотключение** — `workflow_rule_states` (`failures`, `disabled_at`):
   `RULE_LIMITS.failuresToDisable` (5) сбоев подряд → правило выключено,
   событие `workflow.rule_disabled` → уведомление владельцу

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { ErrorCode, sameCustomFieldValue } from '@nodus/contracts';
+import { ErrorCode, isDashOnlyMarker, sameCustomFieldValue } from '@nodus/contracts';
 import type { CustomFieldValue, CustomFieldValues } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -39,6 +39,40 @@ function changedCustomFieldKeys(before: CustomFieldValues | undefined, input: un
 }
 
 /**
+ * Собирает патч атрибутов окна регистрации для `applyFormulaValues`:
+ * формульно-заблокированные ключи исключаются, а ранее заполненные поля,
+ * очищенные маркером-дефисом (`—`) и отброшенные `prepareCreate`, передаются
+ * как `null`, чтобы `prepareUpdate` удалил ключ и эмитил `{ from, to: null }`.
+ */
+function buildCustomFieldsPatch(
+  current: CustomFieldValues,
+  registrationInput: unknown,
+  prepared: Record<string, unknown>,
+  locked: ReadonlySet<string>,
+): Record<string, CustomFieldValue | null> {
+  const patch: Record<string, CustomFieldValue | null> = {};
+  for (const [fieldId, value] of Object.entries(prepared)) {
+    if (!locked.has(fieldId)) patch[fieldId] = value as CustomFieldValue | null;
+  }
+  const requested = (
+    registrationInput as { customFields?: Record<string, unknown> } | null | undefined
+  )?.customFields;
+  if (requested && typeof requested === 'object') {
+    for (const [fieldId, raw] of Object.entries(requested)) {
+      if (
+        Object.hasOwn(current, fieldId) &&
+        isDashOnlyMarker(raw) &&
+        !locked.has(fieldId) &&
+        !Object.hasOwn(prepared, fieldId)
+      ) {
+        patch[fieldId] = null;
+      }
+    }
+  }
+  return patch;
+}
+
+/**
  * Применение окна «Регистрация» (#55, Р1; #56 — связь «ответ на»): проверка
  * тех же полей, что у формы, и запись реквизитов в письмо. Номер письма здесь
  * НЕ ставится — его выдаёт движок пост-действием `assign_number` и передаёт
@@ -65,6 +99,7 @@ export class LetterFormApplier {
   ): Promise<WorkflowFormApplied> {
     if (!input.registration) return EMPTY;
     const today = companyDate(new Date());
+    const currentCustomFields = (letter.customFields ?? {}) as CustomFieldValues;
     const { values, extra, customFields } = await this.validator.registration(
       letter.typeId,
       input.registration,
@@ -72,22 +107,24 @@ export class LetterFormApplier {
       today,
       // Значения, поставленные PATCH до регистрации, — база: окно их
       // перекрывает, умолчания заполняют только пустое (#646).
-      (letter.customFields ?? {}) as CustomFieldValues,
+      currentCustomFields,
     );
     // Формульно-заблокированные атрибуты окно не пишет (решение владельца
     // по #660): значение в формульной ячейке даёт только формула — своя или
     // привязки места. Регистрация не блокируется, поле просто пропускается;
     // умолчания формы и повтор того же значения — не «вписано руками»,
     // поэтому сравниваем ввод окна с текущими значениями.
-    const changedKeys = changedCustomFieldKeys(
-      letter.customFields as CustomFieldValues | undefined,
-      input.registration,
-    );
+    const changedKeys = changedCustomFieldKeys(currentCustomFields, input.registration);
     const locked =
       changedKeys.length > 0
         ? await this.fields.lockedFieldIds(tx, letter.id, changedKeys)
         : new Set<string>();
-    for (const fieldId of locked) delete customFields[fieldId];
+    const customPatch = buildCustomFieldsPatch(
+      currentCustomFields,
+      input.registration,
+      customFields,
+      locked,
+    );
     // «Основной документ письма» (#56): у письма с файлами-кандидатами один
     // обязан быть выбран звездой — номер присваивается конкретному документу
     // (главный де-факто: main или PDF-копия тела).
@@ -157,18 +194,6 @@ export class LetterFormApplier {
       responseDeadline: asDate(values.responseDeadline),
       ...(extra.confidential === null ? {} : { confidential: extra.confidential }),
     });
-    // Атрибуты окна регистрации — тем же писателем, что PATCH/формулы:
-    // иначе `letter_updated` с ключами `cf.<id>` не уходит и правило
-    // `field_changed` не видит изменение (пункт #1108). Замок строки и
-    // слияние по ключам — внутри писателя.
-    const customChanges = await this.fields.applyFormulaValues(tx, {
-      letterId: letter.id,
-      values: customFields as Record<string, CustomFieldValue | null>,
-      actorId: actor.id,
-    });
-    for (const change of customChanges) {
-      fields[`cf.${change.fieldId}`] = { from: change.from, to: change.to };
-    }
     if (attachedRows !== null) await this.attached.replace(tx, letter.id, attachedRows);
 
     if (values.replyToLetterId) {
@@ -191,6 +216,18 @@ export class LetterFormApplier {
           diff('confidential', letter.confidential, true);
         }
       }
+    }
+    // Атрибуты окна регистрации пишем ПОСЛЕ `attached.replace` и `confirmReplyTo`
+    // тем же писателем, что PATCH/формулы (#1108): `fresh` внутри писателя видит
+    // финальный `confidential: true` при расчёте realtime-аудитории `routingFor`,
+    // а при отказе `confirmReplyTo` не тратится лишний lock/emit.
+    const customChanges = await this.fields.applyFormulaValues(tx, {
+      letterId: letter.id,
+      values: customPatch,
+      actorId: actor.id,
+    });
+    for (const change of customChanges) {
+      fields[`cf.${change.fieldId}`] = { from: change.from, to: change.to };
     }
     return { fields, timeEntryId: null, result: null };
   }
