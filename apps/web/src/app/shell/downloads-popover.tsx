@@ -1,4 +1,4 @@
-import { Check, Download } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { useEffect } from 'react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -7,9 +7,11 @@ import { DownloadsPanel } from './downloads-panel.js';
 import { ensureDownloadsInitialized, useDownloadsStore } from './downloads-store.js';
 
 /** Ровно тот же калибр и ховер, что у PanelIconButton панели оболочки:
- *  нативная button без обёртки shadcn-Button — единый ритм правого кластера. */
+ *  нативная button без обёртки shadcn-Button — единый ритм правого кластера.
+ *  Без фокус-рамки по клику; когда панель открыта — подсвечивается только сам
+ *  значок фирменным акцентом `text-primary` (вердикт владельца 10.12.2026). */
 const PANEL_BUTTON_CLASS =
-  'relative flex size-[1.8rem] items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring/30';
+  'relative flex size-[1.8rem] items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground';
 
 /** Радиус и длина окружности кругового прогресса вокруг иконки `↓` (28×28). */
 const TRIGGER_RING_RADIUS = 11;
@@ -28,7 +30,6 @@ const TRIGGER_RING_CIRCUMFERENCE = 2 * Math.PI * TRIGGER_RING_RADIUS;
 export function DownloadsPopoverButton() {
   const panelMode = useDownloadsStore((s) => s.panelMode);
   const active = useDownloadsStore((s) => s.active);
-  const justFinished = useDownloadsStore((s) => s.justFinished);
   const frameHostMounted = useDownloadsStore((s) => s.frameHostMounted);
   const toggleList = useDownloadsStore((s) => s.toggleList);
 
@@ -58,7 +59,7 @@ export function DownloadsPopoverButton() {
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         onClick={toggleList}
-        className={cn(PANEL_BUTTON_CLASS, isOpen && 'bg-accent text-foreground')}
+        className={cn(PANEL_BUTTON_CLASS, isOpen && 'text-primary hover:text-primary')}
       >
         {isDownloading ? (
           <svg
@@ -91,14 +92,10 @@ export function DownloadsPopoverButton() {
             />
           </svg>
         ) : null}
-        {justFinished && !isDownloading ? (
-          <Check className="size-4 text-success" strokeWidth={2} />
-        ) : (
-          <Download
-            className={cn('size-4', isDownloading && 'text-foreground')}
-            strokeWidth={1.75}
-          />
-        )}
+        <Download
+          className={cn('size-4', (isDownloading || isOpen) && 'text-primary')}
+          strokeWidth={1.75}
+        />
       </button>
       {!frameHostMounted ? <DownloadsPanel fallback /> : null}
     </>

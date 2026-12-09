@@ -21,9 +21,6 @@ import {
 /** Автоскрытие компактного уведомления после завершения загрузки (#1104, #1358). */
 export const DOWNLOAD_TOAST_HIDE_MS = 2000;
 
-/** Длительность зелёной галочки на кнопке `↓` после завершения загрузки. */
-const DOWNLOAD_DONE_FLASH_MS = 2200;
-
 /** Активное скачивание в процессе (между `download-started` и `download-finished`). */
 export interface ActiveDownload {
   /** Идентификатор загрузки (uuid v4 из Rust). */
@@ -48,8 +45,6 @@ interface DownloadsState {
   panelMode: DownloadsPanelMode;
   /** Идентификаторы свежих загрузок текущей серии для компактного режима `'toast'`. */
   toastIds: string[];
-  /** Короткая зелёная галочка на иконке `↓` сразу после завершения скачивания. */
-  justFinished: boolean;
   /** Курсор наведён на панель: автоскрытие в режиме `'toast'` на паузе. */
   hovered: boolean;
   /** Смонтирован ли хост панели внутри AppShell (по углу `[data-soft-frame]`). */
@@ -73,7 +68,6 @@ interface DownloadsState {
 }
 
 let autoHideTimer: ReturnType<typeof setTimeout> | undefined;
-let doneFlashTimer: ReturnType<typeof setTimeout> | undefined;
 let bridgeWired = false;
 let bridgeCleanups: Array<() => void> = [];
 
@@ -99,16 +93,6 @@ function scheduleAutoHide(): void {
   }, DOWNLOAD_TOAST_HIDE_MS);
 }
 
-/** Короткая подсветка кнопки `↓` зелёной галочкой после завершения загрузки. */
-function flashDoneIcon(): void {
-  if (doneFlashTimer !== undefined) clearTimeout(doneFlashTimer);
-  useDownloadsStore.setState({ justFinished: true });
-  doneFlashTimer = setTimeout(() => {
-    doneFlashTimer = undefined;
-    useDownloadsStore.setState({ justFinished: false });
-  }, DOWNLOAD_DONE_FLASH_MS);
-}
-
 /** Обработать старт загрузки от моста. */
 function onDownloadStarted(event: DownloadStartedEvent): void {
   clearAutoHide();
@@ -119,7 +103,7 @@ function onDownloadStarted(event: DownloadStartedEvent): void {
     ];
     const toastIds = [event.id, ...state.toastIds.filter((id) => id !== event.id)].slice(0, 3);
     const panelMode: DownloadsPanelMode = state.panelMode === 'list' ? 'list' : 'toast';
-    return { active, toastIds, panelMode, justFinished: false };
+    return { active, toastIds, panelMode };
   });
 }
 
@@ -147,7 +131,6 @@ function onDownloadFinished(entry: DownloadEntry): void {
     const panelMode: DownloadsPanelMode = state.panelMode === 'list' ? 'list' : 'toast';
     return { active, entries, toastIds, panelMode, ready: true };
   });
-  if (entry.success) flashDoneIcon();
   scheduleAutoHide();
 }
 
@@ -158,7 +141,6 @@ export const useDownloadsStore = create<DownloadsState>((set, get) => ({
   active: [],
   panelMode: 'closed',
   toastIds: [],
-  justFinished: false,
   hovered: false,
   frameHostMounted: false,
 
@@ -246,10 +228,6 @@ export function ensureDownloadsInitialized(): void {
 /** Сброс стора и таймеров (только для unit-тестов). */
 export function resetDownloadsStoreForTests(): void {
   clearAutoHide();
-  if (doneFlashTimer !== undefined) {
-    clearTimeout(doneFlashTimer);
-    doneFlashTimer = undefined;
-  }
   bridgeCleanups.forEach((off) => off());
   bridgeCleanups = [];
   bridgeWired = false;
@@ -259,7 +237,6 @@ export function resetDownloadsStoreForTests(): void {
     active: [],
     panelMode: 'closed',
     toastIds: [],
-    justFinished: false,
     hovered: false,
     frameHostMounted: false,
   });
