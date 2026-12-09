@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { LocateFixed } from 'lucide-react';
 import type { DepartmentNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -9,6 +9,7 @@ import { centerAtPoint, zoomAtPoint } from '../lib/canvas-view.js';
 import type { DepartmentCardStats } from '../lib/department-card-stats.js';
 import { departmentTrail } from '../lib/department-tree.js';
 import { useCanvasView } from '../lib/use-canvas-view.js';
+import { useStructureCardLayout } from '../lib/use-structure-card-layout.js';
 import { useStructureExpansion } from '../lib/use-structure-expansion.js';
 import { useTreeEdges, type TreeLink } from '../lib/use-tree-edges.js';
 import { StructureDots } from './structure-dots.js';
@@ -89,6 +90,11 @@ export function DivisionsView({
     selectedId,
     mainId,
     onSelect,
+  });
+  const { cardHeight, cssVars } = useStructureCardLayout(rootRef, {
+    roots,
+    statsById,
+    expandedIds,
   });
 
   // Центрирование — только по явному запросу (вход/поиск/сброс масштаба).
@@ -193,7 +199,12 @@ export function DivisionsView({
         <div
           ref={rootRef}
           data-structure-root
-          style={{ paddingRight: PANEL_INSET_PX }}
+          style={
+            {
+              paddingRight: PANEL_INSET_PX,
+              ...cssVars,
+            } as CSSProperties
+          }
           className="relative w-full py-12"
         >
           <svg
@@ -229,6 +240,7 @@ export function DivisionsView({
                 childrenOf={childrenOf}
                 statsById={statsById}
                 nodeRefs={nodeRefs}
+                cardHeight={cardHeight}
                 onSelect={selectNode}
                 onToggle={toggleNode}
                 onCreateChild={onCreateChild}

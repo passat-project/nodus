@@ -27,19 +27,19 @@ describe('StructureNodeHead (#1287)', () => {
     const name = screen.getByText(head.name);
     const count = screen.getByTitle(ui.employees.teamCount);
     const position = screen.getByText(head.positionName);
-    expect(name.className).toContain('truncate');
-    expect(name.className).not.toContain('line-clamp-2');
-    expect(position.className).toContain('truncate');
-    expect(position.className).not.toContain('line-clamp-2');
+    expect(name.className).toContain('line-clamp-2');
+    expect(name.className).not.toContain('truncate');
+    expect(position.className).toContain('line-clamp-2');
+    expect(position.className).not.toContain('truncate');
     expect(count.previousElementSibling).toBe(name);
-    expect(count.parentElement?.className).toContain('items-center');
+    expect(count.parentElement?.className).toContain('items-start');
     expect(screen.getAllByTitle(head.name).length).toBeGreaterThan(0);
   });
 
   it('fallback — одной строкой, с чипом', () => {
     render(<StructureNodeHead head={null} teamCount={7} />);
     const fallback = screen.getByText(ui.employees.noHead);
-    expect(fallback.className).toContain('truncate');
+    expect(fallback.className).toContain('line-clamp-2');
     expect(fallback.className).toContain('text-muted-foreground');
     expect(screen.getByTitle(ui.employees.teamCount).previousElementSibling).toBe(fallback);
   });

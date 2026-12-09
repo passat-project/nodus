@@ -1,0 +1,107 @@
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+
+/** Запасной габарит до первого замера (и для standalone-тестов/скелетона). */
+const FALLBACK_CARD_HEIGHT = 269;
+
+interface CardLayout {
+  /** Максимальная естественная высота названия подразделения, px. */
+  titleHeight: number;
+  /** Точная высота самой заполненной карточки, px; одна на все. */
+  cardHeight: number;
+}
+
+export interface StructureCardLayout {
+  cardHeight: number | null;
+  cssVars: Record<string, string>;
+}
+
+/**
+ * Глобальная сетка карточек структуры (#1287).
+ *
+ * Владелец 09.12.2026: название подразделения — общее: если хотя бы у одной
+ * карточки оно занимает две строки, у всех резервируется вторая (у коротких
+ * пустая). Имя, должность и заместитель — до двух строк естественно, без
+ * глобальных резервов: если имя и должность влезли в одну строку, между ними
+ * нет пустой строки — блок центрируется у аватара.
+ *
+ * Высота — точная, по самой заполненной карточке, без жёсткого 264 и
+ * произвольного запаса снизу: `offsetHeight`, не масштабированный
+ * `getBoundingClientRect` (зум, #1287). Две фазы до отрисовки: максимум
+ * названия → высота карточки.
+ */
+export function useStructureCardLayout(
+  rootRef: RefObject<HTMLDivElement | null>,
+  deps: {
+    roots: unknown;
+    statsById: unknown;
+    expandedIds: unknown;
+  },
+): StructureCardLayout {
+  const [layout, setLayout] = useState<CardLayout | null>(null);
+  const { roots, statsById, expandedIds } = deps;
+  const previousDeps = useRef<{
+    roots: unknown;
+    statsById: unknown;
+    expandedIds: unknown;
+  } | null>(null);
+
+  // Шрифт мог догрузиться после первого замера — пересчитываем строки.
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.fonts) return;
+    let cancelled = false;
+    void document.fonts.ready.then(() => {
+      if (!cancelled) setLayout(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+
+    const depsChanged =
+      previousDeps.current?.roots !== roots ||
+      previousDeps.current?.statsById !== statsById ||
+      previousDeps.current?.expandedIds !== expandedIds;
+
+    if (depsChanged) {
+      previousDeps.current = { roots, statsById, expandedIds };
+      if (layout !== null) {
+        setLayout(null);
+        return;
+      }
+    }
+
+    if (layout === null) {
+      let titleHeight = 0;
+      for (const element of root.querySelectorAll<HTMLElement>('[data-structure-field="name"]')) {
+        if (!element.textContent?.trim()) continue;
+        titleHeight = Math.max(titleHeight, element.clientHeight);
+      }
+      setLayout({ titleHeight, cardHeight: 0 });
+      return;
+    }
+
+    if (layout.cardHeight === 0) {
+      // offsetHeight — layout-px карточки, не зависит от transform: scale
+      // полотна (getBoundingClientRect вернул бы экранные px, #1287).
+      const heights = Array.from(root.querySelectorAll<HTMLElement>('[data-tree-node]')).map(
+        (card) => card.offsetHeight,
+      );
+      const maxHeight = Math.max(0, ...heights);
+      setLayout({
+        ...layout,
+        cardHeight: maxHeight > 0 ? Math.ceil(maxHeight) : FALLBACK_CARD_HEIGHT,
+      });
+    }
+  }, [roots, statsById, expandedIds, layout, rootRef]);
+
+  return {
+    cardHeight: layout?.cardHeight && layout.cardHeight > 0 ? layout.cardHeight : null,
+    cssVars: {
+      '--structure-name-min-h': `${layout?.titleHeight ?? 0}px`,
+    },
+  };
+}

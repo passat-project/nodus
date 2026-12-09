@@ -9,12 +9,11 @@ import type { DepartmentCardStats } from '../lib/department-card-stats.js';
 import { StructureNodeFooter } from './structure-node-footer.js';
 import { StructureNodeHead } from './structure-node-head.js';
 
-/** Габарит карточки структуры (H) и вертикального зазора до ряда детей.
- *  Владелец 09.12.2026: на время подбора компактного вида фиксируем текущую
- *  высоту 264 px, чтобы при удалении двухстрочных полей карточка не «прыгала»;
- *  содержимое внутри компактное, запас снизу будет настраиваться отдельно.
- *  Ширина карточки — 288 px (`STRUCTURE_CARD_WIDTH_CLASS`). */
-export const STRUCTURE_CARD_HEIGHT = '264px';
+/** Запасной габарит карточки структуры (H) для standalone-тестов, скелетона и
+ *  первого кадра до замера; живая высота измеряется `useStructureCardLayout`
+ *  по самой заполненной карточке. Ширина — 288 px
+ *  (`STRUCTURE_CARD_WIDTH_CLASS`). */
+export const STRUCTURE_CARD_HEIGHT = 'calc(10.25rem + 64px)';
 
 /** Ширина карточки и её слота (#1287): 288 px — под реальные ФИО и должности
  *  руководителей. Одна константа на слот, карточку и скелетон канваса, иначе
@@ -23,13 +22,15 @@ export const STRUCTURE_CARD_WIDTH_CLASS = 'w-72';
 
 /**
  * Карточка отдела на канвасе структуры (#768, пакет 16.11.2026):
- * шапка (название — одна строка, при нехватке две, полный текст в подсказке;
- * иконка главной без подписи) → руководитель (аватар 38 px по центру
- * компактного блока «ФИО + должность»; имя, должность и fallback — одна
- * строка с многоточием, чип команды сразу после имени) → два столбца
- * («Подчинённые» и «Заместители», слева; заместитель — одна строка) → футер с
- * числом отделов по центру и шевроном раскрытия (#1287). Высота одна на все —
- * на время подбора вида фиксированная (`STRUCTURE_CARD_HEIGHT`).
+ * шапка (название — одна строка, при нехватке две; строки названия глобальные:
+ * если у одной карточки две — у всех резервируется вторая, полный текст в
+ * подсказке; иконка главной без подписи) → руководитель (аватар 38 px по
+ * центру блока «ФИО + должность»; имя и должность — до двух строк естественно,
+ * без пустой строки между ними, если влезли в одну; чип команды на первой
+ * строке) → два столбца («Подчинённые» и «Заместители», слева; заместитель —
+ * до двух строк, без выхода за карточку) → футер с числом отделов по центру и
+ * шевроном раскрытия (#1287). Высота одна на все, измеряется по самой
+ * заполненной карточке.
  *
  * Слот узла — ТОЛЬКО карточка фиксированной высоты `STRUCTURE_CARD_HEIGHT`;
  * ряд детей — абсолютный слой под родителем: раскрытие не меняет x карточек
@@ -54,6 +55,7 @@ export function StructureNode({
   childrenOf,
   statsById,
   nodeRefs,
+  cardHeight,
   onSelect,
   onToggle,
   onCreateChild,
@@ -74,6 +76,8 @@ export function StructureNode({
   childrenOf: (node: DepartmentNode) => DepartmentNode[];
   statsById: ReadonlyMap<string, DepartmentCardStats>;
   nodeRefs: React.RefObject<Map<string, HTMLDivElement>>;
+  /** Общая измеренная высота карточек; `null` — идёт замер, высота auto. */
+  cardHeight?: number | null;
   onSelect: (id: string) => void;
   /** Шеврон футера: свернуть ветку / раскрыть узел. */
   onToggle: (id: string) => void;
@@ -93,6 +97,13 @@ export function StructureNode({
   // Футер/шеврон активны на маршруте к выбранному; у выбранной — если раскрыта.
   const footerActive = (selected || onRoute) && expanded;
   const deputy = deputies[0] ?? null;
+  const cardHeightStyle = cardHeight === null ? 'auto' : (cardHeight ?? STRUCTURE_CARD_HEIGHT);
+  const childOffset =
+    cardHeight === null
+      ? '0px'
+      : cardHeight === undefined
+        ? STRUCTURE_CARD_HEIGHT
+        : `${cardHeight}px`;
   return (
     <div
       data-structure-slot={node.id}
@@ -107,7 +118,7 @@ export function StructureNode({
           };
         }}
         data-tree-node={node.id}
-        style={{ height: STRUCTURE_CARD_HEIGHT }}
+        style={{ height: cardHeightStyle }}
         className={cn(
           'node-panel relative flex flex-col transition-colors',
           STRUCTURE_CARD_WIDTH_CLASS,
@@ -165,6 +176,8 @@ export function StructureNode({
             ) : null}
             <span
               data-card-title
+              data-structure-field="name"
+              style={{ minHeight: 'var(--structure-name-min-h, 0px)' }}
               className="line-clamp-2 min-w-0 flex-1 break-words text-base font-semibold"
               title={node.name}
             >
@@ -187,15 +200,19 @@ export function StructureNode({
               <span className="block truncate text-label-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">
                 {ui.employees.deputies}
               </span>
-              <span className="mt-0.5 flex items-center">
+              <span className="mt-0.5 flex min-w-0 items-center">
                 {deputies.length === 0 ? null : deputies.length === 1 && deputy ? (
-                  <span className="flex items-center gap-1 text-label-sm text-foreground">
+                  <span className="flex min-w-0 items-center gap-1 text-label-sm text-foreground">
                     <PersonAvatar
                       name={deputy.displayName}
                       avatarUrl={deputy.avatarUrl}
                       className="size-4 shrink-0"
                     />
-                    <span data-deputy-name className="min-w-0 truncate" title={deputy.displayName}>
+                    <span
+                      data-deputy-name
+                      className="line-clamp-2 min-w-0 break-words"
+                      title={deputy.displayName}
+                    >
                       {withoutPatronymic(deputy.displayName)}
                     </span>
                   </span>
@@ -240,7 +257,7 @@ export function StructureNode({
         <div
           data-structure-children={node.id}
           style={{
-            top: `calc(100% + ${STRUCTURE_CARD_HEIGHT})`,
+            top: `calc(100% + ${childOffset})`,
             zIndex: depth + 2,
           }}
           className="absolute left-1/2 flex -translate-x-1/2 items-start gap-4"
@@ -259,6 +276,7 @@ export function StructureNode({
               childrenOf={childrenOf}
               statsById={statsById}
               nodeRefs={nodeRefs}
+              cardHeight={cardHeight}
               onSelect={onSelect}
               onToggle={onToggle}
               onCreateChild={onCreateChild}

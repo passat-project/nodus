@@ -8,10 +8,11 @@ import type { DepartmentCardHead } from '../lib/department-card-stats.js';
 
 /**
  * Строка руководителя карточки (#1287): аватар по центру компактного блока
- * «ФИО + должность». Имя, должность и fallback — строго одна строка с
- * многоточием; полный текст остаётся в `title`. Чип команды — сразу после
- * имени на той же строке. Вторые строки здесь не резервируются: карточка
- * должна быть компактной (вердикт владельца 09.12.2026).
+ * «ФИО + должность». Имя и должность могут занимать до двух строк, но только
+ * естественно: если оба влезли в одну строку, между ними нет пустой строки —
+ * блок просто центрируется у аватара. Чип команды стоит на первой строке
+ * имени (справа от него), на второй строке не дублируется. Полный текст —
+ * в `title`.
  */
 export function StructureNodeHead({
   head,
@@ -39,11 +40,12 @@ export function StructureNodeHead({
         </span>
       )}
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex w-full min-w-0 items-center gap-1.5" title={name}>
+        <span className="flex w-full min-w-0 items-start gap-1.5" title={name}>
           <span
             data-head-name
+            style={{ maxWidth: 'calc(100% - 50px)' }}
             className={cn(
-              'min-w-0 truncate text-sm',
+              'line-clamp-2 min-w-0 break-words text-sm',
               head ? 'text-foreground' : 'text-muted-foreground',
             )}
           >
@@ -63,7 +65,7 @@ export function StructureNodeHead({
         {head?.positionName ? (
           <span
             data-head-position
-            className="min-w-0 truncate text-label-sm text-muted-foreground"
+            className="line-clamp-2 min-w-0 break-words text-label-sm text-muted-foreground"
             title={head.positionName}
           >
             {head.positionName}

@@ -125,16 +125,15 @@ afterEach(() => {
 describe('StructureNode: композиция карточки (#768)', () => {
   const bim = node('bim', [node('lab')], { headId: 'h-bim', deputyIds: ['d-bim'] });
 
-  it('фиксированная высота H; имя и должность руководителя — по одной строке', () => {
+  it('запасная высота H; имя и должность руководителя — до двух строк', () => {
     mount({ subject: bim });
-    expect(STRUCTURE_CARD_HEIGHT).toBe('264px');
-    expect(card().style.height).toBe('264px');
+    expect(STRUCTURE_CARD_HEIGHT).toBe('calc(10.25rem + 64px)');
+    expect(card().style.height).toContain('10.25rem');
+    expect(card().style.height).toContain('64px');
     expect(screen.getByText('Начальник Бим')).toBeTruthy();
     expect(screen.getByText('Руководитель BIM')).toBeTruthy();
-    expect(screen.getByText('Начальник Бим').className).toContain('truncate');
-    expect(screen.getByText('Начальник Бим').className).not.toContain('line-clamp-2');
-    expect(screen.getByText('Руководитель BIM').className).toContain('truncate');
-    expect(screen.getByText('Руководитель BIM').className).not.toContain('line-clamp-2');
+    expect(screen.getByText('Начальник Бим').className).toContain('line-clamp-2');
+    expect(screen.getByText('Руководитель BIM').className).toContain('line-clamp-2');
   });
 
   it('карточка и слот — 288px, аватар руководителя — 38px (#1287)', () => {
@@ -153,6 +152,8 @@ describe('StructureNode: композиция карточки (#768)', () => {
     const title = screen.getByText(name);
     expect(title.className).toContain('line-clamp-2');
     expect(title.className).toContain('break-words');
+    expect(title.getAttribute('data-structure-field')).toBe('name');
+    expect(title.style.minHeight).toContain('--structure-name-min-h');
     expect(title.getAttribute('title')).toBe(name);
   });
 
@@ -179,7 +180,7 @@ describe('StructureNode: композиция карточки (#768)', () => {
     // Чип идёт сразу за именем, а не прижат к правому краю карточки.
     expect(count.previousElementSibling).toBe(name);
     expect(name.className).not.toContain('flex-1');
-    expect(count.parentElement?.className).toContain('items-center');
+    expect(count.parentElement?.className).toContain('items-start');
     expect(count.closest('button')).not.toBeNull();
     expect(document.querySelector('[data-structure-footer]')?.contains(count)).toBe(false);
   });
@@ -192,7 +193,7 @@ describe('StructureNode: композиция карточки (#768)', () => {
     const deputyRow = screen.getByText('Заместитель Бим').parentElement;
     expect(deputyRow?.className).toContain('items-center');
     expect(deputyRow?.className).not.toContain('justify-center');
-    expect(screen.getByText('Заместитель Бим').className).toContain('truncate');
+    expect(screen.getByText('Заместитель Бим').className).toContain('line-clamp-2');
   });
 
   it('столбец «Подчинённые» — всегда число с формой слова', () => {
