@@ -87,13 +87,19 @@ export class WorkflowRulesQueue implements OnModuleInit, OnModuleDestroy {
           })),
         );
       } catch (error) {
-        // DATA-12: НЕ глотаем сбой Redis — пробрасываем в EventDispatcher (outbox),
-        // чтобы событие (`all_assignments_done` и др.) повторилось после восстановления Redis.
+        // DATA-12/#1108: недоступный Redis — не «яд» для outbox: помечаем
+        // ошибку retryForever, чтобы EventDispatcher не снял событие после
+        // потолка попыток и задание не потерялось без следа.
         this.logger.warn(
           { count: chunk.length, err: error },
-          'Постановка заданий правил не удалась — outbox повторит доставку',
+          'Постановка заданий правил не удалась — outbox повторит после восстановления Redis',
         );
-        throw error;
+        throw Object.assign(
+          new Error('Очередь правил недоступна — событие ждёт восстановления Redis', {
+            cause: error,
+          }),
+          { retryForever: true },
+        );
       }
     }
   }

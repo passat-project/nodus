@@ -162,6 +162,40 @@ describe('WorkflowRulesService — журнал запусков (#448)', () => 
     expect(runs[0]?.recordName).toBe('Открытый');
   });
 
+  it('журнал папки: имя открытой папки берётся из проектного порта (#1108)', async () => {
+    const PROJECT = '00000000-0000-4000-8000-000000000104';
+    const NODE = '00000000-0000-4000-8000-000000000105';
+    const repo = {
+      runs: vi.fn(async () => [
+        { ...row(null), id: 'run-node', recordKind: 'node', recordId: NODE, status: 'done' },
+      ]),
+    };
+    const projects = {
+      refsFor: vi.fn(async () => [{ id: PROJECT, name: 'Открытый проект' }]),
+      numberContext: vi.fn(async () => ({
+        projects: [],
+        nodes: [{ id: NODE, projectId: PROJECT, name: 'Папка А' }],
+      })),
+    };
+    const service = new WorkflowRulesService(
+      repo as never,
+      { findMeta: vi.fn(async () => ({ kind: 'project' })) } as never,
+      { run: async (fn: (tx: unknown) => Promise<unknown>) => fn({}) } as never,
+      { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
+      { refs: vi.fn(async () => []), visibleForMany: vi.fn(async () => new Set()) } as never,
+      projects as never,
+    );
+
+    const runs = await service.runs(
+      { id: 'u-setup', permissions: [Permission.PROJECT_SETUP_MANAGE] },
+      WF,
+      'r1',
+      { limit: 50 },
+    );
+
+    expect(runs[0]?.recordName).toBe('Папка А');
+  });
+
   it('журнал скрывает строки с невидимым хостом task или registry_row', async () => {
     const made = makeService([row({ kind: 'chain' })], []);
     expect(await made.service.runs(USER, WF, 'r1', { limit: 50 })).toEqual([]);

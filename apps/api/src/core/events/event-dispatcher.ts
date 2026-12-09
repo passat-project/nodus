@@ -211,7 +211,15 @@ export class EventDispatcher implements OnModuleInit, OnModuleDestroy {
         }
         const attempts = (handlerAttempts.get(handlerId) ?? 0) + 1;
         handlerAttempts.set(handlerId, attempts);
-        if (attempts < DISPATCHER_POISON_ATTEMPTS || ACCESS_REVOCATION_EVENTS.has(event.type)) {
+        // Ошибка с `retryForever` — недоступность внешней очереди (Redis):
+        // событие нельзя снимать с повторов, иначе задание правил теряется
+        // без следа (#1108). Прочие сбои обработчика по-прежнему poison.
+        const retryForever = (error as { retryForever?: boolean }).retryForever === true;
+        if (
+          attempts < DISPATCHER_POISON_ATTEMPTS ||
+          ACCESS_REVOCATION_EVENTS.has(event.type) ||
+          retryForever
+        ) {
           retryNeeded = true;
           if (attempts > maxFailedAttempts) maxFailedAttempts = attempts;
           this.logger.error(

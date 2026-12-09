@@ -17,6 +17,11 @@ class TestHandler {
   handle = vi.fn().mockResolvedValue(undefined);
 }
 
+class NeverPoisonHandler {
+  static readonly eventType = 'task.created';
+  handle = vi.fn().mockResolvedValue(undefined);
+}
+
 class SecondHandler {
   static readonly eventType = 'task.created';
   handle = vi.fn().mockResolvedValue(undefined);
@@ -263,6 +268,23 @@ describe('EventDispatcher', () => {
       handlers.map((_, index) => (index === failIndex ? 2 : 1)),
     );
     expect(prisma.event.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('neverPoison: после потолка попыток обработчик остаётся в повторах, событие не публикуется (#1108)', async () => {
+    const handler = new NeverPoisonHandler();
+    handler.handle.mockRejectedValue(
+      Object.assign(new Error('redis down'), { retryForever: true }),
+    );
+    const { dispatcher, prisma } = createDispatcher([handler]);
+
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      await dispatcher.dispatchPending();
+    }
+
+    expect(handler.handle).toHaveBeenCalledTimes(8);
+    // Outbox не снимает обработчик с повторов и не помечает событие опубликованным.
+    expect(prisma.eventDelivery.createMany).not.toHaveBeenCalled();
+    expect(prisma.event.updateMany).not.toHaveBeenCalled();
   });
 
   it('AUD-012: после потолка попыток обработчик снимается с повторов, событие публикуется', async () => {
