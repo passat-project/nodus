@@ -308,9 +308,9 @@ describe('StepRunner — отметка источника (#634, #448)', () => 
       runTargetSteps: true,
     });
 
-    await made.runner.run(TX, [move], made.ctx);
+    await made.runner.run(TX, [move], { ...made.ctx, chain: 2 });
 
-    expect(seen).toMatchObject({ kind: 'step', cascade: true, buttonId: 'act' });
+    expect(seen).toMatchObject({ kind: 'step', cascade: true, buttonId: 'act', chain: 2 });
   });
 
   it('перевод папки — отказ record_unsupported', async () => {

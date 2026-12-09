@@ -54,3 +54,19 @@ export function computeDispatcherRetryDelayMs(attempts: number): number {
         DISPATCHER_BACKOFF_MAX_MS,
       );
 }
+
+/** Проверяет флаг `retryForever: true` на ошибке обработчика (например, недоступность Redis, #1108). */
+export function isRetryForeverError(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === 'object' &&
+    (error as { retryForever?: unknown }).retryForever === true
+  );
+}
+
+/** Проверяет код Prisma `P2003` (FK-ошибка при конкурентном удалении строки события). */
+export function isPrismaFkError(error: unknown): boolean {
+  return (
+    error !== null && typeof error === 'object' && (error as { code?: unknown }).code === 'P2003'
+  );
+}

@@ -77,7 +77,7 @@ describe('WorkflowEngine — шаги кнопки (#634)', () => {
       'task',
       USER,
       { transitionId: 'tr' },
-      { automation: { depth: 1, runSteps: true } },
+      { automation: { depth: 1, runSteps: true, chain: 2 } },
     );
 
     expect(steps.run).toHaveBeenCalledWith(
@@ -86,6 +86,7 @@ describe('WorkflowEngine — шаги кнопки (#634)', () => {
       expect.objectContaining({
         owner: { kind: 'button', buttonKind: 'transition', id: 'tr', name: 'Завершить' },
         depth: 1,
+        chain: 2,
       }),
     );
   });
