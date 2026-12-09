@@ -91,7 +91,7 @@ export function DivisionsView({
     mainId,
     onSelect,
   });
-  const { cardHeight, cssVars } = useStructureCardLayout(rootRef, {
+  const { cardHeight, cssVars, forceNameTwo, forcePositionTwo } = useStructureCardLayout(rootRef, {
     roots,
     statsById,
     expandedIds,
@@ -241,6 +241,8 @@ export function DivisionsView({
                 statsById={statsById}
                 nodeRefs={nodeRefs}
                 cardHeight={cardHeight}
+                forceNameTwo={forceNameTwo}
+                forcePositionTwo={forcePositionTwo}
                 onSelect={selectNode}
                 onToggle={toggleNode}
                 onCreateChild={onCreateChild}

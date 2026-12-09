@@ -72,6 +72,8 @@ interface MountOptions {
   expandedIds?: string[];
   canManage?: boolean;
   visibleChildren?: boolean;
+  forceNameTwo?: boolean;
+  forcePositionTwo?: boolean;
   mutateStats?: (stats: Map<string, DepartmentCardStats>) => void;
 }
 
@@ -108,6 +110,8 @@ function mount(options: MountOptions) {
       childrenOf={options.visibleChildren ? (item) => item.children : () => []}
       statsById={stats}
       nodeRefs={{ current: new Map<string, HTMLDivElement>() }}
+      forceNameTwo={options.forceNameTwo}
+      forcePositionTwo={options.forcePositionTwo}
       onSelect={onSelect}
       onToggle={onToggle}
       onCreateChild={onCreateChild}
@@ -125,7 +129,7 @@ afterEach(() => {
 describe('StructureNode: композиция карточки (#768)', () => {
   const bim = node('bim', [node('lab')], { headId: 'h-bim', deputyIds: ['d-bim'] });
 
-  it('фиксированная высота H с запасом под две строки каждого поля, руководитель с должностью под именем', () => {
+  it('фиксированная высота H; ФИО и должность — в общем блоке руководителя', () => {
     mount({ subject: bim });
     expect(STRUCTURE_CARD_HEIGHT).toBe('calc(10.25rem + 64px)');
     expect(card().style.height).toContain('10.25rem');
@@ -158,6 +162,17 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(title.getAttribute('title')).toBe(name);
   });
 
+  it('двухстрочный режим: ФИО и должность по строкам, чип на первой строке (#1287)', () => {
+    mount({ subject: bim, forceNameTwo: true, forcePositionTwo: true });
+    const nameLine1 = document.querySelector('[data-head-name-line="1"]') as HTMLElement;
+    const nameLine2 = document.querySelector('[data-head-name-line="2"]') as HTMLElement;
+    const positionLine1 = document.querySelector('[data-position-line="1"]') as HTMLElement;
+    expect(nameLine1.textContent).toBe('Начальник');
+    expect(nameLine2.textContent).toBe('Бим');
+    expect(positionLine1.textContent).toBe('Руководитель');
+    expect(screen.getByTitle(ui.employees.teamCount).previousElementSibling).toBe(nameLine1);
+  });
+
   it('кнопки действий на карточке нет ни у администратора, ни у пользователя (#1118)', () => {
     mount({ subject: bim, canManage: true });
     expect(screen.queryByRole('button', { name: ui.employees.departmentActions })).toBeNull();
@@ -172,7 +187,7 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(screen.getByText(ui.employees.noHead)).toBeTruthy();
   });
 
-  it('счётчик команды — сразу после имени, по центру его строки; в футере его нет (#1287)', () => {
+  it('счётчик команды — на первой строке сразу после имени; в футере его нет (#1287)', () => {
     mount({ subject: bim });
     const count = screen.getByTitle(ui.employees.teamCount);
     const name = screen.getByText('Начальник Бим');
