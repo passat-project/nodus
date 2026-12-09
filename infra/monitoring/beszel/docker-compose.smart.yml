@@ -1,0 +1,13 @@
+# Оверлей S.M.A.R.T.-мониторинга дисков (NVMe/SATA) для beszel-agent (#1349).
+# Подключается поверх docker-compose.yml на хостах без NVIDIA GPU:
+#   docker compose -f docker-compose.yml -f docker-compose.smart.yml up -d
+
+services:
+  beszel-agent:
+    devices:
+      # Передаём контроллер диска в режиме read-only (:r — без прав записи/mknod).
+      - '${BESZEL_SMART_DEVICE:-/dev/nvme0}:${BESZEL_SMART_DEVICE:-/dev/nvme0}:r'
+    cap_add:
+      # Минимально необходимые capabilities для чтения S.M.A.R.T. через smartctl (SATA + NVMe).
+      - SYS_RAWIO
+      - SYS_ADMIN
