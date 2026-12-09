@@ -55,10 +55,14 @@ beforeEach(() => {
   vi.stubEnv('VITE_API_MOCK', 'false');
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   for (const client of clients.splice(0)) client.clear();
   vi.unstubAllGlobals();
+  // #1047: notifyManager TanStack шлёт батч отдельным таймером; даём ему
+  // сработать, пока jsdom ещё жив, иначе React после сноса окружения падает
+  // `window is not defined` (uncaught, роняет весь прогон).
+  await new Promise((resolve) => setTimeout(resolve, 10));
 });
 
 describe('useSendChatMessage — идемпотентность отправки (#48)', () => {
