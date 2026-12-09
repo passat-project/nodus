@@ -72,8 +72,6 @@ interface MountOptions {
   expandedIds?: string[];
   canManage?: boolean;
   visibleChildren?: boolean;
-  forceNameTwo?: boolean;
-  forcePositionTwo?: boolean;
   mutateStats?: (stats: Map<string, DepartmentCardStats>) => void;
 }
 
@@ -110,8 +108,6 @@ function mount(options: MountOptions) {
       childrenOf={options.visibleChildren ? (item) => item.children : () => []}
       statsById={stats}
       nodeRefs={{ current: new Map<string, HTMLDivElement>() }}
-      forceNameTwo={options.forceNameTwo}
-      forcePositionTwo={options.forcePositionTwo}
       onSelect={onSelect}
       onToggle={onToggle}
       onCreateChild={onCreateChild}
@@ -129,15 +125,16 @@ afterEach(() => {
 describe('StructureNode: композиция карточки (#768)', () => {
   const bim = node('bim', [node('lab')], { headId: 'h-bim', deputyIds: ['d-bim'] });
 
-  it('фиксированная высота H; ФИО и должность — в общем блоке руководителя', () => {
+  it('фиксированная высота H; имя и должность руководителя — по одной строке', () => {
     mount({ subject: bim });
-    expect(STRUCTURE_CARD_HEIGHT).toBe('calc(10.25rem + 64px)');
-    expect(card().style.height).toContain('10.25rem');
-    expect(card().style.height).toContain('64px');
+    expect(STRUCTURE_CARD_HEIGHT).toBe('264px');
+    expect(card().style.height).toBe('264px');
     expect(screen.getByText('Начальник Бим')).toBeTruthy();
     expect(screen.getByText('Руководитель BIM')).toBeTruthy();
-    expect(screen.getByText('Начальник Бим').className).toContain('line-clamp-2');
-    expect(screen.getByText('Руководитель BIM').className).toContain('line-clamp-2');
+    expect(screen.getByText('Начальник Бим').className).toContain('truncate');
+    expect(screen.getByText('Начальник Бим').className).not.toContain('line-clamp-2');
+    expect(screen.getByText('Руководитель BIM').className).toContain('truncate');
+    expect(screen.getByText('Руководитель BIM').className).not.toContain('line-clamp-2');
   });
 
   it('карточка и слот — 288px, аватар руководителя — 38px (#1287)', () => {
@@ -155,22 +152,8 @@ describe('StructureNode: композиция карточки (#768)', () => {
     mount({ subject: node('peo', [], { name }) });
     const title = screen.getByText(name);
     expect(title.className).toContain('line-clamp-2');
-    expect(title.getAttribute('data-structure-field')).toBe('name');
-    expect(title.style.minHeight).toContain('--structure-name-min-h');
     expect(title.className).toContain('break-words');
-    expect(title.className).not.toContain('h-[48px]');
     expect(title.getAttribute('title')).toBe(name);
-  });
-
-  it('двухстрочный режим: ФИО и должность по строкам, чип на первой строке (#1287)', () => {
-    mount({ subject: bim, forceNameTwo: true, forcePositionTwo: true });
-    const nameLine1 = document.querySelector('[data-head-name-line="1"]') as HTMLElement;
-    const nameLine2 = document.querySelector('[data-head-name-line="2"]') as HTMLElement;
-    const positionLine1 = document.querySelector('[data-position-line="1"]') as HTMLElement;
-    expect(nameLine1.textContent).toBe('Начальник');
-    expect(nameLine2.textContent).toBe('Бим');
-    expect(positionLine1.textContent).toBe('Руководитель');
-    expect(screen.getByTitle(ui.employees.teamCount).previousElementSibling).toBe(nameLine1);
   });
 
   it('кнопки действий на карточке нет ни у администратора, ни у пользователя (#1118)', () => {
@@ -209,7 +192,7 @@ describe('StructureNode: композиция карточки (#768)', () => {
     const deputyRow = screen.getByText('Заместитель Бим').parentElement;
     expect(deputyRow?.className).toContain('items-center');
     expect(deputyRow?.className).not.toContain('justify-center');
-    expect(screen.getByText('Заместитель Бим').className).toContain('line-clamp-2');
+    expect(screen.getByText('Заместитель Бим').className).toContain('truncate');
   });
 
   it('столбец «Подчинённые» — всегда число с формой слова', () => {
