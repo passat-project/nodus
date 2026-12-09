@@ -77,7 +77,6 @@ export function BuilderElement<X>({
       {item.kind === 'field' ? (
         <FieldPreview
           field={item}
-          paired={paired}
           host={host}
           locks={locks}
           readOnly={readOnly}

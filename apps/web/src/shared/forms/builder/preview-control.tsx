@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import type { FormHeight } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -36,72 +35,22 @@ export function PreviewSwitchPill() {
 }
 
 /**
- * Однострочная карточка переключателя в редакторе форм (название слева + Switch справа).
- * Когда поле стоит в двухколоночной строке рядом с обычными полями (`alignWithSibling`),
- * сверху добавляется полоса шапки высоты `h-6` (ровно высота строки `NodeLabel` + кнопок
- * `size="icon-xs"` в `FormFieldShell`) с теми же кнопками управления (`notice`), чтобы
- * рамка чекбокса `h-8` лежала пиксель-в-пиксель на одной горизонтальной линии с рамкой
- * соседнего поля ввода (`Δy = 0px`).
- */
-export function PreviewToggleRow({
-  label,
-  required,
-  hint,
-  unknown,
-  alignWithSibling = false,
-  notice,
-  onOpen,
-}: {
-  label: string;
-  required: boolean;
-  hint?: string | null;
-  unknown?: boolean;
-  alignWithSibling?: boolean;
-  notice: ReactNode;
-  onOpen: () => void;
-}) {
-  return (
-    <div className={cn('flex flex-col', alignWithSibling ? 'gap-1.5' : 'gap-1')}>
-      {alignWithSibling ? (
-        <div className="flex h-6 items-center justify-end gap-1">{notice}</div>
-      ) : null}
-      <div className="flex h-8 items-center justify-between gap-3 rounded-lg border border-input/70 px-3">
-        <button
-          type="button"
-          tabIndex={-1}
-          className={cn(
-            'flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm font-medium text-foreground',
-            unknown && 'opacity-50',
-          )}
-          onClick={onOpen}
-        >
-          <span className="truncate">{label}</span>
-          {required ? <span className="text-primary">*</span> : null}
-        </button>
-        <div className="flex shrink-0 items-center gap-2">
-          {alignWithSibling ? null : notice}
-          <button type="button" tabIndex={-1} aria-hidden onClick={onOpen}>
-            <PreviewSwitchPill />
-          </button>
-        </div>
-      </div>
-      {hint ? <p className="px-1 text-xs text-muted-foreground">{hint}</p> : null}
-    </div>
-  );
-}
-
-/**
  * Контрол поля в превью редактора (#496): тот же облик, что у окна
  * сотрудника, но без ввода — редактор раскладывает, а не заполняет. Высота
  * многострочного — как выбрана (строка / несколько строк / большое).
- * Для `toggle` рисуется переключатель Switch, для `file` — аккуратная кнопка
- * прикрепления файла с реальной подписью (без «скелетных» полосок).
+ * Для `toggle` рисуется стандартная рамка `h-8` со значением «Нет» и
+ * переключателем Switch (подпись поля — единый `NodeLabel` в `FormFieldShell`,
+ * как у всех остальных полей окна), для `file` — кнопка прикрепления файла.
  * `span`, а не `div`: превью живёт внутри кнопки «Настроить поле».
  */
 export function PreviewControl({ kind, height }: { kind: PreviewKind; height?: FormHeight }) {
   if (kind === 'toggle') {
     return (
-      <span aria-hidden className="flex h-6 w-full min-w-0 items-center justify-end">
+      <span
+        aria-hidden
+        className="flex h-8 w-full min-w-0 items-center justify-between rounded-lg border border-input px-2.5 text-sm text-muted-foreground dark:bg-transparent"
+      >
+        <span>{ui.customFields.value.no}</span>
         <PreviewSwitchPill />
       </span>
     );
