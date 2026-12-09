@@ -20,6 +20,7 @@ import {
 import { Prisma } from '../../generated/prisma/client.js';
 import { escapeLikePattern } from '../database/like-pattern.js';
 import { DomainException } from '../errors/domain-exception.js';
+import { companyTimeZone } from '../time/company-time.js';
 import {
   indicatorFieldSql,
   indicatorPredicateSql,
@@ -470,13 +471,17 @@ function isNumericTotal(field: ListField, ctx: ListSqlContext): boolean {
 }
 
 /** Ключ группировки: числовые поля — float8 (число в DTO), timestamptz —
- *  канонический UTC ISO-8601 (CTR-06: совпадает с форматом ключей в списке),
- *  остальные — текст (ISO-даты, uuid-ссылки, метки вариантов); NULL — «без значения». */
+ *  **день компании** (#1337): моментные поля почти всегда уникальны, группа
+ *  «по сроку» превращалась в группу на строку, а подпись на клиенте резалась
+ *  до дня — несколько групп с одним заголовком; день берётся в поясе компании
+ *  (как дни рождения #1187 и даты регистрации), остальные поля — текст
+ *  (ISO-даты, uuid-ссылки, метки вариантов); NULL — «без значения». */
 export function groupKeySql(field: ListField, ctx: ListSqlContext): Prisma.Sql {
   const field0 = fieldSql(field, ctx);
   if (isNumericTotal(field, ctx)) return Prisma.sql`(${field0.expr})::float8`;
   if (field0.cast === 'timestamptz') {
-    return Prisma.sql`to_char((${field0.expr}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+    const tz = companyTimeZone();
+    return Prisma.sql`to_char((${field0.expr}) AT TIME ZONE ${tz}, 'YYYY-MM-DD')`;
   }
   return Prisma.sql`(${field0.expr})::text`;
 }

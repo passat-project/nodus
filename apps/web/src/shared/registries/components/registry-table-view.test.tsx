@@ -258,7 +258,7 @@ describe('RegistryTableView и useRegistryTableFields (#636)', () => {
 
 describe('registryRowValue (#636)', () => {
   it('извлекает системные и кастомные поля строки реестра', () => {
-    expect(registryRowValue(ROW_FIXTURE, 'createdAt')).toBe('2026-02-10T12:00:00.000Z');
+    expect(registryRowValue(ROW_FIXTURE, 'createdAt')).toBe('2026-02-10');
     expect(registryRowValue(ROW_FIXTURE, 'author')).toBe('88888888-8888-4888-8888-888888888888');
     expect(registryRowValue(ROW_FIXTURE, 'project')).toBe('55555555-5555-4555-8555-555555555555');
     expect(registryRowValue(ROW_FIXTURE, 'folder')).toBe('66666666-6666-4666-8666-666666666666');

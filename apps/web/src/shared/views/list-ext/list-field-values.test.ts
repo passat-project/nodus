@@ -29,6 +29,9 @@ describe('taskRowValue — сырые ключи групп задач (#435)', 
     expect(taskRowValue(task, 'project')).toBe('project-1');
     expect(taskRowValue(task, 'decidedBy')).toBe('user-2');
     expect(taskRowValue(task, 'folder')).toBe('node-1');
+    // «Моментные» поля — день компании (#1337): 10:00Z = 13:00 по Минску.
+    expect(taskRowValue(task, 'deadline')).toBe('2026-10-20');
+    expect(taskRowValue(task, 'decidedAt')).toBe('2026-10-21');
   });
 
   it('пустые ссылки — null (группа «без значения»)', () => {
@@ -58,6 +61,7 @@ describe('letterRowValue — сырые ключи групп писем', () =>
   it('колонки контракта соответствуют полям DTO', () => {
     expect(letterRowValue(letter, 'regNumber')).toBe('Вх-2026/118');
     expect(letterRowValue(letter, 'correspondent')).toBe('cp-1');
+    // sentAt нет в.fixture — ключ падает на theirDate (день-строка без времени).
     expect(letterRowValue(letter, 'sentAt')).toBe('2026-10-05');
     expect(letterRowValue(letter, 'assignee')).toBe('user-3');
     expect(letterRowValue(letter, 'type')).toBe('type-letter-1');
@@ -75,6 +79,12 @@ describe('folderRowValue — сырые ключи групп папок', () =>
   it('системные поля папки', () => {
     expect(folderRowValue(folder, 'name')).toBe('КЖ-02');
     expect(folderRowValue(folder, 'kind')).toBe('kind-1');
-    expect(folderRowValue(folder, 'createdAt')).toBe('2026-09-01T08:00:00.000Z');
+    expect(folderRowValue(folder, 'createdAt')).toBe('2026-09-01');
+  });
+
+  it('день компании, а не UTC: 00:30 по Минску 25.10 — свой день (#1337)', () => {
+    // В UTC это ещё 24.10; в поясе компании (Europe/Minsk по умолчанию) — 25.10.
+    const crossing = { createdAt: '2026-10-24T21:30:00.000Z' } as unknown as FolderListItem;
+    expect(folderRowValue(crossing, 'createdAt')).toBe('2026-10-25');
   });
 });

@@ -7,17 +7,28 @@ import type {
   RegistryRow,
   TaskListItem,
 } from '@nodus/contracts';
-import { customFieldIdOfKey } from '@nodus/contracts';
+import { companyDate, customFieldIdOfKey, DEFAULT_COMPANY_TIMEZONE } from '@nodus/contracts';
 
+import { useAuthStore } from '../../auth-store.js';
 import type { ListRowValueExtractor } from './list-ext-query.js';
 
 /**
  * Сырые значения полей строк (#435) — клиентское зеркало серверных выражений
- * группировки: ключ группы должен совпасть с серверным (uuid ссылки, ISO-момент,
- * число — числом, пусто — null), иначе строка не попадёт в свою группу.
- * Атрибуты — «как хранится»: числа/деньги — числом (float8 ключ сервера),
- * остальное — текстом (ISO-даты упорядочены, uuid — как есть).
+ * группировки: ключ группы должен совпасть с серверным (uuid ссылки, день
+ * компании для «моментных» полей #1337, число — числом, пусто — null), иначе
+ * строка не попадёт в свою группу. Атрибуты — «как хранится»: числа/деньги —
+ * числом (float8 ключ сервера), остальное — текстом (ISO-даты упорядочены,
+ * uuid — как есть).
  */
+
+/** День компании для момента — тот же `to_char(AT TIME ZONE …)`, что в
+ *  `groupKeySql` на сервере (#1337): пояс — из карточки пользователя,
+ *  по умолчанию пояс компании. */
+const companyDayOf = (iso: string | null | undefined): string | null => {
+  if (!iso) return null;
+  const tz = useAuthStore.getState().user?.companyTimezone ?? DEFAULT_COMPANY_TIMEZONE;
+  return companyDate(new Date(iso), tz);
+};
 
 function attributeRaw(
   customFields: Record<string, unknown> | undefined,
@@ -47,7 +58,7 @@ export const taskRowValue: ListRowValueExtractor<TaskListItem> = (task, field: s
     case 'stage':
       return task.stage.id;
     case 'deadline':
-      return task.deadline;
+      return companyDayOf(task.deadline);
     case 'assignee':
       return task.assignee?.id ?? null;
     case 'type':
@@ -59,7 +70,7 @@ export const taskRowValue: ListRowValueExtractor<TaskListItem> = (task, field: s
     case 'decidedBy':
       return task.decidedBy?.id ?? null;
     case 'decidedAt':
-      return task.decidedAt ?? null;
+      return companyDayOf(task.decidedAt ?? null);
     default:
       return attributeRaw(task.customFields, field);
   }
@@ -77,7 +88,7 @@ export const letterRowValue: ListRowValueExtractor<LetterListItem> = (letter, fi
     case 'subject':
       return letter.subject;
     case 'sentAt':
-      return letter.sentAt ? letter.sentAt.slice(0, 10) : letter.theirDate;
+      return companyDayOf(letter.sentAt) ?? letter.theirDate;
     case 'deadline':
       return letter.responseDeadline;
     case 'assignee':
@@ -117,7 +128,7 @@ export const folderRowValue: ListRowValueExtractor<FolderListItem> = (folder, fi
     case 'kind':
       return folder.kindId;
     case 'createdAt':
-      return folder.createdAt;
+      return companyDayOf(folder.createdAt);
     default: {
       if (field.startsWith('ind.')) {
         const indId = field.slice(4);
@@ -143,7 +154,7 @@ export const folderRowValue: ListRowValueExtractor<FolderListItem> = (folder, fi
 export const registryRowValue: ListRowValueExtractor<RegistryRow> = (row, field: string) => {
   switch (field) {
     case 'createdAt':
-      return row.createdAt;
+      return companyDayOf(row.createdAt);
     case 'author':
       return row.createdBy.id;
     case 'project':
