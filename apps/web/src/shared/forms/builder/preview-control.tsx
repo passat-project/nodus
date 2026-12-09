@@ -35,12 +35,18 @@ export function PreviewSwitchPill() {
   );
 }
 
-/** Однострочная карточка переключателя в редакторе форм (название слева + Switch справа). */
+/**
+ * Однострочная карточка переключателя в редакторе форм (название слева + Switch справа).
+ * Когда поле стоит в двухколоночной строке рядом с обычными полями (`alignWithSibling`),
+ * сверху добавляется пустой слот высоты `NodeLabel` (`h-4`), чтобы рамка чекбокса
+ * лежала строго на одной горизонтальной линии с рамкой соседнего поля ввода.
+ */
 export function PreviewToggleRow({
   label,
   required,
   hint,
   unknown,
+  alignWithSibling = false,
   notice,
   onOpen,
 }: {
@@ -48,12 +54,14 @@ export function PreviewToggleRow({
   required: boolean;
   hint?: string | null;
   unknown?: boolean;
+  alignWithSibling?: boolean;
   notice: ReactNode;
   onOpen: () => void;
 }) {
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex min-h-8 items-center justify-between gap-3 rounded-lg border border-input/70 px-3 py-1.5">
+    <div className={cn('flex flex-col', alignWithSibling ? 'gap-1.5' : 'gap-1')}>
+      {alignWithSibling ? <span aria-hidden className="hidden h-4 @min-[30rem]:block" /> : null}
+      <div className="flex h-8 items-center justify-between gap-3 rounded-lg border border-input/70 px-3">
         <button
           type="button"
           tabIndex={-1}

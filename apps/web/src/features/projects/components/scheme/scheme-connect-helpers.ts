@@ -158,7 +158,8 @@ export function buildConnectedSchemeEdge(
 
 /**
  * Переподключает конец существующей связи схемы (`edge:<id>`) на другой порт статуса
- * или другой узел, сохраняя режим и настройки при неизменном типе конца.
+ * или другой узел (включая переподключение на стороне статуса для связей свёрнутой области
+ * `area:*`), сохраняя режим и настройки при неизменном типе конца.
  */
 export function reconnectSchemeEdge(params: {
   scheme: ProjectSchemeDocument;
@@ -173,22 +174,47 @@ export function reconnectSchemeEdge(params: {
   const existing = scheme.edges.find((e) => e.id === edgeId);
   if (!existing || !source || !target || source === target) return null;
 
-  const built = buildConnectedSchemeEdge(source, target, workflow, sourceHandle, targetHandle);
+  // Если область свёрнута, React Flow при переподключении отдаёт `area:<id>` на стороне
+  // свёрнутой папки — подставляем исходную карточку этой связи, чтобы не потерять её.
+  const effectiveSource =
+    source.startsWith('area:') && existing.source.kind === 'card'
+      ? `card:${existing.source.cardId}`
+      : source;
+  const effectiveTarget =
+    target.startsWith('area:') && existing.target.kind === 'card'
+      ? `card:${existing.target.cardId}`
+      : target;
+  const effectiveSourceHandle =
+    source.startsWith('area:') && existing.source.kind === 'card' && existing.source.stageId
+      ? `stage:${existing.source.stageId}`
+      : sourceHandle;
+
+  const built = buildConnectedSchemeEdge(
+    effectiveSource,
+    effectiveTarget,
+    workflow,
+    effectiveSourceHandle,
+    targetHandle,
+  );
   if (!built) return null;
   if ('reason' in built) return built;
 
+  const incomingStageId = effectiveSourceHandle?.startsWith('stage:')
+    ? effectiveSourceHandle.slice(6)
+    : null;
   const sameCardSource =
     existing.source.kind === 'card' &&
     built.edge.source.kind === 'card' &&
     existing.source.cardId === built.edge.source.cardId &&
-    !sourceHandle?.startsWith('stage:');
+    (incomingStageId === null || existing.source.stageId === incomingStageId);
   const nextSource = sameCardSource ? existing.source : built.edge.source;
   const existingTargetTransitionId =
     existing.target.kind === 'project_transition' ? existing.target.transitionId : null;
   const nextTarget =
     existingTargetTransitionId !== null &&
     built.edge.target.kind === 'project_transition' &&
-    workflow?.transitions.find((t) => t.id === existingTargetTransitionId)?.toStageId === target
+    workflow?.transitions.find((t) => t.id === existingTargetTransitionId)?.toStageId ===
+      effectiveTarget
       ? existing.target
       : built.edge.target;
 

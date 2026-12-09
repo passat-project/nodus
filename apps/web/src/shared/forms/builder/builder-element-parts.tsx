@@ -23,6 +23,7 @@ const SETTINGS_POPOVER_CLASS =
 /** Поле в редакторе: превью как у сотрудника, настройки — поповером. */
 export function FieldPreview<X>({
   field,
+  paired = false,
   host,
   locks,
   readOnly,
@@ -30,6 +31,7 @@ export function FieldPreview<X>({
   actions,
 }: {
   field: BuilderField<X>;
+  paired?: boolean;
   host: FormBuilderHost<X>;
   locks: readonly { key: string; editors: LockEditors }[];
   readOnly: boolean;
@@ -113,6 +115,7 @@ export function FieldPreview<X>({
               required={isRequired}
               hint={field.hint}
               unknown={info.unknown}
+              alignWithSibling={paired || half}
               notice={noticeControls}
               onOpen={() => setOpen(true)}
             />

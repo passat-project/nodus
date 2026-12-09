@@ -120,6 +120,15 @@ export function BuilderCanvas<X>({
   );
 
   const indexed = items.map((item, index) => ({ item, index }));
+  // Порядковый номер страницы для каждого элемента `page_break` (2, 3, ...).
+  const pageNumberById = new Map<string, number>();
+  let nextPage = 2;
+  for (const item of items) {
+    if (item.kind === 'page_break') {
+      pageNumberById.set(item.id, nextPage);
+      nextPage += 1;
+    }
+  }
   const rows = formRows(indexed, ({ item }) => isBuilderField(item) && item.width === 'half');
 
   return (
@@ -145,6 +154,7 @@ export function BuilderCanvas<X>({
                   item={item}
                   index={index}
                   paired={row.length === 2}
+                  pageNumber={item.kind === 'page_break' ? pageNumberById.get(item.id) : undefined}
                   dragging={drag?.from === index}
                   host={host}
                   locks={value.locks}

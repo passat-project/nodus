@@ -181,7 +181,9 @@ export function buildSchemeCanvasOverlay(params: {
       const srcStage = Boolean(c.source && stageIds.has(c.source));
       const dstStage = Boolean(c.target && stageIds.has(c.target));
       if (srcCard && dstCard) return c.source !== c.target;
-      if ((srcStage && dstCard) || (srcCard && dstStage)) return true;
+      // Разрешаем соединения между статусами и карточками, а также переподключение
+      // концов существующих внешних связей свёрнутой области (`area:*`) на любой порт статуса.
+      if ((srcStage && (dstCard || dstArea)) || ((srcCard || srcArea) && dstStage)) return true;
       if (touchesScheme) return false;
       return null;
     },

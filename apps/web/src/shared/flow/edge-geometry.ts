@@ -57,11 +57,44 @@ function clampMid(value: number, a: number, b: number): number {
   return Math.min(Math.max(a, b), Math.max(Math.min(a, b), value));
 }
 
+/** Ограничивает сдвиг линии по оси вылета, чтобы вылет от источника был не короче `OFFSET_MIN`. */
+function clampPerpendicularLine(value: number, origin: number, dir: number): number {
+  return dir > 0 ? Math.max(origin + OFFSET_MIN, value) : Math.min(origin - OFFSET_MIN, value);
+}
+
+/** Выбирает базовую геометрию перпендикулярного «уголка» и координату его подвижного участка. */
+function perpendicularGeometry(
+  src: FlowPt,
+  sSide: FlowSide,
+  dst: FlowPt,
+  dSide: FlowSide,
+  offset: number,
+): { axis: 'x' | 'y'; base: number; dir: number; origin: number; sg: FlowPt; tg: FlowPt } {
+  const sd = DIR[sSide];
+  const dd = DIR[dSide];
+  const horizontal = sd.x !== 0;
+  const axis: 'x' | 'y' = horizontal ? 'x' : 'y';
+  const cross: 'x' | 'y' = horizontal ? 'y' : 'x';
+  const sg = { x: src.x + sd.x * offset, y: src.y + sd.y * offset };
+  const tg = { x: dst.x + dd.x * offset, y: dst.y + dd.y * offset };
+  const cur = sg[axis] < tg[axis] ? 1 : -1;
+  let useTargetSource = horizontal ? sd.x === cur : sd.y !== cur;
+  const sameDir = sd[axis] === dd[cross];
+  const sGt = sg[cross] > tg[cross];
+  const sLt = sg[cross] < tg[cross];
+  const flip =
+    (sd[axis] === 1 && ((!sameDir && sGt) || (sameDir && sLt))) ||
+    (sd[axis] !== 1 && ((!sameDir && sLt) || (sameDir && sGt)));
+  if (flip) useTargetSource = !horizontal;
+  const base = horizontal ? (useTargetSource ? tg.x : sg.x) : useTargetSource ? sg.y : tg.y;
+  return { axis, base, dir: sd[axis], origin: src[axis], sg, tg };
+}
+
 /**
  * Ортогональная ломаная от `src` (выход стороной `sSide`) к `dst` (вход
  * стороной `dSide`). Соосные встречные концы — прямая; встречные стороны —
  * Z с изломом посередине (или обход, если цель позади); одна сторона — U;
- * смешанные — угол.
+ * смешанные — угол со сдвигаемым участком (`shift`).
  */
 export function orthogonalPoints(
   src: FlowPt,
@@ -86,7 +119,6 @@ export function orthogonalPoints(
 
   const sg = { x: src.x + sd.x * offset, y: src.y + sd.y * offset };
   const tg = { x: dst.x + dd.x * offset, y: dst.y + dd.y * offset };
-  const cur = sg[axis] < tg[axis] ? 1 : -1;
   let middle: FlowPt[];
 
   if (facing) {
@@ -119,32 +151,33 @@ export function orthogonalPoints(
         { x: tg.x, y },
       ];
     }
+  } else if (sSide === dSide) {
+    // U одной стороны: глубина — от дальнего из концов.
+    const depth = sd[axis] > 0 ? Math.max(sg[axis], tg[axis]) : Math.min(sg[axis], tg[axis]);
+    middle = horizontal
+      ? [
+          { x: depth, y: sg.y },
+          { x: depth, y: tg.y },
+        ]
+      : [
+          { x: sg.x, y: depth },
+          { x: tg.x, y: depth },
+        ];
   } else {
-    const sourceTarget = [{ x: sg.x, y: tg.y }];
-    const targetSource = [{ x: tg.x, y: sg.y }];
-    if (horizontal) middle = sd.x === cur ? targetSource : sourceTarget;
-    else middle = sd.y === cur ? sourceTarget : targetSource;
-    if (sSide === dSide) {
-      // U одной стороны: глубина — от дальнего из концов.
-      const depth = sd[axis] > 0 ? Math.max(sg[axis], tg[axis]) : Math.min(sg[axis], tg[axis]);
-      middle = horizontal
-        ? [
-            { x: depth, y: sg.y },
-            { x: depth, y: tg.y },
-          ]
-        : [
-            { x: sg.x, y: depth },
-            { x: tg.x, y: depth },
-          ];
-    } else {
-      const sameDir = sd[axis] === dd[cross];
-      const sGt = sg[cross] > tg[cross];
-      const sLt = sg[cross] < tg[cross];
-      const flip =
-        (sd[axis] === 1 && ((!sameDir && sGt) || (sameDir && sLt))) ||
-        (sd[axis] !== 1 && ((!sameDir && sLt) || (sameDir && sGt)));
-      if (flip) middle = horizontal ? sourceTarget : targetSource;
-    }
+    // Перпендикулярные стороны («уголок»): при `shift = 0` сохраняет чистый угол,
+    // при ручном сдвиге позволяет перетягивать участок вдоль оси вылета.
+    const perp = perpendicularGeometry(src, sSide, dst, dSide, offset);
+    const line =
+      shift === 0 ? perp.base : clampPerpendicularLine(perp.base + shift, perp.origin, perp.dir);
+    middle = horizontal
+      ? [
+          { x: line, y: perp.sg.y },
+          { x: line, y: perp.tg.y },
+        ]
+      : [
+          { x: perp.sg.x, y: line },
+          { x: perp.tg.x, y: line },
+        ];
   }
   return simplify([src, sg, ...middle, tg, dst]);
 }
@@ -201,7 +234,22 @@ export function edgeBend(
       lineFor,
     };
   }
-  if (sd[axis] * dd[axis] !== -1) return null;
+  if (sd[axis] * dd[axis] !== -1) {
+    // Перпендикулярный «уголок» (статус ↔ карточка/папка): участок на `perp.base + shift`
+    // двигается вдоль оси вылета (ew-resize / ns-resize) точно так же, как у «ступеньки».
+    const perp = perpendicularGeometry(src, sSide, dst, dSide, offset);
+    const lineFor = (value: number) =>
+      value === 0 ? perp.base : clampPerpendicularLine(perp.base + value, perp.origin, perp.dir);
+    const along = lineFor(shift);
+    return {
+      param: 'shift',
+      axis: perp.axis,
+      at: pt(along, (perp.sg[cross] + perp.tg[cross]) / 2),
+      valueFor: (p) =>
+        Math.round(clampPerpendicularLine(p[perp.axis], perp.origin, perp.dir) - perp.base),
+      lineFor,
+    };
+  }
 
   if ((tg[axis] - sg[axis]) * sd[axis] < 0) {
     // Обход «за спиной»: участок идёт вдоль оси сторон, двигается поперёк.

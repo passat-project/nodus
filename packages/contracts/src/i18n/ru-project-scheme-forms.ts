@@ -39,7 +39,12 @@ export const projectSchemeTreeAndFormsStrings = {
     presetFields: 'Заданные значения полей',
     presetFieldsEmpty: 'Нет заранее заданных значений',
     addPresetField: 'Задать поле',
-    lawActiveBadge: 'Действует как закон создания',
+    treeHelpLabel: 'Как работает дерево папок',
+    treeHelpTooltip:
+      'Собранное дерево задаёт структуру папок при создании проекта и определяет, какие папки и куда можно добавлять вручную. Пока дерево пустое — доступны любые папки на любом уровне.',
+    paletteSearchAria: 'Поиск типа папки',
+    paletteSearchPlaceholder: 'Найти тип папки',
+    paletteSearchEmpty: 'Ничего не найдено',
     clearTree: 'Очистить дерево',
     clearTreeConfirm: 'После очистки вернётся свободный порядок создания папок. Продолжить?',
     saveTree: 'Сохранить дерево',
@@ -63,6 +68,7 @@ export const projectSchemeTreeAndFormsStrings = {
   forms: {
     pageBreak: 'Новая страница',
     pageBreakPlaceholder: 'Название страницы',
+    pageBadge: 'Страница {n}',
     defaultFirstPage: 'Основное',
     windowWidth: 'Ширина окна',
     windowWidthNormal: 'Обычное',

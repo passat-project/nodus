@@ -8,6 +8,7 @@ import {
   ListFilter,
   Paperclip,
   Plus,
+  SeparatorHorizontal,
   SquareCheck,
   Type,
   Users,
@@ -16,7 +17,14 @@ import {
 
 import { fieldGroups, type FormBuilderHost, type PreviewKind } from './builder-host.js';
 import { BuilderAlsoLocks } from './builder-locks.js';
-import { availableOf, fieldCount, isBuilderBlock, type BuilderValue } from './builder-model.js';
+import {
+  availableOf,
+  decorCount,
+  fieldCount,
+  isBuilderBlock,
+  newDecor,
+  type BuilderValue,
+} from './builder-model.js';
 
 const b = ui.forms.builder;
 
@@ -257,10 +265,45 @@ export function BuilderRail<X>({
         {readOnly ? null : (
           <BuilderTray value={value} host={host} onChange={onChange} layout="rows" header={false} />
         )}
+        {readOnly ? null : <BuilderRailDecor value={value} host={host} onChange={onChange} />}
         {host.lockMode ? (
           <BuilderAlsoLocks value={value} host={host} readOnly={readOnly} onChange={onChange} />
         ) : null}
       </div>
     </>
+  );
+}
+
+/** Раздел «Страницы» в правой панели конструктора формы: явная кнопка добавления разрыва страницы. */
+function BuilderRailDecor<X>({
+  value,
+  host,
+  onChange,
+}: {
+  value: BuilderValue<X>;
+  host: FormBuilderHost<X>;
+  onChange: (next: BuilderValue<X>) => void;
+}) {
+  if (host.hiddenDecorKinds?.includes('page_break')) return null;
+  const decorFull = decorCount(value.items) >= host.limits.decor;
+  return (
+    <section className="flex flex-col gap-1.5 border-t border-border/70 pt-3">
+      <p className="text-label-sm text-muted-foreground">{b.insertDecor}</p>
+      <button
+        type="button"
+        disabled={decorFull}
+        title={decorFull ? b.decorLimit : undefined}
+        onClick={() => onChange({ ...value, items: [...value.items, newDecor('page_break')] })}
+        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm text-secondary-foreground transition-colors hover:bg-accent/40 disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent"
+      >
+        <SeparatorHorizontal
+          className="size-4 shrink-0 text-muted-foreground"
+          strokeWidth={1.75}
+          aria-hidden
+        />
+        <span className="min-w-0 flex-1 truncate">{b.decor.page_break}</span>
+        <Plus className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={2} aria-hidden />
+      </button>
+    </section>
   );
 }

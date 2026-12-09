@@ -315,7 +315,7 @@ export function FlowCanvas({
           nodesDraggable={interactive}
           nodesConnectable={interactive}
           edgesReconnectable={interactive}
-          reconnectRadius={6}
+          reconnectRadius={18}
           elementsSelectable={interactive || onNodeClick !== undefined}
           // Глобальные клавиши холста (#1307): panActivationKeyCode='Space' по умолчанию
           // в @xyflow/react слушает window keydown с actInsideInputWithModifier=true и

@@ -14,6 +14,7 @@ import {
   FolderTreeRow,
   MIME_KIND,
   MIME_NODE,
+  treeDropPlacement,
   type FolderTreeDragItem,
   type FolderTreeDropHint,
 } from './folder-tree-rows.js';
@@ -123,11 +124,6 @@ export function FolderTreeBuilder({
     setSelectedId(res.created.id);
   };
 
-  const placementOf = (e: React.DragEvent, el: HTMLElement): 'before' | 'inside' | 'after' => {
-    const r = el.getBoundingClientRect();
-    const p = (e.clientY - r.top) / Math.max(r.height, 1);
-    return p < 0.25 ? 'before' : p > 0.75 ? 'after' : 'inside';
-  };
   const canDropOnNode = (targetId: string) =>
     !dragRef.current ||
     dragRef.current.kind === 'palette' ||
@@ -137,7 +133,7 @@ export function FolderTreeBuilder({
   const handleRowDrop = (e: React.DragEvent, targetId: string) => {
     e.preventDefault();
     e.stopPropagation();
-    const placement = placementOf(e, e.currentTarget as HTMLElement);
+    const placement = treeDropPlacement(e, e.currentTarget as HTMLElement);
     setDropHint(null);
     const item = dragRef.current;
     dragRef.current = null;
@@ -171,8 +167,23 @@ export function FolderTreeBuilder({
     if (draggedNodeId) setDraft((prev) => moveFolderTreeNode(prev, draggedNodeId, null));
   };
 
+  const saveTree = (nextTree: FolderTreeNode[]) =>
+    update.mutate({
+      id: type.id,
+      folderTree: nextTree.length > 0 ? nextTree : null,
+      kindIds: nextTree.length > 0 ? [...new Set(nextTree.map((n) => n.kindId))] : null,
+    });
+
   return (
-    <div className="flex min-h-0 flex-1 overflow-hidden">
+    <div
+      className="flex min-h-0 flex-1 overflow-hidden"
+      onDragOver={(e) => {
+        if (!canSetup || !dragRef.current) return;
+        // Глобальный allow-drop внутри конструктора исключает мигание системного курсора «запрещено».
+        e.preventDefault();
+        e.dataTransfer.dropEffect = dragRef.current.kind === 'palette' ? 'copy' : 'move';
+      }}
+    >
       {canSetup ? (
         <FolderTreePalette
           activeKinds={activeKinds}
@@ -196,10 +207,7 @@ export function FolderTreeBuilder({
           hasProblems={problems.length > 0}
           saving={update.isPending}
           onClear={() => setClearOpen(true)}
-          onSave={() =>
-            problems.length === 0 &&
-            update.mutate({ id: type.id, folderTree: draft.length > 0 ? draft : null })
-          }
+          onSave={() => problems.length === 0 && saveTree(draft)}
         />
 
         <div
@@ -213,13 +221,11 @@ export function FolderTreeBuilder({
             e.dataTransfer.dropEffect = dragRef.current?.kind === 'palette' ? 'copy' : 'move';
             setDropHint({ kind: 'root' });
           }}
-          onDragLeave={(e) => {
-            if (e.currentTarget === e.target) setDropHint(null);
-          }}
+          onDragLeave={(e) => void (e.currentTarget === e.target && setDropHint(null))}
           onDrop={handleRootDrop}
         >
           {problems.length > 0 ? (
-            <div className="mb-3 max-w-lg rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">
+            <div className="mb-3 w-full rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">
               {problems
                 .map((p) => {
                   const label = draft.find((n) => n.id === p.nodeId)?.name;
@@ -230,13 +236,13 @@ export function FolderTreeBuilder({
           ) : null}
 
           {visibleRows.length === 0 ? (
-            <div className="flex max-w-lg flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-border bg-muted/20 p-8 text-center">
+            <div className="flex w-full flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-border bg-muted/20 p-8 text-center">
               <FolderTree className="mb-2 size-8 text-muted-foreground/60" strokeWidth={1.5} />
               <p className="text-sm font-medium text-foreground">{t.emptyTitle}</p>
               <p className="mt-1 max-w-sm text-xs text-muted-foreground">{t.emptyHint}</p>
             </div>
           ) : (
-            <div className="flex w-full max-w-lg flex-col">
+            <div className="flex w-full flex-col">
               {visibleRows.map(({ node, depth }) => (
                 <FolderTreeRow
                   key={node.id}
@@ -270,16 +276,16 @@ export function FolderTreeBuilder({
                     if (!canSetup) return;
                     e.preventDefault();
                     e.stopPropagation();
+                    const effect = dragRef.current?.kind === 'palette' ? 'copy' : 'move';
+                    e.dataTransfer.dropEffect = effect;
                     if (!canDropOnNode(node.id)) {
-                      e.dataTransfer.dropEffect = 'none';
+                      setDropHint(null);
                       return;
                     }
-                    e.dataTransfer.dropEffect =
-                      dragRef.current?.kind === 'palette' ? 'copy' : 'move';
                     setDropHint({
                       kind: 'node',
                       nodeId: node.id,
-                      placement: placementOf(e, e.currentTarget as HTMLElement),
+                      placement: treeDropPlacement(e, e.currentTarget as HTMLElement),
                     });
                   }}
                   onDrop={(e) => handleRowDrop(e, node.id)}
@@ -312,7 +318,7 @@ export function FolderTreeBuilder({
           setClearOpen(false);
           setDraft([]);
           setSelectedId(null);
-          update.mutate({ id: type.id, folderTree: null });
+          saveTree([]);
         }}
       />
     </div>

@@ -1,21 +1,12 @@
-import {
-  ChevronDown,
-  ChevronRight,
-  FolderTree,
-  GripVertical,
-  Plus,
-  Save,
-  Trash2,
-} from 'lucide-react';
+import { ChevronDown, ChevronRight, GripVertical } from 'lucide-react';
 import type { FolderTreeNode, NodeKind } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
-import { NodeChip } from '@nodus/ui/components/node-chip';
-import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
 import { AddChildPopover } from './folder-tree-dialogs.js';
+
+export { FolderTreeHeader, FolderTreePalette } from './folder-tree-palette.js';
 
 const t = ui.projectScheme.tree;
 export const MIME_KIND = 'application/x-nodus-kind';
@@ -31,112 +22,14 @@ export type FolderTreeDropHint =
   | { kind: 'node'; nodeId: string; placement: 'before' | 'inside' | 'after' }
   | null;
 
-/** Верхняя полоса действий конструктора дерева папок («Очистить» / «Сохранить»). */
-export function FolderTreeHeader({
-  hasNodes,
-  canSetup,
-  dirty,
-  hasProblems,
-  saving,
-  onClear,
-  onSave,
-}: {
-  hasNodes: boolean;
-  canSetup: boolean;
-  dirty: boolean;
-  hasProblems: boolean;
-  saving: boolean;
-  onClear: () => void;
-  onSave: () => void;
-}) {
-  return (
-    <div className="flex h-12 shrink-0 items-center justify-between gap-2 px-6">
-      <div className="flex min-w-0 items-center gap-2">
-        <FolderTree className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-        <span className="whitespace-nowrap text-sm font-medium text-foreground">{t.treeTitle}</span>
-        {hasNodes ? (
-          <NodeChip tone="info" className="shrink-0 whitespace-nowrap">
-            {t.lawActiveBadge}
-          </NodeChip>
-        ) : null}
-      </div>
-      {canSetup ? (
-        <div className="flex shrink-0 items-center gap-2">
-          {hasNodes ? (
-            <Button type="button" variant="ghost" size="sm" onClick={onClear} disabled={saving}>
-              <Trash2 data-icon="inline-start" className="size-4" strokeWidth={1.75} />
-              {t.clearTree}
-            </Button>
-          ) : null}
-          <Button
-            type="button"
-            size="sm"
-            disabled={!dirty || hasProblems || saving}
-            onClick={onSave}
-          >
-            <Save data-icon="inline-start" className="size-4" strokeWidth={1.75} />
-            {t.saveTree}
-          </Button>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-/** Левая библиотека видов папок портала (`w-60`, спокойный тон `bg-muted/20`). */
-export function FolderTreePalette({
-  activeKinds,
-  selectedNodeId,
-  onStartDrag,
-  onEndDrag,
-  onAddKind,
-}: {
-  activeKinds: readonly NodeKind[];
-  selectedNodeId: string | null;
-  onStartDrag: (kindId: string) => void;
-  onEndDrag: () => void;
-  onAddKind: (kindId: string, parentId: string | null) => void;
-}) {
-  return (
-    <aside className="flex w-60 shrink-0 flex-col gap-3 overflow-y-auto border-r border-border bg-muted/20 p-4">
-      <NodeLabel label={t.paletteTitle} />
-      <div className="flex flex-col gap-1">
-        {activeKinds.map((kind) => (
-          <div
-            key={kind.id}
-            draggable
-            onDragStart={(e) => {
-              onStartDrag(kind.id);
-              e.dataTransfer.setData(MIME_KIND, kind.id);
-              e.dataTransfer.effectAllowed = 'copyMove';
-            }}
-            onDragEnd={onEndDrag}
-            className="group flex cursor-grab items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-foreground transition-colors hover:bg-accent/60 active:cursor-grabbing"
-          >
-            <NodeKindTile
-              icon={kind.icon}
-              color={kind.color}
-              className="size-6 shrink-0 rounded-md"
-            />
-            <span className="min-w-0 flex-1 truncate" title={kind.name}>
-              {kind.name}
-            </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              title={selectedNodeId ? t.addChild : t.addToRoot}
-              aria-label={selectedNodeId ? t.addChild : t.addToRoot}
-              className="shrink-0 opacity-60 group-hover:opacity-100"
-              onClick={() => onAddKind(kind.id, selectedNodeId)}
-            >
-              <Plus className="size-3.5" strokeWidth={1.75} />
-            </Button>
-          </div>
-        ))}
-      </div>
-    </aside>
-  );
+/** Вычисляет зону сброса `before` / `inside` / `after` по положению курсора над строкой дерева. */
+export function treeDropPlacement(
+  e: React.DragEvent,
+  el: HTMLElement,
+): 'before' | 'inside' | 'after' {
+  const r = el.getBoundingClientRect();
+  const p = (e.clientY - r.top) / Math.max(r.height, 1);
+  return p < 0.25 ? 'before' : p > 0.75 ? 'after' : 'inside';
 }
 
 /** Одна строка дерева-проводника папок со сворачиванием ветки и зонами сброса `before/inside/after`. */
@@ -191,7 +84,7 @@ export function FolderTreeRow({
       <div
         onClick={onSelect}
         className={cn(
-          'flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-sm transition-colors',
+          'flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-sm transition-colors',
           isSelected
             ? 'border-primary/60 bg-accent/60'
             : 'border-border/70 bg-card hover:bg-accent/35',

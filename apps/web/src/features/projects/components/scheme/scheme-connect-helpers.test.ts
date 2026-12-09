@@ -190,4 +190,60 @@ describe('buildConnectedSchemeEdge', () => {
     const reset = patchSchemeEdgeLayout(moved, edgeId, { shift: null });
     expect(reset.edges[0]?.shift).toBeUndefined();
   });
+
+  it('переподключает конец связи свёрнутой области (area:*) на верхний порт статуса t2, сохраняя trigger', () => {
+    const scheme = {
+      areas: [],
+      cards: [],
+      edges: [
+        {
+          id: 'e_exp',
+          mode: 'auto',
+          source: { kind: 'card', cardId: 'c1', trigger: 'stage_at_least', stageId: 'st-print' },
+          target: { kind: 'project_transition', transitionId: TR_TO_EXP },
+          targetHandle: 'b1',
+          enabled: true,
+        },
+        {
+          id: 'e_start',
+          mode: 'auto',
+          source: { kind: 'project_stage', stageId: STAGE_DESIGN },
+          target: { kind: 'card', cardId: 'c1' },
+          sourceHandle: 'b1',
+          enabled: true,
+        },
+      ],
+      milestones: [],
+    } as unknown as ProjectSchemeDocument;
+
+    const toTop = reconnectSchemeEdge({
+      scheme,
+      edgeId: 'e_exp',
+      source: 'area:a1',
+      target: STAGE_EXP,
+      sourceHandle: 'out',
+      targetHandle: 't2',
+      workflow: WORKFLOW,
+    });
+    expect(toTop && 'scheme' in toTop ? toTop.scheme.edges[0] : null).toMatchObject({
+      source: { kind: 'card', cardId: 'c1', trigger: 'stage_at_least', stageId: 'st-print' },
+      target: { kind: 'project_transition', transitionId: TR_TO_EXP },
+      targetHandle: 't2',
+    });
+
+    const fromTop = reconnectSchemeEdge({
+      scheme,
+      edgeId: 'e_start',
+      source: STAGE_DESIGN,
+      target: 'area:a1',
+      sourceHandle: 't2',
+      targetHandle: 'in',
+      workflow: WORKFLOW,
+    });
+    expect(fromTop && 'scheme' in fromTop ? fromTop.scheme.edges[1] : null).toMatchObject({
+      source: { kind: 'project_stage', stageId: STAGE_DESIGN },
+      target: { kind: 'card', cardId: 'c1' },
+      sourceHandle: 't2',
+    });
+  });
 });

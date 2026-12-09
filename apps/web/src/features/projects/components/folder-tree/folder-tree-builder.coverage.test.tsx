@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { TooltipProvider } from '@nodus/ui/components/tooltip';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   CustomFieldDefinition,
@@ -128,9 +129,13 @@ afterEach(() => {
 describe('FolderTreeBuilder (#468)', () => {
   it('в режиме чтения скрывает палитру и кнопки, но открывает инспектор с readOnly=true', () => {
     const node = makeNode({ id: 'n1', name: 'Корпус А' });
-    render(<FolderTreeBuilder type={makeType('pt-1', [node])} kinds={KINDS} canSetup={false} />);
+    render(
+      <TooltipProvider>
+        <FolderTreeBuilder type={makeType('pt-1', [node])} kinds={KINDS} canSetup={false} />
+      </TooltipProvider>,
+    );
 
-    expect(screen.getByText(t.lawActiveBadge)).toBeTruthy();
+    expect(screen.getByRole('button', { name: t.treeHelpLabel })).toBeTruthy();
     expect(screen.queryByText(t.saveTree)).toBeNull();
     expect(screen.queryByText(t.paletteTitle)).toBeNull();
 
@@ -147,7 +152,11 @@ describe('FolderTreeBuilder (#468)', () => {
   });
 
   it('добавляет узел из палитры и дочерний узел через поповер, сохраняет дерево', () => {
-    render(<FolderTreeBuilder type={makeType('pt-1', null)} kinds={KINDS} canSetup />);
+    render(
+      <TooltipProvider>
+        <FolderTreeBuilder type={makeType('pt-1', null)} kinds={KINDS} canSetup />
+      </TooltipProvider>,
+    );
 
     expect(screen.getByText(t.emptyTitle)).toBeTruthy();
     expect(screen.queryByText(t.clearTree)).toBeNull();
@@ -157,7 +166,7 @@ describe('FolderTreeBuilder (#468)', () => {
     // Клик по виду в палитре добавляет корневой узел и открывает инспектор
     fireEvent.click(screen.getAllByTitle(t.addToRoot)[0]!);
     expect(screen.getByTestId('inspector')).toBeTruthy();
-    expect(screen.getByText(t.lawActiveBadge)).toBeTruthy();
+    expect(screen.getByRole('button', { name: t.treeHelpLabel })).toBeTruthy();
 
     // Добавление дочернего узла через AddChildPopover (последняя кнопка «Добавить внутрь» — в строке дерева)
     fireEvent.click(screen.getAllByRole('button', { name: t.addChild }).at(-1)!);
@@ -177,7 +186,11 @@ describe('FolderTreeBuilder (#468)', () => {
   it('поддерживает HTML5 Drag-and-Drop из палитры и перенос узлов внутри дерева', () => {
     const r1 = makeNode({ id: 'r1', name: 'Корпус 1', sortOrder: 0 });
     const r2 = makeNode({ id: 'r2', name: 'Корпус 2', sortOrder: 1 });
-    render(<FolderTreeBuilder type={makeType('pt-1', [r1, r2])} kinds={KINDS} canSetup />);
+    render(
+      <TooltipProvider>
+        <FolderTreeBuilder type={makeType('pt-1', [r1, r2])} kinds={KINDS} canSetup />
+      </TooltipProvider>,
+    );
 
     // Перетаскиваем вид из палитры в корневую область
     const paletteRow = screen.getAllByTitle(t.addToRoot)[1]!.closest('div[draggable="true"]')!;
@@ -202,7 +215,11 @@ describe('FolderTreeBuilder (#468)', () => {
 
   it('показывает ошибки дерева, блокирует сохранение и отрабатывает патч/удаление/закрытие инспектора', () => {
     const r1 = makeNode({ id: 'r1', name: 'Раздел', sortOrder: 0 });
-    render(<FolderTreeBuilder type={makeType('pt-1', [r1])} kinds={KINDS} canSetup />);
+    render(
+      <TooltipProvider>
+        <FolderTreeBuilder type={makeType('pt-1', [r1])} kinds={KINDS} canSetup />
+      </TooltipProvider>,
+    );
 
     fireEvent.click(screen.getByText('Раздел'));
     // Переводим в list_values без listFieldId — появляется ошибка missing_list_field
@@ -228,7 +245,9 @@ describe('FolderTreeBuilder (#468)', () => {
   it('открывает диалог очистки дерева, сбрасывает черновик при смене типа и блокирует кнопки при isPending', () => {
     const r1 = makeNode({ id: 'r1', name: 'Корпус', sortOrder: 0 });
     const { rerender } = render(
-      <FolderTreeBuilder type={makeType('pt-1', [r1])} kinds={KINDS} canSetup />,
+      <TooltipProvider>
+        <FolderTreeBuilder type={makeType('pt-1', [r1])} kinds={KINDS} canSetup />
+      </TooltipProvider>,
     );
 
     fireEvent.click(screen.getByText('Корпус'));
@@ -236,11 +255,13 @@ describe('FolderTreeBuilder (#468)', () => {
 
     // Смена type.id сбрасывает черновик и закрывает инспектор
     rerender(
-      <FolderTreeBuilder
-        type={makeType('pt-2', [makeNode({ id: 'r2', name: 'Секция' })])}
-        kinds={KINDS}
-        canSetup
-      />,
+      <TooltipProvider>
+        <FolderTreeBuilder
+          type={makeType('pt-2', [makeNode({ id: 'r2', name: 'Секция' })])}
+          kinds={KINDS}
+          canSetup
+        />
+      </TooltipProvider>,
     );
     expect(screen.queryByTestId('inspector')).toBeNull();
     expect(screen.getByText('Секция')).toBeTruthy();
@@ -252,16 +273,18 @@ describe('FolderTreeBuilder (#468)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: t.clearTree }));
     fireEvent.click(screen.getAllByRole('button', { name: t.clearTree }).at(-1)!);
-    expect(mutateSpy).toHaveBeenCalledWith({ id: 'pt-2', folderTree: null });
+    expect(mutateSpy).toHaveBeenCalledWith({ id: 'pt-2', folderTree: null, kindIds: null });
 
     // При isPending кнопки disabled (передаём обновлённый folderTree чтобы дерево не было пустым)
     pendingState.isPending = true;
     rerender(
-      <FolderTreeBuilder
-        type={makeType('pt-2', [makeNode({ id: 'r3', name: 'Этаж' })])}
-        kinds={KINDS}
-        canSetup
-      />,
+      <TooltipProvider>
+        <FolderTreeBuilder
+          type={makeType('pt-2', [makeNode({ id: 'r3', name: 'Этаж' })])}
+          kinds={KINDS}
+          canSetup
+        />
+      </TooltipProvider>,
     );
     expect((screen.getByRole('button', { name: t.clearTree }) as HTMLButtonElement).disabled).toBe(
       true,
