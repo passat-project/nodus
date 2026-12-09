@@ -141,8 +141,8 @@ describe('StructureNode: композиция карточки (#768)', () => {
   it('карточка и слот — 288px, аватар руководителя — 38px (#1287)', () => {
     mount({ subject: bim });
     const slot = document.querySelector('[data-structure-slot]') as HTMLElement;
-    expect(slot.className).toContain('w-72');
-    expect(card().className).toContain('w-72');
+    expect(slot.className).toContain('w-[16.03rem]');
+    expect(card().className).toContain('w-[16.03rem]');
     const avatar = card().querySelector('[data-slot="avatar"]') as HTMLElement;
     expect(avatar.className).toContain('size-[36px]');
     expect(avatar.className).toContain('ring-1');

@@ -88,7 +88,9 @@ export function StructureNodeHead({
               data-head-name
               style={{
                 width: nameWidth ? `${nameWidth}px` : undefined,
-                maxWidth: 'calc(100% - 50px)',
+                // 41px чип + 6px зазор: имя занимает всю оставшуюся ширину,
+                // и «Руководитель не назначен» влезает в одну строку.
+                maxWidth: 'calc(100% - 47px)',
               }}
               className={cn(
                 'line-clamp-2 min-w-0 text-balance text-sm',
