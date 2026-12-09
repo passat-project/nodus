@@ -19,7 +19,7 @@ export function StructureNodeFooter({
   onToggle,
 }: {
   node: DepartmentNode;
-  /** Число сотрудников команды — та же величина, что прежде в чипе строки. */
+  /** Число сотрудников команды (подчинённые + замы + ветка). */
   teamCount: number;
   expanded: boolean;
   /** Тон маршрута: у выбранной и её предков футер ярче. */

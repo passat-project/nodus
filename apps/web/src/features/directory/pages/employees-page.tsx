@@ -112,7 +112,7 @@ export function EmployeesPage() {
   const activeIds = useMemo(() => activeDepartmentIds(roots), [roots]);
   const mainId = useMemo(() => mainDepartmentId(roots), [roots]);
   const departmentOptions = useMemo(() => flattenDepartments(roots), [roots]);
-  // Карточки структуры (руководитель/замы/подчинённые/чип) — ОДИН расчёт на
+  // Карточки структуры (руководитель/замы/подчинённые/счётчик команды) — ОДИН расчёт на
   // страницу из уже загруженного справочника (план 16.11.2026, §2).
   const cardStats = useMemo(
     () => buildDepartmentCardStats(roots, items, { mainId, activeDepartmentIds: activeIds }),

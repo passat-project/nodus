@@ -20,10 +20,10 @@ import { StructureNodeFooter } from './structure-node-footer.js';
 export const STRUCTURE_CARD_HEIGHT = 'calc(10.25rem + 24px)';
 
 /**
- * Ширина карточки и её слота (#1287): 21rem = 336 px. Прежние 240 px делили
- * строку с чипом команды; после переезда счётчика в футер 288 px всё ещё
- * резали длинное ФИО (проверено живьём: 34 символа), 336 px вмещают его
- * целиком. Сверхдлинная должность остаётся с многоточием и title.
+ * Ширина карточки и её слота (#1287): 21rem = 336 px. 288 px после переезда
+ * счётчика в футер всё ещё резали длинное ФИО (проверено живьём: 34 символа),
+ * 336 px вмещают его целиком. Сверхдлинная должность остаётся с многоточием
+ * и title.
  */
 export const STRUCTURE_CARD_WIDTH_CLASS = 'w-[21rem]';
 
@@ -186,7 +186,7 @@ export function StructureNode({
             ) : (
               <span
                 title={ui.employees.noHead}
-                className="flex size-[36px] shrink-0 items-center justify-center rounded-full border border-dashed border-border"
+                className="flex size-[38px] shrink-0 items-center justify-center rounded-full border border-dashed border-border"
               >
                 <UserRound className="size-5 text-muted-foreground" strokeWidth={1.5} aria-hidden />
               </span>

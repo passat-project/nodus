@@ -70,7 +70,7 @@ export function DivisionsView({
   myDepartmentId: string | null;
   focus: StructureFocus | null;
   canManage: boolean;
-  /** Данные карточек (руководитель, замы, подчинённые, чип) — считает страница. */
+  /** Данные карточек (руководитель, замы, подчинённые, счётчик команды) — считает страница. */
   statsById: ReadonlyMap<string, DepartmentCardStats>;
   onSelect: (id: string) => void;
   onCreateChild: (parentId: string) => void;

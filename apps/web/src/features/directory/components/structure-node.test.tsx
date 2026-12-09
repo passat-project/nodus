@@ -163,7 +163,7 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(screen.getByText(ui.employees.noHead)).toBeTruthy();
   });
 
-  it('карточка 336px, аватар 38px — текст руководителя не теснит чип (#1287)', () => {
+  it('карточка 336px, аватар 38px — текст руководителя на всю ширину (#1287)', () => {
     mount({ subject: bim });
     expect(card().className).toContain(STRUCTURE_CARD_WIDTH_CLASS);
     expect((document.querySelector('[data-structure-slot]') as HTMLElement).className).toContain(
