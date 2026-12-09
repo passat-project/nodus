@@ -129,8 +129,10 @@ function sectionOfBlock(block: BuilderBlock<TransitionExtra>): TransitionFormSec
         ...(hint ? { hint } : {}),
       };
     case 'project_composition':
+    case 'folder_tree_preview':
+    case 'starter_works':
       return {
-        kind: 'project_composition',
+        kind: base.kind,
         ...(label ? { label } : {}),
         ...(hint ? { hint } : {}),
       };

@@ -43,7 +43,14 @@ export const WORKFLOW_SECTIONS_BY_CATEGORY = {
     'comment',
     'page_break',
   ],
-  project: ['fields', 'comment', 'project_composition', 'page_break'],
+  project: [
+    'fields',
+    'comment',
+    'project_composition',
+    'folder_tree_preview',
+    'starter_works',
+    'page_break',
+  ],
 } as const satisfies Record<ProcessCategory, readonly SectionKind[]>;
 
 /** Системные поля окна вне словаря категории (атрибуты `cf.*` — всегда свои). */

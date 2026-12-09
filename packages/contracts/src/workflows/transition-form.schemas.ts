@@ -79,6 +79,8 @@ export const TRANSITION_FORM_SECTION_ORDER = [
   'delivery_other',
   'confirm_actor',
   'project_composition',
+  'folder_tree_preview',
+  'starter_works',
   'fields',
   'time',
   'result',
@@ -248,10 +250,26 @@ export const transitionFormSectionSchema = z.discriminatedUnion('kind', [
       hint: formHintSchema.optional(),
     })
     .strict(),
-  /** Элемент «Состав проекта» в окне кнопки проекта (#468, ADR-0065 п.3). */
+  /** Элемент «Состав проекта» (выбор узлов дерева) в окне кнопки проекта (#468, ADR-0065 п.3). */
   z
     .object({
       kind: z.literal('project_composition'),
+      label: sectionLabel.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  /** Блок «Дерево структуры» (проверка и точечная правка папок) в окне кнопки проекта (#468). */
+  z
+    .object({
+      kind: z.literal('folder_tree_preview'),
+      label: sectionLabel.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  /** Блок «Стартовые работы» (исполнители и сроки) в окне кнопки проекта (#38 п.16). */
+  z
+    .object({
+      kind: z.literal('starter_works'),
       label: sectionLabel.optional(),
       hint: formHintSchema.optional(),
     })
@@ -347,6 +365,20 @@ export const transitionFormSectionDraftSchema = z.discriminatedUnion('kind', [
   z
     .object({
       kind: z.literal('project_composition'),
+      label: sectionLabelDraft.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('folder_tree_preview'),
+      label: sectionLabelDraft.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('starter_works'),
       label: sectionLabelDraft.optional(),
       hint: formHintSchema.optional(),
     })

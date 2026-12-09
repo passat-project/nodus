@@ -26,6 +26,7 @@ export function InsertPoint({
   available,
   blocks = [],
   fieldsFull,
+  countsTowardFieldLimit,
   decorFull,
   decorAllowed = true,
   hiddenDecorKinds,
@@ -37,6 +38,7 @@ export function InsertPoint({
   available: readonly BuilderOption[];
   blocks?: readonly BuilderBlockOption[];
   fieldsFull: boolean;
+  countsTowardFieldLimit?: (key: string) => boolean;
   decorFull: boolean;
   decorAllowed?: boolean;
   hiddenDecorKinds?: readonly FormDecorKind[];
@@ -68,6 +70,7 @@ export function InsertPoint({
             available={available}
             blocks={blocks}
             fieldsFull={fieldsFull}
+            countsTowardFieldLimit={countsTowardFieldLimit}
             decorFull={decorFull}
             decorAllowed={decorAllowed}
             hiddenDecorKinds={hiddenDecorKinds}
@@ -94,6 +97,7 @@ function InsertMenu({
   available,
   blocks,
   fieldsFull,
+  countsTowardFieldLimit,
   decorFull,
   decorAllowed,
   hiddenDecorKinds,
@@ -104,6 +108,7 @@ function InsertMenu({
   available: readonly BuilderOption[];
   blocks: readonly BuilderBlockOption[];
   fieldsFull: boolean;
+  countsTowardFieldLimit?: (key: string) => boolean;
   decorFull: boolean;
   decorAllowed: boolean;
   hiddenDecorKinds?: readonly FormDecorKind[];
@@ -114,34 +119,36 @@ function InsertMenu({
   const decorKinds = hiddenDecorKinds?.length
     ? FORM_DECOR_KINDS.filter((kind) => !hiddenDecorKinds.includes(kind))
     : FORM_DECOR_KINDS;
+  const insertable = fieldsFull
+    ? available.filter((option) => countsTowardFieldLimit && !countsTowardFieldLimit(option.key))
+    : available;
   return (
     <div className="flex flex-col gap-1">
       {fieldsFull ? (
         <p className="px-2 pb-1 text-xs text-muted-foreground">{b.fieldsLimit}</p>
+      ) : null}
+      {insertable.length === 0 ? (
+        fieldsFull ? null : (
+          <>
+            <p className="px-2 pt-1 text-label-sm text-muted-foreground">{b.insertFields}</p>
+            <p className="px-2 pb-1 text-xs text-muted-foreground">{b.insertEmpty}</p>
+          </>
+        )
       ) : (
-        <>
-          {available.length === 0 ? (
-            <>
-              <p className="px-2 pt-1 text-label-sm text-muted-foreground">{b.insertFields}</p>
-              <p className="px-2 pb-1 text-xs text-muted-foreground">{b.insertEmpty}</p>
-            </>
-          ) : (
-            fieldGroups(available).map((group) => (
-              <div key={group.label ?? 'fields'} className="flex flex-col gap-0.5">
-                <p className="px-2 pt-1 text-label-sm text-muted-foreground">
-                  {group.label ?? b.insertFields}
-                </p>
-                <div className="flex max-h-56 flex-col overflow-y-auto">
-                  {group.options.map((option) => (
-                    <MenuButton key={option.key} onClick={() => onField(option.key)}>
-                      <span className="truncate">{option.label}</span>
-                    </MenuButton>
-                  ))}
-                </div>
-              </div>
-            ))
-          )}
-        </>
+        fieldGroups(insertable).map((group) => (
+          <div key={group.key} className="flex flex-col gap-0.5">
+            <p className="px-2 pt-1 text-label-sm text-muted-foreground">
+              {group.label ?? b.insertFields}
+            </p>
+            <div className="flex max-h-56 flex-col overflow-y-auto">
+              {group.options.map((option) => (
+                <MenuButton key={option.key} onClick={() => onField(option.key)}>
+                  <span className="truncate">{option.label}</span>
+                </MenuButton>
+              ))}
+            </div>
+          </div>
+        ))
       )}
       {blocks.length > 0 ? (
         <>

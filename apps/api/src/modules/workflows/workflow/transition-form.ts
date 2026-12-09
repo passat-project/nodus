@@ -141,7 +141,11 @@ export function checkFormInput(
         if (section.required && !input.comment?.trim()) missing.push('comment');
         break;
       case 'project_composition':
-        allowed.add('projectComposition');
+      case 'folder_tree_preview':
+        allowed.add('projectComposition.folders');
+        break;
+      case 'starter_works':
+        allowed.add('projectComposition.workOverrides');
         break;
       case 'page_break':
         break;
@@ -173,8 +177,19 @@ export function checkFormInput(
   if (input.deliveryMail && !allowed.has('deliveryMail')) unexpected.push('deliveryMail');
   if (input.deliveryOther && !allowed.has('deliveryOther')) unexpected.push('deliveryOther');
   if (input.confirmActor && !allowed.has('confirmActor')) unexpected.push('confirmActor');
-  if (input.projectComposition && !allowed.has('projectComposition')) {
-    unexpected.push('projectComposition');
+  if (input.projectComposition) {
+    const canFolders = allowed.has('projectComposition.folders');
+    const canWorks = allowed.has('projectComposition.workOverrides');
+    if (!canFolders && !canWorks) {
+      unexpected.push('projectComposition');
+    } else {
+      if (input.projectComposition.folders.length > 0 && !canFolders) {
+        unexpected.push('projectComposition.folders');
+      }
+      if ((input.projectComposition.workOverrides?.length ?? 0) > 0 && !canWorks) {
+        unexpected.push('projectComposition.workOverrides');
+      }
+    }
   }
 
   return { missing, unexpected };

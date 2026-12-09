@@ -1,11 +1,17 @@
 import {
   ErrorCode,
+  isProjectFolderNodeElement,
+  isProjectFolderTreePreviewElement,
+  isProjectStarterWorksElement,
   NODE_LIMITS,
   sameCustomFieldValue,
   type CustomFieldValue,
   type CustomFieldValues,
   type FolderTreeNode,
   type ProjectCompositionFolderItem,
+  type ProjectCompositionInput,
+  type ProjectFolderTree,
+  type ProjectTypeForm,
 } from '@nodus/contracts';
 
 import { DomainException } from '../../core/errors/domain-exception.js';
@@ -185,6 +191,54 @@ export function isTreeNodeCompatibleWithFields(
     if (!opt || !allowed.has(opt)) return false;
   }
   return true;
+}
+
+/**
+ * Проверяет на сервере границы ввода `composition` при `POST /api/v1/projects` (I8, #468):
+ * - `workOverrides` разрешены только если в форме создания типа есть блок `starter_works`;
+ * - `folders` разрешены только если в форме есть `folder_node`, `folder_tree_preview` или `starter_works`
+ *   (в последнем случае нужны `always`-папки для привязки `workOverrides` по `folderTempId`);
+ * - без `folder_tree_preview` принимаются строго `always`-узлы и узлы, вынесенные в `folder_node`.
+ */
+export function assertCreateCompositionAllowed(
+  effectiveForm: ProjectTypeForm,
+  folderTree: ProjectFolderTree | null | undefined,
+  composition: ProjectCompositionInput | undefined,
+): void {
+  if (!composition) return;
+  const hasStarterWorks = effectiveForm.fields.some(isProjectStarterWorksElement);
+  if ((composition.workOverrides?.length ?? 0) > 0 && !hasStarterWorks) {
+    throw new DomainException(
+      ErrorCode.VALIDATION_FAILED,
+      'Starter works overrides are not enabled on project creation form',
+    );
+  }
+  if (composition.folders.length === 0) return;
+
+  const hasTreePreview = effectiveForm.fields.some(isProjectFolderTreePreviewElement);
+  const exposedNodeIds = new Set(
+    effectiveForm.fields.filter(isProjectFolderNodeElement).map((el) => el.treeNodeId),
+  );
+  if (!hasTreePreview && exposedNodeIds.size === 0 && !hasStarterWorks) {
+    throw new DomainException(
+      ErrorCode.VALIDATION_FAILED,
+      'Project composition is not enabled on project creation form',
+    );
+  }
+  if (!hasTreePreview) {
+    const alwaysIds = new Set(
+      (folderTree ?? []).filter((node) => node.mode === 'always').map((node) => node.id),
+    );
+    for (const folder of composition.folders) {
+      if (!exposedNodeIds.has(folder.treeNodeId) && !alwaysIds.has(folder.treeNodeId)) {
+        throw new DomainException(
+          ErrorCode.VALIDATION_FAILED,
+          'Folder tree node is not exposed on project creation form',
+          { treeNodeId: folder.treeNodeId },
+        );
+      }
+    }
+  }
 }
 
 /**

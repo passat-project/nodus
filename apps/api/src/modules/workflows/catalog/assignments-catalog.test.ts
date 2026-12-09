@@ -284,7 +284,7 @@ describe('Посев #638 и типа проекта «Договор»', () => 
     await seedCatalogProjectWorkflows(tx, repo as never, CONTRACT_WORKFLOW_PATCHES, refs);
     expect(patchTransitionFormAndSteps).toHaveBeenCalledTimes(1);
     expect(createAction).toHaveBeenCalledTimes(1);
-    expect(applyWorkflowRevision).toHaveBeenCalledWith(tx, 'wf-1', 2);
+    expect(applyWorkflowRevision).toHaveBeenCalledWith(tx, 'wf-1', 4);
 
     const ptSeeder = {
       liveProjectTypeIds: vi.fn(async () => []),

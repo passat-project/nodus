@@ -42,6 +42,11 @@ export type WindowSource = Pick<
   'id' | 'name' | 'form' | 'formPrefill' | 'validators' | 'blockedBy' | 'canOverride' | 'stepInputs'
 > & { toStageName?: string };
 
+/** Снимок пользовательского ввода (без авто-вычисляемых `projectComposition` и `projectCompositionMeta`). */
+function userDirtySnapshot(draft: ReturnType<typeof emptyDraft>): string {
+  return JSON.stringify({ ...draft, projectComposition: null, projectCompositionMeta: null });
+}
+
 /**
  * Окно перехода (#380): диалог по центру, разделы по настройке кнопки ∪
  * гейтам, живой список условий, пессимистичная отправка. `mode="preview"` —
@@ -91,7 +96,9 @@ export function TransitionWindow({
   const [closeConfirm, setCloseConfirm] = useState(false);
   const initialDraftJson = useMemo(
     () =>
-      effectiveContext ? JSON.stringify(emptyDraft(effectiveContext, transition.formPrefill)) : '',
+      effectiveContext
+        ? userDirtySnapshot(emptyDraft(effectiveContext, transition.formPrefill))
+        : '',
     [effectiveContext, transition.formPrefill],
   );
   const defaultReturn = effectiveContext?.pressReturn?.defaultUserIds;
@@ -125,7 +132,7 @@ export function TransitionWindow({
   const isMultiPage = pages.length > 1;
   const isLastPage = safePageIndex >= pages.length - 1;
   const isDirty =
-    mode === 'live' && initialDraftJson !== '' && JSON.stringify(draft) !== initialDraftJson;
+    mode === 'live' && initialDraftJson !== '' && userDirtySnapshot(draft) !== initialDraftJson;
   const conversationId = effectiveContext?.conversationId ?? null;
   const resultIds = draftMessageIds(draft);
   const { data: resultMessages } = useMessagesLookup(

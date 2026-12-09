@@ -19,11 +19,15 @@ const c = ui.projectScheme.forms.composition;
  */
 export function CompactRowsTagInput({
   label,
+  contextNote,
+  hint,
   rows,
   disabled,
   onChange,
 }: {
   label: string;
+  contextNote?: string | null;
+  hint?: string | null;
   rows: readonly CompositionRowEntry[];
   disabled: boolean;
   onChange: (next: CompositionRowEntry[]) => void;
@@ -39,7 +43,12 @@ export function CompactRowsTagInput({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <NodeLabel label={label} />
+      <div className="flex min-w-0 flex-wrap items-baseline gap-1.5">
+        <NodeLabel label={label} />
+        {contextNote ? (
+          <span className="text-xs font-normal text-muted-foreground">{contextNote}</span>
+        ) : null}
+      </div>
       <div className="flex min-h-8 flex-wrap items-center gap-1 rounded-lg border border-input px-2 py-1 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring/30">
         {rows.map((row) => (
           <span
@@ -91,6 +100,7 @@ export function CompactRowsTagInput({
           </button>
         ) : null}
       </div>
+      {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
     </div>
   );
 }
@@ -98,12 +108,16 @@ export function CompactRowsTagInput({
 /** Расширенный ввод строк `rows`, когда у вида папки есть обязательные пользовательские атрибуты. */
 export function DetailedRowsInput({
   label,
+  contextNote,
+  hint,
   rows,
   requiredDefs,
   disabled,
   onChange,
 }: {
   label: string;
+  contextNote?: string | null;
+  hint?: string | null;
   rows: readonly CompositionRowEntry[];
   requiredDefs: readonly CustomFieldDefinition[];
   disabled: boolean;
@@ -127,7 +141,12 @@ export function DetailedRowsInput({
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2">
-        <NodeLabel label={label} />
+        <div className="flex min-w-0 flex-wrap items-baseline gap-1.5">
+          <NodeLabel label={label} />
+          {contextNote ? (
+            <span className="text-xs font-normal text-muted-foreground">{contextNote}</span>
+          ) : null}
+        </div>
         <Button
           type="button"
           variant="ghost"
@@ -184,6 +203,7 @@ export function DetailedRowsInput({
           </Button>
         </div>
       ))}
+      {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
     </div>
   );
 }

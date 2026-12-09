@@ -36,6 +36,8 @@ export type EffectiveSection =
   | ({ kind: 'delivery_other'; origin: 'form' | 'gate' } & EffectiveSectionLayout)
   | ({ kind: 'confirm_actor'; origin: 'form' | 'gate' } & EffectiveSectionLayout)
   | ({ kind: 'project_composition'; origin: 'form' } & EffectiveSectionLayout)
+  | ({ kind: 'folder_tree_preview'; origin: 'form' } & EffectiveSectionLayout)
+  | ({ kind: 'starter_works'; origin: 'form' } & EffectiveSectionLayout)
   | { kind: 'page_break'; id: string; label: string; origin: 'form' }
   | {
       kind: 'fields';

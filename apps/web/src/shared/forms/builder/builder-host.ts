@@ -21,8 +21,10 @@ export interface BuilderFieldInfo {
   preview: PreviewKind;
   /** Многострочное поле: настраивается высота. */
   multiline?: boolean;
-  /** Поле удалено (атрибута больше нет) — только убрать. */
+  /** Поле удалено (атрибута или узла больше нет) — только убрать. */
   unknown?: boolean;
+  /** Своя подсказка для удалённого поля (например, узла дерева папок). */
+  unknownHint?: string;
   /** Строку не убрать (системные строки проекта). */
   fixed?: boolean;
   /** Можно закрепить (Р4). */
@@ -40,24 +42,42 @@ export interface BuilderFieldInfo {
 export interface BuilderOption {
   key: string;
   label: string;
-  /** Откуда поле: системное поле сущности или созданный атрибут. В лотке
-   *  и «+» они показаны отдельными группами — различие для настройщика
-   *  (системное нельзя удалить из справочника, атрибут — можно), у
-   *  сотрудника в окне форма одна (#496). */
-  group?: 'system' | 'attribute';
+  /** Откуда поле: системное поле сущности, созданный атрибут или узел дерева папок. В лотке
+   *  и «+» они показаны отдельными группами — различие для настройщика, у
+   *  сотрудника в окне форма одна (#496, #468). */
+  group?: 'system' | 'attribute' | 'structure';
 }
 
-/** Группы полей палитры по происхождению: системные, атрибуты, прочее.
+/** Группы полей палитры по происхождению: системные, атрибуты, структура проекта, прочее.
  *  Подписи показываются, только когда категорий больше одной — один
  *  список без заголовка не шумит. */
-export function fieldGroups(
-  options: readonly BuilderOption[],
-): readonly { label: string | null; options: readonly BuilderOption[] }[] {
+export function fieldGroups(options: readonly BuilderOption[]): readonly {
+  key: 'system' | 'attribute' | 'structure' | 'other';
+  label: string | null;
+  options: readonly BuilderOption[];
+}[] {
   const b = ui.forms.builder;
   const groups = [
-    { label: b.groupSystem, options: options.filter((option) => option.group === 'system') },
-    { label: b.groupAttributes, options: options.filter((option) => option.group === 'attribute') },
-    { label: null, options: options.filter((option) => option.group === undefined) },
+    {
+      key: 'system' as const,
+      label: b.groupSystem,
+      options: options.filter((option) => option.group === 'system'),
+    },
+    {
+      key: 'attribute' as const,
+      label: b.groupAttributes,
+      options: options.filter((option) => option.group === 'attribute'),
+    },
+    {
+      key: 'structure' as const,
+      label: b.groupStructure,
+      options: options.filter((option) => option.group === 'structure'),
+    },
+    {
+      key: 'other' as const,
+      label: null,
+      options: options.filter((option) => option.group === undefined),
+    },
   ].filter((group) => group.options.length > 0);
   return groups.length > 1 ? groups : groups.map((group) => ({ ...group, label: null }));
 }
@@ -107,5 +127,7 @@ export interface FormBuilderHost<X> {
   fixedTop?: ReactNode;
   /** Разделы окна под полями (время, итог, файлы, причина). */
   footer?: ReactNode;
+  /** Считается ли поле в лимит `limits.fields` (по умолчанию все; хост проекта считает только слоты атрибутов). */
+  countsTowardFieldLimit?: (key: string) => boolean;
   limits: { fields: number; decor: number };
 }

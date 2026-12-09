@@ -230,19 +230,47 @@ describe('поля процесса в теле перехода (#431, Р7)', (
     ).toEqual({ form: { comment: 'Спам' } });
   });
 
-  it('раздел «Состав проекта» (#38): передаёт workOverrides даже при пустом folders', () => {
+  it('разделы структуры проекта (#38, #468): workOverrides уходит только при секции starter_works, а folders — при project_composition/folder_tree_preview', () => {
     const compSection = sections({ kind: 'project_composition', origin: 'form' });
+    const worksSection = sections({ kind: 'starter_works', origin: 'form' });
     const compWithOverrides = {
       folders: [],
       workOverrides: [{ cardId: 'card-1', assigneeId: '00000000-0000-4000-8000-000000000009' }],
     };
+    const compWithFolders = {
+      folders: [
+        {
+          tempId: 'f1',
+          treeNodeId: 'n1',
+          kindId: '00000000-0000-4000-8000-000000000010',
+          name: 'Узел 1',
+        },
+      ],
+      workOverrides: compWithOverrides.workOverrides,
+    };
+    // Секция `starter_works` передаёт `workOverrides` даже при пустом `folders`.
+    expect(
+      buildExecuteBody({
+        sections: worksSection,
+        context,
+        draft: draft({ projectComposition: compWithOverrides }),
+      }),
+    ).toEqual({ form: { projectComposition: compWithOverrides } });
+    // Один `project_composition` без `starter_works` отсекает `workOverrides`, но отправляет `folders`.
     expect(
       buildExecuteBody({
         sections: compSection,
         context,
         draft: draft({ projectComposition: compWithOverrides }),
       }),
-    ).toEqual({ form: { projectComposition: compWithOverrides } });
+    ).toEqual({});
+    expect(
+      buildExecuteBody({
+        sections: compSection,
+        context,
+        draft: draft({ projectComposition: compWithFolders }),
+      }),
+    ).toEqual({ form: { projectComposition: { folders: compWithFolders.folders } } });
     expect(
       buildExecuteBody({
         sections: compSection,

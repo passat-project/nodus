@@ -76,6 +76,8 @@ export function defaultWindowSection(kind: TransitionFormSectionKind): Section {
     case 'delivery_other':
     case 'confirm_actor':
     case 'project_composition':
+    case 'folder_tree_preview':
+    case 'starter_works':
       return { kind };
     case 'page_break':
       return {

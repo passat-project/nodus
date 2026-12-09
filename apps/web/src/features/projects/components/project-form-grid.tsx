@@ -4,16 +4,21 @@ import type {
   CustomFieldRef,
   CustomFieldValue,
   CustomFieldValues,
+  ProjectFolderNodeElement,
+  ProjectFolderTreePreviewElement,
+  ProjectStarterWorksElement,
+  ProjectSystemKey,
   ProjectType,
   ProjectTypeFormElement,
-  ProjectSystemKey,
 } from '@nodus/contracts';
 import {
   effectiveProjectTypeForm,
   formFieldWidth,
   isCustomFieldValueFilled,
   isFormDecor,
-  isProjectCompositionElement,
+  isProjectFolderNodeElement,
+  isProjectFolderTreePreviewElement,
+  isProjectStarterWorksElement,
   isProjectSystemElement,
   ui,
 } from '@nodus/contracts';
@@ -28,9 +33,9 @@ import {
 
 /**
  * Окно проекта на общей сетке (#496, Р2; #468): атрибуты формы типа, системные
- * строки, элемент «Состав проекта» и оформление — в порядке редактора окна.
- * Подпись, подсказка, ширина и высота — из формы типа; «скрытые» слоты не
- * показываются. Поддерживает срез элементов одной страницы (`elements`).
+ * строки, отдельные узлы дерева папок (`folder_node`), блок дерева структуры
+ * (`folder_tree_preview`), стартовые работы (`starter_works`) и оформление —
+ * ровно в порядке и ширине конструктора формы.
  */
 export function ProjectFormGrid({
   type,
@@ -42,7 +47,9 @@ export function ProjectFormGrid({
   onChange,
   systemLabel,
   renderSystem,
-  renderComposition,
+  renderFolderNode,
+  renderTreePreview,
+  renderStarterWorks,
 }: {
   type: ProjectType | null;
   /** Явный список элементов (например, одна страница многостраничной формы). */
@@ -55,80 +62,158 @@ export function ProjectFormGrid({
   systemLabel?: (key: ProjectSystemKey) => string;
   /** Контрол системной строки; null — не показывать. */
   renderSystem: (key: ProjectSystemKey) => ReactNode | null;
-  /** Контрол элемента «Состав проекта» (#468); если не передан — элемент пропускается. */
-  renderComposition?: () => ReactNode;
+  /** Контрол отдельного узла дерева папок (`folder_node`); null — не показывать. */
+  renderFolderNode?: (element: ProjectFolderNodeElement) => ReactNode | null;
+  /** Контрол блока «Дерево структуры» (`folder_tree_preview`). */
+  renderTreePreview?: (element: ProjectFolderTreePreviewElement) => ReactNode | null;
+  /** Контрол блока «Стартовые работы» (`starter_works`). */
+  renderStarterWorks?: (element: ProjectStarterWorksElement) => ReactNode | null;
 }) {
   if (!type) return null;
   const sourceElements = elements ?? effectiveProjectTypeForm(type, definitions).fields;
   const byId = new Map(definitions.map((definition) => [definition.id, definition]));
-  const items = sourceElements.flatMap((element): FormGridItem[] => {
+  /**
+   * Элемент сетки с метаданными оформления: позволяет отсечь висячие `heading`/`gap`,
+   * а также `note`, если после заметки в исходной форме были пропущены поля (как элементы структуры в `ProjectEditDialog`).
+   */
+  type RawGridItem = FormGridItem & {
+    decorKind?: 'heading' | 'note' | 'gap';
+    sourceIndex: number;
+  };
+  let lastSkippedNonDecorIndex = -1;
+  const rawItems: RawGridItem[] = [];
+  for (let sourceIndex = 0; sourceIndex < sourceElements.length; sourceIndex += 1) {
+    const element = sourceElements[sourceIndex]!;
     if (isFormDecor(element)) {
-      if (element.kind === 'page_break') return [];
-      return [{ id: element.id, width: 'full', node: <FormDecorView decor={element} /> }];
+      if (element.kind === 'page_break') continue;
+      rawItems.push({
+        id: element.id,
+        width: 'full',
+        decorKind: element.kind,
+        sourceIndex,
+        node: <FormDecorView decor={element} />,
+      });
+      continue;
     }
     if (isProjectSystemElement(element)) {
       const control = renderSystem(element.key);
-      if (control === null) return [];
-      return [
-        {
-          id: `system:${element.key}`,
-          width: element.width ?? 'full',
-          node: (
-            <FormFieldShell
-              label={element.label ?? systemLabel?.(element.key) ?? element.key}
-              height={element.key === 'description' ? (element.height ?? 'lines') : undefined}
-            >
-              {control}
-            </FormFieldShell>
-          ),
-        },
-      ];
-    }
-    if (isProjectCompositionElement(element)) {
-      const control = renderComposition?.();
-      if (!control) return [];
-      return [
-        {
-          id: element.id,
-          width: 'full',
-          node: (
-            <FormFieldShell label={element.label ?? ui.projectScheme.forms.compositionElement}>
-              {control}
-            </FormFieldShell>
-          ),
-        },
-      ];
-    }
-    const definition = byId.get(element.fieldId);
-    if (!definition || element.state === 'hidden') return [];
-    const required = element.state === 'required';
-    const missing = required && !isCustomFieldValueFilled(values[definition.id]);
-    return [
-      {
-        id: definition.id,
-        width: formFieldWidth(element),
+      if (control === null) {
+        lastSkippedNonDecorIndex = sourceIndex;
+        continue;
+      }
+      rawItems.push({
+        id: `system:${element.key}`,
+        width: element.width ?? 'full',
+        sourceIndex,
         node: (
           <FormFieldShell
-            label={element.label ?? definition.name}
-            required={required}
-            hint={element.hint ?? definition.hint}
-            height={definition.type === 'long_text' ? (element.height ?? 'lines') : undefined}
+            label={element.label ?? systemLabel?.(element.key) ?? element.key}
+            height={element.key === 'description' ? (element.height ?? 'lines') : undefined}
           >
-            <CustomFieldEditor
-              definition={definition}
-              value={values[definition.id]}
-              refs={refs}
-              variant="form"
-              onCommit={(value, picked) => onChange(definition.id, value, picked)}
-            />
-            {missing && errors?.has(definition.id) ? (
-              <span className="text-xs text-danger">{ui.structure.requiredEmpty}</span>
-            ) : null}
+            {control}
           </FormFieldShell>
         ),
-      },
-    ];
-  });
+      });
+      continue;
+    }
+    if (isProjectFolderNodeElement(element)) {
+      const control = renderFolderNode?.(element);
+      if (!control) {
+        lastSkippedNonDecorIndex = sourceIndex;
+        continue;
+      }
+      rawItems.push({
+        id: `folder_node:${element.treeNodeId}`,
+        width: element.width ?? 'full',
+        sourceIndex,
+        node: control,
+      });
+      continue;
+    }
+    if (isProjectFolderTreePreviewElement(element)) {
+      const control = renderTreePreview?.(element);
+      if (!control) {
+        lastSkippedNonDecorIndex = sourceIndex;
+        continue;
+      }
+      rawItems.push({
+        id: element.id,
+        width: 'full',
+        sourceIndex,
+        node:
+          element.label || element.hint ? (
+            <FormFieldShell label={element.label ?? ''} hint={element.hint}>
+              {control}
+            </FormFieldShell>
+          ) : (
+            control
+          ),
+      });
+      continue;
+    }
+    if (isProjectStarterWorksElement(element)) {
+      const control = renderStarterWorks?.(element);
+      if (!control) {
+        lastSkippedNonDecorIndex = sourceIndex;
+        continue;
+      }
+      rawItems.push({
+        id: element.id,
+        width: 'full',
+        sourceIndex,
+        node:
+          element.label || element.hint ? (
+            <FormFieldShell label={element.label ?? ''} hint={element.hint}>
+              {control}
+            </FormFieldShell>
+          ) : (
+            control
+          ),
+      });
+      continue;
+    }
+    const definition = byId.get(element.fieldId);
+    if (!definition || element.state === 'hidden') {
+      lastSkippedNonDecorIndex = sourceIndex;
+      continue;
+    }
+    const required = element.state === 'required';
+    const missing = required && !isCustomFieldValueFilled(values[definition.id]);
+    rawItems.push({
+      id: definition.id,
+      width: formFieldWidth(element),
+      sourceIndex,
+      node: (
+        <FormFieldShell
+          label={element.label ?? definition.name}
+          required={required}
+          hint={element.hint ?? definition.hint}
+          height={definition.type === 'long_text' ? (element.height ?? 'lines') : undefined}
+        >
+          <CustomFieldEditor
+            definition={definition}
+            value={values[definition.id]}
+            refs={refs}
+            variant="form"
+            onCommit={(value, picked) => onChange(definition.id, value, picked)}
+          />
+          {missing && errors?.has(definition.id) ? (
+            <span className="text-xs text-danger">{ui.structure.requiredEmpty}</span>
+          ) : null}
+        </FormFieldShell>
+      ),
+    });
+  }
+  // В хвосте отсекаем структурный декор (`heading`/`gap`), а пояснение (`note`) — только если после него
+  // в исходной форме остались пропущенные поля (например, элементы структуры в `ProjectEditDialog`).
+  let keepUntil = rawItems.length - 1;
+  while (keepUntil >= 0) {
+    const item = rawItems[keepUntil]!;
+    if (!item.decorKind) break;
+    if (item.decorKind === 'note' && lastSkippedNonDecorIndex <= item.sourceIndex) break;
+    keepUntil -= 1;
+  }
+  const items: FormGridItem[] = keepUntil >= 0 ? rawItems.slice(0, keepUntil + 1) : [];
   return items.length === 0 ? null : <FormGrid items={items} />;
 }
 

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import type { ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CustomFieldDefinition, ProjectType } from '@nodus/contracts';
@@ -91,6 +93,10 @@ vi.mock('../../../shared/api/projects-list.js', () => ({
   useProjectGroups: () => ({ data: [] }),
 }));
 
+vi.mock('../../../shared/api/node-kinds.js', () => ({
+  useNodeKinds: () => ({ data: [] }),
+}));
+
 vi.mock('../../../shared/api/users-list.js', () => {
   const items = [
     {
@@ -149,6 +155,12 @@ vi.mock('../api/project-catalog-mutations.js', () => ({
 
 import { ProjectCreateDialog } from './project-create-dialog.js';
 
+/** Оборачивает диалог в QueryClientProvider для хуков структуры проекта (#468). */
+function renderDialog(node: ReactNode) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={qc}>{node}</QueryClientProvider>);
+}
+
 describe('ProjectCreateDialog: атрибуты слотами формы типа (#631, Р10)', () => {
   afterEach(() => {
     cleanup();
@@ -157,7 +169,7 @@ describe('ProjectCreateDialog: атрибуты слотами формы тип
   });
 
   it('обязательный слот без значения: ошибка у поля, после заполнения — отправка', async () => {
-    render(
+    renderDialog(
       <ProjectCreateDialog prefill={{ typeId: CONTRACT_TYPE_ID }} onClose={() => undefined} />,
     );
 
@@ -185,7 +197,7 @@ describe('ProjectCreateDialog: атрибуты слотами формы тип
   });
 
   it('значения слотов едут в customFields, видимость по умолчанию — открытая (#738)', async () => {
-    render(
+    renderDialog(
       <ProjectCreateDialog prefill={{ typeId: CONTRACT_TYPE_ID }} onClose={() => undefined} />,
     );
 
@@ -215,7 +227,7 @@ describe('ProjectCreateDialog: атрибуты слотами формы тип
   });
 
   it('«Заказчик»: выбор отдаёт значение и витринную ссылку', async () => {
-    render(
+    renderDialog(
       <ProjectCreateDialog prefill={{ typeId: CONTRACT_TYPE_ID }} onClose={() => undefined} />,
     );
 
@@ -245,7 +257,9 @@ describe('ProjectCreateDialog: атрибуты слотами формы тип
   });
 
   it('опциональный слот типа без обязательных не блокирует, пустые значения не едут', async () => {
-    render(<ProjectCreateDialog prefill={{ typeId: TOPIC_TYPE_ID }} onClose={() => undefined} />);
+    renderDialog(
+      <ProjectCreateDialog prefill={{ typeId: TOPIC_TYPE_ID }} onClose={() => undefined} />,
+    );
 
     // У «Темы» обязательных слотов нет — опциональный «Заказчик» просто есть.
     expect(screen.getByRole('button', { name: 'Заказчик' })).toBeTruthy();
@@ -267,7 +281,7 @@ describe('ProjectCreateDialog: атрибуты слотами формы тип
 
   it('без типов проекта окно честно пустое, создание недоступно', () => {
     typesData = [];
-    render(<ProjectCreateDialog prefill={{}} onClose={() => undefined} />);
+    renderDialog(<ProjectCreateDialog prefill={{}} onClose={() => undefined} />);
 
     expect(screen.getByText(ui.projects.typesEmpty)).toBeTruthy();
     expect(screen.getByRole('button', { name: ui.projects.createSubmit })).toHaveProperty(

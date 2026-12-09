@@ -1,10 +1,9 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type {
   CounterpartyRef,
   CustomFieldRef,
   CustomFieldValue,
   CustomFieldValues,
-  ProjectCompositionInput,
   ProjectType,
 } from '@nodus/contracts';
 import {
@@ -12,9 +11,9 @@ import {
   effectiveProjectTypeForm,
   ErrorCode,
   errorMessages,
+  formSlots,
   SYSTEM_FIELD_IDS,
   ui,
-  formSlots,
 } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
@@ -25,9 +24,15 @@ import { useCustomFieldDefinitions } from '../../../shared/custom-fields/queries
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { useIsMobile } from '../../../shared/lib/use-mobile.js';
 import type { ProjectCreatePrefill } from '../../../shared/projects/project-create-store.js';
+import {
+  dialogWidthClass,
+  FormStepperHeader,
+  FormUnsavedCloseDialog,
+} from '../../../shared/forms/form-stepper.js';
 import { useCreateProject } from '../api/project-mutations.js';
-import { counterpartyRefOf, mergeFieldRefs } from './project-form-fields.js';
+import type { CompositionSelection } from './composition/composition-model.js';
 import { useProjectCreatePages } from './project-create-pages.js';
+import { useProjectCreateComposition } from './project-create-structure-renderers.js';
 import {
   formatProjectCreateError,
   parseProjectCreateBody,
@@ -36,29 +41,17 @@ import {
   renderProjectCreateSystemField,
   useProjectCreateSystemState,
 } from './project-create-system-fields.js';
-import {
-  dialogWidthClass,
-  FormStepperHeader,
-  FormUnsavedCloseDialog,
-} from '../../../shared/forms/form-stepper.js';
-import {
-  initCompositionSelection,
-  type CompositionSelection,
-} from './composition/composition-model.js';
-import {
-  ProjectCompositionField,
-  type CompositionFieldMeta,
-} from './composition/project-composition-field.js';
+import { counterpartyRefOf, mergeFieldRefs } from './project-form-fields.js';
 import { PROJECT_SYSTEM_LABELS, ProjectFormGrid } from './project-form-grid.js';
 
+/** Стабильный пустой список типов проектов до загрузки запроса. */
+const EMPTY_PROJECT_TYPES: readonly ProjectType[] = [];
+
 /**
- * Окно «Новый проект» (Р14 #52): тип — ПЕРВЫМ после названия (вердикт
- * владельца 07.11.2026: как в задачах, набор полей зависит от типа),
- * атрибуты — слотами формы выбранного типа (Р10 #631: «Шифр» и «Заказчик»
- * стали обычными атрибутами, значения едут в customFields). Обязательные
- * слоты блокируют «Создать». Подсказок под полями нет — метки и контролы
- * стоят на одной линии. Окно заполняемое: клик мимо не закрывает, отмена —
- * кнопка или Esc.
+ * Окно «Новый проект» (Р14 #52; #468): тип — первым после названия,
+ * атрибуты, узлы дерева папок (`folder_node`), проверка дерева (`folder_tree_preview`)
+ * и стартовые работы (`starter_works`) раскладываются по страницам конструктора формы.
+ * Размер окна статичен на всех шагах; клик мимо не закрывает.
  */
 export function ProjectCreateDialog({
   prefill,
@@ -80,38 +73,53 @@ export function ProjectCreateDialog({
   const [error, setError] = useState<string | null>(null);
   const [attempted, setAttempted] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
-  const [composition, setComposition] = useState<ProjectCompositionInput | null>(null);
   const [compositionSelection, setCompositionSelection] = useState<CompositionSelection | null>(
     null,
   );
-  const [compositionMeta, setCompositionMeta] = useState<CompositionFieldMeta>({
-    newCount: 0,
-    hasMissingRowFields: false,
-  });
   const [closeConfirm, setCloseConfirm] = useState(false);
 
-  const liveTypes = types.data ?? [];
+  const liveTypes = types.data ?? EMPTY_PROJECT_TYPES;
   const selectedType: ProjectType | null = liveTypes.find((type) => type.id === typeId) ?? null;
   const definitions = useCustomFieldDefinitions('project');
-  const boundDefinitions = definitionsForTarget(definitions.data, 'project', selectedType?.id);
-  const form = selectedType
-    ? effectiveProjectTypeForm(selectedType, boundDefinitions)
-    : DEFAULT_PROJECT_TYPE_FORM;
+  // Мемоизируем определения и эффективную форму, чтобы не пересоздавать `effectiveSelection` и `preview` на каждый рендер.
+  const boundDefinitions = useMemo(
+    () => definitionsForTarget(definitions.data, 'project', selectedType?.id),
+    [definitions.data, selectedType?.id],
+  );
+  const form = useMemo(
+    () =>
+      selectedType
+        ? effectiveProjectTypeForm(selectedType, boundDefinitions)
+        : DEFAULT_PROJECT_TYPE_FORM,
+    [selectedType, boundDefinitions],
+  );
+
+  const { hasStarterWorksBlock, compState, hideEmptyStarterWorksPage, structureRenderers } =
+    useProjectCreateComposition({
+      selectedType,
+      form,
+      values,
+      compositionSelection,
+      onSelectionChange: setCompositionSelection,
+      disabled: create.isPending,
+    });
   const {
     pages,
     safePageIndex,
     currentPage,
     isMultiPage,
     isLastPage,
-    hasComposition,
+    hasStructure,
     missing,
     currentPageMissing,
-    pageHasComposition,
-  } = useProjectCreatePages(form, pageIndex, values);
-  const effectiveSelection = useMemo(
-    () => compositionSelection ?? initCompositionSelection(selectedType?.folderTree),
-    [compositionSelection, selectedType?.folderTree],
-  );
+    pageHasFolderNodes,
+    pageHasStarterWorks,
+  } = useProjectCreatePages(form, pageIndex, values, { hideEmptyStarterWorksPage });
+
+  useEffect(() => {
+    if (pageIndex > safePageIndex) setPageIndex(safePageIndex);
+  }, [pageIndex, safePageIndex]);
+
   const anyWideType = liveTypes.some((type) => type.form?.windowWidth === 'wide');
   const stableWindowWidth =
     form.windowWidth === 'wide' || (!selectedType && anyWideType) ? 'wide' : form.windowWidth;
@@ -120,33 +128,27 @@ export function ProjectCreateDialog({
     name.trim() ||
     systemState.description.trim() ||
     Object.keys(values).length ||
-    composition?.folders.length ||
-    composition?.workOverrides?.length,
+    compositionSelection !== null,
   );
   const canSubmit = Boolean(
     name.trim() &&
     typeId &&
     !create.isPending &&
     liveTypes.length &&
-    (!hasComposition || !compositionMeta.hasMissingRowFields),
+    (!hasStructure || !compState.hasMissingOwnRowFields) &&
+    (!hasStarterWorksBlock || !compState.hasIncompleteStarterWorks),
   );
+  const pageStructureBlocked =
+    (pageHasFolderNodes && compState.hasMissingOwnRowFields) ||
+    (pageHasStarterWorks && compState.hasIncompleteStarterWorks);
 
-  const handleCompositionChange = useCallback(
-    (next: ProjectCompositionInput, _preview: unknown, meta: CompositionFieldMeta) => {
-      setComposition(next);
-      setCompositionMeta(meta);
-    },
-    [],
-  );
-
-  /** Закрытие, листание страниц и обновление кастомных полей формы создания проекта. */
   const requestClose = () => (isDirty && !create.isPending ? setCloseConfirm(true) : onClose());
   const goNextPage = () => {
     setAttempted(true);
     if (
       (safePageIndex === 0 && (!name.trim() || !typeId)) ||
       currentPageMissing.length > 0 ||
-      (pageHasComposition && compositionMeta.hasMissingRowFields)
+      pageStructureBlocked
     ) {
       return;
     }
@@ -183,8 +185,8 @@ export function ProjectCreateDialog({
       visibility: systemState.effectiveVisibility,
       endDate: systemState.endDate,
       values,
-      hasComposition,
-      composition,
+      hasComposition: hasStructure,
+      composition: hasStructure ? compState.input : null,
     });
     if (!body) return setError(errorMessages[ErrorCode.VALIDATION_FAILED]);
     const clientShown = formSlots(form).some(
@@ -236,9 +238,7 @@ export function ProjectCreateDialog({
                   onTypeChange={(nextId) => {
                     setTypeId(nextId);
                     setPageIndex(0);
-                    setComposition(null);
                     setCompositionSelection(null);
-                    setCompositionMeta({ newCount: 0, hasMissingRowFields: false });
                   }}
                   typesLoading={types.isLoading}
                   liveTypes={liveTypes}
@@ -254,20 +254,8 @@ export function ProjectCreateDialog({
                 errors={attempted ? new Set(missing) : undefined}
                 onChange={onField}
                 systemLabel={(key) => PROJECT_SYSTEM_LABELS[key]}
-                renderComposition={() => (
-                  <ProjectCompositionField
-                    key={selectedType?.id ?? 'none'}
-                    folderTree={selectedType?.folderTree}
-                    disabled={create.isPending}
-                    selection={effectiveSelection}
-                    onSelectionChange={setCompositionSelection}
-                    onChange={handleCompositionChange}
-                    worksContext={
-                      selectedType ? { typeId: selectedType.id, customFields: values } : undefined
-                    }
-                  />
-                )}
                 renderSystem={(key) => renderProjectCreateSystemField(key, systemState)}
+                {...structureRenderers}
               />
 
               {error ? (
@@ -283,10 +271,10 @@ export function ProjectCreateDialog({
               canSubmit={canSubmit}
               disableNext={
                 (safePageIndex === 0 && (name.trim().length === 0 || typeId.length === 0)) ||
-                (pageHasComposition && compositionMeta.hasMissingRowFields)
+                pageStructureBlocked
               }
               onCancel={requestClose}
-              onPrev={() => setPageIndex((prev) => Math.max(0, prev - 1))}
+              onPrev={() => setPageIndex(Math.max(0, safePageIndex - 1))}
               onNext={goNextPage}
             />
           </form>

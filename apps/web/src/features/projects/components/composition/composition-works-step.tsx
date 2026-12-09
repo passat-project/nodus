@@ -14,6 +14,9 @@ import { PeopleField } from '../../../../shared/ui/people-field.js';
 import { usePreviewStartWorks } from '../../api/project-scheme.js';
 import { previewToCompositionInput, type PreviewFolderItem } from './composition-model.js';
 
+/** Стабильная пустая ссылка для `foldersPayload` при отсутствии `typeId`, исключающая лишние ререндеры. */
+const EMPTY_FOLDERS: ReturnType<typeof previewToCompositionInput>['folders'] = [];
+
 /** Уникальный ключ строки стартовой работы (карточка + папка). */
 export function workItemKey(item: {
   cardId: string;
@@ -54,7 +57,10 @@ export function useCompositionWorksPreview(params: {
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [error, setError] = useState(false);
 
-  const foldersPayload = useMemo(() => previewToCompositionInput(preview).folders, [preview]);
+  const foldersPayload = useMemo(
+    () => (typeId ? previewToCompositionInput(preview).folders : EMPTY_FOLDERS),
+    [typeId, preview],
+  );
   const requestKey = useMemo(
     () =>
       typeId
@@ -72,7 +78,8 @@ export function useCompositionWorksPreview(params: {
 
   useEffect(() => {
     if (!typeId) {
-      setItems([]);
+      // Используем функциональный сеттер, чтобы пустой массив не менял ссылку и не зацикливал ререндер.
+      setItems((prev) => (prev.length === 0 ? prev : []));
       setError(false);
       setLoadedKey(null);
       return;
@@ -96,7 +103,7 @@ export function useCompositionWorksPreview(params: {
           onError: () => {
             if (cancelled) return;
             // При ошибке сбрасываем устаревшие строки, чтобы не подставлять чужие данные.
-            setItems([]);
+            setItems((prev) => (prev.length === 0 ? prev : []));
             setError(true);
             setLoadedKey(requestKey);
           },

@@ -144,7 +144,7 @@ export function ProjectTypeFormTab({
     !canSetup,
     null,
     canCreateField && renderCreateField ? openCreateField : undefined,
-    { allowProjectComposition: true },
+    { allowProjectStructure: true, folderTree: type.folderTree ?? null },
   );
   const closeCreateField = () => setCreateField(false);
   const wide = form.windowWidth === 'wide';

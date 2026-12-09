@@ -17,8 +17,8 @@ const { apiSpy, kindsState, defsState, dictItems } = vi.hoisted(() => ({
   kindsState: { items: [] as NodeKind[] },
   defsState: { items: [] as CustomFieldDefinition[] },
   dictItems: [
-    { id: 'opt-1', name: 'АР', isActive: true },
-    { id: 'opt-2', name: 'КЖ', isActive: true },
+    { id: 'opt-1', name: 'АР — Архитектурные решения', isActive: true },
+    { id: 'opt-2', name: 'КЖ — Конструкции железобетонные', isActive: true },
   ],
 }));
 
@@ -66,6 +66,7 @@ vi.mock('../../../../shared/custom-fields/value-editor.js', () => ({
 }));
 
 import { initCompositionSelection } from './composition-model.js';
+import { FolderNodeField } from './composition-node-control.js';
 import { ProjectCompositionField } from './project-composition-field.js';
 
 const c = ui.projectScheme.forms.composition;
@@ -74,7 +75,6 @@ const K2 = '00000000-0000-4000-8000-000000000002';
 const CF_REQ = '11111111-1111-4111-8111-111111111111';
 const CF_LIST = '22222222-2222-4222-8222-222222222222';
 const EMPTY_NODES: ProjectNode[] = [];
-const ONE_EXISTING_NODE: ProjectNode[] = [{ id: 'e1' } as unknown as ProjectNode];
 
 /** Оборачивает компонент в QueryClientProvider с сохранением wrapper при rerender. */
 function renderWithQuery(node: ReactNode) {
@@ -85,7 +85,7 @@ function renderWithQuery(node: ReactNode) {
   return render(node, { wrapper: Wrapper });
 }
 
-/** Создаёт узел дерева папок с позиционными параметрами для краткости. */
+/** Создаёт узел дерева папок для тестов. */
 function makeNode(
   id: string,
   name: string,
@@ -97,20 +97,19 @@ function makeNode(
 
 /** Создаёт определение атрибута папки для тестов. */
 function makeDef(id: string, type: CustomFieldDefinition['type'], name: string, dictCode?: string) {
-  const bindings = {
-    processTypeIds: [],
-    projectTypeIds: [],
-    nodeKindIds: [K1],
-    registryIds: [],
-    employeeCard: false,
-  };
   return {
     id,
     number: 1,
     type,
     name,
     dictionary: dictCode ? { id: 'd1', code: dictCode, name: 'С', isSystem: false } : null,
-    bindings,
+    bindings: {
+      processTypeIds: [],
+      projectTypeIds: [],
+      nodeKindIds: [K1],
+      registryIds: [],
+      employeeCard: false,
+    },
   } as unknown as CustomFieldDefinition;
 }
 
@@ -134,9 +133,6 @@ const WORK_ITEM = {
   roleName: 'ГИП',
   assigneeRequired: true,
 } as unknown as StartWorkPreviewItem;
-const renderCustomWorks = (prev: readonly unknown[]) => (
-  <div data-testid="custom-works">{prev.length}</div>
-);
 
 afterEach(() => {
   cleanup();
@@ -145,17 +141,23 @@ afterEach(() => {
   defsState.items = [];
 });
 
-describe('ProjectCompositionField и CompositionSelectStep (#468)', () => {
-  it('без дерева папок показывает подсказку или сразу вкладку работ при наличии работ проекта', async () => {
+describe('Модульные секции структуры проекта и FolderNodeField (#468)', () => {
+  it('section=select без дерева показывает подсказку, section=works управляет стартовыми работами', async () => {
     const onChange = vi.fn();
     const { rerender } = renderWithQuery(
-      <ProjectCompositionField folderTree={null} existingNodes={EMPTY_NODES} onChange={onChange} />,
+      <ProjectCompositionField
+        section="select"
+        folderTree={null}
+        existingNodes={EMPTY_NODES}
+        onChange={onChange}
+      />,
     );
     expect(screen.getByText(c.noTreeHint)).toBeTruthy();
 
     apiSpy.mockResolvedValue({ items: [WORK_ITEM] });
     rerender(
       <ProjectCompositionField
+        section="works"
         folderTree={[]}
         existingNodes={EMPTY_NODES}
         worksContext={{ typeId: 'pt-1' }}
@@ -173,80 +175,116 @@ describe('ProjectCompositionField и CompositionSelectStep (#468)', () => {
     );
   });
 
-  it('управляет выбором always/checkbox/rows/list_values, обязательными полями и переключением вкладок', async () => {
+  it('section=select обрабатывает checkbox (Switch), rows с обязательными полями и list_values, section=preview показывает дерево', async () => {
     kindsState.items = [makeKind(K1, 'Объект', CF_REQ), makeKind(K2, 'Комплект')];
     defsState.items = [makeDef(CF_REQ, 'text', 'Шифр'), makeDef(CF_LIST, 'enum', 'Марка', 'marks')];
     const tree: FolderTreeNode[] = [
       makeNode('n-always', 'Общие', 'always', { sortOrder: 0 }),
       makeNode('n-check', 'Изыскания', 'checkbox', { sortOrder: 1 }),
-      makeNode('n-child', 'Скрытая ветка', 'always', { sortOrder: 0, parentId: 'n-check' }),
+      makeNode('n-sub', 'Подраздел', 'rows', { sortOrder: 0, parentId: 'n-check', kindId: K2 }),
       makeNode('n-rows', 'Корпуса', 'rows', { sortOrder: 2 }),
       makeNode('n-list', 'Марки', 'list_values', { sortOrder: 3, listFieldId: CF_LIST }),
     ];
-    renderWithQuery(
+
+    const { rerender } = renderWithQuery(
       <ProjectCompositionField
+        section="select"
         folderTree={tree}
         existingNodes={EMPTY_NODES}
         onChange={vi.fn()}
-        renderWorksStep={renderCustomWorks}
       />,
     );
 
-    expect(screen.queryByText('Скрытая ветка')).toBeNull();
-    fireEvent.click(screen.getByRole('checkbox'));
-    expect(screen.getByText('Скрытая ветка')).toBeTruthy();
+    // Пока родитель-галочка выключен — дочернее поле приглушено и показывает подсказку.
+    expect(screen.getByText('Включите «Изыскания»')).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch'));
+    expect(screen.queryByText('Включите «Изыскания»')).toBeNull();
 
+    // Проверка обязательного атрибута в rows (второй инпут после компактного тег-инпута «Подраздел»).
     fireEvent.click(screen.getByRole('button', { name: c.addRow }));
-    fireEvent.change(screen.getByPlaceholderText(c.rowNamePlaceholder), {
+    const inputs = screen.getAllByPlaceholderText(c.rowNamePlaceholder);
+    fireEvent.change(inputs[inputs.length - 1]!, {
       target: { value: 'Корпус 1' },
     });
     await waitFor(() => expect(screen.getByText(c.missingRowFieldsHint)).toBeTruthy());
     fireEvent.click(screen.getByText(`fill-${CF_REQ}`));
-    fireEvent.click(screen.getByText(`clear-${CF_REQ}`));
-    fireEvent.click(screen.getByText(`fill-${CF_REQ}`));
-    fireEvent.click(screen.getByRole('button', { name: c.previewRemoveFolder }));
+    await waitFor(() => expect(screen.queryByText(c.missingRowFieldsHint)).toBeNull());
 
     fireEvent.click(screen.getByRole('button', { name: c.selectAll }));
-    fireEvent.click(screen.getByRole('button', { name: new RegExp(c.tabPreview) }));
-    expect(screen.getByText('Общие')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: c.tabWorks }));
-    expect(screen.getByTestId('custom-works')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: c.tabSelect }));
-    expect(screen.getByText('Скрытая ветка')).toBeTruthy();
-  });
 
-  it('управляемый selection, сброс при смене folderTree и условная кнопка стартовых работ', async () => {
-    apiSpy.mockResolvedValue({ items: [] });
-    const treeA = [makeNode('a1', 'Папка А', 'always')];
-    const treeB = [makeNode('b1', 'Папка Б', 'always')];
-
-    const { rerender } = renderWithQuery(
-      <ProjectCompositionField
-        folderTree={treeA}
-        existingNodes={EMPTY_NODES}
-        selection={initCompositionSelection(treeA)}
-        onSelectionChange={vi.fn()}
-        worksContext={{ typeId: 'pt-1' }}
-        onChange={vi.fn()}
-      />,
-    );
-    // Когда стартовых работ 0 — пустая кнопка «Исполнители и сроки» не показывается.
-    await waitFor(() => expect(apiSpy).toHaveBeenCalled());
-    expect(screen.queryByRole('button', { name: new RegExp(c.tabWorks) })).toBeNull();
-
-    // При наличии стартовых работ кнопка появляется и открывает список работ.
-    apiSpy.mockResolvedValue({ items: [WORK_ITEM] });
+    // Переключаемся на самостоятельную секцию предпросмотра дерева.
     rerender(
       <ProjectCompositionField
-        folderTree={treeB}
-        existingNodes={ONE_EXISTING_NODE}
-        worksContext={{ typeId: 'pt-2' }}
+        section="preview"
+        folderTree={tree}
+        existingNodes={EMPTY_NODES}
         onChange={vi.fn()}
       />,
     );
-    expect(screen.getByText('Папка Б')).toBeTruthy();
-    const worksBtn = await screen.findByRole('button', { name: new RegExp(c.tabWorks) });
-    fireEvent.click(worksBtn);
-    expect(screen.getByText('Стартовая работа')).toBeTruthy();
+    expect(screen.getByText('Общие')).toBeTruthy();
+    expect(screen.getByText('Корпус 1')).toBeTruthy();
+  });
+
+  it('FolderNodeField поддерживает все 3 вида list_values: chips, short_chips и select', () => {
+    const defs = [makeDef(CF_LIST, 'enum', 'Марка', 'marks')];
+    const node = makeNode('n-list', 'Марки', 'list_values', { listFieldId: CF_LIST });
+    const sel = initCompositionSelection([node]);
+    const onChange = vi.fn();
+
+    const { rerender } = renderWithQuery(
+      <FolderNodeField
+        node={node}
+        folderTree={[node]}
+        kind={makeKind(K2, 'Комплект')}
+        nodeFieldDefs={defs}
+        selection={sel}
+        display="chips"
+        disabled={false}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'АР — Архитектурные решения' })).toBeTruthy();
+
+    rerender(
+      <FolderNodeField
+        node={node}
+        folderTree={[node]}
+        kind={makeKind(K2, 'Комплект')}
+        nodeFieldDefs={defs}
+        selection={sel}
+        display="short_chips"
+        disabled={false}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'АР' })).toBeTruthy();
+
+    rerender(
+      <FolderNodeField
+        node={node}
+        folderTree={[node]}
+        kind={makeKind(K2, 'Комплект')}
+        nodeFieldDefs={defs}
+        selection={{ ...sel, listValues: { 'n-list': ['opt-1'] } }}
+        display="select"
+        disabled={false}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: c.selectOptionsCount.replace('{count}', '1') }),
+    );
+    const search = screen.getByPlaceholderText(c.selectOptionsSearchPlaceholder);
+    fireEvent.change(search, { target: { value: 'КЖ' } });
+    fireEvent.click(screen.getByRole('button', { name: /КЖ/ }));
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ listValues: { 'n-list': ['opt-1', 'opt-2'] } }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: `${c.previewRemoveFolder}: АР — Архитектурные решения` }),
+    );
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({ listValues: { 'n-list': [] } }),
+    );
   });
 });

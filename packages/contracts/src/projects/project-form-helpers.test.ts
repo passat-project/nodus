@@ -8,7 +8,9 @@ import {
 import { formSlots, hasDuplicateSlots } from '../custom-fields/field-form.schemas.js';
 import {
   effectiveProjectTypeForm,
+  isProjectFolderNodeElement,
   projectTypeFormOf,
+  projectTypeFormSchema,
   requiredProjectFields,
   missingProjectFields,
   clearedProjectFields,
@@ -117,5 +119,53 @@ describe('effectiveProjectTypeForm (#646)', () => {
     };
     const effective = effectiveProjectTypeForm(type, [{ id: CODE }]);
     expect(formSlots(effective).map((slot) => slot.fieldId)).toEqual([CODE]);
+  });
+
+  it('модульные элементы структуры (folder_node, folder_tree_preview, starter_works) валидируются и фильтруются по живому дереву (#468)', () => {
+    const valid = projectTypeFormSchema.safeParse({
+      windowWidth: 'wide',
+      fields: [
+        { kind: 'folder_node', treeNodeId: 'stage', width: 'half', display: 'chips' },
+        { kind: 'folder_node', treeNodeId: 'building', width: 'full' },
+        { kind: 'folder_tree_preview', id: 'dtree001' },
+        { kind: 'starter_works', id: 'dworks01' },
+      ],
+    });
+    expect(valid.success).toBe(true);
+
+    // Дубликаты узла или блока структуры отклоняются схемой.
+    expect(
+      projectTypeFormSchema.safeParse({
+        fields: [
+          { kind: 'folder_node', treeNodeId: 'stage' },
+          { kind: 'folder_node', treeNodeId: 'stage' },
+        ],
+      }).success,
+    ).toBe(false);
+    expect(
+      projectTypeFormSchema.safeParse({
+        fields: [
+          { kind: 'folder_tree_preview', id: 'dtree001' },
+          { kind: 'folder_tree_preview', id: 'dtree002' },
+        ],
+      }).success,
+    ).toBe(false);
+
+    // effectiveProjectTypeForm отфильтровывает удалённый из folderTree узел.
+    const effective = effectiveProjectTypeForm(
+      {
+        form: {
+          fields: [
+            { kind: 'folder_node', treeNodeId: 'stage' },
+            { kind: 'folder_node', treeNodeId: 'removed_node' },
+          ],
+        },
+        folderTree: [{ id: 'stage' }],
+      },
+      [],
+    );
+    expect(effective.fields.filter(isProjectFolderNodeElement).map((e) => e.treeNodeId)).toEqual([
+      'stage',
+    ]);
   });
 });

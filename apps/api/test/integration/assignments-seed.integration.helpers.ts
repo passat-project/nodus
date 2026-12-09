@@ -14,9 +14,10 @@ export const authHeaders = (u: ChatUser) => ({
   'idempotency-key': randomUUID(),
 });
 
-/** Строит состав договора (Стадия → Здание → перечисленные комплекты) для POST /projects. */
+/** Строит состав договора (Стадия → Позиция по генплану → перечисленные комплекты) для POST /projects. */
 export function buildContractFolders(
   markByCode: ReadonlyMap<string, string>,
+  stageOptionId: string,
   kits: readonly { tempId: string; treeNodeId: string; code: string; mark: string }[],
 ) {
   return [
@@ -25,7 +26,8 @@ export function buildContractFolders(
       parentTempId: null,
       treeNodeId: K.treeStage,
       kindId: E.stageNodeKind,
-      name: 'Стадия А',
+      name: 'Архитектурная (А)',
+      optionId: stageOptionId,
     },
     {
       tempId: 'b1',
@@ -87,6 +89,9 @@ export async function createContractProject(
     kits: readonly { tempId: string; treeNodeId: string; code: string; mark: string }[];
   },
 ): Promise<InjectRes> {
+  const stageItem = await fx.prisma.dictionaryItem.findFirstOrThrow({
+    where: { dictionary: { code: 'project-stage' }, code: 'А' },
+  });
   const res = await fx.app.inject({
     method: 'POST',
     url: '/api/v1/projects',
@@ -99,7 +104,7 @@ export async function createContractProject(
         [SYSTEM_FIELD_IDS.projectCode]: `${params.codePrefix}-${randomUUID().slice(0, 6)}`,
         ...params.customFields,
       },
-      composition: { folders: buildContractFolders(markByCode, params.kits) },
+      composition: { folders: buildContractFolders(markByCode, stageItem.id, params.kits) },
     },
   });
   return res;

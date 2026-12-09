@@ -74,7 +74,7 @@ export function BuilderCanvas<X>({
     moveBy: (index, delta) => setItems(moveItem(items, index, delta < 0 ? index - 1 : index + 2)),
   };
 
-  const fieldsFull = fieldCount(items) >= host.limits.fields;
+  const fieldsFull = fieldCount(items, host.countsTowardFieldLimit) >= host.limits.fields;
   const decorFull = decorCount(items) >= host.limits.decor;
   const available = availableOf(host.catalog, items);
   const availableBlocks = (host.blocks ?? []).filter(
@@ -88,6 +88,7 @@ export function BuilderCanvas<X>({
       available={allowInterleaved || index <= boundary ? available : []}
       blocks={allowInterleaved || index >= boundary ? availableBlocks : []}
       fieldsFull={fieldsFull}
+      countsTowardFieldLimit={host.countsTowardFieldLimit}
       decorFull={decorFull}
       decorAllowed={allowInterleaved || index <= boundary}
       hiddenDecorKinds={host.hiddenDecorKinds}

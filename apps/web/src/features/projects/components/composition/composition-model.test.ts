@@ -235,4 +235,50 @@ describe('composition-model', () => {
     const input = previewToCompositionInput(preview);
     expect(projectCompositionInputSchema.safeParse(input).success).toBe(true);
   });
+
+  it('разворачивает корневые точечные extraFolders (`parentTempId: null, parentNodeId: null`) (#468)', () => {
+    const base = initCompositionSelection(TREE);
+    const preview = buildCompositionPreview({
+      folderTree: TREE,
+      selection: {
+        ...base,
+        extraFolders: [
+          {
+            tempId: 'extra_root_1',
+            parentTempId: null,
+            parentNodeId: null,
+            treeNodeId: 't_stage',
+            kindId: K_STAGE,
+            name: 'Корневая ветка',
+            optionId: null,
+            customFields: {},
+          },
+          {
+            tempId: 'extra_root_removed',
+            parentTempId: null,
+            parentNodeId: null,
+            treeNodeId: 't_stage',
+            kindId: K_STAGE,
+            name: 'Удалённая ветка',
+            optionId: null,
+            customFields: {},
+          },
+        ],
+        removedTempIds: ['extra_root_removed'],
+      },
+      existingNodes: [],
+      optionLabels: LABELS,
+    });
+    const added = preview.find((p) => p.tempId === 'extra_root_1');
+    expect(added).toMatchObject({
+      depth: 0,
+      parentTempId: null,
+      parentNodeId: null,
+      name: 'Корневая ветка',
+    });
+    expect(preview.some((p) => p.tempId === 'extra_root_removed')).toBe(false);
+    expect(
+      projectCompositionInputSchema.safeParse(previewToCompositionInput(preview)).success,
+    ).toBe(true);
+  });
 });

@@ -52,5 +52,7 @@ export const BLOCK_PREVIEW: Readonly<Record<TransitionFormSectionKind, PreviewKi
   delivery_other: 'select',
   confirm_actor: 'select',
   project_composition: 'select',
+  folder_tree_preview: 'select',
+  starter_works: 'people',
   page_break: 'input',
 };

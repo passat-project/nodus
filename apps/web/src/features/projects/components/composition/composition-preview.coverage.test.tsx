@@ -215,4 +215,37 @@ describe('CompositionPreviewStep (#468)', () => {
       }),
     );
   });
+
+  it('поддерживает добавление в корень и кнопку «Сбросить правки» при наличии ручных изменений', () => {
+    const kindsById = new Map<string, NodeKind>([
+      [K1, { id: K1, name: 'Стадия', icon: 'folder', color: 'blue', archivedAt: null } as NodeKind],
+    ]);
+    const tree: FolderTreeNode[] = [makeNode({ id: 'root', name: 'Стадия', mode: 'rows' })];
+    const onAddExtra = vi.fn();
+    const onResetOverrides = vi.fn();
+
+    render(
+      <CompositionPreviewStep
+        folderTree={tree}
+        kindsById={kindsById}
+        preview={[]}
+        disabled={false}
+        hasOverrides
+        onRemove={vi.fn()}
+        onAddExtra={onAddExtra}
+        onResetOverrides={onResetOverrides}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: c.previewResetOverrides }));
+    expect(onResetOverrides).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: c.previewAddRoot }));
+    const input = screen.getByPlaceholderText(c.rowNamePlaceholder);
+    fireEvent.change(input, { target: { value: 'Отдельная стадия' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onAddExtra).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Отдельная стадия', parentTempId: null, parentNodeId: null }),
+    );
+  });
 });

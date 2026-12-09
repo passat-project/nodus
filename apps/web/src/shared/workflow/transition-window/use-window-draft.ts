@@ -19,6 +19,13 @@ export interface DraftFile {
 }
 
 /** Черновик окна: введённое пользователем до отправки. */
+/** Сводка валидности структуры проекта в окне перехода (по зонам ответственности секций). */
+export interface WindowProjectCompositionMeta {
+  newCount?: number;
+  hasMissingRowFields?: boolean;
+  hasIncompleteStarterWorks?: boolean;
+}
+
 export interface WindowDraft {
   fields: WindowFieldValues;
   time: TimeEntryDraft;
@@ -46,8 +53,8 @@ export interface WindowDraft {
   projectComposition: ProjectCompositionInput | null;
   /** Управляемое состояние выбора «Состава проекта» (переживает переходы Назад/Далее). */
   projectCompositionSelection: unknown | null;
-  /** Сводка валидности «Состава проекта» (число новых папок и незаполненные обязательные поля). */
-  projectCompositionMeta: { newCount: number; hasMissingRowFields: boolean } | null;
+  /** Сводка валидности структуры проекта (объединяется патчами от секций состава и стартовых работ). */
+  projectCompositionMeta: WindowProjectCompositionMeta | null;
 }
 
 export function emptyDraft(
@@ -176,9 +183,12 @@ export function useWindowDraft(
       patch({ projectComposition }),
     setProjectCompositionSelection: (projectCompositionSelection: unknown | null) =>
       patch({ projectCompositionSelection }),
-    setProjectCompositionMeta: (
-      projectCompositionMeta: { newCount: number; hasMissingRowFields: boolean } | null,
-    ) => patch({ projectCompositionMeta }),
+    setProjectCompositionMeta: (next: WindowProjectCompositionMeta | null) =>
+      setDraft((prev) => ({
+        ...prev,
+        projectCompositionMeta:
+          next === null ? null : { ...(prev.projectCompositionMeta ?? {}), ...next },
+      })),
     toggleFile: (messageId: string, attachmentId: string, messageFiles: DraftFile[]) =>
       setDraft((prev) => {
         const carried = prev.carried.includes(messageId);

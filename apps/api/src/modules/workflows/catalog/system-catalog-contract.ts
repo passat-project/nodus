@@ -25,8 +25,8 @@ import { KIT_SEED_FIELD_IDS, KIT_SEED_INDICATOR_IDS as KI } from './system-catal
 /**
  * Системный посев типа проекта «Договор», его маршрута и вкладок «Пульс» / «Выдачи» / «Сметы»
  * (#468, #38, #638, #469, ADR-0021 «засев один раз», ADR-0065):
- * - дерево папок: Стадия → Здание → Комплекты АР / КР / ИОС (по маркам СТБ 2255);
- * - широкая двухстраничная стартовая форма с элементом «Состав проекта»;
+ * - дерево папок: Стадии (ПД/А/С) → Позиции по генплану → Комплекты АР / КР / ИОС (по маркам СТБ 2255);
+ * - широкая трёхстраничная стартовая форма с отдельными узлами дерева (`folder_node`) и шагом «Структура» (`folder_tree_preview`);
  * - 4 именованные роли (Ведущий АР/КР/ИОС, Сметный отдел);
  * - схема работ (`CONTRACT_SCHEME_TEMPLATE`);
  * - закреплённые вкладки «Пульс» (папки «Комплект» по зданиям), «Выдачи» (реестр) и «Сметы» (список);
@@ -34,27 +34,31 @@ import { KIT_SEED_FIELD_IDS, KIT_SEED_INDICATOR_IDS as KI } from './system-catal
  *   на кнопке «В проектирование» и действии «Дополнить состав».
  */
 
-export const CONTRACT_PROJECT_TYPE_REVISION = 5;
-export const CONTRACT_WORKFLOW_REVISION = 2;
+export const CONTRACT_PROJECT_TYPE_REVISION = 7;
+export const CONTRACT_WORKFLOW_REVISION = 4;
 
 const mark = (code: string) => `@dict_item:set-mark/${code}`;
+const stage = (code: string) => `@dict_item:project-stage/${code}`;
 
-/** Дерево папок типа проекта «Договор» (Стадия → Здание → Комплекты АР/КР/ИОС). */
+/** Дерево папок типа проекта «Договор» (Стадии ПД/А/С → Позиции по генплану → Комплекты АР/КР/ИОС). */
 export const CONTRACT_FOLDER_TREE_TEMPLATE = [
   {
     id: K.treeStage,
     parentId: null,
     kindId: E.stageNodeKind,
-    name: 'Стадия',
-    mode: 'rows',
+    name: 'Стадии',
+    mode: 'list_values',
     presetFields: {},
+    listFieldId: F.stageOption,
+    allowedOptionIds: [stage('ПД'), stage('А'), stage('С')],
+    defaultOptionIds: [stage('С')],
     sortOrder: 0,
   },
   {
     id: K.treeBuilding,
     parentId: K.treeStage,
     kindId: E.buildingNodeKind,
-    name: 'Здание',
+    name: 'Позиции по генплану',
     mode: 'rows',
     presetFields: {},
     sortOrder: 0,
@@ -97,7 +101,8 @@ export const CONTRACT_FOLDER_TREE_TEMPLATE = [
   },
 ] as const;
 
-/** Широкая двухстраничная стартовая форма типа проекта «Договор» (#468). */
+/** Широкая трёхстраничная стартовая форма типа проекта «Договор» (#468):
+ *  Шаг 1 «Основное» → Шаг 2 «Состав проекта» (отдельные узлы дерева) → Шаг 3 «Структура» (дерево с правкой). */
 export const CONTRACT_TYPE_FORM: ProjectTypeForm = {
   windowWidth: 'wide',
   fields: [
@@ -107,23 +112,39 @@ export const CONTRACT_TYPE_FORM: ProjectTypeForm = {
     { fieldId: F.hasEstimates, state: 'optional', width: 'half' },
     { kind: 'system', key: 'manager', width: 'half' },
     { kind: 'system', key: 'endDate', width: 'half' },
-    { kind: 'system', key: 'assistants' },
+    { kind: 'system', key: 'assistants', width: 'half' },
+    { kind: 'system', key: 'observers', width: 'half' },
+    { kind: 'system', key: 'portfolio', width: 'half' },
+    { kind: 'system', key: 'visibility', width: 'half' },
     { kind: 'system', key: 'description' },
     { kind: 'heading', id: 'dcontractroles', text: 'Роли проекта' },
     { fieldId: F.roleLeadAr, state: 'optional', width: 'half' },
     { fieldId: F.roleLeadKr, state: 'optional', width: 'half' },
     { fieldId: F.roleLeadIos, state: 'optional', width: 'half' },
     { fieldId: F.roleEstimator, state: 'optional', width: 'half' },
-    { kind: 'page_break', id: 'dcontractpage1', text: 'Состав и исполнители' },
-    { kind: 'project_composition', id: 'dcontractcomp', label: 'Состав проекта' },
+    { kind: 'page_break', id: 'dcontractpage1', text: 'Состав проекта' },
+    { kind: 'folder_node', treeNodeId: K.treeStage, width: 'full', display: 'chips' },
+    { kind: 'folder_node', treeNodeId: K.treeBuilding, width: 'full' },
+    { kind: 'heading', id: 'dcontractkits', text: 'Проектные разделы' },
+    { kind: 'folder_node', treeNodeId: K.treeKitsAr, width: 'full', display: 'short_chips' },
+    { kind: 'folder_node', treeNodeId: K.treeKitsKr, width: 'full', display: 'short_chips' },
+    { kind: 'folder_node', treeNodeId: K.treeKitsIos, width: 'full', display: 'short_chips' },
+    { kind: 'page_break', id: 'dcontractpage2', text: 'Структура' },
+    { kind: 'folder_tree_preview', id: 'dcontracttree' },
   ],
 };
 
-/** Форма окна кнопки «В проектирование» / действия «Дополнить состав» (#468). */
+/** Форма окна кнопки «В проектирование» / действия «Дополнить состав» (#468, #38 п.16). */
 const COMPOSITION_TRANSITION_FORM: TransitionForm = {
   enabled: true,
   windowWidth: 'wide',
-  sections: [{ kind: 'project_composition' }],
+  sections: [
+    { kind: 'project_composition', label: 'Состав проекта' },
+    { kind: 'page_break', id: 'dcontracttrtree', label: 'Структура' },
+    { kind: 'folder_tree_preview', label: 'Дерево структуры' },
+    { kind: 'page_break', id: 'dcontracttrworks', label: 'Исполнители' },
+    { kind: 'starter_works', label: 'Стартовые работы' },
+  ],
 };
 
 /** Системные сохранённые списки посева #638 / #469 (вкладки «Сметы» и «Пульс»). */

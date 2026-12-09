@@ -43,6 +43,7 @@ import { ProjectParticipantsRepository } from './project-participants.repository
 import { ProjectTypesRepository } from './project-types.repository.js';
 import { ProjectsRepository, type ProjectRow } from './projects.repository.js';
 import { ProjectSecretPreviewService } from './project-secret-preview.service.js';
+import { assertCreateCompositionAllowed } from './project-composition-plan.helpers.js';
 import { ProjectCompositionService } from './project-composition.service.js';
 import { ProjectSchemeEngineService } from './scheme/project-scheme-engine.service.js';
 import { remapProjectSchemeIds } from './scheme/scheme-remap.js';
@@ -133,7 +134,9 @@ export class ProjectsService {
       // Обязательные слоты формы типа — после умолчаний (Р10): сервер —
       // истина, как у задач и папок. Форма — эффективная: слот удалённого
       // атрибута не блокирует создание (#646).
-      const missing = missingProjectFields(effectiveProjectTypeForm(type, boundDefinitions), {
+      const effectiveForm = effectiveProjectTypeForm(type, boundDefinitions);
+      assertCreateCompositionAllowed(effectiveForm, type.folderTree, body.composition);
+      const missing = missingProjectFields(effectiveForm, {
         customFields,
       });
       if (missing.length > 0) {

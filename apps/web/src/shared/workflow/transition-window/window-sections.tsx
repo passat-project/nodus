@@ -10,7 +10,7 @@ import type {
 import { ui } from '@nodus/contracts';
 
 import type { TimeEntryDraft } from '../../tasks/time-entry-fields.js';
-import type { DraftFile, WindowDraft } from './use-window-draft.js';
+import type { DraftFile, WindowDraft, WindowProjectCompositionMeta } from './use-window-draft.js';
 import type { TransitionWindowContext, WindowFieldValues } from './window-context.js';
 import { CommentSection } from './sections/comment-section.js';
 import { FieldsSection } from './sections/fields-section.js';
@@ -36,9 +36,7 @@ export interface WindowSectionControl {
   /** Управляемый выбор «Состава проекта» (переживает переходы между страницами). */
   projectCompositionSelection: unknown | null;
   setProjectCompositionSelection: (value: unknown | null) => void;
-  setProjectCompositionMeta: (
-    meta: { newCount: number; hasMissingRowFields: boolean } | null,
-  ) => void;
+  setProjectCompositionMeta: (meta: WindowProjectCompositionMeta | null) => void;
 }
 
 /** Раздел, специфичный для сущности (регистрация/отправка/подпись письма):
@@ -74,9 +72,7 @@ export interface WindowSectionApi {
   setConfirmActor: (value: LetterConfirmActorInput | null) => void;
   setProjectComposition: (value: ProjectCompositionInput | null) => void;
   setProjectCompositionSelection: (value: unknown | null) => void;
-  setProjectCompositionMeta: (
-    meta: { newCount: number; hasMissingRowFields: boolean } | null,
-  ) => void;
+  setProjectCompositionMeta: (meta: WindowProjectCompositionMeta | null) => void;
   renderSection?: RenderWindowSection;
   /** Ключи, которые кнопка закрепит после нажатия, и её название (#496). */
   lockKeys?: readonly string[];
@@ -186,10 +182,16 @@ export function WindowSection({
         />
       );
     case 'project_composition':
+    case 'folder_tree_preview':
+    case 'starter_works':
       // В режиме предпросмотра хост не подключён — показываем информативную заглушку (#468).
       return (
         <p className="rounded-[10px] border border-dashed border-border px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-          {ui.projectScheme.forms.composition.noTreeHint}
+          {section.kind === 'folder_tree_preview'
+            ? ui.projectScheme.forms.folderTreePreviewHint
+            : section.kind === 'starter_works'
+              ? ui.projectScheme.forms.starterWorksHint
+              : ui.projectScheme.forms.compositionHint}
         </p>
       );
     case 'page_break':

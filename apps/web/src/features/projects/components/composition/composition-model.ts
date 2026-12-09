@@ -1,12 +1,23 @@
 import type {
   CustomFieldValues,
   FolderTreeNode,
-  ProjectCompositionWorkOverride,
   ProjectFolderTree,
   ProjectNode,
 } from '@nodus/contracts';
 
 import { findExistingCompositionNode as findExisting } from './composition-submit.js';
+import type {
+  CompositionExtraFolder,
+  CompositionSelection,
+  PreviewFolderItem,
+} from './composition-types.js';
+
+export type {
+  CompositionExtraFolder,
+  CompositionRowEntry,
+  CompositionSelection,
+  PreviewFolderItem,
+} from './composition-types.js';
 
 /**
  * Чистая модель элемента формы «Состав проекта» (#468 п.6, 8):
@@ -14,57 +25,6 @@ import { findExistingCompositionNode as findExisting } from './composition-submi
  * итогового дерева с учётом уже существующих папок («уже есть») и точечных
  * правок веток (убрать/добавить папку), и собирает `ProjectCompositionInput`.
  */
-
-/** Одна строка, добавленная пользователем для узла с режимом `rows`. */
-export interface CompositionRowEntry {
-  id: string;
-  name: string;
-  customFields: CustomFieldValues;
-}
-
-/** Точечно добавленная папка на шаге предпросмотра. */
-export interface CompositionExtraFolder {
-  tempId: string;
-  parentTempId: string | null;
-  parentNodeId: string | null;
-  treeNodeId: string;
-  kindId: string;
-  name: string;
-  optionId: string | null;
-  customFields: CustomFieldValues;
-}
-
-/** Состояние выбора пользователя в элементе «Состав проекта». */
-export interface CompositionSelection {
-  /** Включённые галочки для узлов режима `checkbox`. */
-  checked: Record<string, boolean>;
-  /** Добавленные строки для узлов режима `rows`. */
-  rows: Record<string, CompositionRowEntry[]>;
-  /** Отмеченные `optionId` для узлов режима `list_values` (единый набор на всех родителей). */
-  listValues: Record<string, string[]>;
-  /** Временные ключи папок, точечно убранных на шаге предпросмотра. */
-  removedTempIds: readonly string[];
-  /** Папки, точечно добавленные на шаге предпросмотра в конкретные ветки. */
-  extraFolders: readonly CompositionExtraFolder[];
-  /** Переопределения исполнителей и сроков стартовых работ (#38 п.16). */
-  workOverrides?: readonly ProjectCompositionWorkOverride[];
-}
-
-/** Один элемент разросшегося дерева предпросмотра. */
-export interface PreviewFolderItem {
-  tempId: string;
-  parentTempId: string | null;
-  parentNodeId: string | null;
-  treeNodeId: string;
-  kindId: string;
-  name: string;
-  optionId: string | null;
-  customFields: CustomFieldValues;
-  depth: number;
-  alreadyExists: boolean;
-  existingNodeId: string | null;
-  isAlways: boolean;
-}
 
 /** Инициализирует выбор по умолчанию (подставляет `defaultOptionIds` для `list_values`). */
 export function initCompositionSelection(
@@ -332,6 +292,36 @@ export function buildCompositionPreview(params: {
   };
 
   walkChildren(null, null, null, 0);
+  // Корневые папки, добавленные точечно на шаге предпросмотра (`parentTempId === null && parentNodeId === null`).
+  for (const extra of extrasByParent.get('db:root') ?? []) {
+    if (removed.has(extra.tempId)) continue;
+    const treeNode = folderTree.find((n) => n.id === extra.treeNodeId);
+    const match = treeNode
+      ? findExisting(existingNodes, null, treeNode, extra.name, extra.optionId)
+      : undefined;
+    const extraItem: PreviewFolderItem = {
+      tempId: extra.tempId,
+      parentTempId: null,
+      parentNodeId: null,
+      treeNodeId: extra.treeNodeId,
+      kindId: extra.kindId,
+      name: extra.name,
+      optionId: extra.optionId,
+      customFields: extra.customFields,
+      depth: 0,
+      alreadyExists: Boolean(match),
+      existingNodeId: match?.id ?? null,
+      isAlways: false,
+    };
+    out.push(extraItem);
+    walkAlwaysOnly(
+      extra.treeNodeId,
+      extraItem.existingNodeId,
+      extraItem.existingNodeId ? null : extraItem.tempId,
+      1,
+    );
+    pushExtrasFor(extraItem.tempId, extraItem.existingNodeId, 1);
+  }
   return out;
 }
 

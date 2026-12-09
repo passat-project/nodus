@@ -133,14 +133,21 @@ export function buildExecuteBody({
   if (sections.some((s) => s.kind === 'confirm_actor') && draft.confirmActor) {
     form.confirmActor = draft.confirmActor;
   }
-  // Раздел «Состав проекта» (#468, #38): передаём папки и/или переопределения стартовых работ.
-  if (
-    sections.some((s) => s.kind === 'project_composition') &&
-    draft.projectComposition &&
-    (draft.projectComposition.folders.length > 0 ||
-      (draft.projectComposition.workOverrides?.length ?? 0) > 0)
-  ) {
-    form.projectComposition = draft.projectComposition;
+  // Разделы структуры проекта (#468, #38): передаём только те части (`folders` / `workOverrides`),
+  // чьи секции реально включены в форму кнопки (синхронно с серверной проверкой `checkFormInput`).
+  const allowFolders = sections.some(
+    (s) => s.kind === 'project_composition' || s.kind === 'folder_tree_preview',
+  );
+  const allowWorks = sections.some((s) => s.kind === 'starter_works');
+  if ((allowFolders || allowWorks) && draft.projectComposition) {
+    const folders = allowFolders ? draft.projectComposition.folders : [];
+    const workOverrides = allowWorks ? draft.projectComposition.workOverrides : undefined;
+    if (folders.length > 0 || (workOverrides?.length ?? 0) > 0) {
+      form.projectComposition = {
+        folders,
+        ...(workOverrides && workOverrides.length > 0 ? { workOverrides } : {}),
+      };
+    }
   }
 
   const commentSection = sections.find((s) => s.kind === 'comment');

@@ -21,7 +21,9 @@ const SECTION_LABELS: Record<TransitionFormSectionKind, string> = {
   delivery_mail: 'Отправка по электронной почте',
   delivery_other: 'Отправка иным способом',
   confirm_actor: 'Подтверждение подписавшего',
-  project_composition: 'Состав проекта',
+  project_composition: 'Поля состава проекта',
+  folder_tree_preview: 'Дерево структуры',
+  starter_works: 'Стартовые работы',
   page_break: 'Новая страница',
 };
 

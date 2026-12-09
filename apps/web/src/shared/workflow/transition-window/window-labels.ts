@@ -50,6 +50,10 @@ export function sectionTitle(section: EffectiveSection): string {
       return ui.letters.outgoing.signMethodLabel;
     case 'project_composition':
       return ui.projectScheme.forms.compositionElement;
+    case 'folder_tree_preview':
+      return ui.projectScheme.forms.folderTreePreviewElement;
+    case 'starter_works':
+      return ui.projectScheme.forms.starterWorksElement;
     case 'page_break':
       return section.label || ui.projectScheme.forms.pageBreak;
   }

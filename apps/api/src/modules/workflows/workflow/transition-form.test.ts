@@ -175,4 +175,43 @@ describe('окно перехода на сервере (#380)', () => {
       }),
     ).toEqual({ missing: [], unexpected: [] });
   });
+
+  it('раздельно проверяет projectComposition.folders и workOverrides по секциям окна (#468 security)', () => {
+    const folderPayload = {
+      folders: [
+        {
+          tempId: 'f1',
+          treeNodeId: 'stage',
+          kindId: crypto.randomUUID(),
+          name: 'С',
+        },
+      ],
+    };
+    const worksPayload = {
+      folders: [],
+      workOverrides: [{ cardId: 'c1', assigneeId: crypto.randomUUID() }],
+    };
+
+    // Только `project_composition` / `folder_tree_preview`: папки можно, workOverrides — unexpected.
+    const onlyFolders = sectionsOf({ enabled: true, sections: [{ kind: 'folder_tree_preview' }] });
+    expect(checkFormInput(onlyFolders, { projectComposition: folderPayload }).unexpected).toEqual(
+      [],
+    );
+    expect(checkFormInput(onlyFolders, { projectComposition: worksPayload }).unexpected).toEqual([
+      'projectComposition.workOverrides',
+    ]);
+
+    // Только `starter_works`: workOverrides можно, папки — unexpected.
+    const onlyWorks = sectionsOf({ enabled: true, sections: [{ kind: 'starter_works' }] });
+    expect(checkFormInput(onlyWorks, { projectComposition: worksPayload }).unexpected).toEqual([]);
+    expect(checkFormInput(onlyWorks, { projectComposition: folderPayload }).unexpected).toEqual([
+      'projectComposition.folders',
+    ]);
+
+    // Ни одной секции структуры — весь projectComposition unexpected.
+    const none = sectionsOf({ enabled: true, sections: [{ kind: 'comment', required: false }] });
+    expect(checkFormInput(none, { projectComposition: folderPayload }).unexpected).toEqual([
+      'projectComposition',
+    ]);
+  });
 });

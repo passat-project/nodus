@@ -1,21 +1,9 @@
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import { NodeLabel } from '@nodus/ui/components/node-label';
-import {
-  AlignLeft,
-  Calendar,
-  Hash,
-  ListFilter,
-  Paperclip,
-  Plus,
-  SeparatorHorizontal,
-  SquareCheck,
-  Type,
-  Users,
-  type LucideIcon,
-} from 'lucide-react';
+import { Plus, SeparatorHorizontal } from 'lucide-react';
 
-import { fieldGroups, type FormBuilderHost, type PreviewKind } from './builder-host.js';
+import { fieldGroups, type FormBuilderHost } from './builder-host.js';
 import { BuilderAlsoLocks } from './builder-locks.js';
 import {
   availableOf,
@@ -25,53 +13,9 @@ import {
   newDecor,
   type BuilderValue,
 } from './builder-model.js';
+import { PaletteRow } from './builder-palette-row.js';
 
 const b = ui.forms.builder;
-
-/** Значок строки палитры — вид контрола, который поле даст в окне. */
-const PREVIEW_ICON: Record<PreviewKind, LucideIcon> = {
-  input: Type,
-  text: AlignLeft,
-  select: ListFilter,
-  people: Users,
-  date: Calendar,
-  number: Hash,
-  toggle: SquareCheck,
-  file: Paperclip,
-};
-
-/** Строка палитры (ревизия 27.11): элемент вертикального списка, как типы в
- *  окне атрибута, — значок контрола, название, тихий «+» справа; клик
- *  добавляет поле в конец окна. Прежние outline-кнопки-чипы «россыпью»
- *  ушли: в колонке слева список читается и не занимает пол-экрана. */
-function PaletteRow({
-  preview,
-  label,
-  title,
-  disabled,
-  onClick,
-}: {
-  preview: PreviewKind;
-  label: string;
-  title?: string;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  const Icon = PREVIEW_ICON[preview] ?? Type;
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      title={title}
-      onClick={onClick}
-      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm text-secondary-foreground transition-colors hover:bg-accent/40 disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent"
-    >
-      <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden />
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      <Plus className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={2} aria-hidden />
-    </button>
-  );
-}
 
 /**
  * Палитра полей окна: «Добавить в окно» — поля, которых в окне нет (клик —
@@ -95,7 +39,9 @@ export function BuilderTray<X>({
   header?: boolean;
 }) {
   const rows = layout === 'rows';
-  const full = fieldCount(value.items) >= host.limits.fields;
+  const full = fieldCount(value.items, host.countsTowardFieldLimit) >= host.limits.fields;
+  const optionFull = (key: string) =>
+    full && (host.countsTowardFieldLimit ? host.countsTowardFieldLimit(key) : true);
   const available = availableOf(host.catalog, value.items);
   const blocks = (host.blocks ?? []).filter(
     (option) =>
@@ -130,50 +76,77 @@ export function BuilderTray<X>({
         <p className="text-xs text-muted-foreground">{b.trayEmpty}</p>
       ) : (
         <>
-          {groups.map((group) => (
-            <div key={group.label ?? 'fields'} className="flex flex-col gap-1.5">
-              {/* Подпись группы — когда полей и блоков несколько категорий:
-                  иначе лишний шум (вердикт владельца 08.11.2026). */}
-              {group.label ? (
-                <p className="text-label-sm text-muted-foreground">{group.label}</p>
-              ) : null}
-              {rows ? (
-                <div className="flex flex-col gap-0.5">
-                  {group.options.map((option) => (
-                    <PaletteRow
-                      key={option.key}
-                      preview={host.info(option.key).preview}
-                      label={option.label}
-                      disabled={full}
-                      title={full ? b.fieldsLimit : undefined}
-                      onClick={() =>
-                        onChange({ ...value, items: [...value.items, host.makeField(option.key)] })
-                      }
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="flex flex-wrap gap-1.5">
-                  {group.options.map((option) => (
-                    <Button
-                      key={option.key}
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      disabled={full}
-                      title={full ? b.fieldsLimit : undefined}
-                      onClick={() =>
-                        onChange({ ...value, items: [...value.items, host.makeField(option.key)] })
-                      }
-                    >
-                      <Plus className="size-3" strokeWidth={2} />
-                      {option.label}
-                    </Button>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
+          {groups.map((group) => {
+            const showAddAll = group.key === 'structure' && group.options.length >= 2;
+            const addAll = () => {
+              const items = group.options.map((o) => host.makeField(o.key));
+              if (items.length > 0) onChange({ ...value, items: [...value.items, ...items] });
+            };
+            return (
+              <div key={group.key} className="flex flex-col gap-1.5">
+                {group.label || showAddAll ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-label-sm text-muted-foreground">
+                      {group.label ?? b.groupStructure}
+                    </p>
+                    {showAddAll ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        className="px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                        onClick={addAll}
+                      >
+                        <Plus className="size-3" strokeWidth={2} />
+                        {b.addGroupAll}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+                {rows ? (
+                  <div className="flex flex-col gap-0.5">
+                    {group.options.map((option) => (
+                      <PaletteRow
+                        key={option.key}
+                        preview={host.info(option.key).preview}
+                        label={option.label}
+                        disabled={optionFull(option.key)}
+                        title={optionFull(option.key) ? b.fieldsLimit : undefined}
+                        onClick={() =>
+                          onChange({
+                            ...value,
+                            items: [...value.items, host.makeField(option.key)],
+                          })
+                        }
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {group.options.map((option) => (
+                      <Button
+                        key={option.key}
+                        type="button"
+                        variant="outline"
+                        size="xs"
+                        disabled={optionFull(option.key)}
+                        title={optionFull(option.key) ? b.fieldsLimit : undefined}
+                        onClick={() =>
+                          onChange({
+                            ...value,
+                            items: [...value.items, host.makeField(option.key)],
+                          })
+                        }
+                      >
+                        <Plus className="size-3" strokeWidth={2} />
+                        {option.label}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
           {blocks.length > 0 && host.makeBlock ? (
             <div className="flex flex-col gap-1.5">
               {available.length > 0 ? (

@@ -58,6 +58,8 @@ export const ACTION_FORM_SECTION_KINDS = [
   'time',
   'comment',
   'project_composition',
+  'folder_tree_preview',
+  'starter_works',
   'page_break',
 ] as const;
 export type ActionFormSectionKind = (typeof ACTION_FORM_SECTION_KINDS)[number];

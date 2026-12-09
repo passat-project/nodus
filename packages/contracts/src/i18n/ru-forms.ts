@@ -43,9 +43,11 @@ export const formsStrings = {
     no: 'Нет',
     insert: 'Добавить сюда',
     insertFields: 'Поля',
-    /** Группы полей в лотке и «+»: системные поля сущности и свои атрибуты. */
+    /** Группы полей в лотке и «+»: системные поля сущности, свои атрибуты и узлы структуры. */
     groupSystem: 'Системные поля',
     groupAttributes: 'Атрибуты',
+    groupStructure: 'Структура проекта',
+    addGroupAll: 'Добавить все',
     insertBlocks: 'Блоки',
     insertDecor: 'Оформление',
     insertEmpty: 'Все поля уже в окне',
@@ -60,6 +62,8 @@ export const formsStrings = {
     createField: 'Создать атрибут',
     unknownField: 'Атрибут удалён',
     unknownFieldHint: 'Атрибута больше нет — уберите его из окна',
+    unknownFolderNode: 'Узел дерева удалён',
+    unknownFolderNodeHint: 'Узла больше нет в дереве папок — уберите его из окна',
     fromGate: 'Из условия перехода',
     fromGateHint:
       'Поле добавляет условие «Заполнены поля» — сотрудник увидит его внизу окна, пока оно пустое',

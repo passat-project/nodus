@@ -66,8 +66,12 @@ export function itemId(item: BuilderItem<unknown>): string {
   return `f:${item.key}`;
 }
 
-export function fieldCount(items: readonly BuilderItem<unknown>[]): number {
-  return items.filter(isBuilderField).length;
+export function fieldCount(
+  items: readonly BuilderItem<unknown>[],
+  predicate?: (key: string) => boolean,
+): number {
+  return items.filter((item) => isBuilderField(item) && (predicate ? predicate(item.key) : true))
+    .length;
 }
 
 export function blockCount(items: readonly BuilderItem<unknown>[]): number {
