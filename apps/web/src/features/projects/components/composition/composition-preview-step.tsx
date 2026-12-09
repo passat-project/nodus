@@ -48,68 +48,63 @@ export function CompositionPreviewStep({
   onRemove: (tempId: string) => void;
   onAddExtra: (extra: CompositionExtraFolder) => void;
 }) {
-  const newCount = preview.filter((item) => !item.alreadyExists).length;
-
   if (preview.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-border/80 bg-muted/15 p-6 text-center text-sm text-muted-foreground">
+      <div className="rounded-lg border border-dashed border-border/70 px-3 py-6 text-center text-xs text-muted-foreground">
         {c.previewEmpty}
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">
-          {c.previewCount.replace('{count}', String(newCount))}
-        </span>
-      </div>
-
-      <div className="flex flex-col gap-1">
-        {preview.map((item) => {
-          const kind = kindsById.get(item.kindId) ?? null;
-          const allowedChildren = allowedChildTreeNodes(folderTree, item.treeNodeId).filter(
-            (n) => n.mode !== 'always',
-          );
-          return (
-            <div
-              key={item.tempId}
-              style={{ marginLeft: `${item.depth * 20}px` }}
-              className="flex items-center gap-2 rounded-lg border border-border/60 bg-background px-2.5 py-1.5 text-sm"
-            >
-              {kind ? (
-                <NodeKindTile icon={kind.icon} color={kind.color} className="size-5 rounded" />
-              ) : null}
-              <span className="min-w-0 flex-1 truncate text-foreground">{item.name}</span>
-              {item.alreadyExists ? (
-                <NodeChip tone="muted">{c.previewAlreadyExists}</NodeChip>
-              ) : null}
-              {!disabled && allowedChildren.length > 0 ? (
-                <AddExtraFolderPopover
-                  parent={item}
-                  allowedChildren={allowedChildren}
-                  kindsById={kindsById}
-                  nodeFieldDefs={nodeFieldDefs}
-                  onAdd={onAddExtra}
-                />
-              ) : null}
-              {!disabled && !item.alreadyExists && !item.isAlways ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  title={c.previewRemoveFolder}
-                  aria-label={`${c.previewRemoveFolder}: ${item.name}`}
-                  onClick={() => onRemove(item.tempId)}
-                >
-                  <X className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
-                </Button>
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
+    <div className="flex flex-col gap-0.5">
+      {preview.map((item) => {
+        const kind = kindsById.get(item.kindId) ?? null;
+        const allowedChildren = allowedChildTreeNodes(folderTree, item.treeNodeId).filter(
+          (n) => n.mode !== 'always',
+        );
+        return (
+          <div
+            key={item.tempId}
+            style={{ paddingLeft: `${item.depth * 14 + 6}px` }}
+            className="group flex items-center gap-1.5 rounded-md py-1 pr-1.5 text-xs transition-colors hover:bg-accent/50"
+          >
+            {kind ? (
+              <NodeKindTile
+                icon={kind.icon}
+                color={kind.color}
+                className="size-4 shrink-0 rounded"
+              />
+            ) : null}
+            <span className="min-w-0 flex-1 truncate text-foreground" title={item.name}>
+              {item.name}
+            </span>
+            {item.alreadyExists ? <NodeChip tone="muted">{c.previewAlreadyExists}</NodeChip> : null}
+            {!disabled && allowedChildren.length > 0 ? (
+              <AddExtraFolderPopover
+                parent={item}
+                allowedChildren={allowedChildren}
+                kindsById={kindsById}
+                nodeFieldDefs={nodeFieldDefs}
+                onAdd={onAddExtra}
+              />
+            ) : null}
+            {!disabled && !item.alreadyExists && !item.isAlways ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                className="size-5 text-muted-foreground opacity-60 hover:text-danger group-hover:opacity-100"
+                title={c.previewRemoveFolder}
+                aria-label={`${c.previewRemoveFolder}: ${item.name}`}
+                onClick={() => onRemove(item.tempId)}
+              >
+                <X className="size-3" strokeWidth={1.75} />
+              </Button>
+            ) : null}
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -1,24 +1,35 @@
-import type { CustomFieldDefinition, FolderTreeNode, NodeKind } from '@nodus/contracts';
+import type { CustomFieldDefinition, FolderTreeNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
+import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useDictionaryItems } from '../../../../shared/dictionaries/queries.js';
-import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
 
 const c = ui.projectScheme.forms.composition;
 
-/** Выбор значений справочника для узла режима `list_values` (удалённые значения скрыты, #468). */
+/** Извлекает короткий шифр марки из названия формата «КОД — Полное описание» (иначе отдаёт имя целиком). */
+function compactOptionLabel(name: string): { short: string; full: string } {
+  const sep = name.indexOf(' — ');
+  if (sep > 0 && sep <= 12) {
+    return { short: name.slice(0, sep), full: name };
+  }
+  return { short: name, full: name };
+}
+
+/**
+ * Выбор значений справочника для узла режима `list_values` (#468):
+ * родное плоское поле формы (`NodeLabel` сверху + одна строчка компактных пилюль марок),
+ * без вложенной рамки и чёрных фонов; полное название марки — в подсказке `title`.
+ */
 export function ListValuesNodeControl({
   node,
-  kind,
   nodeFieldDefs,
   selected,
   disabled,
   onChange,
 }: {
   node: FolderTreeNode;
-  kind: NodeKind | null;
   nodeFieldDefs: readonly CustomFieldDefinition[];
   selected: readonly string[];
   disabled: boolean;
@@ -38,21 +49,16 @@ export function ListValuesNodeControl({
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-muted/15 p-3">
+    <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-          {kind ? (
-            <NodeKindTile icon={kind.icon} color={kind.color} className="size-5 rounded" />
-          ) : null}
-          <span>{node.name}</span>
-        </div>
+        <NodeLabel label={node.name} count={selected.length > 0 ? selected.length : undefined} />
         {visibleItems.length > 0 && !disabled ? (
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              className="h-6 px-2 text-xs"
+              className="h-5 px-1.5 text-xs text-muted-foreground hover:text-foreground"
               onClick={() => onChange(visibleItems.map((i) => i.id))}
             >
               {c.selectAll}
@@ -61,7 +67,7 @@ export function ListValuesNodeControl({
               type="button"
               variant="ghost"
               size="sm"
-              className="h-6 px-2 text-xs"
+              className="h-5 px-1.5 text-xs text-muted-foreground hover:text-foreground"
               onClick={() => onChange([])}
             >
               {c.clearAll}
@@ -72,20 +78,22 @@ export function ListValuesNodeControl({
       <div className="flex flex-wrap gap-1.5">
         {visibleItems.map((item) => {
           const active = selectedSet.has(item.id);
+          const { short, full } = compactOptionLabel(item.name);
           return (
             <button
               key={item.id}
               type="button"
               disabled={disabled}
+              title={full}
               onClick={() => toggle(item.id)}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+                'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors',
                 active
-                  ? 'border-primary/60 bg-primary/10 text-foreground'
-                  : 'border-border/70 bg-background text-muted-foreground hover:bg-accent/40 hover:text-foreground',
+                  ? 'border-primary/50 bg-primary/15 text-primary'
+                  : 'border-border/60 bg-muted/40 text-muted-foreground hover:bg-accent hover:text-foreground',
               )}
             >
-              <span className="optical-center">{item.name}</span>
+              <span className="optical-center">{short}</span>
             </button>
           );
         })}

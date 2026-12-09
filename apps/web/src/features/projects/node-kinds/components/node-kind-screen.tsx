@@ -214,7 +214,11 @@ function NodeKindFrame({
 
       {section === 'usage' ? (
         <TypeCardPanel idPrefix={idPrefix} tab="usage">
-          <NodeKindUsageSection kind={kind} renderProjectTypeCreate={renderProjectTypeCreate} />
+          <NodeKindUsageSection
+            kind={kind}
+            canSetup={canSetup}
+            renderProjectTypeCreate={renderProjectTypeCreate}
+          />
         </TypeCardPanel>
       ) : null}
     </TypeCardFrame>

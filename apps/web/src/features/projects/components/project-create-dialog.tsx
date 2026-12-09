@@ -6,7 +6,6 @@ import type {
   CustomFieldValues,
   ProjectCompositionInput,
   ProjectType,
-  ProjectVisibility,
 } from '@nodus/contracts';
 import {
   DEFAULT_PROJECT_TYPE_FORM,
@@ -35,6 +34,7 @@ import {
   ProjectCreateFirstPageFields,
   ProjectCreateFooter,
   renderProjectCreateSystemField,
+  useProjectCreateSystemState,
 } from './project-create-system-fields.js';
 import {
   dialogWidthClass,
@@ -72,14 +72,8 @@ export function ProjectCreateDialog({
   const types = useProjectTypes();
   const create = useCreateProject();
   const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
   const [typeId, setTypeId] = useState(prefill.typeId ?? '');
-  const [managerId, setManagerId] = useState(me?.id ?? '');
-  const [assistantIds, setAssistantIds] = useState<string[]>([]);
-  const [observerIds, setObserverIds] = useState<string[]>([]);
-  const [portfolioId, setPortfolioId] = useState<string | null>(prefill.portfolioId ?? null);
-  const [visibility, setVisibility] = useState<ProjectVisibility | null>(null);
-  const [endDate, setEndDate] = useState<string | null>(null);
+  const systemState = useProjectCreateSystemState(me?.id ?? '', prefill.portfolioId ?? null);
   const [values, setValues] = useState<CustomFieldValues>({});
   const [refs, setRefs] = useState<CustomFieldRef[]>([]);
   const [client, setClient] = useState<CounterpartyRef | null>(null);
@@ -96,7 +90,6 @@ export function ProjectCreateDialog({
   });
   const [closeConfirm, setCloseConfirm] = useState(false);
 
-  const effectiveVisibility = visibility ?? 'open';
   const liveTypes = types.data ?? [];
   const selectedType: ProjectType | null = liveTypes.find((type) => type.id === typeId) ?? null;
   const definitions = useCustomFieldDefinitions('project');
@@ -119,9 +112,13 @@ export function ProjectCreateDialog({
     () => compositionSelection ?? initCompositionSelection(selectedType?.folderTree),
     [compositionSelection, selectedType?.folderTree],
   );
+  const anyWideType = liveTypes.some((type) => type.form?.windowWidth === 'wide');
+  const stableWindowWidth =
+    form.windowWidth === 'wide' || (!selectedType && anyWideType) ? 'wide' : form.windowWidth;
+  const stableTallBody = isMultiPage || stableWindowWidth === 'wide';
   const isDirty = Boolean(
     name.trim() ||
-    description.trim() ||
+    systemState.description.trim() ||
     Object.keys(values).length ||
     composition?.folders.length ||
     composition?.workOverrides?.length,
@@ -177,14 +174,14 @@ export function ProjectCreateDialog({
     const body = parseProjectCreateBody({
       form,
       name,
-      description,
+      description: systemState.description,
       typeId,
-      portfolioId,
-      managerId,
-      assistantIds,
-      observerIds,
-      visibility: effectiveVisibility,
-      endDate,
+      portfolioId: systemState.portfolioId,
+      managerId: systemState.managerId,
+      assistantIds: systemState.assistantIds,
+      observerIds: systemState.observerIds,
+      visibility: systemState.effectiveVisibility,
+      endDate: systemState.endDate,
       values,
       hasComposition,
       composition,
@@ -203,7 +200,7 @@ export function ProjectCreateDialog({
     <>
       <Dialog open onOpenChange={(open) => !open && requestClose()}>
         <DialogContent
-          className={cn(dialogWidthClass(form.windowWidth, isMultiPage), 'gap-0 p-0')}
+          className={cn(dialogWidthClass(stableWindowWidth, stableTallBody), 'gap-0 p-0')}
           aria-describedby={undefined}
           showCloseButton={false}
           onInteractOutside={(event) => event.preventDefault()}
@@ -219,7 +216,13 @@ export function ProjectCreateDialog({
               setPageIndex(idx);
             }}
           />
-          <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col md:max-h-[80vh]">
+          <form
+            onSubmit={submit}
+            className={cn(
+              'flex min-h-0 flex-1 flex-col',
+              stableTallBody ? 'md:h-[min(680px,80vh)]' : 'md:max-h-[80vh]',
+            )}
+          >
             <div
               data-mobile-form-body=""
               className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 py-4"
@@ -264,24 +267,7 @@ export function ProjectCreateDialog({
                     }
                   />
                 )}
-                renderSystem={(key) =>
-                  renderProjectCreateSystemField(key, {
-                    managerId,
-                    setManagerId,
-                    assistantIds,
-                    setAssistantIds,
-                    observerIds,
-                    setObserverIds,
-                    portfolioId,
-                    setPortfolioId,
-                    effectiveVisibility,
-                    setVisibility,
-                    endDate,
-                    setEndDate,
-                    description,
-                    setDescription,
-                  })
-                }
+                renderSystem={(key) => renderProjectCreateSystemField(key, systemState)}
               />
 
               {error ? (

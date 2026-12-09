@@ -24,17 +24,30 @@ export function applySchemeElementsDelete(params: {
 }): ProjectSchemeDocument | null {
   const { scheme, removedNodes, removedEdges, protectedAreaIds, firedCardIds, firedEdgeIds } =
     params;
+  const firedEdgeSet = new Set(firedEdgeIds);
   const rmAreas = new Set(
     removedNodes.filter((n) => n.id.startsWith('area:')).map((n) => n.id.slice(5)),
   );
+  // Защищаем от удаления карточки, уже создавшие задачи или инцидентные сработавшим связям.
   const rmCards = new Set(
     removedNodes
-      .filter((n) => n.id.startsWith('card:') && !firedCardIds.includes(n.id.slice(5)))
+      .filter((n) => {
+        if (!n.id.startsWith('card:')) return false;
+        const cardId = n.id.slice(5);
+        if (firedCardIds.includes(cardId)) return false;
+        const hasFiredEdge = scheme.edges.some(
+          (e) =>
+            firedEdgeSet.has(e.id) &&
+            ((e.source.kind === 'card' && e.source.cardId === cardId) ||
+              (e.target.kind === 'card' && e.target.cardId === cardId)),
+        );
+        return !hasFiredEdge;
+      })
       .map((n) => n.id.slice(5)),
   );
   const rmEdges = new Set(
     removedEdges
-      .filter((e) => e.id.startsWith('edge:') && !firedEdgeIds.includes(e.id.slice(5)))
+      .filter((e) => e.id.startsWith('edge:') && !firedEdgeSet.has(e.id.slice(5)))
       .map((e) => e.id.slice(5)),
   );
   if (rmAreas.size === 0 && rmCards.size === 0 && rmEdges.size === 0) return null;

@@ -1,29 +1,73 @@
-import { Plus, Trash2 } from 'lucide-react';
 import type {
   CustomFieldDefinition,
-  CustomFieldValues,
   FolderTreeNode,
   NodeKind,
   ProjectFolderTree,
 } from '@nodus/contracts';
-import { effectiveNodeForm, formSlots, isCustomFieldValueFilled, ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
+import { effectiveNodeForm, formSlots, ui } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
-import { Input } from '@nodus/ui/components/input';
 import { NodeChip } from '@nodus/ui/components/node-chip';
+import { NodeLabel } from '@nodus/ui/components/node-label';
 import { cn } from '@nodus/ui/lib/utils';
 
-import { CustomFieldEditor } from '../../../../shared/custom-fields/value-editor.js';
-import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
 import { ListValuesNodeControl } from './composition-list-values.js';
 import type { CompositionRowEntry, CompositionSelection } from './composition-model.js';
-
-const c = ui.projectScheme.forms.composition;
+import { CompactRowsTagInput, DetailedRowsInput } from './composition-rows-input.js';
 
 /**
- * Шаг 1 элемента «Состав проекта» (#468 п.6):
- * выбор состава по дереву типа (галочки, строки с обязательными полями папки,
- * значения списков с «Выбрать все / Снять все»). Ветви выключенной галочки скрыты.
+ * Разворачивает дерево типа в плоский упорядоченный список полей (pre-order):
+ * ветви выключенной галочки (`checkbox`) пропускаются, а остальные уровни идут
+ * обычными плоскими полями формы без отступов-лесенок и вертикальных линий.
+ */
+function flattenCompositionNodes(
+  folderTree: ProjectFolderTree,
+  selection: CompositionSelection,
+): FolderTreeNode[] {
+  const byParent = new Map<string | null, FolderTreeNode[]>();
+  for (const node of folderTree) {
+    const list = byParent.get(node.parentId) ?? [];
+    list.push(node);
+    byParent.set(node.parentId, list);
+  }
+  for (const list of byParent.values()) {
+    list.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ru'));
+  }
+
+  const flat: FolderTreeNode[] = [];
+  const visit = (parentId: string | null) => {
+    for (const node of byParent.get(parentId) ?? []) {
+      flat.push(node);
+      if (node.mode === 'checkbox' && !selection.checked[node.id]) continue;
+      visit(node.id);
+    }
+  };
+  visit(null);
+  return flat;
+}
+
+/** Обязательные пользовательские атрибуты вида папки, не заданные пресетом узла. */
+function requiredDefsOf(
+  node: FolderTreeNode,
+  kind: NodeKind | null,
+  nodeFieldDefs: readonly CustomFieldDefinition[],
+): CustomFieldDefinition[] {
+  if (!kind) return [];
+  return formSlots(effectiveNodeForm(kind, nodeFieldDefs))
+    .filter(
+      (slot) =>
+        slot.state === 'required' &&
+        !Object.prototype.hasOwnProperty.call(node.presetFields ?? {}, slot.fieldId),
+    )
+    .map((slot) => nodeFieldDefs.find((d) => d.id === slot.fieldId))
+    .filter((d): d is CustomFieldDefinition => d !== undefined && d.type !== 'counter');
+}
+
+/**
+ * Плоская форма выбора состава проекта (#468 п.6):
+ * вместо «второго дерева» с лесенками и рамками показывает каждый уровень
+ * как обычное родное поле окна Nodus (`NodeLabel` сверху + компактный контрол:
+ * тег-инпут по Enter для списков вроде «Стадия»/«Здание», компактные чипы марок,
+ * галочки). Заполнять поля можно в любом порядке — ничего не «выпрыгивает».
  */
 export function CompositionSelectStep({
   folderTree,
@@ -40,54 +84,37 @@ export function CompositionSelectStep({
   disabled: boolean;
   onChange: (next: CompositionSelection) => void;
 }) {
-  const byParent = new Map<string | null, FolderTreeNode[]>();
-  for (const node of folderTree) {
-    const list = byParent.get(node.parentId) ?? [];
-    list.push(node);
-    byParent.set(node.parentId, list);
-  }
-  for (const list of byParent.values()) {
-    list.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ru'));
-  }
-
-  const renderBranch = (parentId: string | null, depth: number) => {
-    const nodes = byParent.get(parentId) ?? [];
-    if (nodes.length === 0) return null;
-    return (
-      <div
-        className={cn('flex flex-col gap-3', depth > 0 && 'ml-5 border-l border-border/60 pl-4')}
-      >
-        {nodes.map((node) => {
-          const kind = kindsById.get(node.kindId) ?? null;
-          const isBranchActive =
-            node.mode === 'always' ||
-            (node.mode === 'checkbox' && Boolean(selection.checked[node.id])) ||
-            (node.mode === 'rows' &&
-              (selection.rows[node.id] ?? []).some((r) => r.name.trim().length > 0)) ||
-            (node.mode === 'list_values' && (selection.listValues[node.id] ?? []).length > 0);
-
-          return (
-            <div key={node.id} className="flex flex-col gap-2">
-              <CompositionNodeControl
-                node={node}
-                kind={kind}
-                nodeFieldDefs={nodeFieldDefs}
-                selection={selection}
-                disabled={disabled}
-                onChange={onChange}
-              />
-              {isBranchActive ? renderBranch(node.id, depth + 1) : null}
-            </div>
-          );
-        })}
-      </div>
+  const nodes = flattenCompositionNodes(folderTree, selection);
+  const rowsNodes = nodes.filter((n) => n.mode === 'rows');
+  const pairRows =
+    rowsNodes.length >= 2 &&
+    rowsNodes.every(
+      (n) => requiredDefsOf(n, kindsById.get(n.kindId) ?? null, nodeFieldDefs).length === 0,
     );
-  };
 
-  return <div className="flex flex-col gap-3">{renderBranch(null, 0)}</div>;
+  return (
+    <div className="grid grid-cols-1 gap-x-3 gap-y-3 @min-[30rem]:grid-cols-2">
+      {nodes.map((node) => {
+        const kind = kindsById.get(node.kindId) ?? null;
+        const isHalf = pairRows && node.mode === 'rows';
+        return (
+          <div key={node.id} className={cn('min-w-0', !isHalf && '@min-[30rem]:col-span-2')}>
+            <CompositionNodeControl
+              node={node}
+              kind={kind}
+              nodeFieldDefs={nodeFieldDefs}
+              selection={selection}
+              disabled={disabled}
+              onChange={onChange}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
-/** Контрол одного узла дерева в зависимости от его режима. */
+/** Контрол одного поля состава в едином стиле формы Nodus (`NodeLabel` + контрол `h-8`). */
 function CompositionNodeControl({
   node,
   kind,
@@ -105,11 +132,8 @@ function CompositionNodeControl({
 }) {
   if (node.mode === 'always') {
     return (
-      <div className="flex items-center gap-2 text-sm">
-        {kind ? (
-          <NodeKindTile icon={kind.icon} color={kind.color} className="size-5 rounded" />
-        ) : null}
-        <span className="font-medium text-foreground">{node.name}</span>
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <NodeLabel label={node.name} />
         <NodeChip tone="muted">{ui.projectScheme.tree.modes.always}</NodeChip>
       </div>
     );
@@ -118,7 +142,7 @@ function CompositionNodeControl({
   if (node.mode === 'checkbox') {
     const checked = Boolean(selection.checked[node.id]);
     return (
-      <label className="flex cursor-pointer items-center gap-2 text-sm">
+      <label className="flex h-8 cursor-pointer items-center gap-2 text-sm text-foreground">
         <Checkbox
           checked={checked}
           disabled={disabled}
@@ -129,124 +153,37 @@ function CompositionNodeControl({
             })
           }
         />
-        {kind ? (
-          <NodeKindTile icon={kind.icon} color={kind.color} className="size-5 rounded" />
-        ) : null}
-        <span className="font-medium text-foreground">{node.name}</span>
+        <span>{node.name}</span>
       </label>
     );
   }
 
   if (node.mode === 'rows') {
     const rows = selection.rows[node.id] ?? [];
-    const requiredDefs = kind
-      ? formSlots(effectiveNodeForm(kind, nodeFieldDefs))
-          .filter(
-            (slot) =>
-              slot.state === 'required' &&
-              !Object.prototype.hasOwnProperty.call(node.presetFields ?? {}, slot.fieldId),
-          )
-          .map((slot) => nodeFieldDefs.find((d) => d.id === slot.fieldId))
-          .filter((d): d is CustomFieldDefinition => d !== undefined && d.type !== 'counter')
-      : [];
-
+    const requiredDefs = requiredDefsOf(node, kind, nodeFieldDefs);
     const setRows = (nextRows: CompositionRowEntry[]) =>
       onChange({ ...selection, rows: { ...selection.rows, [node.id]: nextRows } });
 
-    const addRow = () =>
-      setRows([...rows, { id: `r_${Date.now()}_${rows.length}`, name: '', customFields: {} }]);
-
-    const patchRow = (rowId: string, patch: Partial<CompositionRowEntry>) =>
-      setRows(rows.map((r) => (r.id === rowId ? { ...r, ...patch } : r)));
-
-    const patchRowField = (
-      rowId: string,
-      fieldId: string,
-      val: CustomFieldValues[string] | null,
-    ) => {
-      setRows(
-        rows.map((r) => {
-          if (r.id !== rowId) return r;
-          const next = { ...r.customFields };
-          if (val === null) delete next[fieldId];
-          else next[fieldId] = val;
-          return { ...r, customFields: next };
-        }),
+    if (requiredDefs.length === 0) {
+      return (
+        <CompactRowsTagInput label={node.name} rows={rows} disabled={disabled} onChange={setRows} />
       );
-    };
+    }
 
     return (
-      <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-muted/15 p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-            {kind ? (
-              <NodeKindTile icon={kind.icon} color={kind.color} className="size-5 rounded" />
-            ) : null}
-            <span>{node.name}</span>
-          </div>
-          <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={addRow}>
-            <Plus data-icon="inline-start" className="size-4" strokeWidth={1.75} />
-            {c.addRow}
-          </Button>
-        </div>
-        {rows.length > 0 ? (
-          <div className="flex flex-col gap-2">
-            {rows.map((row) => (
-              <div
-                key={row.id}
-                className="flex flex-wrap items-start gap-2 rounded-md border border-border/60 bg-background p-2"
-              >
-                <Input
-                  value={row.name}
-                  disabled={disabled}
-                  placeholder={c.rowNamePlaceholder}
-                  className="h-8 min-w-44 flex-1"
-                  onChange={(e) => patchRow(row.id, { name: e.target.value })}
-                />
-                {requiredDefs.map((def) => {
-                  const val = row.customFields[def.id];
-                  const empty = !isCustomFieldValueFilled(val);
-                  return (
-                    <div key={def.id} className="flex min-w-40 flex-1 flex-col gap-1">
-                      <span className="text-[11px] font-medium text-muted-foreground">
-                        {def.name}
-                        <span className="ml-0.5 text-danger">*</span>
-                      </span>
-                      <div className={cn('rounded-md', empty && 'ring-1 ring-danger/70')}>
-                        <CustomFieldEditor
-                          definition={def}
-                          value={val}
-                          refs={[]}
-                          variant="form"
-                          disabled={disabled}
-                          onCommit={(nextVal) => patchRowField(row.id, def.id, nextVal)}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={disabled}
-                  aria-label={c.previewRemoveFolder}
-                  onClick={() => setRows(rows.filter((r) => r.id !== row.id))}
-                >
-                  <Trash2 className="size-4 text-muted-foreground" strokeWidth={1.75} />
-                </Button>
-              </div>
-            ))}
-          </div>
-        ) : null}
-      </div>
+      <DetailedRowsInput
+        label={node.name}
+        rows={rows}
+        requiredDefs={requiredDefs}
+        disabled={disabled}
+        onChange={setRows}
+      />
     );
   }
 
   return (
     <ListValuesNodeControl
       node={node}
-      kind={kind}
       nodeFieldDefs={nodeFieldDefs}
       selected={selection.listValues[node.id] ?? []}
       disabled={disabled}

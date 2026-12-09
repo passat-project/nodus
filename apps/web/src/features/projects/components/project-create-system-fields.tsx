@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type {
   CreateProjectBody,
   CustomFieldValues,
@@ -105,6 +105,36 @@ export interface ProjectCreateSystemState {
   setEndDate: (d: string | null) => void;
   description: string;
   setDescription: (text: string) => void;
+}
+
+/** Хук локального состояния системных полей диалога создания проекта. */
+export function useProjectCreateSystemState(
+  initialManagerId: string,
+  initialPortfolioId: string | null,
+): ProjectCreateSystemState {
+  const [managerId, setManagerId] = useState(initialManagerId);
+  const [assistantIds, setAssistantIds] = useState<string[]>([]);
+  const [observerIds, setObserverIds] = useState<string[]>([]);
+  const [portfolioId, setPortfolioId] = useState<string | null>(initialPortfolioId);
+  const [visibility, setVisibility] = useState<ProjectVisibility | null>(null);
+  const [endDate, setEndDate] = useState<string | null>(null);
+  const [description, setDescription] = useState('');
+  return {
+    managerId,
+    setManagerId,
+    assistantIds,
+    setAssistantIds,
+    observerIds,
+    setObserverIds,
+    portfolioId,
+    setPortfolioId,
+    effectiveVisibility: visibility ?? 'open',
+    setVisibility,
+    endDate,
+    setEndDate,
+    description,
+    setDescription,
+  };
 }
 
 /** Рендерит системную строку формы в окне создания проекта. */

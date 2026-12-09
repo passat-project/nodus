@@ -218,7 +218,7 @@ export function CompositionWorksStep({
 
   if (items.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-border/80 bg-muted/15 px-3 py-4 text-center text-xs text-muted-foreground">
+      <div className="rounded-lg border border-dashed border-border/70 px-3 py-5 text-center text-xs text-muted-foreground">
         {c.worksEmpty}
       </div>
     );
@@ -239,8 +239,8 @@ export function CompositionWorksStep({
             key={key}
             className={
               missingAssignee
-                ? 'flex flex-col gap-2 rounded-lg border border-danger/50 bg-card p-3'
-                : 'flex flex-col gap-2 rounded-lg border border-border bg-card p-3'
+                ? 'flex flex-col gap-1.5 rounded-lg border border-danger/50 bg-popover p-2.5'
+                : 'flex flex-col gap-1.5 rounded-lg border border-border/60 bg-popover p-2.5'
             }
           >
             <div className="flex flex-wrap items-center justify-between gap-2">

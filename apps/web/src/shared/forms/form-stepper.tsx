@@ -17,7 +17,8 @@ const f = ui.projectScheme.forms;
 
 /**
  * Класс ширины и мобильного fullscreen для окна формы (#468 п.4–5):
- * широкое окно — до 960px, на мобильном многостраничные и широкие окна занимают весь экран.
+ * широкое окно — до 1040px (достаточно для двухколоночного сплита «Состава проекта»),
+ * на мобильном многостраничные и широкие окна занимают весь экран.
  */
 export function dialogWidthClass(
   windowWidth: FormWindowWidth | undefined,
@@ -28,7 +29,7 @@ export function dialogWidthClass(
       ? 'max-sm:h-[100dvh] max-sm:max-h-[100dvh] max-sm:w-screen max-sm:max-w-none max-sm:rounded-none'
       : '';
   if (windowWidth === 'wide') {
-    return cn('w-[min(960px,calc(100vw-2rem))] max-w-[960px] sm:max-w-[960px]', mobileFull);
+    return cn('w-[min(1040px,calc(100vw-2rem))] max-w-[1040px] sm:max-w-[1040px]', mobileFull);
   }
   return cn('max-w-2xl sm:max-w-2xl', mobileFull);
 }
@@ -78,7 +79,7 @@ export function FormStepperHeader({
     .replace('{total}', String(pages.length));
 
   return (
-    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-muted/20 px-5 py-2.5">
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-5 pb-3">
       <nav className="flex flex-wrap items-center gap-1.5" aria-label={counter}>
         {pages.map((page, index) => {
           const isCurrent = index === currentIndex;

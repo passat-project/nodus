@@ -16,7 +16,7 @@ describe('form-stepper (#468)', () => {
     expect(dialogWidthClass('normal', false)).toContain('max-w-2xl');
     expect(dialogWidthClass('normal', false)).not.toContain('max-sm:h-[100dvh]');
     expect(dialogWidthClass('normal', true)).toContain('max-sm:h-[100dvh]');
-    expect(dialogWidthClass('wide', false)).toContain('max-w-[960px]');
+    expect(dialogWidthClass('wide', false)).toContain('max-w-[1040px]');
     expect(dialogWidthClass('wide', false)).toContain('max-sm:h-[100dvh]');
   });
 

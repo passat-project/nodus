@@ -207,13 +207,15 @@ describe('ProjectCompositionField и CompositionSelectStep (#468)', () => {
     fireEvent.click(screen.getByRole('button', { name: c.previewRemoveFolder }));
 
     fireEvent.click(screen.getByRole('button', { name: c.selectAll }));
-    fireEvent.click(screen.getByRole('radio', { name: /Предпросмотр/ }));
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(c.tabPreview) }));
     expect(screen.getByText('Общие')).toBeTruthy();
-    fireEvent.click(screen.getByRole('radio', { name: c.tabWorks }));
+    fireEvent.click(screen.getByRole('button', { name: c.tabWorks }));
     expect(screen.getByTestId('custom-works')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: c.tabSelect }));
+    expect(screen.getByText('Скрытая ветка')).toBeTruthy();
   });
 
-  it('управляемый selection, сброс при смене folderTree и встроенная вкладка работ', async () => {
+  it('управляемый selection, сброс при смене folderTree и условная кнопка стартовых работ', async () => {
     apiSpy.mockResolvedValue({ items: [] });
     const treeA = [makeNode('a1', 'Папка А', 'always')];
     const treeB = [makeNode('b1', 'Папка Б', 'always')];
@@ -228,17 +230,23 @@ describe('ProjectCompositionField и CompositionSelectStep (#468)', () => {
         onChange={vi.fn()}
       />,
     );
-    fireEvent.click(screen.getByRole('radio', { name: c.tabWorks }));
-    await waitFor(() => expect(screen.getByText(c.worksEmpty)).toBeTruthy());
+    // Когда стартовых работ 0 — пустая кнопка «Исполнители и сроки» не показывается.
+    await waitFor(() => expect(apiSpy).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: new RegExp(c.tabWorks) })).toBeNull();
 
-    fireEvent.click(screen.getByRole('radio', { name: c.tabSelect }));
+    // При наличии стартовых работ кнопка появляется и открывает список работ.
+    apiSpy.mockResolvedValue({ items: [WORK_ITEM] });
     rerender(
       <ProjectCompositionField
         folderTree={treeB}
         existingNodes={ONE_EXISTING_NODE}
+        worksContext={{ typeId: 'pt-2' }}
         onChange={vi.fn()}
       />,
     );
     expect(screen.getByText('Папка Б')).toBeTruthy();
+    const worksBtn = await screen.findByRole('button', { name: new RegExp(c.tabWorks) });
+    fireEvent.click(worksBtn);
+    expect(screen.getByText('Стартовая работа')).toBeTruthy();
   });
 });
