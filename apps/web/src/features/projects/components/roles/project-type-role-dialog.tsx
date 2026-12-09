@@ -2,13 +2,18 @@ import { useRef, useState } from 'react';
 import type { ProjectRoleSource, ProjectTypeRole } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@nodus/ui/components/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@nodus/ui/components/dialog';
 import { Input } from '@nodus/ui/components/input';
-import { Switch } from '@nodus/ui/components/switch';
 import { X } from 'lucide-react';
 
 import { DepartmentPickerField } from '../../../../shared/ui/department-picker-field.js';
-import { PanelField } from '../../../../shared/ui/panel/panel-kit.js';
+import { ModeChoices, PanelField, SwitchRow } from '../../../../shared/ui/panel/panel-kit.js';
 import { PeopleField } from '../../../../shared/ui/people-field.js';
 import {
   useCreateProjectTypeRole,
@@ -26,8 +31,9 @@ const SOURCE_KINDS: readonly SourceKind[] = [
 ];
 
 /**
- * Диалог создания или редактирования именованной роли типа проекта (#38 п.13).
- * Роль является атрибутом проекта типа «Сотрудник» с живым источником по умолчанию.
+ * Диалог создания или редактирования именованной роли типа проекта (#38 п.13):
+ * статичная высота тела формы (постоянный слот под выбор подразделения/сотрудника),
+ * чтобы крестик закрытия и кнопки футера не прыгали при переключении источника.
  */
 export function ProjectTypeRoleDialog({
   typeId,
@@ -103,9 +109,9 @@ export function ProjectTypeRoleDialog({
       <DialogContent
         showCloseButton={false}
         onInteractOutside={(e) => e.preventDefault()}
-        className="flex max-w-[520px] flex-col gap-0 overflow-hidden p-0"
+        className="flex sm:max-w-[520px] flex-col gap-4"
       >
-        <DialogHeader className="flex-row items-center justify-between gap-2 space-y-0 border-b border-border px-5 py-3.5">
+        <DialogHeader className="flex-row items-center justify-between gap-2 space-y-0">
           <DialogTitle className="text-base font-semibold">
             {role ? s.editRole : s.newRole}
           </DialogTitle>
@@ -121,7 +127,7 @@ export function ProjectTypeRoleDialog({
           </Button>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4 p-5">
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <PanelField label={s.roleName}>
             <Input
               value={name}
@@ -134,71 +140,65 @@ export function ProjectTypeRoleDialog({
           </PanelField>
 
           <PanelField label={s.sourceLabel}>
-            <div className="flex flex-col gap-1.5">
-              {SOURCE_KINDS.map((kind) => {
-                const active = sourceKind === kind;
-                return (
-                  <button
-                    key={kind}
-                    type="button"
-                    disabled={pending}
-                    onClick={() => setSourceKind(kind)}
-                    className={
-                      active
-                        ? 'flex flex-col gap-0.5 rounded-lg border border-primary bg-primary/8 px-3 py-2 text-left transition-colors'
-                        : 'flex flex-col gap-0.5 rounded-lg border border-border bg-card px-3 py-2 text-left transition-colors hover:bg-accent/50'
-                    }
-                  >
-                    <span className="text-sm font-medium text-foreground">{s.sources[kind]}</span>
-                    <span className="text-xs text-muted-foreground">{s.sourceHints[kind]}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <ModeChoices
+              value={sourceKind}
+              disabled={pending}
+              ariaLabel={s.sourceLabel}
+              options={SOURCE_KINDS.map((kind) => ({
+                value: kind,
+                label: s.sources[kind],
+                hint: s.sourceHints[kind],
+              }))}
+              onChange={setSourceKind}
+            />
           </PanelField>
 
-          {sourceKind === 'department_head' || sourceKind === 'present_in_department' ? (
-            <PanelField label={s.departmentPlaceholder}>
-              <DepartmentPickerField
-                value={departmentId || null}
-                placeholder={s.departmentPlaceholder}
-                ariaLabel={s.departmentPlaceholder}
-                disabled={pending}
-                onChange={setDepartmentId}
-              />
-            </PanelField>
-          ) : null}
+          {/* Статичный по высоте слот выбора значения источника (`Δh = 0px` при переключении опций). */}
+          <div className="min-h-[62px]">
+            {sourceKind === 'department_head' || sourceKind === 'present_in_department' ? (
+              <PanelField label={s.departmentPlaceholder}>
+                <DepartmentPickerField
+                  value={departmentId || null}
+                  placeholder={s.departmentPlaceholder}
+                  ariaLabel={s.departmentPlaceholder}
+                  disabled={pending}
+                  onChange={setDepartmentId}
+                />
+              </PanelField>
+            ) : sourceKind === 'user' ? (
+              <PanelField label={s.userPlaceholder}>
+                <PeopleField
+                  selectedIds={userId ? [userId] : []}
+                  placeholder={s.userPlaceholder}
+                  ariaLabel={s.userPlaceholder}
+                  disabled={pending}
+                  onToggle={(nextId) => setUserId(nextId === userId ? '' : nextId)}
+                />
+              </PanelField>
+            ) : (
+              <PanelField label={s.sourceValueLabel}>
+                <div className="flex h-8 items-center rounded-lg bg-muted/40 px-2.5 text-xs text-muted-foreground">
+                  {s.sourceNoneValueHint}
+                </div>
+              </PanelField>
+            )}
+          </div>
 
-          {sourceKind === 'user' ? (
-            <PanelField label={s.userPlaceholder}>
-              <PeopleField
-                selectedIds={userId ? [userId] : []}
-                placeholder={s.userPlaceholder}
-                ariaLabel={s.userPlaceholder}
-                disabled={pending}
-                onToggle={(nextId) => setUserId(nextId === userId ? '' : nextId)}
-              />
-            </PanelField>
-          ) : null}
+          <SwitchRow
+            title={s.showInForm}
+            checked={showInForm}
+            disabled={pending}
+            onChange={setShowInForm}
+          />
 
-          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border bg-muted/20 px-3 py-2.5">
-            <span className="text-sm text-foreground">{s.showInForm}</span>
-            <Switch
-              checked={showInForm}
-              onCheckedChange={setShowInForm}
-              disabled={pending}
-              aria-label={s.showInForm}
-            />
-          </label>
-
-          <div className="flex items-center justify-end gap-2 pt-1">
+          <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose} disabled={pending}>
               {ui.common.cancel}
             </Button>
             <Button type="submit" disabled={!canSubmit}>
               {role ? ui.common.save : ui.common.create}
             </Button>
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

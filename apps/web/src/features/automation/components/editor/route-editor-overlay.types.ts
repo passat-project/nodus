@@ -35,6 +35,8 @@ export interface RouteCanvasOverlay {
   /** Возвращает `true`, если клик по узлу обработан слоем схемы. */
   onNodeClick?: (node: Node) => boolean;
   onNodeDoubleClick?: (node: Node) => void;
+  /** Контекстное меню ПКМ по узлу слоя схемы (`area:*`, `card:*`). */
+  onNodeContextMenu?: (event: React.MouseEvent, node: Node) => void;
   /** Возвращает `true`, если клик по ребру обработан слоем схемы. */
   onEdgeClick?: (edge: Edge) => boolean;
   /** Возвращает `true`, если соединение обработано слоем схемы (`card↔card`, `stage→card`, `card→stage`). */

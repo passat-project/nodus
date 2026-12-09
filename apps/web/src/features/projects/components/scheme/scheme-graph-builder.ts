@@ -12,12 +12,10 @@ import type {
 import { ui } from '@nodus/contracts';
 
 import { buildRouteGraph } from '../../../../shared/flow/route-graph.js';
-import type { SchemeEdgeData } from './scheme-edge.js';
-import {
-  schemeAssigneeLabel,
-  schemeDeadlineLabel,
-  schemeEdgeLabel,
-} from './scheme-graph-helpers.js';
+import type { SchemeTaskStageSummary } from '../../api/project-scheme.js';
+import { computeAreaEnvelope } from './scheme-area-geometry.js';
+import { buildSchemeOverlayEdges } from './scheme-graph-edges.js';
+import { schemeAssigneeLabel, schemeDeadlineLabel } from './scheme-graph-helpers.js';
 import type { SchemeFolderAreaData, SchemeWorkCardData } from './scheme-nodes.js';
 
 export {
@@ -46,7 +44,11 @@ export interface ProjectSchemeGraphParams {
   completedCardIds?: readonly string[];
   firedCardIds?: readonly string[];
   firedEdgeIds?: readonly string[];
+  editingAreaId?: string | null;
+  expandedCardIds?: ReadonlySet<string>;
+  stagesByTypeId?: ReadonlyMap<string, readonly SchemeTaskStageSummary[]>;
   onToggleCollapseArea?: (areaId: string) => void;
+  onToggleCardStages?: (cardId: string) => void;
 }
 
 /**
@@ -58,7 +60,6 @@ export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams)
   edges: Edge[];
 } {
   const nodes: Node[] = [];
-  const edges: Edge[] = [];
   const completedSet = new Set(params.completedCardIds ?? []);
   const firedCards = new Set(params.firedCardIds ?? []);
   const firedEdges = new Set(params.firedEdgeIds ?? []);
@@ -71,6 +72,16 @@ export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams)
   const treeById = new Map((params.folderTree ?? []).map((n) => [n.id, n] as const));
   const kindById = new Map(params.nodeKinds.map((k) => [k.id, k] as const));
   const typeById = new Map(params.processTypes.map((t) => [t.id, t] as const));
+  const cardById = new Map(params.scheme.cards.map((c) => [c.id, c] as const));
+  const stageCountByTypeId = new Map<string, number>();
+  const stageInfoByKey = new Map<string, SchemeTaskStageSummary>();
+  if (params.stagesByTypeId) {
+    for (const [typeId, stages] of params.stagesByTypeId.entries()) {
+      stageCountByTypeId.set(typeId, stages.length);
+      for (const st of stages) stageInfoByKey.set(`${typeId}:${st.id}`, st);
+    }
+  }
+
   const cardsByArea = new Map<string, ProjectSchemeCard[]>();
   for (const card of params.scheme.cards) {
     if (!card.areaId) continue;
@@ -78,14 +89,33 @@ export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams)
     list.push(card);
     cardsByArea.set(card.areaId, list);
   }
-  const collapsedAreas = new Set<string>();
+  const collapsedAreas = new Set(params.scheme.areas.filter((a) => a.collapsed).map((a) => a.id));
+
+  const builtEdges = buildSchemeOverlayEdges({
+    scheme: params.scheme,
+    workflow: params.workflow,
+    cardById,
+    collapsedAreas,
+    stageNodeIds,
+    transitionTargetStage,
+    stageInfoByKey,
+    firedEdges,
+    problemElements,
+    selectedEdgeId: params.selectedId?.kind === 'edge' ? params.selectedId.id : null,
+  });
 
   for (const area of params.scheme.areas) {
     const treeNode = treeById.get(area.treeNodeId);
     const kind = treeNode ? kindById.get(treeNode.kindId) : undefined;
     const areaCards = cardsByArea.get(area.id) ?? [];
-    if (area.collapsed) collapsedAreas.add(area.id);
-    const minHeight = Math.max(156, 68 + areaCards.length * 108);
+    const envelope = computeAreaEnvelope({
+      area,
+      cards: areaCards,
+      expandedCardIds: params.expandedCardIds,
+      stageCountByTypeId,
+    });
+    const isEditing = !params.readOnly && !area.collapsed && params.editingAreaId === area.id;
+    const areaNodeId = `area:${area.id}`;
     const data: SchemeFolderAreaData = {
       areaId: area.id,
       name: treeNode?.name ?? area.treeNodeId,
@@ -93,18 +123,22 @@ export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams)
       icon: kind?.icon ?? 'folder',
       color: kind?.color ?? 'blue',
       collapsed: area.collapsed,
+      editing: isEditing,
       cardCount: areaCards.length,
       hasCondition: area.condition !== null,
       hasProblem: problemElements.has(area.id),
-      width: area.width ?? 276,
-      height: Math.max(area.height ?? 180, minHeight),
+      hasIncoming: builtEdges.incomingNodes.has(areaNodeId),
+      hasOutgoing: builtEdges.outgoingNodes.has(areaNodeId),
+      readOnly: params.readOnly,
+      width: envelope.width,
+      height: envelope.height,
       onToggleCollapse: params.onToggleCollapseArea,
     };
     nodes.push({
-      id: `area:${area.id}`,
+      id: areaNodeId,
       type: 'scheme_area',
       position: area.position,
-      draggable: !params.readOnly,
+      draggable: !params.readOnly && !isEditing,
       selected: params.selectedId?.kind === 'area' && params.selectedId.id === area.id,
       data,
     });
@@ -115,12 +149,14 @@ export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams)
       .filter((e) => e.enabled !== false && e.target.kind === 'card')
       .map((e) => (e.target as { kind: 'card'; cardId: string }).cardId),
   );
-
   const existingAreaIds = new Set(params.scheme.areas.map((a) => a.id));
+
   for (const card of params.scheme.cards) {
     if (card.areaId && collapsedAreas.has(card.areaId)) continue;
     const taskType = typeById.get(card.typeId);
     const hasParentArea = card.areaId !== null && existingAreaIds.has(card.areaId);
+    const cardNodeId = `card:${card.id}`;
+    const stages = params.stagesByTypeId?.get(card.typeId) ?? [];
     const data: SchemeWorkCardData = {
       cardId: card.id,
       name: card.name,
@@ -137,76 +173,26 @@ export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams)
       hasProblem: problemElements.has(card.id),
       readOnly: params.readOnly,
       canManageWorkflow: params.canManageWorkflow,
+      stages,
+      stagesExpanded: params.expandedCardIds?.has(card.id) ?? false,
+      usedStageIds: [...(builtEdges.usedStagesByCard.get(card.id) ?? [])],
+      hasIncoming: builtEdges.incomingNodes.has(cardNodeId),
+      hasOutgoing: builtEdges.outgoingNodes.has(cardNodeId),
+      selectedPorts: [...(builtEdges.selectedPortsByNode.get(cardNodeId) ?? [])],
+      onToggleStages: params.onToggleCardStages,
     };
     nodes.push({
-      id: `card:${card.id}`,
+      id: cardNodeId,
       type: 'scheme_card',
       position: card.position,
-      ...(hasParentArea ? { parentId: `area:${card.areaId}`, extent: 'parent' as const } : {}),
-      draggable: !params.readOnly,
+      ...(hasParentArea ? { parentId: `area:${card.areaId}` } : {}),
+      draggable: !params.readOnly && (!hasParentArea || params.editingAreaId === card.areaId),
       selected: params.selectedId?.kind === 'card' && params.selectedId.id === card.id,
       data,
     });
   }
 
-  for (const edge of params.scheme.edges) {
-    const src = edge.source;
-    const tgt = edge.target;
-    let sourceNodeId: string | null = null;
-    if (src.kind === 'card') {
-      const card = params.scheme.cards.find((c) => c.id === src.cardId);
-      if (card) {
-        sourceNodeId =
-          card.areaId && collapsedAreas.has(card.areaId)
-            ? `area:${card.areaId}`
-            : `card:${card.id}`;
-      }
-    } else if (src.kind === 'project_stage' && stageNodeIds.has(src.stageId)) {
-      sourceNodeId = src.stageId;
-    } else if (src.kind === 'folder_action') {
-      sourceNodeId = `area:${src.areaId}`;
-    } else if (src.kind === 'project_transition') {
-      const st = params.workflow?.transitions.find((t) => t.id === src.transitionId)?.fromStageId;
-      sourceNodeId = st && stageNodeIds.has(st) ? st : (params.workflow?.stages[0]?.id ?? null);
-    } else if (src.kind === 'project_action') {
-      const st = params.workflow?.actions?.find((a) => a.id === src.actionId)?.stageId;
-      sourceNodeId = st && stageNodeIds.has(st) ? st : (params.workflow?.stages[0]?.id ?? null);
-    }
-
-    let targetNodeId: string | null = null;
-    if (tgt.kind === 'card') {
-      const card = params.scheme.cards.find((c) => c.id === tgt.cardId);
-      if (card) {
-        targetNodeId =
-          card.areaId && collapsedAreas.has(card.areaId)
-            ? `area:${card.areaId}`
-            : `card:${card.id}`;
-      }
-    } else if (tgt.kind === 'project_transition') {
-      const toStage = transitionTargetStage.get(tgt.transitionId);
-      if (toStage && stageNodeIds.has(toStage)) targetNodeId = toStage;
-    }
-
-    if (!sourceNodeId || !targetNodeId) continue;
-    const data: SchemeEdgeData = {
-      edgeId: edge.id,
-      mode: edge.mode,
-      label: schemeEdgeLabel(edge, params.workflow),
-      enabled: edge.enabled !== false,
-      fired: firedEdges.has(edge.id),
-      hasProblem: problemElements.has(edge.id),
-    };
-    edges.push({
-      id: `edge:${edge.id}`,
-      type: 'scheme_edge',
-      source: sourceNodeId,
-      target: targetNodeId,
-      selected: params.selectedId?.kind === 'edge' && params.selectedId.id === edge.id,
-      data,
-    });
-  }
-
-  return { nodes, edges };
+  return { nodes, edges: builtEdges.edges };
 }
 
 /**

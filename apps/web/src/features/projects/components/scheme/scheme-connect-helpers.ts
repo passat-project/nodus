@@ -5,6 +5,8 @@ import type {
   WorkflowDocument,
 } from '@nodus/contracts';
 
+import { applyCardPositionWithAreaFit } from './scheme-area-geometry.js';
+
 /**
  * Чистые хелперы взаимодействия с холстом схемы проекта (ADR-0065 п. 4, 6, 8):
  * генерация id, добавление связей, перетягивание узлов и рёбер между статусами и карточками,
@@ -58,6 +60,10 @@ export function applySchemeNodePosition(
   scheme: ProjectSchemeDocument,
   nodeId: string,
   pos: { x: number; y: number },
+  options?: {
+    expandedCardIds?: ReadonlySet<string>;
+    stageCountByTypeId?: ReadonlyMap<string, number>;
+  },
 ): ProjectSchemeDocument | null {
   if (nodeId.startsWith('area:')) {
     const areaId = nodeId.slice(5);
@@ -67,18 +73,14 @@ export function applySchemeNodePosition(
     };
   }
   if (nodeId.startsWith('card:')) {
-    const cardId = nodeId.slice(5);
-    return {
-      ...scheme,
-      cards: scheme.cards.map((c) => (c.id === cardId ? { ...c, position: pos } : c)),
-    };
+    return applyCardPositionWithAreaFit(scheme, nodeId.slice(5), pos, options);
   }
   return null;
 }
 
 /**
  * Результат создания связи перетягиванием на едином холсте схемы (ADR-0065 п. 4, 6, 8):
- * - `card → card`: авто-связь между работами;
+ * - `card → card`: авто-связь между работами (если протянуто из порта `stage:<id>` — привязывается к этому статусу);
  * - `status → card`: авто-связь от статуса проекта к карточке работы;
  * - `card → status`: связь-веха к входящему переходу в этот статус проекта.
  */
@@ -86,6 +88,7 @@ export function buildConnectedSchemeEdge(
   sourceNodeId: string | null,
   targetNodeId: string | null,
   workflow: WorkflowDocument | null,
+  sourceHandle?: string | null,
 ): { edge: ProjectSchemeEdge } | { reason: 'no_incoming_transition' } | null {
   if (!sourceNodeId || !targetNodeId || sourceNodeId === targetNodeId) return null;
   const srcIsCard = sourceNodeId.startsWith('card:');
@@ -93,13 +96,18 @@ export function buildConnectedSchemeEdge(
   const stageIds = new Set(workflow?.stages.map((s) => s.id) ?? []);
   const srcIsStage = stageIds.has(sourceNodeId);
   const dstIsStage = stageIds.has(targetNodeId);
+  const cardStageId = sourceHandle?.startsWith('stage:') ? sourceHandle.slice(6) : null;
+  const cardSource = (cardId: string): ProjectSchemeEdge['source'] =>
+    cardStageId
+      ? { kind: 'card', cardId, trigger: 'stage_reached', stageId: cardStageId }
+      : { kind: 'card', cardId, trigger: 'completed' };
 
   if (srcIsCard && dstIsCard) {
     return {
       edge: {
         id: createSchemeElementId('edge'),
         mode: 'auto',
-        source: { kind: 'card', cardId: sourceNodeId.slice(5), trigger: 'completed' },
+        source: cardSource(sourceNodeId.slice(5)),
         target: { kind: 'card', cardId: targetNodeId.slice(5) },
         enabled: true,
       },
@@ -123,7 +131,7 @@ export function buildConnectedSchemeEdge(
       edge: {
         id: createSchemeElementId('edge'),
         mode: 'auto',
-        source: { kind: 'card', cardId: sourceNodeId.slice(5), trigger: 'completed' },
+        source: cardSource(sourceNodeId.slice(5)),
         target: { kind: 'project_transition', transitionId: incoming.id },
         enabled: true,
       },

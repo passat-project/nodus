@@ -1,8 +1,7 @@
 import { useMemo } from 'react';
-import { Trash2, X } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import type { FolderTreeNode, FolderTreeNodeMode, NodeKind } from '@nodus/contracts';
 import { bindingsOf, ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { Input } from '@nodus/ui/components/input';
 import { NodeLabel } from '@nodus/ui/components/node-label';
@@ -17,6 +16,8 @@ import {
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { useDictionaryItems } from '../../../../shared/dictionaries/queries.js';
 import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
+import { PanelDanger, PanelField } from '../../../../shared/ui/panel/panel-kit.js';
+import { SidePanel } from '../../../../shared/ui/panel/side-panel.js';
 import { FolderTreePresetFieldsEditor } from './folder-tree-preset-editor.js';
 
 /** Доступные режимы узла дерева папок в стартовой форме (#468). */
@@ -26,8 +27,8 @@ const t = ui.projectScheme.tree;
 
 /**
  * Правая панель настроек выбранного узла дерева папок (#468 п.2):
- * название узла, режим в стартовой форме, атрибут-список и ограничения значений
- * (для режима `list_values`), а также заранее заданные значения полей папки.
+ * построена на каноничном `SidePanel` + `panel-kit` (1 в 1 как `StagePanel`),
+ * без лишних вложенных рамок и с `PanelDanger` слева внизу без бордера.
  */
 export function FolderTreeNodeInspector({
   node,
@@ -37,7 +38,7 @@ export function FolderTreeNodeInspector({
   onRemove,
   onClose,
 }: {
-  node: FolderTreeNode;
+  node: FolderTreeNode | null;
   kind: NodeKind | null;
   readOnly: boolean;
   onPatch: (patch: Partial<FolderTreeNode>) => void;
@@ -57,11 +58,14 @@ export function FolderTreeNodeInspector({
     () => kindFields.filter((def) => def.type === 'enum' || def.type === 'multienum'),
     [kindFields],
   );
-  const selectedListField = listFields.find((def) => def.id === node.listFieldId) ?? null;
+  const selectedListField = node
+    ? (listFields.find((def) => def.id === node.listFieldId) ?? null)
+    : null;
   const { data: dictItems = [] } = useDictionaryItems(selectedListField?.dictionary?.code ?? null);
   const activeDictItems = useMemo(() => dictItems.filter((item) => item.isActive), [dictItems]);
 
   const toggleAllowedOption = (optionId: string, checked: boolean) => {
+    if (!node) return;
     const current = node.allowedOptionIds ?? activeDictItems.map((i) => i.id);
     const next = checked
       ? [...new Set([...current, optionId])]
@@ -74,6 +78,7 @@ export function FolderTreeNodeInspector({
   };
 
   const toggleDefaultOption = (optionId: string, checked: boolean) => {
+    if (!node) return;
     const current = node.defaultOptionIds ?? [];
     const next = checked
       ? [...new Set([...current, optionId])]
@@ -82,161 +87,139 @@ export function FolderTreeNodeInspector({
   };
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-l border-border/70 bg-muted/20">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          {kind ? (
-            <NodeKindTile icon={kind.icon} color={kind.color} className="size-6 rounded-md" />
-          ) : null}
-          <span className="truncate text-sm font-medium text-foreground">
-            {t.nodeSettingsTitle}
-          </span>
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={onClose}
-          aria-label={ui.common.close}
-        >
-          <X className="size-4" strokeWidth={1.75} />
-        </Button>
-      </div>
+    <SidePanel
+      open={node !== null}
+      title={t.nodeSettingsTitle}
+      leading={
+        kind ? (
+          <NodeKindTile icon={kind.icon} color={kind.color} className="size-6 rounded-md" />
+        ) : null
+      }
+      onClose={onClose}
+    >
+      {node ? (
+        <>
+          <PanelField label={t.nodeName}>
+            <Input
+              value={node.name}
+              disabled={readOnly}
+              maxLength={120}
+              placeholder={t.nodeNamePlaceholder}
+              onChange={(e) => onPatch({ name: e.target.value })}
+            />
+          </PanelField>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-        <label className="flex flex-col gap-1.5">
-          <NodeLabel label={t.nodeName} />
-          <Input
-            value={node.name}
-            disabled={readOnly}
-            maxLength={120}
-            placeholder={t.nodeNamePlaceholder}
-            onChange={(e) => onPatch({ name: e.target.value })}
-          />
-        </label>
+          <PanelField label={t.nodeMode} hint={t.modeHints[node.mode]}>
+            <Select
+              value={node.mode}
+              disabled={readOnly}
+              onValueChange={(value) => {
+                const mode = value as FolderTreeNodeMode;
+                onPatch({
+                  mode,
+                  ...(mode === 'list_values' && !node.listFieldId && listFields[0]
+                    ? { listFieldId: listFields[0].id }
+                    : {}),
+                });
+              }}
+            >
+              <SelectTrigger className="w-full min-w-0">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper" className="nokey">
+                {NODE_MODES.map((mode) => (
+                  <SelectItem key={mode} value={mode}>
+                    {t.modes[mode]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </PanelField>
 
-        <div className="flex flex-col gap-1.5">
-          <NodeLabel label={t.nodeMode} />
-          <Select
-            value={node.mode}
-            disabled={readOnly}
-            onValueChange={(value) => {
-              const mode = value as FolderTreeNodeMode;
-              onPatch({
-                mode,
-                ...(mode === 'list_values' && !node.listFieldId && listFields[0]
-                  ? { listFieldId: listFields[0].id }
-                  : {}),
-              });
-            }}
-          >
-            <SelectTrigger className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper" className="nokey">
-              {NODE_MODES.map((mode) => (
-                <SelectItem key={mode} value={mode}>
-                  {t.modes[mode]}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <p className="text-xs text-muted-foreground">{t.modeHints[node.mode]}</p>
-        </div>
+          {node.mode === 'list_values' ? (
+            <>
+              <PanelField label={t.listField}>
+                <Select
+                  value={node.listFieldId ?? ''}
+                  disabled={readOnly}
+                  onValueChange={(fieldId) =>
+                    onPatch({
+                      listFieldId: fieldId,
+                      allowedOptionIds: undefined,
+                      defaultOptionIds: undefined,
+                    })
+                  }
+                >
+                  <SelectTrigger className="w-full min-w-0">
+                    <SelectValue placeholder={t.listFieldPlaceholder} />
+                  </SelectTrigger>
+                  <SelectContent position="popper" className="nokey">
+                    {listFields.map((def) => (
+                      <SelectItem key={def.id} value={def.id}>
+                        {def.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </PanelField>
 
-        {node.mode === 'list_values' ? (
-          <div className="flex flex-col gap-3 rounded-lg border border-border/70 bg-muted/20 p-3">
-            <div className="flex flex-col gap-1.5">
-              <NodeLabel label={t.listField} />
-              <Select
-                value={node.listFieldId ?? ''}
-                disabled={readOnly}
-                onValueChange={(fieldId) =>
-                  onPatch({
-                    listFieldId: fieldId,
-                    allowedOptionIds: undefined,
-                    defaultOptionIds: undefined,
-                  })
-                }
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder={t.listFieldPlaceholder} />
-                </SelectTrigger>
-                <SelectContent position="popper" className="nokey">
-                  {listFields.map((def) => (
-                    <SelectItem key={def.id} value={def.id}>
-                      {def.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {activeDictItems.length > 0 ? (
-              <div className="flex flex-col gap-2">
-                <NodeLabel label={t.allowedOptions} />
-                <div className="flex max-h-40 flex-col gap-1.5 overflow-y-auto pr-1">
-                  {activeDictItems.map((item) => {
-                    const allowed =
-                      !node.allowedOptionIds || node.allowedOptionIds.includes(item.id);
-                    const isDefault = (node.defaultOptionIds ?? []).includes(item.id);
-                    return (
-                      <div
-                        key={item.id}
-                        className="flex items-center justify-between gap-2 text-xs"
-                      >
-                        <label className="flex min-w-0 flex-1 items-center gap-2">
-                          <Checkbox
-                            checked={allowed}
-                            disabled={readOnly}
-                            onCheckedChange={(v) => toggleAllowedOption(item.id, v === true)}
-                          />
-                          <span className="truncate text-foreground">{item.name}</span>
-                        </label>
-                        {allowed ? (
-                          <label
-                            className="flex shrink-0 items-center gap-1 text-muted-foreground"
-                            title={t.defaultOptions}
-                          >
+              {activeDictItems.length > 0 ? (
+                <div className="flex flex-col gap-2">
+                  <NodeLabel label={t.allowedOptions} />
+                  <div className="flex max-h-44 flex-col gap-1.5 overflow-y-auto pr-1">
+                    {activeDictItems.map((item) => {
+                      const allowed =
+                        !node.allowedOptionIds || node.allowedOptionIds.includes(item.id);
+                      const isDefault = (node.defaultOptionIds ?? []).includes(item.id);
+                      return (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 text-xs"
+                        >
+                          <label className="flex min-w-0 flex-1 items-center gap-2">
                             <Checkbox
-                              checked={isDefault}
+                              checked={allowed}
                               disabled={readOnly}
-                              onCheckedChange={(v) => toggleDefaultOption(item.id, v === true)}
+                              onCheckedChange={(v) => toggleAllowedOption(item.id, v === true)}
                             />
-                            <span>{t.defaultOptions}</span>
+                            <span className="truncate text-foreground">{item.name}</span>
                           </label>
-                        ) : null}
-                      </div>
-                    );
-                  })}
+                          {allowed ? (
+                            <label
+                              className="flex shrink-0 items-center gap-1 text-muted-foreground"
+                              title={t.defaultOptions}
+                            >
+                              <Checkbox
+                                checked={isDefault}
+                                disabled={readOnly}
+                                onCheckedChange={(v) => toggleDefaultOption(item.id, v === true)}
+                              />
+                              <span>{t.defaultOptions}</span>
+                            </label>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+              ) : null}
+            </>
+          ) : null}
 
-        <FolderTreePresetFieldsEditor
-          node={node}
-          kindFields={kindFields}
-          readOnly={readOnly}
-          onPatch={onPatch}
-        />
-      </div>
+          <FolderTreePresetFieldsEditor
+            node={node}
+            kindFields={kindFields}
+            readOnly={readOnly}
+            onPatch={onPatch}
+          />
 
-      {!readOnly ? (
-        <div className="flex shrink-0 items-center justify-end border-t border-border/70 px-4 py-2.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="text-danger"
-            onClick={onRemove}
-          >
-            <Trash2 data-icon="inline-start" className="size-4" strokeWidth={1.75} />
-            {t.removeNode}
-          </Button>
-        </div>
+          {!readOnly ? (
+            <PanelDanger icon={Trash2} onClick={onRemove}>
+              {t.removeNode}
+            </PanelDanger>
+          ) : null}
+        </>
       ) : null}
-    </aside>
+    </SidePanel>
   );
 }

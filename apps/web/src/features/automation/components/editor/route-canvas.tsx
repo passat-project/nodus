@@ -305,6 +305,16 @@ export function RouteCanvas({
       onNodeDoubleClick={
         overlay?.onNodeDoubleClick ? (_event, node) => overlay.onNodeDoubleClick?.(node) : undefined
       }
+      onNodeContextMenu={
+        overlay?.onNodeContextMenu
+          ? (event, node) => {
+              if (overlay.ownsNode(node.id)) {
+                event.preventDefault();
+                overlay.onNodeContextMenu?.(event, node);
+              }
+            }
+          : undefined
+      }
       onEdgeClick={(_event, edge) => {
         if (overlay?.onEdgeClick?.(edge)) return void useRouteDocStore.getState().select(null);
         overlay?.onClearSelection?.();

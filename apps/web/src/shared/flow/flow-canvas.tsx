@@ -79,6 +79,7 @@ export interface FlowCanvasProps {
   onNodeDragStop?: OnNodeDrag<Node>;
   onNodeClick?: NodeMouseHandler<Node>;
   onNodeDoubleClick?: NodeMouseHandler<Node>;
+  onNodeContextMenu?: NodeMouseHandler<Node>;
   onEdgeClick?: (event: React.MouseEvent, edge: Edge) => void;
   onPaneClick?: () => void;
   /** Дополнительные типы узлов поверх базовых (`status`/`start`/`any`), напр. для схемы проекта (#38). */
@@ -267,6 +268,7 @@ export function FlowCanvas({
   onNodeDragStop,
   onNodeClick,
   onNodeDoubleClick,
+  onNodeContextMenu,
   onEdgeClick,
   onPaneClick,
   extraNodeTypes,
@@ -282,14 +284,8 @@ export function FlowCanvas({
   const surfaceVisible = useSurfaceVisible();
   const measured = useMeasuredNodes(nodes, fitKey);
   const snap = useSnapDrag(measured.nodes, onNodeDrag, onNodeDragStop);
-  const mergedNodeTypes = useMemo(
-    () => (extraNodeTypes ? { ...nodeTypes, ...extraNodeTypes } : nodeTypes),
-    [extraNodeTypes],
-  );
-  const mergedEdgeTypes = useMemo(
-    () => (extraEdgeTypes ? { ...edgeTypes, ...extraEdgeTypes } : edgeTypes),
-    [extraEdgeTypes],
-  );
+  const mergedNodeTypes = useMemo(() => ({ ...nodeTypes, ...extraNodeTypes }), [extraNodeTypes]);
+  const mergedEdgeTypes = useMemo(() => ({ ...edgeTypes, ...extraEdgeTypes }), [extraEdgeTypes]);
   // В карточке стека холст монтируется ПОСЛЕ раскрытия панели: во время
   // scale-анимации React Flow меряет ручки rect'ами, умноженными на масштаб
   // анимации, — стрелки первого кадра шли по верху нод и «выравнивались»
@@ -322,6 +318,7 @@ export function FlowCanvas({
           onNodeDragStop={snap.onNodeDragStop}
           onNodeClick={onNodeClick}
           onNodeDoubleClick={onNodeDoubleClick}
+          onNodeContextMenu={onNodeContextMenu}
           onEdgeClick={onEdgeClick}
           onPaneClick={onPaneClick}
           nodesDraggable={interactive}

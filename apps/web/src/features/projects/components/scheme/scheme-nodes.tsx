@@ -1,6 +1,5 @@
 import { memo } from 'react';
-import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
-import type { NodeKindIcon, ProjectColor } from '@nodus/contracts';
+import { Handle, Position, useConnection, type Node, type NodeProps } from '@xyflow/react';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 import {
@@ -8,116 +7,26 @@ import {
   ChevronRight,
   CircleAlert,
   Clock,
-  Filter,
   Hand,
   Layers,
   User,
   Zap,
 } from 'lucide-react';
 
-import { identityTone } from '../../../../shared/ui/identity-tone.js';
-import { NodeKindGlyph } from '../../../../shared/ui/node-kind-icon.js';
+import { stageTone } from '../../../../shared/ui/board/stage-tone.js';
+import type { SchemeTaskStageSummary } from '../../api/project-scheme.js';
+import {
+  SCHEME_CARD_BASE_HEIGHT,
+  SCHEME_CARD_STAGE_ROW_H,
+  SCHEME_CARD_STAGES_HEADER_H,
+  SCHEME_CARD_WIDTH,
+} from './scheme-area-geometry.js';
 
-/** Данные узла-области папки на холсте схемы проекта (#38 п.1). */
-export interface SchemeFolderAreaData extends Record<string, unknown> {
-  areaId: string;
-  name: string;
-  kindName: string;
-  icon: NodeKindIcon;
-  color: ProjectColor;
-  collapsed: boolean;
-  cardCount: number;
-  hasCondition: boolean;
-  hasProblem: boolean;
-  width: number;
-  height: number;
-  onToggleCollapse?: (areaId: string) => void;
-}
-
-export type SchemeFolderAreaFlowNode = Node<SchemeFolderAreaData, 'scheme_area'>;
-
-/**
- * Цветная полупрозрачная область папки на холсте схемы проекта (#38 п.1):
- * со значком типа папки, счётчиком карточек, индикатором условия включения
- * и кнопкой сворачивания; двигается целиком вместе с вложенными карточками.
- */
-export const SchemeFolderAreaNode = memo(function SchemeFolderAreaNode({
-  data,
-  selected,
-}: NodeProps<SchemeFolderAreaFlowNode>) {
-  const tone = identityTone[data.color] ?? identityTone.blue;
-  const s = ui.projectScheme.scheme;
-  return (
-    <div
-      style={{ width: data.width, height: data.collapsed ? 48 : data.height }}
-      className={cn(
-        'relative flex flex-col rounded-xl border-2 border-dashed bg-muted/20 transition-colors',
-        selected ? 'border-primary ring-1 ring-primary/30' : 'border-border',
-        data.hasProblem && 'border-danger/70',
-      )}
-    >
-      <Handle
-        type="target"
-        position={Position.Left}
-        isConnectable={false}
-        className="!size-2 !border-0 !bg-transparent !opacity-0"
-      />
-      <Handle
-        type="source"
-        position={Position.Right}
-        isConnectable={false}
-        className="!size-2 !border-0 !bg-transparent !opacity-0"
-      />
-      <div className="flex h-12 shrink-0 items-center gap-2 rounded-t-[10px] border-b border-border/60 bg-card/85 px-3">
-        <span
-          className={cn('flex size-6 shrink-0 items-center justify-center rounded-md', tone.tile)}
-        >
-          <NodeKindGlyph icon={data.icon} className="size-4" />
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col">
-          <span
-            className="truncate text-[13px] leading-tight font-semibold text-foreground"
-            title={data.name}
-          >
-            {data.name}
-          </span>
-          <span className="truncate text-[11px] leading-tight text-muted-foreground">
-            {data.kindName}
-          </span>
-        </div>
-        {data.hasCondition ? (
-          <span
-            title={s.areaLabel}
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded bg-primary/10 text-primary"
-          >
-            <Filter className="size-3" strokeWidth={2} aria-hidden />
-          </span>
-        ) : null}
-        {data.hasProblem ? (
-          <CircleAlert className="size-4 shrink-0 text-danger" strokeWidth={2} aria-hidden />
-        ) : null}
-        {data.onToggleCollapse ? (
-          <button
-            type="button"
-            aria-label={data.collapsed ? s.expandArea : s.collapseArea}
-            title={data.collapsed ? s.expandArea : s.collapseArea}
-            onClick={(e) => {
-              e.stopPropagation();
-              data.onToggleCollapse?.(data.areaId);
-            }}
-            className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            {data.collapsed ? (
-              <ChevronRight className="size-4" strokeWidth={1.75} />
-            ) : (
-              <ChevronDown className="size-4" strokeWidth={1.75} />
-            )}
-          </button>
-        ) : null}
-      </div>
-    </div>
-  );
-});
+export {
+  SchemeFolderAreaNode,
+  type SchemeFolderAreaData,
+  type SchemeFolderAreaFlowNode,
+} from './scheme-area-node.js';
 
 /** Данные узла карточки работы на холсте схемы проекта (#38 п.2–5). */
 export interface SchemeWorkCardData extends Record<string, unknown> {
@@ -136,15 +45,29 @@ export interface SchemeWorkCardData extends Record<string, unknown> {
   hasProblem: boolean;
   readOnly: boolean;
   canManageWorkflow?: boolean;
+  /** Статусы маршрута типа задачи (для раскрытия списка и привязки триггеров к конкретному статусу). */
+  stages?: readonly SchemeTaskStageSummary[];
+  /** Раскрыт ли список статусов на этой карточке локально на холсте. */
+  stagesExpanded?: boolean;
+  /** ID статусов, от которых уже проведены связи схемы. */
+  usedStageIds?: readonly string[];
+  /** Есть ли подключённая входящая / исходящая связь на основных портах карточки. */
+  hasIncoming?: boolean;
+  hasOutgoing?: boolean;
+  /** Активные порты выделенной стрелки (`in`, `out` или `stage:<id>`). */
+  selectedPorts?: readonly string[];
+  /** Переключатель раскрытия списка статусов карточки. */
+  onToggleStages?: (cardId: string) => void;
 }
 
 export type SchemeWorkCardFlowNode = Node<SchemeWorkCardData, 'scheme_card'>;
 
 /**
  * Карточка работы на холсте схемы проекта (#38 п.2–5):
- * показывает название, тип задачи, исполнителя/роль, срок, режим создания
- * (`схема`/`человек`), приглушается при `completed` или `enabled === false`.
- * Двойной клик открывает карточку маршрута типа задачи в стеке (#857).
+ * - круглые каноничные порты `flow-port` (как в `StatusNode`, снаружи от `overflow-hidden`);
+ * - раскрывающийся список статусов маршрута задачи: у каждого статуса справа свой круглый порт
+ *   для привязки промежуточных триггеров; при сворачивании активные статусные связи остаются
+ *   привязанными к цветным точкам-портам на нижней кромке карточки.
  */
 export const SchemeWorkCardNode = memo(function SchemeWorkCardNode({
   data,
@@ -152,97 +75,236 @@ export const SchemeWorkCardNode = memo(function SchemeWorkCardNode({
 }: NodeProps<SchemeWorkCardFlowNode>) {
   const s = ui.projectScheme.scheme;
   const muted = !data.enabled || data.completed;
+  const connecting = useConnection((c) => c.inProgress);
+  const showHandles = !data.readOnly && (selected || connecting);
+  const stages = data.stages ?? [];
+  const usedStageSet = new Set(data.usedStageIds ?? []);
+  const collapsedStagePorts = !data.stagesExpanded
+    ? stages.filter((st) => usedStageSet.has(st.id))
+    : [];
+  const selectedPorts = new Set(data.selectedPorts ?? []);
 
   return (
-    <div
-      title={data.canManageWorkflow ? s.openTaskTypeHint : undefined}
-      className={cn(
-        'flow-node-card relative flex w-[236px] items-stretch overflow-hidden rounded-[10px] border bg-card transition-colors',
-        selected ? 'border-ring ring-1 ring-ring/30' : 'border-border',
-        data.hasProblem && !selected && 'border-danger/70',
-        muted && 'opacity-55 grayscale',
-      )}
-    >
+    <div className="group relative" data-card-id={data.cardId}>
+      <div
+        style={{ width: SCHEME_CARD_WIDTH }}
+        className={cn(
+          'flow-node-card flex flex-col overflow-hidden rounded-[10px] border bg-card transition-colors',
+          selected ? 'border-ring ring-1 ring-ring/30' : 'border-border',
+          data.hasProblem && !selected && 'border-danger/70',
+          muted && 'opacity-55 grayscale',
+        )}
+      >
+        <div style={{ minHeight: SCHEME_CARD_BASE_HEIGHT }} className="flex items-stretch">
+          <span
+            aria-hidden
+            className={cn(
+              'w-1 shrink-0',
+              data.completed
+                ? 'bg-muted-foreground/40'
+                : data.createdBy === 'human'
+                  ? 'bg-warning'
+                  : data.isStartCard
+                    ? 'bg-success'
+                    : 'bg-primary',
+            )}
+          />
+
+          <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 px-3 py-2">
+            <div className="flex items-start justify-between gap-1.5">
+              <span
+                className="truncate text-[13px] leading-snug font-semibold text-foreground"
+                title={data.name}
+              >
+                {data.name}
+              </span>
+              <span className="flex shrink-0 items-center gap-1 pt-0.5">
+                {data.createdBy === 'human' ? (
+                  <span title={s.createdByHuman} className="text-warning">
+                    <Hand className="size-3" strokeWidth={2} aria-hidden />
+                  </span>
+                ) : data.isStartCard ? (
+                  <span title={s.createdByScheme} className="text-success">
+                    <Zap className="size-3" strokeWidth={2} aria-hidden />
+                  </span>
+                ) : null}
+                {data.isPerPick ? (
+                  <span title={s.quantityPerPick} className="text-muted-foreground">
+                    <Layers className="size-3" strokeWidth={1.75} aria-hidden />
+                  </span>
+                ) : null}
+                {data.hasProblem ? (
+                  <CircleAlert className="size-3 text-danger" strokeWidth={2} aria-hidden />
+                ) : null}
+              </span>
+            </div>
+
+            <span
+              className="truncate text-[11px] leading-tight text-muted-foreground"
+              title={data.taskTypeName}
+            >
+              {data.taskTypeName}
+            </span>
+
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pt-0.5 text-[11px] text-secondary-foreground">
+              <span className="inline-flex min-w-0 items-center gap-1">
+                <User
+                  className="size-3 shrink-0 text-muted-foreground"
+                  strokeWidth={1.75}
+                  aria-hidden
+                />
+                <span className="truncate" title={data.assigneeLabel}>
+                  {data.assigneeLabel}
+                </span>
+              </span>
+              {data.deadlineLabel ? (
+                <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] text-muted-foreground tabular-nums">
+                  <Clock className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
+                  <span>{data.deadlineLabel}</span>
+                </span>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        {stages.length > 0 ? (
+          <div className="border-t border-border/60 bg-muted/20">
+            <button
+              type="button"
+              style={{ height: SCHEME_CARD_STAGES_HEADER_H }}
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onToggleStages?.(data.cardId);
+              }}
+              className="nodrag flex w-full cursor-pointer items-center justify-between gap-2 px-3 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+            >
+              <span className="flex items-center gap-1.5">
+                {data.stagesExpanded ? (
+                  <ChevronDown className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
+                ) : (
+                  <ChevronRight className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
+                )}
+                <span>{`${s.cardStagesLabel} (${stages.length})`}</span>
+              </span>
+              {collapsedStagePorts.length > 0 ? (
+                <span className="flex items-center gap-1" aria-hidden>
+                  {collapsedStagePorts.map((st) => (
+                    <span
+                      key={st.id}
+                      className={cn('size-2 rounded-full', stageTone[st.color].dot)}
+                    />
+                  ))}
+                </span>
+              ) : null}
+            </button>
+
+            {data.stagesExpanded ? (
+              <div className="flex flex-col pb-1">
+                {stages.map((st) => (
+                  <div
+                    key={st.id}
+                    style={{ height: SCHEME_CARD_STAGE_ROW_H }}
+                    className="flex items-center gap-2 px-3 pr-4 text-[11px] text-secondary-foreground"
+                  >
+                    <span
+                      aria-hidden
+                      className={cn('size-2 shrink-0 rounded-full', stageTone[st.color].dot)}
+                    />
+                    <span className="min-w-0 flex-1 truncate" title={st.name}>
+                      {st.name}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Основные круглые порты карточки — в точном стиле `StatusNode` (`flow-port`). */}
       <Handle
+        id="in"
         type="target"
         position={Position.Left}
-        className="!size-3 !border-2 !border-card !bg-primary"
+        isConnectable={!data.readOnly}
+        style={{ top: SCHEME_CARD_BASE_HEIGHT / 2 }}
+        className={cn(
+          'flow-port',
+          data.hasIncoming && 'flow-port-used',
+          selectedPorts.has('in') && 'flow-port-selected',
+          data.readOnly
+            ? cn('pointer-events-none', !data.hasIncoming && 'opacity-0')
+            : !data.hasIncoming && !showHandles && 'flow-port-idle',
+        )}
       />
       <Handle
+        id="out"
         type="source"
         position={Position.Right}
-        className="!size-3 !border-2 !border-card !bg-primary"
-      />
-
-      <span
-        aria-hidden
+        isConnectable={!data.readOnly}
+        style={{ top: SCHEME_CARD_BASE_HEIGHT / 2 }}
         className={cn(
-          'w-1 shrink-0',
-          data.completed
-            ? 'bg-muted-foreground/40'
-            : data.createdBy === 'human'
-              ? 'bg-warning'
-              : data.isStartCard
-                ? 'bg-success'
-                : 'bg-primary',
+          'flow-port',
+          data.hasOutgoing && 'flow-port-used',
+          selectedPorts.has('out') && 'flow-port-selected',
+          data.readOnly
+            ? cn('pointer-events-none', !data.hasOutgoing && 'opacity-0')
+            : !data.hasOutgoing && !showHandles && 'flow-port-idle',
         )}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2">
-        <div className="flex items-start justify-between gap-1.5">
-          <span
-            className="truncate text-[13px] leading-snug font-semibold text-foreground"
-            title={data.name}
-          >
-            {data.name}
-          </span>
-          <span className="flex shrink-0 items-center gap-1 pt-0.5">
-            {data.createdBy === 'human' ? (
-              <span title={s.createdByHuman} className="text-warning">
-                <Hand className="size-3" strokeWidth={2} aria-hidden />
-              </span>
-            ) : data.isStartCard ? (
-              <span title={s.createdByScheme} className="text-success">
-                <Zap className="size-3" strokeWidth={2} aria-hidden />
-              </span>
-            ) : null}
-            {data.isPerPick ? (
-              <span title={s.quantityPerPick} className="text-muted-foreground">
-                <Layers className="size-3" strokeWidth={1.75} aria-hidden />
-              </span>
-            ) : null}
-            {data.hasProblem ? (
-              <CircleAlert className="size-3 text-danger" strokeWidth={2} aria-hidden />
-            ) : null}
-          </span>
-        </div>
-
-        <span
-          className="truncate text-[11px] leading-tight text-muted-foreground"
-          title={data.taskTypeName}
-        >
-          {data.taskTypeName}
-        </span>
-
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pt-0.5 text-[11px] text-secondary-foreground">
-          <span className="inline-flex min-w-0 items-center gap-1">
-            <User
-              className="size-3 shrink-0 text-muted-foreground"
-              strokeWidth={1.75}
-              aria-hidden
-            />
-            <span className="truncate" title={data.assigneeLabel}>
-              {data.assigneeLabel}
-            </span>
-          </span>
-          {data.deadlineLabel ? (
-            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] text-muted-foreground tabular-nums">
-              <Clock className="size-3 shrink-0" strokeWidth={1.75} aria-hidden />
-              <span>{data.deadlineLabel}</span>
-            </span>
-          ) : null}
-        </div>
-      </div>
+      {/* Порты конкретных статусов задачи (справа в раскрытом списке / цветные точки снизу при сворачивании). */}
+      {data.stagesExpanded
+        ? stages.map((st, idx) => {
+            const handleId = `stage:${st.id}`;
+            const used = usedStageSet.has(st.id);
+            const top =
+              SCHEME_CARD_BASE_HEIGHT +
+              SCHEME_CARD_STAGES_HEADER_H +
+              idx * SCHEME_CARD_STAGE_ROW_H +
+              SCHEME_CARD_STAGE_ROW_H / 2 +
+              1;
+            return (
+              <Handle
+                key={handleId}
+                id={handleId}
+                type="source"
+                position={Position.Right}
+                isConnectable={!data.readOnly}
+                title={s.cardStagePortHint.replace('{name}', st.name)}
+                style={{ top }}
+                className={cn(
+                  'flow-port',
+                  used && stageTone[st.color].dot,
+                  used && 'flow-port-used',
+                  selectedPorts.has(handleId) && 'flow-port-selected',
+                  data.readOnly
+                    ? cn('pointer-events-none', !used && 'opacity-0')
+                    : !used && !showHandles && 'flow-port-idle',
+                )}
+              />
+            );
+          })
+        : collapsedStagePorts.map((st, idx) => {
+            const handleId = `stage:${st.id}`;
+            const left = `${((idx + 1) / (collapsedStagePorts.length + 1)) * 100}%`;
+            return (
+              <Handle
+                key={handleId}
+                id={handleId}
+                type="source"
+                position={Position.Bottom}
+                isConnectable={!data.readOnly}
+                title={s.cardStagePortHint.replace('{name}', st.name)}
+                style={{ left }}
+                className={cn(
+                  'flow-port flow-port-used',
+                  stageTone[st.color].dot,
+                  selectedPorts.has(handleId) && 'flow-port-selected',
+                )}
+              />
+            );
+          })}
     </div>
   );
 });

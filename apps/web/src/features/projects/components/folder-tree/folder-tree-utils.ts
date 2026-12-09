@@ -91,6 +91,50 @@ export function moveFolderTreeNode(
   );
 }
 
+/**
+ * Переносит узел относительно целевой строки дерева (`before` / `inside` / `after`)
+ * с перенумерацией `sortOrder` братьев, чтобы вложенный узел сразу отображался на месте.
+ */
+export function moveFolderTreeNodeRelative(
+  tree: readonly FolderTreeNode[],
+  nodeId: string,
+  targetId: string,
+  placement: 'before' | 'inside' | 'after',
+): FolderTreeNode[] {
+  if (nodeId === targetId) return [...tree];
+  const node = tree.find((n) => n.id === nodeId);
+  const target = tree.find((n) => n.id === targetId);
+  if (!node || !target) return [...tree];
+  if (isTreeDescendant(tree, targetId, nodeId)) return [...tree];
+
+  const nextParentId = placement === 'inside' ? target.id : target.parentId;
+  const targetDepth = nextParentId ? treeNodeDepth(tree, nextParentId) : 0;
+  const height = treeSubtreeHeight(tree, nodeId);
+  if (targetDepth + height > FOLDER_TREE_LIMITS.depth) return [...tree];
+
+  const siblings = tree
+    .filter((n) => n.parentId === nextParentId && n.id !== nodeId)
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'ru'));
+
+  const moved: FolderTreeNode = { ...node, parentId: nextParentId };
+  if (placement === 'inside') {
+    siblings.push(moved);
+  } else {
+    const idx = siblings.findIndex((s) => s.id === targetId);
+    const insertAt = idx < 0 ? siblings.length : placement === 'before' ? idx : idx + 1;
+    siblings.splice(insertAt, 0, moved);
+  }
+
+  const orderById = new Map(siblings.map((s, idx) => [s.id, idx] as const));
+  return tree.map((n) => {
+    if (n.id === nodeId) {
+      return { ...n, parentId: nextParentId, sortOrder: orderById.get(n.id) ?? 0 };
+    }
+    const nextOrder = orderById.get(n.id);
+    return nextOrder !== undefined ? { ...n, sortOrder: nextOrder } : n;
+  });
+}
+
 /** Удаляет узел и всё его поддерево. */
 export function removeFolderTreeNode(
   tree: readonly FolderTreeNode[],

@@ -8,14 +8,16 @@ import type {
 import { PROJECT_SCHEME_LIMITS, ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
-import { defaultCardForType } from './scheme-graph-builder.js';
-import { SchemeEdge } from './scheme-edge.js';
+import { deleteSchemeAreas } from './scheme-area-geometry.js';
 import {
   applySchemeNodePosition,
   buildConnectedSchemeEdge,
   resolveSchemeEdgeSelection,
   resolveSchemeNodeSelection,
 } from './scheme-connect-helpers.js';
+import type { SchemeContextMenuState } from './scheme-context-menu.js';
+import { SchemeEdge } from './scheme-edge.js';
+import { defaultCardForType } from './scheme-graph-builder.js';
 import type { SchemeSelection } from './scheme-inspector-area.js';
 import { SchemeFolderAreaNode, SchemeWorkCardNode } from './scheme-nodes.js';
 
@@ -33,11 +35,16 @@ export function buildSchemeCanvasOverlay(params: {
   workflow: WorkflowDocument | null;
   milestoneSet: ReadonlySet<string>;
   stageIds: ReadonlySet<string>;
+  editingAreaId?: string | null;
+  expandedCardIds?: ReadonlySet<string>;
+  stageCountByTypeId?: ReadonlyMap<string, number>;
   readOnly: boolean;
   canManageWorkflow: boolean;
   setDrag: (next: { id: string; position: XYPosition } | null) => void;
   setDraft: (updater: (prev: ProjectSchemeDocument) => ProjectSchemeDocument) => void;
   setSelected: (next: SchemeSelection) => void;
+  setEditingAreaId?: (next: string | null) => void;
+  setContextMenu?: (next: SchemeContextMenuState | null) => void;
   openTaskType: (typeId: string) => void;
 }) {
   const {
@@ -47,11 +54,16 @@ export function buildSchemeCanvasOverlay(params: {
     workflow,
     milestoneSet,
     stageIds,
+    editingAreaId = null,
+    expandedCardIds,
+    stageCountByTypeId,
     readOnly,
     canManageWorkflow,
     setDrag,
     setDraft,
     setSelected,
+    setEditingAreaId,
+    setContextMenu,
     openTaskType,
   } = params;
   return {
@@ -79,21 +91,56 @@ export function buildSchemeCanvasOverlay(params: {
       if (readOnly) return;
       setDraft(
         (prev) =>
-          applySchemeNodePosition(prev, id, { x: Math.round(pos.x), y: Math.round(pos.y) }) ?? prev,
+          applySchemeNodePosition(
+            prev,
+            id,
+            { x: Math.round(pos.x), y: Math.round(pos.y) },
+            { expandedCardIds, stageCountByTypeId },
+          ) ?? prev,
       );
     },
     onNodeClick: (node: Node) => {
+      setContextMenu?.(null);
       const next = resolveSchemeNodeSelection(node.id);
       if (!next) return false;
+      // Клик мимо редактируемой группы выходит из режима правки карточек внутри неё.
+      if (editingAreaId) {
+        const belongsToEditing =
+          (next.kind === 'area' && next.id === editingAreaId) ||
+          (next.kind === 'card' &&
+            draft.cards.find((c) => c.id === next.id)?.areaId === editingAreaId);
+        if (!belongsToEditing) setEditingAreaId?.(null);
+      }
       setSelected(next);
       return true;
     },
     onNodeDoubleClick: (node: Node) => {
-      if (!canManageWorkflow || !node.id.startsWith('card:')) return;
+      if (node.id.startsWith('area:') && !readOnly) {
+        const areaId = node.id.slice(5);
+        const area = draft.areas.find((a) => a.id === areaId);
+        if (area && !area.collapsed) {
+          setEditingAreaId?.(editingAreaId === areaId ? null : areaId);
+        }
+        return;
+      }
+      if (!node.id.startsWith('card:')) return;
       const card = draft.cards.find((c) => c.id === node.id.slice(5));
-      if (card) openTaskType(card.typeId);
+      if (!card) return;
+      if (card.areaId && editingAreaId !== card.areaId && !readOnly && setEditingAreaId) {
+        setEditingAreaId(card.areaId);
+        return;
+      }
+      if (canManageWorkflow) openTaskType(card.typeId);
+    },
+    onNodeContextMenu: (event: React.MouseEvent, node: Node) => {
+      const sel = resolveSchemeNodeSelection(node.id);
+      if (!sel) return;
+      setSelected(sel);
+      setContextMenu?.({ kind: sel.kind, id: sel.id, x: event.clientX, y: event.clientY });
     },
     onEdgeClick: (edge: Edge) => {
+      setContextMenu?.(null);
+      setEditingAreaId?.(null);
       if (!edge.id.startsWith('edge:')) return false;
       const next = resolveSchemeEdgeSelection(edge.id, workflow);
       if (!next) return false;
@@ -116,7 +163,7 @@ export function buildSchemeCanvasOverlay(params: {
     },
     onConnect: (conn: Connection) => {
       if (readOnly || draft.edges.length >= PROJECT_SCHEME_LIMITS.edges) return false;
-      const res = buildConnectedSchemeEdge(conn.source, conn.target, workflow);
+      const res = buildConnectedSchemeEdge(conn.source, conn.target, workflow, conn.sourceHandle);
       if (!res) return false;
       if ('reason' in res) {
         toast.info(ui.projectScheme.scheme.milestoneNoIncomingTransition);
@@ -128,26 +175,37 @@ export function buildSchemeCanvasOverlay(params: {
     },
     onDelete: (removedNodes: readonly Node[], removedEdges: readonly Edge[]) => {
       if (readOnly) return;
+      const rmAreas = new Set(
+        removedNodes.filter((n) => n.id.startsWith('area:')).map((n) => n.id.slice(5)),
+      );
       const rmCards = new Set(
         removedNodes.filter((n) => n.id.startsWith('card:')).map((n) => n.id.slice(5)),
       );
       const rmEdges = new Set(
         removedEdges.filter((e) => e.id.startsWith('edge:')).map((e) => e.id.slice(5)),
       );
-      if (rmCards.size === 0 && rmEdges.size === 0) return;
-      setDraft((prev) => ({
-        ...prev,
-        cards: prev.cards.filter((c) => !rmCards.has(c.id)),
-        edges: prev.edges.filter(
-          (e) =>
-            !rmEdges.has(e.id) &&
-            !(e.source.kind === 'card' && rmCards.has(e.source.cardId)) &&
-            !(e.target.kind === 'card' && rmCards.has(e.target.cardId)),
-        ),
-      }));
+      if (rmAreas.size === 0 && rmCards.size === 0 && rmEdges.size === 0) return;
+      setDraft((prev) => {
+        const afterAreas = rmAreas.size > 0 ? deleteSchemeAreas(prev, rmAreas) : prev;
+        return {
+          ...afterAreas,
+          cards: afterAreas.cards.filter((c) => !rmCards.has(c.id)),
+          edges: afterAreas.edges.filter(
+            (e) =>
+              !rmEdges.has(e.id) &&
+              !(e.source.kind === 'card' && rmCards.has(e.source.cardId)) &&
+              !(e.target.kind === 'card' && rmCards.has(e.target.cardId)),
+          ),
+        };
+      });
+      if (editingAreaId && rmAreas.has(editingAreaId)) setEditingAreaId?.(null);
       setSelected(null);
     },
-    onClearSelection: () => setSelected(null),
+    onClearSelection: () => {
+      setSelected(null);
+      setEditingAreaId?.(null);
+      setContextMenu?.(null);
+    },
   };
 }
 

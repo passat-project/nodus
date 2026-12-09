@@ -1,33 +1,38 @@
-import { useMemo, useState } from 'react';
-import { FolderTree, GripVertical, Plus, Save, Trash2 } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { FolderTree } from 'lucide-react';
 import type { FolderTreeNode, NodeKind, ProjectType } from '@nodus/contracts';
 import { checkFolderTree, ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
-import { NodeChip } from '@nodus/ui/components/node-chip';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
-import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
 import { useUpdateProjectType } from '../../api/project-catalog-mutations.js';
-import { AddChildPopover, ClearFolderTreeDialog } from './folder-tree-dialogs.js';
+import { ClearFolderTreeDialog } from './folder-tree-dialogs.js';
 import { FolderTreeNodeInspector } from './folder-tree-node-inspector.js';
+import {
+  FolderTreeHeader,
+  FolderTreePalette,
+  FolderTreeRow,
+  MIME_KIND,
+  MIME_NODE,
+  type FolderTreeDragItem,
+  type FolderTreeDropHint,
+} from './folder-tree-rows.js';
 import {
   addFolderTreeNode,
   flattenFolderTree,
+  isTreeDescendant,
   moveFolderTreeNode,
+  moveFolderTreeNodeRelative,
   patchFolderTreeNode,
   removeFolderTreeNode,
 } from './folder-tree-utils.js';
 
 const t = ui.projectScheme.tree;
-const MIME_KIND = 'application/x-nodus-kind';
-const MIME_NODE = 'application/x-nodus-tree-node';
 
 /**
  * Конструктор дерева папок типа проекта (#468 п.1–2):
- * слева — палитра типов папок портала (drag source + кнопка «+ в корень»),
- * по центру — ветвистое дерево с HTML5 Drag-and-Drop и кнопкой «+ внутрь»,
- * справа — инспектор выбранного узла (режим, список, пресеты полей).
+ * слева — компактная библиотека видов папок (`w-60`), по центру — дерево-проводник
+ * (`max-w-lg`) со сворачиванием веток и плавным DnD, справа — каноничный `SidePanel`.
  */
 export function FolderTreeBuilder({
   type,
@@ -47,14 +52,17 @@ export function FolderTreeBuilder({
   const [draft, setDraft] = useState<FolderTreeNode[]>(savedTree);
   const [prevTypeKey, setPrevTypeKey] = useState(`${type.id}:${JSON.stringify(savedTree)}`);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [dropHint, setDropHint] = useState<FolderTreeDropHint>(null);
   const [clearOpen, setClearOpen] = useState(false);
+  const dragRef = useRef<FolderTreeDragItem>(null);
 
   const typeKey = `${type.id}:${JSON.stringify(savedTree)}`;
   if (typeKey !== prevTypeKey) {
     setPrevTypeKey(typeKey);
     setDraft(savedTree);
     setSelectedId(null);
+    setCollapsedIds(new Set());
   }
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(savedTree);
@@ -72,236 +80,230 @@ export function FolderTreeBuilder({
     });
   }, [draft, kinds, activeKinds, nodeFieldsQuery.data]);
 
-  const rows = useMemo(() => flattenFolderTree(draft), [draft]);
+  const childrenCountById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const n of draft) {
+      if (n.parentId) map.set(n.parentId, (map.get(n.parentId) ?? 0) + 1);
+    }
+    return map;
+  }, [draft]);
+
+  const visibleRows = useMemo(() => {
+    const flat = flattenFolderTree(draft);
+    const parentById = new Map(draft.map((n) => [n.id, n.parentId] as const));
+    return flat.filter(({ node }) => {
+      let cur = node.parentId;
+      while (cur) {
+        if (collapsedIds.has(cur)) return false;
+        cur = parentById.get(cur) ?? null;
+      }
+      return true;
+    });
+  }, [draft, collapsedIds]);
+
   const selectedNode = draft.find((n) => n.id === selectedId) ?? null;
+
+  const toggleCollapsed = (id: string) =>
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const ensureExpanded = (nodeId: string | null) =>
+    nodeId && collapsedIds.has(nodeId) ? toggleCollapsed(nodeId) : undefined;
 
   const addKindAt = (kindId: string, parentId: string | null) => {
     const kind = kindById.get(kindId);
     if (!kind) return;
     const res = addFolderTreeNode(draft, { parentId, kindId, defaultName: kind.name });
     if (!res) return;
+    ensureExpanded(parentId);
     setDraft(res.tree);
     setSelectedId(res.created.id);
   };
 
-  const handleDrop = (e: React.DragEvent, targetParentId: string | null) => {
+  const placementOf = (e: React.DragEvent, el: HTMLElement): 'before' | 'inside' | 'after' => {
+    const r = el.getBoundingClientRect();
+    const p = (e.clientY - r.top) / Math.max(r.height, 1);
+    return p < 0.25 ? 'before' : p > 0.75 ? 'after' : 'inside';
+  };
+  const canDropOnNode = (targetId: string) =>
+    !dragRef.current ||
+    dragRef.current.kind === 'palette' ||
+    (dragRef.current.nodeId !== targetId &&
+      !isTreeDescendant(draft, targetId, dragRef.current.nodeId));
+
+  const handleRowDrop = (e: React.DragEvent, targetId: string) => {
     e.preventDefault();
     e.stopPropagation();
-    setDropTarget(null);
+    const placement = placementOf(e, e.currentTarget as HTMLElement);
+    setDropHint(null);
+    const item = dragRef.current;
+    dragRef.current = null;
     if (!canSetup) return;
-    const kindId = e.dataTransfer.getData(MIME_KIND);
+    const kindId =
+      e.dataTransfer.getData(MIME_KIND) || (item?.kind === 'palette' ? item.kindId : '');
     if (kindId) {
-      addKindAt(kindId, targetParentId);
+      const target = draft.find((n) => n.id === targetId);
+      addKindAt(kindId, placement === 'inside' ? targetId : (target?.parentId ?? null));
       return;
     }
-    const draggedNodeId = e.dataTransfer.getData(MIME_NODE);
-    if (draggedNodeId) {
-      setDraft((prev) => moveFolderTreeNode(prev, draggedNodeId, targetParentId));
+    const draggedNodeId =
+      e.dataTransfer.getData(MIME_NODE) || (item?.kind === 'node' ? item.nodeId : '');
+    if (draggedNodeId && canDropOnNode(targetId)) {
+      if (placement === 'inside') ensureExpanded(targetId);
+      setDraft((prev) => moveFolderTreeNodeRelative(prev, draggedNodeId, targetId, placement));
     }
   };
 
-  const saveTree = () => {
-    if (problems.length > 0) return;
-    update.mutate({
-      id: type.id,
-      folderTree: draft.length > 0 ? draft : null,
-    });
+  const handleRootDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDropHint(null);
+    const item = dragRef.current;
+    dragRef.current = null;
+    if (!canSetup) return;
+    const kindId =
+      e.dataTransfer.getData(MIME_KIND) || (item?.kind === 'palette' ? item.kindId : '');
+    if (kindId) return void addKindAt(kindId, null);
+    const draggedNodeId =
+      e.dataTransfer.getData(MIME_NODE) || (item?.kind === 'node' ? item.nodeId : '');
+    if (draggedNodeId) setDraft((prev) => moveFolderTreeNode(prev, draggedNodeId, null));
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 px-4 py-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <FolderTree className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
-          <span className="whitespace-nowrap text-sm font-medium text-foreground">
-            {t.treeTitle}
-          </span>
-          {draft.length > 0 ? (
-            <NodeChip tone="info" className="shrink-0 whitespace-nowrap">
-              {t.lawActiveBadge}
-            </NodeChip>
-          ) : null}
-        </div>
-        {canSetup ? (
-          <div className="flex shrink-0 items-center gap-2">
-            {draft.length > 0 ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setClearOpen(true)}
-                disabled={update.isPending}
-              >
-                <Trash2 data-icon="inline-start" className="size-4" strokeWidth={1.75} />
-                {t.clearTree}
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              size="sm"
-              disabled={!dirty || problems.length > 0 || update.isPending}
-              onClick={saveTree}
-            >
-              <Save data-icon="inline-start" className="size-4" strokeWidth={1.75} />
-              {t.saveTree}
-            </Button>
-          </div>
-        ) : null}
-      </div>
-
-      {/* Палитра типов папок портала — горизонтальная полоса с drag-and-drop и быстрым добавлением */}
+    <div className="flex min-h-0 flex-1 overflow-hidden">
       {canSetup ? (
-        <div className="flex shrink-0 flex-col gap-2 border-b border-border/70 bg-muted/20 px-4 py-2.5">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <span className="text-xs font-medium text-foreground">{t.paletteTitle}</span>
-            <span className="text-xs text-muted-foreground">{t.paletteHint}</span>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {activeKinds.map((kind) => (
-              <button
-                key={kind.id}
-                type="button"
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.setData(MIME_KIND, kind.id);
-                  e.dataTransfer.effectAllowed = 'copy';
-                }}
-                onClick={() => addKindAt(kind.id, null)}
-                title={t.addToRoot}
-                className="inline-flex cursor-grab items-center gap-1.5 rounded-lg border border-border/70 bg-background px-2 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent/50 active:cursor-grabbing"
-              >
-                <NodeKindTile icon={kind.icon} color={kind.color} className="size-4 rounded" />
-                <span className="optical-center">{kind.name}</span>
-                <Plus className="size-3 text-muted-foreground" strokeWidth={1.75} />
-              </button>
-            ))}
-          </div>
-        </div>
+        <FolderTreePalette
+          activeKinds={activeKinds}
+          selectedNodeId={selectedId}
+          onStartDrag={(kindId) => {
+            dragRef.current = { kind: 'palette', kindId };
+          }}
+          onEndDrag={() => {
+            dragRef.current = null;
+            setDropHint(null);
+          }}
+          onAddKind={addKindAt}
+        />
       ) : null}
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Центральная зона: ветвистое дерево */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card">
+        <FolderTreeHeader
+          hasNodes={draft.length > 0}
+          canSetup={canSetup}
+          dirty={dirty}
+          hasProblems={problems.length > 0}
+          saving={update.isPending}
+          onClear={() => setClearOpen(true)}
+          onSave={() =>
+            problems.length === 0 &&
+            update.mutate({ id: type.id, folderTree: draft.length > 0 ? draft : null })
+          }
+        />
+
         <div
           className={cn(
-            'flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto p-4 transition-colors',
-            dropTarget === '__root__' && 'bg-accent/30',
+            'flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto px-6 pt-2 pb-6 transition-colors',
+            dropHint?.kind === 'root' && 'bg-accent/25',
           )}
           onDragOver={(e) => {
             if (!canSetup) return;
             e.preventDefault();
-            setDropTarget('__root__');
+            e.dataTransfer.dropEffect = dragRef.current?.kind === 'palette' ? 'copy' : 'move';
+            setDropHint({ kind: 'root' });
           }}
-          onDragLeave={() => setDropTarget((curr) => (curr === '__root__' ? null : curr))}
-          onDrop={(e) => handleDrop(e, null)}
+          onDragLeave={(e) => {
+            if (e.currentTarget === e.target) setDropHint(null);
+          }}
+          onDrop={handleRootDrop}
         >
           {problems.length > 0 ? (
-            <div className="mb-3 rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">
+            <div className="mb-3 max-w-lg rounded-lg border border-danger/40 bg-danger/5 px-3 py-2 text-xs text-danger">
               {problems
                 .map((p) => {
                   const label = draft.find((n) => n.id === p.nodeId)?.name;
-                  const msg = t.problems[p.code];
-                  return label ? `${label}: ${msg}` : msg;
+                  return label ? `${label}: ${t.problems[p.code]}` : t.problems[p.code];
                 })
                 .join(' · ')}
             </div>
           ) : null}
 
-          {rows.length === 0 ? (
-            <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-border/80 bg-muted/15 p-8 text-center">
+          {visibleRows.length === 0 ? (
+            <div className="flex max-w-lg flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-border bg-muted/20 p-8 text-center">
               <FolderTree className="mb-2 size-8 text-muted-foreground/60" strokeWidth={1.5} />
               <p className="text-sm font-medium text-foreground">{t.emptyTitle}</p>
-              <p className="mt-1 max-w-md text-xs text-muted-foreground">{t.emptyHint}</p>
+              <p className="mt-1 max-w-sm text-xs text-muted-foreground">{t.emptyHint}</p>
             </div>
           ) : (
-            <div className="flex flex-col gap-1.5">
-              {rows.map(({ node, depth }) => {
-                const kind = kindById.get(node.kindId) ?? null;
-                const isSelected = selectedId === node.id;
-                const isOver = dropTarget === node.id;
-                return (
-                  <div
-                    key={node.id}
-                    draggable={canSetup}
-                    onDragStart={(e) => {
-                      e.stopPropagation();
-                      e.dataTransfer.setData(MIME_NODE, node.id);
-                      e.dataTransfer.effectAllowed = 'move';
-                    }}
-                    onDragOver={(e) => {
-                      if (!canSetup) return;
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setDropTarget(node.id);
-                    }}
-                    onDragLeave={(e) => {
-                      e.stopPropagation();
-                      setDropTarget((curr) => (curr === node.id ? null : curr));
-                    }}
-                    onDrop={(e) => handleDrop(e, node.id)}
-                    onClick={() => setSelectedId(node.id)}
-                    style={{ marginLeft: `${depth * 16}px` }}
-                    className={cn(
-                      'flex items-center gap-2 rounded-lg border px-2.5 py-2 text-sm transition-colors',
-                      isSelected
-                        ? 'border-primary/60 bg-accent/50'
-                        : 'border-border/70 bg-background hover:bg-accent/25',
-                      isOver && 'ring-2 ring-primary/60',
-                    )}
-                  >
-                    {canSetup ? (
-                      <GripVertical
-                        className="size-4 shrink-0 text-muted-foreground/60"
-                        strokeWidth={1.75}
-                      />
-                    ) : null}
-                    {kind ? (
-                      <NodeKindTile
-                        icon={kind.icon}
-                        color={kind.color}
-                        className="size-6 shrink-0 rounded-md"
-                      />
-                    ) : null}
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <span
-                        className="truncate font-medium leading-tight text-foreground"
-                        title={node.name}
-                      >
-                        {node.name}
-                      </span>
-                      <span className="text-[11px] leading-tight text-muted-foreground">
-                        {t.modes[node.mode]}
-                      </span>
-                    </div>
-                    {canSetup ? (
-                      <AddChildPopover
-                        kinds={activeKinds}
-                        onPick={(kindId) => addKindAt(kindId, node.id)}
-                      />
-                    ) : null}
-                  </div>
-                );
-              })}
+            <div className="flex w-full max-w-lg flex-col">
+              {visibleRows.map(({ node, depth }) => (
+                <FolderTreeRow
+                  key={node.id}
+                  node={node}
+                  depth={depth}
+                  kind={kindById.get(node.kindId) ?? null}
+                  activeKinds={activeKinds}
+                  canSetup={canSetup}
+                  isSelected={selectedId === node.id}
+                  hasChildren={(childrenCountById.get(node.id) ?? 0) > 0}
+                  isCollapsed={collapsedIds.has(node.id)}
+                  rowDrop={
+                    dropHint?.kind === 'node' && dropHint.nodeId === node.id
+                      ? dropHint.placement
+                      : null
+                  }
+                  onSelect={() => setSelectedId(node.id)}
+                  onToggleCollapse={() => toggleCollapsed(node.id)}
+                  onAddChild={(kindId) => addKindAt(kindId, node.id)}
+                  onDragStart={(e) => {
+                    e.stopPropagation();
+                    dragRef.current = { kind: 'node', nodeId: node.id };
+                    e.dataTransfer.setData(MIME_NODE, node.id);
+                    e.dataTransfer.effectAllowed = 'copyMove';
+                  }}
+                  onDragEnd={() => {
+                    dragRef.current = null;
+                    setDropHint(null);
+                  }}
+                  onDragOver={(e) => {
+                    if (!canSetup) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!canDropOnNode(node.id)) {
+                      e.dataTransfer.dropEffect = 'none';
+                      return;
+                    }
+                    e.dataTransfer.dropEffect =
+                      dragRef.current?.kind === 'palette' ? 'copy' : 'move';
+                    setDropHint({
+                      kind: 'node',
+                      nodeId: node.id,
+                      placement: placementOf(e, e.currentTarget as HTMLElement),
+                    });
+                  }}
+                  onDrop={(e) => handleRowDrop(e, node.id)}
+                />
+              ))}
             </div>
           )}
         </div>
-
-        {/* Правый инспектор выбранного узла */}
-        {selectedNode ? (
-          <FolderTreeNodeInspector
-            node={selectedNode}
-            kind={kindById.get(selectedNode.kindId) ?? null}
-            readOnly={!canSetup}
-            onPatch={(patch) =>
-              setDraft((prev) => patchFolderTreeNode(prev, selectedNode.id, patch))
-            }
-            onRemove={() => {
-              setDraft((prev) => removeFolderTreeNode(prev, selectedNode.id));
-              setSelectedId(null);
-            }}
-            onClose={() => setSelectedId(null)}
-          />
-        ) : null}
       </div>
+
+      <FolderTreeNodeInspector
+        node={selectedNode}
+        kind={selectedNode ? (kindById.get(selectedNode.kindId) ?? null) : null}
+        readOnly={!canSetup}
+        onPatch={(patch) =>
+          selectedNode && setDraft((prev) => patchFolderTreeNode(prev, selectedNode.id, patch))
+        }
+        onRemove={() => {
+          if (!selectedNode) return;
+          setDraft((prev) => removeFolderTreeNode(prev, selectedNode.id));
+          setSelectedId(null);
+        }}
+        onClose={() => setSelectedId(null)}
+      />
 
       <ClearFolderTreeDialog
         open={clearOpen}

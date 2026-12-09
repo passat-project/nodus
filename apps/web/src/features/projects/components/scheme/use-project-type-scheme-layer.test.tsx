@@ -230,6 +230,8 @@ describe('useProjectTypeSchemeLayer', () => {
       { wrapper: makeWrapper(), initialProps: { canSetup: true } },
     );
 
+    // Первый двойной клик по карточке внутри области включает правку области, второй — открывает тип задачи.
+    act(() => result.current.overlay.onNodeDoubleClick({ id: `card:${cardId}` } as never));
     act(() => result.current.overlay.onNodeDoubleClick({ id: `card:${cardId}` } as never));
     expect(openCardMock).toHaveBeenCalledWith({ kind: 'process-type', id: TT_ID });
 

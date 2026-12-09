@@ -111,8 +111,8 @@ export function SchemeSimpleConditionField({
   if (isComplex) {
     return (
       <PanelField label={s.conditionLabel}>
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
-          <Badge variant="secondary" className="h-5 leading-none font-normal">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-accent/50 px-3 py-2">
+          <Badge variant="secondary" className="h-5 shrink-0 leading-none font-normal">
             <span className="optical-center">{s.conditionComplexBadge}</span>
           </Badge>
           {!disabled ? (
@@ -120,7 +120,7 @@ export function SchemeSimpleConditionField({
               type="button"
               variant="ghost"
               size="sm"
-              className="h-6 px-2 text-xs"
+              className="h-auto min-h-7 shrink-0 px-2 py-1 text-xs whitespace-nowrap"
               onClick={() => onChange(null)}
             >
               {s.conditionNone}

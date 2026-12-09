@@ -46,8 +46,8 @@ export function SchemeCardTitleField({
   if (mode === 'complex') {
     return (
       <PanelField label={s.cardTitleFormulaLabel}>
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
-          <Badge variant="secondary" className="h-5 leading-none font-normal">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-accent/50 px-3 py-2">
+          <Badge variant="secondary" className="h-5 shrink-0 leading-none font-normal">
             <span className="optical-center">{s.cardTitleFormulaBadge}</span>
           </Badge>
           {!disabled ? (
@@ -55,7 +55,7 @@ export function SchemeCardTitleField({
               type="button"
               variant="ghost"
               size="sm"
-              className="h-6 px-2 text-xs"
+              className="h-auto min-h-7 shrink-0 px-2 py-1 text-xs whitespace-nowrap"
               onClick={() => onChange({ kind: 'literal', value: fallbackName })}
             >
               {s.cardTitleResetToText}

@@ -135,12 +135,12 @@ describe('scheme-layer-helpers', () => {
     expect(overlay.ownsEdge('edge:e1')).toBe(true);
     expect(overlay.ownsEdge('tr-1')).toBe(false);
 
-    // Перетягивание и остановка с округлением координат и защитой от чужого узла.
+    // Перетягивание и остановка: Dynamo auto-fit подстраивает область вокруг карточки внутри неё.
     overlay.onNodeDrag('card:c1', { x: 15.6, y: 24.4 });
     expect(setDrag).toHaveBeenCalledWith({ id: 'card:c1', position: { x: 15.6, y: 24.4 } });
     overlay.onNodeDragStop('card:c1', { x: 15.6, y: 24.4 });
     expect(setDrag).toHaveBeenLastCalledWith(null);
-    expect(draft.cards[0]!.position).toEqual({ x: 16, y: 24 });
+    expect(draft.cards[0]!.position).toEqual({ x: 30, y: 64 });
     const before = draft;
     overlay.onNodeDragStop('unknown-id', { x: 5, y: 5 });
     expect(draft).toBe(before);

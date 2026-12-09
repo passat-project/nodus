@@ -118,10 +118,14 @@ describe('scheme-connect-helpers — покрытие веток', () => {
     expect(
       applySchemeNodePosition(base, 'area:area-1', { x: 99, y: 88 })?.areas[0]!.position,
     ).toEqual({ x: 99, y: 88 });
-    expect(applySchemeNodePosition(base, 'card:c1', { x: 55, y: 66 })?.cards[0]!.position).toEqual({
+    // Карточка на уровне проекта (c2) сохраняет точные координаты, а карточка в области (c1) подстраивает контур области.
+    expect(applySchemeNodePosition(base, 'card:c2', { x: 55, y: 66 })?.cards[1]!.position).toEqual({
       x: 55,
       y: 66,
     });
+    const fitted = applySchemeNodePosition(base, 'card:c1', { x: 55, y: 66 });
+    expect(fitted?.cards[0]!.position).toEqual({ x: 24, y: 60 });
+    expect(fitted?.areas[0]!.position).toEqual({ x: 41, y: 26 });
     expect(applySchemeNodePosition(base, 'st-1', { x: 0, y: 0 })).toBeNull();
   });
 

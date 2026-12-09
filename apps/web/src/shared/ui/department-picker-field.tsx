@@ -45,7 +45,7 @@ export function DepartmentPickerField({
       disabled={disabled}
       className={cn(
         'flex h-8 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-transparent pr-2 pl-2.5 text-left text-sm transition-colors outline-none',
-        'focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30 disabled:cursor-default disabled:opacity-50 dark:bg-input/30 dark:hover:bg-input/50',
+        'focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30 disabled:cursor-default disabled:opacity-50',
       )}
     >
       <Building2 className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden />

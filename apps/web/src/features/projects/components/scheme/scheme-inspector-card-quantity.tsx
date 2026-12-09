@@ -1,11 +1,10 @@
 import type { FolderTreeNode, ProjectSchemeArea, ProjectSchemeCard } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
-import { Switch } from '@nodus/ui/components/switch';
 
 import { useDepartmentsList } from '../../../../shared/api/departments-list.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
-import { PanelField } from '../../../../shared/ui/panel/panel-kit.js';
+import { PanelField, SwitchRow } from '../../../../shared/ui/panel/panel-kit.js';
 import { SchemeSelectField } from './scheme-select-field.js';
 
 type PerPickQuantity = Extract<ProjectSchemeCard['quantity'], { kind: 'per_pick' }>;
@@ -88,7 +87,7 @@ export function SchemeCardQuantityFields({
 
             {perPick.source === 'scheme_areas' && areas.length > 0 ? (
               <>
-                <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-2.5">
+                <div className="flex flex-col gap-1.5 rounded-lg bg-muted/30 p-2.5">
                   <span className="text-xs font-medium text-muted-foreground">
                     {s.cardPickAreasLabel}
                   </span>
@@ -120,7 +119,7 @@ export function SchemeCardQuantityFields({
                     );
                   })}
                 </div>
-                <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-2.5">
+                <div className="flex flex-col gap-1.5 rounded-lg bg-muted/30 p-2.5">
                   <span className="text-xs font-medium text-muted-foreground">
                     {s.cardPickDefaultAreasLabel}
                   </span>
@@ -155,7 +154,7 @@ export function SchemeCardQuantityFields({
             ) : null}
 
             {perPick.source === 'departments' && departments.length > 0 ? (
-              <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-2.5">
+              <div className="flex flex-col gap-1.5 rounded-lg bg-muted/30 p-2.5">
                 <span className="text-xs font-medium text-muted-foreground">
                   {s.cardPickDepartmentsLabel}
                 </span>
@@ -196,33 +195,26 @@ export function SchemeCardQuantityFields({
               />
             ) : null}
 
-            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs">
-              <span className="text-foreground">{s.cardUntilClosedLabel}</span>
-              <Switch
+            <div className="flex flex-col gap-3 pt-1">
+              <SwitchRow
+                title={s.cardUntilClosedLabel}
                 checked={Boolean(perPick.untilClosed)}
                 disabled={disabled}
-                aria-label={s.cardUntilClosedLabel}
-                onCheckedChange={(untilClosed) => patchPerPick({ untilClosed })}
+                onChange={(untilClosed) => patchPerPick({ untilClosed })}
               />
-            </label>
-            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs">
-              <span className="text-foreground">{s.cardAssignToPickedLabel}</span>
-              <Switch
+              <SwitchRow
+                title={s.cardAssignToPickedLabel}
                 checked={perPick.assignToPicked !== false}
                 disabled={disabled}
-                aria-label={s.cardAssignToPickedLabel}
-                onCheckedChange={(assignToPicked) => patchPerPick({ assignToPicked })}
+                onChange={(assignToPicked) => patchPerPick({ assignToPicked })}
               />
-            </label>
-            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs">
-              <span className="text-foreground">{s.cardReusePreviousLabel}</span>
-              <Switch
+              <SwitchRow
+                title={s.cardReusePreviousLabel}
                 checked={Boolean(perPick.reusePreviousOnRepeat)}
                 disabled={disabled}
-                aria-label={s.cardReusePreviousLabel}
-                onCheckedChange={(reusePreviousOnRepeat) => patchPerPick({ reusePreviousOnRepeat })}
+                onChange={(reusePreviousOnRepeat) => patchPerPick({ reusePreviousOnRepeat })}
               />
-            </label>
+            </div>
           </>
         ) : null}
       </div>

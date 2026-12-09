@@ -36,27 +36,28 @@ vi.mock('./folder-tree-node-inspector.js', () => ({
     onRemove,
     onClose,
   }: {
-    node: FolderTreeNode;
+    node: FolderTreeNode | null;
     readOnly: boolean;
     onPatch: (patch: Partial<FolderTreeNode>) => void;
     onRemove: () => void;
     onClose: () => void;
-  }) => (
-    <div data-testid="inspector" data-node-id={node.id} data-readonly={String(readOnly)}>
-      <button type="button" onClick={() => onPatch({ mode: 'list_values' })}>
-        set-invalid-list
-      </button>
-      <button type="button" onClick={() => onPatch({ name: 'Обновлённая' })}>
-        patch-name
-      </button>
-      <button type="button" onClick={onRemove}>
-        remove-node
-      </button>
-      <button type="button" onClick={onClose}>
-        close-inspector
-      </button>
-    </div>
-  ),
+  }) =>
+    node ? (
+      <div data-testid="inspector" data-node-id={node.id} data-readonly={String(readOnly)}>
+        <button type="button" onClick={() => onPatch({ mode: 'list_values' })}>
+          set-invalid-list
+        </button>
+        <button type="button" onClick={() => onPatch({ name: 'Обновлённая' })}>
+          patch-name
+        </button>
+        <button type="button" onClick={onRemove}>
+          remove-node
+        </button>
+        <button type="button" onClick={onClose}>
+          close-inspector
+        </button>
+      </div>
+    ) : null,
 }));
 
 import { FolderTreeBuilder } from './folder-tree-builder.js';
@@ -158,8 +159,8 @@ describe('FolderTreeBuilder (#468)', () => {
     expect(screen.getByTestId('inspector')).toBeTruthy();
     expect(screen.getByText(t.lawActiveBadge)).toBeTruthy();
 
-    // Добавление дочернего узла через AddChildPopover
-    fireEvent.click(screen.getByRole('button', { name: t.addChild }));
+    // Добавление дочернего узла через AddChildPopover (последняя кнопка «Добавить внутрь» — в строке дерева)
+    fireEvent.click(screen.getAllByRole('button', { name: t.addChild }).at(-1)!);
     const childPick = screen.getAllByRole('button', { name: 'Комплект' }).at(-1)!;
     fireEvent.click(childPick);
     expect(screen.getAllByTestId('inspector')[0]?.getAttribute('data-node-id')).toBeTruthy();
@@ -178,26 +179,25 @@ describe('FolderTreeBuilder (#468)', () => {
     const r2 = makeNode({ id: 'r2', name: 'Корпус 2', sortOrder: 1 });
     render(<FolderTreeBuilder type={makeType('pt-1', [r1, r2])} kinds={KINDS} canSetup />);
 
-    // Перетаскиваем вид из палитры в корневую область (dropTarget __root__)
-    const paletteBtn = screen.getAllByTitle(t.addToRoot)[1]!;
+    // Перетаскиваем вид из палитры в корневую область
+    const paletteRow = screen.getAllByTitle(t.addToRoot)[1]!.closest('div[draggable="true"]')!;
     const kindDt = createDataTransfer();
-    fireEvent.dragStart(paletteBtn, { dataTransfer: kindDt });
+    fireEvent.dragStart(paletteRow, { dataTransfer: kindDt });
     const rootZone = screen.getByText('Корпус 1').closest('.overflow-y-auto')!;
     fireEvent.dragOver(rootZone, { dataTransfer: kindDt });
     fireEvent.dragLeave(rootZone);
     fireEvent.drop(rootZone, { dataTransfer: kindDt });
     expect(screen.getAllByText('Комплект')).toHaveLength(2);
 
-    // Перетаскиваем узел r2 внутрь узла r1
+    // Перетаскиваем узел r2 внутрь узла r1 (центр строки: placement='inside')
     const r2El = screen.getByText('Корпус 2').closest('div[draggable="true"]')!;
     const r1El = screen.getByText('Корпус 1').closest('div[draggable="true"]')!;
     const nodeDt = createDataTransfer();
     fireEvent.dragStart(r2El, { dataTransfer: nodeDt });
-    fireEvent.dragOver(r1El, { dataTransfer: nodeDt });
-    fireEvent.dragLeave(r1El);
-    fireEvent.drop(r1El, { dataTransfer: nodeDt });
-    // После переноса у r2 отступ depth=1 (16px)
-    expect((r2El as HTMLElement).style.marginLeft).toBe('16px');
+    fireEvent.dragOver(r1El, { dataTransfer: nodeDt, clientY: 0.5 });
+    fireEvent.drop(r1El, { dataTransfer: nodeDt, clientY: 0.5 });
+    // После переноса у r2 отступ depth=1 (20px)
+    expect((r2El as HTMLElement).style.paddingLeft).toBe('20px');
   });
 
   it('показывает ошибки дерева, блокирует сохранение и отрабатывает патч/удаление/закрытие инспектора', () => {

@@ -1,4 +1,4 @@
-import { X } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import type {
   FolderTreeNode,
   NodeKind,
@@ -11,10 +11,15 @@ import type {
   WorkflowDocument,
 } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
-import { Switch } from '@nodus/ui/components/switch';
 
-import { PanelField } from '../../../../shared/ui/panel/panel-kit.js';
+import {
+  PanelDanger,
+  PanelField,
+  PanelNote,
+  SwitchRow,
+} from '../../../../shared/ui/panel/panel-kit.js';
+import { SidePanel } from '../../../../shared/ui/panel/side-panel.js';
+import { deleteSchemeAreas } from './scheme-area-geometry.js';
 import { SchemeSimpleConditionField } from './scheme-condition-field.js';
 import { SchemeCardInspector } from './scheme-inspector-card.js';
 import { SchemeEdgeInspector } from './scheme-inspector-edge.js';
@@ -29,8 +34,10 @@ export function SchemeAreaOrMilestoneInspector({
   milestone,
   readOnly,
   canToggleMilestoneAuto = false,
+  areaHasProtectedCards = false,
   onToggleAreaCollapse,
   onChangeAreaCondition,
+  onDeleteArea,
   onToggleMilestoneAuto,
   onClose,
 }: {
@@ -41,8 +48,11 @@ export function SchemeAreaOrMilestoneInspector({
   readOnly: boolean;
   /** Разрешено ли редактировать `autoApply` вехи на этом переходе. */
   canToggleMilestoneAuto?: boolean;
+  /** Есть ли в области уже сработавшие карточки (тогда область удалять нельзя). */
+  areaHasProtectedCards?: boolean;
   onToggleAreaCollapse?: () => void;
   onChangeAreaCondition?: (condition: StepCondition | null) => void;
+  onDeleteArea?: () => void;
   onToggleMilestoneAuto?: (autoApply: boolean) => void;
   onClose: () => void;
 }) {
@@ -52,60 +62,47 @@ export function SchemeAreaOrMilestoneInspector({
     : '';
 
   return (
-    <aside className="flex h-full w-[340px] shrink-0 flex-col overflow-x-hidden border-l border-border bg-muted/20">
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-4">
-        <span className="text-sm font-semibold text-foreground">
-          {area ? s.areaLabel : s.milestoneLabel}
-        </span>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={ui.common.close}
-          onClick={onClose}
-        >
-          <X className="size-4" strokeWidth={1.75} />
-        </Button>
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
-        {area ? (
-          <>
-            <PanelField label={s.areaLabel}>
-              <p className="text-sm font-medium text-foreground">{treeName}</p>
-            </PanelField>
-            <SchemeSimpleConditionField
-              condition={area.condition}
-              disabled={readOnly}
-              onChange={(cond) => onChangeAreaCondition?.(cond)}
-            />
-            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
-              <span className="text-sm text-foreground">{s.collapseArea}</span>
-              <Switch
-                checked={area.collapsed}
-                disabled={readOnly}
-                aria-label={s.collapseArea}
-                onCheckedChange={() => onToggleAreaCollapse?.()}
-              />
-            </label>
-          </>
-        ) : transition ? (
-          <>
-            <PanelField label={s.milestoneLabel}>
-              <p className="text-sm font-medium text-foreground">{transition.name}</p>
-            </PanelField>
-            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
-              <span className="text-sm text-foreground">{s.milestoneAutoApply}</span>
-              <Switch
-                checked={Boolean(milestone?.autoApply)}
-                disabled={readOnly || !canToggleMilestoneAuto}
-                aria-label={s.milestoneAutoApply}
-                onCheckedChange={(next) => onToggleMilestoneAuto?.(next)}
-              />
-            </label>
-          </>
-        ) : null}
-      </div>
-    </aside>
+    <SidePanel open title={area ? s.areaLabel : s.milestoneLabel} onClose={onClose}>
+      {area ? (
+        <>
+          <PanelField label={s.areaLabel}>
+            <p className="text-sm font-medium text-foreground">{treeName}</p>
+          </PanelField>
+          <SchemeSimpleConditionField
+            condition={area.condition}
+            disabled={readOnly}
+            onChange={(cond) => onChangeAreaCondition?.(cond)}
+          />
+          <SwitchRow
+            title={s.collapseArea}
+            checked={area.collapsed}
+            disabled={readOnly}
+            onChange={() => onToggleAreaCollapse?.()}
+          />
+          {!readOnly && onDeleteArea ? (
+            areaHasProtectedCards ? (
+              <PanelNote>{s.areaHasProtectedCards}</PanelNote>
+            ) : (
+              <PanelDanger icon={Trash2} onClick={onDeleteArea}>
+                {s.deleteArea}
+              </PanelDanger>
+            )
+          ) : null}
+        </>
+      ) : transition ? (
+        <>
+          <PanelField label={s.milestoneLabel}>
+            <p className="text-sm font-medium text-foreground">{transition.name}</p>
+          </PanelField>
+          <SwitchRow
+            title={s.milestoneAutoApply}
+            checked={Boolean(milestone?.autoApply)}
+            disabled={readOnly || !canToggleMilestoneAuto}
+            onChange={(next) => onToggleMilestoneAuto?.(next)}
+          />
+        </>
+      ) : null}
+    </SidePanel>
   );
 }
 
@@ -248,6 +245,10 @@ export function SchemeInspectorHost({
       toStage?.systemState !== 'closed' &&
       !toStage?.resultIssued);
 
+  const areaHasProtectedCards = area
+    ? scheme.cards.some((c) => c.areaId === area.id && firedCardIds.includes(c.id))
+    : false;
+
   return (
     <SchemeAreaOrMilestoneInspector
       area={area}
@@ -260,6 +261,7 @@ export function SchemeInspectorHost({
       }
       readOnly={readOnly}
       canToggleMilestoneAuto={canToggleMilestoneAuto}
+      areaHasProtectedCards={areaHasProtectedCards}
       onToggleAreaCollapse={area ? () => onToggleCollapseArea(area.id) : undefined}
       onChangeAreaCondition={
         area
@@ -268,6 +270,15 @@ export function SchemeInspectorHost({
                 ...scheme,
                 areas: scheme.areas.map((a) => (a.id === area.id ? { ...a, condition } : a)),
               })
+          : undefined
+      }
+      onDeleteArea={
+        area
+          ? () => {
+              if (areaHasProtectedCards) return;
+              onChange(deleteSchemeAreas(scheme, new Set([area.id])));
+              onClose();
+            }
           : undefined
       }
       onToggleMilestoneAuto={

@@ -27,12 +27,15 @@ export interface RouteBarHosts {
  */
 
 /** Ступени ширины бара — литералами (сканер Tailwind не соберёт класс из
- *  конкатенации), контейнер задаёт рама. С короткими вкладками полные подписи
- *  «+ Добавить статус» и «⇄ Добавить переход» свободно помещаются от 860px;
- *  ниже — сжимаются в знаки «+» и «⇄», чтобы текст не обрезался. */
+ *  конкатенации), контейнер задаёт рама. При 2 инструментах полные подписи
+ *  свободно помещаются от 860px; когда добавлены инструменты слоя схемы
+ *  (5 кнопок рядом с 6 вкладками), подписи раскрываются только от 1520px,
+ *  чтобы главные вкладки рамы оставались полностью видимыми. */
 const TOOL_CLASS = 'gap-1 pr-1.5 @min-[860px]:pr-2 @max-[860px]:px-2';
+const COMPACT_TOOL_CLASS = 'gap-1 px-2 @min-[1520px]:pr-2.5';
 /** Полная подпись — на ширине, где текст свободно помещается рядом с вкладками. */
 const FULL_LABEL = 'hidden @min-[860px]:inline';
+const COMPACT_FULL_LABEL = 'hidden @min-[1520px]:inline';
 /** Единственная иконка инструмента: 14px на всех ступенях (не дублируется в DOM). */
 const TOOL_ICON = 'size-3.5 shrink-0';
 
@@ -44,27 +47,38 @@ const TOOL_ICON = 'size-3.5 shrink-0';
 function toolButton({
   label,
   icon,
+  compact = false,
   props = {},
 }: {
   /** Полное название — доступное имя и `title` на всех ступенях. */
   label: string;
   /** Единственная иконка кнопки — одна и та же на узкой и широкой ступенях. */
   icon: React.ReactNode;
+  /** Схлопывать подпись до 1520px, когда в баре много вкладок и инструментов. */
+  compact?: boolean;
   props?: { onClick?: () => void };
 }) {
   return (
-    <Button variant="ghost" aria-label={label} title={label} className={TOOL_CLASS} {...props}>
+    <Button
+      variant="ghost"
+      aria-label={label}
+      title={label}
+      className={compact ? COMPACT_TOOL_CLASS : TOOL_CLASS}
+      {...props}
+    >
       {icon}
-      <span className={FULL_LABEL}>{label}</span>
+      <span className={compact ? COMPACT_FULL_LABEL : FULL_LABEL}>{label}</span>
     </Button>
   );
 }
 
 /** Инструменты добавления — сразу за вкладками; только с правом управления. */
 function RouteBarTools({
+  compact = false,
   onAddStage,
   addTransition,
 }: {
+  compact?: boolean;
   onAddStage: () => void;
   /** Кнопка-поповер «Добавить переход»: бар рисует кнопку, редактор оборачивает. */
   addTransition: (trigger: React.ReactNode) => React.ReactNode;
@@ -74,6 +88,7 @@ function RouteBarTools({
       {toolButton({
         label: ui.automation.addStage,
         icon: <Plus className={TOOL_ICON} />,
+        compact,
         props: { onClick: onAddStage },
       })}
       {addTransition(
@@ -81,6 +96,7 @@ function RouteBarTools({
           label: ui.automation.addTransitionLabel,
           // Знак отличает инструменты: «+» — новый статус, «⇄» — переход.
           icon: <ArrowRightLeft className={TOOL_ICON} />,
+          compact,
         }),
       )}
     </>
@@ -126,7 +142,11 @@ export function RouteBarPortals({
       {hosts.tools && canManage
         ? createPortal(
             <>
-              <RouteBarTools onAddStage={onAddStage} addTransition={addTransition} />
+              <RouteBarTools
+                compact={Boolean(extraTools)}
+                onAddStage={onAddStage}
+                addTransition={addTransition}
+              />
               {extraTools}
             </>,
             hosts.tools,

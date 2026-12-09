@@ -10,6 +10,8 @@ import {
   type ProjectSchemeDocument,
   type ProjectSchemeUsageResponse,
   type SchemeTaskTypeFacts,
+  type StageColor,
+  type TaskSystemState,
   type UpdateProjectInstanceSchemeBody,
 } from '@nodus/contracts';
 import { toast } from 'sonner';
@@ -93,16 +95,27 @@ export function useProcessTypeUsage(typeId: string | null | undefined, enabled =
   });
 }
 
+/** Краткое описание статуса маршрута типа задачи для раскрытия на карточке схемы. */
+export interface SchemeTaskStageSummary {
+  id: string;
+  name: string;
+  color: StageColor;
+  systemState: TaskSystemState;
+}
+
 /**
- * Собирает карту фактов о типах задач (`SchemeTaskTypeFacts`) для живой проверки
- * схемы на клиенте (`checkProjectScheme`, #38 п.18): подгружает маршруты типов задач,
- * участвующих в карточках схемы, и сообщает `loading`, пока маршруты не загрузились.
+ * Собирает карту фактов о типах задач (`SchemeTaskTypeFacts`) и карту статусов их маршрутов
+ * (`stagesByTypeId`) для живой проверки и раскрытия статусов на карточках схемы (#38 п.18).
  */
 export function useSchemeTaskTypeFacts(
   processTypes: readonly ProcessType[],
   scheme: ProjectSchemeDocument,
   projectTypeId?: string | null,
-): { facts: Map<string, SchemeTaskTypeFacts>; loading: boolean } {
+): {
+  facts: Map<string, SchemeTaskTypeFacts>;
+  stagesByTypeId: Map<string, readonly SchemeTaskStageSummary[]>;
+  loading: boolean;
+} {
   const activeTaskTypes = useMemo(
     () => processTypes.filter((t) => t.category === 'task' && t.archivedAt === null),
     [processTypes],
@@ -125,28 +138,39 @@ export function useSchemeTaskTypeFacts(
     .map((q) => `${q.dataUpdatedAt}:${q.data?.version ?? 0}`)
     .join('|');
 
-  const facts = useMemo(() => {
+  const { facts, stagesByTypeId } = useMemo(() => {
     const wfById = new Map<string, (typeof workflowQueries)[number]['data']>();
     usedWorkflowIds.forEach((wfId, idx) => {
       wfById.set(wfId, workflowQueries[idx]?.data);
     });
-    const map = new Map<string, SchemeTaskTypeFacts>();
+    const nextFacts = new Map<string, SchemeTaskTypeFacts>();
+    const nextStages = new Map<string, readonly SchemeTaskStageSummary[]>();
     for (const t of activeTaskTypes) {
       const doc = wfById.get(t.workflowId)?.document;
-      map.set(t.id, {
+      const stages = doc?.stages ?? [];
+      nextFacts.set(t.id, {
         id: t.id,
         allowedInProjectType: projectTypeId
           ? typeAllowedInProjectType(t.config.creation, projectTypeId)
           : true,
         folderKindId: t.config.creation.folderKindId,
-        stageIds: new Set((doc?.stages ?? []).map((st) => st.id)),
+        stageIds: new Set(stages.map((st) => st.id)),
         transitionIds: new Set((doc?.transitions ?? []).map((tr) => tr.id)),
         actionIds: new Set((doc?.actions ?? []).map((a) => a.id)),
       });
+      nextStages.set(
+        t.id,
+        stages.map((st) => ({
+          id: st.id,
+          name: st.name,
+          color: st.color,
+          systemState: st.systemState,
+        })),
+      );
     }
-    return map;
+    return { facts: nextFacts, stagesByTypeId: nextStages };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- пересчитываем только при реальной смене загруженных маршрутов
   }, [activeTaskTypes, projectTypeId, usedWorkflowIds, wfStamp]);
 
-  return { facts, loading };
+  return { facts, stagesByTypeId, loading };
 }

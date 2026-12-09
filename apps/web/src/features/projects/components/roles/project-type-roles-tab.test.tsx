@@ -72,11 +72,11 @@ function renderWithQuery(node: React.ReactElement) {
 const dummyType = { id: 'pt-1', name: 'Договор' } as ProjectType;
 
 describe('ProjectTypeRolesTab и диалоги ролей (#38 п.13)', () => {
-  it('показывает встроенные роли, пустое состояние без дубля подсказки и открывает диалог создания', () => {
+  it('показывает встроенные роли, пустое состояние без лишнего текста и открывает диалог создания', () => {
     renderWithQuery(<ProjectTypeRolesTab type={dummyType} canSetup />);
 
     expect(screen.getByText(ui.projectScheme.roles.builtinManager)).toBeTruthy();
-    expect(screen.getAllByText(ui.projectScheme.roles.emptyHint)).toHaveLength(1);
+    expect(screen.getByText(ui.projectScheme.roles.emptyTitle)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: ui.projectScheme.roles.addRole }));
     expect(screen.getByText(ui.projectScheme.roles.newRole)).toBeTruthy();

@@ -247,11 +247,16 @@ describe('ProjectSchemeEditor — покрытие веток', () => {
       ),
     );
     expect(onChange).toHaveBeenLastCalledWith(
-      expect.objectContaining({ cards: [expect.objectContaining({ position: { x: 45, y: 77 } })] }),
+      expect.objectContaining({ cards: [expect.objectContaining({ position: { x: 24, y: 60 } })] }),
     );
 
-    // Двойной клик открывает тип задачи; клики по области/ребру/панели управляют инспектором.
-    lastCanvasProps?.onNodeDoubleClick?.({} as React.MouseEvent, { id: 'card:c1' } as Node);
+    // Первый двойной клик по карточке внутри области включает правку области, второй открывает тип задачи.
+    act(() =>
+      lastCanvasProps?.onNodeDoubleClick?.({} as React.MouseEvent, { id: 'card:c1' } as Node),
+    );
+    act(() =>
+      lastCanvasProps?.onNodeDoubleClick?.({} as React.MouseEvent, { id: 'card:c1' } as Node),
+    );
     expect(openCardMock).toHaveBeenCalledWith({ kind: 'process-type', id: 'tt-1' });
     act(() =>
       lastCanvasProps?.onNodeClick?.({} as React.MouseEvent, { id: 'area:area-1' } as Node),

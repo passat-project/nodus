@@ -11,12 +11,14 @@ import {
 import { Button } from '@nodus/ui/components/button';
 
 import { canToggleMilestoneAutoForTransition } from './scheme-connect-helpers.js';
+import { SchemeContextMenuHost, type SchemeContextMenuState } from './scheme-context-menu.js';
 import { SchemeInspectorHost, type SchemeSelection } from './scheme-inspector-area.js';
 import { toggleSchemeMilestoneAuto } from './scheme-layer-helpers.js';
 import { SchemeMilestoneSection } from './scheme-milestone-section.js';
 
-const TOOL_CLASS = 'gap-1 pr-1.5 @min-[1040px]:pr-2 @max-[1040px]:px-2';
-const FULL_LABEL = 'hidden @min-[1040px]:inline';
+/** Кнопки слоя схемы схлопываются в иконки до 1520px, чтобы 6 главных вкладок рамы не обрезались. */
+const TOOL_CLASS = 'gap-1 px-2 @min-[1520px]:pr-2.5';
+const FULL_LABEL = 'hidden @min-[1520px]:inline';
 const TOOL_ICON = 'size-3.5 shrink-0';
 
 /** Инструменты схемы проекта (`+ Карточка`, `+ Связь`, `Области`) в едином баре рамы (ADR-0065 п. 4). */
@@ -118,9 +120,11 @@ export function renderSchemeTransitionMilestone(params: {
   );
 }
 
-/** Правый инспектор выбранного элемента слоя схемы проекта (область/карточка/связь). */
+/** Правый инспектор и контекстное меню ПКМ для слоя схемы проекта. */
 export function SchemeLayerInspector({
   selected,
+  contextMenu,
+  editingAreaId,
   scheme,
   workflow,
   folderTree,
@@ -129,12 +133,20 @@ export function SchemeLayerInspector({
   roles,
   readOnly,
   canManageWorkflow,
+  completedCardIds = [],
+  firedCardIds = [],
+  firedEdgeIds = [],
+  protectedAreaIds,
   onChange,
   onToggleCollapseArea,
+  onToggleEditArea,
   onOpenTaskType,
   onClose,
+  onCloseMenu,
 }: {
   selected: SchemeSelection;
+  contextMenu?: SchemeContextMenuState | null;
+  editingAreaId?: string | null;
   scheme: ProjectSchemeDocument;
   workflow: WorkflowDocument | null;
   folderTree?: readonly FolderTreeNode[] | null;
@@ -143,30 +155,56 @@ export function SchemeLayerInspector({
   roles: readonly ProjectTypeRole[];
   readOnly: boolean;
   canManageWorkflow: boolean;
+  completedCardIds?: readonly string[];
+  firedCardIds?: readonly string[];
+  firedEdgeIds?: readonly string[];
+  protectedAreaIds?: ReadonlySet<string>;
   onChange: (next: ProjectSchemeDocument) => void;
   onToggleCollapseArea: (areaId: string) => void;
+  onToggleEditArea?: (areaId: string) => void;
   onOpenTaskType: (typeId: string) => void;
   onClose: () => void;
+  onCloseMenu?: () => void;
 }) {
-  if (!selected) return null;
+  if (!selected && !contextMenu) return null;
   return (
-    <SchemeInspectorHost
-      selected={selected}
-      scheme={scheme}
-      workflow={workflow}
-      folderTree={folderTree}
-      nodeKinds={nodeKinds}
-      processTypes={processTypes}
-      roles={roles}
-      readOnly={readOnly}
-      canManageWorkflow={canManageWorkflow}
-      completedCardIds={[]}
-      firedCardIds={[]}
-      firedEdgeIds={[]}
-      onChange={onChange}
-      onToggleCollapseArea={onToggleCollapseArea}
-      onOpenTaskType={onOpenTaskType}
-      onClose={onClose}
-    />
+    <>
+      <SchemeInspectorHost
+        selected={selected}
+        scheme={scheme}
+        workflow={workflow}
+        folderTree={folderTree}
+        nodeKinds={nodeKinds}
+        processTypes={processTypes}
+        roles={roles}
+        readOnly={readOnly}
+        canManageWorkflow={canManageWorkflow}
+        completedCardIds={completedCardIds}
+        firedCardIds={firedCardIds}
+        firedEdgeIds={firedEdgeIds}
+        onChange={onChange}
+        onToggleCollapseArea={onToggleCollapseArea}
+        onOpenTaskType={onOpenTaskType}
+        onClose={onClose}
+      />
+      {contextMenu && onToggleEditArea && onCloseMenu ? (
+        <SchemeContextMenuHost
+          menu={contextMenu}
+          scheme={scheme}
+          editingAreaId={editingAreaId ?? null}
+          protectedAreaIds={protectedAreaIds}
+          firedCardIds={firedCardIds}
+          firedEdgeIds={firedEdgeIds}
+          readOnly={readOnly}
+          canManageWorkflow={canManageWorkflow}
+          onChange={onChange}
+          onToggleCollapseArea={onToggleCollapseArea}
+          onToggleEditArea={onToggleEditArea}
+          onOpenTaskType={onOpenTaskType}
+          onCloseSelection={onClose}
+          onClose={onCloseMenu}
+        />
+      ) : null}
+    </>
   );
 }
