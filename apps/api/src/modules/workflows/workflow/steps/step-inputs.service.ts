@@ -16,6 +16,7 @@ import {
   type UserProfileReader,
 } from '../../../../core/ports/user-profile.port.js';
 import {
+  isInteractiveWorkflowStep,
   WORKFLOW_TASK_CREATOR,
   type WorkflowTaskCreator,
 } from '../../../../core/ports/workflow-step-target.port.js';
@@ -91,13 +92,18 @@ export class StepInputs implements WorkflowStepInputsReader {
   ): Promise<WorkflowButtons> {
     if (buttons.transitions.length === 0 && buttons.actions.length === 0) return buttons;
     const subject = await this.adapters.get(entity.kind).subject(tx, entity.id, actor);
-    const source = await this.sourceOf(tx, entity, actor);
-    if (!source) return buttons;
     const loaded = await this.workflows.load(subject.workflowId, tx);
     const stepsById = new Map<string, readonly WorkflowStep[]>([
       ...loaded.transitions.map((transition) => [transition.id, transition.rules.steps] as const),
       ...loaded.actions.map((action) => [action.id, action.rules.steps] as const),
     ]);
+    // Карточки без интерактивных шагов не строят `ConditionEvaluator.runtime` вхолостую (#1109).
+    const hasInteractive = [...buttons.transitions, ...buttons.actions].some((item) =>
+      (stepsById.get(item.id) ?? []).some(isInteractiveWorkflowStep),
+    );
+    if (!hasInteractive) return buttons;
+    const source = await this.sourceOf(tx, entity, actor);
+    if (!source) return buttons;
     const withInputs = async <T extends { id: string }>(item: T) => {
       const stepInputs = await this.stepInputsFor(
         tx,
@@ -121,11 +127,7 @@ export class StepInputs implements WorkflowStepInputsReader {
     actor: WorkflowActor,
     steps: readonly WorkflowStep[],
   ): Promise<StepInputDescriptor[]> {
-    const hasInteractive = steps.some(
-      (step) =>
-        step.kind === 'create_tasks' || (step.kind === 'add_registry_row' && step.form === true),
-    );
-    if (!hasInteractive) return [];
+    if (!steps.some(isInteractiveWorkflowStep)) return [];
     const source = await this.sourceOf(tx, host, actor);
     if (!source) return [];
     return this.stepInputsFor(tx, steps, source, actor, host);

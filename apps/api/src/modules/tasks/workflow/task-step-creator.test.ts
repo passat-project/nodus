@@ -121,6 +121,7 @@ function setup() {
   const profiles = {
     filterActiveUserIds: vi.fn(async (ids: string[]) => ids),
   };
+  const letters = { lock: vi.fn(async () => void 0) };
   const creator = new TaskStepCreator(
     tasks as never,
     checklist as never,
@@ -135,6 +136,7 @@ function setup() {
     customFields as never,
     numbers as never,
     profiles as never,
+    letters as never,
   );
   return {
     creator,
@@ -151,6 +153,7 @@ function setup() {
     customFields,
     numbers,
     profiles,
+    letters,
   };
 }
 
@@ -341,16 +344,12 @@ describe('TaskStepCreator.lockSource (#436)', () => {
     expect(f.tasks.lock).toHaveBeenCalledWith(TX, 't1');
   });
 
-  it('письмо — строка письма под FOR UPDATE', async () => {
-    const execute = vi.fn(async () => 1);
+  it('письмо — порт корреспонденции, без прямого SQL (#1109)', async () => {
     const f = setup();
 
-    await f.creator.lockSource({ $executeRaw: execute } as never, { kind: 'letter', id: 'l1' });
+    await f.creator.lockSource(TX, { kind: 'letter', id: 'l1' });
 
-    const [chunks, id] = execute.mock.calls[0] as unknown as [string[], string];
-    expect(chunks.join('?')).toContain('FROM letters');
-    expect(chunks.join('?')).toContain('FOR UPDATE');
-    expect(id).toBe('l1');
+    expect(f.letters.lock).toHaveBeenCalledWith(TX, 'l1');
     expect(f.tasks.lock).not.toHaveBeenCalled();
   });
 
@@ -367,16 +366,12 @@ describe('TaskStepCreator.lockSource (#436)', () => {
     expect(f.tasks.lock).not.toHaveBeenCalled();
   });
 
-  it('проект — строка projects под FOR UPDATE (#856)', async () => {
-    const execute = vi.fn(async () => 1);
+  it('проект — порт PROJECT_READER.lockProject, без прямого SQL (#1109)', async () => {
     const f = setup();
 
-    await f.creator.lockSource({ $executeRaw: execute } as never, { kind: 'project', id: 'p1' });
+    await f.creator.lockSource(TX, { kind: 'project', id: 'p1' });
 
-    const [chunks, id] = execute.mock.calls[0] as unknown as [string[], string];
-    expect(chunks.join('?')).toContain('FROM projects');
-    expect(chunks.join('?')).toContain('FOR UPDATE');
-    expect(id).toBe('p1');
+    expect(f.projects.lockProject).toHaveBeenCalledWith(TX, 'p1');
     expect(f.tasks.lock).not.toHaveBeenCalled();
   });
 });

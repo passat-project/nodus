@@ -21,21 +21,11 @@ const MANAGER_ID = '60000000-0000-4000-8000-000000000001';
 const OTHER_ID = '60000000-0000-4000-8000-000000000002';
 const ADMIN_ID = '60000000-0000-4000-8000-000000000003';
 
-const managerUser = {
-  id: MANAGER_ID,
-  displayName: 'Руководитель',
-  permissions: [],
-} as unknown as AuthUser;
-const otherUser = {
-  id: OTHER_ID,
-  displayName: 'Сотрудник',
-  permissions: [],
-} as unknown as AuthUser;
-const adminUser = {
-  id: ADMIN_ID,
-  displayName: 'Администратор',
-  permissions: [Permission.PROJECT_MANAGE],
-} as unknown as AuthUser;
+const userOf = (id: string, displayName: string, permissions: Permission[] = []) =>
+  ({ id, displayName, permissions }) as unknown as AuthUser;
+const managerUser = userOf(MANAGER_ID, 'Руководитель');
+const otherUser = userOf(OTHER_ID, 'Сотрудник');
+const adminUser = userOf(ADMIN_ID, 'Администратор', [Permission.PROJECT_MANAGE]);
 
 function makeKind(overrides: Partial<FolderActionDef> = {}): NodeKind {
   return {
@@ -118,9 +108,9 @@ function setup(kind: NodeKind = makeKind()) {
     })),
   };
   const roles = { effectiveRoleIds: vi.fn(async () => []) };
-
+  const runTx = (fn: (tx: unknown) => unknown) => fn({});
   const service = new FolderActionsService(
-    { run: (fn: (tx: unknown) => unknown) => fn({}) } as never,
+    { run: runTx, runRetryable: runTx } as never,
     eventBus as never,
     projects as never,
     projectsRepo as never,
@@ -133,15 +123,7 @@ function setup(kind: NodeKind = makeKind()) {
     workflowBridge as never,
     roles as never,
   );
-  return {
-    service,
-    eventBus,
-    projects,
-    projectsRepo,
-    writer,
-    indicatorRecalc,
-    workflowBridge,
-  };
+  return { service, eventBus, projects, projectsRepo, writer, indicatorRecalc, workflowBridge };
 }
 
 describe('FolderActionsService (#865, security & execution)', () => {
@@ -248,20 +230,16 @@ describe('FolderActionsService (#865, security & execution)', () => {
     const { service, projectsRepo, workflowBridge, eventBus } = setup(
       makeKind({ form: { enabled: true, fields: [], comment: 'optional' } }),
     );
-    projectsRepo.findById.mockResolvedValueOnce({
+    const archived = {
       id: PROJECT_ID,
       managerId: MANAGER_ID,
       visibility: 'open',
       status: 'archived',
-    });
+    };
+    projectsRepo.findById.mockResolvedValueOnce(archived);
     expect(await service.available(managerUser, PROJECT_ID, NODE_ID)).toEqual({ actions: [] });
 
-    projectsRepo.findById.mockResolvedValueOnce({
-      id: PROJECT_ID,
-      managerId: MANAGER_ID,
-      visibility: 'open',
-      status: 'archived',
-    });
+    projectsRepo.findById.mockResolvedValueOnce(archived);
     await expect(
       service.execute(managerUser, PROJECT_ID, NODE_ID, ACTION_ID, {}),
     ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
@@ -287,5 +265,54 @@ describe('FolderActionsService (#865, security & execution)', () => {
       }),
       expect.anything(),
     );
+  });
+
+  it('form.steps: неизвестный или не-интерактивный шаг отклоняется 422, интерактивный проходит (#1109)', async () => {
+    const notifyStep = {
+      kind: 'notify' as const,
+      id: 'notify-1',
+      condition: null,
+      recipients: [{ kind: 'project_role' as const, role: 'manager' as const }],
+      text: { kind: 'text' as const, text: 'Готово' },
+    };
+    const createStep = {
+      kind: 'create_tasks' as const,
+      id: 'create-1',
+      condition: null,
+      templateId: '',
+      place: { kind: 'same_folder' as const },
+      mode: { kind: 'single' as const },
+      untilClosed: true,
+      form: false,
+    };
+    const { service, workflowBridge } = setup(
+      makeKind({
+        form: { enabled: false, fields: [], comment: 'hidden' },
+        rules: {
+          deciders: [{ kind: 'project_role', role: 'manager' }],
+          conditions: [],
+          validators: [],
+          steps: [notifyStep, createStep],
+        },
+      }),
+    );
+
+    await expect(
+      service.execute(managerUser, PROJECT_ID, NODE_ID, ACTION_ID, {
+        form: { steps: { 'notify-1': {}, ghost: {} } },
+      }),
+    ).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
+      httpStatus: 422,
+      details: { actionId: ACTION_ID, missing: [], unexpected: ['steps.notify-1', 'steps.ghost'] },
+    });
+    expect(workflowBridge.runNodeActionSteps).not.toHaveBeenCalled();
+
+    await expect(
+      service.execute(managerUser, PROJECT_ID, NODE_ID, ACTION_ID, {
+        form: { steps: { 'create-1': {} } },
+      }),
+    ).resolves.toMatchObject({ adminBypass: false });
+    expect(workflowBridge.runNodeActionSteps).toHaveBeenCalledTimes(1);
   });
 });

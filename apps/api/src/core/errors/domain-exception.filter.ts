@@ -12,6 +12,7 @@ import { ZodError } from 'zod';
 import { ErrorCode, type ApiErrorResponse } from '@nodus/contracts';
 
 import { Prisma } from '../../generated/prisma/client.js';
+import { isRetryableTransactionError } from '../database/transaction-runner.js';
 import { DomainException } from './domain-exception.js';
 
 /** Единый текст 5xx наружу: реальные детали — только в лог (api-conventions, I7; #538). */
@@ -325,6 +326,20 @@ export class DomainExceptionFilter implements ExceptionFilter {
     traceId: string,
   ): { status: number; body: ApiErrorResponse } {
     this.logger.warn({ traceId, prismaCode: exception.code }, exception.message);
+    // Конфликт сериализации / deadlock: Prisma P2034 (OPS-06) и raw SQL P2010 (@prisma/adapter-pg, #1109).
+    if (
+      exception.code === 'P2034' ||
+      (exception.code === 'P2010' && isRetryableTransactionError(exception))
+    ) {
+      return {
+        status: HttpStatus.CONFLICT,
+        body: {
+          code: ErrorCode.CONFLICT,
+          message: 'Concurrent update conflict, please retry',
+          traceId,
+        },
+      };
+    }
     switch (exception.code) {
       case 'P2002': // уникальное ограничение
         return {
@@ -365,15 +380,6 @@ export class DomainExceptionFilter implements ExceptionFilter {
           body: {
             code: ErrorCode.INTERNAL_ERROR,
             message: 'Service temporarily unavailable',
-            traceId,
-          },
-        };
-      case 'P2034': // конфликт сериализации / deadlock транзакции (OPS-06)
-        return {
-          status: HttpStatus.CONFLICT,
-          body: {
-            code: ErrorCode.CONFLICT,
-            message: 'Concurrent update conflict, please retry',
             traceId,
           },
         };

@@ -199,4 +199,33 @@ describe('DomainExceptionFilter', () => {
       expect(send).toHaveBeenCalledWith(expect.objectContaining({ code: apiCode }));
     }
   });
+
+  it('Prisma 7 P2010 с deadlock/serialization (40P01/40001) → 409 CONFLICT, прочие P2010 → 500 (#1109)', () => {
+    const { filter, logger } = createFilter();
+    for (const cause of [
+      { originalCode: '40P01', kind: 'TransactionWriteConflict' },
+      { originalCode: '40001', kind: 'QueryInterpretationError' },
+    ]) {
+      const { host, status, send } = createHost();
+      const err = new Prisma.PrismaClientKnownRequestError('raw deadlock', {
+        code: 'P2010',
+        clientVersion: '7.0.0',
+        meta: { driverAdapterError: { cause } },
+      });
+      filter.catch(err, host);
+      expect(status).toHaveBeenCalledWith(409);
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ code: ErrorCode.CONFLICT }));
+    }
+
+    const { host, status, send } = createHost();
+    const otherRaw = new Prisma.PrismaClientKnownRequestError('syntax error', {
+      code: 'P2010',
+      clientVersion: '7.0.0',
+      meta: { driverAdapterError: { cause: { originalCode: '42601' } } },
+    });
+    filter.catch(otherRaw, host);
+    expect(status).toHaveBeenCalledWith(500);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ code: ErrorCode.INTERNAL_ERROR }));
+    expect(logger.error).toHaveBeenCalledOnce();
+  });
 });

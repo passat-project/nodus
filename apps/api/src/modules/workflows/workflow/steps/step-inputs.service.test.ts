@@ -166,6 +166,7 @@ function harness(
   return {
     service,
     workflows,
+    conditions,
     templates,
     picks,
     targets,
@@ -184,6 +185,39 @@ const decorate = (
     actions: [],
   },
 ) => service.decorate(TX, { kind: 'task', id: 'task-1' }, ACTOR, buttons);
+
+describe('StepInputs — цена сборки панели (#1109)', () => {
+  it('субъект и маршрут читаются по одному разу на decorate, без N+1 по кнопкам', async () => {
+    const { service, workflows, conditions } = harness();
+
+    await decorate(service, {
+      transitions: [button, { ...button, id: 'transition-2' }],
+      actions: [],
+    });
+
+    // Один проход на всю панель, а не на каждую кнопку/шаг.
+    expect(workflows.load).toHaveBeenCalledTimes(1);
+    expect(conditions.runtime).toHaveBeenCalledTimes(1);
+  });
+
+  it('без интерактивных шагов ConditionEvaluator.runtime не строится', async () => {
+    const { service, workflows, conditions } = harness({
+      steps: [
+        workflowStepSchema.parse({
+          kind: 'set_fields',
+          target: { subject: { kind: 'self' } },
+          writes: [{ field: 'priority', value: { kind: 'value', value: 'high' } }],
+        }),
+      ],
+    });
+
+    const result = await decorate(service);
+
+    expect(workflows.load).toHaveBeenCalledTimes(1);
+    expect(conditions.runtime).not.toHaveBeenCalled();
+    expect(result.transitions[0]?.stepInputs).toBeUndefined();
+  });
+});
 
 describe('StepInputs — галочки «уже выдано» (#436)', () => {
   it('выданное видимое — с задачей, невидимое — без id и имени, остальное пусто', async () => {

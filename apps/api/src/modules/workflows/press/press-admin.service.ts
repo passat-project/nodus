@@ -66,13 +66,16 @@ export class PressAdminService {
     return this.txRunner.run(async (tx) => this.returnInTx(tx, user, category, recordId, body));
   }
 
+  /** Снятие участников сбора; повтор транзакции на deadlock, т.к. при кворуме запускается `engine.execute` (#1109). */
   excludeEntries(
     user: AuthUser,
     category: PressCategory,
     recordId: string,
     body: PressExcludeBody,
   ): Promise<PressRoundView | null> {
-    return this.txRunner.run(async (tx) => this.excludeInTx(tx, user, category, recordId, body));
+    return this.txRunner.runRetryable(async (tx) =>
+      this.excludeInTx(tx, user, category, recordId, body),
+    );
   }
 
   private async load(

@@ -193,9 +193,10 @@ export class WorkflowEngine implements WorkflowEnginePort {
     );
     // Коллективная кнопка (#434/#448): автоматика её не жмёт (отметки ставят
     // люди, шаг правила или кнопки получает отказ `blocked`), человек —
-    // только через сбор отметок. Проверка — и на выбранной кнопке, и на
-    // исполняемой (ниже): запасная кнопка DnD не проскакивает гвард.
-    exec.assertCollectivePress(picked, subject0, opts);
+    // только через сбор отметок. Явный выбор проверяем сразу; DnD-выбор —
+    // после скоринга, чтобы непройденный гейт коллективной кнопки не мешал
+    // исполнить обычную запасную (#1109).
+    if ('transitionId' in choice) exec.assertCollectivePress(picked, subject0, opts);
     const applied = await exec.applyWindowForm(
       adapter,
       this.subjectWithPermissions.bind(this),
@@ -250,8 +251,10 @@ export class WorkflowEngine implements WorkflowEnginePort {
     const pick = scored.find((s) => s.reasons.length === 0) ?? scored[0]!;
     // Исполняется не всегда выбранная кнопка (#448): запасная кнопка DnD и
     // «Моего плана» проходит те же гварды коллективного нажатия — иначе
-    // автоматика или человек без кворума исполнили бы сбор в обход.
-    if (pick.t.id !== picked.id) exec.assertCollectivePress(pick.t, subject0, opts);
+    // автоматика или человек без кворума исполнили бы сбор в обход. Гвард —
+    // на ФАКТИЧЕСКОЙ кнопке, а не на первой: коллективная с непройденным
+    // гейтом уступает обычной запасной (#1109).
+    exec.assertCollectivePress(pick.t, subject0, opts);
     if (pick.reasons.length > 0) {
       assertGateOverride(
         pick.reasons,

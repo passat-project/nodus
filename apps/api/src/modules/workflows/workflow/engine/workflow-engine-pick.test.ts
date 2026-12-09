@@ -141,6 +141,24 @@ describe('WorkflowEngine — коллективная запасная кноп�
     expect(records.insert).not.toHaveBeenCalled();
   });
 
+  it('первая коллективная с проваленным гейтом уступает обычной запасной (#1109)', async () => {
+    const { engine, adapter } = setup([
+      collective({ id: 'collect', sortOrder: 0, rules: gateFails() }),
+      transition({ id: 'fallback', sortOrder: 1 }),
+    ]);
+
+    const result = await engine.execute(TX, 't1', 'task', USER, CLOSED);
+
+    expect(result.stage.id).toBe(DONE);
+    expect(adapter.applyStage).toHaveBeenCalledWith(
+      TX,
+      't1',
+      expect.objectContaining({ id: DONE }),
+      'bob',
+      expect.objectContaining({ transitionId: 'fallback' }),
+    );
+  });
+
   it('кворум собран: запасную кнопку-сбор исполняет движок', async () => {
     const { engine, adapter } = setup(toClosed());
 
@@ -174,5 +192,81 @@ describe('WorkflowEngine — коллективная запасная кноп�
       'bob',
       expect.objectContaining({ transitionId: 'second' }),
     );
+  });
+
+  it('коллективная с проваленным гейтом + обычная с обязательным окном → 422 (#1109)', async () => {
+    const { engine, adapter, records } = setup([
+      collective({ id: 'collect', sortOrder: 0, rules: gateFails() }),
+      transition({
+        id: 'fallback',
+        sortOrder: 1,
+        form: parseForm({
+          enabled: true,
+          sections: [{ kind: 'comment', label: 'Причина', required: true }],
+        }),
+      }),
+    ]);
+
+    await expect(engine.execute(TX, 't1', 'task', USER, CLOSED)).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
+      details: { transitionId: 'fallback', missing: ['comment'] },
+    });
+    expect(adapter.applyStage).not.toHaveBeenCalled();
+    expect(records.insert).not.toHaveBeenCalled();
+  });
+
+  it('коллективная с пройденным гейтом без кворума + обычная → отказ NOT_ALLOWED без подмены (#1109)', async () => {
+    const { engine, adapter, records } = setup([
+      collective({ id: 'collect', sortOrder: 0 }),
+      transition({ id: 'fallback', sortOrder: 1 }),
+    ]);
+
+    await expect(engine.execute(TX, 't1', 'task', USER, CLOSED)).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED,
+    });
+    expect(adapter.applyStage).not.toHaveBeenCalled();
+    expect(records.insert).not.toHaveBeenCalled();
+  });
+});
+
+describe('WorkflowEngine — валидация form.steps (#1109)', () => {
+  it('отклоняет 422 неизвестный stepId и id не-интерактивного шага (notify)', async () => {
+    const { engine, adapter, records } = setup([
+      transition({
+        id: 'tr-steps',
+        rules: parseRules({
+          conditions: [],
+          validators: [],
+          steps: [
+            {
+              kind: 'notify',
+              id: 'notify-1',
+              recipients: [{ kind: 'record', role: 'assignee' }],
+              text: { kind: 'text', text: 'Уведомление' },
+            },
+          ],
+        }),
+      }),
+    ]);
+
+    await expect(
+      engine.execute(
+        TX,
+        't1',
+        'task',
+        USER,
+        { transitionId: 'tr-steps' },
+        { form: { steps: { 'notify-1': {}, 'missing-step': {} } } },
+      ),
+    ).rejects.toMatchObject({
+      code: ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
+      details: {
+        transitionId: 'tr-steps',
+        missing: [],
+        unexpected: ['steps.notify-1', 'steps.missing-step'],
+      },
+    });
+    expect(adapter.applyStage).not.toHaveBeenCalled();
+    expect(records.insert).not.toHaveBeenCalled();
   });
 });

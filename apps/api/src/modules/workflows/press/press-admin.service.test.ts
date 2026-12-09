@@ -68,15 +68,17 @@ function setup(state = 'pressed') {
   const hosts = { get: vi.fn(() => host), has: vi.fn(() => true) };
   const records = { write: vi.fn(async () => void 0) };
   const engine = { execute: vi.fn(async () => ({ stage: {}, recordId: 'rec' })) };
+  const run = vi.fn(async (fn: (tx: unknown) => unknown) => fn({}));
+  const runRetryable = vi.fn(async (fn: (tx: unknown) => unknown) => fn({}));
   const service = new PressAdminService(
-    { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({})) } as never,
+    { run, runRetryable } as never,
     repo as never,
     rounds as never,
     hosts as never,
     records as never,
     { get: vi.fn(() => engine) } as never,
   );
-  return { service, repo, rounds, host, records, engine, round };
+  return { service, repo, rounds, host, records, engine, round, run, runRetryable };
 }
 
 describe('PressAdminService (#434)', () => {
@@ -167,7 +169,7 @@ describe('PressAdminService (#434)', () => {
   });
 
   it('снятие ждущего при собранном кворуме выполняет переход', async () => {
-    const { service, repo, engine, round } = setup('waiting');
+    const { service, repo, engine, round, runRetryable } = setup('waiting');
     repo.findOpenRound.mockResolvedValue({
       ...round,
       entries: [entry('pressed', 'e1', 'assignee', 0), entry('waiting', 'e2', 'u1', 1)],
@@ -178,6 +180,7 @@ describe('PressAdminService (#434)', () => {
       't1',
       { userIds: ['u1'], reason: 'Уволен' },
     );
+    expect(runRetryable).toHaveBeenCalledTimes(1);
     expect(view).toBeNull();
     expect(repo.completeRound).toHaveBeenCalled();
     expect(engine.execute).toHaveBeenCalledWith(
