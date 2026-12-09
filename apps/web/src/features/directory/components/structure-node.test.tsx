@@ -158,9 +158,14 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(screen.queryByRole('button', { name: ui.employees.departmentActions })).toBeNull();
   });
 
-  it('руководителя нет — подпись-фолбэк', () => {
+  it('руководителя нет — подпись-фолбэк 38px', () => {
     mount({ subject: node('build') });
     expect(screen.getByText(ui.employees.noHead)).toBeTruthy();
+    expect(
+      screen
+        .getAllByTitle(ui.employees.noHead)
+        .some((element) => element.className.includes('size-[38px]')),
+    ).toBe(true);
   });
 
   it('карточка 336px, аватар 38px — текст руководителя на всю ширину (#1287)', () => {
