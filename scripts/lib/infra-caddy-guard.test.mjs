@@ -35,6 +35,50 @@ describe('инфраструктура корпоративного хоста (
     );
   });
 
+  it('infra/nginx/web.conf резолвит nodus_api и nodus_gateway динамически через Docker DNS (#1348)', () => {
+    const conf = read('infra/nginx/web.conf');
+    assert.ok(
+      !conf.includes('proxy_pass http://nodus_api:3001;'),
+      'статический proxy_pass http://nodus_api:3001 кэширует IP и даёт 502 после пересоздания контейнера',
+    );
+    assert.ok(
+      !conf.includes('proxy_pass http://nodus_gateway:3002;'),
+      'статический proxy_pass http://nodus_gateway:3002 кэширует IP и даёт 502 после пересоздания контейнера',
+    );
+
+    const apiBlock = conf.match(/location \/api\/\s*\{[\s\S]*?\n {2}\}/)?.[0] ?? '';
+    assert.ok(
+      apiBlock.includes('resolver 127.0.0.11 valid=10s ipv6=off;'),
+      'в /api/ нужен Docker DNS resolver valid=10s',
+    );
+    assert.ok(
+      apiBlock.includes('set $nodus_api_upstream http://nodus_api:3001;'),
+      'в /api/ нужна переменная upstream',
+    );
+    assert.ok(
+      apiBlock.includes('proxy_pass $nodus_api_upstream;'),
+      'в /api/ proxy_pass должен быть без хвостового слэша, чтобы сохранялся URI и query string',
+    );
+
+    const wsBlock = conf.match(/location \/socket\.io\/\s*\{[\s\S]*?\n {2}\}/)?.[0] ?? '';
+    assert.ok(
+      wsBlock.includes('resolver 127.0.0.11 valid=10s ipv6=off;'),
+      'в /socket.io/ нужен Docker DNS resolver valid=10s',
+    );
+    assert.ok(
+      wsBlock.includes('set $nodus_gateway_upstream http://nodus_gateway:3002;'),
+      'в /socket.io/ нужна переменная upstream',
+    );
+    assert.ok(
+      wsBlock.includes('proxy_pass $nodus_gateway_upstream;'),
+      'в /socket.io/ proxy_pass должен быть без хвостового слэша',
+    );
+    assert.ok(
+      wsBlock.includes('proxy_http_version 1.1;'),
+      'в /socket.io/ обязателен HTTP/1.1 для WebSocket',
+    );
+  });
+
   it('infra/caddy очищает CF-* заголовки, передаёт X-Real-IP и пинит версию cloudflare-модуля', () => {
     const caddyfile = read('infra/caddy/Caddyfile.example');
     assert.ok(

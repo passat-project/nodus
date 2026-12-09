@@ -1,0 +1,23 @@
+# Оверлей мониторинга NVIDIA GPU + S.M.A.R.T. для beszel-agent (#1349).
+# Требует установленного NVIDIA Container Toolkit на хосте:
+#   docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d
+
+services:
+  beszel-agent:
+    image: ${BESZEL_AGENT_NVIDIA_IMAGE:-henrygd/beszel-agent-nvidia:0.21.2}
+    environment:
+      # nvml предпочтительнее nvidia-smi: позволяет GPU уходить в энергосберегающий простой.
+      GPU_COLLECTOR: nvml
+    devices:
+      # Контроллер диска пробрасывается в режиме read-only (:r — без прав записи/mknod).
+      - '${BESZEL_SMART_DEVICE:-/dev/nvme0}:${BESZEL_SMART_DEVICE:-/dev/nvme0}:r'
+    cap_add:
+      - SYS_RAWIO
+      - SYS_ADMIN
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, utility]

@@ -154,7 +154,7 @@ describe('PollExportService (#1121)', () => {
     expect(text).toContain('Проголосовали');
   });
 
-  it('анонимный опрос: только «Итоги», без имён', async () => {
+  it('анонимный опрос: только «Итоги», без имён и без автофильтров на отсутствующие листы', async () => {
     const { instance } = service({ anonymous: true });
     await instance.build(AUTHOR, CONVERSATION_ID, MESSAGE_ID);
     const sheets = writer.sheets as Array<{ sheet: string; data: unknown[][] }>;
@@ -162,9 +162,10 @@ describe('PollExportService (#1121)', () => {
     expect(sheets[0]?.sheet).toBe('Итоги');
     expect(JSON.stringify(sheets)).not.toContain('Борис Ночной');
     expect(JSON.stringify(sheets)).toContain('Анонимный');
+    expect(writer.options?.features).toEqual([]);
   });
 
-  it('фильтры: только таблицы с данными, без сводки и пустых строк', async () => {
+  it('фильтры: только таблицы с данными, без сводки, пустых строк и дублей definedNames', async () => {
     const { instance } = service({});
     await instance.build(AUTHOR, CONVERSATION_ID, MESSAGE_ID);
     const feature = writer.options?.features?.[0];
@@ -182,7 +183,12 @@ describe('PollExportService (#1121)', () => {
 
     const workbook = feature?.files?.transform?.['xl/workbook.xml']?.transform;
     expect(workbook).toBeTypeOf('function');
-    const defined = workbook!('<workbook><sheets/></workbook>', {}, { sheetIndex: 0 });
+    const defined = workbook!(
+      '<workbook><sheets/><definedNames/><calcPr/></workbook>',
+      [{}, {}, {}],
+      { sheetIndex: 0 },
+    );
+    expect(defined.match(/<definedNames\b/g)).toHaveLength(1);
     expect(defined).toContain('_xlnm._FilterDatabase');
     expect(defined).toContain('&apos;Голоса&apos;!$A$1:$H$3');
   });
