@@ -200,7 +200,9 @@ export function TransitionWindow({
     const form = {
       ...(body.form ?? {}),
       ...(pressReturnUserIds.length > 0 ? { pressReturnUserIds } : {}),
-      ...(stepDescriptors.length > 0 ? { steps: stepInputsBody(stepDescriptors, stepInputs) } : {}),
+      ...(variant === 'transition' && stepDescriptors.length > 0
+        ? { steps: stepInputsBody(stepDescriptors, stepInputs) }
+        : {}),
     };
     return Object.keys(form).length > 0 ? { ...body, form } : body;
   };

@@ -25,7 +25,7 @@ export class TransactionRunner {
    * Взаимные циклы шагов кнопок (`for_each`) берут локи в разном порядке,
    * и PostgreSQL может выбрать жертву `40P01`; первая попытка откатывается
    * целиком, повтор безопасен. Prisma отдаёт это как `P2034`/`40001`, raw
-   * SQL — кодом `40P01` в meta/message.
+   * SQL — кодом `40P01` в `meta.code`; тексты ошибок намеренно не матчим.
    */
   async runRetryable<T>(
     fn: (tx: TransactionClient) => Promise<T>,
@@ -54,19 +54,7 @@ export class TransactionRunner {
 /** Deadlock/serialization-ошибки PostgreSQL, на которых транзакцию можно повторить. */
 function isRetryableTransactionError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
-  const candidate = error as {
-    code?: unknown;
-    message?: unknown;
-    meta?: { code?: unknown; message?: unknown };
-  };
+  const candidate = error as { code?: unknown; meta?: { code?: unknown } };
   const codes = [candidate.code, candidate.meta?.code];
-  if (codes.some((code) => code === 'P2034' || code === '40001' || code === '40P01')) {
-    return true;
-  }
-  const messages = [candidate.message, candidate.meta?.message].filter(
-    (message): message is string => typeof message === 'string',
-  );
-  return messages.some((message) =>
-    /40P01|deadlock detected|40001|serialization failure/i.test(message),
-  );
+  return codes.some((code) => code === 'P2034' || code === '40001' || code === '40P01');
 }

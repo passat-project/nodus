@@ -1,0 +1,124 @@
+$ turbo build
+
+   • turbo 2.11.10
+   • Packages in scope: @nodus/api, @nodus/config, @nodus/contracts, @nodus/desktop, @nodus/e2e, @nodus/formula-engine, @nodus/gateway, @nodus/tests-lint, @nodus/ui, @nodus/web
+   • Running build in 10 packages
+   • Remote caching disabled, using shared worktree cache
+
+@nodus/contracts:build: cache hit, replaying logs c09458930e1cec21
+@nodus/contracts:build: $ tsc -p tsconfig.build.json
+@nodus/desktop:build: cache miss, executing e68db55a15479a7a
+@nodus/gateway:build: cache miss, executing 5ee35599d7f3a8c0
+@nodus/formula-engine:build: cache hit, replaying logs 1d3bef80dcceb77b
+@nodus/formula-engine:build: $ tsc -p tsconfig.build.json
+@nodus/api:build: cache miss, executing be2adf886b9b1a50
+@nodus/web:build: cache miss, executing ec9bb9e7f4b44bd2
+@nodus/desktop:build: $ vite build
+@nodus/gateway:build: $ tsc -p tsconfig.build.json
+@nodus/api:build: $ prisma generate && tsc -p tsconfig.build.json
+@nodus/web:build: $ vite build
+@nodus/desktop:build: [36mvite v8.3.5 [32mbuilding client environment for production...[36m[39m
+@nodus/desktop:build: transforming...
+@nodus/web:build: [36mvite v8.3.5 [32mbuilding client environment for production...[36m[39m
+@nodus/web:build: transforming...
+@nodus/desktop:build: ✓ 343 modules transformed.
+@nodus/desktop:build: rendering chunks...
+@nodus/desktop:build: computing gzip size...
+@nodus/desktop:build: dist/index.html                                                0.94 kB │ gzip:   0.59 kB
+@nodus/desktop:build: dist/assets/onest-cyrillic-ext-wght-normal-DOFToQv1.woff2     10.54 kB
+@nodus/desktop:build: dist/assets/onest-vietnamese-wght-normal-BBxOatbv.woff2       12.40 kB
+@nodus/desktop:build: dist/assets/onest-cyrillic-wght-normal-DayYxulF.woff2         15.86 kB
+@nodus/desktop:build: dist/assets/onest-symbols-wght-normal-DxQzqQfC.woff2          18.16 kB
+@nodus/desktop:build: dist/assets/onest-math-wght-normal-Bl4ZGkZl.woff2             25.48 kB
+@nodus/desktop:build: dist/assets/onest-latin-ext-wght-normal-QAhDxQuo.woff2        28.45 kB
+@nodus/desktop:build: dist/assets/onest-latin-wght-normal-Dun_Rd-l.woff2            33.76 kB
+@nodus/desktop:build: dist/assets/chat-wallpaper-light-CLr-RN9D.svg                 63.13 kB │ gzip:  12.77 kB
+@nodus/desktop:build: dist/assets/chat-wallpaper-dark-B7wag7Hc.svg                  63.14 kB │ gzip:  12.78 kB
+@nodus/desktop:build: dist/assets/NotoColorEmoji-Dbk7Yp0N.woff2                  5,789.86 kB
+@nodus/desktop:build: dist/assets/index-CI60YdUF.css                               154.68 kB │ gzip:  26.48 kB
+@nodus/desktop:build: dist/assets/index-Cz0WzxWO.js                                608.03 kB │ gzip: 170.19 kB
+@nodus/desktop:build: 
+@nodus/desktop:build: [33m[plugin builtin:vite-reporter] 
+@nodus/desktop:build: (!) Some chunks are larger than 500 kB after minification. Consider:
+@nodus/desktop:build: - Using dynamic import() to code-split the application
+@nodus/desktop:build: - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+@nodus/desktop:build: - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
+@nodus/desktop:build: [32m✓ built in 1.84s[39m
+@nodus/api:build: ◇ injected env (29) from ..\..\.env
+@nodus/api:build: Loaded Prisma config from prisma.config.ts.
+@nodus/api:build: 
+@nodus/api:build: Prisma schema loaded from prisma\schema.prisma.
+@nodus/web:build: ✓ 5820 modules transformed.
+@nodus/api:build: 
+@nodus/api:build: ✔ Generated Prisma Client (7.10.1) to .\src\generated\prisma in 3.20s
+@nodus/api:build: 
+@nodus/web:build: rendering chunks...
+@nodus/web:build: computing gzip size...
+@nodus/web:build: dist/version.json                                              0.02 kB │ gzip:     0.04 kB
+@nodus/web:build: dist/index.html                                                4.60 kB │ gzip:     2.17 kB
+@nodus/web:build: dist/pdfjs-wasm/quickjs-eval.js                                6.23 kB
+@nodus/web:build: dist/assets/onest-cyrillic-ext-wght-normal-DOFToQv1.woff2     10.54 kB
+@nodus/web:build: dist/assets/onest-vietnamese-wght-normal-BBxOatbv.woff2       12.40 kB
+@nodus/web:build: dist/assets/onest-cyrillic-wght-normal-DayYxulF.woff2         15.86 kB
+@nodus/web:build: dist/assets/onest-symbols-wght-normal-DxQzqQfC.woff2          18.16 kB
+@nodus/web:build: dist/assets/onest-math-wght-normal-Bl4ZGkZl.woff2             25.48 kB
+@nodus/web:build: dist/assets/onest-latin-ext-wght-normal-QAhDxQuo.woff2        28.45 kB
+@nodus/web:build: dist/assets/onest-latin-wght-normal-Dun_Rd-l.woff2            33.76 kB
+@nodus/web:build: dist/assets/chat-wallpaper-light-CLr-RN9D.svg                 63.13 kB │ gzip:    12.77 kB
+@nodus/web:build: dist/assets/chat-wallpaper-dark-B7wag7Hc.svg                  63.14 kB │ gzip:    12.78 kB
+@nodus/web:build: dist/pdfjs-wasm/qcms_bg.wasm                                  96.58 kB │ gzip:    36.09 kB
+@nodus/web:build: dist/pdfjs-wasm/jbig2.wasm                                   103.67 kB │ gzip:    41.64 kB
+@nodus/web:build: dist/pdfjs-wasm/jbig2_nowasm_fallback.js                     152.00 kB
+@nodus/web:build: dist/pdfjs-wasm/openjpeg.wasm                                251.13 kB │ gzip:    82.95 kB
+@nodus/web:build: dist/pdfjs-wasm/openjpeg_nowasm_fallback.js                  445.78 kB
+@nodus/web:build: dist/pdfjs-wasm/quickjs-eval.wasm                            469.10 kB │ gzip:   220.69 kB
+@nodus/web:build: dist/assets/pdf.worker.min-CjEcRF4W.mjs                    1,264.34 kB
+@nodus/web:build: dist/assets/NotoColorEmoji-Dbk7Yp0N.woff2                  5,789.86 kB
+@nodus/web:build: dist/assets/home-route-CeECZm9J.css                            0.93 kB │ gzip:     0.40 kB
+@nodus/web:build: dist/assets/kb-space-workspace-ZV8A7uJI.css                    3.37 kB │ gzip:     0.96 kB
+@nodus/web:build: dist/assets/index-BOwZ_Bwx.css                               335.64 kB │ gzip:    50.27 kB
+@nodus/web:build: dist/assets/employee-invite-BY3BORua.js                        0.29 kB │ gzip:     0.22 kB
+@nodus/web:build: dist/assets/save-D0LwPxp0.js                                   0.35 kB │ gzip:     0.24 kB
+@nodus/web:build: dist/assets/calendar-off-Dwv70r4Z.js                           0.41 kB │ gzip:     0.27 kB
+@nodus/web:build: dist/assets/rolldown-runtime-XKyaHtl9.js                       0.72 kB │ gzip:     0.42 kB
+@nodus/web:build: dist/assets/password-reset-page-Czgv0fyJ.js                    0.77 kB │ gzip:     0.41 kB
+@nodus/web:build: dist/assets/invite-accept-page-Dlxmng-J.js                     0.93 kB │ gzip:     0.48 kB
+@nodus/web:build: dist/assets/route-view-dialog-9-CbMskb.js                      1.84 kB │ gzip:     1.02 kB
+@nodus/web:build: dist/assets/login-page-hs682Ys0.js                             1.89 kB │ gzip:     0.90 kB
+@nodus/web:build: dist/assets/chat-page-Cw4YPcPQ.js                              1.92 kB │ gzip:     0.78 kB
+@nodus/web:build: dist/assets/card-type-entries-B-wNDwHb.js                      2.36 kB │ gzip:     1.02 kB
+@nodus/web:build: dist/assets/kb-project-tab-B3dOYPWS.js                         3.71 kB │ gzip:     1.58 kB
+@nodus/web:build: dist/assets/kb-page-gZuLznce.js                                3.76 kB │ gzip:     1.51 kB
+@nodus/web:build: dist/assets/vacation-adjust-Dn_9iecC.js                        3.99 kB │ gzip:     1.40 kB
+@nodus/web:build: dist/assets/token-password-form-CUcaC9mo.js                    5.44 kB │ gzip:     1.88 kB
+@nodus/web:build: dist/assets/menu-route-DsfGGY9x.js                             6.00 kB │ gzip:     1.66 kB
+@nodus/web:build: dist/assets/default-dashboard-B1c4mPsA.js                      8.67 kB │ gzip:     2.58 kB
+@nodus/web:build: dist/assets/counterparties-page-DyN5MH6F.js                   10.21 kB │ gzip:     3.09 kB
+@nodus/web:build: dist/assets/process-type-card-gAU8wWAl.js                     13.77 kB │ gzip:     4.94 kB
+@nodus/web:build: dist/assets/module-access-matrix-CMRkc3rs.js                  21.35 kB │ gzip:     5.97 kB
+@nodus/web:build: dist/assets/letters-page-DIDUlZfJ.js                          21.92 kB │ gzip:     7.24 kB
+@nodus/web:build: dist/assets/portal-settings-page-DdE9PWf8.js                  40.32 kB │ gzip:    10.81 kB
+@nodus/web:build: dist/assets/tasks-route-blAIrl65.js                           63.10 kB │ gzip:    18.82 kB
+@nodus/web:build: dist/assets/automation-route-a-Lpt507.js                      71.51 kB │ gzip:    17.45 kB
+@nodus/web:build: dist/assets/home-route-Fmnxmbuc.js                            73.72 kB │ gzip:    20.15 kB
+@nodus/web:build: dist/assets/absences-page-TQo3ePlz.js                         75.75 kB │ gzip:    21.32 kB
+@nodus/web:build: dist/assets/company-route-D_sNd6r1.js                         81.17 kB │ gzip:    22.07 kB
+@nodus/web:build: dist/assets/kb-space-workspace-B90yQ1Hr.js                    95.81 kB │ gzip:    25.46 kB
+@nodus/web:build: dist/assets/pdf-viewer-D8PyIx6C.js                           432.11 kB │ gzip:   130.21 kB
+@nodus/web:build: dist/assets/echarts-runtime-BDnKDXH2.js                      564.96 kB │ gzip:   192.14 kB
+@nodus/web:build: dist/assets/msw-browser-eesH78YX.js                          713.69 kB │ gzip:   237.06 kB
+@nodus/web:build: dist/assets/index-HyKGQu2p.js                              5,057.75 kB │ gzip: 1,421.04 kB
+@nodus/web:build: 
+@nodus/web:build: [33m[plugin builtin:vite-reporter] 
+@nodus/web:build: (!) Some chunks are larger than 500 kB after minification. Consider:
+@nodus/web:build: - Using dynamic import() to code-split the application
+@nodus/web:build: - Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+@nodus/web:build: - Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.[39m
+@nodus/web:build: [33m[33m[INEFFECTIVE_DYNAMIC_IMPORT] [0m../../node_modules/.pnpm/msw@2.15.0_@types+node@24.19.2_typescript@5.9.3/node_modules/msw/lib/core/index.mjs is dynamically imported by src/shared/api-client.ts but also statically imported by src/features/assistant/api/mocks/ai-settings-handlers.ts, src/features/assistant/api/mocks/assistant-action-handlers.ts, src/features/assistant/api/mocks/assistant-chat-handlers.ts, src/features/assistant/api/mocks/assistant-mock-http.ts, src/features/auth/api/mocks/auth-handlers.ts, ..., dynamic import will not move module into another chunk.
+@nodus/web:build: [39m
+@nodus/web:build: [32m✓ built in 9.92s[39m
+
+ Tasks:    6 successful, 6 total
+Cached:    2 cached, 6 total
+  Time:    1m33.91s 
+

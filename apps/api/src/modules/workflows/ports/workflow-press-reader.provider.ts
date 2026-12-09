@@ -90,8 +90,11 @@ export class WorkflowPressReaderProvider implements WorkflowPressReader {
   }
 
   checkPressInput(form: TransitionForm, input: TransitionFormInput): PressInputCheck {
-    // У личного окна сбора шагов нет — любой `steps` в теле лишний.
-    const check = checkFormInput(this.personalSections(form), input, new Set());
+    // Личное окно сбора шагов не спрашивает и не исполняет: `steps` старого
+    // клиента игнорируем, а не считаем лишними (#1109).
+    const personal = { ...input };
+    delete personal.steps;
+    const check = checkFormInput(this.personalSections(form), personal);
     return { missing: check.missing, unexpected: check.unexpected };
   }
 }
