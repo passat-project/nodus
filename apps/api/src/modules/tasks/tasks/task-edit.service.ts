@@ -136,7 +136,8 @@ export class TaskEditService {
       if (row.parentId) await this.tasks.assertCanEditParent(user, row.parentId);
     }
 
-    await this.txRunner.run(async (tx) => {
+    // Повтор на deadlock (#1109): внутри только БД и outbox, а DnD-перенос зовёт `engine.execute`.
+    await this.txRunner.runRetryable(async (tx) => {
       const lockedProjects = await lockAffectedProjects(this.projects, tx, [
         row.projectId,
         body.projectId,

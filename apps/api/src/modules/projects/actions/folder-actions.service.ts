@@ -40,6 +40,7 @@ import { ProjectsService } from '../projects.service.js';
 import {
   asJsonRecord,
   assertFolderActionGatePassed,
+  assertFolderActionStepsAllowed,
   checkFolderActionDeciders,
   collectProjectRoles,
   folderActionFormPrefill,
@@ -248,6 +249,7 @@ export class FolderActionsService {
             422,
           );
         }
+        assertFolderActionStepsAllowed(actionId, action, body.form?.steps);
 
         if (action.form.enabled && action.form.fields.length > 0) {
           const allowedFieldIds = new Set(

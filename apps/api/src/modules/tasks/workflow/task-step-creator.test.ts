@@ -366,16 +366,12 @@ describe('TaskStepCreator.lockSource (#436)', () => {
     expect(f.tasks.lock).not.toHaveBeenCalled();
   });
 
-  it('проект — строка projects под FOR UPDATE (#856)', async () => {
-    const execute = vi.fn(async () => 1);
+  it('проект — порт PROJECT_READER.lockProject, без прямого SQL (#1109)', async () => {
     const f = setup();
 
-    await f.creator.lockSource({ $executeRaw: execute } as never, { kind: 'project', id: 'p1' });
+    await f.creator.lockSource(TX, { kind: 'project', id: 'p1' });
 
-    const [chunks, id] = execute.mock.calls[0] as unknown as [string[], string];
-    expect(chunks.join('?')).toContain('FROM projects');
-    expect(chunks.join('?')).toContain('FOR UPDATE');
-    expect(id).toBe('p1');
+    expect(f.projects.lockProject).toHaveBeenCalledWith(TX, 'p1');
     expect(f.tasks.lock).not.toHaveBeenCalled();
   });
 });

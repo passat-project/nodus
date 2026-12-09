@@ -3,6 +3,7 @@ import { ErrorCode } from '@nodus/contracts';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { PressService } from './press.service.js';
 
+const USER = { id: 'u1', permissions: [] } as never;
 const RECORD = {
   id: 't1',
   stageId: 's1',
@@ -63,14 +64,9 @@ function setup(state = 'waiting', config = { quorum: { kind: 'all' }, order: 'pa
     lockForPress: vi.fn(async () => RECORD),
     canManage: vi.fn(async () => false),
     submitEffects: vi.fn(
-      async (
-        _tx: unknown,
-        _record: unknown,
-        _user: unknown,
-        input: { time?: unknown },
-      ): Promise<{ timeEntryId: string | null; fileCount: number | null }> => ({
+      async (_tx: unknown, _r: unknown, _u: unknown, input: { time?: unknown }) => ({
         timeEntryId: input.time ? 'time1' : null,
-        fileCount: null,
+        fileCount: null as number | null,
       }),
     ),
     withdrawEffects: vi.fn(async () => void 0),
@@ -85,13 +81,11 @@ function setup(state = 'waiting', config = { quorum: { kind: 'all' }, order: 'pa
   const records = { write: vi.fn(async () => void 0) };
   const engine = { execute: vi.fn(async () => ({ stage: {}, recordId: 'rec' })) };
   const reader = { checkPressInput: vi.fn(() => ({ missing: [], unexpected: [] })) };
+  const executeRawUnsafe = vi.fn(async () => void 0);
+  const runTx = (fn: (tx: unknown) => unknown) => fn({ $executeRawUnsafe: executeRawUnsafe });
+  const runRetryable = vi.fn(runTx);
   const service = new PressService(
-    {
-      run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({ $executeRawUnsafe: vi.fn() })),
-      runRetryable: vi.fn(async (fn: (tx: unknown) => unknown) =>
-        fn({ $executeRawUnsafe: vi.fn() }),
-      ),
-    } as never,
+    { run: vi.fn(runTx), runRetryable } as never,
     repo as never,
     rounds as never,
     hosts as never,
@@ -99,7 +93,18 @@ function setup(state = 'waiting', config = { quorum: { kind: 'all' }, order: 'pa
     reader as never,
     { get: vi.fn(() => engine) } as never,
   );
-  return { service, repo, rounds, host, records, engine, reader, round };
+  return {
+    service,
+    repo,
+    rounds,
+    host,
+    records,
+    engine,
+    reader,
+    round,
+    executeRawUnsafe,
+    runRetryable,
+  };
 }
 
 describe('PressService (#434)', () => {
@@ -123,11 +128,8 @@ describe('PressService (#434)', () => {
   });
 
   it('последняя отметка выполняет переход с pressCompletion и без повторного времени', async () => {
-    const { service, engine, repo } = setup(undefined, {
-      quorum: { kind: 'all' },
-      order: 'parallel',
-    });
-    const result = await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {});
+    const { service, engine, repo } = setup();
+    const result = await service.submit(USER, 'task', 't1', {});
     expect(repo.completeRound).toHaveBeenCalledTimes(1);
     expect(engine.execute).toHaveBeenCalledWith(
       expect.anything(),
@@ -141,11 +143,8 @@ describe('PressService (#434)', () => {
   });
 
   it('кворум «любой»: первая отметка выполняет переход (#434)', async () => {
-    const { service, engine } = setup('waiting', {
-      quorum: { kind: 'any' },
-      order: 'parallel',
-    });
-    await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {});
+    const { service, engine } = setup('waiting', { quorum: { kind: 'any' }, order: 'parallel' });
+    await service.submit(USER, 'task', 't1', {});
     expect(engine.execute).toHaveBeenCalledTimes(1);
   });
 
@@ -158,21 +157,18 @@ describe('PressService (#434)', () => {
       ...round,
       entries: [entry('waiting'), { ...entry('waiting'), id: 'e2', userId: 'u2', order: 1 }],
     });
-    await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {});
+    await service.submit(USER, 'task', 't1', {});
     expect(engine.execute).not.toHaveBeenCalled();
   });
 
   it('кворум, но проверки не прошли: отметка и раунд сохранены, ответственный уведомлён (В1)', async () => {
-    const { service, engine, repo, host } = setup(undefined, {
-      quorum: { kind: 'all' },
-      order: 'parallel',
-    });
+    const { service, engine, repo, host } = setup();
     engine.execute.mockRejectedValueOnce(
       new DomainException(ErrorCode.WORKFLOW_TRANSITION_BLOCKED, 'gates', {
         reasons: [{ kind: 'time_logged' }],
       }),
     );
-    const result = await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {});
+    const result = await service.submit(USER, 'task', 't1', {});
     expect(result).toBeNull();
     // Отметка и закрытие раунда не откатились: повторного сбора не будет.
     expect(repo.updateEntry).toHaveBeenCalledWith(
@@ -196,7 +192,7 @@ describe('PressService (#434)', () => {
       ...(await repo.findOpenRound()),
       entries: [entry('pressed', 'time1')],
     });
-    await service.withdraw({ id: 'u1', permissions: [] } as never, 'task', 't1');
+    await service.withdraw(USER, 'task', 't1');
     expect(host.withdrawEffects).toHaveBeenCalledWith(
       expect.anything(),
       RECORD,
@@ -241,7 +237,7 @@ describe('PressService (#434)', () => {
         },
       ],
     });
-    await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {});
+    await service.submit(USER, 'task', 't1', {});
     expect(repo.updateEntry).toHaveBeenCalledWith(
       expect.anything(),
       'e1',
@@ -252,15 +248,13 @@ describe('PressService (#434)', () => {
   it('сдача: вложения сообщений считает хост, журнал пишет отметку (#434)', async () => {
     const { service, repo, records, host } = setup();
     host.submitEffects.mockResolvedValueOnce({ timeEntryId: null, fileCount: 3 });
-    await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {
+    await service.submit(USER, 'task', 't1', {
       result: { text: 'Итог', messageIds: ['m1', 'm2'] },
     });
     expect(repo.updateEntry).toHaveBeenCalledWith(
       expect.anything(),
       'e1',
-      expect.objectContaining({
-        result: expect.objectContaining({ fileCount: 3 }),
-      }),
+      expect.objectContaining({ result: expect.objectContaining({ fileCount: 3 }) }),
     );
     expect(records.write).toHaveBeenCalledWith(
       expect.anything(),
@@ -270,7 +264,7 @@ describe('PressService (#434)', () => {
 
   it('сдача отметки пишет событие блока чата для адресного раунда', async () => {
     const { service, host } = setup();
-    await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {});
+    await service.submit(USER, 'task', 't1', {});
     expect(host.events.submitted).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),
@@ -283,15 +277,34 @@ describe('PressService (#434)', () => {
   });
 
   it('«Все сотрудники» — без событий блоков чата (анти-спам)', async () => {
-    const { service, host, repo, round } = setup(undefined, {
-      quorum: { kind: 'all' },
-      order: 'parallel',
-    });
+    const { service, host, repo, round } = setup();
     repo.findOpenRound.mockResolvedValue({
       ...round,
       config: { ...round.config, sources: [{ kind: 'all_employees' }] },
     });
-    await service.submit({ id: 'u1', permissions: [] } as never, 'task', 't1', {});
+    await service.submit(USER, 'task', 't1', {});
     expect(host.events.submitted).not.toHaveBeenCalled();
+  });
+
+  it('deadlock в savepoint пробрасывается без ROLLBACK TO SAVEPOINT и повторяется через runRetryable (#1109)', async () => {
+    const { service, engine, executeRawUnsafe, runRetryable } = setup();
+    const deadlock = Object.assign(new Error('deadlock detected'), { code: '40P01' });
+    engine.execute
+      .mockRejectedValueOnce(deadlock)
+      .mockResolvedValueOnce({ stage: {}, recordId: 'rec' });
+    // Эмулируем повтор в runRetryable при retryable-ошибке.
+    runRetryable.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => {
+      try {
+        return await fn({ $executeRawUnsafe: executeRawUnsafe });
+      } catch (err) {
+        expect(err).toBe(deadlock);
+        return fn({ $executeRawUnsafe: executeRawUnsafe });
+      }
+    });
+    await expect(service.submit(USER, 'task', 't1', {})).resolves.toBeNull();
+    expect(executeRawUnsafe.mock.calls.map(([sql]: unknown[]) => sql)).not.toContain(
+      'ROLLBACK TO SAVEPOINT press_completion',
+    );
+    expect(engine.execute).toHaveBeenCalledTimes(2);
   });
 });

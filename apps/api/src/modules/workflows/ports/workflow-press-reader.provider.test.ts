@@ -61,12 +61,12 @@ describe('WorkflowPressReaderProvider (#434)', () => {
     expect(provider.checkPressInput(form, { comment: 'x' })).toMatchObject({
       unexpected: ['comment'],
     });
-    // Шаги в личном окне сбора не используются и не считаются лишними (#1109).
+    // Шаги в личном окне сбора не принимаются — 422 с unexpected (#1109).
     expect(
       provider.checkPressInput(form, {
         result: { text: 'Итог', messageIds: [] },
         steps: { 'step-1': {} },
       } as never),
-    ).toEqual({ missing: [], unexpected: [] });
+    ).toEqual({ missing: [], unexpected: ['steps.step-1'] });
   });
 });

@@ -188,8 +188,8 @@ export class TaskStepCreator implements WorkflowTaskCreator {
    *  записи» запись цикла движком не залочена, а пара «прочитал открытые
    *  происхождения → создал задачу» обязана быть атомарной — иначе два
    *  параллельных нажатия выдали бы дубль. Задача — замок репозитория;
-   *  письмо — порт корреспонденции (#1109), папка (#865) и проект (#856) —
-   *  их таблицы под прямым SQL (лок структуры у проекта — advisory). */
+   *  письмо — порт `LETTER_LOCK` (#1109), проект — порт `PROJECT_READER.lockProject`,
+   *  папка (#865) — строка `project_nodes` под `FOR UPDATE`. */
   async lockSource(tx: TransactionClient, source: { kind: string; id: string }): Promise<void> {
     if (source.kind === 'task') {
       await this.tasks.lock(tx, source.id);
@@ -204,7 +204,7 @@ export class TaskStepCreator implements WorkflowTaskCreator {
       return;
     }
     if (source.kind === 'project') {
-      await tx.$executeRaw`SELECT 1 FROM projects WHERE id = ${source.id}::uuid FOR UPDATE`;
+      await this.projects.lockProject(tx, source.id);
     }
   }
 

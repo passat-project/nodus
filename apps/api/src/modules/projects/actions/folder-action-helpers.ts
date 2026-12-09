@@ -16,6 +16,7 @@ import {
 } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { interactiveWorkflowStepIds } from '../../../core/ports/workflow-step-target.port.js';
 
 /**
  * Чистые помощники движка действий типа папки (#865, ADR-0042):
@@ -164,6 +165,27 @@ export function missingFolderActionFormItems(
     }
   }
   return missing;
+}
+
+/** Проверяет, что `form.steps` содержит только ключи интерактивных шагов действия (иначе 422, #1109). */
+export function assertFolderActionStepsAllowed(
+  actionId: string,
+  action: FolderActionDef,
+  steps: Record<string, unknown> | undefined,
+): void {
+  if (!steps) return;
+  const allowed = interactiveWorkflowStepIds(action.rules.steps);
+  const unexpected = Object.keys(steps)
+    .filter((stepId) => !allowed.has(stepId))
+    .map((stepId) => `steps.${stepId}`);
+  if (unexpected.length > 0) {
+    throw new DomainException(
+      ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
+      'Folder action window input has unexpected step keys',
+      { actionId, missing: [], unexpected },
+      422,
+    );
+  }
 }
 
 /** Проверка обхода заблокированных валидаторов при выполнении действия папки (#865). */

@@ -199,6 +199,24 @@ describe('StepInputs — цена сборки панели (#1109)', () => {
     expect(workflows.load).toHaveBeenCalledTimes(1);
     expect(conditions.runtime).toHaveBeenCalledTimes(1);
   });
+
+  it('без интерактивных шагов ConditionEvaluator.runtime не строится', async () => {
+    const { service, workflows, conditions } = harness({
+      steps: [
+        workflowStepSchema.parse({
+          kind: 'set_fields',
+          target: { subject: { kind: 'self' } },
+          writes: [{ field: 'priority', value: { kind: 'value', value: 'high' } }],
+        }),
+      ],
+    });
+
+    const result = await decorate(service);
+
+    expect(workflows.load).toHaveBeenCalledTimes(1);
+    expect(conditions.runtime).not.toHaveBeenCalled();
+    expect(result.transitions[0]?.stepInputs).toBeUndefined();
+  });
 });
 
 describe('StepInputs — галочки «уже выдано» (#436)', () => {

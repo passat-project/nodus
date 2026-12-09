@@ -1,7 +1,16 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from './prisma.service.js';
+
+/** Коды PostgreSQL (сериализация и deadlock), на которых транзакцию безопасно повторить. */
+const RETRYABLE_PG_CODES = new Set(['40001', '40P01']);
+
+/** Базовая задержка (мс) перед повтором deadlock-транзакции вне тестовой среды. */
+const DEFAULT_RETRY_BASE_DELAY_MS = 15;
+
+/** Максимальный случайный разброс (мс) поверх базовой задержки: итого 15..45 мс. */
+const RETRY_JITTER_SPAN_MS = 31;
 
 /** Транзакционный клиент, пробрасываемый в репозитории и EventBus. */
 export type TransactionClient = Prisma.TransactionClient;
@@ -13,6 +22,8 @@ export type TransactionClient = Prisma.TransactionClient;
  */
 @Injectable()
 export class TransactionRunner {
+  private readonly logger = new Logger(TransactionRunner.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   /** Выполняет fn в интерактивной транзакции с таймаутом (защита от зависших tx). */
@@ -21,23 +32,37 @@ export class TransactionRunner {
   }
 
   /**
-   * Транзакция с одним повтором на deadlock/конфликт сериализации (#1109).
+   * Транзакция с повтором на deadlock/конфликт сериализации (#1109).
    * Взаимные циклы шагов кнопок (`for_each`) берут локи в разном порядке,
    * и PostgreSQL может выбрать жертву `40P01`; первая попытка откатывается
-   * целиком, повтор безопасен. Prisma отдаёт это как `P2034`/`40001`, raw
-   * SQL — кодом `40P01` в `meta.code`; тексты ошибок намеренно не матчим.
+   * целиком, повтор безопасен. Поддерживаются ошибки Prisma (`P2034`/`40001`),
+   * raw SQL (`meta.code`) и Prisma 7 + `@prisma/adapter-pg` (`meta.driverAdapterError.cause`).
    */
   async runRetryable<T>(
     fn: (tx: TransactionClient) => Promise<T>,
-    options: { attempts?: number } = {},
+    options: { attempts?: number; baseDelayMs?: number } = {},
   ): Promise<T> {
-    const attempts = Math.max(1, options.attempts ?? 2);
+    const rawAttempts = options.attempts ?? 2;
+    const attempts = Number.isFinite(rawAttempts) ? Math.max(1, Math.trunc(rawAttempts)) : 1;
+    const defaultDelay = process.env.NODE_ENV === 'test' ? 0 : DEFAULT_RETRY_BASE_DELAY_MS;
+    const rawDelay = options.baseDelayMs ?? defaultDelay;
+    const baseDelayMs = Number.isFinite(rawDelay) ? Math.max(0, rawDelay) : 0;
     for (let attempt = 1; ; attempt += 1) {
       try {
         return await this.run(fn);
       } catch (error) {
         if (attempt >= attempts || !isRetryableTransactionError(error)) throw error;
-        // Повтор сразу: транзакция уже откатилась, соединение свободно.
+        // Короткий jitter разводит конкурирующие транзакции, снижая риск повторного deadlock.
+        const delayMs =
+          baseDelayMs > 0 ? baseDelayMs + Math.floor(Math.random() * RETRY_JITTER_SPAN_MS) : 0;
+        this.logger.warn(
+          `Retryable transaction conflict (attempt ${attempt}/${attempts}, delay ${delayMs}ms)`,
+        );
+        if (delayMs > 0) {
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, delayMs);
+          });
+        }
       }
     }
   }
@@ -51,10 +76,25 @@ export class TransactionRunner {
   }
 }
 
-/** Deadlock/serialization-ошибки PostgreSQL, на которых транзакцию можно повторить. */
-function isRetryableTransactionError(error: unknown): boolean {
+/** Deadlock/serialization-ошибки PostgreSQL (включая Prisma 7 + `@prisma/adapter-pg`), на которых транзакцию можно повторить. */
+export function isRetryableTransactionError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
-  const candidate = error as { code?: unknown; meta?: { code?: unknown } };
-  const codes = [candidate.code, candidate.meta?.code];
-  return codes.some((code) => code === 'P2034' || code === '40001' || code === '40P01');
+  const candidate = error as {
+    code?: unknown;
+    meta?: {
+      code?: unknown;
+      driverAdapterError?: {
+        cause?: {
+          kind?: unknown;
+          originalCode?: unknown;
+        };
+      };
+    };
+  };
+  const driverCause = candidate.meta?.driverAdapterError?.cause;
+  if (driverCause?.kind === 'TransactionWriteConflict') return true;
+  const codes = [candidate.code, candidate.meta?.code, driverCause?.originalCode];
+  return codes.some(
+    (code) => code === 'P2034' || (typeof code === 'string' && RETRYABLE_PG_CODES.has(code)),
+  );
 }

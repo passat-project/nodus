@@ -109,7 +109,9 @@ export function TransitionWindow({
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
   const defaultReturn = effectiveContext?.pressReturn?.defaultUserIds;
-  const stepDescriptors = transition.stepInputs ?? [];
+  // В личном окне сбора (`variant="press"`) шаги кнопки не спрашиваются, не блокируют
+  // отправку и не подменяют подпись кнопки на «Создать» (#1109).
+  const stepDescriptors = variant === 'transition' ? (transition.stepInputs ?? []) : [];
   // Окно-форма создания задачи (#463): подтверждение — «Создать», не имя кнопки.
   const createsTask = stepDescriptors.some((d) => d.form !== null || d.rows);
   const [stepInputs, setStepInputs] = useState<StepInputsValue>({});
@@ -200,9 +202,7 @@ export function TransitionWindow({
     const form = {
       ...(body.form ?? {}),
       ...(pressReturnUserIds.length > 0 ? { pressReturnUserIds } : {}),
-      ...(variant === 'transition' && stepDescriptors.length > 0
-        ? { steps: stepInputsBody(stepDescriptors, stepInputs) }
-        : {}),
+      ...(stepDescriptors.length > 0 ? { steps: stepInputsBody(stepDescriptors, stepInputs) } : {}),
     };
     return Object.keys(form).length > 0 ? { ...body, form } : body;
   };
@@ -258,7 +258,7 @@ export function TransitionWindow({
               onChange={setPressReturnUserIds}
             />
           ) : null}
-          {variant === 'transition' && stepDescriptors.length > 0 ? (
+          {stepDescriptors.length > 0 ? (
             <StepInputsBlock
               descriptors={stepDescriptors}
               value={stepInputs}
