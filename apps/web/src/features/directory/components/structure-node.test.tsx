@@ -159,6 +159,20 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(screen.getByText(ui.employees.noHead)).toBeTruthy();
   });
 
+  it('ФИО и должность руководителя не обрезаются чипом команды (#1287)', () => {
+    mount({ subject: bim });
+    const name = screen.getByText('Начальник Бим');
+    // ФИО — без truncate (перенос до двух строк), должность — одна строка с подсказкой.
+    expect(name.className).toContain('line-clamp-2');
+    expect(name.className).not.toContain('truncate');
+    expect(screen.getByTitle('Руководитель BIM').className).toContain('truncate');
+    // Чип команды живёт вне строки «имя + должность».
+    const managerRow = name.closest('span')?.parentElement;
+    expect(managerRow?.textContent).toContain('Начальник Бим');
+    expect(managerRow?.querySelector(`[title="${ui.employees.teamCount}"]`)).toBeNull();
+    expect(screen.getByTitle(ui.employees.teamCount).textContent).toContain('4');
+  });
+
   it('чип: лист — подчинённые + зам, ветка — со всеми уровнями', () => {
     mount({ subject: bim });
     expect(screen.getByTitle(ui.employees.teamCount).textContent).toContain('4');

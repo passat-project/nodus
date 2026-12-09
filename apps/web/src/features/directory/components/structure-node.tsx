@@ -165,25 +165,28 @@ export function StructureNode({
             ) : null}
           </span>
 
-          <span className="mt-2.5 flex items-center gap-2">
+          <span className="mt-2.5 flex items-start gap-2">
             {head ? (
               <PersonAvatar
                 name={head.name}
                 avatarUrl={head.avatarUrl}
-                className="size-10 shrink-0"
+                className="size-14 shrink-0"
               />
             ) : (
               <span
                 title={ui.employees.noHead}
-                className="flex size-10 shrink-0 items-center justify-center rounded-full border border-dashed border-border"
+                className="flex size-14 shrink-0 items-center justify-center rounded-full border border-dashed border-border"
               >
-                <UserRound className="size-5 text-muted-foreground" strokeWidth={1.5} aria-hidden />
+                <UserRound className="size-6 text-muted-foreground" strokeWidth={1.5} aria-hidden />
               </span>
             )}
-            <span className="min-w-0 flex-1">
+            {/* Блок «имя + должность» = высоте аватара (#1287): ФИО — до двух
+                строк без многоточия, должность — одна строка с подсказкой;
+                чип команды живёт в строке статистики и ширину не отнимает. */}
+            <span className="flex min-h-14 min-w-0 flex-1 flex-col">
               <span
                 className={cn(
-                  'block truncate text-sm',
+                  'line-clamp-2 text-sm leading-5',
                   head ? 'text-foreground' : 'text-muted-foreground',
                 )}
                 title={head?.name ?? ui.employees.noHead}
@@ -199,18 +202,9 @@ export function StructureNode({
                 </span>
               ) : null}
             </span>
-            <CountBadge
-              count={teamCount}
-              max={null}
-              size="xs"
-              tone="muted"
-              title={ui.employees.teamCount}
-              icon={<Users className="size-[0.6rem]" strokeWidth={1.75} aria-hidden />}
-              className="rounded-full border border-border px-1.5"
-            />
           </span>
 
-          <span className="mt-2.5 grid grid-cols-2 gap-x-2">
+          <span className="mt-2.5 grid grid-cols-[1fr_1fr_auto] items-end gap-x-2">
             <span className="min-w-0">
               <span className="block truncate text-label-xs font-semibold tracking-[0.08em] text-muted-foreground uppercase">
                 {ui.employees.subordinates}
@@ -240,6 +234,17 @@ export function StructureNode({
                 </span>
               )}
             </span>
+            {/* Чип команды (#1287): третья колонка строки статистики —
+                ширину блока «имя + должность» не отнимает. */}
+            <CountBadge
+              count={teamCount}
+              max={null}
+              size="xs"
+              tone="muted"
+              title={ui.employees.teamCount}
+              icon={<Users className="size-[0.6rem]" strokeWidth={1.75} aria-hidden />}
+              className="self-center rounded-full border border-border px-1.5"
+            />
           </span>
         </button>
 
