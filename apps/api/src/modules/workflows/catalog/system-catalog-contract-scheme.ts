@@ -9,7 +9,9 @@ import {
 /**
  * Схема работ системного посева типа проекта «Договор» (#38, #638, ADR-0065):
  * - 3 области папок по группам марок комплектов (АР, КР, ИОС);
- * - в каждой области: стартовая «Разработка комплекта», ручное «Изменение»,
+ * - при переходе проекта в статус «Проектирование» (и при добавлении комплектов в этом статусе)
+ *   автоматически создаётся «Разработка комплекта» в каждой области;
+ * - в каждой области: «Разработка комплекта», ручное «Изменение»,
  *   «Задание смежнику» (по кнопке «Передать задания смежникам» с предвыбором других областей),
  *   «Задание сметчикам» (связь «сама» после «Выдано в печать» с условием «Сметная документация = да»);
  * - веха «На экспертизу» (`autoApply: true`) со связями от основных работ комплектов.
@@ -45,6 +47,8 @@ interface DisciplineAreaSpec {
   otherAreaIds: readonly string[];
   x: number;
   suffix: string;
+  /** Порт снизу статуса «Проектирование» и «Экспертиза» для аккуратного разноса стрелок. */
+  stageHandle: 'b1' | 'b2' | 'b3';
 }
 
 const DISCIPLINES: readonly DisciplineAreaSpec[] = [
@@ -59,6 +63,7 @@ const DISCIPLINES: readonly DisciplineAreaSpec[] = [
     otherAreaIds: [K.areaKr, K.areaIos],
     x: 40,
     suffix: 'АР',
+    stageHandle: 'b1',
   },
   {
     areaId: K.areaKr,
@@ -69,8 +74,9 @@ const DISCIPLINES: readonly DisciplineAreaSpec[] = [
     estCardId: K.cardEstKr,
     leadRoleFieldId: F.roleLeadKr,
     otherAreaIds: [K.areaAr, K.areaIos],
-    x: 460,
+    x: 420,
     suffix: 'КР',
+    stageHandle: 'b2',
   },
   {
     areaId: K.areaIos,
@@ -81,8 +87,9 @@ const DISCIPLINES: readonly DisciplineAreaSpec[] = [
     estCardId: K.cardEstIos,
     leadRoleFieldId: F.roleLeadIos,
     otherAreaIds: [K.areaAr, K.areaKr],
-    x: 880,
+    x: 800,
     suffix: 'ИОС',
+    stageHandle: 'b3',
   },
 ];
 
@@ -93,9 +100,9 @@ export const CONTRACT_SCHEME_TEMPLATE = {
     treeNodeId: d.treeNodeId,
     condition: null,
     collapsed: false,
-    position: { x: d.x, y: 200 },
-    width: 380,
-    height: 460,
+    position: { x: d.x, y: 220 },
+    width: 288,
+    height: 610,
   })),
   cards: DISCIPLINES.flatMap((d) => [
     {
@@ -119,7 +126,7 @@ export const CONTRACT_SCHEME_TEMPLATE = {
       condition: null,
       enabled: true,
       portsCollapsed: true,
-      position: { x: 20, y: 52 },
+      position: { x: 24, y: 60 },
     },
     {
       id: d.chgCardId,
@@ -142,7 +149,7 @@ export const CONTRACT_SCHEME_TEMPLATE = {
       condition: null,
       enabled: true,
       portsCollapsed: true,
-      position: { x: 20, y: 152 },
+      position: { x: 24, y: 196 },
     },
     {
       id: d.adjCardId,
@@ -177,7 +184,7 @@ export const CONTRACT_SCHEME_TEMPLATE = {
       condition: null,
       enabled: true,
       portsCollapsed: true,
-      position: { x: 20, y: 256 },
+      position: { x: 24, y: 332 },
     },
     {
       id: d.estCardId,
@@ -200,11 +207,22 @@ export const CONTRACT_SCHEME_TEMPLATE = {
       condition: HAS_ESTIMATES_CONDITION,
       enabled: true,
       portsCollapsed: true,
-      position: { x: 20, y: 360 },
+      position: { x: 24, y: 468 },
     },
   ]),
   edges: [
     ...DISCIPLINES.flatMap((d) => [
+      {
+        id: `edge_design_kit_${d.areaId}`,
+        mode: 'auto',
+        source: {
+          kind: 'project_stage',
+          stageId: '@stage:project.contract/design',
+        },
+        target: { kind: 'card', cardId: d.kitCardId },
+        sourceHandle: d.stageHandle,
+        enabled: true,
+      },
       {
         id: `edge_kit_adj_${d.areaId}`,
         mode: 'by_button',
@@ -266,6 +284,7 @@ export const CONTRACT_SCHEME_TEMPLATE = {
           kind: 'project_transition',
           transitionId: '@transition:project.contract/to_expertise',
         },
+        targetHandle: d.stageHandle,
         enabled: true,
       },
     ]),

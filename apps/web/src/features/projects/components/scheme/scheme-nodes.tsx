@@ -56,6 +56,8 @@ export interface SchemeWorkCardData extends Record<string, unknown> {
   hasOutgoing?: boolean;
   /** Активные порты выделенной стрелки (`in`, `out` или `stage:<id>`). */
   selectedPorts?: readonly string[];
+  /** Карточка находится внутри неактивной группы: клики и drag проходят к самой группе. */
+  lockedInArea?: boolean;
   /** Переключатель раскрытия списка статусов карточки. */
   onToggleStages?: (cardId: string) => void;
 }
@@ -75,8 +77,9 @@ export const SchemeWorkCardNode = memo(function SchemeWorkCardNode({
 }: NodeProps<SchemeWorkCardFlowNode>) {
   const s = ui.projectScheme.scheme;
   const muted = !data.enabled || data.completed;
+  const locked = Boolean(data.lockedInArea);
   const connecting = useConnection((c) => c.inProgress);
-  const showHandles = !data.readOnly && (selected || connecting);
+  const showHandles = !data.readOnly && !locked && (selected || connecting);
   const stages = data.stages ?? [];
   const usedStageSet = new Set(data.usedStageIds ?? []);
   const collapsedStagePorts = !data.stagesExpanded
@@ -85,7 +88,10 @@ export const SchemeWorkCardNode = memo(function SchemeWorkCardNode({
   const selectedPorts = new Set(data.selectedPorts ?? []);
 
   return (
-    <div className="group relative" data-card-id={data.cardId}>
+    <div
+      className={cn('group relative', locked && 'pointer-events-none')}
+      data-card-id={data.cardId}
+    >
       <div
         style={{ width: SCHEME_CARD_WIDTH }}
         className={cn(
@@ -226,12 +232,13 @@ export const SchemeWorkCardNode = memo(function SchemeWorkCardNode({
         id="in"
         type="target"
         position={Position.Left}
-        isConnectable={!data.readOnly}
+        isConnectable={!data.readOnly && !locked}
         style={{ top: SCHEME_CARD_BASE_HEIGHT / 2 }}
         className={cn(
           'flow-port',
           data.hasIncoming && 'flow-port-used',
           selectedPorts.has('in') && 'flow-port-selected',
+          locked && '!pointer-events-none',
           data.readOnly
             ? cn('pointer-events-none', !data.hasIncoming && 'opacity-0')
             : !data.hasIncoming && !showHandles && 'flow-port-idle',
@@ -241,12 +248,13 @@ export const SchemeWorkCardNode = memo(function SchemeWorkCardNode({
         id="out"
         type="source"
         position={Position.Right}
-        isConnectable={!data.readOnly}
+        isConnectable={!data.readOnly && !locked}
         style={{ top: SCHEME_CARD_BASE_HEIGHT / 2 }}
         className={cn(
           'flow-port',
           data.hasOutgoing && 'flow-port-used',
           selectedPorts.has('out') && 'flow-port-selected',
+          locked && '!pointer-events-none',
           data.readOnly
             ? cn('pointer-events-none', !data.hasOutgoing && 'opacity-0')
             : !data.hasOutgoing && !showHandles && 'flow-port-idle',
@@ -270,7 +278,7 @@ export const SchemeWorkCardNode = memo(function SchemeWorkCardNode({
                 id={handleId}
                 type="source"
                 position={Position.Right}
-                isConnectable={!data.readOnly}
+                isConnectable={!data.readOnly && !locked}
                 title={s.cardStagePortHint.replace('{name}', st.name)}
                 style={{ top }}
                 className={cn(
@@ -278,6 +286,7 @@ export const SchemeWorkCardNode = memo(function SchemeWorkCardNode({
                   used && stageTone[st.color].dot,
                   used && 'flow-port-used',
                   selectedPorts.has(handleId) && 'flow-port-selected',
+                  locked && '!pointer-events-none',
                   data.readOnly
                     ? cn('pointer-events-none', !used && 'opacity-0')
                     : !used && !showHandles && 'flow-port-idle',
@@ -294,13 +303,14 @@ export const SchemeWorkCardNode = memo(function SchemeWorkCardNode({
                 id={handleId}
                 type="source"
                 position={Position.Bottom}
-                isConnectable={!data.readOnly}
+                isConnectable={!data.readOnly && !locked}
                 title={s.cardStagePortHint.replace('{name}', st.name)}
                 style={{ left }}
                 className={cn(
                   'flow-port flow-port-used',
                   stageTone[st.color].dot,
                   selectedPorts.has(handleId) && 'flow-port-selected',
+                  locked && '!pointer-events-none',
                 )}
               />
             );

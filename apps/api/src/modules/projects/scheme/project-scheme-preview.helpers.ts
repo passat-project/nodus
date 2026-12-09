@@ -16,6 +16,7 @@ import type { ProjectRow } from '../projects.repository.js';
 import type { ProjectRoleResolverService } from '../roles/project-role-resolver.service.js';
 import {
   collectEffectiveStartCards,
+  collectStageTriggeredFolderCards,
   extractOptionLabelsFromDefinitions,
   resolveBuiltInProjectRoleUserId,
 } from './project-scheme-engine.helpers.js';
@@ -76,13 +77,26 @@ export async function buildStartWorksPreview(
     kindId: '',
   }));
   const nodesByTreeNodeId = groupNodesByTreeNodeId(previewNodes);
-  // Используем тот же `collectEffectiveStartCards`, что и при старте проекта (с прозрачностью выключенных карточек).
-  const startCards = collectEffectiveStartCards(
+  // Используем `collectEffectiveStartCards` плюс (для идущего проекта) карточки,
+  // которые запускаются от текущего статуса проекта при добавлении новых папок.
+  const baseStartCards = collectEffectiveStartCards(
     scheme,
     projectValues,
     nodesByTreeNodeId,
     fieldIdByNumber,
   );
+  const stageCards = project
+    ? collectStageTriggeredFolderCards(
+        scheme,
+        project.stageId,
+        projectValues,
+        nodesByTreeNodeId,
+        fieldIdByNumber,
+      ).map((item) => item.card)
+    : [];
+  const startCards = [
+    ...new Map([...baseStartCards, ...stageCards].map((c) => [c.id, c] as const)).values(),
+  ];
   if (startCards.length === 0) return { items: [] };
 
   const taskTypeNames = new Map<string, string>();

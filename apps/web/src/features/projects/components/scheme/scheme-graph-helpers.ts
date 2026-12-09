@@ -25,6 +25,8 @@ export {
   buildConnectedSchemeEdge,
   buildDefaultSchemeEdge,
   createSchemeElementId,
+  patchSchemeEdgeLayout,
+  reconnectSchemeEdge,
   resolveSchemeEdgeSelection,
   resolveSchemeNodeSelection,
 } from './scheme-connect-helpers.js';

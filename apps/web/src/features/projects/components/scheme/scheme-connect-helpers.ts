@@ -1,11 +1,22 @@
-import type {
-  ProjectSchemeDocument,
-  ProjectSchemeEdge,
-  PublishWorkflowResult,
-  WorkflowDocument,
+import {
+  flowHandleIdSchema,
+  type FlowHandleId,
+  type ProjectSchemeDocument,
+  type ProjectSchemeEdge,
+  type PublishWorkflowResult,
+  type WorkflowDocument,
 } from '@nodus/contracts';
 
 import { applyCardPositionWithAreaFit } from './scheme-area-geometry.js';
+
+/** Извлекает валидный идентификатор порта статуса (`t1..l3`), иначе `undefined`. */
+export function parseSchemeStageHandle(
+  handle: string | null | undefined,
+): FlowHandleId | undefined {
+  if (!handle) return undefined;
+  const parsed = flowHandleIdSchema.safeParse(handle);
+  return parsed.success ? parsed.data : undefined;
+}
 
 /**
  * Чистые хелперы взаимодействия с холстом схемы проекта (ADR-0065 п. 4, 6, 8):
@@ -89,6 +100,7 @@ export function buildConnectedSchemeEdge(
   targetNodeId: string | null,
   workflow: WorkflowDocument | null,
   sourceHandle?: string | null,
+  targetHandle?: string | null,
 ): { edge: ProjectSchemeEdge } | { reason: 'no_incoming_transition' } | null {
   if (!sourceNodeId || !targetNodeId || sourceNodeId === targetNodeId) return null;
   const srcIsCard = sourceNodeId.startsWith('card:');
@@ -114,12 +126,14 @@ export function buildConnectedSchemeEdge(
     };
   }
   if (srcIsStage && dstIsCard) {
+    const srcPort = parseSchemeStageHandle(sourceHandle);
     return {
       edge: {
         id: createSchemeElementId('edge'),
         mode: 'auto',
         source: { kind: 'project_stage', stageId: sourceNodeId },
         target: { kind: 'card', cardId: targetNodeId.slice(5) },
+        ...(srcPort ? { sourceHandle: srcPort } : {}),
         enabled: true,
       },
     };
@@ -127,17 +141,100 @@ export function buildConnectedSchemeEdge(
   if (srcIsCard && dstIsStage) {
     const incoming = workflow?.transitions.find((t) => t.toStageId === targetNodeId);
     if (!incoming) return { reason: 'no_incoming_transition' };
+    const tgtPort = parseSchemeStageHandle(targetHandle);
     return {
       edge: {
         id: createSchemeElementId('edge'),
         mode: 'auto',
         source: cardSource(sourceNodeId.slice(5)),
         target: { kind: 'project_transition', transitionId: incoming.id },
+        ...(tgtPort ? { targetHandle: tgtPort } : {}),
         enabled: true,
       },
     };
   }
   return null;
+}
+
+/**
+ * Переподключает конец существующей связи схемы (`edge:<id>`) на другой порт статуса
+ * или другой узел, сохраняя режим и настройки при неизменном типе конца.
+ */
+export function reconnectSchemeEdge(params: {
+  scheme: ProjectSchemeDocument;
+  edgeId: string;
+  source: string | null;
+  target: string | null;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+  workflow: WorkflowDocument | null;
+}): { scheme: ProjectSchemeDocument } | { reason: 'no_incoming_transition' } | null {
+  const { scheme, edgeId, source, target, sourceHandle, targetHandle, workflow } = params;
+  const existing = scheme.edges.find((e) => e.id === edgeId);
+  if (!existing || !source || !target || source === target) return null;
+
+  const built = buildConnectedSchemeEdge(source, target, workflow, sourceHandle, targetHandle);
+  if (!built) return null;
+  if ('reason' in built) return built;
+
+  const sameCardSource =
+    existing.source.kind === 'card' &&
+    built.edge.source.kind === 'card' &&
+    existing.source.cardId === built.edge.source.cardId &&
+    !sourceHandle?.startsWith('stage:');
+  const nextSource = sameCardSource ? existing.source : built.edge.source;
+  const existingTargetTransitionId =
+    existing.target.kind === 'project_transition' ? existing.target.transitionId : null;
+  const nextTarget =
+    existingTargetTransitionId !== null &&
+    built.edge.target.kind === 'project_transition' &&
+    workflow?.transitions.find((t) => t.id === existingTargetTransitionId)?.toStageId === target
+      ? existing.target
+      : built.edge.target;
+
+  const nextEdge: ProjectSchemeEdge = {
+    id: existing.id,
+    mode: existing.mode,
+    source: nextSource,
+    target: nextTarget,
+    enabled: existing.enabled,
+    ...(existing.labelT !== undefined ? { labelT: existing.labelT } : {}),
+    ...(built.edge.sourceHandle ? { sourceHandle: built.edge.sourceHandle } : {}),
+    ...(built.edge.targetHandle ? { targetHandle: built.edge.targetHandle } : {}),
+  };
+  return {
+    scheme: {
+      ...scheme,
+      edges: scheme.edges.map((e) => (e.id === edgeId ? nextEdge : e)),
+    },
+  };
+}
+
+/** Обновляет геометрию оформления связи схемы (`labelT`, `shift`, `offset`). */
+export function patchSchemeEdgeLayout(
+  scheme: ProjectSchemeDocument,
+  edgeId: string,
+  patch: { labelT?: number; shift?: number | null; offset?: number | null },
+): ProjectSchemeDocument {
+  return {
+    ...scheme,
+    edges: scheme.edges.map((e) => {
+      if (e.id !== edgeId) return e;
+      const next = { ...e };
+      if (patch.labelT !== undefined) {
+        next.labelT = Math.max(0, Math.min(1, Math.round(patch.labelT * 1000) / 1000));
+      }
+      if (patch.shift !== undefined) {
+        if (patch.shift === null) delete next.shift;
+        else next.shift = Math.max(-2000, Math.min(2000, Math.round(patch.shift)));
+      }
+      if (patch.offset !== undefined) {
+        if (patch.offset === null) delete next.offset;
+        else next.offset = Math.max(0, Math.min(400, Math.round(patch.offset)));
+      }
+      return next;
+    }),
+  };
 }
 
 /** Обратная обёртка для тестов: соединение двух карточек на холсте. */

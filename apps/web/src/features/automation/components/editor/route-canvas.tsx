@@ -20,7 +20,11 @@ import {
 import { handleIdOf } from '../../model/route-doc-ops.js';
 import { useRouteDocStore } from '../../model/route-doc-store.js';
 import { RouteCanvasControls } from './editor-parts.js';
-import type { RouteCanvasOverlay } from './route-editor-overlay.types.js';
+import {
+  applyRouteDragNodes,
+  mergeOverlayStagePorts,
+  type RouteCanvasOverlay,
+} from './route-editor-overlay.types.js';
 
 /**
  * Холст редактора маршрута (#378 ред. 2): граф из документа стора (общая
@@ -91,24 +95,12 @@ export function RouteCanvas({
   );
 
   // Живой drag: узел маршрута (и старт за начальным статусом) едут локально;
-  // узлы внешнего слоя схемы проекта склеиваются поверх в единый граф.
+  // узлы внешнего слоя схемы проекта склеиваются поверх в единый граф, а статусы
+  // получают занятые и выделенные порты от связей схемы.
   const nodes = useMemo(() => {
-    const baseNodes = !drag
-      ? graph.nodes
-      : (() => {
-          const dragged = graph.nodes.find((n) => n.id === drag.id);
-          const dx = dragged ? drag.position.x - dragged.position.x : 0;
-          const dy = dragged ? drag.position.y - dragged.position.y : 0;
-          const initialDragged = dragged?.type === 'status' && Boolean(dragged.data.isInitial);
-          return graph.nodes.map((n) => {
-            if (n.id === drag.id) return { ...n, position: drag.position };
-            if (initialDragged && n.id === START_NODE_ID) {
-              return { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } };
-            }
-            return n;
-          });
-        })();
-    return overlay ? [...baseNodes, ...overlay.nodes] : baseNodes;
+    const rawBaseNodes = applyRouteDragNodes(graph.nodes, drag, START_NODE_ID);
+    if (!overlay) return [...rawBaseNodes];
+    return [...mergeOverlayStagePorts(rawBaseNodes, overlay), ...overlay.nodes];
   }, [graph.nodes, drag, overlay]);
 
   const edges = useMemo(() => {
@@ -116,6 +108,16 @@ export function RouteCanvas({
     const decorated = overlay.decorateEdge ? graph.edges.map(overlay.decorateEdge) : graph.edges;
     return [...decorated, ...overlay.edges];
   }, [graph.edges, overlay]);
+
+  const onNodeDragStart: OnNodeDrag<Node> = useCallback(
+    (_event, node) => {
+      if (overlay?.ownsNode(node.id)) {
+        useRouteDocStore.getState().select(null);
+        overlay.onNodeDragStart?.(node);
+      }
+    },
+    [overlay],
+  );
 
   const onNodeDrag: OnNodeDrag<Node> = useCallback(
     (_event, node) => {
@@ -173,8 +175,13 @@ export function RouteCanvas({
 
   const onReconnect = useCallback(
     (edge: Edge, connection: Connection) => {
+      if (overlay?.ownsEdge(edge.id)) {
+        if (overlay.onReconnect?.(edge, connection)) {
+          useRouteDocStore.getState().select(null);
+        }
+        return;
+      }
       if (
-        overlay?.ownsEdge(edge.id) ||
         (connection.source && overlay?.ownsNode(connection.source)) ||
         (connection.target && overlay?.ownsNode(connection.target))
       ) {
@@ -291,6 +298,7 @@ export function RouteCanvas({
       onReconnect={onReconnect}
       isValidConnection={isValidConnection}
       onDelete={onDelete}
+      onNodeDragStart={onNodeDragStart}
       onNodeDrag={onNodeDrag}
       onNodeDragStop={onNodeDragStop}
       onNodeClick={(_event, node) => {

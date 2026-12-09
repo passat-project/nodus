@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { Handle, Position, useConnection, type Node, type NodeProps } from '@xyflow/react';
+import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import type { NodeKindIcon, ProjectColor } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -26,9 +26,11 @@ export interface SchemeFolderAreaData extends Record<string, unknown> {
   cardCount: number;
   hasCondition: boolean;
   hasProblem: boolean;
-  /** Есть ли подключённые входящие / исходящие стрелки к области (в свёрнутом виде). */
+  /** Есть ли подключённые внешние входящие / исходящие стрелки к области (в свёрнутом виде). */
   hasIncoming?: boolean;
   hasOutgoing?: boolean;
+  /** Активные порты выделенной внешней стрелки (`in`/`out`). */
+  selectedPorts?: readonly string[];
   readOnly?: boolean;
   width: number;
   height: number;
@@ -50,8 +52,7 @@ export const SchemeFolderAreaNode = memo(function SchemeFolderAreaNode({
 }: NodeProps<SchemeFolderAreaFlowNode>) {
   const tone = identityTone[data.color] ?? identityTone.blue;
   const s = ui.projectScheme.scheme;
-  const connecting = useConnection((c) => c.inProgress);
-  const showHandles = !data.readOnly && (selected || connecting);
+  const selectedPorts = new Set(data.selectedPorts ?? []);
 
   if (data.collapsed) {
     return (
@@ -112,7 +113,8 @@ export const SchemeFolderAreaNode = memo(function SchemeFolderAreaNode({
           className={cn(
             'flow-port',
             data.hasIncoming && 'flow-port-used',
-            !data.hasIncoming && !showHandles && 'opacity-0 pointer-events-none',
+            selectedPorts.has('in') && 'flow-port-selected',
+            !data.hasIncoming && 'opacity-0 pointer-events-none',
           )}
         />
         <Handle
@@ -123,7 +125,8 @@ export const SchemeFolderAreaNode = memo(function SchemeFolderAreaNode({
           className={cn(
             'flow-port',
             data.hasOutgoing && 'flow-port-used',
-            !data.hasOutgoing && !showHandles && 'opacity-0 pointer-events-none',
+            selectedPorts.has('out') && 'flow-port-selected',
+            !data.hasOutgoing && 'opacity-0 pointer-events-none',
           )}
         />
       </div>
@@ -135,7 +138,8 @@ export const SchemeFolderAreaNode = memo(function SchemeFolderAreaNode({
       data-area-id={data.areaId}
       style={{ width: data.width, height: data.height }}
       className={cn(
-        'relative flex flex-col rounded-xl border bg-muted/20 transition-colors',
+        'relative flex flex-col overflow-hidden rounded-xl border bg-muted/20 transition-colors',
+        !data.readOnly && !data.editing && 'cursor-grab active:cursor-grabbing',
         data.editing
           ? 'border-primary bg-primary/[0.03] ring-1 ring-primary/30'
           : selected
@@ -161,7 +165,7 @@ export const SchemeFolderAreaNode = memo(function SchemeFolderAreaNode({
       <div
         style={{ height: SCHEME_AREA_HEADER_H }}
         className={cn(
-          'flex shrink-0 items-center gap-2 rounded-t-[11px] border-b border-border/60 px-3',
+          'flex shrink-0 items-center gap-2 border-b border-border/60 px-3',
           data.editing ? 'bg-primary/[0.06]' : 'bg-card/85',
         )}
       >

@@ -34,13 +34,18 @@ function card(overrides: Partial<ProjectSchemeCard>): ProjectSchemeCard {
 }
 
 describe('ProjectSchemeEngineService (#38)', () => {
-  function makeDeps(scheme: ProjectSchemeDocument, existingTasks: unknown[] = []) {
+  function makeDeps(
+    scheme: ProjectSchemeDocument,
+    existingTasks: unknown[] = [],
+    stageId = 'st-prep',
+  ) {
     const project = {
       id: P1,
       name: 'Проект 1',
       managerId: MGR,
       visibility: 'secret',
       archivedAt: null,
+      stageId,
       customFields: {},
       schemeJson: scheme,
     };
@@ -174,5 +179,50 @@ describe('ProjectSchemeEngineService (#38)', () => {
     });
     expect(recreated).toBe('created-task-1');
     expect(taskCreator.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('startForFoldersInTx не создаёт задачу со связью от «Проектирования» в «Подготовке», но создаёт её в «Проектировании»', async () => {
+    const scheme: ProjectSchemeDocument = {
+      areas: [
+        {
+          id: 'a-1',
+          treeNodeId: 'tn-1',
+          condition: null,
+          collapsed: false,
+          position: { x: 0, y: 0 },
+        },
+      ],
+      cards: [card({ id: 'c-design', areaId: 'a-1', name: 'Разработка комплекта' })],
+      edges: [
+        {
+          id: 'e-design',
+          mode: 'auto',
+          source: { kind: 'project_stage', stageId: 'st-design' },
+          target: { kind: 'card', cardId: 'c-design' },
+          enabled: true,
+        },
+      ],
+      milestones: [],
+    };
+
+    const inPrep = makeDeps(scheme, [], 'st-prep');
+    expect(await inPrep.service.startForFoldersInTx({} as never, P1, [F1], MGR)).toEqual([]);
+    expect(inPrep.taskCreator.create).not.toHaveBeenCalled();
+
+    const inDesign = makeDeps(scheme, [], 'st-design');
+    expect(await inDesign.service.startForFoldersInTx({} as never, P1, [F1], MGR)).toEqual([
+      'created-task-1',
+    ]);
+    expect(inDesign.taskCreator.create).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        origin: expect.objectContaining({
+          ownerKind: 'scheme',
+          ownerId: 'c-design',
+          stepId: 'edge:e-design',
+          valueKey: `${F1}:${P1}`,
+        }),
+      }),
+    );
   });
 });

@@ -2,6 +2,52 @@ import type { ReactNode } from 'react';
 import type { PublishWorkflowResult } from '@nodus/contracts';
 import type { Connection, Edge, EdgeTypes, Node, NodeTypes, XYPosition } from '@xyflow/react';
 
+/** Применяет локальный drag узла маршрута (двигая также узел старта за начальным статусом). */
+export function applyRouteDragNodes(
+  nodes: readonly Node[],
+  drag: { id: string; position: XYPosition } | null,
+  startNodeId: string,
+): readonly Node[] {
+  if (!drag) return nodes;
+  const dragged = nodes.find((n) => n.id === drag.id);
+  const dx = dragged ? drag.position.x - dragged.position.x : 0;
+  const dy = dragged ? drag.position.y - dragged.position.y : 0;
+  const initialDragged = dragged?.type === 'status' && Boolean(dragged.data.isInitial);
+  return nodes.map((n) => {
+    if (n.id === drag.id) return { ...n, position: drag.position };
+    if (initialDragged && n.id === startNodeId) {
+      return { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } };
+    }
+    return n;
+  });
+}
+
+/** Подмешивает занятые и выделенные порты связей внешнего слоя в узлы-статусы маршрута. */
+export function mergeOverlayStagePorts(
+  baseNodes: readonly Node[],
+  overlay: Pick<RouteCanvasOverlay, 'stagePorts' | 'selectedStagePorts'>,
+): Node[] {
+  if (!overlay.stagePorts?.size && !overlay.selectedStagePorts?.size) return [...baseNodes];
+  return baseNodes.map((n) => {
+    if (n.type !== 'status') return n;
+    const extraPorts = overlay.stagePorts?.get(n.id);
+    const extraSelected = overlay.selectedStagePorts?.get(n.id);
+    if (!extraPorts?.size && !extraSelected?.size) return n;
+    const curPorts = (n.data.ports as string[] | undefined) ?? [];
+    const curSelected = (n.data.selectedPorts as string[] | undefined) ?? [];
+    return {
+      ...n,
+      data: {
+        ...n.data,
+        ports: extraPorts?.size ? [...new Set([...curPorts, ...extraPorts])] : curPorts,
+        selectedPorts: extraSelected?.size
+          ? [...new Set([...curSelected, ...extraSelected])]
+          : curSelected,
+      },
+    };
+  });
+}
+
 /**
  * Контракт подключаемого слоя схемы проекта поверх единого холста `RouteEditor`
  * (ADR-0065 п. 4, #38 п. 1, I6 — композиция фич `automation` и `projects` строго в `app/`).
@@ -24,12 +70,18 @@ export interface RouteCanvasOverlay {
   extraEdgeTypes: EdgeTypes;
   nodes: readonly Node[];
   edges: readonly Edge[];
+  /** Занятые порты статусов проекта от связей слоя схемы (чтобы кружки на статусах были залиты). */
+  stagePorts?: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Подсвеченные порты статусов проекта для текущей выделенной связи схемы. */
+  selectedStagePorts?: ReadonlyMap<string, ReadonlySet<string>>;
   /** Декорирует ребро маршрута (например, значком вехи `⚡`). */
   decorateEdge?: (edge: Edge) => Edge;
   /** Проверяет, принадлежит ли узел внешнему слою схемы (`area:*`, `card:*`). */
   ownsNode: (nodeId: string) => boolean;
   /** Проверяет, принадлежит ли ребро внешнему слою схемы (`edge:*`). */
   ownsEdge: (edgeId: string) => boolean;
+  /** Начало перетаскивания узла слоя схемы — сразу выделяет узел. */
+  onNodeDragStart?: (node: Node) => void;
   onNodeDrag?: (nodeId: string, pos: XYPosition) => void;
   onNodeDragStop?: (nodeId: string, pos: XYPosition) => void;
   /** Возвращает `true`, если клик по узлу обработан слоем схемы. */
@@ -41,6 +93,8 @@ export interface RouteCanvasOverlay {
   onEdgeClick?: (edge: Edge) => boolean;
   /** Возвращает `true`, если соединение обработано слоем схемы (`card↔card`, `stage→card`, `card→stage`). */
   onConnect?: (connection: Connection) => boolean;
+  /** Переподключение конца существующей связи схемы на другой порт/узел. */
+  onReconnect?: (edge: Edge, connection: Connection) => boolean;
   /** Возвращает boolean для соединений с участием слоя схемы либо `null` — делегировать базовому маршруту. */
   isValidConnection?: (connection: Edge | Connection) => boolean | null;
   onDelete?: (removedNodes: readonly Node[], removedEdges: readonly Edge[]) => void;

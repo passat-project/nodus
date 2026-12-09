@@ -32,14 +32,17 @@ import { ProjectsRepository, type ProjectRow } from '../projects.repository.js';
 import { ProjectRoleResolverService } from '../roles/project-role-resolver.service.js';
 import {
   asSchemeRecord,
-  collectEffectiveStartCards,
   extractOptionLabelsFromDefinitions,
   findSchemeWorkOverride,
   prepareSchemeWorkPayload,
   resolveSchemeWorkAssignee,
 } from './project-scheme-engine.helpers.js';
-import { evaluateSchemeCondition } from './scheme-condition.helpers.js';
-import { addWorkdays, groupNodesByTreeNodeId } from './scheme-graph.helpers.js';
+import {
+  planFolderStartJobs,
+  planProjectStartJobs,
+  type PlannedSchemeWorkJob,
+} from './project-scheme-start.helpers.js';
+import { addWorkdays } from './scheme-graph.helpers.js';
 
 /** Параметры запуска конкретной карточки работы схемы (#38 п.2–6). */
 export interface RunSchemeCardParams {
@@ -116,71 +119,27 @@ export class ProjectSchemeEngineService {
       this.nodes.listByProject(projectId, tx),
       this.customFields.definitions({}, tx),
     ]);
-    const fieldIdByNumber = new Map(defs.map((d) => [d.number, d.id] as const));
-    const projectValues = asSchemeRecord(project.customFields);
-    const nodesByTreeNodeId = groupNodesByTreeNodeId(allNodes);
-    const areaById = new Map(scheme.areas.map((a) => [a.id, a] as const));
-    const effectiveCards = collectEffectiveStartCards(
+    const jobs = planProjectStartJobs({
+      project,
       scheme,
-      projectValues,
-      nodesByTreeNodeId,
-      fieldIdByNumber,
-    );
-    if (effectiveCards.length === 0) return [];
-
-    const createdIds: string[] = [];
-    for (const card of effectiveCards) {
-      if (card.areaId === null) {
-        const override = findSchemeWorkOverride(workOverrides, card.id, null, createdFolderTempMap);
-        const id = await this.createWorkForCardInTx({
-          tx,
-          project,
-          card,
-          folder: null,
-          allNodes,
-          creatorId: actorId,
-          source: { kind: 'project', id: project.id },
-          stepId: 'start',
-          valueKey: 'project',
-          overrideAssigneeId: override?.assigneeId,
-          overrideDeadline: override?.deadline,
-        });
-        if (id) createdIds.push(id);
-        continue;
-      }
-      const area = areaById.get(card.areaId);
-      if (!area || !evaluateSchemeCondition(area.condition, projectValues, fieldIdByNumber))
-        continue;
-      for (const folder of allNodes) {
-        if (folder.treeNodeId !== area.treeNodeId) continue;
-        const override = findSchemeWorkOverride(
-          workOverrides,
-          card.id,
-          folder.id,
-          createdFolderTempMap,
-        );
-        const id = await this.createWorkForCardInTx({
-          tx,
-          project,
-          card,
-          folder,
-          allNodes,
-          creatorId: actorId,
-          source: { kind: 'node', id: folder.id },
-          stepId: 'start',
-          valueKey: folder.id,
-          overrideAssigneeId: override?.assigneeId,
-          overrideDeadline: override?.deadline,
-        });
-        if (id) createdIds.push(id);
-      }
-    }
-    return createdIds;
+      allNodes,
+      projectValues: asSchemeRecord(project.customFields),
+      fieldIdByNumber: new Map(defs.map((d) => [d.number, d.id] as const)),
+    });
+    return this.executePlannedJobsInTx({
+      tx,
+      project,
+      allNodes,
+      jobs,
+      actorId,
+      createdFolderTempMap,
+      workOverrides,
+    });
   }
 
   /**
-   * Запускает стартовые работы для вновь созданных папок (#38 п.6, «Правила»):
-   * вызывается при ручном создании папки и при повторном запуске «Состава проекта».
+   * Запускает стартовые работы и работы от текущего статуса проекта для вновь созданных папок
+   * (#38 п.6, «Правила»): вызывается при ручном создании папки и повторном «Составе проекта».
    */
   async startForFoldersInTx(
     tx: TransactionClient,
@@ -200,49 +159,57 @@ export class ProjectSchemeEngineService {
       this.nodes.listByProject(projectId, tx),
       this.customFields.definitions({}, tx),
     ]);
-    const fieldIdByNumber = new Map(defs.map((d) => [d.number, d.id] as const));
-    const newSet = new Set(newFolderIds);
-    const newFolders = allNodes.filter((n) => newSet.has(n.id) && n.treeNodeId !== null);
-    if (newFolders.length === 0) return [];
-
-    const projectValues = asSchemeRecord(project.customFields);
-    const areaById = new Map(scheme.areas.map((a) => [a.id, a] as const));
-    const nodesByTreeNodeId = groupNodesByTreeNodeId(allNodes);
-    const startCards = collectEffectiveStartCards(
+    const jobs = planFolderStartJobs({
+      project,
       scheme,
-      projectValues,
-      nodesByTreeNodeId,
-      fieldIdByNumber,
-    ).filter((c) => c.areaId !== null);
-    if (startCards.length === 0) return [];
+      allNodes,
+      newFolderIds,
+      projectValues: asSchemeRecord(project.customFields),
+      fieldIdByNumber: new Map(defs.map((d) => [d.number, d.id] as const)),
+    });
+    return this.executePlannedJobsInTx({
+      tx,
+      project,
+      allNodes,
+      jobs,
+      actorId,
+      createdFolderTempMap,
+      workOverrides,
+    });
+  }
 
+  /** Последовательно создаёт запланированные работы с учётом переопределений стартовой формы. */
+  private async executePlannedJobsInTx(p: {
+    tx: TransactionClient;
+    project: ProjectRow;
+    allNodes: readonly ProjectNodeRow[];
+    jobs: readonly PlannedSchemeWorkJob[];
+    actorId: string;
+    createdFolderTempMap?: ReadonlyMap<string, string>;
+    workOverrides?: readonly ProjectCompositionWorkOverride[];
+  }): Promise<string[]> {
     const createdIds: string[] = [];
-    for (const folder of newFolders) {
-      for (const card of startCards) {
-        const area = card.areaId ? areaById.get(card.areaId) : undefined;
-        if (!area || area.treeNodeId !== folder.treeNodeId) continue;
-        if (!evaluateSchemeCondition(area.condition, projectValues, fieldIdByNumber)) continue;
-        const override = findSchemeWorkOverride(
-          workOverrides,
-          card.id,
-          folder.id,
-          createdFolderTempMap,
-        );
-        const id = await this.createWorkForCardInTx({
-          tx,
-          project,
-          card,
-          folder,
-          allNodes,
-          creatorId: actorId,
-          source: { kind: 'node', id: folder.id },
-          stepId: 'start',
-          valueKey: folder.id,
-          overrideAssigneeId: override?.assigneeId,
-          overrideDeadline: override?.deadline,
-        });
-        if (id) createdIds.push(id);
-      }
+    for (const job of p.jobs) {
+      const ov = findSchemeWorkOverride(
+        p.workOverrides,
+        job.card.id,
+        job.folder?.id ?? null,
+        p.createdFolderTempMap,
+      );
+      const id = await this.createWorkForCardInTx({
+        tx: p.tx,
+        project: p.project,
+        card: job.card,
+        folder: job.folder,
+        allNodes: p.allNodes,
+        creatorId: p.actorId,
+        source: job.source,
+        stepId: job.stepId,
+        valueKey: job.valueKey,
+        overrideAssigneeId: ov?.assigneeId,
+        overrideDeadline: ov?.deadline,
+      });
+      if (id) createdIds.push(id);
     }
     return createdIds;
   }

@@ -49,6 +49,9 @@ export interface ProjectSchemeGraphParams {
   stagesByTypeId?: ReadonlyMap<string, readonly SchemeTaskStageSummary[]>;
   onToggleCollapseArea?: (areaId: string) => void;
   onToggleCardStages?: (cardId: string) => void;
+  onSelectEdge?: (edgeId: string) => void;
+  onEdgeLabelT?: (edgeId: string, t: number) => void;
+  onEdgeBend?: (edgeId: string, param: 'shift' | 'offset', value: number | null) => void;
 }
 
 /**
@@ -58,6 +61,8 @@ export interface ProjectSchemeGraphParams {
 export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams): {
   nodes: Node[];
   edges: Edge[];
+  stagePorts: ReadonlyMap<string, ReadonlySet<string>>;
+  selectedStagePorts: ReadonlyMap<string, ReadonlySet<string>>;
 } {
   const nodes: Node[] = [];
   const completedSet = new Set(params.completedCardIds ?? []);
@@ -102,6 +107,10 @@ export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams)
     firedEdges,
     problemElements,
     selectedEdgeId: params.selectedId?.kind === 'edge' ? params.selectedId.id : null,
+    readOnly: params.readOnly,
+    onSelectEdge: params.onSelectEdge,
+    onEdgeLabelT: params.onEdgeLabelT,
+    onEdgeBend: params.onEdgeBend,
   });
 
   for (const area of params.scheme.areas) {
@@ -129,6 +138,7 @@ export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams)
       hasProblem: problemElements.has(area.id),
       hasIncoming: builtEdges.incomingNodes.has(areaNodeId),
       hasOutgoing: builtEdges.outgoingNodes.has(areaNodeId),
+      selectedPorts: [...(builtEdges.selectedPortsByNode.get(areaNodeId) ?? [])],
       readOnly: params.readOnly,
       width: envelope.width,
       height: envelope.height,
@@ -140,6 +150,7 @@ export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams)
       position: area.position,
       draggable: !params.readOnly && !isEditing,
       selected: params.selectedId?.kind === 'area' && params.selectedId.id === area.id,
+      zIndex: area.collapsed ? 20 : 1,
       data,
     });
   }
@@ -155,8 +166,12 @@ export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams)
     if (card.areaId && collapsedAreas.has(card.areaId)) continue;
     const taskType = typeById.get(card.typeId);
     const hasParentArea = card.areaId !== null && existingAreaIds.has(card.areaId);
+    const lockedInArea = !params.readOnly && hasParentArea && params.editingAreaId !== card.areaId;
     const cardNodeId = `card:${card.id}`;
     const stages = params.stagesByTypeId?.get(card.typeId) ?? [];
+    const stagesExpanded = !lockedInArea && (params.expandedCardIds?.has(card.id) ?? false);
+    const isCardSelected =
+      !lockedInArea && params.selectedId?.kind === 'card' && params.selectedId.id === card.id;
     const data: SchemeWorkCardData = {
       cardId: card.id,
       name: card.name,
@@ -174,11 +189,12 @@ export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams)
       readOnly: params.readOnly,
       canManageWorkflow: params.canManageWorkflow,
       stages,
-      stagesExpanded: params.expandedCardIds?.has(card.id) ?? false,
+      stagesExpanded,
       usedStageIds: [...(builtEdges.usedStagesByCard.get(card.id) ?? [])],
       hasIncoming: builtEdges.incomingNodes.has(cardNodeId),
       hasOutgoing: builtEdges.outgoingNodes.has(cardNodeId),
       selectedPorts: [...(builtEdges.selectedPortsByNode.get(cardNodeId) ?? [])],
+      lockedInArea,
       onToggleStages: params.onToggleCardStages,
     };
     nodes.push({
@@ -186,13 +202,23 @@ export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams)
       type: 'scheme_card',
       position: card.position,
       ...(hasParentArea ? { parentId: `area:${card.areaId}` } : {}),
-      draggable: !params.readOnly && (!hasParentArea || params.editingAreaId === card.areaId),
-      selected: params.selectedId?.kind === 'card' && params.selectedId.id === card.id,
+      draggable: !params.readOnly && !lockedInArea,
+      selectable: !lockedInArea,
+      connectable: !params.readOnly && !lockedInArea,
+      focusable: !lockedInArea,
+      selected: isCardSelected,
+      zIndex: stagesExpanded ? 60 : isCardSelected ? 25 : 20,
+      ...(lockedInArea ? { style: { pointerEvents: 'none' } } : {}),
       data,
     });
   }
 
-  return { nodes, edges: builtEdges.edges };
+  return {
+    nodes,
+    edges: builtEdges.edges,
+    stagePorts: builtEdges.stagePorts,
+    selectedStagePorts: builtEdges.selectedStagePorts,
+  };
 }
 
 /**
@@ -245,5 +271,23 @@ export function buildProjectSchemeFlowGraph(params: ProjectSchemeGraphParams): {
   }
 
   const overlay = buildProjectSchemeOverlayGraph(params);
-  return { nodes: [...nodes, ...overlay.nodes], edges: [...edges, ...overlay.edges] };
+  const statusNodes = nodes.map((n) => {
+    if (n.type !== 'status') return n;
+    const extraPorts = overlay.stagePorts.get(n.id);
+    const extraSelected = overlay.selectedStagePorts.get(n.id);
+    if (!extraPorts?.size && !extraSelected?.size) return n;
+    const curPorts = (n.data.ports as string[] | undefined) ?? [];
+    const curSelected = (n.data.selectedPorts as string[] | undefined) ?? [];
+    return {
+      ...n,
+      data: {
+        ...n.data,
+        ports: extraPorts?.size ? [...new Set([...curPorts, ...extraPorts])] : curPorts,
+        selectedPorts: extraSelected?.size
+          ? [...new Set([...curSelected, ...extraSelected])]
+          : curSelected,
+      },
+    };
+  });
+  return { nodes: [...statusNodes, ...overlay.nodes], edges: [...edges, ...overlay.edges] };
 }

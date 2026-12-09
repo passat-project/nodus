@@ -1,43 +1,29 @@
 import { useCallback, useEffect, useMemo } from 'react';
-import {
-  ReactFlowProvider,
-  type Connection,
-  type Edge,
-  type EdgeTypes,
-  type Node,
-  type NodeTypes,
-  type OnNodeDrag,
-} from '@xyflow/react';
-import { PROJECT_SCHEME_LIMITS, ui, type ProjectSchemeDocument } from '@nodus/contracts';
-import { toast } from 'sonner';
+import { ReactFlowProvider, type EdgeTypes, type NodeTypes } from '@xyflow/react';
+import { PROJECT_SCHEME_LIMITS, type ProjectSchemeDocument } from '@nodus/contracts';
 
 import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { FlowCanvas } from '../../../../shared/flow/flow-canvas.js';
 import { useSchemeTaskTypeFacts } from '../../api/project-scheme.js';
 import { SchemeEdge } from './scheme-edge.js';
-import {
-  applySchemeElementsDelete,
-  resolveSchemeDoubleClick,
-  shouldExitAreaEditing,
-} from './scheme-editor-handlers.js';
+import { canAddSchemeEdge, runSchemeToolbarAdd } from './scheme-editor-handlers.js';
 import { SchemeEditorToolbar } from './scheme-editor-toolbar.js';
 import { buildProjectSchemeFlowGraph, syncAreasFromFolderTree } from './scheme-graph-builder.js';
-import { canAddSchemeEdge, createNextSchemeCard } from './scheme-layer-helpers.js';
 import {
   applyLocalCollapsedAreas,
-  applySchemeNodePosition,
-  buildConnectedSchemeEdge,
   buildDefaultSchemeEdge,
   collectProtectedAreaIds,
-  resolveSchemeEdgeSelection,
-  resolveSchemeNodeSelection,
+  patchSchemeEdgeLayout,
   validateSchemeDraft,
   type ProjectSchemeEditorProps,
 } from './scheme-graph-helpers.js';
 import { SchemeLayerInspector } from './scheme-layer-tools.js';
 import { SchemeFolderAreaNode, SchemeWorkCardNode } from './scheme-nodes.js';
-import { useSchemeCanvasUiState } from './use-scheme-canvas-state.js';
+import {
+  buildProjectSchemeFlowHandlers,
+  useSchemeCanvasUiState,
+} from './use-scheme-canvas-state.js';
 
 const EXTRA_NODE_TYPES: NodeTypes = {
   scheme_area: SchemeFolderAreaNode,
@@ -131,52 +117,50 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
     stagesByTypeId,
     onToggleCollapseArea: uiState.toggleCollapseArea,
     onToggleCardStages: uiState.toggleCardStages,
+    onSelectEdge: (edgeId) => {
+      uiState.setContextMenu(null);
+      uiState.setEditingAreaId(null);
+      uiState.setSelected({ kind: 'edge', id: edgeId });
+    },
+    onEdgeLabelT: !readOnly
+      ? (edgeId, labelT) => onChange(patchSchemeEdgeLayout(scheme, edgeId, { labelT }))
+      : undefined,
+    onEdgeBend: !readOnly
+      ? (edgeId, param, value) =>
+          onChange(patchSchemeEdgeLayout(scheme, edgeId, { [param]: value }))
+      : undefined,
   });
-
   const displayedNodes = uiState.drag
     ? graph.nodes.map((n) =>
         n.id === uiState.drag!.id ? { ...n, position: uiState.drag!.position } : n,
       )
     : graph.nodes;
   const protectedAreaIds = collectProtectedAreaIds(scheme, firedCardIds);
-
-  const handleConnect = (conn: Connection) => {
-    if (readOnly || scheme.edges.length >= PROJECT_SCHEME_LIMITS.edges) return;
-    const res = buildConnectedSchemeEdge(conn.source, conn.target, workflow, conn.sourceHandle);
-    if (!res) return;
-    if ('reason' in res)
-      return void toast.info(ui.projectScheme.scheme.milestoneNoIncomingTransition);
-    onChange({ ...scheme, edges: [...scheme.edges, res.edge] });
-    uiState.setSelected({ kind: 'edge', id: res.edge.id });
-  };
-  const handleNodeDrag: OnNodeDrag<Node> = (_e, n) => {
-    if (!readOnly) uiState.setDrag({ id: n.id, position: { x: n.position.x, y: n.position.y } });
-  };
-  const handleNodeDragStop: OnNodeDrag<Node> = (_e, n) => {
-    uiState.setDrag(null);
-    if (readOnly) return;
-    const pos = { x: Math.round(n.position.x), y: Math.round(n.position.y) };
-    const next = applySchemeNodePosition(scheme, n.id, pos, {
-      expandedCardIds: uiState.expandedCardIds,
-      stageCountByTypeId,
-    });
-    if (next) onChange(next);
-  };
-  const handleDelete = ({ nodes: rn, edges: re }: { nodes: Node[]; edges: Edge[] }) => {
-    if (readOnly) return;
-    const next = applySchemeElementsDelete({
+  const flowHandlers = buildProjectSchemeFlowHandlers({
+    scheme,
+    workflow,
+    readOnly,
+    canManageWorkflow,
+    protectedAreaIds,
+    firedCardIds,
+    firedEdgeIds,
+    stageCountByTypeId,
+    uiState,
+    onChange,
+    openTaskType: (typeId) => openCard({ kind: 'process-type', id: typeId }),
+  });
+  const addFromToolbar = (kind: 'card' | 'edge') =>
+    runSchemeToolbarAdd({
+      kind,
       scheme,
-      removedNodes: rn,
-      removedEdges: re,
-      protectedAreaIds,
-      firedCardIds,
-      firedEdgeIds,
+      workflow,
+      activeTaskTypes,
+      selected: uiState.selected,
+      readOnly,
+      buildDefaultEdge: buildDefaultSchemeEdge,
+      onChange,
+      setSelected: uiState.setSelected,
     });
-    if (!next) return;
-    onChange(next);
-    uiState.setSelected(null);
-    uiState.setEditingAreaId(null);
-  };
 
   return (
     <ReactFlowProvider>
@@ -194,20 +178,8 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
           showSaveButton={showSaveButton}
           dirty={dirty}
           saving={saving}
-          onAddCard={() => {
-            if (readOnly) return;
-            const nextCard = createNextSchemeCard(scheme, activeTaskTypes, uiState.selected);
-            if (!nextCard) return;
-            onChange({ ...scheme, cards: [...scheme.cards, nextCard] });
-            uiState.setSelected({ kind: 'card', id: nextCard.id });
-          }}
-          onAddEdge={() => {
-            if (readOnly) return;
-            const nextEdge = buildDefaultSchemeEdge(scheme, workflow);
-            if (!nextEdge) return;
-            onChange({ ...scheme, edges: [...scheme.edges, nextEdge] });
-            uiState.setSelected({ kind: 'edge', id: nextEdge.id });
-          }}
+          onAddCard={() => addFromToolbar('card')}
+          onAddEdge={() => addFromToolbar('edge')}
           onSyncAreas={() =>
             !readOnly && onChange(syncAreasFromFolderTree(scheme, folderTree, protectedAreaIds))
           }
@@ -222,49 +194,17 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
               extraEdgeTypes={EXTRA_EDGE_TYPES}
               interactive={!readOnly}
               fitKey={fitKey}
-              onConnect={handleConnect}
-              onDelete={handleDelete}
-              onNodeDrag={handleNodeDrag}
-              onNodeDragStop={handleNodeDragStop}
-              onNodeClick={(_e, n) => {
-                uiState.setContextMenu(null);
-                const next = resolveSchemeNodeSelection(n.id);
-                if (shouldExitAreaEditing(scheme, uiState.editingAreaId, next)) {
-                  uiState.setEditingAreaId(null);
-                }
-                uiState.setSelected(next);
-              }}
-              onNodeDoubleClick={(_e, n) => {
-                const action = resolveSchemeDoubleClick({
-                  nodeId: n.id,
-                  scheme,
-                  editingAreaId: uiState.editingAreaId,
-                  readOnly,
-                  canManageWorkflow,
-                });
-                if (action?.kind === 'toggle_area') uiState.setEditingAreaId(action.areaId);
-                else if (action?.kind === 'open_task_type') {
-                  openCard({ kind: 'process-type', id: action.typeId });
-                }
-              }}
-              onNodeContextMenu={(e, n) => {
-                const sel = resolveSchemeNodeSelection(n.id);
-                if (!sel) return;
-                e.preventDefault();
-                uiState.setSelected(sel);
-                uiState.setContextMenu({ kind: sel.kind, id: sel.id, x: e.clientX, y: e.clientY });
-              }}
-              onEdgeClick={(_e, edge) => {
-                uiState.setContextMenu(null);
-                uiState.setEditingAreaId(null);
-                const next = resolveSchemeEdgeSelection(edge.id, workflow);
-                if (next) uiState.setSelected(next);
-              }}
-              onPaneClick={() => {
-                uiState.setSelected(null);
-                uiState.setEditingAreaId(null);
-                uiState.setContextMenu(null);
-              }}
+              onConnect={flowHandlers.onConnect}
+              onReconnect={flowHandlers.onReconnect}
+              onDelete={flowHandlers.onDelete}
+              onNodeDragStart={flowHandlers.onNodeDragStart}
+              onNodeDrag={flowHandlers.onNodeDrag}
+              onNodeDragStop={flowHandlers.onNodeDragStop}
+              onNodeClick={flowHandlers.onNodeClick}
+              onNodeDoubleClick={flowHandlers.onNodeDoubleClick}
+              onNodeContextMenu={flowHandlers.onNodeContextMenu}
+              onEdgeClick={flowHandlers.onEdgeClick}
+              onPaneClick={flowHandlers.onPaneClick}
             />
           </div>
           <SchemeLayerInspector
@@ -289,10 +229,7 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
             onOpenTaskType={(typeId) =>
               canManageWorkflow && openCard({ kind: 'process-type', id: typeId })
             }
-            onClose={() => {
-              uiState.setSelected(null);
-              uiState.setEditingAreaId(null);
-            }}
+            onClose={flowHandlers.clearSelection}
             onCloseMenu={() => uiState.setContextMenu(null)}
           />
         </div>

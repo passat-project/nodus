@@ -1,6 +1,5 @@
 import type { Connection, Edge, EdgeTypes, Node, NodeTypes, XYPosition } from '@xyflow/react';
 import type {
-  ProcessType,
   ProjectSchemeDocument,
   ProjectSchemeProblem,
   WorkflowDocument,
@@ -12,14 +11,21 @@ import { deleteSchemeAreas } from './scheme-area-geometry.js';
 import {
   applySchemeNodePosition,
   buildConnectedSchemeEdge,
+  reconnectSchemeEdge,
   resolveSchemeEdgeSelection,
   resolveSchemeNodeSelection,
 } from './scheme-connect-helpers.js';
 import type { SchemeContextMenuState } from './scheme-context-menu.js';
 import { SchemeEdge } from './scheme-edge.js';
-import { defaultCardForType } from './scheme-graph-builder.js';
 import type { SchemeSelection } from './scheme-inspector-area.js';
 import { SchemeFolderAreaNode, SchemeWorkCardNode } from './scheme-nodes.js';
+
+export {
+  applySchemeDragNodes,
+  canAddSchemeEdge,
+  createNextSchemeCard,
+  toggleSchemeMilestoneAuto,
+} from './scheme-editor-handlers.js';
 
 const EXTRA_NODE_TYPES: NodeTypes = {
   scheme_area: SchemeFolderAreaNode,
@@ -31,6 +37,8 @@ const EXTRA_EDGE_TYPES: EdgeTypes = { scheme_edge: SchemeEdge };
 export function buildSchemeCanvasOverlay(params: {
   nodes: readonly Node[];
   edges: readonly Edge[];
+  stagePorts?: ReadonlyMap<string, ReadonlySet<string>>;
+  selectedStagePorts?: ReadonlyMap<string, ReadonlySet<string>>;
   draft: ProjectSchemeDocument;
   workflow: WorkflowDocument | null;
   milestoneSet: ReadonlySet<string>;
@@ -50,6 +58,8 @@ export function buildSchemeCanvasOverlay(params: {
   const {
     nodes,
     edges,
+    stagePorts,
+    selectedStagePorts,
     draft,
     workflow,
     milestoneSet,
@@ -71,6 +81,8 @@ export function buildSchemeCanvasOverlay(params: {
     extraEdgeTypes: EXTRA_EDGE_TYPES,
     nodes,
     edges,
+    stagePorts,
+    selectedStagePorts,
     decorateEdge: (edge: Edge): Edge =>
       milestoneSet.has(edge.id)
         ? {
@@ -83,6 +95,18 @@ export function buildSchemeCanvasOverlay(params: {
         : edge,
     ownsNode: (id: string) => id.startsWith('area:') || id.startsWith('card:'),
     ownsEdge: (id: string) => id.startsWith('edge:'),
+    onNodeDragStart: (node: Node) => {
+      setContextMenu?.(null);
+      const next = resolveSchemeNodeSelection(node.id);
+      if (!next) return;
+      if (editingAreaId && (next.kind !== 'area' || next.id !== editingAreaId)) {
+        const belongsToEditing =
+          next.kind === 'card' &&
+          draft.cards.find((c) => c.id === next.id)?.areaId === editingAreaId;
+        if (!belongsToEditing) setEditingAreaId?.(null);
+      }
+      setSelected(next);
+    },
     onNodeDrag: (id: string, pos: XYPosition) => {
       if (!readOnly) setDrag({ id, position: pos });
     },
@@ -163,7 +187,13 @@ export function buildSchemeCanvasOverlay(params: {
     },
     onConnect: (conn: Connection) => {
       if (readOnly || draft.edges.length >= PROJECT_SCHEME_LIMITS.edges) return false;
-      const res = buildConnectedSchemeEdge(conn.source, conn.target, workflow, conn.sourceHandle);
+      const res = buildConnectedSchemeEdge(
+        conn.source,
+        conn.target,
+        workflow,
+        conn.sourceHandle,
+        conn.targetHandle,
+      );
       if (!res) return false;
       if ('reason' in res) {
         toast.info(ui.projectScheme.scheme.milestoneNoIncomingTransition);
@@ -171,6 +201,27 @@ export function buildSchemeCanvasOverlay(params: {
       }
       setDraft((prev) => ({ ...prev, edges: [...prev.edges, res.edge] }));
       setSelected({ kind: 'edge', id: res.edge.id });
+      return true;
+    },
+    onReconnect: (edge: Edge, conn: Connection) => {
+      if (readOnly || !edge.id.startsWith('edge:')) return false;
+      const edgeId = edge.id.slice(5);
+      const res = reconnectSchemeEdge({
+        scheme: draft,
+        edgeId,
+        source: conn.source,
+        target: conn.target,
+        sourceHandle: conn.sourceHandle,
+        targetHandle: conn.targetHandle,
+        workflow,
+      });
+      if (!res) return false;
+      if ('reason' in res) {
+        toast.info(ui.projectScheme.scheme.milestoneNoIncomingTransition);
+        return true;
+      }
+      setDraft(() => res.scheme);
+      setSelected({ kind: 'edge', id: edgeId });
       return true;
     },
     onDelete: (removedNodes: readonly Node[], removedEdges: readonly Edge[]) => {
@@ -233,50 +284,4 @@ export function mapSchemeProblemsToBarItems(
       }
     },
   }));
-}
-
-/** Переключает флаг автоперехода вехи для выбранного перехода маршрута проекта. */
-export function toggleSchemeMilestoneAuto(
-  prev: ProjectSchemeDocument,
-  transitionId: string,
-  autoApply: boolean,
-): ProjectSchemeDocument {
-  const rest = prev.milestones.filter((m) => m.transitionId !== transitionId);
-  return { ...prev, milestones: autoApply ? [...rest, { transitionId, autoApply: true }] : rest };
-}
-
-/** Применяет локальную позицию перетаскивания к узлам слоя схемы проекта. */
-export function applySchemeDragNodes(
-  nodes: readonly Node[],
-  drag: { id: string; position: XYPosition } | null,
-): readonly Node[] {
-  if (!drag) return nodes;
-  return nodes.map((n) => (n.id === drag.id ? { ...n, position: drag.position } : n));
-}
-
-/** Проверяет, доступно ли добавление новой связи в схеме (карточки/переходы и лимит). */
-export function canAddSchemeEdge(
-  draft: ProjectSchemeDocument,
-  workflow: WorkflowDocument | null,
-): boolean {
-  return (
-    draft.edges.length < PROJECT_SCHEME_LIMITS.edges &&
-    (draft.cards.length >= 2 ||
-      (draft.cards.length === 1 && (workflow?.transitions.length ?? 0) > 0))
-  );
-}
-
-/** Создаёт новую карточку работы по первому активному типу задачи в выбранной области схемы. */
-export function createNextSchemeCard(
-  draft: ProjectSchemeDocument,
-  activeTaskTypes: readonly ProcessType[],
-  selected: SchemeSelection,
-) {
-  if (draft.cards.length >= PROJECT_SCHEME_LIMITS.cards || !activeTaskTypes[0]) return null;
-  const areaId = selected?.kind === 'area' ? selected.id : (draft.areas[0]?.id ?? null);
-  return defaultCardForType({
-    areaId,
-    taskType: activeTaskTypes[0],
-    existingCount: draft.cards.filter((c) => c.areaId === areaId).length,
-  });
 }

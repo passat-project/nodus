@@ -17,7 +17,7 @@ import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/quer
 import { useUpdateProjectType } from '../../api/project-catalog-mutations.js';
 import { useProjectTypeRoles } from '../../api/project-type-roles.js';
 import { useSchemeTaskTypeFacts } from '../../api/project-scheme.js';
-import { remapSchemeTempWorkflowIds } from './scheme-connect-helpers.js';
+import { patchSchemeEdgeLayout, remapSchemeTempWorkflowIds } from './scheme-connect-helpers.js';
 import { buildProjectSchemeOverlayGraph, syncAreasFromFolderTree } from './scheme-graph-builder.js';
 import {
   applyLocalCollapsedAreas,
@@ -141,6 +141,19 @@ export function useProjectTypeSchemeLayer({
     stagesByTypeId,
     onToggleCollapseArea: uiState.toggleCollapseArea,
     onToggleCardStages: uiState.toggleCardStages,
+    onSelectEdge: (edgeId) => {
+      clearRouteSelection();
+      uiState.setContextMenu(null);
+      uiState.setEditingAreaId(null);
+      uiState.setSelected({ kind: 'edge', id: edgeId });
+    },
+    onEdgeLabelT: !readOnly
+      ? (edgeId, labelT) => setDraft((prev) => patchSchemeEdgeLayout(prev, edgeId, { labelT }))
+      : undefined,
+    onEdgeBend: !readOnly
+      ? (edgeId, param, value) =>
+          setDraft((prev) => patchSchemeEdgeLayout(prev, edgeId, { [param]: value }))
+      : undefined,
   });
   const displayedNodes = applySchemeDragNodes(overlayGraph.nodes, uiState.drag);
 
@@ -173,6 +186,8 @@ export function useProjectTypeSchemeLayer({
   const overlay = buildSchemeCanvasOverlay({
     nodes: displayedNodes,
     edges: overlayGraph.edges,
+    stagePorts: overlayGraph.stagePorts,
+    selectedStagePorts: overlayGraph.selectedStagePorts,
     draft,
     workflow,
     milestoneSet: new Set(draft.milestones.filter((m) => m.autoApply).map((m) => m.transitionId)),

@@ -4,6 +4,8 @@ import type { ProjectSchemeDocument, WorkflowDocument } from '@nodus/contracts';
 import {
   buildConnectedSchemeEdge,
   canToggleMilestoneAutoForTransition,
+  patchSchemeEdgeLayout,
+  reconnectSchemeEdge,
   remapSchemeTempWorkflowIds,
 } from './scheme-connect-helpers.js';
 
@@ -145,5 +147,47 @@ describe('buildConnectedSchemeEdge', () => {
         canManageWorkflow: true,
       }),
     ).toBe(true);
+  });
+
+  it('сохраняет выбранные порты статусов при подключении, переподключает конец и сохраняет labelT/bend', () => {
+    const fromStage = buildConnectedSchemeEdge(STAGE_DESIGN, 'card:c1', WORKFLOW, 'b1', 'in');
+    expect(fromStage && 'edge' in fromStage ? fromStage.edge.sourceHandle : null).toBe('b1');
+
+    const toStage = buildConnectedSchemeEdge('card:c1', STAGE_EXP, WORKFLOW, 'stage:st-1', 'r2');
+    expect(toStage && 'edge' in toStage ? toStage.edge : null).toMatchObject({
+      source: { kind: 'card', cardId: 'c1', trigger: 'stage_reached', stageId: 'st-1' },
+      target: { kind: 'project_transition', transitionId: TR_TO_EXP },
+      targetHandle: 'r2',
+    });
+
+    const baseScheme = {
+      areas: [],
+      cards: [],
+      edges: [toStage && 'edge' in toStage ? toStage.edge : null].filter(Boolean),
+      milestones: [],
+    } as unknown as ProjectSchemeDocument;
+    const edgeId = baseScheme.edges[0]!.id;
+
+    // Переподключение конца на другой порт того же статуса обновляет `targetHandle` и сохраняет `stage_reached`.
+    const reconnected = reconnectSchemeEdge({
+      scheme: baseScheme,
+      edgeId,
+      source: 'card:c1',
+      target: STAGE_EXP,
+      sourceHandle: 'out',
+      targetHandle: 'b3',
+      workflow: WORKFLOW,
+    });
+    expect(
+      reconnected && 'scheme' in reconnected ? reconnected.scheme.edges[0] : null,
+    ).toMatchObject({
+      source: { kind: 'card', cardId: 'c1', trigger: 'stage_reached', stageId: 'st-1' },
+      targetHandle: 'b3',
+    });
+
+    const moved = patchSchemeEdgeLayout(baseScheme, edgeId, { labelT: 0.75, shift: 40 });
+    expect(moved.edges[0]).toMatchObject({ labelT: 0.75, shift: 40 });
+    const reset = patchSchemeEdgeLayout(moved, edgeId, { shift: null });
+    expect(reset.edges[0]?.shift).toBeUndefined();
   });
 });

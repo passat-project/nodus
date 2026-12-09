@@ -60,7 +60,7 @@ const FORMULA_META: FormulaRegistryMeta = {
 describe('Посев #638 и типа проекта «Договор»', () => {
   const refs = createCatalogRefs({
     workflowCode: 'project.contract',
-    stages: new Map(),
+    stages: new Map([['design', '51000000-0000-4000-8100-000000000002']]),
     transitions: new Map([['to_expertise', E.contractToExpertiseTransition]]),
     templates: new Map([['estimate/create', catalogUuid('estimate', 'template', 'create')]]),
     types: TYPE_IDS,
@@ -217,6 +217,11 @@ describe('Посев #638 и типа проекта «Договор»', () => 
     expect(problems).toEqual([]);
     expect(scheme.areas).toHaveLength(3);
     expect(scheme.cards).toHaveLength(12);
+    const designStartEdges = scheme.edges.filter(
+      (e) => e.source.kind === 'project_stage' && e.source.stageId === stDesign,
+    );
+    expect(designStartEdges).toHaveLength(3);
+    expect(designStartEdges.map((e) => e.sourceHandle)).toEqual(['b1', 'b2', 'b3']);
     expect(scheme.milestones).toEqual([
       { transitionId: E.contractToExpertiseTransition, autoApply: true },
     ]);

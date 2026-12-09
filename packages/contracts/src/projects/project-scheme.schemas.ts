@@ -243,6 +243,10 @@ export const projectSchemeEdgeSchema = z
     targetHandle: flowHandleIdSchema.optional(),
     /** Положение подписи вдоль стрелки (0..1). */
     labelT: z.number().min(0).max(1).optional(),
+    /** Глубина обхода U-стрелки (px холста), как в `workflowLayoutTransitionSchema`. */
+    offset: z.number().int().min(0).max(400).optional(),
+    /** Сдвиг свободного участка «ступеньки»/обхода от авто-положения (px холста). */
+    shift: z.number().int().min(-2000).max(2000).optional(),
   })
   .strict();
 export type ProjectSchemeEdge = z.infer<typeof projectSchemeEdgeSchema>;
