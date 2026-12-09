@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ChatMessage, Paginated } from '@nodus/contracts';
 import { createElement, type ReactNode } from 'react';
@@ -23,6 +23,16 @@ import { applySentMessage } from './ws-apply.js';
  */
 
 const CONV = '11111111-1111-4111-8111-111111111111';
+
+/** Реестр клиентов Query текущего теста для гарантированной очистки в afterEach. */
+const clients: QueryClient[] = [];
+
+/** Создаёт изолированный QueryClient без автоповторов и регистрирует его для очистки. */
+function makeClient(): QueryClient {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clients.push(client);
+  return client;
+}
 
 function makeWrapper(client: QueryClient) {
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -102,7 +112,6 @@ function seedFeed(client: QueryClient): void {
 
 beforeEach(() => {
   vi.unstubAllGlobals();
-  vi.stubEnv('VITE_API_MOCK', 'false');
   // Автор темпа = автор серверной записи (связка по clientMessageId сверяет
   // и автора — ключ уникален в рамках автора, БД).
   useAuthStore.setState({
@@ -110,15 +119,21 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+/** Размонтируем хуки, чистим кэш Query, стор и глобальные стабы, затем сливаем
+ *  один макротакт для запланированных батчей `notifyManager` (`setTimeout(0)`). */
+afterEach(async () => {
+  cleanup();
+  for (const client of clients.splice(0)) client.clear();
   useAuthStore.setState({ user: null });
+  vi.unstubAllGlobals();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
 });
 
 describe('useSendChatMessage — шквальная отправка (#243)', () => {
   it('каждое сообщение видно сразу; POST-ы сериализованы; порядок неподвижен', async () => {
     const captured: Captured[] = [];
     stubDeferredPost(captured);
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = makeClient();
     seedFeed(client);
     const { result } = renderHook(() => useSendChatMessage(CONV), {
       wrapper: makeWrapper(client),
@@ -163,12 +178,13 @@ describe('useSendChatMessage — шквальная отправка (#243)', ()
         .map((m) => m.id),
     ).toEqual(['s1', 's2', 's3']);
     expect(feed(client).map((m) => m.seq)).toEqual([5, 6, 7, 8]);
+    await waitFor(() => expect(client.isMutating()).toBe(0));
   });
 
   it('WS-эхо обгоняет REST: темп заменён на месте, REST не дублирует', async () => {
     const captured: Captured[] = [];
     stubDeferredPost(captured);
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = makeClient();
     seedFeed(client);
     const { result } = renderHook(() => useSendChatMessage(CONV), {
       wrapper: makeWrapper(client),
@@ -204,12 +220,13 @@ describe('useSendChatMessage — шквальная отправка (#243)', ()
     });
     expect(texts(client)).toEqual(['история', 'раз', 'два']);
     expect(feed(client).map((m) => m.id)).toEqual(['a', 's1', 's2']);
+    await waitFor(() => expect(client.isMutating()).toBe(0));
   });
 
   it('ошибка откатывает ТОЛЬКО свой темп; хвост очереди доезжает', async () => {
     const captured: Captured[] = [];
     stubDeferredPost(captured);
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = makeClient();
     seedFeed(client);
     const { result } = renderHook(() => useSendChatMessage(CONV), {
       wrapper: makeWrapper(client),
@@ -233,12 +250,13 @@ describe('useSendChatMessage — шквальная отправка (#243)', ()
     });
     expect(texts(client)).toEqual(['история', 'два']);
     expect(feed(client).map((m) => m.id)).toEqual(['a', 's2']);
+    await waitFor(() => expect(client.isMutating()).toBe(0));
   });
 
   it('рефетч ленты между отправками не съедает летящие темпы (мердж страницы)', async () => {
     const captured: Captured[] = [];
     stubDeferredPost(captured);
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = makeClient();
     seedFeed(client);
     const { result } = renderHook(() => useSendChatMessage(CONV), {
       wrapper: makeWrapper(client),
@@ -272,5 +290,6 @@ describe('useSendChatMessage — шквальная отправка (#243)', ()
     });
     expect(texts(client)).toEqual(['история', 'раз', 'два']);
     expect(feed(client).map((m) => m.id)).toEqual(['a', 's1', 's2']);
+    await waitFor(() => expect(client.isMutating()).toBe(0));
   });
 });
