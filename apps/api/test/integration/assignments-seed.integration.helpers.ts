@@ -105,6 +105,58 @@ export async function createContractProject(
   return res;
 }
 
+/** Выполняет переход проекта по его отображаемому имени от лица указанного пользователя. */
+export async function execProjectTransitionByName(
+  fx: ChatTestFixture<string>,
+  projectId: string,
+  actor: ChatUser,
+  name: string,
+  body: Record<string, unknown> = {},
+): Promise<InjectRes> {
+  const trs = (
+    await fx.app.inject({
+      method: 'GET',
+      url: `/api/v1/projects/${projectId}/transitions`,
+      headers: authHeaders(actor),
+    })
+  ).json() as { id: string; name: string }[];
+  const tr = trs.find((t) => t.name === name)!;
+  return fx.app.inject({
+    method: 'POST',
+    url: `/api/v1/projects/${projectId}/transitions/${tr.id}`,
+    headers: authHeaders(actor),
+    payload: body,
+  });
+}
+
+/** Переводит договор в статус «Проектирование» и ждёт создания ожидаемого числа работ комплектов. */
+export async function moveContractToDesign(
+  fx: ChatTestFixture<string>,
+  projectId: string,
+  actor: ChatUser,
+  expectedTasks: number,
+) {
+  const res = await execProjectTransitionByName(fx, projectId, actor, 'В проектирование');
+  if (res.statusCode !== 200)
+    throw new Error(`Expected 200 on design transition, got ${res.statusCode}`);
+  return waitForProjectTasks(fx, projectId, expectedTasks);
+}
+
+/** Ждёт появления ожидаемого количества задач в проекте после асинхронного срабатывания схемы. */
+export async function waitForProjectTasks(
+  fx: ChatTestFixture<string>,
+  projectId: string,
+  expectedCount: number,
+  attempts = 20,
+) {
+  for (let i = 0; i < attempts; i += 1) {
+    const tasks = await fx.prisma.task.findMany({ where: { projectId } });
+    if (tasks.length >= expectedCount) return tasks;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return fx.prisma.task.findMany({ where: { projectId } });
+}
+
 /** Ждёт появления асинхронно созданной правилом задачи заданного типа в проекте. */
 export async function waitForTaskOfType(
   fx: ChatTestFixture<string>,

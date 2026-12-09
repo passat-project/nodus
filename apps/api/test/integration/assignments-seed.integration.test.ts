@@ -14,6 +14,7 @@ import {
   authHeaders,
   createContractProject,
   execTransitionByName,
+  moveContractToDesign,
   pressActionWithAllPicks,
   waitForTaskOfType,
 } from './assignments-seed.integration.helpers.js';
@@ -144,7 +145,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
         ).map((s) => [s.code!, s.id]),
       );
 
-      // 1. Создаём договор «Сметная документация = да» с составом АР/КЖ/ОВ → 3 стартовые работы.
+      // 1. Создаём договор в «Подготовке» (0 задач) → переводим «В проектирование» → 3 работы комплектов.
       const createRes = await createContractProject(fx, gip, markByCode, {
         namePrefix: 'Договор-тест',
         codePrefix: 'T',
@@ -165,7 +166,8 @@ describe.skipIf(!process.env.DATABASE_URL)(
       const projectId = (createRes.json() as { id: string }).id;
       createdProjectIds.push(projectId);
 
-      const startTasks = await fx.prisma.task.findMany({ where: { projectId } });
+      expect(await fx.prisma.task.count({ where: { projectId } })).toBe(0);
+      const startTasks = await moveContractToDesign(fx, projectId, gip, 3);
       expect(startTasks).toHaveLength(3);
       const ovTask = startTasks.find((t) => t.assigneeId === ov.id)!;
 
@@ -309,9 +311,8 @@ describe.skipIf(!process.env.DATABASE_URL)(
       expect(noEstRes.statusCode).toBe(201);
       const noEstProjectId = (noEstRes.json() as { id: string }).id;
       createdProjectIds.push(noEstProjectId);
-      const noEstKit = await fx.prisma.task.findFirstOrThrow({
-        where: { projectId: noEstProjectId },
-      });
+      const [noEstKit] = await moveContractToDesign(fx, noEstProjectId, gip, 1);
+      expect(noEstKit).toBeTruthy();
       for (const s of [
         'Костяк готов',
         'Передать заказчику на просмотр',
@@ -319,7 +320,7 @@ describe.skipIf(!process.env.DATABASE_URL)(
         'Согласовать',
         'Выдать в печать',
       ]) {
-        expect((await execTransitionByName(fx, noEstKit.id, ar, s)).statusCode).toBe(200);
+        expect((await execTransitionByName(fx, noEstKit!.id, ar, s)).statusCode).toBe(200);
       }
       await new Promise((r) => setTimeout(r, 400));
       expect(
