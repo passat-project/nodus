@@ -38,8 +38,10 @@ export function PreviewSwitchPill() {
 /**
  * Однострочная карточка переключателя в редакторе форм (название слева + Switch справа).
  * Когда поле стоит в двухколоночной строке рядом с обычными полями (`alignWithSibling`),
- * сверху добавляется пустой слот высоты `NodeLabel` (`h-4`), чтобы рамка чекбокса
- * лежала строго на одной горизонтальной линии с рамкой соседнего поля ввода.
+ * сверху добавляется полоса шапки высоты `h-6` (ровно высота строки `NodeLabel` + кнопок
+ * `size="icon-xs"` в `FormFieldShell`) с теми же кнопками управления (`notice`), чтобы
+ * рамка чекбокса `h-8` лежала пиксель-в-пиксель на одной горизонтальной линии с рамкой
+ * соседнего поля ввода (`Δy = 0px`).
  */
 export function PreviewToggleRow({
   label,
@@ -60,7 +62,9 @@ export function PreviewToggleRow({
 }) {
   return (
     <div className={cn('flex flex-col', alignWithSibling ? 'gap-1.5' : 'gap-1')}>
-      {alignWithSibling ? <span aria-hidden className="hidden h-4 @min-[30rem]:block" /> : null}
+      {alignWithSibling ? (
+        <div className="flex h-6 items-center justify-end gap-1">{notice}</div>
+      ) : null}
       <div className="flex h-8 items-center justify-between gap-3 rounded-lg border border-input/70 px-3">
         <button
           type="button"
@@ -75,7 +79,7 @@ export function PreviewToggleRow({
           {required ? <span className="text-primary">*</span> : null}
         </button>
         <div className="flex shrink-0 items-center gap-2">
-          {notice}
+          {alignWithSibling ? null : notice}
           <button type="button" tabIndex={-1} aria-hidden onClick={onOpen}>
             <PreviewSwitchPill />
           </button>
