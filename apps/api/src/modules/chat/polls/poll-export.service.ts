@@ -118,12 +118,11 @@ export class PollExportService {
     }
 
     // Сводка — отчёт, а не таблица: автофильтра на ней нет (сортировка
-    // задевала бы подписи выгрузки). Таблицы голосов — только с данными.
-    const buffer = await writeExcelFile(sheets, {
-      fontFamily: 'Segoe UI',
-      fontSize: 11,
-      features: [
-        autoFilterFeature([
+    // задевала бы подписи выгрузки). Таблицы голосов — только с данными;
+    // в анонимном опросе единственный лист «Итоги», поэтому фильтров нет (#1350).
+    const filterRanges = snapshot.row.anonymous
+      ? []
+      : [
           null,
           voters.length > 0
             ? {
@@ -137,8 +136,11 @@ export class PollExportService {
                 range: `A1:D${1 + nonVoterProfiles.length}`,
               }
             : null,
-        ]),
-      ],
+        ];
+    const buffer = await writeExcelFile(sheets, {
+      fontFamily: 'Segoe UI',
+      fontSize: 11,
+      features: filterRanges.some(Boolean) ? [autoFilterFeature(filterRanges)] : [],
     }).toBuffer();
     const date = new Intl.DateTimeFormat('ru-RU', {
       timeZone: companyTimeZone(),
