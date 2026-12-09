@@ -118,30 +118,32 @@ export class ProjectTransitionsService {
         { projectId },
       );
     }
-    const { transitions, actions, assignedNumbers } = await this.txRunner.run(async (tx) => {
-      const execution = await this.engine.execute(
-        tx,
-        projectId,
-        'project',
-        user,
-        { transitionId },
-        {
-          form: body.form,
-          override: body.override,
-          reason: body.reason,
-          confirmEmptyNumberParts: body.confirmEmptyNumberParts,
-        },
-      );
-      const [nextTransitions, nextActions] = await Promise.all([
-        this.transitionsInTx(tx, projectId, user),
-        this.actionsInTx(tx, projectId, user),
-      ]);
-      return {
-        transitions: nextTransitions,
-        actions: nextActions,
-        assignedNumbers: execution.assignedNumbers,
-      };
-    });
+    const { transitions, actions, assignedNumbers } = await this.txRunner.runRetryable(
+      async (tx) => {
+        const execution = await this.engine.execute(
+          tx,
+          projectId,
+          'project',
+          user,
+          { transitionId },
+          {
+            form: body.form,
+            override: body.override,
+            reason: body.reason,
+            confirmEmptyNumberParts: body.confirmEmptyNumberParts,
+          },
+        );
+        const [nextTransitions, nextActions] = await Promise.all([
+          this.transitionsInTx(tx, projectId, user),
+          this.actionsInTx(tx, projectId, user),
+        ]);
+        return {
+          transitions: nextTransitions,
+          actions: nextActions,
+          assignedNumbers: execution.assignedNumbers,
+        };
+      },
+    );
     const project = await this.queries.detail(user, projectId);
     return {
       project,
@@ -164,7 +166,7 @@ export class ProjectTransitionsService {
         projectId,
       });
     }
-    const { transitions, actions } = await this.txRunner.run(async (tx) => {
+    const { transitions, actions } = await this.txRunner.runRetryable(async (tx) => {
       // Перепроверяем архивный статус под `FOR UPDATE` (защита от TOCTOU-гонки с архивацией).
       if (typeof this.repo.lockForUpdate === 'function') {
         const locked = await this.repo.lockForUpdate(tx, projectId);

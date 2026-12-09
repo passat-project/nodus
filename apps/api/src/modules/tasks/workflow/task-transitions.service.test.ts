@@ -10,6 +10,15 @@ function logger() {
   return { setContext: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn(), info: vi.fn() };
 }
 
+/** Тестовый TransactionRunner: `runRetryable` ведёт себя как `run`. */
+function withRetry(runner: unknown) {
+  const r = runner as {
+    run: (fn: (tx: unknown) => unknown) => Promise<unknown>;
+    runRetryable?: (fn: (tx: unknown) => unknown) => Promise<unknown>;
+  };
+  return { ...r, runRetryable: r.runRetryable ?? r.run };
+}
+
 function makeService(
   deps: Partial<
     Record<
@@ -27,7 +36,9 @@ function makeService(
   log = logger(),
 ) {
   return new TaskTransitionsService(
-    (deps.txRunner ?? { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn(TX)) }) as never,
+    withRetry(
+      deps.txRunner ?? { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn(TX)) },
+    ) as never,
     (deps.query ?? { visibleRow: vi.fn(async () => ({ stageId: 's1' })) }) as never,
     (deps.taskService ?? {}) as never,
     (deps.engine ?? {}) as never,

@@ -31,6 +31,7 @@ import {
 } from '../../custom-fields/ports/formula-title.port.js';
 import { NUMBER_ISSUE, type NumberIssue } from '../../custom-fields/ports/number-issue.port.js';
 import { PROJECT_READER, type ProjectReader } from '../../projects/ports/project-reader.port.js';
+import { LETTER_LOCK, type LetterLock } from '../../correspondence/ports/letter-lock.port.js';
 import {
   PROCESS_CATALOG_READER,
   type ProcessCatalogReader,
@@ -77,6 +78,7 @@ export class TaskStepCreator implements WorkflowTaskCreator {
     @Inject(CUSTOM_FIELD_REGISTRY) private readonly customFields: CustomFieldRegistry,
     @Inject(NUMBER_ISSUE) private readonly numberIssues: NumberIssue,
     @Inject(USER_PROFILE_READER) private readonly profiles: UserProfileReader,
+    @Inject(LETTER_LOCK) private readonly letters: LetterLock,
     @Optional() private readonly holders?: TaskHoldersService,
     @Optional() @Inject(FORMULA_CELLS) private readonly formulas?: FormulaCells,
     @Optional()
@@ -186,16 +188,15 @@ export class TaskStepCreator implements WorkflowTaskCreator {
    *  записи» запись цикла движком не залочена, а пара «прочитал открытые
    *  происхождения → создал задачу» обязана быть атомарной — иначе два
    *  параллельных нажатия выдали бы дубль. Задача — замок репозитория;
-   *  письмо, папка (#865) и проект (#856) — та же форма запроса, что у
-   *  `LettersRepository.lock` / `ProjectsRepository.lock` (отдельный
-   *  межмодульный порт замка ради одной строки не заводится). */
+   *  письмо — порт корреспонденции (#1109), папка (#865) и проект (#856) —
+   *  их таблицы под прямым SQL (лок структуры у проекта — advisory). */
   async lockSource(tx: TransactionClient, source: { kind: string; id: string }): Promise<void> {
     if (source.kind === 'task') {
       await this.tasks.lock(tx, source.id);
       return;
     }
     if (source.kind === 'letter') {
-      await tx.$executeRaw`SELECT 1 FROM letters WHERE id = ${source.id}::uuid FOR UPDATE`;
+      await this.letters.lock(tx, source.id);
       return;
     }
     if (source.kind === 'node') {

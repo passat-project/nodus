@@ -107,7 +107,11 @@ export function assertFormAllowed(
   automation = false,
 ): void {
   const { sections } = windowOf(t.form, t.rules);
-  const checked = checkFormInput(sections, form ?? {});
+  const checked = checkFormInput(
+    sections,
+    form ?? {},
+    new Set(t.rules.steps.flatMap((step) => ('id' in step && step.id ? [step.id] : []))),
+  );
   const missing = checked.missing;
   // Автоматический шаг перевода (#557) может записывать системный итог (`result`)
   // и комментарий (`comment`) даже на служебном переходе без включённого окна.

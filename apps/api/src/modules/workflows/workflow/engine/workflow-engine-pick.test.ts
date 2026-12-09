@@ -141,6 +141,24 @@ describe('WorkflowEngine — коллективная запасная кноп�
     expect(records.insert).not.toHaveBeenCalled();
   });
 
+  it('первая коллективная с проваленным гейтом уступает обычной запасной (#1109)', async () => {
+    const { engine, adapter } = setup([
+      collective({ id: 'collect', sortOrder: 0, rules: gateFails() }),
+      transition({ id: 'fallback', sortOrder: 1 }),
+    ]);
+
+    const result = await engine.execute(TX, 't1', 'task', USER, CLOSED);
+
+    expect(result.stage.id).toBe(DONE);
+    expect(adapter.applyStage).toHaveBeenCalledWith(
+      TX,
+      't1',
+      expect.objectContaining({ id: DONE }),
+      'bob',
+      expect.objectContaining({ transitionId: 'fallback' }),
+    );
+  });
+
   it('кворум собран: запасную кнопку-сбор исполняет движок', async () => {
     const { engine, adapter } = setup(toClosed());
 

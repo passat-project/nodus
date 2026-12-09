@@ -120,7 +120,10 @@ function setup(kind: NodeKind = makeKind()) {
   const roles = { effectiveRoleIds: vi.fn(async () => []) };
 
   const service = new FolderActionsService(
-    { run: (fn: (tx: unknown) => unknown) => fn({}) } as never,
+    {
+      run: (fn: (tx: unknown) => unknown) => fn({}),
+      runRetryable: (fn: (tx: unknown) => unknown) => fn({}),
+    } as never,
     eventBus as never,
     projects as never,
     projectsRepo as never,

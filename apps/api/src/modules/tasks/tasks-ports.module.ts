@@ -3,6 +3,7 @@ import { Module, forwardRef } from '@nestjs/common';
 import { ProjectsPortsModule } from '../projects/projects-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
 import { WorkflowsPortsModule } from '../workflows/workflows-ports.module.js';
+import { CorrespondencePortsModule } from '../correspondence/correspondence-ports.module.js';
 import { ORG_STRUCTURE_READER } from '../../core/ports/org-structure.port.js';
 import { OrgStructureProvider } from '../../core/ports/org-structure.provider.js';
 import { USER_PROFILE_READER } from '../../core/ports/user-profile.port.js';
@@ -64,6 +65,8 @@ import { WORKFLOW_TASK_CREATOR } from '../../core/ports/workflow-step-target.por
     // Цикл портов разорван forwardRef: «Процессы» берут у задач
     // WORKFLOW_TASK_CREATOR (#436), а задачи — движок и каталог «Процессов».
     forwardRef(() => WorkflowsPortsModule),
+    // Замок письма для шага «для каждой записи» (#1109): порт корреспонденции.
+    forwardRef(() => CorrespondencePortsModule),
   ],
   providers: [
     OrgStructureProvider,

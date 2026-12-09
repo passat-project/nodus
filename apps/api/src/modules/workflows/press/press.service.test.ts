@@ -88,6 +88,9 @@ function setup(state = 'waiting', config = { quorum: { kind: 'all' }, order: 'pa
   const service = new PressService(
     {
       run: vi.fn(async (fn: (tx: unknown) => unknown) => fn({ $executeRawUnsafe: vi.fn() })),
+      runRetryable: vi.fn(async (fn: (tx: unknown) => unknown) =>
+        fn({ $executeRawUnsafe: vi.fn() }),
+      ),
     } as never,
     repo as never,
     rounds as never,

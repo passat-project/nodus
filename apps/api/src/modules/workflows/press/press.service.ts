@@ -68,7 +68,9 @@ export class PressService {
     recordId: string,
     input: TransitionFormInput,
   ): Promise<PressRoundView | null> {
-    return this.txRunner.run(async (tx) => this.submitInTx(tx, user, category, recordId, input));
+    return this.txRunner.runRetryable(async (tx) =>
+      this.submitInTx(tx, user, category, recordId, input),
+    );
   }
 
   withdraw(
