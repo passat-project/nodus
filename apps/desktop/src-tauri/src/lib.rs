@@ -128,8 +128,8 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
             create_main_window(&handle)?;
-            // Прогресс скачиваний (#1069): проценты из WebView2 для карточки
-            // «Скачивается» — wry отдаёт только старт/финиш.
+            // Прогресс скачиваний (#1069, #1358): проценты из WebView2 для
+            // единой веб-панели «Загрузки» — wry отдаёт только старт/финиш.
             download_progress::install(&handle);
             // Правый клик (#1131): из штатного меню WebView2 выкидывается
             // только «Направление письма» — подсказки орфографии остаются.
@@ -276,11 +276,10 @@ fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
                 open_in_system(&new_window_app, &url);
                 NewWindowResponse::Deny
             })
-            // Скачивания (#647): wry по умолчанию молча кладёт файл в
-            // «Загрузки» (download_completed_handler = None) — на старте
-            // показываем «Скачивается» с полоской (#1069), на завершении —
-            // карточку оболочки. Обработчик синхронный (event loop), поэтому
-            // окно попапа создаётся ТОЛЬКО из async-контекста (gotcha).
+            // Скачивания (#647, #1358): wry по умолчанию молча кладёт файл в
+            // «Загрузки» (download_completed_handler = None) — пушим порталу
+            // события старта (`download-started`) и завершения (`download-finished`,
+            // из async-контекста, чтобы запись в `downloads.json` не держала event loop).
             .on_download(move |_webview, event| {
                 match event {
                     tauri::webview::DownloadEvent::Requested { url, destination } => {

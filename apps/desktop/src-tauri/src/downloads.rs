@@ -123,11 +123,35 @@ fn url_file_name(url: &Url) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Проверить, что путь не содержит NTFS Alternate Data Stream (`:`) вне
+/// префикса диска Windows (`C:\...`) и не содержит управляющих символов.
+fn has_forbidden_path_chars(raw: &str) -> bool {
+    if raw.is_empty() || raw.chars().any(char::is_control) {
+        return true;
+    }
+    // Пропускаем единственное двоеточие диска вида `C:\` или `C:/`.
+    let bytes = raw.as_bytes();
+    let rest = if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        &raw[2..]
+    } else {
+        raw
+    };
+    rest.contains(':')
+}
+
 /// Файл существует и лежит ВНУТРИ каталога загрузок. Канонизация снимает
-/// симлинки: файл-симлинк наружу каталога отвергается. Общий гвард команд
-/// реестра (`download_reveal` и `download_open`).
+/// симлинки: файл-симлинк наружу каталога отвергается. Блокируются не-UTF-8,
+/// управляющие символы и NTFS Alternate Data Streams (`evil.exe:Zone.Identifier`).
+/// Общий гвард команд реестра (`download_reveal` и `download_open`).
 pub(crate) fn checked_file_in_dir(dir: &Path, candidate: &Path) -> Result<PathBuf, String> {
-    if !candidate.is_absolute() {
+    let Some(raw) = candidate.to_str() else {
+        return Err("invalid_path".into());
+    };
+    if !candidate.is_absolute() || has_forbidden_path_chars(raw) {
         return Err("invalid_path".into());
     }
     let dir = dir
@@ -137,6 +161,12 @@ pub(crate) fn checked_file_in_dir(dir: &Path, candidate: &Path) -> Result<PathBu
         .canonicalize()
         .map_err(|_| "invalid_path".to_string())?;
     if !file.starts_with(&dir) || !file.is_file() {
+        return Err("invalid_path".into());
+    }
+    let Some(name) = file.file_name().and_then(|n| n.to_str()) else {
+        return Err("invalid_path".into());
+    };
+    if name.contains(':') {
         return Err("invalid_path".into());
     }
     Ok(file)
@@ -196,6 +226,23 @@ mod tests {
             "invalid_path"
         );
         assert_eq!(checked_file_in_dir(&dir.0, &dir.0).unwrap_err(), "invalid_path");
+    }
+
+    #[test]
+    fn ntfs_ads_и_управляющие_символы_отвергаются() {
+        let dir = TempDir::new("ads");
+        let exe = dir.0.join("evil.exe");
+        fs::write(&exe, b"mz").unwrap();
+        let ads_path = PathBuf::from(format!("{}:Zone.Identifier", exe.display()));
+        assert_eq!(
+            checked_file_in_dir(&dir.0, &ads_path).unwrap_err(),
+            "invalid_path"
+        );
+        let ctrl_path = PathBuf::from(format!("{}\\bad\0.pdf", dir.0.display()));
+        assert_eq!(
+            checked_file_in_dir(&dir.0, &ctrl_path).unwrap_err(),
+            "invalid_path"
+        );
     }
 
     #[test]

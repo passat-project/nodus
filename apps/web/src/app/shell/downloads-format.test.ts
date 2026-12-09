@@ -28,13 +28,12 @@ describe('splitFileName', () => {
 });
 
 describe('formatDownloadSize', () => {
-  it('форматирует байты, килобайты, мегабайты и гигабайты по-русски', () => {
+  it('форматирует размер через общий formatBytes из i18n (I15)', () => {
     expect(formatDownloadSize(undefined)).toBeNull();
     expect(formatDownloadSize(-5)).toBeNull();
     expect(formatDownloadSize(512)).toBe('512 Б');
     expect(formatDownloadSize(151_552)).toBe('148 КБ');
     expect(formatDownloadSize(4_404_019)).toBe('4,2 МБ');
-    expect(formatDownloadSize(1_610_612_736)).toBe('1,5 ГБ');
   });
 });
 

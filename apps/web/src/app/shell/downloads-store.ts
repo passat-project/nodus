@@ -189,9 +189,18 @@ export const useDownloadsStore = create<DownloadsState>((set, get) => ({
   },
 
   clearHistory: async () => {
-    // Оптимистично очищаем список сразу (I4); при сбое моста всё равно не блокируем UI.
+    // Оптимистичная очистка (I4) с откатом при отказе/недоступности команды моста.
+    const previous = get().entries;
     set({ entries: [] });
-    await desktopDownloadsClear();
+    const cleared = await desktopDownloadsClear();
+    if (!cleared) {
+      set((state) => ({
+        entries: [
+          ...state.entries,
+          ...previous.filter((p) => !state.entries.some((e) => e.id === p.id)),
+        ],
+      }));
+    }
   },
 
   reveal: (path) => desktopDownloadReveal(path),

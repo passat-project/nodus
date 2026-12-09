@@ -35,11 +35,15 @@ export function DownloadsPanel({ fallback }: { fallback: boolean }) {
   const panelRef = useRef<HTMLElement>(null);
   const isOpen = panelMode !== 'closed';
 
-  // Закрытие по Escape и клику вне панели и вне кнопки `↓`.
+  // Закрытие по Escape (в capture-фазе со stopPropagation, чтобы не закрывать
+  // одновременно открытую под панелью карточку SliderPanel) и клику мимо.
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close();
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
     };
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
@@ -48,10 +52,10 @@ export function DownloadsPanel({ fallback }: { fallback: boolean }) {
       if (target.closest('[data-downloads-trigger]')) return;
       close();
     };
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('pointerdown', onPointerDown, true);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('pointerdown', onPointerDown, true);
     };
   }, [isOpen, close]);

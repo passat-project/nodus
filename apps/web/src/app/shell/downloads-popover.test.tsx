@@ -133,14 +133,34 @@ describe('единая панель «Загрузки» — список (#1358
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(ui.desktop.downloadsRevealFailed));
   });
 
-  it('кнопка «Очистить» очищает историю и зовёт мост downloadsClear', async () => {
+  it('кнопка «Очистить» очищает историю, а при отказе моста откатывает список (I4)', async () => {
     const { bridge } = installBridge([OK]);
+    bridge.downloadsClear.mockRejectedValueOnce(new Error('io error'));
     renderStandalone();
     await openList();
 
     fireEvent.click(screen.getByRole('button', { name: 'Очистить' }));
     await waitFor(() => expect(bridge.downloadsClear).toHaveBeenCalledTimes(1));
-    expect(screen.getByText('Пока ничего не скачивали')).toBeTruthy();
+    // После отказа моста запись возвращается на место.
+    await waitFor(() => expect(screen.getByTitle('смета.pdf')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Очистить' }));
+    await waitFor(() => expect(screen.getByText('Пока ничего не скачивали')).toBeTruthy());
+  });
+
+  it('Escape закрывает панель и останавливает всплытие (не закрывает карточку под ней)', async () => {
+    installBridge([OK]);
+    const underlyingEscape = vi.fn();
+    window.addEventListener('keydown', underlyingEscape);
+    try {
+      renderStandalone();
+      await openList();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => expect(document.querySelector('[data-downloads-panel]')).toBeNull());
+      expect(underlyingEscape).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', underlyingEscape);
+    }
   });
 
   it('длинный список — видимый скролл без data-no-scrollbar', async () => {

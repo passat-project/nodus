@@ -10,9 +10,9 @@
 //! событием `download-progress`.
 
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Url};
 use webview2_com::{
     BytesReceivedChangedEventHandler, CoTaskMemPWSTR, DownloadStartingEventHandler,
     Microsoft::Web::WebView2::Win32::{ICoreWebView2DownloadOperation, ICoreWebView2_4},
@@ -56,7 +56,11 @@ unsafe fn attach(
         if operation.Uri(&mut raw).is_err() {
             return Ok(());
         }
-        let url = CoTaskMemPWSTR::from(raw).to_string();
+        let raw_url = CoTaskMemPWSTR::from(raw).to_string();
+        // Нормализуем URI через `Url::parse`, чтобы ключ совпадал с `wry::Url::as_str()`.
+        let url = Url::parse(&raw_url)
+            .map(|parsed| parsed.to_string())
+            .unwrap_or(raw_url);
         subscribe_progress(app.clone(), operation, url);
         Ok(())
     }));
@@ -67,9 +71,12 @@ unsafe fn attach(
 
 /// Подписка на байты одной загрузки: процент считается из
 /// `BytesReceived`/`TotalBytesToReceive`, шлётся только при смене целого
-/// процента (для больших файлов — ≤ 100 eval'ов на загрузку).
+/// процента (для больших файлов — ≤ 100 eval'ов на загрузку). `transfer_id`
+/// фиксируется ОДИН раз для этой операции, чтобы параллельные загрузки того же
+/// URL не перехватывали чужие тики прогресса.
 fn subscribe_progress(app: AppHandle, operation: ICoreWebView2DownloadOperation, url: String) {
     let last = Arc::new(AtomicU8::new(u8::MAX));
+    let locked_id = Arc::new(Mutex::new(downloads::active_transfer_id(&url)));
     let handler = BytesReceivedChangedEventHandler::create(Box::new(move |operation, _| {
         if let Some(operation) = operation {
             let mut total = 0i64;
@@ -81,7 +88,16 @@ fn subscribe_progress(app: AppHandle, operation: ICoreWebView2DownloadOperation,
             if total > 0 && received >= 0 {
                 let percent = ((received as u64 * 100) / total as u64).min(100) as u8;
                 if last.swap(percent, Ordering::Relaxed) != percent {
-                    if let Some(id) = downloads::active_transfer_id(&url) {
+                    let id = {
+                        let mut guard = locked_id
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        if guard.is_none() {
+                            *guard = downloads::active_transfer_id(&url);
+                        }
+                        guard.clone()
+                    };
+                    if let Some(id) = id {
                         bridge::push_to_portal(
                             &app,
                             "download-progress",

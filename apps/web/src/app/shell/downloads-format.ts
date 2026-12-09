@@ -1,5 +1,7 @@
 import { ui } from '@nodus/contracts';
 
+import { formatBytes } from '../../shared/lib/format.js';
+
 /**
  * Утилиты форматирования для единой панели «Загрузки» (#1358):
  * умное усечение имени файла по середине (сохраняет расширение), компактный
@@ -29,24 +31,14 @@ export function splitFileName(name: string): { base: string; ext: string } {
 }
 
 /**
- * Компактный размер скачанного файла в русской локали («148 КБ», «4,2 МБ»).
+ * Компактный размер скачанного файла через общий `formatBytes` (единицы из i18n, I15).
  * Возвращает null, если размер неизвестен (старые записи или ошибка загрузки).
  */
 export function formatDownloadSize(sizeBytes?: number): string | null {
   if (typeof sizeBytes !== 'number' || !Number.isFinite(sizeBytes) || sizeBytes < 0) {
     return null;
   }
-  if (sizeBytes < 1024) return `${Math.round(sizeBytes)} Б`;
-  const kb = sizeBytes / 1024;
-  if (kb < 1024) {
-    return `${kb < 10 ? kb.toFixed(1).replace('.', ',') : Math.round(kb)} КБ`;
-  }
-  const mb = kb / 1024;
-  if (mb < 1024) {
-    return `${mb < 100 ? mb.toFixed(1).replace('.', ',') : Math.round(mb)} МБ`;
-  }
-  const gb = mb / 1024;
-  return `${gb.toFixed(1).replace('.', ',')} ГБ`;
+  return formatBytes(Math.round(sizeBytes));
 }
 
 /** Время завершения загрузки в формате ЧЧ:ММ. */

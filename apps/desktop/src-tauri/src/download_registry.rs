@@ -206,43 +206,82 @@ pub fn downloads_clear(app: AppHandle) {
     }
 }
 
-/// «Показать в папке» из реестра (панель «Загрузки»): путь приходит из веба —
-/// гвард ОБЯЗАТЕЛЕН (`downloads::checked_file_in_dir`): каталог «Загрузки»,
-/// канонизация симлинков, только файл.
+/// Снять Windows verbatim-префикс `\\?\` / `\\?\UNC\`, возвращаемый
+/// `std::fs::canonicalize()`, перед передачей пути в Win32 `ShellExecuteExW`
+/// (`open_path` / `reveal_item_in_dir`): проводник, Office и просмотрщики
+/// отвергают verbatim-пути с `\\?\C:\...`.
+fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    let Some(raw) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{unc}"));
+    }
+    if let Some(local) = raw.strip_prefix(r"\\?\") {
+        return PathBuf::from(local);
+    }
+    path.to_path_buf()
+}
+
+/// Проверить, что путь принадлежит успешной записи реестра загрузок (#1358):
+/// команда из веб-контента не может адресовать произвольный файл пользователя в
+/// `Downloads\**` и не может использовать ошибку команды как oracle существования
+/// незарегистрированных файлов.
+fn is_registered_success_path(entries: &[DownloadEntry], raw: &str) -> bool {
+    !raw.is_empty() && entries.iter().any(|e| e.success && e.path == raw)
+}
+
+/// «Показать в папке» из реестра (панель «Загрузки»): путь обязан принадлежать
+/// успешной записи реестра и пройти гвард `downloads::checked_file_in_dir`
+/// (каталог «Загрузки», без ADS/`:`, канонизация симлинков, только файл).
 #[tauri::command]
 pub fn download_reveal(app: AppHandle, path: String) -> Result<(), String> {
+    if !is_registered_success_path(&registry(), &path) {
+        return Err("invalid_path".into());
+    }
     let downloads_dir = app
         .path()
         .download_dir()
         .map_err(|_| "no_downloads_dir".to_string())?;
     let file = downloads::checked_file_in_dir(&downloads_dir, Path::new(&path))?;
+    let display_path = strip_verbatim_prefix(&file);
     app.opener()
-        .reveal_item_in_dir(&file)
+        .reveal_item_in_dir(&display_path)
         .map_err(|e| e.to_string())
 }
 
 /// Проверить файл перед прямым открытием системным приложением (#1358):
-/// (1) только реальный файл внутри каталога «Загрузки» (симлинки наружу
-/// отвергаются); (2) исполняемые файлы, скрипты, установщики и ярлыки
-/// (`unc_paths::is_reveal_only`) не запускаются — только «Показать в папке».
-fn validate_open_target(downloads_dir: &Path, candidate: &Path) -> Result<PathBuf, String> {
-    let file = downloads::checked_file_in_dir(downloads_dir, candidate)?;
+/// (1) путь обязан быть в списке успешных записей реестра загрузок Nodus;
+/// (2) реальный файл внутри каталога «Загрузки» без ADS/`:` и симлинков наружу;
+/// (3) исполняемые файлы, скрипты, установщики и ярлыки (`unc_paths::is_reveal_only`)
+/// не запускаются — только «Показать в папке»;
+/// (4) возвращается нормализованный путь без verbatim-префикса `\\?\` для ShellExecuteExW.
+fn validate_open_target(
+    entries: &[DownloadEntry],
+    downloads_dir: &Path,
+    raw: &str,
+) -> Result<PathBuf, String> {
+    if !is_registered_success_path(entries, raw) {
+        return Err("invalid_path".into());
+    }
+    let file = downloads::checked_file_in_dir(downloads_dir, Path::new(raw))?;
     if unc_paths::is_reveal_only(&file) {
         return Err("reveal_only".into());
     }
-    Ok(file)
+    Ok(strip_verbatim_prefix(&file))
 }
 
 /// Открыть скачанный файл системным приложением (#1358): единая политика
-/// безопасности с UNC-командами — каталог «Загрузки» + запрет запуска опасных
-/// расширений (`.exe`, `.lnk`, `.bat`, `.ps1`, `.docm` и др.).
+/// безопасности с UNC-командами — только файл из реестра в каталоге «Загрузки»
+/// + запрет запуска опасных расширений (`.exe`, `.lnk`, `.bat`, `.rdp`, `.docm` и др.).
 #[tauri::command]
 pub fn download_open(app: AppHandle, path: String) -> Result<(), String> {
+    let snapshot = registry().clone();
     let downloads_dir = app
         .path()
         .download_dir()
         .map_err(|_| "no_downloads_dir".to_string())?;
-    let file = validate_open_target(&downloads_dir, Path::new(&path))?;
+    let file = validate_open_target(&snapshot, &downloads_dir, &path)?;
     app.opener()
         .open_path(file.to_string_lossy().into_owned(), None::<&str>)
         .map_err(|_| "open_failed".to_string())
@@ -388,34 +427,99 @@ mod tests {
         assert_eq!(failed.size_bytes, None);
     }
 
-    /// Открытие файла (#1358): безопасные форматы проходят, исполняемые и чужие
-    /// каталоги отвергаются.
+    /// Открытие файла (#1358): только зарегистрированные успешные загрузки,
+    /// безопасные форматы проходят без verbatim-префикса `\\?\`, исполняемые/ADS/чужие
+    /// пути отвергаются.
     #[test]
-    fn validate_open_target_пропускает_документ_и_блокирует_опасные() {
+    fn validate_open_target_пропускает_документ_и_блокирует_опасные_и_незарегистрированные() {
         let dir = TempDir::new("open-guard");
         let doc = dir.0.join("Смета.xlsx");
+        let unregistered = dir.0.join("чужой.xlsx");
         let exe = dir.0.join("installer.exe");
+        let rdp = dir.0.join("server.rdp");
         let lnk = dir.0.join("shortcut.lnk");
         fs::write(&doc, b"ok").unwrap();
+        fs::write(&unregistered, b"ok").unwrap();
         fs::write(&exe, b"mz").unwrap();
+        fs::write(&rdp, b"rdp").unwrap();
         fs::write(&lnk, b"l").unwrap();
 
-        assert!(validate_open_target(&dir.0, &doc).is_ok());
-        assert_eq!(
-            validate_open_target(&dir.0, &exe).unwrap_err(),
-            "reveal_only"
-        );
-        assert_eq!(
-            validate_open_target(&dir.0, &lnk).unwrap_err(),
-            "reveal_only"
+        let mk = |p: &Path, success: bool| {
+            new_entry(
+                uuid::Uuid::new_v4().to_string(),
+                p.file_name().unwrap().to_str().unwrap(),
+                Some(p.to_string_lossy().into_owned()),
+                success,
+                100,
+                Some(2),
+            )
+        };
+        let entries = vec![
+            mk(&doc, true),
+            mk(&exe, true),
+            mk(&rdp, true),
+            mk(&lnk, true),
+            mk(&unregistered, false),
+        ];
+
+        let opened =
+            validate_open_target(&entries, &dir.0, doc.to_str().unwrap()).expect("документ открыт");
+        assert!(
+            !opened.to_string_lossy().starts_with(r"\\?\"),
+            "verbatim-префикс снят перед ShellExecuteExW"
         );
 
+        // Неуспешная запись и файл вне реестра — отказ до обращения к ФС.
+        assert_eq!(
+            validate_open_target(&entries, &dir.0, unregistered.to_str().unwrap()).unwrap_err(),
+            "invalid_path"
+        );
+        // Опасные форматы (включая расширенный список: .rdp) — reveal_only.
+        for blocked in [&exe, &rdp, &lnk] {
+            assert_eq!(
+                validate_open_target(&entries, &dir.0, blocked.to_str().unwrap()).unwrap_err(),
+                "reveal_only"
+            );
+        }
+        // NTFS Alternate Data Stream — отказ даже если бы строка попала в реестр.
+        let ads = format!("{}:Zone.Identifier", exe.display());
+        let ads_entries = vec![new_entry(
+            uuid::Uuid::new_v4().to_string(),
+            "evil.exe:Zone.Identifier",
+            Some(ads.clone()),
+            true,
+            101,
+            Some(2),
+        )];
+        assert_eq!(
+            validate_open_target(&ads_entries, &dir.0, &ads).unwrap_err(),
+            "invalid_path"
+        );
+
+        // Файл вне каталога «Загрузки» отвергается даже при наличии в реестре.
         let outside = TempDir::new("open-outside");
         let foreign = outside.0.join("Смета.xlsx");
         fs::write(&foreign, b"ok").unwrap();
+        let foreign_entries = vec![mk(&foreign, true)];
         assert_eq!(
-            validate_open_target(&dir.0, &foreign).unwrap_err(),
+            validate_open_target(&foreign_entries, &dir.0, foreign.to_str().unwrap()).unwrap_err(),
             "invalid_path"
+        );
+    }
+
+    #[test]
+    fn strip_verbatim_prefix_снимает_локальный_и_unc_префиксы() {
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"\\?\C:\Users\u\Downloads\Смета.xlsx")),
+            PathBuf::from(r"C:\Users\u\Downloads\Смета.xlsx")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"\\?\UNC\srv\share\Смета.xlsx")),
+            PathBuf::from(r"\\srv\share\Смета.xlsx")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"C:\Users\u\Downloads\a.pdf")),
+            PathBuf::from(r"C:\Users\u\Downloads\a.pdf")
         );
     }
 }
