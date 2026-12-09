@@ -55,6 +55,10 @@ pub fn initialization_script(shell_version: &str) -> String {
     windowStartDragging: function () {{ return invoke('window_start_dragging'); }},
     windowIsMaximized: function () {{ return invoke('window_is_maximized'); }},
     copyText: function (text) {{ return invoke('copy_text', {{ text: text }}); }},
+    downloadsList: function () {{ return invoke('downloads_list'); }},
+    downloadReveal: function (path) {{ return invoke('download_reveal', {{ path: path }}); }},
+    downloadOpen: function (path) {{ return invoke('download_open', {{ path: path }}); }},
+    downloadsClear: function () {{ return invoke('downloads_clear'); }},
     setTimerWidgetState: function (state) {{ return invoke('set_timer_widget_state', {{ state: state }}); }},
     onEvent: function (type, fn) {{
       (listeners[type] = listeners[type] || []).push(fn);
@@ -93,9 +97,11 @@ pub fn grant_portal_capability(app: &AppHandle, root: &str) -> tauri::Result<()>
         .permission("allow-shell-ready")
         .permission("allow-window-controls")
         .permission("allow-copy-text")
-        // Реестр загрузок (эпик #1038, раздел 5): панель «Загрузки» портала.
+        // Реестр загрузок (#1038, #1358): единая веб-панель «Загрузки» портала.
         .permission("allow-downloads-list")
         .permission("allow-download-reveal")
+        .permission("allow-download-open")
+        .permission("allow-downloads-clear")
         // Плашка таймера (#1049): портал пушит состояние таймера/настроек.
         .permission("allow-set-timer-widget-state")
         // Snap-оверлей (ADR-0055): скрипт плагина инжектится и в портал;
@@ -134,22 +140,8 @@ pub fn is_valid_conversation(s: &str) -> bool {
         })
 }
 
-/// Скачивание файла (#647, #1038): карточка «Файл скачан» живёт в верхнем
-/// слоте у панели. Зеркало contracts `popupDownloadSchema` (вход портала:
-/// такие payload оболочка отвергает — карточку создаёт только она сама).
-/// Абсолютный путь файла в типе НЕТ вовсе: он живёт только в серии слота
-/// (`download_slot::DownloadSeries`), в JSON мини-UI не уходит никогда.
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PopupDownload {
-    /// Имя файла для карточки (длинное переносится в две строки).
-    pub file_name: String,
-    /// Успех скачивания: false — карточка ошибки без кнопки.
-    pub success: bool,
-}
-
 /// Зеркало contracts `popupPayloadSchema` (desktop-bridge.schema.ts).
-/// Цель попапа — ровно одна: беседа, письмо (#618) или скачанный файл (#647).
+/// Цель попапа — ровно одна: беседа или письмо (#618).
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PopupPayload {
@@ -168,10 +160,8 @@ pub struct PopupPayload {
     pub can_reply: bool,
     /// seq сообщения-причины (#771): гашение попапов при прочтении беседы на
     /// другом устройстве — только `seq <= upToSeq`, более новые остаются.
-    /// Нет у писем/скачиваний и попапов без сообщения.
+    /// Нет у писем и попапов без сообщения.
     pub message_seq: Option<u64>,
-    /// Файл скачан (#647): создаёт ТОЛЬКО оболочка (не портал).
-    pub download: Option<PopupDownload>,
 }
 
 impl PopupPayload {
@@ -251,9 +241,6 @@ fn payload_invalid_reason(payload: &PopupPayload) -> Option<&'static str> {
     }
     if !target_ok {
         return Some("target");
-    }
-    if payload.download.is_some() {
-        return Some("download_forbidden");
     }
     if payload
         .thread_root_id
@@ -602,7 +589,19 @@ mod tests {
             message_seq: None,
             urgent: false,
             can_reply: true,
-            download: None,
+        }
+    }
+
+    #[test]
+    fn initialization_script_экспортирует_методы_загрузок() {
+        let script = initialization_script("1.0.0");
+        for method in [
+            "downloadsList:",
+            "downloadReveal:",
+            "downloadOpen:",
+            "downloadsClear:",
+        ] {
+            assert!(script.contains(method), "мост должен содержать {method}");
         }
     }
 

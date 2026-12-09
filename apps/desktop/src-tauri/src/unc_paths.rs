@@ -273,7 +273,9 @@ fn validate_unc_path(raw: &str, servers: &[String]) -> Result<PathBuf, &'static 
 }
 
 /// Файл такого типа нельзя запускать — только показать в папке.
-fn is_reveal_only(path: &Path) -> bool {
+/// Переиспользуется и в `download_registry::download_open` (#1358) — политика
+/// безопасного открытия единая для сетевых папок и каталога «Загрузки».
+pub(crate) fn is_reveal_only(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
         return false;
     };

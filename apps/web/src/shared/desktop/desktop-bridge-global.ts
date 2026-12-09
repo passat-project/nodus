@@ -28,10 +28,12 @@ interface NodusDesktopGlobal {
   windowIsMaximized?(): Promise<boolean>;
   /** Записать текст в буфер обмена (только запись, ≤ 4096 символов). */
   copyText?(text: string): Promise<void>;
-  /** Реестр загрузок (эпик #1038): только новые оболочки — команда реестра;
-   *  старая установленная команд не знает, веб показывает пустой список. */
+  /** Реестр загрузок (#1038, #1358): команды списка, показа в папке,
+   *  безопасного открытия файла и очистки истории. */
   downloadsList?(): Promise<unknown>;
   downloadReveal?(path: string): Promise<void>;
+  downloadOpen?(path: string): Promise<void>;
+  downloadsClear?(): Promise<void>;
   dismissPopups(conversationId: string, upToSeq?: number): Promise<void>;
   /** Плашка таймера (#1049): пуш состояния (null — скрыть). Только новые
    *  оболочки — установленная старая команды не знает, веб молча no-op. */

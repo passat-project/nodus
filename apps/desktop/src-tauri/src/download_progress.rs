@@ -1,13 +1,13 @@
-//! Прогресс скачиваний WebView2 для карточки «Скачивается» (#1069).
+//! Прогресс скачиваний WebView2 для единой веб-панели «Загрузки» (#1069, #1358).
 //!
 //! wry отдаёт только `Requested`/`Finished`; процент есть только у
 //! `ICoreWebView2DownloadOperation` (`DownloadStarting` → `BytesReceived` /
 //! `TotalBytesToReceive`). Поэтому на главный вебвью параллельно ставится
 //! свой `DownloadStarting`-обработчик: wry-обработчик (ставится при создании
 //! окна) уже выставил `Handled(true)` и путь — наш только читает операцию и
-//! подписывается на байты. Старт карточки делает синхронный `on_download`
-//! (`downloads::notify_started`), сюда приходит только прогресс; совпадение
-//! с текущей загрузкой по URL проверяет слот (`download_slot::on_progress`).
+//! подписывается на байты. Старт загрузки регистрирует `transfer_id` в
+//! `downloads::notify_started`, сюда приходит только прогресс и уходит в портал
+//! событием `download-progress`.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
@@ -19,7 +19,8 @@ use webview2_com::{
 };
 use windows_core::{Interface, PWSTR};
 
-use crate::download_slot;
+use crate::bridge;
+use crate::downloads;
 
 /// Повесить на главное окно обработчик прогресса. Ошибка (нет главного окна,
 /// WebView2 не отдал `ICoreWebView2_4`) — лог без падения: карточка просто
@@ -80,7 +81,16 @@ fn subscribe_progress(app: AppHandle, operation: ICoreWebView2DownloadOperation,
             if total > 0 && received >= 0 {
                 let percent = ((received as u64 * 100) / total as u64).min(100) as u8;
                 if last.swap(percent, Ordering::Relaxed) != percent {
-                    download_slot::on_progress(&app, &url, percent);
+                    if let Some(id) = downloads::active_transfer_id(&url) {
+                        bridge::push_to_portal(
+                            &app,
+                            "download-progress",
+                            &serde_json::json!({
+                                "id": id,
+                                "percent": percent,
+                            }),
+                        );
+                    }
                 }
             }
         }
