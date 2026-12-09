@@ -101,7 +101,6 @@ export function ProcessesScreen(slots: ProcessesScreenSlots) {
     processTypes: types ?? [],
     projectTypes,
     kinds,
-    canSetup,
   });
 
   const alive = useMemo(() => (types ?? []).filter((t) => !t.archivedAt), [types]);

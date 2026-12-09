@@ -8,8 +8,8 @@ import type { NodeKind, ProcessType, ProjectType } from '@nodus/contracts';
  * `noproject` > умолчание. Дорожки «тип открыт из типа
  * проекта» нет (ревизия UI v3): связанная сущность открывается карточкой
  * поверх стека, поэтому `ptype` при наличии `type` не влияет. Идентификатор
- * пропал (архив) — откат к умолчанию; без права `project.setup.manage`
- * проектные ссылки игнорируются (сервер — истина, I8).
+ * пропал (архив) — откат к умолчанию. Просмотр всех схем (включая проекты
+ * и папки) открыт всем вошедшим; мутации защищены правами на сервере (I8).
  */
 export interface ProcessesSearch {
   tab?: string;
@@ -40,14 +40,12 @@ export interface ProcessesSurfaceData {
   processTypes: readonly ProcessType[];
   projectTypes: readonly ProjectType[];
   kinds: readonly NodeKind[];
-  /** Право `project.setup.manage` — группы «Проекты» и «Папки». */
-  canSetup: boolean;
 }
 
 /** Умолчание: первая живая строка «Проектов», иначе первый живой тип задач. */
 export function defaultProcessesSurface(data: ProcessesSurfaceData): ProcessesSurface {
   const aliveProjects = data.projectTypes.filter((type) => type.archivedAt === null);
-  if (data.canSetup && aliveProjects.length > 0) {
+  if (aliveProjects.length > 0) {
     return { surface: 'project', typeId: aliveProjects[0]!.id };
   }
   const firstTask = data.processTypes.find((type) => !type.archivedAt && type.category === 'task');
@@ -59,13 +57,13 @@ export function resolveProcessesSurface(
   data: ProcessesSurfaceData,
 ): ProcessesSurface {
   const aliveProject = (id: string | undefined) =>
-    data.canSetup && id
+    id
       ? (data.projectTypes.find((type) => type.id === id && type.archivedAt === null) ?? null)
       : null;
 
   // Карточка типа папки: архивный тип открывается (внизу «Вернуть»), чужой
   // id — откат к умолчанию.
-  if (data.canSetup && search.ftype) {
+  if (search.ftype) {
     const kind = data.kinds.find((entry) => entry.id === search.ftype);
     if (kind) return { surface: 'folder', kindId: kind.id };
   }
@@ -83,12 +81,10 @@ export function resolveProcessesSurface(
       (entry) => entry.workflowId === search.workflow && !entry.archivedAt,
     );
     if (type) return { surface: 'type', typeId: type.id };
-    if (data.canSetup) {
-      const project = data.projectTypes.find(
-        (entry) => entry.workflowId === search.workflow && entry.archivedAt === null,
-      );
-      if (project) return { surface: 'project', typeId: project.id };
-    }
+    const project = data.projectTypes.find(
+      (entry) => entry.workflowId === search.workflow && entry.archivedAt === null,
+    );
+    if (project) return { surface: 'project', typeId: project.id };
   }
 
   const project = aliveProject(search.ptype);

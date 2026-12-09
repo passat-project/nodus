@@ -14,6 +14,8 @@ import { DraftingCompass, Folder, ListPlus, SquareCheck } from 'lucide-react';
  * (плюс к списку — скромный «+» отвергнут), меню раскрывается ВПРАВО от
  * кнопки и несёт строку-иконку каждой сущности: тип проекта, тип задачи,
  * тип папки (по правам; у «Писем» создания нет — каталог заморожен, #55).
+ * Если у пользователя нет права создавать ни одну сущность (`!canSetup && !canManage`),
+ * кнопка не рендерится — пустой поповер невозможен.
  * Созданный тип появляется в своей группе неподключённым — его подключают
  * окном пикера в типах.
  */
@@ -30,6 +32,7 @@ export function UnifiedCreateMenu({
   onCreateTask: () => void;
   onCreateKind: () => void;
 }) {
+  if (!canSetup && !canManage) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

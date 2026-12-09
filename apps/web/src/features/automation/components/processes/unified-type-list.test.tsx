@@ -156,14 +156,29 @@ describe('единая колонка «Процессов» (#857)', () => {
     expect(within(rows[rows.length - 1]!).getByText(ui.automation.entry.noProjectRow)).toBeTruthy();
   });
 
-  it('без права project.setup.manage проектные группы скрыты', () => {
-    setup({ canSetup: false });
-    expect(screen.queryByText(ui.automation.entry.groups.project)).toBeNull();
-    expect(screen.queryByText(ui.automation.entry.groups.folder)).toBeNull();
+  it('без права project.setup.manage проекты и папки видны на просмотр, но без меню правки строк', () => {
+    setup({ canSetup: false, canManage: true });
+    expect(screen.getByText(ui.automation.entry.groups.project)).toBeTruthy();
+    expect(screen.getByText(ui.automation.entry.groups.folder)).toBeTruthy();
+    expect(screen.getByText(ui.automation.entry.noProjectRow)).toBeTruthy();
     expect(screen.getByText(ui.automation.entry.groups.task)).toBeTruthy();
     expect(screen.getByText(ui.automation.entry.groups.letterIncoming)).toBeTruthy();
     expect(screen.getByText(ui.automation.entry.groups.letterOutgoing)).toBeTruthy();
-    expect(screen.queryByText(ui.automation.entry.noProjectRow)).toBeNull();
+    // У строки проекта и папки нет кнопки меню «⋯», а у задачи (canManage: true) — есть.
+    const projectRow = screen.getByText('Договор').closest('button')!.parentElement!;
+    expect(within(projectRow).queryByRole('button', { name: ui.common.rowMenu })).toBeNull();
+    const kindRow = screen.getByText('Комплект').closest('button')!.parentElement!;
+    expect(within(kindRow).queryByRole('button', { name: ui.common.rowMenu })).toBeNull();
+    const taskRow = screen.getByText('Задание смежнику').closest('button')!.parentElement!;
+    expect(within(taskRow).getByRole('button', { name: ui.common.rowMenu })).toBeTruthy();
+  });
+
+  it('без прав создания (canSetup=false и canManage=false) кнопка «+» шапки скрыта — пустого поповера нет', () => {
+    setup({ canSetup: false, canManage: false });
+    expect(screen.queryByRole('button', { name: ui.automation.entry.columnCreate })).toBeNull();
+    expect(screen.getByText('Договор')).toBeTruthy();
+    expect(screen.getByText('Комплект')).toBeTruthy();
+    expect(screen.getByText('Задание смежнику')).toBeTruthy();
   });
 
   it('поиск фильтрует все группы, раскрывает свёрнутую, прячет пустые', () => {
