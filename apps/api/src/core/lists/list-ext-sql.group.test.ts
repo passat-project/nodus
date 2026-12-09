@@ -8,8 +8,6 @@ function textOf(sql: Prisma.Sql): string {
   return sql.strings.join('?');
 }
 
-const UUID = '00000000-0000-4000-8000-0000000000ff';
-
 const ctx: ListSqlContext = {
   entity: 'task',
   defs: new Map(),
