@@ -12,18 +12,18 @@ import { StructureSearch } from './structure-search.js';
 /**
  * Шапка вкладки «Структура» (#768, вердикты владельца 12–13.11.2026):
  * заголовок со штатом, primary «Пригласить» слева (только администратор),
- * поиск по отделам и сотрудникам (по ширине — как в «Списке»), справа
- * шестерёнка «Настройки сотрудников» (#1151) — тот же калибр
- * `FrameSettingsButton`, что у настроек типа в «Процессах». Панель постоянна,
- * поэтому шапка всегда резервирует её ширину CSS-классом `pr-80`
- * (20rem = `w-80` панели) — резерв и панель не могут разъехаться. Пороги
- * компактности считаются по ДОСТУПНОЙ ширине (страница минус панель).
+ * поиск по отделам и сотрудникам (по ширине — как в «Списке»). Шестерёнка
+ * «Настройки сотрудников» (#1151) в обычном состоянии живёт в шапке правой
+ * панели; в шапке страницы она остаётся только когда панели нет (пустое
+ * дерево/загрузка/ошибка) — у правого края строки поиска. Резерв `pr-80` под
+ * панель действует только при наличии панели; без неё шапка во всю ширину.
+ * Пороги компактности считаются по ДОСТУПНОЙ ширине.
  */
 export function StructureHeader({
   staffCount,
   rowWidth,
   canManage,
-  settingsInPanel = false,
+  panelVisible = false,
   roots,
   users,
   onInvite,
@@ -34,8 +34,8 @@ export function StructureHeader({
   staffCount: number;
   rowWidth: number;
   canManage: boolean;
-  /** На тесной шапке шестерёнка уже переехала в шапку открытой панели. */
-  settingsInPanel?: boolean;
+  /** Панель отдела открыта и сама держит шестерёнку настроек. */
+  panelVisible?: boolean;
   roots: DepartmentNode[];
   users: readonly UserListItem[];
   onInvite: () => void;
@@ -43,21 +43,26 @@ export function StructureHeader({
   onPickDepartment: (id: string) => void;
   onPickEmployee: (user: UserListItem) => void;
 }) {
-  // Доступная шапке ширина: страница минус постоянная панель. Пороги — от
-  // неё, а не от ширины страницы: текстовая кнопка «Пригласить» должна
-  // сжиматься ДО того, как инструменты уедут под панель.
-  const available = rowWidth > 0 ? rowWidth - PANEL_RESERVE : 0;
+  // Доступная шапке ширина: страница минус панель, только когда панель есть.
+  // Пороги — от неё, а не от ширины страницы: текстовая кнопка «Пригласить»
+  // должна сжиматься ДО того, как инструменты уедут под панель.
+  const available = rowWidth > 0 ? rowWidth - (panelVisible ? PANEL_RESERVE : 0) : 0;
   const compact = rowWidth > 0 && available < COMPACT_THRESHOLD;
   // Совсем узкая шапка: «Пригласить» остаётся primary, но иконкой с
   // подписью для чтения с экрана — текстовая кнопка выталкивала поиск.
   const narrow = rowWidth > 0 && available < uiPx(340);
-  // На тесной шапке шестерёнку не рисуем, только если её место уже заняла
-  // шапка открытой панели (страница передаёт флаг). Без панели (дерево
-  // грузится/ошибка/пусто) вход остаётся здесь — не пропадает.
-  const settingsInHeader = !settingsInPanel;
+  // Панели нет — шестерёнка в шапке у правого края; панель есть — она
+  // держит её слева от «⋯», в шапке не дублируем.
+  const settingsInHeader = !panelVisible;
 
   return (
-    <div className={cn('flex h-14 shrink-0 items-center pr-80 pl-6', compact ? 'gap-2' : 'gap-3')}>
+    <div
+      className={cn(
+        'flex h-14 shrink-0 items-center pl-6',
+        panelVisible && 'pr-80',
+        compact ? 'gap-2' : 'gap-3',
+      )}
+    >
       <h1 className="shrink-0 text-xl font-semibold text-balance text-foreground">
         {ui.employees.title}
         <span className="ml-2 align-middle font-mono text-label-lg font-normal text-muted-foreground tabular-nums">

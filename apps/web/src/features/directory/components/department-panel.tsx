@@ -50,7 +50,6 @@ export function DepartmentPanel({
   onEdit,
   onTransfer,
   onDelete,
-  settingsFallback = false,
   onOpenSettings,
   canManage,
 }: {
@@ -68,8 +67,7 @@ export function DepartmentPanel({
   onTransfer: (node: DepartmentNode) => void;
   /** Удаление подразделения с переносом (#881). */
   onDelete: (node: DepartmentNode) => void;
-  /** Тесная шапка: шестерёнка настроек живёт здесь, в шапке панели (#1151). */
-  settingsFallback?: boolean;
+  /** Шестерёнка «Настройки сотрудников» — всегда слева от «⋯» (#1151). */
   onOpenSettings?: () => void;
   /** Право `directory.manage`: админ-действия панели (без права — просмотр). */
   canManage: boolean;
@@ -160,39 +158,35 @@ export function DepartmentPanel({
               ) : undefined
             }
             actions={
-              canManage || (settingsFallback && onOpenSettings) ? (
-                <div className="flex items-center gap-1">
-                  {settingsFallback && onOpenSettings ? (
-                    <FrameSettingsButton
-                      label={ui.employees.settingsTitle}
-                      onClick={onOpenSettings}
-                    />
-                  ) : null}
-                  {canManage ? (
-                    <DepartmentActionsMenu
-                      node={node}
-                      mainCard={mainCard}
-                      canDelete={node.parentId !== null}
-                      side="bottom"
-                      align="end"
-                      onEdit={onEdit}
-                      onInvite={(target) => onInvite(target.id)}
-                      onTransfer={onTransfer}
-                      onDelete={onDelete}
-                      trigger={
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          className="text-muted-foreground hover:text-foreground"
-                          aria-label={ui.employees.departmentActions}
-                        >
-                          <MoreHorizontal className="size-4" />
-                        </Button>
-                      }
-                    />
-                  ) : null}
-                </div>
-              ) : undefined
+              <div className="flex items-center gap-1">
+                <FrameSettingsButton
+                  label={ui.employees.settingsTitle}
+                  onClick={onOpenSettings ?? (() => undefined)}
+                />
+                {canManage ? (
+                  <DepartmentActionsMenu
+                    node={node}
+                    mainCard={mainCard}
+                    canDelete={node.parentId !== null}
+                    side="bottom"
+                    align="end"
+                    onEdit={onEdit}
+                    onInvite={(target) => onInvite(target.id)}
+                    onTransfer={onTransfer}
+                    onDelete={onDelete}
+                    trigger={
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label={ui.employees.departmentActions}
+                      >
+                        <MoreHorizontal className="size-4" />
+                      </Button>
+                    }
+                  />
+                ) : null}
+              </div>
             }
           />
         }

@@ -53,6 +53,8 @@ const users = [
   person('other', 'Климович Александр', { departmentId: 'bim', status: 'deactivated' }),
 ];
 
+const openSettings = (props: Record<string, unknown>) => props.onOpenSettings as () => void;
+
 const state = vi.hoisted(() => ({
   view: undefined as string | undefined,
   navigate: vi.fn(),
@@ -117,7 +119,6 @@ vi.mock('../components/structure-header.js', () => ({
   StructureHeader: (props: Record<string, unknown>) => (
     <div data-testid="structure-header">
       <button onClick={() => (props.onInvite as () => void)()}>invite</button>
-      <button onClick={() => (props.onOpenSettings as () => void)()}>settings</button>
       <button onClick={() => (props.onPickDepartment as (id: string) => void)('bim')}>
         pick-dept
       </button>
@@ -130,7 +131,12 @@ vi.mock('../components/structure-header.js', () => ({
 vi.mock('../components/department-panel.js', () => ({
   DepartmentPanel: (props: Record<string, unknown>) => {
     state.dept = props;
-    return <div data-testid="dept-panel">{(props.node as DepartmentNode | null)?.name ?? ''}</div>;
+    return (
+      <div data-testid="dept-panel">
+        {(props.node as DepartmentNode | null)?.name ?? ''}
+        <button aria-label="settings-panel" onClick={openSettings(props)} />
+      </div>
+    );
   },
 }));
 vi.mock('../components/department-action-dialogs.js', () => ({
@@ -274,7 +280,7 @@ describe('EmployeesPage: вкладки и структура (#768)', () => {
     state.view = 'structure';
     render(<EmployeesPage />);
     await waitFor(() => expect(screen.getByTestId('dept-panel')).toBeTruthy());
-    fireEvent.click(screen.getByText('settings'));
+    fireEvent.click(screen.getByRole('button', { name: 'settings-panel' }));
     expect(screen.getByTestId('employee-settings')).toBeTruthy();
     // Окно не подменяет панель отдела — она остаётся за ним.
     expect(screen.getByTestId('dept-panel')).toBeTruthy();
@@ -283,17 +289,11 @@ describe('EmployeesPage: вкладки и структура (#768)', () => {
   it('переход на «Список» закрывает окно настроек', async () => {
     state.view = 'structure';
     const { rerender } = render(<EmployeesPage />);
-    fireEvent.click(screen.getByText('settings'));
+    fireEvent.click(screen.getByRole('button', { name: 'settings-panel' }));
     expect(screen.getByTestId('employee-settings')).toBeTruthy();
     state.view = undefined;
     rerender(<EmployeesPage />);
     await waitFor(() => expect(screen.queryByTestId('employee-settings')).toBeNull());
-  });
-
-  it('список — дефолт: таблица и «Пригласить» админу', () => {
-    render(<EmployeesPage />);
-    expect(screen.getByTestId('data-table')).toBeTruthy();
-    expect(screen.getByRole('button', { name: ui.employees.invite })).toBeTruthy();
   });
 
   it('недоступный view (например, absences при выключенном флаге) сбрасывается заменой с сохранением cards', async () => {

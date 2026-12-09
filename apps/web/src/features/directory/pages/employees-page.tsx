@@ -27,7 +27,6 @@ import type { StructureFocus } from '../components/divisions-view.js';
 import { EmployeesPageHeader } from '../components/employees-page-header.js';
 import { EmployeesStructureCanvas } from '../components/employees-structure-canvas.js';
 import { EmployeeSettingsDialog } from '../components/employee-settings-dialog.js';
-import { settingsInPanel } from '../lib/structure-header-geometry.js';
 import { InviteDialog } from '../components/invite-dialog.js';
 import { MobileEmployeeCardList } from '../components/mobile-employee-card-list.js';
 import { buildDepartmentCardStats } from '../lib/department-card-stats.js';
@@ -119,10 +118,9 @@ export function EmployeesPage() {
   );
   const selectedNode = selectedDeptId ? findDepartment(roots, selectedDeptId) : null;
   const deptOpen = tab === 'structure' && selectedNode !== null;
-  // Тесная шапка: шестерёнка настроек переезжает в шапку панели отдела.
-  // Панели нет (дерево грузится/ошибка/пусто) — вход остаётся в шапке.
-  const settingsInPanelEntry = settingsInPanel(rowWidth);
-  const settingsMovedToPanel = settingsInPanelEntry && deptOpen;
+  // Панель отдела открыта — шестерёнка настроек живёт в её шапке; панели нет
+  // (пусто/загрузка/ошибка) — в шапке страницы у правого края поиска (#1151).
+  const panelVisible = deptOpen;
   // Окно настроек — поверх «Структуры»; на «Список» оно закрывается (#1151).
   useEffect(() => {
     if (tab !== 'structure') setSettingsOpen(false);
@@ -209,7 +207,7 @@ export function EmployeesPage() {
         staffCount={staffCount}
         rowWidth={rowWidth}
         canManage={canManage}
-        settingsInPanel={settingsMovedToPanel}
+        panelVisible={panelVisible}
         roots={roots}
         users={items}
         toolbar={toolbar}
@@ -276,7 +274,6 @@ export function EmployeesPage() {
           onEdit={(node) => setDeptDialog({ open: true, parentId: null, editing: node })}
           onTransfer={setTransferNode}
           onDelete={setDeleteNode}
-          settingsFallback={settingsInPanelEntry}
           onOpenSettings={() => setSettingsOpen(true)}
           canManage={canManage}
         />

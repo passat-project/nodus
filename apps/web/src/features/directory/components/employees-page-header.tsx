@@ -22,7 +22,7 @@ export function EmployeesPageHeader({
   staffCount,
   rowWidth,
   canManage,
-  settingsInPanel,
+  panelVisible,
   roots,
   users,
   toolbar,
@@ -37,8 +37,8 @@ export function EmployeesPageHeader({
   staffCount: number;
   rowWidth: number;
   canManage: boolean;
-  /** Шестерёнка настроек уже в шапке открытой панели отдела. */
-  settingsInPanel: boolean;
+  /** Панель отдела открыта и держит шестерёнку настроек. */
+  panelVisible: boolean;
   roots: DepartmentNode[];
   users: readonly UserListItem[];
   toolbar: ReturnType<typeof useListToolbar>;
@@ -57,7 +57,7 @@ export function EmployeesPageHeader({
         staffCount={staffCount}
         rowWidth={rowWidth}
         canManage={canManage}
-        settingsInPanel={settingsInPanel}
+        panelVisible={panelVisible}
         roots={roots}
         users={users}
         onInvite={onInvite}

@@ -15,14 +15,6 @@ import { uiPx } from '../../../shared/ui/ui-scale.js';
 /** Порог компактной шапки: поиск уходит в иконку (по ДОСТУПНОЙ ширине). */
 export const COMPACT_THRESHOLD = uiPx(640);
 
-/** Резерв под постоянную правую панель — ровно 20rem, как `w-80` панели. */
+/** Резерв под правую панель — ровно 20rem, как `w-80` панели. Действует
+ *  только когда панель есть; при пустом дереве шапка занимает всю ширину. */
 export const PANEL_RESERVE = uiPx(320);
-
-/** Тесная шапка: шестерёнка настроек переезжает в шапку постоянной панели —
- *  иначе панель перекрывает её и вход становится недоступен. */
-export const SETTINGS_IN_PANEL_BELOW = uiPx(240);
-
-/** Одна точка входа на ширину: тесно — шестерёнка в шапке панели, иначе — в шапке страницы. */
-export function settingsInPanel(rowWidth: number): boolean {
-  return rowWidth > 0 && rowWidth - PANEL_RESERVE < SETTINGS_IN_PANEL_BELOW;
-}

@@ -210,7 +210,7 @@ describe('DepartmentPanel: группы и активные сотрудники
     expect(screen.queryByText('Подчинённые руководителя')).toBeNull();
   });
 
-  it('тесная шапка: шестерёнка настроек переезжает в шапку панели (#1151)', () => {
+  it('шестерёнка настроек всегда в шапке панели, слева от «⋯» (#1151)', () => {
     const onOpenSettings = vi.fn();
     render(
       <DepartmentPanel
@@ -224,7 +224,6 @@ describe('DepartmentPanel: группы и активные сотрудники
         onEdit={vi.fn()}
         onTransfer={vi.fn()}
         onDelete={vi.fn()}
-        settingsFallback
         onOpenSettings={onOpenSettings}
         canManage={false}
       />,
