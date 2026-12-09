@@ -1,13 +1,13 @@
-import { Building2, Plus, UserRound, Users } from 'lucide-react';
+import { Building2, Plus } from 'lucide-react';
 import type { DepartmentNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { plural, withoutPatronymic } from '../../../shared/lib/format.js';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import type { DepartmentCardStats } from '../lib/department-card-stats.js';
 import { StructureNodeFooter } from './structure-node-footer.js';
+import { StructureNodeHead } from './structure-node-head.js';
 
 /** Запасной габарит карточки структуры (H) и вертикального зазора до ряда
  *  детей для standalone-тестов, скелетона и первого кадра до замера.
@@ -190,58 +190,7 @@ export function StructureNode({
             </span>
           </span>
 
-          <span className="mt-2.5 flex items-center gap-2">
-            {head ? (
-              <PersonAvatar
-                name={head.name}
-                avatarUrl={head.avatarUrl}
-                className="size-[36px] shrink-0"
-              />
-            ) : (
-              <span
-                title={ui.employees.noHead}
-                className="flex size-[38px] shrink-0 items-center justify-center rounded-full border border-dashed border-border"
-              >
-                <UserRound className="size-5 text-muted-foreground" strokeWidth={1.5} aria-hidden />
-              </span>
-            )}
-            <span className="min-w-0 flex-1">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span
-                  data-structure-field="head-name"
-                  style={{ minHeight: 'var(--structure-head-name-min-h, 0px)' }}
-                  className={cn(
-                    'line-clamp-2 min-w-0 text-sm',
-                    head ? 'text-foreground' : 'text-muted-foreground',
-                  )}
-                  title={head?.name ?? ui.employees.noHead}
-                >
-                  {head?.name ?? ui.employees.noHead}
-                </span>
-                <CountBadge
-                  count={teamCount}
-                  max={null}
-                  size="xs"
-                  tone="muted"
-                  title={ui.employees.teamCount}
-                  icon={<Users className="size-[0.6rem]" strokeWidth={1.75} aria-hidden />}
-                  className="shrink-0 rounded-full border border-border px-1.5"
-                  data-team-count
-                />
-              </span>
-              <span className="block" style={{ minHeight: 'var(--structure-position-min-h, 0px)' }}>
-                {head?.positionName ? (
-                  <span
-                    data-structure-field="position"
-                    className="line-clamp-2 text-label-sm text-muted-foreground"
-                    title={head.positionName}
-                  >
-                    {head.positionName}
-                  </span>
-                ) : null}
-              </span>
-            </span>
-          </span>
+          <StructureNodeHead head={head} teamCount={teamCount} />
 
           <span className="mt-2.5 grid grid-cols-2 gap-x-2">
             <span className="min-w-0">
@@ -257,7 +206,7 @@ export function StructureNode({
                 {ui.employees.deputies}
               </span>
               <span
-                className="mt-0.5 block"
+                className="mt-0.5 flex items-center"
                 style={{ minHeight: 'var(--structure-deputy-min-h, 0px)' }}
               >
                 {deputies.length === 0 ? null : deputies.length === 1 && deputy ? (
