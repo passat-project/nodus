@@ -79,6 +79,11 @@ pub(crate) const PANEL_GAP: f64 = 6.0;
 /// карточка уходит через 2 с, не 8 — «висело 2 секунды и исчезало».
 pub(crate) const DOWNLOAD_AUTO_HIDE_MS: u64 = 2000;
 
+/// Задержка показа карточки «Скачивается» (#1347): быстрые файлы в гигабитной
+/// LAN успевают завершиться раньше и сразу показывают «Файл скачан», избегая
+/// гонки создания окна слота прямо в момент `DownloadStarting`.
+pub(crate) const START_SHOW_DELAY_MS: u64 = 150;
+
 /// Серия загрузок одного показа карточки: подряд успешные суммируются,
 /// неуспех и успех после неуспеха начинают новую серию с 1.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -171,6 +176,10 @@ struct SlotState {
     downloading: Option<DownloadInFlight>,
     /// Окно слота существует (скрыто или показано).
     window_live: bool,
+    /// Single-flight создания окна слота (#1347): async-билд WebView2 идёт вне
+    /// мьютекса — флаг не даёт `show_started_if_active` и `on_finished` запустить
+    /// два параллельных `WebviewWindowBuilder` с одинаковой меткой `popup-download`.
+    window_creating: bool,
     /// `popup_ready` пришёл (или fallback): показывать можно.
     ready: bool,
     /// Окно сейчас видимо.
@@ -189,12 +198,31 @@ const fn fresh_state() -> SlotState {
         series: None,
         downloading: None,
         window_live: false,
+        window_creating: false,
         ready: false,
         shown: false,
         height: POPUP_H,
         hwnd: 0,
         placed: None,
     }
+}
+
+/// Захватить single-flight создания окна слота (#1347, аналогично
+/// `begin_hide_all_create` #408): разрешает билд только если окно ещё не живо
+/// и другой поток уже не строит `popup-download`. Чистая функция — юнит-тесты.
+fn begin_window_create(window_live: bool, window_creating: &mut bool) -> bool {
+    if window_live || *window_creating {
+        return false;
+    }
+    *window_creating = true;
+    true
+}
+
+/// Нужно ли показывать карточку «Скачивается» после дебаунса старта (#1347):
+/// если файл с этим URL уже успел завершиться (или сменился другой загрузкой),
+/// лишнее окно не создаём. Чистая функция — юнит-тесты.
+fn should_show_started(downloading: Option<&DownloadInFlight>, url: &str) -> bool {
+    downloading.is_some_and(|d| d.url == url)
 }
 
 static SLOT: Mutex<SlotState> = Mutex::new(fresh_state());
@@ -283,7 +311,8 @@ pub(crate) fn slot_hwnd() -> Option<isize> {
 
 /// Началась загрузка (#1069): пометить in-flight. СИНХРОННО — вызывается из
 /// синхронного обработчика wry `Requested`, где создавать окно нельзя (gotcha
-/// «Десктоп»): показ — отдельным `show_started` из async-контекста.
+/// «Десктоп»): отложенный показ после дебаунса (`START_SHOW_DELAY_MS`, #1347) —
+/// отдельным `show_started_if_active` из async-контекста.
 pub(crate) fn mark_started(url: &str, file_name: &str) {
     let mut st = state();
     log::info!(
@@ -298,18 +327,43 @@ pub(crate) fn mark_started(url: &str, file_name: &str) {
     });
 }
 
-/// Показать/обновить карточку старта загрузки: ТОЛЬКО из async-контекста —
-/// билдер окна в синхронном обработчике дедлокит WebView2 (gotcha).
-pub(crate) fn show_started(app: &AppHandle) {
-    if !state().window_live {
-        create_window(app);
+/// Показать/обновить карточку старта загрузки, если файл ещё качается (#1347):
+/// ТОЛЬКО из async-контекста — билдер окна в синхронном обработчике дедлокит
+/// WebView2 (gotcha). Single-flight `window_creating` не даёт параллельно
+/// строить второе окно с меткой `popup-download`.
+pub(crate) fn show_started_if_active(app: &AppHandle, url: &str) {
+    let (start_create, live_now) = {
+        let mut st = state();
+        if !should_show_started(st.downloading.as_ref(), url) {
+            return;
+        }
+        let start_create = begin_window_create(st.window_live, &mut st.window_creating);
+        (start_create, st.window_live)
+    };
+    if start_create {
+        create_window(app, "старт загрузки");
+        return;
     }
-    // Живая карточка перечитывает payload: «Скачивается» + имя файла.
+    if !live_now {
+        // Окно уже строится другим потоком: по завершении `create_window`
+        // само подтянет свежее состояние (`__popupRefresh` + `sync_visibility`).
+        log::info!("download-slot: окно уже строится — старт подхватится после создания");
+        return;
+    }
+    refresh_and_sync(app, "старт загрузки");
+}
+
+/// Перечитать payload в живой карточке слота, переставить якорь и
+/// синхронизировать видимость по фокусу главного окна.
+fn refresh_and_sync(app: &AppHandle, reason: &'static str) {
+    // Живая карточка перечитывает payload (pull): «Скачивается» или серия.
+    // Вебвью ещё не поднялся — eval тихо теряется: первую порцию данных
+    // карточка заберёт сама после загрузки (`popup_get_data`).
     if let Some(win) = app.get_webview_window(SLOT_LABEL) {
         let _ = win.eval("window.__popupRefresh&&window.__popupRefresh()");
     }
     reposition(app);
-    sync_visibility(app, "старт загрузки");
+    sync_visibility(app, reason);
 }
 
 /// Прогресс загрузки (#1069) из WebView2: применяется только к ТЕКУЩЕЙ
@@ -351,9 +405,9 @@ fn clear_finished(downloading: &mut Option<DownloadInFlight>, url: &str) -> bool
 }
 
 /// Завершилась загрузка (#647, #1038): снять in-flight (#1069), шаг серии,
-/// обновление живой карточки, создание окна первой серии. Вызывать ТОЛЬКО из
-/// async-контекста — билдер окна в синхронном обработчике дедлокит WebView2
-/// (gotcha «Десктоп»).
+/// обновление живой карточки, создание окна первой серии (строго single-flight
+/// #1347). Вызывать ТОЛЬКО из async-контекста — билдер окна в синхронном
+/// обработчике дедлокит WebView2 (gotcha «Десктоп»).
 pub(crate) fn on_finished(
     app: &AppHandle,
     url: &str,
@@ -362,7 +416,7 @@ pub(crate) fn on_finished(
     success: bool,
 ) {
     let now = activity::monotonic_ms();
-    let need_window = {
+    let (start_create, live_now) = {
         let mut st = state();
         // Завершилась ИМЕННО показываемая загрузка — снимаем in-flight;
         // завершение чужой (параллельной) серию обновляет, карточку — нет.
@@ -375,31 +429,44 @@ pub(crate) fn on_finished(
             now,
         );
         log::info!(
-            "download-slot: серия count={} success={}",
+            "download-slot: серия count={} success={} (живо: {}, строится: {})",
             series.count,
-            series.success
+            series.success,
+            st.window_live,
+            st.window_creating
         );
         st.series = Some(series);
-        !st.window_live
+        let start_create = begin_window_create(st.window_live, &mut st.window_creating);
+        (start_create, st.window_live)
     };
-    if need_window {
-        create_window(app);
+    if start_create {
+        create_window(app, "новая загрузка");
+        return;
     }
-    // Живая карточка перечитывает данные (pull): счётчик/имя/перезапуск 8 с.
-    // Вебвью ещё не поднялся — eval тихо теряется: первую порцию данных
-    // карточка заберёт сама после загрузки.
-    if let Some(win) = app.get_webview_window(SLOT_LABEL) {
-        let _ = win.eval("window.__popupRefresh&&window.__popupRefresh()");
+    if !live_now {
+        // Билд окна от старта уже в полёте: второй `WebviewWindowBuilder` с той
+        // же меткой `popup-download` не запускаем — завершающийся билд сам
+        // вызовет `refresh_and_sync` и покажет финальную серию (#1347).
+        log::info!("download-slot: окно уже строится — серия подхватится после создания");
+        return;
     }
-    reposition(app);
-    sync_visibility(app, "новая загрузка");
+    refresh_and_sync(app, "новая загрузка");
 }
 
 /// Создать скрытое окно слота — сразу на своём месте (не на системном
-/// каскаде), показ — только по готовности и фокусу (см. ready/sync). Повторный
-/// вызов при живом окне — no-op (гонка двух async-стартов загрузок).
-fn create_window(app: &AppHandle) {
-    if state().window_live {
+/// каскаде), показ — только по готовности и фокусу (см. ready/sync).
+/// Вызывается ТОЛЬКО после успешного `begin_window_create` (single-flight
+/// #1347): по окончании гарантированно снимает `window_creating` и подтягивает
+/// актуальное состояние (`series`/`downloading`), которое могло измениться
+/// пока строился WebView2.
+fn create_window(app: &AppHandle, reason: &'static str) {
+    if app.get_webview_window(SLOT_LABEL).is_some() {
+        {
+            let mut st = state();
+            st.window_creating = false;
+            st.window_live = true;
+        }
+        refresh_and_sync(app, reason);
         return;
     }
     let position = main_geometry(app).map(|(x, y, w, scale)| {
@@ -409,26 +476,37 @@ fn create_window(app: &AppHandle) {
     let height = state().height;
     match build_popup_window(app, SLOT_LABEL, height, position) {
         Some(win) => {
-            {
+            let has_card = {
                 let mut st = state();
+                st.window_creating = false;
                 st.window_live = true;
                 if let Ok(handle) = win.hwnd() {
                     st.hwnd = handle.0 as isize;
                 }
+                card_present(st.series.as_ref(), st.downloading.as_ref())
+            };
+            if !has_card {
+                let _ = win.close();
+                return;
             }
             log::info!("download-slot: окно создано (показ по готовности и фокусу)");
             // Страховка ready-gate (#305): вебвью не поднялся — считать
             // готовым принудительно, уведомление важнее кадра.
-            let app = app.clone();
+            let fallback_app = app.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(READY_FALLBACK_MS));
                 if state().window_live {
-                    ready(&app);
+                    ready(&fallback_app);
                 }
             });
+            // Пока строился WebView2, могла прийти `on_finished`: перечитываем
+            // актуальный payload и синхронизируем якорь/видимость (#1347).
+            refresh_and_sync(app, reason);
         }
         None => {
-            // Серия остаётся: следующая загрузка повторит попытку создания.
+            // Снимаем single-flight обязательно: следующая загрузка сможет
+            // повторить попытку создания окна.
+            state().window_creating = false;
             log::error!("download-slot: окно НЕ создано — карточка не показана");
         }
     }
@@ -780,5 +858,51 @@ mod tests {
         assert!(downloading.is_some(), "чужая загрузка остаётся");
         assert!(clear_finished(&mut downloading, "a"));
         assert!(downloading.is_none());
+    }
+
+    /// Single-flight создания окна слота (#1347): пока первый поток строит
+    /// `popup-download` вне мьютекса (`window_creating == true`), второй
+    /// (`on_finished` при быстром файле в LAN) не запускает дублирующий билд.
+    #[test]
+    fn single_flight_окна_не_пускает_второй_билд_пока_первый_в_полёте() {
+        let mut creating = false;
+        assert!(
+            begin_window_create(false, &mut creating),
+            "первый вызов захватывает билд"
+        );
+        assert!(creating);
+        assert!(
+            !begin_window_create(false, &mut creating),
+            "второй параллельный вызов не строит окно-дубль"
+        );
+        // После завершения билда флаг снят; пока окно живо — новый билд не нужен.
+        creating = false;
+        assert!(!begin_window_create(true, &mut creating));
+        // Окно закрылось — новый цикл снова может создать окно.
+        assert!(begin_window_create(false, &mut creating));
+    }
+
+    /// Дебаунс старта загрузки (#1347): если файл уже завершился за 150 мс
+    /// (`downloading == None`) или началась другая загрузка, старый таймер
+    /// старта не создаёт окно «Скачивается».
+    #[test]
+    fn дебаунс_старта_показывает_окно_только_для_живой_загрузки_с_тем_же_url() {
+        let in_flight = DownloadInFlight {
+            url: "https://portal.local/files/a.docx".into(),
+            file_name: "a.docx".into(),
+            progress: None,
+        };
+        assert!(should_show_started(
+            Some(&in_flight),
+            "https://portal.local/files/a.docx"
+        ));
+        assert!(
+            !should_show_started(Some(&in_flight), "https://portal.local/files/other.pdf"),
+            "чужой URL не будит старт"
+        );
+        assert!(
+            !should_show_started(None, "https://portal.local/files/a.docx"),
+            "загрузка уже завершилась — окно «Скачивается» не нужно"
+        );
     }
 }
