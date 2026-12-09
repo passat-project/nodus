@@ -6,6 +6,8 @@ const FALLBACK_CARD_HEIGHT = 269;
 interface CardLayout {
   /** Максимальная естественная высота названия подразделения, px. */
   titleHeight: number;
+  /** Максимальная естественная высота блока «ФИО + должность», px; `null` — не замерена. */
+  headHeight: number | null;
   /** Точная высота самой заполненной карточки, px; одна на все. */
   cardHeight: number;
 }
@@ -24,10 +26,12 @@ export interface StructureCardLayout {
  * глобальных резервов: если имя и должность влезли в одну строку, между ними
  * нет пустой строки — блок центрируется у аватара.
  *
- * Высота — точная, по самой заполненной карточке, без жёсткого 264 и
- * произвольного запаса снизу: `offsetHeight`, не масштабированный
- * `getBoundingClientRect` (зум, #1287). Две фазы до отрисовки: максимум
- * названия → высота карточки.
+ * Высота — точная, по самой заполненной карточке, без произвольного запаса
+ * снизу: `offsetHeight`, не масштабированный `getBoundingClientRect` (зум,
+ * #1287). Зона руководителя глобальная: блок «ФИО + должность» центрируется
+ * в максимальной высоте по всем карточкам, поэтому аватарки, статистика и
+ * футер у соседей стоят на одних линиях. Три фазы до отрисовки: максимум
+ * названия → максимум зоны руководителя → высота карточки.
  */
 export function useStructureCardLayout(
   rootRef: RefObject<HTMLDivElement | null>,
@@ -80,7 +84,17 @@ export function useStructureCardLayout(
         if (!element.textContent?.trim()) continue;
         titleHeight = Math.max(titleHeight, element.clientHeight);
       }
-      setLayout({ titleHeight, cardHeight: 0 });
+      setLayout({ titleHeight, headHeight: null, cardHeight: 0 });
+      return;
+    }
+
+    if (layout.headHeight === null) {
+      let headHeight = 0;
+      for (const element of root.querySelectorAll<HTMLElement>('[data-structure-field="head"]')) {
+        if (!element.textContent?.trim()) continue;
+        headHeight = Math.max(headHeight, element.clientHeight);
+      }
+      setLayout({ ...layout, headHeight });
       return;
     }
 
@@ -102,6 +116,7 @@ export function useStructureCardLayout(
     cardHeight: layout?.cardHeight && layout.cardHeight > 0 ? layout.cardHeight : null,
     cssVars: {
       '--structure-name-min-h': `${layout?.titleHeight ?? 0}px`,
+      '--structure-head-min-h': `${layout?.headHeight ?? 0}px`,
     },
   };
 }

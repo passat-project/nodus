@@ -18,10 +18,12 @@ const originalOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototy
 function Harness({
   roots,
   titleHeight,
+  headHeight,
   cardHeight,
 }: {
   roots: object;
   titleHeight: number;
+  headHeight: number;
   cardHeight: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -35,11 +37,15 @@ function Harness({
       <span data-structure-field="name" data-test-height={titleHeight}>
         Имя подразделения
       </span>
+      <span data-structure-field="head" data-test-height={headHeight}>
+        Блок руководителя
+      </span>
       <div data-tree-node data-test-height={cardHeight} />
       <output
         data-testid="out"
         data-height={measured ?? 'null'}
         data-name={cssVars['--structure-name-min-h']}
+        data-head={cssVars['--structure-head-min-h']}
       />
     </div>
   );
@@ -81,28 +87,32 @@ afterEach(() => {
 });
 
 describe('useStructureCardLayout (#1287)', () => {
-  it('общая высота названия и точная высота карточки; offsetHeight, не rect', async () => {
-    render(<Harness roots={{ id: 1 }} titleHeight={48} cardHeight={242} />);
+  it('глобальные название и зона руководителя, точная высота карточки; не rect', async () => {
+    render(<Harness roots={{ id: 1 }} titleHeight={48} headHeight={84} cardHeight={242} />);
     await waitFor(() => {
       const out = screen.getByTestId('out');
       expect(out.dataset.height).toBe('242');
       expect(out.dataset.name).toBe('48px');
+      expect(out.dataset.head).toBe('84px');
     });
   });
 
   it('при смене данных пересчитывает строки и высоту заново', async () => {
-    const { rerender } = render(<Harness roots={{ id: 1 }} titleHeight={48} cardHeight={242} />);
+    const { rerender } = render(
+      <Harness roots={{ id: 1 }} titleHeight={48} headHeight={84} cardHeight={242} />,
+    );
     await waitFor(() => expect(screen.getByTestId('out').dataset.name).toBe('48px'));
-    rerender(<Harness roots={{ id: 2 }} titleHeight={22} cardHeight={220} />);
+    rerender(<Harness roots={{ id: 2 }} titleHeight={22} headHeight={42} cardHeight={220} />);
     await waitFor(() => {
       const out = screen.getByTestId('out');
       expect(out.dataset.name).toBe('22px');
+      expect(out.dataset.head).toBe('42px');
       expect(out.dataset.height).toBe('220');
     });
   });
 
   it('нулевой замер — запасная высота, не нулевая карточка', async () => {
-    render(<Harness roots={{ id: 1 }} titleHeight={24} cardHeight={0} />);
+    render(<Harness roots={{ id: 1 }} titleHeight={24} headHeight={22} cardHeight={0} />);
     await waitFor(() => expect(screen.getByTestId('out').dataset.height).toBe('269'));
   });
 });

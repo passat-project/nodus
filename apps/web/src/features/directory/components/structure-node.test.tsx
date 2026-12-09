@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { DepartmentNode, UserListItem } from '@nodus/contracts';
@@ -134,6 +134,8 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(screen.getByText('Руководитель BIM')).toBeTruthy();
     expect(screen.getByText('Начальник Бим').className).toContain('line-clamp-2');
     expect(screen.getByText('Руководитель BIM').className).toContain('line-clamp-2');
+    const headBlock = document.querySelector('[data-structure-field="head"]') as HTMLElement;
+    expect(headBlock.style.minHeight).toContain('--structure-head-min-h');
   });
 
   it('карточка и слот — 288px, аватар руководителя — 38px (#1287)', () => {
@@ -180,7 +182,7 @@ describe('StructureNode: композиция карточки (#768)', () => {
     // Чип идёт сразу за именем, а не прижат к правому краю карточки.
     expect(count.previousElementSibling).toBe(name);
     expect(name.className).not.toContain('flex-1');
-    expect(count.parentElement?.className).toContain('items-start');
+    expect(count.parentElement?.className).toContain('items-center');
     expect(count.closest('button')).not.toBeNull();
     expect(document.querySelector('[data-structure-footer]')?.contains(count)).toBe(false);
   });

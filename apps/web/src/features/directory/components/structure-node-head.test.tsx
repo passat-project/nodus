@@ -1,13 +1,14 @@
 ﻿// @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { ui } from '@nodus/contracts';
 
 import { StructureNodeHead } from './structure-node-head.js';
 
 /**
- * Строка руководителя (#1287): имя, должность и fallback — одна строка с
- * многоточием; чип сразу после имени; максимально компактная голова.
+ * Строка руководителя (#1287): имя и должность — до двух строк естественно,
+ * блок центрируется в глобальной зоне; чип справа от имени (одна строка) или
+ * между строк (две). Fallback — одной строкой, если влезает.
  */
 
 const head = {
@@ -19,21 +20,37 @@ const head = {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
+function fakeRange(widths: number[]) {
+  return {
+    selectNodeContents: vi.fn(),
+    getClientRects: () => widths.map((width) => ({ width })),
+  } as unknown as Range;
+}
+
 describe('StructureNodeHead (#1287)', () => {
-  it('имя и должность — по одной строке, чип сразу после имени', () => {
-    render(<StructureNodeHead head={head} teamCount={4} />);
+  it('имя и должность — до двух строк, чип справа от имени; блок в зоне', () => {
+    const { container } = render(<StructureNodeHead head={head} teamCount={4} />);
     const name = screen.getByText(head.name);
     const count = screen.getByTitle(ui.employees.teamCount);
     const position = screen.getByText(head.positionName);
+    const block = container.querySelector('[data-structure-field="head"]') as HTMLElement;
     expect(name.className).toContain('line-clamp-2');
-    expect(name.className).not.toContain('truncate');
     expect(position.className).toContain('line-clamp-2');
-    expect(position.className).not.toContain('truncate');
     expect(count.previousElementSibling).toBe(name);
-    expect(count.parentElement?.className).toContain('items-start');
-    expect(screen.getAllByTitle(head.name).length).toBeGreaterThan(0);
+    expect(count.parentElement?.className).toContain('items-center');
+    expect(block.style.minHeight).toContain('--structure-head-min-h');
+    expect(block.className).toContain('justify-center');
+  });
+
+  it('ширина имени — по самой широкой строке; чип сразу за именем', async () => {
+    vi.spyOn(document, 'createRange').mockReturnValue(fakeRange([120, 80]));
+    render(<StructureNodeHead head={head} teamCount={4} />);
+    const name = screen.getByText(head.name);
+    await waitFor(() => expect(name.style.width).toBe('124px'));
+    expect(screen.getByTitle(ui.employees.teamCount).previousElementSibling).toBe(name);
   });
 
   it('fallback — одной строкой, с чипом', () => {
@@ -44,7 +61,7 @@ describe('StructureNodeHead (#1287)', () => {
     expect(screen.getByTitle(ui.employees.teamCount).previousElementSibling).toBe(fallback);
   });
 
-  it('должности нет — второй строки нет', () => {
+  it('должности нет — второго поля нет', () => {
     render(<StructureNodeHead head={{ ...head, positionName: null }} teamCount={0} />);
     expect(screen.queryByTitle(head.positionName!)).toBeNull();
     const name = screen.getByText(head.name);
