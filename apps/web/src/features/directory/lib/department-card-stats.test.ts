@@ -4,7 +4,7 @@ import type { DepartmentNode, UserListItem } from '@nodus/contracts';
 import { buildDepartmentCardStats } from './department-card-stats.js';
 
 /** Данные карточки структуры (#768, пакет 16.11.2026): руководитель, замы,
- *  прямые подчинённые, чип команды (лист/ветка), «беспризорные» главной
+ *  прямые подчинённые, счётчик команды в футере (лист/ветка), «беспризорные» главной
  *  карточки, только активные сотрудники. */
 
 const node = (
@@ -131,7 +131,7 @@ describe('buildDepartmentCardStats (#768)', () => {
     expect(stats.get('build')?.subordinates).toEqual([]);
   });
 
-  it('чип листа: подчинённые + заместители, руководитель не входит', () => {
+  it('счётчик команды листа в футере: подчинённые + заместители, руководитель не входит', () => {
     const stats = build();
     expect(stats.get('lab')?.teamCount).toBe(1);
     expect(stats.get('build')?.teamCount).toBe(0);

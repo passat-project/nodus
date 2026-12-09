@@ -8,11 +8,15 @@ import {
   buildDepartmentCardStats,
   type DepartmentCardStats,
 } from '../lib/department-card-stats.js';
-import { STRUCTURE_CARD_HEIGHT, StructureNode } from './structure-node.js';
+import {
+  STRUCTURE_CARD_HEIGHT,
+  STRUCTURE_CARD_WIDTH_CLASS,
+  StructureNode,
+} from './structure-node.js';
 
 /** Карточка подразделения (#768, пакет 16.11.2026): композиция, данные
- *  руководителя/замов/подчинённых, чип команды, футер и шеврон, плюсик,
- *  контуры маршрута и выбранной, название в две строки и бейдж
+ *  руководителя/замов/подчинённых, счётчик команды в футере, футер и шеврон,
+ *  плюсик, контуры маршрута и выбранной, название в две строки и бейдж
  *  «Ваше подразделение». Действий на карточке нет (#1118). */
 
 const node = (
@@ -159,9 +163,23 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(screen.getByText(ui.employees.noHead)).toBeTruthy();
   });
 
-  it('чип: лист — подчинённые + зам, ветка — со всеми уровнями', () => {
+  it('карточка 336px, аватар 38px — текст руководителя не теснит чип (#1287)', () => {
     mount({ subject: bim });
-    expect(screen.getByTitle(ui.employees.teamCount).textContent).toContain('4');
+    expect(card().className).toContain(STRUCTURE_CARD_WIDTH_CLASS);
+    expect((document.querySelector('[data-structure-slot]') as HTMLElement).className).toContain(
+      STRUCTURE_CARD_WIDTH_CLASS,
+    );
+    const avatars = screen.getAllByTitle('Начальник Бим');
+    expect(avatars.some((element) => element.className.includes('size-[36px]'))).toBe(true);
+  });
+
+  it('счётчик команды — в футере справа, в строке руководителя его нет (#1287)', () => {
+    mount({ subject: bim });
+    const counter = screen.getByTitle(ui.employees.teamCount);
+    expect(counter.textContent).toContain('4');
+    expect(counter.hasAttribute('data-team-count')).toBe(true);
+    expect(counter.closest('[data-structure-footer]')).toBeTruthy();
+    expect(counter.closest('[data-structure-lead]')).toBeNull();
   });
 
   it('столбец «Подчинённые» — всегда число с формой слова', () => {

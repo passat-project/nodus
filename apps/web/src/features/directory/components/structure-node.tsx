@@ -1,7 +1,6 @@
-import { Building2, Plus, UserRound, Users } from 'lucide-react';
+import { Building2, Plus, UserRound } from 'lucide-react';
 import type { DepartmentNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { plural, withoutPatronymic } from '../../../shared/lib/format.js';
@@ -21,11 +20,19 @@ import { StructureNodeFooter } from './structure-node-footer.js';
 export const STRUCTURE_CARD_HEIGHT = 'calc(10.25rem + 24px)';
 
 /**
+ * Ширина карточки и её слота (#1287): 21rem = 336 px. Прежние 240 px делили
+ * строку с чипом команды; после переезда счётчика в футер 288 px всё ещё
+ * резали длинное ФИО (проверено живьём: 34 символа), 336 px вмещают его
+ * целиком. Сверхдлинная должность остаётся с многоточием и title.
+ */
+export const STRUCTURE_CARD_WIDTH_CLASS = 'w-[21rem]';
+
+/**
  * Карточка отдела на канвасе структуры (#768, пакет 16.11.2026):
  * шапка (название в две строки с многоточием и полным текстом в подсказке,
- * бейдж главной) → руководитель (аватар, имя, должность под именем) и чип
- * команды → два столбца («Подчинённые» и «Заместители») → футер с числом
- * отделов и шевроном раскрытия.
+ * бейдж главной) → руководитель (аватар, имя, должность под именем) → два
+ * столбца («Подчинённые» и «Заместители») → футер с числом отделов, счётчиком
+ * команды и шевроном раскрытия (#1287).
  *
  * Слот узла — ТОЛЬКО карточка фиксированной высоты `STRUCTURE_CARD_HEIGHT`;
  * ряд детей — абсолютный слой под родителем: раскрытие не меняет x карточек
@@ -90,7 +97,10 @@ export function StructureNode({
   const footerActive = (selected || onRoute) && expanded;
   const deputy = deputies[0] ?? null;
   return (
-    <div data-structure-slot={node.id} className="relative flex w-60 flex-col items-center">
+    <div
+      data-structure-slot={node.id}
+      className={cn('relative flex flex-col items-center', STRUCTURE_CARD_WIDTH_CLASS)}
+    >
       <div
         ref={(element) => {
           if (!element) return;
@@ -102,7 +112,8 @@ export function StructureNode({
         data-tree-node={node.id}
         style={{ height: STRUCTURE_CARD_HEIGHT }}
         className={cn(
-          'node-panel relative flex w-60 flex-col transition-colors',
+          'node-panel relative flex flex-col transition-colors',
+          STRUCTURE_CARD_WIDTH_CLASS,
           !selected && !onRoute && 'hover:border-input',
           // Предок маршрута — линия следа: тон линии + мягкое свечение
           // (вердикт 16.11.2026: пунктирная «/45» читалась бледнее ребра).
@@ -165,17 +176,17 @@ export function StructureNode({
             ) : null}
           </span>
 
-          <span className="mt-2.5 flex items-center gap-2">
+          <span data-structure-lead className="mt-2.5 flex items-center gap-2">
             {head ? (
               <PersonAvatar
                 name={head.name}
                 avatarUrl={head.avatarUrl}
-                className="size-10 shrink-0"
+                className="size-[36px] shrink-0"
               />
             ) : (
               <span
                 title={ui.employees.noHead}
-                className="flex size-10 shrink-0 items-center justify-center rounded-full border border-dashed border-border"
+                className="flex size-[36px] shrink-0 items-center justify-center rounded-full border border-dashed border-border"
               >
                 <UserRound className="size-5 text-muted-foreground" strokeWidth={1.5} aria-hidden />
               </span>
@@ -199,15 +210,6 @@ export function StructureNode({
                 </span>
               ) : null}
             </span>
-            <CountBadge
-              count={teamCount}
-              max={null}
-              size="xs"
-              tone="muted"
-              title={ui.employees.teamCount}
-              icon={<Users className="size-[0.6rem]" strokeWidth={1.75} aria-hidden />}
-              className="rounded-full border border-border px-1.5"
-            />
           </span>
 
           <span className="mt-2.5 grid grid-cols-2 gap-x-2">
@@ -245,6 +247,7 @@ export function StructureNode({
 
         <StructureNodeFooter
           node={node}
+          teamCount={teamCount}
           expanded={expanded}
           active={footerActive}
           onToggle={onToggle}
