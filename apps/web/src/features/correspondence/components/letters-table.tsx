@@ -250,7 +250,7 @@ export function LettersTable({
               groups: ext.group
                 ? {
                     buckets: activeQuery.data?.pages[0]?.groups ?? [],
-                    keyOf: (letter) => letterRowValue(letter, ext.group!.field),
+                    keyOf: (letter) => letterRowValue(letter, ext.group!.field, definitions),
                     labelOf: (key) => labeler(ext.group!.field, key),
                   }
                 : undefined,

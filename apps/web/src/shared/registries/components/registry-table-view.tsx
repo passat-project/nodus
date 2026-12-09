@@ -306,7 +306,7 @@ export function RegistryTableView({
             groups: extParams.group
               ? {
                   buckets: rowsQuery.data?.pages[0]?.groups ?? [],
-                  keyOf: (row) => registryRowValue(row, extParams.group!.field),
+                  keyOf: (row) => registryRowValue(row, extParams.group!.field, definitions),
                   labelOf: (key) => labeler(extParams.group!.field, key),
                 }
               : undefined,

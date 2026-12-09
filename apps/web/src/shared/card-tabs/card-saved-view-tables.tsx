@@ -88,7 +88,7 @@ export function ScopedTasksTable({
         groups: extParams.group
           ? {
               buckets: query.data?.pages[0]?.groups ?? [],
-              keyOf: (task) => taskRowValue(task, extParams.group!.field),
+              keyOf: (task) => taskRowValue(task, extParams.group!.field, definitions),
               labelOf: (key) => labeler(extParams.group!.field, key),
             }
           : undefined,
@@ -150,7 +150,7 @@ export function ScopedLettersTable({
         groups: extParams.group
           ? {
               buckets: query.data?.pages[0]?.groups ?? [],
-              keyOf: (letter) => letterRowValue(letter, extParams.group!.field),
+              keyOf: (letter) => letterRowValue(letter, extParams.group!.field, definitions),
               labelOf: (key) => labeler(extParams.group!.field, key),
             }
           : undefined,
@@ -206,7 +206,7 @@ export function ScopedFoldersTable({
         groups: extParams.group
           ? {
               buckets: query.data?.pages[0]?.groups ?? [],
-              keyOf: (folder) => folderRowValue(folder, extParams.group!.field),
+              keyOf: (folder) => folderRowValue(folder, extParams.group!.field, definitions),
               labelOf: (key) => labeler(extParams.group!.field, key),
             }
           : undefined,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Permission, type AuthUser, type ListLettersQuery } from '@nodus/contracts';
 
 import {
@@ -162,6 +162,18 @@ describe('letterListSqlContext, letterSortSqlContext и mapExportRow (#465)', ()
     expect(sorted.systemExpr.regNumber?.expr.sql).toContain(
       'COALESCE(l.registered_at, l.received_at)',
     );
+  });
+
+  it('sentAt переводит l.sent_at в день компании с COALESCE на l.their_date (#1337)', () => {
+    vi.stubEnv('COMPANY_TIMEZONE', 'America/New_York');
+    try {
+      const expr = letterListSqlContext(new Map()).systemExpr.sentAt?.expr;
+      expect(expr?.sql).toContain('COALESCE(to_char(l.sent_at AT TIME ZONE');
+      expect(expr?.sql).toContain('l.their_date::text)');
+      expect(expr?.values).toContain('America/New_York');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('mapExportRow нормализует все поля строки выгрузки', () => {

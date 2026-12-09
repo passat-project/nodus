@@ -1,5 +1,6 @@
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { ListSqlContext } from '../../../core/lists/list-ext-sql.js';
+import { companyTimeZone } from '../../../core/time/company-time.js';
 import { uuidArraySql } from './letter-journal-sql.js';
 
 /**
@@ -28,7 +29,9 @@ export function letterListSqlContext(
       regDate: text(Prisma.sql`l.reg_date::text`),
       correspondent: text(Prisma.sql`l.counterparty_id`),
       subject: text(Prisma.sql`l.subject`),
-      sentAt: text(Prisma.sql`COALESCE(l.sent_at::date::text, l.their_date::text)`),
+      sentAt: text(
+        Prisma.sql`COALESCE(to_char(l.sent_at AT TIME ZONE ${companyTimeZone()}, 'YYYY-MM-DD'), l.their_date::text)`,
+      ),
       createdAt: ts(Prisma.sql`l.created_at`),
       deadline: text(Prisma.sql`l.response_deadline::text`),
       assignee: text(Prisma.sql`l.addressee_id`),
