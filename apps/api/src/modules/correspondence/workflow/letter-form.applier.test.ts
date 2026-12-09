@@ -51,7 +51,10 @@ function applierWith(attachments: { id: string; role: string; inline: boolean }[
     })),
   };
   const attached = { replace: vi.fn(async () => void 0) };
-  const fields = { lockedFieldIds: vi.fn(async () => new Set<string>()) };
+  const fields = {
+    lockedFieldIds: vi.fn(async () => new Set<string>()),
+    applyFormulaValues: vi.fn(async () => []),
+  };
   const applier = new LetterFormApplier(
     repo as never,
     validator as never,
@@ -162,25 +165,38 @@ describe('формульная блокировка в окне регистра
     expect(kit.repo.update).toHaveBeenCalledWith(
       expect.anything(),
       row.id,
-      expect.objectContaining({ customFields: {} }),
+      expect.not.objectContaining({ customFields: expect.anything() }),
+    );
+    expect(kit.fields.applyFormulaValues).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ values: expect.objectContaining({ [fieldId]: 'вписано' }) }),
     );
   });
 
   it('незаблокированное поле пишется, ключ уходит в проверку блокировки', async () => {
     const kit = applierWith([{ id: 'm1', role: 'main', inline: false }]);
     const fieldId = '00000000-0000-4000-8000-0000000000e4';
-    await kit.applier.apply(
+    kit.fields.applyFormulaValues.mockResolvedValueOnce([
+      { fieldId, from: null, to: 'обычное' },
+    ] as never);
+    const applied = await kit.applier.apply(
       {} as never,
       row,
       { id: 'u', permissions: [] },
       { registration: { customFields: { [fieldId]: 'обычное' } } },
     );
     expect(kit.fields.lockedFieldIds).toHaveBeenCalledWith(expect.anything(), row.id, [fieldId]);
+    expect(kit.fields.applyFormulaValues).toHaveBeenCalledWith(expect.anything(), {
+      letterId: row.id,
+      values: { [fieldId]: 'обычное' },
+      actorId: 'u',
+    });
     expect(kit.repo.update).toHaveBeenCalledWith(
       expect.anything(),
       row.id,
-      expect.objectContaining({ customFields: { [fieldId]: 'обычное' } }),
+      expect.not.objectContaining({ customFields: expect.anything() }),
     );
+    expect(applied.fields[`cf.${fieldId}`]).toEqual({ from: null, to: 'обычное' });
   });
 
   it('окно без атрибутов проверку не зовёт', async () => {
@@ -245,7 +261,10 @@ describe('подсказка «ответ на» (#461, Р4): невидимое
     const applier = new LetterFormApplier(
       repo as never,
       validator as never,
-      { lockedFieldIds: vi.fn(async () => new Set<string>()) } as never,
+      {
+        lockedFieldIds: vi.fn(async () => new Set<string>()),
+        applyFormulaValues: vi.fn(async () => []),
+      } as never,
       threading as never,
       { replace: vi.fn() } as never,
       { validate: vi.fn(async () => []) } as never,

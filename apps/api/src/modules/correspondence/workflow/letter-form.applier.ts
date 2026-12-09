@@ -1,8 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ErrorCode, sameCustomFieldValue } from '@nodus/contracts';
-import type { CustomFieldValues } from '@nodus/contracts';
+import type { CustomFieldValue, CustomFieldValues } from '@nodus/contracts';
 
-import type { Prisma } from '../../../generated/prisma/client.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import type { WorkflowFormApplied } from '../../../core/ports/workflow-entity.port.js';
@@ -156,9 +155,20 @@ export class LetterFormApplier {
       projectId: values.projectId,
       addresseeId: values.addresseeId,
       responseDeadline: asDate(values.responseDeadline),
-      customFields: customFields as Prisma.InputJsonValue,
       ...(extra.confidential === null ? {} : { confidential: extra.confidential }),
     });
+    // Атрибуты окна регистрации — тем же писателем, что PATCH/формулы:
+    // иначе `letter_updated` с ключами `cf.<id>` не уходит и правило
+    // `field_changed` не видит изменение (пункт #1108). Замок строки и
+    // слияние по ключам — внутри писателя.
+    const customChanges = await this.fields.applyFormulaValues(tx, {
+      letterId: letter.id,
+      values: customFields as Record<string, CustomFieldValue | null>,
+      actorId: actor.id,
+    });
+    for (const change of customChanges) {
+      fields[`cf.${change.fieldId}`] = { from: change.from, to: change.to };
+    }
     if (attachedRows !== null) await this.attached.replace(tx, letter.id, attachedRows);
 
     if (values.replyToLetterId) {
