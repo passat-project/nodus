@@ -16,7 +16,12 @@ import { customFieldIdOfKey } from '@nodus/contracts';
  * значения поля — как у серверных выражений (uuid, ISO, число — числом).
  */
 
-export type MockRowValue<T> = (row: T, field: string) => string | number | null;
+/** Экстрактор значения поля строки мок-списка (с опциональными определениями атрибутов). */
+export type MockRowValue<T> = (
+  row: T,
+  field: string,
+  definitions?: readonly CustomFieldDefinition[],
+) => string | number | null;
 
 export interface MockExtInput<T> {
   rows: readonly T[];
@@ -223,7 +228,7 @@ export function applyMockExt<T>(input: MockExtInput<T> & { entity: ListEntity })
     ? (() => {
         const buckets = new Map<string | number | null, T[]>();
         for (const row of items) {
-          const key = valueOf(row, group.field);
+          const key = valueOf(row, group.field, definitions);
           const mapKey = key === null ? '\u0000' : key;
           const list = buckets.get(mapKey) ?? [];
           list.push(row);

@@ -89,7 +89,7 @@ export function TasksExtTable({
         groups: extParams.group
           ? {
               buckets: data?.pages[0]?.groups ?? [],
-              keyOf: (task) => taskRowValue(task, extParams.group!.field),
+              keyOf: (task) => taskRowValue(task, extParams.group!.field, definitions),
               labelOf: (key) => labeler(extParams.group!.field, key),
             }
           : undefined,

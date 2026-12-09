@@ -16,7 +16,8 @@ import type { FieldSql } from './list-ext-sql.js';
  * Вынесено в отдельный файл, чтобы `list-ext-sql.ts` оставался в лимите I5.
  */
 
-export type ListIndicatorValueKind = 'text' | 'numeric' | 'boolean' | 'money';
+/** Тип SQL-значения показателя папки для фильтрации, сортировки и группировки. */
+export type ListIndicatorValueKind = 'text' | 'numeric' | 'boolean' | 'money' | 'datetime';
 
 /** Описание показателя для SQL-генератора списка папок. */
 export interface ListIndicatorDef {
