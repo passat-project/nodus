@@ -7,10 +7,13 @@ import {
 } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
-/** Чётные размеры чистой иконки срочной молнии (без рамки и фона, фирменный цвет `primary`). */
+/**
+ * Единые literal-px размеры чистой иконки срочной молнии (канон `CountBadge` #236:
+ * без `rem`-классов вроде `size-4`, которые при `--ui-scale: 1.25` раздувались до 20px).
+ */
 const URGENT_ICON_SIZES: Record<CountBadgeSize, string> = {
-  xs: 'size-[14px]',
-  sm: 'size-4',
+  xs: 'size-[16px]',
+  sm: 'size-[16px]',
   md: 'size-[18px]',
 };
 
