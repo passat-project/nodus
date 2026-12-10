@@ -33,6 +33,7 @@ export class LetterAssignmentStatsHandler {
     TASK_EVENTS.STAGE_CHANGED,
     TASK_EVENTS.DELETED,
     TASK_EVENTS.TIME_LOGGED,
+    TASK_EVENTS.TIME_UPDATED,
     TASK_EVENTS.TIMER_STOPPED,
   ] as const;
 

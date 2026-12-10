@@ -182,7 +182,7 @@ export class TimeController {
   @Audit({ action: 'task.time_log', entity: 'task' })
   @ApiOperation({ summary: 'Внести время вручную' })
   @ApiCreatedResponse({ standardSchema: timeEntrySchema })
-  @ApiErrors(400, 401, 403, 404)
+  @ApiErrors(400, 401, 403, 404, 422)
   @ApiIdempotencyKey()
   add(
     @GetUser() user: AuthUser,

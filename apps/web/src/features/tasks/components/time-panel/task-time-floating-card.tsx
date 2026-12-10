@@ -39,13 +39,12 @@ export function TaskTimeFloatingCard({ task }: { task: TaskDetail }) {
   const sourceRect = panel?.sourceRect ?? null;
   const closePanel = panel?.close;
 
-  // Сбрасываем экран на «Записи» при каждом новом открытии.
+  // Сбрасываем экран на «Записи» при каждом новом открытии (без мутации refs в рендере).
   const [prevOpen, setPrevOpen] = useState(open);
   if (prevOpen !== open) {
     setPrevOpen(open);
     if (open) {
       setView('entries');
-      closingRef.current = false;
     }
   }
 
@@ -65,6 +64,7 @@ export function TaskTimeFloatingCard({ task }: { task: TaskDetail }) {
   // FLIP-раскрытие из координат поля «Затрачено времени» (композитор: только transform/opacity).
   useLayoutEffect(() => {
     if (!open) return;
+    closingRef.current = false;
     const el = cardRef.current;
     if (!el || typeof el.animate !== 'function') return;
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;

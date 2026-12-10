@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  ErrorCode,
   Permission,
   TASK_EVENTS,
   type AuthUser,
@@ -44,7 +45,7 @@ export class TimeEntryEditService {
   /** Журнал изменений трудозатрат задачи (опционально по одной записи, #1374). */
   async history(user: AuthUser, taskId: string, entryId?: string): Promise<TimeEntryHistoryItem[]> {
     await this.query.visibleRow(user, taskId);
-    const events = await this.repo.findTimeEventsByTask(taskId);
+    const events = await this.repo.findTimeEventsByTask(taskId, entryId);
     const userIds = collectTimeEventUserIds(events);
     const refs = new Map(
       (userIds.length > 0 ? await this.profiles.findRefs(userIds) : []).map((r) => [r.id, r]),
@@ -54,9 +55,10 @@ export class TimeEntryEditService {
 
   /**
    * Редактирование существующей записи времени (#1374):
-   * - автор или `task.manage_any` (плюс видимость задачи);
+   * - автор или `task.manage_any` (плюс видимость задачи, единый 404 без оракула);
    * - идущий таймер править нельзя (`409` — сначала стоп);
    * - дата не позже сегодняшнего дня компании (`422`);
+   * - сериализуется под `FOR UPDATE` строки задачи до чтения `current` и расчёта diff;
    * - при отсутствии фактических изменений — `changed: false` без события и аудита.
    */
   async update(
@@ -67,7 +69,15 @@ export class TimeEntryEditService {
     const entry = await this.repo.findById(entryId);
     if (!entry?.taskId) throw DomainException.notFound('Time entry not found');
     const taskId = entry.taskId;
-    await this.query.visibleRow(user, taskId);
+    try {
+      await this.query.visibleRow(user, taskId);
+    } catch (err) {
+      // Унифицируем 404, чтобы чужая скрытая запись и несуществующий entryId были неразличимы.
+      if (err instanceof DomainException && err.code === ErrorCode.NOT_FOUND) {
+        throw DomainException.notFound('Time entry not found');
+      }
+      throw err;
+    }
     if (entry.userId !== user.id && !user.permissions.includes(Permission.TASK_MANAGE_ANY)) {
       throw DomainException.forbidden('Only author or admin can edit time entry');
     }
@@ -76,22 +86,17 @@ export class TimeEntryEditService {
     }
     if (body.date !== undefined) assertWorkDateNotInFuture(body.date);
 
-    const diff = computeTimeEntryChanges(entry, body);
-    if (!diff.changed) {
-      const updatedEvents =
-        typeof this.repo.findUpdatedTimeEventsByTask === 'function'
-          ? await this.repo.findUpdatedTimeEventsByTask(taskId)
-          : [];
-      const edited = collectEditedEntryIds(updatedEvents).has(entry.id);
-      return { entry: await this.toDto(entry, edited), changed: false };
-    }
-
-    const updated = await this.txRunner.run(async (tx) => {
+    const txResult = await this.txRunner.run(async (tx) => {
+      await this.repo.lockTask(tx, taskId);
       const current = await this.repo.findByIdInTx(tx, entryId);
       if (!current?.taskId) throw DomainException.notFound('Time entry not found');
       if (isRunningTimer(current)) {
         throw DomainException.conflict('Running timer cannot be edited, stop it first');
       }
+      // Вычисляем diff строго внутри транзакции по актуальному `current` под блокировкой.
+      const diff = computeTimeEntryChanges(current, body);
+      if (!diff.changed) return { saved: current, changed: false as const };
+
       const saved = await this.repo.update(tx, entryId, {
         minutes: diff.nextMinutes,
         date: new Date(`${diff.nextDateStr}T00:00:00Z`),
@@ -114,9 +119,18 @@ export class TimeEntryEditService {
         },
         { actorId: user.id, aggregateType: 'task', aggregateId: taskId },
       );
-      return saved;
+      return { saved, changed: true as const };
     });
-    return { entry: await this.toDto(updated, true), changed: true };
+
+    if (!txResult.changed) {
+      const updatedEvents =
+        typeof this.repo.findUpdatedTimeEventsByTask === 'function'
+          ? await this.repo.findUpdatedTimeEventsByTask(taskId, [entryId])
+          : [];
+      const edited = collectEditedEntryIds(updatedEvents).has(entryId);
+      return { entry: await this.toDto(txResult.saved, edited), changed: false };
+    }
+    return { entry: await this.toDto(txResult.saved, true), changed: true };
   }
 
   /** Преобразует запись БД в клиентский DTO с профилем автора. */

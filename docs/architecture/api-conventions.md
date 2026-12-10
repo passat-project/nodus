@@ -35,7 +35,7 @@ directory.role.access_changed  # {roleId, reason: 'membership'|'permissions', us
 workflow.type_created / type_updated / type_archived / published / layout_changed  # «Процессы» (ADR-0024, реализованы #428): каталог типов и маршрутов, без audience — всем; заменяют task.type_* / task.workflow_*
 workflow.rule_disabled  # правило процесса отключилось само после серии сбоев (#448): {workflowId, ruleId, ruleName, ownerId} — уведомление владельцу пишет модуль уведомлений (kind = rule_disabled)
 task.created / updated / status_changed / stage_changed / personal_stage_changed / assigned / completed / overdue
-task.time_logged
+task.time_logged / time_updated
 task.participants_changed / checklist_changed / result_set / relation_changed / deleted / timer_started / timer_stopped / timer_paused / timer_resumed  # timer_* — личные события владельца таймера (audience=[userId]), в историю задачи не идут; paused/resumed (#1049): {taskId, number, audience, entryId, userId}; повторная пауза/продолжение — семантический no-op без события и аудита
 task.comments_counted  # пересчитан счётчик комментариев = сообщения беседы задачи (#252): клиенты ставят значение без рефеча досок
 task.personal_stage_created / personal_stage_updated / personal_stage_archived / personal_stage_changed  # УСТАРЕВШИЕ после «Моих действий» (ADR-0026): личные колонки сняты; имена зарезервированы

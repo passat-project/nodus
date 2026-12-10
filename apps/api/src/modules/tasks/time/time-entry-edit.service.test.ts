@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode, Permission, TASK_EVENTS, type AuthUser } from '@nodus/contracts';
 
+import { DomainException } from '../../../core/errors/domain-exception.js';
 import { TimeEntryEditService } from './time-entry-edit.service.js';
 import {
   assertWorkDateNotInFuture,
@@ -47,6 +48,7 @@ function setup() {
   const eventBus = { emit: vi.fn().mockResolvedValue(undefined) };
   const query = { visibleRow: vi.fn().mockResolvedValue({ id: TASK_ID }) };
   const repo = {
+    lockTask: vi.fn().mockResolvedValue(undefined),
     findById: vi.fn(),
     findByIdInTx: vi.fn(),
     update: vi.fn(),
@@ -246,15 +248,57 @@ describe('TimeEntryEditService (#1374)', () => {
 
   it('при неизменившихся полях возвращает changed=false без записи и события', async () => {
     const { service, repo, eventBus } = setup();
-    repo.findById.mockResolvedValue(makeEntry());
+    const row = makeEntry();
+    repo.findById.mockResolvedValue(row);
+    repo.findByIdInTx.mockResolvedValue(row);
 
     const result = await service.update(makeUser(USER_ID), ENTRY_ID, { minutes: 90 });
     expect(result.changed).toBe(false);
+    expect(repo.lockTask).toHaveBeenCalledWith(expect.anything(), TASK_ID);
     expect(repo.update).not.toHaveBeenCalled();
     expect(eventBus.emit).not.toHaveBeenCalled();
+    expect(repo.findUpdatedTimeEventsByTask).toHaveBeenCalledWith(TASK_ID, [ENTRY_ID]);
   });
 
-  it('history проверяет видимость задачи и возвращает журнал событий', async () => {
+  it('унифицирует 404 при невидимой задаче, не раскрывая существование чужой записи', async () => {
+    const { service, repo, query } = setup();
+    repo.findById.mockResolvedValue(makeEntry());
+    query.visibleRow.mockRejectedValue(DomainException.notFound('Task not found'));
+
+    await expect(
+      service.update(makeUser(OTHER_ID), ENTRY_ID, { minutes: 60 }),
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND, message: 'Time entry not found' });
+  });
+
+  it('при конкурентной правке считает diff строго от свежего current под FOR UPDATE', async () => {
+    const { service, repo, eventBus } = setup();
+    const stale = makeEntry({ minutes: 90, comment: 'Старый' });
+    const fresh = makeEntry({ minutes: 120, comment: 'Старый' });
+    repo.findById.mockResolvedValue(stale);
+    repo.findByIdInTx.mockResolvedValue(fresh);
+    repo.update.mockResolvedValue({ ...fresh, comment: 'Новый' });
+
+    const result = await service.update(makeUser(USER_ID), ENTRY_ID, { comment: 'Новый' });
+    expect(result.changed).toBe(true);
+    expect(repo.lockTask).toHaveBeenCalledWith(expect.anything(), TASK_ID);
+    // Минуты сохраняются из fresh (120), а не откатываются к stale (90).
+    expect(repo.update).toHaveBeenCalledWith(
+      expect.anything(),
+      ENTRY_ID,
+      expect.objectContaining({ minutes: 120, comment: 'Новый' }),
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.anything(),
+      TASK_EVENTS.TIME_UPDATED,
+      expect.objectContaining({
+        minutes: 0,
+        changes: { comment: { from: 'Старый', to: 'Новый' } },
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('history проверяет видимость задачи, пробрасывает entryId в БД и возвращает журнал событий', async () => {
     const { service, repo, query } = setup();
     repo.findTimeEventsByTask.mockResolvedValue([
       {
@@ -266,11 +310,12 @@ describe('TimeEntryEditService (#1374)', () => {
       },
     ]);
 
-    const items = await service.history(makeUser(USER_ID), TASK_ID);
+    const items = await service.history(makeUser(USER_ID), TASK_ID, ENTRY_ID);
     expect(query.visibleRow).toHaveBeenCalledWith(
       expect.objectContaining({ id: USER_ID }),
       TASK_ID,
     );
+    expect(repo.findTimeEventsByTask).toHaveBeenCalledWith(TASK_ID, ENTRY_ID);
     expect(items).toHaveLength(1);
     expect(items[0]?.kind).toBe('deleted');
     expect(items[0]?.minutes).toBe(45);

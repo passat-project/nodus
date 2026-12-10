@@ -188,10 +188,10 @@ export class TaskDeletedFolderIndicatorsHandler {
   }
 }
 
-/** Списание времени на задаче обновляет сводку часов по папке (#557). */
+/** Списание и редактирование времени на задаче обновляет сводку часов по папке (#557, #1374). */
 @Injectable()
 export class TaskTimeLoggedFolderIndicatorsHandler {
-  static readonly eventType = TASK_EVENTS.TIME_LOGGED;
+  static readonly eventTypes = [TASK_EVENTS.TIME_LOGGED, TASK_EVENTS.TIME_UPDATED] as const;
   constructor(private readonly runner: FolderIndicatorsEventRunner) {}
   async handle(event: DomainEvent<Record<string, unknown>>): Promise<void> {
     const parsed = taskEventBaseSchema.safeParse(event.payload);

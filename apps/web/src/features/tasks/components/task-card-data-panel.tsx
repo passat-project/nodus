@@ -45,7 +45,8 @@ export function TaskCardDataPanel({
 }) {
   const isMobile = useIsMobile();
   return (
-    <TaskTimePanelProvider>
+    // key={task.id}: сбрасывает состояние парящей карточки и черновика при переходе на другую задачу ветки.
+    <TaskTimePanelProvider key={task.id}>
       {/* Область тела между шапкой названия и нижним баром: здесь парит карточка «Учёт времени» с равными отступами (#1374). */}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <CardDataColumn

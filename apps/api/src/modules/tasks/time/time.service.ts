@@ -91,10 +91,13 @@ export class TimeService {
     );
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
-    // Признак редактирования записи читаем одним запросом из event log (#1374).
+    // Признак редактирования записей текущей страницы читаем одним запросом из event log (#1374).
     const updatedEvents =
       page.length > 0 && typeof this.repo.findUpdatedTimeEventsByTask === 'function'
-        ? await this.repo.findUpdatedTimeEventsByTask(taskId)
+        ? await this.repo.findUpdatedTimeEventsByTask(
+            taskId,
+            page.map((row) => row.id),
+          )
         : [];
     const editedIds = collectEditedEntryIds(updatedEvents);
     return {
