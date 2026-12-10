@@ -161,7 +161,11 @@ export function ProjectFeedCardView({
               </span>
               <span className="line-clamp-2 min-w-0 flex-1 text-foreground/90">
                 {msg.urgent ? (
-                  <Zap className="mr-1 inline size-3 text-danger align-[-2px]" strokeWidth={2} />
+                  <Zap
+                    className="mr-1 inline size-3 text-warning align-[-2px]"
+                    fill="currentColor"
+                    strokeWidth={0}
+                  />
                 ) : null}
                 {msg.isPoll ? (
                   <BarChart2

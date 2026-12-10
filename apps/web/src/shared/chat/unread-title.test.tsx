@@ -24,7 +24,7 @@ import { useUnreadTitle } from './unread-title.js';
 const CONV = '00000000-0000-4000-8000-0000000000c1';
 const OTHER = '00000000-0000-4000-8000-0000000000c2';
 
-const b = (normal: number): UnreadBuckets => ({ important: 0, normal, quiet: 0 });
+const b = (normal: number): UnreadBuckets => ({ urgent: 0, important: 0, normal, quiet: 0 });
 
 const summary = (chats = 0, tasks = 0, letters = 0, projects = 0): ChatUnreadSummary => ({
   chats: b(chats),

@@ -7,7 +7,7 @@ import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty'
 
 import { useFlashStore } from '../../../../shared/chat/jump-store.js';
 import { useProjectFeed } from '../../../../shared/chat/project-space-queries.js';
-import { hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
+import { PriorityCountBadge, hasAnyUnread } from '../../../../shared/chat/priority-count-badge.js';
 import { useFeedViewportRead } from '../../../../shared/chat/use-viewport-read.js';
 import { ProjectFeedCardView } from './project-feed-card.js';
 
@@ -21,9 +21,10 @@ function pickNearestUnreadCard(
   viewport: HTMLElement | null,
 ): { card: ProjectFeedCard; direction: UnreadFeedDirection } | null {
   if (unreadCards.length === 0) return null;
-  // Сначала важные (красные), затем остальные; если открыта одна из них — предпочитаем следующую.
+  // Приоритет: срочные молнии → важные (красные) → обычные; при открытой карточке предпочитаем следующую.
+  const urgent = unreadCards.filter((c) => c.unread.urgent > 0);
   const important = unreadCards.filter((c) => c.unread.important > 0);
-  const base = important.length > 0 ? important : unreadCards;
+  const base = urgent.length > 0 ? urgent : important.length > 0 ? important : unreadCards;
   const others = activeCardId ? base.filter((c) => c.id !== activeCardId) : base;
   const pool = others.length > 0 ? others : base;
 
@@ -117,6 +118,10 @@ export function ProjectFeed({
   const unreadCards = useMemo(
     () => cards.filter((c) => c.isMember && c.following && hasAnyUnread(c.unread)),
     [cards],
+  );
+  const urgentUnreadCount = useMemo(
+    () => unreadCards.filter((c) => c.unread.urgent > 0).length,
+    [unreadCards],
   );
   const importantUnreadCount = useMemo(
     () => unreadCards.filter((c) => c.unread.important > 0).length,
@@ -249,11 +254,18 @@ export function ProjectFeed({
             data-slot="feed-unread-badge"
             className="absolute top-0 left-1/2 z-10 -translate-x-1/2 -translate-y-1/2"
           >
-            <CountBadge
-              count={badgeCount}
-              size="xs"
-              tone={importantUnreadCount > 0 ? 'danger' : 'bubble'}
-            />
+            {urgentUnreadCount > 0 ? (
+              <PriorityCountBadge
+                unread={{ urgent: urgentUnreadCount, important: 0, normal: 0, quiet: 0 }}
+                size="xs"
+              />
+            ) : (
+              <CountBadge
+                count={badgeCount}
+                size="xs"
+                tone={importantUnreadCount > 0 ? 'danger' : 'bubble'}
+              />
+            )}
           </span>
         </Button>
       ) : null}

@@ -13,11 +13,11 @@ describe('MobileChatFilterPills', () => {
   it('отображает вкладки мессенджера с бейджами и переключает их по нажатию', () => {
     const onTabChange = vi.fn();
     const unread: ChatUnreadSummary = {
-      chats: { important: 4, normal: 0, quiet: 0 },
-      projects: { important: 0, normal: 3, quiet: 0 },
-      tasks: { important: 2, normal: 0, quiet: 0 },
-      letters: { important: 0, normal: 1, quiet: 0 },
-      total: { important: 6, normal: 4, quiet: 0 },
+      chats: { urgent: 0, important: 4, normal: 0, quiet: 0 },
+      projects: { urgent: 0, important: 0, normal: 3, quiet: 0 },
+      tasks: { urgent: 0, important: 2, normal: 0, quiet: 0 },
+      letters: { urgent: 0, important: 0, normal: 1, quiet: 0 },
+      total: { urgent: 0, important: 6, normal: 4, quiet: 0 },
     };
     render(<MobileChatFilterPills tab="chats" unread={unread} onTabChange={onTabChange} />);
 

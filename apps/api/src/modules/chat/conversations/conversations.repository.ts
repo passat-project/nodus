@@ -162,7 +162,7 @@ export class ConversationsRepository {
         AND cm.snoozed = false
     `);
     const row = rows[0] ?? { chats: 0, tasks: 0, letters: 0, total: 0 };
-    const bucket = (normal: number) => ({ important: 0, normal, quiet: 0 });
+    const bucket = (normal: number) => ({ urgent: 0, important: 0, normal, quiet: 0 });
     return {
       chats: bucket(row.chats),
       projects: bucket(0),

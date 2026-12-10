@@ -51,6 +51,7 @@ export function computeMockConversationUnread(
   if (conversation.readOnly || conversation.snoozed) return { ...EMPTY_UNREAD_BUCKETS };
   const following = conversation.following ?? true;
   const isChannel = conversation.type === 'project_channel';
+  let urgent = 0;
   let important = 0;
   let normal = 0;
   let quiet = 0;
@@ -64,13 +65,16 @@ export function computeMockConversationUnread(
       if (watchedUpTo === undefined || m.seq <= watchedUpTo) continue;
     }
 
+    if (m.urgent) {
+      urgent += 1;
+      continue;
+    }
     const isMentioned = m.mentionedUserIds.includes(meId);
     const isDirect = conversation.type === 'direct';
     const isReplyToMe = m.reply?.author?.id === meId;
     const isImportant =
-      m.urgent ||
-      (!conversation.muted &&
-        (isDirect || isMentioned || isReplyToMe || (isChannel && isThreadReply)));
+      !conversation.muted &&
+      (isDirect || isMentioned || isReplyToMe || (isChannel && isThreadReply));
 
     if (isImportant) {
       important += 1;
@@ -84,7 +88,7 @@ export function computeMockConversationUnread(
       quiet += 1;
     }
   }
-  return { important, normal, quiet };
+  return { urgent, important, normal, quiet };
 }
 
 /** Собирает `ProjectNodeChatRef` из строки демо-дерева структуры. */
@@ -165,11 +169,16 @@ export function buildMockProjectFeed(projectId: string, meId: string): ProjectFe
         const unread: UnreadBuckets = conv.snoozed
           ? { ...EMPTY_UNREAD_BUCKETS }
           : {
+              urgent: rootUnread && root.urgent ? 1 : 0,
               important:
-                (!conv.muted && rootUnread && root.mentionedUserIds.includes(meId) ? 1 : 0) +
-                (!conv.muted ? unreadReplies : 0),
-              normal: !conv.muted && rootUnread && !root.mentionedUserIds.includes(meId) ? 1 : 0,
-              quiet: conv.muted && (rootUnread || unreadReplies > 0) ? 1 : 0,
+                (!conv.muted && rootUnread && !root.urgent && root.mentionedUserIds.includes(meId)
+                  ? 1
+                  : 0) + (!conv.muted ? unreadReplies : 0),
+              normal:
+                !conv.muted && rootUnread && !root.urgent && !root.mentionedUserIds.includes(meId)
+                  ? 1
+                  : 0,
+              quiet: conv.muted && ((rootUnread && !root.urgent) || unreadReplies > 0) ? 1 : 0,
             };
         cards.push({
           id: root.id,

@@ -260,7 +260,7 @@ export class MessagesService {
         );
       }
       // #456 UI-пакет: заглушка — в Пакете 2 бакеты из UNREAD_BUCKETS_LATERAL.
-      const unread = { important: 0, normal: unreadCount, quiet: 0 };
+      const unread = { urgent: 0, important: 0, normal: unreadCount, quiet: 0 };
       return { upToSeq: Number(target), lastSeq: Number(lastSeq), unreadCount, unread };
     });
   }

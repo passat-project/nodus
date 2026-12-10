@@ -82,6 +82,7 @@ function subtractBuckets(
   after: UnreadBuckets,
 ): UnreadBuckets {
   return {
+    urgent: Math.max(0, base.urgent - (before.urgent - after.urgent)),
     important: Math.max(0, base.important - (before.important - after.important)),
     normal: Math.max(0, base.normal - (before.normal - after.normal)),
     quiet: Math.max(0, base.quiet - (before.quiet - after.quiet)),
@@ -97,6 +98,7 @@ function adjustSummary(
   if (before.snoozed) return;
   const prev = before.unread;
   const changed =
+    prev.urgent !== after.urgent ||
     prev.important !== after.important ||
     prev.normal !== after.normal ||
     prev.quiet !== after.quiet;

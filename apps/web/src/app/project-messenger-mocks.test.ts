@@ -51,7 +51,7 @@ describe('MSW-паритет пространства проекта в месс
       summary.tasks.important +
       summary.letters.important;
     expect(summary.total.important).toBeLessThanOrEqual(sumImportant);
-    expect(summary.projects.important).toBeGreaterThanOrEqual(1);
+    expect(summary.projects.urgent).toBeGreaterThanOrEqual(1);
   });
 
   it('отдаёт список проектов, общую «Ленту» ASC с readOnly-задачей и сводку папок', async () => {
@@ -79,7 +79,7 @@ describe('MSW-паритет пространства проекта в месс
     const foreignTask = feed.find((c) => c.conversationId === cid(220));
     expect(foreignTask?.isMember).toBe(false);
     expect(foreignTask?.canJoin).toBe(true);
-    expect(foreignTask?.unread).toEqual({ important: 0, normal: 0, quiet: 0 });
+    expect(foreignTask?.unread).toEqual({ urgent: 0, important: 0, normal: 0, quiet: 0 });
 
     const summaryJson = await (
       await fetch(`${API}/chat/projects/${projectRefs.p4.id}/nodes-summary`)

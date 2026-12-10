@@ -80,7 +80,7 @@ function makeConv(
     task: null,
     letter: null,
     lastMessage: null,
-    unread: { important: 0, normal: 0, quiet: 0 },
+    unread: { urgent: 0, important: 0, normal: 0, quiet: 0 },
     ...partial,
   };
 }
@@ -99,7 +99,7 @@ export const rawProjectSpaceConversations: RawDemoConversation[] = [
       userIds.klimovich,
     ].map(userRef),
     unreadCount: 2,
-    unread: { important: 0, normal: 2, quiet: 0 },
+    unread: { urgent: 0, important: 0, normal: 2, quiet: 0 },
   }),
   makeConv({
     id: cid(202),
@@ -108,7 +108,7 @@ export const rawProjectSpaceConversations: RawDemoConversation[] = [
     project: projectRefs.p1,
     membersPreview: [userIds.klimovich, userIds.shaiderova].map(userRef),
     unreadCount: 1,
-    unread: { important: 0, normal: 1, quiet: 0 },
+    unread: { urgent: 0, important: 0, normal: 1, quiet: 0 },
   }),
   makeConv({
     id: cid(203),
@@ -144,7 +144,7 @@ export const rawProjectSpaceConversations: RawDemoConversation[] = [
     },
     membersPreview: [userIds.vinnichek, userIds.matorin, userIds.klimovich].map(userRef),
     unreadCount: 2,
-    unread: { important: 1, normal: 1, quiet: 0 },
+    unread: { urgent: 1, important: 0, normal: 1, quiet: 0 },
     following: true,
   }),
   makeConv({
@@ -274,7 +274,7 @@ export const projectSpaceMessages: ChatMessage[] = [
       userIds.klimovich +
       ') посмотрите, пожалуйста, обновлённый узел КЖ-14 перед выдачей.',
     isoAgo(0, 12, 50),
-    { mentionedUserIds: [userIds.klimovich] },
+    { urgent: true, mentionedUserIds: [userIds.klimovich] },
   ),
 
   // Папка АР (cid 211 — following=false)

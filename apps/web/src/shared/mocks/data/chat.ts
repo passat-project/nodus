@@ -116,7 +116,7 @@ const rawConversations: RawDemoConversation[] = [
     membersPreview: [userRef(userIds.vinnichek)],
     lastMessage: null,
     unreadCount: 1,
-    unread: { important: 1, normal: 0, quiet: 0 },
+    unread: { urgent: 0, important: 1, normal: 0, quiet: 0 },
   },
   {
     id: cid(5),
@@ -156,7 +156,7 @@ const rawConversations: RawDemoConversation[] = [
     membersPreview: [userRef(userIds.klimovich), userRef(userIds.vinnichek)],
     lastMessage: null,
     unreadCount: 1,
-    unread: { important: 0, normal: 1, quiet: 0 },
+    unread: { urgent: 0, important: 0, normal: 1, quiet: 0 },
   },
   {
     id: cid(10),
@@ -181,6 +181,7 @@ export const demoConversations: ConversationListItem[] = [
 ].map((c) => ({
   ...c,
   unread: c.unread ?? {
+    urgent: 0,
     important: c.type === 'direct' ? c.unreadCount : 0,
     normal: c.type === 'direct' ? 0 : c.unreadCount,
     quiet: 0,

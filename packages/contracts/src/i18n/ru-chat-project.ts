@@ -71,7 +71,8 @@ export const projectSpaceChatStrings = {
   projectMenuUnpin: 'Открепить проект',
   projectMenuMute: 'Выключить звук проекта',
   projectMenuUnmute: 'Включить звук проекта',
-  /** Тихая точка непрочитанных (`quiet`). */
+  /** Срочный и тихий индикаторы непрочитанных (`urgent` молния / `quiet` точка). */
+  urgentUnreadHint: 'Есть срочное сообщение',
   quietUnreadHint: 'Есть тихие непрочитанные',
   /** Ошибка 409 при удалении папки с перепиской. */
   nodeHasMessagesError: 'Нельзя удалить папку — в её чате есть сообщения',
