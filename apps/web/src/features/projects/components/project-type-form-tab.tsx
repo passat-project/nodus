@@ -197,9 +197,11 @@ export function ProjectTypeFormTab({
 function ProjectFixedRows({ typeName }: { typeName: string }) {
   return (
     <div className="flex min-w-0 flex-col gap-3 px-2" title={b.fixedRow}>
-      <span className="flex h-9 min-w-0 items-center rounded-lg border border-input px-2.5 text-body-lg text-muted-foreground dark:bg-transparent">
-        {ui.projects.fieldName}
-      </span>
+      {/* Единообразный заголовок сверху над полем названия (как у задачи, папки, письма и всех атрибутов). */}
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <NodeLabel label={ui.projects.fieldName} />
+        <PreviewControl kind="input" />
+      </div>
       <div className="flex min-w-0 flex-col gap-1.5">
         <NodeLabel label={ui.projects.fieldType} />
         <span className="relative">
