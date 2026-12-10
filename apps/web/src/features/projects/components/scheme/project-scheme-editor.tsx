@@ -129,6 +129,9 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
       ? (edgeId, param, value) =>
           onChange(patchSchemeEdgeLayout(scheme, edgeId, { [param]: value }))
       : undefined,
+    onEdgeWaypoints: !readOnly
+      ? (edgeId, waypoints) => onChange(patchSchemeEdgeLayout(scheme, edgeId, { waypoints }))
+      : undefined,
   });
   const displayedNodes = uiState.drag
     ? graph.nodes.map((n) =>

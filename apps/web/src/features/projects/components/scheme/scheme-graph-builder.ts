@@ -1,5 +1,6 @@
 import type { Edge, Node } from '@xyflow/react';
 import type {
+  FlowPoint,
   FolderTreeNode,
   NodeKind,
   ProcessType,
@@ -52,6 +53,7 @@ export interface ProjectSchemeGraphParams {
   onSelectEdge?: (edgeId: string) => void;
   onEdgeLabelT?: (edgeId: string, t: number) => void;
   onEdgeBend?: (edgeId: string, param: 'shift' | 'offset', value: number | null) => void;
+  onEdgeWaypoints?: (edgeId: string, waypoints: readonly FlowPoint[] | null) => void;
 }
 
 /**
@@ -111,6 +113,7 @@ export function buildProjectSchemeOverlayGraph(params: ProjectSchemeGraphParams)
     onSelectEdge: params.onSelectEdge,
     onEdgeLabelT: params.onEdgeLabelT,
     onEdgeBend: params.onEdgeBend,
+    onEdgeWaypoints: params.onEdgeWaypoints,
   });
 
   for (const area of params.scheme.areas) {

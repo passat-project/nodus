@@ -154,6 +154,10 @@ export function useProjectTypeSchemeLayer({
       ? (edgeId, param, value) =>
           setDraft((prev) => patchSchemeEdgeLayout(prev, edgeId, { [param]: value }))
       : undefined,
+    onEdgeWaypoints: !readOnly
+      ? (edgeId, waypoints) =>
+          setDraft((prev) => patchSchemeEdgeLayout(prev, edgeId, { waypoints }))
+      : undefined,
   });
   const displayedNodes = applySchemeDragNodes(overlayGraph.nodes, uiState.drag);
 

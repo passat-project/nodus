@@ -306,6 +306,30 @@ describe('route-doc-store: рабочая копия маршрута (#378)', (
     expect(store.getState().document.layout?.transitions[id]?.shift).toBeUndefined();
   });
 
+  it('ручные waypoints стрелки (#1378): сохраняются без dirty, сбрасываются через null и reconnect', () => {
+    const store = freshStore();
+    const id = '00000000-0000-4000-8000-000000000011';
+    store.getState().setEdgeWaypoints(id, [
+      { x: 180.4, y: 20.2 },
+      { x: 180.4, y: 120.7 },
+    ]);
+    expect(store.getState().dirty).toBe(false);
+    expect(store.getState().document.layout?.transitions[id]?.waypoints).toEqual([
+      { x: 180, y: 20 },
+      { x: 180, y: 121 },
+    ]);
+
+    store.getState().setEdgeWaypoints(id, null);
+    expect(store.getState().document.layout?.transitions[id]?.waypoints).toBeUndefined();
+    store.getState().undo();
+    expect(store.getState().document.layout?.transitions[id]?.waypoints).toHaveLength(2);
+
+    store
+      .getState()
+      .reconnect(id, { source: S1, target: S3, sourceHandle: 'b2', targetHandle: 't2' });
+    expect(store.getState().document.layout?.transitions[id]?.waypoints).toBeUndefined();
+  });
+
   it('ввод названия подряд — один шаг отмены, а не «по букве»', () => {
     const store = freshStore();
     const before = store.getState().past.length;

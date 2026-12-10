@@ -87,8 +87,8 @@ export function RouteCanvas({
           useRouteDocStore.getState().select({ kind: 'transition', id });
         },
         onLabelT: editable ? (id, t) => useRouteDocStore.getState().setLabelT(id, t) : undefined,
-        onBend: editable
-          ? (id, param, value) => useRouteDocStore.getState().setEdgeBend(id, param, value)
+        onWaypoints: editable
+          ? (id, waypoints) => useRouteDocStore.getState().setEdgeWaypoints(id, waypoints)
           : undefined,
       }),
     [doc, selection, editable, problemStageIds, workflow.stageEntityCounts],

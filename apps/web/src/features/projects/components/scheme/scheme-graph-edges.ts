@@ -1,5 +1,6 @@
 import type { Edge } from '@xyflow/react';
 import type {
+  FlowPoint,
   ProjectSchemeCard,
   ProjectSchemeDocument,
   StageColor,
@@ -53,6 +54,7 @@ export function buildSchemeOverlayEdges(params: {
   onSelectEdge?: (edgeId: string) => void;
   onEdgeLabelT?: (edgeId: string, t: number) => void;
   onEdgeBend?: (edgeId: string, param: 'shift' | 'offset', value: number | null) => void;
+  onEdgeWaypoints?: (edgeId: string, waypoints: readonly FlowPoint[] | null) => void;
 }): BuiltSchemeEdgesResult {
   const {
     scheme,
@@ -69,6 +71,7 @@ export function buildSchemeOverlayEdges(params: {
     onSelectEdge,
     onEdgeLabelT,
     onEdgeBend,
+    onEdgeWaypoints,
   } = params;
 
   const edges: Edge[] = [];
@@ -193,9 +196,12 @@ export function buildSchemeOverlayEdges(params: {
       labelT: edge.labelT ?? 0.5,
       offset: edge.offset ?? 24,
       shift: edge.shift ?? 0,
+      waypoints: edge.waypoints,
       onSelect: onSelectEdge ? () => onSelectEdge(edge.id) : undefined,
       onLabelT: !readOnly && onEdgeLabelT ? (t) => onEdgeLabelT(edge.id, t) : undefined,
       onBend: !readOnly && onEdgeBend ? (param, val) => onEdgeBend(edge.id, param, val) : undefined,
+      onWaypoints:
+        !readOnly && onEdgeWaypoints ? (pts) => onEdgeWaypoints(edge.id, pts) : undefined,
     };
     edges.push({
       id: `edge:${edge.id}`,

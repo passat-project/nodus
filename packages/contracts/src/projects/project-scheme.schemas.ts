@@ -247,6 +247,8 @@ export const projectSchemeEdgeSchema = z
     offset: z.number().int().min(0).max(400).optional(),
     /** Сдвиг свободного участка «ступеньки»/обхода от авто-положения (px холста). */
     shift: z.number().int().min(-2000).max(2000).optional(),
+    /** Ручные промежуточные вершины ортогональной ломаной (без концов `src`/`dst`, #1378). */
+    waypoints: z.array(flowPointSchema).max(20).optional(),
   })
   .strict();
 export type ProjectSchemeEdge = z.infer<typeof projectSchemeEdgeSchema>;

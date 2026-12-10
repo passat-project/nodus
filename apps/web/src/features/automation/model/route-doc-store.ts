@@ -113,6 +113,8 @@ interface RouteDocState extends RouteDocActionOps, RouteDocRuleOps {
   setAnyAnchor: (id: string, anchor: FlowPoint) => void;
   /** Свободный участок стрелки отодвинули (null — вернуть авто). */
   setEdgeBend: (id: string, param: 'shift' | 'offset', value: number | null) => void;
+  /** Ручные изломы ломаной стрелки (`null` — сброс в авто, #1378). */
+  setEdgeWaypoints: (id: string, waypoints: readonly FlowPoint[] | null) => void;
   /** «Можно перейти из любого статуса» в настройках статуса. */
   toggleAny: (stageId: string, on: boolean) => void;
   /** Удаление выделенного с холста (Delete) — одним шагом. */
@@ -427,6 +429,9 @@ export function createRouteDocStore(workflowId: string) {
       setAnyAnchor: (id, anchor) => commit(ops.setAnyAnchor(get().document, id, anchor)),
 
       setEdgeBend: (id, param, value) => commit(ops.setEdgeBend(get().document, id, param, value)),
+
+      setEdgeWaypoints: (id, waypoints) =>
+        commit(ops.setEdgeWaypoints(get().document, id, waypoints)),
 
       toggleAny: (stageId, on) => {
         const result = ops.toggleAny(get().document, stageId, on);
