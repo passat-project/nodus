@@ -1,0 +1,235 @@
+import {
+  keepPreviousData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import type {
+  ConversationListItem,
+  FollowConversationBody,
+  FollowConversationResult,
+  Paginated,
+  PatchProjectMessengerBody,
+  PatchProjectMessengerResult,
+  ProjectFeedCard,
+  ProjectMessengerItem,
+  ProjectNodeConversationResult,
+  ProjectNodesSummary,
+  SendMessageBody,
+  SendProjectNodeMessageResult,
+} from '@nodus/contracts';
+
+import { api, ApiError } from '../api-client.js';
+import { isDomainMocked } from '../api/api-mock-config.js';
+import { useModuleEnabled } from '../api/module-available.js';
+import { useSocketStatusStore } from '../socket/socket-status-store.js';
+import { chatKeys } from './chat-keys.js';
+import { invalidateConversationLists } from './conversation-list-invalidation.js';
+
+/** Интервал fallback-опроса пространства проекта (в мок-режиме поллинг выключен). */
+function spacePoll(connected: boolean): number | false {
+  if (isDomainMocked('chat')) return false;
+  return connected ? 60_000 : 10_000;
+}
+
+/** Общий чат проекта (`project_chat`, Срез 1 под #685 и вкладка «Общий чат» #456). */
+export function useProjectChatConversation(projectId: string, enabled = true) {
+  const chatEnabled = useModuleEnabled('chat', 'chat');
+  const socketConnected = useSocketStatusStore((s) => s.connected);
+  return useQuery({
+    queryKey: chatKeys.byProjectChat(projectId),
+    queryFn: async () => {
+      try {
+        return await api<ConversationListItem>(`/chat/conversations/by-project/${projectId}/chat`);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) return null;
+        throw err;
+      }
+    },
+    enabled: chatEnabled && enabled && projectId.length > 0,
+    refetchInterval: spacePoll(socketConnected),
+    refetchIntervalInBackground: false,
+  });
+}
+
+/** Одиночная беседа по id (для панели `ОБСУЖДЕНИЕ` в «Ленте», вкл. `readOnly`). */
+export function useConversationById(id: string | null, enabled = true) {
+  const chatEnabled = useModuleEnabled('chat', 'chat');
+  return useQuery({
+    queryKey: chatKeys.conversation(id ?? ''),
+    queryFn: async () => {
+      try {
+        return await api<ConversationListItem>(`/chat/conversations/${id}`);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) return null;
+        throw err;
+      }
+    },
+    enabled: chatEnabled && enabled && Boolean(id),
+  });
+}
+
+/** Список проектов-участий во вкладке «Проекты» мессенджера (`GET /chat/projects`). */
+export function useMessengerProjects(search?: string, includeClosed = false) {
+  const chatEnabled = useModuleEnabled('chat', 'chat');
+  const socketConnected = useSocketStatusStore((s) => s.connected);
+  const query = search?.trim() ?? '';
+  return useInfiniteQuery({
+    queryKey: chatKeys.projects(query || undefined, includeClosed),
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams();
+      if (query) params.set('search', query);
+      if (includeClosed) params.set('includeClosed', 'true');
+      if (pageParam) params.set('cursor', pageParam);
+      const qs = params.toString();
+      return api<Paginated<ProjectMessengerItem>>(`/chat/projects${qs ? `?${qs}` : ''}`);
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor,
+    enabled: chatEnabled,
+    refetchInterval: spacePoll(socketConnected),
+    refetchIntervalInBackground: false,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Общая «Лента» проекта (`ASC`, свежее внизу, догрузка вверх по курсору). */
+export function useProjectFeed(projectId: string, enabled = true) {
+  const chatEnabled = useModuleEnabled('chat', 'chat');
+  const socketConnected = useSocketStatusStore((s) => s.connected);
+  return useInfiniteQuery({
+    queryKey: chatKeys.projectFeed(projectId),
+    queryFn: ({ pageParam }) => {
+      const qs = pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : '';
+      return api<Paginated<ProjectFeedCard>>(`/chat/projects/${projectId}/feed${qs}`);
+    },
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.nextCursor,
+    enabled: chatEnabled && enabled && projectId.length > 0,
+    refetchInterval: spacePoll(socketConnected),
+    refetchIntervalInBackground: false,
+  });
+}
+
+/** Сводка живых папок проекта (`GET /chat/projects/:projectId/nodes-summary`). */
+export function useProjectNodesSummary(projectId: string, enabled = true) {
+  const chatEnabled = useModuleEnabled('chat', 'chat');
+  const socketConnected = useSocketStatusStore((s) => s.connected);
+  return useQuery({
+    queryKey: chatKeys.projectNodesSummary(projectId),
+    queryFn: () => api<ProjectNodesSummary>(`/chat/projects/${projectId}/nodes-summary`),
+    enabled: chatEnabled && enabled && projectId.length > 0,
+    refetchInterval: spacePoll(socketConnected),
+    refetchIntervalInBackground: false,
+  });
+}
+
+/** Ленивое чтение беседы папки (`{ conversation: null, node }` если сообщений ещё не было). */
+export function useProjectNodeConversation(
+  projectId: string,
+  nodeId: string | null,
+  enabled = true,
+) {
+  const chatEnabled = useModuleEnabled('chat', 'chat');
+  return useQuery({
+    queryKey: chatKeys.byProjectNode(projectId, nodeId ?? ''),
+    queryFn: () =>
+      api<ProjectNodeConversationResult>(
+        `/chat/conversations/by-project/${projectId}/nodes/${nodeId}`,
+      ),
+    enabled: chatEnabled && enabled && projectId.length > 0 && Boolean(nodeId),
+  });
+}
+
+/** Ленивое создание `project_node` при отправке первого сообщения в пустую папку. */
+export function useSendFirstNodeMessage(projectId: string, nodeId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: SendMessageBody) =>
+      api<SendProjectNodeMessageResult>(
+        `/chat/conversations/by-project/${projectId}/nodes/${nodeId}/messages`,
+        {
+          method: 'POST',
+          body,
+        },
+      ),
+    onSuccess: (result) => {
+      queryClient.setQueryData<ProjectNodeConversationResult>(
+        chatKeys.byProjectNode(projectId, nodeId),
+        (old) => ({
+          conversation: result.conversation,
+          node: old?.node ?? result.conversation.node!,
+        }),
+      );
+      void queryClient.invalidateQueries({ queryKey: chatKeys.projectNodesSummary(projectId) });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.projectFeed(projectId) });
+      void queryClient.invalidateQueries({ queryKey: [...chatKeys.all, 'projects'] });
+      invalidateConversationLists(queryClient);
+    },
+  });
+}
+
+/** Переключение подписки «Следить» на папку проекта (`POST /chat/conversations/:id/follow`). */
+export function useFollowConversation(projectId?: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      conversationId,
+      following,
+    }: { conversationId: string } & FollowConversationBody) =>
+      api<FollowConversationResult>(`/chat/conversations/${conversationId}/follow`, {
+        method: 'POST',
+        body: { following },
+      }),
+    onSuccess: (_data, vars) => {
+      void queryClient.invalidateQueries({ queryKey: chatKeys.conversation(vars.conversationId) });
+      if (projectId) {
+        void queryClient.invalidateQueries({ queryKey: chatKeys.projectNodesSummary(projectId) });
+        void queryClient.invalidateQueries({ queryKey: chatKeys.projectFeed(projectId) });
+        void queryClient.invalidateQueries({
+          queryKey: [...chatKeys.conversations(), 'project-node', projectId],
+        });
+      }
+      void queryClient.invalidateQueries({ queryKey: [...chatKeys.all, 'projects'] });
+      invalidateConversationLists(queryClient);
+    },
+  });
+}
+
+/** Присоединение к чужому `readOnly` обсуждению задачи/письма из «Ленты» (`POST /join`). */
+export function useJoinConversation(projectId?: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (conversationId: string) =>
+      api<ConversationListItem>(`/chat/conversations/${conversationId}/join`, {
+        method: 'POST',
+      }),
+    onSuccess: (conversation) => {
+      queryClient.setQueryData(chatKeys.conversation(conversation.id), conversation);
+      if (projectId) {
+        void queryClient.invalidateQueries({ queryKey: chatKeys.projectFeed(projectId) });
+      }
+      void queryClient.invalidateQueries({ queryKey: [...chatKeys.all, 'projects'] });
+      invalidateConversationLists(queryClient);
+    },
+  });
+}
+
+/** Закрепить / заглушить проект в списке вкладки «Проекты» (`PATCH /chat/projects/:projectId`). */
+export function usePatchMessengerProject() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ projectId, body }: { projectId: string; body: PatchProjectMessengerBody }) =>
+      api<PatchProjectMessengerResult>(`/chat/projects/${projectId}`, {
+        method: 'PATCH',
+        body,
+      }),
+    onSuccess: (_data, vars) => {
+      void queryClient.invalidateQueries({ queryKey: [...chatKeys.all, 'projects'] });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.byProject(vars.projectId) });
+      void queryClient.invalidateQueries({ queryKey: chatKeys.byProjectChat(vars.projectId) });
+      invalidateConversationLists(queryClient);
+    },
+  });
+}

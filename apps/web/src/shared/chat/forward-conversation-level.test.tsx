@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { ui, type ConversationListItem } from '@nodus/contracts';
+import { EMPTY_UNREAD_BUCKETS, ui, type ConversationListItem } from '@nodus/contracts';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -70,6 +70,7 @@ function conversation(id: string, title: string): ConversationListItem {
     lastMessage: null,
     lastActivityAt: null,
     unreadCount: 0,
+    unread: EMPTY_UNREAD_BUCKETS,
     myLastReadSeq: 0,
     pinned: false,
     muted: false,

@@ -69,20 +69,24 @@ export function ChatPage() {
     message?: string;
   };
   const conversation = useConversationById(conversationId);
-  const tab: ChatTab = resolveChatTab(search.tab, conversation?.type);
+  const tab: ChatTab = resolveChatTab(
+    search.tab,
+    conversation?.type,
+    conversation?.project !== null,
+  );
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   // Нормализация адреса deep-link: `?tab=` не передан — вкладка следует типу
-  // беседы, для чата задачи/письма адрес получает `?tab=tasks` (replace, без
-  // новой записи истории). Явный/ручной `?tab=` не перебивается.
+  // беседы (`tasks` / `letters` / `projects`), ручной `?tab=` не перебивается.
   useEffect(() => {
     if (!conversationId || search.tab !== undefined || !conversation) return;
-    if (messengerTabForType(conversation.type) !== 'tasks') return;
+    const expected = messengerTabForType(conversation.type, conversation.project !== null);
+    if (expected === 'chats') return;
     void navigate({
       to: '/chat/$conversationId',
       params: { conversationId },
-      search: (prev) => ({ ...prev, tab: 'tasks' }),
+      search: (prev) => ({ ...prev, tab: expected }),
       replace: true,
     });
   }, [conversation, conversationId, navigate, search.tab]);

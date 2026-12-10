@@ -1,5 +1,11 @@
-import type { ChatMessage, MessageAttachment } from '@nodus/contracts';
-import { ErrorCode, readConversationBodySchema, sendMessageBodySchema } from '@nodus/contracts';
+import {
+  EMPTY_UNREAD_BUCKETS,
+  ErrorCode,
+  readConversationBodySchema,
+  sendMessageBodySchema,
+  type ChatMessage,
+  type MessageAttachment,
+} from '@nodus/contracts';
 
 import { http, HttpResponse } from 'msw';
 
@@ -117,11 +123,13 @@ export const chatMessageHandlers = [
         { code: ErrorCode.NOT_FOUND, message: 'Conversation not found' },
         { status: 404 },
       );
-    // Ответ — как на сервере (#1127): остаток непрочитанного той же квитанцией.
+    const conv = demoConversations.find((c) => c.id === conversationId);
+    // Ответ — как на сервере (#1127, #456): остаток непрочитанного и бакеты той же квитанцией.
     return HttpResponse.json({
       upToSeq,
       lastSeq: nextMessageSeq(conversationId) - 1,
-      unreadCount: demoConversations.find((c) => c.id === conversationId)?.unreadCount ?? 0,
+      unreadCount: conv?.unreadCount ?? 0,
+      unread: conv?.unread ?? { ...EMPTY_UNREAD_BUCKETS },
     });
   }),
 

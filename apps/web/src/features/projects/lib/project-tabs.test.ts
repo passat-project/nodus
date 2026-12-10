@@ -11,6 +11,7 @@ describe('вкладки карточки проекта', () => {
       'tasks',
       'about',
       'kb',
+      'chat',
       'channel',
       'members',
       'history',
@@ -23,7 +24,7 @@ describe('вкладки карточки проекта', () => {
     });
     expect(groups.map((group) => group.tabs)).toEqual([
       ['about'],
-      ['structure', 'tasks', 'kb', 'channel', 'members', 'history'],
+      ['structure', 'tasks', 'kb', 'chat', 'channel', 'members', 'history'],
     ]);
   });
 

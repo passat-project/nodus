@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ConversationListItem } from '@nodus/contracts';
+import { EMPTY_UNREAD_BUCKETS, type ConversationListItem } from '@nodus/contracts';
 
 import { stubLoadedImage } from '../../test/stub-loaded-image.js';
 import { usePresenceStore } from '../socket/presence-store.js';
@@ -42,6 +42,7 @@ const conv = (overrides: Partial<ConversationListItem> = {}): ConversationListIt
   lastMessage: null,
   lastActivityAt: null,
   unreadCount: 0,
+  unread: EMPTY_UNREAD_BUCKETS,
   myLastReadSeq: 0,
   pinned: false,
   muted: false,

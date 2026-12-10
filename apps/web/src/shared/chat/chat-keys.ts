@@ -30,12 +30,37 @@ export const chatKeys = {
   byLetter: (letterId: string) => [...chatKeys.conversations(), 'letter', letterId] as const,
   /** Канал проекта (#52): find-or-create по проекту; не участнику — 404. */
   byProject: (projectId: string) => [...chatKeys.conversations(), 'project', projectId] as const,
-  /** Вкладка мессенджера (#252): серверный фильтр и своя пагинация; список —
-   *  обновляется событием любой беседы.
-   *  `search` (#956) — серверный поиск: отдельная ветка той же вкладки. */
-  scoped: (scope: ConversationScope, search?: string) =>
-    search
-      ? ([...chatKeys.conversations(), 'scope', scope, { search }] as const)
+  /** Общий чат проекта (#456): find-or-create `project_chat` по проекту. */
+  byProjectChat: (projectId: string) =>
+    [...chatKeys.conversations(), 'project-chat', projectId] as const,
+  /** Ленивая беседа папки проекта (#456): `{ conversation | null, node }`. */
+  byProjectNode: (projectId: string, nodeId: string) =>
+    [...chatKeys.conversations(), 'project-node', projectId, nodeId] as const,
+  /** Одиночная беседа по id (панель `ОБСУЖДЕНИЕ` в «Ленте», вкл. `readOnly`, #456). */
+  conversation: (id: string) => [...chatKeys.conversations(), 'item', id] as const,
+  /** Список проектов-участий вкладки «Проекты» (#456). */
+  projects: (search?: string, includeClosed?: boolean) =>
+    search || includeClosed
+      ? ([
+          ...chatKeys.all,
+          'projects',
+          { ...(search ? { search } : {}), ...(includeClosed ? { includeClosed: true } : {}) },
+        ] as const)
+      : ([...chatKeys.all, 'projects'] as const),
+  /** Общая «Лента» проекта (`ASC`, курсор назад, #456). */
+  projectFeed: (projectId: string) => [...chatKeys.all, 'projects', projectId, 'feed'] as const,
+  /** Сводка живых папок проекта для дерева вкладки «Папки» (#456). */
+  projectNodesSummary: (projectId: string) =>
+    [...chatKeys.all, 'projects', projectId, 'nodes-summary'] as const,
+  /** Вкладка мессенджера (#252, #456): серверный фильтр типа, поиск и флаг завершённых. */
+  scoped: (scope: ConversationScope, search?: string, includeClosed?: boolean) =>
+    search || includeClosed
+      ? ([
+          ...chatKeys.conversations(),
+          'scope',
+          scope,
+          { ...(search ? { search } : {}), ...(includeClosed ? { includeClosed: true } : {}) },
+        ] as const)
       : ([...chatKeys.conversations(), 'scope', scope] as const),
   /** Поиск бесед для пикеров (пересылка, #956): один запрос, без пагинации. */
   search: (q: string) => [...chatKeys.conversations(), 'search', q] as const,
@@ -55,4 +80,4 @@ export const chatKeys = {
     [...chatKeys.all, 'lookup', id, [...ids].sort().join(',')] as const,
 };
 
-export type ConversationScope = 'chats' | 'entities' | 'all';
+export type ConversationScope = 'chats' | 'tasks' | 'letters' | 'all';

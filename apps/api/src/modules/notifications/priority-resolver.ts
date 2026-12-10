@@ -16,7 +16,8 @@ export interface ResolvedNotification {
 }
 
 export interface MessageEventInput {
-  conversationType: 'direct' | 'group' | 'project_channel' | 'task' | 'letter';
+  conversationType:
+    'direct' | 'group' | 'project_channel' | 'project_chat' | 'project_node' | 'task' | 'letter';
   authorId: string;
   /** «Важное сообщение»: всем получателям urgent, mute не понижает. */
   urgent: boolean;
@@ -40,6 +41,8 @@ export interface MessageEventInput {
 export const KIND_PRIORITY: Record<NotificationKind, NotificationPriority> = {
   'urgent.message': 'urgent',
   'chat.direct_message': 'high',
+  // #456 UI-пакет: заглушка — в Пакете 2 подключается в resolveMessageNotifications.
+  'chat.group_message': 'medium',
   'chat.mention': 'high',
   'chat.thread_reply': 'high',
   'chat.channel_post': 'low',

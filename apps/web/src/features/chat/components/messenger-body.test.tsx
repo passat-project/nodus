@@ -51,13 +51,16 @@ vi.mock('./chat-settings.js', () => ({ ChatSettings: () => null }));
 vi.mock('../../../shared/ui/person-avatar.js', () => ({ PersonAvatar: () => null }));
 vi.mock('../../../shared/tasks/task-create-store.js', () => ({ openTaskCreate: vi.fn() }));
 
-import { stageMessengerConversation } from '../../../shared/chat/messenger-nav.js';
+import {
+  stageMessengerConversation,
+  type MessengerTabId,
+} from '../../../shared/chat/messenger-nav.js';
 import { MessengerBody } from './messenger-body.js';
 
 afterEach(cleanup);
 
 function mount(
-  onTabChange: (tab: 'chats' | 'tasks' | 'settings') => void,
+  onTabChange: (tab: MessengerTabId) => void,
   onSelectConversation: (id: string, type?: string) => void = vi.fn(),
 ): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

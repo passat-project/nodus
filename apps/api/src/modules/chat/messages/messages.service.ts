@@ -259,7 +259,13 @@ export class MessagesService {
           { actorId: userId, aggregateType: 'conversation', aggregateId: conversationId },
         );
       }
-      return { upToSeq: Number(target), lastSeq: Number(lastSeq), unreadCount };
+      // #456 UI-пакет: заглушка — в Пакете 2 бакеты из UNREAD_BUCKETS_LATERAL.
+      return {
+        upToSeq: Number(target),
+        lastSeq: Number(lastSeq),
+        unreadCount,
+        unread: { important: 0, normal: unreadCount, quiet: 0 },
+      };
     });
   }
 

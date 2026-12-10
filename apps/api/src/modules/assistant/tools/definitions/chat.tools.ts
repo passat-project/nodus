@@ -33,7 +33,7 @@ import { chatMeta } from './meta/chat.meta.js';
 
 const conversationsInput = z.object({
   search: z.string().trim().min(1).max(128).optional(),
-  scope: z.enum(['all', 'chats', 'entities', 'direct']).default('all'),
+  scope: z.enum(['all', 'chats', 'tasks', 'letters', 'direct']).default('all'),
   /** Следующая страница из ответа («… есть следующая страница (cursor)»). */
   cursor: z.string().trim().min(1).max(512).optional(),
   limit: z.number().int().min(1).max(20).default(20),

@@ -76,7 +76,8 @@ export class ConversationsService {
 
   async list(
     userId: string,
-    query: Omit<ListConversationsQuery, 'scope'> & { scope?: ListConversationsQuery['scope'] },
+    query: Omit<ListConversationsQuery, 'scope' | 'includeClosed'> &
+      Partial<Pick<ListConversationsQuery, 'scope' | 'includeClosed'>>,
   ): Promise<Paginated<ConversationListItem>> {
     let searchTitle: string | undefined;
     let searchUserIds: string[] | undefined;

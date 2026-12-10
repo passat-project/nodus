@@ -59,7 +59,11 @@ type FilterId = 'all' | 'chats' | 'tasks' | 'letters' | 'channels';
 
 const FILTERS: { id: FilterId; label: string; types: ConversationType[] | null }[] = [
   { id: 'all', label: ui.chat.filterAll, types: null },
-  { id: 'chats', label: ui.chat.filterChats, types: ['direct', 'group'] },
+  {
+    id: 'chats',
+    label: ui.chat.filterChats,
+    types: ['direct', 'group', 'project_chat', 'project_node'],
+  },
   { id: 'tasks', label: ui.chat.filterTasks, types: ['task'] },
   { id: 'letters', label: ui.chat.filterLetters, types: ['letter'] },
   { id: 'channels', label: ui.chat.filterChannels, types: ['project_channel'] },

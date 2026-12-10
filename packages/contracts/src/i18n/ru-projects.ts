@@ -52,6 +52,7 @@ export const projectsStrings = {
   tabTasks: 'Задачи',
   tabStructure: 'Структура',
   tabAbout: 'О проекте',
+  tabChat: 'Чат',
   tabChannel: 'Канал',
   tabMembers: 'Участники',
   tabKb: 'База знаний',
@@ -62,10 +63,14 @@ export const projectsStrings = {
   tabsSideLeft: 'слева',
   tabsSideRight: 'справа',
   channel: 'Канал проекта',
+  chat: 'Общий чат проекта',
   noChannel: 'У проекта пока нет канала в мессенджере',
+  noChat: 'У проекта пока нет общего чата в мессенджере',
   membersEmpty: 'В проекте пока нет участников',
   channelMembersOnly: 'Канал проекта видят его участники',
   channelJoinHint: 'Присоединитесь к проекту, чтобы читать и обсуждать его канал',
+  chatMembersOnly: 'Общий чат проекта видят его участники',
+  chatJoinHint: 'Присоединитесь к проекту, чтобы читать и писать в его общий чат',
   // Участие
   source: {
     manager: 'Руководитель',

@@ -44,12 +44,12 @@ describe('серверный поиск бесед (#956)', () => {
   });
 
   it('вкладка мессенджера: scope + search + limit=100, курсор не теряется', async () => {
-    const { result } = renderHook(() => useScopedConversations('entities', 'ПП-12'), { wrapper });
+    const { result } = renderHook(() => useScopedConversations('tasks', 'ПП-12'), { wrapper });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     const url = String(apiMock.mock.calls[0]?.[0]);
     const params = new URLSearchParams(url.split('?')[1]);
-    expect(params.get('scope')).toBe('entities');
+    expect(params.get('scope')).toBe('tasks');
     expect(params.get('search')).toBe('ПП-12');
     expect(params.get('limit')).toBe('100');
   });

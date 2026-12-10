@@ -1,5 +1,4 @@
-import type { ConversationListItem } from '@nodus/contracts';
-import { ErrorCode } from '@nodus/contracts';
+import { EMPTY_UNREAD_BUCKETS, ErrorCode, type ConversationListItem } from '@nodus/contracts';
 import { http, HttpResponse } from 'msw';
 
 import { demoConversations } from '../../../../shared/mocks/data/chat.js';
@@ -60,6 +59,7 @@ export const letterConversationHandlers = [
       lastMessage: null,
       lastActivityAt: null,
       unreadCount: 0,
+      unread: { ...EMPTY_UNREAD_BUCKETS },
       myLastReadSeq: 0,
       pinned: false,
       muted: false,

@@ -5,6 +5,11 @@ import type { ChatMessage, ConversationListItem, MessagePin } from '@nodus/contr
 
 import { letterMessages, rawLetterConversations } from './chat-letters.js';
 import { channelMessages } from './chat-messages.js';
+import {
+  projectSpaceMessages,
+  rawProjectSpaceConversations,
+  type RawDemoConversation,
+} from './chat-project-space.js';
 import { voiceDemoMessages } from './chat-voice-messages.js';
 import { isoAgo } from './dates.js';
 import { demoTaskMessages, projectRefs, tid } from './tasks.js';
@@ -22,20 +27,7 @@ import { cid, mid } from './chat-ids.js';
 /** Флаги состояния беседы (закреплена/звук/«посмотреть позже») добавляются
  *  map-ом: демо-литералы чистые, моки-обработчики ПКМ-меню правят флаги
  *  inplace (контекстное меню беседы, реф Битрикс24, вердикт 14.09.2026). */
-const rawConversations: Omit<
-  ConversationListItem,
-  | 'pinned'
-  | 'muted'
-  | 'snoozed'
-  | 'draft'
-  | 'visibility'
-  | 'description'
-  | 'myRole'
-  | 'permissions'
-  | 'myLastReadSeq'
-  | 'membersCount'
-  | 'lastActivityAt'
->[] = [
+const rawConversations: RawDemoConversation[] = [
   {
     id: cid(1),
     type: 'project_channel',
@@ -63,6 +55,7 @@ const rawConversations: Omit<
     membersPreview: [userRef(userIds.klevantovich), userRef(userIds.klimovich)],
     lastMessage: null,
     unreadCount: 0,
+    entityClosed: true,
   },
   {
     id: cid(6),
@@ -123,6 +116,7 @@ const rawConversations: Omit<
     membersPreview: [userRef(userIds.vinnichek)],
     lastMessage: null,
     unreadCount: 1,
+    unread: { important: 1, normal: 0, quiet: 0 },
   },
   {
     id: cid(5),
@@ -156,19 +150,20 @@ const rawConversations: Omit<
     type: 'task',
     title: null,
     avatarUrl: null,
-    project: null,
+    project: projectRefs.p4,
     task: { id: tid(5), number: 105, title: 'Подготовить ответ заказчику по замечаниям' },
     letter: null,
     membersPreview: [userRef(userIds.klimovich), userRef(userIds.vinnichek)],
     lastMessage: null,
     unreadCount: 1,
+    unread: { important: 0, normal: 1, quiet: 0 },
   },
   {
     id: cid(10),
     type: 'task',
     title: null,
     avatarUrl: null,
-    project: null,
+    project: projectRefs.p4,
     task: { id: tid(2), number: 102, title: 'Разработать модель 3D по облаку точек' },
     letter: null,
     membersPreview: [userRef(userIds.klimovich), userRef(userIds.matorin)],
@@ -182,8 +177,14 @@ const rawConversations: Omit<
 export const demoConversations: ConversationListItem[] = [
   ...rawConversations,
   ...rawLetterConversations,
+  ...rawProjectSpaceConversations,
 ].map((c) => ({
   ...c,
+  unread: c.unread ?? {
+    important: c.type === 'direct' ? c.unreadCount : 0,
+    normal: c.type === 'direct' ? 0 : c.unreadCount,
+    quiet: 0,
+  },
   // Роль текущего пользователя в демо-беседах: мок-юзер — участник
   // (create-ответ в chat-handlers отдаёт owner); матрица — серверные дефолты.
   myRole: 'member' as const,
@@ -205,7 +206,7 @@ export const demoConversations: ConversationListItem[] = [
       ? c.project
         ? 'closed'
         : 'open'
-      : c.type === 'group'
+      : c.type === 'group' || c.type === 'project_chat' || c.type === 'project_node'
         ? 'closed'
         : null,
   description: null,
@@ -234,6 +235,7 @@ export const demoMessages: ChatMessage[] = [
   ...channelMessages,
   ...voiceDemoMessages,
   ...letterMessages,
+  ...projectSpaceMessages,
   // Обсуждение задачи 102 — сообщения её беседы (чат задачи = беседа, #252).
   ...demoTaskMessages.map((m) => ({ ...m, conversationId: cid(10) })),
 ];

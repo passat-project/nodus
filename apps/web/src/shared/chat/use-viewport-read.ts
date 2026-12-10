@@ -159,10 +159,13 @@ export function useFeedViewportRead(
     /** Смена окна строк (use-feed-window, #1134): строки перемонтированы —
      *  наблюдение начинается заново, иначе вошедшие в окно ряды не дают квитанций. */
     observeKey?: string;
+    /** Выключить отправку квитанций `POST /read` (режим `readOnly`, #456). */
+    enabled?: boolean;
   },
 ): void {
   const threadRootId = options?.threadRootId ?? null;
   const observeKey = options?.observeKey ?? '';
+  const enabled = options?.enabled ?? true;
   const onSeenRef = useRef(options?.onSeen);
   onSeenRef.current = options?.onSeen;
   const surfaceVisible = useSurfaceVisible();
@@ -179,7 +182,7 @@ export function useFeedViewportRead(
   useEffect(() => {
     const container = containerRef.current;
     const scheduler = schedulerRef.current;
-    if (!container || !scheduler || !surfaceVisible || covered) return;
+    if (!enabled || !container || !scheduler || !surfaceVisible || covered) return;
     if (typeof IntersectionObserver === 'undefined') return;
     const elSeq = new Map<Element, number>();
     const visibleEls = new Set<Element>();
@@ -246,5 +249,14 @@ export function useFeedViewportRead(
       if (scrollFrame !== 0) cancelAnimationFrame(scrollFrame);
       observer.disconnect();
     };
-  }, [conversationId, rows, containerRef, observeKey, schedulerRef, surfaceVisible, covered]);
+  }, [
+    conversationId,
+    rows,
+    containerRef,
+    observeKey,
+    schedulerRef,
+    surfaceVisible,
+    covered,
+    enabled,
+  ]);
 }

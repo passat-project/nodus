@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { messageSchema, linkPreviewSchema } from '../chat/chat.schemas.js';
+import { unreadBucketsSchema } from '../chat/unread-buckets.schemas.js';
 import { messageTextFormatSchema } from '../rich-text/rich-text.schemas.js';
 import { voiceTranscriptStatusSchema } from '../chat/chat-attachment.schemas.js';
 
@@ -60,11 +61,23 @@ export const CHAT_EVENTS = {
   // Gateway доставляет в комнату беседы, клиенты патчат вложение на месте,
   // модуль search индексирует текст в search_documents.
   VOICE_TRANSCRIBED: 'chat.voice_transcribed',
+  // Сигнал живой активности в неконфиденциальной ветке проекта (#456):
+  // gateway маршрутизирует в user-комнаты участников проекта (вырезая `audience`),
+  // клиент обновляет список «Проекты» и открытую «Ленту» без утечки текста/сущности.
+  PROJECT_ACTIVITY: 'chat.project_activity',
 } as const;
 
 export const chatConversationCreatedPayloadSchema = z.object({
   conversationId: z.uuid(),
-  type: z.enum(['direct', 'group', 'project_channel', 'task', 'letter']),
+  type: z.enum([
+    'direct',
+    'group',
+    'project_channel',
+    'project_chat',
+    'project_node',
+    'task',
+    'letter',
+  ]),
   title: z.string().nullable(),
   createdBy: z.uuid(),
   /** Первичные участники (включая создателя). */
@@ -214,6 +227,9 @@ export const chatMessageReadPayloadSchema = z.object({
   /** Точный остаток непрочитанного после квитанции (#771): другое
    *  устройство того же сотрудника применяет число сервера, не угадывает. */
   unreadCount: z.number().int().min(0).optional(),
+  /** Раскладка остатка непрочитанного по уровням важности (#456); доставляется
+   *  только в user-комнату читателя (gateway вырезает из `conv:{id}`). */
+  unread: unreadBucketsSchema.optional(),
   /** Последний seq беседы на момент расчёта `unreadCount` (#771): позволяет
    *  применять остаток при частичном прочтении (`upToSeq < lastSeq`), если кэш
    *  не знает сообщений новее `lastSeq`. */
@@ -361,3 +377,12 @@ export const chatVoiceTranscribedPayloadSchema = z.object({
   transcriptionMs: z.number().int().min(0).nullable().optional(),
 });
 export type ChatVoiceTranscribedPayload = z.infer<typeof chatVoiceTranscribedPayloadSchema>;
+
+/** Сигнал новой активности в неконфиденциальной ветке проекта (#456):
+ *  без текста и без ссылки на задачу/письмо — служит триггером обновления
+ *  списка проектов и открытой «Ленты» проекта. */
+export const chatProjectActivityPayloadSchema = z.object({
+  projectId: z.uuid(),
+  conversationId: z.uuid(),
+});
+export type ChatProjectActivityPayload = z.infer<typeof chatProjectActivityPayloadSchema>;

@@ -1,11 +1,13 @@
-import { BellOff, Clock, EyeOff, Pin } from 'lucide-react';
+import { BellOff, ChevronDown, ChevronUp, Clock, EyeOff, Pin } from 'lucide-react';
 import { Fragment, useRef } from 'react';
 import type { ConversationListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
-import { CountBadge } from '@nodus/ui/components/count-badge';
 import { Skeleton } from '@nodus/ui/components/skeleton';
 import { cn } from '@nodus/ui/lib/utils';
+
+import { PriorityCountBadge, hasAnyUnread } from '../../../shared/chat/priority-count-badge.js';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { isDesktopShell } from '../../../shared/desktop/desktop-bridge.js';
@@ -49,6 +51,9 @@ export function ConversationList({
   hasNextPage,
   isFetchingNextPage,
   onLoadMore,
+  showClosedToggle,
+  includeClosed,
+  onToggleIncludeClosed,
 }: {
   conversations: ConversationListItem[];
   isLoading: boolean;
@@ -60,6 +65,10 @@ export function ConversationList({
   hasNextPage?: boolean;
   isFetchingNextPage?: boolean;
   onLoadMore?: () => void;
+  /** Показать кнопку «Завершённые» внизу списка (вкладки «Задачи» и «Письма», #456). */
+  showClosedToggle?: boolean;
+  includeClosed?: boolean;
+  onToggleIncludeClosed?: () => void;
 }) {
   const meId = useAuthStore((s) => s.user?.id);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -84,12 +93,31 @@ export function ConversationList({
   const hasMemberMatches = conversations.some((c) => c.searchMatch === 'member');
   const searchSplit = hasMemberMatches ? splitSearchConversations(conversations, hasDraft) : null;
   const sorted = searchSplit ? [] : sortByActivity(conversations, hasDraft);
+  const closedButton =
+    showClosedToggle && onToggleIncludeClosed ? (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={onToggleIncludeClosed}
+        className="w-full justify-start text-muted-foreground"
+      >
+        {includeClosed ? (
+          <ChevronUp className="size-4" strokeWidth={1.75} />
+        ) : (
+          <ChevronDown className="size-4" strokeWidth={1.75} />
+        )}
+        {includeClosed ? ui.chat.projectSpace.hideClosed : ui.chat.projectSpace.showClosed}
+      </Button>
+    ) : null;
+
   if (conversations.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center p-3">
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 p-3">
         <Empty>
           <EmptyTitle>{emptyLabel}</EmptyTitle>
         </Empty>
+        {closedButton ? <div className="w-48">{closedButton}</div> : null}
       </div>
     );
   }
@@ -178,6 +206,13 @@ export function ConversationList({
                 <span className="truncate text-[15px] leading-snug font-medium md:text-sm md:leading-normal">
                   {conversationTitle(conversation, meId)}
                 </span>
+                {conversation.entityClosed ? (
+                  <span className="inline-flex h-5 shrink-0 items-center rounded bg-muted px-1.5 text-[11px] leading-none font-medium text-muted-foreground">
+                    {conversation.type === 'letter'
+                      ? ui.chat.projectSpace.closedLetterBadge
+                      : ui.chat.projectSpace.closedTaskBadge}
+                  </span>
+                ) : null}
                 {/* Собеседника нет на месте (#1097): значок причины справа от
                       имени — пальма, аптечка, самолёт; подсказка — по какое число. */}
                 {conversation.type === 'direct' ? (
@@ -238,14 +273,9 @@ export function ConversationList({
             </span>
             <span className="mt-0.5 flex items-start justify-between gap-2 md:items-center">
               <ConversationRowPreview conversation={conversation} />
-              {/* «Посмотреть позже» прячет счётчик до нового сообщения. */}
-              {conversation.unreadCount > 0 && !conversation.snoozed ? (
-                <CountBadge
-                  count={conversation.unreadCount}
-                  tone="dangerOutline"
-                  size="sm"
-                  max={null}
-                />
+              {/* «Посмотреть позже» прячет счётчик до нового сообщения; тон — по важности (#456). */}
+              {!conversation.snoozed && hasAnyUnread(conversation.unread) ? (
+                <PriorityCountBadge unread={conversation.unread} size="sm" />
               ) : null}
             </span>
           </span>
@@ -338,6 +368,7 @@ export function ConversationList({
         </>
       )}
       {hasNextPage ? <div ref={sentinelRef} aria-hidden className="h-px" /> : null}
+      {closedButton ? <div className="mt-2 px-2 pb-2">{closedButton}</div> : null}
     </div>
   );
 }

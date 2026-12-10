@@ -111,25 +111,31 @@ export function subscribeMessengerConversation(fn: () => void): () => void {
   return () => conversationListeners.delete(fn);
 }
 
-/** Вкладка мессенджера для внешнего открытия беседы: обсуждения сущностей
- *  живут на «Чатах задач и писем», люди/каналы — на «Чатах» (#719). */
-export function messengerTabForType(type: string): 'chats' | 'tasks' {
-  return type === 'task' || type === 'letter' ? 'tasks' : 'chats';
+export type MessengerWorkTabId = 'chats' | 'projects' | 'tasks' | 'letters';
+export type MessengerTabId = MessengerWorkTabId | 'settings';
+
+/** Вкладка мессенджера для внешнего открытия беседы (#456): 4 рабочих потока. */
+export function messengerTabForType(type: string, hasProject = false): MessengerWorkTabId {
+  if (type === 'task') return 'tasks';
+  if (type === 'letter') return 'letters';
+  if (type === 'project_chat' || type === 'project_node') return 'projects';
+  if (type === 'project_channel' && hasProject) return 'projects';
+  return 'chats';
 }
 
 /**
- * Адрес беседы со вкладкой по её типу (#1062): внешние входы — попап и
- * `nodus://` оболочки, «открыть в новой вкладке», скопированная ссылка,
- * пересылка — несут `?tab=tasks` для чатов задач/писем, и страница с первого
- * кадра открывает СВОЙ список, а не «Чаты» с пустым левым списком. Для
- * людей/каналов параметра нет — «Чаты» и так канонический адрес.
+ * Адрес беседы со вкладкой по её типу (#1062, #456): внешние входы несут
+ * `?tab=tasks|letters|projects`, чтобы страница с первого кадра открывала нужный поток.
  */
 export function chatConversationUrl(
   conversationId: string,
-  options: { type?: string | null; threadRootId?: string | null } = {},
+  options: { type?: string | null; threadRootId?: string | null; hasProject?: boolean } = {},
 ): string {
   const params = new URLSearchParams();
-  if (options.type && messengerTabForType(options.type) === 'tasks') params.set('tab', 'tasks');
+  if (options.type) {
+    const tab = messengerTabForType(options.type, options.hasProject);
+    if (tab !== 'chats') params.set('tab', tab);
+  }
   if (options.threadRootId) params.set('thread', options.threadRootId);
   const query = params.toString();
   return `/chat/${conversationId}${query ? `?${query}` : ''}`;
@@ -137,35 +143,44 @@ export function chatConversationUrl(
 
 /**
  * Адрес сообщения в чате (#863): беседа + вкладка по типу + тред и `?message=`
- * — страница чата по нему прыгает к сообщению и подсвечивает его. Ссылка
- * кладётся в описание задачи «Создать задачу» из сообщения, чтобы связка
- * жила и после закрытия окна.
+ * — страница чата по нему прыгает к сообщению и подсвечивает его.
  */
 export function chatMessageUrl(
   conversationId: string,
   messageId: string,
-  options: { type?: string | null; threadRootId?: string | null } = {},
+  options: { type?: string | null; threadRootId?: string | null; hasProject?: boolean } = {},
 ): string {
   const base = chatConversationUrl(conversationId, options);
   return `${base}${base.includes('?') ? '&' : '?'}message=${messageId}`;
 }
 
-/** Search-параметры вкладки для навигации к беседе по её типу (#1062):
- *  задача/письмо → `{ tab: 'tasks' }`, остальные → `{}` (канонические «Чаты»). */
-export function messengerTabSearch(type: string | null | undefined): { tab?: 'tasks' } {
-  return type && messengerTabForType(type) === 'tasks' ? { tab: 'tasks' } : {};
+/** Search-параметры вкладки для навигации к беседе по её типу (#1062, #456). */
+export function messengerTabSearch(
+  type: string | null | undefined,
+  hasProject = false,
+): { tab?: MessengerWorkTabId } {
+  if (!type) return {};
+  const tab = messengerTabForType(type, hasProject);
+  return tab === 'chats' ? {} : { tab };
 }
 
 /**
- * Вкладка страницы `/chat` (#1062): явный `?tab=` главнее (ручной выбор не
- * перебивается), без него — по типу уже разрешённой беседы, до разрешения —
- * «Чаты». «Настройка» — отдельный подмодуль, к беседе не привязан.
+ * Вкладка страницы `/chat` (#1062, #456): явный `?tab=` главнее, без него —
+ * по типу уже разрешённой беседы, до разрешения — «Чаты».
  */
 export function resolveChatTab(
   searchTab: string | undefined,
   conversationType: string | null | undefined,
-): 'chats' | 'tasks' | 'settings' {
-  if (searchTab === 'tasks' || searchTab === 'settings') return searchTab;
-  if (searchTab === 'chats') return 'chats';
-  return conversationType ? messengerTabForType(conversationType) : 'chats';
+  hasProject = false,
+): MessengerTabId {
+  if (
+    searchTab === 'chats' ||
+    searchTab === 'projects' ||
+    searchTab === 'tasks' ||
+    searchTab === 'letters' ||
+    searchTab === 'settings'
+  ) {
+    return searchTab;
+  }
+  return conversationType ? messengerTabForType(conversationType, hasProject) : 'chats';
 }

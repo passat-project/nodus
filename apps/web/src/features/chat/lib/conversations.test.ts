@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ConversationListItem } from '@nodus/contracts';
+import { EMPTY_UNREAD_BUCKETS, type ConversationListItem } from '@nodus/contracts';
 
 import { sortByActivity } from './conversations.js';
 import { canPostFeed } from '../../../shared/chat/conversations.js';
@@ -59,6 +59,7 @@ function conv(
       : null,
     lastActivityAt,
     unreadCount: 0,
+    unread: EMPTY_UNREAD_BUCKETS,
     myLastReadSeq: 0,
     pinned,
     muted: false,

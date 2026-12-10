@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ConversationListItem } from '@nodus/contracts';
+import { EMPTY_UNREAD_BUCKETS, type ConversationListItem } from '@nodus/contracts';
 
 import { useAuthStore } from '../../../shared/auth-store.js';
 import { openInNewTab } from '../../../shared/lib/tab-bridge.js';
@@ -38,6 +38,7 @@ const taskConversation = {
   lastMessage: null,
   lastActivityAt: null,
   unreadCount: 0,
+  unread: EMPTY_UNREAD_BUCKETS,
   myLastReadSeq: 0,
   pinned: false,
   muted: false,

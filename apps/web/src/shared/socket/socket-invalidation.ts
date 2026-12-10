@@ -296,6 +296,17 @@ export function createRealtimeInvalidator(queryClient: QueryClient): RealtimeInv
           batcher.push(chatKeys.conversations(), 'list');
           pushRows(batcher, conversationId);
           return;
+        case 'chat.project_activity': {
+          // Живая активность в неконфиденциальной ветке проекта (#456):
+          // коалесцированное обновление списка проектов, «Ленты» и сводки папок.
+          const projectId = typeof payload.projectId === 'string' ? payload.projectId : null;
+          batcher.push([...chatKeys.all, 'projects'], 'list');
+          if (projectId) {
+            batcher.push(chatKeys.projectFeed(projectId), 'list');
+            batcher.push(chatKeys.projectNodesSummary(projectId), 'list');
+          }
+          return;
+        }
         case 'chat.member_added':
           batcher.push(chatKeys.conversations(), 'list');
           if (conversationId) batcher.push(chatKeys.members(conversationId), 'feed');

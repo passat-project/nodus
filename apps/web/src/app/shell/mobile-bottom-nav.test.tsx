@@ -25,7 +25,15 @@ vi.mock('../../shared/api/letters-counters.js', () => ({
 }));
 
 vi.mock('../../shared/chat/chat-queries.js', () => ({
-  useChatUnreadSummary: () => ({ data: { total: 5, chats: 4, entities: 1 } }),
+  useChatUnreadSummary: () => ({
+    data: {
+      total: { important: 2, normal: 3, quiet: 0 },
+      chats: { important: 2, normal: 2, quiet: 0 },
+      projects: { important: 0, normal: 1, quiet: 0 },
+      tasks: { important: 0, normal: 0, quiet: 0 },
+      letters: { important: 0, normal: 0, quiet: 0 },
+    },
+  }),
 }));
 
 vi.mock('../../shared/auth-store.js', () => ({

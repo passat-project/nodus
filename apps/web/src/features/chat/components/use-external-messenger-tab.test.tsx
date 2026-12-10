@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   stageMessengerConversation,
   takeMessengerConversation,
+  type MessengerWorkTabId,
 } from '../../../shared/chat/messenger-nav.js';
 import { useExternalMessengerTab } from './use-external-messenger-tab.js';
 
@@ -18,7 +19,7 @@ type Active = { id: string; type: string } | undefined;
 
 afterEach(cleanup);
 
-function renderTab(active: Active, onTabChange?: (tab: 'chats' | 'tasks') => void) {
+function renderTab(active: Active, onTabChange?: (tab: MessengerWorkTabId) => void) {
   return renderHook(
     ({ current }: { current: Active }) => useExternalMessengerTab(current, onTabChange),
     { initialProps: { current: active } },
@@ -39,12 +40,12 @@ describe('useExternalMessengerTab (#719)', () => {
     expect(onTabChange).toHaveBeenCalledTimes(1);
   });
 
-  it('чат письма — тоже «Чаты задач и писем», личный/групповой — «Чаты»', () => {
+  it('чат письма — «Письма», личный/групповой — «Чаты»', () => {
     const onTabChange = vi.fn();
     stageMessengerConversation(LETTER);
     const letter = renderTab(undefined, onTabChange);
     letter.rerender({ current: { id: LETTER, type: 'letter' } });
-    expect(onTabChange).toHaveBeenLastCalledWith('tasks');
+    expect(onTabChange).toHaveBeenLastCalledWith('letters');
 
     stageMessengerConversation(DIRECT);
     const direct = renderTab(undefined, onTabChange);
@@ -77,12 +78,12 @@ describe('useExternalMessengerTab (#719)', () => {
     stageMessengerConversation(DORMANT);
     const onTabChange = vi.fn();
     const { rerender } = renderHook(
-      ({ active, handler }: { active: Active; handler?: (tab: 'chats' | 'tasks') => void }) =>
+      ({ active, handler }: { active: Active; handler?: (tab: MessengerWorkTabId) => void }) =>
         useExternalMessengerTab(active, handler),
       {
         initialProps: {
           active: { id: DORMANT, type: 'task' } as Active,
-          handler: undefined as ((tab: 'chats' | 'tasks') => void) | undefined,
+          handler: undefined as ((tab: MessengerWorkTabId) => void) | undefined,
         },
       },
     );

@@ -1,12 +1,13 @@
 import { useSortable } from '@dnd-kit/sortable';
 import { ChevronDown } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
-import { ui } from '@nodus/contracts';
+import { ui, type UnreadBuckets } from '@nodus/contracts';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@nodus/ui/components/tooltip';
 import { CountBadge } from '@nodus/ui/components/count-badge';
 import { cn } from '@nodus/ui/lib/utils';
 
 import type { NavModuleDef } from './nav-registry.js';
+import { PriorityCountBadge, hasAnyUnread } from '../../shared/chat/priority-count-badge.js';
 import { uiPx } from '../../shared/ui/ui-scale.js';
 
 /** Центр порта модуля (конец отвода). */
@@ -36,12 +37,16 @@ export function RailRowLink({
   collapsed,
   active,
   badge,
+  unread,
 }: {
   module: NavModuleDef;
   collapsed: boolean;
   active: boolean;
   badge?: number;
+  /** Приоритетный счётчик мессенджера (`important` красный / `normal` серый / `quiet` точка). */
+  unread?: UnreadBuckets;
 }) {
+  const showPriority = unread !== undefined && hasAnyUnread(unread);
   const link = (
     <Link
       to={m.to}
@@ -66,14 +71,23 @@ export function RailRowLink({
       </span>
       <span
         className={cn(
-          'ml-auto shrink-0 pr-2 font-mono text-label-sm text-muted-foreground/80 tabular-nums',
+          'ml-auto flex shrink-0 items-center pr-2 font-mono text-label-sm text-muted-foreground/80 tabular-nums',
           'transition-[max-width,opacity,padding] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]',
-          collapsed ? 'max-w-0 pr-0 opacity-0' : 'max-w-12 opacity-100',
+          collapsed ? 'max-w-0 pr-0 opacity-0' : 'max-w-14 opacity-100',
         )}
       >
-        {badge ?? ''}
+        {showPriority ? <PriorityCountBadge unread={unread} size="xs" /> : (badge ?? '')}
       </span>
-      {badge ? (
+      {showPriority ? (
+        <PriorityCountBadge
+          unread={unread}
+          size="xs"
+          className={cn(
+            'absolute top-0.5 right-0.5 transition-opacity duration-300',
+            collapsed ? 'opacity-100' : 'opacity-0',
+          )}
+        />
+      ) : badge ? (
         <CountBadge
           count={badge}
           size="xs"

@@ -5,6 +5,7 @@ import type {
   ConversationListItem,
   Paginated,
   ReadConversationResult,
+  UnreadBuckets,
 } from '@nodus/contracts';
 
 import { chatKeys } from './chat-keys.js';
@@ -68,26 +69,65 @@ function withReceipt(
   return {
     ...row,
     myLastReadSeq: Math.max(row.myLastReadSeq ?? 0, receipt.upToSeq),
-    ...(countsFor(row, receipt) ? { unreadCount: receipt.unreadCount } : {}),
+    ...(countsFor(row, receipt)
+      ? { unreadCount: receipt.unreadCount, unread: receipt.unread }
+      : {}),
   };
 }
 
-/** Сводка вкладок — точной разницей; скрытая из счётчиков snoozed-беседа не вычитается. */
+/** Вычитает покомпонентную дельту бакетов непрочитанного, не опуская ниже нуля. */
+function subtractBuckets(
+  base: UnreadBuckets,
+  before: UnreadBuckets,
+  after: UnreadBuckets,
+): UnreadBuckets {
+  return {
+    important: Math.max(0, base.important - (before.important - after.important)),
+    normal: Math.max(0, base.normal - (before.normal - after.normal)),
+    quiet: Math.max(0, base.quiet - (before.quiet - after.quiet)),
+  };
+}
+
+/** Сводка 4 вкладок и дедуплицированного `total` — точной разницей по бакетам (#456). */
 function adjustSummary(
   queryClient: QueryClient,
   before: ConversationListItem,
-  after: number,
+  after: UnreadBuckets,
 ): void {
   if (before.snoozed) return;
-  const delta = before.unreadCount - after;
-  if (delta === 0) return;
-  const entity = before.type === 'task' || before.type === 'letter';
+  const prev = before.unread;
+  const changed =
+    prev.important !== after.important ||
+    prev.normal !== after.normal ||
+    prev.quiet !== after.quiet;
+  if (!changed) return;
+  const isProjectManaged =
+    before.type === 'project_chat' ||
+    before.type === 'project_node' ||
+    (before.type === 'project_channel' && before.project != null);
+  const inChats = before.type !== 'task' && before.type !== 'letter' && !isProjectManaged;
+  const inProjects = before.project != null;
+  const inTasks = before.type === 'task';
+  const inLetters = before.type === 'letter';
+
   queryClient.setQueryData<ChatUnreadSummary>(chatKeys.unreadSummary(), (old) => {
     if (!old) return old;
-    const chats = Math.max(0, old.chats - (entity ? 0 : delta));
-    const entities = Math.max(0, old.entities - (entity ? delta : 0));
-    return { chats, entities, total: chats + entities };
+    return {
+      chats: inChats ? subtractBuckets(old.chats, prev, after) : old.chats,
+      projects: inProjects ? subtractBuckets(old.projects, prev, after) : old.projects,
+      tasks: inTasks ? subtractBuckets(old.tasks, prev, after) : old.tasks,
+      letters: inLetters ? subtractBuckets(old.letters, prev, after) : old.letters,
+      total: subtractBuckets(old.total, prev, after),
+    };
   });
+
+  if (before.project) {
+    void queryClient.invalidateQueries({ queryKey: [...chatKeys.all, 'projects'] });
+    void queryClient.invalidateQueries({ queryKey: chatKeys.projectFeed(before.project.id) });
+    void queryClient.invalidateQueries({
+      queryKey: chatKeys.projectNodesSummary(before.project.id),
+    });
+  }
 }
 
 /**
@@ -119,7 +159,7 @@ export async function applyReadReceipt(
       items.map((row) => (row.id === conversationId ? withReceipt(row, receipt) : row)),
     );
   });
-  if (counted) adjustSummary(queryClient, counted, receipt.unreadCount);
+  if (counted) adjustSummary(queryClient, counted, receipt.unread);
   else void queryClient.invalidateQueries({ queryKey: chatKeys.unreadSummary() });
 
   if (flying.length > 0) {
@@ -138,9 +178,12 @@ export async function applyReadReceipt(
  */
 export function applyOwnReadEvent(
   queryClient: QueryClient,
-  payload: Pick<ChatMessageReadPayload, 'conversationId' | 'upToSeq' | 'unreadCount' | 'lastSeq'>,
+  payload: Pick<
+    ChatMessageReadPayload,
+    'conversationId' | 'upToSeq' | 'unreadCount' | 'unread' | 'lastSeq'
+  >,
 ): boolean {
-  const { conversationId, upToSeq, unreadCount, lastSeq } = payload;
+  const { conversationId, upToSeq, unreadCount, unread, lastSeq } = payload;
   const bush = chatKeys.conversations();
   if (typeof upToSeq !== 'number') {
     void queryClient.invalidateQueries({ queryKey: bush });
@@ -189,13 +232,13 @@ export function applyOwnReadEvent(
         return {
           ...row,
           myLastReadSeq: Math.max(row.myLastReadSeq ?? 0, upToSeq),
-          ...(fresh ? { unreadCount } : {}),
+          ...(fresh ? { unreadCount, ...(unread ? { unread } : {}) } : {}),
         };
       }),
     );
   });
 
-  if (counted && unreadCount !== undefined) adjustSummary(queryClient, counted, unreadCount);
+  if (counted && unread !== undefined) adjustSummary(queryClient, counted, unread);
   else void queryClient.invalidateQueries({ queryKey: bush });
   return true;
 }

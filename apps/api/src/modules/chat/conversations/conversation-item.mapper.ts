@@ -135,6 +135,8 @@ export class ConversationItemMapper {
         // сообщение; null — активности не было.
         lastActivityAt: row.last_activity_at?.toISOString() ?? null,
         unreadCount: row.unread_count,
+        // #456 UI-пакет: заглушка — в Пакете 2 заполняется из UNREAD_BUCKETS_LATERAL.
+        unread: { important: 0, normal: row.unread_count, quiet: 0 },
         // Watermark текущего пользователя: якорь «первое непрочитанное» при
         // открытии беседы (раунд 3) — seq > myLastReadSeq.
         myLastReadSeq: Number(row.my_last_read_seq),

@@ -1,4 +1,4 @@
-import { ListTodo, Megaphone, Users } from 'lucide-react';
+import { Folder, ListTodo, Mail, Megaphone, MessageSquare, Users } from 'lucide-react';
 import type { ConversationListItem, ConversationType } from '@nodus/contracts';
 
 import { NotesGlyph } from '../ui/notes-glyph.js';
@@ -18,8 +18,11 @@ import {
  *  личные — без маркера (аватар собеседника сам по себе). */
 export const conversationTypeIcon: Partial<Record<ConversationType, typeof Megaphone>> = {
   project_channel: Megaphone,
+  project_chat: MessageSquare,
+  project_node: Folder,
   group: Users,
   task: ListTodo,
+  letter: Mail,
 };
 
 /**

@@ -1,0 +1,195 @@
+import { Bell, BellOff, Folder } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ui, type ConversationListItem, type ProjectNodeChatRef } from '@nodus/contracts';
+import { Button } from '@nodus/ui/components/button';
+import { Empty, EmptyDescription, EmptyTitle } from '@nodus/ui/components/empty';
+
+import { useProjectStructure } from '../../../../shared/api/project-structure.js';
+import { ChatComposer } from '../../../../shared/chat/chat-composer.js';
+import { ConversationPane } from '../../../../shared/chat/conversation-pane.js';
+import {
+  useFollowConversation,
+  useProjectNodeConversation,
+  useProjectNodesSummary,
+  useSendFirstNodeMessage,
+} from '../../../../shared/chat/project-space-queries.js';
+import { NodeKindTile } from '../../../../shared/ui/node-kind-icon.js';
+import { ProjectFolderChatTree } from './project-folder-chat-tree.js';
+
+/** Панель пустой папки: подсказка + композер для ленивого создания `project_node` при 1-м сообщении. */
+function LazyFolderChatPane({ projectId, node }: { projectId: string; node: ProjectNodeChatRef }) {
+  const sendFirst = useSendFirstNodeMessage(projectId, node.id);
+
+  return (
+    <div className="flex h-full min-h-0 flex-1 flex-col bg-chat-zone chat-wallpaper">
+      <div className="flex flex-1 items-center justify-center p-6">
+        <Empty>
+          <Folder className="mb-2 size-6 text-muted-foreground" strokeWidth={1.75} />
+          <EmptyTitle>{ui.chat.projectSpace.folderEmptyTitle}</EmptyTitle>
+          <EmptyDescription>{ui.chat.projectSpace.folderEmptyHint}</EmptyDescription>
+        </Empty>
+      </div>
+      <ChatComposer
+        key={`lazy-node:${projectId}:${node.id}`}
+        placeholder={ui.chat.projectSpace.folderMessagePlaceholder}
+        focusId={`lazy-node:${node.id}`}
+        attachmentsEnabled={false}
+        stickersEnabled={false}
+        pollEnabled={false}
+        urgentEnabled={false}
+        onSubmit={(payload) => {
+          const text = payload.text.trim();
+          if (!text) return;
+          sendFirst.mutate({ text, textFormat: payload.textFormat });
+        }}
+      />
+    </div>
+  );
+}
+
+/**
+ * Вкладка «Папки» пространства проекта (#456, В3):
+ * слева компактное дерево всей структуры проекта (`w-64 lg:w-72`),
+ * справа чат выбранной папки (живой `ConversationPane` с кнопкой «Следить»
+ * либо `LazyFolderChatPane`, создающий беседу при первом сообщении).
+ */
+export function ProjectFoldersTab({
+  projectId,
+  onActiveConversationChange,
+}: {
+  projectId: string;
+  onActiveConversationChange?: (conversation: ConversationListItem | null) => void;
+}) {
+  const structure = useProjectStructure(projectId);
+  const summaryQuery = useProjectNodesSummary(projectId);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+
+  const summaryByNodeId = useMemo(
+    () => new Map((summaryQuery.data?.items ?? []).map((item) => [item.nodeId, item])),
+    [summaryQuery.data],
+  );
+
+  const nodes = useMemo(() => structure.data?.nodes ?? [], [structure.data?.nodes]);
+  const kinds = useMemo(() => structure.data?.kinds ?? [], [structure.data?.kinds]);
+
+  // По умолчанию выбираем первую живую папку проекта (либо первую корневую).
+  const effectiveNodeId = useMemo(() => {
+    if (selectedNodeId && nodes.some((n) => n.id === selectedNodeId)) return selectedNodeId;
+    const firstLive = nodes.find((n) => summaryByNodeId.has(n.id));
+    return firstLive?.id ?? nodes[0]?.id ?? null;
+  }, [nodes, selectedNodeId, summaryByNodeId]);
+
+  const nodeChatQuery = useProjectNodeConversation(projectId, effectiveNodeId);
+  const conversation = nodeChatQuery.data?.conversation ?? null;
+  const nodeRef = nodeChatQuery.data?.node ?? null;
+  const followMutation = useFollowConversation(projectId);
+
+  useEffect(() => {
+    onActiveConversationChange?.(conversation);
+  }, [conversation, onActiveConversationChange]);
+
+  const selectedNode = nodes.find((n) => n.id === effectiveNodeId) ?? null;
+  const selectedKind = selectedNode ? kinds.find((k) => k.id === selectedNode.kindId) : null;
+  const isFollowing = conversation?.following ?? false;
+
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-1">
+      <div className="flex w-64 shrink-0 flex-col border-r border-border bg-card lg:w-72">
+        {structure.isLoading ? (
+          <div className="flex flex-col gap-1.5 p-2">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="h-8 animate-pulse rounded-lg bg-muted/40" />
+            ))}
+          </div>
+        ) : (
+          <ProjectFolderChatTree
+            nodes={nodes}
+            kinds={kinds}
+            summaryByNodeId={summaryByNodeId}
+            selectedNodeId={effectiveNodeId}
+            onSelectNode={setSelectedNodeId}
+          />
+        )}
+      </div>
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {selectedNode ? (
+          <>
+            <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3">
+              <div className="flex min-w-0 items-center gap-2">
+                {selectedKind ? (
+                  <NodeKindTile
+                    icon={selectedKind.icon}
+                    color={selectedKind.color}
+                    className="size-5 rounded"
+                  />
+                ) : null}
+                {selectedNode.code &&
+                !(selectedNode.displayTitle ?? selectedNode.name).startsWith(selectedNode.code) ? (
+                  <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
+                    {selectedNode.code}
+                  </span>
+                ) : null}
+                <span
+                  className="min-w-0 truncate text-sm font-medium text-foreground"
+                  title={selectedNode.displayTitle ?? selectedNode.name}
+                >
+                  {selectedNode.displayTitle ?? selectedNode.name}
+                </span>
+              </div>
+
+              {conversation ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={followMutation.isPending}
+                  title={
+                    isFollowing
+                      ? ui.chat.projectSpace.unfollowFolderHint
+                      : ui.chat.projectSpace.followFolderHint
+                  }
+                  onClick={() =>
+                    followMutation.mutate({
+                      conversationId: conversation.id,
+                      following: !isFollowing,
+                    })
+                  }
+                  className="shrink-0 text-xs text-muted-foreground"
+                >
+                  {isFollowing ? (
+                    <Bell className="size-4 text-primary" strokeWidth={1.75} />
+                  ) : (
+                    <BellOff className="size-4" strokeWidth={1.75} />
+                  )}
+                  {isFollowing
+                    ? ui.chat.projectSpace.followingFolder
+                    : ui.chat.projectSpace.followFolder}
+                </Button>
+              ) : null}
+            </div>
+
+            {conversation ? (
+              <div className="flex min-h-0 flex-1">
+                <ConversationPane
+                  conversationId={conversation.id}
+                  conversation={conversation}
+                  showAuthor
+                  composerPlaceholder={ui.chat.projectSpace.folderMessagePlaceholder}
+                />
+              </div>
+            ) : nodeRef ? (
+              <LazyFolderChatPane projectId={projectId} node={nodeRef} />
+            ) : null}
+          </>
+        ) : (
+          <div className="flex h-full items-center justify-center bg-chat-zone p-6">
+            <Empty>
+              <EmptyTitle>{ui.chat.projectSpace.foldersSelectHint}</EmptyTitle>
+            </Empty>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

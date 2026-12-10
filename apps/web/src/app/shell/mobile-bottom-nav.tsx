@@ -135,7 +135,7 @@ export function MobileBottomNav() {
       icon: MessageSquare,
       active:
         !assistantOpen && !menuOpen && (pathname === '/chat' || pathname.startsWith('/chat/')),
-      badge: chatUnread?.total ?? 0,
+      badge: (chatUnread?.total.important ?? 0) + (chatUnread?.total.normal ?? 0),
       visible: chatEnabled,
     },
   ].filter((item) => item.visible);

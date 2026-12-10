@@ -25,6 +25,7 @@ export type NotificationPriority = z.infer<typeof notificationPrioritySchema>;
 export const notificationKindSchema = z.enum([
   'urgent.message',
   'chat.direct_message',
+  'chat.group_message',
   'chat.mention',
   'chat.thread_reply',
   'chat.channel_post',

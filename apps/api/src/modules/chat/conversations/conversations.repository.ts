@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../../generated/prisma/client.js';
+import type { ChatUnreadSummary } from '@nodus/contracts';
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import {
@@ -30,11 +31,7 @@ export interface MemberRow {
 }
 
 /** Сумма непрочитанных по вкладкам (unread-summary): не пагинирована. */
-export interface UnreadSummaryRow {
-  chats: number;
-  entities: number;
-  total: number;
-}
+export type UnreadSummaryRow = ChatUnreadSummary;
 
 interface ListOpts {
   limit: number;
@@ -45,10 +42,10 @@ interface ListOpts {
    *  задач/писем `title` в БД null, поэтому поиск идёт по `task_id`/`letter_id`. */
   searchTaskIds?: string[];
   searchLetterIds?: string[];
-  /** Вкладка мессенджера (#252): chats — люди и каналы, entities — чаты
-   *  задач и писем; all — без фильтра (пикеры, пересылка); direct — только
-   *  личные (точечный поиск собеседника, не тонет в списке по активности). */
-  scope?: 'all' | 'chats' | 'entities' | 'direct';
+  /** Вкладка мессенджера (#252, #456): chats — личные, группы и непроектные каналы,
+   *  tasks — задачи, letters — письма; all — без фильтра; direct — только личные. */
+  scope?: 'all' | 'chats' | 'tasks' | 'letters' | 'direct';
+  includeClosed?: boolean;
 }
 
 /**
@@ -91,10 +88,12 @@ export class ConversationsRepository {
       searchRankExpr = searchSql.rankExpr;
       searchExtraSelect = searchSql.extraSelect;
     }
-    if (opts.scope === 'entities') {
-      conditions.push(Prisma.sql`c.type IN ('task', 'letter')`);
+    if (opts.scope === 'tasks') {
+      conditions.push(Prisma.sql`c.type = 'task'`);
+    } else if (opts.scope === 'letters') {
+      conditions.push(Prisma.sql`c.type = 'letter'`);
     } else if (opts.scope === 'chats') {
-      conditions.push(Prisma.sql`c.type NOT IN ('task', 'letter')`);
+      conditions.push(Prisma.sql`c.type NOT IN ('task', 'letter', 'project_chat', 'project_node')`);
     } else if (opts.scope === 'direct') {
       // Точечный поиск собеседника: без фильтра личный чат стоит по
       // активности и на большом аккаунте уходит за первую страницу.
@@ -146,10 +145,14 @@ export class ConversationsRepository {
    * списке (строка сообщает о новом сообщении только после снятия snooze).
    */
   async unreadSummaryForUser(userId: string): Promise<UnreadSummaryRow> {
-    const rows = await this.prisma.$queryRaw<UnreadSummaryRow[]>(Prisma.sql`
+    // #456 UI-пакет: заглушка — в Пакете 2 заменяется на UNREAD_BUCKETS_LATERAL.
+    const rows = await this.prisma.$queryRaw<
+      Array<{ chats: number; tasks: number; letters: number; total: number }>
+    >(Prisma.sql`
       SELECT
-        COALESCE(SUM(u.unread) FILTER (WHERE c.type NOT IN ('task', 'letter')), 0)::int AS chats,
-        COALESCE(SUM(u.unread) FILTER (WHERE c.type IN ('task', 'letter')), 0)::int AS entities,
+        COALESCE(SUM(u.unread) FILTER (WHERE c.type NOT IN ('task', 'letter', 'project_chat', 'project_node')), 0)::int AS chats,
+        COALESCE(SUM(u.unread) FILTER (WHERE c.type = 'task'), 0)::int AS tasks,
+        COALESCE(SUM(u.unread) FILTER (WHERE c.type = 'letter'), 0)::int AS letters,
         COALESCE(SUM(u.unread), 0)::int AS total
       FROM conversation_members cm
       JOIN conversations c ON c.id = cm.conversation_id
@@ -158,7 +161,15 @@ export class ConversationsRepository {
         AND cm.hidden = false
         AND cm.snoozed = false
     `);
-    return rows[0] ?? { chats: 0, entities: 0, total: 0 };
+    const row = rows[0] ?? { chats: 0, tasks: 0, letters: 0, total: 0 };
+    const bucket = (normal: number) => ({ important: 0, normal, quiet: 0 });
+    return {
+      chats: bucket(row.chats),
+      projects: bucket(0),
+      tasks: bucket(row.tasks),
+      letters: bucket(row.letters),
+      total: bucket(row.total),
+    };
   }
 
   /** Одна беседа в форме строки списка (ответ PATCH/создания; null — не член). */

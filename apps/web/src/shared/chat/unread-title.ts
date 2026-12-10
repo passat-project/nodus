@@ -33,7 +33,8 @@ export function useUnreadTitle(): void {
 
   useEffect(() => {
     const attention = summary?.attention ?? 0;
-    const chatTotal = unread?.total ?? 0;
+    // Тихие непрочитанные (`quiet`) не мигают в заголовке вкладки и панели задач (#456, В1).
+    const chatTotal = (unread?.total.important ?? 0) + (unread?.total.normal ?? 0);
     const total = attention > 0 ? attention : chatTotal;
     document.title = total > 0 ? `(${total}) ${BASE_TITLE}` : BASE_TITLE;
     // Десктоп-оболочка (#254): тот же счётчик — бейдж панели задач.

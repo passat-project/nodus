@@ -5,6 +5,7 @@ import { StructureTab } from '../structure/components/structure-tab.js';
 import type { ProjectTabId } from '../lib/project-tabs.js';
 import { ProjectAboutPanel } from './project-about-panel.js';
 import { ProjectChannelTab } from './project-channel-tab.js';
+import { ProjectGeneralChatTab } from './project-general-chat-tab.js';
 import { ProjectHistoryTab } from './project-history-tab.js';
 import { ProjectMembersTab } from './project-members-tab.js';
 import { ProjectTasksTab } from './project-tasks-tab.js';
@@ -14,11 +15,13 @@ export function ProjectBuiltinTab({
   tabId,
   project,
   conversationId,
+  chatConversationId,
   renderKbTab,
 }: {
   tabId: ProjectTabId;
   project: ProjectDetail;
   conversationId: string | null;
+  chatConversationId: string | null;
   renderKbTab?: (projectId: string) => ReactNode;
 }) {
   switch (tabId as ProjectTabId) {
@@ -36,6 +39,8 @@ export function ProjectBuiltinTab({
       return <ProjectAboutPanel project={project} />;
     case 'kb':
       return renderKbTab ? renderKbTab(project.id) : null;
+    case 'chat':
+      return <ProjectGeneralChatTab project={project} conversationId={chatConversationId} />;
     case 'channel':
       return <ProjectChannelTab project={project} conversationId={conversationId} />;
     case 'members':

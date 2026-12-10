@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import type { ConversationListItem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { EMPTY_UNREAD_BUCKETS, ui, type ConversationListItem } from '@nodus/contracts';
 import { renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -44,6 +43,7 @@ function makeDirect(peerId: string = PEER): ConversationListItem {
     lastMessage: null,
     lastActivityAt: null,
     unreadCount: 0,
+    unread: EMPTY_UNREAD_BUCKETS,
     myLastReadSeq: 0,
     pinned: false,
     muted: false,

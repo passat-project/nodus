@@ -11,6 +11,8 @@ import { withoutPatronymic } from '../lib/format.js';
 const SHARED_TYPES: ReadonlySet<ConversationType> = new Set([
   'group',
   'project_channel',
+  'project_chat',
+  'project_node',
   'task',
   'letter',
 ]);

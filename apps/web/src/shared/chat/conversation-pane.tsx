@@ -7,7 +7,9 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from '@nodus/ui/components/message-scroller';
+import { Button } from '@nodus/ui/components/button';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
+import { toast } from 'sonner';
 import { MessageGroup } from '@nodus/ui/components/message';
 import type { ConversationListItem } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
@@ -15,6 +17,7 @@ import { cn } from '@nodus/ui/lib/utils';
 import { ApiError } from '../api-client.js';
 import { useAuthStore } from '../auth-store.js';
 import { useConversationMessages, useConversations } from './chat-queries.js';
+import { useConversationById, useJoinConversation } from './project-space-queries.js';
 import { ChatComposer } from './chat-composer.js';
 import { addFiles } from './composer-files.js';
 import { ConversationOpen, FeedSkeleton, feedPositionScope } from './conversation-open.js';
@@ -131,8 +134,9 @@ function ConversationBody({
   composerClassName?: string;
 }) {
   const listQuery = useConversations();
-  const conversation =
-    listQuery.data?.items.find((c) => c.id === conversationId) ?? fallback ?? null;
+  const fromList = listQuery.data?.items.find((c) => c.id === conversationId) ?? null;
+  const byIdQuery = useConversationById(conversationId, !fallback && !fromList);
+  const conversation = fromList ?? fallback ?? byIdQuery.data ?? null;
 
   // Гейт открытия (раунд 4): решение об якоре требует myLastReadSeq — до
   // разрешения списка лента стоит на скелетоне и НЕ открывается в низ.
@@ -323,9 +327,11 @@ function ConversationFeed({
   // IO по строкам, root=скроллер (механика — use-viewport-read.ts); тот же
   // «видел до» двигает локальный знак для границы непрочитанных (#845).
   // Окно переставилось — строки новые, наблюдение начинается заново.
+  const joinMutation = useJoinConversation(conversation?.project?.id);
   useFeedViewportRead(conversationId, viewportRef, items, {
     onSeen: markSeen,
     observeKey: `${feedWindow.range.start}:${feedWindow.range.end}`,
+    enabled: !conversation?.readOnly,
   });
   // Место чтения (#1135): пишется, когда ленту не ведёт якорь открытия.
   useFeedPositionMemory({
@@ -456,18 +462,40 @@ function ConversationFeed({
       </FeedDropzone>
       {/* key по conversationId: автофокус композера при входе/смене беседы
         (черновик при этом живёт в stores — не теряется, #87). */}
-      <ChatComposer
-        key={conversationId}
-        placeholder={composerPlaceholder}
-        focusId={scope}
-        conversationId={conversationId}
-        attachmentsEnabled
-        onEditLast={handleEditLast}
-        selection={selectionComposerProps(conversationId, selection)}
-        disabledPlaceholder={conversation?.readOnly ? ui.chat.readOnlyChat : null}
-        onSubmit={handleSubmit}
-        className={composerClassName}
-      />
+      {conversation?.readOnly && conversation.canJoin ? (
+        <div className="flex min-h-16 shrink-0 items-center justify-between gap-3 border-t border-border bg-card px-4">
+          <p className="text-sm text-muted-foreground">
+            {ui.chat.projectSpace.readOnlyProjectHint}
+          </p>
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            disabled={joinMutation.isPending}
+            onClick={() => {
+              joinMutation.mutate(conversationId, {
+                onSuccess: () => toast.success(ui.chat.projectSpace.joinedDiscussionToast),
+                onError: () => toast.error(ui.chat.projectSpace.joinDiscussionError),
+              });
+            }}
+          >
+            {ui.chat.projectSpace.joinDiscussionFull}
+          </Button>
+        </div>
+      ) : (
+        <ChatComposer
+          key={conversationId}
+          placeholder={composerPlaceholder}
+          focusId={scope}
+          conversationId={conversationId}
+          attachmentsEnabled
+          onEditLast={handleEditLast}
+          selection={selectionComposerProps(conversationId, selection)}
+          disabledPlaceholder={conversation?.readOnly ? ui.chat.readOnlyChat : null}
+          onSubmit={handleSubmit}
+          className={composerClassName}
+        />
+      )}
     </>
   );
 }

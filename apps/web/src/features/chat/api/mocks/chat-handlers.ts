@@ -1,5 +1,12 @@
-import type { ConversationListItem } from '@nodus/contracts';
-import { ErrorCode, saveConversationDraftBodySchema } from '@nodus/contracts';
+import {
+  EMPTY_UNREAD_BUCKETS,
+  ErrorCode,
+  addUnreadBuckets,
+  saveConversationDraftBodySchema,
+  totalUnreadBuckets,
+  type ConversationListItem,
+  type UnreadBuckets,
+} from '@nodus/contracts';
 
 import { http, HttpResponse } from 'msw';
 
@@ -15,6 +22,7 @@ import { classifyConversationSearchMatch } from './conversation-search-mock.js';
 import { favoriteHandlers } from './favorite-handlers.js';
 import { letterConversationHandlers } from './letter-conversation-handlers.js';
 import { projectConversationHandlers } from './project-conversation-handlers.js';
+import { projectSpaceHandlers } from './project-space-handlers.js';
 import { vaultHandlers } from './vault-handlers.js';
 import { stickerHandlers } from './sticker-handlers.js';
 import { hiddenConversations } from './chat-mock-state.js';
@@ -26,27 +34,46 @@ const conversationHandlers = [
   http.get('/api/v1/chat/urgent/policy', () =>
     HttpResponse.json({ remaining: 3, limit: 3, resetAt: null, groupMax: 20 }),
   ),
-  /** Вкладки мессенджера (#252): scope=chats — люди и каналы, entities —
-   *  чаты задач и писем, direct — только личные, без параметра — всё
-   *  (пикеры, гейт ленты). Поиск (#956) — серверный: подстрока по названию,
-   *  участникам, названию/номеру задачи или письма (паритет с API). */
+  /** Вкладки мессенджера (#252, #456): scope=chats (личные, группы и
+   *  непроектные каналы), tasks, letters, direct, all. Завершённые сущности
+   *  автоскрываются при 0 непрочитанных, если не включён includeClosed/поиск. */
   http.get('/api/v1/chat/conversations', ({ request }) => {
     const params = new URL(request.url).searchParams;
     const scope = params.get('scope') ?? 'all';
     const search = params.get('search') ?? '';
+    const includeClosed = params.get('includeClosed') === 'true';
     const trimmedSearch = search.trim();
     const viewerId = getMockActor().id;
-    const entity = (c: ConversationListItem) => c.type === 'task' || c.type === 'letter';
-    const direct = (c: ConversationListItem) => c.type === 'direct';
-    // Скрытые — только в поиске, с флагом (паритет с сервером, #1092).
-    // В поиске (#1196) каждой строке выставляется `searchMatch` ('direct' выше 'member').
+    const isTask = (c: ConversationListItem) => c.type === 'task';
+    const isLetter = (c: ConversationListItem) => c.type === 'letter';
+    const isDirect = (c: ConversationListItem) => c.type === 'direct';
+    const isProjectManaged = (c: ConversationListItem) =>
+      c.type === 'project_chat' ||
+      c.type === 'project_node' ||
+      (c.type === 'project_channel' && c.project !== null);
     const matched: ConversationListItem[] = [];
     for (const c of demoConversations) {
+      if (c.readOnly) continue;
       if (trimmedSearch === '' && hiddenConversations.has(c.id)) continue;
       const inScope =
         scope === 'all' ||
-        (scope === 'entities' ? entity(c) : scope === 'direct' ? direct(c) : !entity(c));
+        (scope === 'tasks'
+          ? isTask(c)
+          : scope === 'letters'
+            ? isLetter(c)
+            : scope === 'direct'
+              ? isDirect(c)
+              : !isTask(c) && !isLetter(c) && !isProjectManaged(c));
       if (!inScope) continue;
+      if (
+        trimmedSearch === '' &&
+        !includeClosed &&
+        (scope === 'tasks' || scope === 'letters') &&
+        c.entityClosed &&
+        totalUnreadBuckets(c.unread) === 0
+      ) {
+        continue;
+      }
       const match =
         trimmedSearch === '' ? null : classifyConversationSearchMatch(c, trimmedSearch, viewerId);
       if (trimmedSearch !== '' && match === null) continue;
@@ -70,17 +97,25 @@ const conversationHandlers = [
     });
   }),
 
-  /** Сводка непрочитанных по вкладкам (#409): та же семантика, что у
-   *  серверного unread-summary — сумма unreadCount по всем видимым беседам,
-   *  скрытые и «посмотреть позже» не входят. */
+  /** Сводка непрочитанных по 4 вкладкам + дедуплицированный `total` для рейки (#456, В1). */
   http.get('/api/v1/chat/conversations/unread-summary', () => {
-    const visible = demoConversations.filter((c) => !hiddenConversations.has(c.id) && !c.snoozed);
-    const entity = (c: ConversationListItem) => c.type === 'task' || c.type === 'letter';
-    const sum = (items: ConversationListItem[]) =>
-      items.reduce((total, c) => total + c.unreadCount, 0);
-    const chats = sum(visible.filter((c) => !entity(c)));
-    const entities = sum(visible.filter(entity));
-    return HttpResponse.json({ chats, entities, total: chats + entities });
+    const visible = demoConversations.filter(
+      (c) => !c.readOnly && !hiddenConversations.has(c.id) && !c.snoozed,
+    );
+    const sum = (items: ConversationListItem[]): UnreadBuckets =>
+      items.reduce((acc, c) => addUnreadBuckets(acc, c.unread), { ...EMPTY_UNREAD_BUCKETS });
+    const isProjectManaged = (c: ConversationListItem) =>
+      c.type === 'project_chat' ||
+      c.type === 'project_node' ||
+      (c.type === 'project_channel' && c.project !== null);
+    const chats = sum(
+      visible.filter((c) => c.type !== 'task' && c.type !== 'letter' && !isProjectManaged(c)),
+    );
+    const projects = sum(visible.filter((c) => c.project !== null));
+    const tasks = sum(visible.filter((c) => c.type === 'task'));
+    const letters = sum(visible.filter((c) => c.type === 'letter'));
+    const total = sum(visible);
+    return HttpResponse.json({ chats, projects, tasks, letters, total });
   }),
 
   /** Чат задачи (#252): find-or-create беседы `type='task'` по задаче;
@@ -123,6 +158,7 @@ const conversationHandlers = [
       lastMessage: null,
       lastActivityAt: null,
       unreadCount: 0,
+      unread: { ...EMPTY_UNREAD_BUCKETS },
       myLastReadSeq: 0,
       pinned: false,
       muted: false,
@@ -176,6 +212,7 @@ const conversationHandlers = [
       lastMessage: null,
       lastActivityAt: null,
       unreadCount: 0,
+      unread: { ...EMPTY_UNREAD_BUCKETS },
       myLastReadSeq: 0,
       pinned: false,
       muted: false,
@@ -223,6 +260,7 @@ export const chatHandlers = [
   ...letterConversationHandlers,
   ...projectConversationHandlers,
   ...conversationHandlers,
+  ...projectSpaceHandlers,
   ...chatMessageHandlers,
   ...conversationMutationHandlers,
   ...chatMutationHandlers,

@@ -126,17 +126,26 @@ export function useChatUnreadSummary() {
  *  не вытесняют людей из первой страницы общего списка). Серверный поиск
  *  (#956): `search` ищет по названию беседы, участникам и названию/номеру
  *  задачи/письма (порты владельцев) — не только по загруженным 50 строкам. */
-export function useScopedConversations(scope: ConversationScope, search?: string) {
+export function useScopedConversations(
+  scope: ConversationScope,
+  search?: string,
+  includeClosed = false,
+) {
   const qc = useQueryClient();
   const socketConnected = useSocketStatusStore((s) => s.connected);
   const query = search?.trim() ?? '';
-  const key = chatKeys.scoped(scope, query || undefined);
+  const key = chatKeys.scoped(scope, query || undefined, includeClosed);
   return useInfiniteQuery({
     queryKey: key,
     queryFn: ({ pageParam }) => {
       const q = query ? `&search=${encodeURIComponent(query)}&limit=100` : '';
+      const closed = includeClosed ? '&includeClosed=true' : '';
       const cursor = pageParam ? `&cursor=${pageParam}` : '';
-      return fetchSafeConversationPage(qc, key, `/chat/conversations?scope=${scope}${q}${cursor}`);
+      return fetchSafeConversationPage(
+        qc,
+        key,
+        `/chat/conversations?scope=${scope}${q}${closed}${cursor}`,
+      );
     },
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,

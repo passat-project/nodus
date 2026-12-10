@@ -3,7 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationListItem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { EMPTY_UNREAD_BUCKETS, ui } from '@nodus/contracts';
 
 vi.mock('./conversation-menu.js', () => ({
   ConversationMenu: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -41,6 +41,7 @@ function makeConv(overrides: Partial<ConversationListItem> = {}): ConversationLi
     lastMessage: null,
     lastActivityAt: '2026-12-01T10:00:00.000Z',
     unreadCount: 0,
+    unread: EMPTY_UNREAD_BUCKETS,
     myLastReadSeq: 0,
     pinned: false,
     muted: false,
