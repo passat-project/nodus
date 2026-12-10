@@ -156,6 +156,10 @@ export function KanbanCardMoreMenu({
   const entries = data ? buildMenuEntries(data.transitions, data.actions, primary) : [];
   const firstRareIndex = entries.findIndex((entry) => entry.rare);
 
+  const press = primary.kind === 'press' ? primary.press : undefined;
+  const isMyPressed = Boolean(press && !press.canSubmit && press.myState === 'pressed');
+  const isMutedTone = primary.blocked || Boolean(press && !press.canSubmit && !isMyPressed);
+
   return (
     <DropdownMenu open={open} onOpenChange={handleOpenChange}>
       <DropdownMenuTrigger
@@ -169,9 +173,11 @@ export function KanbanCardMoreMenu({
         onClick={(e) => e.stopPropagation()}
         className={cn(
           'group/split flex h-full w-[1.8rem] shrink-0 items-center justify-center rounded-r-md p-0 transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring/40',
-          primary.blocked
+          isMutedTone
             ? 'border border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted/70 hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground'
-            : 'border-l border-primary/20 bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground data-[state=open]:bg-primary data-[state=open]:text-primary-foreground',
+            : isMyPressed
+              ? 'border border-success/35 bg-success-soft/50 text-success hover:bg-success-soft data-[state=open]:bg-success-soft'
+              : 'border-l border-primary/20 bg-primary/12 text-primary hover:bg-primary hover:text-primary-foreground data-[state=open]:bg-primary data-[state=open]:text-primary-foreground',
           disabled && 'opacity-60',
         )}
       >

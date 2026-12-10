@@ -2,6 +2,7 @@ import type {
   DeciderSource,
   FormLock,
   NumberHostKind,
+  PressEntryState,
   ProjectRole,
   TransitionFormInput,
   WorkflowActorRole,
@@ -62,6 +63,16 @@ export interface WorkflowGateFacts {
   >;
 }
 
+/** Компактная сводка открытого раунда коллективной кнопки текущей стадии (#1360). */
+export interface WorkflowActivePress {
+  transitionId: string;
+  transitionName: string;
+  pressed: number;
+  total: number;
+  canSubmit: boolean;
+  myState: PressEntryState | null;
+}
+
 /** Кто актор относительно сущности и что ему можно в маршруте. */
 export interface WorkflowActorSubject {
   /** Маршрут, по которому сущность идёт сейчас. */
@@ -93,6 +104,9 @@ export interface WorkflowActorSubject {
    *  показывается независимо от условий «кто» — источник сбора сам определяет
    *  участников; выполнить её напрямую движок не даст (pressCompletion). */
   pressTransitionIds?: ReadonlySet<string>;
+  /** Сводка открытого раунда коллективной кнопки текущей стадии (#1360):
+   *  прогресс и состояние текущего пользователя для карточки канбана. */
+  activePress?: WorkflowActivePress;
   /** Роли актора в проекте записи (#635): политика обхода проверок «руководство
    *  проекта» (руководитель/помощники) и «роль в проекте». Запись без проекта
    *  (или модуль проектов выключен) — пусто/нет. */

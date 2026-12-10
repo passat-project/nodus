@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 
 import { api } from '../../../shared/api-client.js';
 import { markFreshFromMutation } from '../../../shared/api/fresh-from-mutation.js';
+import { invalidateNow } from '../../../shared/api/task-invalidate.js';
 import { tasksKeys } from '../../../shared/api/tasks-keys.js';
 import { transitionErrorText } from '../../../shared/tasks/transition-error.js';
 import { toastStepFailure } from '../../../shared/workflow/step-failure.js';
@@ -34,9 +35,11 @@ function patchPress(
   markFreshFromMutation(taskId);
   queryClient.setQueryData(tasksKeys.detail(taskId), result.task);
   queryClient.setQueryData(tasksKeys.transitions(taskId), result.transitions);
-  for (const key of [tasksKeys.listPages(), tasksKeys.kanbanAll()]) {
-    void queryClient.invalidateQueries({ queryKey: key, refetchType: 'none' });
-  }
+  queryClient.removeQueries({ queryKey: ['tasks', 'card-more-actions', taskId] });
+  void queryClient.invalidateQueries({ queryKey: tasksKeys.listPages(), refetchType: 'none' });
+  // Обновляем активный канбан сразу (с отметкой recently, чтобы эхо WS не дублировало запрос):
+  // после сдачи/отзыва отметки в слайдере карточка на доске мгновенно обновит кольцо прогресса (#1360).
+  void invalidateNow(queryClient, tasksKeys.kanbanAll());
 }
 
 export function useSubmitPress(taskId: string) {

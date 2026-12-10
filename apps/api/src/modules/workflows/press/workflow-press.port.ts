@@ -11,6 +11,14 @@ import type {
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import type { WorkflowActor } from '../../../core/ports/workflow-entity.port.js';
 import type { PressCategory } from '../../../core/ports/workflow-press-host.port.js';
+import type { OpenRoundSummary } from './press-submittable.js';
+
+/** Состояние открытого раунда в батч-чтении для страницы записей (#PERF-01, #1360). */
+export interface OpenRoundBatchState {
+  hasOpenRound: boolean;
+  submittableTransitionIds: Set<string>;
+  openRound?: OpenRoundSummary | null;
+}
 
 /**
  * Цикл сбора отметок «Кнопку жмут несколько» (#434, #463) для модулей-
@@ -106,7 +114,7 @@ export interface WorkflowPress {
     category: PressCategory,
     recordIds: readonly string[],
     actorId: string,
-  ): Promise<Map<string, { hasOpenRound: boolean; submittableTransitionIds: Set<string> }>>;
+  ): Promise<Map<string, OpenRoundBatchState>>;
 
   /** Раунд текущей стадии для карточки (после кворума — последний). */
   viewForRecord(

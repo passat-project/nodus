@@ -2,6 +2,7 @@ import type { ProcessCategory, WorkflowAction, WorkflowTransition } from '@nodus
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import type {
+  WorkflowActivePress,
   WorkflowActor,
   WorkflowActorSubject,
 } from '../../../../core/ports/workflow-entity.port.js';
@@ -21,6 +22,8 @@ export interface AvailableBundle {
   transitions: WorkflowTransition[];
   actions: WorkflowAction[];
   pressTransitionIds: ReadonlySet<string>;
+  /** Сводка открытого раунда коллективной кнопки текущей стадии (#1360). */
+  activePress?: WorkflowActivePress | null;
 }
 
 /** Зависимости расчёта доступных кнопок маршрута (одиночного и батчевого, PERF-01). */
@@ -149,6 +152,7 @@ export async function computeAvailableBundleBatch(
       transitions,
       actions,
       pressTransitionIds: subject.pressTransitionIds ?? new Set<string>(),
+      ...(subject.activePress ? { activePress: subject.activePress } : {}),
     });
   }
   return out;

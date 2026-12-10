@@ -8,7 +8,10 @@ import type {
 import type { ChatMessageAccess } from '../../chat/message-access.port.js';
 import type { CustomFieldRegistry } from '../../custom-fields/ports/custom-field-registry.port.js';
 import type { ProjectReader } from '../../projects/ports/project-reader.port.js';
-import type { WorkflowPress } from '../../workflows/press/workflow-press.port.js';
+import type {
+  OpenRoundBatchState,
+  WorkflowPress,
+} from '../../workflows/press/workflow-press.port.js';
 import { actorRoles } from '../access/task-access.js';
 import type { TaskDeciders } from '../access/task-deciders.service.js';
 import type { TaskFactsRepository } from '../tasks/task-facts.repository.js';
@@ -56,10 +59,7 @@ export async function buildTaskSubjectsBatch(
       : Promise.resolve<Record<string, ProjectRole[]>>({}),
     deps.press.openRoundStatesBatch
       ? deps.press.openRoundStatesBatch(tx, 'task', loadedIds, actor.id)
-      : Promise.resolve<Map<
-          string,
-          { hasOpenRound: boolean; submittableTransitionIds: Set<string> }
-        > | null>(null),
+      : Promise.resolve<Map<string, OpenRoundBatchState> | null>(null),
     Promise.all(
       typeIds.map(async (typeId) => {
         const defs = await deps.customFields.definitions(
@@ -115,10 +115,11 @@ export async function buildTaskSubjectsBatch(
       actor.id,
     );
 
-    const pressState = pressStatesByTask
+    const pressState: OpenRoundBatchState = pressStatesByTask
       ? (pressStatesByTask.get(task.id) ?? {
           hasOpenRound: false,
           submittableTransitionIds: new Set<string>(),
+          openRound: null,
         })
       : {
           hasOpenRound: await deps.press.hasOpenRound(tx, 'task', task.id),
@@ -128,7 +129,24 @@ export async function buildTaskSubjectsBatch(
             task.id,
             actor.id,
           ),
+          openRound: null,
         };
+    // Раунд на паузе («Отложена») сохранён в БД для возврата, но к текущей стадии не относится (#1360).
+    const activePress =
+      pressState.openRound && pressState.openRound.stageId === task.stageId
+        ? {
+            transitionId: pressState.openRound.transitionId,
+            transitionName: pressState.openRound.transitionName,
+            pressed: pressState.openRound.pressed,
+            total: pressState.openRound.total,
+            canSubmit: pressState.openRound.canSubmit,
+            myState: pressState.openRound.myState,
+          }
+        : undefined;
+    const stagePressIds =
+      pressState.openRound && pressState.openRound.stageId !== task.stageId
+        ? new Set<string>()
+        : pressState.submittableTransitionIds;
 
     result.set(task.id, {
       workflowId: task.workflowId,
@@ -144,9 +162,8 @@ export async function buildTaskSubjectsBatch(
             vacantDeciderTransitionIds: deciderContext.vacantTransitionIds,
           }
         : {}),
-      ...(pressState.submittableTransitionIds.size > 0
-        ? { pressTransitionIds: pressState.submittableTransitionIds }
-        : {}),
+      ...(stagePressIds.size > 0 ? { pressTransitionIds: stagePressIds } : {}),
+      ...(activePress ? { activePress } : {}),
       pressRoundExists: pressState.hasOpenRound,
       projectRoles,
       facts: {

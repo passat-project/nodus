@@ -15,9 +15,9 @@ import { PressAdminService } from './press-admin.service.js';
 import { PressRepository } from './press.repository.js';
 import { PressRosterService } from './press-roster.service.js';
 import { PressRoundsService } from './press-rounds.service.js';
-import { submittableIdsOfRound } from './press-submittable.js';
+import { openRoundSummaryOf, submittableIdsOfRound } from './press-submittable.js';
 import { PressService } from './press.service.js';
-import type { PressStageState, WorkflowPress } from './workflow-press.port.js';
+import type { OpenRoundBatchState, PressStageState, WorkflowPress } from './workflow-press.port.js';
 
 /**
  * Реализация порта `WORKFLOW_PRESS` (#463): модули-владельцы записей получают
@@ -110,17 +110,15 @@ export class WorkflowPressProvider implements WorkflowPress {
     category: PressCategory,
     recordIds: readonly string[],
     actorId: string,
-  ): Promise<Map<string, { hasOpenRound: boolean; submittableTransitionIds: Set<string> }>> {
-    const result = new Map<
-      string,
-      { hasOpenRound: boolean; submittableTransitionIds: Set<string> }
-    >();
+  ): Promise<Map<string, OpenRoundBatchState>> {
+    const result = new Map<string, OpenRoundBatchState>();
     if (recordIds.length === 0) return result;
     const rounds = await this.repo.findOpenRoundsBatch(tx, category, recordIds);
     for (const round of rounds) {
       result.set(round.entityId, {
         hasOpenRound: true,
         submittableTransitionIds: submittableIdsOfRound(round, actorId),
+        openRound: openRoundSummaryOf(round, actorId),
       });
     }
     return result;

@@ -136,4 +136,41 @@ describe('KanbanCardMoreMenu (#438)', () => {
       transition: TRANSITIONS[1],
     });
   });
+
+  it('стрелочка split-кнопки согласует тон с состоянием press (вы нажали / ожидание) (#1360)', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const pressedPrimary: TaskPrimaryAction = {
+      ...PRIMARY,
+      kind: 'press',
+      press: { pressed: 1, total: 3, canSubmit: false, myState: 'pressed' },
+    };
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <KanbanCardMoreMenu taskId="task-1" primary={pressedPrimary} onSelect={vi.fn()} />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    const trigger = screen.getByRole('button', { name: ui.tasks.moreActions });
+    expect(trigger.className).toContain('text-success');
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <KanbanCardMoreMenu
+            taskId="task-1"
+            primary={{
+              ...PRIMARY,
+              kind: 'press',
+              press: { pressed: 1, total: 3, canSubmit: false, myState: null },
+            }}
+            onSelect={vi.fn()}
+          />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('button', { name: ui.tasks.moreActions }).className).toContain(
+      'text-muted-foreground',
+    );
+  });
 });

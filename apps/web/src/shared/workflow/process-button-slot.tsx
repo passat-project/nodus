@@ -1,4 +1,4 @@
-﻿import { Fragment, useState, type ReactNode } from 'react';
+﻿import { Fragment, useRef, useState, type ReactNode } from 'react';
 import { ChevronUp, CircleSlash, Loader2 } from 'lucide-react';
 import { ui } from '@nodus/contracts';
 import {
@@ -12,6 +12,9 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useIsMobile } from '../lib/use-mobile.js';
 import { AdaptiveSheet } from '../ui/adaptive-sheet.js';
+import { MobileSlotSheetRow } from './process-slot-mobile-row.js';
+
+export { MobileSlotSheetRow };
 
 /** Одна кнопка слота панели: переход или действие без смены статуса. */
 export interface ProcessSlotItem {
@@ -63,6 +66,20 @@ export function ProcessButtonSlot({
 }) {
   const isMobile = useIsMobile();
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const groupRef = useRef<HTMLDivElement>(null);
+  // Ширина меню синхронизируется с полной шириной split-кнопки (как на канбане, #1360),
+  // чтобы поповер не торчал влево с пустым полем справа, сохраняя высоту кнопок h-9.
+  const [menuWidth, setMenuWidth] = useState<number | undefined>(undefined);
+
+  const handleMenuOpenChange = (nextOpen: boolean) => {
+    if (nextOpen && groupRef.current) {
+      const width = Math.round(groupRef.current.getBoundingClientRect().width);
+      if (width > 0) setMenuWidth(width);
+    }
+    setMenuOpen(nextOpen);
+  };
+
   const ordered = [...items.filter((item) => !item.rare), ...items.filter((item) => item.rare)];
   if (ordered.length === 0) return null;
   const [first, ...rest] = ordered;
@@ -109,8 +126,9 @@ export function ProcessButtonSlot({
   }
 
   return (
-    <DropdownMenu>
+    <DropdownMenu open={menuOpen} onOpenChange={handleMenuOpenChange}>
       <div
+        ref={groupRef}
         className={cn(
           'inline-flex items-stretch rounded-md',
           !first.pressNode && (main ? 'bg-primary' : 'bg-muted/50'),
@@ -139,13 +157,31 @@ export function ProcessButtonSlot({
           />
         </DropdownMenuTrigger>
       </div>
-      <DropdownMenuContent align="end" side="top" className={PROCESS_SLOT_MENU_CLASS}>
-        {rest.map((item, index) => (
-          <Fragment key={item.id}>
-            {index === firstRareIndex && firstRareIndex > 0 ? <DropdownMenuSeparator /> : null}
-            <ProcessSlotRow item={item} />
-          </Fragment>
-        ))}
+      <DropdownMenuContent
+        align="end"
+        side="top"
+        sideOffset={4}
+        style={{
+          ...(menuWidth ? { minWidth: `${menuWidth}px` } : {}),
+          borderRadius: 'var(--radius-md)',
+        }}
+        className={cn(PROCESS_SPLIT_MENU_CLASS, !menuWidth && 'min-w-36')}
+      >
+        <div className="flex flex-col">
+          {rest.map((item, index) => {
+            const isRareBoundary = index === firstRareIndex && firstRareIndex > 0;
+            return (
+              <Fragment key={item.id}>
+                {isRareBoundary ? (
+                  <DropdownMenuSeparator className="mx-0 my-0 bg-border/80" />
+                ) : index > 0 ? (
+                  <DropdownMenuSeparator className="mx-0 my-0 bg-border/40" />
+                ) : null}
+                <ProcessSlotRow item={item} />
+              </Fragment>
+            );
+          })}
+        </div>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -194,17 +230,21 @@ function SlotButton({
   );
 }
 
-/** Единый класс поповера для всех слотов панели процессов (сплит-кнопка и молния действий). */
-export const PROCESS_SLOT_MENU_CLASS = 'w-auto! max-w-[22rem] min-w-44';
+/** Базовый класс выпадающего меню split-кнопки (ширина задаётся по группе, без p-1 и rounded-xl, #1360). */
+const PROCESS_SPLIT_MENU_CLASS =
+  'w-auto! min-w-0 max-w-[22rem] overflow-hidden rounded-md border border-border/80 bg-popover p-0 shadow-md ring-0';
 
-/** Строка списка слота: имя, причина блокировки текстом, маркер. */
+/** Единый класс поповера для одиночных триггеров панели процессов (молния действий в диалоге маршрута). */
+export const PROCESS_SLOT_MENU_CLASS = `${PROCESS_SPLIT_MENU_CLASS} min-w-44`;
+
+/** Строка списка слота: высота совпадает с кнопкой панели (h-9 с учётом 2px рамки поповера, #1360). */
 export function ProcessSlotRow({ item }: { item: ProcessSlotItem }) {
   const reasons = item.blocked && item.blockedText ? item.blockedText : null;
   return (
     <DropdownMenuItem
       data-blocked={item.blocked || undefined}
       data-slot-row-id={item.id}
-      className="h-auto min-h-9 items-center gap-2 px-2 py-1.5"
+      className="h-auto min-h-[calc(2.25rem-2px)] w-full cursor-pointer items-center gap-2 rounded-none px-3 py-1.5 text-sm font-medium transition-colors"
       title={reasons ?? item.title ?? item.name}
       onSelect={item.onSelect}
       onMouseEnter={() => item.onHoverChange?.(true)}
@@ -230,49 +270,6 @@ export function ProcessSlotRow({ item }: { item: ProcessSlotItem }) {
         </span>
       ) : null}
     </DropdownMenuItem>
-  );
-}
-
-/** Строка мобильной шторки действий слота процесса (#1283). */
-export function MobileSlotSheetRow({
-  item,
-  onClose,
-}: {
-  item: ProcessSlotItem;
-  onClose: () => void;
-}) {
-  const reasons = item.blocked && item.blockedText ? item.blockedText : null;
-  return (
-    <button
-      type="button"
-      data-blocked={item.blocked || undefined}
-      data-slot-row-id={item.id}
-      onClick={() => {
-        onClose();
-        item.onSelect();
-      }}
-      className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-medium text-foreground transition-colors active:bg-accent"
-    >
-      {item.running ? (
-        <Loader2
-          className="size-4 shrink-0 animate-spin text-muted-foreground"
-          strokeWidth={1.75}
-        />
-      ) : (
-        <span className="shrink-0 text-muted-foreground">{item.icon}</span>
-      )}
-      <span className="min-w-0 flex-1">
-        <span className={cn('block truncate', item.blocked && 'text-muted-foreground')}>
-          {item.name}
-        </span>
-        {reasons ? (
-          <span className="mt-0.5 flex items-center gap-1 text-xs font-normal text-muted-foreground">
-            <CircleSlash className="size-3 shrink-0 text-danger" strokeWidth={1.75} aria-hidden />
-            <span className="truncate">{reasons}</span>
-          </span>
-        ) : null}
-      </span>
-    </button>
   );
 }
 

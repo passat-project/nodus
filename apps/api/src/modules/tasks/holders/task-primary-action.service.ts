@@ -10,6 +10,7 @@ import {
 } from '@nodus/contracts';
 
 import { TransactionRunner } from '../../../core/database/transaction-runner.js';
+import type { WorkflowActivePress } from '../../../core/ports/workflow-entity.port.js';
 import {
   WORKFLOW_ENGINE,
   type WorkflowEnginePort,
@@ -60,16 +61,47 @@ function pickBest<T extends { display: string; blockedBy: readonly TransitionBlo
   })[0];
 }
 
-/** Выбирает одну главную кнопку-действие для карточки канбана (#438). */
+/** Выбирает одну главную кнопку-действие для карточки канбана (#438, #1360). */
 export function selectPrimaryAction(
   transitions: readonly WorkflowTransition[],
   actions: readonly WorkflowAction[],
   pressTransitionIds: ReadonlySet<string> = new Set(),
+  activePress?: WorkflowActivePress | null,
 ): TaskPrimaryAction | null {
+  // 1. Активный открытый раунд коллективного нажатия на текущей стадии (#1360):
+  //    отдаётся и когда актор может проголосовать сейчас, и когда он уже нажал
+  //    и ждёт остальных — коллективный переход не должен падать в обычный transition.
+  if (activePress) {
+    const pressTransition = transitions.find((t) => t.id === activePress.transitionId);
+    const otherTransitions = transitions.filter((t) => t.id !== activePress.transitionId);
+    const hasMore = otherTransitions.length + actions.length > 0;
+    return {
+      kind: 'press',
+      id: activePress.transitionId,
+      name: pressTransition?.name ?? activePress.transitionName,
+      needsForm: true,
+      blocked: false,
+      blockedReason: null,
+      hasMore,
+      ...(pressTransition
+        ? {
+            toStageState: pressTransition.toStageState,
+            toStageOutcome: pressTransition.toStageOutcome,
+          }
+        : {}),
+      press: {
+        pressed: activePress.pressed,
+        total: activePress.total,
+        canSubmit: activePress.canSubmit,
+        myState: activePress.myState,
+      },
+    };
+  }
+
   // Кроме главной кнопки есть ещё хотя бы один переход или действие — показать стрелочку split-кнопки.
   const hasMore = transitions.length + actions.length > 1;
 
-  // 1. Активный сбор отметок, где актор может сдать свою отметку прямо сейчас.
+  // 1b. Фолбэк для вызовов без батч-сводки раунда (только множество доступных id).
   const press = transitions.find((t) => pressTransitionIds.has(t.id));
   if (press) {
     return {
@@ -156,7 +188,12 @@ export class TaskPrimaryActionService {
         return {
           ...item,
           primaryAction: bundle
-            ? selectPrimaryAction(bundle.transitions, bundle.actions, bundle.pressTransitionIds)
+            ? selectPrimaryAction(
+                bundle.transitions,
+                bundle.actions,
+                bundle.pressTransitionIds,
+                bundle.activePress,
+              )
             : null,
         };
       });
@@ -176,7 +213,12 @@ export class TaskPrimaryActionService {
           map.set(
             item.id,
             bundle
-              ? selectPrimaryAction(bundle.transitions, bundle.actions, bundle.pressTransitionIds)
+              ? selectPrimaryAction(
+                  bundle.transitions,
+                  bundle.actions,
+                  bundle.pressTransitionIds,
+                  bundle.activePress,
+                )
               : null,
           );
         }

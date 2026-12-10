@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { submittableIdsOfRound } from './press-submittable.js';
+import { openRoundSummaryOf, submittableIdsOfRound } from './press-submittable.js';
 
 /**
  * Юнит-тесты вычисления доступной коллективной кнопки раунда (`submittableIdsOfRound`, PERF-01).
@@ -57,5 +57,67 @@ describe('submittableIdsOfRound (#434, PERF-01)', () => {
     };
     expect([...submittableIdsOfRound(round, 'u1')]).toEqual([TR]);
     expect(submittableIdsOfRound(round, 'u2').size).toBe(0);
+  });
+});
+
+describe('openRoundSummaryOf (#1360)', () => {
+  it('возвращает null без раунда или если все участники сняты (excluded)', () => {
+    expect(openRoundSummaryOf(null, 'u1')).toBeNull();
+    expect(
+      openRoundSummaryOf(
+        {
+          entityId: 'e1',
+          stageId: 'st-1',
+          transitionId: TR,
+          transitionName: 'Завершить',
+          config: BASE_CONFIG,
+          entries: [{ userId: 'u1', order: 0, state: 'excluded' }],
+        },
+        'u1',
+      ),
+    ).toBeNull();
+  });
+
+  it('считает pressed/total без excluded и корректно различает myState и canSubmit', () => {
+    const round = {
+      entityId: 'e1',
+      stageId: 'st-1',
+      transitionId: TR,
+      transitionName: 'Завершить',
+      config: BASE_CONFIG,
+      entries: [
+        { userId: 'u1', order: 0, state: 'pressed' },
+        { userId: 'u2', order: 1, state: 'waiting' },
+        { userId: 'u3', order: 2, state: 'returned' },
+        { userId: 'u4', order: 3, state: 'excluded' },
+      ],
+    };
+    expect(openRoundSummaryOf(round, 'u1')).toEqual({
+      stageId: 'st-1',
+      transitionId: TR,
+      transitionName: 'Завершить',
+      pressed: 1,
+      total: 3,
+      canSubmit: false,
+      myState: 'pressed',
+    });
+    expect(openRoundSummaryOf(round, 'u2')).toEqual({
+      stageId: 'st-1',
+      transitionId: TR,
+      transitionName: 'Завершить',
+      pressed: 1,
+      total: 3,
+      canSubmit: true,
+      myState: 'waiting',
+    });
+    expect(openRoundSummaryOf(round, 'viewer')).toEqual({
+      stageId: 'st-1',
+      transitionId: TR,
+      transitionName: 'Завершить',
+      pressed: 1,
+      total: 3,
+      canSubmit: false,
+      myState: null,
+    });
   });
 });
