@@ -258,7 +258,6 @@ export function ProjectFeed({
               <PriorityCountBadge
                 unread={{ urgent: urgentUnreadCount, important: 0, normal: 0, quiet: 0 }}
                 size="xs"
-                className="rounded-full bg-background px-0.5"
               />
             ) : (
               <CountBadge
