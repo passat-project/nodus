@@ -145,14 +145,13 @@ describe('scheme-layer-helpers', () => {
     overlay.onNodeDragStop('unknown-id', { x: 5, y: 5 });
     expect(draft).toBe(before);
 
-    // Клики и двойной клик.
+    // Клики и двойной клик: двойной клик по карточке не открывает маршрут (открытие — только в ПКМ-меню).
     expect(overlay.onNodeClick({ id: 'st-1' } as Node)).toBe(false);
     expect(overlay.onNodeClick({ id: 'card:c1' } as Node)).toBe(true);
     expect(setSelected).toHaveBeenLastCalledWith({ kind: 'card', id: 'c1' });
     overlay.onNodeDoubleClick({ id: 'card:c1' } as Node);
     overlay.onNodeDoubleClick({ id: 'card:missing' } as Node);
-    expect(openTaskType).toHaveBeenCalledTimes(1);
-    expect(openTaskType).toHaveBeenCalledWith('tt-1');
+    expect(openTaskType).not.toHaveBeenCalled();
     expect(overlay.onEdgeClick({ id: 'tr-1' } as Edge)).toBe(false);
     expect(overlay.onEdgeClick({ id: 'edge:e1' } as Edge)).toBe(true);
     expect(setSelected).toHaveBeenLastCalledWith({ kind: 'edge', id: 'e1' });

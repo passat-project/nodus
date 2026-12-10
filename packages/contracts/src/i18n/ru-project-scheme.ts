@@ -141,7 +141,6 @@ export const projectSchemeStrings = {
     moveCardToAreaMenu: 'Переместить в папку',
     disableInsteadOfDelete: 'Уже сработала — можно только выключить',
     passedCardLockedHint: 'Карточка пройдена для всех папок области — настройки заблокированы',
-    openTaskTypeHint: 'Двойной клик — открыть маршрут типа задачи',
     problemsCount: 'Ошибки: {count}',
     warningsCount: 'Предупреждения: {count}',
     noProblems: 'Ошибок нет',

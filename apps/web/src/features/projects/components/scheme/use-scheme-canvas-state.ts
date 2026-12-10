@@ -207,7 +207,7 @@ export function buildProjectSchemeFlowHandlers(params: {
         canManageWorkflow,
       });
       if (action?.kind === 'toggle_area') uiState.setEditingAreaId(action.areaId);
-      else if (action?.kind === 'open_task_type') openTaskType(action.typeId);
+      void openTaskType;
     },
     onNodeContextMenu: (e: React.MouseEvent, n: Node) => {
       const sel = resolveSchemeNodeSelection(n.id);

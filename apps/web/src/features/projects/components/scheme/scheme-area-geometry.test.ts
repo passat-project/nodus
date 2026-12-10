@@ -124,7 +124,7 @@ describe('scheme-area-geometry и UX-хелперы холста и дерева
         readOnly: false,
         canManageWorkflow: true,
       }),
-    ).toEqual({ kind: 'open_task_type', typeId: 'tt-1' });
+    ).toBeNull();
     expect(shouldExitAreaEditing(scheme, 'a1', { kind: 'card', id: 'c1' })).toBe(false);
     expect(shouldExitAreaEditing(scheme, 'a1', null)).toBe(true);
 

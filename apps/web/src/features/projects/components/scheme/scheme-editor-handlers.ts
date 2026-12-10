@@ -80,18 +80,15 @@ export function shouldExitAreaEditing(
   return true;
 }
 
-/** Обрабатывает двойной клик по узлу схемы: вход в правку области или открытие типа задачи. */
+/** Обрабатывает двойной клик по узлу схемы: только вход/выход из правки области (маршрут типа задачи открывается через ПКМ-меню). */
 export function resolveSchemeDoubleClick(params: {
   nodeId: string;
   scheme: ProjectSchemeDocument;
   editingAreaId: string | null;
   readOnly: boolean;
-  canManageWorkflow: boolean;
-}):
-  | { kind: 'toggle_area'; areaId: string | null }
-  | { kind: 'open_task_type'; typeId: string }
-  | null {
-  const { nodeId, scheme, editingAreaId, readOnly, canManageWorkflow } = params;
+  canManageWorkflow?: boolean;
+}): { kind: 'toggle_area'; areaId: string | null } | null {
+  const { nodeId, scheme, editingAreaId, readOnly } = params;
   if (nodeId.startsWith('area:') && !readOnly) {
     const areaId = nodeId.slice(5);
     const area = scheme.areas.find((a) => a.id === areaId);
@@ -104,7 +101,7 @@ export function resolveSchemeDoubleClick(params: {
   if (card.areaId && editingAreaId !== card.areaId && !readOnly) {
     return { kind: 'toggle_area', areaId: card.areaId };
   }
-  return canManageWorkflow ? { kind: 'open_task_type', typeId: card.typeId } : null;
+  return null;
 }
 
 /** Применяет локальную позицию перетаскивания к узлам слоя схемы проекта. */

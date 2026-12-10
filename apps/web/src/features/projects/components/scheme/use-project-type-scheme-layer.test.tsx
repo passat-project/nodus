@@ -230,10 +230,10 @@ describe('useProjectTypeSchemeLayer', () => {
       { wrapper: makeWrapper(), initialProps: { canSetup: true } },
     );
 
-    // Первый двойной клик по карточке внутри области включает правку области, второй — открывает тип задачи.
+    // Двойной клик по карточке внутри области включает правку области, но не открывает слайдер типа задачи (открытие — в ПКМ-меню).
     act(() => result.current.overlay.onNodeDoubleClick({ id: `card:${cardId}` } as never));
     act(() => result.current.overlay.onNodeDoubleClick({ id: `card:${cardId}` } as never));
-    expect(openCardMock).toHaveBeenCalledWith({ kind: 'process-type', id: TT_ID });
+    expect(openCardMock).not.toHaveBeenCalled();
 
     act(() => result.current.overlay.onNodeDrag(`card:${cardId}`, { x: 100, y: 120 }));
     expect(result.current.overlay.nodes.find((n) => n.id === `card:${cardId}`)?.position).toEqual({

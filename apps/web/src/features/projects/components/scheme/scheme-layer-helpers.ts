@@ -151,9 +151,10 @@ export function buildSchemeCanvasOverlay(params: {
       if (!card) return;
       if (card.areaId && editingAreaId !== card.areaId && !readOnly && setEditingAreaId) {
         setEditingAreaId(card.areaId);
-        return;
       }
-      if (canManageWorkflow) openTaskType(card.typeId);
+      // Открытие маршрута типа задачи — только через ПКМ-меню и инспектор, не по двойному клику.
+      void canManageWorkflow;
+      void openTaskType;
     },
     onNodeContextMenu: (event: React.MouseEvent, node: Node) => {
       const sel = resolveSchemeNodeSelection(node.id);

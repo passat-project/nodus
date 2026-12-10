@@ -250,14 +250,14 @@ describe('ProjectSchemeEditor — покрытие веток', () => {
       expect.objectContaining({ cards: [expect.objectContaining({ position: { x: 24, y: 60 } })] }),
     );
 
-    // Первый двойной клик по карточке внутри области включает правку области, второй открывает тип задачи.
+    // Двойной клик по карточке внутри области включает правку области, но не открывает слайдер типа задачи (открытие — в ПКМ-меню).
     act(() =>
       lastCanvasProps?.onNodeDoubleClick?.({} as React.MouseEvent, { id: 'card:c1' } as Node),
     );
     act(() =>
       lastCanvasProps?.onNodeDoubleClick?.({} as React.MouseEvent, { id: 'card:c1' } as Node),
     );
-    expect(openCardMock).toHaveBeenCalledWith({ kind: 'process-type', id: 'tt-1' });
+    expect(openCardMock).not.toHaveBeenCalled();
     act(() =>
       lastCanvasProps?.onNodeClick?.({} as React.MouseEvent, { id: 'area:area-1' } as Node),
     );
