@@ -225,7 +225,10 @@ mod tests {
             checked_file_in_dir(&dir.0, Path::new("Смета.xlsx")).unwrap_err(),
             "invalid_path"
         );
-        assert_eq!(checked_file_in_dir(&dir.0, &dir.0).unwrap_err(), "invalid_path");
+        assert_eq!(
+            checked_file_in_dir(&dir.0, &dir.0).unwrap_err(),
+            "invalid_path"
+        );
     }
 
     #[test]

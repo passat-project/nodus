@@ -421,7 +421,14 @@ mod tests {
         assert_eq!(e.path, r"C:\D\a.pdf");
         assert_eq!(e.size_bytes, Some(512));
 
-        let failed = new_entry(uuid::Uuid::new_v4().to_string(), "a.pdf", None, false, 43, None);
+        let failed = new_entry(
+            uuid::Uuid::new_v4().to_string(),
+            "a.pdf",
+            None,
+            false,
+            43,
+            None,
+        );
         assert_eq!(failed.path, "");
         assert!(!failed.success);
         assert_eq!(failed.size_bytes, None);
