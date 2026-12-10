@@ -339,7 +339,7 @@ describe('ReactionPicker — стрелка «Ещё реакции» (#1086)', 
     outside.remove();
   });
 
-  it('раскрытая сетка содержит 18 новых реакций (#1375) с анимированными WebP и скроллом', async () => {
+  it('раскрытая сетка содержит все 18 новых реакций (#1375) с анимированными WebP и скроллом', async () => {
     const { container } = setup();
     const trigger = container.querySelector('[data-slot="reaction-picker-trigger"]')!;
     fireEvent.mouseEnter(trigger);
@@ -349,7 +349,30 @@ describe('ReactionPicker — стрелка «Ещё реакции» (#1086)', 
       return found as Element;
     });
     fireEvent.click(more);
-    for (const emoji of ['💩', '👎', '💣', '😈', '🤡', '🥀']) {
+    const grid = document.body.querySelector('.grid-cols-6');
+    expect(grid?.className).toContain('max-h-[250px]');
+    expect(grid?.className).toContain('overflow-y-auto');
+    const added18 = [
+      '💩',
+      '👎',
+      '😈',
+      '💣',
+      '😐',
+      '❌',
+      '💪',
+      '🥺',
+      '🥰',
+      '🤡',
+      '😳',
+      '😕',
+      '❓',
+      '❗',
+      '🤟',
+      '🤒',
+      '😜',
+      '🥀',
+    ];
+    for (const emoji of added18) {
       const btn = emojiButton(emoji);
       expect(btn).not.toBeNull();
       const img = btn?.querySelector('img');
