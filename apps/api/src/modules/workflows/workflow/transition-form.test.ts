@@ -78,6 +78,22 @@ describe('окно перехода на сервере (#380)', () => {
     ).toEqual(['fields.addresseeId']);
   });
 
+  it('шаги окна: ввод только в шаги этой кнопки, чужой stepId — лишний (#1109)', () => {
+    const sections = sectionsOf({ enabled: true, sections: [] });
+    const allowed = new Set(['step-1']);
+    expect(
+      checkFormInput(sections, { steps: { 'step-1': {}, 'step-2': {} } } as never, allowed)
+        .unexpected,
+    ).toEqual(['steps.step-2']);
+    expect(
+      checkFormInput(sections, { steps: { 'step-1': {} } } as never, allowed).unexpected,
+    ).toEqual([]);
+    // Без списка шагов (личное окно сбора) любой steps — лишний.
+    expect(
+      checkFormInput(sections, { steps: { 'step-1': {} } } as never, new Set()).unexpected,
+    ).toEqual(['steps.step-1']);
+  });
+
   it('обязательная причина отсутствует — missing', () => {
     const sections = sectionsOf({
       enabled: true,

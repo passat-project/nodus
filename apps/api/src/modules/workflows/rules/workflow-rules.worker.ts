@@ -182,8 +182,10 @@ export class WorkflowRulesWorker implements OnModuleInit, OnModuleDestroy {
       return 'skipped';
     const actor = enabled.ownerId ? { id: enabled.ownerId, permissions: [] } : SYSTEM_ACTOR;
     const host = conditionHostOf(recordKind, recordId, enabled.event.kind, payload);
-    // Цепочка правил (#448): изменение сделано предыдущим правилом — глубина
-    // на единицу больше; шаг кнопки цепочку не растит (у кнопок свой каскад).
+    // Цепочка правил (#448/#1108): изменение сделано предыдущим правилом —
+    // глубина на единицу больше. Шаг кнопки цепи проносит её дальше
+    // (`via.kind='step', chain`), поэтому мост «правило → шаги кнопки цели →
+    // правило» тоже упирается в `RULE_LIMITS.chain`.
     const chain = eventChainOf(payload) + 1;
     try {
       const outcome = await this.txRunner.run(

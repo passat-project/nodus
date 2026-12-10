@@ -1,0 +1,84 @@
+# Независимый стек мониторинга Linux-хоста Nodus на базе Beszel (#1349).
+# Разворачивается в /srv/monitoring отдельно от /srv/nodus:
+# - не пробрасывает docker.sock в публичный веб-бэкенд nodus_api;
+# - продолжает работать и слать алерты, даже если стек Nodus остановлен;
+# - использует network_mode: host + дефолт 127.0.0.1:8090 (доступ через SSH-туннель
+#   или локальный HTTPS-прокси без обхода UFW правилами Docker iptables);
+# - связывает локальный агент с Hub по Unix socket без открытия TCP-порта агента.
+
+services:
+  beszel:
+    image: henrygd/beszel:0.21.2
+    container_name: nodus_beszel
+    restart: unless-stopped
+    # network_mode: host гарантирует, что порт панели не пробрасывается в LAN
+    # через Docker DNAT и подчиняется UFW нативно.
+    network_mode: host
+    # По умолчанию слушаем только loopback (доступ по SSH-туннелю или через
+    # локальный HTTPS-прокси). Настройки PocketBase (включая SMTP-пароль)
+    # шифруются 32-символьным ключом из BESZEL_ENCRYPTION_KEY.
+    command:
+      [
+        'serve',
+        '--http',
+        '${BESZEL_LISTEN:-127.0.0.1:8090}',
+        '--encryptionEnv',
+        'BESZEL_ENCRYPTION_KEY',
+      ]
+    environment:
+      APP_URL: ${BESZEL_APP_URL:-http://127.0.0.1:8090}
+      BESZEL_ENCRYPTION_KEY: ${BESZEL_ENCRYPTION_KEY:?Сгенерируйте 32-символьный ключ (openssl rand -hex 16) в /srv/monitoring/.env}
+      # Не отдаём логи и детали контейнеров Nodus через API Hub (только CPU/RAM/статусы).
+      CONTAINER_DETAILS: 'false'
+    volumes:
+      # Каталог на хосте должен принадлежать 0:0 с правами 0700 (см. runbook),
+      # так как контейнер работает с cap_drop: ALL без CAP_DAC_OVERRIDE.
+      - ./beszel_data:/beszel_data
+      - beszel_socket:/beszel_socket
+    mem_limit: ${BESZEL_MEM_LIMIT:-128m}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ['CMD', '/beszel', 'health', '--url', 'http://${BESZEL_LISTEN:-127.0.0.1:8090}']
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  beszel-agent:
+    image: ${BESZEL_AGENT_IMAGE:-henrygd/beszel-agent:0.21.2-alpine}
+    container_name: nodus_beszel_agent
+    restart: unless-stopped
+    # network_mode: host необходим агенту для снятия статистики сетевых интерфейсов хоста.
+    network_mode: host
+    volumes:
+      - beszel_agent_data:/var/lib/beszel-agent
+      - beszel_socket:/beszel_socket
+      # Примечание безопасности: в Linux флаг :ro на bind-mount Unix-сокета защищает
+      # только от удаления/переименования файла сокета, но НЕ ограничивает API-вызовы
+      # в Docker daemon (root-эквивалент). Риск ограничен тем, что агент не открывает
+      # сетевых портов (только локальный Unix socket с Ed25519-ключом Hub) и отделён
+      # от публичного стека Nodus; при повышенных требованиях используйте docker-socket-proxy.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      # Локальная связь через Unix socket: TCP-порт агента 45876 в сеть не открывается.
+      LISTEN: /beszel_socket/beszel.sock
+      KEY: ${BESZEL_KEY:?Задайте публичный ключ из UI Beszel в /srv/monitoring/.env}
+    mem_limit: ${BESZEL_AGENT_MEM_LIMIT:-128m}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ['CMD', '/agent', 'health']
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  # Именованные Docker-тома (владелец root:root — работают при cap_drop: ALL без EACCES).
+  beszel_socket:
+  beszel_agent_data:

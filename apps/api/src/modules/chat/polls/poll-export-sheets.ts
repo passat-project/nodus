@@ -34,6 +34,9 @@ export function groupVoters(votes: PollVoteRow[]): Array<{
     const existing = map.get(vote.userId);
     if (existing) {
       existing.optionIds.push(vote.optionId);
+      if (vote.createdAt.getTime() > existing.votedAt.getTime()) {
+        existing.votedAt = vote.createdAt;
+      }
     } else {
       map.set(vote.userId, {
         userId: vote.userId,
@@ -117,6 +120,7 @@ export function votesData(
   byId: Map<string, UserExportProfile>,
 ): SheetData {
   const optionById = new Map(view.options.map((option) => [option.id, option]));
+  const optionOrder = new Map(view.options.map((option, index) => [option.id, index]));
   const rows: SheetData = [
     [
       headerCell(S.exportNumber),
@@ -135,7 +139,8 @@ export function votesData(
   });
   sorted.forEach((voter, index) => {
     const profile = byId.get(voter.userId);
-    const chosen = voter.optionIds
+    const chosen = [...voter.optionIds]
+      .sort((a, b) => (optionOrder.get(a) ?? 0) - (optionOrder.get(b) ?? 0))
       .map((id) => optionById.get(id)?.text ?? '')
       .filter(Boolean)
       .join(', ');

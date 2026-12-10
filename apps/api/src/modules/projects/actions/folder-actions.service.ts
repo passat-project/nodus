@@ -49,6 +49,8 @@ import {
 import {
   asJsonRecord,
   assertFolderActionGatePassed,
+  assertFolderActionProjectActive,
+  assertFolderActionStepsAllowed,
   checkFolderActionDeciders,
   collectProjectRoles,
   missingFolderActionFormItems,
@@ -173,138 +175,138 @@ export class FolderActionsService {
     const portalRoleIds = new Set(await this.roles.effectiveRoleIds(user.id));
     const canOverrideGates = user.permissions.includes(Permission.TASK_OVERRIDE_GATE);
 
-    const { freshNode, kind, createdTaskIds, adminBypass } = await this.txRunner.run(async (tx) => {
-      await this.writer.lockNode(tx, projectId, nodeId);
-      // Перепроверяем видимость и архив под замком FOR UPDATE (TOCTOU open→secret / архив).
-      const lockedProject = await this.projectsRepo.findById(projectId, tx);
-      if (!lockedProject) throw DomainException.notFound('Project not found');
-      const projectRoles = await this.resolveProjectRoles(projectId, user.id, tx);
-      if (lockedProject.visibility === 'secret' && projectRoles.size === 0) {
-        if (!user.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {
-          throw DomainException.notFound('Project not found');
-        }
-        throw DomainException.forbidden('Only secret project members can run folder actions');
-      }
-      if (Boolean(lockedProject.archivedAt) || lockedProject.status === 'archived') {
-        throw new DomainException(
-          ErrorCode.VALIDATION_FAILED,
-          'Project is archived',
-          { projectId },
-          422,
-        );
-      }
-      const node = await this.nodes.findInProject(projectId, nodeId, tx);
-      if (!node) throw DomainException.notFound('Folder not found');
-      const nodeKind = await this.kinds.findById(node.kindId, tx);
-      const action = nodeKind?.actions?.find((item) => item.id === actionId);
-      if (!nodeKind || !action) throw DomainException.notFound('Folder action not found');
+    const { freshNode, kind, createdTaskIds, adminBypass } = await this.txRunner.runRetryable(
+      async (tx) => {
+        await this.writer.lockNode(tx, projectId, nodeId);
+        // Перепроверяем видимость и архив под замком FOR UPDATE (TOCTOU open→secret / архив).
+        const lockedProject = await this.projectsRepo.findById(projectId, tx);
+        if (!lockedProject) throw DomainException.notFound('Project not found');
+        const projectRoles = await this.resolveProjectRoles(projectId, user.id, tx);
+        assertFolderActionProjectActive(lockedProject, projectRoles, user);
+        const node = await this.nodes.findInProject(projectId, nodeId, tx);
+        if (!node) throw DomainException.notFound('Folder not found');
+        const nodeKind = await this.kinds.findById(node.kindId, tx);
+        const action = nodeKind?.actions?.find((item) => item.id === actionId);
+        if (!nodeKind || !action) throw DomainException.notFound('Folder action not found');
 
-      const customFields = asJsonRecord(node.customFields);
-      const decision = checkFolderActionDeciders(action.rules.deciders, {
-        user,
-        projectRoles,
-        portalRoleIds,
-        nodeCustomFields: customFields,
-      });
-      if (!decision.allowed) {
-        throw new DomainException(
-          ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED,
-          'Folder action is not allowed',
-          { actionId },
-          403,
-        );
-      }
-      const evalResult = await this.workflowBridge.evaluateActionRules(
-        tx,
-        nodeId,
-        user,
-        projectRoles,
-        canOverrideGates,
-        { conditions: action.rules.conditions, validators: action.rules.validators },
-      );
-      if (!evalResult.visible) {
-        throw new DomainException(
-          ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED,
-          'Folder action conditions are not met',
-          { actionId },
-          403,
-        );
-      }
-      assertFolderActionGatePassed(actionId, evalResult, body);
-      const submittedCf = asJsonRecord(body.form?.fields?.customFields);
-      const comment = body.form?.comment?.trim() || null;
-      const overrideReason =
-        evalResult.blockedBy.length > 0 && body.override ? body.reason?.trim() || null : null;
-      const missing = missingFolderActionFormItems(
-        action,
-        submittedCf,
-        customFields,
-        comment ?? undefined,
-      );
-      if (missing.length > 0) {
-        throw new DomainException(
-          ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
-          'Required folder action window fields are missing',
-          { actionId, missing },
-          422,
-        );
-      }
-
-      const userPatch = pickAllowedFolderActionPatch(action, submittedCf, customFieldIdOfKey);
-      if (userPatch) {
-        await this.writer.writeNodeUserPatch(
-          tx,
+        const customFields = asJsonRecord(node.customFields);
+        const decision = checkFolderActionDeciders(action.rules.deciders, {
           user,
-          projectId,
+          projectRoles,
+          portalRoleIds,
+          nodeCustomFields: customFields,
+        });
+        if (!decision.allowed) {
+          throw new DomainException(
+            ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED,
+            'Folder action is not allowed',
+            { actionId },
+            403,
+          );
+        }
+        const evalResult = await this.workflowBridge.evaluateActionRules(
+          tx,
           nodeId,
-          userPatch as Record<string, CustomFieldValue | null>,
+          user,
+          projectRoles,
+          canOverrideGates,
+          { conditions: action.rules.conditions, validators: action.rules.validators },
         );
-      }
-
-      const stepResult = await this.workflowBridge.runNodeActionSteps(
-        tx,
-        nodeId,
-        user,
-        { id: action.id, name: action.name },
-        action.rules.steps,
-        body.form?.steps,
-      );
-      const schemeTaskIds = this.schemeButtons
-        ? await this.schemeButtons.executeForButton(
-            tx,
-            { kind: 'folder_action', projectId, nodeId, actionId: action.id },
-            user,
-            body.form?.steps,
-          )
-        : [];
-      const createdTaskIds = [...stepResult.createdTaskIds, ...schemeTaskIds];
-
-      await this.indicatorRecalc.recalcNode(tx, projectId, nodeId, user.id, { emitEvent: false });
-      await this.eventBus.emit(
-        tx,
-        PROJECT_EVENTS.NODE_ACTION_EXECUTED,
-        buildNodeActionExecutedPayload({
-          projectId,
-          node,
+        if (!evalResult.visible) {
+          throw new DomainException(
+            ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED,
+            'Folder action conditions are not met',
+            { actionId },
+            403,
+          );
+        }
+        assertFolderActionGatePassed(actionId, evalResult, body);
+        const submittedCf = asJsonRecord(body.form?.fields?.customFields);
+        const comment = body.form?.comment?.trim() || null;
+        const overrideReason =
+          evalResult.blockedBy.length > 0 && body.override ? body.reason?.trim() || null : null;
+        const missing = missingFolderActionFormItems(
           action,
-          comment,
-          overrideReason,
-          blockedBy: evalResult.blockedBy,
-          override: body.override,
+          submittedCf,
+          customFields,
+          comment ?? undefined,
+        );
+        if (missing.length > 0) {
+          throw new DomainException(
+            ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
+            'Required folder action window fields are missing',
+            { actionId, missing },
+            422,
+          );
+        }
+        const extraSchemeStepIds =
+          this.schemeButtons && body.form?.steps
+            ? (
+                await this.schemeButtons.inputsForButton(
+                  tx,
+                  { kind: 'folder_action', projectId, nodeId, actionId: action.id },
+                  user,
+                )
+              ).map((item) => item.stepId)
+            : undefined;
+        assertFolderActionStepsAllowed(actionId, action, body.form?.steps, extraSchemeStepIds);
+
+        const userPatch = pickAllowedFolderActionPatch(action, submittedCf, customFieldIdOfKey);
+        if (userPatch) {
+          await this.writer.writeNodeUserPatch(
+            tx,
+            user,
+            projectId,
+            nodeId,
+            userPatch as Record<string, CustomFieldValue | null>,
+          );
+        }
+
+        const stepResult = await this.workflowBridge.runNodeActionSteps(
+          tx,
+          nodeId,
+          user,
+          { id: action.id, name: action.name },
+          action.rules.steps,
+          body.form?.steps,
+        );
+        const schemeTaskIds = this.schemeButtons
+          ? await this.schemeButtons.executeForButton(
+              tx,
+              { kind: 'folder_action', projectId, nodeId, actionId: action.id },
+              user,
+              body.form?.steps,
+            )
+          : [];
+        const createdTaskIds = [...stepResult.createdTaskIds, ...schemeTaskIds];
+
+        await this.indicatorRecalc.recalcNode(tx, projectId, nodeId, user.id, { emitEvent: false });
+        await this.eventBus.emit(
+          tx,
+          PROJECT_EVENTS.NODE_ACTION_EXECUTED,
+          buildNodeActionExecutedPayload({
+            projectId,
+            node,
+            action,
+            comment,
+            overrideReason,
+            blockedBy: evalResult.blockedBy,
+            override: body.override,
+            createdTaskIds,
+            adminBypass: decision.adminBypass,
+            audience: await projectAudience(this.participants, lockedProject, tx),
+          }),
+          { actorId: user.id, aggregateType: 'project', aggregateId: projectId },
+        );
+
+        return {
+          freshNode: (await this.nodes.findInProject(projectId, nodeId, tx)) ?? node,
+          kind: nodeKind,
           createdTaskIds,
           adminBypass: decision.adminBypass,
-          audience: await projectAudience(this.participants, lockedProject, tx),
-        }),
-        { actorId: user.id, aggregateType: 'project', aggregateId: projectId },
-      );
-
-      return {
-        freshNode: (await this.nodes.findInProject(projectId, nodeId, tx)) ?? node,
-        kind: nodeKind,
-        createdTaskIds,
-        adminBypass: decision.adminBypass,
-      };
-    });
+        };
+      },
+    );
 
     const hydrated = await this.indicatorHydrator.hydrateMany(user, [freshNode], [kind]);
     return {

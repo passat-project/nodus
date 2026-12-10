@@ -326,19 +326,22 @@ function buildOptimisticPoll(
   const pollId = crypto.randomUUID();
   const options = body.options.map((text) => ({ id: crypto.randomUUID(), text }));
   const closesAt = body.closesAt ?? null;
+  const allowAddOptions = body.anonymous ? false : Boolean(body.allowAddOptions);
   return {
     view: {
       pollId,
       question: body.question,
-      options: options.map((option) => ({ ...option, votes: 0, mine: false })),
+      options: options.map((option) => ({ ...option, votes: 0, mine: false, sampleVoters: [] })),
       multiple: body.multiple,
       anonymous: body.anonymous,
       revote: body.revote,
+      allowAddOptions,
       closesAt,
       closedAt: null,
       closed: false,
       totalVoters: 0,
       totalVotes: 0,
+      recentVoters: [],
       resultsVisible: true,
       membersCount,
       myOptionIds: [],
@@ -346,7 +349,7 @@ function buildOptimisticPoll(
       canClose: true,
       canEdit: true,
       canExport: true,
-      canAddOption: true,
+      canAddOption: allowAddOptions,
     },
     block: {
       kind: 'poll',
@@ -356,6 +359,7 @@ function buildOptimisticPoll(
       multiple: body.multiple,
       anonymous: body.anonymous,
       revote: body.revote,
+      allowAddOptions,
       closesAt,
     },
   };

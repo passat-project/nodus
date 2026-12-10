@@ -88,10 +88,12 @@ const FIELD_KEYS = {
   endDate: 'endDate',
 } satisfies Partial<Record<keyof NonNullable<TransitionFormInput['fields']>, string>>;
 
-/** Разрешённое и обязательное содержимое окна по эффективным разделам. */
+/** Разрешённое и обязательное содержимое окна по эффективным разделам.
+ *  `allowedStepIds` — шаги кнопки: id, которых у неё нет, — лишние. */
 export function checkFormInput(
   sections: readonly EffectiveSection[],
   input: TransitionFormInput,
+  allowedStepIds?: ReadonlySet<string>,
 ): FormInputCheck {
   const allowed = new Set<string>();
   const missing: string[] = [];
@@ -189,6 +191,13 @@ export function checkFormInput(
       if ((input.projectComposition.workOverrides?.length ?? 0) > 0 && !canWorks) {
         unexpected.push('projectComposition.workOverrides');
       }
+    }
+  }
+  if (input.steps) {
+    for (const stepId of Object.keys(input.steps)) {
+      // Шаг окна (#436): ввод пишется только в шаги ЭТОЙ кнопки; чужой id
+      // иначе молча игнорировался бы исполнителем.
+      if (!allowedStepIds || !allowedStepIds.has(stepId)) unexpected.push(`steps.${stepId}`);
     }
   }
 

@@ -20,6 +20,7 @@ export function buildPollDraft(
   if (closesAt !== null && (Number.isNaN(closesAt.getTime()) || closesAt.getTime() <= Date.now())) {
     throw new DomainException(ErrorCode.VALIDATION_FAILED, 'Poll closesAt must be a future date');
   }
+  const anonymous = conversationType === 'direct' ? false : body.anonymous;
   return {
     pollId,
     question: cleanPollText(body.question),
@@ -28,8 +29,11 @@ export function buildPollDraft(
       text: cleanPollText(text),
     })),
     multiple: body.multiple,
-    anonymous: conversationType === 'direct' ? false : body.anonymous,
+    anonymous,
     revote: body.revote,
+    // В анонимном опросе добавление своих вариантов отключено (#1359):
+    // иначе запись createdById/лимита 3 варианта косвенно раскрывала бы автора.
+    allowAddOptions: anonymous ? false : (body.allowAddOptions ?? false),
     closesAt,
   };
 }
@@ -44,6 +48,7 @@ export function buildPollBlock(draft: PollDraft): PollBlock {
     multiple: draft.multiple,
     anonymous: draft.anonymous,
     revote: draft.revote,
+    allowAddOptions: draft.allowAddOptions,
     closesAt: draft.closesAt?.toISOString() ?? null,
   };
 }

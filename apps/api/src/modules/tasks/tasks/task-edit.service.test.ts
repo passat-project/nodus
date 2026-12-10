@@ -77,8 +77,12 @@ function setup(
     syncRemoved: vi.fn(),
     syncAdded: vi.fn(),
   };
+  const runRetryable = vi.fn(async (fn: (tx: unknown) => unknown) => fn(TX));
   const service = new TaskEditService(
-    { run: vi.fn(async (fn: (tx: unknown) => unknown) => fn(TX)) } as never,
+    {
+      run: vi.fn(async (fn: (tx: unknown) => unknown) => fn(TX)),
+      runRetryable,
+    } as never,
     repo as never,
     {
       visibleRow: vi.fn(async () => activeRow),
@@ -97,13 +101,24 @@ function setup(
     press as never,
     { assertChange: vi.fn(async () => void 0) } as never,
   );
-  return { service, repo, engine, catalog, formulasMock, press, roster: press, projects };
+  return {
+    service,
+    repo,
+    engine,
+    catalog,
+    formulasMock,
+    press,
+    roster: press,
+    projects,
+    runRetryable,
+  };
 }
 
 describe('TaskEditService.update: перенос стадии (#402)', () => {
   it('перестановка в той же стадии не вызывает переход и обновляет stageOrder', async () => {
-    const { service, repo, engine } = setup();
+    const { service, repo, engine, runRetryable } = setup();
     await service.update(USER, 't1', { stageId: 's1', index: 0 });
+    expect(runRetryable).toHaveBeenCalledTimes(1);
     expect(engine.execute).not.toHaveBeenCalled();
     expect(repo.setStageOrder).toHaveBeenCalledWith(TX, 't1', 'k1');
   });

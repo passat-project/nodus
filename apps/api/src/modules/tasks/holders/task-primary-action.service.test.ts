@@ -118,6 +118,88 @@ describe('selectPrimaryAction (#438)', () => {
     expect(selectPrimaryAction([blocked, free], [])?.hasMore).toBe(true);
     expect(selectPrimaryAction([free], [])?.hasMore).toBe(false);
   });
+
+  it('при activePress (даже если актор уже проголосовал) отдаёт kind=press с прогрессом и не падает в обычный transition (#1360)', () => {
+    const pressBtn = transition({
+      id: '11111111-1111-4111-8111-111111111199',
+      name: 'Завершить',
+      display: 'primary',
+      toStageState: 'closed',
+      toStageOutcome: 'success',
+    });
+    const pauseBtn = transition({
+      id: '11111111-1111-4111-8111-111111111198',
+      name: 'Отложить',
+      display: 'button',
+      toStageState: 'paused',
+    });
+
+    // Пользователь уже проголосовал: pressTransitionIds пуст, но activePress открыт.
+    expect(
+      selectPrimaryAction([pressBtn, pauseBtn], [], new Set(), {
+        transitionId: pressBtn.id,
+        transitionName: 'Завершить',
+        pressed: 1,
+        total: 3,
+        canSubmit: false,
+        myState: 'pressed',
+      }),
+    ).toEqual({
+      kind: 'press',
+      id: pressBtn.id,
+      name: 'Завершить',
+      needsForm: true,
+      blocked: false,
+      blockedReason: null,
+      hasMore: true,
+      toStageState: 'closed',
+      toStageOutcome: 'success',
+      press: {
+        pressed: 1,
+        total: 3,
+        canSubmit: false,
+        myState: 'pressed',
+      },
+    });
+
+    // Если коллективный переход не попал в transitions (обычный соисполнитель после сдачи),
+    // имя берётся из activePress, а hasMore точно считает оставшиеся кнопки.
+    expect(
+      selectPrimaryAction([pauseBtn], [], new Set(), {
+        transitionId: pressBtn.id,
+        transitionName: 'Завершить',
+        pressed: 2,
+        total: 3,
+        canSubmit: false,
+        myState: 'pressed',
+      }),
+    ).toEqual({
+      kind: 'press',
+      id: pressBtn.id,
+      name: 'Завершить',
+      needsForm: true,
+      blocked: false,
+      blockedReason: null,
+      hasMore: true,
+      press: {
+        pressed: 2,
+        total: 3,
+        canSubmit: false,
+        myState: 'pressed',
+      },
+    });
+
+    expect(
+      selectPrimaryAction([], [], new Set(), {
+        transitionId: pressBtn.id,
+        transitionName: 'Завершить',
+        pressed: 1,
+        total: 2,
+        canSubmit: true,
+        myState: 'waiting',
+      })?.hasMore,
+    ).toBe(false);
+  });
 });
 
 /** Unit-тесты батч-пути `TaskPrimaryActionService.attach` без удержания транзакции (PERF-01). */
@@ -182,5 +264,47 @@ describe('TaskPrimaryActionService.attach (PERF-01)', () => {
     });
     expect(out[0]?.primaryAction?.id).toBe(tId);
     expect(out[1]?.primaryAction).toBeNull();
+  });
+
+  it('пробрасывает activePress из availableBundleBatch в primaryAction (#1360)', async () => {
+    const tId = '11111111-1111-4111-8111-111111111155';
+    const availableBundleBatch = vi.fn(
+      async () =>
+        new Map([
+          [
+            'task-1',
+            {
+              transitions: [],
+              actions: [],
+              pressTransitionIds: new Set<string>(),
+              activePress: {
+                transitionId: tId,
+                transitionName: 'Завершить',
+                pressed: 1,
+                total: 2,
+                canSubmit: false,
+                myState: 'pressed' as const,
+              },
+            },
+          ],
+        ]),
+    );
+    const txRunner = {
+      run: vi.fn(),
+      read: vi.fn((fn: (db: unknown) => Promise<unknown>) => fn({})),
+    };
+    const service = new TaskPrimaryActionService(
+      txRunner as never,
+      { availableBundleBatch } as never,
+      {} as never,
+    );
+    const user = { id: 'u1', permissions: [] } as unknown as AuthUser;
+    const out = await service.attach(user, [{ id: 'task-1' } as TaskListItem]);
+
+    expect(out[0]?.primaryAction).toMatchObject({
+      kind: 'press',
+      id: tId,
+      press: { pressed: 1, total: 2, canSubmit: false, myState: 'pressed' },
+    });
   });
 });

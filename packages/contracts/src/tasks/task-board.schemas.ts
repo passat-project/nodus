@@ -7,6 +7,7 @@ import {
   type StageColor,
   type TaskSystemState,
 } from '../workflows/workflow-primitives.schemas.js';
+import { pressEntryStateSchema } from '../workflows/press.js';
 
 /**
  * Схемы доски, стадий, счётчиков и режимов раздела «Задачи» (#378, #438).
@@ -50,6 +51,19 @@ export type TaskCounters = z.infer<typeof taskCountersSchema>;
 export const taskListModeSchema = z.enum(['my_actions', 'all_mine', 'all']);
 export type TaskListMode = z.infer<typeof taskListModeSchema>;
 
+/** Состояние активного раунда коллективного нажатия на карточке канбана (#1360). */
+export const taskPrimaryPressSchema = z.object({
+  /** Сколько участников уже сдали свою отметку. */
+  pressed: z.number().int().min(0),
+  /** Всего активных участников раунда (без снятых). */
+  total: z.number().int().min(1),
+  /** Может ли текущий пользователь нажать кнопку прямо сейчас. */
+  canSubmit: z.boolean(),
+  /** Статус отметки текущего пользователя (`pressed` — уже нажал и ждёт остальных). */
+  myState: pressEntryStateSchema.nullable(),
+});
+export type TaskPrimaryPress = z.infer<typeof taskPrimaryPressSchema>;
+
 /** Главная кнопка-действие на карточке канбана (#438): батч-расчёт сервером без N+1. */
 export const taskPrimaryActionSchema = z.object({
   kind: z.enum(['transition', 'action', 'press']),
@@ -67,6 +81,8 @@ export const taskPrimaryActionSchema = z.object({
    *  смысловой иконки главной кнопки (как в карточке и выпадающем меню). */
   toStageState: taskSystemStateSchema.optional(),
   toStageOutcome: stageOutcomeSchema.nullable().optional(),
+  /** Прогресс и состояние текущего пользователя для `kind === 'press'` (#1360). */
+  press: taskPrimaryPressSchema.optional(),
 });
 export type TaskPrimaryAction = z.infer<typeof taskPrimaryActionSchema>;
 

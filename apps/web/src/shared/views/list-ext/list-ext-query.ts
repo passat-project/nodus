@@ -1,5 +1,6 @@
 import type {
   ConditionPredicate,
+  CustomFieldDefinition,
   ListEntity,
   ListGroup,
   ListSort,
@@ -53,11 +54,20 @@ export function listFieldOfColumn(entityId: string, entity: ListEntity): string 
   return allowed.includes(entityId) ? entityId : null;
 }
 
+/** Источник определений атрибутов (массив или Map) для распознавания моментных полей. */
+export type ListFieldDefLookup =
+  | readonly Pick<CustomFieldDefinition, 'id' | 'type'>[]
+  | ReadonlyMap<string, Pick<CustomFieldDefinition, 'id' | 'type'>>;
+
 /** Сырое значение поля строки — то же выражение, по которому сервер считает
- *  ключ группы: uuid ссылок, ISO-моменты, число — числом, пусто — null.
- *  Задачи и письма несут всюду ref'ы в DTO; createdAt задач/писем в DTO нет —
- *  поле не группируется (см. groupableFields). */
-export type ListRowValueExtractor<T> = (row: T, field: string) => string | number | null;
+ *  ключ группы: uuid ссылок, день компании (`YYYY-MM-DD`) для моментных полей
+ *  (#1337), число — числом, пусто — null. Задачи и письма несут всюду ref'ы в
+ *  DTO; createdAt задач/писем в DTO нет — поле не группируется (см. groupableFields). */
+export type ListRowValueExtractor<T> = (
+  row: T,
+  field: string,
+  definitions?: ListFieldDefLookup,
+) => string | number | null;
 
 /** Системные поля сущности, доступные И клиенту (значение есть в DTO) — для
  *  выбора поля группировки; сортировка доступна всем полям сущности. */

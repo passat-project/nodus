@@ -50,7 +50,10 @@ function projectRow(overrides: Partial<ProjectRow> = {}): ProjectRow {
 
 /** Фабрика сервиса переходов/действий проекта со всеми моками портов. */
 function makeService(row: ProjectRow = projectRow()) {
-  const txRunner = { run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})) };
+  const txRunner = {
+    run: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})),
+    runRetryable: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn({})),
+  };
   const projects = {
     assertVisible: vi.fn(async () => row),
     findOne: vi.fn(async () => ({ id: PROJECT_ID, name: row.name })),

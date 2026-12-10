@@ -3,9 +3,7 @@ import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { SHELL_PANEL_HEIGHT, ui } from '@nodus/contracts';
 
 import { shellApi } from './shell-ipc.js';
-import { DownloadIcon } from './icons.js';
 import { AppMenuDialog } from './app-menu-dialog.js';
-import { DownloadsPopover } from './downloads-popover.js';
 
 const t = ui.desktop;
 
@@ -34,7 +32,6 @@ const WIN_BTN_CLOSE =
 export function ShellPanel() {
   const [maximized, setMaximized] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [downloadsOpen, setDownloadsOpen] = useState(false);
   // Оверлей перехватывает pointer-события над кнопкой максимизации —
   // :hover страницы не срабатывает; плагин прокидывает вход/выход курсора
   // событиями (Tailwind-классовое :hover их автоматика не зеркалит).
@@ -106,23 +103,6 @@ export function ShellPanel() {
               N
             </span>
           </button>
-          {/* «Загрузки» (эпик #1038, раздел 5): реестр последних загрузок
-              оболочки с «Показать в папке». Тот же калибр, что у знака —
-              единый ритм правого кластера (вердикт владельца 25.11). */}
-          <div className="relative flex">
-            <button
-              type="button"
-              title={t.panelDownloads}
-              aria-label={t.panelDownloads}
-              aria-haspopup="dialog"
-              aria-expanded={downloadsOpen}
-              onClick={() => setDownloadsOpen(true)}
-              className="text-muted-foreground flex size-7 items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground"
-            >
-              <DownloadIcon className="size-4" />
-            </button>
-            {downloadsOpen ? <DownloadsPopover onClose={() => setDownloadsOpen(false)} /> : null}
-          </div>
           <button
             type="button"
             title={t.panelWindowMinimize}

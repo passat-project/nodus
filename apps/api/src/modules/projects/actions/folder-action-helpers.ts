@@ -16,6 +16,7 @@ import {
 } from '@nodus/contracts';
 
 import { DomainException } from '../../../core/errors/domain-exception.js';
+import { interactiveWorkflowStepIds } from '../../../core/ports/workflow-step-target.port.js';
 
 /**
  * Чистые помощники движка действий типа папки (#865, ADR-0042):
@@ -166,6 +167,31 @@ export function missingFolderActionFormItems(
   return missing;
 }
 
+/** Проверяет, что `form.steps` содержит только ключи интерактивных шагов действия или связей схемы (иначе 422, #1109). */
+export function assertFolderActionStepsAllowed(
+  actionId: string,
+  action: FolderActionDef,
+  steps: Record<string, unknown> | undefined,
+  extraAllowedStepIds?: readonly string[],
+): void {
+  if (!steps) return;
+  const allowed = interactiveWorkflowStepIds(action.rules.steps);
+  if (extraAllowedStepIds) {
+    for (const id of extraAllowedStepIds) allowed.add(id);
+  }
+  const unexpected = Object.keys(steps)
+    .filter((stepId) => !allowed.has(stepId))
+    .map((stepId) => `steps.${stepId}`);
+  if (unexpected.length > 0) {
+    throw new DomainException(
+      ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID,
+      'Folder action window input has unexpected step keys',
+      { actionId, missing: [], unexpected },
+      422,
+    );
+  }
+}
+
 /** Проверка обхода заблокированных валидаторов при выполнении действия папки (#865). */
 export function assertFolderActionGatePassed(
   actionId: string,
@@ -226,4 +252,26 @@ export function collectProjectRoles(
     else roles.add('participant');
   }
   return roles;
+}
+
+/** Проверка доступа к секретному и неархивному проекту под блокировкой. */
+export function assertFolderActionProjectActive(
+  lockedProject: { id: string; visibility: string; archivedAt: Date | null; status: string },
+  projectRoles: ReadonlySet<ProjectRole>,
+  user: AuthUser,
+): void {
+  if (lockedProject.visibility === 'secret' && projectRoles.size === 0) {
+    if (!user.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {
+      throw DomainException.notFound('Project not found');
+    }
+    throw DomainException.forbidden('Only secret project members can run folder actions');
+  }
+  if (Boolean(lockedProject.archivedAt) || lockedProject.status === 'archived') {
+    throw new DomainException(
+      ErrorCode.VALIDATION_FAILED,
+      'Project is archived',
+      { projectId: lockedProject.id },
+      422,
+    );
+  }
 }

@@ -10,23 +10,31 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@nodus/ui/components/dialog';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { usePollAddOption } from './poll-mutations.js';
 
 /**
- * «Добавить вариант» в открытом опросе (#1121): любой участник вводит свой
- * вариант, он сразу появляется у всех и доступен для голосования.
+ * «+ Добавить вариант» в открытом опросе (#1121, #1359): чистая строка без
+ * пунктирной рамки, выровненная по оси вариантов; ввод идёт в компактном окне,
+ * чтобы высота пузыря в ленте оставалась стабильной.
  */
 export function PollAddOptionAction({
   conversationId,
   messageId,
   options,
+  showResults,
+  mine,
   disabled,
 }: {
   conversationId: string;
   messageId: string;
   /** Уже показанные варианты — локальная проверка дублей до запроса. */
   options: PollView['options'];
+  /** Текущий вид карточки (для выравнивания плюса с чекбоксами или процентами). */
+  showResults: boolean;
+  /** Свой пузырь vs чужой — для точного оттенка акцента. */
+  mine: boolean;
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -60,10 +68,22 @@ export function PollAddOptionAction({
         type="button"
         disabled={disabled}
         onClick={() => setOpen(true)}
-        className="flex w-full items-center gap-2 rounded-lg border border-dashed border-current/25 py-1.5 pr-2.5 pl-2.5 text-left text-sm text-current/70 transition-colors hover:bg-current/5 hover:text-current disabled:cursor-default disabled:opacity-50"
+        className={cn(
+          '-mx-1.5 mt-0.5 w-[calc(100%+0.75rem)] items-center rounded-lg px-1.5 py-1.5 text-left text-sm transition-colors hover:bg-current/5 disabled:cursor-default disabled:opacity-50',
+          mine ? 'text-bubble-out-accent' : 'text-info',
+          showResults ? 'grid grid-cols-[2.1rem_minmax(0,1fr)] gap-x-2.5' : 'flex gap-2.5',
+        )}
       >
-        <Plus className="size-4" strokeWidth={2} aria-hidden />
-        {ui.chat.poll.addOption}
+        <span
+          className={cn(
+            'inline-flex items-center',
+            showResults ? 'justify-end' : 'size-[0.9rem] justify-center',
+          )}
+          aria-hidden
+        >
+          <Plus className="size-[0.8rem]" strokeWidth={2.2} />
+        </span>
+        <span>{ui.chat.poll.addOption}</span>
       </button>
       <Dialog
         open={open}
@@ -88,7 +108,7 @@ export function PollAddOptionAction({
               <label htmlFor="poll-add-option" className="text-xs text-muted-foreground">
                 {ui.chat.poll.addOptionPlaceholder}
               </label>
-              <span className="text-[11px] tabular-nums text-muted-foreground">
+              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
                 {text.length}/100
               </span>
             </div>

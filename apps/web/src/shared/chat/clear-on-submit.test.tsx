@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ChatMessage, MessageAttachment, ReplyPreview } from '@nodus/contracts';
 import { createElement, type ReactNode } from 'react';
@@ -35,6 +35,16 @@ class ResizeObserverStub {
   disconnect(): void {}
 }
 vi.stubGlobal('ResizeObserver', ResizeObserverStub);
+
+/** Реестр клиентов Query текущего теста для гарантированной очистки в afterEach. */
+const clients: QueryClient[] = [];
+
+/** Создаёт изолированный QueryClient без автоповторов и регистрирует его для очистки. */
+function makeClient(): QueryClient {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clients.push(client);
+  return client;
+}
 
 function makeWrapper(client: QueryClient) {
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -151,16 +161,23 @@ const scopeDraft = (): ChatDraft | undefined => useChatDrafts.getState().drafts[
 beforeEach(() => {
   vi.unstubAllGlobals();
   vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-  vi.stubEnv('VITE_API_MOCK', 'false');
   useAuthStore.setState({
     user: { id: 'me', displayName: 'Я', email: 'me@nodus.by', permissions: [] },
   });
   useChatDrafts.setState({ drafts: {} });
+  useForwardPending.setState({ pendings: {} });
 });
 
-afterEach(() => {
+/** Размонтируем компоненты/хуки, чистим кэш Query, сторы и глобальные стабы,
+ *  затем сливаем один макротакт для батчей `notifyManager` (`setTimeout(0)`). */
+afterEach(async () => {
   cleanup();
+  for (const client of clients.splice(0)) client.clear();
   useAuthStore.setState({ user: null });
+  useChatDrafts.setState({ drafts: {} });
+  useForwardPending.setState({ pendings: {} });
+  vi.unstubAllGlobals();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
 });
 
 describe('useSendChatMessage — чистка черновика на сабмите (#248)', () => {
@@ -168,7 +185,7 @@ describe('useSendChatMessage — чистка черновика на сабми
     const captured: Captured[] = [];
     stubFetch(captured);
     useChatDrafts.setState({ drafts: { [SCOPE]: draft({ text: 'привет' }) } });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = makeClient();
     const { result } = renderHook(() => useSendChatMessage(CONV, SCOPE), {
       wrapper: makeWrapper(client),
     });
@@ -184,13 +201,14 @@ describe('useSendChatMessage — чистка черновика на сабми
       captured[0]!.resolve(base('s1', 1, captured[0]!.key, 'привет'));
     });
     expect(scopeDraft()).toBeUndefined();
+    await waitFor(() => expect(client.isMutating()).toBe(0));
   });
 
   it('ошибка при пустом поле: состав вернулся целиком (чипы, ответ, молния, вложения)', async () => {
     const captured: Captured[] = [];
     stubFetch(captured);
     useChatDrafts.setState({ drafts: { [SCOPE]: draft({ text: 'привет Анна пока' }) } });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = makeClient();
     const { result } = renderHook(() => useSendChatMessage(CONV, SCOPE), {
       wrapper: makeWrapper(client),
     });
@@ -219,13 +237,14 @@ describe('useSendChatMessage — чистка черновика на сабми
     expect(restored?.attachments[0]?.localId).toBe(attDto.id);
     expect(restored?.attachments[0]?.status).toBe('ready');
     expect(restored?.attachments[0]?.attachment?.id).toBe(attDto.id);
+    await waitFor(() => expect(client.isMutating()).toBe(0));
   });
 
   it('ошибка при занятом поле: упавший текст в начале, чипы нового набора целы', async () => {
     const captured: Captured[] = [];
     stubFetch(captured);
     useChatDrafts.setState({ drafts: { [SCOPE]: draft({ text: 'упавшее' }) } });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = makeClient();
     const { result } = renderHook(() => useSendChatMessage(CONV, SCOPE), {
       wrapper: makeWrapper(client),
     });
@@ -250,13 +269,14 @@ describe('useSendChatMessage — чистка черновика на сабми
     // Ответ/молния остались от нового набора (их не было — не навязаны).
     expect(merged?.reply).toBeNull();
     expect(merged?.urgent).toBe(false);
+    await waitFor(() => expect(client.isMutating()).toBe(0));
   });
 
   it('тик подтверждения очереди НЕ трогает набираемый следующий текст', async () => {
     const captured: Captured[] = [];
     stubFetch(captured);
     useChatDrafts.setState({ drafts: { [SCOPE]: draft({ text: 'первое' }) } });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = makeClient();
     const { result } = renderHook(() => useSendChatMessage(CONV, SCOPE), {
       wrapper: makeWrapper(client),
     });
@@ -271,13 +291,14 @@ describe('useSendChatMessage — чистка черновика на сабми
     });
     // Дефект прода (#248): onSuccess-чистка обнуляла набираемый текст.
     expect(scopeDraft()?.text).toBe('хвост набираю');
+    await waitFor(() => expect(client.isMutating()).toBe(0));
   });
 
   it('стикер (keepDraft): поле не тронуто ни сабмитом, ни ошибкой', async () => {
     const captured: Captured[] = [];
     stubFetch(captured);
     useChatDrafts.setState({ drafts: { [SCOPE]: draft({ text: 'набираю' }) } });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = makeClient();
     const { result } = renderHook(() => useSendChatMessage(CONV, SCOPE), {
       wrapper: makeWrapper(client),
     });
@@ -292,6 +313,7 @@ describe('useSendChatMessage — чистка черновика на сабми
     });
     expect(scopeDraft()?.text).toBe('набираю');
     expect(scopeDraft()?.attachments).toEqual([]);
+    await waitFor(() => expect(client.isMutating()).toBe(0));
   });
 
   it('ответ-стикером (#288): ответ потреблён сабмитом (текст жив), ошибка возвращает ответ', async () => {
@@ -318,7 +340,7 @@ describe('useSendChatMessage — чистка черновика на сабми
       obliterated: false,
     };
     useChatDrafts.setState({ drafts: { [SCOPE]: draft({ text: 'набираю', reply }) } });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = makeClient();
     const { result } = renderHook(() => useSendChatMessage(CONV, SCOPE), {
       wrapper: makeWrapper(client),
     });
@@ -342,6 +364,7 @@ describe('useSendChatMessage — чистка черновика на сабми
     // Ошибка: ответ вернулся в черновик (канон #124), текст не задет
     expect(scopeDraft()?.reply?.messageId).toBe(reply.messageId);
     expect(scopeDraft()?.text).toBe('набираю');
+    await waitFor(() => expect(client.isMutating()).toBe(0));
   });
 });
 
@@ -362,7 +385,7 @@ describe('пересылка с комментарием — чистка на �
         },
       },
     });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const client = makeClient();
     const view = render(
       createElement(
         QueryClientProvider,
@@ -394,5 +417,6 @@ describe('пересылка с комментарием — чистка на �
     expect((view.getByRole('textbox') as HTMLTextAreaElement).value).toBe('комментарий');
     // Бар пересылки жив: упавшую можно повторить (Enter снова шлёт блок).
     expect(useForwardPending.getState().pendings[SCOPE]).toBeDefined();
+    await waitFor(() => expect(client.isMutating()).toBe(0));
   });
 });

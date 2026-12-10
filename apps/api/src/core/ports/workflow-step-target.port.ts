@@ -3,6 +3,7 @@ import type {
   RecordOrigin,
   StepPeople,
   TaskPriority,
+  WorkflowStep,
 } from '@nodus/contracts';
 
 import type { TransactionClient } from '../database/transaction-runner.js';
@@ -144,7 +145,8 @@ export interface WorkflowTaskCreator {
    *  открытые происхождения → создал задачу». У нажатой записи строка уже
    *  залочена движком (повторный лок дешёвый), у записи цикла «для каждой»
    *  её лочит сам шаг — иначе два параллельных нажатия выдали бы дубль.
-   *  Папка и проект — не задачи: лок им не нужен. */
+   *  Письмо — порт корреспонденции (#1109), папка и проект — их строки
+   *  под `FOR UPDATE` (реализация — модуль задач). */
   lockSource(tx: TransactionClient, source: { kind: string; id: string }): Promise<void>;
   /** Незакрытые задачи, созданные шагом `stepId` из записи. */
   openOrigins(
@@ -155,3 +157,23 @@ export interface WorkflowTaskCreator {
 }
 
 export const WORKFLOW_TASK_CREATOR = 'WORKFLOW_TASK_CREATOR';
+
+/** Признак интерактивного шага, который может принимать ввод из окна кнопки (`create_tasks` или `add_registry_row` с формой). */
+export function isInteractiveWorkflowStep(step: WorkflowStep): boolean {
+  return step.kind === 'create_tasks' || (step.kind === 'add_registry_row' && step.form === true);
+}
+
+/**
+ * Возвращает множество `id` интерактивных шагов кнопки (`create_tasks` и
+ * `add_registry_row { form: true }` с непустым `id`). Используется для
+ * валидации `form.steps` в движке переходов и действиях папок (#1109).
+ */
+export function interactiveWorkflowStepIds(steps: readonly WorkflowStep[]): Set<string> {
+  const ids = new Set<string>();
+  for (const step of steps) {
+    if (isInteractiveWorkflowStep(step) && 'id' in step && step.id) {
+      ids.add(step.id);
+    }
+  }
+  return ids;
+}

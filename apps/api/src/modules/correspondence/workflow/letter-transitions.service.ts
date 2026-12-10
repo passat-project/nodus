@@ -83,7 +83,7 @@ export class LetterTransitionsService {
     body: ExecuteActionBody,
   ): Promise<ExecuteLetterTransitionResult> {
     const row = await this.query.visibleRow(user, letterId);
-    await this.txRunner.run(async (tx) => {
+    await this.txRunner.runRetryable(async (tx) => {
       const pressed = await this.engine.pressAction(
         tx,
         letterId,
@@ -132,7 +132,7 @@ export class LetterTransitionsService {
     await this.query.visibleRow(user, letterId);
     let transitionRecordId: string | undefined;
     try {
-      await this.txRunner.run(async (tx) => {
+      await this.txRunner.runRetryable(async (tx) => {
         const execution = await this.engine.execute(
           tx,
           letterId,

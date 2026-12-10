@@ -21,6 +21,7 @@ import {
 import { Prisma } from '../../generated/prisma/client.js';
 import { escapeLikePattern } from '../database/like-pattern.js';
 import { DomainException } from '../errors/domain-exception.js';
+import { companyTimeZone } from '../time/company-time.js';
 import { ancestorFieldSql, ancestorFilledSql, ancestorPredicateSql } from './list-ancestor-sql.js';
 import {
   indicatorFieldSql,
@@ -133,6 +134,10 @@ export function assertListField(field: ListField, ctx: ListSqlContext): void {
 
 /** Число в тексте JSONB (безопасный каст: мусорное значение — NULL, не 500). */
 const NUMERIC_TEXT = '^-?[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?$';
+
+/** ISO-момент в тексте JSONB (безопасный каст к timestamptz: мусор — NULL, не 500). */
+const ISO_DATETIME_TEXT =
+  '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?(Z|[+-]\\d{2}:?\\d{2})$';
 
 /** Легаси-пустота из дефисов (isDashOnlyMarker #632) — SQL-эквивалент. */
 const DASH_MARKER = '^[\\s\u2010-\u2015\u2212-]+$';
@@ -530,14 +535,26 @@ function isNumericTotal(field: ListField, ctx: ListSqlContext): boolean {
   return def?.type === 'number' || def?.type === 'duration' || def?.type === 'money';
 }
 
-/** Ключ группировки: числовые поля — float8 (число в DTO), timestamptz —
- *  канонический UTC ISO-8601 (CTR-06: совпадает с форматом ключей в списке),
- *  остальные — текст (ISO-даты, uuid-ссылки, метки вариантов); NULL — «без значения». */
+/** Моментное ли поле JSONB: атрибут `cf.<uuid>` или показатель `ind.<uuid>` типа `datetime`. */
+function isDatetimeJsonField(field: ListField, ctx: ListSqlContext): boolean {
+  const indId = indicatorIdOfKey(field);
+  if (indId !== null) return ctx.indicatorDefs?.get(indId)?.valueKind === 'datetime';
+  const cfId = customFieldIdOfKey(field);
+  return cfId !== null && ctx.defs.get(cfId)?.type === 'datetime';
+}
+
+/** Ключ группировки: числа — float8, timestamptz и JSONB-моменты (`cf`/`ind`
+ *  типа `datetime`) — день компании в его поясе (#1337), остальное — текст; NULL — «без значения». */
 export function groupKeySql(field: ListField, ctx: ListSqlContext): Prisma.Sql {
   const field0 = fieldSql(field, ctx);
   if (isNumericTotal(field, ctx)) return Prisma.sql`(${field0.expr})::float8`;
   if (field0.cast === 'timestamptz') {
-    return Prisma.sql`to_char((${field0.expr}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+    const tz = companyTimeZone();
+    return Prisma.sql`to_char((${field0.expr}) AT TIME ZONE ${tz}, 'YYYY-MM-DD')`;
+  }
+  if (isDatetimeJsonField(field, ctx)) {
+    const tz = companyTimeZone();
+    return Prisma.sql`CASE WHEN (${field0.expr}) ~ ${ISO_DATETIME_TEXT} THEN to_char(((${field0.expr})::timestamptz) AT TIME ZONE ${tz}, 'YYYY-MM-DD') ELSE NULL END`;
   }
   return Prisma.sql`(${field0.expr})::text`;
 }

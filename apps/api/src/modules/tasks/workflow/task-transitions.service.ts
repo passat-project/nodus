@@ -219,10 +219,10 @@ export class TaskTransitionsService {
     const assigneeId = access.canEdit ? body.form?.fields?.assigneeId : undefined;
     if (assigneeId) await this.taskService.assertActiveUsers([assigneeId]);
     let assignedNumbers: { fieldId: string; display: string }[] | undefined;
-    const transitions = await this.txRunner.run(async (tx) => {
+    const transitions = await this.txRunner.runRetryable(async (tx) => {
       // Единый порядок блокировок (#541): проект → задача. Иначе переход
       // (задача уже под FOR UPDATE движка) и правка задачи (проект → задача)
-      // дают deadlock 40P01.
+      // дают deadlock 40P01. Взаимные циклы шагов (#1109) — повтор транзакции.
       if (row.projectId) await this.projects.lockProject(tx, row.projectId);
       // Прямое нажатие коллективной кнопки в обход сбора закрывает движок:
       // при открытом раунде обычный переход отклоняется (ADR-0025 п.5).
@@ -256,7 +256,7 @@ export class TaskTransitionsService {
     body: ExecuteActionBody,
   ): Promise<ExecuteTransitionResult> {
     const row = await this.query.visibleRow(user, taskId);
-    const transitions = await this.txRunner.run(async (tx) => {
+    const transitions = await this.txRunner.runRetryable(async (tx) => {
       const pressed = await this.engine.pressAction(tx, taskId, 'task', user, actionId, {
         form: body.form,
         ...(body.override !== undefined ? { override: body.override } : {}),

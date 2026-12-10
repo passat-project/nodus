@@ -3,7 +3,6 @@ import { invoke } from '@tauri-apps/api/core';
 import { ui } from '@nodus/contracts';
 
 import type { PopupData } from '../shell/shell-ipc.js';
-import { DownloadCard } from './download-card.js';
 import { PopupCloseButton } from './popup-close-button.js';
 
 const t = ui.desktop;
@@ -52,14 +51,6 @@ export function PopupView() {
   const [fade, setFade] = useState<FadePhase>('idle');
   /** Первая измеренная высота применена — можно показывать окно. */
   const [measured, setMeasured] = useState(false);
-  /** Курсор на карточке скачивания: автоскрытие на паузе. */
-  const [hovered, setHovered] = useState(false);
-  /** Окно Nodus активно (#1038): слот скачивания ставит автоскрытие на паузу,
-   *  пока Rust держит карточку скрытой («ждёт возврата фокуса»). */
-  const [awake, setAwake] = useState(false);
-  /** Живой прогресс идущего скачивания (#1069): Rust шлёт __popupProgress по
-   *  факту байтов; payload несёт стартовое значение на случай позднего кадра. */
-  const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -79,48 +70,14 @@ export function PopupView() {
   // Pull-модель: окно забирает payload после загрузки (без гонки с маунтом).
   // Тема — из payload (#305): применяется ДО рендера карточки; окно вообще
   // невидимо до popup_ready, так что кадров в чужой теме не бывает.
-  // `__popupRefresh` — дёржка Rust при новом файле серии скачиваний (#1038):
-  // счётчик/имя/успех перечитываются в ЖИВОЙ карточке, личным попапам она
-  // не адресована (Rust eval'ит только в окно слота).
   useEffect(() => {
-    const pull = () =>
-      void invoke<PopupData | null>('popup_get_data').then((payload) => {
-        if (payload?.theme === 'dark') document.documentElement.dataset.theme = 'dark';
-        else delete document.documentElement.dataset.theme;
-        setData(payload);
-        setDownloadProgress(payload?.download?.progress ?? null);
-        setReplying(false);
-        setText('');
-      });
-    pull();
-    const host = window as { __popupRefresh?: () => void };
-    host.__popupRefresh = pull;
-    return () => {
-      delete host.__popupRefresh;
-    };
-  }, []);
-
-  // Активность окна Nodus от Rust (#1038): показ/скрытие слота скачивания
-  // сопровождается eval-сигналом — скрытая карточка не сгорает по таймеру,
-  // а ждёт возврата фокуса с остатком своих 8 с.
-  useEffect(() => {
-    const host = window as { __popupAwake?: (value: boolean) => void };
-    host.__popupAwake = (value: boolean) => setAwake(value);
-    return () => {
-      delete host.__popupAwake;
-    };
-  }, []);
-
-  // Живой прогресс скачивания (#1069): Rust дёргает при каждом изменении
-  // процента; payload уже несёт стартовое значение — первый кадр не мигает.
-  useEffect(() => {
-    const host = window as { __popupProgress?: (value: number) => void };
-    host.__popupProgress = (value: number) => {
-      if (typeof value === 'number' && Number.isFinite(value)) setDownloadProgress(value);
-    };
-    return () => {
-      delete host.__popupProgress;
-    };
+    void invoke<PopupData | null>('popup_get_data').then((payload) => {
+      if (payload?.theme === 'dark') document.documentElement.dataset.theme = 'dark';
+      else delete document.documentElement.dataset.theme;
+      setData(payload);
+      setReplying(false);
+      setText('');
+    });
   }, []);
 
   // Фактическая высота карточки → оболочке (#406). Меряем контент (заголовок
@@ -254,10 +211,8 @@ export function PopupView() {
   }
 
   // Длительность таяния — из payload (единый источник с Rust-таймером
-  // закрытия, #998); старый payload без поля — прежние 3 с. Автоскрытие
-  // карточки скачивания — тот же приём (#1038).
+  // закрытия, #998); старый payload без поля — прежние 3 с.
   const fadeMs = data.fadeMs !== undefined && data.fadeMs > 0 ? data.fadeMs : 3000;
-  const autoHideMs = data.autoHideMs !== undefined && data.autoHideMs > 0 ? data.autoHideMs : 2000;
   const fadeClass =
     fade === 'fading'
       ? 'opacity-0 transition-opacity ease-linear'
@@ -272,11 +227,9 @@ export function PopupView() {
       className={`group bg-card text-card-foreground relative flex h-screen w-screen flex-col overflow-clip rounded-xl border p-2 font-sans ${fadeClass}`}
       style={fadeStyle}
       onMouseEnter={() => {
-        setHovered(true);
         void invoke('popup_set_hover', { hover: true });
       }}
       onMouseLeave={() => {
-        setHovered(false);
         void invoke('popup_set_hover', { hover: false });
       }}
       onKeyDown={(e) => {
@@ -291,48 +244,38 @@ export function PopupView() {
     >
       {/* Контент — естественная высота: оболочка узнаёт её и растит окно. */}
       <div ref={contentRef} className="flex shrink-0 flex-col">
-        {data.download ? (
-          <DownloadCard
-            download={data.download}
-            paused={hovered || !awake}
-            autoHideMs={autoHideMs}
-            onClose={close}
-            progress={downloadProgress}
-          />
-        ) : (
-          /* Клик по карточке — открыть источник (как клик по уведомлению в Telegram):
-           *  беседу (#300) или карточку письма (#618). */
-          <button
-            type="button"
-            onClick={openTarget}
-            className="flex min-w-0 shrink-0 cursor-pointer items-start gap-2.5 text-left"
-            title={t.popupOpen}
-          >
-            <Avatar url={data.avatarUrl} name={data.title} />
-            <span className="min-w-0 flex-1">
-              {/* Отступ под крестик — только у строки заголовка: превью ниже
-               *  крестика и может использовать всю ширину (короткая фраза
-               *  не уезжает на вторую строку из-за лишнего запаса). */}
-              <span className="flex items-center gap-1.5 pr-6">
-                <span className="truncate text-[13px] leading-4 font-semibold">{data.title}</span>
-                {data.urgent ? (
-                  <span className="bg-warning-soft text-warning rounded px-1 py-px text-[10px] leading-3 font-medium">
-                    {t.urgentLabel}
-                  </span>
-                ) : null}
-              </span>
-              {/* line-clamp-2 ставит display:-webkit-box; block/display-утилиты его
-               *  перебивают — многоточие пропадает (docs/gotchas/frontend-layout.md). */}
-              <span
-                className={`mt-1 line-clamp-2 max-h-8 overflow-hidden text-[12px] leading-4 [overflow-wrap:anywhere] ${
-                  data.previewAttachment ? 'text-info' : 'text-muted-foreground'
-                }`}
-              >
-                {data.preview}
-              </span>
+        {/* Клик по карточке — открыть источник (как клик по уведомлению в Telegram):
+         *  беседу (#300) или карточку письма (#618). */}
+        <button
+          type="button"
+          onClick={openTarget}
+          className="flex min-w-0 shrink-0 cursor-pointer items-start gap-2.5 text-left"
+          title={t.popupOpen}
+        >
+          <Avatar url={data.avatarUrl} name={data.title} />
+          <span className="min-w-0 flex-1">
+            {/* Отступ под крестик — только у строки заголовка: превью ниже
+             *  крестика и может использовать всю ширину (короткая фраза
+             *  не уезжает на вторую строку из-за лишнего запаса). */}
+            <span className="flex items-center gap-1.5 pr-6">
+              <span className="truncate text-[13px] leading-4 font-semibold">{data.title}</span>
+              {data.urgent ? (
+                <span className="bg-warning-soft text-warning rounded px-1 py-px text-[10px] leading-3 font-medium">
+                  {t.urgentLabel}
+                </span>
+              ) : null}
             </span>
-          </button>
-        )}
+            {/* line-clamp-2 ставит display:-webkit-box; block/display-утилиты его
+             *  перебивают — многоточие пропадает (docs/gotchas/frontend-layout.md). */}
+            <span
+              className={`mt-1 line-clamp-2 max-h-8 overflow-hidden text-[12px] leading-4 [overflow-wrap:anywhere] ${
+                data.previewAttachment ? 'text-info' : 'text-muted-foreground'
+              }`}
+            >
+              {data.preview}
+            </span>
+          </span>
+        </button>
 
         {replying ? (
           // Поле мягкое как композер: БЕЗ бордера и БЕЗ рамки фокуса (фон
@@ -371,11 +314,8 @@ export function PopupView() {
       {/* Крестик чатовой карточки: SVG-глиф заполняет кнопку (канон Telegram
        *  notifyClose — иконка ≈ 70% зоны), ховер ровно по видимой кнопке
        *  (фидбек 08.10). Абсолютный — ВНЕ потока контента, верхний правый угол
-       *  (канон). У карточки скачивания (#1068) крестик живёт в самой строке
-       *  (DownloadCard): его уровень не зависит от размера окна и состояния. */}
-      {data.download ? null : (
-        <PopupCloseButton className="absolute top-1 right-1 z-10" onClose={close} />
-      )}
+       *  (канон). */}
+      <PopupCloseButton className="absolute top-1 right-1 z-10" onClose={close} />
 
       {/* «Ответить» — маленькая, поверх контента, только на hover (Telegram). */}
       {!replying && data.canReply ? (

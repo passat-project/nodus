@@ -21,6 +21,7 @@ import {
   type UserProfileReader,
 } from '../../../../core/ports/user-profile.port.js';
 import {
+  isInteractiveWorkflowStep,
   WORKFLOW_TASK_CREATOR,
   type WorkflowTaskCreator,
 } from '../../../../core/ports/workflow-step-target.port.js';
@@ -111,20 +112,26 @@ export class StepInputs implements WorkflowStepInputsReader {
   ): Promise<WorkflowButtons> {
     if (buttons.transitions.length === 0 && buttons.actions.length === 0) return buttons;
     const subject = await this.adapters.get(entity.kind).subject(tx, entity.id, actor);
-    const source = await this.sourceOf(tx, entity, actor);
-    if (!source) return buttons;
     const loaded = await this.workflows.load(subject.workflowId, tx);
     const stepsById = new Map<string, readonly WorkflowStep[]>([
       ...loaded.transitions.map((t) => [t.id, t.rules.steps] as const),
       ...loaded.actions.map((a) => [a.id, a.rules.steps] as const),
     ]);
+    // Карточки без интерактивных шагов не строят `ConditionEvaluator.runtime` вхолостую (#1109),
+    // при этом связи «по кнопке» схемы проекта проверяются всегда.
     const buttonsPort = this.schemeButtons;
+    const hasInteractive = [...buttons.transitions, ...buttons.actions].some((item) =>
+      (stepsById.get(item.id) ?? []).some(isInteractiveWorkflowStep),
+    );
+    const source = hasInteractive ? await this.sourceOf(tx, entity, actor) : null;
     const withInputs = async <T extends { id: string }>(
       item: T,
       buttonKind: 'transition' | 'action',
     ) => {
       const [stepInputs, schemeInputs] = await Promise.all([
-        this.stepInputsFor(tx, stepsById.get(item.id) ?? [], source, actor, entity),
+        source
+          ? this.stepInputsFor(tx, stepsById.get(item.id) ?? [], source, actor, entity)
+          : Promise.resolve([]),
         schemeButtonInputsFor(buttonsPort, tx, entity, buttonKind, item.id, actor),
       ]);
       const combined = [...stepInputs, ...schemeInputs];
@@ -143,11 +150,7 @@ export class StepInputs implements WorkflowStepInputsReader {
     actor: WorkflowActor,
     steps: readonly WorkflowStep[],
   ): Promise<StepInputDescriptor[]> {
-    const hasInteractive = steps.some(
-      (step) =>
-        step.kind === 'create_tasks' || (step.kind === 'add_registry_row' && step.form === true),
-    );
-    if (!hasInteractive) return [];
+    if (!steps.some(isInteractiveWorkflowStep)) return [];
     const source = await this.sourceOf(tx, host, actor);
     if (!source) return [];
     return this.stepInputsFor(tx, steps, source, actor, host);

@@ -41,17 +41,19 @@ function poll(overrides: Partial<PollView> = {}): PollView {
     pollId: '33333333-3333-4333-8333-333333333333',
     question: 'Где обедаем?',
     options: [
-      { id: OPTION_A, text: 'Столовая', votes: 0, mine: false },
-      { id: OPTION_B, text: 'Кафе', votes: 0, mine: false },
+      { id: OPTION_A, text: 'Столовая', votes: 0, mine: false, sampleVoters: [] },
+      { id: OPTION_B, text: 'Кафе', votes: 0, mine: false, sampleVoters: [] },
     ],
     multiple: false,
     anonymous: false,
     revote: true,
+    allowAddOptions: true,
     closesAt: null,
     closedAt: null,
     closed: false,
     totalVoters: 0,
     totalVotes: 0,
+    recentVoters: [],
     resultsVisible: false,
     membersCount: 5,
     myOptionIds: [],
@@ -122,8 +124,8 @@ describe('мутации опроса (#1121)', () => {
     const server = message(
       poll({
         options: [
-          { id: OPTION_A, text: 'Столовая', votes: 1, mine: true },
-          { id: OPTION_B, text: 'Кафе', votes: 0, mine: false },
+          { id: OPTION_A, text: 'Столовая', votes: 1, mine: true, sampleVoters: [] },
+          { id: OPTION_B, text: 'Кафе', votes: 0, mine: false, sampleVoters: [] },
         ],
         totalVoters: 1,
         totalVotes: 1,
@@ -168,8 +170,8 @@ describe('мутации опроса (#1121)', () => {
       myOptionIds: [OPTION_A],
       resultsVisible: true,
       options: [
-        { id: OPTION_A, text: 'Столовая', votes: 1, mine: true },
-        { id: OPTION_B, text: 'Кафе', votes: 0, mine: false },
+        { id: OPTION_A, text: 'Столовая', votes: 1, mine: true, sampleVoters: [] },
+        { id: OPTION_B, text: 'Кафе', votes: 0, mine: false, sampleVoters: [] },
       ],
     });
     apiMock.mockResolvedValue(message(poll()));
@@ -205,9 +207,9 @@ describe('мутации опроса (#1121)', () => {
     const server = message(
       poll({
         options: [
-          { id: OPTION_A, text: 'Столовая', votes: 0, mine: false },
-          { id: OPTION_B, text: 'Кафе', votes: 0, mine: false },
-          { id: 'new', text: 'Пиццерия', votes: 0, mine: false },
+          { id: OPTION_A, text: 'Столовая', votes: 0, mine: false, sampleVoters: [] },
+          { id: OPTION_B, text: 'Кафе', votes: 0, mine: false, sampleVoters: [] },
+          { id: 'new', text: 'Пиццерия', votes: 0, mine: false, sampleVoters: [] },
         ],
       }),
     );
@@ -278,6 +280,7 @@ describe('мутации опроса (#1121)', () => {
       multiple: false,
       anonymous: false,
       revote: true,
+      allowAddOptions: false,
       closesAt: null,
     };
     await act(async () => {

@@ -118,47 +118,49 @@ export class ProjectTransitionsService {
         { projectId },
       );
     }
-    const { transitions, actions, assignedNumbers } = await this.txRunner.run(async (tx) => {
-      const fresh = await this.lockActiveProject(
-        tx,
-        projectId,
-        'Archived project cannot be transitioned',
-      );
-      if (
-        fresh.visibility === 'secret' &&
-        !(await this.isSecretProjectMember(fresh, user.id, tx))
-      ) {
-        throw DomainException.forbidden(
-          'Transition is not allowed for non-member of secret project',
+    const { transitions, actions, assignedNumbers } = await this.txRunner.runRetryable(
+      async (tx) => {
+        const fresh = await this.lockActiveProject(
+          tx,
+          projectId,
+          'Archived project cannot be transitioned',
         );
-      }
-      const overriddenMilestone = this.milestones
-        ? await this.milestones.assertCanExecuteTransition(tx, fresh, transitionId, user, body)
-        : false;
-      const execution = await this.engine.execute(
-        tx,
-        projectId,
-        'project',
-        user,
-        { transitionId },
-        {
-          form: body.form,
-          override: body.override,
-          reason: body.reason,
-          confirmEmptyNumberParts: body.confirmEmptyNumberParts,
-          ...(overriddenMilestone ? { extraOverriddenGates: ['scheme_milestone'] } : {}),
-        },
-      );
-      const [nextTransitions, nextActions] = await Promise.all([
-        this.transitionsInTx(tx, projectId, user),
-        this.actionsInTx(tx, projectId, user),
-      ]);
-      return {
-        transitions: nextTransitions,
-        actions: nextActions,
-        assignedNumbers: execution.assignedNumbers,
-      };
-    });
+        if (
+          fresh.visibility === 'secret' &&
+          !(await this.isSecretProjectMember(fresh, user.id, tx))
+        ) {
+          throw DomainException.forbidden(
+            'Transition is not allowed for non-member of secret project',
+          );
+        }
+        const overriddenMilestone = this.milestones
+          ? await this.milestones.assertCanExecuteTransition(tx, fresh, transitionId, user, body)
+          : false;
+        const execution = await this.engine.execute(
+          tx,
+          projectId,
+          'project',
+          user,
+          { transitionId },
+          {
+            form: body.form,
+            override: body.override,
+            reason: body.reason,
+            confirmEmptyNumberParts: body.confirmEmptyNumberParts,
+            ...(overriddenMilestone ? { extraOverriddenGates: ['scheme_milestone'] } : {}),
+          },
+        );
+        const [nextTransitions, nextActions] = await Promise.all([
+          this.transitionsInTx(tx, projectId, user),
+          this.actionsInTx(tx, projectId, user),
+        ]);
+        return {
+          transitions: nextTransitions,
+          actions: nextActions,
+          assignedNumbers: execution.assignedNumbers,
+        };
+      },
+    );
     const project = await this.queries.detail(user, projectId);
     return { project, transitions, actions, ...(assignedNumbers ? { assignedNumbers } : {}) };
   }
@@ -176,7 +178,7 @@ export class ProjectTransitionsService {
         projectId,
       });
     }
-    const { transitions, actions } = await this.txRunner.run(async (tx) => {
+    const { transitions, actions } = await this.txRunner.runRetryable(async (tx) => {
       await this.lockActiveProject(tx, projectId, 'Archived project cannot run actions');
       const pressed = await this.engine.pressAction(tx, projectId, 'project', user, actionId, {
         form: body.form,
@@ -292,13 +294,11 @@ export class ProjectTransitionsService {
     const assistants = Array.isArray(row.assistantIds) ? (row.assistantIds as string[]) : [];
     if (assistants.includes(userId)) return true;
     if (tx) {
-      return (await this.participants.rowsOfProject(row.id, tx)).some(
-        (entry) => entry.userId === userId,
-      );
+      return (await this.participants.rowsOfProject(row.id, tx)).some((e) => e.userId === userId);
     }
     return typeof this.participants.hasRow === 'function'
       ? this.participants.hasRow(row.id, userId)
-      : (await this.participants.rowsOfProject(row.id)).some((entry) => entry.userId === userId);
+      : (await this.participants.rowsOfProject(row.id)).some((e) => e.userId === userId);
   }
 
   /** Вычисление формул-префиллов для раздела «Поля» окна перехода/действия. */

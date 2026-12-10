@@ -27,6 +27,8 @@ import { LETTER_REF_READER } from './ports/letter-ref-reader.port.js';
 import { LetterVisibilityProvider } from './ports/letter-visibility.provider.js';
 import { LetterNumberHostProvider } from './ports/number-host.provider.js';
 import { LETTER_VISIBILITY_READER } from './ports/letter-visibility.port.js';
+import { LetterLockProvider } from './ports/letter-lock.provider.js';
+import { LETTER_LOCK } from './ports/letter-lock.port.js';
 
 /**
  * Порты корреспонденции для чужих модулей (ADR-0012, #55): мост чата
@@ -71,6 +73,9 @@ import { LETTER_VISIBILITY_READER } from './ports/letter-visibility.port.js';
     // письма — только через порт (I3); видимость — та же функция, что у карточки.
     LetterFormulaValuesProvider,
     { provide: LETTER_FORMULA_VALUES, useExisting: LetterFormulaValuesProvider },
+    // Замок письма для шагов кнопок задач (#1109): задачи не трогают `letters`.
+    LetterLockProvider,
+    { provide: LETTER_LOCK, useExisting: LetterLockProvider },
   ],
   exports: [
     LETTER_LIST_EXPORT_SOURCE,
@@ -79,6 +84,7 @@ import { LETTER_VISIBILITY_READER } from './ports/letter-visibility.port.js';
     LETTER_VISIBILITY_READER,
     LETTER_REF_READER,
     LETTER_FORMULA_VALUES,
+    LETTER_LOCK,
   ],
 })
 export class CorrespondencePortsModule {}

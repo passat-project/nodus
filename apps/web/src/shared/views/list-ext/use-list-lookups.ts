@@ -1,11 +1,18 @@
 import { useMemo } from 'react';
 import type { CustomFieldDefinition } from '@nodus/contracts';
-import { ancestorKindIdOfKey, listSystemFieldLabel, listsStrings } from '@nodus/contracts';
+import {
+  ancestorKindIdOfKey,
+  DEFAULT_COMPANY_TIMEZONE,
+  isoValueToCompanyDay,
+  listSystemFieldLabel,
+  listsStrings,
+} from '@nodus/contracts';
 
 import { useActiveUsersList } from '../../api/users-list.js';
 import { useProjectsList } from '../../api/projects-list.js';
 import { useTaskStages } from '../../api/task-stages.js';
 import { useNodeKinds } from '../../api/node-kinds.js';
+import { useAuthStore } from '../../auth-store.js';
 import type { FilterOption } from '../list-filters.js';
 import { definitionOfField } from './list-field-values.js';
 
@@ -34,6 +41,10 @@ export function useGroupKeyLabeler(
   const { data: projects } = useProjectsList();
   const { data: stages } = useTaskStages();
   const { data: kinds } = useNodeKinds();
+  // Пояс компании для форматирования ISO-моментов в день компании (#1337).
+  const companyTz = useAuthStore(
+    (s) => s.user?.companyTimezone?.trim() || DEFAULT_COMPANY_TIMEZONE,
+  );
   const { rowNames } = sources;
 
   return useMemo(() => {
@@ -59,22 +70,24 @@ export function useGroupKeyLabeler(
         const options = sources.optionsByField?.get(field);
         const option = options?.find((o) => o.value === raw);
         if (option) return option.label;
-        // Дата-атрибут: ключ — ISO-момент, показываем датой (грамматика
-        // форматирования списков — короткая дата без времени).
+        // Дата/момент-атрибут: день компании (`YYYY-MM-DD`, #1337) или ISO-момент
+        // (фолбэк) → переводим в день по поясу компании без UTC-среза.
         if (
           definition.type === 'date' ||
           definition.type === 'datetime' ||
           raw.match(/^\d{4}-\d{2}-\d{2}/)
         ) {
-          return raw.slice(0, 10);
+          return isoValueToCompanyDay(raw, companyTz) ?? raw.slice(0, 10);
         }
         if (definition.type === 'bool')
           return raw === 'true' ? listsStrings.boolLabels.true : listsStrings.boolLabels.false;
         if (definition.type === 'money') return String(key);
         return raw;
       }
-      if (/^\d{4}-\d{2}-\d{2}T/.test(raw)) return raw.slice(0, 10);
-      // Системное поле с датой (deadline/decidedAt/createdAt) — короткой датой.
+      if (/^\d{4}-\d{2}-\d{2}T/.test(raw)) {
+        return isoValueToCompanyDay(raw, companyTz) ?? raw.slice(0, 10);
+      }
+      // Системное поле с датой (deadline/decidedAt/createdAt/sentAt/regDate) — день компании.
       const label = listSystemFieldLabel(entity, field as never);
       if (
         field === 'deadline' ||
@@ -83,9 +96,19 @@ export function useGroupKeyLabeler(
         field === 'sentAt' ||
         field === 'regDate'
       ) {
-        return raw.slice(0, 10) || label;
+        return isoValueToCompanyDay(raw, companyTz) ?? (raw.slice(0, 10) || label);
       }
       return raw;
     };
-  }, [entity, users, projects, stages, kinds, definitions, rowNames, sources.optionsByField]);
+  }, [
+    entity,
+    users,
+    projects,
+    stages,
+    kinds,
+    companyTz,
+    definitions,
+    rowNames,
+    sources.optionsByField,
+  ]);
 }

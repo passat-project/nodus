@@ -100,7 +100,9 @@ export function TransitionWindow({
     [effectiveContext, transition.formPrefill],
   );
   const defaultReturn = effectiveContext?.pressReturn?.defaultUserIds;
-  const stepDescriptors = transition.stepInputs ?? [];
+  // В личном окне сбора (`variant="press"`) шаги кнопки не спрашиваются, не блокируют
+  // отправку и не подменяют подпись кнопки на «Создать» (#1109).
+  const stepDescriptors = variant === 'transition' ? (transition.stepInputs ?? []) : [];
   // Окно-форма создания задачи (#463): подтверждение — «Создать», не имя кнопки.
   const createsTask = stepDescriptors.some((d) => d.form !== null || d.rows);
   const [stepInputs, setStepInputs] = useStepInputsState(transition.id, stepDescriptors);

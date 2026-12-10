@@ -113,3 +113,84 @@ describe('меню выделения: опрос (#1121)', () => {
     expect(menu.find((item) => item.id === 'forwardSelected')?.disabled).toBe(false);
   });
 });
+
+describe('меню опроса по ПКМ: «Отменить голос» (#1359)', () => {
+  it('показывает «Отменить голос», если пользователь голосовал и переголосование разрешено', () => {
+    const withdrawPollVote = vi.fn();
+    const pollMessage = {
+      ...message,
+      kind: 'poll',
+      poll: {
+        myOptionIds: ['opt-1'],
+        canVote: true,
+        closed: false,
+        closesAt: null,
+      },
+    } as unknown as ChatMessage;
+    const { items } = buildMessageItems({
+      ...input('quote'),
+      message: pollMessage,
+      actions: { ...actions, withdrawPollVote },
+    });
+    const item = items.find((i) => i.id === 'withdrawPollVote');
+    expect(item).toBeDefined();
+    item?.run();
+    expect(withdrawPollVote).toHaveBeenCalledTimes(1);
+  });
+
+  it('скрывает «Отменить голос» для закрытого опроса или без своего голоса', () => {
+    const withdrawPollVote = vi.fn();
+    const closedPoll = {
+      ...message,
+      kind: 'poll',
+      poll: {
+        myOptionIds: ['opt-1'],
+        canVote: true,
+        closed: true,
+        closesAt: null,
+      },
+    } as unknown as ChatMessage;
+    const unvotedPoll = {
+      ...message,
+      kind: 'poll',
+      poll: {
+        myOptionIds: [],
+        canVote: true,
+        closed: false,
+        closesAt: null,
+      },
+    } as unknown as ChatMessage;
+    expect(
+      buildMessageItems({
+        ...input('quote'),
+        message: closedPoll,
+        actions: { ...actions, withdrawPollVote },
+      }).items.some((i) => i.id === 'withdrawPollVote'),
+    ).toBe(false);
+    const expiredPoll = {
+      ...message,
+      kind: 'poll',
+      poll: {
+        myOptionIds: ['opt-1'],
+        canVote: true,
+        closed: false,
+        closesAt: '2026-12-10T00:00:00.000Z',
+      },
+    } as unknown as ChatMessage;
+    expect(
+      buildMessageItems({
+        ...input('quote'),
+        message: unvotedPoll,
+        actions: { ...actions, withdrawPollVote },
+      }).items.some((i) => i.id === 'withdrawPollVote'),
+    ).toBe(false);
+    expect(
+      buildMessageItems({
+        ...input('quote'),
+        message: expiredPoll,
+        now: Date.parse('2026-12-10T00:05:00.000Z'),
+        actions: { ...actions, withdrawPollVote },
+      }).items.some((i) => i.id === 'withdrawPollVote'),
+    ).toBe(false);
+  });
+});

@@ -22,6 +22,7 @@ function pollRow(overrides: Partial<PollRow> = {}): PollRow {
     multiple: false,
     anonymous: false,
     revote: true,
+    allowAddOptions: true,
     closesAt: null,
     closedAt: null,
     createdBy: AUTHOR,
@@ -72,6 +73,7 @@ function setup(
   const userProfiles = {
     findRefs: vi.fn(async () => []),
     findExportProfiles: vi.fn(async () => []),
+    filterActiveUserIds: vi.fn(async (ids: string[]) => ids),
   };
   return {
     instance: new PollsService(
@@ -227,6 +229,7 @@ describe('PollsService.edit (#1121)', () => {
       multiple: false,
       anonymous: false,
       revote: true,
+      allowAddOptions: false,
     });
     expect(polls.edit).toHaveBeenCalled();
     expect(polls.updateMessageSnapshot).toHaveBeenCalled();
@@ -247,6 +250,7 @@ describe('PollsService.edit (#1121)', () => {
         multiple: false,
         anonymous: false,
         revote: true,
+        allowAddOptions: false,
       }),
     ).rejects.toMatchObject({ code: ErrorCode.CHAT_POLL_EDIT_LOCKED });
     expect(polls.edit).not.toHaveBeenCalled();
@@ -261,6 +265,7 @@ describe('PollsService.edit (#1121)', () => {
         multiple: false,
         anonymous: false,
         revote: true,
+        allowAddOptions: false,
       }),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });

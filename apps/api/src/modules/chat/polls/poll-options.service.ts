@@ -53,6 +53,12 @@ export class PollOptionsService {
       if (!poll) throw DomainException.notFound('Poll not found');
       if (poll.deletedAt) throw DomainException.notFound('Message not found');
       assertPollOpen(poll);
+      if (poll.anonymous || !poll.allowAddOptions) {
+        throw new DomainException(
+          ErrorCode.CHAT_POLL_ADD_OPTION_DISABLED,
+          'Adding options is disabled for this poll',
+        );
+      }
       const snapshot = await this.polls.snapshotForMessage(messageId, tx);
       if (!snapshot) throw DomainException.notFound('Poll not found');
       if (snapshot.options.length >= MAX_POLL_OPTIONS) {
@@ -94,6 +100,7 @@ export class PollOptionsService {
         multiple: poll.multiple,
         anonymous: poll.anonymous,
         revote: poll.revote,
+        allowAddOptions: poll.allowAddOptions,
         closesAt: poll.closesAt,
       };
       await this.polls.updatePayload(tx, messageId, buildPollBlock(draft));

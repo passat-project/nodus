@@ -83,6 +83,14 @@ describe('WorkflowEngine.availableBundleBatch (PERF-01)', () => {
               canOverrideGates: false,
               actsWithoutConditions: true,
               pressTransitionIds: new Set([trId]),
+              activePress: {
+                transitionId: trId,
+                transitionName: 'В работу',
+                pressed: 1,
+                total: 3,
+                canSubmit: true,
+                myState: 'waiting' as const,
+              },
               facts: baseFacts,
             },
           ],
@@ -123,7 +131,16 @@ describe('WorkflowEngine.availableBundleBatch (PERF-01)', () => {
     expect(workflows.load).toHaveBeenCalledTimes(1);
     expect(bundles.get('task-1')?.transitions.map((t) => t.id)).toEqual([trId]);
     expect(bundles.get('task-1')?.pressTransitionIds.has(trId)).toBe(true);
+    expect(bundles.get('task-1')?.activePress).toEqual({
+      transitionId: trId,
+      transitionName: 'В работу',
+      pressed: 1,
+      total: 3,
+      canSubmit: true,
+      myState: 'waiting',
+    });
     expect(bundles.get('task-2')?.transitions.map((t) => t.id)).toEqual([trId]);
     expect(bundles.get('task-2')?.pressTransitionIds.size).toBe(0);
+    expect(bundles.get('task-2')?.activePress).toBeUndefined();
   });
 });

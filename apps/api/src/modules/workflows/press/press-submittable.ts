@@ -1,11 +1,24 @@
-import { pressConfigSchema } from '@nodus/contracts';
+import { pressConfigSchema, type PressEntryState } from '@nodus/contracts';
 
 /** Минимальная форма открытого раунда сбора для вычисления доступных кнопок актора. */
 export interface OpenRoundLike {
   entityId: string;
+  stageId?: string;
   transitionId: string;
+  transitionName?: string;
   config: unknown;
   entries: readonly { userId: string; order: number; state: string }[];
+}
+
+/** Сводка открытого раунда сбора отметок текущей стадии для карточки канбана (#1360). */
+export interface OpenRoundSummary {
+  stageId: string;
+  transitionId: string;
+  transitionName: string;
+  pressed: number;
+  total: number;
+  canSubmit: boolean;
+  myState: PressEntryState | null;
 }
 
 /**
@@ -27,4 +40,29 @@ export function submittableIdsOfRound(
     if (firstWaiting?.userId !== actorId) return new Set();
   }
   return new Set([round.transitionId]);
+}
+
+/**
+ * Считает компактную сводку открытого раунда (прогресс `pressed`/`total`,
+ * статус текущего пользователя и доступность нажатия) по тем же правилам,
+ * что и `pressRoundViewOf` в карточке задачи (#1360).
+ */
+export function openRoundSummaryOf(
+  round: (OpenRoundLike & { stageId: string; transitionName: string }) | null | undefined,
+  actorId: string,
+): OpenRoundSummary | null {
+  if (!round) return null;
+  const active = round.entries.filter((item) => item.state !== 'excluded');
+  if (active.length === 0) return null;
+  const myRaw = round.entries.find((item) => item.userId === actorId) ?? null;
+  const canSubmit = submittableIdsOfRound(round, actorId).has(round.transitionId);
+  return {
+    stageId: round.stageId,
+    transitionId: round.transitionId,
+    transitionName: round.transitionName,
+    pressed: active.filter((item) => item.state === 'pressed').length,
+    total: active.length,
+    canSubmit,
+    myState: (myRaw?.state as PressEntryState | undefined) ?? null,
+  };
 }

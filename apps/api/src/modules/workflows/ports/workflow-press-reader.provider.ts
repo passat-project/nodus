@@ -89,6 +89,7 @@ export class WorkflowPressReaderProvider implements WorkflowPressReader {
     );
   }
 
+  /** Сверка ввода личного окна сбора: `steps` в сборе не принимаются и считаются лишними (#1109). */
   checkPressInput(form: TransitionForm, input: TransitionFormInput): PressInputCheck {
     const check = checkFormInput(this.personalSections(form), input);
     return { missing: check.missing, unexpected: check.unexpected };

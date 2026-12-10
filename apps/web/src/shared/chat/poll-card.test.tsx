@@ -8,8 +8,11 @@ import { Permission, ui } from '@nodus/contracts';
 
 import { useAuthStore } from '../auth-store.js';
 
-const { apiMock } = vi.hoisted(() => ({ apiMock: vi.fn() }));
-vi.mock('../api-client.js', () => ({ api: apiMock, apiBlob: vi.fn() }));
+const { apiMock, apiBlobMock } = vi.hoisted(() => ({
+  apiMock: vi.fn(),
+  apiBlobMock: vi.fn(),
+}));
+vi.mock('../api-client.js', () => ({ api: apiMock, apiBlob: apiBlobMock }));
 
 import { PollCard } from './poll-card.js';
 
@@ -26,17 +29,19 @@ function pollView(overrides: Partial<PollView> = {}): PollView {
     pollId: '33333333-3333-4333-8333-333333333333',
     question: 'Когда делаем корпоратив',
     options: [
-      { id: OPTION_A, text: 'Первый', votes: 0, mine: false },
-      { id: OPTION_B, text: 'Второй', votes: 0, mine: false },
+      { id: OPTION_A, text: 'Первый', votes: 0, mine: false, sampleVoters: [] },
+      { id: OPTION_B, text: 'Второй', votes: 0, mine: false, sampleVoters: [] },
     ],
     multiple: false,
     anonymous: false,
     revote: true,
+    allowAddOptions: true,
     closesAt: null,
     closedAt: null,
     closed: false,
     totalVoters: 0,
     totalVotes: 0,
+    recentVoters: [],
     resultsVisible: false,
     membersCount: 10,
     myOptionIds: [],
@@ -81,7 +86,7 @@ function message(poll: PollView): ChatMessage {
 
 function renderCard(
   poll: PollView,
-  voters: PollVotersResult = { items: [], total: 0 },
+  voters: PollVotersResult = { items: [], total: 0, nonVoters: [] },
   onClient?: (client: QueryClient) => void,
 ): ChatMessage {
   const chat = message(poll);
@@ -94,26 +99,27 @@ function renderCard(
   onClient?.(client);
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client }, children);
-  render(createElement(PollCard, { message: chat }), { wrapper });
+  render(createElement(PollCard, { message: chat, mine: true }), { wrapper });
   return chat;
 }
 
-describe('опрос: голос без переголосования (#1121)', () => {
+describe('опрос: карточка Telegram-раскладки (#1121, #1359)', () => {
   beforeEach(() => {
     apiMock.mockReset();
+    apiBlobMock.mockReset();
   });
 
-  it('один выбор без переголосования: клик только выбирает, голос — кнопкой', async () => {
+  it('один выбор без переголосования: клик выбирает и меняет нижний слот на «Голосовать»', async () => {
     renderCard(pollView({ revote: false }));
 
-    const voteButton = screen.getByRole('button', { name: ui.chat.poll.vote });
-    expect((voteButton as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: ui.chat.poll.vote })).toBeNull();
+    expect(screen.getByText(ui.chat.poll.noVotes)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('radio', { name: 'Первый' }));
     expect(apiMock).not.toHaveBeenCalled();
     expect(screen.getByRole('radio', { name: 'Первый' }).getAttribute('aria-checked')).toBe('true');
-    expect((voteButton as HTMLButtonElement).disabled).toBe(false);
 
+    const voteButton = screen.getByRole('button', { name: ui.chat.poll.vote });
     fireEvent.click(voteButton);
     await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(1));
     expect(apiMock).toHaveBeenCalledWith(
@@ -122,7 +128,7 @@ describe('опрос: голос без переголосования (#1121)',
     );
   });
 
-  it('смена выбора до отправки заменяет вариант, а не добавляет второй', () => {
+  it('смена выбора до отправки заменяет вариант, повторный клик снимает отметку', () => {
     renderCard(pollView({ revote: false }));
 
     fireEvent.click(screen.getByRole('radio', { name: 'Первый' }));
@@ -132,10 +138,13 @@ describe('опрос: голос без переголосования (#1121)',
       'false',
     );
     expect(screen.getByRole('radio', { name: 'Второй' }).getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Второй' }));
+    expect(screen.queryByRole('button', { name: ui.chat.poll.vote })).toBeNull();
     expect(apiMock).not.toHaveBeenCalled();
   });
 
-  it('переголосование разрешено: клик по варианту голосует сразу, кнопки нет', async () => {
+  it('переголосование разрешено (один ответ): клик голосует сразу', async () => {
     renderCard(pollView());
 
     expect(screen.queryByRole('button', { name: ui.chat.poll.vote })).toBeNull();
@@ -147,12 +156,15 @@ describe('опрос: голос без переголосования (#1121)',
     );
   });
 
-  it('несколько вариантов: кнопка отправляет весь набор выбранного', async () => {
-    renderCard(pollView({ multiple: true }));
+  it('несколько вариантов: единый нижний слот меняется на «Голосовать» без прыжка и шлёт набор', async () => {
+    renderCard(pollView({ multiple: true, totalVoters: 2, resultsVisible: true }));
+
+    expect(screen.getByRole('button', { name: '2 голоса ›' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Первый' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Второй' }));
     expect(apiMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: '2 голоса ›' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.vote }));
     await waitFor(() => expect(apiMock).toHaveBeenCalledTimes(1));
@@ -162,48 +174,94 @@ describe('опрос: голос без переголосования (#1121)',
     );
   });
 
-  it('открытый опрос: кнопка голосующих на всю ширину и аватары вариантов', async () => {
+  it('автор до своего голоса видит чистые чекбоксы без «0%» и может открыть итоги ссылкой снизу', () => {
     renderCard(
       pollView({
+        multiple: true,
+        resultsVisible: true,
+        totalVoters: 1,
+        recentVoters: [{ id: 'u2', displayName: 'Борис Ночной', avatarUrl: null }],
+        options: [
+          { id: OPTION_A, text: 'Первый', votes: 1, mine: false, sampleVoters: [] },
+          { id: OPTION_B, text: 'Второй', votes: 0, mine: false, sampleVoters: [] },
+        ],
+      }),
+    );
+
+    expect(screen.queryByText('0%')).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'Первый' })).toBeTruthy();
+    expect(screen.getByTitle('Борис Ночной')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '1 голос ›' })).toBeTruthy();
+    // Никаких N+1 запросов GET /poll/voters при рендере карточки.
+    expect(apiMock).not.toHaveBeenCalled();
+  });
+
+  it('после голоса: результаты только для чтения, аватары из батч-DTO, окно результатов с вкладками', async () => {
+    const boris = { id: 'u2', displayName: 'Борис Ночной', avatarUrl: null };
+    const vera = { id: 'u3', displayName: 'Вера Ночная', avatarUrl: null };
+    const nonVoter = { id: 'u4', displayName: 'Глеб Ожидающий', avatarUrl: null };
+    renderCard(
+      pollView({
+        multiple: true,
         resultsVisible: true,
         totalVoters: 2,
+        membersCount: 3,
+        canExport: true,
         myOptionIds: [OPTION_A],
+        recentVoters: [boris, vera],
         options: [
-          { id: OPTION_A, text: 'Первый', votes: 2, mine: true },
-          { id: OPTION_B, text: 'Второй', votes: 0, mine: false },
+          { id: OPTION_A, text: 'Первый', votes: 2, mine: true, sampleVoters: [boris, vera] },
+          { id: OPTION_B, text: 'Второй', votes: 0, mine: false, sampleVoters: [] },
         ],
       }),
       {
         items: [
-          {
-            user: { id: 'u2', displayName: 'Борис Ночной', avatarUrl: null },
-            optionIds: [OPTION_A],
-            votedAt: '2026-12-01T10:01:00.000Z',
-          },
-          {
-            user: { id: 'u3', displayName: 'Вера Ночная', avatarUrl: null },
-            optionIds: [OPTION_A],
-            votedAt: '2026-12-01T10:02:00.000Z',
-          },
+          { user: boris, optionIds: [OPTION_A], votedAt: '2026-12-01T10:01:00.000Z' },
+          { user: vera, optionIds: [OPTION_A], votedAt: '2026-12-01T10:02:00.000Z' },
         ],
         total: 2,
+        nonVoters: [nonVoter],
       },
     );
 
+    // После голоса варианты не кликабельны и кнопки «Изменить голос» нет.
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: ui.chat.poll.changeVote })).toBeNull();
+    expect(screen.getByText('100%')).toBeTruthy();
+    expect(screen.getByText('0%')).toBeTruthy();
+    expect(screen.getAllByTitle('Борис Ночной').length).toBeGreaterThan(0);
+    // До открытия диалога запрос GET /poll/voters не уходит.
+    expect(apiMock).not.toHaveBeenCalled();
+
     const openVotes = screen.getByRole('button', { name: 'Посмотреть голоса (2)' });
-    expect(openVotes.className).toContain('w-full');
-    expect(screen.getByText('Проголосовали 2')).toBeTruthy();
-    expect((await screen.findAllByTitle('Борис Ночной')).length).toBeGreaterThan(0);
-    expect(screen.getAllByTitle('Вера Ночная').length).toBeGreaterThan(0);
+    fireEvent.click(openVotes);
+
+    expect(await screen.findByRole('tab', { name: ui.chat.poll.resultsTabByOption })).toBeTruthy();
+    expect(await screen.findByText('Борис Ночной')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: ui.chat.poll.resultsTabNonVoters(1) }));
+    expect(await screen.findByText('Глеб Ожидающий')).toBeTruthy();
+
+    expect(screen.getByRole('button', { name: ui.chat.poll.export })).toBeTruthy();
   });
 
-  it('анонимный опрос: кнопка голосов есть, имена не показываются', async () => {
-    renderCard(pollView({ anonymous: true, resultsVisible: true, totalVoters: 5 }));
+  it('анонимный опрос: имена скрыты, внизу некликабельный счётчик', () => {
+    renderCard(
+      pollView({
+        anonymous: true,
+        resultsVisible: true,
+        totalVoters: 5,
+        myOptionIds: [OPTION_A],
+        options: [
+          { id: OPTION_A, text: 'Первый', votes: 5, mine: true, sampleVoters: [] },
+          { id: OPTION_B, text: 'Второй', votes: 0, mine: false, sampleVoters: [] },
+        ],
+      }),
+    );
 
-    const open = screen.getByRole('button', { name: 'Посмотреть голоса (5)' });
-    expect(screen.queryByText('Проголосовали 5')).toBeNull();
-    fireEvent.click(open);
-    expect(await screen.findByText(ui.chat.poll.votersAnonymous)).toBeTruthy();
+    expect(screen.getByText(ui.chat.poll.anonymousNote)).toBeTruthy();
+    expect(screen.getByText('5 голосов')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /голос/i })).toBeNull();
   });
 
   it('участник добавляет свой вариант — сразу в опрос', async () => {
@@ -246,39 +304,7 @@ describe('опрос: голос без переголосования (#1121)',
     );
   });
 
-  it('мультивыбор с переголосованием: варианты кликабельны, кнопка «Изменить голос»', async () => {
-    renderCard(
-      pollView({
-        multiple: true,
-        totalVoters: 1,
-        totalVotes: 1,
-        resultsVisible: true,
-        myOptionIds: [OPTION_A],
-        options: [
-          { id: OPTION_A, text: 'Первый', votes: 1, mine: true },
-          { id: OPTION_B, text: 'Второй', votes: 0, mine: false },
-        ],
-      }),
-    );
-
-    const change = screen.getByRole('button', { name: ui.chat.poll.changeVote });
-    expect((change as HTMLButtonElement).disabled).toBe(true);
-    const optionB = screen.getByRole('checkbox', { name: /Второй/ }) as HTMLButtonElement;
-    expect(optionB.disabled).toBe(false);
-
-    fireEvent.click(optionB);
-    await waitFor(() => expect((change as HTMLButtonElement).disabled).toBe(false));
-
-    fireEvent.click(change);
-    await waitFor(() =>
-      expect(apiMock).toHaveBeenCalledWith(
-        expect.stringContaining('/poll/vote'),
-        expect.objectContaining({ body: { optionIds: [OPTION_A, OPTION_B] } }),
-      ),
-    );
-  });
-
-  it('canAddOption=false (лимит/read-only): строки «Добавить вариант» нет', () => {
+  it('canAddOption=false: строки «Добавить вариант» нет', () => {
     renderCard(pollView({ canAddOption: false }));
     expect(screen.queryByRole('button', { name: ui.chat.poll.addOption })).toBeNull();
   });
@@ -290,7 +316,6 @@ describe('опрос: голос без переголосования (#1121)',
     renderCard(pollView({ canVote: false, canClose: false, canEdit: false, canExport: false }));
 
     const trigger = screen.getByRole('button', { name: ui.chat.poll.menu });
-    // Radix-меню открывается pointerdown (не click) — так же в jsdom.
     fireEvent.pointerDown(trigger, { button: 0 });
 
     expect(await screen.findByText(ui.chat.poll.deletePoll)).toBeTruthy();
@@ -309,8 +334,6 @@ describe('опрос: голос без переголосования (#1121)',
 
     await new Promise((resolve) => setTimeout(resolve, 80));
 
-    // Один цикл — лента + «кто голосовал»; повторные циклы означали бы
-    // самоподдерживающийся эффект автозакрытия.
     expect(spy.mock.calls.length).toBeLessThanOrEqual(4);
   });
 

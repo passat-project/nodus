@@ -29,6 +29,15 @@ export interface AutoFilterRange {
   range: string;
 }
 
+/**
+ * Подключает автофильтр на выбранные листы и синхронные скрытые имена
+ * `_xlnm._FilterDatabase` в `xl/workbook.xml`.
+ *
+ * По схеме OOXML (ECMA-376 Part 1, §18.2.28) в `<workbook>` допускается
+ * не более одного `<definedNames>` (`maxOccurs="1"`), а `write-excel-file`
+ * уже генерирует пустой `<definedNames/>` — поэтому заполняем существующий
+ * тег вместо вставки дубликата и отбрасываем индексы сверх числа листов (#1350).
+ */
 export function autoFilterFeature(ranges: Array<AutoFilterRange | null>) {
   return {
     files: {
@@ -41,12 +50,17 @@ export function autoFilterFeature(ranges: Array<AutoFilterRange | null>) {
           ) => {
             const range = ranges[sheetIndex]?.range;
             if (!range) return content;
-            return content.replace('</sheetData>', `</sheetData><autoFilter ref="${range}"/>`);
+            const autoFilter = `</sheetData><autoFilter ref="${xmlEscape(range)}"/>`;
+            return content.replace('</sheetData>', () => autoFilter);
           },
         },
         'xl/workbook.xml': {
-          transform: (content: string) => {
+          transform: (content: string, sheetsOptions?: unknown) => {
+            // Ограничиваем индексы фактическим числом листов книги, чтобы
+            // не создать битую ссылку `localSheetId` на отсутствующий лист.
+            const maxSheets = Array.isArray(sheetsOptions) ? sheetsOptions.length : ranges.length;
             const names = ranges
+              .slice(0, maxSheets)
               .map((range, index) =>
                 range
                   ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${index}" hidden="1">${xmlEscape(
@@ -56,14 +70,34 @@ export function autoFilterFeature(ranges: Array<AutoFilterRange | null>) {
               )
               .join('');
             if (!names) return content;
-            const definedNames = `<definedNames>${names}</definedNames>`;
-            const marker = content.includes('<calcPr') ? '<calcPr' : '</workbook>';
-            return content.replace(marker, `${definedNames}${marker}`);
+            return insertDefinedNames(content, names);
           },
         },
       },
     },
   };
+}
+
+/**
+ * Вставляет элементы `<definedName>` в `xl/workbook.xml` без создания
+ * второго `<definedNames>`: заполняет пустой `<definedNames/>`, дописывает
+ * в уже открытый `<definedNames>...</definedNames>` или добавляет блок
+ * перед `<calcPr`/`</workbook>`. Использует callback в `replace`, чтобы
+ * спецпоследовательности `$` в тексте формулы не искажались.
+ */
+function insertDefinedNames(workbookXml: string, namesXml: string): string {
+  if (/<definedNames\s*\/>/.test(workbookXml)) {
+    return workbookXml.replace(
+      /<definedNames\s*\/>/,
+      () => `<definedNames>${namesXml}</definedNames>`,
+    );
+  }
+  if (workbookXml.includes('</definedNames>')) {
+    return workbookXml.replace('</definedNames>', () => `${namesXml}</definedNames>`);
+  }
+  const definedNames = `<definedNames>${namesXml}</definedNames>`;
+  const marker = workbookXml.includes('<calcPr') ? '<calcPr' : '</workbook>';
+  return workbookXml.replace(marker, () => `${definedNames}${marker}`);
 }
 
 function xmlEscape(value: string): string {

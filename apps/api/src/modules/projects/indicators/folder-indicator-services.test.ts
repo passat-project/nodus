@@ -156,10 +156,12 @@ describe('FolderIndicatorHydratorService и folder-indicator-defs (#865)', () =>
     const cfMoney = '90000000-0000-4000-8000-000000000001';
     const cfBool = '90000000-0000-4000-8000-000000000002';
     const cfNum = '90000000-0000-4000-8000-000000000003';
+    const cfDatetime = '90000000-0000-4000-8000-000000000004';
     const cfDefs = new Map([
       [cfMoney, { id: cfMoney, type: 'money' as const }],
       [cfBool, { id: cfBool, type: 'bool' as const }],
       [cfNum, { id: cfNum, type: 'number' as const }],
+      [cfDatetime, { id: cfDatetime, type: 'datetime' as const }],
     ]);
     const extraKind = {
       id: KIND_ID,
@@ -185,6 +187,16 @@ describe('FolderIndicatorHydratorService и folder-indicator-defs (#865)', () =>
           id: '40000000-0000-4000-8000-000000000014',
           aggregate: { fn: 'min', field: `cf.${cfNum}` },
         },
+        {
+          ...TASK_IND,
+          id: '40000000-0000-4000-8000-000000000015',
+          source: { ...TASK_IND.source, extract: { kind: 'deadline' } },
+        },
+        {
+          ...TASK_IND,
+          id: '40000000-0000-4000-8000-000000000016',
+          source: { ...TASK_IND.source, extract: { kind: 'field', fieldId: cfDatetime } },
+        },
       ],
     } as unknown as NodeKind;
     const defs = buildFolderIndicatorSqlDefs([extraKind], cfDefs);
@@ -192,6 +204,8 @@ describe('FolderIndicatorHydratorService и folder-indicator-defs (#865)', () =>
     expect(defs.get('40000000-0000-4000-8000-000000000012')?.valueKind).toBe('boolean');
     expect(defs.get('40000000-0000-4000-8000-000000000013')?.valueKind).toBe('money');
     expect(defs.get('40000000-0000-4000-8000-000000000014')?.valueKind).toBe('numeric');
+    expect(defs.get('40000000-0000-4000-8000-000000000015')?.valueKind).toBe('datetime');
+    expect(defs.get('40000000-0000-4000-8000-000000000016')?.valueKind).toBe('datetime');
   });
 });
 

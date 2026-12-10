@@ -68,7 +68,9 @@ export class PressService {
     recordId: string,
     input: TransitionFormInput,
   ): Promise<PressRoundView | null> {
-    return this.txRunner.run(async (tx) => this.submitInTx(tx, user, category, recordId, input));
+    return this.txRunner.runRetryable(async (tx) =>
+      this.submitInTx(tx, user, category, recordId, input),
+    );
   }
 
   withdraw(
@@ -221,8 +223,10 @@ export class PressService {
       );
       await tx.$executeRawUnsafe('RELEASE SAVEPOINT press_completion');
     } catch (error) {
-      await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT press_completion');
+      // Не-доменную ошибку (например, deadlock 40P01) пробрасываем сразу до
+      // ROLLBACK TO SAVEPOINT, иначе на аварийной tx она затрётся 25P02 (#1109).
       if (!(error instanceof DomainException)) throw error;
+      await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT press_completion');
       await host.events.completionBlocked(
         tx,
         record,
