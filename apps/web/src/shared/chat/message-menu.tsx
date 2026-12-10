@@ -28,6 +28,7 @@ import { closeMenuThenRun } from './menu-close.js';
 import { buildMessageItems, buildSelectionItems, type MenuItem } from './message-menu-items.js';
 import { MessageReplyProvider, type MessageReplyAction } from './message-reply.js';
 import { usePinToggle } from './pin-mutations.js';
+import { usePollWithdraw } from './poll-mutations.js';
 import { quoteIntoThreadScope } from './quote-thread.js';
 import { selectionFragmentIn } from './selection-fragment.js';
 import { useSelectionStore } from './selection-store.js';
@@ -104,6 +105,7 @@ export function MessageMenu({
   const markResult = useMarkMessageAsResult();
   const queryClient = useQueryClient();
   const pinToggle = usePinToggle(conversationId);
+  const pollWithdraw = usePollWithdraw(conversationId);
   const favoriteIds = useFavoriteIds();
   const addFavorites = useAddFavorites();
   const removeFavorite = useRemoveFavorite();
@@ -164,12 +166,14 @@ export function MessageMenu({
   // (хост-карточка до загрузки списка) — там канал ловит режим `replyMode`,
   // а тред канала обходит тип через `inThread` (#968).
   const ownerConversation = cachedConversation(queryClient, conversationId);
+  const selectedList = messagesOfSelection?.() ?? [];
+  const noPollsSelected = selectedList.every((item) => item.kind !== 'poll');
   const selection = selectionActive
     ? {
         items: buildSelectionItems({
           hideFavorite,
-          favoriteable: (messagesOfSelection?.() ?? []).every((item) => item.kind !== 'poll'),
-          forwardable: (messagesOfSelection?.() ?? []).every((item) => item.kind !== 'poll'),
+          favoriteable: noPollsSelected,
+          forwardable: noPollsSelected,
           selectionPending,
           onFavoriteSelected: () => {
             // Порядок цепочки = порядок выделения → поток «Избранного» (#171).
@@ -184,7 +188,7 @@ export function MessageMenu({
             const ids = confirmedSelectionIds();
             if (ids.length > 0) useDeleteDialog.getState().ask(conversationId, ids);
           },
-          onCopySelected: () => copyMessagesAsText(messagesOfSelection?.() ?? []),
+          onCopySelected: () => copyMessagesAsText(selectedList),
           onClearSelection: () => useSelectionStore.getState().exit(),
         }),
         showViewers: false,
@@ -266,12 +270,8 @@ export function MessageMenu({
             focusComposerWhenFree(scope);
           },
           favorite: () => {
-            // Личная закладка-звезда (#171): toggle без диалогов («звезда мгновенна»).
-            if (isFavorite) {
-              removeFavorite.mutate(message.id);
-            } else {
-              addFavorites.mutate([message.id]);
-            }
+            if (isFavorite) removeFavorite.mutate(message.id);
+            else addFavorites.mutate([message.id]);
             focusComposerWhenFree(scope);
           },
           select: () => useSelectionStore.getState().enter(scope, message.clientMessageId),
@@ -279,6 +279,9 @@ export function MessageMenu({
             useDeleteDialog
               .getState()
               .ask(conversationId, [message.id], message.kind === 'poll' ? 'poll' : 'message'),
+          withdrawPollVote: () => {
+            if (!pollWithdraw.isPending) pollWithdraw.mutate({ messageId: message.id });
+          },
         },
       });
 
@@ -314,10 +317,7 @@ export function MessageMenu({
       replyQuotes && replyLabel !== null && !replyDisabled
         ? {
             label: replyLabel,
-            run: () => {
-              const item = replyItemRef.current;
-              if (item) runMenuItem(item, closeMenu);
-            },
+            run: () => replyItemRef.current && runMenuItem(replyItemRef.current, closeMenu),
           }
         : null,
     [replyQuotes, replyLabel, replyDisabled, closeMenu],
@@ -406,9 +406,6 @@ const EMPTY_IDS: string[] = [];
  */
 function runMenuItem(item: MenuItem, closeMenu: () => void) {
   if (item.disabled) return;
-  if (!item.closeFirst) {
-    item.run();
-    return;
-  }
+  if (!item.closeFirst) return item.run();
   closeMenuThenRun(closeMenu, item.run);
 }

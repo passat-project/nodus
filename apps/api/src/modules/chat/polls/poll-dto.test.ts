@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { MemberRow } from '../conversations/conversations.repository.js';
-import { buildPollView } from './poll-dto.js';
+import { buildPollView, collectPollVoterIds } from './poll-dto.js';
 import type { PollSnapshot } from './poll.types.js';
 
 const POLL_ID = '11111111-1111-4111-8111-111111111111';
@@ -35,6 +35,7 @@ function snapshot(overrides: Partial<PollSnapshot['row']> = {}): PollSnapshot {
       multiple: false,
       anonymous: false,
       revote: true,
+      allowAddOptions: true,
       closesAt: null,
       closedAt: null,
       createdBy: AUTHOR,
@@ -149,5 +150,41 @@ describe('buildPollView (#1121)', () => {
     expect(view.totalVoters).toBe(1);
     expect(view.totalVotes).toBe(2);
     expect(view.myOptionIds).toEqual([OPTION_A, OPTION_B]);
+  });
+
+  it('allowAddOptions=false и анонимный опрос: canAddOption=false', () => {
+    expect(buildPollView(snapshot({ allowAddOptions: false }), USER_A, members).canAddOption).toBe(
+      false,
+    );
+    expect(
+      buildPollView(snapshot({ anonymous: true, allowAddOptions: true }), USER_A, members)
+        .canAddOption,
+    ).toBe(false);
+  });
+
+  it('recentVoters и sampleVoters батчатся из refs и не утекают в анонимном опросе', () => {
+    const refs = new Map([
+      [USER_A, { id: USER_A, displayName: 'Анна', avatarUrl: null }],
+      [USER_B, { id: USER_B, displayName: 'Борис', avatarUrl: null }],
+    ]);
+    const snap = snapshot();
+    expect(collectPollVoterIds(new Map([[MESSAGE_ID, snap]]))).toEqual(new Set([USER_A, USER_B]));
+
+    // Не голосовавший в открытом опросе видит recentVoters в шапке, но НЕ sampleVoters вариантов.
+    const unvoted = buildPollView(snap, USER_C, [...members, member(USER_C, 'member')], refs);
+    expect(unvoted.recentVoters.map((u) => u.id)).toEqual([USER_A, USER_B]);
+    expect(unvoted.options.every((o) => o.sampleVoters.length === 0)).toBe(true);
+
+    // Проголосовавший видит и recentVoters, и sampleVoters на вариантах.
+    const voted = buildPollView(snap, USER_A, members, refs);
+    expect(voted.options[0]?.sampleVoters.map((u) => u.id)).toEqual([USER_A]);
+    expect(voted.options[1]?.sampleVoters.map((u) => u.id)).toEqual([USER_B]);
+
+    // Анонимный опрос: ни collectPollVoterIds, ни recentVoters, ни sampleVoters не раскрываются.
+    const anonSnap = snapshot({ anonymous: true });
+    expect(collectPollVoterIds(new Map([[MESSAGE_ID, anonSnap]])).size).toBe(0);
+    const anonView = buildPollView(anonSnap, AUTHOR, members, refs);
+    expect(anonView.recentVoters).toEqual([]);
+    expect(anonView.options.every((o) => o.sampleVoters.length === 0)).toBe(true);
   });
 });

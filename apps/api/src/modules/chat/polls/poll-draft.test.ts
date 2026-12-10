@@ -9,6 +9,7 @@ const body = {
   multiple: false,
   anonymous: true,
   revote: true,
+  allowAddOptions: true,
   closesAt: null,
 };
 
@@ -22,8 +23,16 @@ describe('buildPollDraft (#1121)', () => {
     expect(draft.pollId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it('в личной переписке анонимность выключается', () => {
-    expect(buildPollDraft(body, 'direct').anonymous).toBe(false);
+  it('в личной переписке анонимность выключается, allowAddOptions сохраняется', () => {
+    const draft = buildPollDraft(body, 'direct');
+    expect(draft.anonymous).toBe(false);
+    expect(draft.allowAddOptions).toBe(true);
+  });
+
+  it('в анонимном опросе allowAddOptions принудительно выключается', () => {
+    const draft = buildPollDraft(body, 'group');
+    expect(draft.anonymous).toBe(true);
+    expect(draft.allowAddOptions).toBe(false);
   });
 
   it('дата закрытия должна быть в будущем', () => {

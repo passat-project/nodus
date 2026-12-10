@@ -30,7 +30,9 @@ export function applyMockPoll(
     text,
     votes: 0,
     mine: false,
+    sampleVoters: [],
   }));
+  const allowAddOptions = body.anonymous ? false : Boolean(body.allowAddOptions);
   message.text = body.question;
   message.kind = 'poll';
   message.attachments = [];
@@ -42,6 +44,7 @@ export function applyMockPoll(
     multiple: body.multiple,
     anonymous: body.anonymous,
     revote: body.revote,
+    allowAddOptions,
     closesAt: body.closesAt ?? null,
   };
   message.poll = {
@@ -51,11 +54,13 @@ export function applyMockPoll(
     multiple: body.multiple,
     anonymous: body.anonymous,
     revote: body.revote,
+    allowAddOptions,
     closesAt: body.closesAt ?? null,
     closedAt: null,
     closed: false,
     totalVoters: 0,
     totalVotes: 0,
+    recentVoters: [],
     resultsVisible: true,
     membersCount,
     myOptionIds: [],
@@ -63,7 +68,7 @@ export function applyMockPoll(
     canClose: true,
     canEdit: true,
     canExport: true,
-    canAddOption: true,
+    canAddOption: allowAddOptions,
   };
 }
 
@@ -145,7 +150,7 @@ export const pollMockHandlers = [
           { status: 409 },
         );
       }
-      const option = { id: crypto.randomUUID(), text, votes: 0, mine: false };
+      const option = { id: crypto.randomUUID(), text, votes: 0, mine: false, sampleVoters: [] };
       message.poll.options.push(option);
       if (message.block?.kind === 'poll') {
         message.block.options.push({ id: option.id, text });
@@ -164,6 +169,12 @@ export const pollMockHandlers = [
     message.poll.canClose = false;
     message.poll.canEdit = false;
     return HttpResponse.json(message);
+  }),
+
+  http.get('/api/v1/chat/conversations/:id/messages/:messageId/poll/voters', ({ params }) => {
+    const message = withPoll(pollMessage(String(params.id), String(params.messageId)));
+    if (!message?.poll) return notFound();
+    return HttpResponse.json({ items: [], total: 0, nonVoters: [] });
   }),
 
   http.get('/api/v1/chat/conversations/:id/messages/:messageId/poll/export.xlsx', () => {

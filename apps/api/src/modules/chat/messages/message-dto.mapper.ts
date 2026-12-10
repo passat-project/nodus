@@ -26,7 +26,7 @@ import { toAttachmentDto, type AttachmentDtoRow } from './message-attachment.dto
 import { computeReadAt, computeReadBy, type ReadCursor } from './message-read-receipts.js';
 import { ThreadReadsRepository } from './thread-reads.repository.js';
 import { VoiceListenRepository } from '../voice/voice-listen.repository.js';
-import { PollsRepository, buildPollView } from '../polls/index.js';
+import { PollsRepository, buildPollView, collectPollVoterIds } from '../polls/index.js';
 import {
   buildForwardedFrom,
   buildReplyPreview,
@@ -76,19 +76,6 @@ function membersFor(ctx: MessageDtoContext, conversationId: string): MemberRow[]
   return ctx.membersByConversation?.get(conversationId) ?? ctx.members;
 }
 
-/** Динамика опроса для строки ленты (#1121); null — не опрос/снимок утрачен. */
-function pollViewFor(
-  row: MessageRow,
-  ctx: MessageDtoContext,
-  polls: ReadonlyMap<string, Parameters<typeof buildPollView>[0]>,
-) {
-  if (row.kind !== 'poll') return null;
-  const snapshot = polls.get(row.id);
-  return snapshot
-    ? buildPollView(snapshot, ctx.viewerId, membersFor(ctx, row.conversationId))
-    : null;
-}
-
 /**
  * Сборка ChatMessage DTO из сырых строк: гидратация авторов через read-порт
  * (ADR-0012), readAt по курсорам участников, реакции/вложения/счётчики треда
@@ -114,8 +101,7 @@ export class MessageDtoMapper {
     if (rows.length === 0) return [];
     const ids = rows.map((r) => r.id);
     const replyIds = [...new Set(rows.flatMap((r) => (r.replyToId ? [r.replyToId] : [])))];
-    // Квитанции (#971): ответы тредов считаются по watermark треда (батч одним
-    // запросом), сообщения ленты — по курсору ленты участников беседы.
+    // Квитанции (#971): ответы тредов — по watermark треда, лента — по курсору беседы.
     const threadRootIds = [
       ...new Set(rows.flatMap((r) => (r.threadRootId ? [r.threadRootId] : []))),
     ];
@@ -129,18 +115,24 @@ export class MessageDtoMapper {
       readers: computeReadBy(row, cursorsFor(row), ctx.viewerId),
     }));
     const readerIds = new Set(readByRows.flatMap(({ readers }) => readers.map((r) => r.userId)));
-    // Реакции читаются ДО refs: их userId попадают в общий батч профилей (#100).
-    const reactions = await this.reactions.reactionsFor(ids);
-    const reactionUserIds = new Set(reactions.map((r) => r.userId));
-    const [refs, attachments, threadCounts, pinnedIds, replyOriginals, polls] = await Promise.all([
-      this.loadRefs(rows, readerIds, reactionUserIds),
+    // Реакции и снимки опросов читаются ДО refs: их userId попадают в общий батч (#100, #1359).
+    const pollMessageIds = rows.filter((r) => r.kind === 'poll').map((r) => r.id);
+    const [reactions, polls] = await Promise.all([
+      this.reactions.reactionsFor(ids),
+      this.polls && pollMessageIds.length > 0
+        ? this.polls.snapshotsForMessages(pollMessageIds)
+        : Promise.resolve(new Map()),
+    ]);
+    const extraUserIds = new Set<string>([
+      ...reactions.map((r) => r.userId),
+      ...collectPollVoterIds(polls),
+    ]);
+    const [refs, attachments, threadCounts, pinnedIds, replyOriginals] = await Promise.all([
+      this.loadRefs(rows, readerIds, extraUserIds),
       this.messages.attachmentsFor(ids),
       this.messages.threadReplyCounts(rows.filter((r) => r.threadRootId === null).map((r) => r.id)),
       this.pins.pinnedIds(ids),
       replyIds.length > 0 ? this.messages.findByIds(replyIds) : Promise.resolve([]),
-      this.polls
-        ? this.polls.snapshotsForMessages(rows.filter((r) => r.kind === 'poll').map((r) => r.id))
-        : Promise.resolve(new Map()),
     ]);
 
     const reactionsByMessage = groupBy(reactions, (r) => r.messageId);
@@ -205,7 +197,15 @@ export class MessageDtoMapper {
         mentionedUserIds: tombstone ? [] : readMentionedUserIds(row),
         kind: row.kind as ChatMessage['kind'],
         block: tombstone ? null : this.blockOf(row),
-        poll: tombstone || row.kind !== 'poll' ? null : pollViewFor(row, ctx, polls),
+        poll:
+          tombstone || row.kind !== 'poll' || !polls.has(row.id)
+            ? null
+            : buildPollView(
+                polls.get(row.id)!,
+                ctx.viewerId,
+                membersFor(ctx, row.conversationId),
+                refs,
+              ),
         linkPreview: tombstone
           ? null
           : ((firstUrls[index] ? previews.get(normalizeUrl(firstUrls[index]!) ?? '') : null) ??
@@ -241,16 +241,10 @@ export class MessageDtoMapper {
       tx?: TransactionClient;
     },
   ): Promise<ChatMessage> {
-    const ids = new Set<string>([row.authorId]);
-    const snapshot = (row.replySnapshot ?? null) as ReplySnapshotValue | null;
-    if (snapshot?.authorId) ids.add(snapshot.authorId);
-    if (row.fwdAuthorId) ids.add(row.fwdAuthorId);
-    const refs = new Map<string, UserRef>();
-    for (const ref of await this.userProfiles.findRefs([...ids], ctx.tx)) refs.set(ref.id, ref);
-
-    const originalById = row.replyToId
-      ? new Map(ctx.replyOriginal ? [[ctx.replyOriginal.id, ctx.replyOriginal]] : [])
-      : new Map<string, MessageRow>();
+    const refs = await this.loadRefs([row], undefined, undefined, ctx.tx);
+    const originalById = new Map<string, MessageRow>(
+      row.replyToId && ctx.replyOriginal ? [[ctx.replyOriginal.id, ctx.replyOriginal]] : [],
+    );
     const pollSnapshot =
       row.kind === 'poll' && this.polls
         ? await this.polls.snapshotForMessage(row.id, ctx.tx)
@@ -312,6 +306,7 @@ export class MessageDtoMapper {
     rows: MessageRow[],
     readerIds: Set<string> = new Set(),
     extraIds: Set<string> = new Set(),
+    tx?: TransactionClient,
   ): Promise<Map<string, UserRef>> {
     const ids = new Set<string>([...readerIds, ...extraIds]);
     for (const row of rows) {
@@ -320,7 +315,7 @@ export class MessageDtoMapper {
       if (snapshot?.authorId) ids.add(snapshot.authorId);
       if (row.fwdAuthorId) ids.add(row.fwdAuthorId);
     }
-    const loaded = await this.userProfiles.findRefs([...ids]);
+    const loaded = await this.userProfiles.findRefs([...ids], tx);
     return new Map(loaded.map((ref) => [ref.id, ref]));
   }
 }

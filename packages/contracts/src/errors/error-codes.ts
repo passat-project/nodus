@@ -168,6 +168,8 @@ export const ErrorCode = {
   CHAT_POLL_USER_OPTIONS_LIMIT: 'CHAT_POLL_USER_OPTIONS_LIMIT',
   /** Опрос нельзя переслать копией — только ссылкой/в исходном чате (#1121). */
   CHAT_POLL_FORWARD_FORBIDDEN: 'CHAT_POLL_FORWARD_FORBIDDEN',
+  /** Добавление своих вариантов отключено настройкой или анонимностью (#1359). */
+  CHAT_POLL_ADD_OPTION_DISABLED: 'CHAT_POLL_ADD_OPTION_DISABLED',
   /** Фактический размер файла не совпал с заявленным (обрыв/подмена, #57). */
   FILE_SIZE_MISMATCH: 'FILE_SIZE_MISMATCH',
   /** Файл помещён в карантин (сканер пометил) и не отдаётся (ADR-0013). */

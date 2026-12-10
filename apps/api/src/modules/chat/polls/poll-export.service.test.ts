@@ -68,6 +68,7 @@ function snapshot(anonymous = false, conversationType = 'group'): PollSnapshot {
       multiple: false,
       anonymous,
       revote: true,
+      allowAddOptions: true,
       closesAt: null,
       closedAt: null,
       createdBy: AUTHOR,

@@ -11,6 +11,7 @@ import {
   Reply,
   Star,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react';
 import type { ChatMessage } from '@nodus/contracts';
@@ -125,6 +126,8 @@ export interface MessageMenuActions {
   favorite: () => void;
   select: () => void;
   delete: () => void;
+  /** Отмена своего голоса в опросе по ПКМ (#1359 — паритет с меню «⋯»). */
+  withdrawPollVote?: () => void;
 }
 
 export interface MessageMenuInput {
@@ -171,6 +174,24 @@ export function buildMessageItems(input: MessageMenuInput): {
       label: ui.chat.quoteFragment,
       disabled: pending,
       run: actions.quoteFragment,
+    });
+  }
+  const poll = message.poll;
+  const pollClosed =
+    poll !== null &&
+    poll !== undefined &&
+    (poll.closed || (poll.closesAt !== null && new Date(poll.closesAt).getTime() <= Date.now()));
+  const canWithdrawPollVote =
+    Boolean(poll && poll.myOptionIds.length > 0 && poll.canVote && !pollClosed) &&
+    variant !== 'source-window' &&
+    actions.withdrawPollVote !== undefined;
+  if (canWithdrawPollVote && actions.withdrawPollVote) {
+    items.push({
+      id: 'withdrawPollVote',
+      icon: Undo2,
+      label: ui.chat.poll.withdrawVote,
+      disabled: pending,
+      run: actions.withdrawPollVote,
     });
   }
   items.push(

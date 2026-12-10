@@ -84,6 +84,7 @@ describe.skipIf(!process.env.DATABASE_URL)('chat: опросы (integration)', (
       multiple: false,
       anonymous: false,
       revote: true,
+      allowAddOptions: true,
     });
 
     const added = await fx.api(
@@ -141,6 +142,7 @@ describe.skipIf(!process.env.DATABASE_URL)('chat: опросы (integration)', (
     expect(carolView.poll?.totalVoters).toBe(1);
     expect(carolView.poll?.totalVotes).toBe(0);
     expect(carolView.poll?.resultsVisible).toBe(false);
+    expect(carolView.poll?.recentVoters.map((u) => u.id)).toEqual([bob.id]);
     expect(carolView.poll?.options.every((option) => option.votes === 0)).toBe(true);
     const votersAsCarol = await fx.api(
       carol,

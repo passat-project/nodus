@@ -88,6 +88,7 @@ function buildService(options: {
       multiple: false,
       anonymous: options.anonymous ?? false,
       revote: true,
+      allowAddOptions: true,
       closesAt: null,
       closedAt: null,
       createdBy: AUTHOR,

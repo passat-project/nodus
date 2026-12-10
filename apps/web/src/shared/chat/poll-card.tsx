@@ -1,59 +1,64 @@
-import type { ChatMessage, PollVoter, PollView } from '@nodus/contracts';
+import type { ChatMessage, PollView } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
 import { useQueryClient } from '@tanstack/react-query';
-import { Check, Users } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Clock, Lock } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { cn } from '@nodus/ui/lib/utils';
 
+import { formatDateTimeShort } from '../lib/format.js';
 import { chatKeys } from './chat-keys.js';
-import { PollCardMenu } from './poll-card-menu.js';
-import { PollCloseDialog, PollVotersDialog } from './poll-card-dialogs.js';
 import { PollAddOptionAction } from './poll-add-option.js';
-import { PollHints } from './poll-hints.js';
-import { PollOptionResult } from './poll-option-result.js';
+import { PollCloseDialog, PollVotersDialog } from './poll-card-dialogs.js';
+import { PollCardMenu } from './poll-card-menu.js';
+import { PollOptionChoice, PollOptionResult } from './poll-option-result.js';
 import { PollVoterFaces } from './poll-voter-faces.js';
 import {
   invalidatePollVoters,
   usePollClose,
   usePollExport,
-  usePollVoters,
   usePollVote,
 } from './poll-mutations.js';
 
 /**
- * Карточка опроса в ленте (#1121): вопрос, варианты с результатами,
- * «мой голос», голосование, список голосующих, закрытие и Excel. Живёт
- * ВНУТРИ пузыря/поста (заливку задаёт хост), поэтому все тона — через
- * `current`: карточка одинаково читается на bubble-out и bubble-in, в обеих
- * темах. Никаких node-* примитивов — это не панель, а сообщение.
+ * Карточка опроса в ленте (#1121, #1359) по канону Telegram:
+ * - шапка: вопрос + лаконичный подзаголовок («Опрос» / «Анонимный опрос» /
+ *   «Опрос завершён») + стопка аватаров из батч-DTO `recentVoters` (без N+1
+ *   запросов и лишнего слова «Проголосовали»);
+ * - до голоса (даже для автора/админа): чистый список радиокнопок/чекбоксов
+ *   без преждевременных `0%` и полос;
+ * - после голоса или закрытия: режим просмотра (варианты не кликабельны;
+ *   отмена голоса — через «⋯» или ПКМ по пузырю);
+ * - единый фиксированный нижний центральный слот без разделительной линии и
+ *   без прыжков высоты (`Δh = 0px`): при выборе вариантов счётчик плавно
+ *   сменяется чистой текстовой кнопкой «Голосовать», после голоса —
+ *   «Посмотреть голоса (N)».
  */
 export function PollCard({
   message,
+  mine = false,
   disabled = false,
-  votersLink = 'inline',
 }: {
   message: ChatMessage;
+  /** Свой пузырь (`bubble-out`) vs чужой (`bubble-in`) — для точного акцента. */
+  mine?: boolean;
   /** Режим выделения: интерактивы гаснут, клик уходит строке. */
   disabled?: boolean;
-  /** Где ссылка «Посмотреть голоса»: в карточке (посты) или в нижней
-   *  строке пузыря чата (chat-message рисует её сам). */
-  votersLink?: 'inline' | 'none';
 }) {
   const poll = message.poll;
   if (!poll) return null;
-  return <PollCardBody message={message} poll={poll} disabled={disabled} votersLink={votersLink} />;
+  return <PollCardBody message={message} poll={poll} mine={mine} disabled={disabled} />;
 }
 
 function PollCardBody({
   message,
   poll,
+  mine,
   disabled,
-  votersLink,
 }: {
   message: ChatMessage;
   poll: PollView;
+  mine: boolean;
   disabled: boolean;
-  votersLink: 'inline' | 'none';
 }) {
   const vote = usePollVote(message.conversationId);
   const close = usePollClose(message.conversationId);
@@ -72,10 +77,6 @@ function PollCardBody({
     if (poll.closed || !poll.closesAt) return;
     const at = new Date(poll.closesAt).getTime();
     if (at <= Date.now()) {
-      // Срок уже наступил: `closedNow` и так true (now инициализирован
-      // Date.now). Здесь только перечитываем ленту и голосующих — без
-      // setNow, иначе состояние меняет зависимости эффекта и он зацикливается
-      // на каждой инвалидации (#1121).
       void queryClient.invalidateQueries({ queryKey: chatKeys.messages(message.conversationId) });
       invalidatePollVoters(queryClient, message.conversationId, message.id);
       return;
@@ -91,16 +92,20 @@ function PollCardBody({
       Math.min(at - Date.now() + 50, 2_147_483_647),
     );
     return () => window.clearTimeout(timer);
-    // now — перевзвод длинного срока (> 24,8 дней) кусками setTimeout.
   }, [poll.closed, poll.closesAt, now, queryClient, message.conversationId, message.id]);
+
   const closedNow =
     poll.closed || (poll.closesAt !== null && new Date(poll.closesAt).getTime() <= now);
-  const canVoteNow = poll.canVote && !closedNow && !pending;
+  const voted = poll.myOptionIds.length > 0;
+  // Карточка переходит к процентам и шкалам только после голоса или закрытия:
+  // автор/админ до своего голоса видит чистую форму без «0%», но всегда может
+  // открыть окно результатов по нижней ссылке (#1359).
+  const showResults = voted || closedNow;
+  const canVoteNow = poll.canVote && !closedNow && !pending && !voted;
+  const canAddOption = poll.canAddOption && !closedNow && !pending;
 
-  // Серверная истина после голоса/правки: синхронизировать локальный выбор
-  // только когда набор на сервере реально изменился. Рефетч (чужой голос,
-  // фокус окна, реконнект) приносит новый массив — сравнение по содержимому
-  // не сбрасывает незавершённые отметки мультивыбора (#1121).
+  // Серверная истина после голоса/отмены/правки: синхронизировать локальный
+  // черновик только когда серверный набор `myOptionIds` реально изменился.
   const serverIds = poll.myOptionIds;
   const serverKey = `${poll.pollId}:${serverIds.join(',')}`;
   const lastServerKey = useRef(serverKey);
@@ -110,49 +115,25 @@ function PollCardBody({
     setSelected(serverIds);
   }, [serverKey, serverIds]);
 
-  const voted = poll.myOptionIds.length > 0;
-  const showResults = poll.resultsVisible || closedNow;
-  const canAddOption = poll.canAddOption && !closedNow && !pending;
-  // Открытый опрос с видимыми результатами: сервер разрешит и список
-  // голосующих — из него собираем аватары по вариантам. Пока голос не
-  // закоммичен, список не грузим: GET до POST дал бы 403 (#1121).
-  const showVoters =
-    poll.resultsVisible && !poll.anonymous && poll.totalVoters > 0 && !vote.isPending && !pending;
-  const voters = usePollVoters(message.conversationId, message.id, showVoters);
-  const votersByOption = useMemo(() => {
-    const map = new Map<string, PollVoter[]>();
-    for (const voter of voters.data?.items ?? []) {
-      for (const optionId of voter.optionIds) {
-        const list = map.get(optionId) ?? [];
-        if (list.length < 2) list.push(voter);
-        map.set(optionId, list);
-      }
-    }
-    return map;
-  }, [voters.data]);
-  const topVoters = voters.data?.items.slice(0, 3) ?? [];
-  const showInlineVoters = votersLink === 'inline';
-  // Один выбор без переголосования — необратимый: клик по варианту только
-  // выбирает, голос записывает кнопка «Голосовать» (случайный тап не решает).
-  const confirmVote = !poll.multiple && !poll.revote;
-  const localPick = poll.multiple || confirmVote;
-  const selectionChanged =
-    selected.length !== poll.myOptionIds.length ||
-    selected.some((id) => !poll.myOptionIds.includes(id));
-  // «Изменить голос»: мультивыбор с переголосованием оставляет варианты
-  // кликабельными и после первого голоса (#1121).
-  const showVoteButton = localPick && canVoteNow && !vote.isPending && (!voted || poll.multiple);
+  // Один выбор без переголосования — необратимый: клик сначала отмечает пункт
+  // и меняет нижний слот на «Голосовать» (случайный тап не решает).
+  const needsConfirm = poll.multiple || !poll.revote;
+  const readyToVote =
+    !disabled && canVoteNow && !vote.isPending && needsConfirm && selected.length > 0;
+  const resultsAllowed = poll.resultsVisible || closedNow;
+  const canOpenVoters = !poll.anonymous && poll.totalVoters > 0 && resultsAllowed;
+
+  const accentText = mine ? 'text-bubble-out-accent' : 'text-info';
+  const ringClass = mine ? 'ring-bubble-out' : 'ring-bubble-in';
 
   function toggleOption(optionId: string): void {
     if (disabled || !canVoteNow || vote.isPending) return;
-    if (!poll.multiple && !confirmVote) {
-      // Свой же вариант: повторный клик не шлёт лишний POST (#1121).
-      if (poll.myOptionIds.includes(optionId)) return;
+    if (!needsConfirm) {
       vote.mutate({ messageId: message.id, optionIds: [optionId] });
       return;
     }
     if (!poll.multiple) {
-      setSelected([optionId]);
+      setSelected((current) => (current.includes(optionId) ? [] : [optionId]));
       return;
     }
     setSelected((current) =>
@@ -161,24 +142,58 @@ function PollCardBody({
   }
 
   function submitVote(): void {
-    if (selected.length === 0 || disabled || !canVoteNow) return;
+    if (selected.length === 0 || disabled || !canVoteNow || vote.isPending) return;
     vote.mutate({ messageId: message.id, optionIds: selected });
   }
 
-  function openVoters(): void {
-    setVotersOpen(true);
-  }
+  const subtitleLabel = closedNow
+    ? ui.chat.poll.closed
+    : poll.anonymous
+      ? ui.chat.poll.anonymousNote
+      : ui.chat.poll.pollLabel;
+
+  const footerLabel =
+    poll.totalVoters === 0
+      ? ui.chat.poll.noVotes
+      : showResults
+        ? poll.anonymous
+          ? ui.chat.poll.votes(poll.totalVoters)
+          : ui.chat.poll.viewVotes(poll.totalVoters)
+        : canOpenVoters
+          ? `${ui.chat.poll.votes(poll.totalVoters)} ›`
+          : ui.chat.poll.votes(poll.totalVoters);
 
   return (
     <div
-      className={cn('flex w-full max-w-[17cm] flex-col gap-1.5', disabled && 'pointer-events-none')}
+      className={cn('flex w-full max-w-[17cm] flex-col gap-1', disabled && 'pointer-events-none')}
       role="group"
       aria-label={poll.question}
     >
-      <div className="flex items-start justify-between gap-1">
-        <span className="min-w-0 text-sm leading-snug font-semibold wrap-break-word">
-          {poll.question}
-        </span>
+      {/* Шапка: вопрос + меню «⋯» + лаконичный подзаголовок со стопкой аватаров */}
+      <div className="flex items-start justify-between gap-1.5">
+        <div className="min-w-0 flex-1">
+          <div className="text-[15px] leading-snug font-semibold wrap-break-word">
+            {poll.question}
+          </div>
+          <div className={cn('mt-0.5 flex flex-wrap items-center gap-2 text-xs', accentText)}>
+            <span className="inline-flex items-center gap-1 opacity-90">
+              {poll.anonymous ? (
+                <Lock className="size-[0.6rem] shrink-0" strokeWidth={2.2} aria-hidden />
+              ) : null}
+              <span>{subtitleLabel}</span>
+            </span>
+            {!poll.anonymous && poll.recentVoters.length > 0 ? (
+              <PollVoterFaces users={poll.recentVoters} size="md" ringClass={ringClass} />
+            ) : null}
+            {!closedNow && poll.closesAt ? (
+              <span className="inline-flex items-center gap-1 opacity-85">
+                <span aria-hidden>·</span>
+                <Clock className="size-[0.6rem] shrink-0" strokeWidth={2.2} aria-hidden />
+                <span>{ui.chat.poll.closesAt(formatDateTimeShort(poll.closesAt))}</span>
+              </span>
+            ) : null}
+          </div>
+        </div>
         <PollCardMenu
           conversationId={message.conversationId}
           messageId={message.id}
@@ -191,117 +206,100 @@ function PollCardBody({
         />
       </div>
 
-      {showVoters ? (
-        <div className="flex items-center gap-1.5 text-xs text-current/60">
-          <span aria-hidden>
-            <PollVoterFaces voters={topVoters} />
-          </span>
-          <span>{ui.chat.poll.votedCount(poll.totalVoters)}</span>
-        </div>
-      ) : null}
-
-      <div
-        className="flex flex-col gap-0.5"
-        role={poll.multiple ? 'group' : 'radiogroup'}
-        aria-label={ui.chat.poll.options}
-      >
-        {poll.options.map((option) => {
-          const percent =
-            poll.totalVoters > 0 ? Math.round((option.votes / poll.totalVoters) * 100) : 0;
-          const selectedNow = localPick ? selected.includes(option.id) : option.mine;
-          const canPress = !disabled && canVoteNow && !vote.isPending;
-
-          if (showResults) {
+      {/* Варианты: до голоса — чистый выбор; после голоса/закрытия — результаты */}
+      {showResults ? (
+        <div className="mt-1.5 flex flex-col gap-1" role="list" aria-label={ui.chat.poll.options}>
+          {poll.options.map((option) => {
+            const percent =
+              poll.totalVoters > 0 ? Math.round((option.votes / poll.totalVoters) * 100) : 0;
             return (
               <PollOptionResult
                 key={option.id}
                 option={option}
                 percent={percent}
-                selectedNow={selectedNow}
-                canPress={canPress}
                 multiple={poll.multiple}
-                avatars={votersByOption.get(option.id) ?? []}
-                onSelect={() => toggleOption(option.id)}
+                anonymous={poll.anonymous}
+                mine={mine}
               />
             );
-          }
-
-          return (
-            <button
+          })}
+        </div>
+      ) : (
+        <div
+          className="mt-1.5 flex flex-col gap-0.5"
+          role={poll.multiple ? 'group' : 'radiogroup'}
+          aria-label={ui.chat.poll.options}
+        >
+          {poll.options.map((option) => (
+            <PollOptionChoice
               key={option.id}
-              type="button"
-              role={poll.multiple ? 'checkbox' : 'radio'}
-              aria-checked={selectedNow}
-              disabled={!canPress}
-              onClick={() => toggleOption(option.id)}
-              className={cn(
-                'flex min-h-9 w-full items-center gap-2 rounded-lg py-1.5 pr-2.5 text-left text-sm transition-colors',
-                canPress ? 'cursor-pointer hover:bg-current/10' : 'cursor-default',
-              )}
-            >
-              <span
-                className={cn(
-                  'flex size-4 shrink-0 items-center justify-center border border-current/40',
-                  poll.multiple ? 'rounded-[4px]' : 'rounded-full',
-                  selectedNow && 'border-current bg-current/20',
-                )}
-                aria-hidden
-              >
-                {selectedNow ? <Check className="size-3" strokeWidth={3} /> : null}
-              </span>
-              <span
-                className={cn('min-w-0 flex-1 wrap-break-word', selectedNow && 'font-semibold')}
-              >
-                {option.text}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+              text={option.text}
+              selected={needsConfirm ? selected.includes(option.id) : option.mine}
+              multiple={poll.multiple}
+              canPress={!disabled && canVoteNow && !vote.isPending}
+              mine={mine}
+              onSelect={() => toggleOption(option.id)}
+            />
+          ))}
+        </div>
+      )}
 
       {canAddOption ? (
         <PollAddOptionAction
           conversationId={message.conversationId}
           messageId={message.id}
           options={poll.options}
+          showResults={showResults}
+          mine={mine}
           disabled={disabled}
         />
       ) : null}
 
-      {showVoteButton ? (
-        <button
-          type="button"
-          onClick={submitVote}
-          disabled={
-            selected.length === 0 || disabled || vote.isPending || (voted && !selectionChanged)
-          }
-          className="h-8 w-full rounded-lg bg-primary/80 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-default disabled:opacity-60"
-        >
-          {voted ? ui.chat.poll.changeVote : ui.chat.poll.vote}
-        </button>
-      ) : null}
-
-      <PollHints poll={poll} closedNow={closedNow} />
-
-      {showInlineVoters ? (
-        <button
-          type="button"
-          onClick={openVoters}
-          disabled={disabled}
-          className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg text-xs font-medium text-current/70 transition-colors hover:text-current disabled:cursor-default disabled:opacity-50"
-        >
-          <Users className="size-3.5" strokeWidth={2} aria-hidden />
-          {ui.chat.poll.viewVotes(poll.totalVoters)}
-        </button>
-      ) : null}
+      {/* Единый фиксированный нижний слот по центру (Δh = 0px, без разделителя):
+          при отметке вариантов «2 голоса ›» плавно сменяется чистым «Голосовать». */}
+      <div className="mt-1 flex justify-center">
+        {readyToVote ? (
+          <button
+            type="button"
+            onClick={submitVote}
+            className={cn(
+              'inline-flex h-[1.4rem] cursor-pointer items-center justify-center rounded-lg px-3 text-[13px] font-medium transition-colors hover:bg-current/10',
+              accentText,
+            )}
+          >
+            {ui.chat.poll.vote}
+          </button>
+        ) : canOpenVoters ? (
+          <button
+            type="button"
+            onClick={() => setVotersOpen(true)}
+            disabled={disabled}
+            className={cn(
+              'inline-flex h-[1.4rem] cursor-pointer items-center justify-center rounded-lg px-3 text-[13px] font-medium transition-colors hover:bg-current/10 disabled:cursor-default disabled:opacity-50',
+              accentText,
+            )}
+          >
+            {footerLabel}
+          </button>
+        ) : (
+          <span className="inline-flex h-[1.4rem] items-center justify-center px-3 text-[13px] text-current/65">
+            {footerLabel}
+          </span>
+        )}
+      </div>
 
       <PollVotersDialog
         conversationId={message.conversationId}
         messageId={message.id}
         question={poll.question}
         options={poll.options}
+        totalVoters={poll.totalVoters}
+        membersCount={poll.membersCount}
         anonymous={poll.anonymous}
-        resultsVisible={showResults}
+        resultsVisible={resultsAllowed}
+        canExport={poll.canExport}
+        exportPending={exportFile.isPending}
+        onExport={() => exportFile.mutate({ messageId: message.id })}
         open={votersOpen}
         onOpenChange={setVotersOpen}
       />

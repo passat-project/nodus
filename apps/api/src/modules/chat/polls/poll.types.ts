@@ -7,6 +7,8 @@ export interface PollDraft {
   multiple: boolean;
   anonymous: boolean;
   revote: boolean;
+  /** Разрешено ли участникам добавлять свои варианты (#1359). */
+  allowAddOptions: boolean;
   closesAt: Date | null;
 }
 
@@ -18,6 +20,8 @@ export interface PollRow {
   multiple: boolean;
   anonymous: boolean;
   revote: boolean;
+  /** Разрешено ли участникам добавлять свои варианты (#1359). */
+  allowAddOptions: boolean;
   closesAt: Date | null;
   closedAt: Date | null;
   createdBy: string;

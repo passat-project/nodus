@@ -46,6 +46,7 @@ export class PollsRepository {
         multiple: draft.multiple,
         anonymous: draft.anonymous,
         revote: draft.revote,
+        allowAddOptions: draft.allowAddOptions,
         closesAt: draft.closesAt,
         createdBy: userId,
         options: {
@@ -68,7 +69,8 @@ export class PollsRepository {
       where: { messageId },
       include: {
         options: { orderBy: { sortOrder: 'asc' } },
-        votes: true,
+        // Детерминированный порядок голосов (I7): свежие первыми для recentVoters.
+        votes: { orderBy: [{ createdAt: 'desc' }, { optionId: 'asc' }] },
         message: {
           select: {
             authorId: true,
@@ -91,7 +93,8 @@ export class PollsRepository {
       where: { messageId: { in: messageIds } },
       include: {
         options: { orderBy: { sortOrder: 'asc' } },
-        votes: true,
+        // Детерминированный порядок голосов (I7): свежие первыми для recentVoters.
+        votes: { orderBy: [{ createdAt: 'desc' }, { optionId: 'asc' }] },
         message: {
           select: {
             authorId: true,
@@ -116,6 +119,7 @@ export class PollsRepository {
         p.multiple,
         p.anonymous,
         p.revote,
+        p.allow_add_options AS "allowAddOptions",
         p.closes_at AS "closesAt",
         p.closed_at AS "closedAt",
         p.created_by AS "createdBy",
@@ -186,6 +190,7 @@ export class PollsRepository {
         multiple: draft.multiple,
         anonymous: draft.anonymous,
         revote: draft.revote,
+        allowAddOptions: draft.allowAddOptions,
         closesAt: draft.closesAt,
       },
     });
@@ -262,6 +267,7 @@ export class PollsRepository {
         multiple: poll.multiple,
         anonymous: poll.anonymous,
         revote: poll.revote,
+        allowAddOptions: poll.allowAddOptions,
         closesAt: poll.closesAt,
         closedAt: poll.closedAt,
         createdBy: poll.createdBy,
