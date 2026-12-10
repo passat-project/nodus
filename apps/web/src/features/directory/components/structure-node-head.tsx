@@ -7,6 +7,29 @@ import { cn } from '@nodus/ui/lib/utils';
 import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import type { DepartmentCardHead } from '../lib/department-card-stats.js';
 
+/** Максимальная ширина среди первых двух видимых строк (line-clamp-2):
+ *  скрытые 3-я и далее строки из `Range.getClientRects()` не должны
+ *  отодвигать чип правее видимого текста (#1287). */
+function maxVisibleLinesWidth(rects: readonly DOMRect[], maxLines = 2): number {
+  const lineTops: number[] = [];
+  let maxWidth = 0;
+  for (const rect of rects) {
+    if (rect.width <= 0) continue;
+    // В jsdom-тестах у заглушек Range может не быть координаты `top` — считаем
+    // каждый прямоугольник отдельной строкой, но не более `maxLines`.
+    const top = typeof rect.top === 'number' ? Math.round(rect.top) : null;
+    if (top === null) {
+      if (lineTops.length >= maxLines) break;
+      lineTops.push(lineTops.length);
+    } else if (!lineTops.some((existing) => Math.abs(existing - top) <= 1)) {
+      if (lineTops.length >= maxLines) break;
+      lineTops.push(top);
+    }
+    if (rect.width > maxWidth) maxWidth = rect.width;
+  }
+  return maxWidth;
+}
+
 /**
  * Строка руководителя карточки (#1287): аватар по центру объединённого блока
  * «ФИО + должность». Имя и должность — до двух строк; если оба влезли в одну,
@@ -15,8 +38,9 @@ import type { DepartmentCardHead } from '../lib/department-card-stats.js';
  * и футер стоят на одних линиях.
  *
  * Чип команды — ровно справа от имени, по центру его строк. Для этого ширина
- * имени измеряется по самой широкой строке, а не растягивается до края; замер
- * пересчитывается в layout-px карточки, поэтому зум полотна не меняет перенос.
+ * имени измеряется по самой широкой из видимых строк, а не растягивается до
+ * края; замер пересчитывается в layout-px карточки, поэтому зум полотна не
+ * меняет перенос.
  */
 export function StructureNodeHead({
   head,
@@ -43,7 +67,7 @@ export function StructureNodeHead({
     // jsdom не реализует Range.getClientRects — там ширина не нужна.
     const rects =
       typeof range.getClientRects === 'function' ? Array.from(range.getClientRects()) : [];
-    const maxWidth = Math.max(0, ...rects.map((rect) => rect.width));
+    const maxWidth = maxVisibleLinesWidth(rects, 2);
     if (maxWidth <= 0) return;
     // Канвас структуры живёт в transform: scale(zoom): Range возвращает
     // экранные px, а ширина задаётся в layout-px карточки. Без пересчёта
@@ -54,9 +78,11 @@ export function StructureNodeHead({
     setNameWidth(Math.ceil(maxWidth / (scale || 1)) + 4);
   }, [name, nameWidth]);
 
-  // Шрифт мог догрузиться после первого замера.
+  // Шрифт мог догрузиться после первого замера; при уже загруженных шрифтах
+  // повторный сброс ширины и forced reflow не нужны.
   useEffect(() => {
     if (typeof document === 'undefined' || !document.fonts) return;
+    if (document.fonts.status === 'loaded') return;
     let cancelled = false;
     void document.fonts.ready.then(() => {
       if (!cancelled) setNameWidth(null);
@@ -69,6 +95,7 @@ export function StructureNodeHead({
   return (
     <span className="mt-2.5 flex items-center gap-2">
       {head ? (
+        // 36px + внешний ring-1 (2px) = видимые 38px, совпадают с fallback ниже.
         <PersonAvatar
           name={head.name}
           avatarUrl={head.avatarUrl}
@@ -92,12 +119,7 @@ export function StructureNodeHead({
             <span
               ref={nameRef}
               data-head-name
-              style={{
-                width: nameWidth ? `${nameWidth}px` : undefined,
-                // 41px чип + 6px зазор: имя занимает всю оставшуюся ширину,
-                // и «Руководитель не назначен» влезает в одну строку.
-                maxWidth: 'calc(100% - 47px)',
-              }}
+              style={nameWidth ? { width: `${nameWidth}px` } : undefined}
               className={cn(
                 'line-clamp-2 min-w-0 text-balance text-sm',
                 head ? 'text-foreground' : 'text-muted-foreground',

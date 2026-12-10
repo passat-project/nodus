@@ -104,9 +104,10 @@ export function DivisionsView({
 
   // Полотно живёт в transform, поэтому сдвигаем view на дельту между текущим
   // центром цели и центром свободной части вьюпорта (работает при любом
-  // масштабе: rects уже отмасштабированы).
+  // масштабе: rects уже отмасштабированы). Ждём `cardHeight !== null`, чтобы
+  // не центрировать по временным координатам во время перемера высоты (#1287).
   useLayoutEffect(() => {
-    if (!pendingCenter) return;
+    if (!pendingCenter || cardHeight === null) return;
     const viewport = viewportRef.current;
     if (!viewport) return;
     const box = viewport.getBoundingClientRect();
@@ -132,7 +133,7 @@ export function DivisionsView({
     );
     setView((current) => centerAtPoint(current, center, free));
     setPendingCenter(null);
-  }, [pendingCenter, roots, setView]);
+  }, [pendingCenter, cardHeight, roots, setView]);
 
   const links = useMemo(() => {
     const list: TreeLink[] = [];
@@ -147,7 +148,13 @@ export function DivisionsView({
     return list;
   }, [roots, childrenOf]);
 
-  const { segments, ports, routes, portRadius } = useTreeEdges(rootRef, nodeRefs, links, view.zoom);
+  const { segments, ports, routes, portRadius } = useTreeEdges(
+    rootRef,
+    nodeRefs,
+    links,
+    view.zoom,
+    cardHeight,
+  );
 
   const trail = useMemo(
     () => (selectedId ? departmentTrail(roots, selectedId) : []),

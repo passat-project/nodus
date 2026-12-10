@@ -23,10 +23,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function fakeRange(widths: number[]) {
+/** Заглушка Range с набором прямоугольников строк (опционально с координатой top). */
+function fakeRange(lines: Array<number | { width: number; top: number }>) {
   return {
     selectNodeContents: vi.fn(),
-    getClientRects: () => widths.map((width) => ({ width })),
+    getClientRects: () => lines.map((line) => (typeof line === 'number' ? { width: line } : line)),
   } as unknown as Range;
 }
 
@@ -45,18 +46,25 @@ describe('StructureNodeHead (#1287)', () => {
     expect(block.className).toContain('justify-center');
   });
 
-  it('ширина имени — по самой широкой строке; чип сразу за именем', async () => {
-    vi.spyOn(document, 'createRange').mockReturnValue(fakeRange([120, 80]));
+  it('ширина имени — по самой широкой из первых двух видимых строк; скрытая 3-я не сдвигает чип', async () => {
+    vi.spyOn(document, 'createRange').mockReturnValue(
+      fakeRange([
+        { width: 120, top: 0 },
+        { width: 80, top: 20 },
+        { width: 220, top: 40 },
+      ]),
+    );
     render(<StructureNodeHead head={head} teamCount={4} />);
     const name = screen.getByText(head.name);
     await waitFor(() => expect(name.style.width).toBe('124px'));
     expect(screen.getByTitle(ui.employees.teamCount).previousElementSibling).toBe(name);
   });
 
-  it('ширина имени — в layout-px: зум полотна не сужает строку (#1287)', async () => {
+  it('ширина имени — в layout-px при маунте и смене руководителя под зумом (#1287)', async () => {
     // Канвас структуры масштабируется transform: scale(0.5): Range вернёт
-    // экранные 80px, а ширина в карточке должна остаться 160px.
-    vi.spyOn(document, 'createRange').mockReturnValue(fakeRange([80]));
+    // экранные 80px, а ширина в карточке должна остаться 160px; при смене
+    // руководителя под тем же зумом (70px → 140px) ширина пересчитывается.
+    const rangeSpy = vi.spyOn(document, 'createRange').mockReturnValue(fakeRange([80]));
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(200);
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
       width: 100,
@@ -69,9 +77,15 @@ describe('StructureNodeHead (#1287)', () => {
       y: 0,
       toJSON: () => ({}),
     } as DOMRect);
-    render(<StructureNodeHead head={head} teamCount={4} />);
+    const { rerender } = render(<StructureNodeHead head={head} teamCount={4} />);
     const name = screen.getByText(head.name);
     await waitFor(() => expect(name.style.width).toBe('164px'));
+
+    rangeSpy.mockReturnValue(fakeRange([70]));
+    rerender(
+      <StructureNodeHead head={{ ...head, id: 'h-2', name: 'Иванов Иван' }} teamCount={4} />,
+    );
+    await waitFor(() => expect(screen.getByText('Иванов Иван').style.width).toBe('144px'));
   });
 
   it('fallback — одной строкой, с чипом', () => {

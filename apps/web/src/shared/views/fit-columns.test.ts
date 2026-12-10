@@ -113,6 +113,25 @@ describe('fitColumnWidths', () => {
     expect(result).toEqual({ name: 800, holders: 128 });
   });
 
+  it('возврат ручной ширины гибкой колонки меньше зоны дотягивает её до края без пустой полосы (#1151)', () => {
+    const result = widths(
+      [
+        column({
+          id: 'name',
+          flex: true,
+          locked: true,
+          base: 240,
+          content: 200,
+          min: 180,
+          max: 640,
+        }),
+        column({ id: 'holders', content: 130, min: 128, max: 128 }),
+      ],
+      504,
+    );
+    expect(result).toEqual({ name: 376, holders: 128 });
+  });
+
   it('неизмеренная зона (0/NaN) оставляет колонки по содержимому', () => {
     const list = [column({ id: 'a', content: 100 })];
     expect(widths(list, 0)).toEqual({ a: 124 });

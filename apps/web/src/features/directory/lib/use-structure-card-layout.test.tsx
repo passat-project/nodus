@@ -6,13 +6,15 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { useStructureCardLayout } from './use-structure-card-layout.js';
 
 /**
- * Глобальная сетка карточек (#1287): общая вторая строка названия и точная
- * высота самой заполненной карточки; имя/должность/зам без глобальных
- * резервов. Высота — layout-`offsetHeight`, независимый от transform: scale.
+ * Глобальная сетка карточек (#1287): общие высоты названия и зоны руководителя
+ * (`--structure-name-min-h`, `--structure-head-min-h`) и точная высота самой
+ * заполненной карточки. Высота — layout-`offsetHeight`, независимый от
+ * transform: scale.
  */
 
 const EMPTY_STATS = new Map();
 const EMPTY_EXPANDED = new Set<string>();
+const originalClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
 const originalOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
 
 function Harness({
@@ -80,7 +82,11 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+  if (originalClientHeight) {
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', originalClientHeight);
+  } else {
+    delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+  }
   if (originalOffsetHeight) {
     Object.defineProperty(HTMLElement.prototype, 'offsetHeight', originalOffsetHeight);
   }

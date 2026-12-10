@@ -51,8 +51,11 @@ export function useStructureCardLayout(
   } | null>(null);
 
   // Шрифт мог догрузиться после первого замера — пересчитываем строки.
+  // Если шрифты уже загружены, повторный сброс в null не нужен (иначе
+  // каждый маунт вызывал бы лишний 3-фазный перемер).
   useEffect(() => {
     if (typeof document === 'undefined' || !document.fonts) return;
+    if (document.fonts.status === 'loaded') return;
     let cancelled = false;
     void document.fonts.ready.then(() => {
       if (!cancelled) setLayout(null);

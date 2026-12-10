@@ -59,7 +59,7 @@ export function StructureHeader({
     <div
       className={cn(
         'flex h-14 shrink-0 items-center pl-6',
-        panelVisible && 'pr-80',
+        panelVisible ? 'pr-80' : 'pr-6',
         compact ? 'gap-2' : 'gap-3',
       )}
     >

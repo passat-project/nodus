@@ -100,12 +100,9 @@ export function StructureNode({
   const footerActive = (selected || onRoute) && expanded;
   const deputy = deputies[0] ?? null;
   const cardHeightStyle = cardHeight === null ? 'auto' : (cardHeight ?? STRUCTURE_CARD_HEIGHT);
-  const childOffset =
-    cardHeight === null
-      ? '0px'
-      : cardHeight === undefined
-        ? STRUCTURE_CARD_HEIGHT
-        : `${cardHeight}px`;
+  // На фазе перемера (`cardHeight === null`) не схлопываем дочерний ряд в 0px —
+  // держим запасную высоту, чтобы ветки не подпрыгивали вплотную к родителю.
+  const childOffset = cardHeight ? `${cardHeight}px` : STRUCTURE_CARD_HEIGHT;
   return (
     <div
       data-structure-slot={node.id}
@@ -165,9 +162,11 @@ export function StructureNode({
           {/* Шапка выровнена по ПЕРВОЙ строке названия: иконка главной стоит
               по её центру (высота 24px). Название — одна строка по умолчанию,
               при нехватке переносится на вторую, дальше многоточие (#1287).
-              Высота карточки одна на все, поэтому шапка/руководитель/статистика
-              идут за текстом, а футер прижат к низу. Подписи «Компания» справа
-              больше нет: главную карточку читают по иконке и тонировке. */}
+              Название и зона руководителя держат общие minHeight по дереву
+              (`--structure-name-min-h`, `--structure-head-min-h`), поэтому
+              аватарки, статистика и футер соседей стоят на одних линиях.
+              Подписи «Компания» справа больше нет: главную карточку читают
+              по иконке и тонировке. */}
           <span className="flex items-start gap-1.5">
             {isMain ? (
               <span data-main-icon className="flex h-[24px] shrink-0 items-center">

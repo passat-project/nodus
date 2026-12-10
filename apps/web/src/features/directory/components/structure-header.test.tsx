@@ -50,10 +50,11 @@ describe('StructureHeader (#768)', () => {
     expect(header.className).toContain('pr-80');
   });
 
-  it('панели нет: шапка во всю ширину, шестерёнка у правого края', () => {
+  it('панели нет: шапка во всю ширину с симметричным pr-6, шестерёнка у правого края', () => {
     renderHeader({ panelVisible: false });
     const header = screen.getByRole('heading', { level: 1 }).parentElement!;
     expect(header.className).not.toContain('pr-80');
+    expect(header.className).toContain('pr-6');
     expect(screen.getByRole('button', { name: ui.employees.settingsTitle })).toBeTruthy();
   });
 

@@ -62,15 +62,32 @@ export function fitColumnWidths(
   const hasFlex = columns.some((column) => column.flex);
   const free = Math.floor(available) - sum(widths.values());
   if (free > 0) {
-    // Свободное место получают гибкие колонки; в таблицах без flex — прежнее
-    // правило (все без ручной ширины), чтобы не менять раскладку журналов.
-    grow(
-      hasFlex
-        ? columns.filter((c) => c.flex && !c.locked && (widths.get(c.id) ?? 0) < c.max)
-        : columns.filter((c) => !c.locked && (widths.get(c.id) ?? 0) < c.max),
-      widths,
-      free,
-    );
+    if (hasFlex) {
+      // Свободное место сначала получают гибкие колонки без ручной ширины;
+      // если все гибкие залочены меньше рабочей зоны — дотягиваем их до края,
+      // чтобы при возврате границы после ресайза справа не оставалось пустой
+      // полосы (#1151).
+      const rest = grow(
+        columns.filter((c) => c.flex && !c.locked && (widths.get(c.id) ?? 0) < c.max),
+        widths,
+        free,
+      );
+      if (rest > 0) {
+        grow(
+          columns.filter((c) => c.flex && c.locked && (widths.get(c.id) ?? 0) < c.max),
+          widths,
+          rest,
+        );
+      }
+    } else {
+      // В таблицах без flex — прежнее правило (все без ручной ширины),
+      // чтобы не менять раскладку журналов.
+      grow(
+        columns.filter((c) => !c.locked && (widths.get(c.id) ?? 0) < c.max),
+        widths,
+        free,
+      );
+    }
     return Object.fromEntries(widths);
   }
   if (free < 0 && hasFlex) {

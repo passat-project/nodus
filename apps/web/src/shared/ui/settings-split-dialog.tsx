@@ -35,7 +35,7 @@ const SIZE_CLASS: Record<SettingsSplitSize, string> = {
     'max-h-[92vh] min-h-[min(34rem,88vh)] max-w-[min(48rem,calc(100%_-_2rem))] sm:max-w-[min(48rem,calc(100%_-_2rem))]',
   wide: 'h-[min(46rem,92vh)] max-w-[min(64rem,calc(100%_-_2rem))] sm:max-w-[min(64rem,calc(100%_-_2rem))]',
   fixed:
-    'h-[min(34rem,88vh)] max-h-[92vh] max-w-[min(48rem,calc(100%_-_2rem))] sm:max-w-[min(48rem,calc(100%_-_2rem))]',
+    'h-[min(34rem,88vh)] max-w-[min(48rem,calc(100%_-_2rem))] sm:max-w-[min(48rem,calc(100%_-_2rem))]',
 };
 
 /**
