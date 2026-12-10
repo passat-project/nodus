@@ -263,7 +263,7 @@ export function ProjectFeed({
               <CountBadge
                 count={badgeCount}
                 size="xs"
-                tone={importantUnreadCount > 0 ? 'danger' : 'bubble'}
+                tone={importantUnreadCount > 0 ? 'danger' : 'muted'}
               />
             )}
           </span>
