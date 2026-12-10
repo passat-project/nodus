@@ -3,11 +3,23 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ui } from '@nodus/contracts';
 
-const { mutate, navigate } = vi.hoisted(() => ({ mutate: vi.fn(), navigate: vi.fn() }));
+const { mutate, navigate, processTypesRef } = vi.hoisted(() => ({
+  mutate: vi.fn(),
+  navigate: vi.fn(),
+  processTypesRef: {
+    current: [] as Array<{
+      id: string;
+      name: string;
+      category: 'task' | 'letter';
+      direction: 'incoming' | 'outgoing' | null;
+      archivedAt: string | null;
+    }>,
+  },
+}));
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigate }));
 vi.mock('../../api/automation-api.js', () => ({
-  useProcessTypes: () => ({ data: [] }),
+  useProcessTypes: () => ({ data: processTypesRef.current }),
   useCreateProcessType: () => ({ mutate, isPending: false }),
 }));
 vi.mock('../../lib/use-can-manage-workflows.js', () => ({ useCanManageWorkflows: () => true }));
@@ -17,6 +29,7 @@ import { ProcessTypeCreateDialog } from './type-create-dialog.js';
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  processTypesRef.current = [];
 });
 
 describe('ProcessTypeCreateDialog (#403)', () => {
@@ -86,5 +99,73 @@ describe('ProcessTypeCreateDialog (#403)', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: ui.automation.createSubmit }));
     expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it('при наличии типов задач по умолчанию выбран «Простой» и его можно выбрать снова после копии (#1381)', () => {
+    processTypesRef.current = [
+      {
+        id: 't-existing',
+        name: 'Согласование',
+        category: 'task',
+        direction: null,
+        archivedAt: null,
+      },
+      {
+        id: 'l-in',
+        name: 'Входящее',
+        category: 'letter',
+        direction: 'incoming',
+        archivedAt: null,
+      },
+    ];
+    render(<ProcessTypeCreateDialog onClose={() => void 0} />);
+    const trigger = screen.getByRole('combobox', { name: ui.automation.fieldBase });
+    expect(trigger.textContent).toContain(ui.automation.baseSimple);
+
+    // Переключаемся на копию существующего типа, затем обратно на «Простой».
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    fireEvent.click(
+      screen.getByRole('option', { name: `${ui.automation.baseCopy}: Согласование` }),
+    );
+    expect(trigger.textContent).toContain('Согласование');
+
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    fireEvent.click(screen.getByRole('option', { name: ui.automation.baseSimple }));
+    expect(trigger.textContent).toContain(ui.automation.baseSimple);
+
+    fireEvent.change(screen.getByPlaceholderText(ui.automation.fieldNamePlaceholder), {
+      target: { value: 'Базовая задача' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: ui.automation.createSubmit }));
+    expect(mutate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'task',
+        base: { kind: 'simple' },
+      }),
+      expect.anything(),
+    );
+  });
+
+  it('для категории «Письмо» основой остаётся первый тип направления (#1381)', () => {
+    processTypesRef.current = [
+      {
+        id: 't-existing',
+        name: 'Согласование',
+        category: 'task',
+        direction: null,
+        archivedAt: null,
+      },
+      {
+        id: 'l-in',
+        name: 'Входящее',
+        category: 'letter',
+        direction: 'incoming',
+        archivedAt: null,
+      },
+    ];
+    render(<ProcessTypeCreateDialog onClose={() => void 0} />);
+    fireEvent.click(screen.getByRole('button', { name: ui.automation.categoryLetter }));
+    const trigger = screen.getByRole('combobox', { name: ui.automation.fieldBase });
+    expect(trigger.textContent).toContain('Входящее');
   });
 });
