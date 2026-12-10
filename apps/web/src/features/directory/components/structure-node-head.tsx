@@ -15,7 +15,8 @@ import type { DepartmentCardHead } from '../lib/department-card-stats.js';
  * и футер стоят на одних линиях.
  *
  * Чип команды — ровно справа от имени, по центру его строк. Для этого ширина
- * имени измеряется по самой широкой строке, а не растягивается до края.
+ * имени измеряется по самой широкой строке, а не растягивается до края; замер
+ * пересчитывается в layout-px карточки, поэтому зум полотна не меняет перенос.
  */
 export function StructureNodeHead({
   head,
@@ -44,7 +45,13 @@ export function StructureNodeHead({
       typeof range.getClientRects === 'function' ? Array.from(range.getClientRects()) : [];
     const maxWidth = Math.max(0, ...rects.map((rect) => rect.width));
     if (maxWidth <= 0) return;
-    setNameWidth(Math.ceil(maxWidth) + 4);
+    // Канвас структуры живёт в transform: scale(zoom): Range возвращает
+    // экранные px, а ширина задаётся в layout-px карточки. Без пересчёта
+    // при зуме < 100% имя получало заниженную ширину и короткое ФИО
+    // переносилось на две строки до перезагрузки (#1287).
+    const scale =
+      element.offsetWidth > 0 ? element.getBoundingClientRect().width / element.offsetWidth : 1;
+    setNameWidth(Math.ceil(maxWidth / (scale || 1)) + 4);
   }, [name, nameWidth]);
 
   // Шрифт мог догрузиться после первого замера.

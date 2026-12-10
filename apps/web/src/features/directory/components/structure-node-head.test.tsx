@@ -53,6 +53,27 @@ describe('StructureNodeHead (#1287)', () => {
     expect(screen.getByTitle(ui.employees.teamCount).previousElementSibling).toBe(name);
   });
 
+  it('ширина имени — в layout-px: зум полотна не сужает строку (#1287)', async () => {
+    // Канвас структуры масштабируется transform: scale(0.5): Range вернёт
+    // экранные 80px, а ширина в карточке должна остаться 160px.
+    vi.spyOn(document, 'createRange').mockReturnValue(fakeRange([80]));
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(200);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 100,
+      height: 50,
+      top: 0,
+      left: 0,
+      right: 100,
+      bottom: 50,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect);
+    render(<StructureNodeHead head={head} teamCount={4} />);
+    const name = screen.getByText(head.name);
+    await waitFor(() => expect(name.style.width).toBe('164px'));
+  });
+
   it('fallback — одной строкой, с чипом', () => {
     render(<StructureNodeHead head={null} teamCount={7} />);
     const fallback = screen.getByText(ui.employees.noHead);
