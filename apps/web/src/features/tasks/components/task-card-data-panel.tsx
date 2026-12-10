@@ -81,7 +81,10 @@ export function TaskCardDataPanel({
           пустая полоса скрывается. */}
       <div
         className={cn(
-          'flex shrink-0 items-center border-t border-border bg-card',
+          // min-w-0 + overflow-hidden (#1356): бар не выпускает кнопки процесса
+          // за границу панели данных — на минимуме ширины (320) правая колонка
+          // («Обсуждение») не перехватывает клики по «Ещё действия».
+          'flex min-w-0 shrink-0 items-center overflow-hidden border-t border-border bg-card',
           isMobile ? 'min-h-16 px-3 py-2.5 has-[[data-mobile-action-empty]]:hidden' : 'h-16 px-5',
         )}
       >

@@ -105,7 +105,31 @@ export async function openTaskCard(page: Page, taskId: string): Promise<Locator>
   const card = page.getByRole('dialog').first();
   await expect(card).toBeVisible();
   await expect(card.getByText('Атрибуты').first()).toBeVisible({ timeout: 20_000 });
+  await waitForCardSettled(page);
   return card;
+}
+
+/**
+ * Оседание геометрии карточки после открытия (#1356): панель данных раскрывается
+ * переходом `transition-[width]` уже ПОСЛЕ появления «Атрибутов», и клик по
+ * кнопкам нижнего бара на неустоявшейся ширине перехватывался соседней колонкой.
+ * Ждём двух подряд кадров с одной шириной панели (rAF-петля, без магических пауз).
+ */
+async function waitForCardSettled(page: Page, timeoutMs = 3000): Promise<void> {
+  await page.evaluate(async (budget) => {
+    const start = performance.now();
+    const width = () =>
+      document
+        .querySelector<HTMLElement>('[role="dialog"] [style*="min-width"]')
+        ?.getBoundingClientRect().width ?? 0;
+    let prev = -1;
+    while (performance.now() - start < budget) {
+      const current = width();
+      if (current > 0 && current === prev) return;
+      prev = current;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  }, timeoutMs);
 }
 
 /** Ячейка-формула карточки по id атрибута (`data-testid` в formula-cell.tsx). */
@@ -114,25 +138,59 @@ export function formulaCell(card: Locator, fieldId: string): Locator {
 }
 
 /**
- * Вернуть комплект в начальную стадию (кнопка «Вернуть в разработку» в меню
- * «Ещё»): критерий 3 должен воспроизводиться на тех же данных повторно, а
- * окно выдачи живёт на начальной стадии.
+ * Вернуть комплект в начальную стадию (меню «Ещё действия» → «Вернуть в
+ * разработку»): критерий 3 должен воспроизводиться на тех же данных повторно,
+ * а окно выдачи живёт на начальной стадии.
+ *
+ * Гейт — кнопка «Выдать в печать» (#1356): на маршруте «Разработка комплекта»
+ * это переход ПУСКА, доступный только в исходной стадии, — её наличие и есть
+ * признак «комплект в работе». После выдачи переходы по сокету могли прийти
+ * устаревшими (меню без возврата) — карточка один раз перезагружается и
+ * попытка повторяется на свежем состоянии.
  */
 export async function ensureInitialStage(page: Page, card: Locator): Promise<void> {
+  const issueButton = card.getByRole('button', { name: 'Выдать в печать' });
+  if ((await issueButton.count()) > 0) return;
+  await returnIssuedKit(page, card);
+  if ((await issueButton.count()) > 0) return;
+  // Устаревшие переходы (смена стадии по сокету не успела): свежая загрузка.
+  await page.reload();
+  await expect(card.getByText('Атрибуты').first()).toBeVisible({ timeout: 20_000 });
+  await waitForCardSettled(page);
+  if ((await issueButton.count()) > 0) return;
+  await returnIssuedKit(page, card);
+  await expect(issueButton).toBeVisible({ timeout: 10_000 });
+}
+
+/** Возврат выданного комплекта: «Вернуть в разработку» — переход display:menu,
+ *  после редизайна слотов (16.11.2026) он стоит ВЕРХНЕЙ кнопкой слота «Ещё
+ *  действия» (в меню уходят остальные); резерв — пункт меню. Переходы грузятся
+ *  запросом — ждём готовность бара, а не считаем мгновенно (#1356). */
+async function returnIssuedKit(page: Page, card: Locator): Promise<void> {
+  const back = card.getByRole('button', { name: 'Вернуть в разработку' });
+  const appeared = await back
+    .waitFor({ state: 'visible', timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (appeared) {
+    await back.click();
+    await waitForCardSettled(page);
+    return;
+  }
   const more = card.getByRole('button', { name: 'Ещё действия' });
   if ((await more.count()) === 0) return;
   await more.first().click();
-  const back = page.getByRole('menuitem', { name: 'Вернуть в разработку' });
-  const visible = await back
-    .waitFor({ state: 'visible', timeout: 1500 })
+  const menuItem = page.getByRole('menuitem', { name: 'Вернуть в разработку' });
+  const visible = await menuItem
+    .waitFor({ state: 'visible', timeout: 5000 })
     .then(() => true)
     .catch(() => false);
   if (!visible) {
     await page.keyboard.press('Escape');
     return;
   }
-  await back.click();
-  await expect(card.getByText('В разработке').first()).toBeVisible({ timeout: 10_000 });
+  await menuItem.click();
+  await waitForCardSettled(page);
 }
 
 /**

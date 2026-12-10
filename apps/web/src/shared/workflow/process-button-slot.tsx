@@ -130,7 +130,9 @@ export function ProcessButtonSlot({
       <div
         ref={groupRef}
         className={cn(
-          'inline-flex items-stretch rounded-md',
+          // min-w-0 (#1356): в тесном баре слот сжимается, подпись главной
+          // кнопки усекается — кнопки не вылезают за колонку панели данных.
+          'inline-flex min-w-0 items-stretch rounded-md',
           !first.pressNode && (main ? 'bg-primary' : 'bg-muted/50'),
         )}
         role="group"
@@ -211,7 +213,8 @@ function SlotButton({
       onBlur={() => item.onHoverChange?.(false)}
       className={cn(
         base,
-        'shrink-0',
+        // Без shrink-0 (#1356): в тесном баре кнопка сжимается (min-w-0 из base),
+        // подпись усекается — слот не вылезает за границу колонки.
         attached ? 'rounded-l-md' : 'rounded-md',
         main
           ? 'bg-primary text-primary-foreground hover:bg-primary-hover'
@@ -225,7 +228,7 @@ function SlotButton({
       ) : (
         item.icon
       )}
-      <span className="max-w-64 truncate whitespace-nowrap">{item.name}</span>
+      <span className="min-w-0 max-w-64 truncate whitespace-nowrap">{item.name}</span>
     </button>
   );
 }

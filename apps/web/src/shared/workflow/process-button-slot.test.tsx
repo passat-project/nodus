@@ -28,6 +28,24 @@ const makeItem = (
 });
 
 describe('ProcessButtonSlot: геометрия меню split-кнопки (#1360)', () => {
+  it('кнопка сжимаема в тесном баре: min-w-0 без shrink-0, подпись truncate (#1356)', () => {
+    render(
+      <ProcessButtonSlot
+        items={[makeItem('issue', 'Выдать в печать'), makeItem('move', 'Перенести')]}
+        slotLabel="Ещё действия"
+      />,
+    );
+    const button = screen.getByRole('button', { name: 'Выдать в печать' });
+    // Сжимаемость (#1356): слот не вылезает за границу панели данных на минимуме.
+    expect(button.className).toContain('min-w-0');
+    expect(button.className).not.toContain('shrink-0');
+    const label = button.querySelector('span');
+    expect(label?.className).toContain('min-w-0');
+    expect(label?.className).toContain('truncate');
+    // Ручка-стрелка слота — фиксированная.
+    expect(screen.getByRole('button', { name: 'Ещё действия' }).className).toContain('shrink-0');
+  });
+
   it('выравнивает minWidth поповера по ширине split-кнопки, убирает p-1/rounded-xl и держит высоту строк h-9', async () => {
     const items = [
       makeItem('pause', 'Отложить'),

@@ -294,7 +294,7 @@ describe('TaskActionBar: слоты панели (решение 16.11.2026)', (
     expect(main.className).toContain('bg-primary');
   });
 
-  it('панель держит одну строку: главная не сжимается', () => {
+  it('панель держит одну строку: в тесном баре главная усекается и не вылезает (#1356)', () => {
     mocks.transitions = [
       transitionOf('t1', 'Коллективное согласование', 'primary'),
       transitionOf('t2', 'Приостановить', 'button'),
@@ -307,8 +307,11 @@ describe('TaskActionBar: слоты панели (решение 16.11.2026)', (
     expect(panel.className).not.toContain('flex-wrap');
 
     const main = screen.getByRole('button', { name: 'Коллективное согласование' });
-    expect(main.className).toContain('shrink-0');
-    // Главная подпись не прячется в узком контейнере.
+    // #1356: в тесном баре кнопка сжимаема (min-w-0), подпись усекается —
+    // полный текст остаётся в подсказке; за границу колонки слот не вылезает.
+    expect(main.className).toContain('min-w-0');
+    expect(main.className).not.toContain('shrink-0');
+    expect(main.getAttribute('title')).toContain('Коллективное согласование');
     expect(main.textContent).toContain('Коллективное согласование');
     expect(screen.getByRole('group', { name: ui.tasks.actionsMenu })).toBeTruthy();
   });

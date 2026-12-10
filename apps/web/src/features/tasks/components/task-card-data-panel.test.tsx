@@ -24,6 +24,22 @@ const layout = {
 afterEach(cleanup);
 
 describe('левая панель данных задачи', () => {
+  it('нижний бар не выпускает кнопки за колонку панели (#1356): min-w-0 + overflow-hidden', () => {
+    render(
+      <TaskCardDataPanel
+        task={task}
+        layout={layout}
+        onOpenSubtask={vi.fn()}
+        showBranch={false}
+        branchOpen={false}
+        onToggleBranch={vi.fn()}
+      />,
+    );
+    const bar = screen.getByText('бар').parentElement;
+    expect(bar?.className).toContain('min-w-0');
+    expect(bar?.className).toContain('overflow-hidden');
+  });
+
   it('рисует данные и кнопку ветки в фиксированном отступе', () => {
     const onToggleBranch = vi.fn();
     render(
