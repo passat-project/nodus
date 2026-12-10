@@ -96,8 +96,37 @@ const REVEAL_ONLY_EXTENSIONS: &[&str] = &[
     "diagcab",
     "settingcontent-ms",
     "search-ms",
+    "searchconnector-ms",
     "website",
     "library-ms",
+    "appinstaller",
+    "msu",
+    "mst",
+    "rdp",
+    "iqy",
+    "slk",
+    "theme",
+    "themepack",
+    "deskthemepack",
+    "pyc",
+    "pyo",
+    "pyz",
+    "pyzw",
+    "ws",
+    "wsc",
+    "ps2",
+    "psd1",
+    "jnlp",
+    "cer",
+    "crt",
+    "der",
+    "pfx",
+    "ade",
+    "adp",
+    "mdb",
+    "mde",
+    "vba",
+    "vsmacros",
 ];
 
 fn valid_server(value: &str) -> bool {
@@ -273,10 +302,17 @@ fn validate_unc_path(raw: &str, servers: &[String]) -> Result<PathBuf, &'static 
 }
 
 /// Файл такого типа нельзя запускать — только показать в папке.
-fn is_reveal_only(path: &Path) -> bool {
+/// Переиспользуется и в `download_registry::download_open` (#1358) — политика
+/// безопасного открытия единая для сетевых папок и каталога «Загрузки».
+/// Fail-closed: не-UTF-8 имя, пустое имя или NTFS Alternate Data Stream (`:`)
+/// всегда блокируются.
+pub(crate) fn is_reveal_only(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
-        return false;
+        return true;
     };
+    if name.is_empty() || name.contains(':') {
+        return true;
+    }
     let Some((_, extension)) = name.rsplit_once('.') else {
         return false;
     };
@@ -450,9 +486,22 @@ mod tests {
             "book.xlsm",
             "letter.docm",
             "script.py",
+            "server.rdp",
+            "app.appinstaller",
+            "patch.msu",
+            "query.iqy",
+            "sheet.slk",
+            "conn.searchconnector-ms",
+            "macro.vba",
+            "base.mdb",
+            "cert.pfx",
+            "evil.exe:Zone.Identifier",
+            "doc.pdf:hidden",
         ] {
             assert!(is_reveal_only(Path::new(name)), "{name}");
         }
+        // Fail-closed: путь без имени файла блокируется.
+        assert!(is_reveal_only(Path::new("")));
         for name in [
             "план.pdf",
             "смета.xlsx",

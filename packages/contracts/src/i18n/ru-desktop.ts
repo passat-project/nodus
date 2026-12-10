@@ -37,8 +37,7 @@ export const desktopStrings = {
   hideAll: 'Скрыть все',
   downloadTitle: 'Файл скачан',
   downloadInProgress: 'Скачивается',
-  downloadErrorTitle: 'Не удалось скачать файл',
-  downloadShowInFolder: 'Показать в папке',
+  downloadsDownloadingTitle: 'Скачивание файла',
   attachmentImage: 'Фотография',
   attachmentImages: 'Фотографии',
   attachmentVideo: 'Видеозапись',
@@ -71,15 +70,21 @@ export const desktopStrings = {
   updatePlate: 'Портал обновился',
   updatePlateButton: 'Обновить',
   panelAppNotes: 'Изменения',
-  /** Эпик #1038 — счётчик серии и реестр загрузок. */
-  downloadCount: 'Скачано: {count}',
+  /** Единая панель «Загрузки» (#1038, #1358). */
   downloadFailedShort: 'Не удалось скачать',
   downloadsTitle: 'Загрузки',
+  downloadsAll: 'Все загрузки',
+  downloadsClear: 'Очистить',
   downloadsEmpty: 'Пока ничего не скачивали',
   downloadsShowInFolder: 'Показать в папке',
-  /** Эпик #1038 — файл из реестра пропал (удалён/перемещён): reveal вернул
-   *  отказ, строку не прячем — честно говорим, почему папка не открылась. */
+  downloadsOpenFile: 'Открыть файл',
+  downloadsJustNow: 'только что',
+  downloadsToday: 'Сегодня',
+  downloadsYesterday: 'Вчера',
+  /** Файл из реестра пропал (удалён/перемещён) или запрещён к прямому запуску. */
   downloadsRevealFailed: 'Файл не найден — возможно, его удалили или переместили',
+  downloadsOpenFailed: 'Не удалось открыть файл — возможно, его удалили или переместили',
+  downloadsOpenBlocked: 'Этот тип файла нельзя запускать напрямую — откройте его в папке',
   /** Эпик #1038 — вкладки портала в панели оболочки. */
   tabNew: 'Новая вкладка',
   /** Переполнение полосы вкладок (#1083): листание стрелками. */

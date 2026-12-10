@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   DESKTOP_BRIDGE_EVENTS,
   downloadEntrySchema,
+  downloadProgressEventSchema,
+  downloadStartedEventSchema,
   openLetterEventSchema,
   openUrlEventSchema,
   popupDiagnosticSchema,
@@ -11,8 +13,8 @@ import {
   systemActivityEventSchema,
 } from './desktop-bridge.schema.js';
 
-/** Протокол моста оболочки (#618, #647): цель попапа — ровно одна (беседа,
- *  письмо или скачанный файл), событие open-letter валидирует letterId. */
+/** Протокол моста оболочки (#618, #1358): цель попапа — ровно одна (беседа
+ *  или письмо), события загрузок (старт/прогресс/финиш) валидируют схему. */
 
 const CONVERSATION_ID = '11111111-1111-4111-8111-111111111111';
 const LETTER_ID = '22222222-2222-4222-8222-222222222222';
@@ -65,54 +67,6 @@ describe('popupPayloadSchema (#618)', () => {
       }).success,
     ).toBe(false);
     expect(popupPayloadSchema.safeParse(base).success).toBe(false);
-  });
-
-  it('скачанный файл — третья цель, без беседы и письма (#647)', () => {
-    expect(
-      popupPayloadSchema.safeParse({
-        ...base,
-        canReply: false,
-        download: { fileName: 'Смета.xlsx', success: true },
-      }).success,
-    ).toBe(true);
-    // Ошибка скачивания — та же цель, карточка без кнопки.
-    expect(
-      popupPayloadSchema.safeParse({
-        ...base,
-        canReply: false,
-        download: { fileName: 'Смета.xlsx', success: false },
-      }).success,
-    ).toBe(true);
-  });
-
-  it('скачивание вместе с беседой/письмом — невалидно (ровно одна цель)', () => {
-    const download = { fileName: 'Смета.xlsx', success: true };
-    expect(
-      popupPayloadSchema.safeParse({
-        ...base,
-        conversationId: CONVERSATION_ID,
-        download,
-      }).success,
-    ).toBe(false);
-    expect(
-      popupPayloadSchema.safeParse({
-        ...base,
-        letterId: LETTER_ID,
-        download,
-      }).success,
-    ).toBe(false);
-  });
-
-  it('скачивание требует непустого имени файла', () => {
-    for (const fileName of ['', '   ', 'x'.repeat(256)]) {
-      expect(
-        popupPayloadSchema.safeParse({
-          ...base,
-          canReply: false,
-          download: { fileName, success: true },
-        }).success,
-      ).toBe(false);
-    }
   });
 });
 
@@ -171,8 +125,10 @@ describe('downloadEntrySchema (#1038)', () => {
     finishedAtMs: 1_764_000_000_000,
   };
 
-  it('валидная запись реестра проходит', () => {
+  it('валидная запись реестра проходит (с размером файла и без него)', () => {
     expect(downloadEntrySchema.safeParse(entry).success).toBe(true);
+    expect(downloadEntrySchema.safeParse({ ...entry, sizeBytes: 151_552 }).success).toBe(true);
+    expect(downloadEntrySchema.safeParse({ ...entry, sizeBytes: -1 }).success).toBe(false);
   });
 
   it('пустой путь допустим — неуспех без пути от WebView2', () => {
@@ -192,8 +148,26 @@ describe('downloadEntrySchema (#1038)', () => {
     expect(downloadEntrySchema.safeParse({ ...entry, success: 'да' }).success).toBe(false);
   });
 
-  it('событие завершения загрузки — в каталоге', () => {
+  it('события старта, прогресса и завершения загрузки — в каталоге и валидируются (#1358)', () => {
+    expect(DESKTOP_BRIDGE_EVENTS.downloadStarted).toBe('download-started');
+    expect(DESKTOP_BRIDGE_EVENTS.downloadProgress).toBe('download-progress');
     expect(DESKTOP_BRIDGE_EVENTS.downloadFinished).toBe('download-finished');
+    expect(
+      downloadStartedEventSchema.safeParse({ id: entry.id, fileName: 'Смета.xlsx' }).success,
+    ).toBe(true);
+    expect(downloadStartedEventSchema.safeParse({ id: 'bad', fileName: 'a.pdf' }).success).toBe(
+      false,
+    );
+    expect(downloadStartedEventSchema.safeParse({ id: entry.id, fileName: '   ' }).success).toBe(
+      false,
+    );
+    expect(downloadProgressEventSchema.safeParse({ id: entry.id, percent: 64 }).success).toBe(true);
+    expect(downloadProgressEventSchema.safeParse({ id: entry.id, percent: 101 }).success).toBe(
+      false,
+    );
+    expect(downloadProgressEventSchema.safeParse({ id: entry.id, percent: -1 }).success).toBe(
+      false,
+    );
   });
 });
 

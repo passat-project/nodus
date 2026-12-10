@@ -1,6 +1,8 @@
 import {
   DESKTOP_BRIDGE_EVENTS,
   downloadEntrySchema,
+  downloadProgressEventSchema,
+  downloadStartedEventSchema,
   openConversationEventSchema,
   openLetterEventSchema,
   openUrlEventSchema,
@@ -20,7 +22,11 @@ import {
 } from '@nodus/contracts';
 import { setShellFocused, setShellVisible, setSystemActive } from '../attention/attention-store.js';
 
-import { notifyDownloadFinished } from './desktop-bridge-files.js';
+import {
+  notifyDownloadFinished,
+  notifyDownloadProgress,
+  notifyDownloadStarted,
+} from './desktop-bridge-files.js';
 import { getDesktopBridge } from './desktop-bridge-global.js';
 
 export {
@@ -240,8 +246,14 @@ export function bindDesktopShellEvents(handlers: {
     onDesktopEvent(DESKTOP_BRIDGE_EVENTS.systemActivity, systemActivityEventSchema, (payload) =>
       setSystemActive(payload.active),
     ),
-    // Завершение загрузки (эпик #1038): валидная запись — всем подписчикам
-    // реестра (registerDownloadsListener), панель «Загрузки» обновляется живьём.
+    // Старт, прогресс и завершение загрузки (#1038, #1358): валидные события
+    // уходят всем подписчикам единой панели «Загрузки» без отдельного Tauri-окна.
+    onDesktopEvent(DESKTOP_BRIDGE_EVENTS.downloadStarted, downloadStartedEventSchema, (event) => {
+      notifyDownloadStarted(event);
+    }),
+    onDesktopEvent(DESKTOP_BRIDGE_EVENTS.downloadProgress, downloadProgressEventSchema, (event) => {
+      notifyDownloadProgress(event);
+    }),
     onDesktopEvent(DESKTOP_BRIDGE_EVENTS.downloadFinished, downloadEntrySchema, (entry) => {
       notifyDownloadFinished(entry);
     }),

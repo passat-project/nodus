@@ -90,6 +90,16 @@ description = "Показать скачанный файл в проводни�
 commands.allow = ["download_reveal"]
 
 [[permission]]
+identifier = "allow-download-open"
+description = "Открыть скачанный файл системным приложением (только каталог «Загрузки», запрет исполняемых расширений)."
+commands.allow = ["download_open"]
+
+[[permission]]
+identifier = "allow-downloads-clear"
+description = "Очистить историю реестра загрузок (только downloads.json, файлы на диске не затрагиваются)."
+commands.allow = ["downloads_clear"]
+
+[[permission]]
 identifier = "allow-set-timer-widget-state"
 description = "Пуш состояния плашки таймера (#1049): таймер/задача/настройки/тема; null — скрыть плашку."
 commands.allow = ["set_timer_widget_state"]

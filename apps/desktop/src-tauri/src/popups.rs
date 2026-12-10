@@ -173,11 +173,6 @@ fn payload_to_json(payload: &PopupPayload, theme: &str) -> serde_json::Value {
         // Длительность таяния — из того же конфига, что и таймер закрытия
         // Rust (#998): CSS мини-UI не держит вторую константу.
         "fadeMs": crate::fade::fade_ms(),
-        // Путь файла НЕ отдаём: мини-UI знает только имя и факт успеха (#647).
-        "download": payload.download.as_ref().map(|d| serde_json::json!({
-            "fileName": d.file_name,
-            "success": d.success,
-        })),
         "theme": theme,
     })
 }
@@ -312,14 +307,8 @@ pub(crate) fn spawn_ready_fallback(app: &AppHandle, label: &str) {
 
 /// Сигнал готовности от мини-UI попапа/плашки: данные получены, тема
 /// применена, первый кадр отрисован — окно можно показывать (#305).
-/// Слот скачивания (#1038) живёт своей готовностью: показ решает его
-/// фокус-гейтинг (окно Nodus обязано быть активным).
 #[tauri::command]
 pub fn popup_ready(app: AppHandle, window: WebviewWindow) {
-    if crate::download_slot::is_slot(window.label()) {
-        crate::download_slot::ready(&app);
-        return;
-    }
     // Плашка таймера (#1049): своя готовность — показ без гейтов фокуса.
     if crate::timer_widget::is_widget(window.label()) {
         crate::timer_widget::ready(&app);
@@ -557,9 +546,6 @@ pub(crate) fn focus_targets(app: &AppHandle) -> Vec<(isize, bool)> {
         targets.push((s.hide_all_hwnd, false));
     }
     drop(s);
-    if let Some(hwnd) = crate::download_slot::slot_hwnd() {
-        targets.push((hwnd, false));
-    }
     // Плашка таймера (#1049): тоже своё окно с webview-ребёнком — гвард
     // обязан узнавать его, иначе показ плашки оставлял бы в ней клавиатуру.
     if let Some(hwnd) = crate::timer_widget::widget_hwnd() {
@@ -695,14 +681,10 @@ pub fn popup_set_hover(app: AppHandle, window: WebviewWindow, hover: bool) {
 }
 
 /// Payload попапа — pull-моделью после загрузки окна (без гонки со маунтом).
-/// Плашке «Скрыть все» данных не надо — отдаём только тему (#305); слоту
-/// скачивания — его серию (#1038).
+/// Плашке «Скрыть все» данных не надо — отдаём только тему (#305).
 #[tauri::command]
 pub fn popup_get_data(app: AppHandle, window: WebviewWindow) -> Option<serde_json::Value> {
     let label = window.label();
-    if crate::download_slot::is_slot(label) {
-        return crate::download_slot::payload();
-    }
     // Плашка таймера (#1049): состояние портала + тема + док геометрии.
     if crate::timer_widget::is_widget(label) {
         return crate::timer_widget::data_for_ui(&app);
@@ -739,12 +721,6 @@ pub fn popup_close(app: AppHandle, window: WebviewWindow) {
 #[tauri::command]
 pub fn popup_set_height(app: AppHandle, window: WebviewWindow, height: f64) -> Result<(), String> {
     let label = window.label().to_string();
-    // Слот скачивания (#1038) — своя валидация и своя перестановка (#1068):
-    // его карточка может быть ниже общего предела личных попапов, общий
-    // `POPUP_MIN_H` к ней не применяется.
-    if crate::download_slot::is_slot(&label) {
-        return crate::download_slot::set_height(&app, height);
-    }
     if !height.is_finite() || !(POPUP_MIN_H..=POPUP_MAX_H).contains(&height) {
         return Err("invalid_payload".into());
     }
@@ -910,7 +886,6 @@ mod tests {
             urgent: false,
             can_reply: true,
             message_seq: None,
-            download: None,
         }
     }
 
@@ -1112,43 +1087,5 @@ mod tests {
         assert_eq!(json["letterId"], "letter-9");
         assert!(json["conversationId"].is_null());
         assert_eq!(json["canReply"], false);
-    }
-
-    /** Скачивание (#647, #1038): payload несёт имя и успех; пути в типе
-     *  НЕТ — он живёт только в серии слота скачивания (download_slot.rs),
-     *  инвариант «путь только в Rust» держится маппингом с явными полями. */
-    fn download_payload() -> PopupPayload {
-        PopupPayload {
-            id: "download-1".into(),
-            conversation_id: None,
-            letter_id: None,
-            thread_root_id: None,
-            title: "Смета.xlsx".into(),
-            avatar_url: None,
-            preview: String::new(),
-            preview_attachment: None,
-            message_seq: None,
-            urgent: false,
-            can_reply: false,
-            download: Some(crate::bridge::PopupDownload {
-                file_name: "Смета.xlsx".into(),
-                success: true,
-            }),
-        }
-    }
-
-    #[test]
-    fn payload_скачивания_не_отдаёт_путь() {
-        let payload = download_payload();
-        let json = payload_to_json(&payload, "light");
-        assert_eq!(json["download"]["fileName"], "Смета.xlsx");
-        assert_eq!(json["download"]["success"], true);
-        assert!(
-            json["download"].get("path").is_none(),
-            "путь не уходит в мини-UI"
-        );
-        // Полная serde-сериализация тоже не несёт путь: поля в типе нет.
-        let full = serde_json::to_value(&payload).expect("payload сериализуется");
-        assert!(full["download"].get("path").is_none());
     }
 }

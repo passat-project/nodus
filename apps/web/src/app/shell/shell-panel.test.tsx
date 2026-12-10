@@ -6,6 +6,7 @@ import { SHELL_PANEL_HEIGHT } from '@nodus/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { usePortalUpdateStore } from '../../features/portal-update/model/portal-update-store.js';
+import { resetDownloadsStoreForTests } from './downloads-store.js';
 import { ShellPanel } from './shell-panel.js';
 
 /**
@@ -68,11 +69,13 @@ function resetPortalUpdate(): void {
 }
 
 beforeEach(() => {
+  resetDownloadsStoreForTests();
   delete window.nodusDesktop;
 });
 
 afterEach(() => {
   cleanup();
+  resetDownloadsStoreForTests();
   window.history.pushState({}, '', '/');
   delete window.nodusDesktop;
   vi.unstubAllGlobals();

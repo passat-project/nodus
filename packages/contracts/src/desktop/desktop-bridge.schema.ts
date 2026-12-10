@@ -10,56 +10,55 @@ import { z } from 'zod';
  * (apps/desktop/src-tauri/src/bridge.rs — рассинхрон = баг).
  */
 
-/** Скачивание файла в оболочке (#647): карточка «Файл скачан» с кнопкой
- *  «Показать в папке». Абсолютный путь файла в контракт НЕ входит — оболочка
- *  держит его у себя (Rust) и сама проверяет каталог «Загрузки» перед
- *  открытием проводника; мини-UI знает только имя файла и факт успеха. */
-export const popupDownloadSchema = z.object({
-  /** Имя файла для показа (длинное переносится в две строки). */
-  fileName: z.string().trim().min(1).max(255),
-  /** Успех скачивания: false — карточка ошибки без кнопки. */
-  success: z.boolean(),
-  /** Сколько файлов в серии (эпик #1038): оболочка схлопывает подряд идущие
-   *  успешные загрузки в одну карточку «Скачано: N» (имя и «Показать в
-   *  папке» — последнего файла). Поле создаёт только оболочка (портал
-   *  скачиваний не присылает вовсе); необязательное с единицей по умолчанию —
-   *  обратная совместимость payload без счётчика. */
-  count: z.number().int().min(1).max(10_000).default(1),
-  /** Состояние карточки (#1069): `downloading` — файл ещё качается (полоска
-   *  прогресса, без кнопки папки, автоскрытие на паузе); нет/`done` —
-   *  завершённая карточка «Файл скачан»/«Скачано: N»/ошибка. Пишет оболочка. */
-  state: z.enum(['downloading', 'done']).optional(),
-  /** Прогресс 0..100 (#1069), только при `state: 'downloading'`; нет — размер
-   *  неизвестен (полоска идёт бегущей, без процентов). */
-  progress: z.number().int().min(0).max(100).optional(),
-});
-export type PopupDownload = z.infer<typeof popupDownloadSchema>;
-
-/** Запись реестра загрузок оболочки (эпик #1038, раздел 5): помнит последние
+/** Запись реестра загрузок оболочки (#1038, #1358): помнит последние
  *  завершённые загрузки между запусками (downloads.json в оболочке) — успех И
  *  неуспех. Путь — абсолютный: это доверенные данные оболочки (по образцу
- *  UNC-команд #558), «Показать в папке» по записи (downloadReveal) всё равно
- *  прогоняет путь через Rust-гвард каталога «Загрузки»; пустой путь — WebView2
- *  не отдал его (неуспех), кнопки reveal у записи нет. */
+ *  UNC-команд #558), «Показать в папке» (`downloadReveal`) и «Открыть»
+ *  (`downloadOpen`) прогоняют путь через Rust-гвард каталога «Загрузки»;
+ *  пустой путь — WebView2 не отдал его (неуспех), кнопок у записи нет. */
 export const downloadEntrySchema = z.object({
-  /** Ключ записи (uuid v4): уникален между запусками. */
+  /** Ключ записи (uuid v4): уникален между запусками, совпадает с id события
+   *  `download-started` / `download-progress` для бесшовной склейки строки. */
   id: z.string().uuid(),
   /** Имя файла (оболочка обрезает до 255 символов при создании). */
   fileName: z.string().trim().min(1).max(255),
   /** Абсолютный путь файла; пустая строка — путь неизвестен (неуспех). */
   path: z.string().max(32768),
-  /** Успех загрузки: false — строка «Не удалось скачать» без кнопки. */
+  /** Успех загрузки: false — строка «Не удалось скачать» без действий. */
   success: z.boolean(),
   /** Момент завершения (unix epoch, мс) — переживает перезапуск. */
   finishedAtMs: z.number().int().min(0),
+  /** Размер файла на диске (байты, #1358); необязателен для старых записей
+   *  `downloads.json` и неуспешных загрузок. */
+  sizeBytes: z.number().int().min(0).optional(),
 });
 export type DownloadEntry = z.infer<typeof downloadEntrySchema>;
 
+/** Событие «оболочка → веб»: старт скачивания файла в WebView2 (#1358).
+ *  Оболочка присваивает загрузке uuid и пушит его порталу — веб раскрывает
+ *  единую панель «Загрузки» и крутит кольцо прогресса на кнопке `↓`. */
+export const downloadStartedEventSchema = z.object({
+  /** Идентификатор загрузки (uuid v4) — связывает старт, прогресс и финиш. */
+  id: z.string().uuid(),
+  /** Имя скачиваемого файла (обрезано до 255 символов). */
+  fileName: z.string().trim().min(1).max(255),
+});
+export type DownloadStartedEvent = z.infer<typeof downloadStartedEventSchema>;
+
+/** Событие «оболочка → веб»: живой процент скачивания (#1358) из WebView2
+ *  (`BytesReceived / TotalBytesToReceive`). Шлётся только при смене целого
+ *  процента 0..100. */
+export const downloadProgressEventSchema = z.object({
+  /** Идентификатор активной загрузки из `download-started`. */
+  id: z.string().uuid(),
+  /** Прогресс загрузки в процентах (0..100). */
+  percent: z.number().int().min(0).max(100),
+});
+export type DownloadProgressEvent = z.infer<typeof downloadProgressEventSchema>;
+
 /** Запрос оболочке показать попап уведомления (стек право-низ, ADR-0019 п.4).
- *  Цель попапа — ровно ОДНА: беседа (сообщение чата), письмо (#618:
- *  «Поступило письмо» канцелярии) или скачанный файл (#647); клик открывает
- *  источник в портале, у скачивания клика нет — только кнопка «Показать
- *  в папке». */
+ *  Цель попапа — ровно ОДНА: беседа (сообщение чата) или письмо (#618:
+ *  «Поступило письмо» канцелярии); клик открывает источник в портале. */
 export const popupPayloadSchema = z
   .object({
     /** Ключ дедупликации: id сообщения или уведомления журнала. */
@@ -85,11 +84,9 @@ export const popupPayloadSchema = z
     urgent: z.boolean(),
     /** Разрешён ли быстрый ответ из попапа (только личные/групповые беседы). */
     canReply: z.boolean(),
-    /** Файл скачан (#647): карточка с кнопкой «Показать в папке». */
-    download: popupDownloadSchema.nullable().optional(),
   })
-  .refine((p) => [p.conversationId, p.letterId, p.download].filter(Boolean).length === 1, {
-    message: 'цель попапа ровно одна: conversationId, letterId или download',
+  .refine((p) => [p.conversationId, p.letterId].filter(Boolean).length === 1, {
+    message: 'цель попапа ровно одна: conversationId или letterId',
     path: ['conversationId'],
   });
 export type PopupPayload = z.infer<typeof popupPayloadSchema>;
@@ -305,8 +302,12 @@ export const DESKTOP_BRIDGE_EVENTS = {
    *  `systemActivityEventSchema` (`{ active: boolean }`). */
   systemActivity: 'system-activity',
   updateState: 'update-state',
-  /** Загрузка завершилась (эпик #1038): payload — `downloadEntrySchema`,
-   *  полная запись реестра (панель «Загрузки» портала живёт на ней). */
+  /** Началось скачивание файла (#1358): payload — `downloadStartedEventSchema`. */
+  downloadStarted: 'download-started',
+  /** Прогресс активного скачивания (#1358): payload — `downloadProgressEventSchema`. */
+  downloadProgress: 'download-progress',
+  /** Загрузка завершилась (эпик #1038, #1358): payload — `downloadEntrySchema`,
+   *  полная запись реестра (единая панель «Загрузки» портала живёт на ней). */
   downloadFinished: 'download-finished',
   /** Действие пользователя в плашке таймера (#1049): payload —
    *  `timerWidgetActionEventSchema` (pause/resume/stop/open-task/update-settings). */

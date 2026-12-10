@@ -1,44 +1,77 @@
-//! Скачивания в оболочке (#647): WebView2 молча кладёт файл в «Загрузки» —
-//! на завершение загрузки показываем карточку «Файл скачан» с кнопкой
-//! «Показать в папке». Карточка живёт в ВЕРХНЕМ слоте у панели (#1038),
-//! серия схлопывается в счётчик — состояние серии в `download_slot.rs`;
-//! каждое завершение (успех и неуспех) дополнительно уходит в реестр с
-//! памятью между запусками — `download_registry.rs`. Абсолютный путь файла
-//! мини-UI попапа не получает: команда reveal слота берёт путь из серии;
-//! из веба путь приходит только записью реестра (`download_reveal`) — и
-//! тогда прогоняется через тот же гвард каталога «Загрузки».
+//! Скачивания в оболочке (#647, #1358): WebView2 молча кладёт файл в «Загрузки» —
+//! оболочка выступает тонким датчиком без своего UI: присваивает каждой загрузке
+//! стабильный UUID (`transfer_id`), пушит порталу события `download-started`,
+//! `download-progress` (из `download_progress.rs`) и `download-finished`
+//! (через `download_registry.rs`, с записью в `downloads.json` и размером файла).
+//! Единое окно «Загрузки» рисует сам портал в веб-приложении.
 
+use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
-use tauri::{AppHandle, Manager, Url, WebviewWindow};
-use tauri_plugin_opener::OpenerExt;
+use tauri::{AppHandle, Url};
 
+use crate::bridge;
 use crate::download_registry;
-use crate::download_slot;
 
-/// Сообщить о завершённой загрузке — реестр (#1038, раздел 5) и верхний слот
-/// (#1038). Вызывать ТОЛЬКО из async-контекста: билдер окна в синхронном
-/// обработчике дедлокит WebView2 (gotcha «Десктоп»). Реестр пишется ДО работы
-/// со слотом, чтобы запись в `downloads.json` и событие порталу гарантированно
-/// дошли независимо от создания попап-окна (#1347).
-pub(crate) fn notify_finished(app: &AppHandle, url: &Url, path: Option<PathBuf>, success: bool) {
-    let file_name = path
-        .as_ref()
-        .and_then(|p| p.file_name())
-        .map(|n| n.to_string_lossy().into_owned())
-        .or_else(|| url_file_name(url))
-        .unwrap_or_else(|| "Файл".into());
-    let path_str = path.as_ref().map(|p| p.to_string_lossy().into_owned());
-    download_registry::record_finished(app, &file_name, path_str.clone(), success);
-    download_slot::on_finished(app, url.as_str(), &file_name, path_str, success);
+/// Лимит длины имени файла в событиях — зеркало contracts (255 символов).
+const FILE_NAME_MAX_CHARS: usize = 255;
+
+/// Активные загрузки в процессе: сопоставление `url -> transfer_id` (uuid v4),
+/// чтобы `download-started`, `download-progress` и `download-finished` шли под
+/// одним идентификатором. Храним вектор на URL на случай повторного скачивания
+/// того же файла параллельно (FIFO).
+static ACTIVE_TRANSFERS: Mutex<Option<HashMap<String, Vec<String>>>> = Mutex::new(None);
+
+fn transfers() -> MutexGuard<'static, Option<HashMap<String, Vec<String>>>> {
+    ACTIVE_TRANSFERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Началась загрузка (#1069): пометить in-flight СИНХРОННО (обработчик wry
-/// `Requested` синхронный — окно слота там создавать нельзя) и показать
-/// карточку «Скачивается» после короткой задержки (`START_SHOW_DELAY_MS`, #1347).
-/// Быстрые документы в гигабитной LAN (5–150 мс) успевают завершиться раньше
-/// и сразу показывают финальную карточку «Файл скачан» без гонки создания
-/// второго WebView2-окна во время `DownloadStarting`.
+/// Зарегистрировать старт загрузки и вернуть её свежий UUID.
+fn register_transfer(url: &str) -> String {
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut guard = transfers();
+    let map = guard.get_or_insert_with(HashMap::new);
+    map.entry(url.to_string()).or_default().push(id.clone());
+    id
+}
+
+/// Найти UUID активной загрузки по URL (для `download_progress.rs`).
+/// Берём последнюю незавершённую запись для этого URL.
+pub(crate) fn active_transfer_id(url: &str) -> Option<String> {
+    let guard = transfers();
+    guard.as_ref()?.get(url)?.last().cloned()
+}
+
+/// Забрать UUID при завершении загрузки (FIFO); если старт не фиксировался —
+/// создаём новый UUID, чтобы запись реестра всё равно была валидной.
+fn take_transfer_id(url: &str) -> String {
+    let mut guard = transfers();
+    if let Some(map) = guard.as_mut() {
+        if let Some(queue) = map.get_mut(url) {
+            if !queue.is_empty() {
+                let id = queue.remove(0);
+                if queue.is_empty() {
+                    map.remove(url);
+                }
+                return id;
+            }
+        }
+    }
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// Обрезать имя файла по числу символов (не байтов — не рвём кириллицу).
+fn clamp_file_name(raw: &str) -> String {
+    raw.chars().take(FILE_NAME_MAX_CHARS).collect()
+}
+
+/// Началась загрузка (#1069, #1358): регистрируем UUID и пушим порталу
+/// `download-started`. Отдельных окон оболочка не создаёт — синхронный
+/// обработчик wry безопасен и не ловит дедлок WebView2.
 pub(crate) fn notify_started(app: &AppHandle, url: &Url, path: &Path) {
     let file_name = path
         .file_name()
@@ -46,23 +79,39 @@ pub(crate) fn notify_started(app: &AppHandle, url: &Url, path: &Path) {
         .filter(|n| !n.is_empty())
         .or_else(|| url_file_name(url))
         .unwrap_or_else(|| "Файл".into());
-    let url_str = url.as_str().to_string();
-    download_slot::mark_started(&url_str, &file_name);
-    let app = app.clone();
-    let spawned = std::thread::Builder::new()
-        .name("download-start-delay".into())
-        .spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(
-                download_slot::START_SHOW_DELAY_MS,
-            ));
-            let async_app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                download_slot::show_started_if_active(&async_app, &url_str);
-            });
-        });
-    if let Err(error) = spawned {
-        log::warn!("download-slot: не запущен таймер старта загрузки: {error}");
-    }
+    let file_name = clamp_file_name(&file_name);
+    let id = register_transfer(url.as_str());
+    bridge::push_to_portal(
+        app,
+        "download-started",
+        &serde_json::json!({
+            "id": id,
+            "fileName": file_name,
+        }),
+    );
+}
+
+/// Сообщить о завершённой загрузке (#1038, #1358): читаем размер готового файла
+/// на диске, пишем запись в реестр `downloads.json` и пушим `download-finished`
+/// порталу с тем же `id`, что уходил в `download-started`.
+pub(crate) fn notify_finished(app: &AppHandle, url: &Url, path: Option<PathBuf>, success: bool) {
+    let file_name = path
+        .as_ref()
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .or_else(|| url_file_name(url))
+        .unwrap_or_else(|| "Файл".into());
+    let size_bytes = if success {
+        path.as_ref()
+            .and_then(|p| fs::metadata(p).ok())
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+    } else {
+        None
+    };
+    let path_str = path.as_ref().map(|p| p.to_string_lossy().into_owned());
+    let id = take_transfer_id(url.as_str());
+    download_registry::record_finished(app, id, &file_name, path_str, success, size_bytes);
 }
 
 /// Имя файла из URL — запасной вариант, если WebView2 не отдал путь
@@ -74,32 +123,35 @@ fn url_file_name(url: &Url) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Кнопка «Показать в папке»: путь берём из серии слота скачивания (#1038) —
-/// из JS не приходит ни одного аргумента; это путь ПОСЛЕДНЕГО файла серии.
-#[tauri::command]
-pub fn popup_reveal_download(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
-    if !download_slot::is_slot(window.label()) {
-        return Err("not_download_popup".into());
+/// Проверить, что путь не содержит NTFS Alternate Data Stream (`:`) вне
+/// префикса диска Windows (`C:\...`) и не содержит управляющих символов.
+fn has_forbidden_path_chars(raw: &str) -> bool {
+    if raw.is_empty() || raw.chars().any(char::is_control) {
+        return true;
     }
-    let raw = download_slot::last_path().ok_or_else(|| "not_download_popup".to_string())?;
-    let downloads = app
-        .path()
-        .download_dir()
-        .map_err(|_| "no_downloads_dir".to_string())?;
-    let file = checked_file_in_dir(&downloads, Path::new(&raw))?;
-    app.opener()
-        .reveal_item_in_dir(&file)
-        .map_err(|e| e.to_string())?;
-    let _ = window.close();
-    Ok(())
+    // Пропускаем единственное двоеточие диска вида `C:\` или `C:/`.
+    let bytes = raw.as_bytes();
+    let rest = if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        &raw[2..]
+    } else {
+        raw
+    };
+    rest.contains(':')
 }
 
 /// Файл существует и лежит ВНУТРИ каталога загрузок. Канонизация снимает
-/// симлинки: файл-симлинк наружу каталога отвергается. Общий гвард обоих
-/// reveal: попапа слота (`popup_reveal_download`) и записи реестра
-/// (`download_registry::download_reveal`).
+/// симлинки: файл-симлинк наружу каталога отвергается. Блокируются не-UTF-8,
+/// управляющие символы и NTFS Alternate Data Streams (`evil.exe:Zone.Identifier`).
+/// Общий гвард команд реестра (`download_reveal` и `download_open`).
 pub(crate) fn checked_file_in_dir(dir: &Path, candidate: &Path) -> Result<PathBuf, String> {
-    if !candidate.is_absolute() {
+    let Some(raw) = candidate.to_str() else {
+        return Err("invalid_path".into());
+    };
+    if !candidate.is_absolute() || has_forbidden_path_chars(raw) {
         return Err("invalid_path".into());
     }
     let dir = dir
@@ -109,6 +161,12 @@ pub(crate) fn checked_file_in_dir(dir: &Path, candidate: &Path) -> Result<PathBu
         .canonicalize()
         .map_err(|_| "invalid_path".to_string())?;
     if !file.starts_with(&dir) || !file.is_file() {
+        return Err("invalid_path".into());
+    }
+    let Some(name) = file.file_name().and_then(|n| n.to_str()) else {
+        return Err("invalid_path".into());
+    };
+    if name.contains(':') {
         return Err("invalid_path".into());
     }
     Ok(file)
@@ -161,32 +219,43 @@ mod tests {
     }
 
     #[test]
-    fn несуществующий_файл_отвергается() {
-        let downloads = TempDir::new("missing");
-        let file = downloads.0.join("нет-такого.pdf");
+    fn каталог_и_относительный_путь_отвергаются() {
+        let dir = TempDir::new("relative");
         assert_eq!(
-            checked_file_in_dir(&downloads.0, &file).unwrap_err(),
+            checked_file_in_dir(&dir.0, Path::new("Смета.xlsx")).unwrap_err(),
+            "invalid_path"
+        );
+        assert_eq!(checked_file_in_dir(&dir.0, &dir.0).unwrap_err(), "invalid_path");
+    }
+
+    #[test]
+    fn ntfs_ads_и_управляющие_символы_отвергаются() {
+        let dir = TempDir::new("ads");
+        let exe = dir.0.join("evil.exe");
+        fs::write(&exe, b"mz").unwrap();
+        let ads_path = PathBuf::from(format!("{}:Zone.Identifier", exe.display()));
+        assert_eq!(
+            checked_file_in_dir(&dir.0, &ads_path).unwrap_err(),
+            "invalid_path"
+        );
+        let ctrl_path = PathBuf::from(format!("{}\\bad\0.pdf", dir.0.display()));
+        assert_eq!(
+            checked_file_in_dir(&dir.0, &ctrl_path).unwrap_err(),
             "invalid_path"
         );
     }
 
     #[test]
-    fn каталог_вместо_файла_отвергается() {
-        let downloads = TempDir::new("dir");
-        let subdir = downloads.0.join("папка");
-        fs::create_dir_all(&subdir).unwrap();
-        assert_eq!(
-            checked_file_in_dir(&downloads.0, &subdir).unwrap_err(),
-            "invalid_path"
-        );
-    }
-
-    #[test]
-    fn относительный_путь_отвергается() {
-        let downloads = TempDir::new("relative");
-        assert_eq!(
-            checked_file_in_dir(&downloads.0, Path::new("Смета.xlsx")).unwrap_err(),
-            "invalid_path"
-        );
+    fn связка_transfer_id_от_старта_до_финиша() {
+        let url = "https://portal.local/files/unique-transfer-test.xlsx";
+        let first = register_transfer(url);
+        assert!(bridge::is_valid_conversation(&first));
+        assert_eq!(active_transfer_id(url).as_deref(), Some(first.as_str()));
+        let second = register_transfer(url);
+        assert_ne!(first, second);
+        assert_eq!(active_transfer_id(url).as_deref(), Some(second.as_str()));
+        assert_eq!(take_transfer_id(url), first);
+        assert_eq!(take_transfer_id(url), second);
+        assert!(active_transfer_id(url).is_none());
     }
 }

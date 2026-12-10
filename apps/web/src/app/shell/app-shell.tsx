@@ -45,6 +45,7 @@ import { PopupDebugBadge } from '../../shared/desktop/popup-diagnostics-badge.js
 import { FileServersSync } from '../../features/settings/components/file-servers-sync.js';
 import { CircuitFrame } from './circuit-frame.js';
 import { CardStackHost } from './card-stack-host.js';
+import { DownloadsPanelHost } from './downloads-popover.js';
 import { AppToaster } from './app-toaster.js';
 import { EdgeScrollbar } from './edge-scrollbar.js';
 import { LiveGraph } from './live-graph.js';
@@ -327,6 +328,8 @@ export function AppShell() {
                 {isMobile ? <MobileBottomNav /> : null}
                 {/* Стек карточек сущностей поверх раздела (ADR-0009, ?cards=) */}
                 <CardStackHost />
+                {/* Единая панель «Загрузки» (#1358): пристыкована к верхнему и правому краю рамы */}
+                {inShell && !isMobile ? <DownloadsPanelHost /> : null}
               </div>
               {!isMobile ? <RightRail /> : null}
             </div>
