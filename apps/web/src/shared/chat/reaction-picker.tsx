@@ -36,8 +36,8 @@ let closeActivePanel: (() => void) | null = null;
  * onOpenChange, где жил единственный сброс expanded — раскрытие «залипало»
  * до Esc (#132).
  */
-/** Оценка высоты раскрытой сетки: 5 рядов size-10 + p-1 + бордер. */
-const GRID_HEIGHT_PX = 5 * 40 + 10;
+/** Оценка высоты раскрытой сетки: потолок 6 рядов size-10 + p-1 + бордер (с вертикальным скроллом при расширенном наборе #1375). */
+const GRID_HEIGHT_PX = 6 * 40 + 10;
 
 export function ReactionPicker({
   message,
@@ -258,7 +258,7 @@ export function ReactionPicker({
           <div className="overflow-hidden">
             <div
               className={cn(
-                'grid grid-cols-6 gap-0 border-border bg-card p-1 shadow-md',
+                'grid max-h-[250px] grid-cols-6 gap-0 overflow-x-hidden overflow-y-auto border-border bg-card p-1 shadow-md',
                 gridUp ? 'rounded-xl border-b' : 'rounded-xl border-t',
               )}
             >

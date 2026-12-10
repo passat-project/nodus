@@ -18,7 +18,7 @@ export const REACTION_BASE = '👍' as const;
 /** Быстрый ряд попапа (набор — реф Битрикс24). */
 export const REACTION_QUICK = ['👍', '❤️', '😂', '🔥', '😄', '🎉'] as const;
 
-/** Сетка за шевроном: ходовые деловые/эмоциональные. */
+/** Сетка за шевроном: ходовые деловые/эмоциональные + паритет с Bitrix24 (#1375). */
 export const REACTION_MORE = [
   '👏',
   '🙏',
@@ -46,9 +46,27 @@ export const REACTION_MORE = [
   '🫠',
   '🥲',
   '💡',
+  '👎',
+  '💩',
+  '💣',
+  '💪',
+  '🥰',
+  '🥺',
+  '😈',
+  '🤡',
+  '😳',
+  '😕',
+  '😐',
+  '❌',
+  '❓',
+  '❗',
+  '🤟',
+  '🤒',
+  '😜',
+  '🥀',
 ] as const;
 
-/** Юникод → анимированный APNG (Fluent Emoji Animated, MIT). */
+/** Юникод → анимированный WebP (Google Noto Animated Emoji, CC BY 4.0). */
 export const REACTION_ASSETS: Readonly<Record<string, string>> = {
   '👍': '/reactions/thumbs_up.webp',
   '❤️': '/reactions/red_heart.webp',
@@ -83,6 +101,24 @@ export const REACTION_ASSETS: Readonly<Record<string, string>> = {
   '✅': '/reactions/check_mark_button.webp',
   '🥳': '/reactions/party_face.webp',
   '💡': '/reactions/light_bulb.webp',
+  '👎': '/reactions/thumbs_down.webp',
+  '💩': '/reactions/pile_of_poo.webp',
+  '💣': '/reactions/bomb.webp',
+  '💪': '/reactions/flexed_biceps.webp',
+  '🥰': '/reactions/smiling_face_with_hearts.webp',
+  '🥺': '/reactions/pleading_face.webp',
+  '😈': '/reactions/smiling_face_with_horns.webp',
+  '🤡': '/reactions/clown_face.webp',
+  '😳': '/reactions/flushed_face.webp',
+  '😕': '/reactions/confused_face.webp',
+  '😐': '/reactions/neutral_face.webp',
+  '❌': '/reactions/cross_mark.webp',
+  '❓': '/reactions/question_mark.webp',
+  '❗': '/reactions/exclamation_mark.webp',
+  '🤟': '/reactions/love_you_gesture.webp',
+  '🤒': '/reactions/face_with_thermometer.webp',
+  '😜': '/reactions/winking_face_with_tongue.webp',
+  '🥀': '/reactions/wilted_flower.webp',
 };
 
 /** Путь анимированного ассета реакции (null — рендерить текстовый глиф). */
