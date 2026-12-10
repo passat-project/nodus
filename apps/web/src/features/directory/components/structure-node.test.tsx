@@ -125,15 +125,15 @@ afterEach(() => {
 describe('StructureNode: композиция карточки (#768)', () => {
   const bim = node('bim', [node('lab')], { headId: 'h-bim', deputyIds: ['d-bim'] });
 
-  it('запасная высота H; имя и должность руководителя — без лимита строк', () => {
+  it('запасная высота H; имя и должность руководителя — до двух строк', () => {
     mount({ subject: bim });
     expect(STRUCTURE_CARD_HEIGHT).toBe('calc(10.25rem + 64px)');
     expect(card().style.height).toContain('10.25rem');
     expect(card().style.height).toContain('64px');
     expect(screen.getByText('Начальник Бим')).toBeTruthy();
     expect(screen.getByText('Руководитель BIM')).toBeTruthy();
-    expect(screen.getByText('Начальник Бим').className).not.toContain('line-clamp-2');
-    expect(screen.getByText('Руководитель BIM').className).not.toContain('line-clamp-2');
+    expect(screen.getByText('Начальник Бим').className).toContain('line-clamp-2');
+    expect(screen.getByText('Руководитель BIM').className).toContain('line-clamp-2');
     const headBlock = document.querySelector('[data-structure-field="head"]') as HTMLElement;
     expect(headBlock.style.minHeight).toContain('--structure-head-min-h');
   });
@@ -141,18 +141,18 @@ describe('StructureNode: композиция карточки (#768)', () => {
   it('карточка и слот — 288px, аватар руководителя — 38px (#1287)', () => {
     mount({ subject: bim });
     const slot = document.querySelector('[data-structure-slot]') as HTMLElement;
-    expect(slot.className).toContain('w-[17rem]');
-    expect(card().className).toContain('w-[17rem]');
+    expect(slot.className).toContain('w-72');
+    expect(card().className).toContain('w-72');
     const avatar = card().querySelector('[data-slot="avatar"]') as HTMLElement;
     expect(avatar.className).toContain('size-[36px]');
     expect(avatar.className).toContain('ring-1');
   });
 
-  it('название — без лимита строк, полный текст и подсказка (#1287)', () => {
+  it('название — до двух строк, полный текст и подсказка (#1287)', () => {
     const name = 'Планово-экономический отдел перспективного развития';
     mount({ subject: node('peo', [], { name }) });
     const title = screen.getByText(name);
-    expect(title.className).not.toContain('line-clamp-2');
+    expect(title.className).toContain('line-clamp-2');
     expect(title.className).toContain('break-words');
     expect(title.getAttribute('data-structure-field')).toBe('name');
     expect(title.style.minHeight).toContain('--structure-name-min-h');
@@ -195,7 +195,7 @@ describe('StructureNode: композиция карточки (#768)', () => {
     const deputyRow = screen.getByText('Заместитель Бим').parentElement;
     expect(deputyRow?.className).toContain('items-center');
     expect(deputyRow?.className).not.toContain('justify-center');
-    expect(screen.getByText('Заместитель Бим').className).not.toContain('line-clamp-2');
+    expect(screen.getByText('Заместитель Бим').className).toContain('line-clamp-2');
   });
 
   it('столбец «Подчинённые» — всегда число с формой слова', () => {
