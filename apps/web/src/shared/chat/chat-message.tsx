@@ -289,7 +289,7 @@ export const ChatMessageItem = memo(function ChatMessageItem({
               // Важное (#177, ревизия 05.10): pb-14px — резерв под чип на
               // кромке; min-w-28 — чип задаёт ширину ОДНО-СИМВОЛЬНОГО
               // пузыря (не вылезает влево за бордер, вердикт владельца).
-              pollBubblePadding(message.poll, message.urgent),
+              pollBubblePadding(message.poll, message.urgent, hasReactionsRow),
               // Опрос: 11–17 см, но не шире ленты. Проценты считаются от
               // пузыря (w-full), а не от shrink-to-fit контента (#1121).
               message.poll && 'w-fit min-w-[min(11.5cm,100cqw)] max-w-[min(100%,17cm)]',
@@ -335,7 +335,9 @@ export const ChatMessageItem = memo(function ChatMessageItem({
             ) : null}
             {/* Опрос (#1121): карточка внутри пузыря; текст вопроса живёт в
                 ней, а не отдельной строкой. */}
-            {message.poll ? <PollMessageBody message={message} disabled={reactionsHidden} /> : null}
+            {message.poll ? (
+              <PollMessageBody message={message} mine={mine} disabled={reactionsHidden} />
+            ) : null}
             {/* Текст + мета: MetaGhost (призрак в потоке — ширина карточки
                 всегда вмещает метку); при entity/OG-карточках призрак и
                 булавка не рисуются — мета строкой ПОД карточками (#238). */}

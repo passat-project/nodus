@@ -18,6 +18,7 @@ describe('pollCreateSchema (#1121)', () => {
     expect(parsed.multiple).toBe(false);
     expect(parsed.anonymous).toBe(false);
     expect(parsed.revote).toBe(true);
+    expect(parsed.allowAddOptions).toBe(false);
     expect(parsed.closesAt).toBeUndefined();
   });
 
@@ -129,6 +130,6 @@ describe('chatMessageBlockSchema: poll (#1121)', () => {
       revote: true,
       closesAt: null,
     };
-    expect(chatMessageBlockSchema.parse(block)).toEqual(block);
+    expect(chatMessageBlockSchema.parse(block)).toEqual({ ...block, allowAddOptions: true });
   });
 });

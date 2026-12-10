@@ -23,6 +23,7 @@ vi.mock('./send-message.js', () => ({
 }));
 vi.mock('./poll-mutations.js', () => ({
   usePollEdit: () => ({ mutateAsync: mocks.edit }),
+  pollErrorText: (_err: unknown, fallback: string) => fallback,
 }));
 vi.mock('./dialog-stores.js', () => ({
   usePollDialog: (selector: (state: { request: unknown; close: () => void }) => unknown) =>
@@ -43,7 +44,6 @@ beforeEach(() => {
   mocks.send.mockResolvedValue({});
   mocks.edit.mockResolvedValue({});
   mocks.conversationType = 'group';
-  // Radix Checkbox измеряет индикатор через ResizeObserver — в jsdom его нет.
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -62,17 +62,19 @@ function pollView(overrides: Partial<PollView> = {}): PollView {
     pollId: '33333333-3333-4333-8333-333333333333',
     question: 'Где обедаем?',
     options: [
-      { id: OPTION_A, text: 'Столовая', votes: 0, mine: false },
-      { id: OPTION_B, text: 'Кафе', votes: 0, mine: false },
+      { id: OPTION_A, text: 'Столовая', votes: 0, mine: false, sampleVoters: [] },
+      { id: OPTION_B, text: 'Кафе', votes: 0, mine: false, sampleVoters: [] },
     ],
     multiple: false,
     anonymous: false,
     revote: true,
+    allowAddOptions: false,
     closesAt: null,
     closedAt: null,
     closed: false,
     totalVoters: 0,
     totalVotes: 0,
+    recentVoters: [],
     resultsVisible: false,
     membersCount: 5,
     myOptionIds: [],
@@ -80,7 +82,7 @@ function pollView(overrides: Partial<PollView> = {}): PollView {
     canClose: false,
     canEdit: true,
     canExport: false,
-    canAddOption: true,
+    canAddOption: false,
     ...overrides,
   };
 }
@@ -109,7 +111,7 @@ function fillBase(question = 'Где обедаем?', first = 'Столовая
   fireEvent.change(optionInput(1), { target: { value: second } });
 }
 
-describe('окно создания опроса (#1121)', () => {
+describe('окно создания опроса (#1121, #1359)', () => {
   it('создаёт опрос: вопрос, варианты и настройки уходят отправкой сообщения', async () => {
     setup({ conversationId: 'c1' });
     fillBase();
@@ -125,6 +127,7 @@ describe('окно создания опроса (#1121)', () => {
         multiple: false,
         anonymous: false,
         revote: true,
+        allowAddOptions: false,
         closesAt: null,
       },
     });
@@ -149,24 +152,63 @@ describe('окно создания опроса (#1121)', () => {
     expect(await screen.findByText(ui.chat.poll.optionDuplicate)).toBeTruthy();
 
     fireEvent.change(optionInput(1), { target: { value: 'Кафе' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(ui.chat.poll.closeAt) }));
+    fireEvent.click(screen.getByRole('switch', { name: new RegExp(ui.chat.poll.closeAt) }));
+    const dateInput = screen.getByLabelText(ui.chat.poll.closeAt) as HTMLInputElement;
+    expect(dateInput.value).not.toBe('');
+    fireEvent.change(dateInput, { target: { value: '2020-01-01T10:00' } });
     fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.send }));
     expect(await screen.findByText(ui.chat.poll.deadlinePast)).toBeTruthy();
     expect(mocks.send).not.toHaveBeenCalled();
   });
 
-  it('варианты добавляются и удаляются, курсор встаёт в новый вариант', async () => {
+  it('варианты добавляются, переставляются и удаляются, курсор встаёт в новый вариант', async () => {
     setup({ conversationId: 'c1' });
+    fillBase();
 
     fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.addOption }));
     const third = optionInput(2);
     expect(document.activeElement).toBe(third);
 
     fireEvent.change(third, { target: { value: 'Пиццерия' } });
+    const moveUp = screen.getAllByRole('button', { name: ui.chat.poll.moveOptionUp });
+    fireEvent.click(moveUp[2]!);
+    expect((optionInput(1) as HTMLInputElement).value).toBe('Пиццерия');
+
     const removeButtons = screen.getAllByRole('button', { name: ui.chat.poll.removeOption });
-    fireEvent.click(removeButtons[2]!);
+    fireEvent.click(removeButtons[1]!);
 
     expect(screen.queryByLabelText(`${ui.chat.poll.optionPlaceholder} 3`)).toBeNull();
+  });
+
+  it('включение анонимности отключает «Разрешить добавлять варианты»', async () => {
+    setup({ conversationId: 'c1' });
+    fillBase();
+
+    const addSwitch = screen.getByRole('switch', {
+      name: new RegExp(ui.chat.poll.allowAddOptions),
+    });
+    const anonSwitch = screen.getByRole('switch', { name: new RegExp(ui.chat.poll.anonymous) });
+
+    fireEvent.click(addSwitch);
+    expect(addSwitch.getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.click(anonSwitch);
+    expect(addSwitch.getAttribute('aria-checked')).toBe('false');
+    expect((addSwitch as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('быстрый пресет срока автозакрытия подставляет будущую дату', async () => {
+    setup({ conversationId: 'c1' });
+    fillBase();
+
+    fireEvent.click(screen.getByRole('switch', { name: new RegExp(ui.chat.poll.closeAt) }));
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.deadlinePreset1h }));
+    fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.send }));
+
+    await waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1));
+    const sent = mocks.send.mock.calls[0]?.[0] as { poll: { closesAt: string | null } };
+    expect(sent.poll.closesAt).toBeTruthy();
+    expect(new Date(sent.poll.closesAt!).getTime()).toBeGreaterThan(Date.now());
   });
 
   it('кнопка «Отмена» закрывает окно без отправки', () => {
@@ -182,7 +224,7 @@ describe('окно создания опроса (#1121)', () => {
     mocks.conversationType = 'direct';
     setup({ conversationId: 'direct-1' });
     expect(screen.getByText(ui.chat.poll.anonymousDirectHint)).toBeTruthy();
-    expect(screen.queryByRole('checkbox', { name: new RegExp(ui.chat.poll.anonymous) })).toBeNull();
+    expect(screen.queryByRole('switch', { name: new RegExp(ui.chat.poll.anonymous) })).toBeNull();
 
     fillBase();
     fireEvent.click(screen.getByRole('button', { name: ui.chat.poll.send }));
@@ -219,6 +261,7 @@ describe('окно создания опроса (#1121)', () => {
         multiple: true,
         anonymous: true,
         revote: true,
+        allowAddOptions: false,
         closesAt,
       },
     });
@@ -234,7 +277,6 @@ describe('окно создания опроса (#1121)', () => {
 
     await waitFor(() => expect(mocks.send).toHaveBeenCalledTimes(1));
     expect(mocks.close).not.toHaveBeenCalled();
-    // Инлайн-дубль не рисуем: тост даёт общий путь отправки.
     expect(screen.queryByText(ui.chat.poll.createError)).toBeNull();
   });
 });

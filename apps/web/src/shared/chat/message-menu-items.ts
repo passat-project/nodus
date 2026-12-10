@@ -11,6 +11,7 @@ import {
   Reply,
   Star,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react';
 import type { ChatMessage } from '@nodus/contracts';
@@ -125,6 +126,8 @@ export interface MessageMenuActions {
   favorite: () => void;
   select: () => void;
   delete: () => void;
+  /** Отмена своего голоса в опросе по ПКМ (#1359 — паритет с меню «⋯»). */
+  withdrawPollVote?: () => void;
 }
 
 export interface MessageMenuInput {
@@ -141,6 +144,8 @@ export interface MessageMenuInput {
   variant?: 'source-window';
   /** Чат задачи (#252): id задачи беседы — пункт «Отметить как результат». */
   taskId: string | undefined;
+  /** Момент проверки срока автозакрытия опроса (ms) из состояния хоста без Date.now() в рендере. */
+  now?: number;
   actions: MessageMenuActions;
 }
 
@@ -171,6 +176,27 @@ export function buildMessageItems(input: MessageMenuInput): {
       label: ui.chat.quoteFragment,
       disabled: pending,
       run: actions.quoteFragment,
+    });
+  }
+  const poll = message.poll;
+  const pollClosed =
+    poll !== null &&
+    poll !== undefined &&
+    (poll.closed ||
+      (poll.closesAt !== null &&
+        input.now !== undefined &&
+        new Date(poll.closesAt).getTime() <= input.now));
+  const canWithdrawPollVote =
+    Boolean(poll && poll.myOptionIds.length > 0 && poll.canVote && !pollClosed) &&
+    variant !== 'source-window' &&
+    actions.withdrawPollVote !== undefined;
+  if (canWithdrawPollVote && actions.withdrawPollVote) {
+    items.push({
+      id: 'withdrawPollVote',
+      icon: Undo2,
+      label: ui.chat.poll.withdrawVote,
+      disabled: pending,
+      run: actions.withdrawPollVote,
     });
   }
   items.push(

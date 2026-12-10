@@ -58,7 +58,7 @@ export function PollCardMenu({
           variant="ghost"
           size="icon"
           disabled={disabled}
-          className="size-7 shrink-0 text-current/60 hover:bg-current/10 hover:text-current"
+          className="size-[1.4rem] shrink-0 text-current/60 hover:bg-current/10 hover:text-current"
           aria-label={ui.chat.poll.menu}
           title={ui.chat.poll.menu}
         >

@@ -12,17 +12,19 @@ function poll(overrides: Partial<PollView> = {}): PollView {
     pollId: POLL_ID,
     question: 'Куда поедем?',
     options: [
-      { id: OPTION_A, text: 'Минск', votes: 0, mine: false },
-      { id: OPTION_B, text: 'Гомель', votes: 0, mine: false },
+      { id: OPTION_A, text: 'Минск', votes: 0, mine: false, sampleVoters: [] },
+      { id: OPTION_B, text: 'Гомель', votes: 0, mine: false, sampleVoters: [] },
     ],
     multiple: false,
     anonymous: false,
     revote: true,
+    allowAddOptions: true,
     closesAt: null,
     closedAt: null,
     closed: false,
     totalVoters: 0,
     totalVotes: 0,
+    recentVoters: [],
     resultsVisible: false,
     membersCount: 3,
     myOptionIds: [],
@@ -83,8 +85,8 @@ describe('predictPollVote (#1121)', () => {
       totalVotes: 1,
       myOptionIds: [OPTION_A],
       options: [
-        { id: OPTION_A, text: 'Минск', votes: 1, mine: true },
-        { id: OPTION_B, text: 'Гомель', votes: 0, mine: false },
+        { id: OPTION_A, text: 'Минск', votes: 1, mine: true, sampleVoters: [] },
+        { id: OPTION_B, text: 'Гомель', votes: 0, mine: false, sampleVoters: [] },
       ],
     });
     const next = predictPollVote(message(voted), [OPTION_B]);
@@ -116,8 +118,8 @@ describe('predictPollVote (#1121)', () => {
       myOptionIds: [OPTION_A],
       resultsVisible: true,
       options: [
-        { id: OPTION_A, text: 'Минск', votes: 1, mine: true },
-        { id: OPTION_B, text: 'Гомель', votes: 0, mine: false },
+        { id: OPTION_A, text: 'Минск', votes: 1, mine: true, sampleVoters: [] },
+        { id: OPTION_B, text: 'Гомель', votes: 0, mine: false, sampleVoters: [] },
       ],
     });
     const next = predictPollWithdraw(message(voted));

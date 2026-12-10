@@ -19,6 +19,7 @@ function pollRow(overrides: Partial<PollRow> = {}): PollRow {
     multiple: false,
     anonymous: false,
     revote: true,
+    allowAddOptions: true,
     closesAt: null,
     closedAt: null,
     createdBy: AUTHOR,
@@ -149,14 +150,21 @@ describe('PollOptionsService.addOption (#1121)', () => {
     ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
   });
 
-  it('анонимный опрос: событие добавления без автора варианта', async () => {
-    const { instance, eventBus } = setup({ poll: pollRow({ anonymous: true }) });
-    await instance.addOption(VIEWER, CONVERSATION_ID, MESSAGE_ID, { text: 'Может быть' });
-    expect(eventBus.emit).toHaveBeenCalledWith(
-      expect.anything(),
-      'chat.poll_edited',
-      expect.anything(),
-      expect.objectContaining({ actorId: null }),
-    );
+  it('allowAddOptions=false: CHAT_POLL_ADD_OPTION_DISABLED', async () => {
+    const { instance, polls } = setup({ poll: pollRow({ allowAddOptions: false }) });
+    await expect(
+      instance.addOption(VIEWER, CONVERSATION_ID, MESSAGE_ID, { text: 'Может быть' }),
+    ).rejects.toMatchObject({ code: ErrorCode.CHAT_POLL_ADD_OPTION_DISABLED });
+    expect(polls.appendOption).not.toHaveBeenCalled();
+  });
+
+  it('анонимный опрос: добавление вариантов запрещено (CHAT_POLL_ADD_OPTION_DISABLED)', async () => {
+    const { instance, polls } = setup({
+      poll: pollRow({ anonymous: true, allowAddOptions: true }),
+    });
+    await expect(
+      instance.addOption(VIEWER, CONVERSATION_ID, MESSAGE_ID, { text: 'Может быть' }),
+    ).rejects.toMatchObject({ code: ErrorCode.CHAT_POLL_ADD_OPTION_DISABLED });
+    expect(polls.appendOption).not.toHaveBeenCalled();
   });
 });

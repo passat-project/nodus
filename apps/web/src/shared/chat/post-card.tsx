@@ -231,7 +231,7 @@ export function PostCard({
             2px (leading-[19px] короб строки #96). */}
           {message.poll ? (
             <span className={cn('block px-2.5 pb-[2px]', showName ? 'pt-[2px]' : 'pt-2.5')}>
-              <PollCard message={message} disabled={reactionsHidden} />
+              <PollCard message={message} mine={mine} disabled={reactionsHidden} />
             </span>
           ) : sticker ? (
             <span className={cn('block w-fit px-2.5 pt-2.5', showName && 'pt-[2px]')}>

@@ -571,13 +571,15 @@ model MessageReaction {
 /// message_poll_votes; счётчики в DTO считаются батчем, payload сообщения
 /// несёт pollBlockSchema (вопрос/варианты/настройки).
 model MessagePoll {
-  id        String    @id @db.Uuid
-  messageId String    @unique @map("message_id") @db.Uuid
-  question  String
-  multiple  Boolean   @default(false)
-  anonymous Boolean   @default(false)
-  revote    Boolean   @default(true)
-  closesAt  DateTime? @map("closes_at") @db.Timestamptz()
+  id              String    @id @db.Uuid
+  messageId       String    @unique @map("message_id") @db.Uuid
+  question        String
+  multiple        Boolean   @default(false)
+  anonymous       Boolean   @default(false)
+  revote          Boolean   @default(true)
+  /// Разрешено ли участникам добавлять свои варианты ответа (#1359).
+  allowAddOptions Boolean   @default(true) @map("allow_add_options")
+  closesAt        DateTime? @map("closes_at") @db.Timestamptz()
   closedAt  DateTime? @map("closed_at") @db.Timestamptz()
   createdBy String    @map("created_by") @db.Uuid
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz()

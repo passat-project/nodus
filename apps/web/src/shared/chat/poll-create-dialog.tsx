@@ -1,10 +1,8 @@
 import type { PollCreateBody } from '@nodus/contracts';
 import { cleanPollText, pollTextDuplicateKey, ui } from '@nodus/contracts';
 import { useQueryClient } from '@tanstack/react-query';
-import { Plus, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { Button } from '@nodus/ui/components/button';
-import { Checkbox } from '@nodus/ui/components/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -12,19 +10,23 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@nodus/ui/components/dialog';
-import { Input } from '@nodus/ui/components/input';
 import { Textarea } from '@nodus/ui/components/textarea';
 
 import { cachedConversation } from './chat-queries.js';
 import { usePollDialog, type PollDialogRequest } from './dialog-stores.js';
-import { usePollEdit, pollErrorText } from './poll-mutations.js';
+import { PollCreateOptionsSection, PollCreateSettingsSection } from './poll-create-sections.js';
+import {
+  computePresetDeadline,
+  toLocalDateTimeInput,
+  type PollDeadlinePreset,
+} from './poll-deadline-presets.js';
+import { pollErrorText, usePollEdit } from './poll-mutations.js';
 import { useSendChatMessage } from './send-message.js';
 
 /**
- * Окно создания/правки опроса (#1121): вопрос, 2–12 вариантов, настройки
- * (несколько ответов, анонимность, переголосование, автозакрытие). Создание
- * идёт общим путём отправки сообщения (оптимистичный темп + WS-эхо), правка —
- * отдельным запросом до первого голоса.
+ * Окно создания/правки опроса (#1121, #1359): фиксированная высота (`Δh = 0px`),
+ * вопрос со счётчиком, 2–12 вариантов с перестановкой, настройки на компактных
+ * `Switch 28×16`, настройка добавления своих вариантов и пресеты автозакрытия.
  */
 export function PollCreateDialogHost() {
   const request = usePollDialog((state) => state.request);
@@ -62,12 +64,16 @@ function PollCreateDialog({
   const [multiple, setMultiple] = useState(edit?.multiple ?? false);
   const [anonymous, setAnonymous] = useState(isDirect ? false : (edit?.anonymous ?? false));
   const [revote, setRevote] = useState(edit?.revote ?? true);
+  const [allowAddOptions, setAllowAddOptions] = useState(
+    edit ? edit.allowAddOptions && !edit.anonymous : false,
+  );
   const [closeAtEnabled, setCloseAtEnabled] = useState(Boolean(edit?.closesAt));
-  const [closeAt, setCloseAt] = useState(toLocalInput(edit?.closesAt ?? null));
+  const [deadlinePreset, setDeadlinePreset] = useState<PollDeadlinePreset>(
+    edit?.closesAt ? 'custom' : 'today18',
+  );
+  const [closeAt, setCloseAt] = useState(toLocalDateTimeInput(edit?.closesAt ?? null));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // Индекс только что добавленного варианта: после рендера ставим курсор в его
-  // строку, чтобы сразу печатать (владелец, 01.12.2026).
   const [focusIndex, setFocusIndex] = useState<number | null>(null);
 
   useEffect(() => {
@@ -80,14 +86,12 @@ function PollCreateDialog({
     setFocusIndex(null);
   }, [focusIndex, formId]);
 
-  const canAddOption = options.length < 12;
-
   function updateOption(index: number, value: string): void {
     setOptions((current) => current.map((option, i) => (i === index ? value : option)));
   }
 
   function addOption(): void {
-    if (!canAddOption) return;
+    if (options.length >= 12) return;
     const nextIndex = options.length;
     setOptions((current) => [...current, '']);
     setFocusIndex(nextIndex);
@@ -96,6 +100,38 @@ function PollCreateDialog({
   function removeOption(index: number): void {
     if (options.length <= 2) return;
     setOptions((current) => current.filter((_, i) => i !== index));
+  }
+
+  function moveOption(index: number, delta: -1 | 1): void {
+    const target = index + delta;
+    if (target < 0 || target >= options.length) return;
+    setOptions((current) => {
+      const next = [...current];
+      const moved = next[index]!;
+      next[index] = next[target]!;
+      next[target] = moved;
+      return next;
+    });
+  }
+
+  function handleAnonymousChange(next: boolean): void {
+    setAnonymous(next);
+    if (next) setAllowAddOptions(false);
+  }
+
+  function handlePreset(preset: PollDeadlinePreset): void {
+    setDeadlinePreset(preset);
+    if (preset !== 'custom') setCloseAt(computePresetDeadline(preset));
+  }
+
+  /** Включая автозакрытие без заданной даты, сразу подставляем значение активного пресета. */
+  function handleCloseAtEnabledChange(next: boolean): void {
+    setCloseAtEnabled(next);
+    if (next && !closeAt) {
+      const preset = deadlinePreset === 'custom' ? 'today18' : deadlinePreset;
+      setDeadlinePreset(preset);
+      setCloseAt(computePresetDeadline(preset));
+    }
   }
 
   function validate(): string | null {
@@ -128,12 +164,14 @@ function PollCreateDialog({
       setError(issue);
       return;
     }
+    const effectiveAnonymous = isDirect ? false : anonymous;
     const body: PollCreateBody = {
       question: cleanPollText(question),
       options: options.map((option) => cleanPollText(option)),
       multiple,
-      anonymous: isDirect ? false : anonymous,
+      anonymous: effectiveAnonymous,
       revote,
+      allowAddOptions: effectiveAnonymous ? false : allowAddOptions,
       closesAt: closeAtEnabled ? new Date(closeAt).toISOString() : null,
     };
     setBusy(true);
@@ -146,8 +184,6 @@ function PollCreateDialog({
       }
       onClose();
     } catch (submitError) {
-      // Создание: тост даёт общий путь отправки — второй раз в форме не
-      // дублируем. Правка: своего тоста нет, показываем причину здесь.
       setError(request.edit ? pollErrorText(submitError, ui.chat.poll.editError) : null);
     } finally {
       setBusy(false);
@@ -155,119 +191,81 @@ function PollCreateDialog({
   }
 
   return (
-    <DialogContent className="sm:max-w-lg">
-      <DialogHeader>
+    <DialogContent
+      className="flex h-[min(38rem,85vh)] flex-col gap-3 sm:max-w-lg"
+      showCloseButton={false}
+      onInteractOutside={(event) => event.preventDefault()}
+    >
+      <DialogHeader className="shrink-0">
         <DialogTitle>
           {request.edit ? ui.chat.poll.editTitle : ui.chat.poll.createTitle}
         </DialogTitle>
       </DialogHeader>
 
       <form
-        className="flex max-h-[65vh] flex-col gap-4 overflow-y-auto pr-1"
+        className="flex min-h-0 flex-1 flex-col gap-3"
         onSubmit={(event) => {
           event.preventDefault();
           void submit();
         }}
       >
-        <label className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium">{ui.chat.poll.question}</span>
-          <Textarea
-            value={question}
-            onChange={(event) => setQuestion(event.target.value)}
-            placeholder={ui.chat.poll.questionPlaceholder}
-            maxLength={300}
-            rows={2}
-            autoFocus
-          />
-        </label>
-
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium">{ui.chat.poll.options}</span>
-          {options.map((option, index) => (
-            <div key={index} className="flex items-center gap-1.5">
-              <Input
-                id={`${formId}-option-${index}`}
-                value={option}
-                onChange={(event) => updateOption(index, event.target.value)}
-                placeholder={`${ui.chat.poll.optionPlaceholder} ${index + 1}`}
-                maxLength={100}
-                aria-label={`${ui.chat.poll.optionPlaceholder} ${index + 1}`}
-              />
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="shrink-0 text-muted-foreground"
-                aria-label={ui.chat.poll.removeOption}
-                title={ui.chat.poll.removeOption}
-                disabled={options.length <= 2}
-                onClick={() => removeOption(index)}
-              >
-                <X className="size-4" strokeWidth={1.75} />
-              </Button>
-            </div>
-          ))}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="self-start text-muted-foreground"
-            disabled={!canAddOption}
-            onClick={addOption}
-          >
-            <Plus className="size-4" strokeWidth={1.75} />
-            {ui.chat.poll.addOption}
-          </Button>
-        </div>
-
-        <div className="flex flex-col gap-2.5">
-          <SettingRow
-            id="poll-multiple"
-            checked={multiple}
-            onCheckedChange={setMultiple}
-            title={ui.chat.poll.multiple}
-            hint={ui.chat.poll.multipleHint}
-          />
-          {isDirect ? (
-            <p className="text-xs text-muted-foreground">{ui.chat.poll.anonymousDirectHint}</p>
-          ) : (
-            <SettingRow
-              id="poll-anonymous"
-              checked={anonymous}
-              onCheckedChange={setAnonymous}
-              title={ui.chat.poll.anonymous}
-              hint={ui.chat.poll.anonymousHint}
-            />
-          )}
-          <SettingRow
-            id="poll-revote"
-            checked={revote}
-            onCheckedChange={setRevote}
-            title={ui.chat.poll.revote}
-            hint={ui.chat.poll.revoteHint}
-          />
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-x-hidden overflow-y-auto pr-1">
           <div className="flex flex-col gap-1.5">
-            <SettingRow
-              id="poll-close-at"
-              checked={closeAtEnabled}
-              onCheckedChange={setCloseAtEnabled}
-              title={ui.chat.poll.closeAt}
-              hint={ui.chat.poll.closeAtHint}
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor={`${formId}-question`} className="text-sm font-medium">
+                {ui.chat.poll.question}
+              </label>
+              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                {question.length}/300
+              </span>
+            </div>
+            <Textarea
+              id={`${formId}-question`}
+              value={question}
+              onChange={(event) => setQuestion(event.target.value)}
+              placeholder={ui.chat.poll.questionPlaceholder}
+              maxLength={300}
+              rows={2}
+              className="resize-none"
+              autoFocus
             />
-            {closeAtEnabled ? (
-              <Input
-                type="datetime-local"
-                value={closeAt}
-                onChange={(event) => setCloseAt(event.target.value)}
-                aria-label={ui.chat.poll.closeAt}
-              />
-            ) : null}
           </div>
+
+          <PollCreateOptionsSection
+            formId={formId}
+            options={options}
+            onUpdate={updateOption}
+            onAdd={addOption}
+            onRemove={removeOption}
+            onMove={moveOption}
+            onFocusIndex={setFocusIndex}
+          />
+
+          <PollCreateSettingsSection
+            isDirect={isDirect}
+            multiple={multiple}
+            onMultipleChange={setMultiple}
+            anonymous={anonymous}
+            onAnonymousChange={handleAnonymousChange}
+            revote={revote}
+            onRevoteChange={setRevote}
+            allowAddOptions={allowAddOptions}
+            onAllowAddOptionsChange={setAllowAddOptions}
+            closeAtEnabled={closeAtEnabled}
+            onCloseAtEnabledChange={handleCloseAtEnabledChange}
+            deadlinePreset={deadlinePreset}
+            onPreset={handlePreset}
+            closeAt={closeAt}
+            onCloseAtChange={(value) => {
+              setCloseAt(value);
+              setDeadlinePreset('custom');
+            }}
+          />
         </div>
 
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
+        {error ? <p className="shrink-0 text-sm text-destructive">{error}</p> : null}
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0">
           <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
             {ui.chat.poll.cancel}
           </Button>
@@ -278,43 +276,4 @@ function PollCreateDialog({
       </form>
     </DialogContent>
   );
-}
-
-function SettingRow({
-  id,
-  checked,
-  onCheckedChange,
-  title,
-  hint,
-}: {
-  id: string;
-  checked: boolean;
-  onCheckedChange: (checked: boolean) => void;
-  title: string;
-  hint: string;
-}) {
-  return (
-    <div className="flex items-start gap-2">
-      <Checkbox
-        id={id}
-        checked={checked}
-        onCheckedChange={(value) => onCheckedChange(value === true)}
-        className="mt-0.5"
-      />
-      <label htmlFor={id} className="flex cursor-pointer flex-col gap-0.5">
-        <span className="text-sm">{title}</span>
-        <span className="text-xs text-muted-foreground">{hint}</span>
-      </label>
-    </div>
-  );
-}
-
-/** ISO → значение `<input type="datetime-local">` в локальном поясе. */
-function toLocalInput(iso: string | null): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  const pad = (value: number): string => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
-    date.getHours(),
-  )}:${pad(date.getMinutes())}`;
 }

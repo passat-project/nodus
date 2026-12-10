@@ -67,6 +67,8 @@ export const pollCreateSchema = z
     anonymous: z.boolean().default(false),
     /** Разрешить менять голос до закрытия (по умолчанию да). */
     revote: z.boolean().default(true),
+    /** Разрешить участникам добавлять свои варианты (не работает в анонимном, #1359). */
+    allowAddOptions: z.boolean().default(false),
     /** Автоматическое закрытие; null/нет — без срока. */
     closesAt: z.iso.datetime().nullable().optional(),
   })
@@ -100,16 +102,20 @@ export const pollBlockSchema = z.object({
   multiple: z.boolean(),
   anonymous: z.boolean(),
   revote: z.boolean(),
+  /** Дефолт true для обратной совместимости со старыми снапшотами payload в БД (#1359). */
+  allowAddOptions: z.boolean().default(true),
   closesAt: z.iso.datetime().nullable(),
 });
 export type PollBlock = z.infer<typeof pollBlockSchema>;
 
-/** Вариант в динамическом DTO: счётчик и «мой голос». */
+/** Вариант в динамическом DTO: счётчик, «мой голос» и до 3 аватаров (#1359). */
 export const pollOptionViewSchema = z.object({
   id: z.uuid(),
   text: z.string(),
   votes: z.number().int().min(0),
   mine: z.boolean(),
+  /** До 3 проголосовавших за этот вариант (только открытый опрос при resultsVisible). */
+  sampleVoters: z.array(userRefSchema).default([]),
 });
 export type PollOptionView = z.infer<typeof pollOptionViewSchema>;
 
@@ -121,6 +127,8 @@ export const pollViewSchema = z.object({
   multiple: z.boolean(),
   anonymous: z.boolean(),
   revote: z.boolean(),
+  /** Настройка опроса: разрешено ли участникам предлагать свои варианты (#1359). */
+  allowAddOptions: z.boolean().default(true),
   closesAt: z.iso.datetime().nullable(),
   /** Ручное закрытие автором/админом; null — закрыт по времени или открыт. */
   closedAt: z.iso.datetime().nullable(),
@@ -129,6 +137,8 @@ export const pollViewSchema = z.object({
   totalVoters: z.number().int().min(0),
   /** Сумма выборов (при multiple больше totalVoters). */
   totalVotes: z.number().int().min(0),
+  /** До 3 последних проголосовавших (открытый опрос, без привязки к вариантам, #1359). */
+  recentVoters: z.array(userRefSchema).default([]),
   /** Зритель видит распределение: закрыт, уже голосовал, автор или админ.
    *  До этого сервер отдаёт только totalVoters/membersCount, а votes = 0. */
   resultsVisible: z.boolean(),
@@ -143,7 +153,7 @@ export const pollViewSchema = z.object({
   canEdit: z.boolean(),
   /** Выгрузка Excel — те же права, что у закрытия. */
   canExport: z.boolean(),
-  /** Может добавить свой вариант: участник, опрос открыт, лимиты 12/3. */
+  /** Может добавить свой вариант: участник, открыт, не анонимный, allowAddOptions, лимиты 12/3. */
   canAddOption: z.boolean(),
 });
 export type PollView = z.infer<typeof pollViewSchema>;
@@ -176,5 +186,7 @@ export type PollVoter = z.infer<typeof pollVoterSchema>;
 export const pollVotersResultSchema = z.object({
   items: z.array(pollVoterSchema),
   total: z.number().int().min(0),
+  /** Действующие участники чата, ещё не проголосовавшие в открытом опросе (#1359). */
+  nonVoters: z.array(userRefSchema).default([]),
 });
 export type PollVotersResult = z.infer<typeof pollVotersResultSchema>;

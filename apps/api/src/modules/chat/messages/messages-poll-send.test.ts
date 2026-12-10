@@ -134,6 +134,7 @@ const pollBody: SendMessageBody = {
     multiple: false,
     anonymous: false,
     revote: true,
+    allowAddOptions: false,
     closesAt: null,
   },
 };
