@@ -74,18 +74,18 @@ afterEach(() => {
 });
 
 describe('DivisionsView (#768)', () => {
-  it('главная карточка помечена, клик по подразделению выбирает его', () => {
+  it('главная карточка помечена иконкой, клик по подразделению выбирает его', () => {
     const { props } = mount({ selectedId: 'main' });
-    expect(screen.getByText(ui.employees.mainCompanyShort)).toBeTruthy();
+    expect(document.querySelector('[data-main-icon]')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /BIM-отдел/ }));
     expect(props.onSelect).toHaveBeenCalledWith('bim');
   });
 
   it('выбранная главная карточка подсвечивается (стиль выбора поверх стиля главной)', () => {
     mount({ selectedId: 'main' });
-    const card = screen
-      .getByText(ui.employees.mainCompanyShort)
-      .closest('[data-tree-node]') as HTMLElement;
+    const card = document
+      .querySelector('[data-main-icon]')
+      ?.closest('[data-tree-node]') as HTMLElement;
     expect(card.querySelector('[data-card-tint]')?.className).toContain('bg-accent/40');
   });
 

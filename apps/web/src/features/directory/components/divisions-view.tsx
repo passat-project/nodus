@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { LocateFixed } from 'lucide-react';
 import type { DepartmentNode } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -9,6 +9,7 @@ import { centerAtPoint, zoomAtPoint } from '../lib/canvas-view.js';
 import type { DepartmentCardStats } from '../lib/department-card-stats.js';
 import { departmentTrail } from '../lib/department-tree.js';
 import { useCanvasView } from '../lib/use-canvas-view.js';
+import { useStructureCardLayout } from '../lib/use-structure-card-layout.js';
 import { useStructureExpansion } from '../lib/use-structure-expansion.js';
 import { useTreeEdges, type TreeLink } from '../lib/use-tree-edges.js';
 import { StructureDots } from './structure-dots.js';
@@ -90,6 +91,11 @@ export function DivisionsView({
     mainId,
     onSelect,
   });
+  const { cardHeight, cssVars } = useStructureCardLayout(rootRef, {
+    roots,
+    statsById,
+    expandedIds,
+  });
 
   // Центрирование — только по явному запросу (вход/поиск/сброс масштаба).
   useEffect(() => {
@@ -98,9 +104,10 @@ export function DivisionsView({
 
   // Полотно живёт в transform, поэтому сдвигаем view на дельту между текущим
   // центром цели и центром свободной части вьюпорта (работает при любом
-  // масштабе: rects уже отмасштабированы).
+  // масштабе: rects уже отмасштабированы). Ждём `cardHeight !== null`, чтобы
+  // не центрировать по временным координатам во время перемера высоты (#1287).
   useLayoutEffect(() => {
-    if (!pendingCenter) return;
+    if (!pendingCenter || cardHeight === null) return;
     const viewport = viewportRef.current;
     if (!viewport) return;
     const box = viewport.getBoundingClientRect();
@@ -126,7 +133,7 @@ export function DivisionsView({
     );
     setView((current) => centerAtPoint(current, center, free));
     setPendingCenter(null);
-  }, [pendingCenter, roots, setView]);
+  }, [pendingCenter, cardHeight, roots, setView]);
 
   const links = useMemo(() => {
     const list: TreeLink[] = [];
@@ -141,7 +148,13 @@ export function DivisionsView({
     return list;
   }, [roots, childrenOf]);
 
-  const { segments, ports, routes, portRadius } = useTreeEdges(rootRef, nodeRefs, links, view.zoom);
+  const { segments, ports, routes, portRadius } = useTreeEdges(
+    rootRef,
+    nodeRefs,
+    links,
+    view.zoom,
+    cardHeight,
+  );
 
   const trail = useMemo(
     () => (selectedId ? departmentTrail(roots, selectedId) : []),
@@ -193,7 +206,12 @@ export function DivisionsView({
         <div
           ref={rootRef}
           data-structure-root
-          style={{ paddingRight: PANEL_INSET_PX }}
+          style={
+            {
+              paddingRight: PANEL_INSET_PX,
+              ...cssVars,
+            } as CSSProperties
+          }
           className="relative w-full py-12"
         >
           <svg
@@ -229,6 +247,7 @@ export function DivisionsView({
                 childrenOf={childrenOf}
                 statsById={statsById}
                 nodeRefs={nodeRefs}
+                cardHeight={cardHeight}
                 onSelect={selectNode}
                 onToggle={toggleNode}
                 onCreateChild={onCreateChild}

@@ -125,23 +125,37 @@ afterEach(() => {
 describe('StructureNode: композиция карточки (#768)', () => {
   const bim = node('bim', [node('lab')], { headId: 'h-bim', deputyIds: ['d-bim'] });
 
-  it('фиксированная высота H с запасом под вторую строку названия, руководитель с должностью под именем', () => {
+  it('запасная высота H; имя и должность руководителя — до двух строк', () => {
     mount({ subject: bim });
-    expect(STRUCTURE_CARD_HEIGHT).toBe('calc(10.25rem + 24px)');
+    expect(STRUCTURE_CARD_HEIGHT).toBe('calc(10.25rem + 64px)');
     expect(card().style.height).toContain('10.25rem');
-    expect(card().style.height).toContain('24px');
+    expect(card().style.height).toContain('64px');
     expect(screen.getByText('Начальник Бим')).toBeTruthy();
     expect(screen.getByText('Руководитель BIM')).toBeTruthy();
+    expect(screen.getByText('Начальник Бим').className).toContain('line-clamp-2');
+    expect(screen.getByText('Руководитель BIM').className).toContain('line-clamp-2');
+    const headBlock = document.querySelector('[data-structure-field="head"]') as HTMLElement;
+    expect(headBlock.style.minHeight).toContain('--structure-head-min-h');
   });
 
-  it('название — ровно две строки с многоточием, полный текст в подсказке (#1118)', () => {
+  it('карточка и слот — 288px, аватар руководителя — 38px (#1287)', () => {
+    mount({ subject: bim });
+    const slot = document.querySelector('[data-structure-slot]') as HTMLElement;
+    expect(slot.className).toContain('w-72');
+    expect(card().className).toContain('w-72');
+    const avatar = card().querySelector('[data-slot="avatar"]') as HTMLElement;
+    expect(avatar.className).toContain('size-[36px]');
+    expect(avatar.className).toContain('ring-1');
+  });
+
+  it('название — до двух строк, полный текст и подсказка (#1287)', () => {
     const name = 'Планово-экономический отдел перспективного развития';
     mount({ subject: node('peo', [], { name }) });
     const title = screen.getByText(name);
     expect(title.className).toContain('line-clamp-2');
     expect(title.className).toContain('break-words');
-    // Ровно две строки типографики: 2 × 24px — шапки карточек на одной линии.
-    expect(title.className).toContain('h-[48px]');
+    expect(title.getAttribute('data-structure-field')).toBe('name');
+    expect(title.style.minHeight).toContain('--structure-name-min-h');
     expect(title.getAttribute('title')).toBe(name);
   });
 
@@ -159,9 +173,29 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(screen.getByText(ui.employees.noHead)).toBeTruthy();
   });
 
-  it('чип: лист — подчинённые + зам, ветка — со всеми уровнями', () => {
+  it('счётчик команды — на первой строке сразу после имени; в футере его нет (#1287)', () => {
     mount({ subject: bim });
-    expect(screen.getByTitle(ui.employees.teamCount).textContent).toContain('4');
+    const count = screen.getByTitle(ui.employees.teamCount);
+    const name = screen.getByText('Начальник Бим');
+    expect(count.textContent).toContain('4');
+    expect(count.getAttribute('data-team-count')).not.toBeNull();
+    // Чип идёт сразу за именем, а не прижат к правому краю карточки.
+    expect(count.previousElementSibling).toBe(name);
+    expect(name.className).not.toContain('flex-1');
+    expect(count.parentElement?.className).toContain('items-center');
+    expect(count.closest('button')).not.toBeNull();
+    expect(document.querySelector('[data-structure-footer]')?.contains(count)).toBe(false);
+  });
+
+  it('столбцы «Подчинённые»/«Заместители» и значения — слева, как было (#1287)', () => {
+    mount({ subject: bim });
+    expect(screen.getByText(ui.employees.subordinates).className).not.toContain('text-center');
+    expect(screen.getByText(ui.employees.deputies).className).not.toContain('text-center');
+    expect(screen.getByText('1 сотрудник').className).not.toContain('text-center');
+    const deputyRow = screen.getByText('Заместитель Бим').parentElement;
+    expect(deputyRow?.className).toContain('items-center');
+    expect(deputyRow?.className).not.toContain('justify-center');
+    expect(screen.getByText('Заместитель Бим').className).toContain('line-clamp-2');
   });
 
   it('столбец «Подчинённые» — всегда число с формой слова', () => {
@@ -192,9 +226,12 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(screen.getByText('2 сотрудника')).toBeTruthy();
   });
 
-  it('футер: формы «подразделение», у листа подписи и шеврона нет', () => {
+  it('футер: формы «подразделение», пара «шеврон + текст» по центру, у листа шеврона нет', () => {
     mount({ subject: node('one', [node('a')]) });
     expect(screen.getByText('1 подразделение')).toBeTruthy();
+    const footer = document.querySelector('[data-structure-footer="one"]') as HTMLElement;
+    expect(footer.className).toContain('justify-center');
+    expect(footer.querySelector('[data-team-count]')).toBeNull();
     cleanup();
     mount({ subject: node('two', [node('a'), node('b')]) });
     expect(screen.getByText('2 подразделения')).toBeTruthy();
@@ -262,6 +299,14 @@ describe('StructureNode: композиция карточки (#768)', () => {
     expect(card().className).not.toContain('shadow-');
   });
 
+  it('главная карточка: иконка по центру первой строки, без подписи «Компания» (#1287)', () => {
+    mount({ subject: bim, mainId: 'bim' });
+    expect(screen.queryByText('Компания')).toBeNull();
+    const icon = document.querySelector('[data-main-icon]') as HTMLElement;
+    expect(icon.className).toContain('h-[24px]');
+    expect(icon.className).toContain('items-center');
+  });
+
   it('бейдж «Ваше подразделение» — только на моей карточке, верхним краем, нейтральным тоном', () => {
     mount({ subject: bim, myDepartmentId: 'bim' });
     expect(screen.getByText(ui.employees.myDepartment)).toBeTruthy();
@@ -274,7 +319,6 @@ describe('StructureNode: композиция карточки (#768)', () => {
 
     mount({ subject: bim, mainId: 'bim', myDepartmentId: 'bim' });
     expect(screen.getByText(ui.employees.myDepartment)).toBeTruthy();
-    expect(screen.getByText(ui.employees.mainCompanyShort)).toBeTruthy();
     cleanup();
 
     mount({ subject: bim, myDepartmentId: null });

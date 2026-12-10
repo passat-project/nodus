@@ -26,10 +26,9 @@ import { DepartmentPanel } from '../components/department-panel.js';
 import type { StructureFocus } from '../components/divisions-view.js';
 import { EmployeesPageHeader } from '../components/employees-page-header.js';
 import { EmployeesStructureCanvas } from '../components/employees-structure-canvas.js';
-import { PANEL_RESERVE, PANEL_TOGGLE_BELOW } from '../lib/structure-header-geometry.js';
+import { EmployeeSettingsDialog } from '../components/employee-settings-dialog.js';
 import { InviteDialog } from '../components/invite-dialog.js';
 import { MobileEmployeeCardList } from '../components/mobile-employee-card-list.js';
-import { PositionsPanel } from '../components/positions-panel.js';
 import { buildDepartmentCardStats } from '../lib/department-card-stats.js';
 import { findDepartment } from '../lib/department-tree.js';
 import { employeeListFields } from '../lib/employee-fields.js';
@@ -42,14 +41,13 @@ import {
 import { useCanonicalEmployeesView } from '../lib/use-canonical-employees-view.js';
 import { useCanManageDirectory } from '../lib/use-can-manage-directory.js';
 
-type RightPanel = 'dept' | 'positions';
-
 /**
  * Сотрудники (#768, вердикты 12–13.11.2026): «Список» (дефолт, каноническая
  * таблица) и «Структура» (управленческое дерево, главная карточка компании,
- * постоянная правая панель отдела/должностей). Панель ПОСТОЯННА, как в
- * Битриксе: клик по карточке только выбирает отдел, «Должности»
- * подменяют содержимое — канвас и шапка не сдвигаются. Старые адреса
+ * постоянная правая панель отдела). Панель ПОСТОЯННА, как в
+ * Битриксе: клик по карточке только выбирает отдел, шестерёнка открывает
+ * «Настройки сотрудников» модальным окном поверх — панель отдела остаётся
+ * на месте (#1151). Старые адреса
  * нормализуются заменой URL; карточка сотрудника — стек карточек (ADR-0009).
  * Страница держит композицию вкладок и оверлеев; шапки — `employees-page-header`,
  * канвас — `employees-structure-canvas` (I5).
@@ -63,7 +61,7 @@ export function EmployeesPage() {
   const openCard = useOpenCard();
   const me = useAuthStore((s) => s.user);
   const tree = useDepartmentTree('management');
-  const [rightPanel, setRightPanel] = useState<RightPanel>('dept');
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [selectedDeptId, setSelectedDeptId] = useState<string | null>(null);
   const [focus, setFocus] = useState<StructureFocus | null>(null);
   const [highlightUserId, setHighlightUserId] = useState<string | null>(null);
@@ -119,12 +117,14 @@ export function EmployeesPage() {
     [roots, items, mainId, activeIds],
   );
   const selectedNode = selectedDeptId ? findDepartment(roots, selectedDeptId) : null;
-  const positionsOpen = tab === 'structure' && rightPanel === 'positions';
-  const deptOpen = tab === 'structure' && !positionsOpen && selectedNode !== null;
-  // Тесная шапка: «Список должностей» из неё уезжает под панель — тот же
-  // переключатель дублируется в шапке самой панели (она видна всегда).
-  const headerAvailable = rowWidth > 0 ? rowWidth - PANEL_RESERVE : 0;
-  const showPanelPositionsToggle = rowWidth > 0 && headerAvailable < PANEL_TOGGLE_BELOW;
+  const deptOpen = tab === 'structure' && selectedNode !== null;
+  // Панель отдела открыта — шестерёнка настроек живёт в её шапке; панели нет
+  // (пусто/загрузка/ошибка) — в шапке страницы у правого края поиска (#1151).
+  const panelVisible = deptOpen;
+  // Окно настроек — поверх «Структуры»; на «Список» оно закрывается (#1151).
+  useEffect(() => {
+    if (tab !== 'structure') setSettingsOpen(false);
+  }, [tab]);
   // Бейдж «Ваше подразделение»: свой активный отдел, иначе главная карточка —
   // сотрудник без подразделения (или с архивным) показан там, и бейдж видят все
   // (вердикт 17.11.2026). Нет дерева/меня — бейджа нет.
@@ -142,7 +142,6 @@ export function EmployeesPage() {
     const target = previous ?? mine ?? mainId ?? roots[0]?.id ?? null;
     focusToken.current += 1;
     setSelectedDeptId(target);
-    setRightPanel('dept');
     setFocus({ id: target, token: focusToken.current });
   }, [myDepartmentId, selectedDeptId, roots, mainId]);
 
@@ -166,22 +165,15 @@ export function EmployeesPage() {
     setFocus({ id, token: focusToken.current });
   }
 
-  /** «Должности»: подменить содержимое постоянной панели и вернуть обратно. */
-  function togglePositions() {
-    setRightPanel((prev) => (prev === 'positions' ? 'dept' : 'positions'));
-  }
-
   /** Клик по карточке только выбирает отдел: панель постоянна и не
    *  скрывается повторным кликом, канвас не перецентрируется (Битрикс). */
   function selectDepartment(id: string) {
     setSelectedDeptId(id);
-    setRightPanel('dept');
     setHighlightUserId(null);
   }
 
   function pickDepartment(id: string) {
     setSelectedDeptId(id);
-    setRightPanel('dept');
     setHighlightUserId(null);
     centerOn(id);
   }
@@ -190,7 +182,6 @@ export function EmployeesPage() {
     const departmentId = structureDepartmentOf(user, activeIds, mainId);
     if (!departmentId) return;
     setSelectedDeptId(departmentId);
-    setRightPanel('dept');
     setHighlightUserId(user.id);
     centerOn(departmentId);
   }
@@ -216,14 +207,14 @@ export function EmployeesPage() {
         staffCount={staffCount}
         rowWidth={rowWidth}
         canManage={canManage}
-        positionsOpen={positionsOpen}
+        panelVisible={panelVisible}
         roots={roots}
         users={items}
         toolbar={toolbar}
         filterDefs={filterDefs}
         defs={defs}
         onInvite={() => openInvite()}
-        onTogglePositions={togglePositions}
+        onOpenSettings={() => setSettingsOpen(true)}
         onPickDepartment={pickDepartment}
         onPickEmployee={pickEmployee}
       />
@@ -283,17 +274,15 @@ export function EmployeesPage() {
           onEdit={(node) => setDeptDialog({ open: true, parentId: null, editing: node })}
           onTransfer={setTransferNode}
           onDelete={setDeleteNode}
-          showPositionsToggle={showPanelPositionsToggle}
-          onTogglePositions={togglePositions}
+          onOpenSettings={() => setSettingsOpen(true)}
           canManage={canManage}
         />
       ) : null}
-      {positionsOpen ? (
-        <PositionsPanel
+      {settingsOpen && tab === 'structure' ? (
+        <EmployeeSettingsDialog
           users={items}
-          topShift={topShift}
           canManage={canManage}
-          onClose={() => setRightPanel('dept')}
+          onClose={() => setSettingsOpen(false)}
         />
       ) : null}
       {isMobile && tab === 'list' && canManage ? (
@@ -318,13 +307,11 @@ export function EmployeesPage() {
         }}
         onMoved={(node, userId) => {
           setSelectedDeptId(node.id);
-          setRightPanel('dept');
           setHighlightUserId(userId);
           centerOn(node.id);
         }}
         onDeleted={(parentId) => {
           setSelectedDeptId(parentId);
-          setRightPanel('dept');
           setHighlightUserId(null);
           centerOn(parentId);
           setDeleteNode(null);

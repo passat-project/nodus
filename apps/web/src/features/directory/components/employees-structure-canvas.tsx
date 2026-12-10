@@ -13,6 +13,7 @@ import {
 import { Skeleton } from '@nodus/ui/components/skeleton';
 
 import type { DepartmentCardStats } from '../lib/department-card-stats.js';
+import { STRUCTURE_CARD_WIDTH_CLASS } from './structure-node.js';
 import { DivisionsView, type StructureFocus } from './divisions-view.js';
 
 /**
@@ -54,10 +55,10 @@ export function EmployeesStructureCanvas({
   if (loading) {
     return (
       <div className="flex flex-col items-center gap-10 p-6">
-        <Skeleton className="h-28 w-60" />
+        <Skeleton className={`h-28 ${STRUCTURE_CARD_WIDTH_CLASS}`} />
         <div className="flex gap-4">
-          <Skeleton className="h-28 w-60" />
-          <Skeleton className="h-28 w-60" />
+          <Skeleton className={`h-28 ${STRUCTURE_CARD_WIDTH_CLASS}`} />
+          <Skeleton className={`h-28 ${STRUCTURE_CARD_WIDTH_CLASS}`} />
         </div>
       </div>
     );

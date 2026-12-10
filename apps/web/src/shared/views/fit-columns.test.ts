@@ -5,14 +5,16 @@ import { fitColumnWidths, type FitColumn } from './fit-columns.js';
 /**
  * #937: раскладка ширин журнала — колонка под текст, свободная ширина зоны
  * раздаётся колонкам без ручной ширины. Тесты держат правила, на которых
- * стоит UX: содержимое не обрезается, ручные ширины не сбиваются, пустой
- * полосы справа нет.
+ * стоит UX: содержимое не обрезается (кроме гибкой колонки при переполнении),
+ * ручные ширины не сбиваются, пустой полосы справа нет, фиксированная
+ * числовая колонка не меняется при ресайзе соседа.
  */
 
 const BREATHING = 24;
 
 const column = (over: Partial<FitColumn> & Pick<FitColumn, 'id'>): FitColumn => ({
   locked: false,
+  flex: false,
   base: 120,
   content: 80,
   min: 48,
@@ -64,6 +66,70 @@ describe('fitColumnWidths', () => {
       400,
     );
     expect(result).toEqual({ a: 324, b: 424 });
+  });
+
+  it('гибкая колонка забирает свободное место, фиксированная не растёт', () => {
+    const result = widths(
+      [
+        column({ id: 'name', flex: true, content: 300, min: 180, max: 640 }),
+        column({ id: 'holders', content: 130, min: 128, max: 128 }),
+      ],
+      700,
+    );
+    expect(result).toEqual({ name: 572, holders: 128 });
+  });
+
+  it('при переполнении сжимается гибкая колонка, фиксированная стоит', () => {
+    const result = widths(
+      [
+        column({ id: 'name', flex: true, content: 900, min: 180, max: 800 }),
+        column({ id: 'holders', content: 130, min: 128, max: 128 }),
+      ],
+      504,
+    );
+    expect(result).toEqual({ name: 376, holders: 128 });
+    expect(Object.values(result).reduce((total, width) => total + width, 0)).toBe(504);
+  });
+
+  it('гибкая колонка сжимается только до min — дальше скролл', () => {
+    const result = widths(
+      [
+        column({ id: 'name', flex: true, content: 900, min: 180, max: 800 }),
+        column({ id: 'holders', content: 130, min: 128, max: 128 }),
+      ],
+      200,
+    );
+    expect(result).toEqual({ name: 180, holders: 128 });
+  });
+
+  it('ручную ширину гибкой колонки раскладка не сжимает', () => {
+    const result = widths(
+      [
+        column({ id: 'name', flex: true, locked: true, base: 800, content: 900, max: 800 }),
+        column({ id: 'holders', content: 130, min: 128, max: 128 }),
+      ],
+      504,
+    );
+    expect(result).toEqual({ name: 800, holders: 128 });
+  });
+
+  it('возврат ручной ширины гибкой колонки меньше зоны дотягивает её до края без пустой полосы (#1151)', () => {
+    const result = widths(
+      [
+        column({
+          id: 'name',
+          flex: true,
+          locked: true,
+          base: 240,
+          content: 200,
+          min: 180,
+          max: 640,
+        }),
+        column({ id: 'holders', content: 130, min: 128, max: 128 }),
+      ],
+      504,
+    );
+    expect(result).toEqual({ name: 376, holders: 128 });
   });
 
   it('неизмеренная зона (0/NaN) оставляет колонки по содержимому', () => {

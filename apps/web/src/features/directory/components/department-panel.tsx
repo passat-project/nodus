@@ -1,4 +1,4 @@
-import { Building2, IdCard, MoreHorizontal, Search } from 'lucide-react';
+import { Building2, MoreHorizontal, Search } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DepartmentNode, UserListItem } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
@@ -9,6 +9,7 @@ import { cn } from '@nodus/ui/lib/utils';
 
 import { useOpenCard } from '../../../app/shell/use-card-stack.js';
 import { useAuthStore } from '../../../shared/auth-store.js';
+import { FrameSettingsButton } from '../../../shared/ui/type-card-frame.js';
 import { structurePanelGroups } from '../lib/department-groups.js';
 import { DeactivateEmployeeDialog } from './deactivate-employee-dialog.js';
 import { DepartmentActionsMenu } from './department-actions-menu.js';
@@ -35,9 +36,9 @@ import { StructureSidePanel } from './structure-side-panel.js';
  * компании не удаляется. С #883 у каждой строки сотрудника — «⋯» с действиями
  * «перевести в другое подразделение / убрать из подразделения / уволить»:
  * окна живут здесь же, страница о них не знает; «убрать» на главной карточке
- * скрыто, «уволить» себе не показывается. На тесной ширине «Список должностей» дублируется в
- * шапке панели (страница передаёт `showPositionsToggle` и обработчик): панель
- * видна всегда, поэтому управление не может «пропасть» под ней.
+ * скрыто, «уволить» себе не показывается. Шестерёнка «Настройки сотрудников»
+ * (#1151) живёт в шапке панели слева от «⋯» (а в шапке страницы — только
+ * когда панели нет).
  */
 export function DepartmentPanel({
   mainCard,
@@ -50,8 +51,7 @@ export function DepartmentPanel({
   onEdit,
   onTransfer,
   onDelete,
-  showPositionsToggle = false,
-  onTogglePositions,
+  onOpenSettings,
   canManage,
 }: {
   /** Первый корень дерева — главная карточка компании. */
@@ -68,9 +68,8 @@ export function DepartmentPanel({
   onTransfer: (node: DepartmentNode) => void;
   /** Удаление подразделения с переносом (#881). */
   onDelete: (node: DepartmentNode) => void;
-  /** Тесная шапка: «Список должностей» переезжает в шапку панели (#881). */
-  showPositionsToggle?: boolean;
-  onTogglePositions?: () => void;
+  /** Шестерёнка «Настройки сотрудников» — всегда слева от «⋯» (#1151). */
+  onOpenSettings?: () => void;
   /** Право `directory.manage`: админ-действия панели (без права — просмотр). */
   canManage: boolean;
 }) {
@@ -160,45 +159,37 @@ export function DepartmentPanel({
               ) : undefined
             }
             actions={
-              canManage || (showPositionsToggle && onTogglePositions) ? (
-                <div className="flex items-center gap-1">
-                  {showPositionsToggle && onTogglePositions ? (
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      className="text-muted-foreground hover:text-foreground"
-                      aria-label={ui.employees.positionsList}
-                      title={ui.employees.positionsList}
-                      onClick={onTogglePositions}
-                    >
-                      <IdCard className="size-4" strokeWidth={1.5} />
-                    </Button>
-                  ) : null}
-                  {canManage ? (
-                    <DepartmentActionsMenu
-                      node={node}
-                      mainCard={mainCard}
-                      canDelete={node.parentId !== null}
-                      side="bottom"
-                      align="end"
-                      onEdit={onEdit}
-                      onInvite={(target) => onInvite(target.id)}
-                      onTransfer={onTransfer}
-                      onDelete={onDelete}
-                      trigger={
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          className="text-muted-foreground hover:text-foreground"
-                          aria-label={ui.employees.departmentActions}
-                        >
-                          <MoreHorizontal className="size-4" />
-                        </Button>
-                      }
-                    />
-                  ) : null}
-                </div>
-              ) : undefined
+              <div className="flex items-center gap-1">
+                {onOpenSettings ? (
+                  <FrameSettingsButton
+                    label={ui.employees.settingsTitle}
+                    onClick={onOpenSettings}
+                  />
+                ) : null}
+                {canManage ? (
+                  <DepartmentActionsMenu
+                    node={node}
+                    mainCard={mainCard}
+                    canDelete={node.parentId !== null}
+                    side="bottom"
+                    align="end"
+                    onEdit={onEdit}
+                    onInvite={(target) => onInvite(target.id)}
+                    onTransfer={onTransfer}
+                    onDelete={onDelete}
+                    trigger={
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label={ui.employees.departmentActions}
+                      >
+                        <MoreHorizontal className="size-4" />
+                      </Button>
+                    }
+                  />
+                ) : null}
+              </div>
             }
           />
         }

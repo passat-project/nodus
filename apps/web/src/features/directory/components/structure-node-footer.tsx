@@ -7,8 +7,9 @@ import { plural } from '../../../shared/lib/format.js';
 
 /**
  * Футер карточки отдела (#768): число прямых отделов + шеврон, сворачивающий
- * ветку целиком; у листа — подпись «нет отделов» без шеврона. Футер/шеврон
- * активны на маршруте к выбранному (и у выбранной, если раскрыта).
+ * ветку целиком; у листа — подпись «нет отделов» без шеврона. Пара
+ * «шеврон + текст» центрируется по горизонтали (#1287); счётчика команды
+ * здесь больше нет — он живёт в строке имени руководителя.
  */
 export function StructureNodeFooter({
   node,
@@ -24,7 +25,10 @@ export function StructureNodeFooter({
 }) {
   const count = node.children.length;
   return (
-    <div className="relative flex h-8 shrink-0 items-center border-t border-border/70 px-2">
+    <div
+      data-structure-footer={node.id}
+      className="relative flex h-8 shrink-0 items-center justify-center border-t border-border/70 px-2"
+    >
       {node.children.length > 0 ? (
         <button
           type="button"
@@ -46,12 +50,12 @@ export function StructureNodeFooter({
           ) : (
             <ChevronRight className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
           )}
-          <span className="truncate tabular-nums">
+          <span className="whitespace-nowrap tabular-nums">
             {count} {plural(count, ui.employees.departmentForms)}
           </span>
         </button>
       ) : (
-        <span className="truncate px-1 text-label-sm text-muted-foreground">
+        <span className="whitespace-nowrap px-1 text-label-sm text-muted-foreground">
           {ui.employees.noSubdepartments}
         </span>
       )}

@@ -25,12 +25,17 @@ export interface SettingsSplitSection {
 /** Габарит окна: `default` — настройки типа (48rem, высота по содержимому);
  *  `wide` — настройка элемента маршрута (кнопка, действие): условия читаются
  *  фразой в несколько контролов в ряд — 64rem, высота ФИКСИРОВАННАЯ, чтобы
- *  окно не прыгало при смене раздела. */
-export type SettingsSplitSize = 'default' | 'wide';
+ *  окно не прыгало при смене раздела; `fixed` — окно настроек с таблицей:
+ *  48rem и фиксированная высота 34rem (680 при масштабе 1.25 — тот же калибр,
+ *  что у окна настроек типа), содержимое скроллится внутри таблицы. */
+export type SettingsSplitSize = 'default' | 'wide' | 'fixed';
 
 const SIZE_CLASS: Record<SettingsSplitSize, string> = {
-  default: 'max-h-[92vh] min-h-[min(34rem,88vh)] max-w-[48rem] sm:max-w-[48rem]',
-  wide: 'h-[min(46rem,92vh)] max-w-[64rem] sm:max-w-[64rem]',
+  default:
+    'max-h-[92vh] min-h-[min(34rem,88vh)] max-w-[min(48rem,calc(100%_-_2rem))] sm:max-w-[min(48rem,calc(100%_-_2rem))]',
+  wide: 'h-[min(46rem,92vh)] max-w-[min(64rem,calc(100%_-_2rem))] sm:max-w-[min(64rem,calc(100%_-_2rem))]',
+  fixed:
+    'h-[min(34rem,88vh)] max-w-[min(48rem,calc(100%_-_2rem))] sm:max-w-[min(48rem,calc(100%_-_2rem))]',
 };
 
 /**
@@ -56,6 +61,7 @@ export function SettingsSplitDialog({
   title,
   subtitle,
   size = 'default',
+  contentMode = 'scroll',
   className,
   sectionsLabel,
   sections,
@@ -70,6 +76,10 @@ export function SettingsSplitDialog({
   /** Строка под заголовком: чей это раздел и когда правки вступают в силу. */
   subtitle?: ReactNode;
   size?: SettingsSplitSize;
+  /** `scroll` (по умолчанию) — скроллится вся правая колонка; `fill` — контент
+   *  тянется на высоту окна и скроллит себя сам (таблица с фиксированной
+   *  высотой, тулбар не уезжает). */
+  contentMode?: 'scroll' | 'fill';
   /** Доп. классы окна (например `nokey`: клавиши ввода не уходят холсту). */
   className?: string;
   /** Доступное имя навигации и подпись её заголовка. */
@@ -175,9 +185,21 @@ export function SettingsSplitDialog({
             role="tabpanel"
             id={`${id}-${active}-panel`}
             aria-labelledby={`${id}-${active}-tab`}
-            className="-m-1.5 min-h-0 min-w-0 flex-1 scroll-fade-y overflow-x-hidden overflow-y-auto p-1.5"
+            className={cn(
+              '-m-1.5 min-h-0 min-w-0 flex-1 overflow-x-hidden p-1.5',
+              contentMode === 'scroll'
+                ? 'scroll-fade-y overflow-y-auto'
+                : 'flex flex-col overflow-hidden',
+            )}
           >
-            <div className="flex min-w-0 flex-col gap-5">{children}</div>
+            <div
+              className={cn(
+                'flex min-w-0 flex-col gap-5',
+                contentMode === 'fill' && 'min-h-0 flex-1',
+              )}
+            >
+              {children}
+            </div>
           </div>
         </div>
 

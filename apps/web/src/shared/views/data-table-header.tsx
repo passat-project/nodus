@@ -292,6 +292,8 @@ export function DataTableHeader({
             }
             className={cn(
               'relative flex min-w-0 cursor-grab items-center gap-1 select-none',
+              field.align === 'center' && 'justify-center',
+              field.align === 'end' && 'justify-end',
               sortable && 'hover:text-foreground',
             )}
             style={

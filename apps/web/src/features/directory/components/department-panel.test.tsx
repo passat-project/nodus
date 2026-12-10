@@ -210,6 +210,28 @@ describe('DepartmentPanel: группы и активные сотрудники
     expect(screen.queryByText('Подчинённые руководителя')).toBeNull();
   });
 
+  it('шестерёнка настроек всегда в шапке панели, слева от «⋯» (#1151)', () => {
+    const onOpenSettings = vi.fn();
+    render(
+      <DepartmentPanel
+        mainCard={false}
+        node={node}
+        users={users}
+        activeDepartmentIds={activeIds}
+        highlightUserId={null}
+        topShift={0}
+        onInvite={vi.fn()}
+        onEdit={vi.fn()}
+        onTransfer={vi.fn()}
+        onDelete={vi.fn()}
+        onOpenSettings={onOpenSettings}
+        canManage={false}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: ui.employees.settingsTitle }));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+
   it('строка сотрудника в структуре показывает компактную точку присутствия 6px (#1225)', () => {
     usePresenceStore.getState().reset();
     usePresenceStore.getState().setStatus(HEAD_ID, 'online');

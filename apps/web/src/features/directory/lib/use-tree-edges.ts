@@ -61,10 +61,15 @@ export function useTreeEdges(
   nodeRefs: RefObject<Map<string, HTMLElement>>,
   links: TreeLink[],
   scale = 1,
+  /** Измеренная высота карточек: при `null` (идёт перемер раскладки) рёбра
+   *  не пересчитываются по временным координатам, а обновляются сразу по
+   *  завершении перемера (#1287). */
+  layoutKey?: number | null,
 ): { segments: EdgeSegment[]; ports: EdgePort[]; routes: TreeRoute[]; portRadius: number } {
   const [edges, setEdges] = useState<TreeEdges>(EMPTY);
 
   useLayoutEffect(() => {
+    if (layoutKey === null) return;
     const factor = scale || 1;
     function measure() {
       const root = rootRef.current;
@@ -86,7 +91,7 @@ export function useTreeEdges(
     const observer = new ResizeObserver(measure);
     if (rootRef.current) observer.observe(rootRef.current);
     return () => observer.disconnect();
-  }, [links, nodeRefs, rootRef, scale]);
+  }, [links, nodeRefs, rootRef, scale, layoutKey]);
 
   return { ...edges, portRadius: PORT_R };
 }
