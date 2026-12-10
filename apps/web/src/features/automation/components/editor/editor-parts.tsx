@@ -1,4 +1,5 @@
-import { Lock } from 'lucide-react';
+import { LayoutGrid, Lock, Redo2, Undo2 } from 'lucide-react';
+import { ControlButton } from '@xyflow/react';
 import { useBlocker } from '@tanstack/react-router';
 import { ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -100,6 +101,93 @@ export function StaleDraftBanner({
 }) {
   return (
     <Banner tone="muted" placement={placement} text={ui.automation.draftStale} onReset={onReset} />
+  );
+}
+
+/** Кнопки управления холстом маршрута (отмена, повтор, авторасстановка). */
+export function RouteCanvasControls({
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  onTidy,
+}: {
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  onTidy: () => void;
+}) {
+  return (
+    <>
+      <ControlButton
+        onClick={onUndo}
+        disabled={!canUndo}
+        title={ui.automation.undo}
+        aria-label={ui.automation.undo}
+      >
+        <Undo2 strokeWidth={1.75} />
+      </ControlButton>
+      <ControlButton
+        onClick={onRedo}
+        disabled={!canRedo}
+        title={ui.automation.redo}
+        aria-label={ui.automation.redo}
+      >
+        <Redo2 strokeWidth={1.75} />
+      </ControlButton>
+      <ControlButton
+        onClick={onTidy}
+        title={ui.automation.tidyUp}
+        aria-label={ui.automation.tidyUp}
+      >
+        <LayoutGrid strokeWidth={1.75} />
+      </ControlButton>
+    </>
+  );
+}
+
+/** Единый стек баннеров поверх холста/формы редактора маршрута (замок каталога, черновик, правки схемы, устаревший черновик). */
+export function RouteEditorBanners({
+  locked,
+  showDraft,
+  draftSavedAt,
+  showSchemeUnsaved,
+  staleDraftAt,
+  dirty,
+  placement,
+  onResetDraft,
+  onResetStale,
+}: {
+  locked: boolean;
+  showDraft: boolean;
+  draftSavedAt: string | null;
+  showSchemeUnsaved?: boolean;
+  staleDraftAt: string | null;
+  dirty: boolean;
+  placement: BannerPlacement;
+  onResetDraft: () => void;
+  onResetStale: () => void;
+}) {
+  return (
+    <>
+      {locked ? (
+        <CatalogLockBanner text={ui.automation.letterCatalogLocked} placement={placement} />
+      ) : null}
+      {showDraft && draftSavedAt ? (
+        <DraftBanner savedAt={draftSavedAt} placement={placement} onReset={onResetDraft} />
+      ) : showSchemeUnsaved ? (
+        <Banner
+          tone="warning"
+          placement={placement}
+          text={ui.projectScheme.scheme.unsavedHint}
+          onReset={onResetDraft}
+        />
+      ) : null}
+      {staleDraftAt && !dirty ? (
+        <StaleDraftBanner placement={placement} onReset={onResetStale} />
+      ) : null}
+    </>
   );
 }
 

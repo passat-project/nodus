@@ -10,6 +10,10 @@ import {
 } from '../../../shared/custom-fields/queries.js';
 import { useCustomFieldFilterDefs } from '../../../shared/custom-fields/filter-defs.js';
 import { DataTable } from '../../../shared/views/data-table.js';
+import {
+  collectAncestorRowNames,
+  collectTaskFolderRowNames,
+} from '../../../shared/views/folder-ancestor-helpers.js';
 import { useFolderTableFields } from '../../../shared/views/folder-table-fields.js';
 import { useFolderIndicatorFilterDefs } from '../../../shared/views/folder-indicator-filter-defs.js';
 import type { ActiveListFilter, FilterState } from '../../../shared/views/list-filters.js';
@@ -29,6 +33,7 @@ import { useLetterFilterDefs } from '../../../shared/views/letter-filter-fields.
 import { useTaskFilterDefs } from '../../../shared/views/task-filter-fields.js';
 import { useTaskTableFields } from '../../../shared/views/task-table-fields.js';
 import { useFilteredList } from '../../../shared/views/use-list-toolbar.js';
+import { useProjectStructure } from '../../../shared/api/project-structure.js';
 import { useProjectTaskPages } from '../api/projects-api.js';
 import { useProjectFolderPages } from '../api/project-folders-api.js';
 
@@ -74,7 +79,12 @@ export function ProjectViewTasksTable({
   const openCard = useOpenCard();
   const fields = useTaskTableFields({ projectVisible: false });
   const { data: definitions } = useCustomFieldDefinitions('task');
-  const labeler = useGroupKeyLabeler('task', definitions);
+  const { data: structure } = useProjectStructure(projectId);
+  const folderRowNames = useMemo(
+    () => collectTaskFolderRowNames(structure?.nodes),
+    [structure?.nodes],
+  );
+  const labeler = useGroupKeyLabeler('task', definitions, { rowNames: folderRowNames });
   return (
     <DataTable
       viewKey={viewKey}
@@ -202,7 +212,13 @@ export function ProjectViewFoldersTable({
   const rows = useFilteredList(items, filter);
   const fields = useFolderTableFields();
   const { data: definitions } = useCustomFieldDefinitions('node');
-  const labeler = useGroupKeyLabeler('folder', definitions);
+  const { data: structure } = useProjectStructure(projectId);
+  /** Имена родительских папок проекта для заголовков групп `ancestor.<kindId>` (#469). */
+  const ancestorRowNames = useMemo(
+    () => collectAncestorRowNames(structure?.nodes, items),
+    [structure?.nodes, items],
+  );
+  const labeler = useGroupKeyLabeler('folder', definitions, { rowNames: ancestorRowNames });
   // Папка без карточки-слайдера: свойства живут в дереве структуры — клик по
   // строке вкладки-списка ничего не открывает (список читает папки).
   const noopOpen = () => undefined;
@@ -218,6 +234,8 @@ export function ProjectViewFoldersTable({
       isFetchingNextPage={query.isFetchingNextPage}
       onLoadMore={() => void query.fetchNextPage()}
       onOpenRow={noopOpen}
+      emptyTitle={listsStrings.panel.folderListEmptyTitle}
+      emptyDescription={listsStrings.panel.folderListEmptyHint}
       label={listsStrings.listEntityLabels.folder}
       ext={{
         serverSort,

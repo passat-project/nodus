@@ -53,6 +53,11 @@ export function TransitionWindowFooter({
   submitting,
   isPreview,
   submitText,
+  pageIndex = 0,
+  pageCount = 1,
+  onPrevPage,
+  onNextPage,
+  canNextPage = true,
 }: {
   lines: readonly WindowConditionLine[];
   reasons: readonly TransitionBlockReason[];
@@ -71,7 +76,16 @@ export function TransitionWindowFooter({
   submitting?: boolean;
   isPreview: boolean;
   submitText: string;
+  /** Текущий индекс страницы многостраничной формы (0-based, #468). */
+  pageIndex?: number;
+  /** Общее число страниц формы (#468). */
+  pageCount?: number;
+  onPrevPage?: () => void;
+  onNextPage?: () => void;
+  canNextPage?: boolean;
 }) {
+  const isMultiPage = pageCount > 1;
+  const isLastPage = pageIndex >= pageCount - 1;
   return (
     <div className="flex shrink-0 flex-col gap-3 border-t-0 pt-1">
       <ConditionsList
@@ -91,18 +105,26 @@ export function TransitionWindowFooter({
           className="min-h-14 text-sm"
         />
       ) : null}
+      {/* В многошаговых окнах закрытие вынесено крестиком в шапку — в футере максимум 2 кнопки (вердикт 10.12.2026). */}
       <DialogFooter>
-        <Button variant="ghost" onClick={onCancel} disabled={Boolean(submitting)}>
-          {ui.common.cancel}
-        </Button>
-        {canOverride && !overrideOpen ? (
-          <Button variant="outline" onClick={onOverrideOpen}>
+        {!isMultiPage ? (
+          <Button variant="ghost" onClick={onCancel} disabled={Boolean(submitting)}>
+            {ui.common.cancel}
+          </Button>
+        ) : null}
+        {isMultiPage && pageIndex > 0 && onPrevPage ? (
+          <Button variant="ghost" onClick={onPrevPage} disabled={Boolean(submitting)}>
+            {ui.projectScheme.forms.stepPrev}
+          </Button>
+        ) : null}
+        {isLastPage && canOverride && !overrideOpen ? (
+          <Button variant="ghost" onClick={onOverrideOpen}>
             {ui.tasks.overrideGate}
           </Button>
         ) : null}
-        {canOverride && overrideOpen ? (
+        {isLastPage && canOverride && overrideOpen ? (
           <Button
-            variant="outline"
+            variant="ghost"
             disabled={!overrideReason.trim() || submitting}
             onClick={onSubmitOverride}
           >
@@ -110,14 +132,27 @@ export function TransitionWindowFooter({
             {ui.tasks.overrideGate}
           </Button>
         ) : null}
-        <Button
-          disabled={!canSubmit || Boolean(submitting) || isPreview}
-          onClick={onSubmit}
-          aria-busy={submitting || undefined}
-        >
-          {submitting ? <Loader2 className="size-4 animate-spin" strokeWidth={1.75} /> : null}
-          {submitText}
-        </Button>
+        {isLastPage ? (
+          <Button
+            key="submit-transition"
+            type="button"
+            disabled={!canSubmit || Boolean(submitting) || isPreview}
+            onClick={onSubmit}
+            aria-busy={submitting || undefined}
+          >
+            {submitting ? <Loader2 className="size-4 animate-spin" strokeWidth={1.75} /> : null}
+            {submitText}
+          </Button>
+        ) : (
+          <Button
+            key="next-step"
+            type="button"
+            disabled={!canNextPage || Boolean(submitting)}
+            onClick={onNextPage}
+          >
+            {ui.projectScheme.forms.stepNext}
+          </Button>
+        )}
       </DialogFooter>
       {isPreview ? (
         <p className="text-xs text-muted-foreground">{ui.tasks.window.previewNote}</p>

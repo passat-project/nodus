@@ -1,4 +1,4 @@
-import type { ProcessCategory, WorkflowStep } from '@nodus/contracts';
+import type { ProcessCategory, ProjectCompositionInput, WorkflowStep } from '@nodus/contracts';
 
 import type { TransactionClient } from '../../../../core/database/transaction-runner.js';
 import type { WorkflowActor } from '../../../../core/ports/workflow-entity.port.js';
@@ -20,6 +20,7 @@ export async function runButtonSteps(
   depth: number,
   inputs?: StepRunContext['inputs'],
   chain?: number,
+  projectComposition?: ProjectCompositionInput,
 ): Promise<void> {
   if (category !== 'task' && category !== 'letter' && category !== 'project') return;
   await runner.run(tx, steps, {
@@ -29,6 +30,7 @@ export async function runButtonSteps(
     depth,
     ...(chain !== undefined ? { chain } : {}),
     ...(inputs ? { inputs } : {}),
+    ...(projectComposition ? { projectComposition } : {}),
     transition: async (innerTx, record, choice, o) => {
       await engine.execute(innerTx, record.id, record.kind, actor, choice, {
         ...(o.form ? { form: o.form } : {}),

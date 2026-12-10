@@ -5,6 +5,7 @@ import { Permission } from '@nodus/contracts';
 import { useProcessTypes } from '../features/automation/api/automation-api.js';
 import { RouteEditor } from '../features/automation/components/editor/route-editor.js';
 import { RulesTab } from '../features/automation/components/editor/rules/rules-tab.js';
+import { useRouteDocStore } from '../features/automation/model/route-doc-store.js';
 import { FieldDialog } from '../features/automation/components/fields/field-dialog.js';
 import { ProcessTypeSettingsDialog } from '../features/automation/components/processes/process-type-settings-dialog.js';
 import { ProcessTypeCreateDialog } from '../features/automation/components/types/type-create-dialog.js';
@@ -14,6 +15,7 @@ import {
   ProjectTypeWorkspace,
   type ProjectRouteEditorSlot,
 } from '../features/projects/components/project-type-workspace.js';
+import { useProjectTypeSchemeLayer } from '../features/projects/components/scheme/use-project-type-scheme-layer.js';
 import { NodeKindCreateDialog } from '../features/projects/node-kinds/components/node-kind-create-dialog.js';
 import { NodeKindScreen } from '../features/projects/node-kinds/components/node-kind-screen.js';
 import { NodeKindSettingsDialog } from '../features/projects/node-kinds/components/node-kind-settings-dialog.js';
@@ -82,11 +84,25 @@ export function useFieldDialogSlots() {
   return { renderCreateField, canManage };
 }
 
-/** Редактор маршрута и правил для типа проекта (#856): композиция `features/automation`
- *  внутри `ProjectTypeWorkspace` на уровне `app/` (соблюдение I6). */
+/** Единый редактор схемы (статусы + области + карточки + связи + вехи) и правил типа проекта
+ *  (#856, #38, ADR-0065 п. 4): композиция `features/automation` и `features/projects` строго в `app/` (I6). */
 function ProjectRouteEditorHost({ slot }: { slot: ProjectRouteEditorSlot }) {
   const workflow = useWorkflowDetail(slot.type.workflowId);
   const canManage = useCanManageWorkflows('project');
+  const liveWorkflowId = useRouteDocStore((s) => s.workflowId);
+  const liveDoc = useRouteDocStore((s) => s.document);
+  const clearRouteSelection = useCallback(() => useRouteDocStore.getState().select(null), []);
+  const activeWorkflowDoc =
+    workflow.data && liveWorkflowId === workflow.data.id
+      ? liveDoc
+      : (workflow.data?.document ?? null);
+  const schemeLayer = useProjectTypeSchemeLayer({
+    type: slot.type,
+    kinds: slot.kinds,
+    canSetup: slot.canSetup,
+    workflow: activeWorkflowDoc,
+    clearRouteSelection,
+  });
   if (!workflow.data) return null;
   return (
     <RouteEditor
@@ -95,6 +111,7 @@ function ProjectRouteEditorHost({ slot }: { slot: ProjectRouteEditorSlot }) {
       barHosts={slot.barHosts}
       onOpenForm={slot.onOpenForm}
       onOpenRule={slot.onOpenRule}
+      schemeLayer={schemeLayer}
       form={
         slot.tab === 'rules' ? (
           <RulesTab

@@ -156,4 +156,10 @@ export interface CustomFieldRegistry {
 
   /** Копирует привязки места вместе с `defaultFormula` и `numberOnCreate` при копировании типа. */
   copyPlaceBindings?(from: PlaceTarget, to: PlaceTarget, tx?: TransactionClient): Promise<void>;
+
+  /** Создаёт (или переиспользует существующий типа `user`) атрибут сотрудника и привязывает к месту (#38 п.13). */
+  createUserFieldForPlace?(
+    args: { name: string; target: PlaceTarget; actorId: string },
+    tx: TransactionClient,
+  ): Promise<CustomFieldDefinition>;
 }

@@ -212,6 +212,14 @@ export const publishWorkflowResultSchema = z.object({
   publishedAt: z.iso.datetime(),
   /** Сколько сущностей поставлено в фоновый перенос (BullMQ). */
   scheduledMoves: z.number().int().min(0),
+  /** Маппинг временных `new:*` id документа в созданные UUID БД (для единого холста схемы, ADR-0065 п. 4). */
+  createdIds: z
+    .object({
+      stages: z.record(z.string(), z.uuid()),
+      transitions: z.record(z.string(), z.uuid()),
+      actions: z.record(z.string(), z.uuid()),
+    })
+    .optional(),
 });
 export type PublishWorkflowResult = z.infer<typeof publishWorkflowResultSchema>;
 

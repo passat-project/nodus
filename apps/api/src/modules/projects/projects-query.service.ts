@@ -1,22 +1,16 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import {
-  automationViaSchema,
   Permission,
-  projectParticipantChangeSchema,
-  projectParticipantsReasonSchema,
   type AuthUser,
-  type AutomationVia,
   type ListProjectsQuery,
   type ProjectDetail,
   type ProjectHistoryEntry,
   type ProjectHistoryKind,
   type ProjectHistoryMember,
   type ProjectListItem,
-  type ProjectParticipantChange,
   type ProjectPortfolioCount,
   type ProjectStatus,
-  type ProjectVisibility,
 } from '@nodus/contracts';
 
 import { decodeCursor, encodeCursor } from '../../core/pagination/cursor.util.js';
@@ -27,7 +21,15 @@ import {
   type ProjectWorkflowBridge,
 } from '../workflows/ports/project-workflow-bridge.port.js';
 import { ProjectDtoMapper } from './project-dto.mapper.js';
-import { ProjectHistoryRepository, PROJECT_EVENT_KINDS } from './project-history.repository.js';
+import {
+  changedUsersOf,
+  membershipChangesOf,
+  PROJECT_EVENT_KINDS,
+  ProjectHistoryRepository,
+  reasonOf,
+  viaOf,
+  visibilityOf,
+} from './project-history.repository.js';
 import { ProjectParticipantsRepository } from './project-participants.repository.js';
 import { ProjectTypesRepository } from './project-types.repository.js';
 import { ProjectsRepository, type ProjectListCursor } from './projects.repository.js';
@@ -72,15 +74,26 @@ export class ProjectsQueryService {
     const useKeyset = sortBy === 'activity' && sortDir === 'desc';
 
     // При сортировке по статусу маршрута берём упорядоченный список id стадий
-    // через порт workflows (I3 — без SQL-JOIN к чужим таблицам).
+    // (включая экземплярные копии стадий по `sourceStageId`, #38) через порт workflows (I3).
     let orderedStageIds: string[] | undefined;
     if (sortBy === 'stage' && this.typesRepo && this.workflowBridge) {
       const liveTypes = await this.typesRepo.list(false);
-      const catalog = await this.workflowBridge.stagesCatalog(
-        liveTypes.map((type) => ({ id: type.id, name: type.name, workflowId: type.workflowId })),
-      );
-      orderedStageIds = catalog.map((stage) => stage.id);
+      const refs = liveTypes.map((type) => ({
+        id: type.id,
+        name: type.name,
+        workflowId: type.workflowId,
+      }));
+      orderedStageIds = this.workflowBridge.orderedStageIdsWithCopies
+        ? await this.workflowBridge.orderedStageIdsWithCopies(refs)
+        : (await this.workflowBridge.stagesCatalog(refs)).map((stage) => stage.id);
     }
+
+    // Фильтр по статусу сравнивает с `sourceStageId` экземплярных маршрутов (#38 п.14).
+    const requestedStages = query.stageId ? [query.stageId] : query.stageIds;
+    const expandedStageIds =
+      requestedStages && requestedStages.length > 0 && this.workflowBridge?.expandStageIdsBySource
+        ? await this.workflowBridge.expandStageIdsBySource(requestedStages)
+        : requestedStages;
 
     const filter = {
       participantOf: query.scope === 'mine' || query.role !== undefined ? user.id : null,
@@ -91,8 +104,8 @@ export class ProjectsQueryService {
       visibility: query.visibility,
       status: query.status,
       typeId: query.typeId,
-      stageId: query.stageId,
-      stageIds: query.stageIds,
+      stageId: expandedStageIds ? undefined : query.stageId,
+      stageIds: expandedStageIds,
       archived: query.status === 'archived' ? ('all' as const) : (query.archived ?? 'exclude'),
       sortBy,
       sortDir,
@@ -269,6 +282,22 @@ export class ProjectsQueryService {
               adminBypass: payload.adminBypass === true,
             }
           : {}),
+        ...(kind === 'composition_created'
+          ? {
+              foldersCreated:
+                typeof payload.foldersCreated === 'number' ? payload.foldersCreated : undefined,
+            }
+          : {}),
+        ...(kind === 'scheme_updated' || kind === 'scheme_triggered'
+          ? {
+              comment:
+                typeof payload.reason === 'string'
+                  ? payload.reason
+                  : typeof payload.comment === 'string'
+                    ? payload.comment
+                    : null,
+            }
+          : {}),
       };
     });
     const last = page[page.length - 1];
@@ -308,44 +337,6 @@ export class ProjectsQueryService {
     }
     return row;
   }
-}
-
-/** Люди из payload события состава (`project.participants_changed`). */
-function changedUsersOf(payload: unknown): string[] {
-  if (!payload || typeof payload !== 'object') return [];
-  const value = (payload as { changedUserIds?: unknown }).changedUserIds;
-  return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
-}
-
-/** Семантика действий состава (#699); пусто — запись старого формата. */
-function membershipChangesOf(payload: unknown): ProjectParticipantChange[] {
-  if (!payload || typeof payload !== 'object') return [];
-  const parsed = projectParticipantChangeSchema
-    .array()
-    .safeParse((payload as { changes?: unknown }).changes);
-  return parsed.success ? parsed.data : [];
-}
-
-/** Видимая причина изменения состава; null — старая запись. */
-function reasonOf(payload: unknown): ProjectHistoryEntry['reason'] {
-  if (!payload || typeof payload !== 'object') return null;
-  const parsed = projectParticipantsReasonSchema.safeParse(
-    (payload as { reason?: unknown }).reason,
-  );
-  return parsed.success ? parsed.data : null;
-}
-
-/** Направление смены видимости у системной строки очистки состава. */
-function visibilityOf(payload: unknown): ProjectVisibility | null {
-  if (!payload || typeof payload !== 'object') return null;
-  const value = (payload as { visibility?: unknown }).visibility;
-  return value === 'open' || value === 'secret' ? value : null;
-}
-
-/** Метка автоматического запуска (`payload.via`) для отображения в истории (#856). */
-function viaOf(payload: Record<string, unknown>): AutomationVia | null {
-  const parsed = automationViaSchema.safeParse(payload.via);
-  return parsed.success ? parsed.data : null;
 }
 
 /** Безопасное чтение списка кодов обойдённых проверок из payload события. */

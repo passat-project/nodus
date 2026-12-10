@@ -23,8 +23,9 @@ export async function applyActionPlan(args: {
   /** docId стадии → uuid (в т.ч. созданных этой публикацией). */
   stages: Map<string, string>;
   now: Date;
-}): Promise<void> {
+}): Promise<Map<string, string>> {
   const { writes, tx, workflowId, document, plan, stages, now } = args;
+  const createdActions = new Map<string, string>();
   const actions = document.actions ?? [];
   const stageOf = (docId: string | null): string | null =>
     docId === null ? null : (stages.get(docId) ?? docId);
@@ -43,7 +44,7 @@ export async function applyActionPlan(args: {
   };
 
   for (const write of plan.actionCreates) {
-    await writes.createAction(tx, workflowId, rowOf(write));
+    createdActions.set(write.id, await writes.createAction(tx, workflowId, rowOf(write)));
   }
   for (const write of plan.actionUpdates) {
     await writes.updateAction(tx, write.id, rowOf(write));
@@ -51,4 +52,5 @@ export async function applyActionPlan(args: {
   for (const { actionId } of plan.actionArchives) {
     await writes.archiveAction(tx, actionId, now);
   }
+  return createdActions;
 }

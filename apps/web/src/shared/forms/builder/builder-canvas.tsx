@@ -50,8 +50,9 @@ export function BuilderCanvas<X>({
   const containerRef = useRef<HTMLDivElement>(null);
   const items = value.items;
   const setItems = (next: typeof items) => onChange({ ...value, items: next });
+  const allowInterleaved = host.allowInterleavedBlocks === true;
   const { drag, begin } = usePointerDrag(containerRef, (from, before) =>
-    setItems(moveItem(items, from, clampInsert(items, from, before))),
+    setItems(moveItem(items, from, clampInsert(items, from, before, allowInterleaved))),
   );
 
   const actions: ElementActions<X> = {
@@ -73,31 +74,62 @@ export function BuilderCanvas<X>({
     moveBy: (index, delta) => setItems(moveItem(items, index, delta < 0 ? index - 1 : index + 2)),
   };
 
-  const fieldsFull = fieldCount(items) >= host.limits.fields;
+  const fieldsFull = fieldCount(items, host.countsTowardFieldLimit) >= host.limits.fields;
   const decorFull = decorCount(items) >= host.limits.decor;
   const available = availableOf(host.catalog, items);
   const availableBlocks = (host.blocks ?? []).filter(
-    (option) => !items.some((item) => isBuilderBlock(item) && item.block === option.block),
+    (option) =>
+      option.repeatable === true ||
+      !items.some((item) => isBuilderBlock(item) && item.block === option.block),
   );
   const boundary = blocksStart(items);
   const insertAt = (index: number) => (
     <InsertPoint
-      available={index <= boundary ? available : []}
-      blocks={index >= boundary ? availableBlocks : []}
+      available={allowInterleaved || index <= boundary ? available : []}
+      blocks={allowInterleaved || index >= boundary ? availableBlocks : []}
       fieldsFull={fieldsFull}
+      countsTowardFieldLimit={host.countsTowardFieldLimit}
       decorFull={decorFull}
-      decorAllowed={index <= boundary}
+      decorAllowed={allowInterleaved || index <= boundary}
+      hiddenDecorKinds={host.hiddenDecorKinds}
       readOnly={readOnly}
-      onField={(key) => setItems(insertItem(items, Math.min(index, boundary), host.makeField(key)))}
+      onField={(key) =>
+        setItems(
+          insertItem(
+            items,
+            allowInterleaved ? index : Math.min(index, boundary),
+            host.makeField(key),
+          ),
+        )
+      }
       onBlock={(block) => {
         if (!host.makeBlock) return;
-        setItems(insertItem(items, Math.max(index, boundary), host.makeBlock(block)));
+        setItems(
+          insertItem(
+            items,
+            allowInterleaved ? index : Math.max(index, boundary),
+            host.makeBlock(block),
+          ),
+        );
       }}
-      onDecor={(kind) => setItems(insertItem(items, Math.min(index, boundary), newDecor(kind)))}
+      onDecor={(kind) =>
+        setItems(
+          insertItem(items, allowInterleaved ? index : Math.min(index, boundary), newDecor(kind)),
+        )
+      }
     />
   );
 
   const indexed = items.map((item, index) => ({ item, index }));
+  // Порядковый номер страницы для каждого элемента `page_break` (2, 3, ...).
+  const pageNumberById = new Map<string, number>();
+  let nextPage = 2;
+  for (const item of items) {
+    if (item.kind === 'page_break') {
+      pageNumberById.set(item.id, nextPage);
+      nextPage += 1;
+    }
+  }
   const rows = formRows(indexed, ({ item }) => isBuilderField(item) && item.width === 'half');
 
   return (
@@ -123,6 +155,7 @@ export function BuilderCanvas<X>({
                   item={item}
                   index={index}
                   paired={row.length === 2}
+                  pageNumber={item.kind === 'page_break' ? pageNumberById.get(item.id) : undefined}
                   dragging={drag?.from === index}
                   host={host}
                   locks={value.locks}

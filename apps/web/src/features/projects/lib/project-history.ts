@@ -55,6 +55,17 @@ export function projectHistoryTitle(
         .replace('{node}', entry.nodeName ?? '');
       return entry.comment ? `${base} — ${entry.comment}` : base;
     }
+    case 'scheme_updated':
+      return ui.projectScheme.scheme.history.schemeUpdated;
+    case 'composition_created':
+      return ui.projectScheme.scheme.history.compositionCreated.replace(
+        '{count}',
+        String(entry.foldersCreated ?? 0),
+      );
+    case 'scheme_triggered':
+      return entry.comment
+        ? `${ui.projectScheme.scheme.history.schemeTriggered}: ${entry.comment}`
+        : ui.projectScheme.scheme.history.schemeTriggered;
   }
 }
 

@@ -49,6 +49,8 @@ import { WorkflowStageNamesService } from './workflow/editor/stage-names.service
 import { WorkflowSyncJob } from './workflow/editor/workflow-sync.job.js';
 import { WorkflowsPortsModule } from './workflows-ports.module.js';
 import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.module.js';
+import { DictionariesPortsModule } from '../dictionaries/dictionaries-ports.module.js';
+import { ViewsPortsModule } from '../views/views-ports.module.js';
 
 /**
  * Модуль «Процессы» (ADR-0024) — ядро платформы (I10, фичефлага нет): типы
@@ -70,6 +72,8 @@ import { CustomFieldsPortsModule } from '../custom-fields/custom-fields-ports.mo
     // Правила процесса (#448): журнал показывает имена писем — порт
     // корреспонденции (тот же приём, что у чата и задач).
     CorrespondencePortsModule,
+    DictionariesPortsModule,
+    forwardRef(() => ViewsPortsModule),
     forwardRef(() => RegistriesPortsModule),
   ],
   controllers: [

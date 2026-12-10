@@ -3,10 +3,17 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
 import {
   parsePinnedCardTabs,
+  projectFolderTreeOf,
+  projectSchemeOf,
   projectTypeFormOf,
+  projectTypeRolesOf,
   type PinnedCardTab,
+  type ProjectFolderTree,
+  type ProjectSchemeDocument,
   type ProjectType,
   type ProjectTypeForm,
+  type ProjectTypeRole,
+  type ProjectTypeRoles,
   type ProjectTypeUpdateBody,
 } from '@nodus/contracts';
 
@@ -21,6 +28,9 @@ const typeSelect = {
   workflowId: true,
   form: true,
   kindIds: true,
+  folderTreeJson: true,
+  rolesJson: true,
+  schemeJson: true,
   defaultTabsJson: true,
   archivedAt: true,
 } as const;
@@ -38,11 +48,12 @@ export class ProjectTypesRepository {
       icon: row.icon as ProjectType['icon'],
       color: row.color as ProjectType['color'],
       workflowId: row.workflowId,
-      // Слоты атрибутов типа (Р10 #631): слот «Шифр» занял место политики
-      // codeField; колонка code_field заморожена (не читается). Чтение
-      // толерантное: битая форма → умолчание, а не TypeError (#646).
+      // Слоты атрибутов формы типа проекта (вкл. системный «Шифр»); чтение толерантное (#646).
       form: projectTypeFormOf(row),
       kindIds: Array.isArray(row.kindIds) ? (row.kindIds as string[]) : null,
+      folderTree: projectFolderTreeOf(row.folderTreeJson),
+      roles: projectTypeRolesOf(row.rolesJson),
+      scheme: projectSchemeOf(row.schemeJson),
       defaultTabs: parsePinnedCardTabs(row.defaultTabsJson),
       archivedAt: row.archivedAt?.toISOString() ?? null,
     };
@@ -108,12 +119,18 @@ export class ProjectTypesRepository {
       kindIds?: string[] | null;
       /** Закреплённые вкладки карточки проектов этого типа (#637). */
       defaultTabs?: PinnedCardTab[];
+      /** Дерево папок типа проекта (#468). */
+      folderTree?: ProjectFolderTree | null;
+      /** Именованные роли типа проекта (#38). */
+      roles?: ProjectTypeRole[];
+      /** Схема работ типа проекта (#38). */
+      scheme?: ProjectSchemeDocument;
     },
   ): Promise<ProjectType> {
     // Форма — JSONB; AST формул (#632) несёт optional-поля, которые Prisma
     // JSON-тип не выражает: на границе БД это обычный JSON (undefined не
     // сериализуется), поэтому явный каст к InputJsonValue.
-    const { form, kindIds, defaultTabs, ...rest } = data;
+    const { form, kindIds, defaultTabs, folderTree, roles, scheme, ...rest } = data;
     const row = await tx.projectType.create({
       select: typeSelect,
       data: {
@@ -125,6 +142,16 @@ export class ProjectTypesRepository {
               kindIds: kindIds === null ? Prisma.JsonNull : (kindIds as Prisma.InputJsonValue),
             }
           : {}),
+        ...(folderTree !== undefined
+          ? {
+              folderTreeJson:
+                folderTree === null
+                  ? Prisma.JsonNull
+                  : (folderTree as unknown as Prisma.InputJsonValue),
+            }
+          : {}),
+        ...(roles !== undefined ? { rolesJson: roles as unknown as Prisma.InputJsonValue } : {}),
+        ...(scheme !== undefined ? { schemeJson: scheme as unknown as Prisma.InputJsonValue } : {}),
         ...(defaultTabs !== undefined
           ? { defaultTabsJson: defaultTabs as unknown as Prisma.InputJsonValue }
           : {}),
@@ -138,7 +165,7 @@ export class ProjectTypesRepository {
   async update(
     tx: TransactionClient,
     id: string,
-    patch: ProjectTypeUpdateBody,
+    patch: Partial<ProjectTypeUpdateBody> & { roles?: ProjectTypeRoles },
   ): Promise<ProjectType | null> {
     const data: Prisma.ProjectTypeUpdateInput = {};
     if (patch.name !== undefined) data.name = patch.name;
@@ -148,6 +175,18 @@ export class ProjectTypesRepository {
     if (patch.kindIds !== undefined) {
       data.kindIds =
         patch.kindIds === null ? Prisma.JsonNull : (patch.kindIds as Prisma.InputJsonValue);
+    }
+    if (patch.folderTree !== undefined) {
+      data.folderTreeJson =
+        patch.folderTree === null
+          ? Prisma.JsonNull
+          : (patch.folderTree as unknown as Prisma.InputJsonValue);
+    }
+    if (patch.roles !== undefined) {
+      data.rolesJson = patch.roles as unknown as Prisma.InputJsonValue;
+    }
+    if (patch.scheme !== undefined) {
+      data.schemeJson = patch.scheme as unknown as Prisma.InputJsonValue;
     }
     if (patch.defaultTabs !== undefined) {
       data.defaultTabsJson = patch.defaultTabs as unknown as Prisma.InputJsonValue;
@@ -230,5 +269,61 @@ export class ProjectTypesRepository {
    *  счётчик для вкладки «Типы проектов»). */
   async activeProjectCount(id: string): Promise<number> {
     return this.prisma.project.count({ where: { typeId: id, status: { not: 'archived' } } });
+  }
+
+  /** Состояние «засева один раз» системного типа проекта по `code` с блокировкой `FOR UPDATE` (ADR-0021, #638). */
+  async findCatalogSeedStateByCode(tx: TransactionClient, code: string) {
+    await tx.$queryRaw`SELECT "id" FROM "project_types" WHERE "code" = ${code} FOR UPDATE`;
+    return tx.projectType.findUnique({
+      where: { code },
+      select: { id: true, customizedAt: true, catalogRevision: true },
+    });
+  }
+
+  /** Применение системной ревизии каталога к типу проекта только при `customizedAt: null` (без TOCTOU). */
+  async applyCatalogRevision(
+    tx: TransactionClient,
+    id: string,
+    patch: {
+      catalogRevision: number;
+      form?: ProjectTypeForm;
+      kindIds?: string[] | null;
+      folderTree?: ProjectFolderTree | null;
+      roles?: ProjectTypeRoles;
+      scheme?: ProjectSchemeDocument;
+      defaultTabs?: PinnedCardTab[];
+    },
+  ): Promise<boolean> {
+    const data: Prisma.ProjectTypeUpdateManyMutationInput = {
+      catalogRevision: patch.catalogRevision,
+    };
+    if (patch.form !== undefined) data.form = patch.form as unknown as Prisma.InputJsonValue;
+    if (patch.kindIds !== undefined) {
+      data.kindIds =
+        patch.kindIds === null ? Prisma.JsonNull : (patch.kindIds as Prisma.InputJsonValue);
+    }
+    if (patch.folderTree !== undefined) {
+      data.folderTreeJson =
+        patch.folderTree === null
+          ? Prisma.JsonNull
+          : (patch.folderTree as unknown as Prisma.InputJsonValue);
+    }
+    if (patch.roles !== undefined) data.rolesJson = patch.roles as unknown as Prisma.InputJsonValue;
+    if (patch.scheme !== undefined) {
+      data.schemeJson = patch.scheme as unknown as Prisma.InputJsonValue;
+    }
+    if (patch.defaultTabs !== undefined) {
+      data.defaultTabsJson = patch.defaultTabs as unknown as Prisma.InputJsonValue;
+    }
+    const res = await tx.projectType.updateMany({ where: { id, customizedAt: null }, data });
+    return res.count > 0;
+  }
+
+  /** Батч-чтение неархивных проектов с их деревьями и схемами (для `/usage` без N+1, #38 п.20). */
+  async listActiveProjectSchemes(typeIds?: readonly string[], tx?: TransactionClient) {
+    return (tx ?? this.prisma).project.findMany({
+      where: { archivedAt: null, ...(typeIds?.length ? { typeId: { in: [...typeIds] } } : {}) },
+      select: { id: true, name: true, visibility: true, folderTreeJson: true, schemeJson: true },
+    });
   }
 }

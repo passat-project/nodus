@@ -57,7 +57,6 @@ const kind = (form: NodeKind['form'], overrides: Partial<NodeKind> = {}): NodeKi
   color: 'blue',
   archivedAt: null,
   form,
-  capabilities: [],
   indicators: [],
   actions: [],
   ...overrides,

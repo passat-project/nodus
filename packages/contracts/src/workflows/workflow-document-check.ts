@@ -227,7 +227,7 @@ export function checkWorkflowDocument(
     if (!form?.enabled) continue;
     const kinds = new Set<string>();
     for (const section of form.sections) {
-      if (kinds.has(section.kind)) {
+      if (section.kind !== 'page_break' && kinds.has(section.kind)) {
         problems.push(error('form_duplicate_section', owner.ref));
       }
       kinds.add(section.kind);

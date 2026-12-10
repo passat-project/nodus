@@ -87,7 +87,7 @@ export type UpdateTaskTemplateBody = z.infer<typeof updateTaskTemplateBodySchema
 export const recordOriginSchema = z.object({
   sourceKind: z.enum(['task', 'letter', 'project', 'node', 'registry_row']),
   sourceId: z.uuid(),
-  ownerKind: z.enum(['button', 'rule']),
+  ownerKind: z.enum(['button', 'rule', 'scheme']),
   ownerId: z.string().min(1),
   ownerName: z.string(),
   stepId: z.string().min(1).max(64),
@@ -104,10 +104,13 @@ export const stepDefaultAssigneeSchema = z.object({ id: z.uuid(), name: z.string
 export const stepPickOptionSchema = z.object({
   value: z.string().min(1).max(200),
   label: z.string(),
-  /** Исполнитель этой задачи по правилу шаблона (null — правило пусто или
-   *  шаблон без правила): окно подставляет его рядом с галочкой. */
+  /** Исполнитель этой задачи по правилу шаблона/роли (null — правило пусто): окно подставляет его. */
   assignee: stepDefaultAssigneeSchema,
   issued: z.object({ taskId: z.uuid().nullable(), name: z.string().nullable() }).nullable(),
+  /** Отмечено ли по умолчанию в окне связи «по кнопке» (#38 п.4, #638). */
+  defaultChecked: z.boolean().optional(),
+  /** Подпись группы/родителя в окне (например, имя родительской папки). */
+  groupLabel: z.string().nullable().optional(),
 });
 export type StepPickOption = z.infer<typeof stepPickOptionSchema>;
 

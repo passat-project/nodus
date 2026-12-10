@@ -7,13 +7,14 @@ import type {
   TransitionWindowFieldKey,
   WorkflowDraftTransition,
 } from '@nodus/contracts';
-import { isFormDecor, windowItems } from '@nodus/contracts';
+import { isFormDecor, ui, windowItems } from '@nodus/contracts';
 
-import type {
-  BuilderBlock,
-  BuilderField,
-  BuilderItem,
-  BuilderValue,
+import {
+  newDecorId,
+  type BuilderBlock,
+  type BuilderField,
+  type BuilderItem,
+  type BuilderValue,
 } from '../../../shared/forms/builder/builder-model.js';
 import { defaultWindowSection, sectionOf } from './transition-form.js';
 import { setMinFiles, toggleValidator, validatorOf } from './transition-rules.js';
@@ -47,6 +48,8 @@ export interface TransitionExtra {
   minFiles?: number;
   /** Обязательность раздела с собственным флагом (сообщения, причина). */
   required?: boolean;
+  /** Исходный идентификатор разрыва страницы (`formDecorIdSchema`). */
+  decorId?: string;
 }
 
 export function transitionField(key: string): BuilderField<TransitionExtra> {
@@ -62,12 +65,17 @@ export function transitionField(key: string): BuilderField<TransitionExtra> {
 
 /** Блок окна по умолчанию: те же значения, что у прежнего раздела. */
 export function transitionBlock(kind: TransitionFormSectionKind): BuilderBlock<TransitionExtra> {
+  const base = defaultWindowSection(kind);
   return {
     kind: 'block',
     block: kind,
+    ...(base.kind === 'page_break' ? { id: base.id } : {}),
     label: null,
     hint: null,
-    extra: blockExtra(defaultWindowSection(kind)),
+    extra: {
+      ...blockExtra(base),
+      ...(base.kind === 'page_break' ? { decorId: base.id } : {}),
+    },
   };
 }
 
@@ -120,6 +128,20 @@ function sectionOfBlock(block: BuilderBlock<TransitionExtra>): TransitionFormSec
         ...(label ? { label } : {}),
         ...(hint ? { hint } : {}),
       };
+    case 'project_composition':
+    case 'folder_tree_preview':
+    case 'starter_works':
+      return {
+        kind: base.kind,
+        ...(label ? { label } : {}),
+        ...(hint ? { hint } : {}),
+      };
+    case 'page_break':
+      return {
+        kind: 'page_break',
+        id: block.extra.decorId ?? newDecorId(),
+        label: label ?? ui.projectScheme.forms.pageBreak,
+      };
     case 'fields':
       return base;
   }
@@ -148,10 +170,12 @@ export function transitionToBuilder(form: Form, rules?: Rules): BuilderValue<Tra
     .map((entry): BuilderBlock<TransitionExtra> => ({
       kind: 'block',
       block: entry.kind,
+      ...(entry.kind === 'page_break' ? { id: entry.id } : {}),
       label: entry.label ?? null,
-      hint: entry.hint ?? null,
+      hint: 'hint' in entry ? (entry.hint ?? null) : null,
       extra: {
         ...blockExtra(entry),
+        ...(entry.kind === 'page_break' ? { decorId: entry.id } : {}),
         ...(entry.kind === 'time' && rules ? { gate: !!validatorOf(rules, 'time_logged') } : {}),
         ...(entry.kind === 'result' && rules
           ? { gate: !!validatorOf(rules, 'result_present') }

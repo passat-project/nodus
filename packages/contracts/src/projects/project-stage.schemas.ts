@@ -24,6 +24,8 @@ export const projectStageSchema = z.object({
   /** Тип проекта — владелец стадии (в каталоге `GET /projects/stages`). */
   typeId: z.uuid().optional(),
   typeName: z.string().min(1).optional(),
+  /** Идентификатор исходной стадии типа проекта у копии маршрута проекта (ADR-0065 п.9). */
+  sourceStageId: z.uuid().nullable().optional(),
 });
 export type ProjectStage = z.infer<typeof projectStageSchema>;
 

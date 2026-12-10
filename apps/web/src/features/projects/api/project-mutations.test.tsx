@@ -154,8 +154,8 @@ beforeAll(() => {
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
-describe('useCreateProject: оптимистичная вставка журнала (#52, #631)', () => {
-  it('временная строка вставляется в подходящий журнал и заменяется серверной', async () => {
+describe('useCreateProject: пессимистичное создание проекта без фантомной строки (#52, #631)', () => {
+  it('до ответа сервера журнал не меняется; после 200 реальная строка вставляется в подходящий журнал и кэш детали', async () => {
     let resolvePost!: (project: ProjectDetail) => void;
     server.use(
       http.post('/api/v1/projects', () =>
@@ -181,25 +181,10 @@ describe('useCreateProject: оптимистичная вставка журна
       client: CLIENT,
     });
 
-    // До ответа сервера: строка сверху первой страницы, шифр — из атрибута,
-    // витринный заказчик — из аргумента, дубль помощника и сам руководитель
-    // из помощников убраны, портфель и тип — из справочников.
-    await waitFor(() => {
-      const journal = qc.getQueryData<JournalPages>(
-        projectsKeys.journal({ scope: 'all' } as never),
-      );
-      expect(journal?.pages[0]?.items[0]?.name).toBe('Детский сад на 340 мест');
-    });
-    const tempRow = qc.getQueryData<JournalPages>(projectsKeys.journal({ scope: 'all' } as never))!
-      .pages[0]!.items[0]!;
-    expect(tempRow.id.startsWith('temp-')).toBe(true);
-    expect(tempRow.code).toBe('Ш-200');
-    expect(tempRow.client).toEqual(CLIENT);
-    expect(tempRow.assistants).toEqual([userRef(ASSISTANT, 'Помощник')]);
-    expect(tempRow.type).toEqual({ id: TYPE_ID, name: 'Договор' });
-    expect(tempRow.portfolio).toEqual({ id: PORTFOLIO_ID, name: 'Брестская область' });
-    expect(tempRow.membersCount).toBe(2);
-    expect(result.current.isPending).toBe(true);
+    await waitFor(() => expect(result.current.isPending).toBe(true));
+    // До ответа сервера временной строки `temp-*` на заднем фоне нет.
+    const during = qc.getQueryData<JournalPages>(projectsKeys.journal({ scope: 'all' } as never))!;
+    expect(during.pages[0]!.items.map((r) => r.name)).toEqual(['Другой']);
 
     resolvePost(
       detail({ id: '10000000-0000-4000-8000-0000000000f1', name: 'Детский сад на 340 мест' }),
@@ -215,7 +200,7 @@ describe('useCreateProject: оптимистичная вставка журна
     ).toBe('Детский сад на 340 мест');
   });
 
-  it('журнал с чужим фильтром временную строку не получает', async () => {
+  it('журнал с чужим фильтром созданный проект не получает', async () => {
     server.use(
       http.post('/api/v1/projects', () =>
         HttpResponse.json(detail({ id: '10000000-0000-4000-8000-0000000000f2' })),
@@ -237,7 +222,7 @@ describe('useCreateProject: оптимистичная вставка журна
     expect(journal.pages[0]!.items.map((row) => row.id)).toEqual([existing.id]);
   });
 
-  it('ошибка — откат снапшота журнала', async () => {
+  it('при ошибке 422 журнал не трогается и дублирующий тост не показывается', async () => {
     server.use(
       http.post('/api/v1/projects', () =>
         HttpResponse.json({ code: 'VALIDATION_FAILED', message: 'nope' }, { status: 422 }),

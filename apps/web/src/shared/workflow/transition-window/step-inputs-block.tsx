@@ -1,5 +1,5 @@
-import type { CustomFieldValue, StepInputDescriptor, StepTaskInput } from '@nodus/contracts';
-import { isCustomFieldValueFilled, ui } from '@nodus/contracts';
+import type { StepInputDescriptor } from '@nodus/contracts';
+import { ui } from '@nodus/contracts';
 import { Checkbox } from '@nodus/ui/components/checkbox';
 import { cn } from '@nodus/ui/lib/utils';
 import { FileStack } from 'lucide-react';
@@ -7,81 +7,28 @@ import { FileStack } from 'lucide-react';
 import { TaskCreateStructure, useTaskCreateStructure } from '../../tasks/task-create-structure.js';
 import { PeopleField } from '../../ui/people-field.js';
 import {
-  isRegistryFormComplete,
-  StepRegistryForm,
-  stepRegistryValue,
-} from './step-registry-form.js';
-import { StepRowsInput, filledRows, type StepRow } from './step-rows-input.js';
-import { isStepTaskFormComplete, StepTaskForm, stepTaskValue } from './step-task-form.js';
+  assigneeOf,
+  SINGLE_STEP_KEY,
+  type StepInputsValue,
+  type StepInputValue,
+} from './step-inputs.helpers.js';
+import { StepRegistryForm } from './step-registry-form.js';
+import { StepRowsInput } from './step-rows-input.js';
+import { StepTaskForm } from './step-task-form.js';
 
-/** Ввод окна по шагу: `TransitionFormInput.steps[stepId]`. Исполнитель —
- *  у каждой создаваемой задачи свой: ключ — отмеченное значение, у одиночной
- *  задачи — `''`. Не задан — по правилу шаблона (умолчание дескриптора). */
-export interface StepInputValue {
-  picks?: string[];
-  assignees?: Readonly<Record<string, string>>;
-  nodeId?: string;
-  /** Форма создаваемой задачи (#463): введённое поверх значений шаблона. */
-  task?: StepTaskInput;
-  /** Строки поручений (#463, режим «строки в окне»). */
-  rows?: StepRow[];
-  /** Поля формы строки реестра (`add_registry_row` с `form: true`, #557). */
-  registryFields?: Record<string, CustomFieldValue>;
-}
-export type StepInputsValue = Readonly<Record<string, StepInputValue>>;
-
-const SINGLE = '';
-
-/** Исполнитель задачи: выбранный в окне, иначе — умолчание правила. */
-function assigneeOf(
-  input: StepInputValue,
-  key: string,
-  fallback: StepInputDescriptor['defaultAssignee'],
-): string | null {
-  return input.assignees?.[key] ?? fallback?.id ?? null;
-}
-
-/** Заполнено ли всё, что спрашивает окно (иначе «Применить» недоступна):
- *  у каждой задачи, которую создаст шаг, должен быть исполнитель. */
-export function stepInputsComplete(
-  descriptors: readonly StepInputDescriptor[],
-  value: StepInputsValue,
-): boolean {
-  return descriptors.every((descriptor) => {
-    const input = value[descriptor.stepId] ?? {};
-    if (descriptor.folder && !input.nodeId) return false;
-    if (descriptor.registryForm) {
-      return isRegistryFormComplete(descriptor.registryForm, input.registryFields);
-    }
-    if (descriptor.form) {
-      return isStepTaskFormComplete(
-        descriptor.form,
-        input.task,
-        descriptor.assignee === 'required',
-      );
-    }
-    if (descriptor.rows) return filledRows(input.rows).length > 0;
-    if (descriptor.picks) {
-      const picked = new Set(input.picks ?? []);
-      if (picked.size === 0) return false;
-      if (descriptor.assignee === null) return true;
-      return descriptor.picks
-        .filter((option) => picked.has(option.value))
-        .every((option) => assigneeOf(input, option.value, option.assignee) !== null);
-    }
-    return (
-      descriptor.assignee === null || assigneeOf(input, SINGLE, descriptor.defaultAssignee) !== null
-    );
-  });
-}
+export {
+  initStepInputs,
+  stepInputsBody,
+  stepInputsComplete,
+  useStepInputsState,
+  type StepInputsValue,
+  type StepInputValue,
+} from './step-inputs.helpers.js';
 
 /**
- * Окно дозаполнения (#436): «Следующая задача: <шаблон>». Галочки «Кому
- * выдать» — по задаче на каждую; у каждой отмеченной строки — СВОЙ
- * исполнитель (руководитель отмеченного подразделения, отмеченный сотрудник
- * или выбранный здесь), заменить можно, если шаблон это разрешает.
- * Выданное и незакрытое — «уже выдано», недоступно. Папку «из окна»
- * выбирают тем же деревом, что в окне создания задачи.
+ * Окно дозаполнения (#436, #38 п.8): «Следующая задача: <шаблон>».
+ * Галочки «Кому выдать» (папки областей, подразделения, поле) или выбор
+ * сотрудников (`pickPeople`); у каждой отмеченной строки — свой исполнитель.
  */
 export function StepInputsBlock({
   descriptors,
@@ -116,13 +63,10 @@ export function StepInputsBlock({
             aria-label={`${w.title}: ${descriptor.templateName}`}
             className={cn(
               'flex min-w-0 flex-col gap-2',
-              // Форма создания — поля окна как есть, без вложенной подложки.
               !(descriptor.form || descriptor.rows || descriptor.registryForm) &&
                 'rounded-xl bg-muted/50 p-3',
             )}
           >
-            {/* Форма и строки создания (#463, #557): окно само называется действием —
-                служебная шапка «Следующая задача: …» там лишняя. */}
             {descriptor.form || descriptor.rows || descriptor.registryForm ? null : (
               <p className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium">
                 <FileStack className="size-4 shrink-0 text-muted-foreground" aria-hidden />
@@ -151,6 +95,37 @@ export function StepInputsBlock({
                 disabled={disabled}
                 onChange={(task) => patch(descriptor.stepId, { task })}
               />
+            ) : descriptor.pickPeople ? (
+              <div className="flex min-w-0 flex-col gap-2">
+                <div className="flex min-w-0 items-center justify-between gap-2">
+                  <span className="text-xs text-muted-foreground">{w.picks}</span>
+                  <div className="w-60 max-w-[60%] min-w-0 shrink-0">
+                    <PeopleField
+                      selectedIds={input.picks ?? []}
+                      placeholder={w.assigneeMissing}
+                      ariaLabel={`${w.picks}: ${descriptor.templateName}`}
+                      disabled={disabled}
+                      onToggle={(userId) => {
+                        const set = new Set(input.picks ?? []);
+                        if (set.has(userId)) set.delete(userId);
+                        else set.add(userId);
+                        patch(descriptor.stepId, { picks: [...set] });
+                      }}
+                    />
+                  </div>
+                </div>
+                {asks ? (
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <span className="text-xs text-muted-foreground">{w.assignee}</span>
+                    <AssigneeInput
+                      userId={assigneeOf(input, SINGLE_STEP_KEY, descriptor.defaultAssignee)}
+                      label={w.assignee}
+                      disabled={disabled}
+                      onChange={(userId) => setAssignee(descriptor.stepId, SINGLE_STEP_KEY, userId)}
+                    />
+                  </div>
+                ) : null}
+              </div>
             ) : descriptor.picks ? (
               <fieldset className="flex min-w-0 flex-col gap-1">
                 <legend className="mb-1 flex w-full justify-between text-xs text-muted-foreground">
@@ -207,10 +182,10 @@ export function StepInputsBlock({
               <div className="flex min-w-0 items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">{w.assignee}</span>
                 <AssigneeInput
-                  userId={assigneeOf(input, SINGLE, descriptor.defaultAssignee)}
+                  userId={assigneeOf(input, SINGLE_STEP_KEY, descriptor.defaultAssignee)}
                   label={w.assignee}
                   disabled={disabled}
-                  onChange={(userId) => setAssignee(descriptor.stepId, SINGLE, userId)}
+                  onChange={(userId) => setAssignee(descriptor.stepId, SINGLE_STEP_KEY, userId)}
                 />
               </div>
             ) : null}
@@ -271,58 +246,4 @@ function FolderInput({
       <TaskCreateStructure structure={structure} value={value} onChange={onChange} />
     </div>
   );
-}
-
-/** Тело `form.steps` (#463): у шага с формой задачи уходят значения шаблона
- *  с правками человека — нетронутая форма тоже создаёт задачу по шаблону. */
-export function stepInputsBody(
-  descriptors: readonly StepInputDescriptor[],
-  value: StepInputsValue,
-): StepInputsValue {
-  const out: Record<string, StepInputValue> = { ...value };
-  for (const descriptor of descriptors) {
-    if (descriptor.registryForm) {
-      const merged = stepRegistryValue(
-        descriptor.registryForm,
-        value[descriptor.stepId]?.registryFields,
-      );
-      const cleaned = Object.fromEntries(
-        Object.entries(merged).filter(([, v]) => isCustomFieldValueFilled(v)),
-      ) as Record<string, CustomFieldValue>;
-      out[descriptor.stepId] = { ...value[descriptor.stepId], registryFields: cleaned };
-      continue;
-    }
-    if (descriptor.rows) {
-      out[descriptor.stepId] = {
-        ...value[descriptor.stepId],
-        rows: filledRows(value[descriptor.stepId]?.rows),
-      };
-      continue;
-    }
-    if (!descriptor.form) continue;
-    const input = value[descriptor.stepId] ?? {};
-    const task = stepTaskValue(descriptor.form, input.task);
-    out[descriptor.stepId] = { ...input, task: cleanTask(task) };
-  }
-  return out;
-}
-
-/** Пустые строки и списки не отправляются: схема ввода их не принимает. */
-function cleanTask(task: StepTaskInput): StepTaskInput {
-  const entries = Object.entries(task)
-    .map(([k, v]) => {
-      if (k === 'customFields' && v && typeof v === 'object' && !Array.isArray(v)) {
-        const cleaned = Object.fromEntries(
-          Object.entries(v as Record<string, CustomFieldValue>).filter(([, val]) =>
-            isCustomFieldValueFilled(val),
-          ),
-        );
-        return [k, Object.keys(cleaned).length > 0 ? cleaned : undefined] as const;
-      }
-      return [k, v] as const;
-    })
-    .filter(([, v]) =>
-      Array.isArray(v) ? v.length > 0 : typeof v === 'string' ? v.trim().length > 0 : v != null,
-    );
-  return Object.fromEntries(entries) as StepTaskInput;
 }

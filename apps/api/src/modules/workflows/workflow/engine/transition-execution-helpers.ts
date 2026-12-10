@@ -106,9 +106,14 @@ export function assertFormAllowed(
   t: TransitionDef,
   form: TransitionFormInput | undefined,
   automation = false,
+  extraAllowedStepIds?: ReadonlySet<string>,
 ): void {
   const { sections } = windowOf(t.form, t.rules);
-  const checked = checkFormInput(sections, form ?? {}, interactiveWorkflowStepIds(t.rules.steps));
+  const allowed = interactiveWorkflowStepIds(t.rules.steps);
+  if (extraAllowedStepIds) {
+    for (const id of extraAllowedStepIds) allowed.add(id);
+  }
+  const checked = checkFormInput(sections, form ?? {}, allowed);
   const missing = checked.missing;
   // Автоматический шаг перевода (#557) может записывать системный итог (`result`)
   // и комментарий (`comment`) даже на служебном переходе без включённого окна.
@@ -131,10 +136,11 @@ export function pickTransition(
   choice: TransitionChoice,
   form: TransitionFormInput | undefined,
   automation = false,
+  extraAllowedStepIds?: ReadonlySet<string>,
 ): TransitionDef {
   if ('transitionId' in choice) {
     const picked = candidates[0]!;
-    assertFormAllowed(picked, form, automation);
+    assertFormAllowed(picked, form, automation, extraAllowedStepIds);
     return picked;
   }
   const ordered = [...candidates].sort(
@@ -150,7 +156,9 @@ export function pickTransition(
       { transitionId: picked.id, missing, unexpected: [] },
     );
   }
-  if (form && Object.keys(form).length > 0) assertFormAllowed(picked, form, automation);
+  if (form && Object.keys(form).length > 0) {
+    assertFormAllowed(picked, form, automation, extraAllowedStepIds);
+  }
   return picked;
 }
 

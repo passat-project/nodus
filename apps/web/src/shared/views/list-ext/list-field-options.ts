@@ -1,5 +1,15 @@
-import type { CustomFieldDefinition, FolderIndicatorDef, ListEntity } from '@nodus/contracts';
-import { indicatorFieldKey, listSystemFieldLabel } from '@nodus/contracts';
+import type {
+  CustomFieldDefinition,
+  FolderIndicatorDef,
+  ListEntity,
+  NodeKind,
+} from '@nodus/contracts';
+import {
+  ancestorFieldKey,
+  indicatorFieldKey,
+  listSystemFieldLabel,
+  listsStrings,
+} from '@nodus/contracts';
 
 import { GROUPABLE_SYSTEM_FIELDS } from './list-ext-query.js';
 
@@ -10,18 +20,29 @@ export interface ListFieldOption {
 }
 
 /**
- * Поля группировки панели (#435, #865): системные, чьё значение есть в DTO строк
- * (GROUPABLE_SYSTEM_FIELDS), атрибуты места и показатели типов папок (`ind.*`).
+ * Поля группировки панели (#435, #865, #469): системные, чьё значение есть в DTO строк
+ * (GROUPABLE_SYSTEM_FIELDS), ближайшие родительские папки (`ancestor.<kindId>`),
+ * показатели типов папок (`ind.*`) и атрибуты места.
  */
 export function groupFieldOptions(
   entity: ListEntity,
   definitions: readonly CustomFieldDefinition[] | undefined,
   indicators?: readonly FolderIndicatorDef[],
+  nodeKinds?: readonly Pick<NodeKind, 'id' | 'name' | 'archivedAt'>[],
 ): ListFieldOption[] {
   const system = GROUPABLE_SYSTEM_FIELDS[entity].map((field) => ({
     value: field,
     label: listSystemFieldLabel(entity, field),
   }));
+  const ancestorOptions: ListFieldOption[] =
+    entity === 'folder'
+      ? (nodeKinds ?? [])
+          .filter((k) => k.archivedAt === null)
+          .map<ListFieldOption>((k) => ({
+            value: ancestorFieldKey(k.id),
+            label: `${listsStrings.panel.ancestorFieldPrefix}${k.name}`,
+          }))
+      : [];
   const attributes = (definitions ?? [])
     .map<ListFieldOption>((definition) => ({
       value: `cf.${definition.id}`,
@@ -34,7 +55,17 @@ export function groupFieldOptions(
           .map<ListFieldOption>((ind) => ({ value: indicatorFieldKey(ind.id), label: ind.name }))
           .filter((option, index, all) => all.findIndex((o) => o.value === option.value) === index)
       : [];
-  return [...system, ...indOptions, ...attributes];
+  return [...ancestorOptions, ...system, ...indOptions, ...attributes];
+}
+
+/** Поля для итога «Заполнено» (`fn: 'filled'`, #469): показатели, предки, атрибуты и системные. */
+export function filledFieldOptions(
+  entity: ListEntity,
+  definitions: readonly CustomFieldDefinition[] | undefined,
+  indicators?: readonly FolderIndicatorDef[],
+  nodeKinds?: readonly Pick<NodeKind, 'id' | 'name' | 'archivedAt'>[],
+): ListFieldOption[] {
+  return groupFieldOptions(entity, definitions, indicators, nodeKinds);
 }
 
 /** Поля числовых итогов: системные, числовые атрибуты и числовые сводки папок (#865). */

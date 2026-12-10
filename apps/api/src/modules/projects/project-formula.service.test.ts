@@ -56,6 +56,7 @@ function make(options: { tree?: ReturnType<typeof node>[]; tasks?: string[] } = 
     writeNode: vi.fn(async () => true),
     lockProject: vi.fn(async () => ({ id: PROJECT, visibility: 'open', status: 'active' })),
     lockNode: vi.fn(async () => void 0),
+    assertNodeFieldFormulaAllowed: vi.fn(async () => void 0),
   };
   const participants = { rowsOfProject: vi.fn(async () => [{ userId: 'u-participant' }]) };
   const eventBus = { emit: vi.fn(async () => void 0) };

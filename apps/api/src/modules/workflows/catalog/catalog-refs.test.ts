@@ -90,7 +90,13 @@ describe('ссылки каталога по кодам (#463)', () => {
 
   it('неразобранная ссылка и лишний код — ошибки, а не тихий пропуск', async () => {
     await expect(resolveCatalogRefs('@stage:', refs)).rejects.toThrow(/ссылка не разобрана/);
-    await expect(resolveCatalogRefs('@stage:on_resolution/x', refs)).rejects.toThrow(/лишний код/);
+    await expect(resolveCatalogRefs('@type:task/x', refs)).rejects.toThrow(/лишний код/);
     await expect(resolveCatalogRefs('@template:task', refs)).rejects.toThrow(/нужен код типа/);
+    await expect(resolveCatalogRefs('@action:task.kit', refs)).rejects.toThrow(
+      /нужен код маршрута/,
+    );
+    await expect(resolveCatalogRefs('@dict_item:set-mark', refs)).rejects.toThrow(
+      /нужен код справочника/,
+    );
   });
 });

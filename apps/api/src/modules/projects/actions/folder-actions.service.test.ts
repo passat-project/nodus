@@ -35,7 +35,6 @@ function makeKind(overrides: Partial<FolderActionDef> = {}): NodeKind {
     color: 'blue',
     archivedAt: null,
     form: { fields: [] },
-    capabilities: [],
     indicators: [],
     actions: [
       {

@@ -1399,6 +1399,9 @@ model WorkflowStage {
   resultIssued   Boolean   @default(false) @map("result_issued")
   /// Поля «только чтение» на этой стадии (#557, ADR-0037 п.4): список ключей полей (`deadline`, `cf.<uuid>`, ...).
   readOnlyFields Json      @default("[]") @map("read_only_fields")
+  /// Ссылка на исходную стадию типа проекта у копии маршрута проекта (ADR-0065 п.9):
+  /// список проектов фильтрует и группирует проекты одного типа по этой связи.
+  sourceStageId  String?   @map("source_stage_id") @db.Uuid
   /// Начальная стадия маршрута (новые задачи без колонки).
   isInitial      Boolean   @default(false) @map("is_initial")
   archivedAt  DateTime? @map("archived_at") @db.Timestamptz()
@@ -1413,6 +1416,7 @@ model WorkflowStage {
 
   @@unique([workflowId, code])
   @@index([workflowId, sortOrder])
+  @@index([sourceStageId])
   @@map("workflow_stages")
 }
 
@@ -1732,7 +1736,7 @@ model RecordOrigin {
   sourceKind String   @map("source_kind")
   /// Запись-источник: plain UUID без FK (живёт в своём модуле, I3).
   sourceId   String   @map("source_id") @db.Uuid
-  /// button | rule — что именно создало задачу (кнопка или правило).
+  /// button | rule | scheme — что именно создало задачу (кнопка, правило или схема проекта).
   ownerKind  String   @map("owner_kind")
   /// Id кнопки перехода/действия или правила.
   ownerId    String   @map("owner_id")
@@ -2127,21 +2131,21 @@ model ProjectType {
   name            String    @unique
   /// Маршрут типа проекта в движке «Процессы» (`workflows.id`, `kind = 'project'`, plain UUID, I3).
   workflowId      String    @map("workflow_id") @db.Uuid
-  /// ЗАМОРОЖЕНА (#631 Р9): бывшая политика «Шифра», значение перенесено в
-  /// слот формы `form`; колонка не читается кодом, удаляется отдельным chore.
-  codeField       String    @default("optional") @map("code_field")
-  /// Форма типа (Р10 #631): слоты атрибутов {fields:[{fieldId, state}]} —
-  /// зеркало формы вида папки; посев миграции переносит code_field сюда.
+  /// Форма типа (Р10 #631, #468): слоты атрибутов, страницы, ширина окна и элемент состава.
   form            Json?
   /// Значок и цвет плитки типа (#556, вердикт владельца 02.11) — ключи закрытых
   /// реестров contracts (processTypeIconSchema, projectColorSchema).
   icon            String    @default("file-text")
   color           String    @default("blue")
-  /// Допустимые виды папок типа (#556): null — все виды справочника,
-  /// массив — только перечисленные (id строк node_kinds, ≤50 — контракт).
-  /// Снятый с типа вид живёт у уже созданных папок; создание/смена вида
-  /// вне списка — 422 PROJECT_NODE_KIND_NOT_ALLOWED.
+  /// Допустимые виды папок типа (#556): null — все виды справочника (свободный порядок).
+  /// Когда собрано `folderTreeJson`, синхронизируется с множеством видов из дерева (#468).
   kindIds         Json?     @map("kind_ids")
+  /// Дерево папок типа проекта (#468, ADR-0065 п.1-2): null — дерево не собрано.
+  folderTreeJson  Json?     @map("folder_tree_json")
+  /// Именованные роли типа проекта (#38, ADR-0065 п.10): атрибуты `user` и их источники по умолчанию.
+  rolesJson       Json      @default("[]") @map("roles_json")
+  /// Схема работ типа проекта (#38, ADR-0065 п.4-8): области папок, карточки работ, связи и вехи.
+  schemeJson      Json      @default("{}") @map("scheme_json")
   /// Закреплённые типом проекта вкладки карточки (#637, ADR-0037 п.10).
   defaultTabsJson Json      @default("[]") @map("default_tabs_json")
   /// Правился руками (редактор): бутстрап «засев один раз» не перезаписывает (#856).
@@ -2214,8 +2218,12 @@ model Project {
   startedAt    DateTime? @map("started_at") @db.Date
   endsAt       DateTime? @map("ends_at") @db.Date
   /// Кастомные атрибуты области `project` (ADR-0029); GIN — в миграции.
-  customFields Json      @default("{}") @map("custom_fields")
-  creatorId    String    @map("creator_id") @db.Uuid
+  customFields   Json      @default("{}") @map("custom_fields")
+  /// Своя копия дерева папок проекта на момент создания (#468, #38, ADR-0065 п.9).
+  folderTreeJson Json?     @map("folder_tree_json")
+  /// Своя копия схемы работ проекта (#38, ADR-0065 п.9): правится в идущем проекте с причиной.
+  schemeJson     Json      @default("{}") @map("scheme_json")
+  creatorId      String    @map("creator_id") @db.Uuid
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
@@ -2283,9 +2291,9 @@ model NodeKind {
   icon            String
   /// Тон ярлыка (projectColorSchema).
   color           String
-  /// Конфигурация вида (#556, Р2; ревизия #631):
-  /// {form:{fields:[{fieldId,state}]}, capabilities:[…]}. Закрытая zod-схема,
-  /// толерантное чтение (normalizeNodeKindConfig); `{}` — умолчания.
+  /// Конфигурация вида (#556, Р2; ревизия #631, #865, #469):
+  /// {form:{fields:[{fieldId,state}]}, indicators:[…], actions:[…], titleFormula}.
+  /// Закрытая zod-схема, толерантное чтение (normalizeNodeKindConfig); `{}` — умолчания.
   /// Слот задаёт видимость; привязка «атрибут × вид» — `field_bindings`.
   config          Json      @default("{}")
   /// Правился руками в редакторе: повторный посев не перезаписывает (ADR-0021).
@@ -2313,6 +2321,8 @@ model ProjectNode {
   projectId    String   @map("project_id") @db.Uuid
   parentId     String?  @map("parent_id") @db.Uuid
   kindId       String   @map("kind_id") @db.Uuid
+  /// Узел дерева папок проекта, по которому создана эта папка (#468, ADR-0065 п.1); null для старых/свободных папок.
+  treeNodeId   String?  @map("tree_node_id")
   name         String
   code         String?
   order        String
@@ -2333,6 +2343,7 @@ model ProjectNode {
 
   @@index([projectId, parentId])
   @@index([projectId, order])
+  @@index([projectId, treeNodeId])
   @@index([kindId])
   @@index([customFields(ops: JsonbPathOps)], type: Gin, map: "project_nodes_custom_fields_gin")
   @@index([indicatorValues(ops: JsonbPathOps)], type: Gin, map: "project_nodes_indicator_values_gin")

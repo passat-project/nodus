@@ -148,6 +148,7 @@ export function useStructureModel(projectId: string) {
     commitOrder,
     tasks,
     nodes,
+    folderTree: structure?.folderTree ?? null,
     kinds,
     kindById,
     customFieldRefs,

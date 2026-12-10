@@ -2,12 +2,13 @@ import { z } from 'zod';
 
 import { customFieldKeySchema } from '../custom-fields/custom-field-key.js';
 import { customFieldValueSchema } from '../custom-fields/custom-field-values.js';
+import { ancestorFieldKeySchema } from '../projects/ancestor-field-key.js';
 import { indicatorFieldKeySchema } from '../projects/indicator-field-key.js';
 import {
   formulaRelationDirectionSchema,
   formulaRelationKindSchema,
 } from '../custom-fields/formula.js';
-import { projectRoleSchema } from '../projects/project.schemas.js';
+import { projectRoleSchema } from '../projects/project-primitives.schemas.js';
 import type { ProcessCategory } from './process-type.schemas.js';
 import { stageOutcomeSchema, taskSystemStateSchema } from './workflow-primitives.schemas.js';
 
@@ -142,14 +143,22 @@ export const conditionFieldOpSchema = z.enum([
 ]);
 export type ConditionFieldOp = z.infer<typeof conditionFieldOpSchema>;
 
+/** Максимальное число типов в предикате `type_in` (единый лимит для схемы и UI). */
+export const CONDITION_TYPE_IN_MAX = 20;
+
 /** Условие по одной записи выборки. */
 export const conditionPredicateSchema = z.discriminatedUnion('kind', [
   /** Запись этого типа. */
   z.object({ kind: z.literal('type_is'), typeId: z.uuid() }),
-  /** Значение поля записи (атрибут `cf.<uuid>` или показатель папки `ind.<uuid>`). `value: null` — «пусто». */
+  /** Запись одного из указанных типов (для списков и проверок по нескольким типам). */
+  z.object({
+    kind: z.literal('type_in'),
+    typeIds: z.array(z.uuid()).min(1).max(CONDITION_TYPE_IN_MAX),
+  }),
+  /** Значение поля записи (атрибут `cf.<uuid>`, показатель папки `ind.<uuid>` или предок `ancestor.<kindId>`). */
   z.object({
     kind: z.literal('field'),
-    field: z.union([customFieldKeySchema, indicatorFieldKeySchema]),
+    field: z.union([customFieldKeySchema, indicatorFieldKeySchema, ancestorFieldKeySchema]),
     op: conditionFieldOpSchema,
     value: customFieldValueSchema.nullable().optional(),
   }),

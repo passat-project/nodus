@@ -53,7 +53,15 @@ export type WorkflowDraftAction = z.infer<typeof workflowDraftActionSchema>;
  * статусе, после чего гейт `result_present` следующего перехода проходит сам,
  * без работы по задаче. Поэтому действию доступны только эти три раздела.
  */
-export const ACTION_FORM_SECTION_KINDS = ['fields', 'time', 'comment'] as const;
+export const ACTION_FORM_SECTION_KINDS = [
+  'fields',
+  'time',
+  'comment',
+  'project_composition',
+  'folder_tree_preview',
+  'starter_works',
+  'page_break',
+] as const;
 export type ActionFormSectionKind = (typeof ACTION_FORM_SECTION_KINDS)[number];
 
 export function isActionFormSectionKind(kind: string): kind is ActionFormSectionKind {

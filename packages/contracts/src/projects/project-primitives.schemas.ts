@@ -32,6 +32,12 @@ export type ProjectMembershipKind = z.infer<typeof projectMembershipKindSchema>;
 export const projectObserverKindSchema = z.enum(['invited', 'creator', 'joined']);
 export type ProjectObserverKind = z.infer<typeof projectObserverKindSchema>;
 
+/** Бизнес-роль сотрудника в проекте (не источник `ProjectParticipant.source`):
+ *  `participant` объединяет `task` и `member`. Один словарь на журнал проектов,
+ *  фильтры, схемы проектов и источники решающих (#433, #38). */
+export const projectRoleSchema = z.enum(['manager', 'assistant', 'participant', 'observer']);
+export type ProjectRole = z.infer<typeof projectRoleSchema>;
+
 /** Короткая ссылка на проект (задачи, письма, канал). */
 export const projectRefSchema = z.object({
   id: z.uuid(),

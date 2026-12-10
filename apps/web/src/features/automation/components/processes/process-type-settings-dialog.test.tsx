@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NodeKind, ProcessType } from '@nodus/contracts';
 import { normalizeTypeConfig, ui } from '@nodus/contracts';
+
+vi.mock('../../../../shared/api-client.js', () => ({
+  api: vi.fn(async () => ({ projectTypes: [], projects: [] })),
+}));
 
 vi.mock('../editor/panel/type-settings-access.js', () => ({
   TypeAccessSection: (props: { type: ProcessType; readOnly: boolean }) => (
@@ -64,7 +68,6 @@ const KIND = (id: string, name: string, archived = false) =>
     color: 'blue',
     archivedAt: archived ? '2026-11-01T00:00:00.000Z' : null,
     form: { fields: [] },
-    capabilities: [],
   }) as unknown as NodeKind;
 
 const TYPE = (patch: Partial<ProcessType> = {}) =>
@@ -273,12 +276,16 @@ describe('раздел «Место создания» (#857, ревизия UI 
 });
 
 describe('окно настроек типа процесса — жизненный цикл', () => {
-  it('архивация закрывает окно и просит хост снять карточку типа', () => {
+  it('архивация закрывает окно и просит хост снять карточку типа', async () => {
     const { onClose, onArchived } = setup();
     fireEvent.click(screen.getByRole('button', { name: ui.common.typeSettings.archive }));
+    const confirmBtn = screen.getByRole<HTMLButtonElement>('button', {
+      name: ui.projectScheme.scheme.archiveWithUsageConfirmAction,
+    });
+    await waitFor(() => expect(confirmBtn.disabled).toBe(false));
+    fireEvent.click(confirmBtn);
     const [id, options] = api.archive.mock.calls[0] as [string, { onSuccess: () => void }];
     expect(id).toBe('t1');
-    // Мутация дошла до сервера и вызвала onSuccess.
     act(() => options.onSuccess());
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onArchived).toHaveBeenCalledTimes(1);

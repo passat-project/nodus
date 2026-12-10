@@ -136,6 +136,8 @@ export const workflowRuleRunReasonSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('disabled') }),
   /** Шаг упал — те же детали, что у отказа шага кнопки. */
   z.object({ kind: z.literal('step'), details: z.record(z.string(), z.unknown()) }),
+  /** Пояснение движка схемы проекта (ошибка или причина пропуска). */
+  z.object({ kind: z.literal('scheme'), detail: z.string().max(500) }),
   z.object({ kind: z.literal('error'), message: z.string().max(500) }),
 ]);
 export type WorkflowRuleRunReason = z.infer<typeof workflowRuleRunReasonSchema>;

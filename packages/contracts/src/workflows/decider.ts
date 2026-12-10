@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { customFieldIdOfKey, customFieldKeySchema } from '../custom-fields/custom-field-key.js';
-import { projectRoleSchema, type ProjectRole } from '../projects/project.schemas.js';
+import { projectRoleSchema, type ProjectRole } from '../projects/project-primitives.schemas.js';
 
 /**
  * Источники решающих (#433, ADR-0025 §3-4): человек вне задачи, который видит
@@ -26,8 +26,10 @@ export const deciderSourceSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('employees'), userIds: z.array(z.uuid()).max(50) }),
   /** Поле «Сотрудник»/«Сотрудники» задачи (`cf.<uuid>`). */
   z.object({ kind: z.literal('field'), field: customFieldKeySchema }),
-  /** Роль актора в проекте задачи (каталог ролей отменён, ADR-0030). */
+  /** Роль актора в проекте задачи (встроенные роли, ADR-0030). */
   z.object({ kind: z.literal('project_role'), role: projectRoleSchema }),
+  /** Именованная роль типа проекта — атрибут проекта типа «Сотрудник» (#38 п.13, ADR-0065 п.10). */
+  z.object({ kind: z.literal('project_type_role'), fieldId: z.uuid() }),
 ]);
 export type DeciderSource = z.infer<typeof deciderSourceSchema>;
 
@@ -50,6 +52,8 @@ export interface WorkflowDeciderFacts {
   /** Все роли актора в проекте задачи (participant объединяет task|member;
    *  менеджер с дополнительной строкой `task` остаётся и participant). */
   projectRoles: ReadonlySet<ProjectRole>;
+  /** Именованные роли типа проекта (`fieldId` атрибутов `user`), которые держит актор (#38 п.13). */
+  projectTypeRoleFieldIds?: ReadonlySet<string>;
   /** Значения user-полей задачи: id определения → id сотрудников. */
   fieldUserIds: Readonly<Record<string, readonly string[]>>;
   /** id определений типа `user`/`users` — только они годятся в источник «поле». */
@@ -76,5 +80,7 @@ export function matchesDecider(source: DeciderSource, facts: WorkflowDeciderFact
     }
     case 'project_role':
       return facts.projectRoles.has(source.role);
+    case 'project_type_role':
+      return facts.projectTypeRoleFieldIds?.has(source.fieldId) ?? false;
   }
 }

@@ -36,7 +36,8 @@
 `workflows-ports.module.ts` — единственная допустимая форма межмодульного импорта; доменные сервисы наружу не экспортируются.
 
 - **`WORKFLOW_ENGINE`** (`ports/workflow-engine.port.ts`): `available(tx, id, category, actor)`, `execute(tx, id, category, actor, choice, opts)` и `awaiting(tx, id, category)` — **в транзакции вызывающего**. Порядок `execute` ведёт движок: замок → субъект → условия «кто» → гейты → обход (флаг адаптера + причина) → применение адаптером. `awaiting` (`workflow/engine/awaiting-roles.ts` — `awaitingOf`, #463/#438) вычисляет держателей «Моих действий» / «требует моего действия»: переходы текущего статуса и «из любого» с `intent='action'` (кроме коллективных сборов), действия без смены статуса с `intent='action'`, условия `role_in` (`adapter.peopleOfRoles`) и `decider_in` (`adapter.decidersOf`), пустое условие «кто» при `adapter.defaultActionRole` (для задач `'assignee'`), а также ожидающих отметки сбора (`adapter.pressWaiting`); условия `permission` и `press_participant` держателя не дают. Чужие таблицы движок не пишет.
-- **`PROCESS_CATALOG_READER`** (`ports/process-catalog-reader.port.ts`): `resolveType` (категория/архив/скрытость/**доступ с актором** — #432), `typeById`, `typeRefs(ids, { live })`, `liveStages`, `stagesByIds`, `findLiveStage`, `stagesCatalog({ typeId?, category, viewerId? })`, **`taskVisibilityScope(userId)`** (#437 — наборы `restrictedTypeIds` и `allowedRestrictedTypeIds` для видимости задач и поиска) — гидратация DTO, каталог стадий и проверка доступа к типу.
+- **`PROCESS_CATALOG_READER`** (`ports/process-catalog-reader.port.ts`): `resolveType` (категория/архив/скрытость/**доступ с актором** — #432), `typeById`, `typeRefs(ids, { live })`, `liveStages`, `stagesByIds`, `findLiveStage`, `stagesCatalog({ typeId?, category, viewerId? })`, **`taskVisibilityScope(userId)`** (#437 — наборы `restrictedTypeIds` и `allowedRestrictedTypeIds`), **`nonPublicTaskTypeIds()`**, **`isTypeVisibleFor(typeId, userId)`**, **`taskTypeIdsByStageIds(stageIds)`** (#469 — fail-closed проверка показателей `folder_tasks` и предиката `stage_is`), **`canUseTaskTypeInScheme`** и **`workflowButtonsOf`** (#38) — гидратация DTO, каталог стадий и проверка доступа к типу.
+- **`PROJECT_WORKFLOW_BRIDGE`** (`ports/project-workflow-bridge.port.ts`, #856, #38): создание и копирование маршрута проекта (`ownerId = projectId`, `sourceStageId` на стадиях для фильтров списка), редактор маршрута идущего проекта с защитой пройденных стадий и проверкой прав без `workflow.manage`, журнал сработавших связей схемы (`workflow_rule_runs`).
 - **`ROLE_MEMBERSHIP_READER`** (`core/ports/role-membership.port.ts`, ADR-0034) — эффективные роли с кодом (`effectiveRoles`), по ним считается доступ к типу; привязан в `WorkflowsPortsModule`, чтобы порт каталога не зависел от HTTP-модуля auth.
 
 ## API (`/api/v1/workflows`)
@@ -68,7 +69,7 @@
 
 ## Системный каталог
 
-`catalog/system-catalog.ts` (+ `system-catalog-quick.ts`, `system-catalog-kit.ts`, `system-catalog-kit-rules.ts`, `system-catalog-kit-folder.ts`, `system-catalog-kit-ids.ts`, `system-catalog-letters.ts`, `system-catalog-letters-shared.ts`, `system-catalog-assignment.ts`) — данные, которыми владеет код. `CatalogBootstrap` применяет ревизию, пока сущность не правили руками (`customizedAt IS NULL` и `catalogRevision` меньше текущей): создаёт недостающее, обновляет стадии/переходы по `code` (включая `resultIssued` и `readOnlyFields`), архивирует живые переходы вне каталога, привязывает системные атрибуты (`ensureBindingConfigs`) и засевает системные виды папок через порт `NODE_KIND_CATALOG_SEEDER` («Комплект», ревизия 2, #557). Настроенное не трогается никогда (лог `catalog.skip_customized`). Применённая ревизия — системная публикация: `version++` и `workflow.published` (пересчёт групп — тем же фоновым заданием). Каталог описывает задачи (`system-catalog*.ts`, ревизия стандартных 8, ревизия «Разработка комплекта»/«Изменение» 3 — #557) и письма (`system-catalog-letters.ts`, ревизия 11 — #463). Поддерживаются плейсхолдеры `@stage:`, `@transition:`, `@template:`, `@type:`, `@field_number:<uuid>`.
+`catalog/system-catalog.ts` (+ `system-catalog-quick.ts`, `system-catalog-kit.ts`, `system-catalog-kit-rules.ts`, `system-catalog-kit-folder.ts`, `system-catalog-kit-ids.ts`, `system-catalog-letters.ts`, `system-catalog-letters-shared.ts`, `system-catalog-assignment.ts`, `system-catalog-assignments.ts`, `system-catalog-assignments-ids.ts`, `system-catalog-contract.ts`, `system-catalog-contract-scheme.ts`) — данные, которыми владеет код. `CatalogBootstrap` применяет ревизию, пока сущность не правили руками (`customizedAt IS NULL` и `catalogRevision` меньше текущей): создаёт недостающее, обновляет стадии/переходы по `code` (включая `resultIssued` и `readOnlyFields`), архивирует живые переходы вне каталога, привязывает системные атрибуты (`ensureBindingConfigs`) и засевает через порты системные виды папок (`NODE_KIND_CATALOG_SEEDER` — «Комплект», ревизия 2, #557), тип проекта «Договор» с деревом папок, формой, ролями, схемой работ и патчем маршрута (`PROJECT_TYPE_CATALOG_SEEDER`, ревизия 3, #468/#38/#638/#469) и закреплённые списки «Сметы» и «Пульс» (`SAVED_VIEW_CATALOG_SEEDER`, #638/#469). Настроенное не трогается никогда (лог `catalog.skip_customized`). Применённая ревизия — системная публикация: `version++` и `workflow.published` (пересчёт групп — тем же фоновым заданием). Каталог описывает задачи (`system-catalog*.ts`, ревизия стандартных 8, ревизия «Разработка комплекта» 4, «Изменение» 3, «Задание смежнику» / «Задание сметчикам» / «Смета» 1 — #557/#638) и письма (`system-catalog-letters.ts`, ревизия 11 — #463). Поддерживаются плейсхолдеры `@stage:`, `@transition:`, `@action:`, `@template:`, `@type:`, `@dict_item:`, `@field_number:<uuid>`.
 
 Содержимое сверх стадий и кнопок — шаблоны задач типа (#436), действия без смены статуса (#633) и правила процесса (#448) — живёт в `catalog-content.ts` (типы), засевается `catalog-seed.ts` в том же порядке: типы → шаблоны типа → маршрут (стадии → кнопки → действия → правила). Ссылки в JSON шагов, условий, проверок и событий адресуются **кодами** каталога и подменяются на id в транзакции бутстрапа (`catalog-refs.ts`): `@stage:<code>` — стадия своего маршрута, `@transition:<code>` или `@transition:<workflowCode>/<code>` — кнопка своя или чужая, `@template:<typeCode>/<templateCode>` — шаблон задачи типа, `@type:<typeCode>` — тип процесса. Неизвестный код — ошибка засева (`CatalogPlaceholderError`), а не ссылка «в никуда». id, которых нет в БД до записи (правила, шаблоны, новые кнопки), детерминированы — uuid v5 от кодов (`catalog-ids.ts`): повторный засев находит ту же строку, «засев один раз» остаётся идемпотентным.
 
@@ -383,7 +384,7 @@ Record<значение | '', userId>`); правило дало пусто (у�
   `hiddenCount` «и ещё N без доступа»), фильтр — та же функция видимости,
   что у списков (порты владельцев `visibleTaskIds`/`visibleLetterIds`/
   `refsFor`).
-- **Предикаты**: `type_is` (живой тип), `field` (операторы eq/ne/gt/gte/lt/
+- **Предикаты**: `type_is` (живой тип), `type_in` (любой из нескольких живых типов, до 20 UUID — используется в сохранённых списках и условиях, например «Сметы» #638), `field` (операторы eq/ne/gt/gte/lt/
   lte/contains/not_contains/in_any/filled/not_filled; совместимость с типом
   атрибута — матрица `CONDITION_FIELD_OPS_BY_TYPE` в contracts), `stage_is`
   (стадия маршрута типа записи), `system_state`, `outcome`, `result_issued`
@@ -412,7 +413,7 @@ Record<значение | '', userId>`); правило дало пусто (у�
   (`workflow-document-condition-check.ts`, факты — `editor/condition-facts.ts`).
 - **Публикация**: чистые проверки `workflow-document-condition-check.ts`
   (субъект вне категории, удалённые тип/стадия/вид папки/атрибут, stage_is
-  без type_is, несовместимый оператор — ошибки; `project_tasks`/
+  без type_is/type_in, несовместимый оператор — ошибки; `project_tasks`/
   `folder_type_tasks` без фильтра — предупреждение `condition_query_unfiltered`);
   АСТ формул-условий проверяет движок формул (`workflow-formula-checks.ts`,
   результат обязан быть bool).
@@ -436,8 +437,19 @@ Record<значение | '', userId>`); правило дало пусто (у�
   пачка `nodeId IN (…)`), единичные выборки (self/project/ref_field)
   потолка не превышают.
 
+## Системный посев «засев один раз» (ADR-0021, #557, #638)
+
+`CatalogBootstrap` при старте идемпотентно сеет типы задач/писем, их маршруты, шаблоны, действия, правила, виды папок (`NODE_KIND_CATALOG_SEEDER`), сохранённые списки (`SAVED_VIEW_CATALOG_SEEDER`), патчи проектных маршрутов и типы проектов с деревом папок, ролями и схемой работ (`PROJECT_TYPE_CATALOG_SEEDER`). Все сидеры работают по ревизии и пропускают сущности с `customized_at IS NOT NULL` (ADR-0021); отсутствующие после ручной настройки плейсхолдеры пропускаются с предупреждением (`skipUnresolved`), не ломая старт приложения.
+
 ## Мост для действий и показателей папок (#865, ADR-0042)
 
 - Порт `FOLDER_WORKFLOW_BRIDGE` (`ports/folder-workflow-bridge.port.ts`, реализация `FolderWorkflowBridgeProvider` в `WorkflowsPortsModule`) связывает модуль проектов с общим вычислителем условий (`predicatePasses`, `ConditionEvaluator`, `overrideAllowed`), дескрипторами шагов (`StepInputs.inputsForHost` для `host.kind === 'node'`) и исполнителем шагов (`StepRunner`) без нарушения границ модулей (I3/I6). В рантайме моста шаг `transition` для действий папки жёстко запрещён (422).
 - Общая выборка (`workflow/conditions/condition-logic.ts`) поддерживает ключи показателей папки `ind.<uuid>` через `ConditionRow.indicatorValues` (единый язык условий для задач, писем, проектов и папок).
 - `GET /workflows/templates` (`TaskTemplatesController.listAll`) отдаёт живые шаблоны живых типов задач пользователям с правом `workflow.manage` или `project.setup.manage` (для настройки шага «Создать задачи» у действий типа папки).
+
+## Экземплярные маршруты проектов, связи «по кнопке» и защита удаления (#38, ADR-0065)
+
+- **Экземплярные `Workflow` проектов** (`owner_id = project.id`, `workflow_stages.source_stage_id`): редактируются строго через `PROJECT_WORKFLOW_BRIDGE.saveProjectInstanceWorkflow` (`ports/project-workflow-instance*.helpers.ts`) с `FOR UPDATE`, проверкой `ownerId === projectId`, `baseVersion`, `serverChecksOf`, `checkWorkflowDocument`, защитой текущей/пройденных стадий, открытых раундов `press` и серверных политик `override` при `!workflow.manage`. Общий редактор маршрутов типов (`WorkflowEditorService`, `WorkflowRulesService`) отсекает экземплярные маршруты (`ownerId !== null` → 404).
+- **Журнал схемы в `workflow_rule_runs`** (`ports/project-workflow-runs.helpers.ts`): детерминированный `schemeEventKeyToUuid`, причина `{ kind: 'scheme', detail }`, выборка сработавших связей `firedSchemeEdgeIds`.
+- **Порт `PROJECT_SCHEME_BUTTONS`** (`core/ports/project-scheme-buttons.port.ts`): лениво разрешается через `ModuleRef` в `StepInputs` и `WorkflowEngine` для связей «по кнопке» схемы проекта после собственных шагов кнопки; `WorkflowEngine.execute` поддерживает `extraOverriddenGates` (для фиксации обхода вехи `scheme_milestone` и `overrideReason`).
+- **Использование типа задачи в схемах** (`GET /workflows/types/:id/usage` в `ProcessTypesController`, `WORKFLOW_MANAGE`): обращается к `PROJECT_READER.taskTypeSchemeUsage`.

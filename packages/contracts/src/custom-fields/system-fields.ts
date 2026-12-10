@@ -7,8 +7,7 @@
  * JSONB и `cf.<uuid>` в маршрутах живут на этих id.
  */
 export const SYSTEM_FIELD_IDS = {
-  /** «Шифр» (type text) — бывшее системное поле `projects.code`; слот формы
-   *  типа проекта сеется из политики `code_field`. */
+  /** «Шифр» (type text) — системный атрибут проекта в форме типа проекта. */
   projectCode: '4b91bbe0-2d81-5ba2-8c51-93beb41da2cf',
   /** «Заказчик» (type counterparty) — бывшее системное поле `projects.client_id`. */
   projectClient: 'd5298cff-e488-514b-b9c8-ecaafd624b26',

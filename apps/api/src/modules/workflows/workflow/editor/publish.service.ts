@@ -360,6 +360,11 @@ export class WorkflowEditorService {
           (sum, move) => sum + (movedCounts[move.fromStageId] ?? 0),
           0,
         ),
+        createdIds: {
+          stages: Object.fromEntries(created.stages),
+          transitions: Object.fromEntries(created.transitions),
+          actions: Object.fromEntries(created.actions),
+        },
       };
     });
   }
@@ -466,8 +471,16 @@ export class WorkflowEditorService {
     for (const { stageId } of plan.stageArchives) await this.writes.archiveStage(tx, stageId, now);
 
     // Действия (#633) — вынесено в publish-actions.ts (лимит размера файла).
-    await applyActionPlan({ writes: this.writes, tx, workflowId, document, plan, stages, now });
-    return { stages, transitions, resolve };
+    const actions = await applyActionPlan({
+      writes: this.writes,
+      tx,
+      workflowId,
+      document,
+      plan,
+      stages,
+      now,
+    });
+    return { stages, transitions, actions, resolve };
   }
 
   /** Типы-владельцы маршрута: для проектов читаем `projectTypes()` через порт (I3),
@@ -484,11 +497,15 @@ export class WorkflowEditorService {
     return this.workflows.typeIdsOf(workflowId, tx);
   }
 
-  /** Редактору доступны только маршруты типов — allow-list `task | letter | project`:
-   *  личные доски «Моего плана» и шаблон — 404 (security #378, #856). */
+  /** Редактору доступны только маршруты типов (`ownerId IS NULL`) — allow-list `task | letter | project`:
+   *  личные доски «Моего плана», шаблон и экземплярные копии маршрутов проектов — 404 (security #378, #856, #38). */
   private async findTypeWorkflow(workflowId: string, tx?: TransactionClient) {
     const workflow = await this.workflows.findMeta(workflowId, tx);
-    if (!workflow || !['task', 'letter', 'project'].includes(workflow.kind)) {
+    if (
+      !workflow ||
+      workflow.ownerId !== null ||
+      !['task', 'letter', 'project'].includes(workflow.kind)
+    ) {
       throw DomainException.notFound('Workflow not found');
     }
     return workflow;

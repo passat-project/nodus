@@ -144,6 +144,15 @@ export class TaskDeciderRecipients {
         // Уволенный участник не держит ожидание (вакансия = «никого живого»).
         return this.profiles.filterActiveUserIds(ids, tx);
       }
+      case 'project_type_role': {
+        if (!task.projectId) return [];
+        const userId = await this.projects.resolveTypeRoleUserId?.(
+          task.projectId,
+          source.fieldId,
+          tx,
+        );
+        return userId ? this.profiles.filterActiveUserIds([userId], tx) : [];
+      }
     }
   }
 

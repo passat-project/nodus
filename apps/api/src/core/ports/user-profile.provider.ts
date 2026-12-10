@@ -119,11 +119,16 @@ export class UserProfileProvider implements UserProfileReader {
     return rates;
   }
 
-  /** Идентификаторы активных сотрудников подразделения (`null` = без подразделения, #1201). */
-  async findIdsByDepartment(departmentId: string | null): Promise<string[]> {
-    const rows = await this.prisma.user.findMany({
+  /** Идентификаторы активных сотрудников подразделения (`null` = без подразделения, #1201, #38)
+   *  в алфавитном порядке ФИО (используется для источника роли «присутствующий сотрудник»). */
+  async findIdsByDepartment(
+    departmentId: string | null,
+    tx?: TransactionClient,
+  ): Promise<string[]> {
+    const rows = await (tx ?? this.prisma).user.findMany({
       where: { status: 'active', departmentId },
       select: { id: true },
+      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
     });
     return rows.map((row) => row.id);
   }

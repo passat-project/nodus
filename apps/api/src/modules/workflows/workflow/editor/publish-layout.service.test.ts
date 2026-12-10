@@ -18,8 +18,8 @@ const USER = {
   permissions: [Permission.WORKFLOW_MANAGE],
 } as never;
 
-function makeService(opts: { kind?: string; layout?: unknown } = {}) {
-  const { kind = 'task', layout = null } = opts;
+function makeService(opts: { kind?: string; ownerId?: string | null; layout?: unknown } = {}) {
+  const { kind = 'task', ownerId = null, layout = null } = opts;
   const calls = {
     workflowUpdate: vi.fn(async () => ({})),
     emit: vi.fn(async () => void 0),
@@ -29,6 +29,7 @@ function makeService(opts: { kind?: string; layout?: unknown } = {}) {
     lockForUpdate: vi.fn(async () => void 0),
     findMeta: vi.fn(async () => ({
       kind,
+      ownerId,
       version: 1,
       publishedAt: new Date(),
       publishedById: null,
@@ -92,6 +93,14 @@ describe('WorkflowEditorService.saveLayout (#378 ред. 2)', () => {
 
   it('личный маршрут (kind=personal) — 404', async () => {
     const { service, calls } = makeService({ kind: 'personal' });
+    await expect(service.saveLayout(USER, WID, { layout })).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND,
+    });
+    expect(calls.workflowUpdate).not.toHaveBeenCalled();
+  });
+
+  it('экземплярный маршрут проекта (ownerId != null) — 404 (security #38)', async () => {
+    const { service, calls } = makeService({ kind: 'project', ownerId: 'proj-secret' });
     await expect(service.saveLayout(USER, WID, { layout })).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND,
     });

@@ -114,7 +114,7 @@ export interface ProjectReader {
 
   /** Вид папки, в которой стоит задача (#665): null — узла нет, он чужой
    *  проекту или модуль выключен. Принадлежность проверяет assertNodeAllowed. */
-  nodeKindOf(projectId: string, nodeId: string): Promise<string | null>;
+  nodeKindOf(projectId: string, nodeId: string, tx?: TransactionClient): Promise<string | null>;
 
   /** Сериализует привязку задачи к узлу с мутациями структуры: тот же
    *  advisory-лок проекта, что create/move/delete узла (#467). Без него
@@ -149,6 +149,22 @@ export interface ProjectReader {
     tx?: TransactionClient,
   ): Promise<string[]>;
 
+  /** Вычисляет активного сотрудника по именованной роли типа проекта (#38 п.13). */
+  resolveTypeRoleUserId?(
+    projectId: string,
+    roleFieldId: string,
+    tx?: TransactionClient,
+  ): Promise<string | null>;
+
+  /** Схемы типов проектов и видимых проектов, ссылающиеся на тип задачи (#38 п.20). */
+  taskTypeSchemeUsage?(
+    actor: ProjectActor,
+    taskTypeId: string,
+  ): Promise<{
+    projectTypes: { id: string; name: string }[];
+    projects: { id: string; name: string }[];
+  }>;
+
   /** Место счёта (#630): проекты и папки (включая всех предков проектов)
    *  со значениями — одним вызовом, без N+1 по задачам/папкам. */
   numberContext(
@@ -172,6 +188,9 @@ export interface ProjectReader {
   knowledgeStates(
     projectIds: readonly string[],
   ): Promise<Map<string, { status: string; visibility: 'open' | 'secret'; name: string }>>;
+
+  /** Активен ли тип проекта с указанным id (для проверки доступа к `type_default` спискам типа проекта, #638/#469). */
+  isProjectTypeActive?(typeId: string): Promise<boolean>;
 }
 
 /**

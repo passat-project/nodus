@@ -27,6 +27,7 @@ import {
   useExecuteProjectTransition,
   usePressProjectAction,
 } from '../api/project-transitions-api.js';
+import { projectSectionRenderer } from './project-transition-composition.js';
 
 /** Контекст окна перехода/действия для карточки проекта (#856):
  *  описание, крайний срок `endDate` и атрибуты проекта (`module = 'project'`). */
@@ -110,6 +111,7 @@ export function useProjectTransitionRunner(project: ProjectDetail) {
   const [open, setOpen] = useState<WorkflowTransition | null>(null);
   const [blocked, setBlocked] = useState<WorkflowTransition | null>(null);
   const gate = useMemo(() => projectGateHostOf(definitions), [definitions]);
+  const renderSection = useMemo(() => projectSectionRenderer(project), [project]);
 
   const close = () => {
     setOpen(null);
@@ -154,6 +156,7 @@ export function useProjectTransitionRunner(project: ProjectDetail) {
           transition={open}
           context={projectWindowContextOf(project, definitions)}
           gate={gate}
+          renderSection={renderSection}
           submitting={execute.isPending}
           error={toProjectWindowError(execute.error)}
           onCancel={close}
@@ -194,6 +197,7 @@ export function useProjectActionRunner(project: ProjectDetail) {
   const [open, setOpen] = useState<WorkflowAction | null>(null);
   const [blocked, setBlocked] = useState<WorkflowAction | null>(null);
   const gate = useMemo(() => projectGateHostOf(definitions), [definitions]);
+  const renderSection = useMemo(() => projectSectionRenderer(project), [project]);
 
   const close = () => {
     setOpen(null);
@@ -226,6 +230,7 @@ export function useProjectActionRunner(project: ProjectDetail) {
           transition={actionWindowSourceOf(open)}
           context={projectWindowContextOf(project, definitions)}
           gate={gate}
+          renderSection={renderSection}
           submitting={press.isPending}
           {...(open.stepInputs?.some((d) => d.form !== null || d.rows)
             ? {}

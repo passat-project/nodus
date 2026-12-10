@@ -139,7 +139,6 @@ const BUILDING: NodeKind = {
   color: 'sky',
   archivedAt: null,
   form: { fields: [] },
-  capabilities: [],
 };
 const SECTION: NodeKind = {
   ...BUILDING,

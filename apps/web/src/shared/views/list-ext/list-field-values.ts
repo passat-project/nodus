@@ -8,6 +8,7 @@ import type {
   TaskListItem,
 } from '@nodus/contracts';
 import {
+  ancestorKindIdOfKey,
   customFieldIdOfKey,
   DEFAULT_COMPANY_TIMEZONE,
   isoValueToCompanyDay,
@@ -171,6 +172,8 @@ export function folderRowValue(
     case 'createdAt':
       return companyDayOf(folder.createdAt);
     default: {
+      const ancKindId = ancestorKindIdOfKey(field);
+      if (ancKindId !== null) return folder.ancestors?.[ancKindId]?.id ?? null;
       if (field.startsWith('ind.')) {
         const indId = field.slice(4);
         const v = folder.indicatorValues?.[indId]?.v;

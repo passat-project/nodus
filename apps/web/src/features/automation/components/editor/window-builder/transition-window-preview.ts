@@ -34,6 +34,9 @@ export const PREVIEW_DRAFT: WindowDraft = {
   deliveryMail: null,
   deliveryOther: null,
   confirmActor: null,
+  projectComposition: null,
+  projectCompositionSelection: null,
+  projectCompositionMeta: null,
 };
 
 /** Вид превью блоков окна перехода/действия в каталоге конструктора. */
@@ -48,4 +51,8 @@ export const BLOCK_PREVIEW: Readonly<Record<TransitionFormSectionKind, PreviewKi
   delivery_mail: 'select',
   delivery_other: 'select',
   confirm_actor: 'select',
+  project_composition: 'select',
+  folder_tree_preview: 'select',
+  starter_works: 'people',
+  page_break: 'input',
 };

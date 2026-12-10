@@ -106,14 +106,11 @@ export class TaskStepTarget implements WorkflowStepTarget {
       values.trustedFieldIds && values.trustedFieldIds.length > 0
         ? new Set(values.trustedFieldIds)
         : undefined;
-    const written = await this.writer.apply(
-      tx,
-      systemActor(by),
-      task,
-      patch,
-      fields,
-      trustedFieldIds ? { trustedFieldIds } : {},
-    );
+    const writerOpts = {
+      ...(values.allowStageReadOnly ? { stepWrite: true } : {}),
+      ...(trustedFieldIds ? { trustedFieldIds } : {}),
+    };
+    const written = await this.writer.apply(tx, systemActor(by), task, patch, fields, writerOpts);
     if (this.formulas && written.customFieldChanges.length > 0) {
       await this.formulas.recalcOwnAfterValuesChange(
         tx,
@@ -265,6 +262,15 @@ export class TaskStepTarget implements WorkflowStepTarget {
         if (!task.projectId) return [];
         const ids = await this.projects.usersWithRoles(task.projectId, [source.role], tx);
         return this.activeInOrder(ids, tx);
+      }
+      case 'project_type_role': {
+        if (!task.projectId) return [];
+        const userId = await this.projects.resolveTypeRoleUserId?.(
+          task.projectId,
+          source.fieldId,
+          tx,
+        );
+        return userId ? this.activeInOrder([userId], tx) : [];
       }
       case 'manager_of': {
         const personId = source.of === 'creator' ? task.creatorId : task.assigneeId;

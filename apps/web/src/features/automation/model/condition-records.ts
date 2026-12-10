@@ -62,6 +62,7 @@ export function recordsModuleOf(
 
 export const PREDICATE_KINDS = [
   'type_is',
+  'type_in',
   'field',
   'stage_is',
   'system_state',
@@ -71,6 +72,7 @@ export const PREDICATE_KINDS = [
 
 const PROJECT_PREDICATE_KINDS = [
   'type_is',
+  'type_in',
   'field',
   'stage_is',
   'system_state',

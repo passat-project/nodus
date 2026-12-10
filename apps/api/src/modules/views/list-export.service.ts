@@ -6,7 +6,9 @@ import {
   CSV_EXPORT,
   ErrorCode,
   LIST_VIEW_LIMITS,
+  ancestorKindIdOfKey,
   customFieldIdOfKey,
+  indicatorIdOfKey,
   listSystemFieldLabel,
   listsStrings,
   type AuthUser,
@@ -273,20 +275,27 @@ export class ListExportService {
     rawColumns: CreateListExportBody['columns'],
   ): Promise<{ buffer: Buffer; rowCount: number }> {
     const columns = dedupeExportColumns(rawColumns);
-    const defs = await this.customFields.definitions();
+    const source = this.sourceOf(query.entity);
+    const [defs, extraLabels] = await Promise.all([
+      this.customFields.definitions(),
+      source.columnLabels ? source.columnLabels(actor, query) : Promise.resolve(undefined),
+    ]);
     const defNames = new Map(defs.map((d) => [d.id, d.name]));
     const header = columns.map((column) => {
       const cfId = customFieldIdOfKey(column.field);
-      if (cfId === null) {
-        return listSystemFieldLabel(query.entity, column.field as ListSystemField);
+      if (cfId !== null) return defNames.get(cfId) ?? listsStrings.removedFieldLabel;
+      const extra = extraLabels?.get(column.field);
+      if (extra) return extra;
+      if (indicatorIdOfKey(column.field) !== null || ancestorKindIdOfKey(column.field) !== null) {
+        return listsStrings.removedFieldLabel;
       }
-      return defNames.get(cfId) ?? listsStrings.removedFieldLabel;
+      return listSystemFieldLabel(query.entity, column.field as ListSystemField) ?? column.field;
     });
     const chunks: Buffer[] = [Buffer.from(`${CSV_EXPORT.bom}${formatCsvLine(header)}`, 'utf8')];
     let batch = '';
     let batchCount = 0;
     let rowCount = 0;
-    for await (const row of this.sourceOf(query.entity).rows(actor, query)) {
+    for await (const row of source.rows(actor, query)) {
       batch += formatCsvLine(columns.map((column) => row.values[column.field] ?? null));
       batchCount += 1;
       rowCount += 1;

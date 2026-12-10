@@ -20,7 +20,6 @@ function makeKind(): NodeKind {
     color: 'blue',
     archivedAt: null,
     form: { fields: [] },
-    capabilities: [],
     indicators: [
       {
         id: IND_CLOSED,

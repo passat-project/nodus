@@ -55,6 +55,7 @@ export class WorkflowRulesReaderProvider implements WorkflowRulesReader {
       LEFT JOIN workflow_stages s ON s.id = t.to_stage_id
       WHERE t.archived_at IS NULL
         AND w.kind = ${category}
+        AND w.owner_id IS NULL
         AND t.rules->'conditions' @> '[{"kind":"decider_in"}]'::jsonb
       UNION ALL
       SELECT a.workflow_id,
@@ -69,6 +70,7 @@ export class WorkflowRulesReaderProvider implements WorkflowRulesReader {
       JOIN workflows w ON w.id = a.workflow_id
       WHERE a.archived_at IS NULL
         AND w.kind = ${category}
+        AND w.owner_id IS NULL
         AND a.rules->'conditions' @> '[{"kind":"decider_in"}]'::jsonb
     `);
 

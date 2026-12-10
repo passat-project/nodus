@@ -53,7 +53,6 @@ const KINDS: NodeKind[] = [
     color: 'amber',
     archivedAt: null,
     form: { fields: [] },
-    capabilities: [],
   },
 ];
 

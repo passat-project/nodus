@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { FormulaNode, ProcessType } from '@nodus/contracts';
+import type { FormWindowWidth, FormulaNode, ProcessType } from '@nodus/contracts';
 import { effectiveCreationForm, ui } from '@nodus/contracts';
 
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
@@ -11,6 +11,7 @@ import {
   FormTabLayout,
 } from '../../../../shared/forms/builder/form-builder-body.js';
 import { BuilderRail } from '../../../../shared/forms/builder/builder-side.js';
+import { WindowWidthToggle } from '../../../../shared/forms/form-stepper.js';
 import { PanelNote } from '../../../../shared/ui/panel/panel-kit.js';
 import {
   creationFromBuilder,
@@ -56,10 +57,12 @@ export function CreationFormTab({
   );
   const value = useMemo(() => creationToBuilder(form), [form]);
   const hideTitle = form.hideTitle === true;
+  const windowWidth: FormWindowWidth = form.windowWidth ?? 'normal';
   const commit = (
     next: BuilderValue<CreationExtra>,
     titleFormula: FormulaNode | null,
     nextHideTitle: boolean,
+    nextWidth: FormWindowWidth = windowWidth,
   ) => {
     // `creationFromBuilder` собирает форму заново без формулы/скрытия названия —
     // возвращаем их в ТОЙ ЖЕ правке, иначе правка листа их стирала.
@@ -68,6 +71,7 @@ export function CreationFormTab({
       ...base,
       ...(titleFormula ? { titleFormula } : {}),
       ...(nextHideTitle ? { hideTitle: true } : {}),
+      ...(nextWidth === 'wide' ? { windowWidth: 'wide' } : {}),
     });
   };
   const host = useCreationHost(
@@ -79,10 +83,26 @@ export function CreationFormTab({
     hideTitle,
     (nextHideTitle) => commit(value, form.titleFormula ?? null, nextHideTitle),
   );
+  const wide = windowWidth === 'wide';
 
   return (
     <FormTabLayout
-      lead={<BuilderLead title={host.title} note={builderLeadNote({ readOnly })} />}
+      wide={wide}
+      lead={
+        <BuilderLead
+          title={host.title}
+          note={builderLeadNote({ readOnly })}
+          right={
+            <WindowWidthToggle
+              value={windowWidth}
+              disabled={readOnly}
+              onChange={(nextWidth) =>
+                commit(value, form.titleFormula ?? null, hideTitle, nextWidth)
+              }
+            />
+          }
+        />
+      }
       notice={
         doc.creation === null ? (
           <PanelNote title={c.defaultForm}>
@@ -103,6 +123,7 @@ export function CreationFormTab({
     >
       <BuilderSheet
         fill
+        wide={wide}
         host={host}
         value={value}
         readOnly={readOnly}

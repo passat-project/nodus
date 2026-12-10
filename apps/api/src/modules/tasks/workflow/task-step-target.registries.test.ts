@@ -43,7 +43,11 @@ describe('TaskStepTarget: точечный trustedFieldIds (#636, SEC-3)', () =>
     await target.writeFields(
       TX,
       't1',
-      { customFields: { [FIELD_ID]: 'row-1' }, trustedFieldIds: [FIELD_ID] },
+      {
+        customFields: { [FIELD_ID]: 'row-1' },
+        trustedFieldIds: [FIELD_ID],
+        allowStageReadOnly: true,
+      },
       ACTOR,
     );
 
@@ -53,7 +57,19 @@ describe('TaskStepTarget: точечный trustedFieldIds (#636, SEC-3)', () =>
       task,
       { customFields: { [FIELD_ID]: 'row-1' } },
       [],
-      { trustedFieldIds: new Set([FIELD_ID]) },
+      { stepWrite: true, trustedFieldIds: new Set([FIELD_ID]) },
+    );
+
+    // Без allowStageReadOnly флаг stepWrite не выставляется (защита readOnlyFields чужих задач, SEC-2).
+    writer.apply.mockClear();
+    await target.writeFields(TX, 't1', { customFields: { [FIELD_ID]: 'row-2' } }, ACTOR);
+    expect(writer.apply).toHaveBeenCalledWith(
+      TX,
+      { id: 'actor-1', permissions: [] },
+      task,
+      { customFields: { [FIELD_ID]: 'row-2' } },
+      [],
+      {},
     );
   });
 });

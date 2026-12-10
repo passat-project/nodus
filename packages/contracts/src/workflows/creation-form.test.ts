@@ -206,7 +206,7 @@ describe('checkCreationForm', () => {
 });
 
 describe('форма создания: границы схемы и замки окна (#496)', () => {
-  it('больше 30 полей или 10 элементов оформления — схема не пропускает', () => {
+  it('больше 30 полей или 20 элементов оформления — схема не пропускает', () => {
     const tooManyFields = {
       fields: Array.from({ length: 31 }, () => slot('description')),
       chips: [],
@@ -214,7 +214,7 @@ describe('форма создания: границы схемы и замки �
     expect(creationFormSchema.safeParse(tooManyFields).success).toBe(false);
 
     const tooMuchDecor = {
-      fields: Array.from({ length: 11 }, (_, index) => ({
+      fields: Array.from({ length: 21 }, (_, index) => ({
         kind: 'gap' as const,
         id: `dgap${String(index).padStart(5, '0')}`,
       })),

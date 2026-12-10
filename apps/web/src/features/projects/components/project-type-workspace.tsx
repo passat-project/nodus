@@ -3,7 +3,7 @@ import { Permission, ui } from '@nodus/contracts';
 import type { NodeKind, ProjectType } from '@nodus/contracts';
 import { Empty, EmptyTitle } from '@nodus/ui/components/empty';
 import { Skeleton } from '@nodus/ui/components/skeleton';
-import { ClipboardList, FilePenLine, FolderTree, Workflow, Zap } from 'lucide-react';
+import { ClipboardList, FilePenLine, FolderTree, Users, Workflow, Zap } from 'lucide-react';
 
 import { useNodeKinds } from '../../../shared/api/node-kinds.js';
 import { useProjectTypes } from '../../../shared/api/projects-list.js';
@@ -22,8 +22,9 @@ import { ProjectSchemaCanvas } from './project-schema-canvas.js';
 import { ProjectTypeCreationTab } from './project-type-creation.js';
 import { ProjectTypeFormTab, useProjectTypeForm } from './project-type-form-tab.js';
 import { ProjectTypeKindsTab } from './project-type-kinds.js';
+import { ProjectTypeRolesTab } from './roles/project-type-roles-tab.js';
 
-type WorkspaceTab = 'schema' | 'form' | 'rules' | 'creation' | 'kinds';
+type WorkspaceTab = 'schema' | 'form' | 'roles' | 'rules' | 'creation' | 'kinds';
 
 /** Хосты единого бара рамы редактора маршрута (портал из `RouteEditor`, I6). */
 export interface ProjectRouteBarHosts {
@@ -32,9 +33,11 @@ export interface ProjectRouteBarHosts {
   primary: HTMLElement | null;
 }
 
-/** Слот редактора маршрута и правил типа проекта (#856, композиция в `app/automation-hosts.tsx`, I6). */
+/** Слот единого редактора схемы (статусы + работы + вехи) и правил типа проекта (#856, #38, I6). */
 export interface ProjectRouteEditorSlot {
   type: ProjectType;
+  kinds: readonly NodeKind[];
+  canSetup: boolean;
   tab: 'schema' | 'rules';
   barHosts: ProjectRouteBarHosts;
   selectedRuleId: string | null;
@@ -181,7 +184,12 @@ function ProjectTypeFrame({
     {
       id: 'form',
       label: ui.automation.entry.formTab,
-      icon: <FilePenLine className="size-3.5" strokeWidth={1.75} />,
+      icon: <FilePenLine className="size-4" strokeWidth={1.75} />,
+    },
+    {
+      id: 'roles',
+      label: ui.projectScheme.roles.tabTitle,
+      icon: <Users className="size-4" strokeWidth={1.75} />,
     },
     ...(renderRouteEditor
       ? [
@@ -210,7 +218,7 @@ function ProjectTypeFrame({
   return (
     <TypeCardFrame
       tools={
-        routeActive && tab === 'schema' ? (
+        tab === 'schema' && routeActive ? (
           <div ref={setToolsHost} className="flex items-center gap-0.5" />
         ) : undefined
       }
@@ -235,19 +243,25 @@ function ProjectTypeFrame({
         <TypeCardPanel idPrefix={idPrefix} tab={tab}>
           {renderRouteEditor ? (
             !suspended ? (
-              renderRouteEditor({
-                type,
-                tab,
-                barHosts: {
-                  tools: tab === 'schema' ? toolsHost : null,
-                  status: statusHost,
-                  primary: primaryHost,
-                },
-                selectedRuleId,
-                onSelectRule: setSelectedRuleId,
-                onOpenForm: () => activate('form'),
-                onOpenRule: openRule,
-              })
+              <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+                <div className="min-h-0 flex-1">
+                  {renderRouteEditor({
+                    type,
+                    kinds,
+                    canSetup,
+                    tab,
+                    barHosts: {
+                      tools: tab === 'schema' ? toolsHost : null,
+                      status: statusHost,
+                      primary: primaryHost,
+                    },
+                    selectedRuleId,
+                    onSelectRule: setSelectedRuleId,
+                    onOpenForm: () => activate('form'),
+                    onOpenRule: openRule,
+                  })}
+                </div>
+              </div>
             ) : null
           ) : (
             <ProjectSchemaCanvas
@@ -256,6 +270,11 @@ function ProjectTypeFrame({
               onOpenForm={() => activate('form')}
             />
           )}
+        </TypeCardPanel>
+      ) : null}
+      {tab === 'roles' ? (
+        <TypeCardPanel idPrefix={idPrefix} tab="roles">
+          <ProjectTypeRolesTab type={type} canSetup={canSetup} />
         </TypeCardPanel>
       ) : null}
       {tab === 'form' ? (

@@ -23,6 +23,7 @@ const DECOR_KEYS: Record<string, readonly string[]> = {
   heading: ['kind', 'id', 'text'],
   note: ['kind', 'id', 'text'],
   gap: ['kind', 'id'],
+  page_break: ['kind', 'id', 'text'],
 };
 
 function pick(source: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
@@ -141,6 +142,15 @@ export function checkFormInput(
         allowed.add('comment');
         if (section.required && !input.comment?.trim()) missing.push('comment');
         break;
+      case 'project_composition':
+      case 'folder_tree_preview':
+        allowed.add('projectComposition.folders');
+        break;
+      case 'starter_works':
+        allowed.add('projectComposition.workOverrides');
+        break;
+      case 'page_break':
+        break;
     }
   }
 
@@ -169,6 +179,20 @@ export function checkFormInput(
   if (input.deliveryMail && !allowed.has('deliveryMail')) unexpected.push('deliveryMail');
   if (input.deliveryOther && !allowed.has('deliveryOther')) unexpected.push('deliveryOther');
   if (input.confirmActor && !allowed.has('confirmActor')) unexpected.push('confirmActor');
+  if (input.projectComposition) {
+    const canFolders = allowed.has('projectComposition.folders');
+    const canWorks = allowed.has('projectComposition.workOverrides');
+    if (!canFolders && !canWorks) {
+      unexpected.push('projectComposition');
+    } else {
+      if (input.projectComposition.folders.length > 0 && !canFolders) {
+        unexpected.push('projectComposition.folders');
+      }
+      if ((input.projectComposition.workOverrides?.length ?? 0) > 0 && !canWorks) {
+        unexpected.push('projectComposition.workOverrides');
+      }
+    }
+  }
   if (input.steps) {
     for (const stepId of Object.keys(input.steps)) {
       // Шаг окна (#436): ввод пишется только в шаги ЭТОЙ кнопки; чужой id

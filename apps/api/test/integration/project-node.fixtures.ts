@@ -2,6 +2,7 @@ import { expect } from 'vitest';
 import {
   ErrorCode,
   Permission,
+  SYSTEM_FIELD_IDS,
   projectDetailSchema,
   projectNodeSchema,
   projectStructureResponseSchema,
@@ -9,6 +10,7 @@ import {
   type ProjectDetail,
   type ProjectNode,
   type ProjectStructureResponse,
+  type ProjectType,
 } from '@nodus/contracts';
 
 import { TokenService } from '../../src/modules/auth/token.service.js';
@@ -68,8 +70,17 @@ export async function setupProjectNodeFixture(): Promise<ProjectNodeFixture> {
   const carol = await mint(fx.users.carol, base);
   const dave = await mint(fx.users.dave, base);
 
-  const types = (await (await fx.api(alice, 'GET', '/projects/types')).json()) as { id: string }[];
-  const typeId = types[0]!.id;
+  // Выбираем тип со свободной структурой папок (без жёсткого `folderTree` «Договора» #468/#638),
+  // чтобы интеграционные тесты свободного дерева, переносов и формул могли создавать любые папки в корне.
+  const types = (await (await fx.api(alice, 'GET', '/projects/types')).json()) as ProjectType[];
+  const selectedType = types.find((t) => (t.folderTree ?? []).length === 0) ?? types[0]!;
+  const typeId = selectedType.id;
+  const requiresCode = selectedType.form.fields.some(
+    (slot) =>
+      !('kind' in slot) &&
+      slot.fieldId === SYSTEM_FIELD_IDS.projectCode &&
+      slot.state === 'required',
+  );
   const kinds = (await (await fx.api(alice, 'GET', '/projects/node-kinds')).json()) as {
     id: string;
   }[];
@@ -95,7 +106,7 @@ export async function setupProjectNodeFixture(): Promise<ProjectNodeFixture> {
       const res = await fx.api(actor, 'POST', '/projects', {
         body: {
           typeId,
-          ...(body.code === undefined ? { code: state.unique('TR') } : {}),
+          ...(requiresCode && body.code === undefined ? { code: state.unique('TR') } : {}),
           ...body,
         },
         key: `prj-${state.unique('k')}`,

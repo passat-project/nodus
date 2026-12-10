@@ -20,12 +20,16 @@ export type FormWidth = z.infer<typeof formWidthSchema>;
 export const formHeightSchema = z.enum(['line', 'lines', 'large']);
 export type FormHeight = z.infer<typeof formHeightSchema>;
 
+/** Ширина окна формы/кнопки (#468, ADR-0065 п.3): обычное или широкое. */
+export const formWindowWidthSchema = z.enum(['normal', 'wide']);
+export type FormWindowWidth = z.infer<typeof formWindowWidthSchema>;
+
 export const FORM_LAYOUT_LIMITS = {
   hint: 200,
   heading: 80,
   note: 500,
-  /** Элементов оформления в одном окне. */
-  decor: 10,
+  /** Элементов оформления в одном окне (включая разделители страниц #468). */
+  decor: 20,
 } as const;
 
 /** Подсказка поля в окне; null — без подсказки. */
@@ -66,17 +70,69 @@ export const formDecorSchema = z.discriminatedUnion('kind', [
     })
     .strict(),
   z.object({ kind: z.literal('gap'), id: formDecorIdSchema }).strict(),
+  /** Разделитель новой страницы многостраничной формы (#468, ADR-0065 п.3). */
+  z
+    .object({
+      kind: z.literal('page_break'),
+      id: formDecorIdSchema,
+      text: z.string().max(FORM_LAYOUT_LIMITS.heading),
+    })
+    .strict(),
 ]);
 export type FormDecor = z.infer<typeof formDecorSchema>;
 export type FormDecorKind = FormDecor['kind'];
 
-export const FORM_DECOR_KINDS: readonly FormDecorKind[] = ['heading', 'note', 'gap'];
+export const FORM_DECOR_KINDS: readonly FormDecorKind[] = ['heading', 'note', 'gap', 'page_break'];
 
-/** Элемент — оформление (заголовок, пояснение, отступ). */
+/** Элемент — оформление (заголовок, пояснение, отступ, новая страница). */
 export function isFormDecor(element: unknown): element is FormDecor {
   if (element === null || typeof element !== 'object') return false;
   const kind = (element as { kind?: unknown }).kind;
-  return kind === 'heading' || kind === 'note' || kind === 'gap';
+  return kind === 'heading' || kind === 'note' || kind === 'gap' || kind === 'page_break';
+}
+
+/** Элемент — разделитель новой страницы формы (#468). */
+export function isFormPageBreak(
+  element: unknown,
+): element is Extract<FormDecor, { kind: 'page_break' }> {
+  return (
+    element !== null &&
+    typeof element === 'object' &&
+    (element as { kind?: unknown }).kind === 'page_break'
+  );
+}
+
+/** Одна страница многостраничной формы. */
+export interface FormPage<E> {
+  id: string;
+  title: string;
+  elements: E[];
+}
+
+/**
+ * Разбивает плоский список элементов формы на страницы по элементам `page_break` (#468).
+ * Если разделителей нет — возвращает одну страницу со всеми элементами.
+ */
+export function splitFormPages<E>(
+  elements: readonly E[],
+  defaultFirstTitle: string,
+): FormPage<E>[] {
+  const pages: FormPage<E>[] = [{ id: 'page-0', title: defaultFirstTitle, elements: [] }];
+  for (const element of elements) {
+    if (isFormPageBreak(element)) {
+      const title = element.text.trim() || `${defaultFirstTitle} ${pages.length + 1}`;
+      // Если page_break стоит самым первым элементом и первая страница пуста — он задаёт имя первой страницы.
+      if (pages.length === 1 && pages[0]!.elements.length === 0) {
+        pages[0]!.id = element.id;
+        pages[0]!.title = title;
+      } else {
+        pages.push({ id: element.id, title, elements: [] });
+      }
+      continue;
+    }
+    pages[pages.length - 1]!.elements.push(element);
+  }
+  return pages;
 }
 
 /** Сколько элементов оформления в окне (лимит `FORM_LAYOUT_LIMITS.decor`). */

@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { PinoLogger } from 'nestjs-pino';
 import {
   customFieldIdOfKey,
@@ -42,6 +42,7 @@ import { ProjectTypesRepository } from '../project-types.repository.js';
 import { ProjectsQueryService } from '../projects-query.service.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import { ProjectsService } from '../projects.service.js';
+import { ProjectSchemeMilestoneService } from '../scheme/project-scheme-milestone.service.js';
 
 /** Типы системных слотов окна перехода/действия проекта для формул-префиллов. */
 const PROJECT_SLOT_TYPES: Readonly<Record<string, CustomFieldType>> = {
@@ -70,6 +71,7 @@ export class ProjectTransitionsService {
     @Inject(PROJECT_WORKFLOW_BRIDGE) private readonly workflowBridge: ProjectWorkflowBridge,
     @Inject(FORMULA_CELLS) private readonly cells: FormulaCells,
     private readonly logger: PinoLogger,
+    @Optional() private readonly milestones?: ProjectSchemeMilestoneService,
   ) {
     this.logger.setContext(ProjectTransitionsService.name);
   }
@@ -85,22 +87,20 @@ export class ProjectTransitionsService {
 
   /** Доступные переходы видимого проекта (в архивном или секретном без участия — пусто). */
   async listTransitions(user: AuthUser, projectId: string): Promise<WorkflowTransition[]> {
-    const row = await this.projects.assertVisible(user, projectId);
-    if (row.archivedAt !== null) return [];
-    if (row.visibility === 'secret' && !(await this.isSecretProjectMember(row, user.id))) {
-      return [];
-    }
+    if (!(await this.canAccessLiveProject(user, projectId))) return [];
     return this.txRunner.run((tx) => this.transitionsInTx(tx, projectId, user));
   }
 
   /** Доступные действия без смены статуса видимого проекта (в архивном или секретном без участия — пусто). */
   async listActions(user: AuthUser, projectId: string): Promise<WorkflowAction[]> {
-    const row = await this.projects.assertVisible(user, projectId);
-    if (row.archivedAt !== null) return [];
-    if (row.visibility === 'secret' && !(await this.isSecretProjectMember(row, user.id))) {
-      return [];
-    }
+    if (!(await this.canAccessLiveProject(user, projectId))) return [];
     return this.txRunner.run((tx) => this.actionsInTx(tx, projectId, user));
+  }
+
+  private async canAccessLiveProject(user: AuthUser, projectId: string): Promise<boolean> {
+    const row = await this.projects.assertVisible(user, projectId);
+    if (row.archivedAt !== null) return false;
+    return row.visibility !== 'secret' || this.isSecretProjectMember(row, user.id);
   }
 
   /** Выполнить переход по маршруту проекта и вернуть обновлённую карточку и кнопки. */
@@ -120,6 +120,22 @@ export class ProjectTransitionsService {
     }
     const { transitions, actions, assignedNumbers } = await this.txRunner.runRetryable(
       async (tx) => {
+        const fresh = await this.lockActiveProject(
+          tx,
+          projectId,
+          'Archived project cannot be transitioned',
+        );
+        if (
+          fresh.visibility === 'secret' &&
+          !(await this.isSecretProjectMember(fresh, user.id, tx))
+        ) {
+          throw DomainException.forbidden(
+            'Transition is not allowed for non-member of secret project',
+          );
+        }
+        const overriddenMilestone = this.milestones
+          ? await this.milestones.assertCanExecuteTransition(tx, fresh, transitionId, user, body)
+          : false;
         const execution = await this.engine.execute(
           tx,
           projectId,
@@ -131,6 +147,7 @@ export class ProjectTransitionsService {
             override: body.override,
             reason: body.reason,
             confirmEmptyNumberParts: body.confirmEmptyNumberParts,
+            ...(overriddenMilestone ? { extraOverriddenGates: ['scheme_milestone'] } : {}),
           },
         );
         const [nextTransitions, nextActions] = await Promise.all([
@@ -145,12 +162,7 @@ export class ProjectTransitionsService {
       },
     );
     const project = await this.queries.detail(user, projectId);
-    return {
-      project,
-      transitions,
-      actions,
-      ...(assignedNumbers ? { assignedNumbers } : {}),
-    };
+    return { project, transitions, actions, ...(assignedNumbers ? { assignedNumbers } : {}) };
   }
 
   /** Нажать действие маршрута проекта без смены статуса. */
@@ -167,18 +179,7 @@ export class ProjectTransitionsService {
       });
     }
     const { transitions, actions } = await this.txRunner.runRetryable(async (tx) => {
-      // Перепроверяем архивный статус под `FOR UPDATE` (защита от TOCTOU-гонки с архивацией).
-      if (typeof this.repo.lockForUpdate === 'function') {
-        const locked = await this.repo.lockForUpdate(tx, projectId);
-        if (!locked) throw DomainException.notFound('Project not found');
-        if (locked.archivedAt !== null) {
-          throw new DomainException(
-            ErrorCode.PROJECT_ARCHIVED,
-            'Archived project cannot run actions',
-            { projectId },
-          );
-        }
-      }
+      await this.lockActiveProject(tx, projectId, 'Archived project cannot run actions');
       const pressed = await this.engine.pressAction(tx, projectId, 'project', user, actionId, {
         form: body.form,
         ...(body.override !== undefined ? { override: body.override } : {}),
@@ -222,26 +223,21 @@ export class ProjectTransitionsService {
     return { project, transitions, actions };
   }
 
-  /** Сборка переходов в транзакции: формульные префиллы + дозаполнение шагов. */
+  /** Сборка переходов в транзакции: формульные префиллы + дозаполнение шагов + вехи схемы. */
   private async transitionsInTx(
     tx: TransactionClient,
     projectId: string,
     user: AuthUser,
   ): Promise<WorkflowTransition[]> {
     const raw = await this.engine.available(tx, projectId, 'project', user);
-    const prefilled = await Promise.all(
-      raw.map(async (transition) => {
-        const prefill = await this.prefillFor(transition.form, projectId, user, tx);
-        return Object.keys(prefill).length > 0
-          ? { ...transition, formPrefill: prefill }
-          : transition;
-      }),
-    );
+    const prefilled = await this.applyPrefills(raw, projectId, user, tx);
     const decorated = await this.stepInputs.decorate(tx, { kind: 'project', id: projectId }, user, {
       transitions: prefilled,
       actions: [],
     });
-    return decorated.transitions;
+    return this.milestones
+      ? this.milestones.decorateTransitions(tx, projectId, user, decorated.transitions)
+      : decorated.transitions;
   }
 
   /** Сборка действий в транзакции: формульные префиллы + дозаполнение шагов. */
@@ -251,12 +247,7 @@ export class ProjectTransitionsService {
     user: AuthUser,
   ): Promise<WorkflowAction[]> {
     const raw = await this.engine.availableActions(tx, projectId, 'project', user);
-    const prefilled = await Promise.all(
-      raw.map(async (action) => {
-        const prefill = await this.prefillFor(action.form, projectId, user, tx);
-        return Object.keys(prefill).length > 0 ? { ...action, formPrefill: prefill } : action;
-      }),
-    );
+    const prefilled = await this.applyPrefills(raw, projectId, user, tx);
     const decorated = await this.stepInputs.decorate(tx, { kind: 'project', id: projectId }, user, {
       transitions: [],
       actions: prefilled,
@@ -264,17 +255,50 @@ export class ProjectTransitionsService {
     return decorated.actions;
   }
 
+  /** Подставляет предвычисленные формульные значения полей формы (`formPrefill`) в переходы/действия. */
+  private applyPrefills<T extends { form: WorkflowTransition['form'] }>(
+    items: readonly T[],
+    projectId: string,
+    user: AuthUser,
+    tx: TransactionClient,
+  ): Promise<T[]> {
+    return Promise.all(
+      items.map(async (item) => {
+        const prefill = await this.prefillFor(item.form, projectId, user, tx);
+        return Object.keys(prefill).length > 0 ? { ...item, formPrefill: prefill } : item;
+      }),
+    );
+  }
+
+  /** Блокирует проект `FOR UPDATE`, проверяет неархивность и возвращает свежую строку. */
+  private async lockActiveProject(tx: TransactionClient, projectId: string, archivedMsg: string) {
+    if (typeof this.repo.lockForUpdate === 'function') {
+      const locked = await this.repo.lockForUpdate(tx, projectId);
+      if (!locked) throw DomainException.notFound('Project not found');
+      if (locked.archivedAt !== null) {
+        throw new DomainException(ErrorCode.PROJECT_ARCHIVED, archivedMsg, { projectId });
+      }
+    }
+    const fresh = await this.repo.findById(projectId, tx);
+    if (!fresh) throw DomainException.notFound('Project not found');
+    return fresh;
+  }
+
   /** Проверяет членство в секретном проекте (руководитель, помощник или строка участника). */
   private async isSecretProjectMember(
     row: { id: string; managerId: string; assistantIds: unknown },
     userId: string,
+    tx?: TransactionClient,
   ): Promise<boolean> {
     if (row.managerId === userId) return true;
     const assistants = Array.isArray(row.assistantIds) ? (row.assistantIds as string[]) : [];
     if (assistants.includes(userId)) return true;
+    if (tx) {
+      return (await this.participants.rowsOfProject(row.id, tx)).some((e) => e.userId === userId);
+    }
     return typeof this.participants.hasRow === 'function'
       ? this.participants.hasRow(row.id, userId)
-      : (await this.participants.rowsOfProject(row.id)).some((entry) => entry.userId === userId);
+      : (await this.participants.rowsOfProject(row.id)).some((e) => e.userId === userId);
   }
 
   /** Вычисление формул-префиллов для раздела «Поля» окна перехода/действия. */

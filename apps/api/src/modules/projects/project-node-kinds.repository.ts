@@ -68,7 +68,6 @@ export class NodeKindsRepository {
       color: row.color as ProjectColor,
       archivedAt: row.archivedAt?.toISOString() ?? null,
       form: config.form,
-      capabilities: config.capabilities,
       indicators: config.indicators,
       actions: config.actions,
       titleFormula: config.titleFormula ?? null,

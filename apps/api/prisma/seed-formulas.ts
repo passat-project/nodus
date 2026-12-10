@@ -22,6 +22,7 @@ import type { FormulaFieldMeta } from '@nodus/formula-engine';
 
 import type { PrismaClient } from '../src/generated/prisma/client.js';
 import { seedZeroDivisionDemo } from './seed-formulas-extras.js';
+import { ensureProjectWorkflowCopy } from './seed-project-workflow.js';
 import {
   addKindSlot,
   assertFormula,
@@ -168,13 +169,16 @@ export async function seedFormulaWorld(
     { ...DEMO.project, visibility: 'open' as const },
     { ...DEMO.secretProject, visibility: 'secret' as const },
   ]) {
-    const initialStage = await prisma.workflowStage.findFirstOrThrow({
-      where: { workflowId: projectType.workflowId, isInitial: true },
-      select: { id: true, systemState: true },
-    });
+    const copied = await ensureProjectWorkflowCopy(
+      prisma,
+      project.id,
+      projectType.workflowId,
+      admin.id,
+    );
+    if (!copied) continue;
     const current = await prisma.project.findUnique({
       where: { id: project.id },
-      select: { customFields: true },
+      select: { customFields: true, workflowId: true },
     });
     const demo = {
       name: project.name,
@@ -185,15 +189,24 @@ export async function seedFormulaWorld(
         [SYSTEM_FIELD_IDS.projectCode]: project.cipher,
       }),
     };
+    // Если существующий проект раньше ссылался на общий шаблон типа, переводим его на личную копию.
+    const fixSharedWf =
+      current && current.workflowId === projectType.workflowId
+        ? {
+            workflowId: copied.workflowId,
+            stageId: copied.initialStageId,
+            systemState: copied.systemState,
+          }
+        : {};
     await prisma.project.upsert({
       where: { id: project.id },
-      update: demo,
+      update: { ...demo, ...fixSharedWf },
       create: {
         id: project.id,
         creatorId: admin.id,
-        workflowId: projectType.workflowId,
-        stageId: initialStage.id,
-        systemState: initialStage.systemState,
+        workflowId: copied.workflowId,
+        stageId: copied.initialStageId,
+        systemState: copied.systemState,
         ...demo,
       },
     });
@@ -221,7 +234,7 @@ export async function seedFormulaWorld(
       projectId: building.projectId,
       kindId: buildingKind.id,
       name: building.name,
-      order: `a${index}`,
+      order: `a${index + 1}`,
       customFields: mergeCustomFields(current?.customFields, { [buildingGp.id]: building.gp }),
     };
     await prisma.projectNode.upsert({
@@ -290,15 +303,17 @@ export async function seedFormulaWorld(
         [marka.id]: markId,
       }),
     };
+    // Валидный ключ fractional-index (без завершающего '0', иначе keyBetween(null, 'a0') падает с 500).
+    const validStageOrder = `a${index + 1}`;
     await prisma.task.upsert({
       where: { id: task.id },
-      update: demo,
+      update: { ...demo, stageOrder: validStageOrder },
       create: {
         id: task.id,
         ...demo,
         stageId: route.stageIds.initial,
         systemState: 'backlog',
-        stageOrder: `a${index}`,
+        stageOrder: validStageOrder,
         priority: 'normal',
         creatorId: admin.id,
         assigneeId: admin.id,

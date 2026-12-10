@@ -200,4 +200,24 @@ describe('словарь категории в документе маршрут
       'warning:registration_without_number',
     ]);
   });
+
+  it('page_break разрешён многократно во всех категориях; project_composition — только в project (#468)', () => {
+    const projectDoc = letterDoc({
+      rules: { conditions: [], validators: [], steps: [] },
+      form: {
+        enabled: true,
+        sections: [
+          { kind: 'project_composition' },
+          { kind: 'page_break', id: 'd1234567', label: 'Шаг 2' },
+          { kind: 'page_break', id: 'd1234568', label: 'Шаг 3' },
+        ],
+      },
+    });
+    const projectProblems = checkWorkflowDocument(projectDoc, { category: 'project' });
+    expect(projectProblems.some((p) => p.code === 'section_not_in_category')).toBe(false);
+    expect(projectProblems.some((p) => p.code === 'form_duplicate_section')).toBe(false);
+
+    const taskProblems = checkWorkflowDocument(projectDoc, { category: 'task' });
+    expect(taskProblems.some((p) => p.code === 'section_not_in_category')).toBe(true);
+  });
 });

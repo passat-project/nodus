@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode } from '@nodus/contracts';
+import { creationFormSchema, ErrorCode } from '@nodus/contracts';
 
 import type { Viewer } from '../access/task-visibility.js';
-import { assertStageReadOnlyFields } from './task-field-locks.guard.js';
+import {
+  assertInitialStageReadOnlyFields,
+  assertStageReadOnlyFields,
+} from './task-field-locks.guard.js';
 import { TaskFormulaService } from './task-formula.service.js';
 import { taskStagesWhere } from './task-mode-where.js';
 
@@ -104,5 +107,61 @@ describe('assertStageReadOnlyFields (#557) и taskStagesWhere (#438)', () => {
     await expect(svc.remove(user, 't1', fieldId)).rejects.toMatchObject({
       code: ErrorCode.STAGE_FIELD_READ_ONLY,
     });
+  });
+
+  it('assertInitialStageReadOnlyFields блокирует передачу readOnlyFields при POST /tasks, но пропускает пресеты (SEC-1)', () => {
+    const fieldId = '55700000-0000-4000-8000-000000000002';
+    const fieldKey = `cf.${fieldId}` as const;
+    const emptyForm = creationFormSchema.parse({ fields: [], chips: [] });
+    expect(() =>
+      assertInitialStageReadOnlyFields(
+        [fieldKey],
+        { title: 'Задание', customFields: { [fieldId]: 99 } },
+        emptyForm,
+      ),
+    ).toThrowError(
+      expect.objectContaining({
+        code: ErrorCode.STAGE_FIELD_READ_ONLY,
+        httpStatus: 422,
+        details: { fields: [fieldKey] },
+      }),
+    );
+    // Без передачи запрещённого поля или при скрытом пресете формы — проходит.
+    expect(() =>
+      assertInitialStageReadOnlyFields([fieldKey], { title: 'Задание' }, emptyForm),
+    ).not.toThrow();
+    expect(() =>
+      assertInitialStageReadOnlyFields(
+        [fieldKey],
+        { title: 'Задание', customFields: { [fieldId]: 1 } },
+        creationFormSchema.parse({
+          fields: [{ key: fieldKey, label: 'Версия', required: false, preset: 1 }],
+          chips: [],
+        }),
+      ),
+    ).not.toThrow();
+    // При блокировке `'project'` передача `nodeId` отклоняется даже при пресете `'project'`.
+    expect(() =>
+      assertInitialStageReadOnlyFields(
+        ['project'],
+        { title: 'Подзадача', nodeId: '55700000-0000-4000-8000-000000000099' },
+        creationFormSchema.parse({
+          fields: [
+            {
+              key: 'project',
+              label: 'Проект',
+              required: false,
+              preset: '55700000-0000-4000-8000-000000000010',
+            },
+          ],
+          chips: [],
+        }),
+      ),
+    ).toThrowError(
+      expect.objectContaining({
+        code: ErrorCode.STAGE_FIELD_READ_ONLY,
+        details: { fields: ['project'] },
+      }),
+    );
   });
 });

@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
-import type { ProjectStage, StageColor, StageOutcome, TaskSystemState } from '@nodus/contracts';
+import { type ProjectStage, type WorkflowDetail, type WorkflowDocument } from '@nodus/contracts';
 
 import { Prisma } from '../../../generated/prisma/client.js';
+import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import {
@@ -35,10 +36,27 @@ import {
   remapBridgeRules,
   toBridgeStageDto,
 } from './project-workflow-bridge.helpers.js';
+import {
+  passedStageIdsOfProject,
+  readProjectInstanceWorkflow,
+  saveProjectInstanceWorkflowWithAccess,
+} from './project-workflow-instance.helpers.js';
+import {
+  buildProjectStagesCatalog,
+  expandStageIdsBySourceInDb,
+  firedSchemeEdgeIdsInDb,
+  firedSchemeEdgeRecordKeysInDb,
+  hasSchemeRuleRunInDb,
+  orderStageIdsWithCopiesInDb,
+  recordSchemeRuleRunInDb,
+} from './project-workflow-runs.helpers.js';
 import type {
+  CopiedProjectWorkflow,
+  CopyProjectWorkflowOptions,
   ProjectTypeWorkflowRef,
   ProjectWorkflowBridge,
   ProjectWorkflowStage,
+  SchemeRuleRunWrite,
 } from './project-workflow-bridge.port.js';
 
 /**
@@ -50,6 +68,7 @@ import type {
 export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
   constructor(
     private readonly workflows: WorkflowRepository,
+    @Optional() private readonly prisma?: PrismaService,
     @Optional()
     @Inject(forwardRef(() => REGISTRY_READER))
     private readonly registries?: RegistryReader,
@@ -81,13 +100,20 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
     sourceWorkflowId: string,
     name: string,
     actor?: ProjectActor,
-  ): Promise<{ workflowId: string; initialStageId: string }> {
+    opts?: CopyProjectWorkflowOptions,
+  ): Promise<CopiedProjectWorkflow> {
     const [meta, loaded] = await Promise.all([
       this.workflows.findMeta(sourceWorkflowId, tx),
       this.workflows.load(sourceWorkflowId, tx),
     ]);
     if (!meta || loaded.stages.length === 0) {
-      return this.createSimpleProjectWorkflow(tx, name);
+      const simple = await this.createSimpleProjectWorkflow(tx, name);
+      return {
+        ...simple,
+        stageIdMap: new Map(),
+        transitionIdMap: new Map(),
+        actionIdMap: new Map(),
+      };
     }
     // Защита от эскалации `project.setup.manage`: нельзя скопировать маршрут с триггерами
     // `registry_row_*` или шагами/выборками по закрытому реестру без `workflow.manage`.
@@ -108,13 +134,11 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
     const workflowId = randomUUID();
     const stageIdMap = new Map<string, string>();
     const transitionIdMap = new Map<string, string>();
+    const actionIdMap = new Map<string, string>();
 
-    for (const stage of loaded.stages) {
-      stageIdMap.set(stage.id, randomUUID());
-    }
-    for (const transition of loaded.transitions) {
-      transitionIdMap.set(transition.id, randomUUID());
-    }
+    for (const stage of loaded.stages) stageIdMap.set(stage.id, randomUUID());
+    for (const transition of loaded.transitions) transitionIdMap.set(transition.id, randomUUID());
+    for (const action of loaded.actions) actionIdMap.set(action.id, randomUUID());
 
     const remappedLayout = remapBridgeLayout(meta.layout, stageIdMap, transitionIdMap);
     const remappedRules = remapBridgeRules(meta.rules, stageIdMap, transitionIdMap);
@@ -123,8 +147,9 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
       data: {
         id: workflowId,
         code: null,
-        name,
+        name: opts?.ownerId ? 'project-instance' : name,
         kind: 'project',
+        ownerId: opts?.ownerId ?? null,
         isSystem: false,
         isTemplate: false,
         version: 1,
@@ -139,6 +164,7 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
       data: loaded.stages.map((stage) => ({
         id: stageIdMap.get(stage.id)!,
         workflowId,
+        sourceStageId: opts?.trackSourceStages ? stage.id : null,
         code: null,
         name: stage.name,
         color: stage.color,
@@ -153,53 +179,48 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
 
     if (loaded.transitions.length > 0) {
       await tx.workflowTransition.createMany({
-        data: loaded.transitions.map((transition) => ({
-          id: transitionIdMap.get(transition.id)!,
+        data: loaded.transitions.map((t) => ({
+          id: transitionIdMap.get(t.id)!,
           workflowId,
           code: null,
-          name: transition.name,
-          fromStageId:
-            transition.fromStageId === null
-              ? null
-              : (stageIdMap.get(transition.fromStageId) ?? null),
-          toStageId: stageIdMap.get(transition.toStageId)!,
-          display: transition.display,
-          intent: transition.intent,
-          sortOrder: transition.sortOrder,
-          rules: remapBridgeJsonIds(
-            transition.rules,
-            stageIdMap,
-            transitionIdMap,
-          ) as Prisma.InputJsonValue,
-          form: transition.form as unknown as Prisma.InputJsonValue,
-          press: Prisma.DbNull,
+          name: t.name,
+          fromStageId: t.fromStageId === null ? null : (stageIdMap.get(t.fromStageId) ?? null),
+          toStageId: stageIdMap.get(t.toStageId)!,
+          display: t.display,
+          intent: t.intent,
+          sortOrder: t.sortOrder,
+          rules: remapBridgeJsonIds(t.rules, stageIdMap, transitionIdMap) as Prisma.InputJsonValue,
+          form: (t.form ?? {}) as unknown as Prisma.InputJsonValue,
+          press: t.press == null ? Prisma.DbNull : (t.press as unknown as Prisma.InputJsonValue),
         })),
       });
     }
 
     if (loaded.actions.length > 0) {
       await tx.workflowAction.createMany({
-        data: loaded.actions.map((action) => ({
-          id: randomUUID(),
+        data: loaded.actions.map((a) => ({
+          id: actionIdMap.get(a.id)!,
           workflowId,
           code: null,
-          name: action.name,
-          stageId: action.stageId === null ? null : (stageIdMap.get(action.stageId) ?? null),
-          display: action.display,
-          intent: action.intent ?? 'service',
-          sortOrder: action.sortOrder,
-          rules: remapBridgeJsonIds(
-            action.rules,
-            stageIdMap,
-            transitionIdMap,
-          ) as Prisma.InputJsonValue,
-          form: action.form as unknown as Prisma.InputJsonValue,
+          name: a.name,
+          stageId: a.stageId === null ? null : (stageIdMap.get(a.stageId) ?? null),
+          display: a.display,
+          intent: a.intent ?? 'service',
+          sortOrder: a.sortOrder,
+          rules: remapBridgeJsonIds(a.rules, stageIdMap, transitionIdMap) as Prisma.InputJsonValue,
+          form: a.form as unknown as Prisma.InputJsonValue,
         })),
       });
     }
 
     const initialSource = loaded.stages.find((stage) => stage.isInitial) ?? loaded.stages[0]!;
-    return { workflowId, initialStageId: stageIdMap.get(initialSource.id)! };
+    return {
+      workflowId,
+      initialStageId: stageIdMap.get(initialSource.id)!,
+      stageIdMap,
+      transitionIdMap,
+      actionIdMap,
+    };
   }
 
   async initialStageOf(workflowId: string, tx?: TransactionClient): Promise<ProjectWorkflowStage> {
@@ -229,35 +250,84 @@ export class ProjectWorkflowBridgeProvider implements ProjectWorkflowBridge {
     tx?: TransactionClient,
   ): Promise<ProjectStage[]> {
     if (projectTypes.length === 0) return [];
-    const byWorkflow = new Map<string, ProjectTypeWorkflowRef[]>();
-    for (const type of projectTypes) {
-      const list = byWorkflow.get(type.workflowId) ?? [];
-      list.push(type);
-      byWorkflow.set(type.workflowId, list);
-    }
-    const rows = await this.workflows.findStagesOfWorkflows([...byWorkflow.keys()], tx);
-    const result: ProjectStage[] = [];
-    for (const row of rows) {
-      const owners = byWorkflow.get(row.workflowId) ?? [];
-      for (const owner of owners) {
-        result.push({
-          id: row.id,
-          name: row.name,
-          order: row.sortOrder,
-          systemState: row.systemState as TaskSystemState,
-          color: row.color as StageColor,
-          ...(row.outcome ? { outcome: row.outcome as StageOutcome } : {}),
-          typeId: owner.id,
-          typeName: owner.name,
-        });
-      }
-    }
-    // Детерминированный порядок: сначала sortOrder, затем имя стадии по русской локали.
-    return result.sort(
-      (a, b) =>
-        a.order - b.order ||
-        a.name.localeCompare(b.name, 'ru') ||
-        (a.typeName ?? '').localeCompare(b.typeName ?? '', 'ru'),
+    const workflowIds = [...new Set(projectTypes.map((type) => type.workflowId))];
+    const rows = await this.workflows.findStagesOfWorkflows(workflowIds, tx);
+    return buildProjectStagesCatalog(projectTypes, rows);
+  }
+
+  expandStageIdsBySource(stageIds: readonly string[], tx?: TransactionClient): Promise<string[]> {
+    const db = tx ?? this.prisma;
+    if (!db) return Promise.resolve([...stageIds]);
+    return expandStageIdsBySourceInDb(db, stageIds);
+  }
+
+  async orderedStageIdsWithCopies(
+    projectTypes: readonly ProjectTypeWorkflowRef[],
+    tx?: TransactionClient,
+  ): Promise<string[]> {
+    const catalog = await this.stagesCatalog(projectTypes, tx);
+    const baseIds = catalog.map((stage) => stage.id);
+    const db = tx ?? this.prisma;
+    return db ? orderStageIdsWithCopiesInDb(db, baseIds) : baseIds;
+  }
+
+  getProjectInstanceWorkflow(
+    workflowId: string,
+    maskOverride: boolean,
+    tx?: TransactionClient,
+  ): Promise<WorkflowDetail | null> {
+    return readProjectInstanceWorkflow(this.workflows, workflowId, maskOverride, tx);
+  }
+
+  saveProjectInstanceWorkflow(
+    tx: TransactionClient,
+    workflowId: string,
+    doc: WorkflowDocument,
+    actor: ProjectActor,
+    opts: {
+      projectId: string;
+      baseVersion: number;
+      passedStageIds: readonly string[];
+      currentStageId: string;
+      canManageProject?: boolean;
+    },
+  ) {
+    return saveProjectInstanceWorkflowWithAccess(
+      {
+        workflows: this.workflows,
+        registries: this.registries,
+        customFields: this.customFields,
+        nodeKinds: this.nodeKinds,
+        catalog: this.catalog,
+      },
+      tx,
+      workflowId,
+      doc,
+      actor,
+      opts,
     );
+  }
+
+  passedStageIdsOfProject(tx: TransactionClient, projectId: string, currentStageId: string) {
+    return passedStageIdsOfProject(tx, projectId, currentStageId);
+  }
+
+  firedSchemeEdgeIds(workflowId: string, tx?: TransactionClient) {
+    const db = tx ?? this.prisma;
+    return db ? firedSchemeEdgeIdsInDb(db, workflowId) : Promise.resolve([]);
+  }
+
+  firedSchemeEdgeRecordKeys(workflowId: string, tx?: TransactionClient) {
+    const db = tx ?? this.prisma;
+    return db ? firedSchemeEdgeRecordKeysInDb(db, workflowId) : Promise.resolve([]);
+  }
+
+  hasSchemeRuleRun(workflowId: string, ruleId: string, eventKey: string, tx?: TransactionClient) {
+    const db = tx ?? this.prisma;
+    return db ? hasSchemeRuleRunInDb(db, workflowId, ruleId, eventKey) : Promise.resolve(false);
+  }
+
+  recordSchemeRuleRun(tx: TransactionClient, run: SchemeRuleRunWrite) {
+    return recordSchemeRuleRunInDb(tx, run);
   }
 }

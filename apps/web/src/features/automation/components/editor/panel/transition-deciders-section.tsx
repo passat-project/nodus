@@ -43,21 +43,26 @@ export function DecidersSection({
 }) {
   const patchRules = usePatchRules(transition, kind);
   const definitionsQuery = useCustomFieldDefinitions('task');
+  const projectDefinitionsQuery = useCustomFieldDefinitions('project');
   const usersQuery = useActiveUsersList();
 
   const sources = deciderSourcesOf(transition.rules);
   const userFields = (definitionsQuery.data ?? []).filter(
     (definition) => definition.type === 'user' || definition.type === 'users',
   );
+  /** Атрибуты типа «Сотрудник» проекта — кандидаты для источника «Роль типа проекта» (#38). */
+  const projectUserFields = (projectDefinitionsQuery.data ?? []).filter(
+    (definition) => definition.type === 'user',
+  );
   const users = usersQuery.data?.items ?? [];
 
   const patch = (rules: Rules) => patchRules(rules);
 
   const add = (kind: DeciderSource['kind']) => {
-    const source = defaultDeciderSource(
-      kind,
-      userFields.map((definition) => definition.id),
+    const fieldIds = (kind === 'project_type_role' ? projectUserFields : userFields).map(
+      (definition) => definition.id,
     );
+    const source = defaultDeciderSource(kind, fieldIds);
     if (source) patch(addDeciderSource(transition.rules, source));
   };
 
@@ -203,6 +208,29 @@ export function DecidersSection({
               </Select>
             </PanelField>
           ) : null}
+
+          {source.kind === 'project_type_role' ? (
+            <PanelField label={ui.automation.deciders.sources.project_type_role}>
+              <Select
+                value={source.fieldId}
+                disabled={readOnly}
+                onValueChange={(value) =>
+                  update(index, { kind: 'project_type_role', fieldId: value })
+                }
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue placeholder={ui.automation.deciders.fieldEmpty} />
+                </SelectTrigger>
+                <SelectContent>
+                  {projectUserFields.map((definition) => (
+                    <SelectItem key={definition.id} value={definition.id}>
+                      {definition.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </PanelField>
+          ) : null}
         </div>
       ))}
 
@@ -220,7 +248,9 @@ export function DecidersSection({
             <SelectValue placeholder={ui.automation.deciders.addSource} />
           </SelectTrigger>
           <SelectContent>
-            {(['manager_of', 'employees', 'field', 'project_role'] as const).map((kind) => (
+            {(
+              ['manager_of', 'employees', 'field', 'project_role', 'project_type_role'] as const
+            ).map((kind) => (
               <SelectItem key={kind} value={kind}>
                 {ui.automation.deciders.sources[kind]}
               </SelectItem>

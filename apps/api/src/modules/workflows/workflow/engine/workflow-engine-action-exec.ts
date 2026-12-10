@@ -13,6 +13,7 @@ import type {
   WorkflowFormApplied,
 } from '../../../../core/ports/workflow-entity.port.js';
 import type { NumberIssue } from '../../../custom-fields/ports/number-issue.port.js';
+import type { ProjectSchemeButtonsPort } from '../../../../core/ports/project-scheme-buttons.port.js';
 import type { ConditionEvaluator } from '../conditions/evaluator.service.js';
 import type { StepRunner } from '../steps/step-runner.service.js';
 import type { TransitionRecordsRepository } from './transition-records.repository.js';
@@ -34,6 +35,7 @@ export interface ActionExecDeps {
   conditions: ConditionEvaluator;
   steps: StepRunner | undefined;
   numberIssue: NumberIssue | undefined;
+  schemeButtons?: ProjectSchemeButtonsPort | null;
   subjectWithPermissions: (
     tx: TransactionClient,
     entityId: string,
@@ -98,7 +100,23 @@ export async function executeWorkflowAction(
     throw new DomainException(ErrorCode.WORKFLOW_TRANSITION_NOT_ALLOWED, 'Action not allowed');
   }
   const asTransition = action as unknown as TransitionDef;
-  exec.assertFormAllowed(asTransition, opts.form);
+  let extraAllowedStepIds: Set<string> | undefined;
+  if (
+    deps.schemeButtons &&
+    (category === 'task' || category === 'project') &&
+    opts.form?.steps &&
+    Object.keys(opts.form.steps).length > 0
+  ) {
+    const inputs = await deps.schemeButtons.inputsForButton(
+      tx,
+      category === 'task'
+        ? { kind: 'task_action', taskId: entityId, actionId }
+        : { kind: 'project_action', projectId: entityId, actionId },
+      actor,
+    );
+    extraAllowedStepIds = new Set(inputs.map((item) => item.stepId));
+  }
+  exec.assertFormAllowed(asTransition, opts.form, false, extraAllowedStepIds);
   const applied = await exec.applyWindowForm(
     adapter,
     deps.subjectWithPermissions,
@@ -183,6 +201,8 @@ export async function executeWorkflowAction(
       { kind: 'button', buttonKind: 'action', id: action.id, name: action.name },
       0,
       opts.form?.steps,
+      undefined,
+      opts.form?.projectComposition,
     );
   }
   const adminBypass =

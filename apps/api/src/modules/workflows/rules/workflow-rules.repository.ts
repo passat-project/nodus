@@ -113,7 +113,7 @@ export class WorkflowRulesRepository {
    *  движок и тесты работают уже сейчас. Порядок — документ маршрута. */
   async rulesForNodeKind(kindId: string, tx?: TransactionClient): Promise<NodeKindRule[]> {
     const rows = await (tx ?? this.prisma).workflow.findMany({
-      where: { publishedAt: { not: null } },
+      where: { publishedAt: { not: null }, ownerId: null },
       select: { id: true, rules: true },
       orderBy: { id: 'asc' },
     });
@@ -133,7 +133,7 @@ export class WorkflowRulesRepository {
     tx?: TransactionClient,
   ): Promise<NodeKindRule[]> {
     const rows = await (tx ?? this.prisma).workflow.findMany({
-      where: { publishedAt: { not: null } },
+      where: { publishedAt: { not: null }, ownerId: null },
       select: { id: true, rules: true },
       orderBy: { id: 'asc' },
     });

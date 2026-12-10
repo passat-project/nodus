@@ -1,9 +1,10 @@
-import { customFieldKey, indicatorFieldKey } from '@nodus/contracts';
+import { customFieldKey, indicatorFieldKey, SYSTEM_FIELD_IDS } from '@nodus/contracts';
 
 import { catalogUuid } from './catalog-ids.js';
 import type { CatalogNodeKindDef } from './catalog-content.js';
 import {
   KIT_SEED_ACTION_IDS,
+  KIT_SEED_EXISTING_IDS,
   KIT_SEED_FIELD_IDS,
   KIT_SEED_INDICATOR_IDS,
   KIT_SEED_REGISTRY_IDS,
@@ -15,11 +16,19 @@ import {
  * - 7 показателей: Главная работа (в дереве), В работе, Действует, Действующее изм.,
  *   Актуальный файл, Последняя накладная, Часы по работам;
  * - 2 действия: «Внести изменения» и «Передать по накладной».
- * Плейсхолдеры `@type:chg` и `@template:chg/create` резолвятся при посеве в CatalogBootstrap.
+ * Плейсхолдеры `@type:kit`, `@type:chg` и `@template:chg/create` резолвятся при посеве в CatalogBootstrap.
  */
 export const KIT_NODE_KIND_CATALOG: CatalogNodeKindDef = {
   code: 'kit',
-  revision: 2,
+  revision: 4,
+  // «Марка» обязательна (заполняется выбором в дереве состава), «Код» — опционален,
+  // чтобы массовое создание комплектов галочками не падало на ручном вводе кода (#468).
+  form: {
+    fields: [
+      { fieldId: KIT_SEED_EXISTING_IDS.markaField, state: 'required' },
+      { fieldId: SYSTEM_FIELD_IDS.nodeCode, state: 'optional' },
+    ],
+  },
   titleFormula: `{name}[ · Изм. {ind.${KIT_SEED_INDICATOR_IDS.issuedRevision}}]`,
   indicators: [
     {
@@ -29,7 +38,9 @@ export const KIT_NODE_KIND_CATALOG: CatalogNodeKindDef = {
       showInTree: true,
       source: {
         kind: 'folder_tasks',
-        typeIds: [],
+        // Только выпуски комплекта («Разработка комплекта» и «Изменение»), чтобы
+        // задания смежникам и сметчикам не подменяли статус комплекта в «Пульсе» (#469, §11).
+        typeIds: ['@type:kit', '@type:chg'],
         mode: 'active_or_issued',
         order: 'newest',
         issuedOrder: 'latest_issued',
@@ -44,7 +55,7 @@ export const KIT_NODE_KIND_CATALOG: CatalogNodeKindDef = {
       showInTree: false,
       source: {
         kind: 'folder_tasks',
-        typeIds: [],
+        typeIds: ['@type:kit', '@type:chg'],
         mode: 'active_only',
         order: 'newest',
         extract: { kind: 'stage' },
@@ -58,7 +69,7 @@ export const KIT_NODE_KIND_CATALOG: CatalogNodeKindDef = {
       showInTree: false,
       source: {
         kind: 'folder_tasks',
-        typeIds: [],
+        typeIds: ['@type:kit', '@type:chg'],
         mode: 'issued_only',
         order: 'latest_issued',
         extract: { kind: 'stage' },
@@ -86,7 +97,7 @@ export const KIT_NODE_KIND_CATALOG: CatalogNodeKindDef = {
       showInTree: false,
       source: {
         kind: 'folder_tasks',
-        typeIds: [],
+        typeIds: ['@type:kit', '@type:chg'],
         mode: 'issued_only',
         order: 'latest_issued',
         extract: { kind: 'field', fieldId: KIT_SEED_FIELD_IDS.file },

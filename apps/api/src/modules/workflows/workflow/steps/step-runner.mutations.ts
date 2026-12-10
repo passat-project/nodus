@@ -85,11 +85,17 @@ export async function runSetFieldsStep(
 ): Promise<StepReportEntry> {
   const records = sortByIdAsc(await host.select(tx, step.target, path, step.kind, ctx, runtime));
   const values = await host.values(tx, step.writes, path, step.kind, ctx);
+  const triggerHost = ctx.triggerHost ?? ctx.host;
   for (const record of records) {
     const target = targets.find(record.kind);
     if (!target) throw await host.failure(tx, ctx, path, step.kind, 'record_unsupported', record);
+    // Обход `readOnlyFields` разрешён только при записи шага в саму исходную задачу-триггер
+    // (для чужих задач, в том числе через `for_each`, замороженные поля защищены).
+    const isSelfTrigger =
+      record.kind === 'task' && triggerHost.kind === 'task' && record.id === triggerHost.id;
+    const writeValues = isSelfTrigger ? { ...values, allowStageReadOnly: true } : values;
     await host.guard(tx, ctx, path, step.kind, record, 'field_invalid', () =>
-      target.writeFields(tx, record.id, values, { actorId: ctx.actor.id }),
+      target.writeFields(tx, record.id, writeValues, { actorId: ctx.actor.id }),
     );
   }
   return entry(path, step.kind, records);
@@ -253,4 +259,35 @@ export async function runForEachStep(
     }
   }
   return report;
+}
+
+/** Исполнение шага `create_folders_from_tree` (#468): создаёт папки по дереву проекта.
+ *  В режиме автоматики без окна (`projectComposition` отсутствует) передаётся `{ folders: [] }`,
+ *  чтобы автоматически создались корневые и вложенные папки узлов `always`. */
+export async function runCreateFoldersFromTreeStep(
+  targets: WorkflowStepTargetRegistry,
+  tx: TransactionClient,
+  stepKind: string,
+  path: string,
+  ctx: StepRunContext,
+): Promise<StepReportEntry> {
+  if (ctx.host.kind !== 'project') {
+    return { step: path, kind: stepKind, skipped: true, records: [] };
+  }
+  const target = targets.find('project');
+  if (!target?.createFoldersFromTree) {
+    return { step: path, kind: stepKind, skipped: true, records: [] };
+  }
+  const createdIds = await target.createFoldersFromTree(
+    tx,
+    ctx.host.id,
+    ctx.projectComposition ?? { folders: [] },
+    ctx.actor,
+  );
+  return {
+    step: path,
+    kind: stepKind,
+    skipped: createdIds.length === 0,
+    records: createdIds.map((id) => ({ kind: 'node', id })),
+  };
 }

@@ -221,23 +221,31 @@ export function checkQuery(
       problems.push({ code: 'condition_ref_field_not_link', severity: 'error', ...refs });
     }
   }
-  const typeIs = query.where.filter(
-    (p): p is Extract<typeof p, { kind: 'type_is' }> => p.kind === 'type_is',
-  );
-  for (const predicate of typeIs) {
-    if (opts.conditionTypeFacts && !opts.conditionTypeFacts.has(predicate.typeId)) {
-      problems.push({ code: 'condition_type_unknown', severity: 'error', ...refs });
+  const typeIds: string[] = [];
+  for (const predicate of query.where) {
+    if (predicate.kind === 'type_is') {
+      typeIds.push(predicate.typeId);
+      if (opts.conditionTypeFacts && !opts.conditionTypeFacts.has(predicate.typeId)) {
+        problems.push({ code: 'condition_type_unknown', severity: 'error', ...refs });
+      }
+    } else if (predicate.kind === 'type_in') {
+      for (const tid of predicate.typeIds) {
+        typeIds.push(tid);
+        if (opts.conditionTypeFacts && !opts.conditionTypeFacts.has(tid)) {
+          problems.push({ code: 'condition_type_unknown', severity: 'error', ...refs });
+        }
+      }
     }
   }
   for (const predicate of query.where) {
     if (predicate.kind === 'stage_is') {
-      if (typeIs.length === 0) {
+      if (typeIds.length === 0) {
         problems.push({ code: 'condition_stage_without_type', severity: 'error', ...refs });
         continue;
       }
       if (opts.conditionStageFacts) {
-        const known = typeIs.some((t) =>
-          opts.conditionStageFacts?.get(t.typeId)?.has(predicate.stageId),
+        const known = typeIds.some((tid) =>
+          opts.conditionStageFacts?.get(tid)?.has(predicate.stageId),
         );
         if (!known) {
           problems.push({ code: 'condition_stage_unknown', severity: 'error', ...refs });
@@ -264,7 +272,7 @@ export function checkQuery(
     }
   }
   // Большое множество без фильтра (тип или поле) — предупреждение (#635, п.8).
-  const filtered = typeIs.length > 0 || query.where.some((p) => p.kind === 'field');
+  const filtered = typeIds.length > 0 || query.where.some((p) => p.kind === 'field');
   if (UNFILTERED_SUBJECTS.has(query.subject.kind) && !filtered) {
     problems.push({ code: 'condition_query_unfiltered', severity: 'warning', ...refs });
   }

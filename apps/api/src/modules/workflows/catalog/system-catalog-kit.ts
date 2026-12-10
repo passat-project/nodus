@@ -1,12 +1,17 @@
-import { customFieldKey, type WorkflowCondition } from '@nodus/contracts';
+import { customFieldKey, type WorkflowCondition, type WorkflowValidator } from '@nodus/contracts';
 
 import type {
+  CatalogAction,
   CatalogProcessType,
   CatalogRule,
   CatalogStage,
   CatalogTransition,
   CatalogWorkflow,
 } from './catalog-content.js';
+import {
+  ASSIGNMENT_SEED_REGISTRY_IDS,
+  CONTRACT_SEED_EXISTING_IDS,
+} from './system-catalog-assignments-ids.js';
 import { KIT_SEED_FIELD_IDS } from './system-catalog-kit-ids.js';
 import {
   CHG_BOOK_NUMBER_FORMULA,
@@ -16,20 +21,64 @@ import {
 } from './system-catalog-kit-rules.js';
 
 /**
- * Системные типы «Разработка комплекта» и «Изменение» (#467 → #557):
- * ревизия 3 (#557):
- * - переименование типа `kit` → «Разработка комплекта»;
- * - 9 линейных стадий (+ «Костяк готов» после «В разработке») + «Отменено»;
- * - отметка `resultIssued: true` и заморозка «Файла» (у «Изменения» — и реквизитов
- *   изменения) начиная с «Выдано в печать»;
- * - служебный/меню переход `close_issued` (позволяет и вручную, и правилом «Заменена»
- *   закрыть любую выданную работу комплекта);
- * - правило «Заменена» на `task.chg`: при выдаче изменения закрывает прежние выданные
- *   незакрытые работы комплекта без открытых подзадач с итогом «Заменена Изм. N».
+ * Системные типы «Разработка комплекта» и «Изменение» (#467 → #557 → #638):
+ * ревизия 4 (#638):
+ * - разрешены только в типе проекта «Договор» (#665);
+ * - закреплённая вкладка «Выдачи» (реестр «Выдачи заданий» в рамке комплекта);
+ * - действие «Передать задания смежникам» (`send_adjacent_assignments`, доступно с «Костяк готов»);
+ * - проверка на переходе «Выдать в печать»: все задания смежникам этой работы приняты
+ *   (обход — руководство проекта с причиной).
  */
-const KIT_CATALOG_REVISION = 3;
+const KIT_CATALOG_REVISION = 4;
 
 const owners: WorkflowCondition = { kind: 'role_in', roles: ['assignee', 'creator'] };
+
+/** Проверка «Все задания смежникам приняты» на переходе `to_sent_to_print` (#638). */
+const ALL_ADJACENT_ACCEPTED: WorkflowValidator = {
+  kind: 'records',
+  title: 'Все задания смежникам приняты',
+  query: {
+    subject: { kind: 'subtasks' },
+    where: [
+      { kind: 'type_is', typeId: '@type:adjacent_assignment' },
+      { kind: 'system_state', state: 'active' },
+    ],
+    quantifier: 'none',
+  },
+  override: { mode: 'default', extraUserIds: [] },
+};
+
+/** Действие «Передать задания смежникам» (доступно со статуса «Костяк готов» и далее в активной работе, #638). */
+const SEND_ADJACENT_ACTION: CatalogAction = {
+  code: 'send_adjacent_assignments',
+  name: 'Передать задания смежникам',
+  stage: null,
+  display: 'button',
+  rules: {
+    conditions: [
+      owners,
+      {
+        kind: 'records',
+        query: {
+          subject: { kind: 'self' },
+          where: [{ kind: 'system_state', state: 'active' }],
+          quantifier: 'all',
+        },
+      },
+    ],
+  },
+};
+
+/** Закреплённая вкладка реестра «Выдачи заданий» в рамке комплекта. */
+const KIT_ISSUES_TAB = {
+  id: 'kit-assignment-issues',
+  title: 'Выдачи',
+  source: {
+    kind: 'registry' as const,
+    registryId: ASSIGNMENT_SEED_REGISTRY_IDS.issues,
+    scope: 'folder' as const,
+  },
+};
 
 const KIT_LOCKED_ON_ISSUE = [customFieldKey(KIT_SEED_FIELD_IDS.file)] as const;
 const CHG_LOCKED_ON_ISSUE = [
@@ -135,7 +184,10 @@ function buildKitWorkflow(def: {
     from: linearStages[index]!.code,
     to: stage.code,
     display: 'primary',
-    rules: { conditions: [owners] },
+    rules: {
+      conditions: [owners],
+      ...(stage.code === 'sent_to_print' ? { validators: [ALL_ADJACENT_ACCEPTED] } : {}),
+    },
   }));
   // Переходы завершения из промежуточных выданных стадий (`sent_to_print` и `handed_over`,
   // а из `state_review` уже ведёт `to_finished`). Используются вручную в меню и правилом
@@ -176,6 +228,7 @@ function buildKitWorkflow(def: {
     revision: KIT_CATALOG_REVISION,
     stages,
     transitions: [...linearTransitions, ...closeIssuedTransitions, cancelTransition],
+    actions: [SEND_ADJACENT_ACTION],
     ...(def.rules ? { rules: def.rules } : {}),
   };
 }
@@ -190,6 +243,8 @@ export const KIT_PROCESS_TYPE: CatalogProcessType = {
   sortOrder: 2,
   withoutProject: false,
   folderKindName: 'Комплект',
+  allowedProjectTypeIds: [CONTRACT_SEED_EXISTING_IDS.contractProjectType],
+  defaultTabs: [KIT_ISSUES_TAB],
   creationForm: KIT_CREATION_FORM,
   fieldBindings: [{ fieldId: KIT_SEED_FIELD_IDS.file }],
 };
@@ -204,6 +259,8 @@ export const CHG_PROCESS_TYPE: CatalogProcessType = {
   sortOrder: 3,
   withoutProject: false,
   folderKindName: 'Комплект',
+  allowedProjectTypeIds: [CONTRACT_SEED_EXISTING_IDS.contractProjectType],
+  defaultTabs: [KIT_ISSUES_TAB],
   creationForm: CHG_CREATION_FORM,
   fieldBindings: [
     { fieldId: KIT_SEED_FIELD_IDS.file },

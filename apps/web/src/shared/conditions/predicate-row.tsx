@@ -1,4 +1,5 @@
 import {
+  CONDITION_TYPE_IN_MAX,
   ui,
   type ConditionPredicate,
   type CustomFieldDefinition,
@@ -73,7 +74,7 @@ export function PredicateRow({
                   kind !== predicate.kind &&
                   ((kind === 'stage_is' && stageTypeIds.length === 0) ||
                     (kind === 'field' && definitions.length === 0) ||
-                    (kind === 'type_is' && taskTypes.length === 0))
+                    ((kind === 'type_is' || kind === 'type_in') && taskTypes.length === 0))
                 }
               >
                 {t.predicates[kind]}
@@ -99,6 +100,40 @@ export function PredicateRow({
               ))}
             </SelectContent>
           </Select>
+        ) : null}
+
+        {predicate.kind === 'type_in' ? (
+          <div className="flex flex-wrap items-center gap-1" aria-label={t.predicates.type_in}>
+            {taskTypes.map((type) => {
+              const selected = predicate.typeIds.includes(type.id);
+              return (
+                <button
+                  key={type.id}
+                  type="button"
+                  disabled={
+                    readOnly ||
+                    (selected && predicate.typeIds.length <= 1) ||
+                    (!selected && predicate.typeIds.length >= CONDITION_TYPE_IN_MAX)
+                  }
+                  onClick={() => {
+                    const next = selected
+                      ? predicate.typeIds.filter((id) => id !== type.id)
+                      : [...predicate.typeIds, type.id];
+                    if (next.length > 0 && next.length <= CONDITION_TYPE_IN_MAX) {
+                      onChange({ kind: 'type_in', typeIds: next });
+                    }
+                  }}
+                  className={
+                    selected
+                      ? 'rounded-md border border-primary/50 bg-primary/10 px-2 py-1 text-xs font-medium text-primary whitespace-nowrap'
+                      : 'rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground hover:text-foreground whitespace-nowrap'
+                  }
+                >
+                  {type.name}
+                </button>
+              );
+            })}
+          </div>
         ) : null}
 
         {predicate.kind === 'stage_is' ? (

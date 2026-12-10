@@ -110,6 +110,15 @@ export class WorkflowRepository {
     await tx.$queryRaw`SELECT id FROM workflows WHERE id = ${workflowId} FOR UPDATE`;
   }
 
+  /** Ищет идентификатор экземплярного маршрута проекта по `ownerId` (#38 п.14). */
+  async findIdByOwner(ownerId: string, tx?: TransactionClient): Promise<string | null> {
+    const row = await (tx ?? this.prisma).workflow.findFirst({
+      where: { ownerId, kind: 'project' },
+      select: { id: true },
+    });
+    return row?.id ?? null;
+  }
+
   /** Мета публикации маршрута (read редактора). kind — гвард редактора:
    *  публикуемый/читаемый маршрут обязан быть маршрутом типа, а не личной
    *  доской «Моего плана» или шаблоном (security #378 — чужие личные доски
@@ -119,6 +128,7 @@ export class WorkflowRepository {
     tx?: TransactionClient,
   ): Promise<{
     kind: string;
+    ownerId: string | null;
     version: number;
     publishedAt: Date | null;
     publishedById: string | null;
@@ -130,6 +140,7 @@ export class WorkflowRepository {
       where: { id: workflowId },
       select: {
         kind: true,
+        ownerId: true,
         version: true,
         publishedAt: true,
         publishedById: true,
@@ -216,6 +227,9 @@ export class WorkflowRepository {
         archivedAt: null,
         workflow: {
           kind: category,
+          /** Только маршруты типов — экземплярные копии проектов (ownerId != null) исключаем,
+           *  чтобы кастомные статусы секретных проектов не утекали в подсказки (security #38). */
+          ownerId: null,
           // Опубликованные пользовательские маршруты + системный каталог
           // (у него published_at = NULL, но code задан): иначе в свежей
           // установке подсказок нет вообще.

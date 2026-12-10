@@ -46,7 +46,11 @@ function makeService(
   };
   const workflows = {
     findMeta: vi.fn(async () =>
-      options.workflow === undefined ? { kind: 'task' } : options.workflow,
+      options.workflow === undefined
+        ? { kind: 'task', ownerId: null }
+        : options.workflow
+          ? { ownerId: null, ...options.workflow }
+          : null,
     ),
   };
   const tasks = {

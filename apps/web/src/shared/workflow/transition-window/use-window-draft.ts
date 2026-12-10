@@ -5,6 +5,7 @@ import type {
   LetterDeliveryMailInput,
   LetterDeliveryOtherInput,
   LetterRegistrationInput,
+  ProjectCompositionInput,
 } from '@nodus/contracts';
 import { customFieldIdOfKey } from '@nodus/contracts';
 
@@ -18,6 +19,13 @@ export interface DraftFile {
 }
 
 /** Черновик окна: введённое пользователем до отправки. */
+/** Сводка валидности структуры проекта в окне перехода (по зонам ответственности секций). */
+export interface WindowProjectCompositionMeta {
+  newCount?: number;
+  hasMissingRowFields?: boolean;
+  hasIncompleteStarterWorks?: boolean;
+}
+
 export interface WindowDraft {
   fields: WindowFieldValues;
   time: TimeEntryDraft;
@@ -41,6 +49,12 @@ export interface WindowDraft {
   deliveryOther: LetterDeliveryOtherInput | null;
   /** Раздел «Подтверждение подписавшего» (#464). */
   confirmActor: LetterConfirmActorInput | null;
+  /** Раздел «Состав проекта» (#468): выбранные папки к созданию. */
+  projectComposition: ProjectCompositionInput | null;
+  /** Управляемое состояние выбора «Состава проекта» (переживает переходы Назад/Далее). */
+  projectCompositionSelection: unknown | null;
+  /** Сводка валидности структуры проекта (объединяется патчами от секций состава и стартовых работ). */
+  projectCompositionMeta: WindowProjectCompositionMeta | null;
 }
 
 export function emptyDraft(
@@ -94,6 +108,9 @@ export function emptyDraft(
     deliveryMail: null,
     deliveryOther: null,
     confirmActor: null,
+    projectComposition: null,
+    projectCompositionSelection: null,
+    projectCompositionMeta: null,
   };
 }
 
@@ -144,6 +161,9 @@ export function useWindowDraft(
           deliveryMail: null,
           deliveryOther: null,
           confirmActor: null,
+          projectComposition: null,
+          projectCompositionSelection: null,
+          projectCompositionMeta: null,
         },
   );
 
@@ -159,6 +179,16 @@ export function useWindowDraft(
     setDeliveryMail: (deliveryMail: LetterDeliveryMailInput | null) => patch({ deliveryMail }),
     setDeliveryOther: (deliveryOther: LetterDeliveryOtherInput | null) => patch({ deliveryOther }),
     setConfirmActor: (confirmActor: LetterConfirmActorInput | null) => patch({ confirmActor }),
+    setProjectComposition: (projectComposition: ProjectCompositionInput | null) =>
+      patch({ projectComposition }),
+    setProjectCompositionSelection: (projectCompositionSelection: unknown | null) =>
+      patch({ projectCompositionSelection }),
+    setProjectCompositionMeta: (next: WindowProjectCompositionMeta | null) =>
+      setDraft((prev) => ({
+        ...prev,
+        projectCompositionMeta:
+          next === null ? null : { ...(prev.projectCompositionMeta ?? {}), ...next },
+      })),
     toggleFile: (messageId: string, attachmentId: string, messageFiles: DraftFile[]) =>
       setDraft((prev) => {
         const carried = prev.carried.includes(messageId);

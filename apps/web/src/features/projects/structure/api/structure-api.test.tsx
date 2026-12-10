@@ -69,7 +69,6 @@ const structure: ProjectStructureResponse = {
       color: 'blue',
       archivedAt: null,
       form: { fields: [{ fieldId: MARKA, state: 'required' }] },
-      capabilities: ['pulse_row'],
       indicators: [],
       actions: [],
     },

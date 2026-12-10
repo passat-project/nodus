@@ -58,6 +58,15 @@ vi.mock('./project-type-kinds.js', () => ({
     />
   ),
 }));
+vi.mock('./roles/project-type-roles-tab.js', () => ({
+  ProjectTypeRolesTab: (props: { type: ProjectType; canSetup: boolean }) => (
+    <div
+      data-testid="roles-tab"
+      data-type={props.type.name}
+      data-can-setup={props.canSetup ? 'yes' : 'no'}
+    />
+  ),
+}));
 /** Автосохранение формы — здесь только рама: состояние линии бара и вызовы. */
 const autosave = vi.hoisted(() => ({
   state: 'idle' as string,
@@ -103,6 +112,7 @@ const TAB = {
   schema: ui.projects.schemasTabSchema,
   form: ui.automation.entry.formTab,
   rules: ui.projects.schemasTabRules,
+  roles: ui.projectScheme.roles.tabTitle,
   creation: ui.projects.schemasCreationPage,
   kinds: ui.projects.schemasKinds,
 };
@@ -124,10 +134,10 @@ afterEach(() => {
 });
 
 describe('тип проекта в раме «Процессов» — одна схема на все сущности (#857, ревизия UI v3)', () => {
-  it('вкладки: «Схема» · «Форма создания» · «Что здесь можно создавать» · «Какие папки здесь бывают»', () => {
+  it('вкладки: «Схема» · «Форма создания» · «Роли» · «Что здесь можно создавать» · «Какие папки здесь бывают»', () => {
     state.types = [TYPE('p1', 'Договор')];
     setup('p1');
-    expect(tabLabels()).toEqual([TAB.schema, TAB.form, TAB.creation, TAB.kinds]);
+    expect(tabLabels()).toEqual([TAB.schema, TAB.form, TAB.roles, TAB.creation, TAB.kinds]);
     expect(screen.getByRole('tab', { name: TAB.schema }).getAttribute('aria-selected')).toBe(
       'true',
     );
@@ -267,6 +277,6 @@ describe('тип проекта в раме «Процессов» — одна 
     );
     expect(screen.getByTestId('canvas').dataset.type).toBe('Тема');
     // Левая колонка с именами типов рамой не управляет — здесь только рама.
-    expect(within(screen.getByRole('tablist')).getAllByRole('tab')).toHaveLength(4);
+    expect(within(screen.getByRole('tablist')).getAllByRole('tab')).toHaveLength(5);
   });
 });

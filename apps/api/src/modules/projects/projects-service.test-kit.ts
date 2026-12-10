@@ -43,6 +43,8 @@ export function row(overrides: Record<string, unknown> = {}): ProjectRow {
     stageId: STAGE,
     systemState: 'backlog',
     stateChangedAt: new Date('2026-10-01T10:00:00.000Z'),
+    folderTreeJson: null,
+    schemeJson: {},
     portfolioId: null,
     clientId: null,
     managerId: CREATOR,
@@ -130,7 +132,9 @@ export function makeProjectsServiceKit() {
     /** Аналог beforeEach исходного файла: чистка моков, дефолты, сервис. */
     reset() {
       vi.clearAllMocks();
-      repo.create.mockImplementation(async (data: Record<string, unknown>) => row(data));
+      repo.create.mockImplementation(async (data: Record<string, unknown>) =>
+        row({ ...data, id: ID }),
+      );
       // `update` возвращает строку (как Prisma): аудитория `project.updated`
       // считается по состоянию ПОСЛЕ правки (#646).
       repo.update.mockImplementation(

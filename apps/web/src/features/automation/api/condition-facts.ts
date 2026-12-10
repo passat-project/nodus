@@ -103,6 +103,9 @@ export function useConditionFacts(document: WorkflowDraftDocument): {
 function collectTypeIs(where: readonly ConditionPredicate[], ids: Set<string>): void {
   for (const predicate of where) {
     if (predicate.kind === 'type_is') ids.add(predicate.typeId);
+    else if (predicate.kind === 'type_in') {
+      for (const tid of predicate.typeIds) ids.add(tid);
+    }
   }
 }
 

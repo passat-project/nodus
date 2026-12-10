@@ -88,11 +88,13 @@ function fnLabel(
   const fnText =
     total.fn === 'count'
       ? t.totalCount
-      : total.fn === 'sum'
-        ? t.sum
-        : total.fn === 'min'
-          ? t.min
-          : t.max;
+      : total.fn === 'filled'
+        ? t.filled
+        : total.fn === 'sum'
+          ? t.sum
+          : total.fn === 'min'
+            ? t.min
+            : t.max;
   if (total.fn === 'count') return fnText;
   const fieldName = fieldLabels?.[total.field];
   return fieldName ? `${fnText} (${fieldName})` : fnText;

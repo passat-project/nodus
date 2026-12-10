@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ErrorCode } from '@nodus/contracts';
 
+import { parseForm } from '../transition-form.js';
 import { parseRules } from '../transition-rules.js';
 import { TX, USER, setup, transition } from './workflow-engine.test-helper.js';
 
@@ -118,5 +119,45 @@ describe('WorkflowEngine — шаги кнопки (#634)', () => {
       details: { reasons: [] },
     });
     expect(adapter.applyStage).not.toHaveBeenCalled();
+  });
+
+  it('разрешает form.steps связей схемы («по кнопке») в execute и pressAction, отсекая чужие id (#38 п.8, #1109)', async () => {
+    const schemeButtons = {
+      inputsForButton: vi.fn(async () => [{ stepId: 'scheme_edge:e1' }]),
+      executeForButton: vi.fn(async () => []),
+    };
+    const { engine } = setup([transition({})], undefined, [
+      {
+        id: 'act-1',
+        name: 'Действие',
+        stageId: null,
+        display: 'button',
+        sortOrder: 0,
+        rules: parseRules({ conditions: [{ kind: 'role_in', roles: ['assignee'] }] }),
+        form: parseForm({}),
+      },
+    ]);
+    Reflect.set(engine as object, 'moduleRef', { get: () => schemeButtons });
+
+    await engine.execute(
+      TX,
+      't1',
+      'task',
+      USER,
+      { transitionId: 'tr' },
+      { form: { steps: { 'scheme_edge:e1': { picks: [] } } } },
+    );
+    expect(schemeButtons.executeForButton).toHaveBeenCalledTimes(1);
+
+    await expect(
+      engine.pressAction(TX, 't1', 'task', USER, 'act-1', {
+        form: { steps: { 'scheme_edge:fake': {} } },
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.WORKFLOW_TRANSITION_FORM_INVALID });
+
+    await engine.pressAction(TX, 't1', 'task', USER, 'act-1', {
+      form: { steps: { 'scheme_edge:e1': { picks: [] } } },
+    });
+    expect(schemeButtons.executeForButton).toHaveBeenCalledTimes(2);
   });
 });

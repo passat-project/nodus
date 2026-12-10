@@ -34,6 +34,7 @@ const CATALOG_ORDER: readonly CatalogStepKind[] = [
   'notify',
   'post_message',
   'create_tasks',
+  'create_folders_from_tree',
   'add_registry_row',
   'update_registry_row',
   'delete_registry_row',

@@ -2,7 +2,8 @@
 import { awaitingOf } from './awaiting-roles.js';
 import { randomUUID } from 'node:crypto';
 
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
 import {
   ErrorCode,
   matchesDecider,
@@ -26,6 +27,10 @@ import type {
   WorkflowEnginePort,
 } from '../../ports/workflow-engine.port.js';
 import { NumberSeriesService } from '../../numbering/number-series.service.js';
+import {
+  PROJECT_SCHEME_BUTTONS,
+  type ProjectSchemeButtonsPort,
+} from '../../../../core/ports/project-scheme-buttons.port.js';
 import { NUMBER_ISSUE, type NumberIssue } from '../../../custom-fields/ports/number-issue.port.js';
 import {
   effectiveTargetId,
@@ -75,7 +80,20 @@ export class WorkflowEngine implements WorkflowEnginePort {
     private readonly conditions: ConditionEvaluator,
     @Inject(NUMBER_ISSUE) private readonly numberIssue: NumberIssue,
     private readonly steps: StepRunner,
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
+
+  /** Ленивое чтение порта связей «по кнопке» схемы проекта без цикла модулей (#38 п.8). */
+  private get schemeButtons(): ProjectSchemeButtonsPort | null {
+    if (!this.moduleRef) return null;
+    try {
+      return this.moduleRef.get<ProjectSchemeButtonsPort>(PROJECT_SCHEME_BUTTONS, {
+        strict: false,
+      });
+    } catch {
+      return null;
+    }
+  }
 
   lock(tx: TransactionClient, entityId: string, category: ProcessCategory): Promise<void> {
     return this.adapters.get(category).lock(tx, entityId);
@@ -136,6 +154,8 @@ export class WorkflowEngine implements WorkflowEnginePort {
        *  действуют; шаги кнопки цели — только с отметкой «запускать».
        *  `chain` — наследованная глубина цепочки правил (защита от цикла). */
       automation?: { depth: number; runSteps: boolean; chain?: number };
+      /** Внешние гейты, обойдённые до вызова движка (например `scheme_milestone`, #38 п.12). */
+      extraOverriddenGates?: readonly string[];
     } = {},
   ): Promise<TransitionExecution> {
     const adapter = this.adapters.get(category);
@@ -185,11 +205,30 @@ export class WorkflowEngine implements WorkflowEnginePort {
       );
     }
 
+    let extraAllowedStepIds: Set<string> | undefined;
+    if (
+      !opts.automation &&
+      this.schemeButtons &&
+      (category === 'task' || category === 'project') &&
+      'transitionId' in choice &&
+      opts.form?.steps &&
+      Object.keys(opts.form.steps).length > 0
+    ) {
+      const inputs = await this.schemeButtons.inputsForButton(
+        tx,
+        category === 'task'
+          ? { kind: 'task_transition', taskId: entityId, transitionId: candidates[0]!.id }
+          : { kind: 'project_transition', projectId: entityId, transitionId: candidates[0]!.id },
+        actor,
+      );
+      extraAllowedStepIds = new Set(inputs.map((item) => item.stepId));
+    }
     const picked = exec.pickTransition(
       candidates,
       choice,
       opts.form,
       opts.automation !== undefined,
+      extraAllowedStepIds,
     );
     // Коллективная кнопка (#434/#448): автоматика её не жмёт (отметки ставят
     // люди, шаг правила или кнопки получает отказ `blocked`), человек —
@@ -312,11 +351,15 @@ export class WorkflowEngine implements WorkflowEnginePort {
       !conditionsWithoutBypass(pick.t.rules, subject0, conditionGates.conditionsPass);
     const stageIndex = buildStageFlagIndex(workflow.stages);
     const targetStage = { ...target, isResultIssued: stageIndex.issuedStageIds.has(target.id) };
+    const allOverriddenGates = [
+      ...pick.reasons.map((r) => r.kind),
+      ...(opts.extraOverriddenGates ?? []),
+    ];
     await adapter.applyStage(tx, entityId, targetStage, actor.id, {
       transitionId: pick.t.id,
       cause: 'transition',
-      overriddenGates: pick.reasons.map((r) => r.kind),
-      overrideReason: pick.reasons.length > 0 ? opts.reason?.trim() : undefined,
+      overriddenGates: allOverriddenGates,
+      overrideReason: allOverriddenGates.length > 0 ? opts.reason?.trim() : undefined,
       ...(adminBypass ? { adminBypass: true } : {}),
       ...(opts.form?.pressReturnUserIds
         ? { pressReturnUserIds: opts.form.pressReturnUserIds }
@@ -375,7 +418,23 @@ export class WorkflowEngine implements WorkflowEnginePort {
         opts.automation?.depth ?? 0,
         opts.automation ? undefined : opts.form?.steps,
         opts.automation?.chain,
+        opts.automation ? undefined : opts.form?.projectComposition,
       );
+      // Связи «по кнопке» схемы проекта (#38 п.8): после собственных шагов кнопки, в той же tx.
+      if (
+        !opts.automation &&
+        this.schemeButtons &&
+        (category === 'task' || category === 'project')
+      ) {
+        await this.schemeButtons.executeForButton(
+          tx,
+          category === 'task'
+            ? { kind: 'task_transition', taskId: entityId, transitionId: pick.t.id }
+            : { kind: 'project_transition', projectId: entityId, transitionId: pick.t.id },
+          actor,
+          opts.form?.steps,
+        );
+      }
     }
     return {
       stage: target,
@@ -418,7 +477,7 @@ export class WorkflowEngine implements WorkflowEnginePort {
     overrideReason?: string;
     adminBypass?: boolean;
   }> {
-    return executeWorkflowAction(
+    const res = await executeWorkflowAction(
       {
         engine: this,
         adapters: this.adapters,
@@ -427,6 +486,7 @@ export class WorkflowEngine implements WorkflowEnginePort {
         conditions: this.conditions,
         steps: this.steps,
         numberIssue: this.numberIssue,
+        schemeButtons: this.schemeButtons,
         subjectWithPermissions: this.subjectWithPermissions.bind(this),
         stage: this.stage.bind(this),
       },
@@ -437,6 +497,17 @@ export class WorkflowEngine implements WorkflowEnginePort {
       actionId,
       opts,
     );
+    if (this.schemeButtons && (category === 'task' || category === 'project')) {
+      await this.schemeButtons.executeForButton(
+        tx,
+        category === 'task'
+          ? { kind: 'task_action', taskId: entityId, actionId }
+          : { kind: 'project_action', projectId: entityId, actionId },
+        actor,
+        opts.form?.steps,
+      );
+    }
+    return res;
   }
 
   private matches(

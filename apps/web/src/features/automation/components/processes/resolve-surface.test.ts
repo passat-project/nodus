@@ -30,7 +30,6 @@ const data = (patch: Partial<Parameters<typeof resolveProcessesSurface>[1]> = {}
   processTypes: [T('task-1', { workflowId: 'wf-1' })],
   projectTypes: [PT('proj-1')],
   kinds: [K('kind-1')],
-  canSetup: true,
   ...patch,
 });
 
@@ -57,9 +56,10 @@ describe('URL-модель единого входа «Процессы» (#857)
       surface: 'type',
       typeId: 'task-1',
     });
-    expect(
-      resolveProcessesSurface({ type: 'task-1', ptype: 'proj-x' }, data({ canSetup: false })),
-    ).toEqual({ surface: 'type', typeId: 'task-1' });
+    expect(resolveProcessesSurface({ type: 'task-1', ptype: 'proj-x' }, data())).toEqual({
+      surface: 'type',
+      typeId: 'task-1',
+    });
     expect(resolveProcessesSurface({ type: 'task-1' }, data())).not.toHaveProperty('trailTypeId');
   });
 
@@ -107,34 +107,22 @@ describe('URL-модель единого входа «Процессы» (#857)
       surface: 'project',
       typeId: 'proj-1',
     });
-    // Без права настройки проектная поверхность недоступна — умолчание.
-    expect(resolveProcessesSurface({ workflow: 'wf-p' }, { ...projects, canSetup: false })).toEqual(
-      { surface: 'type', typeId: 'task-1' },
-    );
   });
 
   it('умолчание — первая живая строка «Проектов», без неё — первый живой тип задач', () => {
     expect(defaultProcessesSurface(data())).toEqual({ surface: 'project', typeId: 'proj-1' });
-    expect(defaultProcessesSurface(data({ canSetup: false }))).toEqual({
+    expect(defaultProcessesSurface(data({ projectTypes: [] }))).toEqual({
       surface: 'type',
       typeId: 'task-1',
     });
     expect(
       defaultProcessesSurface(
-        data({ canSetup: false, processTypes: [T('a', { archivedAt: new Date().toISOString() })] }),
+        data({
+          projectTypes: [],
+          processTypes: [T('a', { archivedAt: new Date().toISOString() })],
+        }),
       ),
     ).toEqual({ surface: 'empty' });
-  });
-
-  it('без права настройки проектные ссылки игнорируются', () => {
-    expect(resolveProcessesSurface({ ftype: 'kind-1' }, data({ canSetup: false }))).toEqual({
-      surface: 'type',
-      typeId: 'task-1',
-    });
-    expect(resolveProcessesSurface({ ptype: 'proj-1' }, data({ canSetup: false }))).toEqual({
-      surface: 'type',
-      typeId: 'task-1',
-    });
   });
 
   it('выбранный id пропал (архив) — откат к умолчанию', () => {

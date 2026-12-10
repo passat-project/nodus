@@ -23,6 +23,7 @@ import { tasksStrings } from './ru-tasks.js';
 import { nodeKindsStrings } from './ru-node-kinds.js';
 import { structureStrings } from './ru-structure.js';
 import { projectsStrings } from './ru-projects.js';
+import { projectSchemeStrings } from './ru-project-scheme.js';
 import { searchStrings } from './ru-search.js';
 import { portalSettingsStrings } from './ru-settings.js';
 import { registriesStrings } from './ru-registries.js';
@@ -267,6 +268,8 @@ export const ui = {
   letters: lettersStrings,
   counterparties: counterpartiesStrings,
   projects: projectsStrings,
+  /** Дерево папок, стартовая форма со страницами, схема работ и роли проекта (#468, #38). */
+  projectScheme: projectSchemeStrings,
   registries: registriesStrings,
   /** Вкладки карточки из источников (#637): реестры, списки, чаты, связи. */
   cardSourceTabs: cardTabsStrings,

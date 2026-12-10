@@ -57,6 +57,12 @@ export const PROJECT_EVENTS = {
    *  папок унаследованы; «Процессы» повторяют для копии исключения основы
    *  («где создаётся», #665). Каталожное — рассылается всем. */
   TYPE_COPIED: 'project.type_copied',
+  /** Схема идущего проекта изменена с причиной (#38 п.15): пишется в историю проекта. */
+  SCHEME_UPDATED: 'project.scheme_updated',
+  /** Стартовая форма создала костяк папок проекта (#468): пишется в историю проекта. */
+  COMPOSITION_CREATED: 'project.composition_created',
+  /** Сработала связь/веха схемы проекта или исполнитель роли не найден (#38): в историю. */
+  SCHEME_TRIGGERED: 'project.scheme_triggered',
 } as const;
 
 export type ProjectEventType = (typeof PROJECT_EVENTS)[keyof typeof PROJECT_EVENTS];
@@ -88,6 +94,9 @@ export const PROJECT_AUDIENCE_EVENTS = [
   PROJECT_EVENTS.NODE_UPDATED,
   PROJECT_EVENTS.NODE_INDICATORS_UPDATED,
   PROJECT_EVENTS.NODE_ACTION_EXECUTED,
+  PROJECT_EVENTS.SCHEME_UPDATED,
+  PROJECT_EVENTS.COMPOSITION_CREATED,
+  PROJECT_EVENTS.SCHEME_TRIGGERED,
 ] as const;
 
 export type ProjectAudienceEventType = (typeof PROJECT_AUDIENCE_EVENTS)[number];
@@ -294,9 +303,9 @@ export type ProjectNodeActionExecutedPayload = z.infer<
   typeof projectNodeActionExecutedPayloadSchema
 >;
 
-/** Вид папки изменился (#556, Р10): форма или возможности. `fields` —
- *  изменённые ключи (`form`, `capabilities`, `name`, `icon`, `color`,
- *  `archivedAt`); `form` — для переписи обработчиком удаления атрибута. */
+/** Вид папки изменился (#556, Р10, #469): форма, показатели, действия или метаданные.
+ *  `fields` — изменённые ключи (`form`, `indicators`, `actions`, `titleFormula`, `name`,
+ *  `icon`, `color`, `archivedAt`); `form` — для переписи обработчиком удаления атрибута. */
 export const projectNodeKindChangedPayloadSchema = z.object({
   kindId: z.uuid(),
   change: z.enum(['created', 'updated', 'archived', 'restored']),
@@ -324,3 +333,34 @@ export const projectTypeCopiedPayloadSchema = z.object({
   sourceTypeId: z.uuid(),
 });
 export type ProjectTypeCopiedPayload = z.infer<typeof projectTypeCopiedPayloadSchema>;
+
+/** Схема идущего проекта изменена (#38 п.15): фиксирует причину и сводку изменений. */
+export const projectSchemeUpdatedPayloadSchema = z.object({
+  projectId: z.uuid(),
+  reason: z.string(),
+  summary: z.string(),
+  audience: z.array(z.uuid()).optional(),
+});
+export type ProjectSchemeUpdatedPayload = z.infer<typeof projectSchemeUpdatedPayloadSchema>;
+
+/** Состав проекта создан по дереву (#468): фиксирует число созданных папок. */
+export const projectCompositionCreatedPayloadSchema = z.object({
+  projectId: z.uuid(),
+  foldersCreated: z.number().int().min(0),
+  tasksCreated: z.number().int().min(0).optional(),
+  audience: z.array(z.uuid()).optional(),
+});
+export type ProjectCompositionCreatedPayload = z.infer<
+  typeof projectCompositionCreatedPayloadSchema
+>;
+
+/** Срабатывание схемы проекта (#38): создание работы, веха или фолбэк роли. */
+export const projectSchemeTriggeredPayloadSchema = z.object({
+  projectId: z.uuid(),
+  summary: z.string(),
+  cardId: z.string().optional(),
+  edgeId: z.string().optional(),
+  taskId: z.uuid().optional(),
+  audience: z.array(z.uuid()).optional(),
+});
+export type ProjectSchemeTriggeredPayload = z.infer<typeof projectSchemeTriggeredPayloadSchema>;

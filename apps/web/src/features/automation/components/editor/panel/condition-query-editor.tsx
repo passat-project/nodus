@@ -136,7 +136,11 @@ export function ConditionQueryRows({
   // Стадии для «Статус»: активные маршруты типов из «Тип записи» ЭТОЙ
   // выборки — статус выбирают по типу (публикация: stage_is требует type_is).
   const typeIsIds = query.where.flatMap((p) =>
-    p.kind === 'type_is' && p.typeId ? [p.typeId] : [],
+    p.kind === 'type_is' && p.typeId
+      ? [p.typeId]
+      : p.kind === 'type_in'
+        ? p.typeIds.filter(Boolean)
+        : [],
   );
   const typeById = useMemo(() => new Map(types.map((type) => [type.id, type])), [types]);
   const stageWorkflows = useQueries({
@@ -154,25 +158,21 @@ export function ConditionQueryRows({
 
   const changeSubject = (kind: ConditionSubjectKind) => {
     if (kind === query.subject.kind) return;
-    let subject: ConditionSubject;
-    switch (kind) {
-      case 'relations':
-        subject = { kind, relation: 'relates', direction: 'both' };
-        break;
-      case 'folder_type_tasks':
-        subject = { kind, folderTypeId: nodeKinds[0]?.id ?? '' };
-        break;
-      case 'ref_field':
-        subject = { kind, field: customFieldKey(refFields[0]!.id) };
-        break;
-      case 'registry_rows':
-        subject = { kind, registryId: '', scope: 'project' };
-        break;
-      default:
-        subject = { kind };
-    }
-    const nextType = kind === 'ref_field' ? refFields[0]?.type : undefined;
-    const nextModule = recordsModuleOf(subject, category, nextType);
+    const subject: ConditionSubject =
+      kind === 'relations'
+        ? { kind, relation: 'relates', direction: 'both' }
+        : kind === 'folder_type_tasks'
+          ? { kind, folderTypeId: nodeKinds[0]?.id ?? '' }
+          : kind === 'ref_field'
+            ? { kind, field: customFieldKey(refFields[0]!.id) }
+            : kind === 'registry_rows'
+              ? { kind, registryId: '', scope: 'project' }
+              : { kind };
+    const nextModule = recordsModuleOf(
+      subject,
+      category,
+      kind === 'ref_field' ? refFields[0]?.type : undefined,
+    );
     onChange(withSubject(query, subject, nextModule !== module));
   };
 
@@ -189,34 +189,34 @@ export function ConditionQueryRows({
         : nextRefDef?.type === 'registry_row'
           ? (nextRefDef.settings.registryId ?? '')
           : null;
-    const changed =
-      recordsModuleOf(subject, category, nextRefDef?.type) !== module ||
-      nextRegistryId !== targetRegistryId;
-    onChange(withSubject(query, subject, changed));
+    onChange(
+      withSubject(
+        query,
+        subject,
+        recordsModuleOf(subject, category, nextRefDef?.type) !== module ||
+          nextRegistryId !== targetRegistryId,
+      ),
+    );
   };
 
   /** Заготовка условия вида: первый тип, первый атрибут, первый статус. */
   const make = (kind: ConditionPredicate['kind']): ConditionPredicate => {
-    switch (kind) {
-      case 'type_is':
-        return { kind, typeId: types[0]?.id ?? '' };
-      case 'field': {
-        const firstField = definitions[0]
-          ? customFieldKey(definitions[0].id)
-          : folderIndicators[0]
-            ? indicatorFieldKey(folderIndicators[0].id)
-            : customFieldKey('');
-        return { kind, field: firstField, op: 'filled' };
-      }
-      case 'stage_is':
-        return { kind, stageId: stagesByType.get(typeIsIds[0] ?? '')?.[0]?.id ?? '' };
-      case 'system_state':
-        return { kind, state: 'active' };
-      case 'outcome':
-        return { kind, outcome: 'success' };
-      default:
-        return { kind: 'result_issued' };
+    if (kind === 'type_is') return { kind, typeId: types[0]?.id ?? '' };
+    if (kind === 'type_in') return { kind, typeIds: types[0]?.id ? [types[0].id] : [] };
+    if (kind === 'field') {
+      const field = definitions[0]
+        ? customFieldKey(definitions[0].id)
+        : folderIndicators[0]
+          ? indicatorFieldKey(folderIndicators[0].id)
+          : customFieldKey('');
+      return { kind, field, op: 'filled' };
     }
+    if (kind === 'stage_is') {
+      return { kind, stageId: stagesByType.get(typeIsIds[0] ?? '')?.[0]?.id ?? '' };
+    }
+    if (kind === 'system_state') return { kind, state: 'active' };
+    if (kind === 'outcome') return { kind, outcome: 'success' };
+    return { kind: 'result_issued' };
   };
 
   const atLimit = query.where.length >= CONDITION_LIMITS.predicates;

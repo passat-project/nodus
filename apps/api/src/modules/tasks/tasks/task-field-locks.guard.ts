@@ -1,10 +1,14 @@
 import {
   changedLockKeys,
+  creationSlots,
+  customFieldKey,
   ErrorCode,
   fieldLocksAfterChange,
   fieldLocksOf,
   lockActorOf,
   lockDenialOf,
+  type CreateTaskBody,
+  type CreationForm,
   type FieldLocks,
   type LockEditors,
   type LockablePatch,
@@ -104,6 +108,57 @@ export function assertStageReadOnlyFields(
     throw new DomainException(
       ErrorCode.STAGE_FIELD_READ_ONLY,
       'Field is read-only at current stage',
+      { fields: blocked },
+      422,
+    );
+  }
+}
+
+/**
+ * Проверка полей «только чтение» начальной стадии при создании задачи пользователем (`POST /tasks`, SEC-1):
+ * если клиент передал значение поля из `initial.readOnlyFields` и оно не перекрыто скрытым пресетом
+ * формы создания (`slot.preset !== null`), запрос отклоняется с 422 `STAGE_FIELD_READ_ONLY`.
+ */
+export function assertInitialStageReadOnlyFields(
+  readOnlyFields: readonly string[] | undefined,
+  input: CreateTaskBody,
+  form: CreationForm,
+): void {
+  if (!readOnlyFields || readOnlyFields.length === 0) return;
+  const presetKeys = new Set<string>(
+    creationSlots(form)
+      .filter((slot) => slot.preset !== null)
+      .map((slot) => slot.key),
+  );
+  const blockedSet = new Set(readOnlyFields);
+  const blocked: string[] = [];
+  const check = (key: string, present: boolean) => {
+    if (present && blockedSet.has(key) && !presetKeys.has(key)) blocked.push(key);
+  };
+  check('title', Boolean(input.title?.trim()));
+  check('description', Boolean(input.description?.trim()));
+  check('deadline', input.deadline !== undefined && input.deadline !== null);
+  check('priority', input.priority !== undefined);
+  check('plannedMinutes', input.plannedMinutes !== undefined && input.plannedMinutes !== null);
+  check('assignee', input.assigneeId !== undefined);
+  check('project', input.projectId !== undefined && input.projectId !== null);
+  // Ключ `node` отдельно не входит в `LOCKABLE_SYSTEM_KEYS` — привязка к папке защищается под `'project'`
+  // (и не ослабляется пресетом проекта, т.к. пресета папки в форме создания нет).
+  if (input.nodeId !== undefined && input.nodeId !== null && blockedSet.has('project')) {
+    if (!blocked.includes('project')) blocked.push('project');
+  }
+  check('coexecutors', Boolean(input.coexecutorIds?.length));
+  check('observers', Boolean(input.observerIds?.length));
+  for (const [fieldId, val] of Object.entries(input.customFields ?? {})) {
+    const key = customFieldKey(fieldId);
+    if (val !== undefined && val !== null && blockedSet.has(key) && !presetKeys.has(key)) {
+      blocked.push(key);
+    }
+  }
+  if (blocked.length > 0) {
+    throw new DomainException(
+      ErrorCode.STAGE_FIELD_READ_ONLY,
+      'Field is read-only at initial stage',
       { fields: blocked },
       422,
     );

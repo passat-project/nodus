@@ -94,7 +94,6 @@ const KOMPLEKT: NodeKind = {
       { fieldId: MARKA_ID, state: 'required' },
     ],
   },
-  capabilities: [],
 };
 
 describe('NodeCreateDialog: длинная марка не ломает форму (#615)', () => {

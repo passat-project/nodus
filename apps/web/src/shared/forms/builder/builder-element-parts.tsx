@@ -12,7 +12,7 @@ import { BuilderFieldSettings } from './builder-field-settings.js';
 import type { ElementActions } from './builder-element.js';
 import type { FormBuilderHost } from './builder-host.js';
 import { itemId, lockOf, type BuilderBlock, type BuilderField } from './builder-model.js';
-import { PreviewControl, PreviewToggleRow } from './preview-control.js';
+import { PreviewControl } from './preview-control.js';
 
 const b = ui.forms.builder;
 const l = ui.forms.locks;
@@ -52,7 +52,6 @@ export function FieldPreview<X>({
       ? b.unknownField
       : (field.label ?? info.label);
   const isRequired = host.required?.(field) ?? false;
-  const isToggleRow = info.preview === 'toggle' && !info.hideLabel;
   const noticeControls = (
     <span className="flex items-center gap-1">
       {badges.map((badge) => (
@@ -107,36 +106,25 @@ export function FieldPreview<X>({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverAnchor asChild>
         <div className="min-w-0">
-          {isToggleRow ? (
-            <PreviewToggleRow
-              label={labelText}
-              required={isRequired}
-              hint={field.hint}
-              unknown={info.unknown}
-              notice={noticeControls}
-              onOpen={() => setOpen(true)}
-            />
-          ) : (
-            <FormFieldShell
-              label={labelText}
-              required={isRequired}
-              hint={field.hint}
-              notice={noticeControls}
+          <FormFieldShell
+            label={labelText}
+            required={isRequired}
+            hint={field.hint}
+            notice={noticeControls}
+          >
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-hidden
+              className={cn('block w-full text-left', info.unknown && 'opacity-50')}
+              onClick={() => setOpen(true)}
             >
-              <button
-                type="button"
-                tabIndex={-1}
-                aria-hidden
-                className={cn('block w-full text-left', info.unknown && 'opacity-50')}
-                onClick={() => setOpen(true)}
-              >
-                <PreviewControl
-                  kind={info.preview}
-                  height={info.multiline ? field.height : undefined}
-                />
-              </button>
-            </FormFieldShell>
-          )}
+              <PreviewControl
+                kind={info.preview}
+                height={info.multiline ? field.height : undefined}
+              />
+            </button>
+          </FormFieldShell>
         </div>
       </PopoverAnchor>
       <PopoverContent
@@ -245,7 +233,7 @@ export function BlockPreview<X>({
           info={info}
           host={host}
           readOnly={readOnly}
-          onPatch={(patch) => actions.patchBlock(block.block, patch)}
+          onPatch={(patch) => actions.patchBlock(itemId(block), patch)}
           onRemove={() => {
             setOpen(false);
             actions.remove(itemId(block));

@@ -140,4 +140,155 @@ describe('assertNodeKindRegistriesAllowed (#865)', () => {
       ),
     ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
   });
+
+  it('без workflow.manage запрещает правку/копирование показателей folder_tasks с закрытыми/restricted типами задач (403, #469)', async () => {
+    const CLOSED_TYPE = '00000000-0000-4000-8000-000000000501';
+    const RESTRICTED_TYPE = '00000000-0000-4000-8000-000000000502';
+    const registries = {
+      existsActive: vi.fn(async () => true),
+      canAccessRegistryAction: vi.fn(async () => true),
+      canViewRegistry: vi.fn(async () => true),
+    } as unknown as RegistryReader;
+    const editor = { id: 'u1', permissions: [Permission.PROJECT_SETUP_MANAGE] };
+    const catalog = {
+      isTypeVisibleFor: vi.fn(async (tid: string) => tid !== CLOSED_TYPE),
+      taskVisibilityScope: vi.fn(async () => ({
+        restrictedTypeIds: [RESTRICTED_TYPE],
+        fullAccessTypeIds: [],
+      })),
+    };
+    const closedInd = [{ id: 'ind-t1', source: { kind: 'folder_tasks', typeIds: [CLOSED_TYPE] } }];
+    await expect(
+      assertNodeKindRegistriesAllowed(
+        registries,
+        TX,
+        { indicators: closedInd as never, catalog: catalog as never },
+        editor,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    const restrictedInd = [
+      { id: 'ind-t2', source: { kind: 'folder_tasks', typeIds: [RESTRICTED_TYPE] } },
+    ];
+    await expect(
+      assertNodeKindRegistriesAllowed(
+        registries,
+        TX,
+        { indicators: restrictedInd as never, catalog: catalog as never },
+        editor,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    // Закрытый тип в `where` (`type_is`) и в `aggregate.match` (`type_in`) также блокируется.
+    const whereClosedInd = [
+      {
+        id: 'ind-t3',
+        kind: 'summary',
+        source: { kind: 'folder_tasks', typeIds: [] },
+        where: [{ kind: 'type_is', typeId: CLOSED_TYPE }],
+        aggregate: { fn: 'count' },
+      },
+    ];
+    await expect(
+      assertNodeKindRegistriesAllowed(
+        registries,
+        TX,
+        { indicators: whereClosedInd as never, catalog: catalog as never },
+        editor,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    const matchRestrictedInd = [
+      {
+        id: 'ind-t4',
+        kind: 'summary',
+        source: { kind: 'folder_tasks', typeIds: [] },
+        where: [],
+        aggregate: { fn: 'ratio', match: [{ kind: 'type_in', typeIds: [RESTRICTED_TYPE] }] },
+      },
+    ];
+    await expect(
+      assertNodeKindRegistriesAllowed(
+        registries,
+        TX,
+        { indicators: matchRestrictedInd as never, catalog: catalog as never },
+        editor,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    // Fail-closed при отсутствии `taskVisibilityScope` в порту каталога.
+    await expect(
+      assertNodeKindRegistriesAllowed(
+        registries,
+        TX,
+        {
+          indicators: restrictedInd as never,
+          catalog: { isTypeVisibleFor: vi.fn(async () => true) } as never,
+        },
+        editor,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    // Закрытый/неизвестный `stage_is` и отсутствие `taskTypeIdsByStageIds` блокируются fail-closed.
+    const CLOSED_STAGE = '00000000-0000-4000-8000-000000000791';
+    const UNKNOWN_STAGE = '00000000-0000-4000-8000-000000000792';
+    const stageCatalog = {
+      ...catalog,
+      taskTypeIdsByStageIds: vi.fn(
+        async () => new Map([[CLOSED_STAGE, ['pub-type', CLOSED_TYPE]]]),
+      ),
+    };
+    const stageInd = [
+      {
+        id: 'ind-t5',
+        kind: 'summary',
+        source: { kind: 'folder_tasks', typeIds: [] },
+        where: [{ kind: 'stage_is', stageId: CLOSED_STAGE }],
+        aggregate: { fn: 'count' },
+      },
+    ];
+    await expect(
+      assertNodeKindRegistriesAllowed(
+        registries,
+        TX,
+        { indicators: stageInd as never, catalog: stageCatalog as never },
+        editor,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    const unknownStageInd = [
+      {
+        id: 'ind-t6',
+        kind: 'summary',
+        source: { kind: 'folder_tasks', typeIds: [] },
+        where: [{ kind: 'stage_is', stageId: UNKNOWN_STAGE }],
+        aggregate: { fn: 'count' },
+      },
+    ];
+    await expect(
+      assertNodeKindRegistriesAllowed(
+        registries,
+        TX,
+        { indicators: unknownStageInd as never, catalog: stageCatalog as never },
+        editor,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    await expect(
+      assertNodeKindRegistriesAllowed(
+        registries,
+        TX,
+        { indicators: stageInd as never, catalog: catalog as never },
+        editor,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    const admin = { id: 'u2', permissions: [Permission.WORKFLOW_MANAGE] };
+    await expect(
+      assertNodeKindRegistriesAllowed(
+        registries,
+        TX,
+        { indicators: closedInd as never, catalog: catalog as never },
+        admin,
+      ),
+    ).resolves.toBeUndefined();
+  });
 });

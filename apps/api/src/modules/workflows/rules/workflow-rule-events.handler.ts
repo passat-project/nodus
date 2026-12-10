@@ -137,8 +137,12 @@ export class RuleEventWriter {
     if (!record?.typeId) return;
     const workflowId =
       facts.recordKind === 'project'
-        ? ((await this.bindingTargets?.projectTypes())?.find((type) => type.id === record.typeId)
-            ?.workflowId ?? null)
+        ? ((typeof this.workflows.findIdByOwner === 'function'
+            ? await this.workflows.findIdByOwner(facts.recordId)
+            : null) ??
+          (await this.bindingTargets?.projectTypes())?.find((type) => type.id === record.typeId)
+            ?.workflowId ??
+          null)
         : await this.types.workflowIdOf(record.typeId).catch(() => null);
     if (!workflowId) return;
     const rules = await this.repo.publishedRules(workflowId);
@@ -291,8 +295,12 @@ export class RuleEventWriter {
     return { kindId: rec.typeId ?? null, projectId: rec.projectId ?? null };
   }
 
-  /** Маршрут проекта по `projectId` через порт общей выборки + справочник типов проектов (I3). */
+  /** Маршрут проекта по `projectId`: сначала собственный экземпляр (`ownerId`), иначе маршрут типа (#38). */
   private async projectWorkflowIdOf(projectId: string): Promise<string | null> {
+    if (typeof this.workflows.findIdByOwner === 'function') {
+      const own = await this.workflows.findIdByOwner(projectId);
+      if (own) return own;
+    }
     const { records } = await this.records.selection(
       { kind: 'project', id: projectId },
       { kind: 'self' },

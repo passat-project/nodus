@@ -52,7 +52,6 @@ const KIND = (form: unknown) =>
     color: 'blue',
     archivedAt: null,
     form,
-    capabilities: [],
   }) as unknown as NodeKind;
 
 describe('мета и подсказки единой колонки (#857)', () => {

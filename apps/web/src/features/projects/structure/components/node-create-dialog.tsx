@@ -6,10 +6,13 @@ import type {
   CustomFieldValue,
   CustomFieldValues,
   NodeKind,
+  ProjectFolderTree,
 } from '@nodus/contracts';
 import {
+  allowedChildTreeNodes,
   effectiveNodeForm,
   ErrorCode,
+  isFolderTreeActive,
   missingNodeFields,
   NODE_LIMITS,
   SYSTEM_FIELD_IDS,
@@ -34,7 +37,12 @@ import { useBatchCreateNodes, useCreateNode } from '../api/structure-api.js';
 import { useRefreshNodeKinds } from '../../node-kinds/api/node-kinds-api.js';
 import { NodeBatchFields } from './node-batch-fields.js';
 import { NodeCreateFields } from './node-form-fields.js';
-import { NodeKindSelect } from './node-create-kind-select.js';
+import {
+  buildNodeBatchNames,
+  filterValuesForNodeKind,
+  NodeKindSelect,
+  NodeTreeNodeSelect,
+} from './node-create-kind-select.js';
 
 /**
  * Окно «Создать папку» (#556, §4c; ревизия #631): вид первым → название →
@@ -48,12 +56,14 @@ export function NodeCreateDialog({
   projectId,
   parent,
   kinds,
+  folderTree,
   canSetup,
   onClose,
 }: {
   projectId: string;
-  parent: { id: string; name: string } | null;
+  parent: { id: string; name: string; treeNodeId?: string | null } | null;
   kinds: NodeKind[];
+  folderTree?: ProjectFolderTree | null;
   canSetup: boolean;
   onClose: () => void;
 }) {
@@ -64,9 +74,24 @@ export function NodeCreateDialog({
   const batch = useBatchCreateNodes(projectId);
   const refreshKinds = useRefreshNodeKinds();
 
-  const [kindId, setKindId] = useState(active[0]?.id ?? '');
+  // Закон дерева (#468 п.3): при активном дереве и родителе из дерева (или корне)
+  // разрешены только дочерние узлы дерева данного уровня.
+  const treeActive =
+    isFolderTreeActive(folderTree) && (parent === null || (parent.treeNodeId ?? null) !== null);
+  const treeOptions = useMemo(
+    () => (treeActive ? allowedChildTreeNodes(folderTree, parent?.treeNodeId ?? null) : []),
+    [treeActive, folderTree, parent?.treeNodeId],
+  );
+  const [treeNodeId, setTreeNodeId] = useState(treeOptions[0]?.id ?? '');
+  const selectedTreeNode = treeActive
+    ? (treeOptions.find((n) => n.id === treeNodeId) ?? treeOptions[0] ?? null)
+    : null;
+
+  const [kindId, setKindId] = useState(selectedTreeNode?.kindId ?? active[0]?.id ?? '');
   const [name, setName] = useState('');
-  const [values, setValues] = useState<CustomFieldValues>({});
+  const [values, setValues] = useState<CustomFieldValues>(() => ({
+    ...(selectedTreeNode?.presetFields ?? {}),
+  }));
   const [refs, setRefs] = useState<CustomFieldRef[]>([]);
   const [errors, setErrors] = useState<ReadonlySet<string>>(new Set());
   const [batchOpen, setBatchOpen] = useState(false);
@@ -74,7 +99,9 @@ export function NodeCreateDialog({
   const [from, setFrom] = useState('1');
   const [to, setTo] = useState('3');
 
-  const kind = active.find((entry) => entry.id === kindId) ?? active[0] ?? null;
+  const kind = treeActive
+    ? (active.find((entry) => entry.id === selectedTreeNode?.kindId) ?? null)
+    : (active.find((entry) => entry.id === kindId) ?? active[0] ?? null);
   const form = useMemo(
     () => (kind ? effectiveNodeForm(kind, definitions.data ?? []) : null),
     [kind, definitions.data],
@@ -83,17 +110,10 @@ export function NodeCreateDialog({
     (slot) => slot.fieldId === SYSTEM_FIELD_IDS.nodeCode && slot.state === 'required',
   );
   const missing = form ? missingNodeFields(form, { customFields: values }) : [];
-  const names = useMemo(() => {
-    if (!batchOpen) return [];
-    const start = Number.parseInt(from, 10);
-    const end = Number.parseInt(to, 10);
-    if (!prefix.trim() || !Number.isFinite(start) || !Number.isFinite(end) || end < start)
-      return [];
-    return Array.from({ length: end - start + 1 }, (_, i) => `${prefix.trim()} ${start + i}`).slice(
-      0,
-      NODE_LIMITS.batch,
-    );
-  }, [batchOpen, prefix, from, to]);
+  const names = useMemo(
+    () => (batchOpen ? buildNodeBatchNames(prefix, from, to) : []),
+    [batchOpen, prefix, from, to],
+  );
 
   const canSubmit = kind
     ? batchOpen
@@ -140,6 +160,7 @@ export function NodeCreateDialog({
         {
           parentId: parent?.id ?? null,
           kindId: kind.id,
+          ...(selectedTreeNode ? { treeNodeId: selectedTreeNode.id } : {}),
           names,
           ...(Object.keys(values).length > 0 ? { customFields: values } : {}),
         },
@@ -151,6 +172,7 @@ export function NodeCreateDialog({
       {
         parentId: parent?.id ?? null,
         kindId: kind.id,
+        ...(selectedTreeNode ? { treeNodeId: selectedTreeNode.id } : {}),
         name: name.trim(),
         ...(Object.keys(values).length > 0 ? { customFields: values } : {}),
       },
@@ -179,42 +201,59 @@ export function NodeCreateDialog({
           </p>
 
           <div className="flex flex-col gap-1">
-            <NodeLabel label={ui.structure.nodeKind} />
-            <NodeKindSelect
-              kinds={active}
-              value={kind?.id ?? ''}
-              canSetup={canSetup}
-              onChange={(id) => {
-                // Смена вида: значения прошлого вида не должны улетать в
-                // customFields — сервер ответит not_in_type за слот, которого
-                // в новом виде нет и который пользователь не видит (#646).
-                const nextKind = active.find((entry) => entry.id === id);
-                if (nextKind && definitions.data) {
-                  const allowed = new Set(
-                    formSlots(effectiveNodeForm(nextKind, definitions.data)).map(
-                      (slot) => slot.fieldId,
-                    ),
-                  );
-                  setValues((prev) =>
-                    Object.fromEntries(
-                      Object.entries(prev).filter(([fieldId]) => allowed.has(fieldId)),
-                    ),
-                  );
-                }
-                setKindId(id);
-                setErrors(new Set());
-              }}
-              onSetup={() => {
-                onClose();
-                void navigate({
-                  to: '/automation',
-                  search: { tab: 'processes', type: undefined, ptype: undefined, ftype: kind?.id },
-                });
-              }}
+            <NodeLabel
+              label={treeActive ? ui.projectScheme.tree.treeNodeLabel : ui.structure.nodeKind}
             />
-            {active.length === 0 ? (
-              <p className="text-xs text-muted-foreground">{ui.structure.kindsEmpty}</p>
-            ) : null}
+            {treeActive ? (
+              <NodeTreeNodeSelect
+                treeOptions={treeOptions}
+                kinds={active}
+                value={selectedTreeNode?.id ?? ''}
+                onChange={(nextTreeNodeId) => {
+                  const nextNode = treeOptions.find((n) => n.id === nextTreeNodeId);
+                  setTreeNodeId(nextTreeNodeId);
+                  if (nextNode) {
+                    setKindId(nextNode.kindId);
+                    setValues({ ...(nextNode.presetFields ?? {}) });
+                  }
+                  setErrors(new Set());
+                }}
+              />
+            ) : (
+              <>
+                <NodeKindSelect
+                  kinds={active}
+                  value={kind?.id ?? ''}
+                  canSetup={canSetup}
+                  onChange={(id) => {
+                    setValues((prev) =>
+                      filterValuesForNodeKind(
+                        prev,
+                        active.find((entry) => entry.id === id),
+                        definitions.data,
+                      ),
+                    );
+                    setKindId(id);
+                    setErrors(new Set());
+                  }}
+                  onSetup={() => {
+                    onClose();
+                    void navigate({
+                      to: '/automation',
+                      search: {
+                        tab: 'processes',
+                        type: undefined,
+                        ptype: undefined,
+                        ftype: kind?.id,
+                      },
+                    });
+                  }}
+                />
+                {active.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">{ui.structure.kindsEmpty}</p>
+                ) : null}
+              </>
+            )}
           </div>
 
           {batchOpen ? (

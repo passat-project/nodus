@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import type { ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CustomFieldDefinition, ProjectType } from '@nodus/contracts';
@@ -86,8 +88,13 @@ vi.mock('../../../shared/auth-store.js', () => ({
 }));
 
 vi.mock('../../../shared/api/projects-list.js', () => ({
+  projectsKeys: { all: ['projects'] as const },
   useProjectTypes: () => ({ data: typesData, isLoading: false }),
   useProjectGroups: () => ({ data: [] }),
+}));
+
+vi.mock('../../../shared/api/node-kinds.js', () => ({
+  useNodeKinds: () => ({ data: [] }),
 }));
 
 vi.mock('../../../shared/api/users-list.js', () => {
@@ -148,6 +155,12 @@ vi.mock('../api/project-catalog-mutations.js', () => ({
 
 import { ProjectCreateDialog } from './project-create-dialog.js';
 
+/** Оборачивает диалог в QueryClientProvider для хуков структуры проекта (#468). */
+function renderDialog(node: ReactNode) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={qc}>{node}</QueryClientProvider>);
+}
+
 describe('ProjectCreateDialog: атрибуты слотами формы типа (#631, Р10)', () => {
   afterEach(() => {
     cleanup();
@@ -155,36 +168,37 @@ describe('ProjectCreateDialog: атрибуты слотами формы тип
     typesData = TYPES;
   });
 
-  it('обязательный слот без значения: ошибка у поля, после заполнения — отправка', async () => {
-    render(
+  it('обязательный слот без значения: кнопка «Создать» заблокирована с подсказкой, после ввода — разблокируется и отправляет', async () => {
+    renderDialog(
       <ProjectCreateDialog prefill={{ typeId: CONTRACT_TYPE_ID }} onClose={() => undefined} />,
     );
 
     const submit = screen.getByRole('button', { name: ui.projects.createSubmit });
-    // Название пустое — кнопка недоступна (обязательное имя окна).
+    // Название и обязательный «Шифр» пусты — кнопка недоступна, видна строка «Не хватает:».
     expect(submit).toHaveProperty('disabled', true);
+    expect(
+      screen.getByText(`${ui.taskCreate.missing} ${ui.projects.fieldName}, Шифр`),
+    ).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText(ui.projects.fieldName), {
       target: { value: 'Главный корпус' },
     });
-    expect(submit).toHaveProperty('disabled', false);
-
-    // Обязательный слот «Шифр» пуст: клик показывает ошибку У ПОЛЯ (§4c),
-    // мутации нет — молчаливой блокировки кнопки больше нет (#646).
-    fireEvent.click(submit);
-    await waitFor(() => expect(screen.getByText(ui.structure.requiredEmpty)).toBeTruthy());
+    // Обязательный слот «Шифр» ещё пуст — кнопка «Создать» по-прежнему заблокирована.
+    expect(submit).toHaveProperty('disabled', true);
+    expect(screen.getByText(`${ui.taskCreate.missing} Шифр`)).toBeTruthy();
     expect(createMutate).not.toHaveBeenCalled();
 
-    // Заполнили шифр — ошибка исчезает, отправка проходит.
+    // Заполнили шифр — благодаря commitOnChange кнопка разблокируется сразу, без blur/Enter.
     fireEvent.change(screen.getByLabelText('Шифр'), { target: { value: '22-01' } });
-    fireEvent.keyDown(screen.getByLabelText('Шифр'), { key: 'Enter' });
-    await waitFor(() => expect(screen.queryByText(ui.structure.requiredEmpty)).toBeNull());
+    await waitFor(() => expect(submit).toHaveProperty('disabled', false));
+    expect(screen.queryByText(`${ui.taskCreate.missing} Шифр`)).toBeNull();
+
     fireEvent.click(submit);
     await waitFor(() => expect(createMutate).toHaveBeenCalled());
   });
 
   it('значения слотов едут в customFields, видимость по умолчанию — открытая (#738)', async () => {
-    render(
+    renderDialog(
       <ProjectCreateDialog prefill={{ typeId: CONTRACT_TYPE_ID }} onClose={() => undefined} />,
     );
 
@@ -214,7 +228,7 @@ describe('ProjectCreateDialog: атрибуты слотами формы тип
   });
 
   it('«Заказчик»: выбор отдаёт значение и витринную ссылку', async () => {
-    render(
+    renderDialog(
       <ProjectCreateDialog prefill={{ typeId: CONTRACT_TYPE_ID }} onClose={() => undefined} />,
     );
 
@@ -244,7 +258,9 @@ describe('ProjectCreateDialog: атрибуты слотами формы тип
   });
 
   it('опциональный слот типа без обязательных не блокирует, пустые значения не едут', async () => {
-    render(<ProjectCreateDialog prefill={{ typeId: TOPIC_TYPE_ID }} onClose={() => undefined} />);
+    renderDialog(
+      <ProjectCreateDialog prefill={{ typeId: TOPIC_TYPE_ID }} onClose={() => undefined} />,
+    );
 
     // У «Темы» обязательных слотов нет — опциональный «Заказчик» просто есть.
     expect(screen.getByRole('button', { name: 'Заказчик' })).toBeTruthy();
@@ -266,7 +282,7 @@ describe('ProjectCreateDialog: атрибуты слотами формы тип
 
   it('без типов проекта окно честно пустое, создание недоступно', () => {
     typesData = [];
-    render(<ProjectCreateDialog prefill={{}} onClose={() => undefined} />);
+    renderDialog(<ProjectCreateDialog prefill={{}} onClose={() => undefined} />);
 
     expect(screen.getByText(ui.projects.typesEmpty)).toBeTruthy();
     expect(screen.getByRole('button', { name: ui.projects.createSubmit })).toHaveProperty(

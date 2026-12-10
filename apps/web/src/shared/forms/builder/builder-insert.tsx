@@ -3,14 +3,19 @@ import type { FormDecorKind } from '@nodus/contracts';
 import { FORM_DECOR_KINDS, ui } from '@nodus/contracts';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
-import { AlignLeft, Heading, Plus, Space } from 'lucide-react';
+import { AlignLeft, Heading, Plus, SeparatorHorizontal, Space } from 'lucide-react';
 
 import type { BuilderBlockOption, BuilderOption } from './builder-host.js';
 import { fieldGroups } from './builder-host.js';
 
 const b = ui.forms.builder;
 
-const DECOR_ICONS = { heading: Heading, note: AlignLeft, gap: Space } as const;
+const DECOR_ICONS = {
+  heading: Heading,
+  note: AlignLeft,
+  gap: Space,
+  page_break: SeparatorHorizontal,
+} as const;
 
 /**
  * «+» между строками окна (#496, Р2): поле, которого ещё нет в окне, или
@@ -21,8 +26,10 @@ export function InsertPoint({
   available,
   blocks = [],
   fieldsFull,
+  countsTowardFieldLimit,
   decorFull,
   decorAllowed = true,
+  hiddenDecorKinds,
   readOnly,
   onField,
   onBlock,
@@ -31,8 +38,10 @@ export function InsertPoint({
   available: readonly BuilderOption[];
   blocks?: readonly BuilderBlockOption[];
   fieldsFull: boolean;
+  countsTowardFieldLimit?: (key: string) => boolean;
   decorFull: boolean;
   decorAllowed?: boolean;
+  hiddenDecorKinds?: readonly FormDecorKind[];
   readOnly: boolean;
   onField: (key: string) => void;
   onBlock?: (block: string) => void;
@@ -61,8 +70,10 @@ export function InsertPoint({
             available={available}
             blocks={blocks}
             fieldsFull={fieldsFull}
+            countsTowardFieldLimit={countsTowardFieldLimit}
             decorFull={decorFull}
             decorAllowed={decorAllowed}
+            hiddenDecorKinds={hiddenDecorKinds}
             onField={(key) => {
               setOpen(false);
               onField(key);
@@ -86,8 +97,10 @@ function InsertMenu({
   available,
   blocks,
   fieldsFull,
+  countsTowardFieldLimit,
   decorFull,
   decorAllowed,
+  hiddenDecorKinds,
   onField,
   onBlock,
   onDecor,
@@ -95,40 +108,47 @@ function InsertMenu({
   available: readonly BuilderOption[];
   blocks: readonly BuilderBlockOption[];
   fieldsFull: boolean;
+  countsTowardFieldLimit?: (key: string) => boolean;
   decorFull: boolean;
   decorAllowed: boolean;
+  hiddenDecorKinds?: readonly FormDecorKind[];
   onField: (key: string) => void;
   onBlock: (block: string) => void;
   onDecor: (kind: FormDecorKind) => void;
 }) {
+  const decorKinds = hiddenDecorKinds?.length
+    ? FORM_DECOR_KINDS.filter((kind) => !hiddenDecorKinds.includes(kind))
+    : FORM_DECOR_KINDS;
+  const insertable = fieldsFull
+    ? available.filter((option) => countsTowardFieldLimit && !countsTowardFieldLimit(option.key))
+    : available;
   return (
     <div className="flex flex-col gap-1">
       {fieldsFull ? (
         <p className="px-2 pb-1 text-xs text-muted-foreground">{b.fieldsLimit}</p>
+      ) : null}
+      {insertable.length === 0 ? (
+        fieldsFull ? null : (
+          <>
+            <p className="px-2 pt-1 text-label-sm text-muted-foreground">{b.insertFields}</p>
+            <p className="px-2 pb-1 text-xs text-muted-foreground">{b.insertEmpty}</p>
+          </>
+        )
       ) : (
-        <>
-          {available.length === 0 ? (
-            <>
-              <p className="px-2 pt-1 text-label-sm text-muted-foreground">{b.insertFields}</p>
-              <p className="px-2 pb-1 text-xs text-muted-foreground">{b.insertEmpty}</p>
-            </>
-          ) : (
-            fieldGroups(available).map((group) => (
-              <div key={group.label ?? 'fields'} className="flex flex-col gap-0.5">
-                <p className="px-2 pt-1 text-label-sm text-muted-foreground">
-                  {group.label ?? b.insertFields}
-                </p>
-                <div className="flex max-h-56 flex-col overflow-y-auto">
-                  {group.options.map((option) => (
-                    <MenuButton key={option.key} onClick={() => onField(option.key)}>
-                      <span className="truncate">{option.label}</span>
-                    </MenuButton>
-                  ))}
-                </div>
-              </div>
-            ))
-          )}
-        </>
+        fieldGroups(insertable).map((group) => (
+          <div key={group.key} className="flex flex-col gap-0.5">
+            <p className="px-2 pt-1 text-label-sm text-muted-foreground">
+              {group.label ?? b.insertFields}
+            </p>
+            <div className="flex max-h-56 flex-col overflow-y-auto">
+              {group.options.map((option) => (
+                <MenuButton key={option.key} onClick={() => onField(option.key)}>
+                  <span className="truncate">{option.label}</span>
+                </MenuButton>
+              ))}
+            </div>
+          </div>
+        ))
       )}
       {blocks.length > 0 ? (
         <>
@@ -146,7 +166,7 @@ function InsertMenu({
           {decorFull ? (
             <p className="px-2 pb-1 text-xs text-muted-foreground">{b.decorLimit}</p>
           ) : (
-            FORM_DECOR_KINDS.map((kind) => {
+            decorKinds.map((kind) => {
               const Icon = DECOR_ICONS[kind];
               return (
                 <MenuButton key={kind} onClick={() => onDecor(kind)}>

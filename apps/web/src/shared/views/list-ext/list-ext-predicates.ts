@@ -5,6 +5,8 @@ import type {
   TaskSystemState,
 } from '@nodus/contracts';
 import {
+  ancestorFieldKey,
+  ancestorKindIdOfKey,
   customFieldIdOfKey,
   customFieldKey,
   indicatorFieldKey,
@@ -13,7 +15,10 @@ import {
 
 import { indicatorFilterKind, indicatorMoneyCurrencyId } from '../folder-indicator-filter-defs.js';
 import { isActiveFilter, type FilterState, type FilterValue } from '../list-filters.js';
+import { canonicalJson, sanitizeSavedViewExt } from './list-ext-sanitize.js';
 import { predicatesToFilterState } from './predicates-to-filter-state.js';
+
+export { sanitizeSavedViewExt };
 
 /**
  * Перевод значений атрибутных полей панели фильтра в предикаты общей выборки
@@ -192,12 +197,13 @@ function indicatorPredicatesOf(
     : [];
 }
 
-/** Разделение атрибутных фильтров и показателей панели на серверные предикаты и остаток. */
+/** Разделение атрибутных фильтров, показателей и предков панели на серверные предикаты и остаток. */
 export function splitAttributeFilter(
   state: FilterState,
   definitions: readonly CustomFieldDefinition[],
   indicators?: readonly FolderIndicatorDef[],
   indicatorCfDefs: readonly CustomFieldDefinition[] = [],
+  ancestorKindIds?: ReadonlySet<string>,
 ): AttributeFilterSplit {
   const byId = new Map(definitions.map((d) => [d.id, d]));
   const indById = new Map((indicators ?? []).map((ind) => [ind.id, ind]));
@@ -206,6 +212,18 @@ export function splitAttributeFilter(
   const removedFieldIds = new Set<string>();
   for (const [fieldId, value] of Object.entries(state)) {
     if (!isActiveFilter(value)) continue;
+    const ancKindId = ancestorKindIdOfKey(fieldId);
+    if (ancKindId !== null) {
+      if (ancestorKindIds && !ancestorKindIds.has(ancKindId)) {
+        removedFieldIds.add(fieldId);
+        continue;
+      }
+      if (typeof value === 'string' && value !== '') {
+        predicates.push({ kind: 'field', field: ancestorFieldKey(ancKindId), op: 'eq', value });
+        serverFieldIds.add(fieldId);
+      }
+      continue;
+    }
     const indId = indicatorIdOfKey(fieldId);
     if (indId !== null) {
       if (!indicators) continue;
@@ -235,75 +253,44 @@ export function splitAttributeFilter(
   return { predicates, serverFieldIds, removedFieldIds };
 }
 
-/** Жив ли атрибут или показатель поля (удалённый — false). */
-function isLiveField(
-  field: string,
-  definitions: readonly CustomFieldDefinition[],
-  indicators?: readonly FolderIndicatorDef[],
-): boolean {
-  const indId = indicatorIdOfKey(field);
-  if (indId !== null) return indicators ? indicators.some((ind) => ind.id === indId) : true;
-  const id = customFieldIdOfKey(field);
-  return id === null ? true : definitions.some((d) => d.id === id);
-}
-
-/** Удалённые атрибуты/показатели из настройки вида (#435, #865): предикаты и
- *  сортировки такого поля НЕ шлются (сервер — 422 LIST_FIELD_INVALID). */
-export function sanitizeSavedViewExt<
-  V extends {
-    filter: readonly ConditionPredicate[];
-    sort: readonly { field: string; dir?: unknown }[];
-    group?: { field: string };
-    totals: readonly { fn: string; field?: string }[];
-  },
->(
-  view: V,
-  definitions: readonly CustomFieldDefinition[],
-  indicators?: readonly FolderIndicatorDef[],
-): V {
-  return {
-    ...view,
-    filter: view.filter.filter(
-      (p) => p.kind !== 'field' || isLiveField(p.field, definitions, indicators),
-    ),
-    sort: view.sort.filter((s) => isLiveField(s.field, definitions, indicators)),
-    group:
-      view.group && isLiveField(view.group.field, definitions, indicators) ? view.group : undefined,
-    totals: view.totals.filter(
-      (t) =>
-        t.fn === 'count' ||
-        (t.field !== undefined && isLiveField(t.field, definitions, indicators)),
-    ),
-  };
-}
-
-/** Поля журнала, которые вид умеет СОХРАНИТЬ (#435, #1076): кроме атрибутов
- *  cf.* и показателей ind.* — «Стадия» (stage_is) и «Состояние» (system_state). */
-export const PERSISTABLE_JOURNAL_FIELDS: ReadonlySet<string> = new Set(['stage', 'systemState']);
+/** Поля журнала, которые вид умеет СОХРАНИТЬ (#435, #1076, #469): кроме атрибутов
+ *  cf.*, показателей ind.* и предков ancestor.* — «Стадия», «Состояние» и «Вид папки». */
+export const PERSISTABLE_JOURNAL_FIELDS: ReadonlySet<string> = new Set([
+  'stage',
+  'systemState',
+  'kind',
+]);
 
 export function isPersistableFilterField(fieldId: string): boolean {
   return (
     customFieldIdOfKey(fieldId) !== null ||
     indicatorIdOfKey(fieldId) !== null ||
+    ancestorKindIdOfKey(fieldId) !== null ||
     PERSISTABLE_JOURNAL_FIELDS.has(fieldId)
   );
 }
 
-/** Условия панели, которые сохраняются в вид: атрибуты + показатели + стадия + состояние. */
+/** Условия панели, которые сохраняются в вид: атрибуты + показатели + предки + стадия/состояние/вид папки. */
 export function persistablePredicates(
   state: FilterState,
   definitions: readonly CustomFieldDefinition[],
   indicators?: readonly FolderIndicatorDef[],
   indicatorCfDefs: readonly CustomFieldDefinition[] = [],
+  ancestorKindIds?: ReadonlySet<string>,
 ): ConditionPredicate[] {
   const predicates = [
-    ...splitAttributeFilter(state, definitions, indicators, indicatorCfDefs).predicates,
+    ...splitAttributeFilter(state, definitions, indicators, indicatorCfDefs, ancestorKindIds)
+      .predicates,
   ];
   const stage = state.stage;
   if (typeof stage === 'string' && stage) predicates.push({ kind: 'stage_is', stageId: stage });
   const systemState = state.systemState;
   if (typeof systemState === 'string' && systemState) {
     predicates.push({ kind: 'system_state', state: systemState as TaskSystemState });
+  }
+  const kind = state.kind;
+  if (ancestorKindIds !== undefined && typeof kind === 'string' && kind) {
+    predicates.push({ kind: 'type_is', typeId: kind });
   }
   return predicates;
 }
@@ -318,15 +305,17 @@ export function splitViewFilter(
   definitions: readonly CustomFieldDefinition[],
   indicators?: readonly FolderIndicatorDef[],
   indicatorCfDefs: readonly CustomFieldDefinition[] = [],
+  ancestorKindIds?: ReadonlySet<string>,
 ): { panel: ConditionPredicate[]; base: ConditionPredicate[] } {
   const key = (predicate: ConditionPredicate) => canonicalJson(predicate);
   const roundTrip = (list: readonly ConditionPredicate[]) =>
     new Set(
       persistablePredicates(
-        predicatesToFilterState([...list]),
+        predicatesToFilterState([...list], { includeKind: ancestorKindIds !== undefined }),
         definitions,
         indicators,
         indicatorCfDefs,
+        ancestorKindIds,
       ).map(key),
     );
   const reproduced = roundTrip(filter);
@@ -337,17 +326,4 @@ export function splitViewFilter(
   }
   const inPanel = new Set(panel.map(key));
   return { panel, base: filter.filter((predicate) => !inPanel.has(key(predicate))) };
-}
-
-/** JSON с упорядоченными ключами на всех уровнях: одно и то же условие,
- *  собранное в другом порядке полей, сравнивается как равное. */
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
-  if (value !== null && typeof value === 'object') {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, item]) => item !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, item]) => `${JSON.stringify(k)}:${canonicalJson(item)}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
 }

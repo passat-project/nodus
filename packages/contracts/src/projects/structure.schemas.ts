@@ -9,6 +9,7 @@ import {
 } from '../custom-fields/custom-field-values.js';
 import { folderIndicatorValuesSchema } from './folder-indicator.schemas.js';
 import { nodeKindListSchema } from './node-kind.schemas.js';
+import { projectFolderTreeSchema } from './folder-tree.schemas.js';
 
 /**
  * Контракты структуры проекта (#467, ADR-0030 + «Дополнение (#467)»):
@@ -61,6 +62,8 @@ export const projectNodeSchema = z.object({
   id: z.uuid(),
   parentId: z.uuid().nullable(),
   kindId: z.uuid(),
+  /** Узел дерева папок проекта, по которому создана эта папка (#468, ADR-0065 п.1). */
+  treeNodeId: z.string().min(1).max(64).nullable().optional(),
   name: z.string().min(1).max(NODE_LIMITS.nameLength),
   /** Код папки — производная атрибута «Код» (nullable — не задан;
    *  уникальность снята В2 #631). */
@@ -94,6 +97,8 @@ export const projectStructureResponseSchema = z.object({
   nodes: z.array(projectNodeSchema),
   kinds: nodeKindListSchema,
   customFieldRefs: z.array(customFieldRefSchema),
+  /** Копия дерева папок проекта (#468): если собрано — действует как закон создания/переноса. */
+  folderTree: projectFolderTreeSchema.nullable().optional(),
 });
 
 export type ProjectStructureResponse = z.infer<typeof projectStructureResponseSchema>;
@@ -101,6 +106,8 @@ export type ProjectStructureResponse = z.infer<typeof projectStructureResponseSc
 export const createProjectNodeBodySchema = z.object({
   parentId: z.uuid().nullable().optional(),
   kindId: z.uuid(),
+  /** Узел дерева папок типа проекта (#468 п.3), если у типа собрано дерево. */
+  treeNodeId: z.string().trim().min(1).max(64).nullable().optional(),
   name: z.string().trim().min(1).max(NODE_LIMITS.nameLength),
   code: z.string().trim().min(1).max(NODE_LIMITS.codeLength).optional(),
   /** Значения атрибутов формы вида (#556): проверяет сервер (порт реестра).
@@ -119,6 +126,7 @@ export type CreateProjectNodeBody = z.infer<typeof createProjectNodeBodySchema>;
 export const batchCreateProjectNodesBodySchema = z.object({
   parentId: z.uuid().nullable().optional(),
   kindId: z.uuid(),
+  treeNodeId: z.string().trim().min(1).max(64).nullable().optional(),
   names: z
     .array(z.string().trim().min(1).max(NODE_LIMITS.nameLength))
     .min(1)

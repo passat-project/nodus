@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   ErrorCode,
   PROJECT_EVENTS,
@@ -20,6 +20,10 @@ import {
 import { DomainException } from '../../../core/errors/domain-exception.js';
 import { EventBus } from '../../../core/events/event-bus.js';
 import {
+  PROJECT_SCHEME_BUTTONS,
+  type ProjectSchemeButtonsPort,
+} from '../../../core/ports/project-scheme-buttons.port.js';
+import {
   ROLE_MEMBERSHIP_READER,
   type RoleMembershipReader,
 } from '../../../core/ports/role-membership.port.js';
@@ -38,14 +42,17 @@ import { ProjectValuesWriter } from '../project-values.writer.js';
 import { ProjectsRepository } from '../projects.repository.js';
 import { ProjectsService } from '../projects.service.js';
 import {
+  buildFolderAvailableActionDto,
+  buildNodeActionExecutedPayload,
+  pickAllowedFolderActionPatch,
+} from './folder-action-dto.helpers.js';
+import {
   asJsonRecord,
   assertFolderActionGatePassed,
+  assertFolderActionProjectActive,
   assertFolderActionStepsAllowed,
   checkFolderActionDeciders,
   collectProjectRoles,
-  folderActionFormPrefill,
-  folderActionToTransitionForm,
-  folderActionValidatorsDto,
   missingFolderActionFormItems,
 } from './folder-action-helpers.js';
 
@@ -73,6 +80,9 @@ export class FolderActionsService {
     private readonly indicatorHydrator: FolderIndicatorHydratorService,
     @Inject(FOLDER_WORKFLOW_BRIDGE) private readonly workflowBridge: FolderWorkflowBridge,
     @Inject(ROLE_MEMBERSHIP_READER) private readonly roles: RoleMembershipReader,
+    @Optional()
+    @Inject(PROJECT_SCHEME_BUTTONS)
+    private readonly schemeButtons?: ProjectSchemeButtonsPort,
   ) {}
 
   /** Доступные пользователю действия папки (`GET /projects/:projectId/nodes/:nodeId/actions`). */
@@ -128,28 +138,25 @@ export class FolderActionsService {
         );
         if (!evalResult.visible) continue;
 
-        const stepInputs = await this.workflowBridge.stepInputsForNode(
-          tx,
-          nodeId,
-          user,
-          action.rules.steps,
+        const [stepInputs, schemeInputs] = await Promise.all([
+          this.workflowBridge.stepInputsForNode(tx, nodeId, user, action.rules.steps),
+          this.schemeButtons
+            ? this.schemeButtons.inputsForButton(
+                tx,
+                { kind: 'folder_action', projectId, nodeId, actionId: action.id },
+                user,
+              )
+            : Promise.resolve([]),
+        ]);
+        actions.push(
+          buildFolderAvailableActionDto({
+            action,
+            customFields,
+            stepInputs: [...stepInputs, ...schemeInputs],
+            evalResult,
+            adminBypass: decision.adminBypass,
+          }),
         );
-        const form = folderActionToTransitionForm(action);
-        const formPrefill = folderActionFormPrefill(action, customFields);
-
-        actions.push({
-          id: action.id,
-          name: action.name,
-          display: action.display,
-          ...(action.form.submitLabel ? { submitLabel: action.form.submitLabel } : {}),
-          form,
-          ...(formPrefill ? { formPrefill } : {}),
-          ...(stepInputs.length > 0 ? { stepInputs } : {}),
-          blockedBy: evalResult.blockedBy,
-          validators: folderActionValidatorsDto(action),
-          canOverride: evalResult.canOverride,
-          ...(decision.adminBypass ? { adminBypass: true } : {}),
-        });
       }
     });
 
@@ -175,20 +182,7 @@ export class FolderActionsService {
         const lockedProject = await this.projectsRepo.findById(projectId, tx);
         if (!lockedProject) throw DomainException.notFound('Project not found');
         const projectRoles = await this.resolveProjectRoles(projectId, user.id, tx);
-        if (lockedProject.visibility === 'secret' && projectRoles.size === 0) {
-          if (!user.permissions.includes(Permission.PROJECT_VIEW_SECRET)) {
-            throw DomainException.notFound('Project not found');
-          }
-          throw DomainException.forbidden('Only secret project members can run folder actions');
-        }
-        if (Boolean(lockedProject.archivedAt) || lockedProject.status === 'archived') {
-          throw new DomainException(
-            ErrorCode.VALIDATION_FAILED,
-            'Project is archived',
-            { projectId },
-            422,
-          );
-        }
+        assertFolderActionProjectActive(lockedProject, projectRoles, user);
         const node = await this.nodes.findInProject(projectId, nodeId, tx);
         if (!node) throw DomainException.notFound('Folder not found');
         const nodeKind = await this.kinds.findById(node.kindId, tx);
@@ -210,7 +204,6 @@ export class FolderActionsService {
             403,
           );
         }
-
         const evalResult = await this.workflowBridge.evaluateActionRules(
           tx,
           nodeId,
@@ -227,10 +220,7 @@ export class FolderActionsService {
             403,
           );
         }
-
         assertFolderActionGatePassed(actionId, evalResult, body);
-
-        // Проверка и запись полей окна (только явно объявленные в action.form.fields — защита от mass-assignment).
         const submittedCf = asJsonRecord(body.form?.fields?.customFields);
         const comment = body.form?.comment?.trim() || null;
         const overrideReason =
@@ -249,20 +239,27 @@ export class FolderActionsService {
             422,
           );
         }
-        assertFolderActionStepsAllowed(actionId, action, body.form?.steps);
+        const extraSchemeStepIds =
+          this.schemeButtons && body.form?.steps
+            ? (
+                await this.schemeButtons.inputsForButton(
+                  tx,
+                  { kind: 'folder_action', projectId, nodeId, actionId: action.id },
+                  user,
+                )
+              ).map((item) => item.stepId)
+            : undefined;
+        assertFolderActionStepsAllowed(actionId, action, body.form?.steps, extraSchemeStepIds);
 
-        if (action.form.enabled && action.form.fields.length > 0) {
-          const allowedFieldIds = new Set(
-            action.form.fields
-              .map((item) => customFieldIdOfKey(item.field))
-              .filter((id): id is string => id !== null),
+        const userPatch = pickAllowedFolderActionPatch(action, submittedCf, customFieldIdOfKey);
+        if (userPatch) {
+          await this.writer.writeNodeUserPatch(
+            tx,
+            user,
+            projectId,
+            nodeId,
+            userPatch as Record<string, CustomFieldValue | null>,
           );
-          const userPatch: Record<string, CustomFieldValue | null> = {};
-          for (const [fieldId, val] of Object.entries(submittedCf)) {
-            if (!allowedFieldIds.has(fieldId)) continue;
-            userPatch[fieldId] = val as CustomFieldValue | null;
-          }
-          await this.writer.writeNodeUserPatch(tx, user, projectId, nodeId, userPatch);
         }
 
         const stepResult = await this.workflowBridge.runNodeActionSteps(
@@ -273,38 +270,39 @@ export class FolderActionsService {
           action.rules.steps,
           body.form?.steps,
         );
+        const schemeTaskIds = this.schemeButtons
+          ? await this.schemeButtons.executeForButton(
+              tx,
+              { kind: 'folder_action', projectId, nodeId, actionId: action.id },
+              user,
+              body.form?.steps,
+            )
+          : [];
+        const createdTaskIds = [...stepResult.createdTaskIds, ...schemeTaskIds];
 
-        // Синхронный пересчёт показателей этой папки в конце tx (свежий ответ без задержки диспетчера).
         await this.indicatorRecalc.recalcNode(tx, projectId, nodeId, user.id, { emitEvent: false });
-
-        const overriddenGates =
-          evalResult.blockedBy.length > 0 && body.override
-            ? evalResult.blockedBy.map((reason) => reason.title ?? reason.kind).slice(0, 10)
-            : undefined;
         await this.eventBus.emit(
           tx,
           PROJECT_EVENTS.NODE_ACTION_EXECUTED,
-          {
+          buildNodeActionExecutedPayload({
             projectId,
-            nodeId,
-            nodeName: node.name,
-            actionId: action.id,
-            actionName: action.name,
+            node,
+            action,
             comment,
-            ...(overrideReason ? { overrideReason } : {}),
-            ...(overriddenGates ? { overriddenGates } : {}),
-            createdTaskIds: stepResult.createdTaskIds,
-            ...(decision.adminBypass ? { adminBypass: true } : {}),
+            overrideReason,
+            blockedBy: evalResult.blockedBy,
+            override: body.override,
+            createdTaskIds,
+            adminBypass: decision.adminBypass,
             audience: await projectAudience(this.participants, lockedProject, tx),
-          },
+          }),
           { actorId: user.id, aggregateType: 'project', aggregateId: projectId },
         );
 
-        const updated = (await this.nodes.findInProject(projectId, nodeId, tx)) ?? node;
         return {
-          freshNode: updated,
+          freshNode: (await this.nodes.findInProject(projectId, nodeId, tx)) ?? node,
           kind: nodeKind,
-          createdTaskIds: stepResult.createdTaskIds,
+          createdTaskIds,
           adminBypass: decision.adminBypass,
         };
       },

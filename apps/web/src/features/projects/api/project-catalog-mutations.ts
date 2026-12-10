@@ -108,6 +108,8 @@ export function useUpdateProjectType({ quiet = false }: { quiet?: boolean } = {}
           ...(vars.color ? { color: vars.color } : {}),
           ...(vars.form !== undefined ? { form: vars.form } : {}),
           ...(vars.kindIds !== undefined ? { kindIds: vars.kindIds } : {}),
+          ...(vars.folderTree !== undefined ? { folderTree: vars.folderTree } : {}),
+          ...(vars.scheme !== undefined ? { scheme: vars.scheme } : {}),
           ...(vars.defaultTabs !== undefined ? { defaultTabs: vars.defaultTabs } : {}),
         },
       }),
@@ -125,6 +127,8 @@ export function useUpdateProjectType({ quiet = false }: { quiet?: boolean } = {}
                 ...(vars.color ? { color: vars.color } : {}),
                 ...(vars.form !== undefined ? { form: vars.form } : {}),
                 ...(vars.kindIds !== undefined ? { kindIds: vars.kindIds } : {}),
+                ...(vars.folderTree !== undefined ? { folderTree: vars.folderTree } : {}),
+                ...(vars.scheme !== undefined ? { scheme: vars.scheme } : {}),
                 ...(vars.defaultTabs !== undefined ? { defaultTabs: vars.defaultTabs } : {}),
               }
             : row,

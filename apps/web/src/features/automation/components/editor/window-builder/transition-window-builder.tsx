@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import type {
   CustomFieldDefinition,
   CustomFieldModule,
+  FormWindowWidth,
   ProcessCategory,
   TransitionFormSectionKind,
   TransitionWindowField,
@@ -92,17 +93,31 @@ export function TransitionWindowBuilder({
     [transition.form, transition.rules],
   );
   const host = useTransitionHost(transition, scoped, typeId, category, readOnly, kind);
+  // Синхронизируем ширину при смене перехода/действия без перемонтирования (CODE-R13).
+  const widthStateRef = useRef<{ id: string; width: FormWindowWidth | undefined }>({
+    id: transition.id,
+    width: transition.form.windowWidth,
+  });
+  if (widthStateRef.current.id !== transition.id) {
+    widthStateRef.current = { id: transition.id, width: transition.form.windowWidth };
+  }
   return (
     <FormBuilder
       open={open}
       host={host}
       value={value}
       readOnly={readOnly}
+      windowWidth={transition.form.windowWidth ?? 'normal'}
+      onWindowWidthChange={(nextW) => {
+        widthStateRef.current = { id: transition.id, width: nextW };
+      }}
       onCancel={onClose}
       onDone={(next) => {
         const store = useRouteDocStore.getState();
+        const built = transitionFromBuilder(transition.form, next);
+        const finalWidth = widthStateRef.current.width ?? transition.form.windowWidth;
         const patch = {
-          form: transitionFromBuilder(transition.form, next),
+          form: { ...built, ...(finalWidth ? { windowWidth: finalWidth } : {}) },
           rules: rulesFromBuilder(transition.rules, value, next),
         };
         if (kind === 'action') store.patchAction(transition.id, patch);
@@ -173,6 +188,7 @@ function useTransitionHost(
       block: kind,
       label: w.sections[kind],
       preview: BLOCK_PREVIEW[kind],
+      ...(kind === 'page_break' ? { repeatable: true } : {}),
     }));
     return {
       title: `${kind === 'action' ? b.titles.action : b.titles.transition} «${transition.name || w.preview}»`,
@@ -187,6 +203,7 @@ function useTransitionHost(
       ],
       makeField: transitionField,
       blocks,
+      hiddenDecorKinds: ['page_break'],
       makeBlock: (block) => transitionBlock(block as TransitionFormSectionKind),
       blockSettings: (block, patch) => (
         <BlockSettings block={block} readOnly={readOnly} patch={patch} />

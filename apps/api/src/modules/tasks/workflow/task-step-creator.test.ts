@@ -165,7 +165,7 @@ describe('TaskStepCreator.create (#436)', () => {
 
     expect(result).toEqual({ id: 't1', name: 'Задача по шаблону' });
     expect(f.catalog.resolveType).toHaveBeenCalledWith('type-1', { category: 'task' });
-    expect(f.scope.assertCreate).toHaveBeenCalledWith(TYPE, { projectId: null, nodeId: null });
+    expect(f.scope.assertCreate).toHaveBeenCalledWith(TYPE, { projectId: null, nodeId: null }, TX);
     // Права нажавшего на проект/папку шаг не проверяет — создание от имени системы.
     expect(f.projects.assertTaskProjectVisible).not.toHaveBeenCalled();
     // Постановщик — нажавший, исполнитель — из шаблона.
@@ -248,7 +248,7 @@ describe('TaskStepCreator.create (#436)', () => {
     await f.creator.create(TX, { ...INPUT, projectId: 'project-1', nodeId: 'node-1' });
 
     expect(f.projects.lockNodeStructure).toHaveBeenCalledWith(TX, 'project-1');
-    expect(f.projects.assertNodeAllowed).toHaveBeenCalledWith('project-1', 'node-1');
+    expect(f.projects.assertNodeAllowed).toHaveBeenCalledWith('project-1', 'node-1', TX);
   });
 
   it('папка без проекта — отказ «nodeId requires projectId», задача не пишется', async () => {

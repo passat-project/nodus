@@ -1,4 +1,5 @@
 import { KB_WITHOUT_PERMISSION } from './rbac-inventory.kb-reasons.js';
+import { PROJECTS_WITHOUT_PERMISSION } from './rbac-inventory.projects.js';
 import { REGISTRIES_WITHOUT_PERMISSION } from './rbac-inventory.registries.js';
 import { WORKFLOWS_WITHOUT_PERMISSION } from './rbac-inventory.workflows.js';
 
@@ -44,16 +45,6 @@ const DIRECT_CHAT =
 const FILE_ACCESS =
   'доступ к файлу — resolveAccess по контекстам FileAccessRegistry (владелец, участник беседы, ' +
   'видимое письмо/задача); чужим — 404';
-const PROJECTS_CATALOG =
-  'общие справочники модуля проектов (типы, портфели) без персональных данных: нужны журналу, фильтрам и окну создания каждому; мутации — project.setup.manage / project.manage (#52)';
-const PROJECT_VISIBILITY =
-  'фильтр видимости проектов в сервисе (открытые всем, секретные — участию и project.view_secret), невидимый — 404 (#52)';
-const PROJECT_MANAGE =
-  'права на проект в сервисе: поля/статусы — руководство проекта (руководитель и помощники) или project.manage; состав — только секретного; передача — действующий руководитель (#52)';
-const PROJECT_MEMBERSHIP =
-  'участие в проекте в сервисе: состав виден участникам, «Присоединиться» — не-участнику открытого, ручной состав — руководству секретного (#52)';
-const PROJECT_STRUCTURE =
-  'дерево проекта (#467): чтение — видимость проекта (как карточка), мутации узлов — руководство проекта или project.manage в сервисе (архив — заморозка 400)';
 const HOME =
   'витрина Главной: число сотрудников и ближайшие дни рождения (день и месяц, без года — решение владельца #342) — любому вошедшему';
 const FILE_SERVERS =
@@ -63,8 +54,6 @@ const SEARCH_VISIBILITY =
   'проекты/решающий), проектов, бесед (членство без hidden ∪ гейтованный решающий), формула письма ' +
   '(регистратор/адресат/конфиденциальность/«Новые»), directory.read для сотрудников; выключенный ' +
   'модуль не отдаёт свой тип';
-const PROJECT_FOLDERS_LIST =
-  'список папок проекта (#435): та же видимость, что у дерева структуры (#467) — секретный не-участнику 404';
 const SAVED_VIEWS_READ =
   'сохранённые настройки списков (#435): чтение — видимость рамки (проект — участию, журнал — свой набор, чужие личные не отдаются)';
 const SAVED_VIEWS_WRITE =
@@ -77,36 +66,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /settings/file-servers': FILE_SERVERS,
   // Поиск по порталу (#952): невидимое отсекается pre-filter в сервисе.
   'GET /search': SEARCH_VISIBILITY,
-  'GET /projects': PROJECT_VISIBILITY,
-  'GET /projects/:id': PROJECT_VISIBILITY,
-  'GET /projects/:id/history': PROJECT_VISIBILITY,
-  'GET /projects/types': PROJECTS_CATALOG,
-  'GET /projects/stages': PROJECTS_CATALOG,
-  'GET /projects/groups': PROJECTS_CATALOG,
-  'GET /projects/groups/counts': PROJECTS_CATALOG,
-  'GET /projects/node-kinds': PROJECTS_CATALOG,
-  'GET /projects/:id/members': PROJECT_MEMBERSHIP,
-  // Кнопки маршрута и действия проекта (#856): видимость проекта (404 чужому)
-  // и права нажатия проверяют ProjectTransitionsService и движок workflows.
-  'GET /projects/:id/transitions': PROJECT_VISIBILITY,
-  'POST /projects/:id/transitions/:transitionId': PROJECT_VISIBILITY,
-  'GET /projects/:id/actions': PROJECT_VISIBILITY,
-  'POST /projects/:id/actions/:actionId/press': PROJECT_VISIBILITY,
-  // Превью перевода в секретный (#541): руководство проекта в сервисе.
-  'GET /projects/:id/secret-preview': PROJECT_MEMBERSHIP,
-  // Действия с проверкой в сервисе (#52, #856)
-  'PATCH /projects/:id': PROJECT_MANAGE,
-  'POST /projects/:id/archive': PROJECT_MANAGE,
-  'POST /projects/:id/unarchive': PROJECT_MANAGE,
-  'POST /projects/:id/transfer': PROJECT_MANAGE,
-  'POST /projects/:id/members': PROJECT_MEMBERSHIP,
-  'DELETE /projects/:id/members/:userId': PROJECT_MEMBERSHIP,
-  'POST /projects/:id/join': PROJECT_MEMBERSHIP,
-  'POST /projects/:id/leave': PROJECT_MEMBERSHIP,
-  // Дерево проекта (#467)
-  'GET /projects/:id/structure': PROJECT_STRUCTURE,
   // Списки и виды (#435): права уровней и видимость рамки — в сервисе views.
-  'GET /projects/:id/folders': PROJECT_FOLDERS_LIST,
   'GET /views': SAVED_VIEWS_READ,
   'GET /views/:id': SAVED_VIEWS_READ,
   'POST /views': SAVED_VIEWS_WRITE,
@@ -114,20 +74,6 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'DELETE /views/:id': SAVED_VIEWS_WRITE,
   'POST /views/export': LIST_EXPORT,
   'GET /views/export/:id': LIST_EXPORT,
-  // Формулы ячеек атрибутов (#632): чтение — видимость проекта/папки,
-  // мутации — право правки записи в сервисе (структура/карточка).
-  'GET /projects/:id/custom-fields/:fieldId/formula': PROJECT_VISIBILITY,
-  'PUT /projects/:id/custom-fields/:fieldId/formula': PROJECT_MANAGE,
-  'DELETE /projects/:id/custom-fields/:fieldId/formula': PROJECT_MANAGE,
-  'GET /projects/:id/nodes/:nodeId/custom-fields/:fieldId/formula': PROJECT_STRUCTURE,
-  'PUT /projects/:id/nodes/:nodeId/custom-fields/:fieldId/formula': PROJECT_STRUCTURE,
-  'DELETE /projects/:id/nodes/:nodeId/custom-fields/:fieldId/formula': PROJECT_STRUCTURE,
-  'POST /projects/:id/nodes': PROJECT_STRUCTURE,
-  'POST /projects/:id/nodes/batch': PROJECT_STRUCTURE,
-  'PATCH /projects/:id/nodes/:nodeId': PROJECT_STRUCTURE,
-  'POST /projects/:id/nodes/:nodeId/move': PROJECT_STRUCTURE,
-  'POST /projects/:id/nodes/:nodeId/move-preview': PROJECT_STRUCTURE,
-  'DELETE /projects/:id/nodes/:nodeId': PROJECT_STRUCTURE,
   'GET /auth/me': SELF,
   'GET /auth/sessions': SELF,
   // Личные настройки (#745): субъект — сам сотрудник, userId только из
@@ -331,7 +277,8 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /tasks/timer/stop': SELF,
   'POST /tasks/timer/pause': SELF,
   'POST /tasks/timer/resume': SELF,
-  // База знаний (#1208), реестры (#636), действия папок (#865) и workflows (#856).
+  // Проекты (#52, #38), база знаний (#1208), реестры (#636), действия папок (#865) и workflows (#856).
+  ...PROJECTS_WITHOUT_PERMISSION,
   ...KB_WITHOUT_PERMISSION,
   ...REGISTRIES_WITHOUT_PERMISSION,
   ...WORKFLOWS_WITHOUT_PERMISSION,

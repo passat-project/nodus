@@ -94,6 +94,8 @@ export function predicatePasses(
   switch (predicate.kind) {
     case 'type_is':
       return row.typeId === predicate.typeId;
+    case 'type_in':
+      return row.typeId !== null && predicate.typeIds.includes(row.typeId);
     case 'field':
       return fieldPredicate(row, predicate, defs);
     case 'stage_is':

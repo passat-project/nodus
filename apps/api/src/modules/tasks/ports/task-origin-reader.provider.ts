@@ -18,6 +18,7 @@ import {
 } from '../workflow/record-origins.repository.js';
 import type {
   CreatedTaskRow,
+  ProjectSchemeTaskRow,
   TaskOriginReader,
   TaskOriginSource,
   TaskOriginStats,
@@ -152,6 +153,68 @@ export class TaskOriginReaderProvider implements TaskOriginReader {
       currentId = task?.parentId ?? null;
     }
     return null;
+  }
+
+  /** Все живые задачи проекта с их происхождением в схеме и метаданными стадии (#38). */
+  async projectSchemeTasks(
+    projectId: string,
+    tx?: TransactionClient,
+  ): Promise<ProjectSchemeTaskRow[]> {
+    const db = tx ?? this.prisma;
+    const tasks = await db.task.findMany({
+      where: { projectId, deletedAt: null },
+      select: {
+        id: true,
+        number: true,
+        title: true,
+        typeId: true,
+        nodeId: true,
+        stageId: true,
+        systemState: true,
+        assigneeId: true,
+        confidential: true,
+        customFields: true,
+        createdAt: true,
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    if (tasks.length === 0) return [];
+    const taskIds = tasks.map((t) => t.id);
+    const [origins, stages] = await Promise.all([
+      db.recordOrigin.findMany({
+        where: { taskId: { in: taskIds }, ownerKind: 'scheme' },
+        select: { taskId: true, ownerId: true, stepId: true, valueKey: true },
+      }),
+      this.catalog.stagesByIds([...new Set(tasks.map((t) => t.stageId))]),
+    ]);
+    const originByTask = new Map(origins.map((o) => [o.taskId, o] as const));
+    const stageById = new Map(stages.map((s) => [s.id, s] as const));
+    return tasks.map((t) => {
+      const orig = originByTask.get(t.id);
+      const stage = stageById.get(t.stageId);
+      return {
+        id: t.id,
+        number: t.number,
+        title: t.title,
+        typeId: t.typeId,
+        nodeId: t.nodeId,
+        stageId: t.stageId,
+        stageName: stage?.name ?? '—',
+        stageSortOrder: stage?.sortOrder ?? 0,
+        systemState: t.systemState,
+        outcome: (stage?.outcome ?? null) as ProjectSchemeTaskRow['outcome'],
+        assigneeId: t.assigneeId,
+        confidential: Boolean(t.confidential),
+        customFields:
+          t.customFields !== null && typeof t.customFields === 'object'
+            ? (t.customFields as Record<string, unknown>)
+            : {},
+        originCardId: orig?.ownerId ?? null,
+        originStepId: orig?.stepId ?? null,
+        originValueKey: orig?.valueKey ?? null,
+        createdAt: t.createdAt,
+      };
+    });
   }
 
   /** Строка задачи → строка порта: стадия каталогом, время — с поддеревом. */

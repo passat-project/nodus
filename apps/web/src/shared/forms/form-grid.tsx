@@ -63,8 +63,9 @@ export function formHeightClass(height: FormHeight | undefined): string {
   }
 }
 
-/** Оформление окна: заголовок, пояснение, отступ. */
+/** Оформление окна: заголовок, пояснение, отступ; разрыв страницы обрабатывается контейнером страниц. */
 export function FormDecorView({ decor }: { decor: FormDecor }) {
+  if (decor.kind === 'page_break') return null;
   if (decor.kind === 'gap') return <div aria-hidden className="h-2" />;
   if (decor.kind === 'heading') {
     return <h3 className="pt-1 text-sm font-medium wrap-anywhere text-foreground">{decor.text}</h3>;

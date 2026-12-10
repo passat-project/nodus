@@ -28,9 +28,12 @@ const VIEW_KEY = 'processes.kind-usage';
  */
 export function NodeKindUsageSection({
   kind,
+  canSetup = true,
   renderProjectTypeCreate,
 }: {
   kind: NodeKind;
+  /** Право настройки типов проектов (`project.setup.manage`): без него кнопка создания скрыта. */
+  canSetup?: boolean;
   renderProjectTypeCreate?: (slot: {
     onClose: () => void;
     onCreated: (id: string) => void;
@@ -81,10 +84,12 @@ export function NodeKindUsageSection({
           toolbar={toolbar}
           defs={[] as FilterFieldDef<ProjectType>[]}
           left={
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus data-icon="inline-start" />
-              {ui.automation.entry.createProjectType}
-            </Button>
+            canSetup ? (
+              <Button onClick={() => setCreateOpen(true)}>
+                <Plus data-icon="inline-start" />
+                {ui.automation.entry.createProjectType}
+              </Button>
+            ) : undefined
           }
           right={
             <ListToolbarSummary>

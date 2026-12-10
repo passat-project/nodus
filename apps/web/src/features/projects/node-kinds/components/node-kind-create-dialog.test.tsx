@@ -23,7 +23,6 @@ const BASE = {
   color: 'blue',
   archivedAt: null,
   form: { fields: [] },
-  capabilities: ['pulse_row'],
   indicators: [],
   actions: [],
 } as unknown as NodeKind;
@@ -34,7 +33,6 @@ const ARCHIVED = {
   color: 'green',
   archivedAt: '2026-11-01T00:00:00.000Z',
   form: { fields: [] },
-  capabilities: [],
 } as unknown as NodeKind;
 
 function setup(kinds: NodeKind[] = [BASE, ARCHIVED], props = {}) {

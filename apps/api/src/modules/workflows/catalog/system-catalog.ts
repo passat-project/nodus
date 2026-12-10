@@ -5,11 +5,20 @@ import { commentWindow, resultWindow } from './catalog-forms.js';
 import type {
   CatalogNodeKindDef,
   CatalogProcessType,
+  CatalogProjectTypeDef,
+  CatalogProjectWorkflowPatch,
+  CatalogSavedViewDef,
   CatalogStage,
   CatalogTransition,
   CatalogWorkflow,
 } from './catalog-content.js';
 import { buildAssignmentCatalog } from './system-catalog-assignment.js';
+import { ASSIGNMENT_CATALOG_PROCESS_TYPES } from './system-catalog-estimates.js';
+import {
+  CONTRACT_PROJECT_TYPES,
+  CONTRACT_SAVED_VIEWS,
+  CONTRACT_WORKFLOW_PATCHES,
+} from './system-catalog-contract.js';
 import { KIT_NODE_KIND_CATALOG } from './system-catalog-kit-folder.js';
 import { KIT_CATALOG_PROCESS_TYPES } from './system-catalog-kit.js';
 import { LETTER_CATALOG_PROCESS_TYPES } from './system-catalog-letters.js';
@@ -48,6 +57,17 @@ export {
 
 /** Системные виды папок для «засева один раз» после создания типов и шаблонов (#557). */
 export const CATALOG_NODE_KINDS: readonly CatalogNodeKindDef[] = [KIT_NODE_KIND_CATALOG];
+
+/** Системные сохранённые списки для «засева один раз» (#638). */
+export const CATALOG_SAVED_VIEWS: readonly CatalogSavedViewDef[] = [...CONTRACT_SAVED_VIEWS];
+
+/** Патчи системных маршрутов проектов для «засева один раз» (#638). */
+export const CATALOG_PROJECT_WORKFLOW_PATCHES: readonly CatalogProjectWorkflowPatch[] = [
+  ...CONTRACT_WORKFLOW_PATCHES,
+];
+
+/** Системные типы проектов (дерево, роли, схема, форма, вкладки) для «засева один раз» (#638). */
+export const CATALOG_PROJECT_TYPES: readonly CatalogProjectTypeDef[] = [...CONTRACT_PROJECT_TYPES];
 
 export const DEFAULT_SCHEME = { code: 'default', name: 'Схема по умолчанию' } as const;
 export const DEFAULT_TASK_WORKFLOW_CODE = 'task.default';
@@ -270,4 +290,6 @@ export const CATALOG_PROCESS_TYPES: readonly {
   // «Поручение» (#463) — маршрут «Стандартной» и шаблон `assignment`, на
   // который ссылается шаг входящего (`@template:task.assignment/assignment`).
   ...buildAssignmentCatalog(STANDARD_WORKFLOW),
+  // Типы заданий смежникам, сметчикам и «Смета» (#638, разрешены только в «Договоре»).
+  ...ASSIGNMENT_CATALOG_PROCESS_TYPES,
 ];

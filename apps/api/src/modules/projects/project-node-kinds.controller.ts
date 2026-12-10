@@ -14,10 +14,12 @@ import {
   nodeKindListSchema,
   nodeKindSchema,
   nodeKindUpdateBodySchema,
+  projectSchemeUsageResponseSchema,
   type AuthUser,
   type NodeKind,
   type NodeKindCreateBody,
   type NodeKindUpdateBody,
+  type ProjectSchemeUsageResponse,
 } from '@nodus/contracts';
 
 import { Audit } from '../../core/decorators/audit.decorator.js';
@@ -29,6 +31,7 @@ import { ApiIdempotencyKey } from '../../core/openapi/api-idempotency.decorator.
 import { ZodValidationPipe } from '../../core/pipes/zod-validation.pipe.js';
 import { FolderIndicatorHydratorService } from './indicators/folder-indicator-hydrator.service.js';
 import { NodeKindsService } from './node-kinds.service.js';
+import { ProjectSchemeUsageService } from './scheme/project-scheme-usage.service.js';
 
 const idParamSchema = z.uuid();
 
@@ -50,6 +53,7 @@ export class ProjectNodeKindsController {
   constructor(
     private readonly nodeKinds: NodeKindsService,
     private readonly indicatorHydrator: FolderIndicatorHydratorService,
+    private readonly schemeUsage: ProjectSchemeUsageService,
   ) {}
 
   @Get('projects/node-kinds')
@@ -104,6 +108,19 @@ export class ProjectNodeKindsController {
   ): Promise<NodeKind> {
     const updated = await this.nodeKinds.update(id, dto, user);
     return (await this.indicatorHydrator.sanitizeKindsForUser(user, [updated]))[0]!;
+  }
+
+  @Get('projects/node-kinds/:id/usage')
+  @RequirePermissions(Permission.PROJECT_SETUP_MANAGE)
+  @ApiParam({ name: 'id', description: 'UUID вида', schema: { type: 'string', format: 'uuid' } })
+  @ApiOperation({ summary: 'Схемы типов проектов и проектов, ссылающиеся на тип папки (#38 п.20)' })
+  @ApiOkResponse({ standardSchema: projectSchemeUsageResponseSchema })
+  @ApiErrors(400, 401, 403)
+  nodeKindUsage(
+    @Param('id', new ZodValidationPipe(idParamSchema)) id: string,
+    @GetUser() user: AuthUser,
+  ): Promise<ProjectSchemeUsageResponse> {
+    return this.schemeUsage.nodeKindUsage(user, id);
   }
 
   @Delete('projects/node-kinds/:id')

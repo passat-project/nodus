@@ -127,6 +127,7 @@ export function useCreateNode(projectId: string) {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: structureKeys.of(projectId) });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.folders(projectId) });
       void queryClient.invalidateQueries({ queryKey: projectsKeys.detail(projectId) });
     },
   });
@@ -180,6 +181,7 @@ export function useBatchCreateNodes(projectId: string) {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: structureKeys.of(projectId) });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.folders(projectId) });
       void queryClient.invalidateQueries({ queryKey: projectsKeys.detail(projectId) });
     },
   });
@@ -246,6 +248,7 @@ export function useUpdateNode(projectId: string) {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: structureKeys.of(projectId) });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.folders(projectId) });
     },
   });
 }
@@ -283,6 +286,7 @@ export function useMoveNode(projectId: string) {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: structureKeys.of(projectId) });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.folders(projectId) });
     },
   });
 }
@@ -308,6 +312,7 @@ export function useDeleteNode(projectId: string) {
     onSuccess: () => toast.success(ui.projects.savedDone),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: structureKeys.of(projectId) });
+      void queryClient.invalidateQueries({ queryKey: projectsKeys.folders(projectId) });
       void queryClient.invalidateQueries({ queryKey: projectsKeys.detail(projectId) });
     },
   });

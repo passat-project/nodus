@@ -111,8 +111,14 @@ export interface ProcessCatalogReader {
    *  не утекали в общие хранимые ячейки открытых проектов. */
   restrictedTaskTypeIds?(): Promise<string[]>;
 
-  /** Виден ли тип процесса пользователю по настройке `config.access.view` (#432/#437). */
+  /** Все типы задач (включая архивные) с ограниченной видимостью ИЛИ ограниченным `access.view` (#469). */
+  nonPublicTaskTypeIds?(): Promise<string[]>;
+
+  /** Виден ли тип процесса пользователю по `config.access.view` (#432/#437). */
   isTypeVisibleFor?(typeId: string, userId: string): Promise<boolean>;
+
+  /** Сопоставление id стадий задач со всеми id типов процессов их маршрута (1:N, включая архивные, #469). */
+  taskTypeIdsByStageIds?(stageIds: readonly string[]): Promise<Map<string, string[]>>;
 
   /** Доступен ли шаблон задачи редактору (без `workflow.manage`: `view`+`create` на тип + реестры в формулах). */
   canUseTaskTemplate?(
@@ -120,6 +126,19 @@ export interface ProcessCatalogReader {
     actor: { id: string; permissions: readonly string[] },
     tx?: TransactionClient,
   ): Promise<boolean>;
+
+  /** Доступен ли тип задачи редактору схемы проекта (без `workflow.manage`: `view`/`create`/`restricted`, #38). */
+  canUseTaskTypeInScheme?(
+    typeId: string,
+    actor: { id: string; permissions: readonly string[] },
+    requireCreate: boolean,
+  ): Promise<boolean>;
+
+  /** Идентификаторы живых переходов и действий маршрута (для проверки связей схемы проекта, #38). */
+  workflowButtonsOf?(
+    workflowId: string,
+    tx?: TransactionClient,
+  ): Promise<{ transitionIds: string[]; actionIds: string[] }>;
 }
 
 /** Срез видимости задач по типам для конкретного пользователя (#437). */

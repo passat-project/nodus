@@ -167,6 +167,15 @@ export const errorMessages: Record<ErrorCode, string> = {
   [ErrorCode.PROJECT_NOT_COMPLETED]: 'В архив можно убрать только завершённый проект',
   [ErrorCode.PROJECT_ALREADY_ARCHIVED]: 'Проект уже находится в архиве',
   [ErrorCode.PROJECT_NOT_ARCHIVED]: 'Проект не находится в архиве',
+  [ErrorCode.PROJECT_TREE_PLACEMENT_FORBIDDEN]:
+    'В этом месте нельзя создать или перенести папку такого типа по дереву проекта',
+  [ErrorCode.PROJECT_FOLDER_TREE_INVALID]: 'Дерево папок типа проекта содержит ошибки',
+  [ErrorCode.PROJECT_SCHEME_INVALID]:
+    'Схема проекта содержит ошибки — исправьте их перед сохранением',
+  [ErrorCode.PROJECT_SCHEME_PASSED_LOCKED]:
+    'Пройденные статусы и сработавшие элементы схемы проекта нельзя изменять или удалять',
+  [ErrorCode.PROJECT_SCHEME_REASON_REQUIRED]: 'Укажите причину изменения схемы идущего проекта',
+  [ErrorCode.PROJECT_COMPOSITION_EMPTY]: 'Выберите хотя бы одну папку в составе проекта',
   [ErrorCode.PROJECT_NODE_KIND_NOT_ALLOWED]: 'Этот тип папки не назначен типу проекта',
   [ErrorCode.ASSISTANT_PROVIDER_NOT_CONFIGURED]:
     'ИИ-агент не настроен: добавьте провайдера и модель в настройках',

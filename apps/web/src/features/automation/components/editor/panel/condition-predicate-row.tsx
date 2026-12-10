@@ -4,7 +4,7 @@ import type {
   StageOutcome,
   TaskSystemState,
 } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
+import { CONDITION_TYPE_IN_MAX, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
 import {
   Select,
@@ -106,6 +106,40 @@ export function ConditionPredicateRow({
               ))}
             </SelectContent>
           </Select>
+        ) : null}
+
+        {predicate.kind === 'type_in' ? (
+          <div className="flex flex-wrap items-center gap-1" aria-label={t.predicates.type_in}>
+            {types.map((type) => {
+              const selected = predicate.typeIds.includes(type.id);
+              return (
+                <button
+                  key={type.id}
+                  type="button"
+                  disabled={
+                    readOnly ||
+                    (selected && predicate.typeIds.length <= 1) ||
+                    (!selected && predicate.typeIds.length >= CONDITION_TYPE_IN_MAX)
+                  }
+                  onClick={() => {
+                    const next = selected
+                      ? predicate.typeIds.filter((id) => id !== type.id)
+                      : [...predicate.typeIds, type.id];
+                    if (next.length > 0 && next.length <= CONDITION_TYPE_IN_MAX) {
+                      onChange({ kind: 'type_in', typeIds: next });
+                    }
+                  }}
+                  className={
+                    selected
+                      ? 'rounded-md border border-primary/50 bg-primary/10 px-2 py-1 text-xs font-medium text-primary whitespace-nowrap'
+                      : 'rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground hover:text-foreground whitespace-nowrap'
+                  }
+                >
+                  {type.name}
+                </button>
+              );
+            })}
+          </div>
         ) : null}
 
         {predicate.kind === 'stage_is' ? (

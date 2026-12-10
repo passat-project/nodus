@@ -18,6 +18,8 @@ export interface StatusNodeData extends Record<string, unknown> {
   outcome: StageOutcome | null;
   /** Есть проблема схемы на этом статусе (бейдж). */
   hasProblem: boolean;
+  /** Пройденный статус идущего проекта (приглушён серым, #38 п.15). */
+  passed?: boolean;
   /** Текущий статус задачи («Схема маршрута») — свечение. */
   current?: boolean;
   readOnly: boolean;
@@ -71,6 +73,7 @@ export const StatusNode = memo(function StatusNode({
         className={cn(
           'flow-node-card flex h-[52px] w-[208px] items-stretch overflow-hidden rounded-[10px] border bg-card transition-colors',
           active ? 'border-ring ring-1 ring-ring/30' : 'border-border',
+          data.passed && !active && 'opacity-55 grayscale',
         )}
       >
         <span aria-hidden className={cn('w-1 shrink-0', tone.dot)} />

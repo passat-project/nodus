@@ -4,7 +4,6 @@ import {
   DEFAULT_NODE_KIND_FORM,
   nodeKindCreateBodySchema,
   nodeKindUpdateBodySchema,
-  normalizeNodeKindCapabilities,
   type NodeKind,
   formSlots,
 } from '@nodus/contracts';
@@ -56,7 +55,7 @@ export const structureKindHandlers = [
     if (demoNodeKinds.some((kind) => key(kind.name) === key(parsed.data.name))) {
       return conflict(ErrorCode.PROJECT_NODE_KIND_NAME_TAKEN, 'Kind name is already taken');
     }
-    // Основа-копия (#857): форма и возможности — с живой основы
+    // Основа-копия (#857): форма — с живой основы
     // (архивной/чужой — 404, зеркало сервера).
     const baseKindId = parsed.data.base?.kind === 'copy' ? parsed.data.base.kindId : null;
     const source = baseKindId
@@ -67,7 +66,6 @@ export const structureKindHandlers = [
       id: crypto.randomUUID(),
       archivedAt: null,
       form: source ? structuredClone(source.form) : DEFAULT_NODE_KIND_FORM,
-      capabilities: source ? [...source.capabilities] : [],
       name: parsed.data.name,
       icon: parsed.data.icon,
       color: parsed.data.color,
@@ -108,9 +106,6 @@ export const structureKindHandlers = [
         formSlots(parsed.data.form).map((slot) => slot.fieldId),
       );
       kind.form = parsed.data.form;
-    }
-    if (parsed.data.capabilities) {
-      kind.capabilities = normalizeNodeKindCapabilities(parsed.data.capabilities);
     }
     if (nextName) kind.name = nextName;
     if (parsed.data.icon) kind.icon = parsed.data.icon;

@@ -3,6 +3,7 @@ import {
   ErrorCode,
   NODE_LIMITS,
   PROJECT_EVENTS,
+  projectFolderTreeOf,
   type AuthUser,
   type MoveProjectNodeBody,
   type ProjectNode,
@@ -26,6 +27,7 @@ import {
   subtreeHeight,
 } from './project-structure.tree.js';
 import { loadForStructureManage } from './project-structure.access.js';
+import { assertTreeMove, planSubtreeTreeNodeUpdates } from './project-structure.guards.js';
 
 /**
  * Перенос узла (#467): самый тонкий механизм структуры — циклы, глубина
@@ -60,6 +62,13 @@ export class ProjectStructureMoveService {
       const targetParent =
         body.parentId === null ? null : (tree.find((entry) => entry.id === body.parentId) ?? null);
       if (body.parentId !== null && !targetParent) throw nodeInvalid(body.parentId);
+      // Закон переноса по дереву папок проекта (#468 п.3) с проверкой всего поддерева потомков.
+      const folderTree = projectFolderTreeOf(locked?.folderTreeJson);
+      const nextTreeNodeId = assertTreeMove(folderTree, node, targetParent);
+      const subtreeUpdates =
+        nextTreeNodeId !== undefined && nextTreeNodeId !== node.treeNodeId
+          ? planSubtreeTreeNodeUpdates(folderTree, tree, node.id, nextTreeNodeId)
+          : [];
       if (
         targetParent &&
         (targetParent.id === node.id || isDescendantOf(parents, targetParent.id, node.id))
@@ -88,7 +97,14 @@ export class ProjectStructureMoveService {
         body.beforeId ? 'before' : 'after',
       );
       const previousParentId = node.parentId;
-      await this.nodes.update(tx, node.id, { parentId: targetParent?.id ?? null, order });
+      await this.nodes.update(tx, node.id, {
+        parentId: targetParent?.id ?? null,
+        order,
+        ...(nextTreeNodeId !== undefined ? { treeNodeId: nextTreeNodeId } : {}),
+      });
+      for (const childUpdate of subtreeUpdates) {
+        await this.nodes.update(tx, childUpdate.id, { treeNodeId: childUpdate.treeNodeId });
+      }
       await this.eventBus.emit(
         tx,
         PROJECT_EVENTS.NODE_MOVED,
@@ -100,7 +116,12 @@ export class ProjectStructureMoveService {
         },
         { actorId: user.id, aggregateType: 'project_node', aggregateId: node.id },
       );
-      const moved = { ...node, parentId: targetParent?.id ?? null, order } as ProjectNodeRow;
+      const moved = {
+        ...node,
+        parentId: targetParent?.id ?? null,
+        order,
+        ...(nextTreeNodeId !== undefined ? { treeNodeId: nextTreeNodeId } : {}),
+      } as ProjectNodeRow;
       // Формульное состояние — сразу в DTO переноса: карточка не должна
       // оставаться редактируемой до фонового пересчёта.
       const state = (

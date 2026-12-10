@@ -12,6 +12,8 @@ import {
   windowFieldKeys,
 } from '@nodus/contracts';
 
+import { newDecorId } from '../../../shared/forms/builder/builder-model.js';
+
 /**
  * Чистые правки «Окна при нажатии» в черновике кнопки (#380): панель
  * инспектора только вызывает их и патчит `form` целиком. Обязательность
@@ -73,7 +75,16 @@ export function defaultWindowSection(kind: TransitionFormSectionKind): Section {
     case 'delivery_mail':
     case 'delivery_other':
     case 'confirm_actor':
+    case 'project_composition':
+    case 'folder_tree_preview':
+    case 'starter_works':
       return { kind };
+    case 'page_break':
+      return {
+        kind,
+        id: newDecorId(),
+        label: ui.projectScheme.forms.pageBreak,
+      };
   }
 }
 

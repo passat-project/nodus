@@ -1,5 +1,9 @@
 import {
+  allowedKindIdsFromTree,
+  checkFolderTree,
   ErrorCode,
+  Permission,
+  projectSchemeOf,
   type ProjectType,
   type ProjectTypeCreateBody,
   type ProjectTypeForm,
@@ -12,6 +16,7 @@ import { DomainException } from '../../core/errors/domain-exception.js';
 import type { EventBus } from '../../core/events/event-bus.js';
 import { assertDefaultTabsForHost } from '../../core/lists/card-default-tabs.helper.js';
 import type { CustomFieldRegistry } from '../custom-fields/ports/custom-field-registry.port.js';
+import type { DictionaryReader } from '../dictionaries/ports/dictionary-reader.port.js';
 import type { RegistryReader } from '../registries/ports/registry-reader.port.js';
 import type { ProjectWorkflowBridge } from '../workflows/ports/project-workflow-bridge.port.js';
 import { assertNodeKindRegistriesAllowed } from './folder-action-config.validator.js';
@@ -19,6 +24,13 @@ import type { ProjectActor } from './ports/project-reader.port.js';
 import type { NodeKindsRepository } from './project-node-kinds.repository.js';
 import { emitProjectTypeChanged, emitProjectTypeCopied } from './project-type-events.js';
 import type { ProjectTypesRepository } from './project-types.repository.js';
+import { assertNoRestrictedAutoMilestonesAdded } from './scheme/scheme-instance.helpers.js';
+import { remapProjectSchemeIds } from './scheme/scheme-remap.js';
+import {
+  assertCopySourceSchemeAllowed,
+  validateProjectSchemeOrThrow,
+} from './scheme/scheme-validation.helpers.js';
+import type { ProcessCatalogReader } from '../workflows/ports/process-catalog-reader.port.js';
 
 /** Слоты формы типа — существующие атрибуты записей (Р10 #631): глобальные
  *  переменные привязок не имеют. Ошибка — 422 PROJECT_TYPE_FORM_INVALID. */
@@ -72,6 +84,7 @@ export async function createProjectType(
     eventBus: EventBus;
     workflowBridge: ProjectWorkflowBridge;
     registries?: RegistryReader;
+    catalog?: ProcessCatalogReader;
   },
   tx: TransactionClient,
   dto: ProjectTypeCreateBody,
@@ -101,12 +114,39 @@ export async function createProjectType(
       { customFields: deps.registry, sourceBindingPlaceId: source.id },
       actorObj,
     );
+    // Защита от обхода матрицы доступа типов задач и ограниченных авто-вех через копирование типа (#38 security).
+    const srcScheme = projectSchemeOf(source.scheme);
+    const srcWf =
+      !actorObj.permissions.includes(Permission.WORKFLOW_MANAGE) &&
+      srcScheme.milestones.some((m) => m.autoApply) &&
+      deps.workflowBridge.getProjectInstanceWorkflow
+        ? await deps.workflowBridge.getProjectInstanceWorkflow(source.workflowId, false, tx)
+        : null;
+    await assertCopySourceSchemeAllowed({
+      actor: actorObj,
+      sourceScheme: srcScheme,
+      workflowDoc: srcWf?.document ?? null,
+      catalog: deps.catalog,
+    });
   }
   // Маршрут типа проекта (#856): при копировании наследуется целиком (стадии,
   // кнопки, действия, раскладка, правила); при простом создании — «Действует → Завершён».
-  const { workflowId } = source
+  const copied = source
     ? await deps.workflowBridge.copyProjectWorkflow(tx, source.workflowId, dto.name, actorObj)
-    : await deps.workflowBridge.createSimpleProjectWorkflow(tx, dto.name);
+    : null;
+  const { workflowId } =
+    copied ?? (await deps.workflowBridge.createSimpleProjectWorkflow(tx, dto.name));
+  const copiedScheme =
+    source && copied
+      ? remapProjectSchemeIds(
+          projectSchemeOf(source.scheme),
+          copied.stageIdMap,
+          copied.transitionIdMap,
+          copied.actionIdMap,
+        )
+      : source
+        ? structuredClone(projectSchemeOf(source.scheme))
+        : undefined;
   const input = {
     name: dto.name,
     workflowId,
@@ -116,6 +156,9 @@ export async function createProjectType(
     ...(source
       ? {
           kindIds: source.kindIds === null ? null : [...source.kindIds],
+          folderTree: source.folderTree ? structuredClone(source.folderTree) : null,
+          roles: structuredClone(source.roles ?? []),
+          scheme: copiedScheme,
           defaultTabs: structuredClone(source.defaultTabs ?? []),
         }
       : {}),
@@ -167,12 +210,17 @@ export async function updateProjectType(
     nodeKinds: NodeKindsRepository;
     registry: CustomFieldRegistry;
     eventBus: EventBus;
+    workflowBridge?: ProjectWorkflowBridge;
+    catalog?: ProcessCatalogReader;
+    dictionaries?: DictionaryReader;
   },
   tx: TransactionClient,
   id: string,
   dto: ProjectTypeUpdateBody,
-  actorId: string,
+  actor: ProjectActor | string,
 ): Promise<ProjectType> {
+  const actorId = typeof actor === 'string' ? actor : actor.id;
+  const actorObj = typeof actor === 'string' ? undefined : actor;
   // Лок реестра атрибутов и справочника — на любой PATCH: имя, форма и
   // привязки сериализуются между собой и с удалением определения (#646) —
   // иначе гонка даёт FK-ошибку (P2003 → 400) вместо 404/422.
@@ -202,7 +250,71 @@ export async function updateProjectType(
   if (dto.defaultTabs !== undefined) {
     assertDefaultTabsForHost(dto.defaultTabs, 'project');
   }
-  const updated = await deps.types.update(tx, id, dto);
+  let effectivePatch: ProjectTypeUpdateBody = dto;
+  // Проверка дерева папок (#468 п.1–2): валидность узлов/видов/полей-списков и авто-синхронизация kindIds.
+  if (dto.folderTree !== undefined && dto.folderTree !== null && dto.folderTree.length > 0) {
+    const [activeKinds, definitions] = await Promise.all([
+      deps.nodeKinds.list(),
+      deps.registry.definitions({}, tx),
+    ]);
+    const listFieldIds = new Set(
+      definitions.filter((d) => d.type === 'enum' || d.type === 'multienum').map((d) => d.id),
+    );
+    const problems = checkFolderTree(dto.folderTree, {
+      knownKindIds: new Set(activeKinds.map((k) => k.id)),
+      activeKindIds: new Set(activeKinds.filter((k) => !k.archivedAt).map((k) => k.id)),
+      listFieldIds,
+    });
+    if (problems.length > 0) {
+      throw new DomainException(
+        ErrorCode.PROJECT_FOLDER_TREE_INVALID,
+        'Project folder tree is invalid',
+        { typeId: id, problems },
+      );
+    }
+    if (dto.kindIds === undefined) {
+      effectivePatch = { ...dto, kindIds: allowedKindIdsFromTree(dto.folderTree) };
+    }
+  }
+  // Проверка схемы типа проекта (#38 п.18): fail-closed — без маршрута сохранение схемы запрещено.
+  if (dto.scheme !== undefined) {
+    if (!deps.workflowBridge?.getProjectInstanceWorkflow) {
+      throw DomainException.forbidden('Workflow checker unavailable for project scheme update');
+    }
+    const wf = await deps.workflowBridge.getProjectInstanceWorkflow(current.workflowId, false, tx);
+    if (!wf) throw DomainException.notFound('Project workflow not found');
+    const prevScheme = projectSchemeOf(current.scheme);
+    if (actorObj) {
+      const { transitions, stages } = wf.document;
+      assertNoRestrictedAutoMilestonesAdded({
+        user: actorObj,
+        previousScheme: prevScheme,
+        nextScheme: dto.scheme,
+        transitions,
+        stages,
+      });
+    }
+    const valDeps = {
+      customFields: deps.registry,
+      nodeKinds: deps.nodeKinds,
+      catalog: deps.catalog,
+      dictionaries: deps.dictionaries,
+    };
+    await validateProjectSchemeOrThrow(
+      valDeps,
+      {
+        projectTypeId: id,
+        folderTree: dto.folderTree !== undefined ? dto.folderTree : (current.folderTree ?? null),
+        roles: current.roles ?? [],
+        workflowDoc: wf.document,
+        scheme: dto.scheme,
+        actor: actorObj,
+        previousScheme: prevScheme,
+      },
+      tx,
+    );
+  }
+  const updated = await deps.types.update(tx, id, effectivePatch);
   if (!updated) throw DomainException.notFound('Project type not found');
   if (dto.form !== undefined) {
     await syncProjectTypeForm(deps.registry, tx, id, dto.form, previousFormIds);

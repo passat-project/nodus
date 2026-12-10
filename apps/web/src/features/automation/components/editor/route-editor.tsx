@@ -3,7 +3,6 @@ import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { bindingsOf, checkWorkflowDocument } from '@nodus/contracts';
 import type { ProcessCategory, WorkflowDetail, WorkflowProblem } from '@nodus/contracts';
-import { ui } from '@nodus/contracts';
 import { workflowKeys } from '../../../../shared/workflow/workflow-api.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { projectsAvailable } from '../../../../shared/api/projects-available.js';
@@ -14,16 +13,12 @@ import { useCanManageWorkflows } from '../../lib/use-can-manage-workflows.js';
 import { useRouteDocStore } from '../../model/route-doc-store.js';
 import { useLayoutAutosave } from '../../model/use-layout-autosave.js';
 import { AddTransitionPopover } from './add-transition-popover.js';
-import {
-  CatalogLockBanner,
-  DraftBanner,
-  NavigationGuard,
-  StaleDraftBanner,
-} from './editor-parts.js';
+import { NavigationGuard, RouteEditorBanners } from './editor-parts.js';
 import { EditorPanel } from './panel/editor-panel.js';
 import { SIDE_PANEL_WIDTH } from '../../../../shared/ui/panel/side-panel.js';
 import { PublishDialog } from './publish-dialog.js';
 import { RouteCanvas } from './route-canvas.js';
+import type { RouteEditorSchemeLayer } from './route-editor-overlay.types.js';
 import { RouteBarPortals, type RouteBarHosts } from './route-toolbar.js';
 
 /**
@@ -58,6 +53,8 @@ interface RouteEditorProps {
   onOpenForm?: (field?: string) => void;
   /** Проблема правила (#448) — вкладка «Правила» с выбранным правилом. */
   onOpenRule?: (ruleId: string) => void;
+  /** Подключаемый слой схемы проекта (области, карточки работ, связи и вехи, ADR-0065 п. 4). */
+  schemeLayer?: RouteEditorSchemeLayer | null;
 }
 
 export function RouteEditor(props: RouteEditorProps) {
@@ -77,6 +74,7 @@ function RouteEditorInner({
   form,
   onOpenForm,
   onOpenRule,
+  schemeLayer = null,
 }: RouteEditorProps) {
   const doc = useRouteDocStore((s) => s.document);
   const baseline = useRouteDocStore((s) => s.baseline);
@@ -112,31 +110,22 @@ function RouteEditorInner({
   // ссылается на атрибуты проекта и папок, и редактор не должен считать их
   // удалёнными (#1076).
   const { data: customFieldDefinitions } = useCustomFieldDefinitions();
-  const customFieldFacts = useMemo(
-    () =>
+  const customFieldFacts = useMemo(() => {
+    if (!customFieldDefinitions) return undefined;
+    const active = new Set(customFieldDefinitions.map((d) => d.id));
+    const inType = new Set(
       customFieldDefinitions
-        ? {
-            active: new Set(customFieldDefinitions.map((d) => d.id)),
-            inType: new Set(
-              customFieldDefinitions
-                .filter((d) =>
-                  type.category === 'project'
-                    ? bindingsOf(d).projectTypeIds.includes(type.id)
-                    : bindingsOf(d).processTypeIds.includes(type.id),
-                )
-                .map((d) => d.id),
-            ),
-          }
-        : undefined,
-    [customFieldDefinitions, type.category, type.id],
-  );
+        .filter((d) =>
+          type.category === 'project'
+            ? bindingsOf(d).projectTypeIds.includes(type.id)
+            : bindingsOf(d).processTypeIds.includes(type.id),
+        )
+        .map((d) => d.id),
+    );
+    return { active, inType };
+  }, [customFieldDefinitions, type.category, type.id]);
   const definitions = useMemo(
-    () =>
-      customFieldDefinitions?.map((d) => ({
-        id: d.id,
-        type: d.type,
-        settings: d.settings,
-      })),
+    () => customFieldDefinitions?.map(({ id, type: t, settings }) => ({ id, type: t, settings })),
     [customFieldDefinitions],
   );
   // Мягкий каталог имён статусов (#430): подсказки и warning-и имён.
@@ -195,19 +184,17 @@ function RouteEditorInner({
     [problems],
   );
 
+  const anyDirty = dirty || Boolean(schemeLayer?.dirty);
   // Несохранённые правки: предупреждение при закрытии вкладки.
   useEffect(() => {
-    if (!dirty) return;
+    if (!anyDirty) return;
     const handler = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
-  }, [dirty]);
+  }, [anyDirty]);
 
-  const panelOpen = selection !== null || settingsOpen;
+  const panelOpen = selection !== null || settingsOpen || Boolean(schemeLayer?.inspector);
 
-  /** «Добавить статус»: «Новый статус» группы «В работе» в центре видимой
-   *  части холста — с учётом панели, которая сейчас выедет и сузит холст, —
-   *  без наложения на соседей. */
   const addStage = () => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -224,18 +211,17 @@ function RouteEditorInner({
     while (taken.some((p) => Math.abs(p.x - position.x) < w && Math.abs(p.y - position.y) < h)) {
       position.y += h + rowGap / 2;
     }
+    schemeLayer?.overlay.onClearSelection?.();
     useRouteDocStore.getState().addStage('active', position);
   };
 
   const onProblemClick = (problem: WorkflowProblem) => {
     const store = useRouteDocStore.getState();
-    // Проблема формы создания (#432) — вкладка «Форма создания», поле подсвечено.
+    schemeLayer?.overlay.onClearSelection?.();
     if (problem.creationField) {
       onOpenForm?.(problem.creationField);
       return;
     }
-    // Проблема правила (#448) — вкладка «Правила», правило выбрано в списке:
-    // на холсте правила не живут, подсвечивать там нечего.
     if (problem.ruleId) {
       onOpenRule?.(problem.ruleId);
       return;
@@ -245,30 +231,21 @@ function RouteEditorInner({
     else if (problem.stageId) store.select({ kind: 'stage', id: problem.stageId });
   };
 
-  // Баннеры черновика и замка каталога — общие у «Маршрута» и «Формы
-  // создания»: обе вкладки правят один черновик. На «Форме создания» парят
-  // снизу поверх окна (не сдвигают раскладку, не рвут вертикальный border
-  // правой панели и не перекрывают заголовок «Окно создания»).
-  const bannerPlacement = form !== undefined ? 'bottom' : 'top';
   const banners = (
-    <>
-      {locked ? (
-        <CatalogLockBanner text={ui.automation.letterCatalogLocked} placement={bannerPlacement} />
-      ) : null}
-      {dirty && draftSavedAt ? (
-        <DraftBanner
-          savedAt={draftSavedAt}
-          placement={bannerPlacement}
-          onReset={() => useRouteDocStore.getState().discard()}
-        />
-      ) : null}
-      {staleDraftAt && !dirty ? (
-        <StaleDraftBanner
-          placement={bannerPlacement}
-          onReset={() => useRouteDocStore.getState().discard()}
-        />
-      ) : null}
-    </>
+    <RouteEditorBanners
+      locked={locked}
+      showDraft={Boolean(dirty && draftSavedAt)}
+      draftSavedAt={draftSavedAt}
+      showSchemeUnsaved={Boolean(!dirty && schemeLayer?.dirty)}
+      staleDraftAt={staleDraftAt}
+      dirty={dirty}
+      placement={form !== undefined ? 'bottom' : 'top'}
+      onResetDraft={() => {
+        if (dirty) useRouteDocStore.getState().discard();
+        schemeLayer?.onDiscardScheme?.();
+      }}
+      onResetStale={() => useRouteDocStore.getState().discard()}
+    />
   );
 
   return (
@@ -279,18 +256,29 @@ function RouteEditorInner({
       <RouteBarPortals
         hosts={barHosts}
         canManage={canManage}
-        dirty={dirty}
+        dirty={anyDirty}
+        saving={Boolean(schemeLayer?.saving)}
         problems={problems}
+        extraTools={schemeLayer?.extraTools}
+        extraProblems={schemeLayer?.extraProblems}
         onAddStage={addStage}
         addTransition={(trigger) => (
           <AddTransitionPopover
             document={doc}
-            onPick={(from, to) => useRouteDocStore.getState().addTransition(from, to)}
+            onPick={(from, to) => {
+              schemeLayer?.overlay.onClearSelection?.();
+              useRouteDocStore.getState().addTransition(from, to);
+            }}
             trigger={trigger}
           />
         )}
         onProblemClick={onProblemClick}
         onPublish={() => {
+          // Если сам маршрут статусов не менялся, сохраняем только схему проекта без диалога миграции статусов.
+          if (!dirty && schemeLayer?.dirty) {
+            schemeLayer.onSaveSchemeOnly();
+            return;
+          }
           // Счётчики предпросмотра — свежие: staleTime detail 30 с не
           // должен решать, сколько задач «в полёте».
           void queryClient.invalidateQueries({ queryKey: workflowKeys.detail(workflow.id) });
@@ -310,6 +298,7 @@ function RouteEditorInner({
                 workflow={workflow}
                 editable={canManage}
                 problemStageIds={problemStageIds}
+                overlay={schemeLayer?.overlay}
                 onOpenCreation={() => onOpenForm?.()}
                 // «Упорядочить»: авторасстановка в общую раскладку; вписывает
                 // холст — тем же рабочим видом, что и после смены типа.
@@ -326,11 +315,13 @@ function RouteEditorInner({
             readOnly={!canManage}
             stageNameSuggestions={stageNames}
             stageNameLoading={stageNamesLoading}
+            renderTransitionExtra={schemeLayer?.renderTransitionExtra}
           />
+          {selection === null ? schemeLayer?.inspector : null}
         </>
       )}
       {settings}
-      <NavigationGuard dirty={dirty} />
+      <NavigationGuard dirty={anyDirty} />
 
       {publishOpen ? (
         <PublishDialog
@@ -343,7 +334,10 @@ function RouteEditorInner({
           baseVersion={useRouteDocStore.getState().baseVersion}
           problems={problems}
           publish={publish}
-          onPublished={() => useRouteDocStore.getState().markPublished()}
+          onPublished={(result) => {
+            useRouteDocStore.getState().markPublished();
+            if (schemeLayer?.dirty) schemeLayer.onSaveAfterPublish(result);
+          }}
           onConflictLoad={() => {
             setPublishOpen(false);
             // Свежая версия: сброс правок + рефеч маршрута (useEffect загрузки

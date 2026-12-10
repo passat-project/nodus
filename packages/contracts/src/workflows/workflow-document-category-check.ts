@@ -31,11 +31,26 @@ import {
 type SectionKind = (typeof TRANSITION_FORM_SECTION_ORDER)[number];
 
 /** Разделы окна по категории: регистрация, доставка и подтверждение — только
- *  у писем; у проектов (#856) — поля и комментарий. */
+ *  у писем; «Новая страница» — во всех категориях; «Состав проекта» — у проектов (#468, #856). */
 export const WORKFLOW_SECTIONS_BY_CATEGORY = {
-  task: ['fields', 'time', 'result', 'result_files', 'result_messages', 'comment'],
-  letter: ['registration', 'delivery_mail', 'delivery_other', 'confirm_actor', 'fields', 'comment'],
-  project: ['fields', 'comment'],
+  task: ['fields', 'time', 'result', 'result_files', 'result_messages', 'comment', 'page_break'],
+  letter: [
+    'registration',
+    'delivery_mail',
+    'delivery_other',
+    'confirm_actor',
+    'fields',
+    'comment',
+    'page_break',
+  ],
+  project: [
+    'fields',
+    'comment',
+    'project_composition',
+    'folder_tree_preview',
+    'starter_works',
+    'page_break',
+  ],
 } as const satisfies Record<ProcessCategory, readonly SectionKind[]>;
 
 /** Системные поля окна вне словаря категории (атрибуты `cf.*` — всегда свои). */

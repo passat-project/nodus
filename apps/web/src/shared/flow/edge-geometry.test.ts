@@ -141,10 +141,22 @@ describe('edgeBend: свободный участок стрелки (#395)', ()
     expect(bend.valueFor({ x: 0, y: 0 })).toBe(12);
   });
 
-  it('обход «за спиной»: участок двигается поперёк; «уголок» — без участка', () => {
+  it('обход «за спиной» и перпендикулярный «уголок»: оба поддерживают перетаскивание участка', () => {
     const behind = edgeBend({ x: 400, y: 26 }, 'r', { x: 100, y: 26 }, 'l')!;
     expect(behind).toMatchObject({ param: 'shift', axis: 'y' });
     expect(behind.valueFor({ x: 0, y: 26 + 52 + 30 })).toBe(30);
-    expect(edgeBend({ x: 208, y: 26 }, 'r', { x: 400, y: 200 }, 't')).toBeNull();
+
+    // Перпендикулярный уголок (статус ↔ карточка/папка): двигает вертикальный участок по x.
+    const corner = edgeBend({ x: 208, y: 26 }, 'r', { x: 400, y: 200 }, 't')!;
+    expect(corner).toMatchObject({ param: 'shift', axis: 'x' });
+    const shiftVal = corner.valueFor({ x: 320, y: 100 });
+    expect(shiftVal).toBe(-80);
+    const shiftedPts = orthogonalPoints({ x: 208, y: 26 }, 'r', { x: 400, y: 200 }, 't', {
+      shift: shiftVal,
+    });
+    expect(segmentOnLine(shiftedPts, 'x', corner.lineFor(shiftVal))).toEqual([
+      { x: 320, y: 26 },
+      { x: 320, y: 176 },
+    ]);
   });
 });

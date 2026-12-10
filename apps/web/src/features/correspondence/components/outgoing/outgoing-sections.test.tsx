@@ -62,6 +62,10 @@ function makeCtl(): WindowSectionControl {
     setConfirmActor: vi.fn(),
     setDeliveryMail: vi.fn(),
     setDeliveryOther: vi.fn(),
+    setProjectComposition: vi.fn(),
+    projectCompositionSelection: null,
+    setProjectCompositionSelection: vi.fn(),
+    setProjectCompositionMeta: vi.fn(),
   };
 }
 

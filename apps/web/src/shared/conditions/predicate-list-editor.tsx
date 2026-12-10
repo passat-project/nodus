@@ -18,7 +18,7 @@ import { PredicateRow } from './predicate-row.js';
 export type PredicateTargetModule = 'task' | 'registry' | 'node' | 'project';
 
 const PREDICATE_KINDS: Record<PredicateTargetModule, readonly ConditionPredicate['kind'][]> = {
-  task: ['type_is', 'field', 'stage_is', 'system_state', 'outcome', 'result_issued'],
+  task: ['type_is', 'type_in', 'field', 'stage_is', 'system_state', 'outcome', 'result_issued'],
   registry: ['field'],
   node: ['field'],
   project: ['field'],
@@ -58,6 +58,9 @@ export function PredicateListEditor({
     const ids = new Set<string>(contextTypeIds);
     for (const p of predicates) {
       if (p.kind === 'type_is' && p.typeId) ids.add(p.typeId);
+      else if (p.kind === 'type_in') {
+        for (const tid of p.typeIds) if (tid) ids.add(tid);
+      }
     }
     return [...ids];
   }, [contextTypeIds, predicates]);
@@ -85,6 +88,8 @@ export function PredicateListEditor({
     switch (kind) {
       case 'type_is':
         return { kind: 'type_is', typeId: taskTypes[0]?.id ?? '' };
+      case 'type_in':
+        return { kind: 'type_in', typeIds: taskTypes[0]?.id ? [taskTypes[0].id] : [] };
       case 'field': {
         const first = definitions[0];
         const op = CONDITION_FIELD_OPS_BY_TYPE[first?.type ?? 'text'][0] ?? 'eq';
@@ -138,7 +143,7 @@ export function PredicateListEditor({
               label: t.predicates[kind],
               disabled:
                 (kind === 'field' && definitions.length === 0) ||
-                (kind === 'type_is' && taskTypes.length === 0) ||
+                ((kind === 'type_is' || kind === 'type_in') && taskTypes.length === 0) ||
                 (kind === 'stage_is' && stageTypeIds.length === 0),
               title:
                 kind === 'stage_is' && stageTypeIds.length === 0 ? t.stageNeedsType : undefined,

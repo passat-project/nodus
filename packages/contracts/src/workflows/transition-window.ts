@@ -35,6 +35,10 @@ export type EffectiveSection =
   | ({ kind: 'delivery_mail'; origin: 'form' | 'gate' } & EffectiveSectionLayout)
   | ({ kind: 'delivery_other'; origin: 'form' | 'gate' } & EffectiveSectionLayout)
   | ({ kind: 'confirm_actor'; origin: 'form' | 'gate' } & EffectiveSectionLayout)
+  | ({ kind: 'project_composition'; origin: 'form' } & EffectiveSectionLayout)
+  | ({ kind: 'folder_tree_preview'; origin: 'form' } & EffectiveSectionLayout)
+  | ({ kind: 'starter_works'; origin: 'form' } & EffectiveSectionLayout)
+  | { kind: 'page_break'; id: string; label: string; origin: 'form' }
   | {
       kind: 'fields';
       hint?: string | null;
@@ -83,6 +87,11 @@ export function effectiveWindowSections(
   const ordered: EffectiveSection[] = [];
   if (form?.enabled) {
     for (const section of form.sections) {
+      // Разделители страниц (`page_break`) могут встречаться многократно и сохраняют порядок.
+      if (section.kind === 'page_break') {
+        ordered.push({ kind: 'page_break', id: section.id, label: section.label, origin: 'form' });
+        continue;
+      }
       if (sections.has(section.kind)) continue;
       const effective: EffectiveSection =
         section.kind === 'fields'
@@ -159,17 +168,20 @@ export function effectiveWindowSections(
   // канона — сотрудник видит ровно тот порядок, что собрал администратор.
   // «Регистрация» письма всегда первой (ввод номера), блоки из одних гейтов
   // добавляются после настроенных в каноническом порядке.
-  const configured = ordered.map((section) => section.kind);
-  const configuredSet = new Set(configured);
-  const head = configured.filter((kind) => kind === 'registration');
-  const tail = configured.filter((kind) => kind !== 'registration');
-  const gateOnly = TRANSITION_FORM_SECTION_ORDER.filter(
-    (kind) => !configuredSet.has(kind) && sections.has(kind),
+  const configuredSet = new Set(
+    ordered.filter((section) => section.kind !== 'page_break').map((section) => section.kind),
   );
-  return [...head, ...tail, ...gateOnly].flatMap((kind) => {
+  const head = ordered.filter((section) => section.kind === 'registration');
+  const tail = ordered.filter((section) => section.kind !== 'registration');
+  const gateOnly = TRANSITION_FORM_SECTION_ORDER.filter(
+    (kind) => kind !== 'page_break' && !configuredSet.has(kind) && sections.has(kind),
+  ).flatMap((kind) => {
     const section = sections.get(kind);
     return section ? [section] : [];
   });
+  return [...head, ...tail, ...gateOnly].map((section) =>
+    section.kind === 'page_break' ? section : (sections.get(section.kind) ?? section),
+  );
 }
 
 /** Может ли окно исправить причину блокировки (маршрутизация кнопки в вебе). */
@@ -192,8 +204,9 @@ export function gateFixableBy(
       return null;
     case 'records':
     case 'formula':
-      // Проверка общей выборки (#635): чинится снаружи окна — принять записи
-      // или обойти с причиной.
+    case 'scheme_milestone':
+      // Проверка общей выборки (#635) и веха схемы (#38): чинится снаружи окна —
+      // выполнить ожидаемые работы или обойти с причиной.
       return null;
   }
 }

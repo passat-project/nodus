@@ -42,7 +42,6 @@ export const demoNodeKinds: NodeKind[] = [
     color: 'amber',
     archivedAt: null,
     form: defaultForm,
-    capabilities: [],
   },
   {
     id: nodeKindIds.queue,
@@ -51,7 +50,6 @@ export const demoNodeKinds: NodeKind[] = [
     color: 'blue',
     archivedAt: null,
     form: defaultForm,
-    capabilities: [],
   },
   {
     id: nodeKindIds.startup,
@@ -60,7 +58,6 @@ export const demoNodeKinds: NodeKind[] = [
     color: 'green',
     archivedAt: null,
     form: defaultForm,
-    capabilities: [],
   },
   {
     id: nodeKindIds.building,
@@ -71,7 +68,6 @@ export const demoNodeKinds: NodeKind[] = [
     // «№ по ГП» (#632) — посевной атрибут вида: формула шифра комплекта
     // читает его у ближайшей папки-здания. Слот = привязка (инвариант мока).
     form: { fields: [{ fieldId: fieldIds.buildingGp, state: 'optional' }] },
-    capabilities: [],
   },
   {
     id: nodeKindIds.section,
@@ -80,7 +76,6 @@ export const demoNodeKinds: NodeKind[] = [
     color: 'pink',
     archivedAt: null,
     form: defaultForm,
-    capabilities: [],
   },
   {
     id: nodeKindIds.phase,
@@ -89,10 +84,8 @@ export const demoNodeKinds: NodeKind[] = [
     color: 'terra',
     archivedAt: null,
     form: defaultForm,
-    capabilities: [],
   },
-  // Посевной «Комплект» (#556): шифр обязателен (В1), «Марка» обязательна,
-  // все три возможности включены. Мок повторяет миграцию Б.
+  // Посевной «Комплект» (#556): шифр обязателен (В1), «Марка» обязательна.
   {
     id: nodeKindIds.komplekt,
     name: 'Комплект',
@@ -106,7 +99,6 @@ export const demoNodeKinds: NodeKind[] = [
         { fieldId: MARKA_FIELD_ID, state: 'required' },
       ],
     },
-    capabilities: ['pulse_row', 'schema_row'],
     indicators: [],
     actions: [],
   },

@@ -29,24 +29,33 @@ import type { ListExtState } from './list-ext/use-list-ext.js';
 /** Итог: агрегат + поле (count — без поля). */
 function TotalRow({
   total,
-  fields,
+  numericFields,
+  filledFields,
   onChange,
   onRemove,
 }: {
   total: ListTotal;
-  fields: readonly ListFieldOption[];
+  numericFields: readonly ListFieldOption[];
+  filledFields: readonly ListFieldOption[];
   onChange: (total: ListTotal) => void;
   onRemove: () => void;
 }) {
   const t = ui.lists.panel;
   const fnValue = total.fn;
+  const activeFields = fnValue === 'filled' ? filledFields : numericFields;
   return (
     <div className="flex items-center gap-1.5">
       <Select
         value={fnValue}
         onValueChange={(fn) => {
           if (fn === 'count') onChange({ fn });
-          else onChange({ fn: fn as 'sum' | 'min' | 'max', field: fieldOf(fields[0]?.value) });
+          else {
+            const list = fn === 'filled' ? filledFields : numericFields;
+            onChange({
+              fn: fn as 'sum' | 'min' | 'max' | 'filled',
+              field: fieldOf(list[0]?.value),
+            });
+          }
         }}
       >
         <SelectTrigger aria-label={t.totals} className="h-8 w-28 shrink-0 min-w-0">
@@ -54,6 +63,7 @@ function TotalRow({
         </SelectTrigger>
         <SelectContent position="popper">
           <SelectItem value="count">{t.totalCount}</SelectItem>
+          <SelectItem value="filled">{t.filled}</SelectItem>
           <SelectItem value="sum">{t.sum}</SelectItem>
           <SelectItem value="min">{t.min}</SelectItem>
           <SelectItem value="max">{t.max}</SelectItem>
@@ -64,7 +74,7 @@ function TotalRow({
       ) : (
         <div className="min-w-0 flex-1">
           <FilterCombobox
-            options={fields.map((f) => ({ value: f.value, label: f.label }))}
+            options={activeFields.map((f) => ({ value: f.value, label: f.label }))}
             value={total.field}
             onChange={(v) => v && onChange({ fn: total.fn, field: fieldOf(v) })}
             ariaLabel={t.totalValue}
@@ -93,10 +103,13 @@ export function FilterPanelExtSections({
   state,
   groupFields,
   numericFields,
+  filledFields,
 }: {
   state: ListExtState;
   groupFields: readonly ListFieldOption[];
   numericFields: readonly ListFieldOption[];
+  /** Поля для итога «Заполнено» (`fn: 'filled'`, по умолчанию — `groupFields`). */
+  filledFields?: readonly ListFieldOption[];
 }) {
   const t = ui.lists.panel;
   const addTotal = () => {
@@ -124,7 +137,8 @@ export function FilterPanelExtSections({
         <TotalRow
           key={index}
           total={total}
-          fields={numericFields}
+          numericFields={numericFields}
+          filledFields={filledFields ?? groupFields}
           onChange={(next) =>
             state.setTotals(state.totals.map((item, i) => (i === index ? next : item)))
           }

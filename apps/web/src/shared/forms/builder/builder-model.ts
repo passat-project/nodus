@@ -37,6 +37,8 @@ export interface BuilderField<X = unknown> {
 export interface BuilderBlock<X = unknown> {
   kind: 'block';
   block: string;
+  /** Уникальный id для повторяемых блоков (например, `page_break`). */
+  id?: string;
   label: string | null;
   hint: string | null;
   extra: X;
@@ -57,15 +59,19 @@ export function isBuilderBlock<X>(item: BuilderItem<X>): item is BuilderBlock<X>
   return item.kind === 'block';
 }
 
-/** Устойчивый id элемента: ключ поля, вид блока или id оформления. */
+/** Устойчивый id элемента: ключ поля, вид блока (с id для повторяемых) или id оформления. */
 export function itemId(item: BuilderItem<unknown>): string {
   if (isFormDecor(item)) return item.id;
-  if (isBuilderBlock(item)) return `b:${item.block}`;
+  if (isBuilderBlock(item)) return item.id ? `b:${item.block}:${item.id}` : `b:${item.block}`;
   return `f:${item.key}`;
 }
 
-export function fieldCount(items: readonly BuilderItem<unknown>[]): number {
-  return items.filter(isBuilderField).length;
+export function fieldCount(
+  items: readonly BuilderItem<unknown>[],
+  predicate?: (key: string) => boolean,
+): number {
+  return items.filter((item) => isBuilderField(item) && (predicate ? predicate(item.key) : true))
+    .length;
 }
 
 export function blockCount(items: readonly BuilderItem<unknown>[]): number {
@@ -81,14 +87,17 @@ export function blocksStart(items: readonly BuilderItem<unknown>[]): number {
 }
 
 /** Куда встанет элемент при перетаскивании: поля — до блоков, блоки — после
- *  полей. Возвращает допустимый индекс вставки (0..n). */
+ *  полей (если хост не разрешил свободное перемешивание `allowInterleavedBlocks`).
+ *  Возвращает допустимый индекс вставки (0..n). */
 export function clampInsert<X>(
   items: readonly BuilderItem<X>[],
   from: number,
   before: number,
+  allowInterleavedBlocks = false,
 ): number {
   const item = items[from];
   if (!item) return before;
+  if (allowInterleavedBlocks) return Math.max(0, Math.min(before, items.length));
   const boundary = blocksStart(items);
   if (isBuilderBlock(item)) return Math.max(boundary, Math.min(before, items.length));
   return Math.max(0, Math.min(before, boundary));
@@ -154,14 +163,16 @@ export type BlockPatch<X> = Partial<Pick<BuilderBlock<X>, 'label' | 'hint'>> & {
   extra?: Partial<X>;
 };
 
-/** Правка блока: пустая подпись/подсказка → null (стандартная, без подсказки). */
+/** Правка блока по его `itemId(block)` (или `block.block` для неповторяемых):
+ *  пустая подпись/подсказка → null (стандартная, без подсказки). */
 export function patchBlock<X>(
   items: readonly BuilderItem<X>[],
-  block: string,
+  blockOrId: string,
   patch: BlockPatch<X>,
 ): BuilderItem<X>[] {
   return items.map((item) => {
-    if (!isBuilderBlock(item) || item.block !== block) return item;
+    if (!isBuilderBlock(item)) return item;
+    if (itemId(item) !== blockOrId && item.block !== blockOrId) return item;
     const { extra, ...layout } = patch;
     const next: BuilderBlock<X> = { ...item, ...layout };
     if ('label' in patch) next.label = patch.label?.trim() ? patch.label.trim() : null;
@@ -181,10 +192,16 @@ export function patchDecorText<X>(
   );
 }
 
-/** Новый элемент оформления; id по контракту `^d[a-z0-9]{6,20}$`. */
-export function newDecor(kind: FormDecorKind, random: () => number = Math.random): FormDecor {
+/** Генерирует валидный id элемента оформления по контракту `^d[a-z0-9]{6,20}$`. */
+export function newDecorId(random: () => number = Math.random): string {
   let id = 'd';
   for (let i = 0; i < 10; i += 1) id += Math.floor(random() * 36).toString(36);
+  return id;
+}
+
+/** Новый элемент оформления; id по контракту `^d[a-z0-9]{6,20}$`. */
+export function newDecor(kind: FormDecorKind, random: () => number = Math.random): FormDecor {
+  const id = newDecorId(random);
   return kind === 'gap' ? { kind, id } : { kind, id, text: '' };
 }
 

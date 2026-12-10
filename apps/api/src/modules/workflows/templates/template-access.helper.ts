@@ -119,3 +119,33 @@ export async function filterAllowedTaskTemplatesForEditor(
     return true;
   });
 }
+
+/**
+ * Проверяет право редактора без `workflow.manage` добавить/изменить карточку типа задачи
+ * в схеме проекта (#38 security): тип жив, `category === 'task'`, видим (`canView`),
+ * при `requireCreate` доступен на создание (`canCreate`), и не закрыт по `taskVisibility: 'restricted'`.
+ */
+export async function canUseTaskTypeForSchemeEditor(
+  deps: Pick<TemplateAccessDeps, 'types' | 'membership'>,
+  typeId: string,
+  actor: ProjectActor,
+  requireCreate: boolean,
+): Promise<boolean> {
+  if (actor.permissions.includes(Permission.WORKFLOW_MANAGE)) return true;
+  const [subject, type] = await Promise.all([
+    typeSubjectOf(deps.membership, actor.id),
+    deps.types.findById(typeId),
+  ]);
+  if (!type || type.archivedAt || type.category !== 'task') return false;
+  const config = normalizeTypeConfig(type.config);
+  const viewer = typeAccessFor({ config, creatable: type.creatable }, subject);
+  if (!viewer.canView) return false;
+  if (requireCreate && !viewer.canCreate) return false;
+  if (
+    taskVisibilityOf(config.access).mode === 'restricted' &&
+    !hasUnrestrictedTaskTypeAccess({ config }, subject)
+  ) {
+    return false;
+  }
+  return true;
+}

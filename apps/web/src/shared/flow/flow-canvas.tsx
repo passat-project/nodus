@@ -9,7 +9,6 @@ import {
   Controls,
   ReactFlow,
   useStore,
-  type AriaLabelConfig,
   type Dimensions,
   type EdgeTypes,
   type IsValidConnection,
@@ -23,7 +22,6 @@ import {
   type XYPosition,
 } from '@xyflow/react';
 import type { Edge, Node } from '@xyflow/react';
-import { ui } from '@nodus/contracts';
 import { cn } from '@nodus/ui/lib/utils';
 
 import { usePanelExpanded } from '../lib/panel-expanded.js';
@@ -31,7 +29,7 @@ import { useSurfaceVisible } from '../lib/surface-visibility.js';
 import { AnyNode } from './any-node.js';
 import { FlowAutoFit } from './flow-autofit.js';
 import { FlowMarkers } from './flow-markers.js';
-import { snapToGuides, type SnapGuide } from './snap-guides.js';
+import { FLOW_CANVAS_ARIA, snapToGuides, type SnapGuide } from './snap-guides.js';
 import { StartNode } from './start-node.js';
 import { StatusNode } from './status-node.js';
 import { TransitionEdge } from './transition-edge.js';
@@ -54,20 +52,6 @@ const edgeTypes: EdgeTypes = { transition: TransitionEdge };
 
 const DELETE_KEYS = ['Delete', 'Backspace'];
 
-/** Подписи доступности React Flow — по-русски (I15). */
-const ARIA: Partial<AriaLabelConfig> = {
-  'node.a11yDescription.default': ui.automation.canvasNodeHint,
-  'node.a11yDescription.keyboardDisabled': ui.automation.canvasNodeHint,
-  'node.a11yDescription.ariaLiveMessage': ({ x, y }) =>
-    `${ui.automation.canvasNodeMoved}: ${Math.round(x)}, ${Math.round(y)}`,
-  'edge.a11yDescription.default': ui.automation.canvasEdgeHint,
-  'controls.ariaLabel': ui.automation.canvasControls,
-  'controls.zoomIn.ariaLabel': ui.automation.zoomIn,
-  'controls.zoomOut.ariaLabel': ui.automation.zoomOut,
-  'controls.fitView.ariaLabel': ui.automation.fitView,
-  'handle.ariaLabel': ui.automation.canvasHandle,
-};
-
 export interface FlowCanvasProps {
   nodes: Node[];
   edges: Edge[];
@@ -75,11 +59,18 @@ export interface FlowCanvasProps {
   onReconnect?: OnReconnect;
   isValidConnection?: IsValidConnection;
   onDelete?: OnDelete;
+  onNodeDragStart?: OnNodeDrag<Node>;
   onNodeDrag?: OnNodeDrag<Node>;
   onNodeDragStop?: OnNodeDrag<Node>;
   onNodeClick?: NodeMouseHandler<Node>;
+  onNodeDoubleClick?: NodeMouseHandler<Node>;
+  onNodeContextMenu?: NodeMouseHandler<Node>;
   onEdgeClick?: (event: React.MouseEvent, edge: Edge) => void;
   onPaneClick?: () => void;
+  /** Дополнительные типы узлов поверх базовых (`status`/`start`/`any`), напр. для схемы проекта (#38). */
+  extraNodeTypes?: NodeTypes;
+  /** Дополнительные типы рёбер поверх базового `transition` (#38). */
+  extraEdgeTypes?: EdgeTypes;
   /** Редактор или чтение. */
   interactive: boolean;
   /** Доп. кнопки панели масштаба (отмена/повтор редактора). */
@@ -139,10 +130,11 @@ function useMeasuredNodes(
     () =>
       nodes.map((node) => {
         const size = measured.get(node.id);
-        if (!size || node.measured) return node;
+        const z = node.zIndex === undefined ? 20 : node.zIndex;
+        if (!size || node.measured) return node.zIndex === z ? node : { ...node, zIndex: z };
         const hit = cache.current.get(node);
-        if (hit && hit.size === size) return hit.node;
-        const next = { ...node, measured: size };
+        if (hit && hit.size === size && hit.node.zIndex === z) return hit.node;
+        const next = { ...node, zIndex: z, measured: size };
         cache.current.set(node, { size, node: next });
         return next;
       }),
@@ -258,11 +250,16 @@ export function FlowCanvas({
   onReconnect,
   isValidConnection,
   onDelete,
+  onNodeDragStart,
   onNodeDrag,
   onNodeDragStop,
   onNodeClick,
+  onNodeDoubleClick,
+  onNodeContextMenu,
   onEdgeClick,
   onPaneClick,
+  extraNodeTypes,
+  extraEdgeTypes,
   interactive,
   controls,
   fitKey = '',
@@ -273,11 +270,13 @@ export function FlowCanvas({
   const wrapperRef = useRef<HTMLDivElement>(null);
   const surfaceVisible = useSurfaceVisible();
   const measured = useMeasuredNodes(nodes, fitKey);
+  const layeredEdges = useMemo(
+    () => edges.map((e) => (e.zIndex === undefined ? { ...e, zIndex: 5 } : e)),
+    [edges],
+  );
   const snap = useSnapDrag(measured.nodes, onNodeDrag, onNodeDragStop);
-  // В карточке стека холст монтируется ПОСЛЕ раскрытия панели: во время
-  // scale-анимации React Flow меряет ручки rect'ами, умноженными на масштаб
-  // анимации, — стрелки первого кадра шли по верху нод и «выравнивались»
-  // позже (наблюдение владельца 27.11). Вне панели значение — сразу true.
+  const mergedNodeTypes = useMemo(() => ({ ...nodeTypes, ...extraNodeTypes }), [extraNodeTypes]);
+  const mergedEdgeTypes = useMemo(() => ({ ...edgeTypes, ...extraEdgeTypes }), [extraEdgeTypes]);
   const expanded = usePanelExpanded();
   return (
     <div ref={wrapperRef} className={cn('relative h-full w-full', className)}>
@@ -286,9 +285,12 @@ export function FlowCanvas({
         <ReactFlow
           nodes={measured.nodes}
           onNodesChange={measured.onNodesChange}
-          edges={edges}
-          nodeTypes={nodeTypes}
-          edgeTypes={edgeTypes}
+          edges={layeredEdges}
+          nodeTypes={mergedNodeTypes}
+          edgeTypes={mergedEdgeTypes}
+          zIndexMode="manual"
+          elevateEdgesOnSelect={false}
+          elevateNodesOnSelect={false}
           onConnect={onConnect}
           onReconnect={interactive ? onReconnect : undefined}
           isValidConnection={isValidConnection}
@@ -302,15 +304,18 @@ export function FlowCanvas({
               !active || active === document.body || (wrapperRef.current?.contains(active) ?? false)
             );
           }}
+          onNodeDragStart={onNodeDragStart}
           onNodeDrag={snap.onNodeDrag}
           onNodeDragStop={snap.onNodeDragStop}
           onNodeClick={onNodeClick}
+          onNodeDoubleClick={onNodeDoubleClick}
+          onNodeContextMenu={onNodeContextMenu}
           onEdgeClick={onEdgeClick}
           onPaneClick={onPaneClick}
           nodesDraggable={interactive}
           nodesConnectable={interactive}
           edgesReconnectable={interactive}
-          reconnectRadius={6}
+          reconnectRadius={18}
           elementsSelectable={interactive || onNodeClick !== undefined}
           // Глобальные клавиши холста (#1307): panActivationKeyCode='Space' по умолчанию
           // в @xyflow/react слушает window keydown с actInsideInputWithModifier=true и
@@ -332,7 +337,7 @@ export function FlowCanvas({
           minZoom={CANVAS_MIN_ZOOM}
           maxZoom={1.6}
           attributionPosition="bottom-right"
-          ariaLabelConfig={ARIA}
+          ariaLabelConfig={FLOW_CANVAS_ARIA}
           // Выделение рамкой не нужно: выбор — клик по узлу/ребру.
           selectionOnDrag={false}
           panOnScroll

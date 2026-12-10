@@ -18,6 +18,11 @@ import {
   isOutsideProjectEditorQuerySubject,
   refFieldIdOfSubject,
 } from '../../core/lists/registry-ast.helper.js';
+import {
+  collectIndicatorTaskRefs,
+  findForbiddenFolderTaskIndicatorIds,
+  type FolderTaskIndicatorEntry,
+} from './indicators/folder-indicator-access.helper.js';
 import type { ProjectActor } from './ports/project-reader.port.js';
 
 /**
@@ -99,7 +104,10 @@ export async function assertNodeKindRegistriesAllowed(
     existingIndicators?: readonly FolderIndicatorDef[];
     customFields?: CustomFieldRegistry;
     sourceBindingPlaceId?: string;
-    catalog?: Pick<ProcessCatalogReader, 'canUseTaskTemplate'>;
+    catalog?: Pick<
+      ProcessCatalogReader,
+      'canUseTaskTemplate' | 'isTypeVisibleFor' | 'taskVisibilityScope' | 'taskTypeIdsByStageIds'
+    >;
   },
   actor?: ProjectActor,
 ): Promise<void> {
@@ -163,14 +171,39 @@ export async function assertNodeKindRegistriesAllowed(
     }
   }
   const allIndicators = [...(cfg.existingIndicators ?? []), ...(cfg.indicators ?? [])];
+  const referencedFolderTaskIndicators: FolderTaskIndicatorEntry[] = [];
+  const collectFolderTaskInd = (ind: FolderIndicatorDef): void => {
+    const refs = collectIndicatorTaskRefs(ind);
+    if (refs.typeIds.length > 0 || refs.stageIds.length > 0) {
+      referencedFolderTaskIndicators.push({ indId: ind.id, ...refs });
+    }
+  };
   for (const ind of cfg.indicators ?? []) {
     if (ind.source.kind === 'registry_rows') {
       checks.push({ registryId: ind.source.registryId, action: 'view' });
+    } else if (ind.source.kind === 'folder_tasks') {
+      collectFolderTaskInd(ind);
     }
   }
   for (const ind of allIndicators) {
-    if (indIds.has(ind.id) && ind.source.kind === 'registry_rows') {
+    if (!indIds.has(ind.id)) continue;
+    if (ind.source.kind === 'registry_rows') {
       checks.push({ registryId: ind.source.registryId, action: 'view' });
+    } else if (ind.source.kind === 'folder_tasks') {
+      collectFolderTaskInd(ind);
+    }
+  }
+  // Защита целостности скрытых показателей `folder_tasks` (#469): редактор без `workflow.manage`
+  // не может затирать/копировать показатели закрытых/restricted типов задач и ссылаться на них
+  // (ни в `source.typeIds`, ни в `where` / `aggregate.match`, включая `stage_is`).
+  if (restricted && referencedFolderTaskIndicators.length > 0) {
+    const forbidden = await findForbiddenFolderTaskIndicatorIds(
+      referencedFolderTaskIndicators,
+      cfg.catalog,
+      actor.id,
+    );
+    if (forbidden.size > 0) {
+      throw DomainException.forbidden('No access to task type referenced by folder indicator');
     }
   }
   collectFormulaRegistryLookupIds(cfg.actions, formulaRegIds);

@@ -178,6 +178,7 @@ function makeService(
     lockForUpdate: vi.fn(async () => void 0),
     findMeta: vi.fn(async () => ({
       kind,
+      ownerId: null,
       version,
       publishedAt: new Date(),
       publishedById: null,

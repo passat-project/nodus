@@ -87,8 +87,8 @@ export function BuilderFieldSettings<X>({
   if (info.unknown) {
     return (
       <div className="flex flex-col gap-3">
-        <p className="text-sm">{b.unknownField}</p>
-        <p className="text-xs text-muted-foreground">{b.unknownFieldHint}</p>
+        <p className="text-sm">{info.label}</p>
+        <p className="text-xs text-muted-foreground">{info.unknownHint ?? b.unknownFieldHint}</p>
         {readOnly ? null : <RemoveButton onClick={onRemove} />}
       </div>
     );

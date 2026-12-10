@@ -48,6 +48,14 @@ export function sectionTitle(section: EffectiveSection): string {
       return ui.letters.outgoing.sendMethodLabel;
     case 'confirm_actor':
       return ui.letters.outgoing.signMethodLabel;
+    case 'project_composition':
+      return ui.projectScheme.forms.compositionElement;
+    case 'folder_tree_preview':
+      return ui.projectScheme.forms.folderTreePreviewElement;
+    case 'starter_works':
+      return ui.projectScheme.forms.starterWorksElement;
+    case 'page_break':
+      return section.label || ui.projectScheme.forms.pageBreak;
   }
 }
 
@@ -69,4 +77,32 @@ export function missingLabel(key: string): string {
     default:
       return key;
   }
+}
+
+/** Страница многостраничного окна перехода (#468): заголовок шага и его разделы. */
+export interface WindowFormPage {
+  label: string;
+  items: EffectiveSection[];
+}
+
+/** Разбивает плоский список разделов окна перехода на страницы по разделителям `page_break`. */
+export function splitWindowPages(
+  sections: readonly EffectiveSection[],
+  defaultFirstLabel: string,
+): WindowFormPage[] {
+  const pages: WindowFormPage[] = [{ label: defaultFirstLabel, items: [] }];
+  for (const section of sections) {
+    if (section.kind === 'page_break') {
+      const label = section.label?.trim() || defaultFirstLabel;
+      const current = pages[pages.length - 1];
+      if (pages.length === 1 && current && current.items.length === 0) {
+        current.label = label;
+      } else {
+        pages.push({ label, items: [] });
+      }
+      continue;
+    }
+    pages[pages.length - 1]?.items.push(section);
+  }
+  return pages;
 }

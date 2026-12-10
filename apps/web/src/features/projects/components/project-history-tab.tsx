@@ -3,9 +3,11 @@ import {
   Archive,
   ArrowRightLeft,
   FolderPlus,
+  FolderTree,
   Pencil,
   RotateCcw,
   Users,
+  Workflow,
   Zap,
 } from 'lucide-react';
 import { useMemo, useRef } from 'react';
@@ -45,6 +47,9 @@ const ICONS = {
   unarchived: RotateCcw,
   participants_changed: Users,
   node_action: Zap,
+  scheme_updated: Workflow,
+  composition_created: FolderTree,
+  scheme_triggered: Zap,
 } as const;
 
 /**

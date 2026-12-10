@@ -11,6 +11,9 @@ import {
   projectVisibilitySchema,
 } from './project-primitives.schemas.js';
 import { projectTypeFormSchema } from './project-type-form.schemas.js';
+import { projectFolderTreeSchema } from './folder-tree.schemas.js';
+import { projectTypeRolesSchema } from './project-roles.schemas.js';
+import { projectSchemeDocumentSchema } from './project-scheme.schemas.js';
 
 /**
  * Схемы истории, типов проектов и портфелей модуля `projects` (#52, #559, #856).
@@ -27,6 +30,9 @@ export const projectHistoryKindSchema = z.enum([
   'archived',
   'unarchived',
   'node_action',
+  'scheme_updated',
+  'composition_created',
+  'scheme_triggered',
 ]);
 export type ProjectHistoryKind = z.infer<typeof projectHistoryKindSchema>;
 
@@ -79,6 +85,12 @@ export const projectHistoryEntrySchema = z.object({
   overriddenGates: z.array(z.string()).optional(),
   adminBypass: z.boolean().optional(),
   via: automationViaSchema.nullable().optional(),
+  /** Причина изменения схемы проекта (#38 п.15). */
+  schemeReason: z.string().nullable().optional(),
+  /** Краткая сводка изменения или срабатывания схемы (#38, #468). */
+  schemeSummary: z.string().nullable().optional(),
+  /** Количество папок, созданных стартовой формой (#468). */
+  foldersCreated: z.number().int().min(0).optional(),
 });
 export type ProjectHistoryEntry = z.infer<typeof projectHistoryEntrySchema>;
 
@@ -91,6 +103,12 @@ export const projectTypeSchema = z.object({
   color: projectColorSchema,
   form: projectTypeFormSchema,
   kindIds: z.array(z.uuid()).max(50).nullable(),
+  /** Дерево папок типа проекта (#468, ADR-0065 п.1-2); null — свободный порядок. */
+  folderTree: projectFolderTreeSchema.nullable().optional(),
+  /** Именованные роли типа проекта (#38 п.13, ADR-0065 п.10). */
+  roles: projectTypeRolesSchema.optional(),
+  /** Схема работ типа проекта (#38, ADR-0065 п.4-8). */
+  scheme: projectSchemeDocumentSchema.optional(),
   defaultTabs: pinnedCardTabsSchema.optional(),
   archivedAt: z.iso.datetime().nullable(),
 });
@@ -123,6 +141,8 @@ export const projectTypeUpdateBodySchema = z
     color: projectColorSchema.optional(),
     form: projectTypeFormSchema.optional(),
     kindIds: z.array(z.uuid()).max(50).nullable().optional(),
+    folderTree: projectFolderTreeSchema.nullable().optional(),
+    scheme: projectSchemeDocumentSchema.optional(),
     defaultTabs: pinnedCardTabsSchema.optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'empty update' });

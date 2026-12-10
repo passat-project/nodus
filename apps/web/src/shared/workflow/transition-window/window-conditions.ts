@@ -195,6 +195,18 @@ export function windowCanSubmit({
     if (section.kind === 'delivery_mail' && draft.deliveryMail === null) return false;
     if (section.kind === 'delivery_other' && draft.deliveryOther === null) return false;
     if (section.kind === 'confirm_actor' && draft.confirmActor === null) return false;
+    if (
+      section.kind === 'project_composition' &&
+      draft.projectCompositionMeta?.hasMissingRowFields
+    ) {
+      return false;
+    }
+    if (
+      section.kind === 'starter_works' &&
+      draft.projectCompositionMeta?.hasIncompleteStarterWorks !== false
+    ) {
+      return false;
+    }
   }
   return true;
 }

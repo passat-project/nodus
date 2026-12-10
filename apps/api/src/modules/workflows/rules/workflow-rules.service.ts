@@ -160,7 +160,12 @@ export class WorkflowRulesService {
       throw DomainException.forbidden('Missing workflow management permission');
     }
     const workflow = await this.workflows.findMeta(workflowId);
-    if (!workflow || !['task', 'letter', 'project'].includes(workflow.kind)) {
+    // Экземплярные копии маршрутов проектов (`ownerId !== null`) правятся и читаются только через `/projects/:id/scheme`.
+    if (
+      !workflow ||
+      workflow.ownerId !== null ||
+      !['task', 'letter', 'project'].includes(workflow.kind)
+    ) {
       throw DomainException.notFound('Workflow not found');
     }
     if (workflow.kind === 'project') {

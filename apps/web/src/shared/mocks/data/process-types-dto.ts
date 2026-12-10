@@ -80,10 +80,15 @@ function conditionFactsOfMock(document?: Pick<WorkflowDocument, 'transitions' | 
   const typeIsIds = new Set<string>();
   const collect = (rules: { validators: unknown[]; conditions: unknown[] }) => {
     for (const rule of [...rules.validators, ...rules.conditions]) {
-      const query = (rule as { query?: { where?: { kind: string; typeId?: string }[] } }).query;
+      const query = (
+        rule as { query?: { where?: { kind: string; typeId?: string; typeIds?: string[] }[] } }
+      ).query;
       if (!query) continue;
       for (const predicate of query.where ?? []) {
         if (predicate.kind === 'type_is' && predicate.typeId) typeIsIds.add(predicate.typeId);
+        if (predicate.kind === 'type_in' && predicate.typeIds) {
+          for (const id of predicate.typeIds) typeIsIds.add(id);
+        }
       }
     }
   };

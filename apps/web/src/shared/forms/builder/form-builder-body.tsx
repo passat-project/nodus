@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { ui } from '@nodus/contracts';
 import { Skeleton } from '@nodus/ui/components/skeleton';
+import { cn } from '@nodus/ui/lib/utils';
 
 import { BuilderCanvas } from './builder-canvas.js';
 import type { FormBuilderHost } from './builder-host.js';
@@ -32,6 +33,7 @@ export function BuilderSheet<X>({
   readOnly,
   focusKey,
   fill = false,
+  wide = false,
 }: {
   host: FormBuilderHost<X>;
   value: BuilderValue<X>;
@@ -39,6 +41,7 @@ export function BuilderSheet<X>({
   readOnly: boolean;
   focusKey?: string | null;
   fill?: boolean;
+  wide?: boolean;
 }) {
   const canvas = (
     <BuilderCanvas
@@ -51,7 +54,12 @@ export function BuilderSheet<X>({
   );
   if (fill) {
     return (
-      <div className="mx-auto flex min-h-0 w-full max-w-2xl min-w-0 flex-col overflow-hidden rounded-xl bg-popover ring-1 ring-foreground/10">
+      <div
+        className={cn(
+          'mx-auto flex min-h-0 w-full min-w-0 flex-col overflow-hidden rounded-xl bg-popover ring-1 ring-foreground/10',
+          wide ? 'max-w-4xl' : 'max-w-2xl',
+        )}
+      >
         <div className="min-h-0 flex-1 scroll-fade-y overflow-y-auto px-6 pt-6 pb-6">
           {host.fixedTop}
           <div className="pt-3">{canvas}</div>
@@ -107,12 +115,23 @@ export function FormBuilderBody<X>({
   );
 }
 
-/** Строка-подводка редактора: название окна и одна строка состояния под ним. */
-export function BuilderLead({ title, note }: { title: string; note: ReactNode }) {
+/** Строка-подводка редактора: название окна, доп. контролы справа и строка состояния под ним. */
+export function BuilderLead({
+  title,
+  note,
+  right,
+}: {
+  title: string;
+  note: ReactNode;
+  right?: ReactNode;
+}) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <span className="truncate text-base font-semibold">{title}</span>
-      <p className="text-xs text-muted-foreground">{note}</p>
+    <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="truncate text-base font-semibold">{title}</span>
+        <p className="text-xs text-muted-foreground">{note}</p>
+      </div>
+      {right ? <div className="shrink-0">{right}</div> : null}
     </div>
   );
 }
@@ -147,12 +166,14 @@ export function FormTabLayout({
   lead,
   notice,
   rail,
+  wide = false,
   children,
 }: {
   lead: ReactNode;
   notice?: ReactNode;
   /** Панель полей справа (на узком экране — снизу); `null` — панели нет. */
   rail?: ReactNode;
+  wide?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -162,7 +183,12 @@ export function FormTabLayout({
     <div className="@container/form flex min-h-0 min-w-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col @min-[56rem]/form:flex-row">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col px-6 pt-4 pb-6">
-          <div className="mx-auto flex w-full max-w-2xl shrink-0 flex-col gap-2">
+          <div
+            className={cn(
+              'mx-auto flex w-full shrink-0 flex-col gap-2',
+              wide ? 'max-w-4xl' : 'max-w-2xl',
+            )}
+          >
             {lead}
             {notice}
           </div>

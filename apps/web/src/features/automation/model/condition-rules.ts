@@ -155,7 +155,7 @@ function dropOrphanStages(
 ): ConditionPredicate[] {
   const types = (list: readonly ConditionPredicate[]) =>
     list
-      .flatMap((p) => (p.kind === 'type_is' ? [p.typeId] : []))
+      .flatMap((p) => (p.kind === 'type_is' ? [p.typeId] : p.kind === 'type_in' ? p.typeIds : []))
       .sort()
       .join(',');
   return types(before) === types(after) ? after : after.filter((p) => p.kind !== 'stage_is');

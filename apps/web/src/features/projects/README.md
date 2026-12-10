@@ -203,8 +203,7 @@ localStorage-кэш на пользователя + серверный GET/PUT).
   (`shared/ui/project-picker.tsx` → `shared/projects/project-create-store.ts`).
   Порядок полей: название → ТИП (сразу после названия — от типа зависит набор
   полей, как в задачах; схема типа — #38/#468) → атрибуты слотами формы типа
-  (посевной «Шифр» — обычный слот: `required` у «Договора», `hidden` у «Темы»;
-  политика `codeField` заморожена и не читается) →
+  (посевной «Шифр» — обычный слот: `required` у «Договора», `hidden` у «Темы») →
   руководитель (дефолт создатель), помощники, портфель (+создание на месте),
   заказчик (`CounterpartyCombobox`), видимость (дефолт — открытая, #738:
   настройки «видимость новых проектов» нет), даты (свой `DateTimePicker` без
@@ -287,7 +286,11 @@ true })` — без всплывающих уведомлений, кэш пра
   - `components/project-type-create-dialog.tsx` и
     `node-kinds/components/node-kind-create-dialog.tsx` — окна создания с
     основой «копия типа / с нуля» (#857): при копии форма/kindIds (или
-    form/capabilities) едут с основы, имя/значок/цвет — из тела. Плитка типа
+    form/indicators/actions) едут с основы, имя/значок/цвет — из тела. Списки
+    папок в `ProjectViewTab` и `CardSavedViewTab` поддерживают поле
+    `ancestor.<kindId>` («Папка выше: …»), итог «Заполнено» (`filled`),
+    пустое состояние, общие хелперы `shared/views/folder-ancestor-helpers.ts`
+    и выгрузку CSV видимых колонок (`useViewFields`). Плитка типа
     папки — общая `shared/ui/node-kind-icon.tsx` (перенесена из фичи для
     колонки automation, I6).
   - Удалены: `pages/project-schemas-page.tsx`, `project-type-column.tsx`
@@ -340,6 +343,15 @@ true })` — без всплывающих уведомлений, кэш пра
   (появляется там же, где фильтр по проекту; связь «проект → портфель» из
   справочника проектов). Фильтр журнала проектов —
   `shared/views/project-filter-fields.ts`.
+
+- **Схема проекта, роли, состав и вехи (#468, #38, ADR-0065):**
+  - **Вкладка «Роли»** (`components/roles/project-type-roles-tab.tsx`, `project-type-role-dialog.tsx`, `project-type-role-delete-dialog.tsx`, `api/project-type-roles.ts`) — управление именованными ролями типа проекта (атрибут `user` с живым источником по умолчанию `none | department_head | user | present_in_department`) и встроенными ролями.
+  - **Дерево папок и модульная форма структуры** (`components/folder-tree/*`, `components/composition/*`, `components/project-create-structure-renderers.tsx`, `components/project-transition-composition.tsx`) — конструктор дерева папок типа с DnD; многостраничные/широкие формы с отдельными узлами дерева (`folder_node` в режимах `chips` / `short_chips` / `select`, контекстом родителя и приглушением выключенных веток `checkbox`), самостоятельным шагом **«Дерево структуры»** (`folder_tree_preview` с `+ Добавить в корень`, точечной правкой веток и «Сбросить правки») и шагом **«Стартовые работы»** (`starter_works`, `composition-works-step.tsx` с живым `POST /projects/scheme/preview-start`, `workOverrides` и раздельной проверкой обязательных полей строк и стартовых работ).
+  - **Единый холст схемы проекта** (`components/scheme/use-project-type-scheme-layer.tsx`, `scheme-layer-helpers.ts`, `scheme-layer-tools.tsx`, `scheme-milestone-section.tsx`, `scheme-connect-helpers.ts`, `project-scheme-editor.tsx`, `scheme-nodes.tsx`, `scheme-edge.tsx`, `scheme-graph-builder.ts`, `scheme-inspector-*.tsx`, композиция с `RouteEditor` через `app/automation-hosts.tsx`) — один общий холст без переключения режимов: статусы/переходы проекта, области папок, карточки работ, связи «сама»/«по кнопке» (включая `field_changed` и `folder_action`), вехи в панели перехода и живая валидация `checkProjectScheme`.
+  - **Редактор схемы идущего проекта** (`components/scheme/project-scheme-dialog.tsx`, `api/project-scheme.ts`) — открывается кликом по полю «Тип проекта» во вкладке «О проекте», приглушает пройденные стадии и карточки, требует обязательную причину сохранения и блокирует сохранение при ошибках валидации.
+  - **Вехи в окне маршрута** (`components/project-route-milestones.tsx`, подключено в `project-route-dialog.tsx`) — показывает переходы-вехи, список ожидаемых работ с открытием задач в стеке и счётчик скрытых работ без раскрытия конфиденциальных папок.
+  - **Защита удаления** (`shared/ui/scheme-usage-warning.tsx`) — в диалогах архивации типа папки, типа задачи и удаления роли проекта запрашивает `/usage` (fail-closed при загрузке/ошибке) и перечисляет ссылающиеся схемы.
+- **API схемы и ролей**: `api/project-scheme.ts` (`useProjectInstanceScheme`, `useUpdateProjectInstanceScheme`, `usePreviewStartWorks`, `useNodeKindUsage`, `useProcessTypeUsage`, `useSchemeTaskTypeFacts`) и `api/project-type-roles.ts`.
 
 ## Моки (`api/mocks/`)
 

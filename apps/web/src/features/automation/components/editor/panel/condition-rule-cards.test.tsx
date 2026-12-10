@@ -130,6 +130,7 @@ describe('конструктор условий и проверок (#635, ок�
     const items = screen.getAllByRole('menuitem').map((item) => item.textContent);
     expect(items).toEqual([
       t.predicates.type_is,
+      t.predicates.type_in,
       t.predicates.field,
       t.predicates.stage_is,
       t.predicates.system_state,

@@ -1,4 +1,21 @@
+import type { AriaLabelConfig } from '@xyflow/react';
+import { ui } from '@nodus/contracts';
+
 import type { FlowBox } from './flow-handles.js';
+
+/** Подписи доступности React Flow — по-русски (I15). */
+export const FLOW_CANVAS_ARIA: Partial<AriaLabelConfig> = {
+  'node.a11yDescription.default': ui.automation.canvasNodeHint,
+  'node.a11yDescription.keyboardDisabled': ui.automation.canvasNodeHint,
+  'node.a11yDescription.ariaLiveMessage': ({ x, y }) =>
+    `${ui.automation.canvasNodeMoved}: ${Math.round(x)}, ${Math.round(y)}`,
+  'edge.a11yDescription.default': ui.automation.canvasEdgeHint,
+  'controls.ariaLabel': ui.automation.canvasControls,
+  'controls.zoomIn.ariaLabel': ui.automation.zoomIn,
+  'controls.zoomOut.ariaLabel': ui.automation.zoomOut,
+  'controls.fitView.ariaLabel': ui.automation.fitView,
+  'handle.ariaLabel': ui.automation.canvasHandle,
+};
 
 /**
  * Направляющие выравнивания (как в Figma/Miro): перетаскиваемый узел

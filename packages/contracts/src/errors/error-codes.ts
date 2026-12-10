@@ -341,6 +341,18 @@ export const ErrorCode = {
   PROJECT_ALREADY_ARCHIVED: 'PROJECT_ALREADY_ARCHIVED',
   /** Проект не находится в системном архиве — возвращать нечего (409; #856). */
   PROJECT_NOT_ARCHIVED: 'PROJECT_NOT_ARCHIVED',
+  /** Создание или перенос папки нарушает дерево папок типа проекта (422; #468). */
+  PROJECT_TREE_PLACEMENT_FORBIDDEN: 'PROJECT_TREE_PLACEMENT_FORBIDDEN',
+  /** Дерево папок типа проекта содержит ошибки (422; #468). */
+  PROJECT_FOLDER_TREE_INVALID: 'PROJECT_FOLDER_TREE_INVALID',
+  /** Схема проекта содержит ошибки валидации (422; #38). */
+  PROJECT_SCHEME_INVALID: 'PROJECT_SCHEME_INVALID',
+  /** Попытка изменить пройденный статус/карточку или удалить сработавший элемент схемы (409; #38). */
+  PROJECT_SCHEME_PASSED_LOCKED: 'PROJECT_SCHEME_PASSED_LOCKED',
+  /** Для сохранения изменений схемы идущего проекта обязательна причина (422; #38). */
+  PROJECT_SCHEME_REASON_REQUIRED: 'PROJECT_SCHEME_REASON_REQUIRED',
+  /** Элемент «Состав проекта» пуст — не выбрано ни одной папки для создания (422; #468). */
+  PROJECT_COMPOSITION_EMPTY: 'PROJECT_COMPOSITION_EMPTY',
   /** ИИ-агент (#889): не настроен провайдер/модель — ассистент отвечать не
    *  может (409: запрос корректен, состояние портала не позволяет). */
   ASSISTANT_PROVIDER_NOT_CONFIGURED: 'ASSISTANT_PROVIDER_NOT_CONFIGURED',

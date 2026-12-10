@@ -12,6 +12,7 @@ import { useUpdateProjectCustomField } from '../api/project-member-mutations.js'
 import { useProjectActions, useProjectTransitions } from '../api/project-transitions-api.js';
 import { projectPassportDefs } from '../lib/project-passport.js';
 import { ProjectRouteDialog } from './project-route-dialog.js';
+import { ProjectSchemeDialog } from './scheme/project-scheme-dialog.js';
 import { useProjectActionRunner, useProjectTransitionRunner } from './project-transition-runner.js';
 
 /**
@@ -25,6 +26,7 @@ export function ProjectAboutPanel({ project }: { project: ProjectDetail }) {
   const openCard = useOpenCard();
   const updateField = useUpdateProjectCustomField(project.id);
   const [routeOpen, setRouteOpen] = useState(false);
+  const [schemeOpen, setSchemeOpen] = useState(false);
 
   const active = project.archivedAt === null;
   const { data: transitions } = useProjectTransitions(project.id, active);
@@ -49,10 +51,15 @@ export function ProjectAboutPanel({ project }: { project: ProjectDetail }) {
         </div>
 
         <EntityFields
-          defs={projectPassportDefs(project, openCard, {
-            onOpen: () => setRouteOpen(true),
-            interactive: hasRouteControls,
-          })}
+          defs={projectPassportDefs(
+            project,
+            openCard,
+            {
+              onOpen: () => setRouteOpen(true),
+              interactive: hasRouteControls,
+            },
+            project.type ? { onOpen: () => setSchemeOpen(true) } : undefined,
+          )}
           storageKey="nodus-project-fields-v2"
         />
 
@@ -79,6 +86,14 @@ export function ProjectAboutPanel({ project }: { project: ProjectDetail }) {
           actionRunningId={actionRunner.runningId}
           onSelectTransition={transitionRunner.run}
           onSelectAction={actionRunner.run}
+        />
+      ) : null}
+
+      {schemeOpen && project.type ? (
+        <ProjectSchemeDialog
+          projectId={project.id}
+          open={schemeOpen}
+          onClose={() => setSchemeOpen(false)}
         />
       ) : null}
 

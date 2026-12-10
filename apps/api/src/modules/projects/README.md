@@ -121,27 +121,22 @@ TEXT COLLATE "C" (канон 20261016180000, ключи — `core/lib/fractional
 
 - **Вид папки** (`node_kinds`, #556) — настраиваемый тип: ярлык (значок +
   цвет) и `config` — форма создания (слоты атрибутов в состояниях
-  hidden/optional/required; системного ключа `code` больше нет — «Код»
-  посевной атрибут, Р9 #631), закрытый список `capabilities` (`pulse_row`,
-  `schema_row`; переключатель `document_changes` снят в #865, ADR-0042 — его
-  заменяют показатели и действия), `titleFormula` (формульная подпись папки из
-  полей и показателей, #557), `indicators` (≤ 15 показателей-указателей и
-  сводок, включая `spentMinutes`/`plannedMinutes` и `result_issued_at` для
-  честной сортировки `active_or_issued`) и `actions` (≤ 15 действий без смены
-  статуса). Для системного посева видов папок («засев один раз», ADR-0021)
-  добавлены колонки `code`, `customized_at`, `catalog_revision` и порт
-  `NODE_KIND_CATALOG_SEEDER`. Слот формы вида и
-  привязка «Где используется» (`field_bindings`, kind `node_kind`) пишут
-  одну таблицу: добавленный слот привязывает, снятый снимает; привязка без
-  слота законна (посев системных полей, точечный пикер) и не сносится.
-  Справочник
-  «Автоматизации»; удаление = архивация (папки архивного вида создавать
-  нельзя — 409, существующие живут и правятся); имя уникально lower(btrim) —
-  выраженный индекс в миграции; посев 6 видов (стадия, очередь, пусковой
-  комплекс, здание по генплану, раздел, этап) + «Комплект» («Марка» и «Код»
-  обязательны, три возможности). Все мутации — под
-  advisory-локом `nodus:node_kinds`, событие `project.node_kind_changed`
-  (каталожное, gateway → presence) в той же tx.
+  hidden/optional/required; «Код» — системный посевной атрибут), `titleFormula`
+  (формульная подпись папки из полей и показателей, #557), `indicators` (≤ 15
+  показателей-указателей и сводок, включая `spentMinutes`/`plannedMinutes` и
+  `result_issued_at` для честной сортировки `active_or_issued`) и `actions` (≤ 15
+  действий без смены статуса). Для системного посева видов папок («засев один
+  раз», ADR-0021) добавлены колонки `code`, `customized_at`, `catalog_revision`
+  и порт `NODE_KIND_CATALOG_SEEDER`. Слот формы вида и привязка «Где
+  используется» (`field_bindings`, kind `node_kind`) пишут одну таблицу:
+  добавленный слот привязывает, снятый снимает; привязка без слота законна
+  (посев системных полей, точечный пикер) и не сносится. Справочник
+  «Автоматизации»; удаление = архивация (папки архивного вида создавать нельзя —
+  409, существующие живут и правятся); имя уникально lower(btrim) — выраженный
+  индекс в миграции; посев 6 видов (стадия, очередь, пусковой комплекс, здание
+  по генплану, раздел, этап) + «Комплект» («Марка» и «Код» обязательны). Все
+  мутации — под advisory-локом `nodus:node_kinds`, событие
+  `project.node_kind_changed` (каталожное, gateway → presence) в той же tx.
 - **Значения атрибутов папки** (`project_nodes.custom_fields`, #556) — JSONB
   по id определения, GIN `jsonb_path_ops`; хранятся ВСЕ значения, включая
   скрытые сменой вида (форма фильтрует `nodeFormValues`); проверка — порт
@@ -342,15 +337,30 @@ ports/                          PROJECT_READER / PROJECT_CHAT_READER / PROJECT_F
 ```
 
 Лимиты: помощники ≤10, шифр ≤64, описание ≤2000 — контракт + сервис + CHECK;
-узлы — контракты NODE_LIMITS (1000/10/100/50). Дальнейшие ступени (#49):
-мастер создания #468, пульс #469, схемы типов и стартовые формы — модуль
-«Автоматизация».
+узлы — контракты NODE_LIMITS (1000/10/100/50).
 
-## Список папок проекта с расширением (#435)
+## Список папок проекта с расширением и «Пульс» (#435, #469)
 
 `GET /projects/:id/folders` — папки как вкладка-список: `?filter=&sort=&group=&totals=`
-(JSON), курсор, атрибуты вида папки. Видимость — как у структуры (проект
-виден → папки видны; секретный не-участнику — 404), рамка projectId не
-снимается. Реализация — `project-folders.{controller,service,repository}.ts`;
-строки выгрузки CSV — `ports/folder-list-export-source.provider.ts` (порт
-views). Сохранённые настройки видов — модуль `views`.
+(JSON), курсор, атрибуты вида папки (`cf.*`), показатели (`ind.*`), фильтр по виду
+папки (`type_is`/`type_in` → `n.kind_id`) и поле ближайшей родительской папки
+`ancestor.<kindId>` (`project-folders-tree.sql.ts`: рекурсивный CTE с изоляцией
+`project_id` на обоих шагах, защитой от циклов `visited_ids` и глубиной `< 32`,
+`tree_sort_key` с `COLLATE "C"` и разделителем `'-'` для байтового порядка base62
+`fractional-index`). При пустой сортировке строки и группы `ancestor.<kindId>` идут
+в порядке дерева проекта. Поддерживается агрегат итогов `filled` (`list-ext-sql.ts`),
+гидратация ссылок `customFieldRefs` (включая `currencyId` для денег) и изоляция
+невидимых задач (`nonPublicTaskTypeIds` в `folderIndicatorTasks`, `hiddenIndicatorIds`
+с проверкой `access.view` и `taskVisibilityScope`, симметричная write-проверка в
+`assertNodeKindRegistriesAllowed`). Видимость — как у структуры (секретный проект
+не-участнику — 404), рамка `projectId` не снимается. Выгрузка CSV с русскими
+заголовками `ind.*`/`ancestor.*` — `ports/folder-list-export-source.provider.ts`.
+Системная вкладка «Пульс» для типа «Договор» засевается через каталог (`workflows`).
+
+## Схема проекта, роли типа и копия маршрута (#38, ADR-0065)
+
+- **Роли типа проекта** (`roles/project-type-roles.{controller,service}.ts`, `roles/project-role-resolver.service.ts`): роль — атрибут проекта типа `user`, привязанный к типу проекта (`field_bindings`). Маршруты `GET/POST/PATCH/DELETE /projects/types/:typeId/roles`, `GET :roleId/usage`. Живые источники: `none`, `user`, `department_head`, `present_in_department` (читает отсутствующих через read-порт `ABSENCES_READER`). В проект роли не копируются; в секретном проекте состав не расширяется (только активные не-наблюдатели, иначе фолбэк на РП).
+- **Своя копия схемы и маршрута проекта**: при создании проекта копируется `Workflow` (`ownerId = projectId`, `sourceStageId` на стадиях для фильтрации/сортировки журналов), `folderTreeJson` и `schemeJson`.
+- **Редактор схемы идущего проекта** (`scheme/project-scheme.{controller,service}.ts`): `GET/PUT /projects/:id/scheme`, `POST /projects/scheme/preview-start`. Правят только обладатель `project.setup.manage` и руководитель проекта (помощнику 403), с обязательной причиной, блокировкой `FOR UPDATE`, защитой пройденного/сработавшего (409 `PROJECT_SCHEME_PASSED_LOCKED`) и записью события `project.scheme_updated`.
+- **Движок, триггеры, связи «по кнопке» и вехи** (`scheme/project-scheme-{engine,trigger,milestone}.service.ts`, `scheme/project-scheme-buttons.provider.ts`, `scheme/project-scheme.handlers.ts`): стартовые работы (с прозрачностью выключенных), авто-связи (`stage_reached`/`stage_at_least`/`completed`/`field_changed` по задачам, папкам и проекту) с LCA-скоупингом, `joinMode: all/each` (учитывает множественные исходные папки даже на одной входящей стрелке `sourceUnits > 1`), журналом в `workflow_rule_runs`, порт `PROJECT_SCHEME_BUTTONS` для `by_button` (`scheme_areas` включая соседей своей области в родителе / `employees` / `departments` / `field` / `single`, с прозрачностью выключенных карточек), вехи (`decorateTransitions`, `milestoneWaiting` + `hiddenCount`, автопереход в режиме `automation` с подписью выполненных задач `satisfiedSignature` для повторного прохода после возврата проекта, пересчёт при отмене задачи, правке полей и удалении папки `ProjectNodeDeletedProjectSchemeHandler`, обход руководством с причиной и фиксацией `scheme_milestone` в `overriddenGates`).
+- **Защита удаления** (`scheme/project-scheme-usage.service.ts`): `GET /projects/node-kinds/:id/usage` и `GET /workflows/types/:id/usage` (через `PROJECT_READER.taskTypeSchemeUsage`) — батч без N+1 с фильтрацией видимости секретных проектов.

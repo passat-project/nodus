@@ -12,12 +12,14 @@ import {
   createProcessTypeBodySchema,
   processTypeListQuerySchema,
   processTypeSchema,
+  projectSchemeUsageResponseSchema,
   updateProcessTypeBodySchema,
   updateProcessTypeConfigBodySchema,
   type AuthUser,
   type CreateProcessTypeBody,
   type ProcessType,
   type ProcessTypeListQuery,
+  type ProjectSchemeUsageResponse,
   type UpdateProcessTypeBody,
   type UpdateProcessTypeConfigBody,
 } from '@nodus/contracts';
@@ -122,6 +124,20 @@ export class ProcessTypesController {
     body: UpdateProcessTypeConfigBody,
   ): Promise<ProcessType> {
     return this.types.updateConfig(user, id, body);
+  }
+
+  @Get('types/:id/usage')
+  @RequirePermissions(Permission.WORKFLOW_MANAGE)
+  @ApiOperation({
+    summary: 'Схемы типов проектов и проектов, ссылающиеся на тип задачи (#38 п.20)',
+  })
+  @ApiOkResponse({ standardSchema: projectSchemeUsageResponseSchema })
+  @ApiErrors(400, 401, 403)
+  usage(
+    @GetUser() user: AuthUser,
+    @Param('id', uuid) id: string,
+  ): Promise<ProjectSchemeUsageResponse> {
+    return this.types.schemeUsage(user, id);
   }
 
   @Post('types/:id/archive')

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { Permission, type AuthUser, type FolderActionDef } from '@nodus/contracts';
+import { ErrorCode, Permission, type AuthUser, type FolderActionDef } from '@nodus/contracts';
 
 import {
+  assertFolderActionProjectActive,
+  assertFolderActionStepsAllowed,
   checkFolderActionDeciders,
   folderActionFormPrefill,
   folderActionToTransitionForm,
@@ -132,5 +134,30 @@ describe('folder-action-helpers (#865)', () => {
     expect(missingFolderActionFormItems(action, { [CF_TEXT]: 'Ок' }, {}, 'Комментарий')).toEqual(
       [],
     );
+
+    expect(() =>
+      assertFolderActionStepsAllowed(ACTION_ID, action, { 'scheme_edge:e1': { items: [] } }, [
+        'scheme_edge:e1',
+      ]),
+    ).not.toThrow();
+    expect(() =>
+      assertFolderActionStepsAllowed(ACTION_ID, action, { 'scheme_edge:fake': {} }, [
+        'scheme_edge:e1',
+      ]),
+    ).toThrow();
+    expect(() =>
+      assertFolderActionProjectActive(
+        { id: 'p1', visibility: 'secret', archivedAt: null, status: 'active' },
+        new Set(),
+        makeUser(),
+      ),
+    ).toThrow();
+    expect(() =>
+      assertFolderActionProjectActive(
+        { id: 'p1', visibility: 'open', archivedAt: new Date(), status: 'archived' },
+        new Set(['manager']),
+        makeUser(),
+      ),
+    ).toThrow(expect.objectContaining({ code: ErrorCode.VALIDATION_FAILED }));
   });
 });

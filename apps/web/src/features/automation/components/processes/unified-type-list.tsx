@@ -23,8 +23,9 @@ import {
  * Тип папки» (у «Писем» создания нет — каталог заморожен, #55); созданный
  * тип появляется в своей группе, в типы его подключают пикером (модель
  * связей). Архив — свёрнутой группой внизу, все категории вместе.
- * Проектные группы скрыты без права `project.setup.manage`; строки —
- * `unified-type-rows.tsx`.
+ * Просмотр всех четырёх групп (включая «Проекты» и «Папки») доступен
+ * всем вошедшим — как и схемы задач/писем (право `project.setup.manage`
+ * ограничивает только создание и редактирование); строки — `unified-type-rows.tsx`.
  */
 /** Поиск по названию одного типа: пустой запрос пропускает всё. */
 function nameMatches(name: string, query: string): boolean {
@@ -190,27 +191,23 @@ export function UnifiedTypeList(props: UnifiedTypeListProps) {
     count: number;
     rows: ReactNode[];
   }[] = [
-    ...(canSetup
-      ? [
-          {
-            id: 'project',
-            label: ui.automation.entry.groups.project,
-            count: aliveProjects.length,
-            rows: [
-              ...aliveProjects.map(projectRow),
-              ...(noProjectMatch
-                ? [
-                    <NoProjectRow
-                      key="__no_project__"
-                      selected={props.noProjectSelected}
-                      onSelect={props.onSelectNoProject}
-                    />,
-                  ]
-                : []),
-            ],
-          },
-        ]
-      : []),
+    {
+      id: 'project',
+      label: ui.automation.entry.groups.project,
+      count: aliveProjects.length,
+      rows: [
+        ...aliveProjects.map(projectRow),
+        ...(noProjectMatch
+          ? [
+              <NoProjectRow
+                key="__no_project__"
+                selected={props.noProjectSelected}
+                onSelect={props.onSelectNoProject}
+              />,
+            ]
+          : []),
+      ],
+    },
     {
       id: 'task',
       label: ui.automation.entry.groups.task,
@@ -229,23 +226,19 @@ export function UnifiedTypeList(props: UnifiedTypeListProps) {
       count: aliveOutgoing.length,
       rows: aliveOutgoing.map(processRow),
     },
-    ...(canSetup
-      ? [
-          {
-            id: 'folder',
-            label: ui.automation.entry.groups.folder,
-            count: aliveKinds.length,
-            rows: aliveKinds.map(kindRow),
-          },
-        ]
-      : []),
+    {
+      id: 'folder',
+      label: ui.automation.entry.groups.folder,
+      count: aliveKinds.length,
+      rows: aliveKinds.map(kindRow),
+    },
   ];
   const nothingFound = q !== '' && groups.every((group) => group.rows.length === 0);
 
   const archivedRows = [
-    ...(canSetup ? archivedProjects.map(projectRow) : []),
+    ...archivedProjects.map(projectRow),
     ...archivedProcess.map(processRow),
-    ...(canSetup ? archivedKinds.map(kindRow) : []),
+    ...archivedKinds.map(kindRow),
   ];
 
   return (

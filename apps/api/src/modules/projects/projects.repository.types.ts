@@ -27,6 +27,8 @@ export const projectSelect = {
   startedAt: true,
   endsAt: true,
   customFields: true,
+  folderTreeJson: true,
+  schemeJson: true,
   creatorId: true,
   createdAt: true,
   updatedAt: true,
@@ -80,6 +82,7 @@ export interface ProjectListFilter {
 }
 
 export interface ProjectWriteData {
+  id?: string;
   name: string;
   description: string;
   color: string;
@@ -98,6 +101,8 @@ export interface ProjectWriteData {
   startedAt: Date | null;
   endsAt: Date | null;
   customFields: Prisma.InputJsonValue;
+  folderTreeJson?: Prisma.InputJsonValue | Prisma.NullableJsonNullValueInput;
+  schemeJson?: Prisma.InputJsonValue;
 }
 
 export type ProjectFieldsPatch = Partial<Omit<ProjectWriteData, 'creatorId'>> & {

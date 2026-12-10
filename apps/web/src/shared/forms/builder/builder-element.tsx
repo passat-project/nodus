@@ -28,6 +28,7 @@ export function BuilderElement<X>({
   item,
   index,
   paired,
+  pageNumber,
   dragging,
   host,
   locks,
@@ -38,6 +39,8 @@ export function BuilderElement<X>({
   item: BuilderItem<X>;
   index: number;
   paired: boolean;
+  /** Порядковый номер открываемой страницы (для элемента `page_break`: 2, 3, ...). */
+  pageNumber?: number;
   dragging: boolean;
   host: FormBuilderHost<X>;
   locks: readonly { key: string; editors: LockEditors }[];
@@ -83,7 +86,7 @@ export function BuilderElement<X>({
       ) : item.kind === 'block' ? (
         <BlockPreview block={item} host={host} readOnly={readOnly} actions={actions} />
       ) : (
-        <DecorEditor decor={item} readOnly={readOnly} actions={actions} />
+        <DecorEditor decor={item} pageNumber={pageNumber} readOnly={readOnly} actions={actions} />
       )}
     </div>
   );

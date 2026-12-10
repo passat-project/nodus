@@ -139,6 +139,15 @@ export class LetterStepTarget implements WorkflowStepTarget {
         const ids = await this.projects.usersWithRoles(letter.projectId, [source.role], tx);
         return this.activeInOrder(ids, tx);
       }
+      case 'project_type_role': {
+        if (!letter.projectId) return [];
+        const userId = await this.projects.resolveTypeRoleUserId?.(
+          letter.projectId,
+          source.fieldId,
+          tx,
+        );
+        return userId ? this.activeInOrder([userId], tx) : [];
+      }
       case 'manager_of':
         // Руководителя «постановщика/ответственного» у письма нет.
         return [];

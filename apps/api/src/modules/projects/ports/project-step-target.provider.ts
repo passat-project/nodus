@@ -4,6 +4,7 @@ import {
   PROJECT_EVENTS,
   customFieldIdOfKey,
   type CustomFieldValue,
+  type ProjectCompositionInput,
   type StepPeople,
 } from '@nodus/contracts';
 
@@ -23,7 +24,10 @@ import { FORMULA_CELLS, type FormulaCells } from '../../custom-fields/ports/form
 import { projectAudience } from '../project-audience.js';
 import { ProjectNodesRepository } from '../project-nodes.repository.js';
 import { ProjectParticipantsRepository } from '../project-participants.repository.js';
+import { assertNoDeadlinePriority, assertStepCellsWritable } from '../project-structure.values.js';
 import { ProjectValuesWriter } from '../project-values.writer.js';
+import { ProjectCompositionService } from '../project-composition.service.js';
+import { ProjectRoleResolverService } from '../roles/project-role-resolver.service.js';
 import { ProjectsRepository } from '../projects.repository.js';
 
 /**
@@ -52,7 +56,23 @@ export class ProjectStepTarget implements WorkflowStepTarget {
     @Optional() private readonly participants?: ProjectParticipantsRepository,
     @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
     @Optional() private readonly eventBus?: EventBus,
+    @Optional() private readonly composition?: ProjectCompositionService,
+    @Optional() private readonly roleResolver?: ProjectRoleResolverService,
   ) {}
+
+  /** Шаг каталога «Создать папки по дереву» (#468 п.7): атомарно создаёт папки состава. */
+  async createFoldersFromTree(
+    tx: TransactionClient,
+    projectId: string,
+    composition: ProjectCompositionInput,
+    actor: { id: string; permissions: readonly string[] },
+  ): Promise<string[]> {
+    if (!this.composition) return [];
+    const res = await this.composition.applyCompositionInTx(tx, actor, projectId, composition, {
+      includeRootAlways: true,
+    });
+    return res.createdNodes.map((n) => n.id);
+  }
 
   /** Люди источника в контексте проекта (#856): конкретные активные сотрудники,
    *  роль проекта (`project_role` и `role`), либо атрибут-сотрудник проекта (`cf.<uuid>`). */
@@ -61,30 +81,21 @@ export class ProjectStepTarget implements WorkflowStepTarget {
     recordId: string,
     source: StepPeople,
   ): Promise<string[]> {
-    const filterActive = async (ids: readonly string[]): Promise<string[]> => {
-      const unique = [...new Set(ids.filter((id) => typeof id === 'string' && id.length > 0))];
-      if (unique.length === 0) return [];
-      return this.profiles ? this.profiles.filterActiveUserIds(unique, tx) : unique;
-    };
+    const filterActive = (ids: readonly string[]) => filterActivePeople(this.profiles, ids, tx);
 
     switch (source.kind) {
       case 'users':
         return filterActive(source.userIds);
       case 'field': {
-        if (!this.projects) return [];
-        const project = await this.projects.findById(recordId, tx);
-        if (!project) return [];
-        const fieldId = customFieldIdOfKey(source.field);
-        if (!fieldId) return [];
-        const raw = (project.customFields as Record<string, unknown> | null)?.[fieldId];
-        if (typeof raw === 'string') return filterActive([raw]);
-        if (Array.isArray(raw)) {
-          return filterActive(raw.filter((v): v is string => typeof v === 'string'));
-        }
-        return [];
+        const project = this.projects ? await this.projects.findById(recordId, tx) : null;
+        return filterActive(extractUserFieldIds(project?.customFields, source.field));
       }
       case 'project_role':
         return this.resolveProjectRoles(tx, recordId, [source.role], filterActive);
+      case 'project_type_role': {
+        const userId = await this.roleResolver?.resolveRoleUserId(recordId, source.fieldId, tx);
+        return userId ? filterActive([userId]) : [];
+      }
       case 'role':
         return this.resolveProjectRoles(tx, recordId, source.roles, filterActive);
       default:
@@ -170,7 +181,7 @@ export class ProjectStepTarget implements WorkflowStepTarget {
     if (!hasCustom) return;
     // Формульная ячейка руками не пишется (#632/#660): шаг пишет от имени
     // системы, но результат формулы ему не принадлежит — 422, как у PATCH.
-    await assertCellsWritable(
+    await assertStepCellsWritable(
       this.formulaCells,
       tx,
       'project',
@@ -205,6 +216,7 @@ export class NodeStepTarget implements WorkflowStepTarget {
     @Optional() private readonly participants?: ProjectParticipantsRepository,
     @Optional() @Inject(USER_PROFILE_READER) private readonly profiles?: UserProfileReader,
     @Optional() private readonly eventBus?: EventBus,
+    @Optional() private readonly roleResolver?: ProjectRoleResolverService,
   ) {}
 
   /** Люди источника в контексте папки (#865): конкретные активные сотрудники,
@@ -215,26 +227,14 @@ export class NodeStepTarget implements WorkflowStepTarget {
     recordId: string,
     source: StepPeople,
   ): Promise<string[]> {
-    const filterActive = async (ids: readonly string[]): Promise<string[]> => {
-      const unique = [...new Set(ids.filter((id) => typeof id === 'string' && id.length > 0))];
-      if (unique.length === 0) return [];
-      return this.profiles ? this.profiles.filterActiveUserIds(unique, tx) : unique;
-    };
+    const filterActive = (ids: readonly string[]) => filterActivePeople(this.profiles, ids, tx);
 
     switch (source.kind) {
       case 'users':
         return filterActive(source.userIds);
       case 'field': {
         const node = await this.nodes.findById(recordId, tx);
-        if (!node) return [];
-        const fieldId = customFieldIdOfKey(source.field);
-        if (!fieldId) return [];
-        const raw = (node.customFields as Record<string, unknown> | null)?.[fieldId];
-        if (typeof raw === 'string') return filterActive([raw]);
-        if (Array.isArray(raw)) {
-          return filterActive(raw.filter((v): v is string => typeof v === 'string'));
-        }
-        return [];
+        return filterActive(extractUserFieldIds(node?.customFields, source.field));
       }
       case 'project_role': {
         const node = await this.nodes.findById(recordId, tx);
@@ -243,15 +243,17 @@ export class NodeStepTarget implements WorkflowStepTarget {
         if (!project) return [];
         if (source.role === 'manager') return filterActive([project.managerId]);
         const rows = await this.participants.rowsOfProject(node.projectId, tx);
-        if (source.role === 'assistant') {
-          return filterActive(rows.filter((r) => r.source === 'assistant').map((r) => r.userId));
-        }
-        if (source.role === 'observer') {
-          return filterActive(rows.filter((r) => r.source === 'observer').map((r) => r.userId));
-        }
-        return filterActive(
-          rows.filter((r) => r.source === 'member' || r.source === 'task').map((r) => r.userId),
+        return filterActive(collectRoleUserIds(rows, source.role));
+      }
+      case 'project_type_role': {
+        const node = await this.nodes.findById(recordId, tx);
+        if (!node) return [];
+        const userId = await this.roleResolver?.resolveRoleUserId(
+          node.projectId,
+          source.fieldId,
+          tx,
         );
+        return userId ? filterActive([userId]) : [];
       }
       default:
         return [];
@@ -286,7 +288,13 @@ export class NodeStepTarget implements WorkflowStepTarget {
         );
       }
     }
-    await assertCellsWritable(this.formulaCells, tx, 'node', recordId, Object.keys(customFields));
+    await assertStepCellsWritable(
+      this.formulaCells,
+      tx,
+      'node',
+      recordId,
+      Object.keys(customFields),
+    );
     const trustedSet = new Set(values.trustedFieldIds ?? []);
     for (const [fieldId, value] of Object.entries(customFields)) {
       // `includeActor: false`: актор автоматизации/шага не добавляется в WS-аудиторию папки.
@@ -303,27 +311,33 @@ export class NodeStepTarget implements WorkflowStepTarget {
   }
 }
 
-/** Срока и приоритета у проектов/папок нет — шаг с таким полем отвергается. */
-function assertNoDeadlinePriority(values: StepFieldValues, label: string): void {
-  if (values.deadline === undefined && values.priority === undefined) return;
-  throw new DomainException(ErrorCode.VALIDATION_FAILED, `${label} has no deadline/priority`);
+/** Отбирает уникальные активные идентификаторы сотрудников через профиль-порт. */
+async function filterActivePeople(
+  profiles: UserProfileReader | undefined,
+  ids: readonly string[],
+  tx: TransactionClient,
+): Promise<string[]> {
+  const unique = [...new Set(ids.filter((id) => typeof id === 'string' && id.length > 0))];
+  if (unique.length === 0) return [];
+  return profiles ? profiles.filterActiveUserIds(unique, tx) : unique;
 }
 
-/** Формульная ячейка шагом не пишется (#632/#660): та же 422
- *  `FORMULA_CELL_LOCKED`, что у обычной правки проекта/папки. */
-async function assertCellsWritable(
-  formulaCells: Pick<FormulaCells, 'lockedFieldIds'>,
-  tx: TransactionClient,
-  hostKind: 'project' | 'node',
-  hostId: string,
-  fieldIds: readonly string[],
-): Promise<void> {
-  const locked = await formulaCells.lockedFieldIds(tx, hostKind, hostId, fieldIds);
-  if (locked.size === 0) return;
-  throw new DomainException(
-    ErrorCode.FORMULA_CELL_LOCKED,
-    'Formula cell value is computed by its formula',
-    { fields: [...locked] },
-    422,
-  );
+/** Извлекает UUID сотрудников из значения кастомного поля `cf.<uuid>`. */
+function extractUserFieldIds(customFields: unknown, fieldKey: string): string[] {
+  const fieldId = customFieldIdOfKey(fieldKey);
+  if (!fieldId || !customFields || typeof customFields !== 'object') return [];
+  const raw = (customFields as Record<string, unknown>)[fieldId];
+  if (typeof raw === 'string') return [raw];
+  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
+}
+
+/** Фильтрует участников проекта по роли `assistant | observer | participant`. */
+function collectRoleUserIds(
+  rows: readonly { userId: string; source: string }[],
+  role: string,
+): string[] {
+  if (role === 'assistant')
+    return rows.filter((r) => r.source === 'assistant').map((r) => r.userId);
+  if (role === 'observer') return rows.filter((r) => r.source === 'observer').map((r) => r.userId);
+  return rows.filter((r) => r.source === 'member' || r.source === 'task').map((r) => r.userId);
 }

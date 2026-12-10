@@ -15,17 +15,10 @@ import {
 
 const u = (n: number) => `00000000-0000-4000-8000-000000000${String(n).padStart(3, '0')}`;
 const [REGISTRY_ID, HOST_ID, PROJECT_ID, NODE_ID, ACTOR_ID, ROW_ID] = [
-  u(101),
-  u(102),
-  u(103),
-  u(104),
-  u(105),
-  u(106),
-] as const;
-const [SAVE_FIELD_ID, COL_FIELD_ID] = [
-  '11111111-1111-4111-8111-111111111111',
-  '22222222-2222-4222-8222-222222222222',
-] as const;
+  101, 102, 103, 104, 105, 106,
+].map(u) as [string, string, string, string, string, string];
+const SAVE_FIELD_ID = '11111111-1111-4111-8111-111111111111';
+const COL_FIELD_ID = '22222222-2222-4222-8222-222222222222';
 const VIA: AutomationVia = {
   kind: 'step',
   buttonKind: 'transition',
@@ -144,7 +137,11 @@ describe('шаги каталога для реестров (#636)', () => {
     expect(env.writeFields).toHaveBeenCalledWith(
       TX,
       HOST_ID,
-      { customFields: { [SAVE_FIELD_ID]: ROW_ID }, trustedFieldIds: [SAVE_FIELD_ID] },
+      {
+        customFields: { [SAVE_FIELD_ID]: ROW_ID },
+        trustedFieldIds: [SAVE_FIELD_ID],
+        allowStageReadOnly: true,
+      },
       { actorId: ACTOR_ID },
     );
     expect(result).toEqual({

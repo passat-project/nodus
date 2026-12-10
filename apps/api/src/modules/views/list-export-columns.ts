@@ -1,7 +1,9 @@
 import {
   ErrorCode,
   LIST_SYSTEM_FIELDS_BY_ENTITY,
+  ancestorKindIdOfKey,
   customFieldIdOfKey,
+  indicatorIdOfKey,
   type CreateListExportBody,
 } from '@nodus/contracts';
 
@@ -30,7 +32,14 @@ export function assertExportColumns(body: CreateListExportBody): void {
       });
     }
     seen.add(column.field);
-    if (customFieldIdOfKey(column.field) === null && !system.includes(column.field)) {
+    const isFolderExtra =
+      body.entity === 'folder' &&
+      (indicatorIdOfKey(column.field) !== null || ancestorKindIdOfKey(column.field) !== null);
+    if (
+      customFieldIdOfKey(column.field) === null &&
+      !isFolderExtra &&
+      !system.includes(column.field)
+    ) {
       throw new DomainException(
         ErrorCode.LIST_EXPORT_COLUMN_INVALID,
         'Export column is not applicable to this entity',

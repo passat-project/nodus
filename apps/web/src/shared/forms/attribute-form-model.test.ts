@@ -3,12 +3,14 @@ import type { AttributeElement } from './attribute-form-model.js';
 
 import {
   attributeFieldKey,
+  attributeFolderNodeKey,
   attributeFromBuilder,
   attributeSystemKey,
   attributeToBuilder,
   fieldIdOfAttributeKey,
   isSlotElement,
   systemKeyOfAttributeKey,
+  treeNodeIdOfAttributeKey,
 } from './attribute-form-model.js';
 
 /** Форма атрибутов места ↔ редактор окна (#496): ключи, обратный перевод,
@@ -69,5 +71,26 @@ describe('форма атрибутов: ключи и перевод', () => {
     ]);
     expect(isSlotElement({ fieldId: MISSING_ID, state: 'hidden' })).toBe(true);
     expect(isSlotElement({ kind: 'system', key: 'manager' })).toBe(false);
+  });
+
+  it('узлы дерева папок и блоки структуры переводятся туда и обратно без потерь (#468)', () => {
+    expect(attributeFolderNodeKey('node_stage')).toBe('folder_node:node_stage');
+    expect(treeNodeIdOfAttributeKey('folder_node:node_stage')).toBe('node_stage');
+    expect(treeNodeIdOfAttributeKey('system:manager')).toBeNull();
+
+    const elements: AttributeElement[] = [
+      {
+        kind: 'folder_node',
+        treeNodeId: 'node_stage',
+        label: 'Стадии',
+        hint: 'Выберите нужные',
+        width: 'half',
+        display: 'short_chips',
+      },
+      { kind: 'folder_tree_preview', id: 'dtree001', label: 'Дерево' },
+      { kind: 'starter_works', id: 'dworks01', label: 'Работы', hint: 'Назначьте ответственных' },
+    ];
+    const built = attributeToBuilder(elements);
+    expect(attributeFromBuilder(built)).toEqual(elements);
   });
 });

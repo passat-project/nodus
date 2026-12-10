@@ -248,7 +248,10 @@ export class ProjectsRepository {
   }
 
   async create(data: ProjectWriteData, tx: TransactionClient): Promise<ProjectRow> {
-    return tx.project.create({ select: projectSelect, data: { ...data, id: randomUUID() } });
+    return tx.project.create({
+      select: projectSelect,
+      data: { ...data, id: data.id ?? randomUUID() },
+    });
   }
 
   async update(tx: TransactionClient, id: string, patch: ProjectFieldsPatch): Promise<ProjectRow> {

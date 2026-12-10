@@ -50,7 +50,6 @@ function nodeKind(id: string, name: string): NodeKind {
     color: 'amber',
     archivedAt: null,
     form: { fields: [] },
-    capabilities: [],
   };
 }
 

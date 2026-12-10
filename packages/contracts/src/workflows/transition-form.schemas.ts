@@ -1,29 +1,28 @@
 /* eslint-disable nodus-internal/max-lines-warn -- #463 расширил реестр одной ответственности; разрез — долг #785 */
 import { z } from 'zod';
 
-import { letterRegistrationInputSchema } from '../correspondence/letter-registration.schemas.js';
-import {
-  letterConfirmActorInputSchema,
-  letterDeliveryMailInputSchema,
-  letterDeliveryOtherInputSchema,
-} from '../correspondence/outgoing-constants.js';
 import { customFieldKeySchema } from '../custom-fields/custom-field-key.js';
 import { formulaNodeSchema } from '../custom-fields/formula.js';
-import {
-  customFieldValuesInputSchema,
-  CUSTOM_FIELD_LIMITS,
-} from '../custom-fields/custom-field-values.js';
+import { CUSTOM_FIELD_LIMITS } from '../custom-fields/custom-field-values.js';
 import { formLocksSchema } from '../forms/field-lock.js';
 import type { ProcessCategory } from './process-type.schemas.js';
 import {
   FORM_LAYOUT_LIMITS,
+  formDecorIdSchema,
   formDecorSchema,
   formFieldLayoutShape,
   formHintSchema,
+  formWindowWidthSchema,
   isFormDecor,
   type FormDecor,
   type FormFieldLayout,
 } from '../forms/form-layout.js';
+export {
+  stepTaskInputSchema,
+  transitionFormInputSchema,
+  type StepTaskInput,
+  type TransitionFormInput,
+} from './transition-form-input.schemas.js';
 
 /**
  * Окно перехода (#380, ADR-0021/ADR-0024): часть документа маршрута —
@@ -79,12 +78,16 @@ export const TRANSITION_FORM_SECTION_ORDER = [
   'delivery_mail',
   'delivery_other',
   'confirm_actor',
+  'project_composition',
+  'folder_tree_preview',
+  'starter_works',
   'fields',
   'time',
   'result',
   'result_files',
   'result_messages',
   'comment',
+  'page_break',
 ] as const;
 export type TransitionFormSectionKind = (typeof TRANSITION_FORM_SECTION_ORDER)[number];
 
@@ -247,6 +250,38 @@ export const transitionFormSectionSchema = z.discriminatedUnion('kind', [
       hint: formHintSchema.optional(),
     })
     .strict(),
+  /** Элемент «Состав проекта» (выбор узлов дерева) в окне кнопки проекта (#468, ADR-0065 п.3). */
+  z
+    .object({
+      kind: z.literal('project_composition'),
+      label: sectionLabel.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  /** Блок «Дерево структуры» (проверка и точечная правка папок) в окне кнопки проекта (#468). */
+  z
+    .object({
+      kind: z.literal('folder_tree_preview'),
+      label: sectionLabel.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  /** Блок «Стартовые работы» (исполнители и сроки) в окне кнопки проекта (#38 п.16). */
+  z
+    .object({
+      kind: z.literal('starter_works'),
+      label: sectionLabel.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  /** Разделитель страницы в многостраничном окне кнопки (#468). */
+  z
+    .object({
+      kind: z.literal('page_break'),
+      id: formDecorIdSchema,
+      label: sectionLabel,
+    })
+    .strict(),
 ]);
 export type TransitionFormSection = z.infer<typeof transitionFormSectionSchema>;
 
@@ -327,6 +362,34 @@ export const transitionFormSectionDraftSchema = z.discriminatedUnion('kind', [
       hint: formHintSchema.optional(),
     })
     .strict(),
+  z
+    .object({
+      kind: z.literal('project_composition'),
+      label: sectionLabelDraft.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('folder_tree_preview'),
+      label: sectionLabelDraft.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('starter_works'),
+      label: sectionLabelDraft.optional(),
+      hint: formHintSchema.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('page_break'),
+      id: formDecorIdSchema,
+      label: sectionLabelDraft,
+    })
+    .strict(),
 ]);
 export type TransitionFormSectionDraft = z.infer<typeof transitionFormSectionDraftSchema>;
 
@@ -336,10 +399,12 @@ export const transitionFormSchema = z
     enabled: z.boolean().default(false),
     /** Пусто — заголовок окна = название кнопки. */
     title: z.string().trim().max(60).optional(),
-    sections: z.array(transitionFormSectionSchema).max(12).default([]),
+    sections: z.array(transitionFormSectionSchema).max(24).default([]),
     /** Замки окна (#496, Р4): «закрепить после нажатия». Действуют только
      *  при `enabled` — замок часть окна (В13); выключенное окно их хранит. */
     locks: formLocksSchema.optional(),
+    /** Ширина окна кнопки (#468): обычное или широкое. */
+    windowWidth: formWindowWidthSchema.optional(),
   })
   .strict();
 export type TransitionForm = z.infer<typeof transitionFormSchema>;
@@ -348,151 +413,11 @@ export const transitionFormDraftSchema = z
   .object({
     enabled: z.boolean().default(false),
     title: z.string().max(60).optional(),
-    sections: z.array(transitionFormSectionDraftSchema).max(12).default([]),
+    sections: z.array(transitionFormSectionDraftSchema).max(24).default([]),
     locks: formLocksSchema.optional(),
+    windowWidth: formWindowWidthSchema.optional(),
   })
   .strict();
 export type TransitionFormDraft = z.infer<typeof transitionFormDraftSchema>;
 
 export const DEFAULT_TRANSITION_FORM = { enabled: false, sections: [] } as const;
-
-/** Ввод формы создания задачи в окне шага (#463): подмножество тела
- *  `POST /tasks` без проекта/родителя/типа — их задаёт шаг. Копия без
- *  импорта `tasks/*` (цикл `workflow.schemas → task.schemas`); паритет
- *  приоритета — тест. */
-export const stepTaskInputSchema = z
-  .object({
-    title: z.string().trim().min(1).max(200).optional(),
-    description: z.string().trim().max(5000).optional(),
-    assigneeId: z.uuid().optional(),
-    coexecutorIds: z.array(z.uuid()).max(50).optional(),
-    observerIds: z.array(z.uuid()).max(50).optional(),
-    deadline: z.iso.datetime().optional(),
-    priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
-    customFields: customFieldValuesInputSchema.optional(),
-  })
-  .strict();
-export type StepTaskInput = z.infer<typeof stepTaskInputSchema>;
-
-/** Введённое в окне (тело выполнения перехода). Время — копия
- *  `timeEntryCreateBodySchema` без импорта из `tasks/*`: иначе цикл
- *  `workflow.schemas → task.schemas → workflow.schemas`. Поведение совпадает
- *  (тест паритета). Кастомные поля — общая форма значений по id определения
- *  (#431); `cf.<id>` в теле не передаётся. `registration` — ввод раздела
- *  «Регистрация» кнопки письма (#55, Р1). */
-export const transitionFormInputSchema = z
-  .object({
-    registration: letterRegistrationInputSchema.optional(),
-    deliveryMail: letterDeliveryMailInputSchema.optional(),
-    deliveryOther: letterDeliveryOtherInputSchema.optional(),
-    confirmActor: letterConfirmActorInputSchema.optional(),
-    fields: z
-      .object({
-        description: z.string().trim().min(1).max(5000).optional(),
-        /** `null` — осознанная очистка срока (кнопка «Убрать срок» в окне). */
-        deadline: z.iso.datetime().nullable().optional(),
-        assigneeId: z.uuid().optional(),
-        /** `null` — осознанная очистка планового времени (пустое поле). */
-        plannedMinutes: z.number().int().min(1).max(100_000).nullable().optional(),
-        /** Поля письма (#463): текст резолюции, исполнитель письма, проект
-         *  (`null` — очистить, пока у письма нет поручений), наблюдатели и
-         *  получатели ознакомления (полный состав), адресат. Срок письма —
-         *  `deadline` (дата по часовому поясу компании берётся от него). */
-        resolution: z.string().trim().min(1).max(5000).optional(),
-        executorId: z.uuid().optional(),
-        projectId: z.uuid().nullable().optional(),
-        observerIds: z.array(z.uuid()).max(50).optional(),
-        readerIds: z.array(z.uuid()).max(500).optional(),
-        addresseeId: z.uuid().optional(),
-        /** Крайний срок проекта (#856): `null` очищает дату. */
-        endDate: z.iso.date().nullable().optional(),
-        customFields: customFieldValuesInputSchema.optional(),
-      })
-      .strict()
-      .refine(
-        (v) =>
-          [
-            v.description,
-            v.deadline,
-            v.assigneeId,
-            v.plannedMinutes,
-            v.resolution,
-            v.executorId,
-            v.projectId,
-            v.observerIds,
-            v.readerIds,
-            v.addresseeId,
-            v.endDate,
-          ].some((value) => value !== undefined) ||
-          (v.customFields !== undefined && Object.keys(v.customFields).length > 0),
-        { message: 'empty fields' },
-      )
-      .optional(),
-    time: z
-      .object({
-        minutes: z.number().int().min(1).max(1440),
-        date: z.iso.date(),
-        comment: z.string().trim().max(500).optional(),
-      })
-      .strict()
-      .optional(),
-    result: z
-      .object({
-        text: z.string().trim().max(5000),
-        messageIds: z.array(z.uuid()).max(50),
-        /** Выбранные вложения сообщений; пусто — все вложения сообщений. */
-        attachmentIds: z.array(z.uuid()).max(100).optional(),
-      })
-      .strict()
-      .refine((v) => new Set(v.messageIds).size === v.messageIds.length, {
-        message: 'duplicate message ids',
-      })
-      .refine((v) => new Set(v.attachmentIds ?? []).size === (v.attachmentIds ?? []).length, {
-        message: 'duplicate attachment ids',
-      })
-      .optional(),
-    comment: z.string().trim().min(1).max(2000).optional(),
-    /** Окно дозаполнения шагов «Создать задачи по шаблону» (#436): по id шага —
-     *  отмеченные значения (режим «по каждому»), исполнитель и папка из окна. */
-    steps: z
-      .record(
-        z.string().min(1).max(64),
-        z
-          .object({
-            picks: z.array(z.string().min(1).max(200)).max(50).optional(),
-            /** Исполнитель каждой задачи: ключ — отмеченное значение, у
-             *  одиночной задачи — `''`. Не задано — по правилу шаблона. */
-            assignees: z.record(z.string().max(200), z.uuid()).optional(),
-            nodeId: z.uuid().optional(),
-            /** Форма создания задачи (#463, шаг с `form: true`, режим «одна
-             *  задача»): что нажавший ввёл в форме типа шаблона, поверх
-             *  значений шаблона. Сервер проверяет ввод по форме создания
-             *  типа (скрытые значения, обязательность) той же функцией, что
-             *  `POST /tasks`; проект задачи — всегда проект записи-источника. */
-            task: stepTaskInputSchema.optional(),
-            /** Строки поручений (#463, режим `rows`): по задаче на строку. */
-            rows: z
-              .array(
-                z
-                  .object({
-                    title: z.string().trim().min(1).max(200),
-                    assigneeId: z.uuid().optional(),
-                    deadline: z.iso.datetime().optional(),
-                  })
-                  .strict(),
-              )
-              .min(1)
-              .max(30)
-              .optional(),
-            /** Значения колонок формы реестра для шага `add_registry_row` с `form: true` (#557). */
-            registryFields: customFieldValuesInputSchema.optional(),
-          })
-          .strict(),
-      )
-      .optional(),
-    /** Возврат в статус с коллективной кнопкой (#434, В2): кого снова
-     *  пригласить. Остальные участники прошлого раунда сохраняют отметки. */
-    pressReturnUserIds: z.array(z.uuid()).max(500).optional(),
-  })
-  .strict();
-export type TransitionFormInput = z.infer<typeof transitionFormInputSchema>;

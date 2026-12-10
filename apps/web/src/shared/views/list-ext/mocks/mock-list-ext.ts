@@ -98,6 +98,10 @@ function evalPredicate<T>(
       if (entity === 'folder') return false;
       return input.valueOf(row, 'type') === predicate.typeId;
     }
+    case 'type_in': {
+      if (entity === 'folder') return false;
+      return predicate.typeIds.includes(String(input.valueOf(row, 'type') ?? ''));
+    }
     case 'stage_is':
       return input.valueOf(row, 'stage') === predicate.stageId;
     case 'system_state': {
@@ -202,6 +206,14 @@ export function applyMockExt<T>(input: MockExtInput<T> & { entity: ListEntity })
 
   const totalOf = (rowsOf: readonly T[], total: ListTotal): ListTotalValue['value'] => {
     if (total.fn === 'count') return rowsOf.length;
+    if (total.fn === 'filled') {
+      return rowsOf.filter((row) => {
+        const raw = rawOf(row, total.field, valueOf);
+        if (raw === null || raw === undefined) return false;
+        if (typeof raw === 'string') return raw.trim() !== '';
+        return true;
+      }).length;
+    }
     const numeric = isNumericField(total.field, definitions);
     const values = rowsOf
       .map((row) =>

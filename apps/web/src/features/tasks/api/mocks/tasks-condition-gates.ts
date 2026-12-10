@@ -52,6 +52,8 @@ function predicateHolds(task: TaskListItem, predicate: ConditionPredicate): bool
   switch (predicate.kind) {
     case 'type_is':
       return task.type.id === predicate.typeId;
+    case 'type_in':
+      return predicate.typeIds.includes(task.type.id);
     case 'stage_is':
       return task.stage.id === predicate.stageId;
     case 'system_state':

@@ -57,7 +57,15 @@ import {
   CUSTOM_FIELD_REGISTRY,
   type CustomFieldRegistry,
 } from '../custom-fields/ports/custom-field-registry.port.js';
+import {
+  DICTIONARY_READER,
+  type DictionaryReader,
+} from '../dictionaries/ports/dictionary-reader.port.js';
 import { REGISTRY_READER, type RegistryReader } from '../registries/ports/registry-reader.port.js';
+import {
+  PROCESS_CATALOG_READER,
+  type ProcessCatalogReader,
+} from '../workflows/ports/process-catalog-reader.port.js';
 import {
   PROJECT_WORKFLOW_BRIDGE,
   type ProjectWorkflowBridge,
@@ -99,7 +107,27 @@ export class ProjectCatalogsController {
     @Optional()
     @Inject(forwardRef(() => REGISTRY_READER))
     private readonly registries?: RegistryReader,
+    @Optional()
+    @Inject(PROCESS_CATALOG_READER)
+    private readonly catalog?: ProcessCatalogReader,
+    @Optional()
+    @Inject(DICTIONARY_READER)
+    private readonly dictionaries?: DictionaryReader,
   ) {}
+
+  /** Собирает зависимости для сервисных функций создания и обновления типов проектов. */
+  private typeFormDeps() {
+    return {
+      types: this.types,
+      nodeKinds: this.nodeKinds,
+      registry: this.customFields,
+      eventBus: this.eventBus,
+      workflowBridge: this.workflowBridge,
+      registries: this.registries,
+      catalog: this.catalog,
+      dictionaries: this.dictionaries,
+    };
+  }
 
   // ===== Типы проектов («Автоматизация», Р6) =====
 
@@ -139,20 +167,7 @@ export class ProjectCatalogsController {
     dto: ProjectTypeCreateBody,
     @GetUser() actor: AuthUser,
   ): Promise<ProjectType> {
-    return this.txRunner.run((tx) =>
-      createProjectType(
-        {
-          types: this.types,
-          registry: this.customFields,
-          eventBus: this.eventBus,
-          workflowBridge: this.workflowBridge,
-          registries: this.registries,
-        },
-        tx,
-        dto,
-        actor,
-      ),
-    );
+    return this.txRunner.run((tx) => createProjectType(this.typeFormDeps(), tx, dto, actor));
   }
 
   @Patch('projects/types/:id')
@@ -174,20 +189,7 @@ export class ProjectCatalogsController {
     dto: ProjectTypeUpdateBody,
     @GetUser() actor: AuthUser,
   ): Promise<ProjectType> {
-    return this.txRunner.run((tx) =>
-      updateProjectType(
-        {
-          types: this.types,
-          nodeKinds: this.nodeKinds,
-          registry: this.customFields,
-          eventBus: this.eventBus,
-        },
-        tx,
-        id,
-        dto,
-        actor.id,
-      ),
-    );
+    return this.txRunner.run((tx) => updateProjectType(this.typeFormDeps(), tx, id, dto, actor));
   }
 
   @Delete('projects/types/:id')
@@ -201,12 +203,7 @@ export class ProjectCatalogsController {
     @Param('id', new ZodValidationPipe(idParamSchema)) id: string,
     @GetUser() actor: AuthUser,
   ): Promise<ProjectType> {
-    return this.txRunner.run(async (tx) => {
-      const archived = await this.types.setArchived(tx, id, true);
-      if (!archived) throw DomainException.notFound('Project type not found');
-      await emitProjectTypeChanged(this.eventBus, tx, id, 'archived', ['archivedAt'], actor.id);
-      return archived;
-    });
+    return this.setTypeArchived(id, true, actor.id);
   }
 
   @Post('projects/types/:id/restore')
@@ -221,11 +218,22 @@ export class ProjectCatalogsController {
     @Param('id', new ZodValidationPipe(idParamSchema)) id: string,
     @GetUser() actor: AuthUser,
   ): Promise<ProjectType> {
+    return this.setTypeArchived(id, false, actor.id);
+  }
+
+  private setTypeArchived(id: string, archived: boolean, actorId: string): Promise<ProjectType> {
     return this.txRunner.run(async (tx) => {
-      const restored = await this.types.setArchived(tx, id, false);
-      if (!restored) throw DomainException.notFound('Project type not found');
-      await emitProjectTypeChanged(this.eventBus, tx, id, 'restored', ['archivedAt'], actor.id);
-      return restored;
+      const row = await this.types.setArchived(tx, id, archived);
+      if (!row) throw DomainException.notFound('Project type not found');
+      await emitProjectTypeChanged(
+        this.eventBus,
+        tx,
+        id,
+        archived ? 'archived' : 'restored',
+        ['archivedAt'],
+        actorId,
+      );
+      return row;
     });
   }
 
@@ -310,9 +318,7 @@ export class ProjectCatalogsController {
     description: 'UUID портфеля',
     schema: { type: 'string', format: 'uuid' },
   })
-  @ApiOperation({
-    summary: 'Удалить портфель навсегда (проекты остаются в журнале — «Без портфеля»)',
-  })
+  @ApiOperation({ summary: 'Удалить портфель навсегда (проекты остаются — «Без портфеля»)' })
   @ApiNoContentResponse({ description: 'Портфель удалён, проекты перешли в «Без портфеля»' })
   @ApiErrors(400, 401, 403, 404)
   @ApiIdempotencyKey()

@@ -37,6 +37,7 @@ describe('UserProfileProvider.listActiveIds (#434)', () => {
     expect(findMany).toHaveBeenCalledWith({
       where: { status: 'active', departmentId: 'dept-1' },
       select: { id: true },
+      orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
     });
   });
 });

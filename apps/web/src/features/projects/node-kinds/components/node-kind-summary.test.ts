@@ -5,8 +5,8 @@ import { ui } from '@nodus/contracts';
 import { fieldsCountLabel, formSummary, kindRowSummary } from './node-kind-summary.js';
 
 /** Сводки строки и панели вида (#556, ревизия #631): счётчики атрибутов
- *  формы, обязательные и возможности — таблицей по формам видов. */
-function kind(form: NodeKind['form']['fields'], capabilities: NodeKind['capabilities'] = []) {
+ *  формы и обязательные — таблицей по формам видов. */
+function kind(form: NodeKind['form']['fields']) {
   return {
     id: '30000000-0000-4000-8000-000000000001',
     name: 'Комплект',
@@ -14,7 +14,6 @@ function kind(form: NodeKind['form']['fields'], capabilities: NodeKind['capabili
     color: 'blue',
     archivedAt: null,
     form: { fields: form },
-    capabilities,
   } satisfies NodeKind;
 }
 

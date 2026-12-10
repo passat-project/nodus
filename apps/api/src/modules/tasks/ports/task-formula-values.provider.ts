@@ -204,17 +204,20 @@ export class TaskFormulaValuesProvider implements TaskFormulaValues {
     projectId: string,
     tx?: TransactionClient,
   ): Promise<FolderIndicatorTaskSource[]> {
-    // Security (#865, ADR-0042, «видимость одна»): материализованный показатель
-    // папки виден всем участникам проекта — конфиденциальные задачи и задачи
-    // ограниченных типов (`taskVisibility: 'restricted'`) строго исключены.
-    const restricted = await this.restrictedTypeIds();
+    // Security (#865, #469, ADR-0042, «видимость одна»): материализованный показатель
+    // папки виден всем участникам проекта — конфиденциальные задачи, задачи ограниченных
+    // типов (`taskVisibility: 'restricted'`) и типов с ограниченным доступом (`access.view !== null`)
+    // строго исключены, чтобы не утекать ни в строки, ни в SQL-итоги.
+    const hiddenTypes = this.catalog.nonPublicTaskTypeIds
+      ? await this.catalog.nonPublicTaskTypeIds()
+      : await this.restrictedTypeIds();
     const rows = await (tx ?? this.prisma).task.findMany({
       where: {
         nodeId,
         projectId,
         deletedAt: null,
         confidential: false,
-        ...(restricted.length > 0 ? { typeId: { notIn: restricted } } : {}),
+        ...(hiddenTypes.length > 0 ? { typeId: { notIn: hiddenTypes } } : {}),
       },
       select: {
         id: true,

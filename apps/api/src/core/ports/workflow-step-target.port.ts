@@ -1,4 +1,10 @@
-import type { RecordOrigin, StepPeople, TaskPriority, WorkflowStep } from '@nodus/contracts';
+import type {
+  ProjectCompositionInput,
+  RecordOrigin,
+  StepPeople,
+  TaskPriority,
+  WorkflowStep,
+} from '@nodus/contracts';
 
 import type { TransactionClient } from '../database/transaction-runner.js';
 
@@ -39,6 +45,9 @@ export type StepFieldValues = Readonly<{
    *  только что созданная строка реестра для `saveToField`): для них проверяется
    *  существование без фильтрации по правам актора, остальные поля проверяются с актором (#636). */
   trustedFieldIds?: readonly string[];
+  /** Разрешить запись в `readOnlyFields` текущей стадии (только для шагов собственного маршрута,
+   *  пишущих в саму запись-триггер `triggerHost` либо `saveToField` в только что созданную задачу). */
+  allowStageReadOnly?: boolean;
 }>;
 
 export interface StepParticipantsChange {
@@ -80,6 +89,14 @@ export interface WorkflowStepTarget {
   /** Люди источника в контексте записи-хозяина шага (активные сотрудники,
    *  порядок источника, без дублей). */
   resolvePeople?(tx: TransactionClient, recordId: string, source: StepPeople): Promise<string[]>;
+
+  /** Создание папок проекта по дереву из элемента формы «Состав проекта» (#468). */
+  createFoldersFromTree?(
+    tx: TransactionClient,
+    projectId: string,
+    composition: ProjectCompositionInput,
+    actor: { id: string; permissions: readonly string[] },
+  ): Promise<string[]>;
 }
 
 /** Задача, которую создаёт шаг «Создать задачи по шаблону» (#436): всё уже

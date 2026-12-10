@@ -1,5 +1,7 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
+  ancestorFieldKey,
+  indicatorFieldKey,
   listsStrings,
   type AuthUser,
   type CustomFieldDefinition,
@@ -58,6 +60,22 @@ export class FolderListExportSource implements ListExportSource {
     return entity === 'folder';
   }
 
+  /** Человекочитаемые заголовки показателей (`ind.*`) и предков (`ancestor.*`) для CSV (#469). */
+  async columnLabels(actor: AuthUser): Promise<ReadonlyMap<string, string>> {
+    const kinds = await this.kinds.list();
+    const hidden = this.indicatorHydrator
+      ? await this.indicatorHydrator.hiddenIndicatorIds(actor, kinds)
+      : new Set<string>();
+    const map = new Map<string, string>();
+    for (const kind of kinds) {
+      map.set(ancestorFieldKey(kind.id), `${listsStrings.panel.ancestorFieldPrefix}${kind.name}`);
+      for (const ind of kind.indicators ?? []) {
+        if (!hidden.has(ind.id)) map.set(indicatorFieldKey(ind.id), ind.name);
+      }
+    }
+    return map;
+  }
+
   async count(actor: AuthUser, query: ListExportQuery): Promise<number> {
     if (query.scope.kind !== 'project') return 0;
     await assertProjectVisible(actor, query.scope.projectId, this.projects, this.participants);
@@ -72,7 +90,8 @@ export class FolderListExportSource implements ListExportSource {
   ): AsyncGenerator<ListExportRow, void, void> {
     if (query.scope.kind !== 'project') return;
     await assertProjectVisible(actor, query.scope.projectId, this.projects, this.participants);
-    const sorts: ListSort[] = query.sort.length > 0 ? query.sort : [{ field: 'name', dir: 'asc' }];
+    const sorts: ListSort[] = query.sort;
+    const appendTreeOrder = query.sort.length === 0;
     const { filter, ctx, defOf } = await this.context(actor, query);
     let cursor: ListExtCursor | undefined;
     do {
@@ -83,6 +102,7 @@ export class FolderListExportSource implements ListExportSource {
         chunk,
         ctx,
         filter,
+        appendTreeOrder,
       );
       if (page.rows.length === 0) break;
       yield* await this.hydrateChunk(actor, page.rows, defOf);
@@ -104,8 +124,9 @@ export class FolderListExportSource implements ListExportSource {
       ? await this.indicatorHydrator.hiddenIndicatorIds(actor, kinds)
       : new Set<string>();
     const indicatorDefs = buildFolderIndicatorSqlDefs(kinds, defOf, hidden);
-    const ctx = folderListSqlContext(defOf, indicatorDefs);
-    // Предикаты этапа/типа/состояния у папок ложны (индекс стадий пуст).
+    const ancestorKindIds = new Set(kinds.map((k) => k.id));
+    const ctx = folderListSqlContext(defOf, indicatorDefs, ancestorKindIds);
+    // У папок `type_is`/`type_in` фильтруют по `n.kind_id`, статусные предикаты ложны.
     const filter = filterSql(query.filter, ctx, buildStageFlagIndex([]));
     return { filter, ctx, defOf };
   }
@@ -141,6 +162,9 @@ export class FolderListExportSource implements ListExportSource {
       const indValues = indicatorsByNode?.get(row.id) ?? {};
       for (const [indId, indVal] of Object.entries(indValues)) {
         values[`ind.${indId}`] = formatIndicatorForCsv(indVal, BOOL_LABELS);
+      }
+      for (const kind of kinds) {
+        values[ancestorFieldKey(kind.id)] = row.ancestors?.[kind.id]?.name ?? null;
       }
       yield { id: row.id, values };
     }

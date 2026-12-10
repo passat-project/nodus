@@ -8,10 +8,15 @@ import {
 } from '@nodus/contracts';
 
 import { letterRows, useLettersInfinite } from '../api/letters-list.js';
+import { useProjectStructure } from '../api/project-structure.js';
 import { useCustomFieldFilterDefs } from '../custom-fields/filter-defs.js';
 import { customFieldValuesOf, useCustomFieldDefinitions } from '../custom-fields/queries.js';
 import { openCardViaBridge } from '../lib/card-bridge.js';
 import { DataTable } from '../views/data-table.js';
+import {
+  collectAncestorRowNames,
+  collectTaskFolderRowNames,
+} from '../views/folder-ancestor-helpers.js';
 import { useFolderTableFields } from '../views/folder-table-fields.js';
 import { useLetterFilterDefs } from '../views/letter-filter-fields.js';
 import { useLetterTableFields } from '../views/letter-table-fields.js';
@@ -64,7 +69,12 @@ export function ScopedTasksTable({
   });
   const fields = useTaskTableFields({ projectVisible: false });
   const { data: definitions } = useCustomFieldDefinitions('task');
-  const labeler = useGroupKeyLabeler('task', definitions);
+  const { data: structure } = useProjectStructure(projectId ?? undefined);
+  const folderRowNames = useMemo(
+    () => collectTaskFolderRowNames(structure?.nodes),
+    [structure?.nodes],
+  );
+  const labeler = useGroupKeyLabeler('task', definitions, { rowNames: folderRowNames });
 
   return (
     <DataTable
@@ -183,7 +193,13 @@ export function ScopedFoldersTable({
   });
   const fields = useFolderTableFields();
   const { data: definitions } = useCustomFieldDefinitions('node');
-  const labeler = useGroupKeyLabeler('folder', definitions);
+  const { data: structure } = useProjectStructure(projectId ?? undefined);
+  /** Имена родительских папок проекта для заголовков групп `ancestor.<kindId>` (#469). */
+  const ancestorRowNames = useMemo(
+    () => collectAncestorRowNames(structure?.nodes, items),
+    [structure?.nodes, items],
+  );
+  const labeler = useGroupKeyLabeler('folder', definitions, { rowNames: ancestorRowNames });
 
   return (
     <DataTable
@@ -197,6 +213,8 @@ export function ScopedFoldersTable({
       isFetchingNextPage={query.isFetchingNextPage}
       onLoadMore={() => void query.fetchNextPage()}
       onOpenRow={() => undefined}
+      emptyTitle={listsStrings.panel.folderListEmptyTitle}
+      emptyDescription={listsStrings.panel.folderListEmptyHint}
       label={listsStrings.listEntityLabels.folder}
       ext={{
         serverSort,

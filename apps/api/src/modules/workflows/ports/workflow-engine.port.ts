@@ -105,6 +105,8 @@ export interface WorkflowEnginePort {
       /** Перевод шагом кнопки или правилом (#634): от имени системы.
        *  `chain` — наследованная глубина цепочки правил (защита от цикла при `runSteps: true`). */
       automation?: { depth: number; runSteps: boolean; chain?: number };
+      /** Дополнительные внешние гейты, обойдённые до вызова движка (например `scheme_milestone`, #38 п.12). */
+      extraOverriddenGates?: readonly string[];
     },
   ): Promise<TransitionExecution>;
 

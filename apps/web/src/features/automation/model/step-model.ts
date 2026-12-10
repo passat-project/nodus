@@ -141,6 +141,8 @@ export function newCatalogStep(kind: CatalogStepKind, category: ProcessCategory)
         mode: { kind: 'single' },
         untilClosed: true,
       };
+    case 'create_folders_from_tree':
+      return { kind, ...base };
     case 'add_registry_row':
       return {
         kind,
