@@ -155,7 +155,7 @@ describe('dispatchModelToolCall (#1386, tools.call и защита конвей�
     const rawJson =
       '{"toolId":"tasks.log_time","arguments":"{\\"__proto__\\":{\\"polluted\\":true},\\"constructor\\":\\"bad\\",\\"taskId\\":\\"' +
       TASK_ID +
-      '\\",\\"hours\\":\\"1\\"}"}';
+      '\\",\\"minutes\\":\\"60\\",\\"date\\":\\"2026-12-10\\"}"}';
     const result = dispatchModelToolCall(
       {
         id: 'call_proto',

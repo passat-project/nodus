@@ -205,11 +205,7 @@ describe('ToolSemanticSearchService (#1386)', () => {
   });
 
   it('не зависает в self-deadlock с реальным AiSearchPriorityGate при доэмбеддинге MCP через waitForBackgroundTurn', async () => {
-    const gate = new AiSearchPriorityGate({
-      cooldownMs: 2_000,
-      maxAssistantWaitMs: 5_000,
-      maxBackgroundWaitMs: 5_000,
-    });
+    const gate = new AiSearchPriorityGate(2_000, () => Date.now(), 5_000, 5_000);
     const externalTool: AssistantToolDefinition = defineTool({
       id: 'ext.exa.web_search',
       title: 'Exa: поиск в интернете',
