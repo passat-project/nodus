@@ -92,6 +92,8 @@ export const ErrorCode = {
   TASK_PARENT_CYCLE: 'TASK_PARENT_CYCLE',
   /** Остановка таймера, который не идёт (старт нового сам останавливает старый). */
   TASK_TIMER_NOT_RUNNING: 'TASK_TIMER_NOT_RUNNING',
+  /** Дата трудозатрат позже сегодняшнего дня компании (422; #1374). */
+  TASK_TIME_DATE_IN_FUTURE: 'TASK_TIME_DATE_IN_FUTURE',
   /** Публикация маршрута: версия ушла вперёд (409; ADR-0021, #378). */
   WORKFLOW_VERSION_CONFLICT: 'WORKFLOW_VERSION_CONFLICT',
   /** Документ маршрута не проходит проверки; details.problems — WorkflowProblem[] (#378). */

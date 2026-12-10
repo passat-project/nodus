@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { TASK_EVENTS } from '@nodus/contracts';
 
 import { PrismaService } from '../../../core/database/prisma.service.js';
 import type { TransactionClient } from '../../../core/database/transaction-runner.js';
@@ -12,18 +13,26 @@ import type { TransactionClient } from '../../../core/database/transaction-runne
 export class TimeEntriesRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Записи задачи, свежие первыми; keyset (createdAt, id) DESC. */
-  pageByTask(taskId: string, after: { t: Date; id: string } | undefined, limit: number) {
+  /** Записи задачи, свежие по дате работы первыми; keyset (date, createdAt, id) DESC (#1374). */
+  pageByTask(taskId: string, after: { d?: Date; t: Date; id: string } | undefined, limit: number) {
     return this.prisma.timeEntry.findMany({
       where: {
         taskId,
         ...(after
-          ? {
-              OR: [{ createdAt: { lt: after.t } }, { createdAt: after.t, id: { lt: after.id } }],
-            }
+          ? after.d
+            ? {
+                OR: [
+                  { date: { lt: after.d } },
+                  { date: after.d, createdAt: { lt: after.t } },
+                  { date: after.d, createdAt: after.t, id: { lt: after.id } },
+                ],
+              }
+            : {
+                OR: [{ createdAt: { lt: after.t } }, { createdAt: after.t, id: { lt: after.id } }],
+              }
           : {}),
       },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
     });
   }
@@ -55,6 +64,43 @@ export class TimeEntriesRepository {
 
   async delete(tx: TransactionClient, id: string) {
     return tx.timeEntry.delete({ where: { id } });
+  }
+
+  /** Обновляет дату, длительность и комментарий существующей записи времени (#1374). */
+  update(
+    tx: TransactionClient,
+    id: string,
+    data: { minutes: number; date: Date; comment: string | null },
+  ) {
+    return tx.timeEntry.update({ where: { id }, data });
+  }
+
+  /** Читает события создания, правки и удаления записей времени задачи из event log (#1374). */
+  findTimeEventsByTask(taskId: string, limit = 200) {
+    return this.prisma.event.findMany({
+      where: {
+        aggregateType: 'task',
+        aggregateId: taskId,
+        type: { in: [TASK_EVENTS.TIME_LOGGED, TASK_EVENTS.TIME_UPDATED] },
+      },
+      select: { id: true, type: true, actorId: true, payload: true, createdAt: true },
+      orderBy: { seq: 'desc' },
+      take: limit,
+    });
+  }
+
+  /** Читает события редактирования записей времени задачи для отметки `edited` (#1374). */
+  findUpdatedTimeEventsByTask(taskId: string) {
+    return this.prisma.event.findMany({
+      where: {
+        aggregateType: 'task',
+        aggregateId: taskId,
+        type: TASK_EVENTS.TIME_UPDATED,
+      },
+      select: { payload: true },
+      orderBy: { seq: 'desc' },
+      take: 500,
+    });
   }
 
   findByIdInTx(tx: TransactionClient, id: string) {

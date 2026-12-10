@@ -1,4 +1,15 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
@@ -13,13 +24,19 @@ import {
   paginatedSchema,
   runningTimerSchema,
   timeEntryCreateBodySchema,
+  timeEntryHistoryItemSchema,
+  timeEntryHistoryQuerySchema,
   timeEntrySchema,
+  timeEntryUpdateBodySchema,
   type AuthUser,
   type CursorQuery,
   type Paginated,
   type RunningTimer,
   type TimeEntry,
   type TimeEntryCreateBody,
+  type TimeEntryHistoryItem,
+  type TimeEntryHistoryQuery,
+  type TimeEntryUpdateBody,
 } from '@nodus/contracts';
 
 import { Audit, AUDIT_SKIP_KEY } from '../../../core/decorators/audit.decorator.js';
@@ -28,6 +45,7 @@ import { RequireFeature } from '../../../core/decorators/require-feature.decorat
 import { ApiErrors } from '../../../core/openapi/api-errors.decorator.js';
 import { ApiIdempotencyKey } from '../../../core/openapi/api-idempotency.decorator.js';
 import { ZodValidationPipe } from '../../../core/pipes/zod-validation.pipe.js';
+import { TimeEntryEditService } from './time-entry-edit.service.js';
 import { TimeService } from './time.service.js';
 
 const uuid = new ZodValidationPipe(z.uuid());
@@ -38,7 +56,10 @@ const uuid = new ZodValidationPipe(z.uuid());
 @RequireFeature('tasks')
 @Controller('tasks')
 export class TimeController {
-  constructor(private readonly time: TimeService) {}
+  constructor(
+    private readonly time: TimeService,
+    private readonly edit: TimeEntryEditService,
+  ) {}
 
   @Get('timer')
   @ApiOperation({ summary: 'Идущий таймер текущего пользователя (null — не идёт)' })
@@ -93,6 +114,31 @@ export class TimeController {
     return timer;
   }
 
+  @Patch('time-entries/:entryId')
+  @HttpCode(200)
+  @Audit({ action: 'task.time_update', entity: 'time_entry' })
+  @ApiOperation({ summary: 'Отредактировать запись времени (автор или task.manage_any)' })
+  @ApiOkResponse({ standardSchema: timeEntrySchema })
+  @ApiErrors(400, 401, 403, 404, 409, 422)
+  @ApiIdempotencyKey()
+  async update(
+    @GetUser() user: AuthUser,
+    @Param('entryId', uuid) entryId: string,
+    @Body({
+      schema: timeEntryUpdateBodySchema,
+      pipes: [new ZodValidationPipe(timeEntryUpdateBodySchema)],
+    })
+    body: TimeEntryUpdateBody,
+    @Req() request: FastifyRequest,
+  ): Promise<TimeEntry> {
+    const { entry, changed } = await this.edit.update(user, entryId, body);
+    // Семантический no-op: поля не изменились — гасим аудит (как в pause/resume).
+    if (!changed) {
+      (request as FastifyRequest & { [AUDIT_SKIP_KEY]?: boolean })[AUDIT_SKIP_KEY] = true;
+    }
+    return entry;
+  }
+
   @Delete('time-entries/:entryId')
   @HttpCode(204)
   @Audit({ action: 'task.time_delete', entity: 'time_entry' })
@@ -103,8 +149,24 @@ export class TimeController {
     return this.time.remove(user, entryId);
   }
 
+  @Get(':id/time-entries/history')
+  @ApiOperation({ summary: 'История изменений трудозатрат задачи (#1374)' })
+  @ApiOkResponse({ standardSchema: z.array(timeEntryHistoryItemSchema) })
+  @ApiErrors(400, 401, 404)
+  history(
+    @GetUser() user: AuthUser,
+    @Param('id', uuid) id: string,
+    @Query({
+      schema: timeEntryHistoryQuerySchema,
+      pipes: [new ZodValidationPipe(timeEntryHistoryQuerySchema)],
+    })
+    q: TimeEntryHistoryQuery,
+  ): Promise<TimeEntryHistoryItem[]> {
+    return this.edit.history(user, id, q.entryId);
+  }
+
   @Get(':id/time-entries')
-  @ApiOperation({ summary: 'Записи времени задачи (свежие первыми)' })
+  @ApiOperation({ summary: 'Записи времени задачи (свежие по дате работы первыми)' })
   @ApiOkResponse({ standardSchema: paginatedSchema(timeEntrySchema) })
   @ApiErrors(400, 401, 404)
   list(

@@ -91,7 +91,7 @@ describe('buildExecuteBody (#380)', () => {
     const body = buildExecuteBody({
       sections: sections({ kind: 'time', mode: 'if_empty', origin: 'form' }),
       context: { ...context, spentMinutes: 30 },
-      draft: draft({ time: { amount: '1ч', comment: '', daysAgo: 0 } }),
+      draft: draft({ time: { hours: '1', minutes: '', comment: '', date: '' } }),
     });
     expect(body).toEqual({});
   });
@@ -103,7 +103,7 @@ describe('buildExecuteBody (#380)', () => {
         { kind: 'comment', label: 'Причина', required: true, origin: 'form' },
       ),
       context,
-      draft: draft({ time: { amount: '45м', comment: '', daysAgo: 0 }, comment: '  ' }),
+      draft: draft({ time: { hours: '', minutes: '45', comment: '', date: '' }, comment: '  ' }),
     });
     expect(body.form?.time?.minutes).toBe(45);
     expect(body.form?.comment).toBeUndefined();

@@ -188,6 +188,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'GET /tasks/:id/results': TASK_VISIBLE_ONE,
   'GET /tasks/:id/history': TASK_VISIBLE_ONE,
   'GET /tasks/:id/time-entries': TASK_VISIBLE_ONE,
+  'GET /tasks/:id/time-entries/history': TASK_VISIBLE_ONE,
   'GET /tasks/:id/transitions': TASK_VISIBLE_ONE,
   // Действия без смены статуса (#633): список — зрителю задачи (видимость и
   // исполняемость фильтрует движок), нажатие — праву действий задачи.
@@ -272,6 +273,7 @@ export const INTENTIONALLY_WITHOUT_PERMISSION: Record<string, string> = {
   'POST /tasks/:id/press/exclude': TASK_ACCESS,
   'POST /tasks/:id/type': TASK_ACCESS,
   'POST /tasks/:id/time-entries': TASK_ACCESS,
+  'PATCH /tasks/time-entries/:entryId': TASK_ACCESS,
   'DELETE /tasks/time-entries/:entryId': TASK_ACCESS,
   'POST /tasks/:id/timer/start': TASK_ACCESS,
   'POST /tasks/timer/stop': SELF,

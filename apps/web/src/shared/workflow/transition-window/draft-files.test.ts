@@ -21,7 +21,7 @@ const draft = (patch: Partial<WindowDraft>): WindowDraft =>
       plannedMinutes: null,
       customFields: {},
     },
-    time: { amount: '', comment: '', daysAgo: 0 },
+    time: { hours: '', minutes: '', comment: '', date: '' },
     resultText: '',
     files: [],
     messages: [],

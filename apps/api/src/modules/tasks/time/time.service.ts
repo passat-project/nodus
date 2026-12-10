@@ -28,10 +28,16 @@ import { actorRoles, audienceIds, taskAccess } from '../access/task-access.js';
 import { TasksQueryService } from '../tasks/tasks-query.service.js';
 import { TasksRepository } from '../tasks/tasks.repository.js';
 import { TimeEntriesRepository } from './time-entries.repository.js';
+import { assertWorkDateNotInFuture, collectEditedEntryIds } from './time-history.js';
+import { elapsedSecondsOf, isRunningTimer, segmentSeconds, timerMinutesOf } from './timer-math.js';
 
-/** Потолок одной записи таймера (забытый на ночь таймер не пишет сутки+). */
-const TIMER_CAP_MINUTES = 1440;
-const cursorSchema = z.object({ t: z.iso.datetime(), id: z.uuid() });
+export { elapsedSecondsOf, isRunningTimer, segmentSeconds, timerMinutesOf };
+
+const cursorSchema = z.object({
+  d: z.iso.date().optional(),
+  t: z.iso.datetime(),
+  id: z.uuid(),
+});
 
 type EntryRow = {
   id: string;
@@ -47,35 +53,6 @@ type EntryRow = {
   comment: string | null;
   createdAt: Date;
 };
-
-/** Идущая запись таймера (ещё не остановлена). */
-export function isRunningTimer(entry: { method: string; endedAt: Date | null }): boolean {
-  return entry.method === 'timer' && entry.endedAt === null;
-}
-
-/** Секунды текущего рабочего сегмента (#1049): floor разницы моментов. */
-export function segmentSeconds(startedAt: Date, now: Date): number {
-  return Math.floor((now.getTime() - startedAt.getTime()) / 1000);
-}
-
-/** Полное учтённое время открытого таймера на момент now (#1049): накопленное
- *  прошлых сегментов + текущий сегмент; на паузе сегмент не тикает. */
-export function elapsedSecondsOf(
-  entry: { startedAt: Date; pausedAt: Date | null; accumulatedSeconds: number },
-  now: Date,
-): number {
-  if (entry.pausedAt) return entry.accumulatedSeconds;
-  return entry.accumulatedSeconds + segmentSeconds(entry.startedAt, now);
-}
-
-/** Минуты закрываемой записи таймера (#1049): честное округление полных
- *  секунд, потолок суток. */
-export function timerMinutesOf(
-  entry: { startedAt: Date; pausedAt: Date | null; accumulatedSeconds: number },
-  now: Date,
-): number {
-  return Math.min(TIMER_CAP_MINUTES, Math.round(elapsedSecondsOf(entry, now) / 60));
-}
 
 /**
  * Трудозатраты (I14): ручные записи и таймер (один идущий на сотрудника —
@@ -103,16 +80,32 @@ export class TimeService {
     const after = cursor ? decodeCursor(cursor, cursorSchema) : undefined;
     const rows = await this.repo.pageByTask(
       taskId,
-      after ? { t: new Date(after.t), id: after.id } : undefined,
+      after
+        ? {
+            ...(after.d ? { d: new Date(`${after.d}T00:00:00Z`) } : {}),
+            t: new Date(after.t),
+            id: after.id,
+          }
+        : undefined,
       limit,
     );
     const page = rows.slice(0, limit);
     const last = page[page.length - 1];
+    // Признак редактирования записи читаем одним запросом из event log (#1374).
+    const updatedEvents =
+      page.length > 0 && typeof this.repo.findUpdatedTimeEventsByTask === 'function'
+        ? await this.repo.findUpdatedTimeEventsByTask(taskId)
+        : [];
+    const editedIds = collectEditedEntryIds(updatedEvents);
     return {
-      items: await this.toDtos(page),
+      items: await this.toDtos(page, editedIds),
       nextCursor:
         rows.length > limit && last
-          ? encodeCursor({ t: last.createdAt.toISOString(), id: last.id })
+          ? encodeCursor({
+              d: last.date.toISOString().slice(0, 10),
+              t: last.createdAt.toISOString(),
+              id: last.id,
+            })
           : null,
     };
   }
@@ -126,7 +119,7 @@ export class TimeService {
   }
 
   /** Ручная запись в транзакции вызывающего (#380: окно перехода пишет время
-   *  той же логикой, что и «Внести время»; право canLogTime проверяет
+   *  той же логикой, что и «Добавить запись»; право canLogTime проверяет
    *  вызывающий по свежим ролям). Возвращает созданную строку. */
   async addManualInTx(
     tx: TransactionClient,
@@ -134,15 +127,23 @@ export class TimeService {
     task: { id: string; projectId: string | null },
     body: TimeEntryCreateBody,
   ): Promise<EntryRow> {
+    assertWorkDateNotInFuture(body.date);
+    const comment = body.comment?.trim() ? body.comment.trim() : null;
     const created = await this.repo.createManual(tx, {
       taskId: task.id,
       projectId: task.projectId,
       userId: actorId,
       minutes: body.minutes,
       date: new Date(`${body.date}T00:00:00Z`),
-      comment: body.comment ?? null,
+      comment,
     });
-    await this.logged(tx, actorId, task.id, created.id, created.minutes);
+    await this.logged(tx, actorId, task.id, created.id, created.minutes, {
+      date: body.date,
+      comment,
+      method: 'manual',
+      entryMinutes: created.minutes,
+      entryUserId: actorId,
+    });
     return created;
   }
 
@@ -152,7 +153,16 @@ export class TimeService {
     const entry = await this.repo.findByIdInTx(tx, entryId);
     if (!entry) return;
     await this.repo.delete(tx, entryId);
-    if (entry.taskId) await this.logged(tx, actorId, entry.taskId, entryId, -entry.minutes);
+    if (entry.taskId) {
+      await this.logged(tx, actorId, entry.taskId, entryId, -entry.minutes, {
+        deleted: true,
+        ...(entry.date ? { date: entry.date.toISOString().slice(0, 10) } : {}),
+        comment: entry.comment ?? null,
+        method: entry.method === 'timer' ? 'timer' : 'manual',
+        entryMinutes: entry.minutes,
+        entryUserId: entry.userId,
+      });
+    }
   }
 
   async remove(user: AuthUser, entryId: string): Promise<void> {
@@ -162,15 +172,19 @@ export class TimeService {
     if (entry.userId !== user.id && !user.permissions.includes(Permission.TASK_MANAGE_ANY)) {
       throw DomainException.forbidden('Only author can delete time entry');
     }
-    // Идущий таймер удалением не снимается: запись исчезла бы без
-    // task.timer_stopped (виджет таймера у сотрудника завис бы). Сначала —
-    // «Стоп» (каноничная остановка с событиями), затем удаление записи.
     if (isRunningTimer(entry)) {
       throw DomainException.conflict('Running timer cannot be deleted, stop it first');
     }
     await this.txRunner.run(async (tx) => {
       await this.repo.delete(tx, entryId);
-      await this.logged(tx, user.id, entry.taskId!, entryId, -entry.minutes);
+      await this.logged(tx, user.id, entry.taskId!, entryId, -entry.minutes, {
+        deleted: true,
+        ...(entry.date ? { date: entry.date.toISOString().slice(0, 10) } : {}),
+        comment: entry.comment ?? null,
+        method: entry.method === 'timer' ? 'timer' : 'manual',
+        entryMinutes: entry.minutes,
+        entryUserId: entry.userId,
+      });
     });
   }
 
@@ -447,7 +461,13 @@ export class TimeService {
         },
         { actorId: userId, aggregateType: 'task', aggregateId: running.taskId },
       );
-      await this.logged(tx, userId, running.taskId, running.id, minutes);
+      await this.logged(tx, userId, running.taskId, running.id, minutes, {
+        ...(running.date ? { date: running.date.toISOString().slice(0, 10) } : {}),
+        comment: running.comment ?? null,
+        method: 'timer',
+        entryMinutes: minutes,
+        entryUserId: userId,
+      });
     }
     return true;
   }
@@ -467,6 +487,14 @@ export class TimeService {
     taskId: string,
     entryId: string,
     delta: number,
+    meta?: {
+      date?: string;
+      comment?: string | null;
+      method?: 'manual' | 'timer';
+      entryMinutes?: number;
+      entryUserId?: string;
+      deleted?: boolean;
+    },
   ) {
     const task = await this.repo.recalcSpentMinutes(tx, taskId);
     await this.eventBus.emit(
@@ -480,12 +508,16 @@ export class TimeService {
         userId: actorId,
         minutes: delta,
         spentMinutes: task.spentMinutes,
+        ...meta,
       },
       { actorId, aggregateType: 'task', aggregateId: taskId },
     );
   }
 
-  private async toDtos(rows: EntryRow[]): Promise<TimeEntry[]> {
+  private async toDtos(
+    rows: EntryRow[],
+    editedIds: ReadonlySet<string> = new Set(),
+  ): Promise<TimeEntry[]> {
     const refs = new Map(
       (await this.profiles.findRefs([...new Set(rows.map((r) => r.userId))])).map((r) => [r.id, r]),
     );
@@ -501,6 +533,7 @@ export class TimeService {
       pausedAt: r.pausedAt?.toISOString() ?? null,
       accumulatedSeconds: r.accumulatedSeconds,
       comment: r.comment,
+      edited: editedIds.has(r.id),
       createdAt: r.createdAt.toISOString(),
     }));
   }
