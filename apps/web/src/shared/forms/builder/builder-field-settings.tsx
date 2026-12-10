@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { FormHeight, LockEditors } from '@nodus/contracts';
 import { FORM_LAYOUT_LIMITS, ui } from '@nodus/contracts';
 import { Button } from '@nodus/ui/components/button';
@@ -15,7 +16,9 @@ const HEIGHTS: readonly FormHeight[] = ['line', 'lines', 'large'];
 type LockChoice = 'off' | LockEditors;
 
 /** Общие настройки элемента окна — поля и блока: своя подпись и подсказка.
- *  Один и тот же блок в настройках всех элементов (#496, единое ядро). */
+ *  Один и тот же блок в настройках всех элементов (#496, единое ядро).
+ *  Держит локальный буфер ввода, чтобы мгновенный trim в модели и ответ
+ *  автосохранения не стирали пробел в конце строки во время набора (#1379). */
 export function LayoutInputs({
   label,
   hint,
@@ -32,27 +35,59 @@ export function LayoutInputs({
   showHint?: boolean;
   onChange: (patch: { label?: string; hint?: string }) => void;
 }) {
+  const externalLabel = label ?? '';
+  const externalHint = hint ?? '';
+  const [draftLabel, setDraftLabel] = useState(externalLabel);
+  const [draftHint, setDraftHint] = useState(externalHint);
+  const [synced, setSynced] = useState({ label: externalLabel, hint: externalHint });
+
+  // Синхронизируем локальный буфер при внешней смене значения (undo/сброс),
+  // но не перезатираем краевые пробелы, пока обрезанное значение совпадает.
+  if (synced.label !== externalLabel || synced.hint !== externalHint) {
+    setSynced({ label: externalLabel, hint: externalHint });
+    if (externalLabel.trim() !== draftLabel.trim()) setDraftLabel(externalLabel);
+    if (externalHint.trim() !== draftHint.trim()) setDraftHint(externalHint);
+  }
+
   return (
     <>
       <PanelField label={b.label} hint={b.labelHint}>
         <Input
-          value={label ?? ''}
+          value={draftLabel}
           maxLength={60}
           readOnly={readOnly}
           placeholder={defaultLabel}
           aria-label={b.label}
-          onChange={(event) => onChange({ label: event.target.value })}
+          onChange={(event) => {
+            const value = event.target.value;
+            setDraftLabel(value);
+            onChange({ label: value });
+          }}
+          onBlur={() => {
+            const trimmed = draftLabel.trim();
+            if (trimmed !== draftLabel) setDraftLabel(trimmed);
+            if (trimmed !== externalLabel) onChange({ label: trimmed });
+          }}
         />
       </PanelField>
       {showHint ? (
         <PanelField label={b.hint}>
           <Input
-            value={hint ?? ''}
+            value={draftHint}
             maxLength={FORM_LAYOUT_LIMITS.hint}
             readOnly={readOnly}
             placeholder={b.hintPlaceholder}
             aria-label={b.hint}
-            onChange={(event) => onChange({ hint: event.target.value })}
+            onChange={(event) => {
+              const value = event.target.value;
+              setDraftHint(value);
+              onChange({ hint: value });
+            }}
+            onBlur={() => {
+              const trimmed = draftHint.trim();
+              if (trimmed !== draftHint) setDraftHint(trimmed);
+              if (trimmed !== externalHint) onChange({ hint: trimmed });
+            }}
           />
         </PanelField>
       ) : null}
