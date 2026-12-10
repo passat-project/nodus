@@ -1,37 +1,22 @@
-import { Play, Square, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { RunningTimer, TaskDetail, TimeEntry } from '@nodus/contracts';
+import { Play, Square } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import type { RunningTimer, TaskDetail } from '@nodus/contracts';
 import { ui } from '@nodus/contracts';
-import { Button } from '@nodus/ui/components/button';
-import { NodeLabel } from '@nodus/ui/components/node-label';
 import { Popover, PopoverContent, PopoverTrigger } from '@nodus/ui/components/popover';
 import { cn } from '@nodus/ui/lib/utils';
-import { toast } from 'sonner';
 
-import { useAuthStore } from '../../../shared/auth-store.js';
-import { formatDate, formatMinutes } from '../../../shared/lib/format.js';
-import {
-  EMPTY_TIME_ENTRY,
-  TimeEntryFields,
-  timeEntryBody,
-  timeEntryError,
-  timeEntryErrorMessage,
-  type TimeEntryDraft,
-} from '../../../shared/tasks/time-entry-fields.js';
+import { formatMinutes } from '../../../shared/lib/format.js';
 import { PauseGlyph } from '../../../shared/ui/pause-glyph.js';
-import { PersonAvatar } from '../../../shared/ui/person-avatar.js';
 import {
   timerElapsedSeconds,
-  useAddTimeEntry,
-  useDeleteTimeEntry,
   usePauseTimer,
   useResumeTimer,
   useRunningTimer,
   useStartTimer,
   useStopTimer,
-  useTimeEntries,
 } from '../api/time-api.js';
-import { formatDuration } from '../../../shared/lib/minutes.js';
+import { TaskTimeContent } from './time-panel/task-time-content.js';
+import { useTaskTimePanel } from './time-panel/task-time-panel-context.js';
 
 /** «ЧЧ:ММ:СС» из секунд табло. */
 function formatHms(totalSeconds: number): string {
@@ -41,9 +26,7 @@ function formatHms(totalSeconds: number): string {
 
 /** «ЧЧ:ММ:СС» идущего таймера (#1049): база — серверный `elapsedSeconds` на
  *  момент записи кэша, дальше тикает клиентскими часами раз в секунду и
- *  только для running; на паузе время заморожено. Часы клиента и сервера
- *  напрямую не сравниваются — дрейф меряется от `dataUpdatedAt` записи кэша,
- *  обе точки отсчёта на одних часах (расчёт — `timerElapsedSeconds`). */
+ *  только для running; на паузе время заморожено. */
 export function useElapsed(timer: RunningTimer | null | undefined, dataUpdatedAt = 0): string {
   const running = !!timer && timer.state !== 'paused';
   const [now, setNow] = useState(() => Date.now());
@@ -56,20 +39,14 @@ export function useElapsed(timer: RunningTimer | null | undefined, dataUpdatedAt
   return formatHms(timerElapsedSeconds(timer, dataUpdatedAt, now));
 }
 
-/** Таймер в баре действий (модель Битрикс24 «Начать учёт времени»): у
- *  сотрудника один таймер — запуск здесь останавливает идущий на другой
- *  задаче. В покое — значок + сумма «Ч:ММ» затраченного; при работе слот
- *  дорастает до живых «ЧЧ:ММ:СС», кнопка растёт ВЛЕВО от прибитого
- *  правого края бара. Ширина слота = длине текста в ch (шрифт моно —
- *  точный fit при любой длине), transition-[width] ведёт её плавно;
- *  иконки play↔pause кроссфейдятся. Старт/пауза/продолжение оптимистичны —
- *  рост и заморозка идут с клика, без ожидания ответа сервера.
- *
- *  Состояния (#1049): тикает здесь — зелёная плашка, главное действие
- *  «Приостановить»; на паузе здесь — жёлтая плашка, время заморожено и
- *  притушено, главное действие «Продолжить»; в покое или таймер на другой
- *  задаче — «Запустить». Остановка (запись времени) — соседний сегмент с
- *  квадратом, виден только пока таймер этой задачи жив. */
+/**
+ * Таймер в баре действий (модель Битрикс24 «Начать учёт времени», #1049, #1374):
+ * медиа-значки `Play` / `PauseGlyph` / `Square` принадлежат ТОЛЬКО таймеру
+ * (у кнопок маршрута слева — `Rocket` / `Snowflake` / `ArrowRight`, ноль коллизий).
+ * В покое — мягкая капсула `bg-muted/50` с суммой «Ч:ММ» по задаче;
+ * при запуске — зелёная плашка с тикающим «ЧЧ:ММ:СС» и сегментом «Стоп»;
+ * на паузе — жёлтая плашка, время заморожено.
+ */
 export function TaskTimerButton({ task }: { task: TaskDetail }) {
   const { data: timer, dataUpdatedAt } = useRunningTimer();
   const start = useStartTimer(task.id);
@@ -80,8 +57,7 @@ export function TaskTimerButton({ task }: { task: TaskDetail }) {
   const pausedHere = activeHere && timer?.state === 'paused';
   const runningHere = activeHere && !pausedHere;
   const elapsed = useElapsed(activeHere ? timer : undefined, dataUpdatedAt);
-  // Слой тикающих секунд при сворачивании держит последний тик: он тает
-  // в кроссфейде, а не сменяется рывком на сумму в первом же кадре.
+  // Слой тикающих секунд при сворачивании держит последний тик в кроссфейде.
   const lastTick = useRef(elapsed);
   useEffect(() => {
     if (elapsed) lastTick.current = elapsed;
@@ -119,7 +95,7 @@ export function TaskTimerButton({ task }: { task: TaskDetail }) {
           'inline-flex h-full items-center gap-2 border border-transparent text-sm font-medium outline-none transition-[color,background-color,border-color,box-shadow,padding,opacity,filter] duration-200 ease-out focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30',
           activeHere
             ? 'rounded-l-md pr-2 pl-2 hover:brightness-110'
-            : 'rounded-md px-2 text-muted-foreground hover:bg-accent hover:text-foreground',
+            : 'rounded-md bg-muted/50 px-2.5 text-muted-foreground hover:bg-accent hover:text-foreground',
         )}
       >
         <span className="relative block size-4 shrink-0">
@@ -148,7 +124,6 @@ export function TaskTimerButton({ task }: { task: TaskDetail }) {
             className={cn(
               'absolute top-0 left-0 transition-opacity duration-200',
               !activeHere && 'opacity-0',
-              // На паузе время заморожено — притушено, читается «стоит».
               pausedHere && 'opacity-60',
             )}
           >
@@ -156,8 +131,6 @@ export function TaskTimerButton({ task }: { task: TaskDetail }) {
           </span>
         </span>
       </button>
-      {/* Остановка — сегмент той же плашки, только у активной здесь задачи:
-          в покое кнопки нет вовсе, плашка не прыгает по ширине бара. */}
       {activeHere ? (
         <button
           type="button"
@@ -174,160 +147,64 @@ export function TaskTimerButton({ task }: { task: TaskDetail }) {
   );
 }
 
-/** Поле «Затрачено»: сумма — триггер поповера учёта времени (записи с
- *  автором, ручной ввод «1ч 30м» за сегодня/вчера, удаление своих). */
+/** Полная маска часов и минут без секунд (`0 ч 00 м`, `7 ч 15 м`, #1374): честная точность и удобная ширина кнопки. */
+function formatHoursMinutesMask(totalMinutes: number): string {
+  const safe = Math.max(0, Math.floor(totalMinutes));
+  const h = Math.floor(safe / 60);
+  const m = String(safe % 60).padStart(2, '0');
+  return `${h} ${ui.tasks.hoursShort} ${m} ${ui.tasks.minutesShort}`;
+}
+
+/**
+ * Поле «Затрачено»: всегда показывает полную маску `Ч ч ММ м` (`0 ч 00 м` при нуле —
+ * честная точность в минутах и удобная широкая зона клика). Клик открывает парящую
+ * карточку «Учёт времени» с FLIP-анимацией раскрытия из этого поля (#1374). Вне
+ * `TaskCardDataPanel` (изолированный рендер в тестах) откатывается на компактный Popover.
+ */
 export function TaskSpentField({ task }: { task: TaskDetail }) {
-  const [open, setOpen] = useState(false);
+  const panel = useTaskTimePanel();
+  const [fallbackOpen, setFallbackOpen] = useState(false);
+
   const sum = (
-    <span className="font-mono text-label-sm tabular-nums">
-      {formatDuration(task.spentMinutes, ui.tasks.hoursShort, ui.tasks.minutesShort)}
+    <span className="font-mono text-sm whitespace-nowrap tabular-nums">
+      {formatHoursMinutesMask(task.spentMinutes)}
     </span>
   );
+  const triggerCls =
+    '-mx-2 inline-flex h-8 items-center rounded-md px-2 transition-colors hover:bg-accent';
+
+  if (panel) {
+    return (
+      <button
+        type="button"
+        aria-label={ui.tasks.timeTitle}
+        aria-expanded={panel.open}
+        onClick={(event) => {
+          if (panel.open) panel.close();
+          else panel.openFrom(event.currentTarget);
+        }}
+        className={triggerCls}
+      >
+        {sum}
+      </button>
+    );
+  }
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={fallbackOpen} onOpenChange={setFallbackOpen}>
       <PopoverTrigger asChild aria-label={ui.tasks.timeTitle}>
-        <button
-          type="button"
-          className="-mx-1 inline-flex h-6 items-center rounded-md px-1 transition-colors hover:bg-accent"
-        >
+        <button type="button" className={triggerCls}>
           {sum}
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-[min(24rem,calc(100vw-1.5rem))] p-3 md:w-96">
-        {open ? <TimeLog task={task} /> : null}
+      <PopoverContent align="start" className="w-[min(36rem,calc(100vw-1.5rem))] p-0">
+        {fallbackOpen ? <TimeLog task={task} /> : null}
       </PopoverContent>
     </Popover>
   );
 }
 
-/** Открытая запись таймера на паузе? (#1049) Поле `pausedAt` записи —
- *  истина сервера; для переходного бэкенда без поля — состояние своего
- *  идущего таймера из кэша (своё пауз-эхо видно сразу, до рефеча записей). */
-function isEntryPaused(entry: TimeEntry, timer: RunningTimer | null | undefined): boolean {
-  if (entry.pausedAt != null) return true;
-  return timer?.entryId === entry.id && timer.state === 'paused';
-}
-
+/** Содержимое «Учёта времени» (форма + таблица + итоги; #1374). */
 export function TimeLog({ task, autoFocus = true }: { task: TaskDetail; autoFocus?: boolean }) {
-  const meId = useAuthStore((s) => s.user?.id);
-  const query = useTimeEntries(task.id);
-  const add = useAddTimeEntry(task.id);
-  const remove = useDeleteTimeEntry(task.id);
-  const { data: timer } = useRunningTimer();
-  const [draft, setDraft] = useState<TimeEntryDraft>(EMPTY_TIME_ENTRY);
-  const [submitAttempted, setSubmitAttempted] = useState(false);
-  const entries = query.data?.pages.flatMap((page) => page.items) ?? [];
-  const fieldError =
-    submitAttempted || timeEntryError(draft) === 'limit' ? timeEntryErrorMessage(draft) : null;
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    const body = timeEntryBody(draft);
-    if (!body) {
-      setSubmitAttempted(true);
-      toast.error(timeEntryErrorMessage(draft) ?? ui.tasks.minutesInvalid);
-      return;
-    }
-    setSubmitAttempted(false);
-    add.mutate(body, { onSuccess: () => setDraft(EMPTY_TIME_ENTRY) });
-  }
-
-  return (
-    <div className="flex flex-col gap-3">
-      <NodeLabel label={ui.tasks.timeTitle} />
-      {task.access.canLogTime ? (
-        <form onSubmit={submit} className="flex flex-col gap-2">
-          <TimeEntryFields
-            value={draft}
-            onChange={(next) => {
-              setDraft(next);
-              if (submitAttempted) setSubmitAttempted(false);
-            }}
-            error={fieldError}
-            autoFocus={autoFocus}
-          />
-          <div className="flex items-center justify-end">
-            <Button size="sm" type="submit" disabled={!draft.amount.trim() || add.isPending}>
-              {ui.tasks.timeAdd}
-            </Button>
-          </div>
-        </form>
-      ) : null}
-      <div className="flex max-h-64 flex-col gap-0.5 overflow-y-auto">
-        {entries.length === 0 ? (
-          <p className="py-2 text-sm text-muted-foreground">{ui.tasks.timeEmpty}</p>
-        ) : (
-          entries.map((e) => (
-            <div
-              key={e.id}
-              className="group/entry flex items-center gap-2 rounded-md px-1 py-1 text-sm hover:bg-accent/40"
-            >
-              <PersonAvatar
-                name={e.user.displayName}
-                avatarUrl={e.user.avatarUrl}
-                className="size-5"
-              />
-              <span className="w-16 shrink-0 font-mono text-label-sm tabular-nums">
-                {formatDuration(e.minutes, ui.tasks.hoursShort, ui.tasks.minutesShort)}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                {e.comment ?? (e.method === 'timer' ? ui.tasks.timeByTimer : '')}
-              </span>
-              <span className="shrink-0 font-mono text-label-sm text-muted-foreground tabular-nums">
-                {formatDate(e.date)}
-              </span>
-              {/* Слот действия фиксированной ширины у КАЖДОЙ строки — колонка
-                  дат ровная (ревью #317). Идущий таймер не удаляется — сначала
-                  стоп (сервер ответит 409): в слоте индикатор «идёт» или
-                  «на паузе» (#1049). */}
-              <span className="flex size-4.5 shrink-0 items-center justify-center">
-                {e.method === 'timer' && e.endedAt === null ? (
-                  isEntryPaused(e, timer) ? (
-                    <span
-                      role="img"
-                      aria-label={ui.tasks.timer.paused}
-                      title={ui.tasks.timer.paused}
-                      className="text-warning"
-                    >
-                      <PauseGlyph className="size-3.5" />
-                    </span>
-                  ) : (
-                    <span
-                      role="img"
-                      aria-label={ui.tasks.timerRunning}
-                      title={ui.tasks.timerRunning}
-                      className="text-success"
-                    >
-                      <Play className="size-3.5" strokeWidth={1.75} />
-                    </span>
-                  )
-                ) : e.user.id === meId ? (
-                  <button
-                    type="button"
-                    onClick={() => remove.mutate(e.id)}
-                    aria-label={ui.tasks.timeDelete}
-                    title={ui.tasks.timeDelete}
-                    className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/entry:opacity-100 hover:text-danger focus-visible:opacity-100"
-                  >
-                    <Trash2 className="size-3.5" strokeWidth={1.75} />
-                  </button>
-                ) : null}
-              </span>
-            </div>
-          ))
-        )}
-      </div>
-      {query.hasNextPage ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="w-full text-muted-foreground"
-          onClick={() => void query.fetchNextPage()}
-          disabled={query.isFetchingNextPage}
-        >
-          {ui.tasks.timeShowMore}
-        </Button>
-      ) : null}
-    </div>
-  );
+  return <TaskTimeContent task={task} autoFocus={autoFocus} />;
 }

@@ -13,6 +13,7 @@ import {
   TimeEntryFields,
   timeEntryBody,
   timeEntryErrorMessage,
+  timeEntryHasInput,
   type TimeEntryDraft,
 } from '../../../shared/tasks/time-entry-fields.js';
 import { AdaptiveSheet } from '../../../shared/ui/adaptive-sheet.js';
@@ -133,7 +134,7 @@ export function MobileTaskTimer({ task }: { task: TaskDetail }) {
                       />
                       {livePaused ? ui.mobile.timer.pausedBadge : ui.mobile.timer.runningBadge}
                     </span>
-                  ) : e.user.id === meId && e.endedAt !== null ? (
+                  ) : e.user.id === meId ? (
                     <button
                       type="button"
                       disabled={remove.isPending}
@@ -211,7 +212,7 @@ export function MobileTaskTimer({ task }: { task: TaskDetail }) {
           <Button
             className="w-full"
             disabled={
-              !draft.amount.trim() || Boolean(timeEntryErrorMessage(draft)) || add.isPending
+              !timeEntryHasInput(draft) || Boolean(timeEntryErrorMessage(draft)) || add.isPending
             }
             onClick={submit}
           >

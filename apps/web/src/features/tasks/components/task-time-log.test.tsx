@@ -19,8 +19,10 @@ vi.mock('../api/time-api.js', async (importOriginal) => {
   return {
     ...actual,
     useTimeEntries: () => useTimeEntriesHook(),
+    useTimeEntryHistory: () => ({ data: [], isLoading: false }),
     useAddTimeEntry: () => ({ mutate: vi.fn(), isPending: false }),
-    useDeleteTimeEntry: () => ({ mutate: vi.fn() }),
+    useUpdateTimeEntry: () => ({ mutate: vi.fn(), isPending: false }),
+    useDeleteTimeEntry: () => ({ mutate: vi.fn(), isPending: false }),
     useRunningTimer: () => runningTimerHook(),
   };
 });

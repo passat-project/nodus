@@ -34,6 +34,8 @@ export const timeEntrySchema = z.object({
   /** Секунды прошлых рабочих сегментов таймера (#1049); у ручных записей 0. */
   accumulatedSeconds: z.number().int().min(0),
   comment: z.string().nullable(),
+  /** Признак того, что запись редактировалась после создания (#1374). */
+  edited: z.boolean().default(false),
   createdAt: z.iso.datetime(),
 });
 export type TimeEntry = z.infer<typeof timeEntrySchema>;
@@ -45,6 +47,56 @@ export const timeEntryCreateBodySchema = z.object({
   comment: z.string().trim().max(500).optional(),
 });
 export type TimeEntryCreateBody = z.infer<typeof timeEntryCreateBodySchema>;
+
+/** Тело редактирования существующей записи времени (#1374). */
+export const timeEntryUpdateBodySchema = z
+  .object({
+    /** До суток одной записью. */
+    minutes: z.number().int().min(1).max(1440).optional(),
+    date: workDateSchema.optional(),
+    comment: z.string().trim().max(500).nullable().optional(),
+  })
+  .refine(
+    (value) =>
+      value.minutes !== undefined || value.date !== undefined || value.comment !== undefined,
+    { message: 'At least one field must be provided' },
+  );
+export type TimeEntryUpdateBody = z.infer<typeof timeEntryUpdateBodySchema>;
+
+/** Вид события в журнале истории изменений времени (#1374). */
+export const timeEntryHistoryKindSchema = z.enum(['created', 'updated', 'deleted']);
+export type TimeEntryHistoryKind = z.infer<typeof timeEntryHistoryKindSchema>;
+
+/** Дифф изменённых полей записи времени (#1374). */
+export const timeEntryChangesSchema = z.object({
+  minutes: z.object({ from: z.number().int().min(0), to: z.number().int().min(0) }).optional(),
+  date: z.object({ from: workDateSchema, to: workDateSchema }).optional(),
+  comment: z.object({ from: z.string().nullable(), to: z.string().nullable() }).optional(),
+});
+export type TimeEntryChanges = z.infer<typeof timeEntryChangesSchema>;
+
+/** Строка журнала истории изменений времени по задаче (#1374). */
+export const timeEntryHistoryItemSchema = z.object({
+  id: z.uuid(),
+  entryId: z.uuid(),
+  kind: timeEntryHistoryKindSchema,
+  actor: userRefSchema.nullable(),
+  /** Автор самой записи времени (нужно, когда запись правил или удалял админ). */
+  entryAuthor: userRefSchema.nullable(),
+  minutes: z.number().int().min(0).nullable(),
+  date: workDateSchema.nullable(),
+  method: timeEntryMethodSchema.nullable(),
+  comment: z.string().nullable(),
+  changes: timeEntryChangesSchema.nullable(),
+  createdAt: z.iso.datetime(),
+});
+export type TimeEntryHistoryItem = z.infer<typeof timeEntryHistoryItemSchema>;
+
+/** Фильтр журнала истории времени (по всей задаче или по конкретной записи, #1374). */
+export const timeEntryHistoryQuerySchema = z.object({
+  entryId: z.uuid().optional(),
+});
+export type TimeEntryHistoryQuery = z.infer<typeof timeEntryHistoryQuerySchema>;
 
 /** Состояние открытого таймера (#1049): тикает или на паузе. */
 export const runningTimerStateSchema = z.enum(['running', 'paused']);

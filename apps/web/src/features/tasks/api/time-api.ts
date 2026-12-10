@@ -5,6 +5,8 @@ import type {
   TaskDetail,
   TimeEntry,
   TimeEntryCreateBody,
+  TimeEntryHistoryItem,
+  TimeEntryUpdateBody,
 } from '@nodus/contracts';
 import { errorMessages, ui, type ErrorCode } from '@nodus/contracts';
 import { toast } from 'sonner';
@@ -31,6 +33,7 @@ function useSettleTime() {
     void queryClient.invalidateQueries({ queryKey: tasksKeys.timer() });
     if (!taskId) return;
     void queryClient.invalidateQueries({ queryKey: tasksKeys.timeEntries(taskId) });
+    void queryClient.invalidateQueries({ queryKey: tasksKeys.timeHistory(taskId) });
     // spentMinutes — в детали, гейт time_logged — в переходах, часы — в
     // агрегатах узлов; доски и журнал догоняет эхо task.time_* (#1051).
     invalidateAfterTaskMutation(queryClient, taskId, { structure: true });
@@ -61,6 +64,32 @@ export function useAddTimeEntry(taskId: string) {
     onSuccess: () => {
       // На мобильном экране запись сразу видна в списке — всплывашка снизу перекрывает интерфейс (#1283).
       if (!isMobileViewport()) toast.success(ui.tasks.timeLogged);
+    },
+    onError: (error) => toast.error(errorText(error)),
+    onSettled: () => settle(taskId),
+  });
+}
+
+/** Журнал изменений времени задачи (общий или по одной записи, #1374). */
+export function useTimeEntryHistory(taskId: string, entryId?: string, enabled = true) {
+  return useQuery({
+    queryKey: tasksKeys.timeHistory(taskId, entryId),
+    queryFn: () =>
+      api<TimeEntryHistoryItem[]>(
+        `/tasks/${taskId}/time-entries/history${entryId ? `?entryId=${encodeURIComponent(entryId)}` : ''}`,
+      ),
+    enabled,
+  });
+}
+
+/** Редактирование существующей записи времени (автор или task.manage_any, #1374). */
+export function useUpdateTimeEntry(taskId: string) {
+  const settle = useSettleTime();
+  return useMutation({
+    mutationFn: ({ entryId, body }: { entryId: string; body: TimeEntryUpdateBody }) =>
+      api<TimeEntry>(`/tasks/time-entries/${entryId}`, { method: 'PATCH', body }),
+    onSuccess: () => {
+      if (!isMobileViewport()) toast.success(ui.tasks.timeUpdated);
     },
     onError: (error) => toast.error(errorText(error)),
     onSettled: () => settle(taskId),

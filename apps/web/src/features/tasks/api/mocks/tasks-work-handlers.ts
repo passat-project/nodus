@@ -12,6 +12,7 @@ import {
   taskBulkBodySchema,
   taskResultCreateBodySchema,
   timeEntryCreateBodySchema,
+  timeEntryUpdateBodySchema,
 } from '@nodus/contracts';
 
 import { http, HttpResponse } from 'msw';
@@ -133,6 +134,7 @@ function stopRunning(): void {
     pausedAt: null,
     accumulatedSeconds: running.accumulatedSeconds,
     comment: null,
+    edited: false,
     createdAt: now.toISOString(),
   });
   if (task) task.spentMinutes += minutes;
@@ -198,6 +200,21 @@ export const tasksWorkHandlers = [
     return HttpResponse.json(timerDto());
   }),
 
+  http.patch('/api/v1/tasks/time-entries/:entryId', async ({ params, request }) => {
+    const entry = timeEntries.find((e) => e.id === params.entryId);
+    if (!entry) return notFound();
+    const parsed = timeEntryUpdateBodySchema.safeParse(await request.json());
+    if (!parsed.success) return invalid();
+    const task = entry.taskId ? findTask(entry.taskId) : undefined;
+    const prevMinutes = entry.minutes;
+    if (parsed.data.minutes !== undefined) entry.minutes = parsed.data.minutes;
+    if (parsed.data.date !== undefined) entry.date = parsed.data.date;
+    if (parsed.data.comment !== undefined) entry.comment = parsed.data.comment;
+    entry.edited = true;
+    if (task) task.spentMinutes = Math.max(0, task.spentMinutes + (entry.minutes - prevMinutes));
+    return HttpResponse.json(entry);
+  }),
+
   http.delete('/api/v1/tasks/time-entries/:entryId', ({ params }) => {
     const index = timeEntries.findIndex((e) => e.id === params.entryId);
     const entry = timeEntries[index];
@@ -208,9 +225,13 @@ export const tasksWorkHandlers = [
     return new HttpResponse(null, { status: 204 });
   }),
 
+  http.get('/api/v1/tasks/:id/time-entries/history', () => HttpResponse.json([])),
+
   http.get('/api/v1/tasks/:id/time-entries', ({ params }) =>
     HttpResponse.json({
-      items: timeEntries.filter((e) => e.taskId === params.id),
+      items: timeEntries
+        .filter((e) => e.taskId === params.id)
+        .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)),
       nextCursor: null,
     }),
   ),
@@ -232,6 +253,7 @@ export const tasksWorkHandlers = [
       pausedAt: null,
       accumulatedSeconds: 0,
       comment: parsed.data.comment ?? null,
+      edited: false,
       createdAt: new Date().toISOString(),
     };
     timeEntries.unshift(entry);
