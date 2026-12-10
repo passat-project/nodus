@@ -7,7 +7,7 @@ import type {
 import { PROJECT_SCHEME_LIMITS, ui } from '@nodus/contracts';
 import { toast } from 'sonner';
 
-import { deleteSchemeAreas } from './scheme-area-geometry.js';
+import { deleteSchemeAreas, type CardReparentIntent } from './scheme-area-geometry.js';
 import {
   applySchemeNodePosition,
   buildConnectedSchemeEdge,
@@ -49,6 +49,10 @@ export function buildSchemeCanvasOverlay(params: {
   readOnly: boolean;
   canManageWorkflow: boolean;
   setDrag: (next: { id: string; position: XYPosition } | null) => void;
+  consumeDropOutcome?: (
+    id: string,
+    pos: XYPosition,
+  ) => { position: XYPosition; reparentIntent?: CardReparentIntent };
   setDraft: (updater: (prev: ProjectSchemeDocument) => ProjectSchemeDocument) => void;
   setSelected: (next: SchemeSelection) => void;
   setEditingAreaId?: (next: string | null) => void;
@@ -70,6 +74,7 @@ export function buildSchemeCanvasOverlay(params: {
     readOnly,
     canManageWorkflow,
     setDrag,
+    consumeDropOutcome,
     setDraft,
     setSelected,
     setEditingAreaId,
@@ -113,11 +118,12 @@ export function buildSchemeCanvasOverlay(params: {
     onNodeDragStop: (id: string, pos: XYPosition) => {
       setDrag(null);
       if (readOnly) return;
+      const drop = consumeDropOutcome ? consumeDropOutcome(id, pos) : { position: pos };
       const nextScheme = applySchemeNodePosition(
         draft,
         id,
-        { x: Math.round(pos.x), y: Math.round(pos.y) },
-        { expandedCardIds, stageCountByTypeId },
+        { x: Math.round(drop.position.x), y: Math.round(drop.position.y) },
+        { expandedCardIds, stageCountByTypeId, reparentIntent: drop.reparentIntent },
       );
       if (!nextScheme) return;
       setDraft(() => nextScheme);

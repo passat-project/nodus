@@ -16,7 +16,7 @@ import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/quer
 import { useUpdateProjectType } from '../../api/project-catalog-mutations.js';
 import { useProjectTypeRoles } from '../../api/project-type-roles.js';
 import { useSchemeTaskTypeFacts } from '../../api/project-scheme.js';
-import { resolveCardDragDropAreaId } from './scheme-area-geometry.js';
+import { useSchemeCardDragDwell } from './use-scheme-card-drag-dwell.js';
 import { patchSchemeEdgeLayout, remapSchemeTempWorkflowIds } from './scheme-connect-helpers.js';
 import { buildProjectSchemeOverlayGraph, syncAreasFromFolderTree } from './scheme-graph-builder.js';
 import {
@@ -120,7 +120,7 @@ export function useProjectTypeSchemeLayer({
     ],
   );
 
-  const dropTargetAreaId = resolveCardDragDropAreaId({
+  const dragDwell = useSchemeCardDragDwell({
     scheme: effectiveScheme,
     drag: uiState.drag,
     expandedCardIds: uiState.expandedCardIds,
@@ -139,7 +139,9 @@ export function useProjectTypeSchemeLayer({
     readOnly,
     canManageWorkflow,
     editingAreaId: uiState.editingAreaId,
-    dropTargetAreaId,
+    dropTargetAreaId: dragDwell.dropTargetAreaId,
+    detachHoldingAreaId: dragDwell.detachHoldingAreaId,
+    detachReadyAreaId: dragDwell.detachReadyAreaId,
     expandedCardIds: uiState.expandedCardIds,
     stagesByTypeId,
     onToggleCollapseArea: uiState.toggleCollapseArea,
@@ -162,7 +164,7 @@ export function useProjectTypeSchemeLayer({
           setDraft((prev) => patchSchemeEdgeLayout(prev, edgeId, { waypoints }))
       : undefined,
   });
-  const displayedNodes = applySchemeDragNodes(overlayGraph.nodes, uiState.drag);
+  const displayedNodes = applySchemeDragNodes(overlayGraph.nodes, dragDwell.effectiveDrag);
 
   const saveScheme = useCallback(
     (publishResult?: PublishWorkflowResult) => {
@@ -202,6 +204,7 @@ export function useProjectTypeSchemeLayer({
     readOnly,
     canManageWorkflow,
     setDrag: uiState.setDrag,
+    consumeDropOutcome: dragDwell.consumeDropOutcome,
     setDraft,
     setSelected: uiState.setSelected,
     setEditingAreaId: uiState.setEditingAreaId,

@@ -89,7 +89,7 @@ describe('SchemeContextMenuHost: перенос карточки в папку �
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('для свободной карточки показывает «В папку «Конструкции»» и помещает её внутрь области', () => {
+  it('для свободной карточки открывает подменю «Добавить в папку» справа со скроллом и помещает карточку внутрь', () => {
     const onChange = vi.fn();
     render(
       <SchemeContextMenuHost
@@ -108,9 +108,12 @@ describe('SchemeContextMenuHost: перенос карточки в папку �
       />,
     );
 
-    fireEvent.click(
-      screen.getByRole('menuitem', { name: s.moveCardToArea.replace('{name}', 'Конструкции') }),
-    );
+    // В основном меню нет плоского списка папок — есть один пункт подменю «Добавить в папку».
+    expect(screen.queryByRole('menuitem', { name: 'Конструкции' })).toBeNull();
+    fireEvent.click(screen.getByRole('menuitem', { name: s.addCardToAreaMenu }));
+    // После раскрытия подменю появляется скроллируемый список папок.
+    const folderItem = screen.getByRole('menuitem', { name: 'Конструкции' });
+    fireEvent.click(folderItem);
     expect(onChange).toHaveBeenCalledTimes(1);
     const next = onChange.mock.calls[0]![0] as ProjectSchemeDocument;
     expect(next.cards.find((c) => c.id === 'c-out')?.areaId).toBe('a1');

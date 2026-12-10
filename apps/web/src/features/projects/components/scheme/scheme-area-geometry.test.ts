@@ -226,4 +226,24 @@ describe('scheme-area-geometry и UX-хелперы холста и дерева
     const freePos = findFreeRootCardPosition(scheme);
     expect(freePos.y > 100 + 180 || freePos.x > 100 + 288).toBe(true);
   });
+
+  it('вынос карточки после расширения папки влево/вверх полностью возвращает границы к оставшейся карточке (#1377)', () => {
+    const scheme: ProjectSchemeDocument = {
+      ...baseScheme(),
+      cards: [card('c1', 'a1', 24, 60), card('c2', null, 500, 100)],
+    };
+    // 1. Вносим c2 в папку a1 и смещаем её левее и выше c1 — папка расширяется влево/вверх.
+    const entered = moveCardToArea(scheme, 'c2', 'a1', { absPosition: { x: 20, y: 40 } });
+    const expandedArea = entered.areas[0]!;
+    expect(expandedArea.position.x).toBeLessThan(100);
+    expect(expandedArea.width).toBeGreaterThan(288);
+
+    // 2. Выносим c2 обратно наружу: папка обязана вернуть точные координаты и ширину под оставшуюся c1!
+    const afterDetach = moveCardToArea(entered, 'c2', null, { absPosition: { x: 600, y: 200 } });
+    const shrunkArea = afterDetach.areas[0]!;
+    const remainingC1 = afterDetach.cards.find((c) => c.id === 'c1')!;
+    expect(shrunkArea.position).toEqual({ x: 100, y: 100 });
+    expect(shrunkArea.width).toBe(288);
+    expect(remainingC1.position).toEqual({ x: 24, y: 60 });
+  });
 });

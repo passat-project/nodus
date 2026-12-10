@@ -16,11 +16,17 @@ export const SCHEME_AREA_COLLAPSED_HEIGHT = 56;
 /** Зазор выхода карточки целиком за границу области для открепления наружу, px (#1377). */
 export const SCHEME_AREA_DETACH_MARGIN = 48;
 
+/** Явное решение о смене папки при завершении перетаскивания (по паузе-задержке, #1377). */
+export type CardReparentIntent =
+  { kind: 'stay' } | { kind: 'detach' } | { kind: 'enter'; areaId: string };
+
 export interface AreaFitOptions {
   expandedCardIds?: ReadonlySet<string>;
   stageCountByTypeId?: ReadonlyMap<string, number>;
   /** Запретить смену `areaId` (например, для сработавшей карточки в идущем проекте). */
   lockedReparent?: boolean;
+  /** Явное намерение репарентинга от контроллера пауз DnD (`undefined` — авто-геометрия). */
+  reparentIntent?: CardReparentIntent;
 }
 
 /** Расчётная высота карточки работы с учётом раскрытого списка статусов маршрута. */
@@ -97,7 +103,11 @@ export function cardHeightOf(card: ProjectSchemeCard, options?: AreaFitOptions):
   return estimateCardHeight(stagesCount, expanded);
 }
 
-/** Пересчитывает обтекающий контур `areaId` после удаления/ухода одной из карточек. */
+/**
+ * Пересчитывает обтекающий контур `areaId` после удаления/ухода одной из карточек:
+ * нормализует `minX`/`minY` оставшихся карточек и смещает `area.position`, чтобы
+ * папка плотно обжимала только оставшиеся карточки и не «помнила» координаты ушедшей (#1377).
+ */
 export function fitAreaEnvelope(
   scheme: ProjectSchemeDocument,
   areaId: string,
@@ -116,17 +126,32 @@ export function fitAreaEnvelope(
       ),
     };
   }
+  const minX = Math.min(...remaining.map((c) => c.position.x));
+  const minY = Math.min(...remaining.map((c) => c.position.y));
+  const minTop = SCHEME_AREA_HEADER_H + SCHEME_AREA_PAD_TOP;
+  const shiftX = minX - SCHEME_AREA_PAD_X;
+  const shiftY = minY - minTop;
+  const shiftedCards = remaining.map((c) => ({
+    ...c,
+    position: { x: Math.round(c.position.x - shiftX), y: Math.round(c.position.y - shiftY) },
+  }));
+  const shiftedById = new Map(shiftedCards.map((c) => [c.id, c] as const));
+  const nextAreaPos = {
+    x: Math.round(area.position.x + shiftX),
+    y: Math.round(area.position.y + shiftY),
+  };
   const env = computeAreaEnvelope({
-    area,
-    cards: remaining,
+    area: { ...area, position: nextAreaPos },
+    cards: shiftedCards,
     expandedCardIds: options?.expandedCardIds,
     stageCountByTypeId: options?.stageCountByTypeId,
   });
   return {
     ...scheme,
     areas: scheme.areas.map((a) =>
-      a.id === areaId ? { ...a, width: env.width, height: env.height } : a,
+      a.id === areaId ? { ...a, position: nextAreaPos, width: env.width, height: env.height } : a,
     ),
+    cards: scheme.cards.map((c) => shiftedById.get(c.id) ?? c),
   };
 }
 
@@ -211,6 +236,8 @@ export {
   applyCardPositionWithAreaFit,
   findDropTargetArea,
   findFreeRootCardPosition,
+  inspectCardDragState,
   moveCardToArea,
   resolveCardDragDropAreaId,
+  type CardDragInspection,
 } from './scheme-card-reparent.js';

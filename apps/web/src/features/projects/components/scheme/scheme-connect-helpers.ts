@@ -6,7 +6,7 @@ import {
   type WorkflowDocument,
 } from '@nodus/contracts';
 
-import { applyCardPositionWithAreaFit } from './scheme-area-geometry.js';
+import { applyCardPositionWithAreaFit, type AreaFitOptions } from './scheme-area-geometry.js';
 
 export { patchSchemeEdgeLayout, remapSchemeTempWorkflowIds } from './scheme-edge-layout.js';
 
@@ -72,11 +72,7 @@ export function applySchemeNodePosition(
   scheme: ProjectSchemeDocument,
   nodeId: string,
   pos: { x: number; y: number },
-  options?: {
-    expandedCardIds?: ReadonlySet<string>;
-    stageCountByTypeId?: ReadonlyMap<string, number>;
-    lockedReparent?: boolean;
-  },
+  options?: AreaFitOptions,
 ): ProjectSchemeDocument | null {
   if (nodeId.startsWith('area:')) {
     const areaId = nodeId.slice(5);

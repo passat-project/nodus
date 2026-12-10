@@ -6,7 +6,7 @@ import { useOpenCard } from '../../../../app/shell/use-card-stack.js';
 import { useCustomFieldDefinitions } from '../../../../shared/custom-fields/queries.js';
 import { FlowCanvas } from '../../../../shared/flow/flow-canvas.js';
 import { useSchemeTaskTypeFacts } from '../../api/project-scheme.js';
-import { resolveCardDragDropAreaId } from './scheme-area-geometry.js';
+import { useSchemeCardDragDwell } from './use-scheme-card-drag-dwell.js';
 import { SchemeEdge } from './scheme-edge.js';
 import { canAddSchemeEdge, runSchemeToolbarAdd } from './scheme-editor-handlers.js';
 import { SchemeEditorToolbar } from './scheme-editor-toolbar.js';
@@ -97,6 +97,15 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
     onErrorCountChange?.(errorProblems.length);
   }, [errorProblems.length, onErrorCountChange]);
 
+  const firedCardSet = useMemo(() => new Set(firedCardIds), [firedCardIds]);
+  const dragDwell = useSchemeCardDragDwell({
+    scheme: effectiveScheme,
+    drag: uiState.drag,
+    firedCardIds: firedCardSet,
+    expandedCardIds: uiState.expandedCardIds,
+    stageCountByTypeId,
+  });
+
   const graph = buildProjectSchemeFlowGraph({
     workflow,
     folderTree,
@@ -114,13 +123,9 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
     firedCardIds,
     firedEdgeIds,
     editingAreaId: uiState.editingAreaId,
-    dropTargetAreaId: resolveCardDragDropAreaId({
-      scheme: effectiveScheme,
-      drag: uiState.drag,
-      firedCardIds: new Set(firedCardIds),
-      expandedCardIds: uiState.expandedCardIds,
-      stageCountByTypeId,
-    }),
+    dropTargetAreaId: dragDwell.dropTargetAreaId,
+    detachHoldingAreaId: dragDwell.detachHoldingAreaId,
+    detachReadyAreaId: dragDwell.detachReadyAreaId,
     expandedCardIds: uiState.expandedCardIds,
     stagesByTypeId,
     onToggleCollapseArea: uiState.toggleCollapseArea,
@@ -141,9 +146,11 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
       ? (edgeId, waypoints) => onChange(patchSchemeEdgeLayout(scheme, edgeId, { waypoints }))
       : undefined,
   });
-  const displayedNodes = uiState.drag
+  const displayedNodes = dragDwell.effectiveDrag
     ? graph.nodes.map((n) =>
-        n.id === uiState.drag!.id ? { ...n, position: uiState.drag!.position } : n,
+        n.id === dragDwell.effectiveDrag!.id
+          ? { ...n, position: dragDwell.effectiveDrag!.position }
+          : n,
       )
     : graph.nodes;
   const protectedAreaIds = collectProtectedAreaIds(scheme, firedCardIds);
@@ -157,6 +164,7 @@ export function ProjectSchemeEditor(props: ProjectSchemeEditorProps) {
     firedEdgeIds,
     stageCountByTypeId,
     uiState,
+    consumeDropOutcome: dragDwell.consumeDropOutcome,
     onChange,
     openTaskType: (typeId) => openCard({ kind: 'process-type', id: typeId }),
   });
